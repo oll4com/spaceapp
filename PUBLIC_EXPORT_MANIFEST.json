@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "c245651668a427ce7bca8fa9e8e338a1f3a8547c",
   "fileCount": 412,
-  "transformations": 36,
+  "transformations": 35,
   "files": [
     {
       "path": ".dockerignore",
@@ -2408,8 +2408,8 @@
     {
       "path": "scripts/tests/public-docker-distribution.test.mjs",
       "sourceObjectId": "d28d9ba1553e34f9fd57f5f538f291f0655b60d0",
-      "sha256": "38d2a69feca2056608f7e3cf00b9bd096922e6558cec52e67d9ab358f0ac3960",
-      "size": 7480
+      "sha256": "2c64de85e3c43a8c066267121a45dffae7b25c78050104ee40525c005e053948",
+      "size": 7444
     },
     {
       "path": "scripts/tests/public-export.test.mjs",
