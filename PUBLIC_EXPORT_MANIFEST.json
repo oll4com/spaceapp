@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "c245651668a427ce7bca8fa9e8e338a1f3a8547c",
   "fileCount": 412,
-  "transformations": 33,
+  "transformations": 31,
   "files": [
     {
       "path": ".dockerignore",
@@ -2360,8 +2360,8 @@
     {
       "path": "scripts/public-export.mjs",
       "sourceObjectId": "1b69de3994a592809f3c81025d0aa447e1fbf226",
-      "sha256": "dc31e95318ac33983388c7a9279aa170321d724f97d315bf899965fec97f83a0",
-      "size": 16578
+      "sha256": "7e6ce6b298f47048adf6d3d0091bba179f3e6cd2ae765f0e13ea027ad94461c6",
+      "size": 16559
     },
     {
       "path": "scripts/public-release-readiness.mjs",
@@ -2414,8 +2414,8 @@
     {
       "path": "scripts/tests/public-export.test.mjs",
       "sourceObjectId": "dc3d414426bfc177529a582112a2e51f5df3adc9",
-      "sha256": "f544a8f67262f45c4584260a1500b97da3f3381964224577f64b273908d72330",
-      "size": 8104
+      "sha256": "6f2c59bb2f12e6411cd74ca47f123db91d01e897d4189dcf363d460ee4ff3893",
+      "size": 8087
     },
     {
       "path": "scripts/tests/public-package-metadata.test.mjs",
