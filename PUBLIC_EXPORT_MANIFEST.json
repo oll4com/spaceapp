@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "978010385d12178a1d229d5d01532db7fc4dbb02",
   "fileCount": 417,
-  "transformations": 43,
+  "transformations": 42,
   "files": [
     {
       "path": ".gitignore",
@@ -2492,8 +2492,8 @@
     {
       "path": "scripts/public-export.mjs",
       "sourceObjectId": "5140523fd4a31b1eb4e60113b691b2e8c24ff34e",
-      "sha256": "c792807deb5b91ae0399e7aace633f31f97f8d0ed34a4dc4eac918c79427f044",
-      "size": 17557
+      "sha256": "c4b66a9c09a5ac26014c1839a93bb57aa4c8828315864e70b4198ae66c083efa",
+      "size": 17538
     },
     {
       "path": "scripts/space-hygiene-check.mjs",
