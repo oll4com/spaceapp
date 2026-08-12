@@ -373,7 +373,6 @@ import {
   AppDiagnosticsServiceError
 } from "./app-diagnostics.js";
 import { ActivityLogService } from "./activity-log.js";
-import { createActiveAgentCountProvider } from "./active-agent-count.js";
 import { buildCliAgentBootstrapMarkdown } from "./agent-bootstrap.js";
 import {
   AgentFileDocxNormalizationError,
@@ -4087,21 +4086,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         : join(tmpdir(), `space-streaming-secrets-${process.pid}-${nanoid(8)}`)
     ),
     store,
-    activeAgentCountProvider: createActiveAgentCountProvider({
-      store,
-      isCliTurnActive: async (session) => {
-        if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
-          const control = await readOpenCodeServerControl(session.sessionId, options.opencodeStateRoot);
-          return control
-            ? fetchOpenCodeSessionIsTurnActive(control, control.nativeSessionId)
-            : false;
-        }
-        if (isCodexDirectParityRuntime(session.runtimeId)) {
-          return (await cliTerminalManager.getCurrentTurnActivity(session.sessionId)).status === "RUNNING";
-        }
-        return false;
-      }
-    }),
     youtubeDailyQuotaBudget: config.streamingYoutubeDailyQuotaBudget,
     cleanupCredentialRootOnDispose: !(store instanceof PostgresSpaceStore)
   });
@@ -8480,16 +8464,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         } catch (error) {
           request.log.warn({ err: error, paneId: current.id }, "browser session stop failed during pane close; closing pane anyway");
         }
-      }
-    }
-    if (current.mode === "CHAT") {
-      const active = await store.getActiveSpaceAgentSession(current.id);
-      if (active && !(await store.hasRunningSpaceAgentRun(active.sessionId))) {
-        await store.updateSpaceAgentSession(
-          active.sessionId,
-          { status: "READY", isActive: false, title: active.title },
-          request.requestIdForSpace
-        );
       }
     }
     const pane = await store.updatePane(params.id, { isClosed: true, status: "CLOSED" }, request.requestIdForSpace);
