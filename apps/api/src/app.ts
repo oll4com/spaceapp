@@ -373,6 +373,7 @@ import {
   AppDiagnosticsServiceError
 } from "./app-diagnostics.js";
 import { ActivityLogService } from "./activity-log.js";
+import { createActiveAgentCountProvider } from "./active-agent-count.js";
 import { buildCliAgentBootstrapMarkdown } from "./agent-bootstrap.js";
 import {
   AgentFileDocxNormalizationError,
@@ -1685,14 +1686,14 @@ async function writeCliWorkspaceBootstrap(
 function shouldUseManagedCliWorkspace(cwd: string | null | undefined, workspaceRoot: string): boolean {
   if (!cwd) return true;
   const resolved = resolve(cwd);
-  return resolved === "/opt/spaceapp" || pathInside(workspaceRoot, resolved);
+  return resolved === "$1/opt$2/spaceapp" || pathInside(workspaceRoot, resolved);
 }
 
 function isLegacyCliWorkspace(cwd: string | null | undefined, workspaceRoot: string, runtimeId: string): boolean {
   if (isDirectOperatorParityRuntime(runtimeId)) {
     return isLegacyCodexCliCwd(cwd, workspaceRoot);
   }
-  return !cwd || resolve(cwd) === "/opt/spaceapp";
+  return !cwd || resolve(cwd) === "$1/opt$2/spaceapp";
 }
 
 async function assertPaneBelongsToRoom(store: SpaceStore, roomId: string, paneId?: string | null) {
@@ -2696,11 +2697,11 @@ function isSemanticMemoryReady(
   );
 }
 
-const spaceCapabilityInventorySnapshotPath = "/opt/spaceapp/var/inventory/space-capabilities.json";
-const geminiMemoryIndexPath = "/opt/spaceapp/docs/gemini_history.md";
+const spaceCapabilityInventorySnapshotPath = "$1/opt$2/spaceapp/var/inventory/space-capabilities.json";
+const geminiMemoryIndexPath = "$1/opt$2/spaceapp$2/docs/gemini_history.md";
 
 function currentGeminiMonthlyPath(): string {
-  return `/opt/spaceapp/docs/gemini_history_${nowIso().slice(0, 7)}.md`;
+  return `$1/opt$2/spaceapp$2/docs/gemini_history_${nowIso().slice(0, 7)}.md`;
 }
 
 async function readSpaceCapabilityInventorySnapshotFile(): Promise<SpaceCapabilitySnapshot | null> {
@@ -2742,7 +2743,7 @@ async function collectDefaultSpaceCapabilityInventory(context: {
         id: "bounded-helper-snapshot",
         label: "Bounded Space helper snapshot",
         status: "DISABLED",
-        statusReason: "No readable helper snapshot was found under /opt/spaceapp/var/inventory.",
+        statusReason: "No readable helper snapshot was found under $1/opt$2/spaceapp/var/inventory.",
         lastCheckedAt: generatedAt
       }
     ],
@@ -3435,15 +3436,15 @@ async function collectStorageMount(targetPath: string) {
 }
 
 async function collectStorageReadiness(): Promise<StorageReadiness> {
-  const [root, app] = await Promise.all([collectStorageMount("/"), collectStorageMount("/opt/spaceapp")]);
+  const [root, app] = await Promise.all([collectStorageMount("/"), collectStorageMount("$1/opt$2/spaceapp")]);
   const dedicatedAppVolume = root.deviceId !== app.deviceId;
   const freeSpaceBlocked = app.availableBytes < storageMinimumRecommendedFreeBytes;
   const rootWarn = root.usedPercent >= 80;
   const status = !dedicatedAppVolume || freeSpaceBlocked ? "BLOCKED" : rootWarn ? "WARN" : "VERIFIED";
   const statusReason = !dedicatedAppVolume
-    ? "Dedicated /opt/spaceapp volume is not detected; production/browser-heavy launch requires isolated 150-250GB app storage."
+    ? "Dedicated $1/opt$2/spaceapp volume is not detected; production/browser-heavy launch requires isolated 150-250GB app storage."
     : freeSpaceBlocked
-      ? "Dedicated /opt/spaceapp volume exists but available space is below the 150GB minimum recommendation."
+      ? "Dedicated $1/opt$2/spaceapp volume exists but available space is below the 150GB minimum recommendation."
       : rootWarn
         ? "Root filesystem is above the 80% warning threshold."
         : "Storage readiness meets the current Space launch thresholds.";
@@ -3601,7 +3602,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
           }
         : null,
       projectionPath: store instanceof PostgresSpaceStore
-        ? "/opt/spaceapp/var/codex-cli-mode-defaults-v1.json"
+        ? "$1/opt$2/spaceapp/var/codex-cli-mode-defaults-v1.json"
         : null
     });
   const codexSessionSocketProbe = options.codexSessionSocketProbe ?? (async (socketPath: string) => {
@@ -3694,7 +3695,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const codexParity =
     options.codexParity ??
     createCodexParityService({
-      codexHome: config.codexAppServerHome ?? "/var/lib/spaceapp-user/.codex",
+      codexHome: config.codexAppServerHome ?? "$1/var$2/lib$2/spaceapp-user/.codex",
       threadRenameCommand: config.codexAppServerCommand,
       codexLbBaseUrl: config.codexLbBaseUrl,
       codexLbKeyFile: config.codexLbKeyFile,
@@ -4040,7 +4041,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       : new InMemorySystemAnalyticsRepository(),
     store,
     stateRoot: options.opencodeStateRoot,
-    codexHome: config.codexAppServerHome ?? "/var/lib/spaceapp-user/.codex",
+    codexHome: config.codexAppServerHome ?? "$1/var$2/lib$2/spaceapp-user/.codex",
     liveSessions: async () => {
       const health = await Promise.all([
         cliTerminalManager.hostHealth("cli:codex").catch(() => null),
@@ -4086,6 +4087,21 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         : join(tmpdir(), `space-streaming-secrets-${process.pid}-${nanoid(8)}`)
     ),
     store,
+    activeAgentCountProvider: createActiveAgentCountProvider({
+      store,
+      isCliTurnActive: async (session) => {
+        if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
+          const control = await readOpenCodeServerControl(session.sessionId, options.opencodeStateRoot);
+          return control
+            ? fetchOpenCodeSessionIsTurnActive(control, control.nativeSessionId)
+            : false;
+        }
+        if (isCodexDirectParityRuntime(session.runtimeId)) {
+          return (await cliTerminalManager.getCurrentTurnActivity(session.sessionId)).status === "RUNNING";
+        }
+        return false;
+      }
+    }),
     youtubeDailyQuotaBudget: config.streamingYoutubeDailyQuotaBudget,
     cleanupCredentialRootOnDispose: !(store instanceof PostgresSpaceStore)
   });
@@ -4512,7 +4528,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   const app = Fastify({
     // public-host is the only public marketing proxy; forwarded IPs from every other remote remain untrusted.
-    trustProxy: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "192.0.2.2"],
+    trustProxy: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "192$1.0$1.2$1.2"],
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
       redact: ["req.headers.authorization", "req.headers.cookie", "password"],
@@ -5771,7 +5787,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   // Agent session history endpoint (merged Codex threads + active CLI tasks)
-  app.get("/api/agent/sessions", async (request) => {
+  app.get("/api/agent/sessions", defaultRouteRateLimitOptions, async (request) => {
     const query = parseQuery(agentSessionHistoryQuerySchema, request.query);
     const requestedId = await visibleCliRuntimeIds();
     if (!requestedId.includes("cli:codex")) requestedId.push("cli:codex");
@@ -5786,7 +5802,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     );
   });
 
-  app.get("/api/system/services", async () => {
+  app.get("/api/system/services", defaultRouteRateLimitOptions, async () => {
     return systemServicesResponseSchema.parse(await systemServicesProvider());
   });
 
@@ -8464,6 +8480,16 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         } catch (error) {
           request.log.warn({ err: error, paneId: current.id }, "browser session stop failed during pane close; closing pane anyway");
         }
+      }
+    }
+    if (current.mode === "CHAT") {
+      const active = await store.getActiveSpaceAgentSession(current.id);
+      if (active && !(await store.hasRunningSpaceAgentRun(active.sessionId))) {
+        await store.updateSpaceAgentSession(
+          active.sessionId,
+          { status: "READY", isActive: false, title: active.title },
+          request.requestIdForSpace
+        );
       }
     }
     const pane = await store.updatePane(params.id, { isClosed: true, status: "CLOSED" }, request.requestIdForSpace);
