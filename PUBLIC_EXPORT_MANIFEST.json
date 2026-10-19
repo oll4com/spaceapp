@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "f8803d5d9658a3b6c1b2bdaaf6339db511391f2e",
   "fileCount": 4595,
-  "transformations": 432,
+  "transformations": 427,
   "files": [
     {
       "path": ".gitignore",
@@ -17426,8 +17426,8 @@
     {
       "path": "apps/web/src/features/rooms-dock/RoomsDockPanel.tsx",
       "sourceObjectId": "8b27b03a43e7d85f26911034f99ad754867cc537",
-      "sha256": "bdc4182f5d2121b602257b711bab01ab08ade04c37ffc1f16fd2bdd531622628",
-      "size": 32848
+      "sha256": "4932e33c300b6ed1f4a9caa04338dc21d96b9d9765b251cf21a5a2bee19d0aee",
+      "size": 32844
     },
     {
       "path": "apps/web/src/features/rooms-dock/room-catalog.ts",
@@ -19508,8 +19508,8 @@
     {
       "path": "apps/web/tests/desktop-widgets.test.tsx",
       "sourceObjectId": "f9a15e8b7b9d2f676a7ef73a895178698728380d",
-      "sha256": "b287516a84601a86292ad081a4e7000ae5eef900030737d64fcb00c1fa164449",
-      "size": 51110
+      "sha256": "d9bfbdccad12d7745f6d7f395433dd093815ac270e25c560e61b65f3117c6ac7",
+      "size": 51081
     },
     {
       "path": "apps/web/tests/dock-caching.test.tsx",
@@ -21710,8 +21710,8 @@
     {
       "path": "docs/quality/KNOWN_LIMITATIONS.md",
       "sourceObjectId": "c222014fc52fc2ad6c83a3a1910990cae2a60726",
-      "sha256": "5415ccba0a1c60adac1ba87170fbc1785a17c7e9f59b603a2e3cdd875a9fe5ef",
-      "size": 43313
+      "sha256": "7cc37d509a29eeddc469dc461c1859efd43a6024c0b1efd246e71e13193e951d",
+      "size": 43304
     },
     {
       "path": "docs/quality/README.md",
