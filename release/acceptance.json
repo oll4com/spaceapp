@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "candidateDigest": "c88842ae3b8ee929dc869da98f1dcefc148f8718076fff14db8391360eac51f0",
-  "sourceCommit": "adbb7a204d224fb2518e494c31c2312148a3e957",
+  "candidateDigest": "f55debb20967d8d6cfaf901127bf3baf65375a12356c41a66525cdc162e157b7",
+  "sourceCommit": "060d85a4853ff6d4c86fda69217342e5ddfb8f6d",
   "launcherVersion": "1.1.7",
   "runtimeVersion": "1.1.7",
-  "createdAt": "2026-10-21T06:56:14.035Z",
+  "createdAt": "2026-10-22T03:09:26.890Z",
   "checks": [
     {
       "platform": "linux",
@@ -14,7 +14,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "linux-fresh-install.json",
-      "artifactSha256": "7824623fd082e58e6f09ca86da1a8f1db38ec4d680ba7c5b32cb12c938800c12",
+      "artifactSha256": "65cd6ca97c4c111de6da8af58dbb4bad03019cc65f196103da8c9cf840361301",
       "ownerUi": true
     },
     {
@@ -25,7 +25,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "linux-upgrade.json",
-      "artifactSha256": "dc911f68c0277be5d5ebe4a2dbacd5a99ead97bd549187c3dcf5bb85c841420c",
+      "artifactSha256": "7616d2059185cdeef8510c5ac7b53dfd1db43c57e5fd550dff6d0436db0b1a7e",
       "dataPreserved": true
     },
     {
@@ -36,7 +36,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "linux-repair.json",
-      "artifactSha256": "ffcbbfdc3f61c0c556656efc233674ca99978ffd0b6a90433fd18c67ec750aa1",
+      "artifactSha256": "31e5e184c80e2e94099d36a978f6d2cab12ed574c3a42bfa9c1a3ef182ddc51b",
       "dataPreserved": true
     },
     {
@@ -47,7 +47,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "linux-docker-stopped.json",
-      "artifactSha256": "bc67b05f1e62eff1a470190cf48e8d8a8bfee4858618a845b645e08e493bbdf3",
+      "artifactSha256": "b4f5ab5d7f7e4b1acf2f0be183224dac9e7d03dd988cdef45cde48e5b0a0c094",
       "dataPreserved": true,
       "dockerInitiallyStopped": true
     },
@@ -59,14 +59,14 @@
       "exitCode": 0,
       "ready": true,
       "uiOpened": true,
-      "nativeTaskId": "ses_ea3ee84ebffeY7uUAC1pXWom75",
+      "nativeTaskId": "ses_ea1c84779ffeo4Yb0tcmbYhLCO",
       "responseObserved": true,
       "freeModel": true,
       "cli": "opencode",
       "modelId": "opencode/big-pickle",
       "cleanupVerified": true,
       "artifact": "linux-first-agent.json",
-      "artifactSha256": "a63f223490dde4ba234b3920900b7c3b8b278337e256de955e0e8d9fda92f0bc"
+      "artifactSha256": "d20e25347be5646d66ad5167b45da9c74fb0852aa2abc109385f192a32a2ffb7"
     },
     {
       "platform": "linux",
@@ -82,7 +82,7 @@
       ],
       "dataPreserved": true,
       "artifact": "linux-profiles.json",
-      "artifactSha256": "26f891bc87b532c5ea295aa8453b94daf94f5377c10f3fb5e218ebd1e6c2e54f"
+      "artifactSha256": "98b4abe4c771e86dfb8e0162685a35dbb2c4cfe182b47614f6887e68a7cd2243"
     },
     {
       "platform": "windows",
@@ -92,7 +92,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "windows-fresh-install.json",
-      "artifactSha256": "6d6ff054aa3fcb2a4070990479b5591df7284e3536558bf0309cbd7979668f10",
+      "artifactSha256": "68ee893a5581faf78866108dbcbbb2ba1dfd0dbfef4b51f0b636301cfe1a292c",
       "ownerUi": true,
       "interactiveDesktop": true
     },
@@ -104,7 +104,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "windows-upgrade.json",
-      "artifactSha256": "b845ef3c98aacb4a20d1738fcdc4fbda4aeb51fd72daf7f358d3017b523d3ff2",
+      "artifactSha256": "fd9fd6ecce6852266ae3f0b9711da7554819c3768a526a94c56fec2a0724c87f",
       "dataPreserved": true,
       "interactiveDesktop": true
     },
@@ -116,7 +116,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "windows-repair.json",
-      "artifactSha256": "36cb80375cdf8c5cec71793fc72aef115140dbbcbdfef8d78339f1bb488a35f2",
+      "artifactSha256": "f5e71c0e1c334dc1473588c2eceedfba83bee6a2e22ddd4d11597cbdf0eca927",
       "dataPreserved": true,
       "interactiveDesktop": true
     },
@@ -128,7 +128,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "windows-docker-stopped.json",
-      "artifactSha256": "849f404f37ffc1b47d1d0d63cc757ce7f1faa0f9e1417a47ff6e4e6ab26ba96f",
+      "artifactSha256": "efff8bce71ee104036f5adb6ab0fd840f835edfee7353283363c7bfb69a7fed5",
       "dataPreserved": true,
       "dockerInitiallyStopped": true,
       "interactiveDesktop": true
@@ -141,14 +141,14 @@
       "exitCode": 0,
       "ready": true,
       "uiOpened": true,
-      "nativeTaskId": "ses_ea429b47dffezIFS9SfDn5vWNm",
+      "nativeTaskId": "ses_ea21c2a4bffeMN68g8tyOrFuGc",
       "responseObserved": true,
       "freeModel": true,
       "cli": "opencode",
       "modelId": "opencode/big-pickle",
       "cleanupVerified": true,
       "artifact": "windows-first-agent.json",
-      "artifactSha256": "d41034a976f9724cdd5d45056c4f734acf29b5be8dae550f4b94883688b748e2",
+      "artifactSha256": "a4c944ac97495a1c6f3591e8245d491a3fc308bc69521b4023d03df9b721ae05",
       "interactiveDesktop": true
     },
     {
@@ -166,7 +166,7 @@
       "dataPreserved": true,
       "interactiveDesktop": true,
       "artifact": "windows-profiles.json",
-      "artifactSha256": "555303980b6a9ffe05d4ab7c1b8ba8546d81570a378e22399e2185c53eb3c2b2"
+      "artifactSha256": "276589629975e0482c07250dd48544b34c4bd582322424afa479ae0ae96ee5ff"
     },
     {
       "platform": "macos",
@@ -176,7 +176,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "macos-fresh-install.json",
-      "artifactSha256": "dcb07e82b5c832768c12e0b75e962295302f37ac59bdb3ba88ede563349b8448",
+      "artifactSha256": "50a7751c463c3549601f21c36018a97beb7014e628d884474ca567196d574d94",
       "ownerUi": true
     },
     {
@@ -187,7 +187,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "macos-upgrade.json",
-      "artifactSha256": "5be4d59ab10ff0707964f888d40ad3719bf78605f9b384eccb5dc45ecccf1cdb",
+      "artifactSha256": "bfde96f4358acc1fd2e4f72d8cb35450c104683cb44f3b86a989579c1cc59631",
       "dataPreserved": true
     },
     {
@@ -198,7 +198,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "macos-repair.json",
-      "artifactSha256": "52cda3e4e600691378966abbda84a13c2a49f3e2cb7207a1f9bc92a7ded947c5",
+      "artifactSha256": "ed7d1a92ff7bb40d5d65884c43370ef32f0fd6921190e5c5b2756854e021614d",
       "dataPreserved": true
     },
     {
@@ -209,7 +209,7 @@
       "exitCode": 0,
       "ready": true,
       "artifact": "macos-docker-stopped.json",
-      "artifactSha256": "1d736733cfec6a55e90257a4498e0a9bb690bf49b39fc7cbc31ee69e0180cfa0",
+      "artifactSha256": "394a9aa2a15f6d77271086944bf21f368c2d9865dd40b4c842b19440d564c1dc",
       "dataPreserved": true,
       "dockerInitiallyStopped": true
     },
@@ -221,14 +221,14 @@
       "exitCode": 0,
       "ready": true,
       "uiOpened": true,
-      "nativeTaskId": "ses_ea3be2bfbffev8ZNX50PL5ZLl0",
+      "nativeTaskId": "ses_ea14f42a5ffeYDCX5VO9tcETwi",
       "responseObserved": true,
       "freeModel": true,
       "cli": "opencode",
       "modelId": "opencode/big-pickle",
       "cleanupVerified": true,
       "artifact": "macos-first-agent.json",
-      "artifactSha256": "80016643b20738b711b1a07ba02f4a1d658e5bc907f66e09f8d453fc3fc18166"
+      "artifactSha256": "1a2e72511817ca19883e475c707f80e1ce56ff2b4df5c81af41e2d9e712fd8c5"
     },
     {
       "platform": "macos",
@@ -244,7 +244,7 @@
       ],
       "dataPreserved": true,
       "artifact": "macos-profiles.json",
-      "artifactSha256": "ce510a6f08d5fda26db8d891ca331e6249caa96444b353ceaa115ba6ab1a61d9"
+      "artifactSha256": "2125b4e5ee76e6c2fd145749bd85d468f2d52f596f67da6e8a5ee73bc3b6abae"
     }
   ],
   "supplementary": [
@@ -253,63 +253,63 @@
       "scenario": "automatic-browser-opening",
       "pass": true,
       "artifact": "linux-automatic-browser.json",
-      "artifactSha256": "9c76cc3a2674f0089a40779242c71f103e7dac1999e845804052fe06918932f4"
+      "artifactSha256": "cff2f558fe568e421ab0c6340a2b0a961079dda0685ccf9dffccee85558e699a"
     },
     {
       "platform": "linux",
       "scenario": "doctor-fix",
       "pass": true,
       "artifact": "linux-doctor-fix.json",
-      "artifactSha256": "11a4a56d73e7c29ee6cfa4bab2f65a38c824e0e59ae49d2e48daee1b00654ae7"
+      "artifactSha256": "ccc73618672db22218ad975b3fc02cf65033edd9b6a4f1fb3dd49795e3e7b19a"
     },
     {
       "platform": "linux",
       "scenario": "two-native-panes",
       "pass": true,
       "artifact": "linux-two-native-panes.json",
-      "artifactSha256": "5a01d391d101d41ca0689126b0a62bc913fbe2c2d6b18c443a1de392d9e86988"
+      "artifactSha256": "fa23c6aa2c6e8b9bd6b25d4572b9863127bb62cbea9ebff3974f39373c600254"
     },
     {
       "platform": "linux",
       "scenario": "upgrade-from-1.1.5",
       "pass": true,
       "artifact": "linux-upgrade-from-1.1.5.json",
-      "artifactSha256": "ea0ce8199c92b31e82e7e68095712dcdf3fb88733b99d137359dfb4875a00e84"
+      "artifactSha256": "d4434ecba7cf109a975e9e1c38a3b1ba3f62de19cb469ddacb7f1aa21239faf4"
     },
     {
       "platform": "linux",
       "scenario": "first-agent-no-permission-prompt",
       "pass": true,
       "artifact": "linux-first-agent-no-permission-prompt.json",
-      "artifactSha256": "5463d4f6fae0161c78afa3ca7f74330ad0a76082ba068b2cf67511aeb42344a4"
+      "artifactSha256": "93018c64ecc4bfb0dbd89214bad675d6d11ce79b70e65334f5f50cc6cb7eab27"
     },
     {
       "platform": "linux",
       "scenario": "starter-workspace-first-prompt",
       "pass": true,
       "artifact": "linux-starter-workspace.json",
-      "artifactSha256": "510d29fefc5cbc8665493ec6ac79077c43bae6f2a8e4e8a28a6d9c09e72781ac"
+      "artifactSha256": "7222f40b5d946ba4449eb55fe7ca23077e22d5563d4e2fa57c9a1f7b34d513d2"
     },
     {
       "platform": "linux",
       "scenario": "first-answer-telemetry-no",
       "pass": true,
       "artifact": "linux-telemetry-no.json",
-      "artifactSha256": "cd2339217a1338b6ac1744b1787f3d73a476daae2925a3ba736aa9b24727dc9d"
+      "artifactSha256": "d563923b5ba832c41f4879f955ca2f07c8f2905193d5311ed9eba7a0a38dfde7"
     },
     {
       "platform": "linux",
       "scenario": "update-badge",
       "pass": true,
       "artifact": "linux-update-badge.json",
-      "artifactSha256": "a45e0e494a62af3d9d29931cc381b4930411da040fc194c0180b5341c1bbd7e1"
+      "artifactSha256": "245133944020ac73864bb0ea68c851c63eeb006df97c0ea5bb199e5c0664176a"
     },
     {
       "platform": "linux",
       "scenario": "first-answer-telemetry-yes",
       "pass": true,
       "artifact": "linux-telemetry-yes.json",
-      "artifactSha256": "752fa630128fc715ea69e41ec0cd304d4f9d1c2c9aeba5e9925ce9aeded5f5d5"
+      "artifactSha256": "82c06a057243cd56500fe5f8bddf91b92d3e45f7ff12d039982ebbd6d542c51b"
     },
     {
       "platform": "linux",
@@ -323,49 +323,49 @@
       "scenario": "doctor-fix",
       "pass": true,
       "artifact": "windows-doctor-fix.json",
-      "artifactSha256": "00aea174f3751033da14d39cc76cb589ece98315b086bac57690c1e4ea0df6ac"
+      "artifactSha256": "b701b6742b4573af5800204148b0977f096801507e76d052e2c153d196416040"
     },
     {
       "platform": "windows",
       "scenario": "two-native-panes",
       "pass": true,
       "artifact": "windows-two-native-panes.json",
-      "artifactSha256": "71c88ba00f7520af7d4e1659cd0a77eac06cff174d97ad496ec44381edf1943b"
+      "artifactSha256": "17073b649c3eef6c658cd32ee156c8855b0d6b97be513a46def24f6302551807"
     },
     {
       "platform": "windows",
       "scenario": "upgrade-from-1.1.5",
       "pass": true,
       "artifact": "windows-upgrade-from-1.1.5.json",
-      "artifactSha256": "6fbe4aa6a74f72d4d112d72bf59c3712fbd2383170d452fa5a09f18d07b78c31"
+      "artifactSha256": "d11ddbf140bef747054403beec99e3513ff865e60065b08bacf8208315c3dd12"
     },
     {
       "platform": "windows",
       "scenario": "first-agent-no-permission-prompt",
       "pass": true,
       "artifact": "windows-first-agent-no-permission-prompt.json",
-      "artifactSha256": "3d4109268a4b2836ee52096f627858142bf2a0d7e410218b50cd3e2822167deb"
+      "artifactSha256": "0bb5b8e98cf23dec85f0e1d09b05bdf9b81d8c312221a7ab86c0a70b5435bbab"
     },
     {
       "platform": "windows",
       "scenario": "starter-workspace-first-prompt",
       "pass": true,
       "artifact": "windows-starter-workspace.json",
-      "artifactSha256": "bda1b8ace8cae81f7d50cb0f40353c44b1ea967028f86993196fb6f677273504"
+      "artifactSha256": "79ed22709ae5f7c2712bfbc17482159962431c72b6421d48a6b3c101bbb5a9b3"
     },
     {
       "platform": "windows",
       "scenario": "first-answer-telemetry-no",
       "pass": true,
       "artifact": "windows-telemetry-no.json",
-      "artifactSha256": "f5b12d28dd5bb2c622ef2fb99c7b84b019816d583b0abcffce7810d0a3f6bf4f"
+      "artifactSha256": "dd0891587d741a86aed74de01b47b40f41f66970dedf283ca9050b37b964d688"
     },
     {
       "platform": "windows",
       "scenario": "update-badge",
       "pass": true,
       "artifact": "windows-update-badge.json",
-      "artifactSha256": "891918dfab6fd0ca8fbcae14cbe02b400c2fb54a0672714b2c8ba01b50217277"
+      "artifactSha256": "63d20ebcbf24b94c4fea7e40b8cfb837c44e38861a60717be13e2dbbdc868c90"
     },
     {
       "platform": "windows",
@@ -379,56 +379,56 @@
       "scenario": "automatic-browser-opening",
       "pass": true,
       "artifact": "macos-automatic-browser.json",
-      "artifactSha256": "930002070c37d9c2654582b2019bddc4082a1a27ae2ac54fb52e921755af0744"
+      "artifactSha256": "b80f2681aaa45a2f593318c6134c0f55aaea6a4602658a1395c2cb7990b0d8e0"
     },
     {
       "platform": "macos",
       "scenario": "doctor-fix",
       "pass": true,
       "artifact": "macos-doctor-fix.json",
-      "artifactSha256": "1e208c9c2aa2ac9fd30fd7c9254d9bad48c3ff3cd3545dc2b6119371a100958d"
+      "artifactSha256": "2acf8d0f3c19592ecef9604a31c230dc29a7b54229f1a1c34ac4c4728e7eedda"
     },
     {
       "platform": "macos",
       "scenario": "two-native-panes",
       "pass": true,
       "artifact": "macos-two-native-panes.json",
-      "artifactSha256": "4bcbf465d70cd321e635f104de76fdf15dda3b60b0212445633362c3c4bc5c35"
+      "artifactSha256": "cff35a3725514515b653bc8b035ffeb33dbf2324e26b5ff15d1dbf59c16d3f66"
     },
     {
       "platform": "macos",
       "scenario": "upgrade-from-1.1.5",
       "pass": true,
       "artifact": "macos-upgrade-from-1.1.5.json",
-      "artifactSha256": "46d84bce389ac6ef687986b932a48561c1aa62177c29315e39f40c47d76d4508"
+      "artifactSha256": "d437fc72a6f4c768915ed7c0427c4c4b008c04b6106d6539077b0008d12fdda1"
     },
     {
       "platform": "macos",
       "scenario": "first-agent-no-permission-prompt",
       "pass": true,
       "artifact": "macos-first-agent-no-permission-prompt.json",
-      "artifactSha256": "59cc8aa2cc98a54db9bb75459a1b8381f2b12ac636fd6d8550f275d176df1a1c"
+      "artifactSha256": "16b51515bfe0172e43fb1a154f2bc8c57a604b8bd4422c1023f5d1a9a310d150"
     },
     {
       "platform": "macos",
       "scenario": "starter-workspace-first-prompt",
       "pass": true,
       "artifact": "macos-starter-workspace.json",
-      "artifactSha256": "1528e44bad41b5dd3f44d8a191012da787efc786d4856ea4f4c97e34baf01c53"
+      "artifactSha256": "5c7ec634c14f6824a09fc275f89c227b5fa7236deee6d3c289f0dabd571a70ec"
     },
     {
       "platform": "macos",
       "scenario": "first-answer-telemetry-no",
       "pass": true,
       "artifact": "macos-telemetry-no.json",
-      "artifactSha256": "f2cbc609a6bcf78196d68bde843a2fb9249e4fdff9fab32a85dbeef6d59316f3"
+      "artifactSha256": "4c3ed47ece68fbefa67439f596f09652999b1bd6ba9e5aa36ece1fa37883cf79"
     },
     {
       "platform": "macos",
       "scenario": "update-badge",
       "pass": true,
       "artifact": "macos-update-badge.json",
-      "artifactSha256": "bcde1a21380af889705654fc645a86f1dcaf129a81c2a553cab07c14e9e08623"
+      "artifactSha256": "c09b5270e7246b1b0f95c74e75683ee64754c60f69068db21cbb6e6455b005f9"
     },
     {
       "platform": "macos",
@@ -441,10 +441,10 @@
       "platform": "windows",
       "scenario": "launcher-tests-windows",
       "pass": true,
-      "tests": 192,
+      "tests": 193,
       "fail": 0,
       "artifact": "windows-supplementary.json",
-      "artifactSha256": "67d0939a6473600a48d4165319e4e94df34b3d436b7848c87966753ac87d56ab"
+      "artifactSha256": "0fc4c4744cf5d6d8fb44244b7bd4d718be2f3fa3724fc399e8db0f3c3993aae2"
     },
     {
       "platform": "windows",
@@ -452,7 +452,7 @@
       "pass": true,
       "version": "2.1.301 (Claude Code)",
       "artifact": "windows-supplementary.json",
-      "artifactSha256": "67d0939a6473600a48d4165319e4e94df34b3d436b7848c87966753ac87d56ab"
+      "artifactSha256": "0fc4c4744cf5d6d8fb44244b7bd4d718be2f3fa3724fc399e8db0f3c3993aae2"
     },
     {
       "platform": "windows",
@@ -460,7 +460,7 @@
       "pass": true,
       "fixtureProfile": "medium",
       "artifact": "windows-supplementary.json",
-      "artifactSha256": "67d0939a6473600a48d4165319e4e94df34b3d436b7848c87966753ac87d56ab"
+      "artifactSha256": "0fc4c4744cf5d6d8fb44244b7bd4d718be2f3fa3724fc399e8db0f3c3993aae2"
     },
     {
       "platform": "all",
@@ -470,7 +470,7 @@
       "vmExercised": false,
       "note": "pane start not exercised on the public-host lab: no Codex sign-in (placeholder credential, no turn)",
       "artifact": "windows-supplementary.json",
-      "artifactSha256": "67d0939a6473600a48d4165319e4e94df34b3d436b7848c87966753ac87d56ab"
+      "artifactSha256": "0fc4c4744cf5d6d8fb44244b7bd4d718be2f3fa3724fc399e8db0f3c3993aae2"
     },
     {
       "platform": "all",
@@ -480,30 +480,104 @@
       "vmExercised": false,
       "note": "pane start not exercised on the public-host lab: no Codex sign-in (placeholder credential, no turn)",
       "artifact": "windows-supplementary.json",
-      "artifactSha256": "67d0939a6473600a48d4165319e4e94df34b3d436b7848c87966753ac87d56ab"
+      "artifactSha256": "0fc4c4744cf5d6d8fb44244b7bd4d718be2f3fa3724fc399e8db0f3c3993aae2"
+    },
+    {
+      "platform": "linux",
+      "scenario": "third-party-licences-in-images",
+      "pass": true,
+      "artifact": "linux-rc3-checks.json",
+      "artifactSha256": "bc49f904226356fe8dc6d91fe9dff84d94616498a611a0d2f569491222919054"
+    },
+    {
+      "platform": "linux",
+      "scenario": "opencode-after-cli-container-restart",
+      "pass": true,
+      "artifact": "linux-rc3-checks.json",
+      "artifactSha256": "bc49f904226356fe8dc6d91fe9dff84d94616498a611a0d2f569491222919054"
+    },
+    {
+      "platform": "windows",
+      "scenario": "third-party-licences-in-images",
+      "pass": true,
+      "artifact": "windows-rc3-checks.json",
+      "artifactSha256": "50a1f7dd84ede11f5dadfcceaf6a15162864f78196ab8a76eb597e8521e39298"
+    },
+    {
+      "platform": "windows",
+      "scenario": "opencode-after-cli-container-restart",
+      "pass": true,
+      "artifact": "windows-rc3-checks.json",
+      "artifactSha256": "50a1f7dd84ede11f5dadfcceaf6a15162864f78196ab8a76eb597e8521e39298"
+    },
+    {
+      "platform": "macos",
+      "scenario": "third-party-licences-in-images",
+      "pass": true,
+      "artifact": "macos-rc3-checks.json",
+      "artifactSha256": "2167cf3265b424188b04a6c73e8b83e35e49e8830fc1d6afbf622a1d1f006a8b"
+    },
+    {
+      "platform": "macos",
+      "scenario": "opencode-after-cli-container-restart",
+      "pass": true,
+      "artifact": "macos-rc3-checks.json",
+      "artifactSha256": "2167cf3265b424188b04a6c73e8b83e35e49e8830fc1d6afbf622a1d1f006a8b"
+    },
+    {
+      "platform": "linux",
+      "scenario": "restore-rollback-after-failed-database",
+      "pass": true,
+      "knownIssue": "restore-left-stopped",
+      "artifact": "linux-supplementary3-restore-rollback.json",
+      "artifactSha256": "8701c952aaa02be905f7148fc128a1b1ce2dfa9f39c3a85febaca5bc035bd1f7"
+    },
+    {
+      "platform": "linux",
+      "scenario": "backup-manifest-app-version",
+      "pass": true,
+      "artifact": "linux-supplementary3-restore-rollback.json",
+      "artifactSha256": "8701c952aaa02be905f7148fc128a1b1ce2dfa9f39c3a85febaca5bc035bd1f7"
     }
   ],
   "limitations": [
-    "Candidate: public build adbb7a2 (rc2), a sanitized export of SpaceApp stable 77d00f6895 (the 1.1.7 release-train candidate) with the 1.1.7 overlay commits: OpenCode 2 (@opencode/cli 2.0.32) as the first CLI, the MIT licence, integrity pins, the consistent backup, the Codex sessions mount and the review fixes listed in the 1.1.7 CHANGELOG. rc2 differs from rc1 (8ab12f2) only in OpenCode's own update check, which is off in the CLI image (OPENCODE_DISABLE_AUTOUPDATE=true in the CLI wrapper and the two OpenCode helpers): on rc1 OpenCode 2.0.32 opened an 'Update available' dialog over a new pane that took the first prompt (public-host).",
-    "Images tested by ID from the candidate archive (images-1.1.7.tar.gz sha256 757190809cc2f23571c4d6f6f433fe33a7a7d4e800373d8c35add64b4931ce8a): core sha256:df544d7778942d66127469f925af194d220301b87e040d5fd5f22c6b2e64fac3 and browser sha256:dd51214961ebca9350165585a32dd2f9b64895f075dce0655bf10306defc39fb were not rebuilt for rc2 (rc1's images; their only difference to an adbb7a2 build is the three OpenCode files under /app/deploy/docker, which only the CLI container runs); cli sha256:e04e9e6f8dd357447bcf1d0cde9b5228d4411f1d1631a99ed903ab22a9075ff7 differs from rc1's CLI image only in those three files and /usr/local/bin/spaceapp-cli-wrapper (file-by-file sha256 diff). The release workflow builds all three images from adbb7a2.",
+    "Candidate: public build 060d85a (rc3), a sanitized export of SpaceApp release/1.1.7-rc3 7619ef9523 (stable 77d00f6895, the 1.1.7 release-train candidate, plus the reviewed desktop sign-in fix and quality register lines) with the 1.1.7 overlay commits: OpenCode 2 (@opencode/cli 2.0.32) as the first CLI with its own update check off, the core without OpenCode (credential agent), the MIT licence, integrity pins, the consistent backup with a restore that puts everything back on failure, the Codex sessions mount and the fixes of the internal 1.1.7 review listed in the CHANGELOG.",
+    "Tested artifacts: launcher run-spaceapp-1.1.7.tgz sha256 b3dec1aa3630d6a2273e8300ab7cf5347d2e45d05daf5f5db8e48955614fd9fb; images by ID from the archive images-1.1.7.tar.gz sha256 d8d7f8490972355bbf72debb9776e85391d9cdcc8a06f1fde49e29d192dc1fa1: core sha256:e4fc11ce4c21286f97c45a05782b9205f6fda227537a10e11653b111d93333a9, cli sha256:f5b440eea96191f13a0b84e0654defc531586d9790c36431cb1262680b81827f, browser sha256:8d690a03bdcc4cc6f059753cff8e61fcc526f5f6096ab2b9506c174ebbb86359. The release workflow rebuilds the images from this source (IR117-C-F7).",
     "VM hosts are x86_64. ARM64 container validation remains a release workflow gate.",
     "Fresh installer timings use preloaded local candidate images; they exclude network image downloads.",
     "The 1.1.6 -> 1.1.7 update ran on each retained original installation, rolled back to 1.1.6 before each full session.",
     "Windows desktop commands ran as interactive scheduled tasks in an owned RDP session; this is not keystroke coverage of every wizard prompt.",
-    "No known exceptions. Every first-agent check and every Getting Started first prompt ran on OpenCode 2 with OpenCode Zen's free model opencode/big-pickle, from the lab's own address 192.0.2.10 with no proxy variables, and completed with real tool calls (read, write, shell, webfetch) and no permission prompt. macOS (vm_lab_o): the first attempt (02:03-02:08 UTC on 2026-10-21) submitted the task and OpenCode opened its session (ses_ea3c90544ffeEhLaqAo5s5Jo0F), but no answer arrived within the check's limit and no reason was recorded; the session resumed on the same candidate after a VM restart and the task completed (02:17-02:20 UTC). Both attempts are kept in the lab evidence (vm_lab_o-try1).",
-    "rc2 fix check on every system: the Getting Started pane and the first-agent pane were watched for 120-124 s after the composer was ready; OpenCode showed no update dialog and the first prompt reached the pane (the macOS first attempt recorded no watch).",
-    "The Zen exception code from the 1.1.7 candidate (scripts/release-evidence.mjs, label zen-refusal-1.1.7) is unused: this file names no known exception, so the release check verifies first-agent strictly on every platform. It stays in the 1.1.7 tree because removing it would change the tested candidate; the 1.1.8 export removes it.",
-    "Every result in this file was executed on candidate adbb7a2 (source 77d00f6895): Linux vm_lab_m, Windows vm_lab_n and macOS vm_lab_o main sessions and the small/medium/large profiles of all three. rc1 (8ab12f2) results are not counted.",
-    "Every AI check ran on OpenCode's free model through OpenCode Zen; no paid model and no lab key was used.",
-    "Codex on public installs: the start without Codex's own update menu and the turn state in the room monitor are covered by the candidate's unit tests (codex-public-update-prompt, codex-home-public-install, codex-sessions-mount); pane start not exercised on the public-host lab: no Codex sign-in (placeholder credential, no turn). public-host's backup/restore with Temporal ran on a medium-profile fixture (the small profile has no Temporal): writers paused, temporal and temporal_visibility dumps and the CLI settings in the backup, marker and settings back after restore.",
+    "No known exceptions. Every first-agent check ran on OpenCode 2 with an OpenCode Zen free model from the lab's own address 192.0.2.10 with no proxy variables, and completed with real tool calls and no permission prompt. On Linux the free-model check's Big Pickle attempt ended with a transport error (socket closed) and the first-run picker's fallback opencode/deepseek-v4.1-flash-free answered with a read tool call; the first-agent task itself completed on opencode/big-pickle.",
+    "Known issue, accepted for 1.1.7 (Nous 2026-10-21 on report 4713, fixed in 1.1.8): after a failed restore every database and file is put back, but SpaceApp is left stopped and the launcher prints no hint; `spaceapp up` brings it back with its own data (restore-left-stopped, public-host rc3 supplementary).",
+    "The Zen exception code in scripts/release-evidence.mjs (label zen-refusal-1.1.7) is unused: this file names no known exception, so the release check verifies first-agent strictly on every platform; the 1.1.8 export removes it.",
+    "Every result in this file was executed on candidate 060d85a (source 7619ef9523): Linux vm_lab_m, Windows vm_lab_n and macOS vm_lab_o main sessions and the small/medium/large profiles of all three. Results of rc1 (8ab12f2) and rc2 (adbb7a2) are not counted.",
+    "Every AI check ran on OpenCode's free models through OpenCode Zen; no paid model and no lab key was used.",
     "Install telemetry Yes ran on Linux only, on a separate owned fixture purged afterwards; Telemetry No on all three systems: no install id, no marker, and no lab event at the collector over each No fixture's life.",
-    "Profiles ran one VM boot per sequence under the 20 GiB host memory floor (large profiles on 16 GiB VMs, started only with at least 30 GiB available on the host); every runner was reverted to 8 GiB/4 CPU.",
+    "Profiles ran one VM boot per sequence under the 20 GiB host memory floor; every runner was reverted to 8 GiB/4 CPU.",
     "Automatic browser opening was evidenced on Linux (lab Chrome CDP page list right after the install) and macOS (console capture); Windows ran the install with open=yes in the signed-in desktop, but no desktop capture was taken.",
     "Update badge: a 1.1.7 candidate is never older than the GitHub latest release, so on the owned fixture only spaceapp-core was recreated reporting SPACE_APP_VERSION=1.1.5 (same image and data) against the real GitHub latest 1.1.6; it was then restored and the real 1.1.7 showed no badge.",
-    "The public suite's SQLite worker tests need Python 3.12 or newer (sqlite-worker.py uses an f-string with a backslash); they pass on GitHub's ubuntu-latest runners and fail in a Debian bookworm container (Python 3.11). The spaceapp-core image has no python3, so the SQLite Databases worker cannot run in public installations (1.1.7).",
-    "Observed on rc1 (public-host, Windows), not a release finding: after a VM reboot and spaceapp up, the core logged Postgres connection timeouts for about 15 s, then recovered by itself. The start order and the database settings are unchanged since 1.1.6; a readiness query before serving is a 1.1.8 task.",
-    "Deferred to 1.1.8: provenance of public-only files (INT5-C-F9), per-provider lockfiles (INT5-C-F14); the first-run picker logs no failure reason per model.",
+    "Codex on public installs: the start without Codex's own update menu and the turn state in the room monitor are covered by the candidate's unit tests (codex-public-update-prompt, codex-home-public-install, codex-sessions-mount); pane start not exercised on the public-host lab: no Codex sign-in (placeholder credential, no turn). public-host's backup/restore with Temporal ran on a medium-profile fixture (the small profile has no Temporal).",
+    "The public suite's SQLite worker tests need Python 3.12 or newer; the spaceapp-core image has no python3, so the SQLite Databases worker cannot run in public installations (1.1.7).",
+    "Open limitations recorded in docs/quality/KNOWN_LIMITATIONS.md: cross-version restore after a release that adds referencing tables (IR117-C-F6) and evidence bound to the source rather than the shipped image bytes (IR117-C-F7).",
     "npm next publication, environment approval and latest promotion have not yet completed."
+  ],
+  "testedArtifacts": {
+    "launcherTgzSha256": "b3dec1aa3630d6a2273e8300ab7cf5347d2e45d05daf5f5db8e48955614fd9fb",
+    "imagesArchiveSha256": "d8d7f8490972355bbf72debb9776e85391d9cdcc8a06f1fde49e29d192dc1fa1",
+    "images": {
+      "core": "sha256:e4fc11ce4c21286f97c45a05782b9205f6fda227537a10e11653b111d93333a9",
+      "cli": "sha256:f5b440eea96191f13a0b84e0654defc531586d9790c36431cb1262680b81827f",
+      "browser": "sha256:8d690a03bdcc4cc6f059753cff8e61fcc526f5f6096ab2b9506c174ebbb86359"
+    }
+  },
+  "knownIssues": [
+    {
+      "id": "restore-left-stopped",
+      "summary": "After a failed restore every database and file is put back, but SpaceApp is left stopped and the launcher prints no spaceapp up hint; spaceapp up brings it back with its own data.",
+      "decision": "Accepted for 1.1.7 (Nous 2026-10-21, report 4713); fixed in 1.1.8 (task:EsQBDb-PoqXx)",
+      "platform": "linux",
+      "evidence": "linux-supplementary3-restore-rollback.json"
+    }
   ],
   "knownExceptions": []
 }
