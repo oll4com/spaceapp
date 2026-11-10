@@ -33,3 +33,12 @@ f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/gateway/tests/fixtures/headroo
 f23dbd0233943cb2311b8ccd477f0ecddf57540b:agent-skills/space-hyperframes/media-use/scripts/lib/telemetry.mjs:generic-api-key:12
 # Fake MCP token of the claude-agent test (feat/public-nous-1.2); later commits mark the line gitleaks:allow (CORE-002).
 90e4b5a2c4dbf4b5840800e02065bb851594cb17:scripts/tests/claude-agent.test.mjs:generic-api-key:11
+# 1.2.0 Security (run 42879854034, commit 1a2d8e72), reviewed 10/11/2026: Vault key handles (vault_key:<id>), opaque ids, not credentials.
+5eefba9f91a89bd87de52b9b06df6cef267fa916:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:25
+5eefba9f91a89bd87de52b9b06df6cef267fa916:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:28
+5eefba9f91a89bd87de52b9b06df6cef267fa916:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:31
+5eefba9f91a89bd87de52b9b06df6cef267fa916:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:36
+5eefba9f91a89bd87de52b9b06df6cef267fa916:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:41
+5eefba9f91a89bd87de52b9b06df6cef267fa916:packages/gateway/src/providers/make/make-relay.ts:generic-api-key:30
+5eefba9f91a89bd87de52b9b06df6cef267fa916:scripts/space-app-studio-build.mjs:generic-api-key:43
+5eefba9f91a89bd87de52b9b06df6cef267fa916:scripts/space-app-studio-build.mjs:generic-api-key:48
