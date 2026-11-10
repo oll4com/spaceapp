@@ -9248,8 +9248,8 @@
     {
       "path": "apps/api/src/browser-sessions.ts",
       "sourceObjectId": "3d84909bdc49997e09849c3cc00bbf00678c5439",
-      "sha256": "c3de3a9ee7b80d3d60436be9ccb47b99172a0876ee103dadb1be9a913698dee5",
-      "size": 213273
+      "sha256": "cc690f8fa7ad1072a3d878e4e19db4bb82d26fd782d7697164f9c7fb792ae6a3",
+      "size": 213520
     },
     {
       "path": "apps/api/src/browser-stream-host-watch.ts",
