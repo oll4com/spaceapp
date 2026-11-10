@@ -1,0 +1,35 @@
+# Exact gitleaks fingerprints (commit:file:rule:line) of historical findings reviewed one by one on 29/10/2026:
+# test fixtures, fake tokens, hashes, an RFC sample nonce and a public OAuth client id. No path or folder is allowlisted;
+# a new finding anywhere still fails the scan. The review table is kept with the release records (findings.md).
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/api/tests/cli-auth-transfer.test.ts:generic-api-key:179
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/api/tests/cli-auth-transfer.test.ts:generic-api-key:187
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/api/tests/nous-public.test.ts:generic-api-key:55
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/api/tests/nous-public.test.ts:generic-api-key:58
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/api/tests/nous-public.test.ts:generic-api-key:62
+8aeef60e4f32092b6798c5fa9ce4ab60dcd16d14:apps/worker/tests/nous-turn.test.ts:generic-api-key:11
+36429e19ef3aab0cb17674a6e92df4ad13baa7bd:apps/api/tests/log-redaction.test.ts:generic-api-key:38
+36429e19ef3aab0cb17674a6e92df4ad13baa7bd:apps/worker/tests/nous-turn.test.ts:generic-api-key:11
+806054319cf4cadf0eb2f6109fb73fc9ec8f81e6:apps/worker/tests/nous-turn.test.ts:generic-api-key:11
+59d242464515b19375b8fce4a9efbdcdff939fc6:apps/api/tests/cors-origin-guard.test.ts:generic-api-key:65
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/api/tests/codex-reset-credits.test.ts:generic-api-key:14
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/api/tests/google-autoclaim.test.ts:generic-api-key:6
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/api/tests/google-oauth-security.test.ts:generic-api-key:9
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/api/tests/request-correlation.test.ts:generic-api-key:11
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/web/tests/demo-setup.test.ts:generic-api-key:11
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/web/tests/demo-store.test.ts:generic-api-key:229
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:apps/web/tests/space-gateway-dialog.test.tsx:generic-api-key:51
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:docs/quality/pause-checkpoint-2026-10-03.md:generic-api-key:61
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/contracts/tests/admin-operations.test.ts:generic-api-key:99
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/contracts/tests/toolbar-system-actions.test.ts:generic-api-key:66
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/db/tests/telegram-persistence.test.ts:generic-api-key:123
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/db/tests/telegram-persistence.test.ts:generic-api-key:155
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/gateway/tests/fixtures/headroom-parity/diff_compressor/0cf5e189bd42fab1.json:generic-api-key:15
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/gateway/tests/fixtures/headroom-parity/diff_compressor/ea99ab1ea7449acf.json:generic-api-key:15
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/gateway/tests/fixtures/headroom-parity/diff_compressor/d4ed44a6fc667358.json:generic-api-key:15
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:packages/gateway/tests/fixtures/headroom-parity/log_compressor/3bc015edc0a36387.json:generic-api-key:19
+2e244794a1973f33a184090360f77cfd048b10f9:packages/gateway/src/providers/claude/oauth.ts:generic-api-key:7
+53cea7884d9e4689f0db62e66a9d2dd01b1cbfa8:apps/web/tests/owner-setup.test.tsx:generic-api-key:224
+# PostHog project key: public write-only ingestion key, removed from tree in ac5a75e35c (SpaceApp source; leaves the public tree with the 1.2.0 export).
+f23dbd0233943cb2311b8ccd477f0ecddf57540b:agent-skills/space-hyperframes/media-use/scripts/lib/telemetry.mjs:generic-api-key:12
+# Fake MCP token of the claude-agent test (feat/public-nous-1.2); later commits mark the line gitleaks:allow (CORE-002).
+90e4b5a2c4dbf4b5840800e02065bb851594cb17:scripts/tests/claude-agent.test.mjs:generic-api-key:11
