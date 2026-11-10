@@ -25136,8 +25136,8 @@
     {
       "path": "apps/web/tests/responsive-shell.test.tsx",
       "sourceObjectId": "27a1b385a24b02d695a7977e9f79887b1303992e",
-      "sha256": "5f521e1a929031051efa84c399002db976b9b63c786703d931fb9172d8478ef5",
-      "size": 281248
+      "sha256": "a52fa9f56f5e8bb899ee0a5344f1d15361de693f9ae41916b8fe9e25b3568429",
+      "size": 281522
     },
     {
       "path": "apps/web/tests/room-agent-attention.test.tsx",
