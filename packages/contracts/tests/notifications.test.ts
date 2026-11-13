@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  NOTIFICATION_BODY_MORE,
+  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
+  resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
+} from "../src/index.js";
+
+describe("Space notifications contracts", () => {
+  it("keeps a long card body's start and says the rest is in its source, instead of a silent cut (1/11, plan xCBrZwhCTzmC step 4)", () => {
+    const raise = (body?: string) => notificationRaiseInputSchema.parse({ ownerUserId: "user:a", source: "MAIL_COPILOT", kind: "NEEDS_USER", title: "t", ...(body === undefined ? {} : { body }) });
+    const long = raise("y".repeat(3000)).body;
+    expect(long).toHaveLength(2000);
+    expect(long.endsWith(NOTIFICATION_BODY_MORE)).toBe(true);
+    expect(raise("short").body).toBe("short");
+    expect(raise().body).toBe("");
+    const title = notificationRaiseInputSchema.parse({ ownerUserId: "user:a", source: "NOUS", kind: "MORNING_BATCH", title: "x".repeat(250) }).title;
+    expect(title).toHaveLength(200);
+    expect(title.endsWith("…")).toBe(true);
+  });
+  // Needs you (operator request 2026-10-24): the one classifier of what brings the operator to a pane.
+  it("names the notifications that need the operator at their pane: hands, questions, reviews and waiting CLI prompts, never INFO or without a pane", () => {
+    const at = (source: NotificationSource, kind: string, severity: "INFO" | "ATTENTION" | "URGENT" = "ATTENTION", pane: string | null = "pane:1") =>
+      needsYou({ source, kind, severity, paneId: pane, roomId: pane ? "room:1" : null });
+    const yes: Array<[NotificationSource, string]> = [["AGENT", "NEEDS_YOU"], ["NOUS", "NEEDS_HANDS"], ["BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED"], ["JOB_COPILOT", "HANDOFF_REQUESTED"],
+      ["JOB_COPILOT", "QUESTION"], ["JOB_COPILOT", "REVIEW_REQUESTED"], ["MAIL_COPILOT", "NEEDS_USER"], ["MARKETING_COPILOT", "RULE_PROPOSED"], ["MARKETING_COPILOT", "CAMPAIGN_PROPOSED"],
+      ["FREELANCE_COPILOT", "CLIENT_READY"], ["MAIL_COPILOT", "CAMPAIGN_REVIEW"], ["ROOM_AGENT", "WAITING"], ["ROOM_AGENT", "QUESTION"], ["ROOM_AGENT", "SIGN_IN"], ["ROOM_AGENT", "USAGE_LIMIT"], ["ROOM_AGENT", "STUCK"],
+      ["ROOM_AGENT", "OVERLAP"], ["DESIGN", "DESIGN_APPROVAL"], ["VIDEO", "VIDEO_QUESTION"], ["APP_STUDIO", "APP_STUDIO_QUESTION"], ["SECURITY_COPILOT", "SECURITY_REVIEW"],
+      ["MONITORING_COPILOT", "MONITORING_QUESTION"], ["MONITORING_COPILOT", "MONITORING_REVIEW"]];
+    for (const [source, kind] of yes) expect(at(source, kind), `${source} ${kind}`).toBe(true);
+    const no: Array<[NotificationSource, string]> = [["MARKETING_COPILOT", "PUBLISH_FAILED"], ["MARKETING_COPILOT", "POSTS_DUE"], ["FREELANCE_COPILOT", "WORK_WAITING"], ["DESIGN", "DESIGN_READY"],
+      ["DESIGN", "DESIGN_FAILED"], ["VIDEO", "VIDEO_DOWNLOADED"], ["MAIL_COPILOT", "MAIL_RECEIVED"], ["NOUS", "DECISION_OPEN"], ["ROOM_AGENT", "FINISHED"], ["SECURITY_COPILOT", "SECURITY_FINDING"],
+      ["MONITORING_COPILOT", "MONITORING_ALERT"], ["MONITORING_COPILOT", "MONITORING_GUARDIAN"], ["MONITORING_COPILOT", "COLLECTOR_UNREACHABLE"]];
+    for (const [source, kind] of no) expect(at(source, kind), `${source} ${kind}`).toBe(false);
+    expect(at("JOB_COPILOT", "QUESTION", "INFO")).toBe(false);
+    expect(at("JOB_COPILOT", "QUESTION", "ATTENTION", null)).toBe(false);
+    expect(at("SECURITY_COPILOT", "SECURITY_REVIEW", "URGENT")).toBe(true);
+    // A CLI's explicit needs-you is a hand request: at once in the app, held only for the operator's night.
+    expect(needsOperatorHands("AGENT", "NEEDS_YOU")).toBe(true);
+  });
+
+  it("parses a notification record, a raise input with defaults, and the ids-only stream payload", () => {
+    const record = spaceNotificationSchema.parse({ id: "notification:abc123def456", ownerUserId: "user:1", roomId: "room:1", paneId: null, source: "MAIL_COPILOT", kind: "MAIL_RECEIVED",
+      severity: "INFO", title: "Anna", body: "Invoice", link: { roomId: "room:1", target: "thread:me@gmail.com:t1" }, dedupeKey: "mail:me@gmail.com:m1", status: "OPEN", payload: {},
+      createdAt: "2026-10-13T10:00:00.000Z", updatedAt: "2026-10-13T10:00:00.000Z", readAt: null, ackedAt: null, resolvedAt: null });
+    expect(record.link.target).toBe("thread:me@gmail.com:t1");
+    expect(notificationRaiseInputSchema.parse({ ownerUserId: "user:1", source: "SYSTEM", kind: "TEST", title: "  Hello " })).toEqual({
+      ownerUserId: "user:1", roomId: null, paneId: null, source: "SYSTEM", kind: "TEST", severity: "INFO", title: "Hello", body: "", link: {}, dedupeKey: null, payload: {}, telegram: null
+    });
+    expect(notificationStreamPayloadSchema.safeParse({ notificationId: record.id, ownerUserId: "user:1", source: "MAIL_COPILOT", kind: "MAIL_RECEIVED", severity: "INFO", status: "OPEN", roomId: "room:1", paneId: null, title: "leak" }).success).toBe(false);
+    expect(spaceNotificationSchema.safeParse({ ...record, source: "SLACK" }).success).toBe(false);
+  });
+
+  it("defaults every channel on, lets a source turn its own down, and lives in the user settings", () => {
+    expect(defaultNotificationSettings.channels).toEqual({ inApp: true, toast: true, sound: true, desktop: true, telegram: true, push: true });
+    const settings = notificationSettingsSchema.parse({ channels: { desktop: false }, perSource: { MAIL_COPILOT: { telegram: false }, SYSTEM: { desktop: true } } });
+    expect(notificationChannelEnabled(settings, "MAIL_COPILOT", "telegram")).toBe(false);
+    expect(notificationChannelEnabled(settings, "JOB_COPILOT", "telegram")).toBe(true);
+    expect(notificationChannelEnabled(settings, "JOB_COPILOT", "desktop")).toBe(false);
+    expect(notificationChannelEnabled(settings, "SYSTEM", "desktop")).toBe(true);
+    expect(resolveNotificationSettings(null)).toEqual(defaultNotificationSettings);
+    expect(userSettingsSchema.parse({ notifications: { channels: { sound: false } } }).notifications?.channels.sound).toBe(false);
+    expect(updateUserSettingsInputSchema.parse({ notifications: null }).notifications).toBeNull();
+  });
+
+  // Needs you as questions (plan clipboard:5AQvaoSR-IZa): one question, its options with the recommended one, and where the answer goes.
+  it("reads a needs-you record's question, options and answer route, and falls back to the body's first line through Nous", () => {
+    const ask = { question: "Which account?", options: ["Main", "Work"], recommended: "Work", answer: { kind: "PANE" as const } };
+    expect(needsYouAskSchema.parse(ask)).toEqual(ask);
+    expect(needsYouAskSchema.safeParse({ ...ask, recommended: "Other" }).success).toBe(false);
+    expect(needsYouAskSchema.safeParse({ ...ask, options: ["1", "2", "3", "4", "5", "6", "7"] }).success).toBe(false);
+    expect(needsYouAskSchema.safeParse({ question: "x".repeat(301), answer: { kind: "ACK" } }).success).toBe(false);
+    expect(needsYouAsk({ title: "Andy needs you", body: "Pick one", payload: { ask } })).toEqual(ask);
+    expect(needsYouAsk({ title: "Andy needs you", body: "\nSign in to GitHub\nNeeds: a code", payload: { ask: { question: "" } } }))
+      .toEqual({ question: "Sign in to GitHub", answer: { kind: "NOUS" } });
+    expect(needsYouAsk({ title: "Andy needs you", body: "", payload: {} }).question).toBe("Andy needs you");
+    expect(notificationAnswerInputSchema.safeParse({}).success).toBe(false);
+    expect(notificationAnswerInputSchema.parse({ option: "Work" })).toEqual({ option: "Work" });
+  });
+});
+
+describe("needsYouAskRisk (Nous Pro security review P1-2)", () => {
+  const record = (source: string, ask: Record<string, unknown> | undefined) => ({ source, title: "T", body: "B", payload: ask ? { ask } : {} }) as Parameters<typeof needsYouAskRisk>[0];
+  const ask = (kind: string, extra: Record<string, unknown> = {}) => ({ question: "Q?", answer: { kind }, ...extra });
+  it("takes the producer's risk, else NONE for acknowledgements, Nous, panes and copilot questions, and a decision's by its copilot", () => {
+    expect(needsYouAskRisk(record("MAIL_COPILOT", ask("COPILOT_DECISION", { risk: "NONE" })))).toBe("NONE");
+    for (const kind of ["ACK", "NOUS", "PANE", "COPILOT_QUESTION"]) expect(needsYouAskRisk(record("AGENT", ask(kind)))).toBe("NONE");
+    expect(needsYouAskRisk(record("AGENT", undefined))).toBe("NONE");
+    expect(needsYouAskRisk(record("MAIL_COPILOT", ask("COPILOT_DECISION")))).toBe("EXTERNAL");
+    expect(needsYouAskRisk(record("MAIL_COPILOT", ask("MAIL_FIX")))).toBe("EXTERNAL");
+    expect(needsYouAskRisk(record("SECURITY_COPILOT", ask("COPILOT_DECISION")))).toBe("DESTRUCTIVE");
+    expect(needsYouAskRisk(record("MONITORING_COPILOT", ask("COPILOT_DECISION")))).toBe("DESTRUCTIVE");
+  });
+
+  it("needsYouMail names the mail a card is about: its target, its Mail review decision, or a review its items or words name (operator 12/11 23:19 BKK)", () => {
+    const at = (target: string | null, payload: Record<string, unknown> = {}, body = "") => needsYouMail({ body, payload, link: target ? { target } : null });
+    expect(at("thread:me@x.com:1a1d07d30f3b989e")).toEqual({ reviewId: null, account: "me@x.com", threadId: "1a1d07d30f3b989e", target: "thread:me@x.com:1a1d07d30f3b989e" });
+    // A review card targets its thread; its review id comes from its decision, and Go opens the review.
+    expect(at("thread:me@x.com:abc", { ask: { answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:exampleRev16" } } }))
+      .toEqual({ reviewId: "mailrev:exampleRev16", account: "me@x.com", threadId: "abc", target: "review:mailrev:exampleRev16" });
+    expect(at(null, { items: [{ ref: "mailrev:exampleRev16", text: "Send it?" }] })?.target).toBe("review:mailrev:exampleRev16");
+    expect(at(null, {}, "• Send the reply? (review mailrev:exampleRev16)")?.target).toBe("review:mailrev:exampleRev16");
+    expect(at("review:mailrev:exampleRev16")?.reviewId).toBe("mailrev:exampleRev16");
+    expect(at("tab:page-google", {}, "No mail here")).toBeNull();
+    expect(at(null, { ask: { answer: { kind: "COPILOT_DECISION", copilot: "SECURITY", item: "REVIEW", itemId: "x" } } })).toBeNull();
+  });
+});
