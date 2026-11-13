@@ -46,6 +46,9 @@ install -d -o spaceapp -g spaceapp -m 0700 \
   /run/spaceapp \
   /run/spaceapp-cli
 
+# run-spaceapp mounts the secrets 0644 (other containers read them as their own users): only root and the spaceapp group
+# may enter the folder, so the web proxy (spaceapp-web) reads none of them (SEC-014).
+install -d -o root -g spaceapp -m 0750 /run/secrets
 install -o spaceapp -g spaceapp -m 0400 \
   "$SPACE_DATABASE_URL_SOURCE_FILE" \
   "$SPACE_DATABASE_URL_FILE"
@@ -96,4 +99,5 @@ SPACE_SESSION_SECRET="$(cat "$SPACE_SESSION_SECRET_FILE")"
 # The api signs the panes' bridge tokens with it; the worker and the web proxy never get it (core-supervisor.mjs).
 export SPACE_AGENT_TOKEN_SECRET
 SPACE_AGENT_TOKEN_SECRET="$(cat "$SPACE_AGENT_TOKEN_SECRET_FILE")"
-exec gosu spaceapp node deploy/docker/core-supervisor.mjs
+# The supervisor stays root only to start each service under its own user (gosu in core-supervisor.mjs, SEC-014).
+exec node deploy/docker/core-supervisor.mjs

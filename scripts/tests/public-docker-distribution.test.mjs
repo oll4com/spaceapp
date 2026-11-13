@@ -210,6 +210,9 @@ test("container entrypoints load secrets and keep CLI root only for explicit hos
   assert.match(core, /install -o spaceapp -g spaceapp -m 0400/);
   assert.match(core, /export SPACE_SETUP_TOKEN_FILE/);
   assert.match(core, /gosu spaceapp/);
+  // SEC-014: the 0644 container secrets sit in a folder only root and the spaceapp group enter; the supervisor drops users.
+  assert.match(core, /install -d -o root -g spaceapp -m 0750 \/run\/secrets\n/);
+  assert.match(core, /\nexec node deploy\/docker\/core-supervisor\.mjs\n/);
   assert.match(
     cli,
     /if \[ "\$\{SPACEAPP_CLI_HOST_ROOT_ACCESS:-false\}" = "true" \]; then\s+exec gosu root:spaceapp node packages\/cli-host\/dist\/main\.js\s+fi/
@@ -373,7 +376,17 @@ test("runtime images carry no TypeScript compiler (TypeScript 7's Go binary brou
   assert.match(build, /npm prune --omit=dev\s+&& rm -rf node_modules\/typescript node_modules\/@typescript\s/);
 });
 
-test("core supervisor starts the web proxy without Space credentials and the api with them (INT5-C-F5)", async () => {
+// Stand-in for the image's gosu: names the user it was asked for, then runs the service as the caller.
+async function standInGosu(dir) {
+  const { chmod, mkdir } = await import("node:fs/promises");
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "gosu"), '#!/bin/sh\nexport GOSU_USER="$1"\nshift\nexec "$@"\n');
+  await chmod(join(dir, "bin", "gosu"), 0o755);
+}
+
+test("core supervisor starts the web proxy as spaceapp-web without Space credentials and the api as spaceapp with them (INT5-C-F5, SEC-014)", async () => {
+  const core = (await readFile(join(root, "Dockerfile"), "utf8")).split(/^(?=FROM )/m).find((stage) => / AS core$/m.test(stage));
+  assert.match(core, /groupadd --gid 10002 spaceapp-web\s.*useradd --uid 10002 --gid 10002 /s);
   // The image's policy module: packages/runtime builds it into dist (export from Space dev after 6b0a6cebe9).
   assert.match(await readFile(join(root, "packages", "runtime", "src", "child-process-env.ts"), "utf8"), /export function childProcessEnv\(/);
   const dir = await mkdtemp(join(tmpdir(), "spaceapp-supervisor-"));
@@ -387,8 +400,9 @@ test("core supervisor starts the web proxy without Space credentials and the api
     await mkdir(join(dir, "packages", "runtime", "dist"), { recursive: true });
     await writeFile(join(dir, "packages", "runtime", "dist", "child-process-env.js"),
       'export const childProcessEnv = () => ({ PATH: process.env.PATH, FILTERED: "1" });\n');
+    await standInGosu(dir);
     const service = (name) => `import { writeFileSync } from "node:fs";\n` +
-      `writeFileSync(${JSON.stringify(join(dir, `${name}.json`))}, JSON.stringify({ secret: process.env.SPACE_SESSION_SECRET ?? null, filtered: process.env.FILTERED ?? null }));\n` +
+      `writeFileSync(${JSON.stringify(join(dir, `${name}.json`))}, JSON.stringify({ user: process.env.GOSU_USER ?? null, secret: process.env.SPACE_SESSION_SECRET ?? null, filtered: process.env.FILTERED ?? null }));\n` +
       "setInterval(() => {}, 1000);\n";
     for (const [name, path] of [["api", "apps/api/dist/server.js"], ["web", "apps/web/server.mjs"]]) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
@@ -397,7 +411,7 @@ test("core supervisor starts the web proxy without Space credentials and the api
     await writeFile(join(dir, "package.json"), '{ "type": "module" }\n');
     const supervisor = spawn(process.execPath, ["deploy/docker/core-supervisor.mjs"], {
       cwd: dir, stdio: "ignore",
-      env: { PATH: process.env.PATH, SPACE_SESSION_SECRET: "fixture-session-secret", SPACEAPP_WORKFLOWS_ENABLED: "false" }
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, SPACE_SESSION_SECRET: "fixture-session-secret", SPACEAPP_WORKFLOWS_ENABLED: "false" }
     });
     const exited = new Promise((done) => supervisor.once("exit", done));
     const read = async (name) => JSON.parse(await readFile(join(dir, `${name}.json`), "utf8"));
@@ -407,8 +421,8 @@ test("core supervisor starts the web proxy without Space credentials and the api
     }
     supervisor.kill("SIGTERM");
     assert.equal(await exited, 0);
-    assert.deepEqual(await read("api"), { secret: "fixture-session-secret", filtered: null });
-    assert.deepEqual(await read("web"), { secret: null, filtered: "1" });
+    assert.deepEqual(await read("api"), { user: "spaceapp", secret: "fixture-session-secret", filtered: null });
+    assert.deepEqual(await read("web"), { user: "spaceapp-web", secret: null, filtered: "1" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -466,6 +480,7 @@ test("core supervisor gives the worker the database URL without the session secr
     await mkdir(join(dir, "packages", "runtime", "dist"), { recursive: true });
     await writeFile(join(dir, "packages", "runtime", "dist", "child-process-env.js"), "export const childProcessEnv = () => ({ PATH: process.env.PATH });\n");
     const services = [["api", "apps/api/dist/server.js"], ["worker", "apps/worker/dist/worker.js"], ["web", "apps/web/server.mjs"]];
+    await standInGosu(dir);
     for (const [name, path] of services) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await writeFile(join(dir, path), `import { writeFileSync } from "node:fs";\n` +
@@ -475,7 +490,7 @@ test("core supervisor gives the worker the database URL without the session secr
     await writeFile(join(dir, "package.json"), '{ "type": "module" }\n');
     const supervisor = spawn(process.execPath, ["deploy/docker/core-supervisor.mjs"], {
       cwd: dir, stdio: "ignore",
-      env: { PATH: process.env.PATH, SPACE_DATABASE_URL: "postgres://fixture", SPACE_SESSION_SECRET: "fixture-session-secret", SPACE_AGENT_TOKEN_SECRET: "fixture-agent-secret" }
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, SPACE_DATABASE_URL: "postgres://fixture", SPACE_SESSION_SECRET: "fixture-session-secret", SPACE_AGENT_TOKEN_SECRET: "fixture-agent-secret" }
     });
     const exited = new Promise((done) => supervisor.once("exit", done));
     const read = async (name) => JSON.parse(await readFile(join(dir, `${name}.json`), "utf8"));
