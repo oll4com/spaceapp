@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "95d52f3f256b4d5a5c20086f94bb64b14962afb0",
   "fileCount": 5996,
-  "transformations": 868,
+  "transformations": 866,
   "files": [
     {
       "path": ".github/funding.json",
@@ -9548,8 +9548,8 @@
     {
       "path": "apps/api/src/browser-sessions.ts",
       "sourceObjectId": "d57f111ef232b9d072ae5f16887d2d02752df53b",
-      "sha256": "c0f98e4ea937ca52f6d9a61e6e147a59388108293497e50a1b89f0ee67eb9bf9",
-      "size": 238850
+      "sha256": "1633e2324842ff4d0b15b94086d4eaa3cc95fe19da0d3fcda5dbc5ed5ca8c48a",
+      "size": 238851
     },
     {
       "path": "apps/api/src/browser-slider-captcha.ts",
@@ -14132,8 +14132,8 @@
     {
       "path": "apps/api/tests/browser-sessions.test.ts",
       "sourceObjectId": "47319f99a8c265fb412db7070b17d767068a6584",
-      "sha256": "77441723a14665d60fcbd6939dda731eac974252844b99e5d5263bb9653692d5",
-      "size": 62435
+      "sha256": "8fc9d4fe5d1d3cab4de81500dc3a242350bcd82b17f580261b65b74ef8880a3a",
+      "size": 62437
     },
     {
       "path": "apps/api/tests/browser-slider-captcha.test.ts",
