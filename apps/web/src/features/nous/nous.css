@@ -1,0 +1,1326 @@
+/* Nous dock on the shared dock kit: colors come from the --dock-* tokens, so every theme follows. */
+
+.dock-panel.nous-dock {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dock-gap, 0.6rem);
+  overflow: hidden;
+}
+
+.nous-dock > * { flex: 0 0 auto; }
+
+.nous-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem 0;
+}
+/* Each hero line stays one line in a narrow dock (it wrapped word by word next to the brain and the switch). */
+.nous-hero-text { min-width: 0; }
+.nous-hero-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.nous-hero-side { display: grid; justify-items: end; gap: 0.4rem; }
+.nous-hero-actions { display: flex; gap: 0.3rem; }
+
+/* The views as a segmented bar of icon tabs (operator request 2026-10-27: seven names took four rows of a narrow dock), the chosen view's name from
+   21rem, every name in one row from 45rem. Icon tabs never shrink below 2.25rem: a dock too narrow for one row wraps to a second (operator 31/10:
+   twelve tabs were cut off and scrolled in a 410 px dock). A tab keeps its name as its accessible name and tooltip; while its name is hidden its
+   count is a corner badge. Three classes deep: the room theme restyles every button. */
+.nous-dock > .nous-toolbar { padding-inline: 0.5rem; container-type: inline-size; }
+.nous-toolbar .nous-views { flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-surface); }
+.nous-toolbar .nous-views .dock-kit-chip {
+  position: relative; flex: 1 0 2.25rem; min-width: 2.25rem; max-width: 3.5rem; min-height: 0; height: 1.9rem; justify-content: center; gap: 0.3rem;
+  padding: 0 0.3rem; border: 0; border-radius: var(--dock-radius-sm); background: transparent; color: var(--dock-muted); font-size: 0.72rem;
+}
+.nous-toolbar .nous-views .dock-kit-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--dock-text) 7%, transparent); color: var(--dock-text); }
+.nous-toolbar .nous-views .dock-kit-chip[aria-pressed="true"],
+.nous-toolbar .nous-views .dock-kit-chip[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--dock-accent-soft); color: var(--dock-accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 40%, transparent);
+}
+.nous-toolbar .nous-views .dock-kit-chip-icon { width: 1rem; height: 1rem; }
+.nous-toolbar .nous-views .dock-kit-chip-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.nous-toolbar .nous-views .dock-kit-chip-count {
+  /* At the centred icon's top-right corner, whatever the tab's width; a longer count grows over the icon, never past the tab's edge. */
+  position: absolute; top: 1px; right: max(1px, calc(50% - 1.15rem)); min-width: 0.85rem; padding: 0 0.18rem; background: var(--dock-accent); color: var(--dock-on-accent);
+  font-size: 0.56rem; font-weight: 700; line-height: 0.85rem; text-align: center;
+}
+@container (min-width: 21rem) {
+  .nous-toolbar .nous-views .dock-kit-chip[aria-pressed="true"] { flex: 0 1 auto; max-width: none; padding-inline: 0.6rem; }
+  .nous-toolbar .nous-views .dock-kit-chip[aria-pressed="true"] .dock-kit-chip-label { position: static; width: auto; height: auto; min-width: 0; clip-path: none; text-overflow: ellipsis; }
+  .nous-toolbar .nous-views .dock-kit-chip[aria-pressed="true"] .dock-kit-chip-count { position: static; flex: none; min-width: 1rem; padding: 0 0.25rem; font-size: 0.62rem; line-height: 1rem; }
+}
+@container (min-width: 45rem) {
+  .nous-toolbar .nous-views { flex-wrap: nowrap; }
+  .nous-toolbar .nous-views .dock-kit-chip { flex: 1 1 auto; max-width: none; padding-inline: 0.5rem; }
+  .nous-toolbar .nous-views .dock-kit-chip .dock-kit-chip-label { position: static; width: auto; height: auto; min-width: 0; clip-path: none; text-overflow: ellipsis; }
+  .nous-toolbar .nous-views .dock-kit-chip .dock-kit-chip-count { position: static; flex: none; min-width: 1rem; padding: 0 0.25rem; font-size: 0.62rem; line-height: 1rem; }
+}
+/* Counts in every layout (operator 3/11, as the Nous app): neutral, amber only for what waits on the operator (Needs you, Decisions).
+   Opaque, as the narrow bar's badge sits on its icon; the attention text takes the surface colour, light themes having a dark amber. */
+.nous-dock .nous-views .dock-kit-chip .dock-kit-chip-count { background: var(--dock-border-strong); color: var(--dock-text); }
+.nous-dock .nous-views .dock-kit-chip .dock-kit-chip-count.is-attention { background: var(--dock-warning); color: var(--dock-surface); }
+/* Phone tabs keep both screen edges clear and wrap with larger touch targets. */
+@media (max-width: 760px) {
+  .nous-dock > .nous-toolbar { padding-inline: 12px; }
+  .nous-toolbar .nous-views .dock-kit-chip { min-width: 2.5rem; }
+}
+
+.nous-brain { display: block; color: var(--dock-accent); filter: drop-shadow(0 0 10px var(--dock-accent-soft)); }
+
+.nous-hero-text h2 { margin: 0; font-size: 1.15rem; letter-spacing: 0.04em; color: var(--dock-text); }
+.nous-tagline { margin: 0.1rem 0 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-tagline .nous-model-link.nous-model-link { min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit;
+  font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.nous-tagline .nous-model-link.nous-model-link:hover { color: var(--dock-accent); }
+.nous-tagline .nous-model-link.nous-model-link:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 4px; }
+.nous-status { margin: 0.25rem 0 0; font-size: var(--dock-font-sm); color: var(--dock-muted); }
+/* Space Link's Remote / Managing marks (NousRemoteMark): the details are the hover title. */
+.nous-remote-line { margin: 0.25rem 0 0; display: flex; gap: 0.35rem; }
+.nous-remote-mark { font: inherit; font-size: var(--dock-font-sm); padding: 0 0.5rem; border: 1px solid var(--dock-border); border-radius: 999px; background: transparent; color: var(--dock-text); cursor: pointer; }
+.nous-remote-mark.is-remote { border-color: var(--dock-warning); color: var(--dock-warning); background: var(--dock-warning-soft); }
+.nous-remote-mark:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-status.is-idle { color: var(--dock-success); }
+.nous-status.is-thinking { color: var(--dock-accent); }
+.nous-status.is-paused_model { color: var(--dock-warning); }
+.nous-status.is-unavailable { color: var(--dock-danger); }
+
+.nous-muted { margin: 0; color: var(--dock-muted); font-size: 0.72rem; line-height: 1.4; overflow-wrap: anywhere; }
+.nous-dock > .nous-last-error { padding: 0 0.5rem; }
+
+/* Nous's power switch ("Work on my behalf"): a glowing On pill; every other switch lives in Settings. */
+.nous-power { position: relative; display: inline-flex; align-self: center; cursor: pointer; }
+.nous-power > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.nous-power-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 4.25rem;
+  height: 2rem;
+  box-sizing: border-box;
+  padding: 0 0.22rem;
+  border: 1px solid var(--dock-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dock-text) 7%, transparent);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: background 240ms ease, border-color 240ms ease, box-shadow 240ms ease;
+}
+.nous-power-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--dock-muted);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  transition: transform 260ms cubic-bezier(0.3, 1.35, 0.6, 1), background 240ms ease;
+}
+.nous-power-text {
+  position: absolute;
+  right: 0.6rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dock-muted);
+}
+.nous-power:hover .nous-power-track { border-color: var(--dock-accent); }
+.nous-power.is-on .nous-power-track {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--dock-accent), var(--dock-success));
+  box-shadow: 0 0 16px color-mix(in srgb, var(--dock-success) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.nous-power.is-on .nous-power-thumb {
+  transform: translateX(calc(4.25rem - 2px - 0.44rem - 1.5rem));
+  background: radial-gradient(circle at 35% 30%, #fff, #e3fff7);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.55), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.nous-power.is-on .nous-power-text { right: auto; left: 0.7rem; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+.nous-power > input:focus-visible + .nous-power-track { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
+.nous-power:has(> input:disabled) { cursor: not-allowed; opacity: 0.5; }
+
+.nous-messages,
+.nous-decisions,
+.nous-overview,
+.nous-plan-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* Vertical lists only (operator 2026-10-27): code blocks and tables scroll inside themselves. */
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0 0.5rem 0.5rem;
+}
+
+.nous-load-earlier { align-self: center; flex: none; }
+
+.nous-message { max-width: 100%; overflow-wrap: anywhere; font-size: var(--dock-font, 0.8rem); line-height: 1.5; }
+.nous-message p { margin: 0; white-space: pre-wrap; }
+.nous-message.is-operator {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--dock-radius);
+  background: var(--dock-accent-soft);
+  color: var(--dock-text);
+}
+.nous-message.is-answer { color: var(--dock-text); }
+.nous-message.is-draft { opacity: 0.88; }
+.nous-message.is-draft .nous-queue { margin-top: 0.25rem; font-size: 0.85em; color: var(--dock-accent); }
+.nous-message.is-decision { padding: 0.4rem 0.6rem; border-left: 2px solid var(--dock-accent); color: var(--dock-muted); }
+.nous-message.is-error { padding: 0.4rem 0.6rem; border-radius: var(--dock-radius-sm); background: var(--dock-danger-soft); color: var(--dock-danger); }
+/* Desktop perf 12/11: the list was 6,370 of the page's 12,641 elements; rows far from view skip style, layout and paint. The newest 40
+   always render, so sticking to the latest message measures real heights; the clip margin keeps focus rings visible. */
+.nous-messages > :nth-last-child(n + 40) { content-visibility: auto; contain-intrinsic-block-size: auto 5rem; overflow-clip-margin: 0.4rem; }
+
+.nous-tool { font-size: 0.72rem; color: var(--dock-muted); padding-left: 0.6rem; border-left: 2px solid var(--dock-border); }
+.nous-tool.is-running { color: var(--dock-accent); }
+.nous-tool.is-failed { color: var(--dock-warning); }
+/* A helper's steps (space_subagents) stand out inside the folded run. */
+.nous-steps .nous-tool.is-helper { padding-left: 0.5rem; border-left: 2px solid var(--dock-accent); }
+
+/* The operator's message an answer replies to, quoted on top as in a chat; a click shows it. */
+.nous-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  width: 100%;
+  margin: 0 0 0.35rem;
+  padding: 0.3rem 0.55rem;
+  border: 0;
+  border-left: 3px solid var(--dock-accent);
+  border-radius: var(--dock-radius-sm);
+  background: var(--dock-accent-soft);
+  color: var(--dock-muted);
+  font: inherit;
+  font-size: 0.92em;
+  text-align: left;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+.nous-quote:hover { color: var(--dock-text); }
+.nous-quote:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-message.is-operator .nous-queue { margin-top: 0.25rem; font-size: 0.85em; color: var(--dock-muted); text-align: right; }
+.nous-message.is-operator .nous-queue.is-answering { color: var(--dock-accent); }
+.nous-message.is-operator[data-jumped] { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
+
+.nous-inbox { font-size: 0.72rem; color: var(--dock-muted); }
+.nous-inbox summary { cursor: pointer; }
+.nous-inbox pre, .nous-trains { margin: 0.3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.7rem; line-height: 1.4; color: var(--dock-muted); }
+
+/* The field takes the whole width with Send beside it, as tall as the field; the other controls sit in a row above (operator requests 2026-10-21). */
+.nous-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.35rem;
+  padding: 0 0.5rem 0.5rem;
+}
+.nous-composer > .dock-kit-icon-button { --dock-control: 2.75rem; --dock-icon: 1.3rem; }
+.nous-composer-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.25rem; }
+.nous-composer-jump { display: flex; gap: 0.25rem; margin-left: auto; }
+/* Find in the conversation (operator nous_msg:a44eacc4): a row above the composer, its matches painted with ::highlight. */
+.nous-search { display: flex; align-items: center; gap: 0.25rem; padding: 0.35rem 0.5rem 0; }
+.nous-search input { flex: 1; min-width: 0; }
+.nous-search-count { font-size: 0.75rem; color: var(--dock-muted); white-space: nowrap; }
+::highlight(nous-search) { background-color: color-mix(in srgb, var(--dock-accent) 30%, transparent); }
+::highlight(nous-search-current) { background-color: var(--dock-accent); color: var(--dock-on-accent); }
+
+.nous-composer textarea,
+.nous-search input,
+.nous-decision-answer input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius);
+  background: var(--dock-raised);
+  color: var(--dock-text);
+  font: inherit;
+  /* 16px keeps mobile browsers from zooming into the field. */
+  font-size: max(16px, var(--dock-font, 0.8rem));
+  line-height: 1.45;
+}
+.nous-search input { padding-block: 0.3rem; }
+.nous-composer textarea { resize: none; field-sizing: content; min-height: 2.75rem; max-height: 12rem; }
+.nous-composer textarea:focus-visible,
+.nous-search input:focus-visible,
+.nous-decision-answer input:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+
+.nous-decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius);
+  background: var(--dock-surface);
+}
+.nous-decision.is-open { border-color: var(--dock-accent); }
+/* .ny-files sits at grid-column 2 for the Needs-you card (also a .nous-decision); in a decision's one column it would add a column and squeeze the rest. */
+.nous-decision:not(.ny-card) > .ny-files { grid-column: 1 / -1; }
+.nous-decision header { display: grid; gap: 0.2rem; }
+.nous-decision h3 { margin: 0; font-size: 0.85rem; color: var(--dock-text); overflow-wrap: anywhere; }
+.nous-category { justify-self: start; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.65rem; background: var(--dock-soft); color: var(--dock-muted); }
+.nous-category.is-release, .nous-category.is-destructive { background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-category.is-external { background: var(--dock-danger-soft); color: var(--dock-danger); }
+.nous-recommendation { margin: 0; font-size: var(--dock-font-sm); color: var(--dock-text); overflow-wrap: anywhere; }
+.nous-decision-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+/* A long option wraps instead of widening the card past a narrow dock (it scrolled the conversation sideways). */
+.nous-decision > .nous-decision-everything { justify-self: start; }
+.nous-decision-actions .dock-kit-button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding-block: 0.3rem; }
+.nous-decision-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem; width: 100%; }
+.nous-needs-checked, .nous-needs-checked .chat-markdown { color: var(--dock-muted); font-size: 0.72rem; }
+/* What a needs-you card is about (plan clipboard:32etNsBgtbI- step 2): label and value rows; empty, it takes no room. */
+.nous-needs-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.5rem; margin: 0; font-size: var(--dock-font-sm); }
+.nous-needs-facts:empty { display: none; }
+.nous-needs-facts dt { color: var(--dock-muted); }
+.nous-needs-facts dd { margin: 0; color: var(--dock-text); overflow-wrap: anywhere; }
+
+.nous-overview section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
+.nous-overview h3 { margin: 0.3rem 0 0; font-size: 0.78rem; color: var(--dock-text); }
+.nous-overview ul { margin: 0; padding-left: 1rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
+.nous-plan { display: grid; gap: 0.25rem; padding: 0.45rem 0.55rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); }
+.nous-plan-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
+.nous-plan-head strong { overflow-wrap: anywhere; }
+.nous-progress { height: 4px; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
+.nous-progress span { display: block; height: 100%; background: var(--dock-accent); }
+
+/* In the conversation a decision keeps its body short; the Decisions tab and the plan view show it whole. `clip`, not `hidden`: a hidden
+   box still scrolls (a link Tab-focused or scrolled into view past line 6), and Chrome then draws the clamped lines over the shown ones (4/11). */
+.nous-decision.is-inline > .chat-markdown { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: clip; }
+.nous-plan-view .nous-decision.is-inline > .chat-markdown { display: block; }
+.nous-plan-card { background: var(--dock-surface); }
+.nous-message .nous-plan-card { margin-top: 0.45rem; }
+.nous-plan-card .dock-kit-button { justify-self: start; }
+.nous-plan-steps { margin: 0; padding-left: 1.3rem; display: grid; gap: 0.2rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
+.nous-step-status { color: var(--dock-muted); }
+.nous-plan-steps .is-completed .nous-step-status { color: var(--dock-success); }
+.nous-plan-steps .is-in_progress .nous-step-status { color: var(--dock-accent); }
+.nous-plan-steps :is(.is-blocked, .is-failed) .nous-step-status { color: var(--dock-warning); }
+.nous-plan-text { font-size: var(--dock-font, 0.8rem); line-height: 1.55; color: var(--dock-text); overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nous-brain { filter: none; }
+}
+
+/* Fullscreen fills the whole SpaceApp window (operator request 2026-10-17); Escape or the button leaves it.
+   It starts below the desktop title bar, which would otherwise cover its top (headings and the exit button). */
+.dock-panel.nous-dock.is-fullscreen {
+  position: fixed;
+  inset: max(var(--desktop-titlebar-height, 0px), env(safe-area-inset-top, 0px)) 0 0 0;
+  /* The dock's height: 100% would win over bottom: 0 and push its last title-bar height below the window. */
+  height: auto;
+  z-index: 90;
+  padding: 1rem;
+  background: var(--dock-surface);
+}
+/* It stops before the right rail (operator request 2026-10-21): the same reserve the shell's padding keeps for it (workspace-chrome.css). */
+.space-shell[data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(64px + env(safe-area-inset-right)); }
+.space-shell:is([data-shell-mode="desktop"], [data-shell-mode="tablet"], [data-shell-mode="mobile"])[data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(52px + env(safe-area-inset-right)); }
+.space-shell[data-rail-downscaled="true"][data-workspace-rail="true"] .dock-panel.nous-dock.is-fullscreen { right: calc(var(--rail-padding-right, 46px) + env(safe-area-inset-right)); }
+/* A readable column on wide screens: the scroll areas keep the full width (scrollbar at the edge), the text stays about 76ch. */
+.dock-panel.nous-dock.is-fullscreen :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view, .nous-composer, .nous-files.is-pending) {
+  padding-inline: max(0.5rem, calc((100% - 76ch) / 2));
+}
+/* Wide views keep the stage's width with the heading's 1.25rem gutter; the stage itself has none, so Load's labels, values and
+   averages touched both borders (operator 3/11 22:01 BKK, nous_msg:e39eba86). The docked view keeps its own spacing. */
+.dock-panel.nous-dock.is-fullscreen :is(.nous-load, .nous-pane-board) { padding-inline: 1.25rem; }
+
+/* Files sent to Nous (plan clipboard:hQg9iKGYDqx7): the conversation takes drops; the composer shows pending chips. */
+/* In the dock and in the maximized view's stage alike: the messages scroll, the files and the composer keep their height. */
+:is(.nous-dock, .nous-stage) > .nous-conversation {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dock-gap, 0.6rem);
+}
+
+.nous-conversation > :not(.nous-messages) { flex: none; }
+
+.nous-conversation.is-dropping .nous-messages {
+  outline: 2px dashed var(--dock-accent);
+  outline-offset: -4px;
+  border-radius: var(--dock-radius);
+}
+
+.nous-drop-hint {
+  position: absolute;
+  inset: auto 0.75rem 4.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--dock-radius);
+  background: var(--dock-raised);
+  color: var(--dock-text);
+  text-align: center;
+  font-size: var(--dock-font-sm, 0.76rem);
+  pointer-events: none;
+}
+
+.nous-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.nous-files.is-pending { padding: 0 0.5rem; }
+.nous-message.is-operator .nous-files { margin-top: 0.35rem; justify-content: flex-end; }
+
+.nous-file-chip {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.2rem 0.2rem 0.3rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius-sm, 7px);
+  background: var(--dock-raised);
+  color: var(--dock-text);
+  font-size: var(--dock-font-sm, 0.76rem);
+}
+
+.nous-file-chip.is-failed { border-color: color-mix(in srgb, var(--dock-danger) 55%, transparent); }
+.nous-file-chip.is-failed .nous-file-size { color: var(--dock-danger); }
+.nous-file-chip img { width: 2rem; height: 2rem; object-fit: cover; border-radius: 4px; flex: 0 0 auto; }
+.nous-file-chip .dock-kit-icon-button { width: 1.6rem; height: 1.6rem; min-height: 1.6rem; flex: 0 0 auto; }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-file-chip .nous-file-open.nous-file-open {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: zoom-in;
+}
+.nous-file-open:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 4px; }
+
+.nous-file-name {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nous-file-size { color: var(--dock-muted); white-space: nowrap; }
+.nous-file-glyph { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; color: var(--dock-muted); }
+.nous-file-spin { width: 0.9rem; height: 0.9rem; flex: 0 0 auto; animation: nous-file-spin 0.9s linear infinite; }
+@keyframes nous-file-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .nous-file-spin { animation: none; } }
+
+.nous-file {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.nous-file-thumb {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius-sm, 7px);
+  background: none;
+  cursor: zoom-in;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.nous-file-thumb img { display: block; max-width: 12rem; max-height: 9rem; object-fit: cover; }
+.nous-file-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1.6rem;
+  height: 1.6rem;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.8));
+  pointer-events: none;
+}
+
+.nous-file .nous-file-doc.nous-file-doc {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: zoom-in;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius-sm, 7px);
+  background: var(--dock-raised);
+  font-size: var(--dock-font-sm, 0.76rem);
+}
+
+.nous-file-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+}
+
+.nous-file-download { display: inline-grid; place-items: center; color: var(--dock-muted); }
+.nous-file-download:hover, .nous-file-download:focus-visible { color: var(--dock-text); }
+.nous-file-download svg { width: 0.9rem; height: 0.9rem; }
+
+/* Maximized Nous: a command center for the whole working day (operator request 2026-10-17). Nous itself on the left, the work
+   in the middle, what waits for the operator on the right. Only the maximized view uses these rules; the dock stays as above. */
+.dock-panel.nous-dock.nous-workspace {
+  display: grid;
+  /* The right column grows with the screen (6/11, nous_msg:ea247fe8: wider appointment cards). */
+  grid-template-columns: 18rem minmax(0, 1fr) clamp(23rem, 24vw, 28rem);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "rail stage tools" "rail stage board";
+  gap: 0;
+  padding: 0;
+  background: var(--dock-surface);
+}
+.nous-workspace ::selection { background: color-mix(in srgb, var(--dock-accent) 32%, transparent); }
+.nous-workspace :is(.nous-rail, .nous-board, .nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--dock-border-strong) transparent;
+}
+
+/* Nous: a tinted rail lit from the brain down. Its views and counts fit a laptop screen without scrolling (operator 3/11: thirteen tall
+   buttons ran off it). */
+.nous-rail {
+  grid-area: rail;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1rem 0.85rem;
+  min-width: 0;
+  border-right: 1px solid var(--dock-border);
+  background:
+    radial-gradient(120% 22% at 20% 0%, color-mix(in srgb, var(--dock-accent) 14%, transparent), transparent 75%),
+    color-mix(in srgb, var(--dock-accent) 4%, var(--dock-surface));
+}
+/* Who and how, as the Nous app's hero: a small brain beside the name, the switch at the right, the model, then the state in its colour. */
+.nous-rail-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "brain name power" "model model model" "state state state";
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+.nous-rail-brain { grid-area: brain; position: relative; display: grid; place-items: center; }
+.nous-rail-brain::before {
+  content: "";
+  position: absolute;
+  inset: -22%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--dock-accent) 26%, transparent), transparent);
+  opacity: 0.55;
+  transition: opacity 400ms ease-out;
+}
+.nous-workspace.is-thinking .nous-rail-brain::before { opacity: 1; animation: nous-breathe 2.6s ease-in-out infinite; }
+@keyframes nous-breathe { 50% { opacity: 0.6; transform: scale(0.94); } }
+.nous-rail-brain .nous-brain { position: relative; filter: drop-shadow(0 3px 10px var(--dock-accent-soft)); }
+.nous-rail-name { grid-area: name; min-width: 0; }
+.nous-rail h2 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: 0.05em; line-height: 1.15; color: var(--dock-text); }
+.nous-rail .nous-tagline { font-size: 0.74rem; }
+.nous-rail-identity > .nous-power { grid-area: power; }
+.nous-rail .nous-rail-model { grid-area: model; margin: 0; color: var(--dock-text); }
+.nous-rail-state {
+  --nous-state: var(--dock-muted);
+  grid-area: state;
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--nous-state) 35%, transparent);
+  border-radius: var(--dock-radius-sm);
+  background: color-mix(in srgb, var(--nous-state) 9%, transparent);
+}
+.nous-rail-state:has(.is-idle) { --nous-state: var(--dock-success); }
+.nous-rail-state:has(.is-thinking) { --nous-state: var(--dock-accent); }
+.nous-rail-state:has(.is-paused_model) { --nous-state: var(--dock-warning); }
+.nous-rail-state:has(.is-unavailable) { --nous-state: var(--dock-danger); }
+.nous-rail .nous-status { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--nous-state); font-size: 0.8rem; font-weight: 650; }
+.nous-rail .nous-status::before {
+  content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
+}
+.nous-rail .nous-status.is-thinking::before { animation: nous-blink 1.2s ease-in-out infinite; }
+@keyframes nous-blink { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) {
+  .nous-workspace.is-thinking .nous-rail-brain::before,
+  .nous-rail .nous-status.is-thinking::before { animation: none; }
+}
+.nous-running { margin: 0.2rem 0 0; font-size: 0.74rem; color: var(--dock-muted); font-variant-numeric: tabular-nums; }
+.nous-rail .nous-running { margin: 0; padding-left: 1rem; }
+.nous-rail .nous-last-error { margin: 0; font-size: 0.74rem; }
+
+/* The views as a grouped list under Me, Work and System: compact rows, the chosen one with an accent bar. Three classes deep: the room
+   theme paints every button as a raised box. */
+.nous-rail .nous-views { flex-direction: column; flex-wrap: nowrap; gap: 0.55rem; }
+.nous-rail .dock-kit-chips-section { display: flex; flex-direction: column; gap: 1px; }
+.nous-rail .dock-kit-chips-heading { padding: 0 0.65rem 0.2rem; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dock-muted); }
+.nous-rail .nous-views .dock-kit-chip {
+  width: 100%; min-height: 2rem; justify-content: flex-start; gap: 0.6rem; padding: 0 0.5rem 0 0.65rem;
+  border: 0; border-radius: var(--dock-radius-sm); background: transparent; box-shadow: none; color: var(--dock-muted); font-size: 0.83rem; font-weight: 550;
+}
+.nous-rail .nous-views .dock-kit-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--dock-text) 6%, transparent); color: var(--dock-text); }
+.nous-rail .nous-views .dock-kit-chip[aria-pressed="true"],
+.nous-rail .nous-views .dock-kit-chip[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--dock-accent-soft); color: var(--dock-text); font-weight: 650; box-shadow: inset 3px 0 0 var(--dock-accent);
+}
+.nous-rail .nous-views .dock-kit-chip[aria-pressed="true"] .dock-kit-chip-icon { color: var(--dock-accent); }
+.nous-rail .nous-views .dock-kit-chip:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: -2px; }
+.nous-rail .nous-views .dock-kit-chip-icon { width: 1rem; height: 1rem; }
+.nous-rail .nous-views .dock-kit-chip-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.nous-rail .nous-views .dock-kit-chip .dock-kit-chip-count { min-width: 1.35rem; padding: 0 0.35rem; font-size: 0.68rem; font-weight: 700; line-height: 1.15rem; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* The live counts, each a way into the view that explains it. */
+.nous-gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; margin-top: auto; }
+.nous-workspace .nous-gauges > * {
+  display: grid; align-content: start; gap: 0.1rem; min-width: 0; min-height: 0; margin: 0; padding: 0.5rem 0.55rem;
+  border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); background: color-mix(in srgb, var(--dock-text) 3%, transparent);
+  box-shadow: none; color: var(--dock-text); font: inherit; text-align: left;
+}
+.nous-workspace .nous-gauges > button { cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease; }
+.nous-workspace .nous-gauges > button:hover { border-color: var(--dock-accent); background: var(--dock-accent-soft); }
+.nous-workspace .nous-gauges > button:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-gauge-value { font-size: 1.2rem; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.nous-gauge-label { font-size: 0.68rem; line-height: 1.25; color: var(--dock-muted); }
+.nous-workspace .nous-gauges > .is-attention { border-color: color-mix(in srgb, var(--dock-warning) 55%, transparent); background: var(--dock-warning-soft); }
+.nous-gauges > .is-attention .nous-gauge-value { color: var(--dock-warning); }
+
+/* The work: one readable column (the fullscreen rule above) at a larger size. */
+.nous-stage { grid-area: stage; grid-row: 1 / -1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem 0 1.25rem; }
+.nous-stage > :is(.nous-stage-head, .dock-kit-notice, .nous-composer) { flex: none; }
+/* The heading lines up with the readable column below it (same font size, same measure). */
+.nous-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-inline: max(1.25rem, calc((100% - 76ch) / 2)); font-size: 0.94rem; }
+.nous-stage-head h3 { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--dock-text); }
+.nous-stage-actions { display: flex; gap: 0.35rem; }
+.nous-stage > .dock-kit-notice { margin-inline: 1.25rem; }
+.nous-stage :is(.nous-messages, .nous-decisions, .nous-overview, .nous-plan-view) { --dock-font: 0.94rem; --dock-font-sm: 0.82rem; gap: 0.9rem; font-size: var(--dock-font); }
+.nous-stage .nous-message.is-answer { line-height: 1.65; }
+.nous-stage .nous-message.is-operator { padding: 0.6rem 0.9rem; border-radius: 14px 14px 4px 14px; }
+.nous-stage .nous-decision { padding: 0.9rem 1rem; border-radius: 14px; }
+.nous-stage .nous-composer { font-size: 0.94rem; }
+.nous-stage .nous-composer textarea {
+  min-height: 3.4rem;
+  padding: 0.8rem 1rem;
+  border-radius: 14px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.22);
+  transition: border-color 150ms ease-out;
+}
+.nous-stage .nous-composer textarea:focus-visible { outline: none; border-color: var(--dock-accent); }
+
+/* A run of tool steps folds into one line. */
+.nous-steps { font-size: 0.76rem; color: var(--dock-muted); }
+.nous-steps summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--dock-radius-sm);
+  list-style: none;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+.nous-steps summary::-webkit-details-marker { display: none; }
+.nous-steps summary:hover { background: color-mix(in srgb, var(--dock-text) 5%, transparent); }
+.nous-steps summary:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-steps-chevron { flex: none; width: 0.85rem; height: 0.85rem; transition: transform 150ms ease-out; }
+.nous-steps[open] .nous-steps-chevron { transform: rotate(90deg); }
+.nous-steps-helpers { flex: none; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--dock-accent-soft); color: var(--dock-accent); }
+.nous-steps-count { flex: none; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-text); font-variant-numeric: tabular-nums; }
+.nous-steps.is-running .nous-steps-count { background: var(--dock-accent-soft); color: var(--dock-accent); }
+.nous-steps-last { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nous-steps-failed { flex: none; color: var(--dock-warning); }
+.nous-steps-held { flex: none; color: var(--dock-muted); }
+.nous-steps ol { display: grid; gap: 0.3rem; margin: 0.4rem 0 0.2rem 0.9rem; padding: 0 0 0 0.75rem; border-left: 1px solid var(--dock-border); list-style: none; }
+.nous-steps .nous-tool { padding-left: 0; border-left: 0; }
+
+/* What waits for the operator, always in sight. */
+.nous-board {
+  grid-area: board;
+  min-height: 0;
+  overflow-y: auto;
+  /* A horizontal flick on the appointments calendar never reaches the page (the browser's back swipe). */
+  overscroll-behavior-x: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+  padding: 1.25rem;
+  border-left: 1px solid var(--dock-border);
+  background: color-mix(in srgb, var(--dock-raised) 55%, var(--dock-surface));
+}
+.nous-board section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.nous-board h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.86rem; font-weight: 600; color: var(--dock-text); }
+.nous-board-count {
+  min-width: 1.3rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--dock-soft);
+  color: var(--dock-muted);
+  font-size: 0.7rem;
+  line-height: 1.3rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.nous-board-count.is-attention { background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-board-ask {
+  display: grid;
+  justify-items: start;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--dock-accent) 55%, var(--dock-border));
+  border-radius: var(--dock-radius);
+  background: var(--dock-surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.16);
+  color: var(--dock-text);
+  font: inherit;
+  font-size: var(--dock-font-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.nous-board-ask:hover { border-color: var(--dock-accent); background: var(--dock-soft); }
+.nous-board-ask:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-board-ask strong { font-size: 0.86rem; line-height: 1.35; overflow-wrap: anywhere; }
+.nous-board-ask .nous-muted { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nous-board ul { display: grid; gap: 0.35rem; margin: 0; padding-left: 1rem; font-size: var(--dock-font-sm); color: var(--dock-text); }
+.nous-board-plan {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--dock-border);
+  border-radius: var(--dock-radius);
+  background: var(--dock-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.nous-board-plan:hover { border-color: var(--dock-border-strong); background: var(--dock-soft); }
+.nous-board-plan:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-board-plan .nous-plan-head span { font-variant-numeric: tabular-nums; color: var(--dock-muted); }
+.nous-board-plan:is(.is-blocked, .is-failed) .nous-progress span { background: var(--dock-warning); }
+
+/* Smaller screens drop the board (its decisions stay in the conversation, its plans in Overview); on a phone Nous becomes a header. */
+@media (max-width: 1279px) {
+  .dock-panel.nous-dock.nous-workspace { grid-template-columns: 17rem minmax(0, 1fr); grid-template-areas: "rail stage"; }
+  .nous-board { display: none; }
+}
+@media (max-width: 760px) {
+  .dock-panel.nous-dock.nous-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "rail" "stage"; }
+  .nous-rail { gap: 0.6rem; padding: 0.75rem 12px; border-right: 0; border-bottom: 1px solid var(--dock-border); }
+  .nous-gauges { display: none; }
+  .nous-rail-brain .nous-brain { width: 2.75rem !important; height: 2.75rem !important; }
+  /* On a phone the views are one bar of icons, as the narrow dock and the Nous app: the chosen one shows its name, a count rides on its icon. */
+  .nous-rail .nous-views { flex-direction: row; flex-wrap: wrap; gap: 2px; }
+  .nous-rail .dock-kit-chips-section { display: contents; }
+  .nous-rail .dock-kit-chips-heading { display: none; }
+  .nous-rail .nous-views .dock-kit-chip { position: relative; flex: 1 0 2.5rem; width: auto; min-height: 2.5rem; justify-content: center; gap: 0.35rem; padding: 0 0.4rem; }
+  .nous-rail .nous-views .dock-kit-chip[aria-pressed="true"] { flex: 0 1 auto; padding-inline: 0.7rem; box-shadow: inset 0 -2px 0 var(--dock-accent); }
+  .nous-rail .nous-views .dock-kit-chip:not([aria-pressed="true"]) .dock-kit-chip-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .nous-rail .nous-views .dock-kit-chip-label { flex: 0 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nous-workspace.is-thinking .nous-rail-brain::before, .nous-rail .nous-status.is-thinking::before { animation: none; }
+  .nous-power-track, .nous-power-thumb { transition: none; }
+}
+
+/* "You could have decided this": a quiet toggle under an answered decision; pressed, it takes the accent. */
+.nous-decision-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.nous-decision-feedback .dock-kit-button[aria-pressed="true"] { border-color: var(--dock-accent); color: var(--dock-accent); background: var(--dock-accent-soft); }
+
+/* Plan clipboard:wr9yNPJwkDrp: the dock's controls at its far right edge and the live stats. */
+.nous-workspace-tools {
+  grid-area: tools;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem 0;
+  border-left: 1px solid var(--dock-border);
+  background: color-mix(in srgb, var(--dock-raised) 55%, var(--dock-surface));
+}
+/* Its controls float over the right column's top corner, so the board starts at the top (6/11, nous_msg:ea247fe8: room to win at the top);
+   the Appointments head leaves them their width. The Panes board and narrower screens keep the tools row. */
+@media (min-width: 1280px) {
+  .dock-panel.nous-dock.nous-workspace:not(.is-pane-board) { grid-template-areas: "rail stage board" "rail stage board"; }
+  .nous-workspace:not(.is-pane-board) > .nous-workspace-tools { grid-area: auto; position: absolute; top: 0; right: 0; z-index: 2; border-left: 0; background: none; }
+  .nous-workspace:not(.is-pane-board) > .nous-board { padding-top: 0.6rem; }
+  .nous-workspace:not(.is-pane-board) .nous-board > .nous-appointments:first-child .nous-appointments-head { padding-right: 5.25rem; }
+}
+/* Appointments (2/11): the right column's first card; every upcoming one, scrolling inside the card. Redrawn 6/11 (nous_msg:ea247fe8): a
+   one-line head with the List / Week / Month icons, rows grouped by day with a kind-coloured edge, the badges on one line, and calendars. */
+.nous-appointments { display: grid; gap: 0.5rem; }
+.nous-appointments-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.25rem; }
+.nous-appointments h3 { display: flex; align-items: center; gap: 0.4rem; min-width: 0; margin: 0; font-size: 0.86rem; font-weight: 600; color: var(--dock-text); }
+.nous-appointments .nous-appointments-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.nous-appointments .nous-appointments-open:hover { color: var(--dock-accent); }
+.nous-appointments-views { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--dock-border); border-radius: 9px; background: var(--dock-surface); }
+.nous-appointments .nous-appointments-views button { display: inline-grid; place-items: center; width: 1.85rem; height: 1.6rem; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--dock-muted); cursor: pointer; }
+.nous-appointments .nous-appointments-views button:hover { color: var(--dock-text); background: var(--dock-soft); }
+.nous-appointments .nous-appointments-views button[aria-pressed="true"] { background: var(--dock-accent-soft); color: var(--dock-accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dock-accent) 40%, transparent); }
+.nous-appointments-views svg { width: 0.95rem; height: 0.95rem; }
+.nous-appointments :is(button, [role="group"]):focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-appointments-scroll { display: grid; gap: 0.6rem; max-height: min(24rem, 42vh); overflow-y: auto; scrollbar-width: thin; }
+.nous-appointments-day { display: grid; gap: 0.3rem; }
+.nous-appointments h4 { margin: 0; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.02em; color: var(--dock-muted); }
+.nous-appointments-relative { color: var(--dock-accent); }
+.nous-appointments .nous-appointments-list { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+.nous-appointments-item { border: 1px solid var(--dock-border); border-left: 3px solid var(--appt-kind, var(--dock-accent)); border-radius: 8px; background: var(--dock-surface); }
+.nous-appointments-item:hover, .nous-appointments-item.is-open { border-color: var(--dock-border-strong); border-left-color: var(--appt-kind, var(--dock-accent)); }
+.nous-appointments-item > button { display: grid; gap: 0.12rem; width: 100%; min-height: 0; padding: 0.35rem 0.5rem; border: 0; border-radius: 7px; background: none; color: var(--dock-text); font: inherit; text-align: left; cursor: pointer; }
+.nous-appointments-item:is(.is-done, .is-cancelled) { opacity: 0.62; }
+.nous-appointments-item.is-cancelled .nous-appointments-title { text-decoration: line-through; }
+.nous-appointments-line { display: flex; align-items: baseline; gap: 0.45rem; min-width: 0; }
+.nous-appointments-when { flex: none; font-size: 0.76rem; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--appt-kind, var(--dock-text)); }
+.nous-appointments-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.78rem; font-weight: 550; }
+.nous-appointments-meta { display: flex; align-items: center; gap: 0.3rem; font-size: 0.69rem; color: var(--dock-muted); }
+.nous-appointments-meta svg { flex: none; width: 0.8rem; height: 0.8rem; color: var(--appt-kind, currentColor); }
+/* Short chips fit one line at the 368 px column; a chip that does not fit moves whole to the next line, never cut (operator 6/11 11:02 BKK). */
+.nous-appointments-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.25rem; min-width: 0; }
+.nous-appointments-badges .appointments-badge { padding: 0 0.4rem; font-size: 0.62rem; }
+.nous-appointments-detail { display: grid; gap: 0.3rem; padding: 0.1rem 0.5rem 0.45rem; font-size: 0.74rem; color: var(--dock-text); overflow-wrap: anywhere; }
+.nous-appointments-detail p, .nous-appointments-detail dl, .nous-appointments-detail dd { margin: 0; }
+.nous-appointments-detail dt { margin-top: 0.25rem; font-size: 0.68rem; font-weight: 600; color: var(--dock-muted); }
+.nous-appointments-detail dd { white-space: pre-wrap; }
+.nous-appointments-actions { display: flex; gap: 0.4rem; padding-top: 0.15rem; }
+.nous-appointments-actions button { padding: 0.2rem 0.6rem; border: 1px solid var(--dock-border); border-radius: 6px; background: none; color: var(--dock-text); font: inherit; cursor: pointer; }
+.nous-appointments-actions button:first-child { border-color: color-mix(in srgb, var(--dock-success) 55%, var(--dock-border)); color: var(--dock-success); }
+.nous-appointments-actions button:hover { background: var(--dock-soft); }
+/* Week and month: a period bar, a seven-column grid in the operator's zone, the chosen day's appointments under it. */
+.nous-appointments-period { display: flex; align-items: center; gap: 0.25rem; }
+.nous-appointments-period h4 { margin-left: 0.3rem; font-size: 0.76rem; color: var(--dock-text); }
+.nous-appointments .nous-appointments-period button { display: inline-grid; place-items: center; height: 1.6rem; min-height: 0; padding: 0 0.5rem; border: 1px solid var(--dock-border); border-radius: 7px; background: none; color: var(--dock-text); font: inherit; font-size: 0.7rem; cursor: pointer; }
+.nous-appointments .nous-appointments-period .nous-appointments-icon { width: 1.6rem; padding: 0; }
+.nous-appointments-period svg { width: 0.9rem; height: 0.9rem; }
+.nous-appointments .nous-appointments-period button:hover { background: var(--dock-soft); }
+.nous-appointments-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.nous-appointments-week-day { display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 6.5rem; padding: 2px; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-surface); }
+.nous-appointments-week-day.is-selected { border-color: var(--dock-accent); }
+.nous-appointments .nous-appointments-date { display: grid; justify-items: center; gap: 0; min-height: 0; padding: 0.1rem 0; border: 0; border-radius: 6px; background: none; color: var(--dock-text); font: inherit; cursor: pointer; }
+.nous-appointments .nous-appointments-date:hover { background: var(--dock-soft); }
+.nous-appointments-date small { font-size: 0.6rem; color: var(--dock-muted); }
+.nous-appointments-date strong { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.nous-appointments-week-day.is-today .nous-appointments-date strong { color: var(--dock-accent); }
+/* Three classes deep, as the pane's chips: the shell restyles every button's background. */
+.nous-appointments .nous-appointments-week .nous-appointments-chip { display: block; width: 100%; min-width: 0; min-height: 0; padding: 0.1rem 0.12rem; overflow: hidden;
+  border: 0; border-left: 2px solid var(--appt-kind); border-radius: 2px 5px 5px 2px; background: color-mix(in srgb, var(--appt-kind) 26%, transparent);
+  color: var(--dock-text); font: inherit; font-size: 0.6rem; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; text-align: left; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.nous-appointments .nous-appointments-week .nous-appointments-chip:hover { background: color-mix(in srgb, var(--appt-kind) 40%, transparent); }
+.nous-appointments-chip:is(.is-done, .is-cancelled) { opacity: 0.55; }
+.nous-appointments-chip.is-cancelled { text-decoration: line-through; }
+.nous-appointments-more { font-size: 0.6rem; color: var(--dock-muted); text-align: center; }
+.nous-appointments-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.nous-appointments-weekday { padding-bottom: 0.1rem; font-size: 0.6rem; font-weight: 600; color: var(--dock-muted); text-align: center; }
+.nous-appointments .nous-appointments-month-day { display: grid; grid-template-rows: auto 0.4rem; justify-items: center; align-content: center; gap: 0.15rem; min-height: 2.35rem; padding: 0.2rem 0; border: 1px solid transparent; border-radius: 7px; background: var(--dock-surface); color: var(--dock-text); font: inherit; font-size: 0.72rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.nous-appointments .nous-appointments-month-day:hover { border-color: var(--dock-border-strong); }
+.nous-appointments .nous-appointments-month-day.is-outside { background: none; color: var(--dock-muted); opacity: 0.6; }
+.nous-appointments .nous-appointments-month-day.has-items { font-weight: 650; }
+.nous-appointments .nous-appointments-month-day.is-today > span:first-child { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; border-radius: 999px; background: var(--dock-accent); color: var(--dock-on-accent, #fff); }
+.nous-appointments .nous-appointments-month-day.is-selected { border-color: var(--dock-accent); }
+.nous-appointments-dots { display: flex; gap: 2px; }
+.nous-appointments-dots i { width: 0.36rem; height: 0.36rem; border-radius: 999px; background: var(--appt-kind); }
+.nous-appointments-dots i:is(.is-done, .is-cancelled) { opacity: 0.45; }
+/* Horizontal swipes are the calendar's (nous_msg:e3776676), vertical pans stay the page's; the new period slides in from the side it came from. */
+.nous-appointments :is(.nous-appointments-week, .nous-appointments-month) { touch-action: pan-y; }
+@keyframes nous-appointments-slide { from { opacity: 0.35; transform: translateX(var(--appointments-slide-from)); } }
+@media (prefers-reduced-motion: no-preference) {
+  .nous-appointments :is(.nous-appointments-week, .nous-appointments-month):is(.is-slide-next, .is-slide-prev) { animation: nous-appointments-slide 180ms ease-out; }
+  .nous-appointments .is-slide-next { --appointments-slide-from: 1.5rem; }
+  .nous-appointments .is-slide-prev { --appointments-slide-from: -1.5rem; }
+}
+.nous-appointments-agenda { max-height: min(16rem, 30vh); overflow-y: auto; scrollbar-width: thin; }
+.nous-live { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.nous-live h3 { margin: 0; font-size: 0.86rem; font-weight: 600; color: var(--dock-text); }
+.nous-live-counts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.35rem; margin: 0; }
+.nous-live-counts > div { display: grid; gap: 0.1rem; padding: 0.35rem 0.4rem; border: 1px solid var(--dock-border); border-radius: 8px; text-align: center; }
+.nous-live-counts dt { font-size: 0.66rem; color: var(--dock-muted); }
+.nous-live-counts dd { margin: 0; font-size: 1rem; font-weight: 650; color: var(--dock-text); font-variant-numeric: tabular-nums; }
+.nous-live-counts > .is-attention dd { color: var(--dock-warning); }
+/* The Load tile opens the Load view: the button's ::after covers the whole tile. */
+.nous-live-counts > .nous-live-load { position: relative; }
+.nous-live-counts > .nous-live-load:has(button):hover { border-color: var(--dock-accent); }
+.nous-live-load-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.nous-live-load-open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.nous-live-load-open:focus-visible { outline: none; }
+.nous-live-load-open:focus-visible::after { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-live-load small { display: block; font-size: 0.6rem; font-weight: 400; color: var(--dock-muted); }
+.nous-live-plans { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+.nous-live-plans li:has(> .nous-live-plan-open) { display: block; }
+.nous-live-plans :is(li, .nous-live-plan-open) { display: grid; grid-template-columns: 0.45rem minmax(0, 1fr) 4.5rem 2.6rem; align-items: center; gap: 0.4rem; font-size: 0.74rem; }
+/* Plans whose pane is working now (plan clipboard:RXqSSUQSdwJK): a second bar colour plus a dot with its own label, never colour alone. */
+.nous-live-plans li.is-active .nous-progress span { background: var(--dock-success); }
+.nous-live-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; }
+.nous-live-dot.is-active { display: inline-block; background: var(--dock-success); }
+.nous-live[data-motion="on"] .nous-live-plans .nous-live-dot.is-active { animation: nous-live-pulse 1.6s ease-in-out infinite; }
+@keyframes nous-live-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .nous-live .nous-live-dot.is-active { animation: none; } }
+.nous-live-plans-legend { display: flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.7rem; color: var(--dock-muted); }
+.nous-live-plan-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dock-text); }
+.nous-live-plans.is-off-pane .nous-live-plan-name { color: var(--dock-muted); }
+.nous-live-plan-percent { text-align: right; color: var(--dock-muted); font-variant-numeric: tabular-nums; }
+.nous-live-collapsible { padding-bottom: 0.4rem; border-bottom: 1px solid var(--dock-border); }
+.nous-live-collapsible > summary { cursor: pointer; font-size: 0.8rem; font-weight: 600; color: var(--dock-text); padding-block: 0.2rem; }
+@media (max-width: 1279px) {
+  .dock-panel.nous-dock.nous-workspace { grid-template-areas: "rail tools" "rail stage"; }
+  .nous-stage { grid-row: auto; padding-top: 0; }
+  .nous-workspace-tools { border-left: 0; background: none; }
+}
+@media (max-width: 760px) {
+  .dock-panel.nous-dock.nous-workspace { grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "tools" "rail" "stage"; }
+  /* An open plan takes the whole phone screen (operator 31/10 16:15 BKK: the rail left it the bottom third); Back returns to the views. */
+  .nous-workspace.has-plan .nous-rail { display: none; }
+}
+.nous-stage-head .nous-plan-back { flex: none; }
+.nous-stage-head:has(.nous-plan-back) { justify-content: flex-start; }
+/* Pane board (plan clipboard:Y9cgKVHFaHrr): rooms with their panes, one live line each, the operator's items and a reply box. */
+.nous-pane-board { flex: 1 1 auto; display: flex; flex-direction: column; gap: 0.75rem; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0.25rem 0.5rem 0.75rem; container-type: inline-size; }
+/* One row: the room and wait dropdowns, Clear (only while a filter is set) and Refresh. */
+.nous-pane-board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.nous-pane-board-tools .dock-kit-select { flex: 1 1 7rem; width: auto; min-width: 0; text-overflow: ellipsis; }
+.nous-pane-board-paused { padding-inline: 0.1rem; }
+.nous-board-room { display: grid; gap: 0.5rem; }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-pane-board .nous-board-room-head.nous-board-room-head { display: flex; align-items: center; gap: 0.45rem; min-height: 0; padding: 0.35rem 0.15rem; border: 0; border-bottom: 1px solid var(--dock-border); border-radius: 0; background: none; box-shadow: none; color: var(--dock-text); font: inherit; cursor: pointer; text-align: left; }
+.nous-pane-board .nous-board-room-head.nous-board-room-head:hover { border-bottom-color: var(--dock-border-strong); }
+.nous-board-room-chevron { display: inline-flex; }
+.nous-board-room-chevron svg { width: 1rem; height: 1rem; color: var(--dock-muted); }
+.nous-board-room-head:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-board-room-name { min-width: 0; overflow: hidden; font-size: 0.86rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.nous-board-room-meta { flex: none; color: var(--dock-muted); font-size: var(--dock-font-sm); font-variant-numeric: tabular-nums; }
+.nous-board-room-head .nous-board-count.is-attention { flex: none; width: auto; margin-left: auto; padding: 0 0.5rem; font-size: 0.7rem; }
+.nous-board-panes { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.nous-board-pane { display: grid; gap: 0.4rem; min-width: 0; padding: 0.65rem 0.75rem; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-raised); color: var(--dock-text); }
+.nous-board-pane.needs-me { border-color: var(--dock-warning); box-shadow: inset 3px 0 0 var(--dock-warning); }
+/* Head: icon, name, state and Go to pane on one line; model, plan and task in a quiet line under it. */
+.nous-board-pane-head { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.nous-board-pane-icon { width: 1rem; height: 1rem; flex: 0 0 auto; color: var(--dock-muted); }
+.nous-board-pane-name { min-width: 0; overflow: hidden; font-size: 0.88rem; text-overflow: ellipsis; white-space: nowrap; }
+.nous-board-state { flex: none; padding: 0 0.45rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted); font-size: 0.68rem; font-weight: 600; line-height: 1.5; }
+.nous-board-state.is-working { color: var(--dock-accent); background: var(--dock-accent-soft); }
+.nous-board-state.is-waiting { color: var(--dock-warning); background: var(--dock-warning-soft); }
+.nous-board-state.is-done { color: var(--dock-success); }
+.nous-board-pane-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; min-width: 0; color: var(--dock-muted); font-size: 0.72rem; }
+.nous-board-model { flex: none; font-variant-numeric: tabular-nums; }
+.nous-board-pane-plan { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nous-board-go { flex: none; margin-left: auto; }
+.nous-board-line { display: flex; align-items: baseline; gap: 0.45rem; margin: 0; font-size: 0.82rem; line-height: 1.45; min-width: 0; }
+.nous-board-line-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.nous-board-line-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.nous-waits { flex: 0 0 auto; padding: 0 0.45rem; border: 1px solid var(--dock-border); border-radius: 999px; color: var(--dock-muted); font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
+.nous-waits.is-operator { border-color: var(--dock-warning); background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-waits.is-date, .nous-waits.is-promote { border-color: var(--dock-accent); color: var(--dock-accent); }
+.nous-waits.is-third_party { border-color: var(--dock-border-strong); color: var(--dock-text); }
+.nous-waits.is-none { border-color: transparent; background: var(--dock-soft); }
+.nous-board-detail { padding-left: 0.1rem; }
+.nous-board-check { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 0.75rem; font-variant-numeric: tabular-nums; }
+.nous-board-check .is-overdue { color: var(--dock-danger, #e5484d); font-weight: 600; }
+.nous-pane-badge { padding: 0 0.4rem; border-radius: 999px; background: var(--dock-warning-soft); color: var(--dock-warning); font-size: 0.68rem; font-weight: 600; }
+.nous-board-items { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+.nous-board-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.45rem; width: 100%; padding: 0.35rem 0.5rem; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-soft); color: var(--dock-text); font: inherit; font-size: 0.78rem; text-align: left; overflow-wrap: anywhere; }
+.nous-pane-board button.nous-board-item.nous-board-item { min-height: 0; border-color: var(--dock-border); background: var(--dock-soft); color: var(--dock-text); cursor: pointer; }
+.nous-pane-board button.nous-board-item.nous-board-item:hover { border-color: var(--dock-border-strong); }
+.nous-pane-board .nous-board-item.nous-board-item.is-card { border-color: var(--dock-warning); }
+.nous-board-item > strong { color: var(--dock-muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.nous-board-item-body { flex-basis: 100%; color: var(--dock-muted); white-space: pre-line; }
+.nous-board-item .dock-kit-button { margin-left: auto; }
+.nous-board-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.nous-board-prompt-question { flex-basis: 100%; font-size: 0.8rem; overflow-wrap: anywhere; }
+.nous-board-reply { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.nous-board-reply .dock-kit-chips { flex-basis: 100%; flex-wrap: wrap; }
+.nous-board-reply input { flex: 1 1 10rem; min-width: 0; height: 2rem; padding: 0 0.6rem; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-surface); color: var(--dock-text); font: inherit; font-size: 0.8rem; }
+.nous-board-reply input:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 0; }
+.nous-board-result { margin: 0; font-size: 0.74rem; }
+.nous-board-result.is-success { color: var(--dock-success); }
+.nous-board-result.is-error { color: var(--dock-danger, #e5484d); }
+/* Wide (full screen): the line, the items and the reply sit side by side under the pane's head. */
+@container (min-width: 56rem) {
+  .nous-board-pane { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); column-gap: 1rem; }
+  .nous-board-pane > :is(.nous-board-pane-head, .nous-board-pane-meta) { grid-column: 1 / -1; }
+  .nous-board-pane > :is(.nous-board-line, .nous-board-detail, .nous-board-check) { grid-column: 1; }
+  .nous-board-pane > :is(.nous-board-items, .nous-board-prompt, .nous-board-reply, .nous-board-result) { grid-column: 2; }
+}
+/* Full screen on the Panes view: the board takes the stage and the right column. */
+@media (min-width: 1280px) {
+  .dock-panel.nous-dock.nous-workspace.is-pane-board { grid-template-columns: 18rem minmax(0, 1fr) auto; grid-template-areas: "rail stage tools" "rail stage tools"; }
+  .nous-workspace.is-pane-board .nous-board { display: none; }
+}
+
+/* The Plans tab (plan clipboard:7PiQv4Cnq0C2): Live's rows as buttons that open the plan, a finger's height each. */
+.nous-live-plan-open { width: 100%; min-height: 2.5rem; padding: 0.3rem 0.35rem; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nous-live-plan-open:hover { background: var(--dock-soft); }
+.nous-live-plan-open:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: -2px; }
+
+/* "Show everything" (operator request 2026-10-21): the whole decision and every text it sends, in a modal read before Approve. */
+.nous-everything {
+  width: min(60rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--dock-border);
+  border-radius: 14px;
+  background: var(--dock-surface);
+  color: var(--dock-text);
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.nous-everything[open] { display: flex; flex-direction: column; }
+.nous-everything::backdrop { background: rgb(0 0 0 / 0.55); }
+.nous-everything-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; align-items: start; padding: 1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--dock-border); }
+.nous-everything-head .nous-category { grid-column: 1; }
+.nous-everything-head h3 { grid-column: 1; margin: 0; font-size: 1.05rem; line-height: 1.35; overflow-wrap: anywhere; }
+.nous-everything-head .dock-kit-icon-button { grid-column: 2; grid-row: 1 / span 2; }
+.nous-everything-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 0.9rem; padding: 1rem 1.25rem; font-size: 0.9rem; line-height: 1.6; }
+.nous-everything-body section { display: grid; gap: 0.5rem; }
+.nous-everything-body h4 { margin: 0; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dock-muted); }
+.nous-everything-action { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nous-everything-file { display: grid; gap: 0.35rem; }
+.nous-everything-file h5 { margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--dock-muted); overflow-wrap: anywhere; }
+.nous-everything-file pre { margin: 0; padding: 0.75rem 0.9rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); font: inherit; font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nous-everything > .nous-decision-actions { padding: 0.75rem 1.25rem 1rem; border-top: 1px solid var(--dock-border); }
+
+/* Plans view (operator request 2026-10-25; redesigned the same day after the operator's review). Spacing on a 4px scale:
+   0.25 / 0.5 / 0.75 / 1 / 1.5rem; hairline rows instead of boxes; warning only for what waits on the operator or the server. */
+/* Every grid here sizes its column to the container, never to a long no-wrap chip or title (minmax(0, 1fr)). */
+.nous-plans { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.nous-plans-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.nous-plans-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.nous-plans-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-plans-summary strong { color: var(--dock-text); font-size: var(--dock-font); font-weight: 650; }
+.nous-plans-summary .is-you { color: var(--dock-warning); font-weight: 600; }
+.nous-plans-summary .is-overdue { color: var(--dock-danger); font-weight: 600; }
+
+/* (0,3,0) beats the room theme's ".space-shell[data-room-theme] button" (0,2,1), which painted a box behind every title. */
+.nous-plans .nous-plans-btn.nous-plans-btn { min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nous-plans .nous-plans-btn.nous-plans-btn:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 6px; }
+
+.nous-plans .nous-plans-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.nous-plans .nous-plans-section h3 { margin: 0; color: var(--dock-text); font-size: var(--dock-font); font-weight: 650; }
+
+.nous-plan-holds { display: grid; gap: 0.25rem; padding: 0.75rem 1rem; border: 1px solid color-mix(in srgb, var(--dock-warning) 45%, transparent); border-radius: 12px; background: var(--dock-warning-soft); color: var(--dock-text); font-size: var(--dock-font-sm); line-height: 1.45; }
+.nous-plan-holds strong { color: var(--dock-warning); font-size: var(--dock-font); }
+.nous-plans .nous-plan-holds ul { margin: 0; padding-left: 1rem; }
+
+.nous-kind { display: inline-flex; align-items: center; justify-self: start; height: 1.35rem; padding: 0 0.5rem; border: 1px solid var(--dock-border); border-radius: 999px; color: var(--dock-muted); font-size: 0.7rem; font-weight: 650; white-space: nowrap; }
+.nous-kind:is(.is-operator, .is-server) { border-color: color-mix(in srgb, var(--dock-warning) 55%, transparent); background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-kind.is-finish { border-color: color-mix(in srgb, var(--dock-accent) 45%, transparent); color: var(--dock-accent); }
+
+/* Unblock first: what to clear, the plans it holds, how many plans move once it is cleared. */
+.nous-plans .nous-unblock { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--dock-border); }
+.nous-unblock-item { display: grid; grid-template-columns: 5.75rem minmax(0, 1fr) auto; align-items: start; gap: 0.25rem 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid var(--dock-border); }
+.nous-unblock-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; min-width: 0; }
+.nous-unblock-what, .nous-plans .nous-unblock-finish.nous-plans-btn { display: -webkit-box; margin: 0; overflow: hidden; color: var(--dock-text); font-size: var(--dock-font); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.nous-plans .nous-unblock-finish.nous-plans-btn:hover { color: var(--dock-accent); }
+/* "Holds" and "Needs" sit in their own column beside the chips, which wrap and shrink to the space left. */
+.nous-unblock-plans, .nous-plan-needs { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0.5rem; margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-plan-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; min-width: 0; }
+.nous-unblock-count { padding-top: 0.15rem; color: var(--dock-muted); font-size: var(--dock-font-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nous-plans .nous-plan-chip.nous-plans-btn { max-width: 100%; overflow: hidden; padding: 0.15rem 0.55rem; border: 1px solid var(--dock-border); border-radius: 999px; background: var(--dock-soft); color: var(--dock-text); font-size: var(--dock-font-sm); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; transition: border-color 150ms ease-out, color 150ms ease-out; }
+.nous-plans .nous-plan-chip.nous-plans-btn:hover { border-color: var(--dock-accent); color: var(--dock-accent); }
+
+/* Dates: one timeline of due dates and resume times. */
+.nous-plans .nous-plan-dates { display: grid; margin: 0; padding: 0; list-style: none; }
+.nous-plan-dates li { display: grid; grid-template-columns: 9.5rem 4.25rem minmax(0, 1fr) auto; align-items: baseline; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid color-mix(in srgb, var(--dock-border) 60%, transparent); font-size: var(--dock-font-sm); }
+.nous-plan-dates time { color: var(--dock-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nous-plan-date-kind { color: var(--dock-muted); }
+.nous-plans .nous-plan-date-title.nous-plans-btn { overflow: hidden; color: var(--dock-text); text-overflow: ellipsis; white-space: nowrap; }
+.nous-plans .nous-plan-date-title.nous-plans-btn:hover { color: var(--dock-accent); }
+.nous-plan-dates .is-overdue time, .nous-plan-date-flag { color: var(--dock-danger); font-weight: 600; }
+.nous-plans .nous-plans-more.nous-plans-btn { justify-self: start; color: var(--dock-accent); font-size: var(--dock-font-sm); font-weight: 600; }
+
+/* All plans, grouped by what they wait on. */
+.nous-plan-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.nous-plan-group + .nous-plan-group { margin-top: 1rem; }
+.nous-plans .nous-plan-group h4 { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding-bottom: 0.35rem; border-bottom: 1px solid var(--dock-border); color: var(--dock-muted); font-size: var(--dock-font-sm); font-weight: 650; }
+.nous-plan-group-count { min-width: 1.3rem; padding: 0 0.35rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-text); font-size: 0.72rem; font-variant-numeric: tabular-nums; text-align: center; }
+.nous-plans .nous-plan-group ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.nous-plan-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; border-bottom: 1px solid color-mix(in srgb, var(--dock-border) 60%, transparent); }
+.nous-plans .nous-plan-row.nous-plans-btn { display: grid; gap: 0.35rem; width: calc(100% + 1rem); margin-inline: -0.5rem; padding: 0.6rem 0.5rem; border-radius: 8px; transition: background-color 150ms ease-out; }
+.nous-plans .nous-plan-row.nous-plans-btn:hover { background: color-mix(in srgb, var(--dock-text) 5%, transparent); }
+.nous-plan-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.nous-plan-row-title { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--dock-text); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nous-plan-row-pct { flex: none; color: var(--dock-muted); font-size: var(--dock-font-sm); font-variant-numeric: tabular-nums; }
+.nous-plan-row-detail { display: -webkit-box; overflow: hidden; color: var(--dock-muted); font-size: var(--dock-font-sm); line-height: 1.45; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nous-plan-row-meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; color: var(--dock-muted); font-size: 0.74rem; }
+.nous-plan-row-meta .is-overdue { color: var(--dock-danger); font-weight: 600; }
+.nous-plan-row:is(.is-blocked, .is-failed) .nous-progress span { background: var(--dock-warning); }
+.nous-plan-needs { margin-bottom: 0.5rem; }
+
+/* Diagram: fixed-size boxes over an SVG of the arrows; it scrolls instead of shrinking. Desktop widths only. */
+.nous-plan-diagram-wrap { display: grid; gap: 0.75rem; min-width: 0; }
+.nous-plan-diagram-scroll { max-height: 70vh; overflow: auto; padding: 0.25rem; }
+.nous-plan-diagram { position: relative; }
+.nous-plan-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.nous-plan-edge { fill: none; stroke: color-mix(in srgb, var(--dock-muted) 65%, transparent); stroke-width: 1.5; }
+.nous-plan-edges marker path { fill: color-mix(in srgb, var(--dock-muted) 65%, transparent); }
+.nous-diagram-node { position: absolute; box-sizing: border-box; width: 248px; height: 88px; display: grid; align-content: start; gap: 0.3rem; padding: 0.55rem 0.7rem; overflow: hidden; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-raised); }
+.nous-diagram-node.is-blocker.is-operator { border-color: color-mix(in srgb, var(--dock-warning) 50%, transparent); }
+.nous-plans .nous-diagram-node.nous-plans-btn { padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-surface); transition: border-color 150ms ease-out, background-color 150ms ease-out; }
+.nous-plans .nous-diagram-node.nous-plans-btn:hover { border-color: var(--dock-border-strong); background: var(--dock-raised); }
+.nous-plans .nous-diagram-node.is-overdue.nous-plans-btn { border-color: color-mix(in srgb, var(--dock-danger) 60%, transparent); }
+.nous-diagram-text { display: -webkit-box; overflow: hidden; color: var(--dock-text); font-size: 0.8rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.nous-diagram-node.is-blocker .nous-diagram-text { font-weight: 500; }
+.nous-diagram-meta { overflow: hidden; color: var(--dock-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+
+.nous-plans[data-view="diagram"] > .nous-plans-list { display: none; }
+/* The diagram is for a desktop: a narrow dock or a phone keeps the list only. */
+@container (max-width: 40rem) {
+  .nous-plan-map-toggle, .nous-plans > .nous-plan-diagram-wrap { display: none; }
+  .nous-plans[data-view="diagram"] > .nous-plans-list { display: grid; }
+}
+/* Maximized, the diagram leaves the 76ch reading column and takes the stage's width; the list keeps the column. */
+.dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="diagram"]) { padding-inline: 1.25rem; }
+/* A narrow dock: the tag sits above its blocker, a date's title under its time. */
+@container (max-width: 30rem) {
+  .nous-unblock-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .nous-unblock-item > .nous-kind { grid-column: 1 / -1; }
+  .nous-plan-dates li { grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.25rem 0.5rem; }
+  .nous-plans .nous-plan-dates .nous-plan-date-title.nous-plans-btn { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the Goals view; the Goals tab carries the ACTIVE count. */
+.nous-goals { gap: 0.6rem; }
+/* The add field: the message composer's look (a field that grows with its text, the round action beside it). */
+.nous-goal-add { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.35rem; }
+.nous-goal-add > .dock-kit-icon-button { --dock-control: 2.6rem; --dock-icon: 1.2rem; }
+.nous-goal-add textarea, .nous-goal-edit textarea {
+  width: 100%; box-sizing: border-box; padding: 0.6rem 0.7rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
+  background: var(--dock-raised); color: var(--dock-text); font: inherit; font-size: max(16px, var(--dock-font, 0.8rem)); line-height: 1.35;
+  resize: none; field-sizing: content; min-height: 2.6rem; max-height: 10rem; scrollbar-width: thin;
+}
+.nous-goal-add textarea::placeholder { color: var(--dock-muted); }
+.nous-goal-add textarea:focus-visible, .nous-goal-edit textarea:focus-visible { outline: none; border-color: var(--dock-accent); box-shadow: 0 0 0 3px var(--dock-accent-soft); }
+.nous-goals-loop { flex: none; display: flex; align-items: center; gap: 0.45rem; margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); line-height: 1.35; }
+.nous-goals-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--dock-success); box-shadow: 0 0 0 3px var(--dock-success-soft); }
+.nous-goals-loop.is-held { color: var(--dock-warning); }
+.nous-goals-loop.is-held .nous-goals-dot { background: var(--dock-warning); box-shadow: 0 0 0 3px var(--dock-warning-soft); }
+.nous-goals-loop.is-running .nous-goals-dot { background: var(--dock-accent); box-shadow: 0 0 0 3px var(--dock-accent-soft); animation: nous-goal-pulse 1.4s ease-in-out infinite; }
+@keyframes nous-goal-pulse { 50% { box-shadow: 0 0 0 6px transparent; } }
+.nous-goals-divider { flex: none; margin: 0.4rem 0 0; color: var(--dock-muted); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+/* A goal card: one row (status, rank, first line, percent, chevron) that opens the operator's words, a progress bar, Nous's facts as a
+   two-column list, the log and one row of actions. The row carries the card's padding so the whole row is the tap target. */
+.nous-goal {
+  flex: none; display: grid; padding: 0 0.75rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
+  background: var(--dock-raised);
+}
+.nous-goal.is-active { border-color: color-mix(in srgb, var(--dock-accent) 35%, var(--dock-border)); box-shadow: inset 3px 0 0 var(--dock-accent); }
+.nous-goal.is-paused, .nous-goal.is-dropped { opacity: 0.72; }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-goal .nous-goal-head.nous-goal-head {
+  display: flex; align-items: center; gap: 0.4rem; min-width: 0; min-height: 0; margin: 0; padding: 0.65rem 0; border: 0; border-radius: 0;
+  background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.nous-goal .nous-goal-head.nous-goal-head:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 6px; }
+.nous-goal-status, .nous-goal-rank, .nous-goal-percent, .nous-goal-chevron { flex: none; }
+.nous-goal-line { flex: 1; min-width: 0; overflow: hidden; color: var(--dock-text); font-size: 0.8rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.nous-goal.is-open .nous-goal-line { color: var(--dock-muted); font-weight: 500; }
+.nous-goal-chevron { display: inline-flex; }
+.nous-goal-chevron svg { width: 1rem; height: 1rem; color: var(--dock-muted); }
+.nous-goal-body { display: grid; gap: 0.5rem; padding-bottom: 0.55rem; }
+.nous-goal-status { padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted); font-size: 0.64rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.nous-goal-status.is-active { background: var(--dock-accent-soft); color: var(--dock-accent); }
+.nous-goal-status.is-achieved { background: var(--dock-success-soft); color: var(--dock-success); }
+.nous-goal-rank { color: var(--dock-muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+.nous-goal-percent { color: var(--dock-text); font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.nous-goal-text { margin: 0; color: var(--dock-text); font-size: 0.86rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.nous-goal-bar { display: block; height: 5px; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
+.nous-goal-bar span { display: block; height: 100%; border-radius: inherit; background: var(--dock-accent); transition: width 300ms ease-out; }
+.nous-goal.is-achieved .nous-goal-bar span { background: var(--dock-success); }
+.nous-goal-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 0.6rem; margin: 0; font-size: 0.72rem; line-height: 1.4; }
+.nous-goal-facts dt { color: var(--dock-muted); font-size: 0.68rem; font-weight: 500; line-height: 1.5; }
+.nous-goal-facts dd { margin: 0; min-width: 0; color: var(--dock-text); overflow-wrap: anywhere; }
+.nous-goal-facts dd.is-empty { color: var(--dock-muted); font-style: italic; }
+.nous-goal-facts dd.is-wait { color: var(--dock-warning); }
+/* Work history (plan clipboard:jNDx8l-vMEl9): hairline rows, each entry whole; wraps on a 360 px phone. */
+.nous-goal-history { display: grid; gap: 0.4rem; min-width: 0; }
+.nous-goal-history summary { width: max-content; cursor: pointer; color: var(--dock-muted); font-size: 0.7rem; font-weight: 600; }
+.nous-goal-history[open] summary { margin-bottom: 0.1rem; }
+.nous-goal-history ol { margin: 0; padding: 0; display: grid; list-style: none; }
+.nous-goal-history-entry { display: grid; gap: 0.15rem; min-width: 0; padding: 0.45rem 0 0.45rem 0.6rem; border-left: 2px solid var(--dock-border);
+  border-bottom: 1px solid var(--dock-border); font-size: 0.72rem; line-height: 1.4; overflow-wrap: anywhere; }
+.nous-goal-history-entry.is-turn { border-left-color: var(--dock-accent); }
+.nous-goal-history-entry.is-decision, .nous-goal-history-entry.is-card { border-left-color: var(--dock-warning); }
+.nous-goal-history-entry.is-ticket, .nous-goal-history-entry.is-done { border-left-color: var(--dock-success); }
+.nous-goal-history-when { color: var(--dock-muted); font-size: 0.66rem; }
+.nous-goal-history-title { color: var(--dock-text); font-weight: 600; }
+.nous-goal-history-detail { color: var(--dock-muted); white-space: pre-line; }
+.nous-goal-history-links { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.15rem; }
+.nous-goal-history-empty { margin: 0; color: var(--dock-muted); font-size: 0.72rem; font-style: italic; }
+.nous-goal-actions { display: flex; justify-content: flex-end; gap: 0.15rem; margin-top: 0.1rem; padding-top: 0.45rem; border-top: 1px solid var(--dock-border); }
+.nous-goal .nous-goal-actions .dock-kit-icon-button { --dock-control: 1.8rem; --dock-icon: 0.95rem; border-color: transparent; background: transparent; color: var(--dock-muted); }
+.nous-goal .nous-goal-actions .dock-kit-icon-button:hover:not(:disabled) { border-color: transparent; background: var(--dock-soft); color: var(--dock-text); }
+.nous-goal .nous-goal-actions .dock-kit-icon-button[aria-label="Delete the goal"]:hover:not(:disabled) { background: var(--dock-danger-soft); color: var(--dock-danger); }
+.nous-goal-edit { display: grid; gap: 0.35rem; }
+.nous-goal-edit-actions { display: flex; justify-content: flex-end; gap: 0.3rem; }
+/* Shared (plan clipboard:RQSrp1EczBbV): hairline rows like Done; the file's name opens it, the X ends only the share. */
+.nous-shared-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.15rem 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--dock-border); }
+.nous-shared-entry > :is(.nous-shared-note, .nous-shared-meta) { grid-column: 1; margin: 0; }
+.nous-shared-entry > .dock-kit-icon-button { grid-column: 2; grid-row: 1; }
+/* Three classes: the room theme paints every button (.space-shell[data-room-theme] button) as a raised box. */
+.nous-shared .nous-shared-open.nous-shared-open {
+  display: flex; align-items: center; gap: 0.45rem; min-width: 0; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: none; box-shadow: none; color: var(--dock-accent); font: inherit; text-align: left; cursor: pointer;
+}
+.nous-shared .nous-shared-open.nous-shared-open:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; border-radius: 6px; }
+.nous-shared-icon { display: inline-flex; flex: none; }
+.nous-shared-icon svg { width: 1.1rem; height: 1.1rem; }
+.nous-shared-name { min-width: 0; overflow: hidden; font-size: 0.86rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.nous-shared-note { color: var(--dock-text); font-size: 0.8rem; line-height: 1.45; overflow-wrap: anywhere; }
+.nous-shared-meta { color: var(--dock-muted); font-size: 0.72rem; }
+@media (prefers-reduced-motion: reduce) { .nous-goals-loop.is-running .nous-goals-dot { animation: none; } }
+
+/* A plan's "What it needs from you" (plan clipboard:PHmjUTRmWM6C): its cards and decisions as in Needs you, inside the plan's own scroll. */
+.nous-plan-needs-you, .nous-plan-needs-list { display: grid; gap: 0.45rem; }
+.nous-plan-needs-you > h3 { margin: 0.2rem 0 0; font-size: var(--dock-font, 0.8rem); }
+.nous-plan-needs-you > .nous-recommendation { margin: 0; }
+/* R23-3: the artifacts a Needs you card asks about, shown above its answers. */
+.nous-needs-previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.5rem; }
+.nous-needs-previews figure { margin: 0; display: grid; gap: 0.2rem; font-size: var(--dock-font-sm); }
+.nous-needs-previews img, .nous-needs-previews video { width: 100%; max-height: 12rem; object-fit: contain; border-radius: 0.25rem; }
+
+/* Startup programs and oll4.com funding (operator 3/11 20:09 BKK, plan clipboard:17yLAnH5ZpyF): counts and filters, then one line per
+   program under its parent; a line opens its facts and mail timeline only on a click. */
+.nous-programs > * { flex: none; }
+.nous-programs-total { display: grid; gap: 2px; margin: 0; color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.nous-programs-total p { margin: 0; }
+.nous-programs-total strong { color: var(--dock-success); font-variant-numeric: tabular-nums; }
+.nous-programs-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.nous-programs-tools .dock-kit-search { flex: 1 1 12rem; }
+.nous-programs-none { margin: 0; color: var(--dock-muted); font-size: 0.72rem; font-style: italic; }
+.nous-programs-group h3 { margin: 0.35rem 0 0.2rem; color: var(--dock-muted); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.nous-programs-group h3 span, .nous-program-body h4 span { font-weight: 500; }
+.nous-programs-group ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
+.nous-program { border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); }
+/* Three classes: the room theme paints every button as a raised box. */
+.nous-program .nous-program-head.nous-program-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; width: 100%; min-height: 0; margin: 0; padding: 0.4rem 0.6rem; border: 0;
+  border-radius: inherit; background: none; box-shadow: none; color: inherit; font: inherit; font-size: 0.76rem; text-align: left; cursor: pointer;
+}
+.nous-program .nous-program-head.nous-program-head:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 1px; }
+.nous-program-chevron { display: inline-flex; color: var(--dock-muted); }
+.nous-program-chevron svg, .nous-program-reapply svg, .nous-program-body a svg { width: 0.85rem; height: 0.85rem; }
+.nous-program-name { flex: 1 1 10rem; min-width: 0; color: var(--dock-text); font-weight: 600; overflow-wrap: anywhere; }
+.nous-program-name small { margin-left: 0.4rem; color: var(--dock-muted); font-weight: 500; }
+.nous-program-status { padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted); font-size: 0.62rem; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+.nous-program-status.is-approved { background: var(--dock-success-soft); color: var(--dock-success); }
+.nous-program-status.is-rejected { background: var(--dock-danger-soft); color: var(--dock-danger); }
+.nous-program-status.is-in_progress { background: var(--dock-accent-soft); color: var(--dock-accent); }
+.nous-program-status.is-applied { background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-program-amount { color: var(--dock-text); font-variant-numeric: tabular-nums; }
+.nous-program-worth { color: var(--dock-text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A program's grouped tags (operator 6/11 21:42 BKK): quiet badges; the chips above filter by them. */
+.nous-program-tag { padding: 0.05rem 0.4rem; border: 1px solid var(--dock-border); border-radius: 999px; color: var(--dock-muted); font-size: 0.62rem; white-space: nowrap; }
+.nous-program-tag.is-choose { border-color: var(--dock-accent); color: var(--dock-accent); }
+.nous-program-next { color: var(--dock-muted); white-space: nowrap; }
+.nous-program-next.is-overdue { color: var(--dock-warning); }
+.nous-program-reapply { display: inline-flex; align-items: center; gap: 0.2rem; color: var(--dock-warning); font-weight: 600; white-space: nowrap; }
+.nous-program-body { display: grid; gap: 0.45rem; padding: 0 0.6rem 0.6rem 1.7rem; font-size: 0.72rem; }
+.nous-program-body h4 { margin: 0.2rem 0 0; color: var(--dock-muted); font-size: 0.68rem; font-weight: 700; }
+.nous-program-body a { display: inline-flex; align-items: center; gap: 0.25rem; width: max-content; color: var(--dock-accent); }
+.nous-program-mails { margin: 0; padding: 0; list-style: none; display: grid; }
+.nous-program-mails li { display: grid; gap: 0.1rem; padding: 0.35rem 0 0.35rem 0.6rem; border-left: 2px solid var(--dock-border); min-width: 0; }
+.nous-program-mails li.is-sent { border-left-color: var(--dock-accent); }
+.nous-program-mail-when, .nous-program-mail-who { color: var(--dock-muted); font-size: 0.66rem; overflow-wrap: anywhere; }
+.nous-program-mail-subject { color: var(--dock-text); font-weight: 600; overflow-wrap: anywhere; }
+.nous-program-benefit-count { color: var(--dock-accent); font-size: 0.66rem; font-weight: 600; white-space: nowrap; }
+.nous-program-body h4 em { margin-left: 0.5rem; color: var(--dock-success); font-style: normal; }
+.nous-program-benefits ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; }
+.nous-program-benefits li { display: grid; gap: 0.15rem; min-width: 0; padding: 0.35rem 0.45rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); }
+.nous-program-benefit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.4rem; color: var(--dock-text); }
+.nous-program-benefit-head strong { min-width: 0; overflow-wrap: anywhere; }
+.nous-program-benefit-facts { display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem; color: var(--dock-text); font-variant-numeric: tabular-nums; }
+.nous-program-benefit-facts span { overflow-wrap: anywhere; }
+.nous-program-benefit-facts b { color: var(--dock-muted); font-weight: 600; }
+.nous-program-benefits small, .nous-program-tiers small { display: block; color: var(--dock-muted); font-weight: 400; overflow-wrap: anywhere; }
+/* Long notes and sources stay two lines; the whole text is on hover. */
+.nous-program-benefit-notes, .nous-program-benefits .nous-program-source { display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nous-program-benefit-meter { display: flex; align-items: center; gap: 0.4rem; color: var(--dock-text); white-space: nowrap; }
+.nous-program-benefit-meter meter { flex: 1 1 auto; min-width: 3rem; height: 0.4rem; }
+.nous-program-benefit-status, .nous-program-tier-status { padding: 0.05rem 0.4rem; border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted);
+  font-size: 0.6rem; font-weight: 700; white-space: nowrap; }
+.nous-program-benefit-status.is-active, .nous-program-tier-status.is-reached { background: var(--dock-success-soft); color: var(--dock-success); }
+.nous-program-benefit-status.is-pending, .nous-program-tier-status.is-pending { background: var(--dock-warning-soft); color: var(--dock-warning); }
+.nous-program-tier-status.is-next { background: var(--dock-accent-soft); color: var(--dock-accent); }
+.nous-program-tiers p { margin: 0; color: var(--dock-text); }
+.nous-program-if-approved { padding: 0.3rem 0.45rem; border-radius: var(--dock-radius); background: var(--dock-accent-soft); }
+.nous-program-tiers ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; }
+.nous-program-tiers li { display: grid; gap: 0.1rem; padding-left: 0.6rem; border-left: 2px solid var(--dock-border); color: var(--dock-text); }
+.nous-program-tiers li.is-reached { border-left-color: var(--dock-success); }
+.nous-program-tiers li.is-pending, .nous-program-tiers li.is-next { border-left-color: var(--dock-accent); }
+.nous-program-tiers li .nous-program-tier-status { width: max-content; }
+
+/* Job applications and Crypto (operator 3/11 22:33 BKK): the programs pages' look; a single-hue bar per step, its number and share beside it,
+   sections that open on a click, every row below. */
+.nous-report-funnel { display: grid; gap: 0.2rem; container-type: inline-size; }
+.nous-report-funnel h3 { margin: 0.35rem 0 0.1rem; color: var(--dock-muted); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.nous-report-funnel h3 span { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.nous-report-bar { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(3rem, 1fr) auto auto; align-items: center; gap: 0.5rem; font-size: 0.72rem; color: var(--dock-text); }
+.nous-report-bar-label { min-width: 0; overflow-wrap: anywhere; }
+.nous-report-bar-track { height: 0.5rem; border-radius: 999px; background: var(--dock-soft); overflow: hidden; }
+.nous-report-bar-track span { display: block; height: 100%; border-radius: 999px; background: var(--dock-accent); }
+.nous-report-bar strong { font-variant-numeric: tabular-nums; text-align: right; }
+.nous-report-bar small { color: var(--dock-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A narrow dock (phone, side dock): the note goes under its bar, so the number and note stay inside (4/11 double-check: cut at the right edge);
+   after the rules it overrides: the same specificity, so order decides. */
+@container (max-width: 40rem) {
+  .nous-report-bar { grid-template-columns: minmax(0, 11rem) minmax(3rem, 1fr) auto; row-gap: 0.05rem; }
+  .nous-report-bar small { grid-column: 2 / -1; white-space: normal; }
+}
+.nous-report-section { border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); font-size: 0.72rem; }
+.nous-report-section > summary { padding: 0.4rem 0.6rem; color: var(--dock-text); font-weight: 600; cursor: pointer; }
+.nous-report-section > summary span { margin-left: 0.3rem; color: var(--dock-muted); font-weight: 500; }
+.nous-report-section > :not(summary) { margin: 0 0.6rem 0.6rem; }
+.nous-report-table { overflow-x: auto; }
+.nous-report-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.nous-report-table th, .nous-report-table td { padding: 0.2rem 0.4rem; border-bottom: 1px solid var(--dock-border); text-align: right; white-space: nowrap; }
+.nous-report-table th[scope="row"], .nous-report-table thead th:first-child { text-align: left; white-space: normal; }
+.nous-report-table thead th { color: var(--dock-muted); font-weight: 600; }
+.nous-report-reasons { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.2rem; }
+.nous-report-reasons button { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.25rem 0.4rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius);
+  background: none; color: var(--dock-text); font: inherit; text-align: left; cursor: pointer; }
+.nous-report-reasons button[aria-pressed="true"] { border-color: var(--dock-accent); background: var(--dock-accent-soft); }
+.nous-report-reasons button span { flex: 1 1 auto; }
+.nous-report-reasons button small { color: var(--dock-muted); }
+.nous-report-notes { margin: 0; padding-left: 1rem; display: grid; gap: 0.2rem; color: var(--dock-text); overflow-wrap: anywhere; }
+.nous-report-notes code { font-size: 0.66rem; overflow-wrap: anywhere; }
+.nous-report-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
+.nous-report-id { color: var(--dock-accent); font-variant-numeric: tabular-nums; }
+
+/* Marketing (operator 5/11 10:42 BKK): the score and what pulls it down as small tiles on top. */
+.nous-marketing-tiles { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0.3rem; }
+.nous-marketing-tiles li { display: grid; gap: 0.1rem; padding: 0.35rem 0.5rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); }
+.nous-marketing-tiles span { color: var(--dock-muted); font-size: 0.64rem; }
+.nous-marketing-tiles strong { color: var(--dock-text); font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.nous-marketing-tiles .is-main strong { color: var(--dock-accent); font-size: 1.15rem; }
+.nous-marketing-tiles .is-down strong { color: var(--dock-danger); }
+/* The join link as a button (operator 13/11 16:00 BKK); the pane's own colours are not defined here. */
+.nous-appointments-detail .appointments-join { justify-self: start; color: var(--modern-on-accent, #0b1412); }
