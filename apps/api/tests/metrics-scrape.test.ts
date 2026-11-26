@@ -125,6 +125,24 @@ describe("metrics scrape", () => {
     await failing.close();
   });
 
+  it("reads the queues and the host's swap together, not one after the other", async () => {
+    const server = Fastify({ trustProxy: true });
+    const dir = await mkdtemp(join(tmpdir(), "space-metrics-"));
+    roots.push(dir);
+    await writeFile(join(dir, "token"), `${token}\n`);
+    const started: string[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    registerMetricsScrape(server, { tokenFile: join(dir, "token"), routeOptions: {}, render: () => "", meminfo: async () => "",
+      space: async () => { started.push("space"); await gate; return "space_gateway_up 1\n"; },
+      hostSwap: { read: async () => { started.push("host"); await gate; return { percent: null, host: "host", at: null, error: null }; } } });
+    const response = scrape(server, "10.20.0.210", `Bearer ${token}`);
+    await expect.poll(() => started).toEqual(["space", "host"]);
+    release();
+    expect((await response).body.endsWith("space_gateway_up 1\n")).toBe(true);
+    await server.close();
+  });
+
   // OBS-001: the collector cannot reach public-host's loopback, so the API relays each worker's /metrics under the same token rule.
   it("relays a worker's loopback metrics to the collector, and only a known target", async () => {
     const worker = createServer((request, response) => {
