@@ -1,0 +1,241 @@
+/* Needs you cards (plan clipboard:ytwWl09xNH0Z, design §4, approved 3/11 ~19:53 BKK): the theme's --modern-* tokens; a kind's colour only on its
+   icon tile and its one word, never body text, a side bar or a whole card. Light themes mix the kind colours toward the theme's text. */
+:root {
+  --needs-off: #e0af68;
+  --needs-ask: #82aaff;
+  --needs-review: #bb9af7;
+  --needs-pane: #ff9e64;
+  --needs-urgent: #f7768e;
+  --needs-ok: #9ece6a;
+}
+[data-color-mode="light"] {
+  --needs-off: color-mix(in srgb, #e0af68 55%, var(--modern-text, #1b1b1b));
+  --needs-ask: color-mix(in srgb, #82aaff 55%, var(--modern-text, #1b1b1b));
+  --needs-review: color-mix(in srgb, #bb9af7 55%, var(--modern-text, #1b1b1b));
+  --needs-pane: color-mix(in srgb, #ff9e64 55%, var(--modern-text, #1b1b1b));
+  --needs-urgent: color-mix(in srgb, #f7768e 60%, var(--modern-text, #1b1b1b));
+  --needs-ok: color-mix(in srgb, #9ece6a 55%, var(--modern-text, #1b1b1b));
+}
+
+/* .nous-decision.ny-card: the card keeps the old class for the proofs' masks, so its nous.css rules (one column, a box, a small h3) must lose
+   whatever order the stylesheets load in. */
+.nous-decision.ny-card {
+  --ny-kind: var(--needs-ask);
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 12px;
+  align-items: start;
+  padding: 14px 14px 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--modern-text, var(--room-text, #f5f5f5));
+  font-size: 14px;
+  line-height: 1.45;
+  /* S8: the dock (~400 px), Nous full screen and a phone each get their grid from the card's own width, not the window's. */
+  container: ny-card / inline-size;
+}
+.ny-card.kind-off { --ny-kind: var(--needs-off); }
+.ny-card.kind-review { --ny-kind: var(--needs-review); }
+.ny-card.kind-pane { --ny-kind: var(--needs-pane); }
+.ny-tile { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--ny-kind) 15%, transparent); color: var(--ny-kind); }
+.ny-tile svg { width: 18px; height: 18px; }
+.ny-head { min-width: 0; }
+.ny-card .ny-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ny-card.is-open .ny-title { display: block; -webkit-line-clamp: unset; }
+.ny-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 3px 0 0; color: var(--modern-muted, var(--room-muted, #aaaaaa)); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ny-meta > span + span::before { content: "·"; margin-right: 8px; }
+.ny-meta svg { width: 12px; height: 12px; margin-right: 3px; vertical-align: -1px; }
+.ny-kind { color: var(--ny-kind); font-weight: 600; }
+.ny-due, .ny-urgent { color: var(--needs-urgent); font-weight: 600; }
+.ny-corner.dock-kit-icon-button { border-color: transparent; background: transparent; color: var(--modern-muted, #aaaaaa); }
+.ny-actions, .ny-answers, .ny-sent, .ny-error, .ny-details { grid-column: 2 / -1; }
+.ny-actions, .ny-answers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ny-answers:empty { display: none; }
+/* S7: the recommended answer leads on a row of its own, its badge in the button's own colour. */
+.ny-answers > .is-recommended { flex: 1 1 100%; justify-content: center; }
+.ny-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+  background: color-mix(in srgb, currentColor 18%, transparent); }
+.ny-badge svg { width: 12px; height: 12px; }
+.ny-card .dock-kit-button { min-height: 34px; padding: 0 14px; border-radius: 999px; font-size: 13px; }
+.ny-card .dock-kit-button svg { width: 15px; height: 15px; }
+.ny-details { display: grid; gap: 14px; min-width: 0; }
+.ny-details section { display: grid; gap: 4px; }
+.ny-details h4 { margin: 0; color: var(--modern-muted, #aaaaaa); font-size: 12px; font-weight: 600; }
+.ny-text { max-width: 62ch; overflow-wrap: anywhere; }
+.ny-text p, .ny-text ol, .ny-text ul { margin: 0 0 4px; }
+.ny-text ol, .ny-text ul { padding-left: 20px; }
+.ny-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13px; }
+.ny-facts:empty { display: none; }
+.ny-facts dt { color: var(--modern-muted, #aaaaaa); }
+.ny-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ny-facts a, .ny-text a { color: var(--modern-accent, #82aaff); }
+/* The mail a card is about, read in the card (operator 12/11 23:19 BKK). */
+.ny-mail { gap: 8px; }
+.ny-mail-body { max-width: 72ch; margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--modern-text, #f5f5f5) 5%, transparent);
+  font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ny-mail-body.is-folded { max-height: 15em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+.ny-mail .ny-link { justify-self: start; }
+/* S4 (plan clipboard:T2uboz26Oh3q): each file a card names is a tile; its picture opens the preview, its button answers the option. */
+.ny-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* One shrinkable column, rows at the top: a long or badged answer wraps in its tile instead of widening it (S9, 9607 after shots). */
+.ny-choice { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; gap: 6px; padding: 6px; border: 1px solid var(--modern-border, #303030); border-radius: 10px; font-size: 12px; }
+.ny-choice.is-recommended { border-color: var(--modern-accent, #82aaff); }
+.ny-choice-media { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; width: 100%; padding: 0; overflow: hidden; border: 0; border-radius: 6px;
+  background: var(--modern-bg, #101010); color: var(--modern-muted, #aaaaaa); font: inherit; }
+button.ny-choice-media { cursor: zoom-in; }
+button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #82aaff); outline-offset: 2px; }
+.ny-choice-media img, .ny-choice-media video { width: 100%; height: 100%; object-fit: contain; }
+.ny-choice-play { position: absolute; width: 32px; height: 32px; padding: 6px; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; }
+.ny-choice-file { overflow-wrap: anywhere; }
+.ny-choice .dock-kit-button { width: 100%; justify-content: center; flex-wrap: wrap; padding: 4px 6px; white-space: normal; text-align: center; }
+.ny-choice .ny-badge { margin-left: 0; }
+.ny-choice figcaption { color: var(--modern-muted, #aaaaaa); overflow-wrap: anywhere; }
+.ny-checked summary { cursor: pointer; color: var(--modern-muted, #aaaaaa); font-size: 12px; font-weight: 600; }
+.ny-field { display: flex; gap: 8px; align-items: center; grid-column: 2 / -1; }
+.ny-field:has(textarea) { align-items: flex-end; }
+.ny-field .dock-kit-button { flex: 0 0 auto; }
+.ny-details .ny-field { grid-column: auto; }
+.ny-actions > .ny-field { flex: 1 1 100%; }
+/* width 0: a field's built-in 20-character width no longer widens the open card's grid past a narrow dock and clips its text (12/11). */
+.ny-field input, .ny-field textarea { flex: 1 1 auto; width: 0; min-width: 0; min-height: 34px; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--modern-border, #303030);
+  border-radius: 10px; background: var(--modern-bg, #090909); color: inherit; font: inherit; font-size: 14px; resize: vertical; }
+.ny-field input:focus-visible, .ny-field textarea:focus-visible { outline: 2px solid var(--modern-accent, #82aaff); outline-offset: 1px; }
+.ny-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding-top: 8px; border-top: 1px solid var(--modern-border, #303030); }
+.ny-link { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--modern-muted, #aaaaaa);
+  font: inherit; font-size: 12.5px; cursor: pointer; }
+.ny-link:hover { color: var(--modern-text, #f5f5f5); }
+/* (0,3,0) beats the room theme's ".space-shell[data-room-theme] button" (0,2,1), which painted More and Less as dark pills (operator 27/11). */
+.ny-link.ny-link.ny-link { border: 0; background: transparent; }
+/* S6: the translation's own muted line under the card text; it changes the language only. */
+.ny-translated { margin: 0; font-size: 0.8rem; color: var(--modern-muted, #aaaaaa); }
+.ny-translated .ny-link { min-height: 0; font-size: inherit; text-decoration: underline; }
+.ny-link svg { width: 13px; height: 13px; }
+.ny-link:focus-visible, .ny-corner:focus-visible { outline: 2px solid var(--modern-accent, #82aaff); outline-offset: 2px; border-radius: 4px; }
+.ny-sent { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--needs-ok); font-size: 13px; }
+.ny-sent svg, .ny-error svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.ny-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--needs-urgent); font-size: 13px; overflow-wrap: anywhere; }
+
+/* The small window: bottom right with the toasts, one shadow and no border; Details grow it upward up to 70 % of the viewport. */
+.ny-peek {
+  display: grid;
+  border-radius: 14px;
+  /* Opaque (operator 4/11 18:42 BKK: the pane list behind showed through), on the page colour in case a theme's raised surface is glass. */
+  background: linear-gradient(color-mix(in srgb, var(--modern-surface-raised, #1c1c1c) 96%, var(--modern-text, #f5f5f5)), color-mix(in srgb, var(--modern-surface-raised, #1c1c1c) 96%, var(--modern-text, #f5f5f5))),
+    var(--modern-bg, #101010);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
+  max-height: 70vh;
+  overflow: auto;
+  animation: ny-in 160ms ease-out;
+}
+.ny-card.is-peek .ny-answers > .dock-kit-button { flex: 1 1 9rem; justify-content: center; }
+.ny-peek-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 10px 16px 12px;
+  border-top: 1px solid var(--modern-border, #303030); color: var(--modern-muted, #aaaaaa); font-size: 12.5px; }
+.ny-peek-more .ny-link { color: var(--modern-accent, #82aaff); font-weight: 600; }
+@keyframes ny-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* The Needs you list: a summary line, then each group's title and its rows (siblings, so a row moving group keeps its state); each row is a
+   closed card with a 1 px separator, the open one raised. */
+.ny-list { display: grid; }
+.ny-summary { margin: 0 0 4px; color: var(--modern-muted, #aaaaaa); font-size: 13px; }
+.ny-summary strong { color: var(--needs-urgent); font-weight: 600; }
+.ny-group-title { display: flex; align-items: center; gap: 8px; margin: 16px 0 4px; color: var(--modern-muted, #aaaaaa); font-size: 12px; font-weight: 600; }
+.ny-group-title span { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--modern-surface-raised, #1c1c1c); text-align: center; font-variant-numeric: tabular-nums; }
+.ny-card.is-row { border-top: 1px solid var(--modern-border, #303030); border-radius: 10px; }
+.ny-group-title + .ny-card.is-row, .ny-card.is-row.is-open, .ny-card.is-row.is-open + .ny-card.is-row { border-top-color: transparent; }
+.ny-card.is-row.is-open { background: var(--modern-surface-raised, #1c1c1c); }
+
+/* Plan clipboard:va__qa_eBMYr (mockup sheets a–d): corners ⋯ + chevron, a live line, numbered answers one per row, the own-words field,
+   one More fold, and the ⋯ menu. */
+.ny-corners { position: relative; display: flex; gap: 2px; }
+.ny-live, .ny-more, .ny-folded { grid-column: 2 / -1; }
+.ny-live { --tone: var(--needs-ok); display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 13px;
+  background: color-mix(in srgb, var(--tone) 10%, transparent); }
+.ny-live svg { flex: 0 0 auto; width: 15px; height: 15px; margin-top: 2px; color: var(--tone); }
+.ny-live.is-warn { --tone: var(--needs-off); }
+.ny-live.is-gone { --tone: var(--needs-urgent); }
+.ny-live.is-info { --tone: var(--needs-ask); }
+.ny-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ny-chips > div { display: flex; gap: 4px; min-width: 0; padding: 2px 9px; border: 1px solid var(--modern-border, #303030); border-radius: 999px; font-size: 12.5px; }
+.ny-opts { display: grid; gap: 8px; }
+.ny-opts, .ny-actions { counter-reset: ny-answer; }
+.ny-actions > .ny-opt { flex: 1 1 100%; }
+.ny-opt { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 48px; padding: 8px 14px 8px 10px;
+  box-sizing: border-box; border: 1px solid var(--modern-border, #303030); border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ny-opt:hover:not(:disabled) { border-color: var(--modern-border-strong, #4a4a4a); background: color-mix(in srgb, var(--modern-text, #f5f5f5) 4%, transparent); }
+.ny-opt:disabled { cursor: default; opacity: 0.6; }
+.ny-opt:focus-visible { outline: 2px solid var(--modern-accent, #82aaff); outline-offset: 2px; }
+.ny-opt::before { counter-increment: ny-answer; content: counter(ny-answer); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: color-mix(in srgb, var(--modern-text, #f5f5f5) 9%, transparent);
+  font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ny-opt strong { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ny-opt > svg { width: 16px; height: 16px; color: var(--modern-muted, #aaaaaa); }
+.ny-opt.is-recommended { border-color: transparent; background: var(--modern-accent, #82aaff); color: var(--modern-on-accent, #0b0b0b); }
+.ny-opt.is-recommended:hover:not(:disabled) { border-color: transparent; background: var(--modern-accent, #82aaff); filter: brightness(1.06); }
+.ny-opt.is-recommended::before { background: color-mix(in srgb, var(--modern-on-accent, #0b0b0b) 16%, transparent); }
+.ny-opt.is-recommended > svg { color: inherit; }
+/* A review's Approve and Decline never look alike (operator 12/11 21:38 BKK, both read «Απόρριψη» and looked the same): green and filled, red and outlined. */
+.ny-opt.is-approve { border-color: transparent; background: var(--needs-ok); color: var(--modern-bg, #090909); }
+.ny-opt.is-approve:hover:not(:disabled) { border-color: transparent; background: var(--needs-ok); filter: brightness(1.06); }
+.ny-opt.is-approve::before { background: rgb(0 0 0 / 0.14); }
+.ny-opt.is-approve > svg { color: inherit; }
+.ny-opt.is-decline { border-color: color-mix(in srgb, var(--needs-urgent) 60%, transparent); color: var(--needs-urgent); }
+.ny-opt.is-decline > svg { color: inherit; }
+.ny-field.ny-own { min-height: 44px; padding: 0 6px 0 4px; border: 1px dashed var(--modern-border-strong, #4a4a4a); border-radius: 12px; }
+.ny-field.ny-own.has-words { border-style: solid; border-color: var(--modern-accent, #82aaff); }
+.ny-field.ny-own input { border: 0; background: transparent; }
+.ny-more { justify-self: start; }
+.ny-folded { display: grid; gap: 12px; padding-top: 10px; border-top: 1px solid var(--modern-border, #303030); font-size: 13px; }
+.ny-folded section { display: grid; gap: 4px; }
+.ny-others { display: flex; flex-wrap: wrap; gap: 8px; }
+.ny-history .inbox-thread-timeline { padding: 0; }
+/* The menu opens from the card's right corner so it stays inside a narrow dock. */
+.ny-menu { position: static; }
+.ny-menu-list { position: absolute; right: 0; top: 36px; z-index: 3; display: grid; min-width: 200px; padding: 6px; border: 1px solid var(--modern-border-strong, #4a4a4a); border-radius: 12px;
+  background: var(--modern-surface-raised, #1c1c1c); box-shadow: 0 14px 36px rgb(0 0 0 / 0.55); }
+.ny-menu-list .ny-link { justify-content: flex-start; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--modern-text, #f5f5f5); font-size: 13.5px; text-align: start; }
+.ny-menu-list .ny-link:hover:not(:disabled) { background: color-mix(in srgb, var(--modern-text, #f5f5f5) 7%, transparent); }
+.ny-menu-list .ny-link:disabled { opacity: 0.5; cursor: default; }
+.ny-menu-list hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--modern-border, #303030); }
+.ny-menu-list .ny-link.danger { color: var(--needs-urgent); }
+.ny-card.is-done { opacity: 0.72; }
+
+@media (pointer: coarse) {
+  .ny-card .dock-kit-button, .ny-link, .ny-corner.dock-kit-icon-button, .ny-field input, .ny-field textarea { min-height: 44px; }
+  .ny-opt, .ny-field.ny-own, .ny-menu-list .ny-link { min-height: 44px; }
+  .ny-corner.dock-kit-icon-button { width: 44px; height: 44px; }
+}
+@media (max-width: 640px) { .ny-peek { max-height: 60vh; } }
+/* S8 (plan clipboard:T2uboz26Oh3q §7.6): tiles 1 column below 280 px (S9), 2 below 520 px, 3 to 4 above; answers one column in a narrow card, two in a wide one. */
+@container ny-card (max-width: 439px) {
+  .ny-answers .dock-kit-button { flex: 1 1 100%; }
+  /* What follows the title uses the whole card, not only the column right of the icon. */
+  .ny-actions, .ny-answers, .ny-sent, .ny-error, .ny-details, .ny-field, .ny-files, .ny-live, .ny-more, .ny-folded { grid-column: 1 / -1; }
+  /* A closed row keeps one meta line (room · pane · time); its kind and source stay for screen readers, the kind on the tile's hover. */
+  .ny-card:not(.is-open) .ny-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .ny-card:not(.is-open) .ny-meta > :is(.ny-kind, .ny-source) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ny-card:not(.is-open) .ny-meta > .ny-source + span::before { content: none; }
+  .ny-card:not(.is-open) .ny-meta > span { flex: 0 0 auto; }
+  /* The room · pane part gives way first, so the time stays readable. */
+  .ny-card:not(.is-open) .ny-meta > .ny-where { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@container ny-card (min-width: 520px) {
+  .ny-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ny-answers > .dock-kit-button:not(.is-recommended) { flex: 1 1 calc(50% - 4px); justify-content: center; }
+}
+@container ny-card (min-width: 760px) { .ny-choices { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* Two tiles in a narrow dock are under 135 px, too narrow for an answer with its Recommended badge. */
+@container ny-card (max-width: 279px) { .ny-choices { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) {
+  .ny-peek { animation: none; }
+}
+
+/* nous_msg:0cb8d563: the files a card names, each opening the Agent Files preview. */
+.ny-files { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ny-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 30px; padding: 4px 10px; border: 1px solid var(--modern-border, #3a3a3a); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.ny-file:hover { border-color: var(--modern-accent, #82aaff); }
+.ny-file:focus-visible { outline: 2px solid var(--modern-accent, #82aaff); outline-offset: 2px; }
+.ny-file svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--modern-accent, #82aaff); }
+.ny-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ny-file small { color: var(--modern-muted, #aaaaaa); font-size: 11px; white-space: nowrap; }
+@media (pointer: coarse) { .ny-file { min-height: 44px; } }
