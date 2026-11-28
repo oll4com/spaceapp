@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -141,6 +142,7 @@ test("help and version aliases expose the complete stable command surface", asyn
       "open",
       "doctor",
       "support-bundle",
+      "selftest [--json]",
       "update [version] | rollback",
       "backup | restore",
       "factory-reset",
@@ -473,6 +475,25 @@ test("support-bundle rejects a bare --out and unknown arguments with its usage",
     const { options } = await installation();
     await assert.rejects(() => run(["support-bundle", ...args], options), /Usage: .* support-bundle \[--out <file>\]/);
   }
+});
+
+test("selftest signs a short-lived token with the session secret and exits by the core's answer", async () => {
+  const { root, options, stdout } = await installation();
+  const calls = [];
+  const answers = [{ status: 200, ok: true, body: { ok: true, ms: 1200, model: "space:auto", answer: "SELFTEST-OK" } }, { status: 502, ok: false, body: { ok: false, ms: 5, error: "quota" } }];
+  options.request = async (url, init) => { calls.push({ url, init }); const a = answers.shift(); return { status: a.status, ok: a.ok, json: async () => a.body }; };
+  assert.equal(await run(["selftest", "--json"], options), 0);
+  assert.deepEqual(JSON.parse(stdout.value().trim().split("\n").at(-1)), { status: 200, ok: true, ms: 1200, model: "space:auto", answer: "SELFTEST-OK" });
+  const config = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+  assert.equal(calls[0].url, `http://${config.bindHost}:${config.port}/api/nous/selftest`);
+  assert.equal(calls[0].init.method, "POST");
+  const [expiresAt, mac] = calls[0].init.headers["x-space-selftest-token"].split(".");
+  assert.ok(Number(expiresAt) > Date.now() && Number(expiresAt) <= Date.now() + 5 * 60_000);
+  const secret = (await readFile(join(root, "secrets", "session-secret"), "utf8")).replace(/\n+$/, "");
+  assert.equal(mac, createHmac("sha256", secret).update(`nous-selftest:${expiresAt}`).digest("base64url"));
+  assert.equal(await run(["selftest"], options), 1);
+  assert.match(stdout.value(), /Nous selftest failed: quota/);
+  await assert.rejects(() => run(["selftest", "--verbose"], options), /Usage: selftest \[--json\]/);
 });
 
 test("repair command verifies and reports runtime health", async () => {

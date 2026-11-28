@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
@@ -500,6 +500,10 @@ export async function run(argv, {
   if (command === "doctor") {
     assertNoArgs(args, "doctor");
     return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources, request });
+  }
+  if (command === "selftest") {
+    if (args.length) throw new Error("Usage: selftest [--json]");
+    return selftestCommand({ root, config, stdout, request, json: globalFlags.json });
   }
   if (command === "support-bundle") {
     const validOut = args.length === 2 && args[0] === "--out" && args[1] !== "" && !args[1].startsWith("--");
@@ -2241,6 +2245,25 @@ async function providerCommand(rawArgs, { root, config, stdin, stdout, stderr, e
   return execute(composeCommand(action, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, provider, service }), { stdin, stdout, stderr });
 }
 
+// After an update, one real Nous answer on the owner's model route; the server writes nothing to the conversation (plan clipboard:wlUxcV7ZoUHe step 8).
+// The token is the one /api/nous/selftest checks: <expiresAt>.<HMAC-SHA256(session secret, "nous-selftest:<expiresAt>") base64url>.
+async function selftestCommand({ root, config, stdout, request, json }) {
+  // The core reads the secret with $(cat), which drops trailing newlines.
+  const secret = (await readFile(join(root, "secrets", "session-secret"), "utf8")).replace(/\n+$/, "");
+  const expiresAt = Date.now() + 2 * 60_000;
+  const token = `${expiresAt}.${createHmac("sha256", secret).update(`nous-selftest:${expiresAt}`).digest("base64url")}`;
+  let result;
+  try {
+    const res = await request(`http://${config.bindHost}:${config.port}/api/nous/selftest`, { method: "POST", headers: { "x-space-selftest-token": token }, signal: AbortSignal.timeout(200_000) });
+    result = { status: res.status, ...await res.json().catch(() => ({ ok: false, error: "no JSON answer" })) };
+    result.ok = res.ok && result.ok === true;
+  } catch (error) {
+    result = { ok: false, error: error.message };
+  }
+  stdout.write(json ? `${JSON.stringify(result)}\n` : result.ok ? `Nous selftest passed in ${result.ms} ms (${result.model ?? "model unknown"}).\n` : `Nous selftest failed: ${result.error ?? result.answer ?? `HTTP ${result.status}`}\n`);
+  return result.ok ? 0 : 1;
+}
+
 async function ownerCommand(args, { root, config, stdin, stdout, stderr, execute }) {
   if (args.length === 1 && args[0] === "rotate-setup-token") {
     const token = randomBytes(32).toString("base64url");
@@ -2950,6 +2973,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   open                              Open the local web application
   doctor [--fix]                    Diagnose; --fix repairs existing config and runtime
   support-bundle [--out <file>]     Generate a diagnostic bundle JSON for support
+  selftest [--json]                 One Nous test answer; writes nothing to the chat
   update [version] | rollback       Update or roll back images
   backup | restore                  Back up or restore persistent state
   factory-reset                     Safety backup, purge all volumes/data, and reset
