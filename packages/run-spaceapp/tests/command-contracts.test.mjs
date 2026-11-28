@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -585,4 +585,70 @@ test("doctor reports a hanging docker info as a timeout with the next step", { t
   assert.match(stderr.value(), /FAIL Docker Engine: did not answer within 15 s/);
   assert.match(stderr.value(), /Open Docker Desktop/);
   assert.match(stderr.value(), /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
+});
+
+// Nous Cloud upgrades without the user (plan clipboard:wlUxcV7ZoUHe step 8): the provisioner runs these with no terminal.
+const AUTOMATION = ["--non-interactive", "--answers", '{"confirm":true}'];
+const noTerminal = () => Readable.from([]);
+const versions = async (root) => (({ version, previousVersion }) => ({ version, previousVersion }))(JSON.parse(await readFile(join(root, "config.json"), "utf8")));
+
+const withDump = async (spec, io) => {
+  if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+  return 0;
+};
+
+async function failedUpdate() {
+  const fixture = await installation({ execute: withDump });
+  const notReady = async () => ({ ok: false, json: async () => ({ ok: false }) });
+  assert.equal(await run(["update", "9.9.9", ...AUTOMATION], { ...fixture.options, stdin: noTerminal(), request: notReady }), 1);
+  const [checkpoint] = await readdir(join(fixture.root, "checkpoints"));
+  return { ...fixture, recoveryPath: join(fixture.root, "checkpoints", checkpoint, "recovery.json") };
+}
+
+test("rollback waits for readiness and fails when the previous version does not become ready", async () => {
+  const { root, stderr, options } = await installation({ execute: withDump });
+  assert.equal(await run(["update", "9.9.9", ...AUTOMATION], { ...options, stdin: noTerminal() }), 0);
+  let checks = 0;
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal(),
+    request: async () => { checks += 1; return { ok: false, json: async () => ({ ok: false }) }; } }), 1);
+  assert.ok(checks > 1);
+  assert.match(stderr.value(), new RegExp(`SpaceApp ${RUNTIME_VERSION.replaceAll(".", "\\.")} was started, but readiness check timed out`));
+  // The containers run the rolled-back images, so the configuration names them for doctor --fix.
+  assert.deepEqual(await versions(root), { version: RUNTIME_VERSION, previousVersion: "9.9.9" });
+});
+
+test("after a failed update the configuration names the attempted version, so rollback returns to the one before", async () => {
+  const { root, stdout, options, recoveryPath } = await failedUpdate();
+  assert.deepEqual(await versions(root), { version: "9.9.9", previousVersion: RUNTIME_VERSION });
+  assert.equal(JSON.parse(await readFile(recoveryPath, "utf8")).status, "RECOVERY_REQUIRED");
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal() }), 0);
+  assert.deepEqual(await versions(root), { version: RUNTIME_VERSION, previousVersion: "9.9.9" });
+  assert.match(stdout.value(), new RegExp(`Rolled back to SpaceApp ${RUNTIME_VERSION.replaceAll(".", "\\.")}`));
+  const recovery = JSON.parse(await readFile(recoveryPath, "utf8"));
+  assert.equal(recovery.status, "ROLLED_BACK");
+  assert.equal(recovery.attemptedVersion, "9.9.9");
+});
+
+test("rollback refuses when an unresolved failed update does not match the configured version", async () => {
+  const { root, stderr, options, recoveryPath } = await failedUpdate();
+  const config = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+  await writeFile(join(root, "config.json"), JSON.stringify({ ...config, version: RUNTIME_VERSION, previousVersion: "1.2.4" }));
+  const calls = [];
+  assert.equal(await run(["rollback", ...AUTOMATION], { ...options, stdin: noTerminal(), execute: async (spec) => { calls.push(spec); return 0; } }), 1);
+  assert.match(stderr.value(), /The last update \(to 9\.9\.9\) failed and needs recovery.*doctor --fix.*No changes were made/);
+  assert.ok(!calls.some((spec) => spec.args?.includes("pull") || spec.args?.includes("--remove-orphans")));
+  assert.equal(JSON.parse(await readFile(recoveryPath, "utf8")).status, "RECOVERY_REQUIRED");
+});
+
+test("restore runs unattended only with confirm:true and the typed RESTORE in the answers", async () => {
+  const calls = [];
+  const { root, options } = await installation({ execute: async (spec) => { calls.push(spec); return 0; } });
+  await mkdir(join(root, "backups", "spaceapp-backup-20261128T120000000Z"), { recursive: true });
+  await assert.rejects(() => run(["restore", ...AUTOMATION], { ...options, stdin: noTerminal() }), /Non-interactive execution refused prompt/);
+  await assert.rejects(() => run(["restore", "--answers", '{"confirm":true,"restore":"RESTORE"}'], { ...options, stdin: Readable.from(["no\n"]) }), /Restore cancelled/);
+  await assert.rejects(() => run(["restore", "--non-interactive", "--answers", '{"restore":"RESTORE"}'], { ...options, stdin: noTerminal() }), /Non-interactive execution refused prompt/);
+  assert.ok(!calls.some((spec) => spec.args?.includes("RESTORE")));
+  assert.equal(await run(["restore", "--non-interactive", "--answers", '{"confirm":true,"restore":"RESTORE"}'], { ...options, stdin: noTerminal() }), 0);
+  const restore = calls.find((spec) => spec.args?.includes("scripts/portable-restore.mjs"));
+  assert.ok(restore.args.includes("spaceapp-backup-20261128T120000000Z"));
 });

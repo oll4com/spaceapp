@@ -554,6 +554,12 @@ export async function run(argv, {
     if (!config.previousVersion) {
       throw new Error("No previous SpaceApp version is recorded.");
     }
+    // A failed update leaves config.json at the version it tried (retainFailedUpgrade): any other version here and rollback would not land on the one that ran before.
+    const failed = await pendingRecovery(root);
+    if (failed && failed.recovery.attemptedVersion !== config.version) {
+      stderr.write(`The last update (to ${failed.recovery.attemptedVersion}) failed and needs recovery, but SpaceApp is configured as ${config.version}: a rollback to ${config.previousVersion} would not return to the version that ran before it. Run "${UNIVERSAL_COMMAND} doctor --fix". No changes were made.\n`);
+      return 1;
+    }
     // Pinned when this installation recorded the previous version's digests; otherwise said before the owner agrees.
     const pinned = PACKAGE_IMAGE_LOCK?.runtimeVersion === config.previousVersion || Boolean((await readRecordedDigests(root))[config.previousVersion]);
     const approved = await requireChangeApproval(stdin, stdout, stderr, [
@@ -587,6 +593,19 @@ export async function run(argv, {
       return upCode;
     }
     await saveConfig(root, rollback);
+    const ready = await waitForReadiness({
+      url: `http://${rollback.bindHost}:${rollback.port}`,
+      request,
+      sleep: sleep || wait,
+      onProgress: async ({ elapsedSeconds }) => {
+        stdout.write(`Waiting for SpaceApp readiness after rollback (${elapsedSeconds}s)...\n`);
+      }
+    });
+    if (!ready) {
+      stderr.write(`SpaceApp ${rollback.version} was started, but readiness check timed out. Run "${UNIVERSAL_COMMAND} doctor --fix".\n`);
+      return 1;
+    }
+    if (failed) await writeFile(failed.path, `${JSON.stringify({ ...failed.recovery, status: "ROLLED_BACK", rolledBackAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
     stdout.write(`Rolled back to SpaceApp ${rollback.version}.\n`);
     return 0;
   }
@@ -601,11 +620,12 @@ export async function run(argv, {
   }
   if (command === "restore") {
     assertNoArgs(args, command);
+    // Automation types it only through --non-interactive --answers '{"confirm":true,"restore":"RESTORE"}', never by default.
     const confirmation = await readSecret(
       stdin,
       stdout,
       "Type RESTORE to replace current SpaceApp data with the latest backup: ",
-      { mask: false }
+      { mask: false, answerKey: approvedAutomation(stdin) ? "restore" : null }
     );
     if (confirmation !== "RESTORE") {
       throw new Error("Restore cancelled.");
@@ -1715,6 +1735,16 @@ async function retainFailedUpgrade(root, checkpoint, attemptedConfig, io) {
   io.stderr.write(`RECOVERY_REQUIRED: the current database and volumes were retained. Checkpoint: ${checkpoint.path}\n`);
   if(stopCode!==0)io.stderr.write("Could not stop all application writers. No database restore was attempted.\n");
   io.stderr.write(`Run "${UNIVERSAL_COMMAND} doctor --fix" to repair the attempted version. Restoring older data requires an explicit recovery decision.\n`);
+}
+
+/** The newest checkpoint's recovery.json while its failed update is unresolved, else null. */
+async function pendingRecovery(root) {
+  const directory = join(root, "checkpoints");
+  const newest = (await readdir(directory).catch(() => [])).filter((name) => CHECKPOINT_ID_PATTERN.test(name)).sort().at(-1);
+  if (!newest) return null;
+  const path = join(directory, newest, "recovery.json");
+  const recovery = await readFile(path, "utf8").then(JSON.parse, () => null);
+  return recovery?.status === "RECOVERY_REQUIRED" ? { path, recovery } : null;
 }
 
 async function markCheckpointVerified(checkpoint) {
@@ -2972,6 +3002,7 @@ Use backup before major changes; uninstall preserves data unless --purge-data.
 Never use factory-reset to solve an ordinary installation problem.
 
 Automation: --non-interactive --answers '{"confirm":true,"profile":"auto","access":"isolated","companions":false,"telemetry":false,"open":false}'
+Unattended restore also needs "restore":"RESTORE" in the answers.
 For shells with different quoting, save that JSON to a file and pass --answers file.json.
 Use help or <command> --help from any directory, including before installation.
 
