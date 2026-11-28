@@ -1,0 +1,59 @@
+.nous-done { min-width: 0; }
+.nous-done-entry { min-width: 0; padding: 1rem 0; border-bottom: 1px solid var(--dock-border); overflow-wrap: anywhere; }
+.nous-done-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem 1rem; color: var(--dock-muted); font-size: 0.75rem; }
+.nous-done-meta time { font-variant-numeric: tabular-nums; }
+.nous-done-entry blockquote { margin: 0.7rem 0 0; color: var(--dock-text); font-weight: 600; line-height: 1.5; }
+.nous-done-entry blockquote::before { content: "“"; }
+.nous-done-entry blockquote::after { content: "”"; }
+.nous-done-summary { margin: 0.5rem 0 0.85rem; color: var(--dock-text); white-space: pre-wrap; line-height: 1.55; }
+.nous-done-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-block: 0.25rem 0.75rem; }
+.nous-done-links :is(a, button) { min-width: 0; max-width: 100%; min-height: 44px; display: inline-flex; align-items: center; color: var(--dock-accent); font: inherit; font-size: 0.8rem; text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; cursor: pointer; }
+.nous-done-links button { padding: 0; border: 0; background: transparent; }
+.nous-done-links :is(a, button):focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 3px; }
+.nous-done-entry > .dock-kit-button { min-height: 44px; }
+
+.nous-done-ticket { padding-block: 0.5rem; }
+.nous-done-ticket h4 { margin: 0; font-size: 0.85rem; }
+
+/* Nous › «Εισερχόμενα» v2 (plan clipboard:aE7U1J_gU9OV): one Thread per card, its state on the left edge; a closed one dims. */
+/* The Inbox scrolls in the shared .nous-decisions column (nous.css); a grid here would stretch its rows to the stage height. */
+.nous-decisions.nous-inbox { gap: 0.6rem; min-width: 0; }
+.nous-inbox-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.nous-inbox-done-all { margin-inline-start: auto; }
+.nous-inbox-group-title { margin: 0.6rem 0 0; color: var(--dock-muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+/* Plan JD8EbQgQdRls: copilot and system alerts, one fold at the end of Updates; its cards keep the list's gap. */
+.nous-inbox-alerts[open] { display: grid; gap: 0.6rem; }
+.nous-inbox-alerts > summary { min-height: 32px; padding-block: 0.4rem; color: var(--dock-muted); font-size: 0.8rem; cursor: pointer; }
+.inbox-thread-report { margin: 0; font-size: 0.85rem; line-height: 1.45; white-space: pre-line; }
+.inbox-thread { display: grid; gap: 0.45rem; min-width: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-left: 3px solid var(--dock-muted); border-radius: 6px; overflow-wrap: anywhere; }
+.inbox-thread.is-card { gap: 0; padding: 0; } /* A Thread whose one ask is a needs-you card: the card is the row (plan clipboard:va__qa_eBMYr). */
+.inbox-thread.is-operator { border-left-color: var(--dock-warning); }
+.inbox-thread.is-new { border-left-color: var(--dock-accent); }
+.inbox-thread.is-working { border-left-color: var(--dock-success); }
+.inbox-thread.is-closed { opacity: 0.6; }
+.inbox-thread.is-urgent { border-color: var(--dock-danger); }
+.inbox-thread-head { display: grid; gap: 0.2rem; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.inbox-thread-head:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: 2px; }
+.inbox-thread-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3rem 0.8rem; color: var(--dock-muted); font-size: 0.75rem; }
+.inbox-thread-title { color: var(--dock-text); font-weight: 600; line-height: 1.4; }
+.inbox-thread-now { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--dock-muted); font-size: 0.8rem; line-height: 1.45; }
+/* Plan LkwKdOOh2mXK step 1: what Nous decides, one line each, folded under In progress. */
+.nous-inbox-held { color: var(--dock-muted); font-size: 0.8rem; }
+.nous-inbox-held > summary { min-height: 32px; padding-block: 0.4rem; cursor: pointer; }
+.nous-inbox-held ul { display: grid; gap: 0.2rem; margin: 0; padding: 0; list-style: none; }
+.nous-inbox-held li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nous-inbox-held li > span { color: var(--dock-text); font-weight: 600; }
+.nous-inbox-held li > details { white-space: normal; }
+.nous-inbox-held li > details > summary { cursor: pointer; }
+.inbox-thread-progress { width: 100%; height: 4px; accent-color: var(--dock-success); }
+.inbox-thread-error { color: var(--dock-danger); font-size: 0.8rem; }
+.inbox-ask { display: grid; gap: 0.4rem; padding-block: 0.3rem; }
+.inbox-ask-title { margin: 0; font-weight: 600; }
+.inbox-ask-body { margin: 0; white-space: pre-wrap; line-height: 1.5; }
+.inbox-ask-actions, .inbox-thread-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.inbox-ask-answer { display: flex; gap: 0.4rem; }
+.inbox-ask-answer input { flex: 1; min-width: 0; min-height: 44px; }
+.inbox-thread-timeline { display: grid; gap: 0.35rem; padding-top: 0.45rem; border-top: 1px solid var(--dock-border); }
+.inbox-thread-timeline ol { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.inbox-event { display: grid; gap: 0.1rem; font-size: 0.8rem; line-height: 1.45; }
+.inbox-event-meta { color: var(--dock-muted); font-size: 0.7rem; }

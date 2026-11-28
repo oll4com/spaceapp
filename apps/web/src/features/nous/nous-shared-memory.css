@@ -1,0 +1,25 @@
+.nous-shared-memory { min-width: 0; padding: 1rem; border-top: 1px solid var(--room-border, currentColor); }
+.nous-shared-memory-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.nous-shared-memory h3, .nous-shared-memory h4 { margin: 0; }
+.nous-shared-memory p { line-height: 1.5; overflow-wrap: anywhere; }
+.nous-shared-memory small { color: var(--room-muted); overflow-wrap: anywhere; }
+.nous-shared-memory-entries { display: grid; gap: .75rem; margin-top: 1rem; }
+.nous-shared-memory article, .nous-shared-memory-editor { min-width: 0; border: 1px solid var(--room-border); border-radius: .65rem; padding: 1rem; }
+.nous-shared-memory-body { white-space: pre-wrap; }
+.nous-shared-memory-state { font-size: .75rem; letter-spacing: .03em; }
+.nous-shared-memory-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.nous-shared-memory .dock-kit-button { min-height: 44px; }
+.nous-shared-memory-editor { display: grid; gap: .75rem; margin-top: 1rem; }
+.nous-shared-memory-editor label { display: grid; gap: .35rem; }
+.nous-shared-memory-editor input, .nous-shared-memory-editor textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: .65rem; font: inherit; color: var(--room-text); background: var(--room-panel); border: 1px solid var(--room-border); border-radius: .4rem; }
+.nous-shared-memory-editor textarea { resize: vertical; }
+.nous-shared-memory [role="alert"] { color: var(--room-danger, var(--room-text)); }
+.nous-shared-memory-row { cursor: pointer; }
+.nous-shared-memory-dialog { box-sizing: border-box; width: min(48rem, calc(100vw - 2rem)); max-width: none; max-height: min(85vh, 56rem); margin: auto; padding: 1rem; overflow: auto; color: var(--room-text); background: var(--room-panel, var(--room-surface)); border: 1px solid var(--room-border); border-radius: .75rem; }
+.nous-shared-memory-dialog:not([open]) { display: none; }
+.nous-shared-memory-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.nous-shared-memory-filters { display: grid; gap: .5rem; margin-top: .75rem; }
+.nous-shared-memory-dialog article { padding: .65rem .8rem; }
+.nous-shared-memory-dialog .nous-shared-memory-entries { gap: .5rem; }
+.nous-shared-memory-dialog .nous-shared-memory-body { margin: .35rem 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nous-shared-memory-dialog .nous-shared-memory-actions { margin-top: .5rem; }
