@@ -26,9 +26,9 @@ test('a free-model Nous turn takes only a checked request and allows only Nous\'
 const gateway = { baseUrl: 'https://space.example:4911/api/nous-cloud/gateway/v1', apiKey: 'sk-sgw-syntheticsyntheticsyntheticsynthetic01' }; // synthetic key; gitleaks:allow
 
 test('a Nous Cloud turn reaches only its SpaceApp\'s Gateway entry with a Gateway key, the key never in the config (plan clipboard:yw_pvUb_616N step 5)', () => {
-  assert.deepEqual(nousRequest(turn({ gateway })).gateway, gateway);
+  assert.deepEqual(nousRequest(turn({ gateway })).gateway, { ...gateway, route: 'auto' });
   for (const bad of [{ ...gateway, baseUrl: 'http://space.example/api/nous-cloud/gateway/v1' }, { ...gateway, baseUrl: 'https://evil.example/v1' },
-    { ...gateway, apiKey: 'sk-ant-other' }, { baseUrl: gateway.baseUrl }, 'x', null]) assert.equal(nousRequest(turn({ gateway: bad })), null, JSON.stringify(bad));
+    { ...gateway, apiKey: 'sk-ant-other' }, { baseUrl: gateway.baseUrl }, { ...gateway, route: 'opencode' }, { ...gateway, route: 'toString' }, 'x', null]) assert.equal(nousRequest(turn({ gateway: bad })), null, JSON.stringify(bad));
   const config = nousConfig(nousRequest(turn({ gateway })));
   assert.deepEqual(config.enabled_providers, ['space']);
   assert.equal(config.provider.space.options.baseURL, gateway.baseUrl);
@@ -39,6 +39,18 @@ test('a Nous Cloud turn reaches only its SpaceApp\'s Gateway entry with a Gatewa
   assert.equal(GATEWAY_MODEL, 'space/auto');
   // Without one, the free model's config as before.
   assert.equal(nousConfig(nousRequest(turn())).provider, undefined);
+});
+
+test('a Nous Cloud turn on the claude route speaks Messages, on the gemini route the Gemini API at v1beta (operator 28/11)', () => {
+  const claude = nousConfig(nousRequest(turn({ gateway: { ...gateway, route: 'claude' } })));
+  assert.equal(claude.provider.space.npm, '@ai-sdk/anthropic');
+  assert.equal(claude.provider.space.options.baseURL, gateway.baseUrl);
+  assert.ok(claude.provider.space.models.auto);
+  const gemini = nousConfig(nousRequest(turn({ gateway: { ...gateway, route: 'gemini' } })));
+  assert.equal(gemini.provider.space.npm, '@ai-sdk/google');
+  assert.equal(gemini.provider.space.options.baseURL, 'https://space.example:4911/api/nous-cloud/gateway/v1beta');
+  assert.ok(gemini.provider.space.models['gemini-3.8-flash-high']);
+  for (const config of [claude, gemini]) assert.ok(!JSON.stringify(config).includes(gateway.apiKey));
 });
 
 test('the turn uses the model the Getting Started pane saved, else the first run\'s default', async () => {
@@ -115,4 +127,7 @@ if (mode === 'serve') {
   assert.equal(cloudReport.gatewayKey, gateway.apiKey);
   assert.ok(!cloudReport.config.includes(gateway.apiKey));
   assert.deepEqual(await readdir(tmp), []);
+  const flash = sink();
+  assert.equal(await main(JSON.stringify(turn({ gateway: { ...gateway, route: 'gemini' } })), { env: { PATH: process.env.PATH, TMPDIR: tmp }, out: flash.stream, binary: bin }), 0);
+  assert.equal(JSON.parse(JSON.parse(flash.chunks.join('').trim().split('\n').at(-1)).result).args.at(-1), 'space/gemini-3.8-flash-high');
 });

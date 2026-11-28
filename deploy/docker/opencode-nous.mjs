@@ -19,6 +19,15 @@ const FREE_MODEL = /^opencode\/[a-z0-9][a-z0-9._-]{0,100}$/;
 const GATEWAY_URL = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/api\/nous-cloud\/gateway\/v1$/;
 const GATEWAY_KEY = /^sk-sgw-[A-Za-z0-9_-]{20,200}$/;
 export const GATEWAY_MODEL = 'space/auto';
+/**
+ * The Gateway routes a turn may take (operator 28/11: Claude, then Gemini 3.8 Flash on Antigravity, the free model last). No route: the
+ * account key's Chat Completions auto (Codex), as a core from run-spaceapp 1.2.5 asks.
+ */
+export const GATEWAY_ROUTES = {
+  auto: { npm: '@ai-sdk/openai-compatible', model: 'auto', name: 'Auto', base: (url) => url },
+  claude: { npm: '@ai-sdk/anthropic', model: 'auto', name: 'Claude', base: (url) => url },
+  gemini: { npm: '@ai-sdk/google', model: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash', base: (url) => url.replace(/\/v1$/, '/v1beta') }
+};
 // Space's NOUS_SYSTEM_MAX_CHARS, as in claude-agent.mjs.
 const SYSTEM_MAX_CHARS = 60_000;
 // The longest event line read: a tool event can carry a long tool answer, only the answer text matters here.
@@ -32,8 +41,10 @@ export function nousRequest(raw) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 400_000 || typeof system !== 'string' || system.length > SYSTEM_MAX_CHARS ||
       typeof mcpUrl !== 'string' || !MCP_URL.test(mcpUrl) || typeof mcpToken !== 'string' || !TOKEN.test(mcpToken) ||
       !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 99) return null;
-  if (gateway !== undefined && (typeof gateway?.baseUrl !== 'string' || !GATEWAY_URL.test(gateway.baseUrl) || typeof gateway.apiKey !== 'string' || !GATEWAY_KEY.test(gateway.apiKey))) return null;
-  return { system, prompt, mcpUrl, mcpToken, maxTurns, shell: shell === true, stream: stream === true, ...(gateway ? { gateway: { baseUrl: gateway.baseUrl, apiKey: gateway.apiKey } } : {}) };
+  if (gateway !== undefined && (typeof gateway?.baseUrl !== 'string' || !GATEWAY_URL.test(gateway.baseUrl) || typeof gateway.apiKey !== 'string' || !GATEWAY_KEY.test(gateway.apiKey)
+    || !Object.hasOwn(GATEWAY_ROUTES, gateway.route ?? 'auto'))) return null;
+  return { system, prompt, mcpUrl, mcpToken, maxTurns, shell: shell === true, stream: stream === true,
+    ...(gateway ? { gateway: { baseUrl: gateway.baseUrl, apiKey: gateway.apiKey, route: gateway.route ?? 'auto' } } : {}) };
 }
 
 /** The Getting Started pane's model: what the first run saved in this wrapper's config, else the first run's default. */
@@ -41,6 +52,9 @@ export async function paneModel(configHome) {
   const saved = configHome ? JSON.parse(await readFile(join(configHome, 'opencode', 'opencode.json'), 'utf8').catch(() => '{}'))?.model : null;
   return typeof saved === 'string' && FREE_MODEL.test(saved) ? saved : DEFAULT_FREE_MODEL;
 }
+
+const gatewayProvider = (route, baseUrl) => ({ enabled_providers: ['space'], provider: { space: { npm: route.npm, name: 'Space Gateway',
+  options: { baseURL: route.base(baseUrl), apiKey: '{env:SPACE_NOUS_GATEWAY_KEY}' }, models: { [route.model]: { name: route.name, limit: { context: 128_000, output: 16_000 } } } } } });
 
 /** OpenCode's whole configuration for one turn. A remote server outside Code Mode, so each Nous tool is its own tool. */
 export function nousConfig(request) {
@@ -52,9 +66,8 @@ export function nousConfig(request) {
     // confined to the turn's empty work folder by external_directory.
     permission: { '*': 'deny', read: 'allow', external_directory: 'deny', 'space_nous_*': 'allow', ...(request.shell ? { shell: 'allow' } : {}) },
     agent: { nous: { mode: 'primary', prompt: '{file:./system.md}', steps: request.maxTurns } },
-    // The key comes from the environment too. Chat Completions: the account key's default route (Codex) serves no Messages through /pools/space.
-    ...(request.gateway ? { enabled_providers: ['space'], provider: { space: { npm: '@ai-sdk/openai-compatible', name: 'Space Gateway',
-      options: { baseURL: request.gateway.baseUrl, apiKey: '{env:SPACE_NOUS_GATEWAY_KEY}' }, models: { auto: { name: 'Auto', limit: { context: 128_000, output: 16_000 } } } } } } : {})
+    // The key comes from the environment too; each route speaks its own API (Chat Completions, Messages, Gemini) to the same Gateway entry.
+    ...(request.gateway ? gatewayProvider(GATEWAY_ROUTES[request.gateway.route], request.gateway.baseUrl) : {})
   };
 }
 
@@ -142,7 +155,7 @@ export async function main(input, { env = process.env, out = process.stdout, bin
   try { raw = JSON.parse(input); } catch { /* refused below */ }
   const request = nousRequest(raw);
   if (!request) { process.stderr.write('Invalid Nous request.\n'); return 64; }
-  const model = request.gateway ? GATEWAY_MODEL : await paneModel(env.XDG_CONFIG_HOME);
+  const model = request.gateway ? `space/${GATEWAY_ROUTES[request.gateway.route].model}` : await paneModel(env.XDG_CONFIG_HOME);
   const scratch = await mkdtemp(join(env.TMPDIR || tmpdir(), 'spaceapp-opencode-nous-'));
   const work = join(scratch, 'work');
   const children = [];
