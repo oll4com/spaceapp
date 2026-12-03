@@ -19,6 +19,7 @@
   "apps/api/tests/mobile-route-scopes.test.ts": "reads the printed route tree, which merges sibling param names (/:roomId|:id); stale on Space 14dcc83eb8, test-only; fixed in Space e49a8d40d5 (dev queue), the next export carries it and drops this entry (run-spaceapp 1.2.2 CI on 930f7d08)",
   "apps/api/tests/native-tunnel-origin.test.ts": "reads deploy/nginx/space-oll4.conf and deploy/space-dev/nginx-space-dev.conf, host configuration the public tree does not ship (1.1.7)",
   "apps/api/tests/nous-account-hold.test.ts": "matches the operator's mail domain, which the export rewrites to example.invalid, so the domain check cannot hold in the public tree (2026-11-10)",
+  "apps/api/tests/nous-cloud-public-route.test.ts": "reads deploy/nginx/oll4.com/nginx.ssl.conf_space_gateway and space-gateway-ratelimit.conf, the private nginx configs the export does not ship (goal e803a663, 3/12)",
   "apps/api/tests/nous-computer-cell-image.test.ts": "reads deploy/codex-vscode-parity and deploy/nous-computer/pi-light-cli, paid-tier cell image files the export does not ship; its existsSync(deploy) guard sees the public deploy folder (run-spaceapp 1.2.2 CI)",
   "apps/api/tests/oauth-credential-identity.test.ts": "reads a private deploy file or script",
   "apps/api/tests/opencode-space-config.test.ts": "reads a private deploy file or script",
