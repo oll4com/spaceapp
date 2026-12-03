@@ -23,7 +23,7 @@
     "@space/icons": "0.2.5",
     "@tanstack/react-query": "^5.105.3",
     "@tanstack/react-table": "^8.21.3",
-    "@tanstack/react-virtual": "^3.14.13",
+    "@tanstack/react-virtual": "^3.14.31",
     "@tiptap/core": "^3.35.1",
     "@tiptap/markdown": "^3.35.1",
     "@tiptap/pm": "^3.35.1",
