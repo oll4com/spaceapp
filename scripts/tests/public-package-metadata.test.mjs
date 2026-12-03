@@ -185,7 +185,7 @@ test("Temporal dependencies use SDK releases with patched transitive packages", 
   );
   const workerRequire = createRequire(join(root, "apps", "worker", "package.json"));
   const cargoLock = await readFile(join(dirname(workerRequire.resolve("@temporalio/core-bridge/package.json")), "Cargo.lock"), "utf8");
-  const expectedVersion = "1.27.0";
+  const expectedVersion = "1.26.0";
 
   assert.equal(apiPackage.dependencies["@temporalio/client"], expectedVersion);
   for (const name of [
@@ -218,7 +218,8 @@ test("Temporal dependencies use SDK releases with patched transitive packages", 
   assert.deepEqual(crateVersions("opentelemetry_sdk"), ["0.32.1"]);
   assert.deepEqual(crateVersions("rand"), ["0.10.1", "0.9.3"]);
   assert.deepEqual(crateVersions("tar"), ["0.4.46"]);
-  // 1.27.0 brings quinn-proto back at 0.11.19, past every advisory (newest fixed in 0.11.15); rustls 0.23.46 fixes GHSA-2mjx/c8m5.
+  // 1.26.0 brings quinn-proto back at 0.11.19, past every advisory (newest fixed in 0.11.15); rustls 0.23.46 fixes GHSA-2mjx/c8m5.
+  // Not 1.27.0: it adds sdk-core/Cargo.lock with the AWS SDK crates (aws-smithy-json 0.62.3, CVE-2026-18140).
   assert.deepEqual(crateVersions("quinn-proto"), ["0.11.19"]);
   assert.deepEqual(crateVersions("rustls"), ["0.23.46"]);
 });
@@ -254,7 +255,7 @@ test("temporary vulnerability ignores are narrow, documented, and expiring", asy
   // (DoS from attacker patterns, fixed only in their next majors); ignored until an npm 11 release bundles the fixes. Temporal
   // 1.25.0 ships zip 9.0.5, so the zip ignore left (CORE-002); its rustls is still 0.23.36, so both rustls ignores
   // were renewed until 2026-12-01 (Nous decision 2/11: still matching, Temporal reached without TLS). Temporal 1.27.0 ships
-  // rustls 0.23.46, so both rustls ignores left (2026-12-03, public Security red on 23c45b99). Left: only CVEs inside npm
+  // rustls 0.23.46 (so does 1.26.0, the pinned one), so both rustls ignores left (2026-12-03, public Security red on 23c45b99). Left: only CVEs inside npm
   // 11.21.1's bundle fixed only in a next major (tar 8, glob 14, minimatch 11), accepted by operator decision ff9675b6.
   const npmBundle = [
     ...[230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 244, 245, 246, 247, 248, 249, 250, 251, 252].map((n) => `CVE-2026-140${n}`),
