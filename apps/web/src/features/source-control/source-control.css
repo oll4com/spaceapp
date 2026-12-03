@@ -30,6 +30,10 @@ body:has(.desktop-window-titlebar):not(:fullscreen):not([data-browser-fullscreen
 .source-control-branch > span:first-of-type { min-width: 0; overflow: hidden; font-family: ui-monospace, monospace; font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
 .source-control-branch > span:last-child { margin-left: auto; flex-shrink: 0; color: var(--dock-muted); font-weight: 500; }
 .source-control-sync { display: inline-flex; gap: .25rem; }
+.source-control-pr-link { flex-shrink: 0; color: var(--dock-accent); font-size: .72rem; font-weight: 650; text-decoration: none; }
+.source-control-pr-link:hover, .source-control-pr-link:focus-visible { text-decoration: underline; }
+.source-control-pr-state.is-failing { color: var(--dock-danger); }
+.source-control-pr-state.is-merged, .source-control-pr-state.is-closed { color: var(--dock-muted); }
 .source-control-sync > span { padding: .05rem .4rem; border: 1px solid var(--dock-border); border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted); font: 650 .68rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .source-control-sync > span.is-ahead { border-color: color-mix(in srgb, var(--dock-accent) 45%, transparent); background: var(--dock-accent-soft); color: var(--dock-accent); }
 .source-control-sync > span.is-behind { border-color: color-mix(in srgb, var(--dock-warning) 45%, transparent); background: var(--dock-warning-soft); color: var(--dock-warning); }
@@ -103,6 +107,9 @@ body:has(.desktop-window-titlebar):not(:fullscreen):not([data-browser-fullscreen
 .source-control-worktree-meta { display: flex; flex-wrap: wrap; gap: .1rem .55rem; color: var(--dock-muted); font-size: .68rem; }
 .source-control-worktree-dirty { color: var(--dock-warning); font-weight: 650; }
 .source-control-worktree-ahead { color: var(--dock-accent); }
+.source-control-worktree-review { grid-column: 1 / -1; display: grid; gap: .35rem; min-width: 0; padding-top: .35rem; border-top: 1px solid var(--dock-border); }
+.source-control-worktree-review > .dock-kit-button { justify-self: end; }
+.source-control-worktree-squash { display: flex; align-items: center; gap: .35rem; font-size: .75rem; }
 .source-control-worktree-actions { display: flex; align-items: center; justify-content: flex-end; gap: .3rem; }
 .source-control-worktree-actions .dock-kit-button { min-height: 1.75rem; padding: 0 .55rem; font-size: .72rem; }
 .source-control-worktree-actions .dock-kit-icon-button { width: 1.75rem; height: 1.75rem; min-height: 1.75rem; }

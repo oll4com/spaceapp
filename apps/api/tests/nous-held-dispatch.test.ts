@@ -7,12 +7,12 @@ const andy = { roomId: "room:dino0001", roomName: "Dino", paneId: "pane:andy0001
 const bob = { roomId: "room:dino0001", roomName: "Dino", paneId: "pane:bob00001", paneName: "Bob" };
 
 function fixture(level: NousLoadLevel = "BUSY", repository = new InMemoryControlRepository()) {
-  const state = { level };
+  const state = { level, now: "2026-10-17T10:31:00.000Z" };
   const sent: HeldDelivery[] = [];
   const notices: Array<{ key: string; line: string }> = [];
   const deliver = vi.fn(async (item: HeldDelivery) => { sent.push(item); return { ok: true, result: "sent" }; });
   const held = createHeldDispatch({ repository, level: async () => state.level, deliver,
-    notice: async (_owner, key, line) => { notices.push({ key, line }); }, now: () => "2026-10-17T10:31:00.000Z" });
+    notice: async (_owner, key, line) => { notices.push({ key, line }); }, now: () => state.now });
   return { held, state, sent, notices, deliver, repository };
 }
 
@@ -52,6 +52,32 @@ describe("Nous's held dispatch", () => {
     expect(f.sent.map((item) => item.text)).toEqual(["Read the failing test."]);
   });
 
+  it("drops a held brief that a prompt sent straight to the pane carries again (30/11 Andy: the older copy ran on a new pane)", async () => {
+    const f = fixture("OVERLOADED");
+    await f.held.hold(owner, andy, "Verify nous_msg:e2466f64 and nous_msg:1117b6c0 on stable.");
+    await f.held.hold(owner, andy, "Then check nous_msg:7ac79d0f.");
+    await f.held.hold(owner, andy, "Save to memory.");
+    expect(await f.held.holdPromptBehindModel(owner, andy, "Verify on STABLE: nous_msg:e2466f6412434b86 and nous_msg:1117b6c0976e, plus nous_msg:2c74116f.")).toBeNull();
+    expect(await f.held.summary(owner)).toBe("Held for a calm server: 2 texts (Dino/Andy 2 since 10:31 UTC).");
+    f.state.level = "CALM";
+    await f.held.tick(); await f.held.tick();
+    expect(f.sent.map((item) => item.text)).toEqual(["Then check nous_msg:7ac79d0f.", "Save to memory."]);
+  });
+
+  it("keepRelease checks a released text and leaves the release to the send that types it (30/11 Cleo/Oscar; A → prompt → B)", async () => {
+    const f = fixture("CALM");
+    const checks: unknown[] = [];
+    f.deliver.mockImplementation(async (item: HeldDelivery) => {
+      if (!item.model) checks.push(await f.held.holdPromptBehindModel(owner, andy, item.text, true), await f.held.holdPromptBehindModel(owner, andy, item.text));
+      return { ok: true, result: "sent" };
+    });
+    await f.held.hold(owner, andy, "Select A", "light", { modelId: "model-a" });
+    expect(await f.held.holdPromptBehindModel(owner, andy, "Brief")).not.toBeNull();
+    await f.held.hold(owner, andy, "Select B", "light", { modelId: "model-b" });
+    await f.held.tick(); await f.held.tick();
+    expect(checks).toEqual([null, null]);
+  });
+
   it("keeps held texts across a restart (the queue is a stored record)", async () => {
     const repository = new InMemoryControlRepository();
     await fixture("OVERLOADED", repository).held.hold(owner, andy, "After the restart.");
@@ -79,6 +105,23 @@ describe("Nous's held dispatch", () => {
     await f.held.tick(); await f.held.tick();
     expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
     expect(f.notices.at(-1)).toMatchObject({ key: expect.stringMatching(/^held-failed:/), line: expect.stringContaining("has not confirmed the model change") });
+  });
+
+  it("names a model change still waiting on an unknown pane once after 15 minutes and keeps it (30/11 Dino/Finn: 83 silent tries)", async () => {
+    const f = fixture("CALM");
+    await f.held.hold(owner, andy, "Set the model", "light", { modelId: "claude-opus-5-5" });
+    await f.held.hold(owner, andy, "The brief.", "light");
+    f.deliver.mockResolvedValue({ ok: false, result: "Native state is unknown." });
+    f.state.now = "2026-10-17T10:45:00.000Z";
+    await f.held.tick();
+    expect(f.notices).toEqual([]);
+    f.state.now = "2026-10-17T10:46:00.000Z";
+    await f.held.tick(); await f.held.tick();
+    expect(f.notices).toEqual([{ key: expect.stringMatching(/^held-waiting:nous_held:/), line: expect.stringContaining("Dino/Andy since 10:31 UTC still waits (Native state is unknown.) with 1 text behind it") }]);
+    f.deliver.mockResolvedValue({ ok: true, result: "sent" });
+    expect(await f.held.tick()).toEqual({ delivered: 1, failed: 0 });
+    expect(await f.held.tick()).toEqual({ delivered: 1, failed: 0 });
+    expect(f.deliver.mock.calls.at(-1)?.[0].text).toBe("The brief.");
   });
 
   it("R84 12/11: keeps a configure while its CLI has no session, then runs it once (13 configures in 7 d failed after the 30 s wait)", async () => {

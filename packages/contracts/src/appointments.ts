@@ -83,7 +83,7 @@ export const appointmentUpcoming = (item: Pick<Appointment, "status">) =>
 const DAY_MS = 86_400_000;
 const zoneFormats = new Map<string, Intl.DateTimeFormat>();
 /** The wall clock of `ms` in `zone`: its day key and that wall time read as UTC (so `utc - ms` is the zone's offset). */
-function zoneWall(ms: number, zone: string) {
+export function zoneWall(ms: number, zone: string) {
   let format = zoneFormats.get(zone);
   if (!format) zoneFormats.set(zone, format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }));
   const p = Object.fromEntries(format.formatToParts(ms).map((part) => [part.type, part.value]));

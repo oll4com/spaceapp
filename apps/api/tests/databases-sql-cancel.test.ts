@@ -19,7 +19,7 @@ describe("R11: cancel a running SQL query by the id it was started with", () => 
     roots.push(root);
     adapterRef.current = new SqliteAdapter({ filename: join(root, "cancel.sqlite"), isReadOnly: false });
     const app = Fastify();
-    registerDatabasesRoutes(app);
+    registerDatabasesRoutes(app, { projectsRoot: "" });
     const cancel = (id: string) => app.inject({ method: "POST", url: `/api/databases/sessions/${id}/cancel?connectionId=conn:1` }).then((reply) => reply.json());
     const long = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) SELECT count(*) AS n FROM c;";
     const running = app.inject({ method: "POST", url: "/api/databases/sessions/execute", payload: { connectionId: "conn:1", sql: long, sessionId: "r11-long-query" } });

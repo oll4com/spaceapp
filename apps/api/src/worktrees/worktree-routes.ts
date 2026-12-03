@@ -5,6 +5,7 @@ import type { SpaceWorktree } from "@space/contracts";
 import { createStaleWhileRevalidateCache } from "../stale-while-revalidate.js";
 import { WORKTREES_ROOT, WorktreeError, WorktreeService } from "./worktree-service.js";
 import { assertRemovableWorktreePath, parseForceFlag } from "./worktree-removal-guard.js";
+import { reviewWorktree } from "./worktree-review.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /**
@@ -19,7 +20,7 @@ const worktreeItemCacheMaxEntries = 256;
 export interface WorktreeRoutesOptions {
   service: WorktreeService;
   rateLimitOptions?: Record<string, unknown>;
-  /** Authorizes listing, creation, merge, removal and cleanup. The composition root requires an
+  /** Authorizes listing, creation, review, merge, removal and cleanup. The composition root requires an
    * ADMIN or OPERATOR session; standalone route tests may omit it. */
   authorizeDestructive?: (request: FastifyRequest) => boolean;
   /** Managed checkout directory whose non-Git leftovers may be removed. */
@@ -124,6 +125,17 @@ export function registerWorktreeRoutes(app: FastifyInstance, options: WorktreeRo
         ? await itemCache.get(query.path, () => loadWorktreeItem(query.path), { force: query.fresh === "1" })
         : await loadWorktreeItem(query.path);
       return { data: worktree };
+    })
+  );
+
+  app.get(
+    "/api/worktrees/review",
+    rateLimitOptions,
+    handler(async (request) => {
+      // The diff shows file contents, so it needs the same access as merging them.
+      requireDestructiveAccess(request);
+      const query = z.object({ path: z.string().min(1) }).parse(request.query);
+      return { data: await reviewWorktree(service, query.path) };
     })
   );
 

@@ -9,10 +9,11 @@ import { outputPolicyText, requestOutputPolicy, withGeminiOutputPolicy } from ".
 import { effectiveCompression, requestCompressionMode, type EffectiveCompression } from "../../compression/provider-settings.js";
 import { compressionDetail, compressionRows, compressionSignalRows } from "../../compression/recorder.js";
 import type { TokenizerKind } from "../../compression/tokenizer.js";
+import { assertModelAllowed, checkKeyLimits, PolicyRejection } from "../../policy.js";
 import { geminiCostUsd } from "../../pricing/pricing.js";
 import { hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
-import { CODE_ASSIST_BASE_URL, quotaGroupForModel } from "./code-assist.js";
+import { antigravityUserAgent, CODE_ASSIST_BASE_URL, quotaGroupForModel } from "./code-assist.js";
 import { ANTIGRAVITY_CLIENT_ID } from "./oauth.js";
 import { createAntigravityPoolAccess } from "./pool-access.js";
 import { CodeAssistStreamInspector, type GeminiUsage } from "./stream.js";
@@ -52,9 +53,26 @@ export interface AntigravityProxyOptions {
    * tenant's key instead of a Google sign-in and run only the balanced path, on the accounts of the tenant's pool.
    */
   tenant?: { authenticate(request: FastifyRequest, reply: FastifyReply): Promise<boolean> };
+  /** Counts a key call's tokens and cost against the key's limits, as on the other key routes; absent in NGW_MODE (its own billing). */
+  settleKeyUsage?: (keyId: string, usage: { inputTokens: number; outputTokens: number; costMicros: number; model: string | null; at: string }) => Promise<void>;
   /** Context compression (the Headroom rewrite); absent means requests are never compressed. */
   compression?: { run: AsyncBlockRunner; cache?: CompressionCache; rawBlocks?: RawBlockRegistry; record: (rows: GatewayCompressionRow[]) => Promise<void>;
     recordSignals?: (rows: GatewayCompressionSignalRow[]) => Promise<void> };
+}
+
+/**
+ * The main gateway's tenant gate: a Space Gateway key reaches the pooled Antigravity model calls only when its provider list names
+ * `antigravity` explicitly (Nous Cloud boxes, operator 28/11), so no unrestricted key gains Antigravity unseen.
+ */
+export function antigravityKeyTenant(helpers: { authenticate(request: FastifyRequest, reply: FastifyReply): Promise<boolean> }): NonNullable<AntigravityProxyOptions["tenant"]> {
+  return {
+    async authenticate(request, reply) {
+      if (!await helpers.authenticate(request, reply)) return false;
+      if (request.gatewayApiKey?.allowedProviders?.includes("antigravity")) return true;
+      await reply.code(403).send({ error: { code: 403, message: "This API key does not have access to provider 'antigravity'.", status: "PERMISSION_DENIED" } });
+      return false;
+    }
+  };
 }
 
 /** Token estimates by model family: Claude models through Antigravity count as Claude, GPT models with o200k. */
@@ -212,7 +230,7 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
     const effective = effectiveCompression(settings, "ANTIGRAVITY");
     // Antigravity calls carry the client's own Google sign-in, not a gateway key: there is no key override (a tenant call has one).
     const compressionMode = requestCompressionMode(effective, request.gatewayApiKey?.compressionOverride, header(request, "x-space-gateway-compression"));
-    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key: request.gatewayApiKey ?? null, clientName: requestOrigin(request).clientName,
+    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key: request.gatewayApiKey ?? null, ...requestOrigin(request),
       headerValue: header(request, "x-space-gateway-output-policy") });
     if (compressionMode !== "OFF" && options.compression) await compressInto(result, body, model, sessionKey, compressionMode, effective, startedAt);
     const policyText = outputPolicyText(outputPolicy);
@@ -250,6 +268,8 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
   async function handle(request: FastifyRequest, reply: FastifyReply) {
     const tenantCall = Boolean(options.tenant) && !request.url.startsWith("/antigravity");
     if (tenantCall && !(await options.tenant!.authenticate(request, reply))) return reply;
+    // Google serves Gemini only to the Antigravity CLI (else 403 #3501 "no valid license"); a tenant client is not that CLI.
+    if (tenantCall) request.headers["user-agent"] = await antigravityUserAgent();
     const token = tenantCall ? "" : bearer(request);
     if (token === null) return reply.code(401).send({ error: { code: 401, message: "Antigravity is not signed in.", status: "UNAUTHENTICATED" } });
     // Antigravity sends no headers of its own: a pane's CLI names its pane in the base URL (/antigravity/project/pane:<id>, set by
@@ -298,6 +318,22 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
     const startedAt = now();
     const requestId = request.id;
     const model = typeof body.model === "string" ? body.model : null;
+    // REV1128-013: a Space Gateway key (Nous Cloud boxes) obeys its model list and limits here as on every other key route. Where its
+    // usage is settled it may call only a model the gateway can price: a COST_USD cap counts nothing for the rest.
+    const key = tenantCall ? request.gatewayApiKey ?? null : null;
+    if (key) {
+      try {
+        assertModelAllowed(key, model);
+        checkKeyLimits(key, model, new Date(startedAt).toISOString());
+      } catch (error) {
+        if (!(error instanceof PolicyRejection)) throw error;
+        return reply.code(error.statusCode).send({ error: { code: error.statusCode, message: error.message,
+          status: error.statusCode === 429 ? "RESOURCE_EXHAUSTED" : "PERMISSION_DENIED" } });
+      }
+      if (options.settleKeyUsage && geminiCostUsd({ promptTokens: 0, cachedTokens: 0, outputTokens: 0, thoughtsTokens: 0 }, model) === null) {
+        return reply.code(400).send({ error: { code: 400, message: "This API key can call only models Space Gateway has a price for.", status: "INVALID_ARGUMENT" } });
+      }
+    }
     let activeModel = model;
     let activeGroup = quotaGroupForModel(activeModel);
     let handedOverToHydrogen = false;
@@ -320,17 +356,24 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
     const compressed = await compressRequest(body, model, stickyHash, request, settings, startedAt);
     const tried = new Set<string>();
     const origin = requestOrigin(request);
-    const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: GeminiUsage | null, extra: { firstTokenMs?: number | null; model?: string | null; errorMessage?: string | null } = {}) =>
+    const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: GeminiUsage | null, extra: { firstTokenMs?: number | null; model?: string | null; errorMessage?: string | null } = {}) => {
+      const costUsd = geminiCostUsd(usage, extra.model ?? activeModel ?? model);
+      if (key && usage && options.settleKeyUsage) {
+        // A hand-over may serve an unpriced model (argon -> hydrogen): the key then pays the price of the model it asked for.
+        void options.settleKeyUsage(key.id, { inputTokens: usage.promptTokens ?? 0, outputTokens: usage.outputTokens ?? 0, costMicros: Math.round((costUsd ?? geminiCostUsd(usage, model) ?? 0) * 1e6),
+          model: extra.model ?? activeModel ?? model, at: new Date(startedAt).toISOString() }).catch(() => undefined);
+      }
       options.logs.add({
         requestId, requestedAt: new Date(startedAt).toISOString(), provider: "ANTIGRAVITY", accountId: account?.id ?? null, apiKeyId: request.gatewayApiKey?.id ?? null,
         model: extra.model ?? activeModel ?? model ?? "unknown", reasoningEffort: null, serviceTier: null, transport: "http", upstreamTransport: "http", status, errorCode,
         errorMessage: extra.errorMessage ?? null, latencyMs: now() - startedAt, firstTokenMs: extra.firstTokenMs ?? null,
         inputTokens: usage?.promptTokens ?? null, cachedInputTokens: usage?.cachedTokens ?? null, outputTokens: usage?.outputTokens ?? null,
-        reasoningTokens: usage?.thoughtsTokens ?? null, costUsd: geminiCostUsd(usage, extra.model ?? activeModel ?? model), compressionTokensSaved: account ? compressed.saved : null, planType: account?.planType ?? null,
+        reasoningTokens: usage?.thoughtsTokens ?? null, costUsd, compressionTokensSaved: account ? compressed.saved : null, planType: account?.planType ?? null,
         stickyKeySource: sessionId ? "request.sessionId" : null, stickyKind: stickyHash ? "PROMPT_CACHE" : null, stickyKeyHash: stickyHash ? stickyHash.slice(0, 16) : null,
         ...origin, compressionTokensBefore: compressed.measured?.before ?? null, compressionTokensAfter: compressed.measured?.after ?? null,
         compressionDetail: compressed.detail
       });
+    };
 
     let lastError: { status: number; body: string; headers: Headers | null } | null = null;
     /** An account whose rejected access token was just refreshed: the request tries it once more. */

@@ -184,7 +184,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, deps: Worksp
   });
 
   registerFilesRoutes(app, { hostModeEnabled: config.filesHostModeEnabled, store });
-  registerDatabasesRoutes(app);
+  registerDatabasesRoutes(app, { projectsRoot: config.projectsRoot });
 
   registerAppDiagnosticsCaptureRoutes(app, { appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions });
   return { demoProjectsService };

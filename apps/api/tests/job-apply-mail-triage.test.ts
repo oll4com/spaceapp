@@ -309,7 +309,7 @@ describe("gmail organize client", () => {
 
   it("maps gmail.modify to MAIL_ORGANIZE and accepts it in consent requests", () => {
     expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.readonly"]).sort())
-      .toEqual(["MAIL_ORGANIZE", "MAIL_READ"]);
+      .toEqual(["MAIL_COMPOSE", "MAIL_ORGANIZE", "MAIL_READ"]);
     expect(connectorCapabilitySchema.parse("MAIL_ORGANIZE")).toBe("MAIL_ORGANIZE");
     const url = new URL(createGoogleConnector({ clientId: "c" }).authorizeUrl({ redirectUri: "https://space.test/cb", state: "s", codeChallenge: "x".repeat(43),
       capabilities: ["MAIL_READ", "MAIL_ORGANIZE"] }));

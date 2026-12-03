@@ -25,11 +25,11 @@ Two roles use this skill:
 | `space_design` (Design pane only) | queue `space_design_next`; making `space_design_generate_image`, `space_design_render`, `space_design_save_asset`; library `space_design_assets`, `space_design_asset_file`, `space_design_brand_kits`; closing `space_design_ask`, `space_design_deliver`, `space_design_fail` |
 
 Sessions without these MCP tools call them on demand:
-`echo '{"serverId":"space_design","toolName":"space_design_next","arguments":{}}' | space-capability call`
+`echo '{"serverId":"space_design","toolName":"space_design_next","arguments":{}}' | space-capability call --compact`
 
 References: formats and safe areas `references/formats.md`, templates and their fields `references/templates.md`,
 engines and prompts `references/engines.md`, motion with HyperFrames `references/motion.md`, the request lifecycle
-`references/requests.md`.
+`references/requests.md`, the open-source UI/UX stack for apps and prototypes `references/ui-stack.md`.
 
 ## Asking for a design (requesters)
 

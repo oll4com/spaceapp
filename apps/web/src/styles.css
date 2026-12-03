@@ -15333,8 +15333,8 @@ svg.space-aurora-icon {
   background: var(--room-surface-soft);
 }
 
-/* The Rooms dock and the copilot panes (all but their terminal) style their own controls from their own tokens. */
-.space-shell[data-room-theme] button:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *)),
+/* The Rooms dock, the copilot panes (all but their terminal) and the Needs you answers (.ny-opt: Approve green, Decline red, stable 30/11) style their own controls from their own tokens. */
+.space-shell[data-room-theme] button:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .ny-opt)),
 .space-shell[data-room-theme] .pane-card {
   border-color: var(--room-border);
   background: var(--room-surface);
@@ -15364,8 +15364,8 @@ svg.space-aurora-icon {
 }
 
 /* The Live orb is excluded: an accent border on it reads as a frame around the sphere. */
-.space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button)),
-.space-shell[data-room-theme] button:focus-visible:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button)),
+.space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt)),
+.space-shell[data-room-theme] button:focus-visible:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt)),
 .space-shell[data-room-theme] .pane-card.is-target {
   border-color: var(--room-accent);
 }

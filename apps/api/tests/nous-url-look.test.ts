@@ -51,4 +51,12 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     expect(UI_PROOF_HINT).toContain("space_look {url}");
     expect((await lookAtUrl(undefined, "https://example.com", 1)).ok).toBe(false);
   });
+
+  it("a box with no Chrome sends Nous to the pane or its screenshot, from the look and from the Done gate (fast.16 lab 3/12)", async () => {
+    const missing = Object.assign(new Error("spawn /usr/bin/google-chrome ENOENT"), { code: "ENOENT" });
+    const answer = await lookAtUrl(async () => { throw missing; }, "https://example.invalid", 1_000_000);
+    expect(answer).toMatchObject({ ok: false, display: "No page looks here" });
+    expect(answer.result).toContain("artifactId");
+    expect(UI_PROOF_HINT).toMatch(/browser pane that did the work, or the screenshot it took \(artifactId\)/);
+  });
 });

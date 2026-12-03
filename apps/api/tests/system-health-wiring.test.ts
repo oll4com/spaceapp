@@ -9,6 +9,8 @@ vi.mock("../src/system-topology-service.js", async (orig) => ({ ...await orig<ob
   SystemTopologyService: class { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; captured.built.push({ name: "topology", input }); } } }));
 vi.mock("../src/cli-canary-health.js", async (orig) => ({ ...await orig<object>(),
   cliHealthChecks: (publicDistribution: boolean) => { captured.cliPublic.push(publicDistribution); return [{ id: "cli-canary" }]; } }));
+const outcome = vi.hoisted(() => ({ last: null as null | { at: string; error: string | null } }));
+vi.mock("../src/memory-embedding-smoke.js", () => ({ memoryEmbeddingOutcome: () => outcome.last }));
 vi.mock("../src/toolbar-provider-targets.js", async (orig) => ({ ...await orig<object>(),
   createToolbarProviderTargets: () => ({ readToolbarProviderTargets: async () => ({ data: [{ isCurrent: true, health: "DEGRADED", displayName: "Codex" }] }) }) }));
 
@@ -66,7 +68,7 @@ describe("system health wiring (ARCH-001 step 87)", () => {
 
   it("runs every check in order with its own status rules", async () => {
     build();
-    expect(checks().map((check) => check.id)).toEqual(["cli-canary", "api", "database", "worker", "cli-host", "admin-host", "browser-host", "storage", "mcp", "provider"]);
+    expect(checks().map((check) => check.id)).toEqual(["cli-canary", "api", "database", "worker", "cli-host", "admin-host", "browser-host", "storage", "mcp", "memory-embeddings", "provider"]);
     expect(await run("api")).toMatchObject({ status: "healthy", detail: "API is responding" });
     expect(await run("database")).toEqual({ status: "healthy", detail: "In-memory store", values: [] });
     expect(await run("worker")).toMatchObject({ status: "healthy", values: expect.arrayContaining([{ label: "Workflow backlog", value: "Unavailable" }]) });
@@ -76,8 +78,19 @@ describe("system health wiring (ARCH-001 step 87)", () => {
     expect(await run("storage")).toEqual({ status: "warning", detail: "low space", values: [{ label: "Dedicated volume", value: "No" }, { label: "Minimum free space", value: "20 GiB" }] });
     expect(await run("mcp")).toMatchObject({ status: "healthy", values: [{ label: "Servers", value: "3" }, { label: "Tools", value: "40" }, { label: "Last discovery", value: "Unavailable" }] });
     expect(await run("provider")).toEqual({ status: "warning", detail: "Codex · Latest provider verification", values: [] });
+    expect(await run("memory-embeddings")).toEqual({ status: "disabled", detail: "Not configured", values: [] });
     captured.built = [];
     build({ config: { browserHostTransport: "in-process" } });
     expect(await run("browser-host")).toEqual({ status: "healthy", detail: "In-process browser runtime", values: [] });
+  });
+
+  it("shows a failing memory embedding as critical with the gateway's reason (bge-m3 missing on stable 11-30/11)", async () => {
+    build({ config: { memoryEmbeddingProvider: "codex-lb", memoryEmbeddingModel: "bge-m3" } });
+    outcome.last = null;
+    expect(await run("memory-embeddings")).toMatchObject({ status: "unavailable", values: [{ label: "Model", value: "bge-m3" }, { label: "Last embedding", value: "None since the API started" }] });
+    outcome.last = { at: "2026-11-30T12:00:00.000Z", error: "Space Gateway embedding request failed with HTTP 503. The local embedding model bge-m3 is not available on this server." };
+    expect(await run("memory-embeddings")).toMatchObject({ status: "critical", detail: outcome.last.error });
+    outcome.last = { at: "2026-11-30T12:10:00.000Z", error: null };
+    expect(await run("memory-embeddings")).toMatchObject({ status: "healthy", detail: "The last embedding succeeded" });
   });
 });

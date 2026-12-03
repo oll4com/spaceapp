@@ -10,7 +10,6 @@ import type {
 import { cacheAuthBootstrap } from "../auth-bootstrap-cache.js";
 
 export const APP_DIAGNOSTICS_HINT_STORAGE_KEY = "space.appDiagnostics.enabledHint.v1";
-export const APP_DIAGNOSTICS_CLIENT_ID_STORAGE_KEY = "space.appDiagnostics.clientId.v1";
 export const APP_DIAGNOSTICS_STATE_EVENT = "space:app-diagnostics-state";
 
 const appDiagnosticsBroadcastChannelName = "space.app-diagnostics.v1";
@@ -117,7 +116,7 @@ interface DiagnosticsChannel {
 interface CollectorLoadInput {
   captureId: string;
   clientId: string;
-  upload(batch: AppDiagnosticsEventBatch, signal: AbortSignal): Promise<void>;
+  upload(batch: AppDiagnosticsEventBatch, signal: AbortSignal, keepalive?: boolean): Promise<void>;
   onStats(stats: AppDiagnosticsCollectorStats): void;
   onInactiveCapture(): void;
 }
@@ -182,16 +181,11 @@ function parseHint(storage: Storage, now: Date): Hint | null {
   }
 }
 
-function clientId(storage: Storage): string {
-  const stored = storage.getItem(APP_DIAGNOSTICS_CLIENT_ID_STORAGE_KEY);
-  if (stored && diagnosticsIdPattern.test(stored)) return stored;
-  const created = `app_debug_client:${crypto.randomUUID().replaceAll("-", "")}`;
-  storage.setItem(APP_DIAGNOSTICS_CLIENT_ID_STORAGE_KEY, created);
-  return created;
-}
+let pageLoadClientId: string | null = null;
 
-export function getAppDiagnosticsClientId(storage: Storage = window.localStorage): string {
-  return clientId(storage);
+// One id per page load: every tab of a browser shared the stored id, so their event sequences overlapped (30/11 capture).
+export function getAppDiagnosticsClientId(): string {
+  return pageLoadClientId ??= `app_debug_client:${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 function defaultChannelFactory(): DiagnosticsChannel | null {
@@ -237,10 +231,11 @@ function createHttpTransport(fetchImpl: typeof fetch) {
       }
       return requireAppDiagnosticsStatus(payload);
     },
-    upload: async (batch: AppDiagnosticsEventBatch, signal: AbortSignal) => {
+    upload: async (batch: AppDiagnosticsEventBatch, signal: AbortSignal, keepalive = false) => {
       const send = async () => fetchImpl("/api/app-diagnostics/event-batches", {
         method: "POST",
         credentials: "include",
+        keepalive,
         signal,
         headers: {
           "Content-Type": "application/json",
@@ -296,8 +291,10 @@ export function createAppDiagnosticsBootstrap(
     ));
   };
   const updateCollectorStats = (stats: AppDiagnosticsCollectorStats) => {
+    const toggled = stats.isCollecting !== state.collector.isCollecting;
     state = { ...state, collector: stats };
-    emit();
+    // Every recorded event changes these counters and an emit re-renders App: they reach the UI with the next status poll.
+    if (toggled) emit();
   };
   const stopCollector = () => {
     collector?.stop();
@@ -314,7 +311,7 @@ export function createAppDiagnosticsBootstrap(
     collectorCaptureId = captureId;
     collectorFlight = loadCollector({
       captureId,
-      clientId: clientId(storage),
+      clientId: getAppDiagnosticsClientId(),
       upload: transport.upload,
       onStats: updateCollectorStats,
       onInactiveCapture: () => void bootstrap.refresh()

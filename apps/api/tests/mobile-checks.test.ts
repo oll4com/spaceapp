@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, mobileIntegrityRequestHash, LINK_APP, signNousLinkAnswer, vaultBase64url, type NousLinkAnswerStatement, type Artifact, type InboxEvent, type MobileRouteRule, type SpaceNotification } from "@space/contracts";
+import { mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, mobileIntegrityRequestHash, LINK_APP, type NousAutonomy, signNousLinkAnswer, vaultBase64url, type NousLinkAnswerStatement, type Artifact, type InboxEvent, type MobileRouteRule, type SpaceNotification } from "@space/contracts";
 import { InMemoryAppDeviceSessionRepository } from "@space/db";
 import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
@@ -14,23 +14,25 @@ const askBody = { option: "Approve" };
 const notification = (ask: Record<string, unknown> = {}, source = "MAIL_COPILOT") => ({ id: "notif:1", source, title: "Send the reply?", body: "To the bank.", payload: { ask: { question: "Send it?",
   options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "COPILOT_DECISION" }, ...ask } } }) as unknown as SpaceNotification;
 const goal = { id: "nous_goal:abc1", text: "Ship Nous Pro." };
+const plan = { id: "clipboard:plan1", source: "PLAN", text: "# Plan\n1. Ship." };
 const decision = (category: string) => ({ id: "nd:1", category, title: "Publish 1.2.0", body: "Ready.", recommendation: "Yes", action: { kind: "RELEASE_APPROVE" }, refs: null });
 
-async function checks(records: { notification?: SpaceNotification; category?: string; linked?: string; integrity?: PlayIntegrity; asks?: string[] } = {}) {
+async function checks(records: { notification?: SpaceNotification; category?: string; linked?: string; integrity?: PlayIntegrity; asks?: string[]; autonomy?: NousAutonomy } = {}) {
   const devices = new InMemoryAppDeviceSessionRepository();
   await devices.createPaired({ id: "appdev:phone1", ownerUserId: owner, app: "nous", deviceName: "Pixel", sidSha256: "a".repeat(64), expiresAt: "2099-01-01T00:00:00.000Z",
     noisePublic: "n".repeat(43), decidePublicSpki: spki, decideSecurityLevel: "TRUSTED_ENVIRONMENT", requestedScopes: ["read", "act", "decide"] });
   return createMobileChecks({ devices,
     artifact: async (id) => { if (id === "gone") throw new Error("not found"); return { id, storageUri: id === "agent" ? "space-artifact://agent-files/x" : "space-artifact://media/x" } as Artifact; },
     notification: async () => records.notification ?? null, decision: async () => (records.category ? decision(records.category) : null),
-    goal: async (_owner, id) => (id === goal.id ? goal : null), integrity: records.integrity,
+    goal: async (_owner, id) => (id === goal.id ? goal : null), integrity: records.integrity, autonomy: async () => records.autonomy,
+    clipboardItem: async (_owner, id) => [plan, { id: "clipboard:note1", source: "NOTE", text: "A note." }].find((item) => item.id === id) ?? null,
     inboxAsks: async (_owner, id) => (id === "thread:1" ? (records.asks ?? []).map((ref) => ({ ref, type: "ASK" }) as InboxEvent) : null),
     linkedDecision: async (_owner, linkId, id) => (records.linked && linkId === "link:1" && id === "nd:1" ? decision(records.linked) : null) });
 }
 const request = (id: string, scopes: string[], body: unknown = {}, sig?: string, integrity?: string) =>
   ({ user: { id: owner }, params: { id }, body, headers: { ...(sig ? { [MOBILE_SIG_HEADER]: sig } : {}), ...(integrity ? { [MOBILE_INTEGRITY_HEADER]: integrity } : {}) },
     mobileDevice: { id: "appdev:phone1", scopes, person: true } }) as unknown as FastifyRequest;
-const signed = (kind: "decide" | "ask" | "goal-delete", id: string, hash: string, answer: unknown) =>
+const signed = (kind: "decide" | "ask" | "goal-delete" | "plan-delete" | "autonomy", id: string, hash: string, answer: unknown) =>
   sign("sha256", mobileAnswerSigningInput(kind, id, hash, answer), { key: decideKey.privateKey, dsaEncoding: "der" }).toString("base64url");
 const rule = (patch: Partial<MobileRouteRule>): MobileRouteRule => ({ scope: "act", ...patch });
 
@@ -140,6 +142,20 @@ describe("a phone's per-request checks", () => {
     expect(await check(linked(undefined, "nd:2"), linkedRule)).toMatchObject({ status: 404 });
   });
 
+  it("raises Nous's autonomy only with the decide signature; lowers it with one tap (plan lIJvTm_bz0ck Ε13, operator 1/12 option A)", async () => {
+    const check = await checks({ autonomy: "propose" }), autonomyRule = rule({ person: true, autonomySignature: true });
+    expect(await check(request("", ["read", "act"], { autonomy: "observe" }), autonomyRule)).toBeNull();
+    expect(await check(request("", ["read", "act"], { enabled: true }), autonomyRule)).toBeNull();
+    expect(await check(request("", ["read", "act", "decide"], { autonomy: "category" }), autonomyRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+    expect(await check(request("", ["read", "act"], { autonomy: "small" }, signed("autonomy", "nous-autonomy", "propose", "small")), autonomyRule)).toMatchObject({ code: "MOBILE_DECIDE_REQUIRED" });
+    expect(await check(request("", ["read", "act", "decide"], { autonomy: "small" }, signed("autonomy", "nous-autonomy", "propose", "small")), autonomyRule)).toBeNull();
+    // Signed from another level (the level changed since the phone showed it): refused.
+    expect(await check(request("", ["read", "act", "decide"], { autonomy: "small" }, signed("autonomy", "nous-autonomy", "observe", "small")), autonomyRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+    // Unset is "small": category is a raise, observe is not.
+    const unset = await checks();
+    expect(await unset(request("", ["read", "act"], { autonomy: "observe" }), autonomyRule)).toBeNull();
+    expect(await unset(request("", ["read", "act", "decide"], { autonomy: "category" }), autonomyRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+  });
   it("deletes a goal only with the decide signature over its text", async () => {
     const check = await checks(), goalRule = rule({ scope: "decide", goalSignature: true });
     expect(await check(request(goal.id, ["read", "decide"], undefined), goalRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
@@ -151,6 +167,17 @@ describe("a phone's per-request checks", () => {
     expect(await check(request("nous_goal:gone", ["read", "decide"], undefined), goalRule)).toMatchObject({ status: 404, code: "NOT_FOUND" });
     expect(await check(request("nous_goal:gone", ["read", "decide"], undefined, signed("goal-delete", "nous_goal:gone", mobileGoalContentHash({ id: "nous_goal:gone", text: "" }), "delete")), goalRule))
       .toMatchObject({ status: 404 });
+  });
+  it("deletes a plan only with the decide signature over its text, never another clip (operator nous_msg:fc0a97db)", async () => {
+    const check = await checks(), planRule = rule({ scope: "decide", planDeleteSignature: true });
+    const sig = (id: string, text: string, kind: "plan-delete" | "goal-delete" = "plan-delete") => signed(kind, id, mobileGoalContentHash({ id, text }), "delete");
+    expect(await check(request(plan.id, ["read", "decide"], undefined), planRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+    expect(await check(request(plan.id, ["read", "act"], undefined, sig(plan.id, plan.text)), planRule)).toMatchObject({ code: "MOBILE_DECIDE_REQUIRED" });
+    expect(await check(request(plan.id, ["read", "decide"], undefined, sig(plan.id, plan.text)), planRule)).toBeNull();
+    expect(await check(request(plan.id, ["read", "decide"], undefined, sig(plan.id, "Other.")), planRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+    expect(await check(request(plan.id, ["read", "decide"], undefined, sig(plan.id, plan.text, "goal-delete")), planRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+    expect(await check(request("clipboard:note1", ["read", "decide"], undefined, sig("clipboard:note1", "A note.")), planRule)).toMatchObject({ status: 404 });
+    expect(await check(request("clipboard:gone", ["read", "decide"], undefined, sig("clipboard:gone", "")), planRule)).toMatchObject({ status: 404 });
   });
   // Nous settings' ops from the Nous app (operator nous_msg:7f3a38f5): an ADMIN user, decide, and the signature over the method, path and body.
   it("runs an ADMIN operation only for an ADMIN with the decide signature over its method, path and body", async () => {

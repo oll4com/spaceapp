@@ -8,7 +8,7 @@ import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { InMemoryMailCampaignsRepository } from "@space/db";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
-import { mailSiteFeedKey } from "../src/mail-campaigns/site-feed.js";
+import { mailSiteFeedKey, unsubscribeFeedback } from "../src/mail-campaigns/site-feed.js";
 import { unsubscribeToken } from "../src/mail-campaigns/mime.js";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
 import { mailDeliveryReportSchema } from "@space/contracts";
@@ -155,6 +155,11 @@ describe("mail site feed", () => {
       expect((await repository.suppressedAmong(owner, ["reader@shop.gr"])).size).toBe(1);
       expect((await repository.getContact(owner, contact!.id))!.health).toBe("UNSUBSCRIBED");
       expect((await post({ token })).json()).toEqual({ ok: true });
+      // the page's optional reason and comment (operator 29/11): one line in the feed, an unknown reason dropped, control characters flattened
+      expect((await post({ token, reason: "too_often", comment: "  Πολλά\nmails  " })).json()).toEqual({ ok: true });
+      expect(unsubscribeFeedback({ reason: "nope", comment: 5 })).toBe("");
+      expect(unsubscribeFeedback({ reason: "spam", comment: "x".repeat(2000) })).toBe(`reason: spam · comment: "${"x".repeat(1000)}"`);
+      expect((await repository.listEvents(owner, {})).some((row) => row.message.includes('reason: too_often · comment: "Πολλά mails"'))).toBe(true);
       // "View in browser" (plan 2wiBJQwRzN8X step 4): public-host only, the mail of a SENT send only, never cached or indexed.
       const web = (value: string, remoteAddress = "192.0.2.110") => app.inject({ method: "GET", url: `/api/public/mail/web?token=${encodeURIComponent(value)}`, remoteAddress });
       expect((await web(token, "192.0.2.111")).statusCode).toBe(403);

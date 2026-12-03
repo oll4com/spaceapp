@@ -43,6 +43,7 @@ export const apiConfigRegistry = {
   gatewayUrl: field(["SPACE_GATEWAY_URL"], "public", "parser"),
   nousCloudGatewayUrl: field(["SPACE_NOUS_CLOUD_GATEWAY_URL"], "public", "parser"),
   nousCloudGatewayKeyFile: field(["SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE"], "sensitive", "parser"),
+  nousCloudClaudeMax: field(["SPACE_NOUS_CLOUD_CLAUDE_MAX"], "public", "boolean"),
   codexAppServerEnabled: field(["SPACE_CODEX_APP_SERVER_ENABLED"], "public", "boolean"),
   codexAppServerCommand: field(["SPACE_CODEX_APP_SERVER_COMMAND"], "sensitive", "parser"),
   codexAppServerTransport: field(["SPACE_CODEX_APP_SERVER_TRANSPORT"], "sensitive", "parser"),

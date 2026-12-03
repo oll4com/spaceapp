@@ -114,6 +114,24 @@ export function detectPaneGridColumnCount(input: { shellMode: ShellMode; paneDen
   return Math.max(1, Math.floor((Math.max(input.containerWidth, minWidthPx) + gapPx) / (minWidthPx + gapPx)));
 }
 
+// Automatic (operator 2026-11-29): the column count whose panes are largest and closest to square fills the screen best.
+export function squarestPaneGridColumnCount(maxColumns: number, paneCount: number, width: number, height: number) {
+  if (width <= 0 || height <= 0 || paneCount <= 1) return maxColumns;
+  let best = { columns: maxColumns, side: -1, empty: Infinity, skew: Infinity };
+  for (let columns = 1; columns <= Math.min(maxColumns, paneCount); columns += 1) {
+    const rows = Math.ceil(paneCount / columns);
+    const cellWidth = width / columns;
+    const cellHeight = height / rows;
+    const side = Math.floor(Math.min(cellWidth, cellHeight));
+    const empty = rows * columns - paneCount;
+    const skew = Math.abs(Math.log(cellWidth / cellHeight));
+    if (side > best.side || (side === best.side && (empty < best.empty || (empty === best.empty && skew < best.skew)))) {
+      best = { columns, side, empty, skew };
+    }
+  }
+  return best.columns;
+}
+
 export function resolvePaneGridColumnCount(input: {
   shellMode: ShellMode;
   paneDensity: PaneDensity;
@@ -122,10 +140,12 @@ export function resolvePaneGridColumnCount(input: {
   paneLayoutColumns: Room["paneLayoutColumns"];
   visiblePaneCount: number;
   forceTabletTwoColumns?: boolean;
+  containerHeight?: number;
 }) {
   if (input.containerWidth > 0 && input.containerWidth <= 768) return 1;
   if (input.paneLayoutColumns === 0) return 1;
-  const requestedColumns = input.paneLayoutColumns ?? Math.min(4, detectPaneGridColumnCount(input));
+  const widthColumns = Math.min(4, detectPaneGridColumnCount(input));
+  const requestedColumns = input.paneLayoutColumns ?? squarestPaneGridColumnCount(widthColumns, input.visiblePaneCount, input.containerWidth, input.containerHeight ?? 0);
   const responsiveColumns =
     input.shellMode === "mobile"
       ? 1

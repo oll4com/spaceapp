@@ -261,6 +261,7 @@ function main() {
     void (async () => {
       let message;
       try { message = JSON.parse(line); } catch { sendError(null, -32700, "Parse error"); return; }
+      if (!message || typeof message !== "object") { sendError(null, -32600, "Invalid Request"); return; }
       if (message.method === "initialize") { send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo } }); return; }
       if (message.method === "notifications/initialized") { initialized = true; return; }
       if (!initialized) { sendError(message.id ?? null, -32002, "Client did not send initialized notification"); return; }

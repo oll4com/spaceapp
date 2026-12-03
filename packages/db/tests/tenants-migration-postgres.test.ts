@@ -107,8 +107,14 @@ describe.skipIf(unavailable !== null)(`Tenants M0-M6 0359-0409${unavailable ? ` 
     } finally {
       client.release();
     }
-    const secured = await pool.query("SELECT count(*)::int AS n FROM pg_class WHERE relrowsecurity AND relnamespace = current_schema()::regnamespace");
-    expect(secured.rows[0].n).toBe(237); // 0423 added nous_changes
+    // Derived, not a hand-kept count (0427 alarms missed the bump, 30/11): RLS + policy exactly on the tenant_id tables but these two.
+    const tables = (await pool.query(`SELECT c.relname, c.relrowsecurity AS rls,
+        EXISTS (SELECT 1 FROM pg_policies p WHERE p.tablename = c.relname AND p.schemaname = current_schema() AND p.policyname = 'tenant_isolation') AS policy,
+        EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped) AS tenant
+      FROM pg_class c WHERE c.relkind IN ('r', 'p') AND c.relnamespace = current_schema()::regnamespace`)).rows as { relname: string; rls: boolean; policy: boolean; tenant: boolean }[];
+    expect(tables.filter((t) => t.rls).length).toBeGreaterThanOrEqual(240);
+    expect(tables.filter((t) => t.rls !== t.policy || (t.rls && !t.tenant)).map((t) => t.relname)).toEqual([]);
+    expect(tables.filter((t) => t.tenant && !t.rls).map((t) => t.relname).sort()).toEqual(["nous_computer_cells", "users"]);
   });
 
   it("0409: the channel tables' provider tenant is kept as provider_tenant_id, and they get our tenant_id like every TENANT table", async () => {

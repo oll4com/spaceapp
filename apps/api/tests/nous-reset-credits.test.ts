@@ -75,7 +75,8 @@ describe("Codex reset credits", () => {
     const codex = nousProviderRooms([dry, { ...dry, id: fresh.id }], null, now).find((room) => room.key === "codex")!;
     expect(codex.resetCredits).toEqual({ credits: 4, accounts: 2, weekPercent: 200 });
     expect(nousProviderRoomText(codex)).toContain("+4 resets (≈ +200% of a week)");
-    expect(nousProviderAdvice([codex]).avoid).toEqual([]);
+    // Operator 28/11 (nous_msg:0ee535e0): shown, never room until the operator spends one.
+    expect(nousProviderAdvice([codex]).avoid.map((entry) => entry.why)).toEqual(["no room now"]);
     const spentOut = nousProviderRooms([{ ...dry, resetCreditsAvailable: 0 }], null, now).find((room) => room.key === "codex")!;
     expect(nousProviderAdvice([spentOut]).avoid.map((entry) => entry.why)).toEqual(["no room now"]);
   });

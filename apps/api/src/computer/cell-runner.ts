@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { Duplex } from "node:stream";
 import { NOUS_PROMPT_MAX_CHARS, NOUS_SYSTEM_MAX_CHARS } from "@space/contracts";
 import type { CellDriver, CellDriverOp, CellRef, CellTurnRequest } from "./cell-driver.js";
 
@@ -64,6 +65,7 @@ const ARGS: Record<CellDriverOp, (a: unknown[]) => boolean> = {
   exportUserData: (a) => a.length === 2 && isStr(a[0]) && isWhere(a[1]),
   destroy: (a) => a.length === 2 && isStr(a[0]) && isWhere(a[1]),
   turn: (a) => a.length === 2 && isCell(a[0]) && isTurn(a[1]),
+  cdp: () => false // a stream, not a JSON answer: only GET /v1/cells/cdp/<tenantId> (an upgrade) reaches it
 };
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
@@ -71,10 +73,11 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 export function createCellRunnerServer(driver: CellDriver, token: string): Server {
   if (token.length < 32) throw new Error("The cell runner's token must be at least 32 characters.");
   const want = digest(`Bearer ${token}`);
-  return createServer((req, res) => {
+  const authorized = (req: IncomingMessage) => timingSafeEqual(digest(req.headers.authorization ?? ""), want);
+  const server = createServer((req, res) => {
     // One connection per op: a pooled socket the server closed while idle fails the next POST, which must not be retried blindly.
     const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(body));
-    if (!timingSafeEqual(digest(req.headers.authorization ?? ""), want)) return send(401, { error: "unauthorized" });
+    if (!authorized(req)) return send(401, { error: "unauthorized" });
     const op = /^\/v1\/cells\/([A-Za-z]+)$/.exec(req.url ?? "")?.[1] as CellDriverOp | undefined;
     if (req.method !== "POST" || !op || !Object.hasOwn(ARGS, op)) return send(404, { error: "not found" });
     const chunks: Buffer[] = [];
@@ -106,6 +109,50 @@ export function createCellRunnerServer(driver: CellDriver, token: string): Serve
       }
     });
   });
+  // K6 §2.2 (Nous D1): the tenant's browser cell's Chrome DevTools as one websocket; the hub's CDP proxy is its only client and keeps the fence.
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`);
+    if (!authorized(req)) return refuse("401 Unauthorized");
+    const raw = /^\/v1\/cells\/cdp\/([^/?#]+)$/.exec(req.url ?? "")?.[1];
+    let tenantId = "";
+    try { tenantId = raw ? decodeURIComponent(raw) : ""; } catch { return refuse("400 Bad Request"); } // a bad %-escape outside the async catch would kill every tenant's runner
+    if (req.method !== "GET" || !isStr(tenantId) || !driver.cdp) return refuse("404 Not Found");
+    void (async () => {
+      const path = await browserTargetPath(await driver.cdp!(tenantId));
+      const guest = await driver.cdp!(tenantId);
+      const pass = req.rawHeaders.flatMap((value, i, all) => (i % 2 === 0 && !/^(?:authorization|host)$/i.test(value) ? [`${value}: ${all[i + 1]}\r\n`] : []));
+      guest.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n${pass.join("")}\r\n`);
+      if (head.length) guest.write(head);
+      guest.on("error", () => socket.destroy()).on("close", () => socket.destroy());
+      socket.on("close", () => guest.destroy());
+      socket.pipe(guest).pipe(socket);
+    })().catch(() => refuse("502 Bad Gateway"));
+  });
+  return server;
+}
+
+/** Technical bounds: Chrome's /json/version answer is under 1 KiB and comes in milliseconds once Chrome listens; the hub retries a 502. */
+const CDP_VERSION_MAX = 64 * 1024, CDP_VERSION_MS = 10_000;
+
+/** Chrome's browser target path from /json/version, read over its own stream (the browser id changes with each Chrome start). */
+async function browserTargetPath(stream: Duplex): Promise<string> {
+  // Chrome answers HTTP/1.1 only (1.0 gets no answer), with a Content-Length and the connection kept open.
+  stream.write("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:9222\r\nConnection: close\r\n\r\n");
+  let buffer = Buffer.alloc(0);
+  const timer = setTimeout(() => stream.destroy(new Error("Chrome did not answer /json/version.")), CDP_VERSION_MS);
+  for await (const chunk of stream) {
+    buffer = Buffer.concat([buffer, chunk as Buffer]);
+    const end = buffer.indexOf("\r\n\r\n"), length = Number(/content-length:\s*(\d+)/i.exec(buffer.subarray(0, Math.max(end, 0)).toString("latin1"))?.[1]);
+    if ((end >= 0 && buffer.length >= end + 4 + length) || buffer.length > CDP_VERSION_MAX) break;
+  }
+  clearTimeout(timer);
+  stream.destroy();
+  const body = buffer.subarray(buffer.indexOf("\r\n\r\n") + 4).toString("utf8");
+  const url = (JSON.parse(body) as { webSocketDebuggerUrl?: unknown }).webSocketDebuggerUrl;
+  const path = typeof url === "string" ? /^ws:\/\/[^/]+(\/devtools\/browser\/[A-Za-z0-9-]{1,64})$/.exec(url)?.[1] : undefined;
+  if (!path) throw new Error("The browser cell's Chrome named no browser target.");
+  return path;
 }
 
 /** The orchestrator's CellDriver: each call goes to the runner of the cell's host (hosts: host id -> runner URL). timeoutMs bounds each

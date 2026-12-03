@@ -1973,7 +1973,18 @@ export interface StaticCatalogOptions {
   mcpConfigError?: string | null;
   codexSkillRoots?: readonly string[];
   codexPluginSkillRoots?: readonly string[];
+  /** A Nous Cloud box (managedBox in apps/api): no OpenCode, its owner skips first setup and starts on Claude Code (operator 29/11). */
+  managedBox?: boolean;
 }
+
+/** The CLI a Nous Cloud box never shows: its answers run on Claude, then Antigravity, never OpenCode (operator 29/11, nous_msg:7600fd2e). */
+export const BOX_HIDDEN_CLI_RUNTIME_ID = "cli:opencode";
+/** The Getting Started pane: Claude Code on a box, the free OpenCode CLI elsewhere. */
+export const starterPaneFor = (managedBox: boolean) => managedBox
+  ? { title: "Claude Code CLI", terminalRuntimeId: "cli:claude" } : { title: "OpenCode CLI", terminalRuntimeId: BOX_HIDDEN_CLI_RUNTIME_ID };
+/** A box reads its hidden CLI as disabled, whatever is stored, so every runtime list and pane picker leaves it out. */
+export const boxCliRuntimeSetting = <T extends { runtimeId: string; enabled: boolean }>(managedBox: boolean, setting: T): T =>
+  managedBox && setting.runtimeId === BOX_HIDDEN_CLI_RUNTIME_ID ? { ...setting, enabled: false } : setting;
 
 const mcpTargetSpecVersion = "2025-11-25";
 const defaultProviderId = "codex-lb";
@@ -2698,6 +2709,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private sourceControlConnections = new Map<SourceControlProvider, SourceControlConnectionRecord>();
   private releasePreviews = new Map<string, ReleasePreviewRecord>();
   private readonly cliRuntimeSettingsDefaultUpdatedAt = nowIso();
+  private readonly managedBox: boolean;
   private codexCliModeDefaultsRuntimeInitialized = false;
   private providerValidations = new Map<string, ProviderValidationResult[]>();
   private models: Model[];
@@ -2729,6 +2741,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private swarmReconciles: SwarmReconcile[] = [];
 
   constructor(options: StaticCatalogOptions = {}) {
+    this.managedBox = options.managedBox === true;
     const catalog = createStaticCatalog(options);
     this.providers = catalog.providers;
     this.models = catalog.models;
@@ -3017,15 +3030,13 @@ export class InMemorySpaceStore implements SpaceStore {
       owner.id
     );
     this.userStarterRoomInitialized.add(owner.id);
-    // The starter room opens with the OpenCode CLI pane already in place so the
-    // owner's first visit lands on a working free-model agent immediately.
+    // The starter room opens with its CLI pane already in place so the owner's first visit lands on a working agent.
     this.createPanes(
       [
         {
           roomId: starterRoom.id,
-          title: "OpenCode CLI",
+          ...starterPaneFor(this.managedBox),
           mode: "TERMINAL",
-          terminalRuntimeId: "cli:opencode",
           cwd: SPACE_INSTALL_ROOT
         }
       ],
@@ -3038,7 +3049,8 @@ export class InMemorySpaceStore implements SpaceStore {
       expiresAt: null,
       ownerUserId: owner.id,
       onboardingVersion: currentSetupOnboardingVersion,
-      onboardingCompletedAt: null,
+      // A box's first setup is built on OpenCode's free model, which a box never runs: the provisioner's claim completes it.
+      onboardingCompletedAt: this.managedBox ? isoDateTimeSchema.parse(input.now) : null,
       starterRoomId: starterRoom.id
     };
     return { user: owner, onboarding: this.getOwnerOnboarding() };
@@ -3050,7 +3062,7 @@ export class InMemorySpaceStore implements SpaceStore {
     }
     return {
       onboardingVersion: this.ownerSetup.onboardingVersion,
-      isComplete: this.ownerSetup.onboardingCompletedAt !== null,
+      isComplete: this.ownerSetup.onboardingCompletedAt !== null || this.managedBox,
       completedAt: this.ownerSetup.onboardingCompletedAt,
       starterRoomId: this.ownerSetup.starterRoomId
     };
@@ -3073,15 +3085,13 @@ export class InMemorySpaceStore implements SpaceStore {
       traceId
     );
     if (!existing) {
-      // The starter room opens with the OpenCode CLI pane already in place so the
-      // owner's first visit lands on a working free-model agent immediately.
+      // The starter room opens with its CLI pane already in place so the owner's first visit lands on a working agent.
       this.createPanes(
         [
           {
             roomId: room.id,
-            title: "OpenCode CLI",
+            ...starterPaneFor(this.managedBox),
             mode: "TERMINAL",
-            terminalRuntimeId: "cli:opencode",
             cwd: SPACE_INSTALL_ROOT
           }
         ],
@@ -4091,9 +4101,8 @@ export class InMemorySpaceStore implements SpaceStore {
       [
         {
           roomId: room.id,
-          title: "OpenCode CLI",
+          ...starterPaneFor(this.managedBox),
           mode: "TERMINAL",
-          terminalRuntimeId: "cli:opencode",
           cwd: SPACE_INSTALL_ROOT
         }
       ],
@@ -4138,13 +4147,13 @@ export class InMemorySpaceStore implements SpaceStore {
 
   getCliRuntimeSetting(runtimeId: CliToggleRuntimeId): CliRuntimeSetting {
     const parsedRuntimeId = cliToggleRuntimeIdSchema.parse(runtimeId);
-    return this.cliRuntimeSettings.get(parsedRuntimeId) ?? cliRuntimeSettingSchema.parse({
+    return boxCliRuntimeSetting(this.managedBox, this.cliRuntimeSettings.get(parsedRuntimeId) ?? cliRuntimeSettingSchema.parse({
       runtimeId: parsedRuntimeId,
       enabled: true,
       vpnEnabled: false,
       updatedAt: this.cliRuntimeSettingsDefaultUpdatedAt,
       updatedBy: null
-    });
+    }));
   }
 
   updateCliRuntimeSetting(

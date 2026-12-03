@@ -5,7 +5,7 @@ import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
 import { accountName, planLabel, routingStrategyOptions } from "./space-gateway-model.js";
 import { AnthropicBillingSection } from "./GatewayAnthropicSection.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, getAllLiveAudioProviders } from "@space/contracts";
 
 type Message = { tone: "ok" | "error"; text: string } | null;
 
@@ -220,6 +220,32 @@ function ClaudeReserveSection({ settings, client, onSaved }: { settings: Gateway
   );
 }
 
+/** Each switch saves at once; an off provider stays listed, disabled, in the Live pane and keeps its keys. */
+function LiveProvidersSection({ settings, client, onSaved }: { settings: GatewaySettings; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void }) {
+  const { saving, message, save } = useSettingsSaver(client, onSaved);
+  const off = settings.disabledLiveProviders;
+  return (
+    <section className="gw-card" aria-label="Live voice providers">
+      <header><h3>Live voice providers</h3></header>
+      <p className="space-gateway-note">A provider turned off stays in the Live pane's list, disabled; its keys and settings are kept. Nous Live is not affected.</p>
+      <ol className="gw-priority-list">
+        {getAllLiveAudioProviders().map((provider) => {
+          const enabled = !off.includes(provider.id);
+          return (
+            <li key={provider.id}>
+              <span className="gw-priority-name">{provider.displayName}<small>{provider.description}</small></span>
+              <SpaceToggle compact checked={enabled} disabled={saving} label="" ariaLabel={`Use ${provider.displayName} in Live`}
+                onChange={(next) => void save({ disabledLiveProviders: next ? off.filter((id) => id !== provider.id) : [...off, provider.id] },
+                  `${provider.displayName} is ${next ? "on" : "off"} in Live.`)} />
+            </li>
+          );
+        })}
+      </ol>
+      <SaveMessage message={message} />
+    </section>
+  );
+}
+
 export function GatewaySettingsTab({ settings, status, client, onSaved }: {
   settings: GatewaySettings; status: GatewayStatus | null; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void;
 }) {
@@ -231,6 +257,7 @@ export function GatewaySettingsTab({ settings, status, client, onSaved }: {
       <PoliciesSection settings={settings} client={client} onSaved={onSaved} />
       <LanSection settings={settings} status={status} client={client} onSaved={onSaved} />
       <AnthropicBillingSection settings={settings} client={client} onSaved={onSaved} />
+      <LiveProvidersSection settings={settings} client={client} onSaved={onSaved} />
       <section className="gw-card" aria-label="Sign-in">
         <header><h3>Sign-in</h3></header>
         <p className="space-gateway-note">Space sign-in replaces a separate dashboard password, session lifetime and TOTP: only Space administrators can open Space Gateway, their sessions follow Space's sign-in rules, and every change here is recorded in the audit log.</p>

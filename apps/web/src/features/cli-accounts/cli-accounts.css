@@ -360,6 +360,30 @@
   white-space: nowrap;
 }
 
+/* Space Gateway keeps the account out: Paused, Deactivated or Sign in again, next to the plan. */
+.cli-account-gateway-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.06rem 0.32rem;
+  border: 1px solid color-mix(in srgb, var(--cli-account-blocked, hsl(0 82% 58%)) 55%, transparent);
+  border-radius: 4px;
+  color: var(--cli-account-blocked, hsl(0 82% 58%));
+  font-size: 0.56rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.cli-account-gateway-status[data-status="PAUSED"] {
+  --cli-account-blocked: hsl(38 92% 58%);
+}
+
+.cli-account-gateway-status svg {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
 /* Wraps to a second line before it is cut. */
 .cli-account-menu-item-detail {
   display: -webkit-box;

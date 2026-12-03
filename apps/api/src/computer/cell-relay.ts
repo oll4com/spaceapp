@@ -38,7 +38,8 @@ export function createCellRelays(options: { proof: (cellId: string) => string })
   const cells = new Map<string, { server: Server; path: string; turns: Map<string, RelayTurn>; ready: Promise<void> }>();
 
   const handler = (cellId: string, turns: Map<string, RelayTurn>) => (req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://relay");
+    let url: URL;
+    try { url = new URL(req.url ?? "/", "http://relay"); } catch { return deny(res, 404); } // a throw here would exit the API process
     if (url.pathname === MCP_PATH && (req.method === "POST" || req.method === "GET")) {
       const bearer = /^Bearer (\S+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
       const turn = [...turns.values()].find((entry) => entry.mcpToken === bearer);

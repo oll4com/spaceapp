@@ -36,6 +36,13 @@ const safePathTemplateSchema = z.string()
   .startsWith("/")
   .refine((value) => !/[?&#]/.test(value), "Path templates cannot contain a query string or fragment.");
 
+// Route names are lowercase words ("mail-copilot"); ids carry a kind prefix ("room:x", sent as "room%3Ax"), digits or mixed case.
+export function isAppDiagnosticsRouteId(segment: string): boolean {
+  return /:|%3A/i.test(segment) ||
+    /^\d+$/.test(segment) ||
+    (/^[A-Za-z0-9_-]{10,}$/.test(segment) && !/^[a-z]+(?:-[a-z]+)*$/.test(segment));
+}
+
 const lifecycleEventSchema = z.object({
   sequence: sequenceSchema,
   occurredAt: occurredAtSchema,
@@ -52,11 +59,16 @@ const navigationEventSchema = z.object({
   pathTemplate: safePathTemplateSchema
 }).strict();
 
+// ROOM and PANE, then every dock id in upper case ("room-agent" is ROOM_AGENT).
+export const appDiagnosticsSelectionSurfaces = ["ROOM", "PANE", "SETTINGS", "ROOMS", "NOUS", "NOTIFICATIONS", "ROOM_AGENT",
+  "SHARED_CHAT", "MEDIA", "STREAMING", "SOURCE_CONTROL", "AGENT_FILES", "CLIPBOARD", "TASKS", "VAULT", "LINKS", "HEALTH", "CLI",
+  "AGENT_SESSIONS"] as const;
+
 const selectionEventSchema = z.object({
   sequence: sequenceSchema,
   occurredAt: occurredAtSchema,
   category: z.literal("SELECTION"),
-  surface: z.enum(["ROOM", "PANE", "SETTINGS", "ROOMS", "HEALTH", "MEDIA", "CLIPBOARD", "LINKS", "ROOM_AGENT"]),
+  surface: z.enum(appDiagnosticsSelectionSurfaces),
   roomId: diagnosticsIdSchema.nullable().optional(),
   paneId: diagnosticsIdSchema.nullable().optional()
 }).strict();
@@ -76,8 +88,22 @@ export const terminalResizeTraceSchema = z.object({
 }).strict();
 export type TerminalResizeTrace = z.infer<typeof terminalResizeTraceSchema>;
 
+// The script that ran longest in a long animation frame: where it came from, never its arguments or the page's text.
+export const appDiagnosticsLongTaskScriptSchema = z.object({
+  invokerType: z.enum(["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script"]),
+  invoker: safeTechnicalNameSchema.optional(),
+  sourceFile: safeTechnicalNameSchema.optional(),
+  sourceFunctionName: safeTechnicalNameSchema.optional(),
+  sourceCharPosition: z.number().int().min(-1).max(1_000_000_000).optional(),
+  durationMs: z.number().finite().min(0).max(120_000),
+  // Of the script, the layout it forced; of the frame, its style and layout after the scripts: JS vs layout cost.
+  forcedLayoutMs: z.number().finite().min(0).max(120_000).optional(),
+  frameLayoutMs: z.number().finite().min(0).max(120_000).optional()
+}).strict();
+
 const performanceEventSchema = z.object({
   terminalResizeTrace: terminalResizeTraceSchema.optional(),
+  longTaskScript: appDiagnosticsLongTaskScriptSchema.optional(),
   terminalRender: terminalRenderObservationSchema.optional(),
   sequence: sequenceSchema,
   occurredAt: occurredAtSchema,
@@ -227,7 +253,7 @@ const networkEventSchema = z.object({
   occurredAt: occurredAtSchema,
   category: z.literal("NETWORK"),
   transport: z.enum(["HTTP", "SSE", "WEBSOCKET"]),
-  phase: z.enum(["OPEN", "COMPLETE", "ERROR", "CLOSE", "RETRY"]),
+  phase: z.enum(["OPEN", "COMPLETE", "ERROR", "CLOSE"]),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]).optional(),
   pathTemplate: safePathTemplateSchema.optional(),
   status: z.number().int().min(100).max(599).optional(),

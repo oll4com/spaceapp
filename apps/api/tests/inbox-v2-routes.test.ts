@@ -1,12 +1,13 @@
 // «Εισερχόμενα» v2 step 2 (plan clipboard:aE7U1J_gU9OV, spec §10): the Threads read, the verbs through the sources' own paths, and the stream.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { eventSchema, type InboxPage, type NousDecision, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
+import { eventSchema, type InboxEvent, type InboxPage, type NousDecision, type NousMessage, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
 import { InMemoryInboxRepository, InMemorySpaceNotificationsRepository, type PaneReport } from "@space/db";
 import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { ZodError } from "zod";
 import { createInboxService } from "../src/inbox/service.js";
-import { dayIn, registerInboxRoutes, searchDays } from "../src/inbox/routes.js";
+import { dayIn, registerInboxRoutes, searchDays, shownEvents, type InboxRoutesDeps } from "../src/inbox/routes.js";
+import { createRequestFollowUp } from "../src/nous/request-follow-up.js";
 import { installPollEtag } from "../src/poll-etag.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { registerNousPaneBoardRoutes } from "../src/nous/pane-board-routes.js";
@@ -20,7 +21,7 @@ describe("the v2 inbox routes", () => {
   const apps: FastifyInstance[] = [];
   afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close())); });
 
-  async function fixture() {
+  async function fixture(extra: Partial<InboxRoutesDeps> = {}) {
     const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
     const decisions = new Map<string, NousDecision>();
@@ -44,7 +45,7 @@ describe("the v2 inbox routes", () => {
       assertPerson: () => {}, board: { board: vi.fn(), tick: vi.fn() } as never, notifications, pane: async (_owner, paneId) => paneId === pane.id ? { room, pane } : null,
       answerPrompt: vi.fn(), answerCopilot: vi.fn(), send: vi.fn(async () => ({})), sendToPane: vi.fn(async () => ({ ok: true, display: "Sent to Andy", result: "ok" })), decideCopilot: vi.fn() } as never);
     registerInboxRoutes(app, { routeOptions: {}, owner: async () => owner, assertPerson: () => {}, parseBody, parseQuery, repository, inbox, notifications,
-      answerNeedsYou: (request, id, input) => board.operatorAnswer(request, id, input), answerDecision, dismissDecision });
+      answerNeedsYou: (request, id, input) => board.operatorAnswer(request, id, input), answerDecision, dismissDecision, ...extra });
     const raise = async (kind: string, extra: { severity?: "INFO" | "ATTENTION" | "URGENT"; payload?: Record<string, unknown>; title?: string } = {}) => {
       const { id } = await notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind, severity: extra.severity ?? "ATTENTION",
         title: extra.title ?? `${kind} card`, body: "Body", link: {}, dedupeKey: `test:${makeSpaceId("k")}`, payload: extra.payload ?? {} });
@@ -80,6 +81,9 @@ describe("the v2 inbox routes", () => {
     expect(answered.statusCode).toBe(200);
     expect(answered.json()).toMatchObject({ badge: 2, thread: { closedBy: "SOURCE", openAsks: [] } });
     expect((await f.notifications.get(owner, card))!.status).toBe("ACKED");
+    // Operator 29/11 (nous_msg:81dbd065): the answer row says the answer, not the question again.
+    const events = (await f.app.inject({ method: "GET", url: `/api/inbox/threads/${encodeURIComponent(cardThread)}` })).json().events as Array<{ type: string; actor: string; title: string }>;
+    expect(events.find((event) => event.type === "ANSWER")).toMatchObject({ actor: "You", title: "red" });
 
     const approved = await f.act(await f.threadOf("nous_decision:d1"), { verb: "APPROVE", askId: "nous_decision:d1" });
     expect(approved.json()).toMatchObject({ badge: 1, attention: false });
@@ -347,6 +351,77 @@ describe("the v2 inbox routes", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     // INFO never alerted, so it clears nothing.
     expect(sent[1]).toEqual({ threadId: thread, tag: thread, clear: "1" });
+  });
+
+  it("plan g4ym6_9tFv5J: a follow-up in a Done request's Thread reopens it at once, goes to Nous tied to that request, and Nous's answer lands in the same Thread", async () => {
+    const messages = new Map<string, NousMessage>();
+    const reopen = vi.fn(async () => ({ ok: true, line: "reopened" }));
+    const send = vi.fn(async (_owner: string, content: string, options: Record<string, unknown>) => {
+      const message = { id: `nous_msg:fu${messages.size + 1}`, ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content, createdAt: new Date().toISOString(),
+        meta: { person: options.person, followUp: options.followUp, quote: { id: options.quoteId }, clientId: options.clientId } } as unknown as NousMessage;
+      messages.set(message.id, message);
+      return message;
+    });
+    const late: { followUp?: ReturnType<typeof createRequestFollowUp> } = {};
+    const f = await fixture({ followUp: (...args) => late.followUp!.route(...args) });
+    late.followUp = createRequestFollowUp({ reopen, send, inbox: f.inbox, assertPerson: () => {},
+      byClientId: async (_owner, clientId) => [...messages.values()].find((message) => message.meta.clientId === clientId) ?? null,
+      getMessage: async (_owner, id) => messages.get(id) ?? null });
+    const at = new Date(Date.now() - 60_000).toISOString();
+    f.requests.push({ messageId: "nous_msg:orig", createdAt: at, text: "Build the inbox", status: "DONE", doneAt: at, doneSummary: "Shipped", where: "dev" });
+    await f.inbox.syncRequests(owner);
+    const done = (await f.notifications.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "REQUEST_DONE", severity: "ATTENTION",
+      title: "Your request is done", body: "Shipped", link: {}, dedupeKey: "nous:done:nous_msg:orig", payload: {} })).id;
+    await f.inbox.syncNotification(owner, done);
+    const thread = await f.threadOf("nous_msg:orig");
+    expect((await f.get()).summary.tabs).toMatchObject({ done: 1, requests: 0 });
+
+    const reply = await f.act(thread, { verb: "FOLLOW_UP", prompt: "  Also add a dark theme  ", clientId: "client-follow-1" });
+    expect(reply.statusCode).toBe(200);
+    expect(reply.json()).toMatchObject({ messageId: "nous_msg:fu1", reopened: true, badge: 0,
+      thread: { id: thread, closedAt: null, openRequest: true, tab: "REQUESTS", refs: { requestId: "nous_msg:orig", requestStatus: "IN_PROGRESS" } } });
+    expect(reopen).toHaveBeenCalledWith(owner, "nous_msg:orig", `Operator follow-up in the Inbox after Done ${done}: Also add a dark theme`);
+    expect(send).toHaveBeenCalledWith(owner, "Also add a dark theme", expect.objectContaining({ person: true, quoteId: "nous_msg:orig", clientId: "client-follow-1",
+      followUp: { requestId: "nous_msg:orig", threadId: thread, doneRef: done } }));
+    // He read the Done he wrote under: it is acknowledged, no longer a Done to see.
+    expect((await f.notifications.get(owner, done))!.status).toBe("ACKED");
+    const events = async () => (await f.app.inject({ method: "GET", url: `/api/inbox/threads/${encodeURIComponent(thread)}` })).json().events as InboxEvent[];
+    expect((await events()).filter((event) => event.ref === "nous_msg:fu1")).toMatchObject([{ type: "REQUEST", actor: "You", title: "Also add a dark theme" }]);
+    // The Done's closing row comes before the prompt, never under it as if the request closed again; the prompt reopens the Thread.
+    expect((await events()).slice(-3).map((event) => [event.type, event.ref ?? null])).toEqual([["CLOSED", done], ["REQUEST", "nous_msg:fu1"], ["REOPENED", null]]);
+
+    // A retry under the same clientId answers the first send.
+    expect((await f.act(thread, { verb: "FOLLOW_UP", prompt: "Also add a dark theme", clientId: "client-follow-1" })).json()).toMatchObject({ messageId: "nous_msg:fu1" });
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // The requests sync joins the follow-up to the same Thread once; the original's status stays the one shown.
+    f.requests.splice(0, 1, { messageId: "nous_msg:orig", createdAt: at, text: "Build the inbox", status: "IN_PROGRESS" });
+    f.requests.unshift({ messageId: "nous_msg:fu1", createdAt: new Date().toISOString(), text: "Also add a dark theme", status: "NOT_ANSWERED", followUpOf: "nous_msg:orig" });
+    await f.inbox.syncRequests(owner);
+    expect((await events()).filter((event) => event.ref === "nous_msg:fu1")).toHaveLength(1);
+    expect(await f.repository.threadOfRef(owner, "nous_msg:fu1")).toMatchObject({ id: thread, refs: { requestStatus: "IN_PROGRESS" } });
+    // The sync opens the original request again (it keeps the Thread open), yet the Thread does not repeat it under the prompt (lab 2/12).
+    expect((await f.repository.events(owner, thread)).filter((event) => event.type === "REQUEST" && event.ref === "nous_msg:orig")).toHaveLength(2);
+    expect((await events()).filter((event) => event.type === "REQUEST").map((event) => event.ref)).toEqual(["nous_msg:orig", "nous_msg:fu1"]);
+    expect((await f.get()).threads.find((item) => item.id === thread)).toMatchObject({ openRequest: true, closedAt: null });
+
+    await late.followUp.answered(owner, { id: "nous_msg:ans1", ownerUserId: owner, turnId: "turn:1", kind: "ANSWER", status: "DONE", content: "On it: the dark theme is next.\nDetails",
+      createdAt: new Date().toISOString(), meta: { replyTo: ["nous_msg:fu1"] } } as unknown as NousMessage);
+    expect((await events()).at(-1)).toMatchObject({ type: "ANSWER", actor: "Nous", title: "On it: the dark theme is next.", ref: "nous_msg:ans1" });
+    expect((await f.get()).threads.find((item) => item.id === thread)).toMatchObject({ now: "On it: the dark theme is next.", openRequest: true });
+
+    // Only a request's Thread takes one; a follow-up needs words.
+    const alert = await f.raise("RUN_FAILED", { title: "Deploy failed" });
+    expect((await f.act(await f.threadOf(alert), { verb: "FOLLOW_UP", prompt: "Why?" })).statusCode).toBe(409);
+    expect((await f.act(thread, { verb: "FOLLOW_UP", prompt: "   " })).statusCode).toBe(422);
+  });
+
+  it("lab 2/12: a request a follow-up reopened is not shown again under the prompt; a request reopened on its own still is", () => {
+    const row = (type: InboxEvent["type"], ref: string) => ({ threadId: "t", type, ref, at: "", actor: "You", title: ref, body: "", priority: "INFO" }) as InboxEvent;
+    const followed = [row("REQUEST", "a"), row("CLOSED", "a"), row("REQUEST", "b"), row("REQUEST", "a")];
+    expect(shownEvents(followed).map((event) => `${event.type}:${event.ref}`)).toEqual(["REQUEST:a", "CLOSED:a", "REQUEST:b"]);
+    const reopened = [row("REQUEST", "a"), row("CLOSED", "a"), row("REQUEST", "a")];
+    expect(shownEvents(reopened)).toHaveLength(3);
   });
 
   it("speed audit 21/11: GET /api/inbox batches thread events in one call and answers 304 when unchanged", async () => {

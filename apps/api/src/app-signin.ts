@@ -159,7 +159,7 @@ export function registerAppSignIn(app: FastifyInstance, options: Omit<AppSignInO
     setMobileChecks(app, createMobileChecks({ devices: repository, artifact: async (id) => options.store.getArtifact(id),
       clipboardItem: async (owner, id) => options.store.getClipboardItem(owner, id),
       notification: async (owner, id) => (await options.notifications?.get(owner, id)) ?? null, decision: options.decision ?? (async () => null),
-      goal: options.goal ?? (async () => null), inboxAsks: options.inboxAsks, linkedDecision: async (owner, linkId, id) => links.linkedDecision(owner, linkId, id), integrity, ownIdentity: async () => (await mobile.repository.active())?.identityPublic ?? null, now: options.now }));
+      goal: options.goal ?? (async () => null), autonomy: async (owner) => (await options.store.getUserSettings(owner))?.nous?.autonomy, inboxAsks: options.inboxAsks, linkedDecision: async (owner, linkId, id) => links.linkedDecision(owner, linkId, id), integrity, ownIdentity: async () => (await mobile.repository.active())?.identityPublic ?? null, now: options.now }));
     // Space Link (ADR-014): the other SpaceApps this one manages, each paired as a spaceapp-link device of it.
     const links = registerInstanceLinks(app, { store: options.store, crypto: options.crypto, databaseUrl: options.databaseUrl, routeOptions: options.routeOptions,
       assertPerson: signIn.assertPerson, stepUp: signIn.stepUp, version: options.version ?? "0.0.0", vaultKey: options.linkVaultKey,

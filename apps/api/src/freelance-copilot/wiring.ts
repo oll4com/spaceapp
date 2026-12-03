@@ -10,7 +10,7 @@ import { isClaudeDirectParityRuntime } from "../cli-parity.js";
 import type { ConnectorCrypto } from "../dot-connectors.js";
 import type { MailboxFactory } from "../job-apply/mailbox.js";
 import type { NotificationService } from "../notifications/service.js";
-import { withCheckedBlock } from "../nous/pane-notices.js";
+import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
 import { registerFreelanceCopilotRoutes, type FreelanceCopilotRouteDependencies } from "./routes.js";
 import { createFreelanceCopilotScheduler } from "./scheduler.js";
 import { createFreelanceCopilotService, type FreelanceCopilotService, type FreelanceCopilotServiceOptions } from "./service.js";
@@ -41,7 +41,7 @@ export interface FreelanceCopilotWiring extends Omit<FreelanceCopilotRouteDepend
   operatorMessages?: FreelanceCopilotServiceOptions["operatorMessages"];
 }
 
-const KICKOFF = (runId: string) => `Freelance Copilot run ${runId} started in this pane. Read the space-freelance-copilot skill (SKILL.md and its references), then loop: call space_freelancecopilot space_freelance_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call); recall memory before writing, ground every claim in PROFILE, CASE_STUDY and FACT memories, send only after space_freelance_send_begin succeeds, report the sent URL with space_freelance_send_done, and call space_freelance_client_ready as soon as a client wants to go ahead.`;
+const KICKOFF = (runId: string) => `Freelance Copilot run ${runId} started in this pane. Read the space-freelance-copilot skill (SKILL.md and its references), then loop: call space_freelancecopilot space_freelance_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); recall memory before writing, ground every claim in PROFILE, CASE_STUDY and FACT memories, send only after space_freelance_send_begin succeeds, report the sent URL with space_freelance_send_done, and call space_freelance_client_ready as soon as a client wants to go ahead.`;
 
 /** Which notification an event raises or resolves: the key pairs a request with the decision that ends it. */
 export function freelanceNotificationFor(event: FreelanceEvent): { action: "raise" | "resolve" | "clientReady"; key: string } | null {
@@ -83,6 +83,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     const settings = service.settingsOf(pane).notifications;
     const clientReady = plan.action === "clientReady";
     if (clientReady ? !settings.clientReady : !settings.needsYou) return;
+    if (event.type === "NEEDS_USER") return needsUser(event, pane, owner, dedupeKey, settings.telegram);
     // Needs you as questions (plan clipboard:5AQvaoSR-IZa): the operator answers or decides from the card.
     const decide = (item: "REVIEW" | "RULE" | "CAMPAIGN", itemId: unknown) => itemId ? makeNeedsYouAsk(event.message, { kind: "COPILOT_DECISION", copilot: "FREELANCE", item, itemId: String(itemId) }, ["Approve", "Decline"],
       event.payload.vouched ? "Approve" : null) : null;
@@ -91,14 +92,24 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
       : event.type === "REVIEW_REQUESTED" ? decide("REVIEW", event.messageId) : event.type === "RULE_PROPOSED" ? decide("RULE", event.payload.ruleId) : null;
     await notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT", kind: event.type, severity: "ATTENTION",
       title: clientReady ? `A client wants to go ahead (${pane.title})` : `Freelance Copilot needs you (${pane.title})`,
-      // Goal ee5a573e: a NEEDS_USER card says what the copilot checked first (the daily REVIEW counts the bare ones).
-      body: event.type === "NEEDS_USER" ? withCheckedBlock(event.message, [
-        typeof event.payload.channel === "string" ? `Account page: ${FREELANCE_CHANNEL_LABELS[event.payload.channel as FreelanceChannel] ?? event.payload.channel} (${String(event.payload.status ?? "checked")}), opened by ${pane.title}` : event.leadId ? `Lead: ${event.leadId}, read by ${pane.title}` : `Pipeline: ${pane.title}'s leads and runs`,
-        `Rules and settings: nothing ${pane.title} may do alone settles it`], 2_000) : event.message,
+      body: event.message,
       link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(ask ? { ask } : {}),
         // R24-2: a review goes to Nous first, and its inbox line carries the message's text.
         ...(event.type === "REVIEW_REQUESTED" && event.messageId ? await repository.getMessage(owner, event.messageId).then((message) => message ? { review: { id: message.id, channel: message.channel, text: message.body } } : {}, () => ({})) : {}) },
       telegram: settings.telegram ? true : null });
+  }
+
+  /**
+   * Operator 30/11 (nous_msg:0e4208da, card aaa8621a: a weekly Fiverr stats report reached them as a question they could not answer): a NEEDS_USER
+   * card asks only its ask, titled by it; the agent's details go beside it as an INFO report (no answer box), and without an ask only that report goes.
+   */
+  async function needsUser(event: FreelanceEvent, pane: Pane, owner: string, dedupeKey: string, telegram: boolean): Promise<void> {
+    const ask = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
+    await raiseNeedsUserSplit((input) => notifications.raise(input), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT",
+      link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, paneTitle: pane.title, eventId: event.id, message: event.message, dedupeKey, telegram,
+      ask: ask ? makeNeedsYouAsk(ask, { kind: "NOUS" }, Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) : null,
+      checked: [typeof event.payload.channel === "string" ? `Account page: ${FREELANCE_CHANNEL_LABELS[event.payload.channel as FreelanceChannel] ?? event.payload.channel} (${String(event.payload.status ?? "checked")}), opened by ${pane.title}` : event.leadId ? `Lead: ${event.leadId}, read by ${pane.title}` : `Pipeline: ${pane.title}'s leads and runs`,
+        `Rules and settings: nothing ${pane.title} may do alone settles it`] });
   }
 
   const paneRooms = new Map<string, string>();

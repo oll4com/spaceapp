@@ -44,7 +44,7 @@ export { antigravityModelRequiresPaidPlan } from "@space/contracts";
 
 // Google lists the Gemini Models quota group only to the Antigravity CLI ("antigravity" alone gets Claude · GPT only), so
 // name the installed CLI as apps/api/src/antigravity-usage-services.ts does.
-async function antigravityUserAgent(): Promise<string> {
+export async function antigravityUserAgent(): Promise<string> {
   const version = basename(await readlink(`${SPACE_INSTALL_ROOT}/var/cli-versions/gemini/current`).catch(() => ""));
   return `antigravity/cli/${/^\d+\.\d+\.\d+$/.test(version) ? version : "1.5.3"}`;
 }

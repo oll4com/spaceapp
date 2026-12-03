@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { connectorCapabilitySchema, missingGoogleCapabilities, type ConnectorCapability, type ConnectorsStatus } from "@space/contracts";
+import { missingGoogleCapabilities, type ConnectorCapability, type ConnectorsStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
@@ -11,28 +11,6 @@ const providerLabels = { GOOGLE: "Google", MICROSOFT: "Microsoft" } as const;
 export function connectorStartUrl(provider: "GOOGLE" | "MICROSOFT", capabilities: ConnectorCapability[], loginHint?: string): string {
   const asked = provider === "MICROSOFT" ? capabilities.filter((capability) => capability !== "YOUTUBE") : capabilities;
   return `/api/connectors/${provider.toLowerCase()}/start?capabilities=${encodeURIComponent(asked.join(","))}${loginHint ? `&loginHint=${encodeURIComponent(loginHint)}` : ""}`;
-}
-
-/** Right after a Google sign-in that lacks some of Space's access (`/?googleGrant=<email>`): one tap grants Gmail, Calendar and YouTube. */
-export function GoogleGrantPrompt() {
-  const language = useUiLanguage();
-  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [email, setEmail] = useState(() => new URLSearchParams(window.location.search).get("googleGrant"));
-  if (!email) return null;
-  const dismiss = () => {
-    const params = new URLSearchParams(window.location.search);
-    params.delete("googleGrant");
-    const query = params.toString();
-    window.history.replaceState({}, document.title, `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
-    setEmail(null);
-  };
-  return <div className="banner ok" role="status">
-    <div className="notice-row">
-      <span>{t("Let Space use Gmail, Calendar and YouTube for {email}? You can change this later in Settings → Connected accounts.", { email })}</span>
-      <a className="dots-connect-link" href={connectorStartUrl("GOOGLE", [...connectorCapabilitySchema.options], email)}>{t("Grant access")}</a>
-      <button type="button" onClick={dismiss}>{t("Not now")}</button>
-    </div>
-  </div>;
 }
 
 /** A service the server is not set up for: a plain sentence, the admin's setup steps folded below. */

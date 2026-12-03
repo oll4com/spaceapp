@@ -23,7 +23,7 @@ export const NOUS_SAVE_YOURSELF = "save its state yourself (space_memory_save na
  */
 export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
   "always-on": "the Mail Copilot works the mail as it arrives and is never finished; leave it open and wait for the operator to close it themselves",
-  scheduled: "its Marketing Copilot has an approved post scheduled, or its schedule could not be read; wait for the post to go out: it closes once nothing is scheduled",
+  scheduled: "its copilot still has work queued (a Marketing post scheduled, job applications queued), or its queue could not be read; wait for the post to go out or the queue to empty: it closes once nothing is queued",
   "browser-held": "its browser is in use under a control lease, a handoff or a Vault fence; wait for the holder to release it",
   busy: "it is not done or idle; wait for the turn to end, or read what it shows and act on that (space_read_pane)",
   unknown: "Space could not read its browser or when it finished; try again later",
@@ -58,15 +58,23 @@ type MovedReport = { status: string; at: string; source?: string };
  * is the newest of the three. A waiting, needs-decision or blocked report settles once nothing moved for STALE_WAIT_MS; a progress or started one
  * once Space's own turn end followed it and nothing moved for as long (operator 28/11 nous_msg:d2faedf0: scheduled runs report their result as progress).
  */
-export function reportSettled(report: MovedReport, newest: MovedReport | null | undefined, since: string | null | undefined, now: number): boolean {
+export function reportSettled(report: MovedReport, newest: MovedReport | null | undefined, since: string | null | undefined, now: number, savedAsk?: number): boolean {
   const times = [report.at, newest?.at, since].map((at) => Date.parse(at ?? "")).filter(Number.isFinite);
-  if (!times.length || now - Math.max(...times) < STALE_WAIT_MS) return false;
+  // 30/11 Cleo/Iris (saved on Nous's ask, told "close it", the close refused ×3 as unfinished): the turn of a verified save is no new work, so a report 30+ min old at that ask stays settled.
+  const atAsk = savedAsk !== undefined && savedAsk - Date.parse(report.at) >= STALE_WAIT_MS;
+  if (!atAsk && (!times.length || now - Math.max(...times) < STALE_WAIT_MS)) return false;
   return STALE_WAIT_REPORTS.has(report.status)
     || ((report.status === "PROGRESS" || report.status === "STARTED") && newest?.status === "TURN_END" && newest.source === "AUTO" && newest.at >= report.at);
 }
+/** The ask of a verified save the pane ran after it (its state moved after the ask), for `reportSettled`; a save of the pane's own has no ask before it. */
+export const savedAskOf = (ask: number | undefined, since: string | null | undefined): number | undefined => ask !== undefined && Date.parse(since ?? "") > ask ? ask : undefined;
 /** A pane's own work is open: its newest work report (`last`) is not done or failed and has not settled. Needs-you and question reports never settle. */
-export const workOpen = (last: MovedReport | null | undefined, newest: MovedReport | null | undefined, since: string | null | undefined, now: number): boolean =>
-  Boolean(last) && last!.status !== "DONE" && last!.status !== "FAILED" && !reportSettled(last!, newest, since, now);
+export const workOpen = (last: MovedReport | null | undefined, newest: MovedReport | null | undefined, since: string | null | undefined, now: number, savedAsk?: number): boolean =>
+  Boolean(last) && last!.status !== "DONE" && last!.status !== "FAILED" && !reportSettled(last!, newest, since, now, savedAsk);
+/** Daily Nous errors 30/11 (Cody/Max "Needs input" AUTO QUESTION after CLI returned IDLE): an auto screen-prompt report is gone once live state is provably not waiting. */
+export const staleAutoQuestion = (report: { source?: string; status: string } | null | undefined, liveState: string | null | undefined): boolean =>
+  report?.source === "AUTO" && report.status === "QUESTION"
+  && (liveState === "IDLE" || liveState === "RUNNING" || liveState === "EXITED" || liveState === "idle" || liveState === "done" || liveState === "working");
 // A question ending the answer ("?", the Greek question mark, or ";" after Greek words: in code ";" ends a statement), or asking words in its last lines.
 const ASK_END = /[?\u037e]\s*$|\p{Script=Greek}[^;]*;\s*$/u;
 const ASK_WORDS = /\b(which (one|of)|would you like|do you want|want me to|shall i|should i|let me know (which|if|whether)|tell me which|your call|pick one)\b|(πείτε μου|πες μου|θέλετε|θέλεις|ποιο από|ποια από|να προχωρήσω|επιλέξτε|διαλέξτε)/i;
@@ -93,3 +101,8 @@ export function awaitsOperator(report: { status: string; summary: string; body: 
   const asks = ASK_END.test(last) || (end === lines.length && tail.some((line) => ASK_WORDS.test(line)));
   return asks ? `its last answer asks the operator ("${last.slice(0, 120)}")` : null;
 }
+
+/** Goal 5acd171d 1/12 (35 INBOX turns in 13 h woke only to type the save): Space sends it itself to a TERMINAL pane that reported done or failed, with no tab note; a failed send still asks Nous. */
+// Goal 5acd171d 1/12 (30/11: 194 of 313 saves refused): a send the guard refused gets no line either, since Nous's own send meets the same guard; the next tick tries again.
+export const spaceSendsSave = (pane: { mode: string }, last: { status: string } | null, tabNote: string): boolean =>
+  pane.mode === "TERMINAL" && !tabNote && (last?.status === "DONE" || last?.status === "FAILED");

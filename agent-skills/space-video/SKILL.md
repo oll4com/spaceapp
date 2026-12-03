@@ -25,7 +25,7 @@ Two roles use this skill:
 | `space_video` (Video pane only) | queue `space_video_next`; looking `space_video_fetch`, `space_video_probe`, `space_video_transcribe`, `space_video_analyze`; making `space_video_assemble`, `space_video_tts`, `space_video_music_search`, `space_video_music_fetch`, `space_video_save_asset`; jobs `space_video_job`, `space_video_job_wait`; library `space_video_assets`; closing `space_video_ask`, `space_video_deliver`, `space_video_fail` |
 
 Sessions without these MCP tools call them on demand:
-`echo '{"serverId":"space_video","toolName":"space_video_next","arguments":{}}' | space-capability call`
+`echo '{"serverId":"space_video","toolName":"space_video_next","arguments":{}}' | space-capability call --compact`
 
 References: the techniques `references/techniques.md`, formats and safe areas `references/formats.md`, captions
 `references/captions.md`, narration and music `references/narration-music.md`, the request lifecycle `references/requests.md`.

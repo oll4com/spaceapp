@@ -37,6 +37,8 @@ export interface NousCloudInstall {
     disk: { size: number; used: number } | null;
     memory: { total: number; used: number } | null;
   } | null;
+  /** The box's latest upgrade outcome from the provisioner (plan clipboard:wlUxcV7ZoUHe step 12). */
+  upgrade: { at: string; version: string; tries: number; result: string; why: string | null } | null;
   lastTurn: string | null;
   lastError: { at: string; text: string; source: "sandbox" | "app" } | null;
   logins: number | null;
@@ -46,8 +48,27 @@ export interface NousCloudInstall {
   totals: { sandboxSeconds: number; sandboxCostUsd: number | null; requests: number; errors: number; tokens: number; modelCostUsd: number };
 }
 
+/** The fleet's rollout as the provisioner last sent it (plan clipboard:wlUxcV7ZoUHe step 12); `line` is the one sentence every view shows. */
+export interface NousCloudRollout {
+  at: string;
+  target: string;
+  mode: "upgrade" | "rollback";
+  previous: string | null;
+  /** 0 the operator's boxes, 1 5 %, 2 25 %, 3 everyone. */
+  stage: number;
+  stageAt: string | null;
+  halted: string | null;
+  boxes: number;
+  inStage: number;
+  onTarget: number;
+  failed: number;
+  quarantine: number;
+  line: string;
+}
+
 export interface NousCloudReport {
   at: string;
   days: number;
   installs: NousCloudInstall[];
+  rollout: NousCloudRollout | null;
 }

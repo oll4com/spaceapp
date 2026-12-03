@@ -9,6 +9,7 @@ import { registerCopilotPaneRoutes } from "./copilot-pane-routes-wiring.js";
 import { registerBrowserRoutes } from "./browser-routes-wiring.js";
 import { registerRoomRoutes } from "./room-routes-wiring.js";
 import { registerSpaceControlAndDotGoalRoutes } from "./space-control-dot-goals-wiring.js";
+import { registerControlGrantRoute } from "./space-control-routes.js";
 import { registerConversationRoutes } from "./conversation-routes-wiring.js";
 import { registerDotRoutes } from "./dot-routes-wiring.js";
 import { registerAdminRoutes } from "./admin-routes-wiring.js";
@@ -27,7 +28,7 @@ import { InMemoryRoomAgentMonitorRepository, PostgresRoomAgentMonitorRepository,
 import { createCardTranslator, createNotificationService } from "./notifications/service.js";
 import { createFcmSender, loadFcmServiceAccount } from "./notifications/fcm.js";
 import { type NousWiring } from "./nous/wiring.js";
-import { createRoomAgentEventRouting } from "./room-agent-event-routing.js";
+import { createRoomQuestionContext, createRoomAgentEventRouting, settlePaneStateNotices } from "./room-agent-event-routing.js";
 import { createRoomAgentMonitor } from "./room-agent-monitor.js";
 import { createConnectorCrypto, ensureConnectorKey, readConnectorKey } from "./dot-connectors.js";
 import { registerSwarmRoutes } from "./swarm-routes.js";
@@ -92,7 +93,6 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { nanoid } from "nanoid";
-import { z } from "zod";
 import {
   buildCodexAppServerProcessEnv,
   createCodexAppServerControlService,
@@ -258,7 +258,7 @@ import {
 import {
   ReleasePublishingManager
 } from "./release-publishing.js";
-import { createAppVersionReader } from "./app-version.js";
+import { createAppVersionReader, managedBox } from "./app-version.js";
 import { createMemoryEmbedding } from "./memory-embedding-smoke.js";
 import { createMemoryGraphService } from "./memory-graph-service.js";
 import {
@@ -332,7 +332,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   } = createCliAccountProfileCommands(options, config);
   const appVersionReader = createAppVersionReader({
     appVersionEnv: process.env.SPACE_APP_VERSION,
-    publicDistribution: process.env.SPACE_PUBLIC_DISTRIBUTION === "true"
+    publicDistribution: process.env.SPACE_PUBLIC_DISTRIBUTION === "true", managed: managedBox(config)
   });
   const auth = options.auth ?? getAuthConfig(process.env);
   const store = options.store ?? createDefaultStore(config);
@@ -1254,7 +1254,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // A rail-tab CLI pane's headless start and whether its session record has a live host process (Space Control and Nous).
   const railCli = { start: (pane: Pane) => roomPaneController.start(pane, makeSpaceId("trace")), hostRunning: async (session: PaneCliSession) => (await cliTerminalManager.activeSessionPids([session]).catch(() => new Map())).has(session.sessionId), gatewayAccount: async (pane: Pane) => pane.terminalRuntimeId && !(await claudeDirectPins.has(pane.id)) ? gatewayCliAccounts.newPaneProfileId(pane.terminalRuntimeId) : null };
   const spaceControl = createSpaceControl({store,repository:controlRepository,controller:roomPaneController,decisionsService,phase:2,pluginsService,queueDisconnected:true, relaunchHungBrowser: (pane) => relaunchIfUnresponsive(browserSessionManager, pane, relaunchBrowsers),
-    startRailCli: (actor, pane) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, actor.id, pane), promptNotReady: async (pane) => cliPromptNotReady(cliTerminalManager, await store.getActivePaneCliSession(pane.id)),
+    startRailCli: (actor, pane) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, actor.id, pane), promptNotReady: async (pane) => cliPromptNotReady(cliTerminalManager, await store.getActivePaneCliSession(pane.id)), holdPrompt: async (pane, text) => await nousRef.current?.holdPanePrompt(pane, text, true) ?? null,
     captureScreenshot: process.env.VITEST === "true" ? undefined : createControlScreenshotCapture({ instance: config.instance, cookieName, sessionSecret: auth.sessionSecret, artifactRoot: config.browserEvidenceArtifactRoot, resolveUser: controlUser, createArtifact: async (input) => store.createArtifact(input),
       fitTerminals: createCaptureTerminalFit({ getRoom: async (id) => store.getRoom(id), getPane: async (id) => store.getPane(id),
         fitPaneTerminal: (paneId, cols, rows) => cliTerminalManager.fitPaneTerminal(paneId, cols, rows), recordAuditEvent: async (input) => store.recordAuditEvent(input) }) }),
@@ -1381,7 +1381,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const roomOwner = async (roomId: string): Promise<string | null> => (await Promise.resolve(store.getRoom(roomId)).catch(() => null))?.ownerUserId ?? null;
   const stopNotificationProducers = roomWatchdog.bridge(eventBus, (input) => notificationService.raise(input));
   const roomAgentEventRouting = createRoomAgentEventRouting({ roomOwner, nousActive: async (owner, roomId) => !(await Promise.resolve(store.getRoom(roomId)).catch(() => null))?.nousExcluded && Boolean(await nousRef.current?.active(owner)), question: async (event) => { if (!nousRef.current) throw new Error("Nous is not wired yet."); return nousRef.current.paneReports.questionText(event); },
-    notifications: notificationService, telegram: roomAgentMonitorRepository, events: roomAgentMonitorRepository, log: { warn: (details, message) => app.log.warn(details, message) } });
+    context: createRoomQuestionContext(store, roomOwner), notifications: notificationService, telegram: roomAgentMonitorRepository, events: roomAgentMonitorRepository, log: { warn: (details, message) => app.log.warn(details, message) } });
   const roomAgentMonitorOnEvent = async (event: RoomAgentEvent) => {
     nousRef.current?.monitorEvent(event);
     // Telegram and notifications for what needs the operator, or nothing while Nous works on the owner's behalf.
@@ -1505,7 +1505,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         clientMode: telemetry.clientMode ?? null,
         controlState: telemetry.controlState ?? null,
         socketCount: telemetry.socketCount,
-        requestId: telemetry.requestId ?? null
+        requestId: telemetry.requestId ?? null, attachSteps: telemetry.attachSteps ?? null
       },
       "CLI terminal lifecycle event."
     );
@@ -1685,7 +1685,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   app.addHook("onReady", async () => {
     // A dev instance starts from a copy of stable's data and must not replay its schedules and watches.
     if (config.instanceJobs["space-control-ticks"]) await spaceControl.start();
-    if (config.roomAgentMonitorEnabled && (options.startRoomAgentMonitor ?? !options.store)) roomAgentMonitor.start();
+    if (config.roomAgentMonitorEnabled && (options.startRoomAgentMonitor ?? !options.store)) { roomAgentMonitor.start(); void settlePaneStateNotices(notificationService).catch((error: unknown) => app.log.warn({ err: error }, "Settling usage-limit cards failed on startup; continuing.")); }
     canonicalSearch?.start();
     memoryEmbeddingBackfill?.start();
     healthMonitor.start();
@@ -1871,7 +1871,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   app.addHook("onClose", async () => { await sharedGatewayRepository?.dispose(); });
   const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { store, config, options, auth, nousRef, cliTerminalManager, cliRuntimeVisibility,
     codexParity, unifiedCliTaskRegistry, agentSessionHistoryService, visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry,
-    readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault) });
+    readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault), notificationService });
 
   // The room routes: room access, the room list, shares, proof rooms with their controllers, room management and its account stores (room-routes-wiring.ts).
   const { assertRoomAccess, youtubePlaybackStore, youtubeAccountStore, browserAccountStore } = registerRoomRoutes(app, { config, store, options, eventBus,
@@ -1959,14 +1959,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     spaceAgentAdapter, spaceControl, controlUser, spaceControlRoutes, vault, designService, videoService, streamingService,
     // Declared further down; read only when a Dot runs an MCP tool.
     executeMcpToolWithPolicy: (input, request) => executeMcpToolWithPolicy(input, request) });
-  app.post("/api/control/v1/grant", defaultRouteRateLimitOptions, async request=>{
-    if(!request.user||request.user.role!=="ADMIN"||request.user.automationScope)throw new SpaceConflictError("Only the operator may grant control access.");
-    const input=z.object({roomId:z.string().min(1),enabled:z.boolean()}).strict().parse(request.body);
-    await store.getRoom(input.roomId);const actor=await controlUser(request.user.id,request.user.email);
-    const previous=await controlRepository.get("grant","shared",input.roomId);
-    if(!await controlRepository.write({kind:"grant",actorId:"shared",key:input.roomId,roomId:input.roomId,version:(previous?.version??0)+1,value:{actorId:input.enabled?actor.id:null}},previous?.version??0))throw new SpaceConflictError("Control grant changed.");
-    return {roomId:input.roomId,enabled:input.enabled};
-  });
+  registerControlGrantRoute(app, { store, controlRepository, controlUser, routeOptions: defaultRouteRateLimitOptions });
 
   registerRoomAgentRoutes(app, {
     store, controlRepository, controlUser, roomAgentService, chat: roomAgentChat, routeOptions: defaultRouteRateLimitOptions,
@@ -1988,7 +1981,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // The conversation routes: the agent pane, voice, Live, the Research Council, Nous (set on nousRef), voice attachments, turns, events (conversation-routes-wiring.ts).
   registerConversationRoutes(app, { config, store, eventBus, auth, options, nousRef, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController,
     commandRoomCli, assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke,
-    railCli, vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, notificationService, claudeUsageProvider,
+    railCli, vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider,
     canonicalMemory, apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,
     mailCopilotService, marketingCopilotService, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService, monitoringCopilotService,
     mailCampaignsService, spaceAgentAdapter, codexHistoryAccessCoordinator, setupOwnerVoiceRuntime, setupVoiceCredentials, decisionsService, turnStarter, codexTurnStarter,

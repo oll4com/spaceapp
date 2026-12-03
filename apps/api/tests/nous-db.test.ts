@@ -260,6 +260,12 @@ describe("space_db_query statements", () => {
     const union = "SELECT a, b FROM x UNION SELECT c, d FROM y";
     expect(nousDbTextCastQuery(union, "UNION types text and jsonb cannot be matched", union.indexOf("d FROM"))).toBe("SELECT a, (b)::text FROM x UNION SELECT c, (d)::text FROM y");
     expect(nousDbTextCastQuery(union, "something else", 3)).toBeNull();
+    // Daily Nous errors 30/11 (42846): an array cast to jsonb reads through to_jsonb(); PostgreSQL places the error at the ::.
+    const tags = "SELECT id FROM nous_programs p WHERE p.tags::jsonb ? 'perks'";
+    expect(nousDbTextCastQuery(tags, "cannot cast type text[] to jsonb", tags.indexOf("::"))).toBe("SELECT id FROM nous_programs p WHERE to_jsonb(p.tags) ? 'perks'");
+    const call = "SELECT array_agg(tags) :: JSONB FROM nous_programs";
+    expect(nousDbTextCastQuery(call, "cannot cast type text[][] to jsonb", call.indexOf("::"))).toBe("SELECT to_jsonb(array_agg(tags)) FROM nous_programs");
+    expect(nousDbTextCastQuery(tags, "cannot cast type jsonb to integer", tags.indexOf("::"))).toBeNull();
     const tools = createNousTools({ db: { query: async () => "Space database: characters 0-90 of 90 (end).\n\nCorrected and run: SELECT at FROM pane_reports\n(PostgreSQL first said: column \"created_at\" does not exist (code 42703))\n0 rows; columns: at" } } as unknown as NousToolDeps);
     expect(await tools.execute("space_db_query", { sql: "SELECT created_at FROM pane_reports" }, { owner: "user:operator", turnId: "nous_turn:d", callId: "toolu_d", traceId: "trace:d" }))
       .toMatchObject({ ok: true, display: "Read the database (corrected query)", meta: { dbCorrected: { code: "42703", query: "SELECT at FROM pane_reports" } } });
@@ -736,5 +742,13 @@ describe("nousDbPool", () => {
     const pool = nousDbPool("postgres://nobody@127.0.0.1:1/none");
     expect(() => pool.emit("error", Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" }))).not.toThrow();
     await pool.end();
+  });
+
+  // Code scanning 854/855: trailing comments after the final ; were stripped by an exponential pattern.
+  it("strips trailing comments in linear time", () => {
+    const started = performance.now();
+    for (const sql of [`select 1;${"--".repeat(4000)}\nx`, `select 1;/*${"*//*".repeat(1900)}\nx`]) expect(() => nousDbStatement({ sql })).toThrow();
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(nousDbStatement({ sql: "select id from panes; -- hi\n/* x */ ;", limit: 5 }).text).toContain("select id from panes\n)");
   });
 });

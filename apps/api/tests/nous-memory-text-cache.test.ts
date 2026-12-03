@@ -3,7 +3,7 @@ import { appendFile, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { memoryEntries, readMemoryMonthlies } from "../src/nous/operator-facts.js";
+import { memoryEntries, operatorRules, readMemoryMonthlies } from "../src/nous/operator-facts.js";
 import { cardMemoryEntries, cardStems } from "../src/nous/pane-notices.js";
 
 const block = (id: string, title: string, tags: string) =>
@@ -31,6 +31,11 @@ describe("memory text kept between reads", () => {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it("Daily Nous errors 01/12 (c596bec3): an operator order binds as an operator rule", () => {
+    const text = block("1", "Hetzner invoices", "operator-rule") + block("2", "Move VMs to Civo", "infra, operator-order") + block("3", "Postgres restart window", "infra");
+    expect(operatorRules(text).map((entry) => entry.id).sort()).toEqual(["space_memory:1", "space_memory:2"]);
   });
 
   it("keeps each memory entry's card stems across a save", async () => {

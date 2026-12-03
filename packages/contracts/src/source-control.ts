@@ -21,6 +21,16 @@ export interface GitRemoteRepository {
   defaultBranch: string;
   permissions: { pull: boolean; push: boolean; admin: boolean };
 }
+/** The newest pull request from a branch and its CI check runs, read from the provider (nothing is posted). */
+export interface PullRequestStatus {
+  number: number;
+  title: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  url: string;
+  /** null when the token cannot read checks (fine-grained token without Checks: read). */
+  checks: { passed: number; failed: number; pending: number; failedUrl: string | null } | null;
+}
 export interface ProjectRepositoryBinding<P extends RepositoryProviderId = LegacyRepositoryProviderId> {
   kind?: "provider";
   id: string;

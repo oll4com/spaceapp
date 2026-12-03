@@ -26,6 +26,7 @@ export const releaseLabProofSchema = z.object({
   freshInstall: z.boolean().describe("A fresh install of exactly this candidate is among the passed cases."),
   ciGreen: z.boolean().describe("The public CI is green on this candidate."),
   versionVerified: z.boolean().describe("space-version verify passed."),
+  rollbackKeepsData: z.boolean().describe("Lab box upgraded from previousVersion to the candidate, data written, `run-spaceapp rollback` to previousVersion: the data is there and the app works (docs/agents/migrations-n1-compatible.md)."),
   warm: z.enum(["NONE", "APPROVED", "UNAPPROVED"]).describe("Warm changes since the last published version: none, all approved by the operator, or some not."),
   previousVersion: version.describe("The published version npm latest moves back to if this release must be rolled back."),
   report: z.string().trim().max(400).optional().describe("Where the lab report lies.")
@@ -116,7 +117,7 @@ export async function changeReleaseTrain(repo: ControlRepository, input: Release
         // Only the captain's own pane records it: neither Nous nor the Room Agent can attest a lab run they approve on.
         if (!by.paneSelf || by.pane?.paneId !== live.captain.paneId) throw new SpaceConflictError(`Only the captain pane (${live.captain.name}) records the lab proof, from its own lab run.`);
         if (!live.sourceSha || input.sourceSha?.toLowerCase() !== live.sourceSha) throw new SpaceConflictError("The lab proof must name the current candidate's sourceSha exactly.");
-        if (!input.lab) throw new SpaceConflictError("Give the lab proof (lab: acceptanceSha256, allCasesPass, freshInstall, ciGreen, versionVerified, warm, previousVersion).");
+        if (!input.lab) throw new SpaceConflictError("Give the lab proof (lab: acceptanceSha256, allCasesPass, freshInstall, ciGreen, versionVerified, rollbackKeepsData, warm, previousVersion).");
         next.lab = { ...input.lab, acceptanceSha256: input.lab.acceptanceSha256.toLowerCase(), sourceSha: live.sourceSha, recordedAt: at, by: by.pane!.name };
       } else if (op === "approve") {
         if (!by.operatorApproved) throw new SpaceConflictError("Only the operator approves a release, through Nous (a RELEASE decision in the Nous dock).");
@@ -190,7 +191,7 @@ export async function releaseTrainLines(trains: ReleaseTrain[], contains: Contai
     if (train.lab) {
       const lab = train.lab;
       lines.push(`  - Lab proof for ${lab.sourceSha.slice(0, 10)}${lab.sourceSha === train.sourceSha ? "" : " (an older candidate: does not count)"}: all cases PASS ${lab.allCasesPass ? "yes" : "no"}, fresh install ${lab.freshInstall ? "yes" : "no"}, `
-        + `CI green ${lab.ciGreen ? "yes" : "no"}, space-version verify ${lab.versionVerified ? "yes" : "no"}, Warm ${lab.warm}, rollback to ${lab.previousVersion}; recorded by ${lab.by} at ${lab.recordedAt.slice(0, 16)} UTC.`);
+        + `CI green ${lab.ciGreen ? "yes" : "no"}, space-version verify ${lab.versionVerified ? "yes" : "no"}, rollback keeps data ${lab.rollbackKeepsData ? "yes" : "no"}, Warm ${lab.warm}, rollback to ${lab.previousVersion}; recorded by ${lab.by} at ${lab.recordedAt.slice(0, 16)} UTC.`);
     }
     for (const item of train.contributors) {
       const [inDev, inMain, inCandidate] = await Promise.all([contains(item.commit, "dev"), contains(item.commit, "main"),

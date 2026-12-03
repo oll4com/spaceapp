@@ -1,3 +1,4 @@
+import type { Duplex } from "node:stream";
 // What a cells host must do for one tenant's microVM (plan clipboard:ZGz1LnD51ELH §2.3-2.5, K3 lab
 // ~/agent-workspace/active/20261101-nous-computer/k3-lab). The orchestrator in cells.ts drives it; the fake below
 // stands in until a host with /dev/kvm runs the real one.
@@ -32,6 +33,8 @@ export interface CellDriver {
   destroy(tenantId: string, where: { hostId: string | null; objectKey: string | null }): Promise<void>;
   /** One headless Nous turn: Claude Code in the awake cell, its MCP and model calls through the host's relay (cell-relay.ts); only drivers with a relay have it. */
   turn?(cell: CellRef, request: CellTurnRequest, signal?: AbortSignal): Promise<CellTurnOutput>;
+  /** A raw stream to the tenant's browser cell's Chrome DevTools (vsock 5254, K6); only the runner's CDP endpoint uses it. */
+  cdp?(tenantId: string): Promise<Duplex>;
 }
 
 /** Where the turn's model calls go; the key stays on the cells host (the relay puts it on each call), never inside the cell. */

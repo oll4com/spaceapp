@@ -274,6 +274,13 @@ export class SourceControlService {
     return binding.repository ? { url: binding.repository.cloneUrl, defaultBranch: binding.repository.defaultBranch } : undefined;
   }
   async status(owner: string, id: string) { const binding = await this.binding(owner, id); return this.engine.status(binding.projectPath, this.comparison(binding)); }
+  /** The branch's pull request on the bound repository; null when there is none or the provider cannot read it. */
+  async pullRequest(owner: string, id: string, branch: string) {
+    const binding = await this.providerBinding(owner, id);
+    if (!binding.repository) return null;
+    const { client } = await this.client(owner, binding.provider);
+    return client.pullRequest ? client.pullRequest(binding.repository.fullName, branch) : null;
+  }
   async diff(owner: string, id: string, path: string, staged: boolean, remoteComparison = false) {
     const binding = await this.binding(owner, id);
     return this.engine.diff(binding.projectPath, path, staged, this.comparison(binding), remoteComparison);

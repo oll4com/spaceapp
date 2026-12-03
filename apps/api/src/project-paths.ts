@@ -35,6 +35,17 @@ async function resolveExistingPrefix(path: string): Promise<string> {
   }
 }
 
+/** The real path of an absolute `path` when it lies inside `root` (or is `root`), else null: a USER's files stay in their projects. */
+export async function resolveInsideRoot(path: string, root: string): Promise<string | null> {
+  if (!root || !isAbsolute(path) || path.includes("\0")) return null;
+  try {
+    const real = await resolveExistingPrefix(resolve(path));
+    return within(await resolveExistingPrefix(resolve(root)), real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Projects are created under the managed projects root by name. Only an ADMIN or
  * OPERATOR may choose another absolute location, and never a system directory,

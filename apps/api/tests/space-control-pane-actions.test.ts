@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createSpaceControlPaneActions } from "../src/space-control-pane-actions.js";
 import { InMemoryControlRepository } from "@space/db";
 import { createHeldDispatch } from "../src/nous/held-dispatch.js";
+import { operatorPaneReason } from "../src/queue-operator-grants.js";
+import { lastSpacePromptAt } from "../src/space-prompts.js";
 
 const codexPane = { id: "pane:quota-codex", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:codex", title: "Codex", isClosed: false };
 // A pane id no real Gemini process carries: the verification scans /proc read-only and falls back to the session's profile.
@@ -98,6 +100,18 @@ describe("Space Control pane actions", () => {
     expect(startTurn).toHaveBeenLastCalledWith(expect.objectContaining({sourceRequestId:"req:http-original",clientUserMessageId:expect.stringContaining("command:distinct")}));
     await c.actions.controlSend(codexPane as never,"Fixed prompt","command:internal");
     expect(startTurn.mock.calls.at(-1)?.[0]).not.toHaveProperty("sourceRequestId");
+  });
+
+  // 28/11 Bruno: Nous briefed Cody, Hugo and Iris through Codex's server; no Space mark, so space_close_pane held them as "the operator's".
+  it("marks a Codex brief sent as a server turn as Space's prompt, a memory-only text not", async () => {
+    const pane = { ...codexPane, id: "pane:mark-codex", createdAt: new Date().toISOString() };
+    const c = fixture({ session: { sessionId: "cli:one", runtimeId: "cli:codex" }, startTurn: vi.fn(async () => ({ turnId: "turn:one", status: "inProgress" })) });
+    await c.actions.controlSend(pane as never, "save to memory", "command:save");
+    expect(lastSpacePromptAt(pane.id)).toBe(-Infinity);
+    expect(operatorPaneReason(pane as never)).toMatch(/Space never prompted it/);
+    await c.actions.controlSend(pane as never, "Nous brief: read the plan and report", "command:brief");
+    expect(lastSpacePromptAt(pane.id)).toBeGreaterThan(-Infinity);
+    expect(operatorPaneReason(pane as never)).toBeNull();
   });
 
   it("reads native quota only on a Codex or Gemini pane with a session and a quota source", async () => {

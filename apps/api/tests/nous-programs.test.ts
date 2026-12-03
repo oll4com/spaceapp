@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InMemoryNousProgramsRepository } from "@space/db";
-import { createNousPrograms, programLine, registerNousProgramRoutes } from "../src/nous/programs.js";
+import { createNousPrograms, programLine, programText, registerNousProgramRoutes } from "../src/nous/programs.js";
 import { createOperatorUpdates } from "../src/nous/operator-updates.js";
+import { createProgramRound } from "../src/nous/program-round.js";
+import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import type { SpaceNotification } from "@space/contracts";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
@@ -92,6 +94,24 @@ it("imports affiliate-programs.json onto the Affiliate page with what each appro
   const misfiled = await programs.importDocument(owner, "startup", { entries: [{ ...banggood, id: "misfiled", parent: "Misfiled" }] }, "2026-11-15T00:00:00Z");
   expect(misfiled).toMatchObject({ written: 0, problems: [expect.stringMatching(/^misfiled: an affiliate program/)] });
   expect((await programs.list(owner, "startup")).map((program) => program.id)).toEqual(["nvidia-inception"]);
+});
+
+// Investors (operator 1/12): investors.json moves an investor row off Startup programs, with what it is and which programs its backing unlocks.
+it("imports investors.json onto the Investors page, moving a startup row there, and reads the investor and the programs it unlocks", async () => {
+  const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository(), now: () => Date.parse("2026-12-01T00:00:00Z") });
+  const yc = { id: "yc-w27", page: "startup", parent: "Y Combinator", program: "Y Combinator Winter 2027 (W27)", status: "APPLIED" };
+  await programs.upsert(owner, yc);
+  await write("investors.json", { generatedAt: "2026-12-01T00:00:00Z", entries: [
+    { ...yc, page: "investors", investor: { kind: "accelerator", stages: ["pre-seed", "seed"], checkSize: "$500K", partnerOf: ["vercel-for-startups"], fit: "high" } },
+    { id: "bad-kind", parent: "X", program: "X", status: "NOT_APPLIED", investor: { kind: "bank" } }] });
+  const results = await programs.importFiles(owner, dir, join(dir, "usage.json"));
+  expect(results.find((result) => result.page === "investors")).toMatchObject({ written: 1, problems: [expect.stringMatching(/^bad-kind: /)] });
+  expect((await programs.list(owner, "startup")).map((program) => program.id)).toEqual([]);
+  const moved = (await programs.get(owner, "yc-w27"))!;
+  expect(moved).toMatchObject({ page: "investors", status: "APPLIED", investor: { kind: "ACCELERATOR", fit: "HIGH", geography: null, partnerOf: ["vercel-for-startups"] } });
+  expect(programText(moved)).toContain("Investor: ACCELERATOR · pre-seed/seed · $500K · fit HIGH · unlocks vercel-for-startups");
+  // An update naming no page keeps it on Investors.
+  expect(await programs.upsert(owner, { id: "yc-w27", nextAction: "Wait for the interview invite" })).toMatchObject({ program: { page: "investors" } });
 });
 
 it("refuses links that are not web addresses and thread ids that would break the Gmail link", async () => {
@@ -321,9 +341,10 @@ function updatesHarness(language: "el" | "en" = "el") {
     }
   };
   const clock = Date.parse("2026-11-04T08:30:00Z");
-  const updates = createOperatorUpdates({ notifications: notifications as never, language: async () => language, notice: async (_owner, _key, line) => { notices.push(line); }, now: () => clock });
+  const items: unknown[] = [];
+  const updates = createOperatorUpdates({ notifications: notifications as never, language: async () => language, notice: async (_owner, _key, line, held) => { notices.push(line); items.push(...held ?? []); }, now: () => clock });
   const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository(), now: () => clock, updates });
-  return { raised, notices, updates, programs };
+  return { raised, notices, items, updates, programs };
 }
 const algolia = { id: "algolia-startup-program", page: "startup", parent: "Algolia", program: "Algolia Startup Program", project: "SpaceApp", status: "APPLIED",
   appliedAt: "2026-11-04T04:26:00Z", amount: { text: "$10,000 Algolia credits valid 12 months", value: 10000, currency: "USD" }, account: "crew@spaceapp.dev",
@@ -465,11 +486,29 @@ it("tells Nous at the start which applied programs are past their reply date, ma
   expect(await programs.upsert(owner, entry("hetzner", "APPLIED", null))).toMatchObject({ program: { status: "APPLIED" }, warning: expect.stringContaining("hetzner is APPLIED with no expectedReplyBy") });
   notices.length = 0;
   await updates.sweep(owner, await programs.list(owner));
+  expect(notices).toEqual([]);
+  // B8 (30/11): the program round pushes the due steps on each import tick, once a day per due program.
+  const items: NousTurnItem[][] = [];
+  const round = createProgramRound({ notice: async (_owner, _key, line, due) => { notices.push(line); items.push(due); }, now: () => Date.parse("2026-11-04T12:00:00Z") });
+  await round(owner, await programs.list(owner));
+  await round(owner, await programs.list(owner));
   expect(notices).toEqual([expect.stringMatching(/^2 programs are past the date they were to answer by, with no decision: (github-sosf \(github-sosf › Credits, by 2026-11-03\)|koyeb \(koyeb › Credits, by 2026-11-01\)), /)]);
   expect(notices[0]).toContain("koyeb (koyeb › Credits, by 2026-11-01)");
   expect(notices[0]).not.toMatch(/today|later|closed|hetzner/);
+  // Each due program is an item a turn must move (stable 30/11 18:28Z: the line alone moved none): an upsert or a mail naming it does.
+  expect(items[0]!.map((item) => item.key).sort()).toEqual(["program:github-sosf", "program:koyeb"]);
+  expect(items[0]!.every((item) => item.always)).toBe(true);
+  const koyeb = items[0]!.find((item) => item.key === "program:koyeb")!;
+  expect(itemActed(koyeb, [{ name: "space_programs", args: { action: "upsert", entry: { id: "koyeb", expectedReplyBy: "2026-11-20" } }, ok: true, subjects: [] }])).toBe(true);
+  expect(itemActed(koyeb, [{ name: "space_programs", args: { action: "read", id: "koyeb" }, ok: true, subjects: [] }])).toBe(false);
+  expect(itemActed(koyeb, [{ name: "space_programs", args: { action: "upsert", entry: { id: "github-sosf" } }, ok: true, subjects: [] }])).toBe(false);
   expect(programLine((await programs.get(owner, "github-sosf"))!)).toContain("reply by 2026-11-03 · REPLY OVERDUE");
   expect(programLine((await programs.get(owner, "later"))!)).not.toContain("OVERDUE");
+  // A re-apply date reached is a new due step: the line goes out again with it.
+  await programs.upsert(owner, { ...entry("hetzner", "REJECTED", null), reapply: { needed: true, why: "new batch", when: "2026-11-04" } });
+  await round(owner, await programs.list(owner));
+  expect(notices).toHaveLength(2);
+  expect(notices[1]).toContain("1 program is due to apply again: hetzner (hetzner › Credits, from 2026-11-04)");
 });
 
 it("gives Nous space_operator_update (once per title and body) and posts a program's report into the chat from space_programs", async () => {
@@ -578,4 +617,25 @@ it("records the company that applied: an upsert's company or the notes' line, ke
   // null clears it.
   await programs.upsert(owner, { id: "google-cloud-startups", company: null });
   expect((await programs.get(owner, "google-cloud-startups"))!.company).toBeNull();
+});
+
+it("operator 2/12 (STACKIT): a rejection whose nextAction names an offered call says the offer on the update and holds a Nous item; a plain rejection raises none", async () => {
+  const { programs, raised, notices, items } = updatesHarness();
+  const stackit = { id: "stackit-startup-program", page: "startup", parent: "STACKIT", program: "STACKIT Cloud for Startups", project: "SpaceApp", status: "APPLIED", appliedAt: "2026-11-20T10:00:00Z",
+    amount: { text: "€25,000 credits", value: 25000, currency: "EUR" } };
+  await programs.upsert(owner, stackit);
+  const offer = "They offered a call with their ISV experts to discuss running SpaceApp on STACKIT; the operator decides whether to take it.";
+  await programs.upsert(owner, { id: stackit.id, status: "REJECTED", decidedAt: "2026-11-04T07:00:00Z", nextAction: offer });
+  expect(raised.at(-1)).toMatchObject({ title: "Απορρίφθηκε (με πρόταση): STACKIT › STACKIT Cloud for Startups" });
+  expect(raised.at(-1)!.body).toMatch(/^Επόμενο βήμα: They offered a call with their ISV experts/);
+  expect(notices.at(-1)).toContain(`Program ${stackit.id}`);
+  expect(items).toEqual([expect.objectContaining({ key: `program-offer:${stackit.id}`, kind: "WAIT", refs: [stackit.id], always: true })]);
+  // The same nextAction written again is no second item.
+  await programs.upsert(owner, { id: stackit.id, notes: "seen" });
+  expect(items).toHaveLength(1);
+  // A plain rejection names no offer and holds nothing.
+  await programs.upsert(owner, { ...google, decidedAt: "2026-11-04T07:00:00Z", status: "APPLIED" });
+  await programs.upsert(owner, { id: google.id, status: "REJECTED", nextAction: "None: they do not take applications again." });
+  expect(raised.at(-1)!.title).toBe("Απορρίφθηκε: Google › Google for Startups Cloud");
+  expect(items).toHaveLength(1);
 });

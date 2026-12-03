@@ -1,4 +1,4 @@
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayPaceDay, gatewayProviderOrderOf, isGatewayFreePlan } from "@space/contracts";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayApiKeyLimitInputSchema, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayPaceDay, gatewayProviderOrderOf, isGatewayFreePlan } from "@space/contracts";
 import { rollbackKeepingError } from "./rollback.js";
 import type {
   GatewayAccount, GatewayAccountStatus, GatewayApiKey, GatewayResetGrant, GatewayApiKeyLimit, GatewayCompressionMode, GatewayLimitType,
@@ -494,7 +494,9 @@ export const defaultGatewaySettings: Omit<GatewaySettings, "updatedAt"> = {
   lanMode: "ENV",
   lanHost: null,
   lanPort: null,
-  lanAllowedSources: []
+  lanAllowedSources: [],
+  disabledLiveProviders: [],
+  nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }]
 };
 
 const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> = {
@@ -531,7 +533,9 @@ const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> 
   lanMode: "lan_mode",
   lanHost: "lan_host",
   lanPort: "lan_port",
-  lanAllowedSources: "lan_allowed_sources"
+  lanAllowedSources: "lan_allowed_sources",
+  disabledLiveProviders: "disabled_live_providers",
+  nousCloudNewKeyLimits: "nous_cloud_new_key_limits"
 };
 
 const iso = (value: unknown): string | null => value === null || value === undefined ? null : new Date(value as string).toISOString();
@@ -553,6 +557,11 @@ function anthropicAdminRecord(row: Record<string, unknown>): GatewayAnthropicAdm
   return { keyEncrypted: String(row.key_encrypted), keyHint: String(row.key_hint), savedAt: iso(row.saved_at) ?? new Date(0).toISOString(),
     lastSyncAt: iso(row.last_sync_at), lastError: row.last_error ? String(row.last_error) : null,
     upstream: Array.isArray(row.upstream) ? (row.upstream as GatewayAnthropicUpstreamKey[]) : [] };
+}
+
+function newKeyLimitsOf(value: unknown): GatewaySettings["nousCloudNewKeyLimits"] {
+  const parsed = gatewayApiKeyLimitInputSchema.array().max(20).safeParse(value);
+  return parsed.success ? parsed.data : defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit }));
 }
 
 function settingsRecord(row: Record<string, unknown>): GatewaySettings {
@@ -596,6 +605,10 @@ function settingsRecord(row: Record<string, unknown>): GatewaySettings {
     lanHost: (row.lan_host as string | null | undefined) ?? null,
     lanPort: num(row.lan_port),
     lanAllowedSources: (row.lan_allowed_sources as string[] | null | undefined) ?? [],
+    // A database without migration 0429 yet reads as every provider on.
+    disabledLiveProviders: (row.disabled_live_providers as string[] | null | undefined) ?? [],
+    // A database without migration 0430 yet reads as the default US$5 a day.
+    nousCloudNewKeyLimits: newKeyLimitsOf(row.nous_cloud_new_key_limits),
     updatedAt: iso(row.updated_at)!
   };
 }
@@ -835,7 +848,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
     const assignments = entries.map(([key], index) => `${settingsColumns[key]}=$${index + 1}`);
     const row = (await this.pool.query<Record<string, unknown>>(
       `UPDATE space_gateway_settings SET ${assignments.join(", ")}, updated_at=now() WHERE settings_id=1 RETURNING *`,
-      entries.map(([key, value]) => (key === "compressionProviders" || key === "providerOrder" ? JSON.stringify(value) : value)))).rows[0];
+      entries.map(([key, value]) => (key === "compressionProviders" || key === "providerOrder" || key === "nousCloudNewKeyLimits" ? JSON.stringify(value) : value)))).rows[0];
     return row ? settingsRecord(row) : this.getSettings();
   }
 
@@ -1083,7 +1096,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
     await this.pool.query(`UPDATE space_gateway_api_key_limits SET
         current_value = (CASE WHEN reset_at <= $2::timestamptz THEN 0 ELSE current_value END) + (CASE limit_type
           WHEN 'TOTAL_TOKENS' THEN $3::bigint + $4::bigint WHEN 'INPUT_TOKENS' THEN $3::bigint WHEN 'OUTPUT_TOKENS' THEN $4::bigint
-          WHEN 'COST_USD' THEN $5::bigint ELSE 0 END),
+          WHEN 'COST_USD' THEN $5::bigint WHEN 'REQUESTS' THEN 1 ELSE 0 END),
         reset_at = CASE WHEN reset_at > $2::timestamptz THEN reset_at
           WHEN limit_window = 'DAILY' THEN date_trunc('day', $2::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '1 day'
           WHEN limit_window = 'WEEKLY' THEN date_trunc('day', $2::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '7 days'
@@ -1580,7 +1593,8 @@ export class PostgresGatewayRepository implements GatewayRepository {
 /** In-memory twin for tests and demo mode. */
 export class InMemoryGatewayRepository implements GatewayRepository {
   settings: GatewaySettings = { ...defaultGatewaySettings, planPriority: [...defaultGatewaySettings.planPriority],
-    lanAllowedSources: [...defaultGatewaySettings.lanAllowedSources], compressionProviders: {}, providerOrder: gatewayProviderOrderOf(null), updatedAt: new Date(0).toISOString() };
+    lanAllowedSources: [...defaultGatewaySettings.lanAllowedSources], compressionProviders: {}, providerOrder: gatewayProviderOrderOf(null),
+    nousCloudNewKeyLimits: defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), updatedAt: new Date(0).toISOString() };
   accounts: GatewayAccountRecord[] = [];
   keys: GatewayApiKeyRecord[] = [];
   logs: GatewayRequestLog[] = [];
@@ -1592,7 +1606,8 @@ export class InMemoryGatewayRepository implements GatewayRepository {
 
   async getSettings() {
     return { ...this.settings, planPriority: [...this.settings.planPriority], lanAllowedSources: [...this.settings.lanAllowedSources],
-      compressionProviders: copyProviders(this.settings.compressionProviders), providerOrder: this.settings.providerOrder.map((entry) => ({ ...entry })) };
+      compressionProviders: copyProviders(this.settings.compressionProviders), providerOrder: this.settings.providerOrder.map((entry) => ({ ...entry })),
+      nousCloudNewKeyLimits: this.settings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })) };
   }
   async updateSettings(patch: GatewaySettingsUpdateRequest) {
     const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
@@ -1760,7 +1775,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     for (const limit of key.limits) {
       if (limit.modelFilter !== null && limit.modelFilter !== usage.model) continue;
       const delta = limit.limitType === "TOTAL_TOKENS" ? usage.inputTokens + usage.outputTokens : limit.limitType === "INPUT_TOKENS" ? usage.inputTokens
-        : limit.limitType === "OUTPUT_TOKENS" ? usage.outputTokens : usage.costMicros;
+        : limit.limitType === "OUTPUT_TOKENS" ? usage.outputTokens : limit.limitType === "REQUESTS" ? 1 : usage.costMicros;
       if (limit.resetAt <= usage.at) {
         limit.currentValue = 0;
         const next = new Date(usage.at);

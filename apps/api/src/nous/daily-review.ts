@@ -48,6 +48,8 @@ export interface DailyReviewInput {
   cardHolds?: { rule: number; memory: number; lessons: string[]; signin?: number; records?: number; duplicate?: number };
   /** Sentry plan step 8: new issues per release deployed in the window (`sentryReleaseLines`). */
   sentry?: string[];
+  /** RSI (plan clipboard:CCIzkVBIbPpG steps 5 and 12): what the change ledger measured (`renderRsiReview`). */
+  rsi?: string[];
 }
 
 /**
@@ -272,7 +274,7 @@ export function operatorAsksByDay(records: SpaceNotification[], decisions: NousD
 }
 
 /** The review turn's text: the figures Space can count, then the orders. */
-export function renderDailyReview({ facts, decisions, cards = [], rails, ledger, waits, dbFailures, mailFailures, handoffs, needsYou: needsYouRecords, requests, deferrals, asks, cardHolds, sentry, since, day, hour }: DailyReviewInput): string {
+export function renderDailyReview({ facts, decisions, cards = [], rails, ledger, waits, dbFailures, mailFailures, handoffs, needsYou: needsYouRecords, requests, deferrals, asks, cardHolds, sentry, rsi, since, day, hour }: DailyReviewInput): string {
   const window = facts.filter((turn) => turn.startedAt >= since && turn.reason !== "REVIEW");
   const byReason = new Map<string, { turns: number; failed: number }>();
   for (const turn of window) {
@@ -371,13 +373,14 @@ export function renderDailyReview({ facts, decisions, cards = [], rails, ledger,
     ...(mailFailures === undefined ? [] : ["## Failed mail reads by cause (space_mail_read)", ...mailFailureLines(mailFailures)]),
     ...(sentry === undefined ? [] : ["## Sentry: new issues per release deployed since then (a release with new issues is a cause to fix; the Monitoring Copilot's cards name them)", ...sentry]),
     ...(deferrals === undefined ? [] : ["## Deferrals today (goal 35813e48: nothing left for tomorrow that can run today; DATE waits on plans and goals and follow-ups, over an hour ahead)", ...deferralLines(deferrals, since)]),
+    ...(rsi?.length ? ["## Self-improvement, measured (the change ledger: each shipped fix and each lesson, a week before against a week after, counted by Space)", ...rsi] : []),
     "## Orders",
     "1. Read space_nous_progress (your scorecard) and space_nous_decisions (approved actions that failed).",
     "2. Find the repeated causes behind the failed tool calls and the corrections above (read the tool rows of those turns in the conversation if needed). For each cause, keep one lesson (space_note, key lessons-<cause>: what went wrong, why it mattered, what to do instead); a lesson of an existing cause joins it as an incident. "
     + "Run space_lessons {\"duplicates\": true} and merge each group of one cause (space_lessons merge); delete a lesson that turned out wrong. A cause a code guard can stop goes to a pane now, never only a lesson.",
     `3. Save one Space Memory entry titled "Nous daily review ${day}" tagged nous-review (space_memory_save) with the figures above and the lessons you changed; tag operator-rule only when the operator's own words set a rule.`,
     // Item 13: the day's repeated causes go to the daily upgrade round's queue, which codes them.
-    `4. Append to nous/upgrades/queue.md (space_files_write, mode append) a "## ${day} REVIEW" block with one "- OPEN ${day} REVIEW: <cause>; evidence: <tools and counts above>; fix: <the code change you want>" line per cause that repeated (the tools that failed most, the corrections, the cards answered against your recommendation, every UNANSWERED wait above, every deferral that could have run today); nothing when no cause repeats.`,
+    `4. Append to nous/upgrades/queue.md (space_files_write, mode append) a "## ${day} REVIEW" block with one "- OPEN ${day} REVIEW: <cause>; metric:tool:<the tool whose failed calls must fall>; evidence: <tools and counts above>; fix: <the code change you want>" line per cause that repeated (metric: no spaces; add ~<a word of the error> to count one error only, a comma for a second tool; Space counts it a week before and a week after the fix and writes the verdict; a step-log cause takes the metric:steplog: its section names instead; leave metric out only when neither shows the cause) (the RED checks and repeated calls of the Step log section, the tools that failed most, the corrections, the cards answered against your recommendation, every UNANSWERED wait above, every deferral that could have run today); nothing when no cause repeats.`,
     "5. End with five lines: turns and failures, lessons changed, what you will do differently from today, what needs the operator (nothing: say so). No helpers for this turn; no new decisions unless a failure needs the operator's hands."
   ].join("\n");
 }

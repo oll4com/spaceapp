@@ -107,6 +107,16 @@ describe("workspace filesystem containment", () => {
     expect(await readFile(path.join(outside, "secret.txt"), "utf8")).toBe("OUTSIDE_SENTINEL");
   });
 
+  it("refuses an admin create through a symlinked parent whose next folder is missing", async () => {
+    await symlink(outside, path.join(root, "escape"));
+    const user = { id: "operator", email: "operator@example.test", role: "ADMIN" as const };
+    for (const type of ["file", "directory"] as const) {
+      await expect(createEntry({ targetPath: path.join(root, "escape", "missing", type), type, workspaceRoot: root, mode: "admin", user }))
+        .rejects.toMatchObject({ statusCode: 403 });
+    }
+    await expect(readFile(path.join(outside, "missing", "file"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("keeps explicit authenticated host access available", async () => {
     const result = await readFileContent({ targetPath: path.join(outside, "secret.txt"), workspaceRoot: root,
       mode: "admin", user: { id: "operator", email: "operator@example.test", role: "ADMIN" } });

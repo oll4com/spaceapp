@@ -15,7 +15,8 @@ export interface GmailClient {
   labelUnread(id: string): Promise<number | null>;
   /** `historyIds`: each listed thread's historyId, which changes with any change to the thread. */
   listThreads(input: { labelIds?: string[]; q?: string; pageToken?: string; maxResults: number }): Promise<{ ids: string[]; nextPageToken: string | null; historyIds?: Map<string, string> }>;
-  thread(id: string, format: "metadata" | "full"): Promise<GmailJson>;
+  /** `headers`: the metadata headers to answer (default From, To, Subject, Date). */
+  thread(id: string, format: "metadata" | "full", headers?: readonly string[]): Promise<GmailJson>;
   message(id: string, format: "metadata" | "full" | "raw"): Promise<GmailJson>;
   /** The account's verified "Send mail as" addresses (the primary one included), lower-case. */
   sendAs(): Promise<Array<{ email: string; name: string; isDefault: boolean }>>;
@@ -23,7 +24,7 @@ export interface GmailClient {
   modifyMessage(id: string, change: { addLabelIds: string[]; removeLabelIds: string[] }): Promise<void>;
   trashThread(id: string, restore: boolean): Promise<void>;
   send(raw: string, threadId?: string): Promise<{ id: string; threadId: string }>;
-  createDraft(raw: string, threadId?: string): Promise<{ id: string; messageId: string }>;
+  createDraft(raw: string, threadId?: string): Promise<{ id: string; messageId: string; threadId: string }>;
   /** The id of the draft's current message: Gmail gives an edited draft a new one. */
   draftMessageId(id: string): Promise<string>;
   deleteDraft(id: string): Promise<void>;
@@ -32,6 +33,16 @@ export interface GmailClient {
   trashMessage(id: string): Promise<void>;
   attachment(messageId: string, attachmentId: string): Promise<Buffer>;
   history(input: { startHistoryId: string; historyTypes?: readonly string[]; labelId?: string; pageToken?: string }): Promise<GmailJson>;
+}
+
+/** A mailbox's metadata reads only (Nous › Contacts): no call that sends, labels, archives, trashes or reads a body. */
+export interface GmailMetadataReader {
+  profile: GmailClient["profile"];
+  sendAs: GmailClient["sendAs"];
+  listThreads: GmailClient["listThreads"];
+  thread(id: string, headers?: readonly string[]): Promise<GmailJson>;
+  message(id: string): Promise<GmailJson>;
+  history: GmailClient["history"];
 }
 
 export async function mapLimited<T, R>(items: T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
@@ -99,7 +110,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return { ids: threads.map((thread) => thread.id).filter((id): id is string => typeof id === "string"), historyIds,
         nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
     },
-    thread: (id, format) => call(`/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? "&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date" : ""}`),
+    thread: (id, format, headers = ["From", "To", "Subject", "Date"]) => call(`/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? headers.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("") : ""}`),
     // A reply needs Cc for its sender and the threading headers: metadata answers only the headers named.
     message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References"].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
     async sendAs() {
@@ -116,7 +127,8 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     },
     async createDraft(raw, threadId) {
       const body = await call("/drafts", { method: "POST", body: { message: { raw, ...(threadId ? { threadId } : {}) } } });
-      return { id: String(body.id ?? ""), messageId: String((body.message as { id?: string } | undefined)?.id ?? "") };
+      const message = body.message as { id?: string; threadId?: string } | undefined;
+      return { id: String(body.id ?? ""), messageId: String(message?.id ?? ""), threadId: String(message?.threadId ?? "") };
     },
     async draftMessageId(id) {
       return String(((await call(`/drafts/${encodeURIComponent(id)}?format=minimal`)).message as { id?: string } | undefined)?.id ?? "");

@@ -19,8 +19,16 @@ export interface CopilotReopenDeps {
 /** Collects one mode's panes per owner while a scheduler walks the rooms, then names the owners' closed pane to reopen. */
 export function createCopilotPaneReopen(deps: CopilotReopenDeps | undefined) {
   const last = new Map<string, number>();
+  const told = new Set<string>();
   const now = deps?.now ?? Date.now;
   return {
+    /** 30/11 (report 20261129-nous-stall): a copilot left with no open pane told no one. One Nous inbox line per owner until a pane is open again. */
+    async noPane(owner: string, copilot: string, detail: string, applies?: () => Promise<boolean>) {
+      if (told.has(owner) || !deps?.notice || (applies && !(await applies()))) return;
+      told.add(owner);
+      await Promise.resolve(deps.notice(owner, `copilot-no-pane:${copilot}`, `${copilot} has no open pane: ${detail}`)).catch(() => undefined);
+    },
+    paneOpen(owner: string) { told.delete(owner); },
     /** Per owner: whether a pane of the mode is open, and the newest closed one of a live room. */
     collect() {
       const owners = new Map<string, { open: boolean; closed: { room: Room; pane: Pane } | null }>();

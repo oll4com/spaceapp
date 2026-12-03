@@ -3,7 +3,7 @@ import type { AntigravityUsageAccountList, Pane } from "@space/contracts";
 import { fetchOpenCodeSessionIsTurnActive, readOpenCodeSessionTurnActive, sendOpenCodePrompt } from "@space/opencode-control";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { isCodexDirectParityRuntime, isOpenCodeDirectParityRuntime } from "./cli-parity.js";
-import { COMPOSER_CHECKED_RUNTIMES, draftNoticeLine, isDraftError, submitCliPrompt } from "./cli-prompt-submit.js";
+import { COMPOSER_CHECKED_RUNTIMES, draftNoticeLine, isDraftError, noteSpaceWorkPrompt, submitCliPrompt } from "./cli-prompt-submit.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import { noteNousPrompt } from "./task-title-service.js";
 import { verifyGeminiPaneSession } from "./gemini-session-verification.js";
@@ -139,6 +139,7 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
     if(control){// 2026-10-30 REVIEW (4 sends failed "Live OpenCode model control is unavailable"): a prompt needs no model control; without its server it is typed below.
       const turnActive=await readOpenCodeSessionTurnActive(control,control.nativeSessionId);if(turnActive!==false)throw new SpaceConflictError(turnActive?"OpenCode already has an active turn.":"OpenCode did not report whether a turn is running; try again.");
       if(!(await sendOpenCodePrompt(control,control.nativeSessionId,text)))throw new SpaceConflictError("OpenCode rejected prompt injection.");
+      noteSpaceWorkPrompt(pane.id,text);
       for(let attempt=0;attempt<2;attempt++){
         await new Promise(r=>setTimeout(r,30));
         if(await fetchOpenCodeSessionIsTurnActive(control,control.nativeSessionId)){
@@ -155,6 +156,8 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
           const turn=await before.directControl.startTurn({threadId:before.settings.threadId,prompt:text,
             ...(before.settings.current?{model:before.settings.current.modelId,reasoningEffort:before.settings.current.reasoningEffort}:{}),
             clientUserMessageId:`space-control:${traceId}:${pane.id}`.slice(0,200), ...(sourceRequestId ? { sourceRequestId } : {})});
+          // Only typePrompt marked Space's prompts: Codex briefs through its server read as the operator's panes and could not be closed (28/11 Bruno).
+          noteSpaceWorkPrompt(pane.id,text);
           return {sessionId:session.sessionId,nativeTaskRef:before.settings.threadId,turnId:turn.turnId,state:turn.status,submitted:true};
         }
         // OBS-006: a typed prompt names its request as the native turn's space_request_id does (an HTTP caller's id wins).

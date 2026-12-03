@@ -17,6 +17,8 @@ describe("Nous dock history since cursor", () => {
     expect(mergeMessages(current, [])).toBe(current);
     expect(mergeMessages(current, [row("m1", "2026-11-10T10:00:00.000Z", "edited"), row("m3", "2026-11-10T10:02:00.000Z")]).map((message) => [message.id, message.content]))
       .toEqual([["m1", "edited"], ["m2", "m2"], ["m3", "m3"]]);
+    // A box's dismissed busy row evicts the shown copy.
+    expect(mergeMessages(current, [{ ...row("m2", "2026-11-10T10:01:00.000Z"), meta: { dismissed: true } }]).map((message) => message.id)).toEqual(["m1"]);
   });
 
   it("sends the last cursor on the next latest read and none after Clear conversation", async () => {

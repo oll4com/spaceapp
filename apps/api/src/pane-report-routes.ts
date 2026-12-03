@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { nousTestTargetSchema } from "@space/contracts";
-import { makeSpaceId, type SpaceStore } from "@space/runtime";
+import { nousTestTargetSchema, type Pane } from "@space/contracts";
+import { makeSpaceId, SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { TEST_RESOURCE_CREATED } from "./nous/allowances.js";
 import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { paneProgressSchema, type PaneReports } from "./pane-reports.js";
@@ -17,7 +17,7 @@ const testResourceSchema = nousTestTargetSchema.extend({
 }).strict().refine((input) => (input.kind === "SNAPSHOT") === Boolean(input.snapshot), { message: "A SNAPSHOT names its snapshot; a VM or CT names none.", path: ["snapshot"] });
 
 export interface PaneReportRouteDependencies {
-  store: Pick<SpaceStore, "getRoom" | "getPane" | "recordAuditEvent">;
+  store: Pick<SpaceStore, "getRoom" | "getPane" | "recordAuditEvent" | "getClipboardItem" | "updateClipboardItemProgress">;
   routeOptions: Record<string, unknown>;
   requireBridge(request: FastifyRequest, reply: FastifyReply): Promise<{ claims: CliBridgeClaims } | null>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
@@ -25,6 +25,17 @@ export interface PaneReportRouteDependencies {
   reports(): PaneReports | null;
   /** The pane reported done or failed: its own CLI browsers are released (browser-reaper.ts releaseFor). */
   workEnded?(paneId: string): Promise<void>;
+}
+
+/** Binds an open plan to the pane reporting work on it; a closed, missing or managed plan stays as it is. */
+export async function bindReportedPlan(store: PaneReportRouteDependencies["store"], owner: string, planId: string, pane: Pane): Promise<void> {
+  const plan = await store.getClipboardItem(owner, planId);
+  if (!plan || plan.source !== "PLAN" || plan.isCompleted || plan.executionStatus === "COMPLETED" || plan.paneId === pane.id) return;
+  try {
+    await store.updateClipboardItemProgress(owner, planId, { paneId: pane.id, roomId: pane.roomId, paneTitle: pane.paneName ?? pane.title });
+  } catch (error) {
+    if (!(error instanceof SpaceConflictError)) throw error; // a managed plan keeps its execution's pane
+  }
 }
 
 export function registerPaneReportRoutes(app: FastifyInstance, deps: PaneReportRouteDependencies): void {
@@ -36,6 +47,10 @@ export function registerPaneReportRoutes(app: FastifyInstance, deps: PaneReportR
     const input = deps.parseBody(paneProgressSchema, request.body ?? {});
     const [room, pane] = await Promise.all([deps.store.getRoom(bridge.claims.roomId), deps.store.getPane(bridge.claims.paneId)]);
     const report = await reports.report(room, pane, input);
+    // A pane shows the plan it works on (operator 1/12: Jack ran plan lIJvTm_bz0ck's steps while its badge showed a parked plan at 0%).
+    if (input.plan && room.ownerUserId && ["started", "progress", "done"].includes(input.status)) {
+      void bindReportedPlan(deps.store, room.ownerUserId, input.plan, pane).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Reported plan could not be bound to its pane."));
+    }
     // W47 step 3 (Idle open browsers): not awaited, the agent's report never waits on a Browser Host stop.
     if (input.status === "done" || input.status === "failed") void deps.workEnded?.(pane.id).catch((error: unknown) => request.log.warn({ err: error, paneId: pane.id }, "Own browsers could not be released."));
     // The stored summary, redacted: what Nous will read.

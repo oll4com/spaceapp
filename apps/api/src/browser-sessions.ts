@@ -3745,7 +3745,9 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     if (lease.holderType === context.holderType && lease.holderId === context.holderId) return;
     if (context.holderType === "AGENT" && lease.holderType === "OPERATOR") {
       throw new BrowserControlHeldError(
-        `Browser control is held by operator ${lease.holderId}.`,
+        // 2/12 box (example.invalid): an agent refused while the operator's Teleport touch held the page quit and handed off to the operator already there.
+        `Browser control is held by operator ${lease.holderId}: they are using this page now (the dock or Teleport on their phone). `
+          + "Wait for them: space_browser_reclaim_control says when it is free (retryAfterSeconds), then go on; no handoff, they are already here.",
         {
           sessionId: session.sessionId,
           paneId: session.paneId,

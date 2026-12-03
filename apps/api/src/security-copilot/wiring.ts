@@ -2,13 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { eventSchema, nousSettingsSchema, type Pane, type SecurityEvent } from "@space/contracts";
 import { InMemorySecurityCopilotRepository, PostgresSecurityCopilotRepository, type SecurityCopilotRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
-import { submitCliPrompt } from "../cli-prompt-submit.js";
+import { clearIdleClaudeSession, submitCliPrompt } from "../cli-prompt-submit.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
-import { allowPaneQueueCommand } from "../queue-operator-grants.js";
+import { allowPaneQueueCommand, operatorPromptedLast } from "../queue-operator-grants.js";
 import { createFeeds, type SecurityFeeds } from "./feeds.js";
+import { runNucleiScan, type NucleiScan } from "./nuclei.js";
 import { registerSecurityCopilotRoutes, type SecurityCopilotRouteDependencies } from "./routes.js";
 import { createSecurityCopilotService, SECURITY_KICKOFF, type SecurityCopilotService } from "./service.js";
 
@@ -22,6 +23,8 @@ export interface SecurityCopilotWiring extends Omit<SecurityCopilotRouteDependen
   /** Tests pass an in-memory repository and feeds; otherwise Postgres when a database is configured and the public feeds. */
   repository?: SecurityCopilotRepository;
   feeds?: SecurityFeeds;
+  /** Tests replace the daily Nuclei scan of the own origins; it runs only with the watch job. */
+  webScan?: (target: string) => Promise<NucleiScan>;
   terminal: Pick<CliTerminalManager, "runSerializedTerminalMutation" | "sendInput" | "observeRoomScreenUndimmed">;
   notifications: Pick<NotificationService, "raise" | "resolve">;
   /** Instance job security-copilot-watch (stable only; dev on SPACE_INSTANCE_ENABLED_JOBS or the pane's "Check now"). */
@@ -31,6 +34,18 @@ export interface SecurityCopilotWiring extends Omit<SecurityCopilotRouteDependen
   /** The pane's terminal as the Room Agent reads it: a kickoff is typed only at an empty prompt. */
   inspect?(pane: Pane): Promise<RoomPaneObservation>;
   log: { warn(details: unknown, message: string): void; info?(details: unknown, message: string): void };
+}
+
+/**
+ * Types the kickoff on a fresh conversation: the work comes from the server with each `next`, and the old context cost ~144k a kickoff
+ * (30/11, goal 5acd171d: 28 kickoffs, 20.4M tokens, 16.6M of them re-read). A pane the operator prompted last keeps its conversation.
+ */
+export async function typeSecurityKickoff(terminal: SecurityCopilotWiring["terminal"], session: { runtimeId: string; sessionId: string; paneId: string }): Promise<void> {
+  const traceId = `security-copilot:${makeSpaceId("kickoff")}`;
+  await terminal.runSerializedTerminalMutation(session.sessionId, async () => {
+    if (!operatorPromptedLast(session.paneId)) await clearIdleClaudeSession(terminal, session, traceId, traceId);
+    await submitCliPrompt(terminal, session.sessionId, SECURITY_KICKOFF, traceId, `${traceId}:kickoff`, { paneId: session.paneId });
+  });
 }
 
 /**
@@ -57,13 +72,14 @@ export function registerSecurityCopilot(app: FastifyInstance, deps: SecurityCopi
   const send = deps.kickoff ?? (async (pane: Pane) => {
     const session = await activeSession(pane);
     if (!session) throw new SpaceConflictError("Open the Security Copilot terminal first: the pane has no running CLI session.");
-    const traceId = `security-copilot:${makeSpaceId("kickoff")}`;
-    await terminal.runSerializedTerminalMutation(session.sessionId, async () => {
-      await submitCliPrompt(terminal, session.sessionId, SECURITY_KICKOFF, traceId, `${traceId}:kickoff`, { paneId: session.paneId });
-    });
+    await typeSecurityKickoff(terminal, session);
   });
+  // A running scan dies with the app, never outlives it.
+  const scans = new AbortController();
+  app.addHook("onClose", async () => scans.abort());
   const service = createSecurityCopilotService({
     repository, store, notifications: deps.notifications, feeds: deps.feeds ?? createFeeds(),
+    webScan: deps.watch ? deps.webScan ?? ((target) => runNucleiScan(target, { signal: scans.signal })) : undefined,
     hotfix: { allowed: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).maySecurityHotfix, grant: allowPaneQueueCommand },
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,
     kickoff: { ready: async (pane) => deps.kickoff !== undefined || (Boolean(await activeSession(pane))

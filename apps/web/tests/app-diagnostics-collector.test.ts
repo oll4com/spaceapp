@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppDiagnosticsEventBatch } from "@space/contracts";
+import { appDiagnosticsEventBatchMaxBytes, appDiagnosticsEventBatchSchema, type AppDiagnosticsEventBatch } from "@space/contracts";
 import {
   createAppDiagnosticsCollector,
   templateAppDiagnosticsPath
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function createCollector(
-  upload: (batch: AppDiagnosticsEventBatch, signal: AbortSignal) => Promise<void>,
+  upload: (batch: AppDiagnosticsEventBatch, signal: AbortSignal, keepalive?: boolean) => Promise<void>,
   options: { maxRetryAttempts?: number; mutationFlushMs?: number } = {}
 ) {
   const collector = createAppDiagnosticsCollector({
@@ -77,11 +77,16 @@ describe("app diagnostics collector", () => {
     expect(serialized).not.toContain("do-not-record");
   });
 
-  it("keeps static client-event routes intact while templating opaque dynamic route segments", () => {
+  it("keeps route names intact while templating ids and sensitive names", () => {
     expect(templateAppDiagnosticsPath("/api/cli/client-events?ignored=true"))
       .toBe("/api/cli/client-events");
-    expect(templateAppDiagnosticsPath("/api/rooms/abcdefghijklmno"))
-      .toBe("/api/rooms/:id");
+    // 30/11 capture: "/api/:id/threads" hid mail-copilot while "/api/rooms/room%3A183mZ0rTjQ_s/:id" kept the room id.
+    expect(templateAppDiagnosticsPath("/api/mail-copilot/threads")).toBe("/api/mail-copilot/threads");
+    expect(templateAppDiagnosticsPath("/api/rooms/room%3A183mZ0rTjQ_s/notifications"))
+      .toBe("/api/rooms/:id/notifications");
+    expect(templateAppDiagnosticsPath("/api/rooms/kVg9YS7eS8VU")).toBe("/api/rooms/:id");
+    expect(templateAppDiagnosticsPath("/api/orders/1234")).toBe("/api/orders/:id");
+    expect(templateAppDiagnosticsPath("/api/cli/sessions")).toBe("/api/cli/:id");
   });
 
   it("records only strict additive performance details dispatched while collecting", async () => {
@@ -190,8 +195,22 @@ describe("app diagnostics collector", () => {
       batches.push(batch);
     });
 
+    // 30/11 capture: no dock surface was ever recorded, and Settings looked for a class the dock no longer has.
+    const dock = document.createElement("div");
+    dock.className = "dock-cache-slot";
+    dock.dataset.dockId = "room-agent";
+    const sessionsDock = document.createElement("div");
+    sessionsDock.className = "dock-cache-slot";
+    sessionsDock.dataset.dockId = "agent-sessions";
+    const settings = document.createElement("div");
+    settings.className = "dock-panel agent-settings-dock";
+    document.body.append(dock, sessionsDock, settings);
+
     button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     runtime.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    dock.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    sessionsDock.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    settings.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await collector.flushNow();
 
     const selections = batches
@@ -206,11 +225,32 @@ describe("app diagnostics collector", () => {
       surface: "ROOM",
       roomId: "room:runtime-one"
     }));
+    expect(selections.map((event) => event.surface).slice(-3)).toEqual(["ROOM_AGENT", "AGENT_SESSIONS", "SETTINGS"]);
   });
 
-  it("bounds its client buffer and drops a failed batch after the configured retry budget", async () => {
+  it("sends the last events with a request that outlives the page", async () => {
+    const upload = vi.fn<(batch: AppDiagnosticsEventBatch, signal: AbortSignal, keepalive?: boolean) => Promise<void>>(async () => undefined);
+    createCollector(upload);
+
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+
+    expect(upload.mock.calls[0]![2]).toBe(true);
+    expect(upload.mock.calls[0]![0].events.at(-1)).toMatchObject({ category: "LIFECYCLE", event: "PAGE_HIDE" });
+  });
+
+  it("drops an event the contract refuses instead of throwing into the app's own request", () => {
+    const collector = createCollector(async () => undefined);
+    const before = collector.stats().lastSequence;
+
+    expect(collector.record({ category: "NAVIGATION", event: "PUSH", pathTemplate: "blob-without-a-leading-slash" })).toBeNull();
+
+    expect(collector.stats()).toMatchObject({ lastSequence: before, droppedEvents: 1 });
+  });
+
+  it("bounds its client buffer and drops a refused batch after the configured retry budget", async () => {
     const upload = vi.fn(async () => {
-      throw new TypeError("offline");
+      throw Object.assign(new Error("refused"), { status: 422 });
     });
     const collector = createCollector(upload, { maxRetryAttempts: 2 });
 
@@ -249,6 +289,22 @@ describe("app diagnostics collector", () => {
     expect(batches[1]!.droppedBeforeBatch).toBe(0);
   });
 
+  it("keeps a batch past the retry budget while the server is unreachable", async () => {
+    const batches: AppDiagnosticsEventBatch[] = [];
+    const collector = createCollector(async (batch) => {
+      batches.push(batch);
+      if (batches.length === 1) throw new TypeError("Failed to fetch");
+      if (batches.length <= 3) throw Object.assign(new Error("restarting"), { status: 502 });
+    }, { maxRetryAttempts: 2 });
+    collector.record({ category: "LIFECYCLE", event: "PAGE_SHOW" });
+
+    for (let attempt = 0; attempt < 4; attempt += 1) await collector.flushNow();
+
+    expect(batches).toHaveLength(4);
+    expect(batches[3]).toEqual(batches[0]);
+    expect(collector.stats()).toMatchObject({ bufferedEvents: 0, droppedEvents: 0 });
+  });
+
   it("reuses the exact pending batch ID and payload across a transient upload retry", async () => {
     const batches: AppDiagnosticsEventBatch[] = [];
     let attempt = 0;
@@ -267,6 +323,31 @@ describe("app diagnostics collector", () => {
     expect(batches[1]).toEqual(batches[0]);
     expect(collector.stats().bufferedEvents).toBe(0);
   });
+
+  it("fits two full DOM snapshots into one batch with a single validation, not one per 25% cut", async () => {
+    vi.useFakeTimers();
+    const batches: AppDiagnosticsEventBatch[] = [];
+    const collector = createCollector(async (batch) => { batches.push(batch); }, { mutationFlushMs: 25 });
+    for (let index = 0; index < 1_999; index += 1) {
+      const element = document.createElement("div");
+      element.style.transitionProperty = "background-color, border-bottom-color, border-left-color";
+      document.body.append(element);
+    }
+    const target = document.body.lastElementChild as HTMLElement;
+    for (const pass of [0, 1]) {
+      for (let index = 0; index < 8; index += 1) target.toggleAttribute("hidden", index % 2 === pass);
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(2_100);
+    }
+    const parse = vi.spyOn(appDiagnosticsEventBatchSchema, "parse");
+    await collector.flushNow();
+
+    expect(parse).toHaveBeenCalledTimes(1);
+    const batch = batches[0]!;
+    expect(new TextEncoder().encode(JSON.stringify(batch)).byteLength).toBeLessThanOrEqual(appDiagnosticsEventBatchMaxBytes);
+    expect(batch.snapshots.length).toBeGreaterThan(0);
+    expect(batch.snapshots.at(-1)!.truncated).toBe(true);
+  }, 60_000);
 
   it("creates a bounded structural snapshot for flicker without text, values, ids, or URLs", async () => {
     vi.useFakeTimers();
@@ -333,12 +414,15 @@ describe("app diagnostics collector", () => {
       runtime.toggleAttribute("hidden", index % 2 === 0);
     }
     await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(50);
+    // 30/11 capture: terminal output re-armed the window, so the churn above was reported minutes late as one long "flicker".
+    for (let tick = 0; tick < 4; tick += 1) {
+      xterm.style.opacity = tick % 2 === 0 ? "0.9" : "1";
+      await vi.advanceTimersByTimeAsync(20);
+    }
     await collector.flushNow();
-    expect(batches.flatMap((batch) => batch.events)).toContainEqual(expect.objectContaining({
-      category: "ANOMALY",
-      anomaly: "VISIBILITY_CHURN"
-    }));
+    const churn = batches.flatMap((batch) => batch.events)
+      .find((event) => event.category === "ANOMALY" && event.anomaly === "VISIBILITY_CHURN");
+    expect(churn).toBeDefined();
   });
 
   it("resets the frame clock while hidden so the first resumed frame is not a stall", async () => {
@@ -366,6 +450,81 @@ describe("app diagnostics collector", () => {
       category: "PERFORMANCE",
       metric: "FRAME_STALL"
     }));
+  });
+
+  it("names the script behind a long frame and records each slow interaction once, without element ids or URLs", async () => {
+    let callback!: PerformanceObserverCallback;
+    const observed: unknown[] = [];
+    vi.stubGlobal("PerformanceObserver", class {
+      static supportedEntryTypes = ["long-animation-frame", "layout-shift", "event"];
+      constructor(observer: PerformanceObserverCallback) { callback = observer; }
+      observe(options: unknown) { observed.push(options); }
+      disconnect() {}
+    });
+    try {
+      const batches: AppDiagnosticsEventBatch[] = [];
+      const collector = createCollector(async (batch) => { batches.push(batch); });
+      callback({ getEntries: () => [
+        { entryType: "long-animation-frame", startTime: 1000, duration: 180, styleAndLayoutStart: 1160, scripts: [
+          { invokerType: "event-listener", invoker: "BUTTON#user-chosen-id.onclick", duration: 150, forcedStyleAndLayoutDuration: 90, sourceFunctionName: "Xe",
+            sourceURL: `${window.location.origin}/assets/index-abc123.js?v=1`, sourceCharPosition: 4567 },
+          { invokerType: "user-callback", invoker: "Window.setTimeout", sourceURL: "https://cdn.example.com/x.js", duration: 20 }
+        ] },
+        { entryType: "event", name: "pointerdown", interactionId: 7, duration: 40 },
+        { entryType: "event", name: "click", interactionId: 7, duration: 96 },
+        { entryType: "event", name: "pointermove", interactionId: 0, duration: 300 }
+      ] } as unknown as PerformanceObserverEntryList, {} as PerformanceObserver);
+      await collector.flushNow();
+
+      const events = batches.flatMap((batch) => batch.events);
+      expect(observed).toContainEqual({ type: "long-animation-frame" });
+      expect(events).toContainEqual(expect.objectContaining({ metric: "LONG_TASK", durationMs: 180, longTaskScript: {
+        invokerType: "event-listener", invoker: "BUTTON.onclick", sourceFile: "index-abc123.js", sourceFunctionName: "Xe",
+        sourceCharPosition: 4567, durationMs: 150, forcedLayoutMs: 90, frameLayoutMs: 20
+      } }));
+      expect(events.filter((event) => event.category === "PERFORMANCE" && event.metric === "INTERACTION_LATENCY"))
+        .toEqual([expect.objectContaining({ durationMs: 96 })]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("records an unchanged terminal again only after 30 s, not on every sample", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    const layer = document.createElement("section");
+    layer.className = "room-runtime-layer";
+    layer.dataset.presentationState = "displayed";
+    const pane = document.createElement("article");
+    pane.className = "pane-card";
+    Object.assign(pane.dataset, { paneMode: "TERMINAL", spacePaneId: "pane:render-one", spaceRoomId: "room:render-one" });
+    layer.append(pane);
+    document.body.append(layer);
+    const batches: AppDiagnosticsEventBatch[] = [];
+    const collector = createCollector(async (batch) => { batches.push(batch); });
+
+    const start = Date.now();
+    for (let second = 1; second <= 31; second++) {
+      vi.setSystemTime(start + second * 1_000);
+      frames.shift()?.(second * 1_000);
+    }
+    await collector.flushNow();
+
+    const renders = batches.flatMap((batch) => batch.events)
+      .filter((event) => event.category === "PERFORMANCE" && event.metric === "TERMINAL_RENDER");
+    expect(renders).toHaveLength(2);
+  });
+
+  it("still uploads a batch when the clock was set back between two events", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const upload = vi.fn(async () => undefined);
+    const collector = createCollector(upload);
+    collector.record({ category: "LIFECYCLE", event: "PAGE_SHOW" });
+    vi.setSystemTime(Date.now() - 60_000);
+    collector.record({ category: "LIFECYCLE", event: "PAGE_SHOW" });
+    await collector.flushNow();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(collector.stats().bufferedEvents).toBe(0);
   });
 
   it("aborts pending uploads and restores instrumented browser primitives immediately on stop", async () => {

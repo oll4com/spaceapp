@@ -12,33 +12,37 @@ import {
   Minus,
   Undo2,
   CircleAlert,
-  Copy
+  Copy,
+  Send
 } from "../ui-theme/app-icons.js";
 import type { GitFileDiff } from "@space/contracts";
 import { DiffViewer, diffNoteKey, type DiffNoteLine } from "./DiffViewer.js";
 import { writeClipboardText } from "../clipboard-dock/clipboard-events.js";
 
 export interface DiffReviewNote extends DiffNoteLine {
+  path: string;
   note: string;
 }
 
 /** The prompt an agent gets for review notes: each note names its file and line, quotes the code and keeps its own lines. */
-export function formatReviewNotes(path: string, notes: readonly DiffReviewNote[]): string {
-  const items = [...notes]
-    .sort((a, b) => a.line - b.line || Number(b.removed) - Number(a.removed))
-    .map((n) => {
-      const where = n.removed ? `${path}, removed line ${n.line}` : `${path}:${n.line}`;
-      const code = n.code.trim() ? ` (\`${n.code.trim()}\`)` : "";
-      return `- ${where}${code}: ${n.note.trim().replace(/\n/g, "\n  ")}`;
-    });
-  return [`Review notes on ${path}. Please address each one:`, ...items].join("\n");
+export function formatReviewNotes(notes: readonly DiffReviewNote[]): string {
+  const sorted = [...notes].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || Number(b.removed) - Number(a.removed));
+  const items = sorted.map((n) => {
+    const where = n.removed ? `${n.path}, removed line ${n.line}` : `${n.path}:${n.line}`;
+    const code = n.code.trim() ? ` (\`${n.code.trim()}\`)` : "";
+    return `- ${where}${code}: ${n.note.trim().replace(/\n/g, "\n  ")}`;
+  });
+  return [`Review notes on ${[...new Set(sorted.map((n) => n.path))].join(", ")}. Please address each one:`, ...items].join("\n");
 }
+const noteCount = (count: number) => (count === 1 ? "note" : `${count} notes`);
 
 export interface SourceControlDiffModalProps {
   title: string;
   path: string;
   staged: boolean;
   isRemote?: boolean;
+  /** Replaces the comparison badge, e.g. for a worktree reviewed against its base branch. */
+  contextLabel?: string;
   status?: string;
   diff: GitFileDiff | null;
   diffError: string | null;
@@ -50,6 +54,12 @@ export interface SourceControlDiffModalProps {
   onStageFile?: () => void;
   onUnstageFile?: () => void;
   onDiscardFile?: () => void;
+  /** Review notes on every file of this review; the dock keeps them while the shown file changes. */
+  notes: DiffReviewNote[];
+  onNotesChange: (notes: DiffReviewNote[]) => void;
+  /** Agent panes the notes can be sent to, and the send itself (resolves once the pane took the prompt). */
+  sendTargets?: { id: string; label: string }[];
+  onSendNotes?: (paneId: string, text: string) => Promise<unknown>;
 }
 
 export function SourceControlDiffModal({
@@ -57,6 +67,7 @@ export function SourceControlDiffModal({
   path,
   staged,
   isRemote,
+  contextLabel,
   status,
   diff,
   diffError,
@@ -67,7 +78,11 @@ export function SourceControlDiffModal({
   onStageHunk,
   onStageFile,
   onUnstageFile,
-  onDiscardFile
+  onDiscardFile,
+  notes: allNotes,
+  onNotesChange,
+  sendTargets = [],
+  onSendNotes
 }: SourceControlDiffModalProps) {
   const [viewMode, setViewMode] = useState<"split" | "inline">(() => {
     try {
@@ -80,28 +95,46 @@ export function SourceControlDiffModal({
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [activeHunkIndex, setActiveHunkIndex] = useState(0);
-  // shortcut: notes live only while this file's diff is open, keep them server-side if reviews need to outlast the dialog.
-  const [notes, setNotes] = useState<DiffReviewNote[]>([]);
+  // shortcut: notes live in the dock's memory until sent or the dock closes, keep them server-side if reviews need to outlast it.
+  const notes = useMemo(() => allNotes.filter((n) => n.path === path), [allNotes, path]);
+  const otherCount = allNotes.length - notes.length;
   const [draft, setDraft] = useState<DiffReviewNote | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  useEffect(() => { setNotes([]); setDraft(null); setCopyStatus(null); }, [path]);
+  const [target, setTarget] = useState("");
+  const [sending, setSending] = useState(false);
+  useEffect(() => { setDraft(null); setCopyStatus(null); }, [path]);
   const notedLines = useMemo(() => new Set(notes.map(diffNoteKey)), [notes]);
 
   const openNote = (line: DiffNoteLine) =>
-    setDraft(notes.find((n) => diffNoteKey(n) === diffNoteKey(line)) ?? { ...line, note: "" });
+    setDraft(notes.find((n) => diffNoteKey(n) === diffNoteKey(line)) ?? { ...line, path, note: "" });
   const saveDraft = () => {
     if (!draft) return;
-    const rest = notes.filter((n) => diffNoteKey(n) !== diffNoteKey(draft));
-    setNotes(draft.note.trim() ? [...rest, draft] : rest);
+    const rest = allNotes.filter((n) => n.path !== path || diffNoteKey(n) !== diffNoteKey(draft));
+    onNotesChange(draft.note.trim() ? [...rest, draft] : rest);
     setDraft(null);
     setCopyStatus(null);
   };
   const copyNotes = async () => {
     try {
-      await writeClipboardText(formatReviewNotes(path, notes));
+      await writeClipboardText(formatReviewNotes(allNotes));
       setCopyStatus("Copied. Paste it into the agent's pane.");
     } catch (error) {
       setCopyStatus(error instanceof Error ? error.message : "Copy failed.");
+    }
+  };
+  const sendNotes = async () => {
+    const pane = sendTargets.find((p) => p.id === target);
+    if (!pane || !onSendNotes) return;
+    setSending(true);
+    setCopyStatus(null);
+    try {
+      await onSendNotes(pane.id, formatReviewNotes(allNotes));
+      onNotesChange([]);
+      setCopyStatus(`Sent to ${pane.label}.`);
+    } catch (error) {
+      setCopyStatus(error instanceof Error ? error.message : "Send failed.");
+    } finally {
+      setSending(false);
     }
   };
 
@@ -308,11 +341,11 @@ export function SourceControlDiffModal({
         {/* Subheader / Status Bar */}
         <div className="source-control-diff-subbar">
           <span className="diff-context-badge">
-            {isRemote
+            {contextLabel ?? (isRemote
               ? `${provider} branch → local commit`
               : staged
               ? "Staged Changes vs HEAD"
-              : "Working Tree vs Staged / HEAD"}
+              : "Working Tree vs Staged / HEAD")}
           </span>
 
           {!isRemote ? (
@@ -376,7 +409,7 @@ export function SourceControlDiffModal({
               <FileCode size={36} />
               <p>
                 {isRemote
-                  ? "Binary file differs from the selected remote branch."
+                  ? "Binary file differs from the compared branch."
                   : "Binary file. Stage or unstage the entire file from the change list."}
               </p>
             </div>
@@ -405,7 +438,7 @@ export function SourceControlDiffModal({
           )}
         </div>
 
-        {draft || notes.length ? (
+        {draft || allNotes.length || copyStatus ? (
           <footer className="diff-review-notes" aria-label="Review notes">
             {draft ? (
               <form
@@ -441,7 +474,7 @@ export function SourceControlDiffModal({
                 </div>
               </form>
             ) : null}
-            {notes.length ? (
+            {allNotes.length || copyStatus ? (
               <div className="diff-review-summary">
                 <ul>
                   {[...notes].sort((a, b) => a.line - b.line).map((n) => (
@@ -452,13 +485,28 @@ export function SourceControlDiffModal({
                       <span>{n.note}</span>
                     </li>
                   ))}
+                  {otherCount ? <li className="diff-review-other">{otherCount} more {otherCount === 1 ? "note" : "notes"} on other files</li> : null}
                 </ul>
                 <div className="diff-file-actions">
                   {copyStatus ? <span role="status">{copyStatus}</span> : null}
-                  <button type="button" className="diff-subbar-action-btn" onClick={() => void copyNotes()}>
-                    <Copy size={13} />
-                    <span>Copy {notes.length === 1 ? "note" : `${notes.length} notes`} for the agent</span>
-                  </button>
+                  {allNotes.length ? (
+                    <button type="button" className="diff-subbar-action-btn" onClick={() => void copyNotes()}>
+                      <Copy size={13} />
+                      <span>Copy {noteCount(allNotes.length)} for the agent</span>
+                    </button>
+                  ) : null}
+                  {allNotes.length && onSendNotes && sendTargets.length ? (
+                    <>
+                      <select aria-label="Agent pane" value={target} onChange={(e) => setTarget(e.target.value)} disabled={sending}>
+                        <option value="">Choose an agent pane</option>
+                        {sendTargets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                      </select>
+                      <button type="button" className="diff-subbar-action-btn" disabled={!target || sending} onClick={() => void sendNotes()}>
+                        <Send size={13} />
+                        <span>{sending ? "Sending…" : `Send ${noteCount(allNotes.length)}`}</span>
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               </div>
             ) : null}

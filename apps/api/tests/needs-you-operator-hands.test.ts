@@ -62,21 +62,25 @@ describe("a question only the operator's own person can answer is never held (27
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
-  it("releases the held question a refused card names to Needs you at once", async () => {
+  // 2/12 (nous_msg:48a2da9a): a refused lessons card freed Mail Copilot's SK885776 stock and price question (notification:2e8ffac7) to the operator.
+  it("releases a held question a refused card names only when it needs the operator's hands; a stock or price question stays Nous's", async () => {
     const f = fixture();
-    const held = await f.notifications.raise(f.mail("Hetzner sent invoice 085001365346 for 129,50 €."), { realert: true });
-    expect(held.payload.heldForNous).toBeTruthy();
+    const signIn = await f.notifications.raise(f.mail("NBG Business: sign in to confirm the transfer to Hetzner."), { realert: true });
+    const stock = await f.notifications.raise({ ...f.mail("Η Argyro Nathena ζητά ακόμη έναν θερμοστάτη Fan Coil SK885776."),
+      title: "Υπάρχει σε απόθεμα ο SK885776, σε ποια τιμή και με ποιον χρόνο παράδοσης να απαντήσω στην πελάτισσα;" }, { realert: true });
+    expect([signIn.payload.heldForNous, stock.payload.heldForNous].every(Boolean)).toBe(true);
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: f.notifications,
       paneNotices: createNousPaneNotices({ notifications: f.notifications }) } as unknown as NousToolDeps);
     // Options with no recommended one: pane-notices refuses the card.
-    const refused = await tools.execute("space_notify_operator", { room: "Felix", pane: "Bob", title: "Hetzner invoice", checked: ["Hetzner robot: invoice open"],
-      items: [{ text: "Hetzner invoice 085001365346: pay it now?", question: "Pay Hetzner invoice 085001365346 now?", options: ["Pay now", "Not yet"], ref: held.id }] }, ctx);
+    const refused = await tools.execute("space_notify_operator", { room: "Felix", pane: "Bob", title: "NBG and SK885776", checked: ["NBG: transfer pending", "Mail: Argyro's order"],
+      items: [{ text: "NBG Business: sign in to confirm the Hetzner transfer?", question: "Sign in to NBG Business now?", options: ["Now", "Later"], ref: signIn.id },
+        { text: "Sign in to the shop for SK885776 stock?", question: "Sign in to the shop now?", options: ["Now", "Later"], ref: stock.id }] }, ctx);
     expect(refused).toMatchObject({ ok: false, refused: true });
-    expect(refused.result).toContain(`${held.id} now shows in the operator's Needs you`);
-    const after = (await f.notifications.get(owner, held.id))!;
-    expect(after.payload.heldForNous).toBeUndefined();
-    expect(after.payload.releasedFromNous).toBeTruthy();
-    expect(await f.shown()).toContain(held.id);
+    expect(refused.result).toContain(`${signIn.id} now shows in the operator's Needs you`);
+    expect(refused.result).toContain(`${stock.id} still waits on you, not the operator`);
+    expect((await f.notifications.get(owner, signIn.id))!.payload.releasedFromNous).toBeTruthy();
+    expect((await f.notifications.get(owner, stock.id))!.payload.heldForNous).toBeTruthy();
+    expect(await f.shown()).toEqual([signIn.id]);
   });
 
   it("never lets Nous close an identity check with a reason, held for it or shown (notification:f04ea31b closed unanswered at 08:49)", async () => {

@@ -28,7 +28,9 @@ export function getAdapterForConnection(
   decryptedPassword?: string,
   internalConnectionString?: string
 ): DatabaseAdapter {
-  const cached = adapterCache.get(connection.id);
+  // The internal connection is read-only in user mode and writable in admin mode: one pool per mode.
+  const key = `${connection.id}:${connection.isReadOnly ? "ro" : "rw"}`;
+  const cached = adapterCache.get(key);
   if (cached) {
     cached.lastUsed = Date.now();
     return cached.adapter;
@@ -73,7 +75,7 @@ export function getAdapterForConnection(
       throw new Error(`Unsupported database engine: ${String(connection.engine)}`);
   }
 
-  adapterCache.set(connection.id, {
+  adapterCache.set(key, {
     adapter,
     lastUsed: Date.now()
   });
@@ -82,9 +84,10 @@ export function getAdapterForConnection(
 }
 
 export async function closeAdapterForConnection(connectionId: string): Promise<void> {
-  const cached = adapterCache.get(connectionId);
-  if (cached) {
-    adapterCache.delete(connectionId);
+  for (const key of [`${connectionId}:ro`, `${connectionId}:rw`]) {
+    const cached = adapterCache.get(key);
+    if (!cached) continue;
+    adapterCache.delete(key);
     await cached.adapter.close().catch(() => {});
   }
 }

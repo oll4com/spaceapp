@@ -86,6 +86,11 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(titles()).toEqual(["Build the inbox", "Tests passed", "Deploy failed", "Mail from a shop"]);
     const top = [...document.querySelectorAll(".nous-inbox > article.inbox-thread")].map((card) => card.getAttribute("aria-label"));
     expect(top).toHaveLength(page.summary.tabs!.updates);
+    // Operator 01/12: the request's card leads with its new step, its request second, so it never reads as finished.
+    const news = screen.getByRole("article", { name: "Build the inbox" });
+    expect(news.classList.contains("is-update")).toBe(true);
+    expect([...news.querySelectorAll(".inbox-thread-who, .inbox-thread-update, .inbox-thread-now")].map((line) => line.textContent))
+      .toEqual(["New step on a request in progress", "Step 2 · 40%: Step 2 is live", "Request: Build the inbox"]);
     const fold = document.querySelector("details.nous-inbox-alerts")!;
     expect(fold.querySelector("summary")!.textContent).toBe("Alerts from copilots and the system (1)");
     expect(within(fold as HTMLElement).getByRole("article", { name: "Mail from a shop" })).toBeTruthy();
@@ -188,6 +193,37 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     render(<Harness />);
     const card = await screen.findByRole("article", { name: "Approve the outreach" });
     expect(within(card).getByRole("button", { name: "outreach-12-FINAL.md" }).getAttribute("data-file-ref")).toBe("/home/me/agent-workspace/outreach-12-FINAL.md");
+  });
+
+  it("plan g4ym6_9tFv5J: a prompt under a Done request shows at once as In progress, reaches Nous as FOLLOW_UP, and a failure gives the text back", async () => {
+    const request = thread("request", { title: "Fix the Inbox", unseen: true, tab: "DONE", news: "REPORT", report: "Fixed on dev", refs: { requestId: "nous_msg:asked0001", requestStatus: "DONE", where: "dev" } });
+    apiMock.inbox.mockResolvedValue({ ...page, threads: [request], summary: { operator: 0, unseen: 1, working: 0, tabs: { needs: 0, done: 1, updates: 0, requests: 0 } } });
+    let finish: (value: unknown) => void = () => undefined;
+    apiMock.actInbox.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
+    render(<Harness />);
+    const card = await screen.findByRole("article", { name: "Fix the Inbox" });
+    expect(card.querySelector(".inbox-thread-meta")!.textContent).toContain("Done");
+    // Beside «Seen it» and «Not relevant», never on a Thread that is no request's.
+    expect(within(card).getByRole("button", { name: "Seen it" })).toBeTruthy();
+    const field = within(card).getByRole("textbox", { name: "Follow-up for Nous" });
+    fireEvent.change(field, { target: { value: "  Also on the phone  " } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send" }));
+    expect(card.querySelector(".inbox-follow-up-pending")!.textContent).toContain("Also on the phone");
+    expect(card.querySelector(".inbox-follow-up-pending")!.textContent).toContain("Sending…");
+    expect(card.querySelector(".inbox-thread-meta")!.textContent).toContain("In progress");
+    expect((field as HTMLInputElement).value).toBe("");
+    expect(apiMock.actInbox).toHaveBeenCalledWith("inbox_thread:request", { verb: "FOLLOW_UP", prompt: "Also on the phone", clientId: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) });
+    finish({ badge: 0, attention: false, thread: null, display: null, messageId: "nous_msg:fu000001", reopened: true });
+    await waitFor(() => expect(card.querySelector(".inbox-follow-up-pending")!.textContent).toContain("Sent to Nous"));
+
+    apiMock.actInbox.mockRejectedValueOnce(new Error("Nous is offline"));
+    fireEvent.change(field, { target: { value: "One more" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send" }));
+    expect(await within(card).findByRole("alert")).toBeTruthy();
+    expect(within(card).getByRole("alert").textContent).toBe("Nous is offline");
+    expect((field as HTMLInputElement).value).toBe("One more");
+    expect(card.querySelector(".inbox-follow-up-pending")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Follow-up for Nous" })).toBeTruthy();
   });
 
   it("opens when the bell asks for the inbox", async () => {

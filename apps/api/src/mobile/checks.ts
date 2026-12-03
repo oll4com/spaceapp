@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import {
-  inboxActInputSchema, isAgentFileArtifact, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, verifyNousLinkAnswer, mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, mobileIntegrityRequestHash, needsYouAsk, needsYouAskRisk,
+  inboxActInputSchema, isAgentFileArtifact, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, verifyNousLinkAnswer, mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, nousAutonomyRank, type NousAutonomy, mobileIntegrityRequestHash, needsYouAsk, needsYouAskRisk,
   type Artifact, type InboxEvent, type MobileRouteRule,
   type SpaceNotification
 } from "@space/contracts";
@@ -22,7 +22,7 @@ export function createMobileChecks(deps: {
   devices: Pick<AppDeviceSessionRepository, "list">;
   artifact: (id: string) => Promise<Artifact>;
   /** The owner's clipboard item, or null (a link's plan-only writes). */
-  clipboardItem?: (owner: string, id: string) => Promise<{ source: string } | null>;
+  clipboardItem?: (owner: string, id: string) => Promise<{ id: string; source: string; text: string } | null>;
   notification: (owner: string, id: string) => Promise<SpaceNotification | null>;
   /** An open Nous decision of the owner, or null. */
   decision: (owner: string, id: string) => Promise<Decision | null>;
@@ -30,6 +30,8 @@ export function createMobileChecks(deps: {
   linkedDecision?: (owner: string, linkId: string, id: string) => Promise<Decision | null>;
   /** The owner's goal, or null (C9: its delete is signed). */
   goal: (owner: string, id: string) => Promise<{ id: string; text: string } | null>;
+  /** Nous's saved autonomy level (Ε13); absent counts as the lowest, so every raise is signed. */
+  autonomy?: (owner: string) => Promise<NousAutonomy | undefined>;
   /** A Thread's open asks (inboxThreadState), or null: no such Thread of the owner. */
   inboxAsks?: (owner: string, threadId: string) => Promise<InboxEvent[] | null>;
   /** Play Integrity on every signed answer (MASVS L2); null or absent: not configured, the signature alone decides. */
@@ -113,8 +115,8 @@ export function createMobileChecks(deps: {
       // Fail closed: a Thread the lookup cannot find is never acted on from a phone unsigned.
       const asks = await deps.inboxAsks?.(owner, id);
       if (!asks) return refuse(404, "NOT_FOUND", "That thread does not exist; refresh.");
-      // The asks the verb reaches, as the route does: an answer its one ask, DISMISS every open one, DONE none (it refuses while one waits).
-      const touched = act.data.verb === "DISMISS" ? asks : act.data.verb === "DONE" ? [] : asks.filter((ask) => ask.ref === act.data.askId);
+      // The asks the verb reaches, as the route does: an answer its one ask, DISMISS every open one, DONE none (it refuses while one waits), FOLLOW_UP none.
+      const touched = act.data.verb === "DISMISS" ? asks : act.data.verb === "DONE" || act.data.verb === "FOLLOW_UP" ? [] : asks.filter((ask) => ask.ref === act.data.askId);
       const inputs: Uint8Array[] = [];
       for (const ref of touched.map((ask) => ask.ref ?? "")) {
         // A decision signs the act's body; a dismissed card is acknowledged, which POST /api/notifications/:id/ack does unsigned.
@@ -132,10 +134,23 @@ export function createMobileChecks(deps: {
       if (!decision) return refuse(404, "NOT_FOUND", "That decision is not open there any more; refresh.");
       return SIGNED_CATEGORIES.has(decision.category) ? signed(request, mobileAnswerSigningInput("decide", decisionId, mobileDecisionContentHash(decision), request.body)) : null;
     }
+    if (rule.autonomySignature) {
+      const to = (request.body as { autonomy?: NousAutonomy } | null)?.autonomy;
+      if (to === undefined) return null;
+      const from = deps.autonomy ? await deps.autonomy(owner) ?? "small" : "observe";
+      // Operator 1/12 (plan lIJvTm_bz0ck Ε13, option A): a raise widens what Nous does unasked, so it is signed; a lowering is one tap.
+      return nousAutonomyRank(to) > nousAutonomyRank(from) ? signed(request, mobileAnswerSigningInput("autonomy", "nous-autonomy", from, to)) : null;
+    }
     if (rule.goalSignature) {
       const goal = await deps.goal(owner, id);
       // Fail closed (Nous 16855): a goal the lookup cannot find is never deleted from a phone unsigned.
       return goal ? signed(request, mobileAnswerSigningInput("goal-delete", id, mobileGoalContentHash(goal), "delete")) : refuse(404, "NOT_FOUND", "This goal is gone; refresh.");
+    }
+    if (rule.planDeleteSignature) {
+      const item = await deps.clipboardItem?.(owner, id).catch(() => null);
+      // Fail closed as a goal's: a phone deletes only a plan it can name, never another clip, never unsigned.
+      if (item?.source !== "PLAN") return refuse(404, "NOT_FOUND", "This plan is gone; refresh.");
+      return signed(request, mobileAnswerSigningInput("plan-delete", id, mobileGoalContentHash(item), "delete"));
     }
     if (rule.adminSignature) {
       if (request.user!.role !== "ADMIN") return refuse(403, "ADMIN_REQUIRED", "Only an administrator runs this.");

@@ -18,7 +18,7 @@ export const COPILOT_CONTROL_DESCRIPTION = "Control a copilot pane (Mail, Market
   + "Sends to third parties stay behind the copilot's own reviews and autonomy.";
 
 /** The owner's own API as Space Control calls it: a session for the owner, so each route checks and audits as for a click. */
-export type CopilotInvoke = (owner: string, method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => Promise<unknown>;
+export type CopilotInvoke = (owner: string, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: unknown) => Promise<unknown>;
 
 const routePrefix: Partial<Record<Pane["mode"], string>> = {
   JOB_APPLY: "job-apply", MAIL_COPILOT: "mail-copilot", MARKETING_COPILOT: "marketing-copilot", FREELANCE_COPILOT: "freelance-copilot", DESIGN: "design", APP_STUDIO: "app-studio", VIDEO: "video", SECURITY_COPILOT: "security-copilot", MONITORING_COPILOT: "monitoring-copilot"
@@ -43,6 +43,14 @@ export async function openPaneCliSession(deps: { invoke: CopilotInvoke; store: P
   await deps.invoke(owner, "POST", `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, { runtimeId: pane.terminalRuntimeId, includeTranscript: false, ...(account ? { accountProfileId: account } : {}) });
   return account;
 }
+
+/** A copilot pane's CLI switch as the pane does it (web restartPaneCli): a failed restart puts the runtime record back, so it names the CLI that runs. */
+export const switchPaneRuntime = (invoke: CopilotInvoke) => async (owner: string, pane: Pane, runtimeId: string): Promise<void> => {
+  const at = `/api/panes/${encodeURIComponent(pane.id)}`;
+  await invoke(owner, "PATCH", at, { terminalRuntimeId: runtimeId });
+  await invoke(owner, "POST", `${at}/cli/session`, { runtimeId, forceRestart: true, includeTranscript: false })
+    .catch(async (error: unknown) => { await invoke(owner, "PATCH", at, { terminalRuntimeId: pane.terminalRuntimeId ?? null }).catch(() => undefined); throw error; });
+};
 
 export interface PaneCliStartDeps {
   invoke: CopilotInvoke;

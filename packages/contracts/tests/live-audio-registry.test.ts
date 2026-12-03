@@ -3,6 +3,7 @@ import {
   getAllLiveAudioProviders,
   getLiveAudioProvider,
   getModelsForProvider,
+  getVoicesForModel,
   getVoicesForProvider,
   inferProviderFromModel,
   validateLiveAudioConfig,
@@ -117,6 +118,17 @@ describe("Live Audio Registry and Schemas", () => {
     expect(vercelVoices).toContain("gleam");
     expect(vercelVoices).toContain("alloy");
     expect(vercelVoices).toContain("marin");
+  });
+
+  it("lists only the voices a grant model speaks, each with its default", () => {
+    expect(getVoicesForModel("livekit", "livekit/cartesia-sonic-3").map((v) => v.label)).toEqual(["Sonic voice 1", "Sonic voice 2", "Sonic voice 3", "Sonic voice 4"]);
+    expect(getVoicesForModel("livekit", "livekit/inworld-tts-1").map((v) => v.id)).toEqual(["Ashley", "Olivia", "Dennis", "Alex"]);
+    for (const provider of getAllLiveAudioProviders()) for (const model of provider.models) {
+      // A model that talks lists its own default voice; one that only transcribes lists none.
+      expect(getVoicesForModel(provider.id, model.id).some((v) => v.id === model.defaultVoice)).toBe(model.capabilities.speechToSpeech);
+    }
+    expect(getVoicesForModel("openai", "gpt-live-1")).toBe(getVoicesForProvider("openai"));
+    expect(getVoicesForModel("openai", "gpt-realtime-2.1").map((v) => v.id)).not.toContain("gleam");
   });
 
   it("infers provider from model ID accurately", () => {

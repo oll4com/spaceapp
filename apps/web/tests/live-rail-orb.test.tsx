@@ -14,7 +14,7 @@ describe("Live rail orb", () => {
     expect(css).toMatch(/\.room-toolbar-collapsed \.room-live-rail-button:hover \{\s*filter: brightness\(1\.12\);\s*\}/);
     // The room theme paints hovered buttons' borders with its accent; the orb is excluded.
     const styles = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
-    expect(styles).toContain(".space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button))");
+    expect(styles).toContain(".space-shell[data-room-theme] button:hover:not(:disabled):where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .room-live-rail-button, .ny-opt))");
   });
 
   it("runs no animation while Live is idle (renderer profile 10/11)", () => {

@@ -134,6 +134,8 @@
 .dock-nav-controls .icon-button { width: 2.25rem; min-width: 1.75rem; height: var(--toolbar-control-size, 2.25rem); min-height: var(--toolbar-control-size, 2.25rem); padding: 0; display: inline-grid; place-items: center; }
 .dock-nav-controls .icon-button svg { width: var(--toolbar-icon-size, 1.1rem); height: var(--toolbar-icon-size, 1.1rem); }
 .space-shell.shell-desktop .side-surface-inline { display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--room-border, #343638); overflow: hidden; }
+/* The dock card keeps the board's top/bottom gutter so its edges line up with the panes instead of touching the window edge. */
+.space-shell.shell-desktop .side-surface-inline { margin-block: var(--workspace-board-padding, 0.375rem); }
 .space-shell.shell-desktop .desktop-dock-header { flex: 0 0 auto; }
 .space-shell.shell-desktop .side-surface-inline > :not(.desktop-dock-header) { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .space-shell.shell-desktop[data-ui-theme="modern"] .codex-chat-shell {

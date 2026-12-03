@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, FolderPlus, GitBranch, GitMerge, Minus, Plus, RefreshCw, Settings, Star, Trash2, Undo2, Upload, X } from "../ui-theme/app-icons.js";
-import type { AnyProjectBinding, GitFileChange, GitFileDiff, GitOperation, GitOperationInput, GitRemoteRepository, GitStatusSnapshot, OpenProjectResult, ProjectDefaultRepositories, RepositoryProviderId, RepositoryProviderState, SpaceWorktree } from "@space/contracts";
+import type { AnyProjectBinding, Pane, GitFileChange, GitFileDiff, GitOperation, GitOperationInput, GitRemoteRepository, GitStatusSnapshot, OpenProjectResult, ProjectDefaultRepositories, PullRequestStatus, RepositoryProviderId, RepositoryProviderState, SpaceWorktree, WorktreeReview } from "@space/contracts";
 import { normalizeProjectBinding } from "@space/contracts";
 import { SOURCE_CONTROL_CONNECTION_EVENT, SourceControlRequestError, repositoryProviderSettings, sourceControlClient, type SourceControlClient } from "./client.js";
 import { ProjectSourcePicker } from "./ProjectSourcePicker.js";
 import { ProviderConnectForm } from "./ProviderConnectForm.js";
 import { PublishRepositoryPanel } from "./PublishRepositoryPanel.js";
 import { enabledProviders, providerAvailability, providerLabel } from "./ProviderIcon.js";
-import { listWorktrees, mergeWorktree, removeWorktree } from "../worktrees/worktree-client.js";
+import { listWorktrees, mergeWorktree, removeWorktree, reviewWorktree } from "../worktrees/worktree-client.js";
 import { useIsDockActive } from "../docks/dock-active-context.js";
 import { DeployActivityPanel } from "../deploy-queue/DeployActivityPanel.js";
 import type { DeployQueueClient } from "../deploy-queue/deploy-queue-format.js";
@@ -25,7 +25,9 @@ import {
   type DockChipOption
 } from "../dock-kit/DockKit.js";
 import "./source-control.css";
-import { SourceControlDiffModal } from "./SourceControlDiffModal.js";
+import { SourceControlDiffModal, type DiffReviewNote } from "./SourceControlDiffModal.js";
+import { pullRequestDraftUrl } from "./pull-request-link.js";
+import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 interface Project { label: string; path: string }
@@ -41,6 +43,9 @@ interface Props {
   canViewDeploys?: boolean; deployClient?: DeployQueueClient;
   /** Adds a project opened from the dock to the personal presets. Never changes or creates a room. */
   onProjectOpened?: (project: Project) => void;
+  /** Panes of the open room; review notes can go to its agents (ADMIN/OPERATOR). */
+  notePanes?: Pick<Pane, "id" | "mode" | "isClosed" | "terminalRuntimeId" | "paneName" | "title">[];
+  sendToPane?: (paneId: string, text: string) => Promise<unknown>;
 }
 const baseName = (path: string) => path.split("/").filter(Boolean).pop() || path;
 const tabVisible = () => document.visibilityState !== "hidden";
@@ -92,7 +97,7 @@ function formatCommitDate(iso?: string | null): string {
   }
 }
 
-export function SourceControlDock({ userId, projects, currentProjectPath, client = sourceControlClient, isAdmin = false, defaultProjectParent = `${SPACE_INSTALL_ROOT}/projects`, onProjectOpened, canViewDeploys = false, deployClient }: Props) {
+export function SourceControlDock({ userId, projects, currentProjectPath, client = sourceControlClient, isAdmin = false, defaultProjectParent = `${SPACE_INSTALL_ROOT}/projects`, onProjectOpened, canViewDeploys = false, deployClient, notePanes, sendToPane }: Props) {
   // A hidden dock stays mounted; it must not poll git status or fetch remotes in the background.
   const isDockActive = useIsDockActive();
   const { confirm, confirmDialog } = useDockConfirm();
@@ -141,6 +146,19 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
   const [allProviderRepos, setAllProviderRepos] = useState<Partial<Record<RepositoryProviderId, GitRemoteRepository[]>>>({});
   const [worktrees, setWorktrees] = useState<SpaceWorktree[]>([]);
   const [worktreeBusy, setWorktreeBusy] = useState<string | null>(null);
+  // The worktree whose changes are open for review before merging, and the file shown in the diff modal.
+  const [review, setReview] = useState<{ path: string; data: WorktreeReview | null; squash: boolean; message: string } | null>(null);
+  const [reviewFile, setReviewFile] = useState<WorktreeReview["files"][number] | null>(null);
+  // Review notes outlive the file shown but belong to one checkout: the reviewed worktree or the project.
+  const [noteState, setNoteState] = useState<{ scope: string; notes: DiffReviewNote[] }>({ scope: "", notes: [] });
+  // A root shell would run the notes as commands; the server refuses it too.
+  const noteTargets = useMemo(() => (notePanes ?? []).filter(p => !p.isClosed && (p.mode === "CHAT" || (p.mode === "TERMINAL" && !!p.terminalRuntimeId && p.terminalRuntimeId !== "cli:root")))
+    .map(p => ({ id: p.id, label: p.paneName || p.title })), [notePanes]);
+  const noteProps = (scope: string) => ({
+    notes: noteState.scope === scope ? noteState.notes : [],
+    onNotesChange: (notes: DiffReviewNote[]) => setNoteState({ scope, notes }),
+    ...(isAdmin && sendToPane ? { sendTargets: noteTargets, onSendNotes: sendToPane } : {})
+  });
   // Worktrees stay folded until the user opens them; a repository can have more than a hundred.
   const [worktreesOpen, setWorktreesOpen] = useState(false);
   const [worktreeQuery, setWorktreeQuery] = useState("");
@@ -157,6 +175,19 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
   const providerName = provider === "local" ? (binding?.kind === "git-url" ? "origin" : "Local") : providerLabel(provider);
   const hasRemote = binding?.kind === "git-url" || (binding?.kind === "provider" && !!binding.repository);
   const remoteRepository = binding?.kind === "provider" ? binding.repository : null;
+  // Only a pushed branch: the provider's compare page needs it on the remote.
+  const pullRequestUrl = binding?.kind === "provider" && remoteRepository && snapshot?.branch && snapshot.upstream
+    ? pullRequestDraftUrl(binding.provider, remoteRepository, snapshot.branch, snapshot.headMessage) : null;
+  const [pullRequest, setPullRequest] = useState<PullRequestStatus | null>(null);
+  const pullRequestBinding = pullRequestUrl ? binding?.id : undefined, pullRequestBranch = pullRequestUrl ? snapshot?.branch : undefined;
+  // Re-read when a push moves the head; a failed read only hides the badge.
+  useEffect(() => {
+    setPullRequest(null);
+    if (!pullRequestBinding || !pullRequestBranch) return;
+    const controller = new AbortController();
+    client.pullRequest(pullRequestBinding, pullRequestBranch, controller.signal).then(result => { if (!controller.signal.aborted) setPullRequest(result.pullRequest); }, () => undefined);
+    return () => controller.abort();
+  }, [client, pullRequestBinding, pullRequestBranch, snapshot?.head]);
   const canPush = binding?.kind === "provider" ? !!binding.repository && binding.repository.permissions.push !== false : binding?.kind === "git-url" && !!binding.provider;
 
   // Worktrees exist only in a Git repository; a plain folder is never asked (the API answers 400 for it).
@@ -558,14 +589,30 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
     await action("discard", { paths: [path], confirmed: true });
   };
 
-  const mergeIntoBase = async (worktree: SpaceWorktree) => {
+  const toggleReview = async (worktree: SpaceWorktree) => {
+    if (review?.path === worktree.worktreePath) { setReview(null); return; }
+    const path = worktree.worktreePath;
+    setReview({ path, data: null, squash: false, message: "" }); setError(null);
+    try {
+      const data = await reviewWorktree(path);
+      setReview(current => current?.path === path ? { ...current, data } : current);
+    } catch (err) {
+      setReview(current => current?.path === path ? null : current);
+      setError(err instanceof Error ? err.message : "Could not load the worktree's changes.");
+    }
+  };
+
+  const mergeIntoBase = async (worktree: SpaceWorktree, choice: { squash: boolean; message: string } = { squash: false, message: "" }) => {
     const target = worktree.baseBranch || "main";
-    const accepted = await confirm({ title: `Merge ${worktree.branch} into ${target}?`, message: `The branch is merged into ${target}, then the worktree and its branch are removed.`, confirmLabel: "Merge", tone: "primary" });
+    const how = choice.squash ? `squashed into one commit on ${target}` : `merged into ${target}`;
+    const accepted = await confirm({ title: `Merge ${worktree.branch} into ${target}?`, message: `The branch is ${how}, then the worktree and its branch are removed.`, confirmLabel: "Merge", tone: "primary" });
     if (!accepted) return;
     setWorktreeBusy(worktree.worktreePath); setError(null); setNotice(null);
     try {
-      await mergeWorktree(worktree.worktreePath, { strategy: "merge", deleteBranchAfter: true });
+      const commitMessage = choice.message.trim();
+      await mergeWorktree(worktree.worktreePath, { strategy: choice.squash ? "squash" : "merge", ...(commitMessage ? { commitMessage } : {}), deleteBranchAfter: true });
       setNotice(`Merged ${worktree.branch} into ${target}.`);
+      setReview(current => current?.path === worktree.worktreePath ? null : current);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Merge failed.");
     } finally {
@@ -727,6 +774,10 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
             {snapshot.branch
               ? <span>{snapshot.branch}</span>
               : <span title={snapshot.initialized ? "No branch is checked out (detached HEAD). Commits made here belong to no branch." : undefined}>{snapshot.initialized ? "Detached (no branch)" : "No repository"}</span>}
+            {pullRequest ? <a className={`source-control-pr-link source-control-pr-state is-${pullRequest.checks?.failed ? "failing" : pullRequest.state}`}
+              href={pullRequest.checks?.failedUrl ?? pullRequest.url} target="_blank" rel="noopener noreferrer" title={pullRequest.title}>{pullRequestLabel(pullRequest)}</a> : null}
+            {pullRequestUrl && pullRequest?.state !== "open" ? <a className="source-control-pr-link" href={pullRequestUrl} target="_blank" rel="noopener noreferrer"
+              title={`Open a pull request from ${snapshot.branch} into ${remoteRepository?.defaultBranch} on ${providerName}; you review and submit it there`}>Open pull request</a> : null}
             {snapshot.comparison && !snapshot.comparison.ready
               ? <span>Remote not checked</span>
               : <span className="source-control-sync" title={`${snapshot.ahead} to push, ${snapshot.behind} to pull`} aria-label={`${snapshot.ahead} to push, ${snapshot.behind} to pull`}>
@@ -814,6 +865,10 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
                           {primary ? <span className="dock-kit-badge">Main checkout</span> : (
                             <div className="source-control-worktree-actions">
                               {wt.branch !== target ? (
+                                <DockButton tone="ghost" aria-expanded={review?.path === wt.worktreePath} title={`Review the changes ${wt.branch} would merge into ${target}`}
+                                  disabled={!!worktreeBusy} onClick={() => void toggleReview(wt)}>Review</DockButton>
+                              ) : null}
+                              {wt.branch !== target ? (
                                 <DockButton icon={GitMerge} busy={pending} disabled={!!worktreeBusy} title={`Merge ${wt.branch} into ${target}`}
                                   onClick={() => void mergeIntoBase(wt)}>Merge into {target}</DockButton>
                               ) : null}
@@ -821,6 +876,27 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
                                 onClick={() => void discardWorktree(wt)} />
                             </div>
                           )}
+                          {review?.path === wt.worktreePath ? (
+                            <div className="source-control-worktree-review" role="region" aria-label={`Changes in ${wt.branch}`}>
+                              {!review.data ? <p className="source-control-muted">Loading changes…</p>
+                                : !review.data.files.length ? <p className="source-control-muted">No changes against {target}.</p>
+                                : review.data.files.map(file => {
+                                  const change: GitFileChange = { status: file.status, path: file.path, originalPath: null };
+                                  return (
+                                    <div className={`source-control-file status-${fileStatus(file.status).type}`} key={file.path}>
+                                      {statusBadge(change)}
+                                      {fileName(change, `Open the ${wt.branch} diff for ${file.path}`, () => setReviewFile(file))}
+                                    </div>
+                                  );
+                                })}
+                              <SpaceToggle compact className="source-control-worktree-squash" label="Squash into one commit"
+                                checked={review.squash} onChange={squash => setReview({ ...review, squash })} />
+                              <input className="dock-kit-field" aria-label="Merge commit message" placeholder="Commit message (optional)" maxLength={10000}
+                                value={review.message} onChange={e => setReview({ ...review, message: e.target.value })} />
+                              <DockButton tone="primary" icon={GitMerge} busy={pending} disabled={!!worktreeBusy || !review.data}
+                                onClick={() => void mergeIntoBase(wt, review)}>{review.squash ? "Squash" : "Merge"} into {target}</DockButton>
+                            </div>
+                          ) : null}
                         </div>
                       );
                     })}
@@ -977,6 +1053,23 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
           onStageFile={() => void action("stage", { paths: [selection.path] })}
           onUnstageFile={() => void action("unstage", { paths: [selection.path] })}
           onDiscardFile={() => void discardFile(selection.path)}
+          {...noteProps(project)}
+        />
+      ) : null}
+      {reviewFile && review?.data ? (
+        <SourceControlDiffModal
+          title={`Review · ${reviewFile.path}`}
+          path={reviewFile.path}
+          staged={false}
+          isRemote
+          contextLabel={`${review.data.baseBranch} → ${review.data.branch} (with uncommitted changes)`}
+          status={reviewFile.status}
+          diff={reviewFile}
+          diffError={null}
+          busy={false}
+          provider={providerName}
+          onClose={() => setReviewFile(null)}
+          {...noteProps(review.path)}
         />
       ) : null}
       {pushOperation && snapshot ? <Dialog title="Outgoing commits" onClose={() => setPushOperation(null)}>
@@ -1027,4 +1120,13 @@ export function SourceControlDock({ userId, projects, currentProjectPath, client
       {confirmDialog}
     </section>
   </div>;
+}
+
+/** "PR #12 open · 2 checks failing": the failing count wins, then pending, then all passed. */
+function pullRequestLabel(pr: PullRequestStatus): string {
+  const head = `PR #${pr.number} ${pr.draft && pr.state === "open" ? "draft" : pr.state}`;
+  const c = pr.checks, total = c ? c.passed + c.failed + c.pending : 0;
+  if (!c || !total) return head;
+  const plural = (n: number) => `${n} check${n === 1 ? "" : "s"}`;
+  return `${head} · ${c.failed ? `${plural(c.failed)} failing` : c.pending ? `${plural(c.pending)} running` : `${plural(total)} passed`}`;
 }

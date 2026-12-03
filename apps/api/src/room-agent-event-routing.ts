@@ -1,5 +1,8 @@
-import { needsOperatorHands, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
+import { makeNeedsYouAsk, needsOperatorHands, PANE_STATE_NOTICE_KINDS, type NeedsYouBrowserPage, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
 import type { RoomAgentMonitorRepository } from "@space/db";
+import type { SpaceStore } from "@space/runtime";
+import { createHeldTab } from "./needs-you-browser-page.js";
+import { roomEventNeed } from "./room-agent-autopilot.js";
 import type { NotificationService } from "./notifications/service.js";
 
 /**
@@ -18,6 +21,32 @@ const NO_QUESTION = "The pane shows no question any more (answered, closed, or n
  */
 const forOperator = (kind: string, createdAt?: string | null, now = Date.now()) => needsOperatorHands("ROOM_AGENT", kind)
   || (kind === "QUESTION" && now - Date.parse(createdAt ?? "") >= ROOM_QUESTION_HOLD_MS);
+/**
+ * Operator 30/11 00:06 («δεν καταλαβαίνω τι θέλει … δεν έχει λεπτομέρειες»): a question card states the question itself, its menu as options (the
+ * "(Recommended)" one marked) and, with no menu, a typed answer; the screen's whole text stays in the body under the about line.
+ */
+export function roomQuestionAsk(asked: string) {
+  const lines = asked.split("\n");
+  const first = lines.findIndex((line) => /^\d{1,2}\.\s/.test(line));
+  const question = (first < 0 ? lines : lines.slice(0, first)).join(" ").trim() || asked;
+  // Claude Code's own extras under every menu are no answers of the operator's.
+  const items = (first < 0 ? [] : lines.slice(first)).map((line) => /^\d{1,2}\.\s+(.+?)(?:\s+—\s.*)?$/.exec(line)?.[1]?.trim() ?? "")
+    .filter((option) => option && !/^(?:type something|chat about this)\.?$/i.test(option));
+  const recommended = items.find((option) => /\(recommended\)/i.test(option))?.replace(/\s*\(recommended\)/i, "");
+  const options = items.map((option) => option.replace(/\s*\(recommended\)/i, ""));
+  return options.length ? makeNeedsYouAsk(question, { kind: "NOUS" }, options, recommended) : { ...makeNeedsYouAsk(question, { kind: "NOUS" }), answerKind: "text" as const };
+}
+
+/** A question card's about line (the pane's name and task) and the browser tab a Vault fence or handoff holds near the pane (createHeldTab). */
+export function createRoomQuestionContext(store: Parameters<typeof createHeldTab>[0]["store"] & Pick<SpaceStore, "getPane">, roomOwner: (roomId: string) => Promise<string | null>) {
+  const heldTab = createHeldTab({ store });
+  return async (event: RoomAgentEvent) => {
+    const pane = event.paneId ? await Promise.resolve(store.getPane(event.paneId)).catch(() => null) : null;
+    const owner = pane ? await roomOwner(pane.roomId) : null;
+    return { about: pane ? `${pane.paneName ? `${pane.paneName} works on` : "The pane"} "${pane.title}"` : null,
+      browserPage: pane && owner ? await heldTab(owner, pane).catch(() => null) : null };
+  };
+}
 
 export function createRoomAgentEventRouting(deps: {
   roomOwner(roomId: string): Promise<string | null>;
@@ -28,6 +57,8 @@ export function createRoomAgentEventRouting(deps: {
   events: Pick<RoomAgentMonitorRepository, "listEvents" | "updateEvent">;
   /** A waiting pane's question and its options as its screen shows them (operator 21/11: the card must carry the question to answer it from the phone); null when it shows none, throws when unreadable. */
   question(event: RoomAgentEvent): Promise<string | null>;
+  /** What the asking pane works on (its about line, required for a question card) and the browser tab a Vault fence or handoff holds near it. */
+  context(event: RoomAgentEvent): Promise<{ about: string | null; browserPage: NeedsYouBrowserPage | null }>;
   log: { warn(details: Record<string, unknown>, message: string): void };
 }) {
   const toNous = async (owner: string | null, roomId: string) => Boolean(owner && await deps.nousActive(owner, roomId).catch(() => false));
@@ -36,10 +67,14 @@ export function createRoomAgentEventRouting(deps: {
   /** The pane's question as its screen shows it; null for a browser pane, a closed pane, a turn that ended or an unreadable screen (nothing to answer). */
   const questionOf = async (event: RoomAgentEvent) => (await deps.question(event).catch(() => null))?.trim() || null;
   async function deliver(event: RoomAgentEvent, owner: string | null, nous: boolean, asked?: string | null) {
+    let context: Awaited<ReturnType<typeof deps.context>> | null = null;
     if (raising(event, nous) && event.kind === "QUESTION") {
       asked = asked === undefined ? await questionOf(event) : asked;
       // Operator 21/11 (nous_msg:69c1d2ce): no question card, nor its Telegram notice, without the question to answer.
       if (!asked) return deps.log.warn({ eventId: event.eventId, paneId: event.paneId }, "Room Agent question not raised: the pane shows no question.");
+      // Operator 30/11 00:06: nor without the line saying what it is about.
+      context = await deps.context(event).catch(() => null);
+      if (!context?.about) return deps.log.warn({ eventId: event.eventId, paneId: event.paneId }, "Room Agent question not raised: nothing says what the pane works on.");
     }
     // What needs the operator also goes to Telegram when the integration is on (one message per event).
     // The owner's night (operator 31/10): no Telegram notice; the notification below waits for the morning batch.
@@ -52,8 +87,14 @@ export function createRoomAgentEventRouting(deps: {
       if (event.severity === "ATTENTION" && (event.status === "OPEN" || event.status === "ESCALATED")) {
         if (nous) return;
         await deps.notifications.raise({ ownerUserId: owner, roomId: event.roomId, paneId: event.paneId, source: "ROOM_AGENT", kind: event.kind, severity: "ATTENTION",
-          title: event.title, body: [event.decision ?? event.detail, asked].filter(Boolean).join("\n\n"), link: { roomId: event.roomId, surface: "room-agent", ...(event.paneId ? { paneId: event.paneId } : {}) },
-          dedupeKey, payload: { eventId: event.eventId, status: event.status }, telegram: false });
+          title: event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ?? event.detail]
+            // Operator 3/12 (nous_msg:9fd4c3ed): a usage limit is a toast saying what happened, never a "Needs you" ask.
+            : PANE_STATE_NOTICE_KINDS.test(event.kind) ? [event.title, event.detail]
+            // Operator 30/11 (stable card be997d8d showed only Cody's task): the card's lines say what happened, what it needs and the task.
+              : [event.title, event.decision ?? `Needs you: ${roomEventNeed(event.kind)}`, event.detail]).filter(Boolean).join("\n\n"),
+          link: { roomId: event.roomId, surface: "room-agent", ...(event.paneId ? { paneId: event.paneId } : {}) }, dedupeKey,
+          payload: { eventId: event.eventId, status: event.status, ...(asked && context ? { ask: roomQuestionAsk(asked) } : {}),
+            ...(context?.browserPage ? { browserPage: context.browserPage } : {}) }, telegram: false });
       } else if (event.status !== "OPEN") {
         await deps.notifications.resolve(owner, dedupeKey);
       }
@@ -93,6 +134,16 @@ export function createRoomAgentEventRouting(deps: {
   };
 }
 export type RoomAgentEventRouting = ReturnType<typeof createRoomAgentEventRouting>;
+
+/** Operator 3/12 (nous_msg:9fd4c3ed, 27 usage-limit cards closed by hand): at start, every usage-limit card still waiting from before is resolved. */
+export async function settlePaneStateNotices(notifications: Pick<NotificationService, "unresolvedBySource" | "resolve">): Promise<number> {
+  let resolved = 0;
+  for (const card of await notifications.unresolvedBySource("ROOM_AGENT")) {
+    if (!card.dedupeKey || !PANE_STATE_NOTICE_KINDS.test(card.kind)) continue;
+    resolved += await notifications.resolve(card.ownerUserId, card.dedupeKey, "A usage limit is a notification only, never a Needs you card (operator 3/12).");
+  }
+  return resolved;
+}
 
 // Events still waiting are Nous's while it works on the owner's behalf: the feed shows them sent to Nous, not new.
 type FeedMessage = RoomAgentSession["messages"][number];

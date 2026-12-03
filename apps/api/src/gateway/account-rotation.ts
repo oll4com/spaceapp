@@ -14,13 +14,14 @@ export function outOfRotation(account: Pick<GatewayAccountRecord, "status" | "cr
  * Emails of a provider's accounts that Space Gateway keeps out of rotation, for quota views that read the same
  * Google or Claude account from elsewhere (the CLI profiles). An email that also has an account in rotation stays.
  */
-export function emailsOutOfRotation(accounts: GatewayAccountRecord[], provider: GatewayAccountRecord["provider"], nowMs: number): Set<string> {
-  const out = new Set<string>();
+export function emailsOutOfRotation(accounts: GatewayAccountRecord[], provider: GatewayAccountRecord["provider"], nowMs: number): Map<string, GatewayAccountRecord["status"]> {
+  const out = new Map<string, GatewayAccountRecord["status"]>();
   const used = new Set<string>();
   for (const account of accounts) {
     const email = account.email?.trim().toLowerCase();
     if (account.provider !== provider || !email) continue;
-    (outOfRotation(account, nowMs) ? out : used).add(email);
+    if (outOfRotation(account, nowMs)) out.set(email, account.status);
+    else used.add(email);
   }
   for (const email of used) out.delete(email);
   return out;

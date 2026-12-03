@@ -795,6 +795,8 @@ export interface CliTerminalManagerTelemetryEvent {
   controlState?: PaneCliTerminalControlState;
   socketCount: number;
   requestId?: string;
+  /** SOCKET_ATTACHED: ms from openConnection's start to each step (goal e803a663 criterion 3, operator approval 30/11). */
+  attachSteps?: Record<string, number>;
 }
 
 export interface CliHostGateway {
@@ -1120,6 +1122,8 @@ export function buildCliEnvironment(config: SpaceApiConfig, context: CliEnvironm
       }
     }
     if (context.paneMode && CLAUDE_COMPACT_120K_MODES.has(context.paneMode)) env.SPACE_CLAUDE_COMPACT_WINDOW = "120000";
+    // Operator decision nous_decision:2e16f34d (30/11): TERMINAL trial at 250k; rollback = delete this line (docs/agents/claude-compact-window.md).
+    else if (context.paneMode === "TERMINAL") env.SPACE_CLAUDE_COMPACT_WINDOW = "250000";
   }
   if (
     runtimeDescriptor?.paneModelLaunchEnv &&
@@ -1579,7 +1583,7 @@ export class CliTerminalManager {
     reason: CliTerminalTelemetryReason,
     details: Partial<Pick<
       CliTerminalManagerTelemetryEvent,
-      "protocolVersion" | "clientMode" | "controlState" | "requestId"
+      "protocolVersion" | "clientMode" | "controlState" | "requestId" | "attachSteps"
     >> = {}
   ): void {
     try {
@@ -2952,6 +2956,9 @@ export class CliTerminalManager {
       connectionOrder: number;
     }
   ): Promise<CliTerminalConnection> {
+    const startedAt = performance.now();
+    const attachSteps: Record<string, number> = {};
+    const mark = (step: string) => { attachSteps[step] = Math.round(performance.now() - startedAt); };
     this.consumeTicket(input.token, input.paneId, input.sessionId);
     const pane = await input.pane;
     const session = await this.options.store.getPaneCliSession(input.sessionId);
@@ -2964,6 +2971,7 @@ export class CliTerminalManager {
     if (!session.isActive || session.status === "EXITED" || session.status === "ERROR") {
       throw new SpaceConflictError("CLI session is not active.");
     }
+    mark("session");
 
     // In a shared room a user who does not own the pane attaches like a read-only proof: no input, no control, never
     // starts the owner's CLI (operator-approved 2026-10-16).
@@ -2972,6 +2980,7 @@ export class CliTerminalManager {
     const proofObserver = input.proofSession === true && (await this.options.store.getRoom(pane.roomId))?.kind !== "AGENT_PROOF";
     const proofScope = input.proofScope ?? (proofObserver || await this.options.observeOnly?.(pane, input.userId) ? "READ_ONLY" as const : undefined);
     const readOnlyObserver = proofScope === "READ_ONLY";
+    mark("scope");
     const runtime = readOnlyObserver
       ? activeCliSessionObserverRuntime(this.options.config, session.runtimeId)
       : (await (this.options.discoverRuntimesForAttach ?? this.options.discoverRuntimes)()).data.find((candidate) => candidate.id === session.runtimeId);
@@ -2986,6 +2995,7 @@ export class CliTerminalManager {
         runtimeId: session.runtimeId
       });
     }
+    mark("runtime");
 
     // Synthetic proof sessions may attach only to their already running fixture.
     // A missing host process must never launch the real Codex/Gemini/OpenCode CLI.
@@ -3010,6 +3020,7 @@ export class CliTerminalManager {
         detach: async () => undefined
       };
     }
+    mark("attach");
     const managed = attach.managed;
     const protocolVersion = input.protocolVersion === 2 ? 2 : 1;
     const client: CliTerminalSocketContext = {
@@ -3036,6 +3047,7 @@ export class CliTerminalManager {
         managed.sessionId,
         () => this.resolveInitialControl(managed, client)
       );
+      mark("control");
       const shouldReplay = !attach.spawned || attach.restoredTransport || attach.recreatedAfterHostLoss;
       if (shouldReplay) managed.socketReplayBuffers.set(socket, []);
       managed.sockets.add(socket);
@@ -3061,7 +3073,8 @@ export class CliTerminalManager {
           protocolVersion,
           clientMode: client.clientMode,
           controlState: control.controlState,
-          requestId: input.requestId
+          requestId: input.requestId,
+          attachSteps
         }
       );
       this.sendReady(socket, managed, client, control);

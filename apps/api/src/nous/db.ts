@@ -93,7 +93,7 @@ export function nousDbStatement(args: NousDbArgs): { text: string; limit: number
   // R50-2 (3/11 08:28 and 09:06 UTC: "…; SELECT 1" refused as two statements): a trailing no-op SELECT 1 is dropped like a final ;.
   const sql = args.sql.trim().replace(/^(?:\s*(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/))+\s*/, "").replace(/;\s*select\s+1\s*;?\s*$/i, "")
     // Goal 401b115b (9/11): also /* */ comments and zero-width characters after the final ;.
-    .replace(/;[\s;\u200b-\u200d\u2060\ufeff]*(?:(?:--[^\n]*|\/\*[\s\S]*?\*\/)[\s;\u200b-\u200d\u2060\ufeff]*)*$/, "");
+    .replace(/;[\s;\u200b-\u200d\u2060\ufeff]*(?:(?:--[^\n]*(?:\n|$)|\/\*(?:[^*]|\*(?!\/))*\*\/)[\s;\u200b-\u200d\u2060\ufeff]*)*$/, "");
   // R78 (5/11 18:23 UTC: "(SELECT …) UNION ALL (SELECT …)" refused): a read may open with its own parenthesis.
   const first = /^[(\s]*([A-Za-z]+)/.exec(sql)?.[1]?.toLowerCase() ?? "";
   const limit = args.limit ?? DEFAULT_ROWS;
@@ -265,7 +265,7 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     }
     // Daily Nous errors 14/11 (20:16 UTC 21000, nothing else in the answer): say which forms take several rows.
     if (pgError.code === "21000") lines.push("A subquery used as one value returned several rows: compare with IN (SELECT ...) or = ANY(ARRAY(SELECT ...)), or make it one row with LIMIT 1 or an aggregate (max, count, string_agg).");
-    if (pgError.code === "42883" || pgError.code === "42804") {
+    if (pgError.code === "42883" || pgError.code === "42804" || pgError.code === "42846") {
       // R13-1: the statement's own text holds the query after the wrapper; PostgreSQL's position counts from 1 in the statement.
       const inner = statement.startsWith(WRAP_HEAD) ? statement.slice(WRAP_HEAD.length, statement.lastIndexOf(WRAP_TAIL)) : statement;
       const at = Number(pgError.position) - 1 - (statement.startsWith(WRAP_HEAD) ? WRAP_HEAD.length : 0);
@@ -579,6 +579,22 @@ const OPERAND = String.raw`(?:"[^"]+"|[\w$]+)(?:\.(?:"[^"]+"|[\w$]+))*(?:\s*->>?
  * (42883) casts the two operands; "UNION types text and jsonb cannot be matched" (42804) casts that column in every branch. Null otherwise.
  */
 export function nousDbTextCastQuery(sql: string, message: string, at: number): string | null {
+  // Daily Nous errors 30/11 (42846 "cannot cast type text[] to jsonb", nous_programs.tags): no cast reaches json from an array; to_jsonb() reads any type.
+  const toJson = /cannot cast type .+ to (jsonb?)$/i.exec(message);
+  if (toJson) {
+    const cast = new RegExp(`^::\\s*${toJson[1]}\\b`, "i").exec(sql.slice(at));
+    const before = sql.slice(0, at).trimEnd();
+    let from = -1;
+    if (before.endsWith(")")) {
+      // A parenthesised operand or a call: back to its opening parenthesis, then the function's name if one leads it.
+      for (let i = before.length - 1, depth = 0; i >= 0; i--) {
+        if (before[i] === ")") depth++;
+        else if (before[i] === "(" && --depth === 0) { from = i - (/[\w$.]*$/.exec(before.slice(0, i))![0].length); break; }
+      }
+    } else from = before.length - (new RegExp(`(?:${OPERAND})$`).exec(before)?.[0].length ?? before.length + 1);
+    if (!cast || from < 0) return null;
+    return `${sql.slice(0, from)}to_${toJson[1]!.toLowerCase()}(${before.slice(from)})${sql.slice(at + cast[0].length)}`;
+  }
   if (/operator does not exist/i.test(message)) {
     const left = new RegExp(`(${OPERAND})\\s*$`).exec(sql.slice(0, at));
     // R25 (3 reads 29-31/10: "jsonb ~~* unknown"): for LIKE and ILIKE PostgreSQL points at the word, not at ~~*.
@@ -714,7 +730,7 @@ export function createNousDb(deps: { pool: pg.Pool; timeoutMs?: number; columnsW
           ran = corrected.sql;
           retry = await read({ ...args, sql: ran }).catch(() => null);
           // 13/11 08:38 UTC (answer ->> 'by', answer ->> 'source'): a cast corrects one operator at a time too.
-          if (retry?.out !== undefined || !["42703", "42702", "42883", "42804"].includes(retry?.corrected?.code ?? "")) break;
+          if (retry?.out !== undefined || !["42703", "42702", "42883", "42804", "42846"].includes(retry?.corrected?.code ?? "")) break;
           corrected = retry?.corrected ?? null;
         }
         // R51-1 (3/11 13:33 UTC: marketing_posts ran as marketing_copilot_posts and failed on "account"; Nous saw only the first error and

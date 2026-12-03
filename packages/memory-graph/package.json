@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./recency": {
+      "types": "./dist/recency.d.ts",
+      "import": "./dist/recency.js"
     }
   },
   "scripts": {

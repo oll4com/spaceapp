@@ -88,6 +88,13 @@ export interface BoardPaneInput {
   briefsWaiting?: string | null;
 }
 
+/** REV1130-004: a sweep pane stopped on a CLI error or failed run will not go on by itself, so it no longer holds the one-sweep gate (a quota wait still does, operator 30/11). */
+export function onSweep(snapshot: PaneBoardSnapshot, entry: BoardPaneInput): boolean {
+  if (["idle", "done", "closed"].includes(entry.state)) return false;
+  const reason = snapshot.rooms.find(({ sample }) => sample?.details[entry.pane.id])?.sample?.details[entry.pane.id]?.reason;
+  return !(entry.state === "waiting" && (reason === "CLI error" || reason === "Run failed"));
+}
+
 /** The owner's panes in board order: rooms by their order, panes as the room lists them; agents' proof rooms left out. */
 export function boardPanes(snapshot: PaneBoardSnapshot, options: { showClosed: boolean }): BoardPaneInput[] {
   const reports = new Map(snapshot.reports.map((report) => [report.paneId, report]));

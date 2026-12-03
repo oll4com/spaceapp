@@ -3,7 +3,7 @@ import type { SpaceNotification } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousService, toolSubjects, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
 import { heldCardLine, heldQuestionItem, heldQuestionRecall, renderHeldQuestions } from "../src/nous/copilot-questions.js";
-import { itemActed, type NousTurnAct } from "../src/nous/turn-items.js";
+import { itemActed, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
 import { askLines } from "../src/nous/daily-review.js";
 
 // Plan clipboard:7L5KyWp3kQsP step 1 (goal ee5a573e): no copilot question held for Nous is lost by a Nous turn.
@@ -143,6 +143,22 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     expect(itemActed(item, [act("space_copilot_answer", { ...answer, question: "jobq:other0001" }), act("space_copilot_answer", answer, false),
       act("space_read_pane", { room: "Alex", pane: "Jack" }), act("space_send_to_pane", { room: "Alex", pane: "Jack", text: "continue" }),
       act("space_nous_outcome", { requests: [{ summary: "Plans moved", outcome: "SELF" }] })])).toBe(false);
+  });
+
+  // Step log 30/11 05:13-05:21Z: plan clipboard:wqXAmJh1htYM was held in four turns in a row while each turn's follow-up named it "plan wqXAmJh1htYM".
+  it("takes an item named by its short id, as Space shows ids, and not an id inside a longer one", () => {
+    const act = (name: string, args: Record<string, unknown>): NousTurnAct => ({ name, args, ok: true, subjects: toolSubjects(name, args) });
+    const plan: NousTurnItem = { key: "plan:clipboard:wqXAmJh1htYM", kind: "PLAN", line: "Plan [clipboard:wqXAmJh1htYM] …", plan: "clipboard:wqXAmJh1htYM" };
+    const request: NousTurnItem = { key: "request:request-done:open:c4eb5710df2e6b481e731558", kind: "REQUEST", line: "[nous_msg:e2466f6412434b8692338f7d] …", messageId: "nous_msg:e2466f6412434b8692338f7d" };
+    const wait = act("space_nous_followup", { op: "add", ticket: "q-20261130-050547-b56c",
+      note: "Promote ended: if DEPLOYED, send Cleo/Emma plan wqXAmJh1htYM step 1; then space_request_done for request nous_msg:e2466f64 with a real card seen." });
+    expect(itemActed(plan, [wait])).toBe(true);
+    expect(itemActed(request, [wait])).toBe(true);
+    expect(itemActed(request, [act("space_nous_followup", { op: "add", note: "Done for e2466f64 once the card shows." })])).toBe(true);
+    // The whole id still counts; another record whose id only contains those characters, or a follow-up naming neither, does not.
+    expect(itemActed(plan, [act("space_send_to_pane", { room: "Cleo", panes: ["Emma"], text: "Plan clipboard:wqXAmJh1htYM step 1: build fast.9." })])).toBe(true);
+    expect(itemActed(request, [act("space_nous_followup", { op: "add", note: "Check nous_msg:00aae2466f6412434b869233 later." })])).toBe(false);
+    expect(itemActed(plan, [act("space_nous_followup", { op: "add", note: "Close Bruno/Kate when her memory save shows." })])).toBe(false);
   });
 
   it("renders a hold that ran out as waiting for a second wake", () => {

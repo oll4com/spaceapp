@@ -10,4 +10,7 @@ export function noteSpacePrompt(paneId: string, nowMs = Date.now()): void {
   spacePromptAt.set(paneId, nowMs);
   changed();
 }
+/** Panes Nous opened (request ids "nous:…"): never the operator's fresh unprompted pane (30/11: Nous could not close Bruno/Bob, opened by it a minute before). */
+// shortcut: in memory, so for 30 min after an API restart such a pane reads as the operator's again; persist it with the marks if that shows up.
+export const nousOpened = new Set<string>();
 export const lastSpacePromptAt = (paneId: string): number => spacePromptAt.get(paneId) ?? -Infinity;

@@ -30,6 +30,7 @@ import {
   appDiagnosticsVideoSegmentMaxBytes,
   appDiagnosticsVideoSegmentQuerySchema,
   appDiagnosticsVisualQuotaBytes,
+  isAppDiagnosticsRouteId,
   type AppDiagnosticsEventBatch,
   type AppDiagnosticsDomSnapshot,
   type AppDiagnosticsSegmentKind,
@@ -105,7 +106,6 @@ export interface AppDiagnosticsEventBatchResult {
 
 const webmMagic = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 const videoMimePattern = /^video\/webm(?:;\s*codecs=(?:vp8|vp9))?$/i;
-const routeDynamicSegmentPattern = /^(?:\d+|[0-9a-f]{8}-[0-9a-f-]{27,}|[A-Za-z0-9_-]{16,})$/i;
 const appDiagnosticsSegmentIndexVersion = 1;
 const appDiagnosticsClockSkewMs = 5 * 60 * 1_000;
 const appDiagnosticsRetentionMs = 24 * 60 * 60 * 1_000;
@@ -142,7 +142,7 @@ function normalizeRoutePath(input: string): string {
     .filter(Boolean)
     .map((part) => (
       part.startsWith(":") ||
-      (!routeDynamicSegmentPattern.test(part) && !sensitiveTechnicalNamePattern.test(part))
+      (!isAppDiagnosticsRouteId(part) && !sensitiveTechnicalNamePattern.test(part))
         ? part
         : ":id"
     ))

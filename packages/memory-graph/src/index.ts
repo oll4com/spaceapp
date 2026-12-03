@@ -2,6 +2,7 @@ export { buildMemoryGraphSnapshot, calculateMemoryGraphSourceHash, parseMemorySo
 export { searchMemoryDocuments, normalizeMemoryQuery, type MemorySearchTextHint } from "./retrieval.js";
 export { normalizeMemoryDates, memoryQueryTerms, memoryTermMatches } from "./query-normalization.js";
 export { memoryExcerpt } from "./excerpt.js";
+export { memoryAsOf, memoryWhen, newestOnTopicFirst, NEWEST_FIRST_NOTE } from "./recency.js";
 export { positionMemoryGraphNodes } from "./layout.js";
 export {
   evaluateMemoryQueries,

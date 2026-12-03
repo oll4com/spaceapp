@@ -415,6 +415,32 @@ describe("terminal geometry coordinator", () => {
     expect(current.sendResize).toHaveBeenCalledOnce();
   });
 
+  it("checks geometry once per 250 ms for a burst of output messages, not once per message", async () => {
+    vi.useFakeTimers();
+    try {
+      const current = fixture({ cols: 24, proposedCols: 80 });
+      current.coordinator.syncVisibility();
+      const proposals = vi.mocked(current.fitAddon.proposeDimensions);
+      proposals.mockClear();
+
+      for (let message = 0; message < 50; message += 1) current.coordinator.repairSoon();
+      expect(proposals).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(250);
+      expect(proposals).toHaveBeenCalledOnce();
+      await flushAnimationFrame();
+      await flushAnimationFrame();
+      expect(current.fitAddon.fit).toHaveBeenCalledOnce();
+
+      current.coordinator.repairSoon();
+      current.coordinator.dispose();
+      vi.advanceTimersByTime(250);
+      expect(proposals).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("repairs an xterm screen covering less than 70 percent of its stable host", async () => {
     const current = fixture({ cols: 80, proposedCols: 80, screenWidth: 480 });
     current.coordinator.syncVisibility();

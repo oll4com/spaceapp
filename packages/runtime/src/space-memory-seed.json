@@ -437,6 +437,17 @@
       ]
     },
     {
+      "key": "photo-editing",
+      "revision": 1,
+      "title": "SpaceApp help: editing and generating photos in chat",
+      "body": "Nous can edit photos attached in chat and generate new images directly. Send a photo and ask for changes such as color, lighting, background or style; the edited photo appears directly in the reply and can be edited further in follow-up messages.",
+      "tags": [
+        "nous",
+        "media",
+        "photos"
+      ]
+    },
+    {
       "key": "not-here",
       "revision": 1,
       "title": "SpaceApp help: what this install does not have",

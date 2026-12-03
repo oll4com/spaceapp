@@ -101,7 +101,7 @@ export async function imageDataUrl(path) {
     : type === "image/jpeg" ? head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
       : type === "image/webp" ? head.toString("latin1", 0, 4) === "RIFF" && head.toString("latin1", 8, 12) === "WEBP"
         : type === "image/gif" ? head.toString("latin1", 0, 4) === "GIF8"
-          : /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(bytes.subarray(0, 4096).toString("utf8"));
+          : /^\s*(<\?xml[^>]*>\s*)?(<!--(?:[^-]|-(?!->))*-->\s*)*<svg[\s>]/i.test(bytes.subarray(0, 4096).toString("utf8"));
   if (!matches) fail(`${path} is not a ${type} file`);
   return `data:${type};base64,${bytes.toString("base64")}`;
 }

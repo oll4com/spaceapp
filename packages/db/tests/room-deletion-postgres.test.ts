@@ -25,8 +25,14 @@ it.skipIf(postgresUnavailable)("deletes interior rooms without immediate unique-
     await pool.query(`CREATE TABLE rooms (id text PRIMARY KEY, name text NOT NULL, description text, project_path text, kind text DEFAULT 'AGENT_PROOF', room_order integer UNIQUE, pane_layout_columns integer DEFAULT 1, pane_layout_height integer DEFAULT 1, pane_cap integer DEFAULT 16, trace_id text DEFAULT 'trace:test', archived_at timestamptz, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), owner_user_id text, nous_excluded boolean NOT NULL DEFAULT false)`);
     // Reverse ID/order correlation exercises unique-index collisions during compaction.
     await pool.query(`INSERT INTO rooms(id,name,room_order) SELECT 'room:order-'||(7-n),'Synthetic '||n,n FROM generate_series(7,0,-1) n`);
+    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
+    await pool.query(`INSERT INTO artifacts(id,room_id,expires_at,pinned_at) VALUES ('a:plain','room:order-2',NULL,NULL),('a:pinned','room:order-2',NULL,now()),('a:expiring','room:order-2','2030-01-01',NULL),('a:other','room:order-3',NULL,NULL)`);
     const store = new PostgresSpaceStore(pool);
     await store.deleteRoom("room:order-2");
+    // A deleted room's unpinned files expire after 7 days so the expiry sweep frees them; pinned, already-expiring and other rooms' stay.
+    const artifacts=await pool.query<{id:string;room_id:string|null;days:number|null}>("SELECT id,room_id,round(extract(epoch FROM expires_at-now())/86400)::int AS days FROM artifacts ORDER BY id");
+    expect(artifacts.rows).toEqual([{id:"a:expiring",room_id:null,days:expect.any(Number)},{id:"a:other",room_id:"room:order-3",days:null},{id:"a:pinned",room_id:null,days:null},{id:"a:plain",room_id:null,days:7}]);
+    expect(artifacts.rows[0]!.days).toBeGreaterThan(365);
     await Promise.all([store.deleteRoom("room:order-4"),store.deleteRoom("room:order-6")]);
     const remaining=await pool.query<{id:string;room_order:number}>("SELECT id,room_order FROM rooms ORDER BY room_order");
     expect(remaining.rows.map(r=>r.id)).toEqual([7,5,3,1,0].map(n=>`room:order-${n}`));

@@ -127,7 +127,7 @@ const REJECTION = /\bnot (be )?mov(e|ing) forward\b|\bdecided to (move|proceed) 
 // Receipts often say "if you are not selected, keep an eye on our jobs page": a rejection phrase inside a
 // conditional sentence is not a rejection.
 const CONDITIONAL = /\b(if|in case|in the event|should you|unless|whether)\b/i;
-const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
+export const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
 function assertsRejection(text: string): boolean {
   return sentences(text).some((sentence) => REJECTION.test(sentence) && !CONDITIONAL.test(sentence));
 }

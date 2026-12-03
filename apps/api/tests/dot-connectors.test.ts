@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { googleConnectorScopes } from "@space/contracts";
 import type { ConnectorAccountRecord, ConnectorAccountsRepository } from "@space/db";
 import {
   completeConnectorCallback,
@@ -436,5 +437,53 @@ describe("connector routes and callback", () => {
     expect((await user.app.inject({ url: "/api/connectors" })).json()).toMatchObject({ accounts: [] });
     const anonymous = await server(null);
     expect((await anonymous.app.inject({ url: "/api/connectors" })).statusCode).toBe(401);
+  });
+  it("a Nous Cloud box: phone accounts' server codes and refreshes go through stable's relay with the box key; several accounts, each removable", async () => {
+    const calls: Array<{ url: string; auth: string | null; body: string }> = [];
+    let issued = 0;
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, auth: new Headers(init.headers).get("authorization"), body: String(init.body ?? "") });
+      if (url === "https://relay.test/api/nous-cloud/gateway/google/token") {
+        const asked = JSON.parse(String(init.body)) as Record<string, string>;
+        if (asked.grant_type === "refresh_token") return Response.json({ access_token: `fresh-${asked.refresh_token}`, expires_in: 3600, scope: "openid" });
+        issued += 1;
+        return Response.json({ access_token: `access-${asked.code}`, refresh_token: `refresh-${asked.code}`, expires_in: 1, scope: `openid email ${googleConnectorScopes.MAIL_ORGANIZE}` });
+      }
+      if (!url.endsWith("/userinfo")) return Response.json({});
+      return Response.json({ email: `${new Headers(init.headers).get("authorization")!.split(/[ -]/)[2]}@gmail.com`, email_verified: true });
+    }) as unknown as typeof fetch;
+    const google = createGoogleConnector({ clientId: "", tokenRelay: { url: "https://relay.test/api/nous-cloud/gateway/google/token", key: async () => "box-key" }, fetchImpl });
+    const { accounts } = repository();
+    const service = createConnectorService({ accounts, crypto, google, audit: vi.fn(async () => undefined) });
+    const app = Fastify(); apps.push(app);
+    await app.register(cookie);
+    app.addHook("preHandler", async (request) => { request.user = { id: "user:1", role: "ADMIN" } as never; });
+    registerConnectorRoutes(app, service, { routeOptions: {}, authenticatedOwner: async (request) => request.user!.id, state: stateTools as never });
+    for (const code of ["alice-code-0123456789", "bob-code-012345678901"]) {
+      const linked = await app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code } });
+      expect(linked.statusCode).toBe(200);
+      expect(linked.json()).toMatchObject({ provider: "GOOGLE", capabilities: expect.arrayContaining(["MAIL_ORGANIZE", "MAIL_READ"]) });
+    }
+    expect(issued).toBe(2);
+    // The app lost the answer and sends the code again over the tunnel, during the first exchange and after it: Google sees it once.
+    const carol = () => app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code: "carol-code-0123456789" } });
+    const [first, during] = await Promise.all([carol(), carol()]);
+    const after = await carol();
+    expect([during.json(), after.json()]).toEqual([first.json(), first.json()]);
+    expect(issued).toBe(3);
+    await app.inject({ method: "DELETE", url: `/api/connectors/${(first.json() as { accountId: string }).accountId}` });
+    // Only the code and grant type travel, with the box key; the box has no client id or secret to send.
+    expect(calls[0]).toEqual({ url: "https://relay.test/api/nous-cloud/gateway/google/token", auth: "Bearer box-key", body: JSON.stringify({ grant_type: "authorization_code", code: "alice-code-0123456789" }) });
+    const listed = (await app.inject({ url: "/api/connectors" })).json() as { providers: Array<{ configured: boolean }>; accounts: Array<{ accountId: string; email: string }> };
+    expect(listed.accounts.map((account) => account.email)).toEqual(["alice@gmail.com", "bob@gmail.com"]);
+    expect(listed.providers[0]!.configured).toBe(true);
+    // The access token expired at once: the refresh goes through the relay too.
+    expect(await service.googleAccessToken("user:1", "alice@gmail.com", "MAIL_READ")).toBe("fresh-refresh-alice-code-0123456789");
+    expect(calls.at(-1)).toMatchObject({ auth: "Bearer box-key", body: JSON.stringify({ grant_type: "refresh_token", refresh_token: "refresh-alice-code-0123456789" }) });
+    // No web consent on a box; the app is the way in.
+    expect((await app.inject({ url: "/api/connectors/google/start" })).json()).toMatchObject({ error: { code: "CONNECTOR_FROM_APP" } });
+    expect((await app.inject({ method: "POST", url: "/api/connectors/google/server-code", payload: { code: "short" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "DELETE", url: `/api/connectors/${listed.accounts[1]!.accountId}` })).json()).toMatchObject({ disconnected: true });
+    expect((await service.status("user:1")).accounts.map((account) => account.email)).toEqual(["alice@gmail.com"]);
   });
 });

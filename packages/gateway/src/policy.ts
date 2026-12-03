@@ -71,18 +71,27 @@ export function applyRequestPolicy(input: Body, key: GatewayApiKeyRecord | null,
   return { body, model, reasoningEffort: requestedEffort, requestedServiceTier: rawTier, serviceTier };
 }
 
+/** `gpt-image` is the Design pane's id for GPT Image (DESIGN_ENGINE_MODELS); `gpt-image-2` names the model the tool runs. */
+export const IMAGE_MODELS = { "gemini-3.1-flash-image": "ANTIGRAVITY", "gemini-3-pro-image": "ANTIGRAVITY", "gpt-image": "CODEX", "gpt-image-2": "CODEX" } as const;
+export type ImageModel = keyof typeof IMAGE_MODELS;
+
 /**
  * The provider a request reaches, as a key's allowedProviders names it (plan clipboard:yw_pvUb_616N): a key-pool slug, or a Space route in
- * lower case. Null for a path no provider list covers (images, embeddings, transcription), which a scoped key may not use.
+ * lower case (`/images/v1/generate` maps to its image model's provider). Null for a path no provider list covers (embeddings, transcription), which a scoped key may not use.
  * keyOnlyClaude: the loopback /pools/space hand-off to the paid Claude API key (header plus the internal token).
  */
-export function requestProvider(path: string, anthropicVersion: boolean, keyOnlyClaude: boolean): string | null {
+export function requestProvider(path: string, anthropicVersion: boolean, keyOnlyClaude: boolean, model?: string | null): string | null {
   const pool = /^\/pools\/([a-z0-9_-]+)\//.exec(path)?.[1];
   if (pool) return pool;
   if (/^\/v1\/messages(?:\/|$)/.test(path)) return keyOnlyClaude ? "claude_opencode" : "claude";
   // /pools/space lists CLAUDE_OPENCODE's models through the same hand-off as its messages (space-pool.ts forwardHeaders).
   if (path === "/v1/models") return keyOnlyClaude ? "claude_opencode" : anthropicVersion ? "claude" : "codex";
   if (/^\/(?:v1\/(?:responses|chat\/completions)|backend-api\/codex)(?:\/|$)/.test(path)) return "codex";
+  // The pooled Antigravity model calls a key reaches (antigravity-proxy.ts antigravityKeyTenant).
+  if (/^\/v1internal:(?:generateContent|streamGenerateContent)$/.test(path)) return "antigravity";
+  if (path === "/images/v1/generate") {
+    return model && Object.hasOwn(IMAGE_MODELS, model) ? IMAGE_MODELS[model as ImageModel].toLowerCase() : null;
+  }
   return null;
 }
 
@@ -146,6 +155,8 @@ function pendingValue(limit: GatewayApiKeyRecord["limits"][number], pending: Ret
     case "TOTAL_TOKENS": return pending.inputTokens + pending.outputTokens;
     case "INPUT_TOKENS": return pending.inputTokens;
     case "OUTPUT_TOKENS": return pending.outputTokens;
+    // The other running requests; this one is already counted in inFlight (server.ts tracks it before the route).
+    case "REQUESTS": return Math.max(0, pending.inFlight - 1);
     default: return 0;
   }
 }

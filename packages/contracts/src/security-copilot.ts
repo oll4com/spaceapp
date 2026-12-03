@@ -138,7 +138,7 @@ export const SECURITY_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOW
 export const securitySeveritySchema = z.enum(SECURITY_SEVERITIES);
 export type SecuritySeverity = z.infer<typeof securitySeveritySchema>;
 /** NEWS alone is a lead: it needs a structured source or a vendor page the server checked before the gate answers GO. */
-export const SECURITY_ADVISORY_SOURCES = ["KEV", "OSV", "NVD", "DISTRO", "EPSS", "INTERNETDB", "NEWS", "VENDOR", "IMAGE"] as const;
+export const SECURITY_ADVISORY_SOURCES = ["KEV", "OSV", "NVD", "DISTRO", "EPSS", "INTERNETDB", "NEWS", "VENDOR", "IMAGE", "WEBSCAN"] as const;
 export const securityAdvisorySourceSchema = z.enum(SECURITY_ADVISORY_SOURCES);
 export type SecurityAdvisorySource = z.infer<typeof securityAdvisorySourceSchema>;
 export const SECURITY_FINDING_STATUSES = ["NEW", "TRIAGING", "FIXING", "FIXED", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FAILED"] as const;

@@ -84,6 +84,16 @@ describe("Freelance Copilot contracts", () => {
     expect(freelanceOffPlatformIssues("Built with Node.js, Next.js, ASP.NET and Socket.IO; e.g. a CS-Cart store.", "UPWORK")).toEqual([]);
   });
 
+  it("finds links in linear time on long dotted or hyphenated runs (CodeQL js/polynomial-redos 1312)", () => {
+    const started = performance.now();
+    expect(freelanceOffPlatformIssues("a.".repeat(25_000), "UPWORK")).toEqual([]);
+    expect(freelanceOffPlatformIssues("a-".repeat(25_000), "UPWORK")).toEqual([]);
+    expect(freelanceOffPlatformIssues(`${"a.".repeat(25_000)}com`, "UPWORK")).toEqual(["outside-link"]);
+    expect(freelanceOffPlatformIssues(`www.${".".repeat(50_000)}b`, "UPWORK")).toEqual(["outside-link"]);
+    expect(freelanceOffPlatformIssues("https://www.upwork.com./x", "UPWORK")).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500); // the old regex took 2.5-3 s on the first two
+  });
+
   it("recognises scam signals, platform URLs and the platform a mail comes from", () => {
     expect(freelanceScamSignals("Contact me on WhatsApp. Unpaid test task first.")).toEqual(["move-to-messenger", "unpaid-test"]);
     expect(freelanceScamSignals("We pay in crypto only")).toEqual(["crypto-only"]);
@@ -131,5 +141,13 @@ describe("Freelance Copilot contracts", () => {
     expect(() => freelanceEgressPac(settings, {})).toThrow(/nord route has no SOCKS5 proxy/);
     expect(() => browserRoutePac("mullvad", proxies)).toThrow(/SPACE_VPN_SOCKS_PROXIES/);
     expect(browserRoutePac("direct", {})).toBeNull();
+  });
+
+  // Code scanning 762: a From header with a long run of ">" stays linear.
+  it("reads the sender's channel in linear time", () => {
+    const started = performance.now();
+    expect(freelanceChannelOfSender(`a@${">".repeat(100_000)}x`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(freelanceChannelOfSender("Upwork <donotreply@upwork.com> ")).toBe("UPWORK");
   });
 });

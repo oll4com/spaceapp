@@ -6532,6 +6532,22 @@ describe("TerminalPane uploads and paste", () => {
     await waitFor(() => expect(screen.queryByText(/Clipboard debug/i)).toBeNull());
   });
 
+  // 30/11 03:42:57 (operator approved): one Ctrl+V opened this panel in every pane of the room and pushed their terminals down.
+  it("leaves the CLI debug panel closed for a Ctrl+V made outside this pane", async () => {
+    window.localStorage.setItem("space.cliDebugMode", "true");
+    render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+    await waitFor(() => expect(apiMock.createCliSession).toHaveBeenCalled());
+    await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+    const otherPane = document.body.appendChild(document.createElement("button"));
+    otherPane.focus();
+
+    otherPane.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.queryByText(/Clipboard debug/i)).toBeNull();
+    otherPane.remove();
+  });
+
   it("routes Shift+Tab and Escape quick actions into the active CLI session", async () => {
     render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
 

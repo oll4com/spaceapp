@@ -94,6 +94,8 @@ export interface MailCampaignsRepository {
   listCampaigns(owner: string, filter: { status?: MailCampaignStatus[]; limit?: number }): Promise<MailCampaign[]>;
   /** With `fromStatus` only while the campaign is in one of those states (an atomic transition), else null. */
   updateCampaign(owner: string, id: string, patch: MailCampaignPatch, fromStatus?: MailCampaignStatus[]): Promise<MailCampaign | null>;
+  /** Deletes it with its sends, checks, events and web copies, only while in one of these states; false when not. */
+  deleteCampaign(owner: string, id: string, fromStatus: MailCampaignStatus[]): Promise<boolean>;
   /** Whose campaign this is (an unsubscribe token names only the campaign). */
   campaignOwner(id: string): Promise<string | null>;
   /** Every owner with a campaign in these states (the sender job's round). */
@@ -153,12 +155,15 @@ export type MailHitDetails = Pick<MailOpenHit, "client" | "device" | "proxy" | "
 const SAME_OPEN_MS = 5_000;
 // Google's network without the image proxy's user agent (rate-limited-proxy, a 2015 Chrome UA, 3 s after sending) is Gmail scanning the mail on delivery, not a reader.
 const gmailScan = (hit: MailOpenHit) => /(^|\.)google(usercontent)?\.com$/i.test(hit.rdns ?? "") && !/GoogleImageProxy|ggpht\.com/i.test(hit.userAgent ?? "");
+// A click from Google's own network (AS15169/AS396982, no reverse name) seconds after the reader's is Gmail/Chrome checking the link (operator 29/11:
+// each of 6 clicks came twice); stored, never counted. Google Fiber is AS16591, so a reader on it still counts.
+const linkScan = (hit: MailOpenHit) => /\bAS(15169|396982)\b/.test(hit.isp ?? "");
 /** The opens a reader made, oldest first: every hit stays stored; a delivery scan and the repeat fetches of one open are left out. */
 const readerOpens = (hits: MailOpenHit[]) => hits.filter((hit) => hit.kind === "OPEN" && !gmailScan(hit))
   .filter((hit, index, all) => index === 0 || Date.parse(hit.at) - Date.parse(all[index - 1]!.at) >= SAME_OPEN_MS);
 const tracked = (message: Omit<MailTrackedMessage, "count" | "firstOpenedAt" | "lastOpenedAt" | "opens" | "clicks">, hits: MailOpenHit[]): MailTrackedMessage => {
   const opens = readerOpens(hits);
-  return { ...message, count: opens.length, firstOpenedAt: opens[0]?.at ?? null, lastOpenedAt: opens.at(-1)?.at ?? null, opens, clicks: hits.filter((hit) => hit.kind === "CLICK") };
+  return { ...message, count: opens.length, firstOpenedAt: opens[0]?.at ?? null, lastOpenedAt: opens.at(-1)?.at ?? null, opens, clicks: hits.filter((hit) => hit.kind === "CLICK" && !linkScan(hit)) };
 };
 
 const emptyStats = (): MailCampaignStats => ({ byStatus: {}, bounced: { hard: 0, soft: 0 }, complained: 0, replied: 0, unsubscribed: 0 });
@@ -357,6 +362,13 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
     const row = this.owned(this.campaigns, owner, id);
     if (!row || (fromStatus && !fromStatus.includes(row.status))) return null;
     const next = { ...row, ...defined(copy(patch)), updatedAt: this.now() }; this.campaigns.set(id, next); return copy(next);
+  }
+  async deleteCampaign(owner: string, id: string, fromStatus: MailCampaignStatus[]) {
+    const row = this.owned(this.campaigns, owner, id);
+    if (!row || !fromStatus.includes(row.status)) return false;
+    this.campaigns.delete(id);
+    for (const [key, send] of this.sends) if (send.campaignId === id) this.sends.delete(key);
+    return true;
   }
   async campaignOwner(id: string) { return this.campaigns.get(id)?.ownerUserId ?? null; }
   async ownersWithCampaigns(status: MailCampaignStatus[]) { return [...new Set([...this.campaigns.values()].filter((row) => status.includes(row.status)).map((row) => row.ownerUserId))].sort(); }
@@ -703,6 +715,9 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
     const [row] = await this.rows(`UPDATE mail_campaigns SET ${[...set.sql, "updated_at=now()"].join(",")} WHERE owner_user_id=$1 AND id=$2
       AND ($3::text[] IS NULL OR status = ANY($3::text[])) RETURNING *`, [owner, id, fromStatus ?? null, ...set.values]);
     return row ? campaignOf(row) : null;
+  }
+  async deleteCampaign(owner: string, id: string, fromStatus: MailCampaignStatus[]) { // the foreign keys cascade; open-tracking rows keep their hits, unattributed
+    return (await this.rows("DELETE FROM mail_campaigns WHERE owner_user_id=$1 AND id=$2 AND status = ANY($3::text[]) RETURNING id", [owner, id, fromStatus])).length === 1;
   }
   async campaignOwner(id: string) { const [row] = await this.rows("SELECT owner_user_id FROM mail_campaigns WHERE id=$1", [id]); return (row?.owner_user_id as string | undefined) ?? null; }
   async ownersWithCampaigns(status: MailCampaignStatus[]) {

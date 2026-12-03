@@ -277,7 +277,14 @@ async function handleRequest(
   }
 }
 
+let buildCommitAtStart: string | null | undefined;
+/** The commit this process started on, read once (1/12: read per health check, /readyz showed a deploy's commit with no restart). */
 export function readBrowserHostBuildCommit(): string | null {
+  if (buildCommitAtStart === undefined) buildCommitAtStart = readGitHead();
+  return buildCommitAtStart;
+}
+
+function readGitHead(): string | null {
   const configured = process.env.SPACE_BROWSER_HOST_BUILD_COMMIT?.trim();
   if (configured) return configured;
   try {

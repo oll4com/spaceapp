@@ -17,6 +17,8 @@ export interface NousProviderCatalogOptions {
   apiBudget?: () => Promise<GatewayApiBudgetPace | null>;
   /** Public credential containers currently implement only Claude's Nous tool loop. */
   publicCredentialHost?: boolean;
+  /** A Nous Cloud box (managedBox): never offers OpenCode's free model. */
+  nousCloudBox?: boolean;
   modelLoaders?: Partial<Record<SupportedProvider, ModelLoader>>;
   /** Space Gateway's provider order (settings `providerOrder`) for the Space provider; default the operator's first order. */
   providerOrder?: () => Promise<GatewayProviderOrder>;
@@ -83,6 +85,8 @@ function claudeModels(payload: unknown): NousProviderModel[] {
 /** Live gateway catalogs and the native Gemini catalog snapshot; never an installed-CLI or hardcoded-model inventory. */
 /** Clean-install lab 23/11: a public install without Claude still answers (wiring.ts, free OpenCode model) and takes an Anthropic API key. */
 export const NOUS_PUBLIC_NO_CLAUDE = "Claude Code is not signed in, so Nous answers on OpenCode's free model (the Getting Started pane's). For a stronger Nous, sign in to Claude Code under the CLI providers, or add an Anthropic API key (credentials set claude).";
+/** A Nous Cloud box has no free model (operator 29/11 nous_msg:7600fd2e): without Claude Code its turns run on the box's Space Gateway key. */
+export const NOUS_CLOUD_NO_CLAUDE = "Claude Code is not signed in, so Nous answers through Nous Cloud's own Claude and Gemini access.";
 export function createNousProviderCatalog(options: NousProviderCatalogOptions = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const authHeaders = options.authHeaders ?? codexAuthHeaders;
@@ -179,7 +183,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     // Operator 24/11 (nous_msg:f1fdc79968e2439b81554e03): a provider out of quota still lists its models (unavailable), so Settings offers every model.
     const listed = !active && accounts.some((account) => account.provider === provider) ? await catalog().catch(() => []) : [];
     if (!active) return { ...base, models: listed, reason: id === "claude"
-      ? (apiKey && keyBlocked ? "Claude API monthly budget reached." : options.publicCredentialHost ? NOUS_PUBLIC_NO_CLAUDE
+      ? (apiKey && keyBlocked ? "Claude API monthly budget reached." : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
         : "No active Claude subscription account. Claude API credits do not serve Nous.")
       : accounts.some((account) => account.provider === provider) ? `Its Space Gateway accounts are paused or out of quota.`
       : `No active ${name} account in Space Gateway. Add one under Space Gateway → Accounts.` };

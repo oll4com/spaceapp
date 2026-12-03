@@ -37,6 +37,10 @@ export interface NousRepository {
   listOperatorMessageRefs(owner: string): Promise<Array<{ id: string; createdAt: string; person: boolean; superior?: string }>>;
   /** The OPERATOR message a client stored under its outbox id (meta.clientId), or null. */
   operatorMessageByClientId(owner: string, clientId: string): Promise<NousMessage | null>;
+  /** One of the owner's messages by id, or null (a reply's quote). */
+  getMessage(owner: string, id: string): Promise<NousMessage | null>;
+  /** Sets (null: removes) the operator's reaction on a DONE answer, touching only meta.reaction; null: no such answer. */
+  setReaction(owner: string, id: string, reaction: { emoji: string; at: string } | null): Promise<NousMessage | null>;
   /** The Requests tab (plan clipboard:2NOOFNJDUIMO): OPERATOR messages newest first, older than the `before` message; Clear never hides them. */
   /** `since`: only the messages written then or later. */
   listOperatorMessages(owner: string, options: { before?: string; since?: string; limit: number }): Promise<NousMessage[]>;
@@ -181,6 +185,17 @@ export class InMemoryNousRepository implements NousRepository {
         ? this.turns.find((turn) => turn.ownerUserId === owner && turn.turnId === message.turnId && turn.status === "DONE") : null;
       return turn?.model ? { ...message, meta: { ...message.meta, model: turn.model, effort: turn.effort } } : message;
     }));
+  }
+  async getMessage(owner: string, id: string) {
+    const found = this.messages.find((message) => message.ownerUserId === owner && message.id === id);
+    return found ? structuredClone(found) : null;
+  }
+  async setReaction(owner: string, id: string, reaction: { emoji: string; at: string } | null) {
+    const message = this.messages.find((entry) => entry.ownerUserId === owner && entry.id === id && entry.kind === "ANSWER" && entry.status === "DONE");
+    if (!message) return null;
+    const { reaction: _old, ...meta } = message.meta;
+    Object.assign(message, { meta: reaction ? { ...meta, reaction } : meta, updatedAt: now() });
+    return structuredClone(message);
   }
   async operatorMessageByClientId(owner: string, clientId: string) {
     const found = this.messages.find((message) => message.ownerUserId === owner && message.kind === "OPERATOR" && message.meta.clientId === clientId);
@@ -510,6 +525,16 @@ export class PostgresNousRepository implements NousRepository {
       }
     }
     return messages;
+  }
+  async getMessage(owner: string, id: string) {
+    const result = await this.pool.query<MessageRow>(`SELECT ${messageColumns} FROM nous_messages WHERE owner_user_id = $1 AND id = $2`, [owner, id]);
+    return result.rows[0] ? messageOf(result.rows[0]) : null;
+  }
+  async setReaction(owner: string, id: string, reaction: { emoji: string; at: string } | null) {
+    // One jsonb step, so a turn writing the row's other meta keys at the same time keeps them.
+    const result = await this.wrote(`messages\n${owner}\n`, this.pool.query<MessageRow>(`UPDATE nous_messages SET meta = (meta - 'reaction') || COALESCE($3::jsonb, '{}'::jsonb),
+      updated_at = now() WHERE owner_user_id = $1 AND id = $2 AND kind = 'ANSWER' AND status = 'DONE' RETURNING ${messageColumns}`, [owner, id, reaction ? JSON.stringify({ reaction }) : null]));
+    return result.rows[0] ? messageOf(result.rows[0]) : null;
   }
   async operatorMessageByClientId(owner: string, clientId: string) {
     const result = await this.pool.query<MessageRow>(`SELECT ${messageColumns} FROM nous_messages WHERE owner_user_id = $1 AND kind = 'OPERATOR'

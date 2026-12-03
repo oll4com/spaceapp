@@ -6,7 +6,7 @@ import { InMemoryMailCampaignsRepository } from "@space/db";
 import { checkContactHealth, createDomainCheck } from "../src/mail-campaigns/health.js";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
 import { parseCampaignSignal } from "../src/mail-campaigns/signals.js";
-import { createMailTransports, type MailTransports } from "../src/mail-campaigns/transports.js";
+import { createMailTransports, mailReturnPath, type MailTransports } from "../src/mail-campaigns/transports.js";
 import { passingDns, stubMailSite } from "./fixtures/mail-campaigns-dns.js";
 
 stubMailSite();
@@ -207,6 +207,21 @@ describe("the health job's mailbox pass", () => {
     await service.healthTick();
     await service.healthTick();
     expect(queries).toEqual(["in:anywhere (from:mailer-daemon OR from:postmaster)", "newer_than:3d -in:sent -in:drafts", "newer_than:3d -in:sent -in:drafts"]);
+    expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
+  });
+  it("reads an SMTP sender's bounce notices where its Return-Path forwards: the connected Gmail, all history first, then 3 days (operator 29/11)", async () => {
+    const queries: string[] = [];
+    const gmail = { listThreads: async ({ q }: { q: string }) => { queries.push(q); return { ids: ["t1"], nextPageToken: null }; },
+      thread: async () => ({ messages: [{ id: "m1" }] }), message: async () => ({ raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.1.1")).toString("base64url") }) };
+    const transports = { for: () => ({}), gmailFor: async () => null, returnPath: mailReturnPath, connectedGmails: async () => [{ address: "me@gmail.com", gmail }] } as unknown as MailTransports;
+    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
+    await service.createSender(owner, mailSenderCreateSchema.parse({ address: "noreply@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 5, perDay: 500 } }), "t");
+    const list = await service.createList(owner, { name: "L", description: "", source: "MANUAL", consentBasis: "CONSENT" });
+    await service.importContacts(owner, list.id, { text: "old@shop.gr" }, "t");
+    await service.healthTick();
+    await service.healthTick();
+    expect(queries).toEqual(["in:anywhere -in:sent -in:drafts {to:info@brand.example}", "in:anywhere -in:sent -in:drafts {to:info@brand.example} newer_than:3d"]);
     expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
   });
   it("reads a 3-day thread again only when Gmail lists it with another historyId, each message raw once (CPU plan 4.4)", async () => {

@@ -18,6 +18,12 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     // An idle pane takes its text at its next empty prompt; no text queued means the pane may be working on the request itself.
     expect(waitsBehindBusyPane({ ...busy, status: "idle" }, { at: minutesAgo(5) }, now)).toBe(false);
     expect(waitsBehindBusyPane(busy, null, now)).toBe(false);
+    // 30/11: the pane's queued texts all name other requests, so this one is not what waits (Andy worked on it); unnamed or held texts still count.
+    const others = { at: minutesAgo(5), schedules: [{ id: "control_schedule:x", text: "Verify nous_msg:e2466f64 and nous_msg:1117b6c0", prompt: "" }] };
+    expect(waitsBehindBusyPane(busy, others, now, { messageId: "nous_msg:2c74116f87fb" })).toBe(false);
+    expect(waitsBehindBusyPane(busy, others, now, { messageId: "nous_msg:1117b6c0976e" })).toBe(true);
+    expect(waitsBehindBusyPane(busy, { ...others, held: true }, now, { messageId: "nous_msg:2c74116f87fb" })).toBe(true);
+    expect(waitsBehindBusyPane(busy, { at: minutesAgo(5), schedules: [{ id: "control_schedule:y", text: "HOLD note", prompt: "" }] }, now, { messageId: "nous_msg:2c74116f87fb" })).toBe(true);
   });
 
   it("finds the oldest text waiting for each pane: Nous's held queue and Space Control's after-turn prompts", () => {
@@ -37,8 +43,8 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     expect(Object.fromEntries(queued)).toEqual({
       "pane:max00001": { at: minutesAgo(5), schedules: [{ id: "control_schedule:a", text: "text of control_schedule:a\nreq-1", prompt: "text of control_schedule:a" },
         { id: "control_schedule:e", text: "text of control_schedule:e", prompt: "text of control_schedule:e" }] },
-      "pane:emma0001": { at: minutesAgo(6) },
-      "pane:iris0001": { at: minutesAgo(2) }
+      "pane:emma0001": { at: minutesAgo(6), held: true },
+      "pane:iris0001": { at: minutesAgo(2), held: true }
     });
   });
 

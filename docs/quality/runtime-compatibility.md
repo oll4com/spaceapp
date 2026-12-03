@@ -250,6 +250,16 @@ from and rolls back to. The canary from the change's worktree: `0.26.6-space.1` 
 its three Qwen pins (`qwen_package_json_sha256`, `qwen_package_lock_sha256`, `qwen_patcher_sha256`); that hotfix lands
 before the promote that carries this change.
 
+**Qwen rebased onto 0.29.1 on 2026-11-30** (goal `e803a663`; the scheduled canary blocked Qwen with `PATCH_REBASE_REQUIRED`):
+0.29.1 keeps `chunks/chunk-HKA2IEQ6.js` byte-identical (pre-image `768e031a…`), so the reviewed 200 ms → 1,500 ms Kitty-window
+patch is unchanged; SRI (equal to the registry's), SHA-256 `42b8cd29…` and git head `07d45cb769` are re-pinned as
+`0.29.1-space.1`. 0.29.1 itself now pins sharp 0.35.5 and the 0.35.5 override stays as a floor (npm audit of the new lock:
+0 vulnerabilities). `deploy/qwen-task-metadata.mjs` accepts 0.29.1 (the real-module case of `task-title-native.test.mjs`
+passes on both 0.26.6 and staged 0.29.1, updated to trigger the concurrent rename before 0.29.1's archive write lock).
+The baseline stays `0.23.2`; the live `0.26.6-space.1` becomes `QWEN_PREVIOUS_PATCHED_VERSION`. Before promoting dev to
+stable, a pins-only stable hotfix must set `qwen_next_*_sha256` in `scripts/space-deploy-commit.sh` to the 0.29.1-space.1
+hashes.
+
 **Autohand rebased onto 0.9.12 on 2026-11-23** (the guarded update of 23/11 stopped at `PATCH_REBASE_REQUIRED`):
 `chunk-MM4RDHSM.js` is byte-identical, and the workspace-validation chunk is renamed `chunk-IFC7EBK3.js` →
 `chunk-LWBJZMZL.js` (upstream only dropped the auto `git init` of empty folders and made git optional; both patch targets

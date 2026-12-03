@@ -11,8 +11,9 @@
 // (no hypervisor) this machine's alone. CPU, RAM and the load average hold nothing.
 // It waits at most 10 minutes and then runs anyway; when the load cannot be read it does not wait for it. Its own lines
 // start with "space-load-gate:" on stderr; the command's exit code is its exit code.
+// The command runs in its own process group with a time limit (60 min) and a RAM+swap cap (8 GiB) on that group: see runLimits.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { constants, hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -138,16 +139,61 @@ export function takeSlot({ dir = GATE_DEFAULTS.dir, slots = GATE_DEFAULTS.slots,
   return null;
 }
 
-/** Runs the command with this terminal, passes Ctrl-C and SIGTERM on, and resolves with its exit code. */
-export function runCommand([file, ...args], { log = () => {} } = {}) {
+/**
+ * Technical bounds on one gated run: 29-30/11 a full apps/api vitest ran 6 h on public-host, 17 GB of it with 12.6 GB in swap and memory
+ * PSI 66-97 %, outliving its pane, until Nous killed it. A full suite belongs on hz (scripts/space-hz-run). One run that needs more
+ * sets SPACE_LOAD_GATE_TIMEOUT_MINUTES / SPACE_LOAD_GATE_MEMORY_GB.
+ */
+export function runLimits(env = process.env) {
+  return { timeoutMs: (Number(env.SPACE_LOAD_GATE_TIMEOUT_MINUTES) || 60) * 60_000, memoryBytes: (Number(env.SPACE_LOAD_GATE_MEMORY_GB) || 8) * 2 ** 30, sampleMs: 5_000 };
+}
+
+/** RAM plus swap of every process in process group `pgid`, from /proc (shared pages count once per process: a cap errs high). */
+export function groupMemoryBytes(pgid, proc = "/proc") {
+  let total = 0;
+  for (const name of readdirSync(proc)) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(join(proc, name, "stat"), "utf8");
+      if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) !== pgid) continue;
+      const status = readFileSync(join(proc, name, "status"), "utf8");
+      total += ["VmRSS", "VmSwap"].reduce((sum, key) => sum + (meminfo(status, key) ?? 0), 0);
+    } catch { /* the process ended meanwhile */ }
+  }
+  return total;
+}
+
+/**
+ * Runs the command in its own process group with this terminal and resolves with its exit code. Ctrl-C, SIGTERM and SIGHUP (its
+ * shell or CLI going away) reach the whole group; past the time limit (124) or the memory cap (137) the whole group is stopped.
+ */
+export function runCommand([file, ...args], { log = () => {}, limits = runLimits(), memoryOf = groupMemoryBytes } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(file, args, { stdio: "inherit" });
-    const forward = (signal) => child.kill(signal);
-    process.on("SIGINT", forward);
-    process.on("SIGTERM", forward);
-    const done = (code) => { process.off("SIGINT", forward); process.off("SIGTERM", forward); resolve(code); };
+    const child = spawn(file, args, { stdio: "inherit", detached: true });
+    let stopped = null;
+    const kill = (signal) => { try { process.kill(-child.pid, signal); } catch { /* group already gone */ } };
+    const stop = (code, why) => {
+      if (stopped !== null) return;
+      stopped = code;
+      log(`${why}; stopping the whole command (its process group).`);
+      kill("SIGTERM");
+      setTimeout(() => kill("SIGKILL"), 10_000).unref();
+    };
+    const deadline = setTimeout(() => stop(124, `still running after ${Math.round(limits.timeoutMs / 60_000)} min (SPACE_LOAD_GATE_TIMEOUT_MINUTES)`), limits.timeoutMs);
+    const sampler = setInterval(() => {
+      const used = memoryOf(child.pid);
+      if (used > limits.memoryBytes) stop(137, `uses ${(used / 2 ** 30).toFixed(1)} GiB of RAM and swap, over ${(limits.memoryBytes / 2 ** 30).toFixed(1)} GiB (SPACE_LOAD_GATE_MEMORY_GB); a full suite belongs on hz (scripts/space-hz-run)`);
+    }, limits.sampleMs);
+    const forward = (signal) => kill(signal);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, forward);
+    const done = (code) => {
+      clearTimeout(deadline);
+      clearInterval(sampler);
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.off(signal, forward);
+      resolve(code);
+    };
     child.on("error", (error) => { log(`could not run ${file}: ${error.message}`); done(127); });
-    child.on("exit", (code, signal) => done(code ?? 128 + (constants.signals[signal] ?? 15)));
+    child.on("exit", (code, signal) => done(stopped ?? code ?? 128 + (constants.signals[signal] ?? 15)));
   });
 }
 

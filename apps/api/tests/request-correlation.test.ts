@@ -8,7 +8,7 @@ it("uses one server-owned identifier for request logs, error responses and audit
   const app = await createApp({
     store: new InMemorySpaceStore(),
     config: getApiConfig({ SPACE_STORE_MODE: "memory" }),
-    auth: { sessionSecret: "correlation-fixture-secret-123456", devLogin: false, secureCookies: false }
+    auth: { sessionSecret: "correlation-fixture-secret-123456", devLogin: false, secureCookies: false } // gitleaks:allow
   });
   const observed: Array<{ id: string; traceId: string; logId: unknown }> = [];
   app.addHook("onResponse", async request => {
@@ -31,7 +31,7 @@ it("uses one server-owned identifier for request logs, error responses and audit
 it("writes the request log line and the audit record of one request under the id it answered with", async () => {
   const { Writable } = await import("node:stream");
   const { cookieName, createCsrfToken, hashPassword, signSession } = await import("../src/auth.js");
-  const secret = "correlation-fixture-secret-123456";
+  const secret = "correlation-fixture-secret-123456"; // gitleaks:allow
   const store = new InMemorySpaceStore();
   store.initializeOwnerSetup({ tokenHash: "a".repeat(64), expiresAt: "2099-01-01T00:00:00.000Z" });
   const owner = store.claimOwnerSetup({ tokenHash: "a".repeat(64), email: "owner@example.test", passwordHash: await hashPassword("right horse battery"), now: new Date().toISOString() }).user;

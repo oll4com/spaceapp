@@ -530,7 +530,9 @@ export async function createVaultBroker(options: { ark: Uint8Array; stateDir: st
     } catch (error) {
       const reason = error instanceof VaultBrokerRefusal ? error.reason : error instanceof z.ZodError ? "BAD_REQUEST" : "FAILED";
       const subject = (body ?? {}) as { ownerUserId?: unknown; vaultId?: unknown; capability?: { claims?: { ownerUserId?: unknown; vaultId?: unknown } } };
-      const ids = { ownerUserId: String(subject.ownerUserId ?? subject.capability?.claims?.ownerUserId ?? "") || undefined, vaultId: String(subject.vaultId ?? subject.capability?.claims?.vaultId ?? "") || undefined };
+      // String() throws on an object like {"toString":0}; a refusal must never crash the broker.
+      const id = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+      const ids = { ownerUserId: id(subject.ownerUserId ?? subject.capability?.claims?.ownerUserId), vaultId: id(subject.vaultId ?? subject.capability?.claims?.vaultId) };
       audit(op, ids, reason);
       return { status: reason === "BAD_REQUEST" ? 400 : 403, body: { error: reason } };
     }
@@ -561,7 +563,11 @@ export function createVaultBrokerHttpServer(core: VaultBrokerCore, channel: Vaul
         const answer = await core.handle(request.method ?? "GET", (request.url ?? "/").split("?")[0]!, body, channel);
         response.writeHead(answer.status, { "content-type": "application/json" });
         response.end(JSON.stringify(answer.body));
-      })();
+      })().catch((error: unknown) => {
+        console.error(JSON.stringify({ service: "space-vault-broker", event: "request_error", error: String((error as Error)?.message ?? "unknown") }));
+        if (!response.headersSent) response.writeHead(500, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: "FAILED" }));
+      });
     });
   });
 }

@@ -1,7 +1,7 @@
 import { registerSiteSigninAgentRoutes, siteSigninFor, signinHandoffRecipe } from "./site-signins.js";
 import { canMoveTab, checkSiteAccount, moveTabToWantedAccount, runsIn, signinTarget, siteAccountLine, tabGoogleAccounts } from "./site-signin-account.js";
 import { handoffTtlSeconds, ownerHandsAnswer, ownerQuietNow } from "./owner-clock.js";
-import { closedNightHandoff, nightHandoffLine } from "./notifications/browser-handoff.js";
+import { closedNightHandoff, HANDOFF_CONTEXT_MARK, nightHandoffLine } from "./notifications/browser-handoff.js";
 import { BROWSER_CONTROL_AGENT_RECLAIM_IDLE_MS, BROWSER_CONTROL_PRESENCE_HOLD_MAX_MS, createBrowserControlActivity, ownBrowserPane, releaseBrowserControlLease, settleEndedOperatorLease, type BrowserControlActivity } from "./browser-control-activity.js";
 import type {} from "./request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
@@ -72,7 +72,7 @@ import { registerTaskAgentRoutes } from "./task-agent-routes.js";
 import { registerAppointmentAgentRoutes } from "./appointments.js";
 import { registerSignatureAgentRoutes } from "./signatures.js";
 import { registerPaneReportRoutes } from "./pane-report-routes.js";
-import { registerQueueOperatorGrantRoute } from "./queue-operator-grants.js";
+import { operatorLinesSince, registerQueueOperatorGrantRoute } from "./queue-operator-grants.js";
 import type { PaneReports } from "./pane-reports.js";
 import { registerVaultAgentBridge, type VaultModule } from "./vault/wiring.js";
 import { vaultFlowStep } from "./vault/protection.js";
@@ -246,7 +246,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       requireBridge: requireCliBrowserBridgeContext,
       parseBody,
       parseQuery,
-      audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mail_copilot", targetId, metadata })
+      audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mail_copilot", targetId, metadata }),
+      operatorLines: (paneId) => operatorLinesSince(paneId)
     });
   }
   if (deps.marketingCopilotService) {
@@ -1030,7 +1031,9 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         // A new ask replaces the pane's night handoff still waiting on its closed browser.
         const earlier = await closedNightHandoff(store, pane, session.sessionId);
         if (earlier) await store.updateBrowserHandoffRequest(earlier.handoffRequestId, { status: "CANCELLED" });
-        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${accountLine ? `${accountLine} ` : ""}${recipe.signin ? `Stored method ${recipe.signin.method}, account ${recipe.signin.googleAccountEmail ?? recipe.signin.siteAccountEmail ?? "main"}. ` : ""}${page && authenticatorCodeAsk(page.text) ? "The page asks for the code from your authenticator app. " : ""}${input.command.reason}`;
+        // Operator 30/11 00:06: the agent's steps first, so the 500-character cap cuts Space's context line (account addresses, stored method), never them.
+        const context = `${accountLine ? `${accountLine} ` : ""}${recipe.signin ? `Stored method ${recipe.signin.method}, account ${recipe.signin.googleAccountEmail ?? recipe.signin.siteAccountEmail ?? "main"}.` : ""}`.trim();
+        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${page && authenticatorCodeAsk(page.text) ? "The page asks for the code from your authenticator app or MFA device. " : ""}${input.command.reason}${context ? `${HANDOFF_CONTEXT_MARK}${context}` : ""}`;
         const handoff = await store.createBrowserHandoffRequest({
           sessionId: session.sessionId,
           paneId: pane.id,

@@ -18,7 +18,7 @@ const settings: GatewaySettings = {
   displayAccountWindows: "BOTH", displayBurnProjection: true,
   upstreamStreamTransport: "DEFAULT", promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false, warmupWindows: "BOTH",
   warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null, lanMode: "ENV", lanHost: null, lanPort: null,
-  lanAllowedSources: [], updatedAt: "2026-10-11T10:00:00.000Z"
+  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], updatedAt: "2026-10-11T10:00:00.000Z"
 };
 
 const status: GatewayStatus = {
@@ -442,6 +442,14 @@ describe("SpaceGatewayDialog", () => {
     expect(api.deleteKey).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(api.deleteKey).toHaveBeenCalledWith(key.id));
+  });
+
+  it("turns a Live voice provider off from Settings without removing it", async () => {
+    const api = client();
+    render(<SpaceGatewayDialog client={api} initialTab="settings" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "Use Amazon Nova in Live" }));
+    await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ disabledLiveProviders: ["amazon"] }));
+    expect((screen.getByRole("switch", { name: "Use Amazon Nova in Live" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("saves the routing strategy and the compression mode", async () => {

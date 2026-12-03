@@ -10,9 +10,9 @@ import type { BrowserHostActorContext } from "@space/browser-host";
 import {
   type AuthUser, createRoomInputSchema, MAX_ROOMS, paginationRequestSchema, roomLimitReached, type Pane, type PaneBrowserSession,
   type PaneCliSession, pickNextAvailableRoomName, reorderPanesInputSchema, reorderRoomsInputSchema, type Room,
-  roomCliActivityResponseSchema, roomKindSchema, updatePaneLayoutInputSchema, updateRoomInputSchema
+  roomCliActivityResponseSchema, roomKindSchema, updatePaneLayoutInputSchema, updateRoomInputSchema, eventSchema, type Event
 } from "@space/contracts";
-import { nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
+import { makeSpaceId, nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { ActivityLogService } from "./activity-log.js";
 import type { DashboardActivityDetail, DashboardStatus } from "./agents-dashboard.js";
 import { operatorBrowserActor } from "./browser-actors.js";
@@ -170,6 +170,7 @@ export type RoomDeleteDeps = {
   browserAccountStore: YouTubeAccountStore;
   /** The pane close guard (pane-routes DELETE /api/panes/:id): a room whose pane may not close is not deleted, closed panes included (they reopen when due). */
   assertPaneMayClose?: (pane: Pane) => Promise<void>;
+  publish?: (event: Event) => void;
 };
 
 /** Deletes a room the one way: stop its browsers, delete it, drop proof state, audit room.delete, then detach its CLIs in the background. */
@@ -203,6 +204,9 @@ export async function deleteRoomWithTeardown(deps: RoomDeleteDeps, roomId: strin
     ctx.log.warn({ err: error, roomId, paneId: session.paneId }, "browser session stop skipped during room delete: the Browser Host is unavailable");
   })));
   const room = await store.deleteRoom(roomId);
+  // Published, not stored: open room lists reload; a stored unknown type would break older code reading the events table.
+  deps.publish?.(eventSchema.parse({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null,
+    traceId: ctx.traceId, type: "ROOM_DELETED", message: "Room deleted.", payload: {}, createdAt: nowIso() }));
   if(room.description===cliRenderAiDescription)cliRenderAi.dispose(room.id);
   if (room.kind === "AGENT_PROOF") {
     await youtubePlaybackStore.removeProofState(`${ctx.proofStateUserId}:proof:${room.id}`);
@@ -255,6 +259,7 @@ export function registerRoomManagementRoutes(app: FastifyInstance, options: {
   youtubeAccountStore: YouTubeAccountStore;
   browserAccountStore: YouTubeAccountStore;
   assertPaneMayClose?: (pane: Pane) => Promise<void>;
+  publish?: (event: Event) => void;
   /** An urgent line in the room owner's Nous inbox (its turn starts within seconds). */
   nousNotice?: (owner: string, key: string, line: string) => Promise<void>;
 }) {

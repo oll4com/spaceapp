@@ -137,9 +137,10 @@
 
 .app-diagnostics-indicators {
   position: fixed;
-  top: 0.55rem;
-  right: 0.65rem;
-  z-index: 220;
+  /* Below the desktop title bar (0px in fullscreen) and above every dock, drawer and the bar itself, so it never hides. */
+  top: calc(var(--desktop-titlebar-height, 0px) + 0.55rem);
+  left: 0.65rem;
+  z-index: 1000001;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -187,8 +188,8 @@
   }
 
   .app-diagnostics-indicators {
-    top: 0.35rem;
-    right: 0.4rem;
+    top: calc(var(--desktop-titlebar-height, 0px) + 0.35rem);
+    left: 0.4rem;
   }
 }
 

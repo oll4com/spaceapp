@@ -57,4 +57,12 @@ describe("update schemas that need at least one field", () => {
     expect(check({ a: undefined })).toBe(true);
     expect(check({ a: 1 })).toBe(true);
   });
+
+  it("updateStreamingBotMemoryInputSchema needs a title, body or status beside the version", () => {
+    const issues = (input: unknown) => (contracts.updateStreamingBotMemoryInputSchema.safeParse(input).error?.issues ?? []).map((issue) => [issue.message, issue.path]);
+    expect(issues({ expectedVersion: 1 })).toEqual([["Invalid input", []]]);
+    expect(issues({ expectedVersion: 1, title: "t" })).toEqual([]);
+    expect(issues({ expectedVersion: 1, status: "APPROVED" })).toEqual([]);
+  });
 });
+
