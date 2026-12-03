@@ -121,6 +121,7 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     adapterLimitations: [loginNotInTerminal],
     accountProfileEnv: null,
     paneModelLaunchEnv: false,
+    // Operator 3/12 (nous_msg:711db3e3, supersedes 2026-10-11 for panes): no pane gets big-pickle from Space; the CLI starts on its own config.
     defaultModelId: null,
     credentialVerifiedReason: "OpenCode is available without credentials. A working free model is checked on first launch.",
     loginBootstrapReason: null

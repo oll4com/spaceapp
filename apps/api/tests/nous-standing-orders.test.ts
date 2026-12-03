@@ -977,6 +977,9 @@ describe("the standing orders tick", () => {
       expect(workOpen({ status, at: ago(120) }, turnEnd(29), ago(29), T0), status).toBe(true);
       expect(workOpen({ status, at: ago(120) }, turnEnd(31), ago(29), T0), status).toBe(true);
       expect(workOpen({ status, at: ago(120) }, turnEnd(31), ago(31), T0), status).toBe(false);
+      // Operator 3/12 (Eva/Cody: Codex stopped mid-turn on its quota, no turn end, open 3 days): unmoved two hours settles it.
+      expect(workOpen({ status, at: ago(130) }, null, ago(119), T0), status).toBe(true);
+      expect(workOpen({ status, at: ago(4320) }, null, ago(121), T0), status).toBe(false);
     }
     for (const status of ["NEEDS_YOU", "QUESTION"]) expect(workOpen({ status, at: ago(600) }, turnEnd(599), ago(599), T0), status).toBe(true);
     for (const status of ["DONE", "FAILED"]) expect(workOpen({ status, at: ago(1) }, null, null, T0), status).toBe(false);
@@ -1071,6 +1074,8 @@ describe("the standing orders tick", () => {
     expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(closePane).toHaveBeenCalledWith(owner, room.id, andy.id);
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "CLOSED", reason: "closed by Space after its memory save" });
+    // Operator 3/12: Nous hears every close Space makes itself.
+    expect(f.notice).toHaveBeenCalledWith(owner, `space-closed:${andy.id}`, expect.stringContaining(`Space closed Main/Andy (${andy.id}) after its memory save space_memory:ab12cd34ef56`));
     expect(f.standing).not.toHaveBeenCalled();
     // The close refused (a needs-you card came, the room tool said no): Nous gets the line as before.
     const refused = fixture({ closePane: async () => false });

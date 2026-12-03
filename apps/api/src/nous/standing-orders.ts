@@ -9,7 +9,7 @@ import { execGit, WORKTREES_ROOT } from "../worktrees/worktree-service.js";
 import { durationText, paneLabel } from "./digest.js";
 import { parkedSince } from "./parked-plans.js";
 import { boardPanes, onSweep, type BoardPaneInput, type PaneBoardSnapshot } from "./pane-board.js";
-import { NOUS_PANE_NOTICE_PREFIX } from "./pane-notices.js";
+import { NOUS_PANE_NOTICE_PREFIX, spaceClosedNotice } from "./pane-notices.js";
 import { nousPlanActivity, openPlanStep, paneInterrupted, renderStandingPlansPrompt } from "./stalled-plans.js";
 import { HARD_HOLDS, stalledHold, type PlanMap } from "./plan-map.js";
 
@@ -779,7 +779,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
             await save(base);
             if (!(await changed(input)) && await deps.closePane(owner, input.room.id, input.pane.id).catch(() => false)) {
               await save({ ...base, state: "CLOSED", closedAt: stamp, reason: `saved and closed by Space: its ${pool} pool had no room` });
-              listed.delete(`${owner}\u0000${input.pane.id}`);
+              listed.delete(`${owner}\u0000${input.pane.id}`); await deps.notice?.(owner, ...spaceClosedNotice(where(input), input.pane.id, `its ${pool} pool had no room; Space saved its reports as ${id}`))?.catch(() => undefined);
             }
             continue;
           }
@@ -789,7 +789,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
           if (inFlight.state === "VERIFIED" && deps.closePane && await changed(input)) continue;
           if (inFlight.state === "VERIFIED" && deps.closePane && await deps.closePane(owner, input.room.id, input.pane.id).catch(() => false)) {
             await save({ ...inFlight, state: "CLOSED", closedAt: stamp, reason: "closed by Space after its memory save", updatedAt: stamp });
-            listed.delete(`${owner}\u0000${input.pane.id}`);
+            listed.delete(`${owner}\u0000${input.pane.id}`); await deps.notice?.(owner, ...spaceClosedNotice(where(input), input.pane.id, `after its memory save ${inFlight.verifiedMemoryId}`))?.catch(() => undefined);
           } else if (inFlight.state === "VERIFIED") list(input, `verified:${inFlight.verifiedMemoryId}`, `- ${where(input)} · ${idle} · save asked ${hhmm(inFlight.requestedAt)}, verified ${inFlight.verifiedMemoryId} → close it now (space_close_pane)`);
           else {
             const askedAt = inFlight.retriedAt ?? inFlight.requestedAt;

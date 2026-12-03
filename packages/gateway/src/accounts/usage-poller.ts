@@ -26,7 +26,9 @@ export function startAccountUsagePoller(input: {
     running = true;
     let refreshed = 0;
     try {
-      const accounts = (await input.pool.accounts())
+      // runOnce runs from bare timers: a rejection here (database down) would be unhandled and kill the worker (SPACEAPP-HOSTS-3).
+      const listed = await input.pool.accounts().catch((error: unknown) => { input.onError?.("account list", error); return []; });
+      const accounts = listed
         .filter((account) => (account.status !== "PAUSED" || (input.includeFreePaused && account.statusReason === GATEWAY_FREE_PLAN_PAUSE_REASON))
           && account.status !== "DEACTIVATED" && !input.pool.isSignedOut(account));
       for (const account of accounts) {

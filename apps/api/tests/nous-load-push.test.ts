@@ -577,7 +577,7 @@ describe("Load push (13/11)", () => {
     for (const pane of [alex, finn]) noteOperatorPromoteLine(pane.id, "look at the load", "pane-prompt", T0 - 30 * MIN);
     noteOperatorPromoteLine(gus.id, "look at the load", "pane-prompt", T0 + 8 * MIN);
     const opus = { state: "idle", modelId: "claude-opus-5-5" };
-    const report = (paneId: string, summary: string) => ({ id: `report:${paneId}`, paneId, status: "TURN_END", source: "AUTO", summary, body: null, createdAt: iso(T0 - 20 * MIN) });
+    const report = (paneId: string, summary: string) => ({ id: `report:${paneId}`, paneId, status: "TURN_END", source: "AUTO", summary, body: null, at: iso(T0 - 20 * MIN) });
     const f = fixture([{ pane: alex, ...opus, since: iso(T0 - 20 * MIN) }, { pane: finn, ...opus, since: iso(T0 - 20 * MIN) }, { pane: gus, ...opus, since: iso(T0 + 8 * MIN) }], [], [],
       { dispatch, backlog: async () => [{ key: "upgrade:a", text: "Fix a" }, { key: "upgrade:b", text: "Fix b" }, { key: "upgrade:c", text: "Fix c" }] }, [], [],
       [report(alex.id, "Load fixed, ticket q-1 deployed."), report(finn.id, "Shall I deploy it to stable?"), report(gus.id, "Done.")]);
@@ -593,7 +593,7 @@ describe("Load push (13/11)", () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const dana = cli("pane:dana0001", "Dana"), eli = cli("pane:eli00001", "Eli");
     const opus = { state: "idle", modelId: "claude-opus-5-5", since: iso(T0 - 40 * MIN) };
-    const report = (paneId: string) => ({ id: `report:${paneId}`, paneId, status: "NEEDS_YOU", source: "AGENT", summary: "Approve the stable promote?", body: null, createdAt: iso(T0 - 40 * MIN) });
+    const report = (paneId: string) => ({ id: `report:${paneId}`, paneId, status: "NEEDS_YOU", source: "AGENT", summary: "Approve the stable promote?", body: null, at: iso(T0 - 40 * MIN) });
     const card = { id: "notif:dana", paneId: dana.id, roomId: room.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", status: "OPEN", title: "Dana needs you",
       createdAt: iso(T0 - 40 * MIN), updatedAt: iso(T0 - 40 * MIN), dismissedAt: null, resolvedAt: null, dedupeKey: null, payload: {} };
     const f = fixture([{ pane: dana, ...opus }, { pane: eli, ...opus }], [], [],

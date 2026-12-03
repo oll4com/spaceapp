@@ -151,6 +151,12 @@ export class MockServices {
         if (accepted) this.liveItems = [...this.liveItems.filter(row => row.id !== item.id), item];
         return { id: item.id, sessionId: item.sessionId, accepted };
       }) }; break;
+      case "filesUploadWithProgress": {
+        const [files, targetDir] = args as [File[], string]; const dir = this.path(targetDir);
+        return { handled: true, value: Promise.all(files.map(async file => {
+          this.files.set(this.path(`${dir}/${file.name.replaceAll("/", "_")}`), { directory: false, content: await file.text() });
+        })).then(() => ({ saved: files.length, failed: [] })) };
+      }
       case "filesUpload": {
         const form = args[0] as FormData, dir = this.path(form.get("targetDir"));
         return { handled: true, value: Promise.all(form.getAll("files").map(async file => {

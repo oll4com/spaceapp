@@ -19,6 +19,9 @@ export const NOUS_GENERAL_NOTICE_KEY = "nous:general";
 export const NOUS_PLAN_NOTICE_PREFIX = "nous:plan:";
 /** A closed pane's asks no plan carries (plan-needs-you.ts `carry`, 15/11 nous_msg:9f70dbbe); contracts `needsYou` lists it without a pane. */
 export const CLOSED_PANE_NOTICE_PREFIX = "nous:closed-pane:";
+/** Operator 3/12 («δεν θελω να κλεινει χωρις να το ξερει ο Nous»): the inbox key and line of a close Space made itself (standing-orders.ts). */
+export const spaceClosedNotice = (where: string, paneId: string, why: string): [string, string] => [`space-closed:${paneId}`,
+  `Space closed ${where} (${paneId}) ${why}; it reopens with its history (space_execute pane reopen) or with a task bound to it.`];
 const nousKey = (key: string | null) => Boolean(key?.startsWith(NOUS_PANE_NOTICE_PREFIX) || key?.startsWith(NOUS_PLAN_NOTICE_PREFIX) || key === NOUS_GENERAL_NOTICE_KEY);
 
 /** Needs you as questions (plan clipboard:5AQvaoSR-IZa): the card asks its first item's question; the operator's answer comes back to Nous. */

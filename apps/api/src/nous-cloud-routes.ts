@@ -170,8 +170,10 @@ export const NOUS_CLOUD_GOOGLE_TOKEN_PATH = "/api/nous-cloud/gateway/google/toke
 export const NOUS_CLOUD_IMAGES_PATH = "/api/nous-cloud/gateway/images/v1/generate";
 const googleTokenRequest = z.discriminatedUnion("grant_type", [z.object({ grant_type: z.literal("authorization_code"), code: z.string().min(10).max(1024) }),
   z.object({ grant_type: z.literal("refresh_token"), refresh_token: z.string().min(10).max(1024) })]);
+/** A box's central policy (nousapp.dev admin, Phase 4): its Gateway step order per turn kind (nous/nous-cloud-policy.ts reads it). */
+export const NOUS_CLOUD_POLICY_PATH = `${GATEWAY_PREFIX}/policy`;
 // The account-key route checks the provisioner's key itself.
-export const NOUS_CLOUD_GATEWAY_PATHS = [...GATEWAY_ROUTES.map(([, path]) => `${GATEWAY_PREFIX}/${path}`), `${GEMINI_PREFIX}/models/:call`, NOUS_CLOUD_GOOGLE_TOKEN_PATH, NOUS_CLOUD_IMAGES_PATH,
+export const NOUS_CLOUD_GATEWAY_PATHS = [...GATEWAY_ROUTES.map(([, path]) => `${GATEWAY_PREFIX}/${path}`), `${GEMINI_PREFIX}/models/:call`, NOUS_CLOUD_GOOGLE_TOKEN_PATH, NOUS_CLOUD_IMAGES_PATH, NOUS_CLOUD_POLICY_PATH,
   "/api/nous-cloud/accounts/:account/gateway-key"];
 const FORWARD_HEADERS = ["content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta", "user-agent"];
 export const NOUS_CLOUD_KEY_PREFIX = "Nous Cloud ";
@@ -242,6 +244,12 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
     return key?.isActive && !(key.expiresAt && Date.parse(key.expiresAt) <= Date.now()) && key.name.startsWith(NOUS_CLOUD_KEY_PREFIX) && key.allowedProviders?.length ? presented : null;
   };
   const notAKey = { type: "error", error: { type: "authentication_error", message: "Not an active Nous Cloud key of this SpaceApp." } };
+  /** A model the admin's policy leaves out (allowedModels set); "auto" is the key's own pick. Refused 403 like every Gateway refusal (relayRefusal). */
+  const outsidePolicy = async (model: unknown) => {
+    const allowed = typeof model === "string" && model !== "auto" && gateway?.service ? (await gateway.service().getSettings()).nousCloudPolicy.allowedModels : undefined;
+    return Boolean(allowed?.length && !allowed.includes(model as string));
+  };
+  const notInPolicy = { type: "error", error: { type: "permission_error", message: "This model is not in the Nous Cloud policy." } };
   const aborter = (reply: FastifyReply) => {
     const abort = new AbortController();
     reply.raw.on("close", () => { if (!reply.raw.writableFinished) abort.abort(); });
@@ -252,6 +260,7 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
     app.route({ method, url: `${GATEWAY_PREFIX}/${path}`, ...options.routeOptions, bodyLimit: 32 * 1024 * 1024, compress: false, handler: async (request, reply) => {
       const presented = await nousCloudKey(readPresentedApiKey(request.headers));
       if (!presented) return reply.code(401).send(notAKey);
+      if (await outsidePolicy((request.body as { model?: unknown } | null)?.model)) return reply.code(403).send(notInPolicy);
       const abort = aborter(reply);
       const headers = Object.fromEntries(FORWARD_HEADERS.flatMap((name) => typeof request.headers[name] === "string" ? [[name, request.headers[name] as string]] : []));
       // A 1.2.5 box asks Chat Completions auto; Claude first (operator 29/11), the key's Chat auto when Claude does not take it.
@@ -283,6 +292,7 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
     const call = GEMINI_CALL.exec(String((request.params as { call?: string }).call ?? ""));
     if (!call) return reply.code(404).send({ error: { code: 404, message: "Unknown Gemini call.", status: "NOT_FOUND" } });
     const [, asked, verb] = call as unknown as [string, string, string];
+    if (await outsidePolicy(asked)) return reply.code(403).send({ error: { code: 403, message: notInPolicy.error.message, status: "PERMISSION_DENIED" } });
     const stream = verb === "streamGenerateContent";
     const signal = aborter(reply).signal;
     const models = nousCloudGeminiModels(asked);
@@ -303,6 +313,10 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
     if (!answer.ok || !answer.body) return reply.send(answer.body ? Readable.fromWeb(answer.body as import("node:stream/web").ReadableStream) : "");
     if (!stream) return reply.send(unwrapCodeAssist(await answer.json()));
     return reply.send(Readable.fromWeb(unwrapCodeAssistSse(answer.body) as import("node:stream/web").ReadableStream));
+  });
+  if (gateway?.service) app.get(NOUS_CLOUD_POLICY_PATH, options.routeOptions, async (request, reply) => {
+    if (!await nousCloudKey(readPresentedApiKey(request.headers))) return reply.code(401).send(notAKey);
+    return { policy: (await gateway.service!().getSettings()).nousCloudPolicy };
   });
   // Direct image editing/generation for Nous Cloud boxes (plan clipboard:GtELBRIS29fa): checked against the box's active key, forwarded to Gateway /images/v1/generate.
   if (gateway) app.post(NOUS_CLOUD_IMAGES_PATH, { ...options.routeOptions, bodyLimit: 48 * 1024 * 1024 }, async (request, reply) => {

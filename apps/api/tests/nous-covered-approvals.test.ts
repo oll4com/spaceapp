@@ -113,6 +113,16 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(await f.needsYou()).toEqual([card.id]);
   });
 
+  it("never holds an example.invalid customer reply for Nous: it is the operator's Needs you card (operator 3/12, mailrev:dkRjZDkFA39c)", async () => {
+    const f = fixture();
+    const card = await f.review({ source: "MAIL_COPILOT", title: "Review a reply to order #160372", dedupeKey: "mail-copilot:review:mailrev:dkRjZDkFA39c",
+      link: { target: "review:mailrev:dkRjZDkFA39c" }, payload: { reviewId: "mailrev:dkRjZDkFA39c", operatorReads: "example.invalid" } });
+    expect(isNousApproval(card)).toBe(false);
+    await f.sweep();
+    expect((await f.service.get(owner, card.id))?.payload.heldForNous).toBeUndefined();
+    expect(await f.needsYou()).toEqual([card.id]);
+  });
+
   it("holds a Mail campaign's review for Nous too, and never a Security review or an URGENT card", async () => {
     const f = fixture();
     const campaign = await f.review({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW", title: "Mail campaign \"oll4 support\" waits for approval", dedupeKey: "mail-campaign:review:mcamp:abcdefgh",

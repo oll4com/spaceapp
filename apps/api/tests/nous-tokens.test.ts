@@ -648,6 +648,18 @@ describe("Antigravity pool with unsampled accounts (22/11)", () => {
     expect(rooms.find((room) => room.key === "gemini")!.nowLeft).toBeGreaterThan(10);
   });
 
+  it("counts only paid accounts in the Gemini pool: free accounts' room cannot serve Neon (3/12 Gateway 503 'no account can serve')", async () => {
+    const { handoverTarget, noRoomPools, quotaPool } = await import("../src/nous/quota-handover.js");
+    const w = (usedPercent: number, resetAt: string | null, windowMinutes: number) => ({ usedPercent, resetAt, windowMinutes });
+    const agy = (id: string, planType: string, week: number) => account(id, 0, { provider: "ANTIGRAVITY", planType,
+      quotaGroups: [{ key: "gemini", primaryWindow: w(0, reset, 300), secondaryWindow: w(week, weeklyReset, 10080) }] });
+    const rooms = nousProviderRooms([agy("paid-a", "google-ai-pro", 100), agy("paid-b", "google-ai-pro", 100), agy("free-a", "free", 0), agy("free-b", "free", 0)], null, now);
+    expect(rooms.find((room) => room.key === "gemini")).toMatchObject({ accounts: 2, nowLeft: 0 });
+    // space_close_pane with moved closes Antigravity panes, and the hand-out passes them by.
+    expect(noRoomPools(rooms).map((room) => room.key)).toContain(quotaPool("cli:gemini", "gemini-3.8-flash"));
+    expect(handoverTarget([{ key: "claude", name: "Claude Max", provider: "claude", accounts: 1, nowLeft: 60, atReset: null, pace: null, points: null }, ...rooms], false)?.pool).toBe("claude");
+  });
+
   it("calls a pool whose accounts were never sampled quota unknown, never use now, and judges Argon by its own group", async () => {
     const { noRoomPools, quotaPool } = await import("../src/nous/quota-handover.js");
     const w = (usedPercent: number, resetAt: string | null, windowMinutes: number) => ({ usedPercent, resetAt, windowMinutes });

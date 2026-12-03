@@ -36,3 +36,8 @@
 .dz-swatch { width: 20px; height: 20px; border: 1px solid var(--jc-border); border-radius: 50%; }
 .dz-kit-form input[type="color"] { width: 100%; min-height: 32px; padding: 2px; }
 @media (prefers-reduced-motion: reduce) { .dz-pane .dz-thumb { transition: none; } }
+
+/* The whiteboard tab (Excalidraw): a bar above a canvas that fills the rail. */
+.dz-whiteboard { display: flex; flex-direction: column; gap: 0.5rem; height: 100%; min-height: 24rem; }
+.dz-whiteboard-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.78rem; }
+.dz-whiteboard-canvas { position: relative; flex: 1; min-height: 20rem; border-radius: 8px; overflow: hidden; }

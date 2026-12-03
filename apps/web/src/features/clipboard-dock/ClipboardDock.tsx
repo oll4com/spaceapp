@@ -14,7 +14,7 @@ import {
   Trash2,
   X
 } from "../ui-theme/app-icons.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ClipboardItem, ClipboardSource, PlanStep } from "@space/contracts";
 import { clipboardTextMaxCharacters, planIsParked, planShownStatus } from "@space/contracts";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
@@ -50,6 +50,8 @@ import {
   useDockConfirm,
   useDockFullscreen
 } from "../dock-kit/DockKit.js";
+
+const RichNoteEditor = lazy(() => import("./RichNoteEditor.js"));
 
 let cachedClipboardItems: ClipboardItem[] | null = null;
 let cachedClipboardTotal = 0;
@@ -154,6 +156,7 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
   const [isFullscreen, setIsFullscreen] = useDockFullscreen();
   const [isAdding, setIsAdding] = useState(false);
   const [manualText, setManualText] = useState("");
+  const [richNote, setRichNote] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const noteCharacters = clipboardCharacterCount(manualText);
   const noteTooLong = noteCharacters > clipboardTextMaxCharacters;
@@ -371,12 +374,19 @@ export function ClipboardDock({ canInsert, activePaneLabel, onInsert, onOpenStic
 
         {isAdding ? (
           <div className="dock-kit-editor">
-            <textarea className="dock-kit-field" autoFocus aria-label="Manual clipboard note" placeholder="Write a note…" value={manualText}
-              onChange={(event) => setManualText(event.currentTarget.value)} maxLength={clipboardTextMaxCharacters + 1} />
+            {richNote ? (
+              <Suspense fallback={<DockState kind="loading" title="Loading the editor…" />}>
+                <RichNoteEditor label="Manual clipboard note" value={manualText} onChange={setManualText} />
+              </Suspense>
+            ) : (
+              <textarea className="dock-kit-field" autoFocus aria-label="Manual clipboard note" placeholder="Write a note…" value={manualText}
+                onChange={(event) => setManualText(event.currentTarget.value)} maxLength={clipboardTextMaxCharacters + 1} />
+            )}
             <div className="dock-kit-editor-footer">
               <span className={`dock-kit-counter${noteTooLong ? " is-over" : ""}`}>
                 {noteCharacters.toLocaleString()} / {clipboardTextMaxCharacters.toLocaleString()}
               </span>
+              <DockButton tone="ghost" aria-pressed={richNote} onClick={() => setRichNote(!richNote)} title="Format the note as you type; it is saved as Markdown">Rich text</DockButton>
               <DockButton tone="ghost" onClick={closeEditor} aria-label="Cancel note">Cancel</DockButton>
               <DockButton tone="primary" onClick={() => void saveManualNote()} disabled={!manualText.trim() || noteTooLong}
                 aria-label="Save note">Save</DockButton>

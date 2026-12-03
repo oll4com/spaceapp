@@ -19,6 +19,7 @@ import { renderNousWorld } from "../src/nous/digest.js";
 import { inNeedsYouClaim, waitsOnOperatorClaim } from "../src/nous/pane-watch.js";
 import { boxAnswer, boxDialogue, createNousService, NOUS_CLOUD_DIALOGUE_CHARS, nousHistory, NOUS_OVERVIEW_REUSE_MS, NOUS_PERSONA, NousUnavailableError, cardPromiseClaim, unprovenClaim, claimTopicWords, mailSentClaim, operatorMessagesToAnswer, paneToldClaim, operatorRefusal, riskLineSentence, heldStepSentence, knownFaultSentence, spaceRefusalSentence, fileContentClaim, noNewWorkSentence, downClaim, serverBlockedClaim, fixedClaim, closedPanesSentence, closesCover, reissueClaim, reportPromiseSentence, workClaimSentence, paneModelClaim, listingSpecClaim, deviceReadyClaim, renderDone, renderOperatorMessages, toolSubjects, withoutEchoes, type NousRunner, type NousServiceDeps } from "../src/nous/service.js";
 import { itemActed, NOUS_ITEM_HOLDS, type NousTurnAct, type NousTurnItem } from "../src/nous/turn-items.js";
+import { LEFT_ITEMS_TTL_MS } from "../src/nous/left-items.js";
 import { heldReviewItem } from "../src/nous/copilot-questions.js";
 import { createNousTools, nousControlRisk, nousToolDefinitions, paneIdIn, pendingNousBriefOf, timedFocusSentence, timedPromoteSentence, type CopilotBriefEvent, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
 import { NOUS_SAVE_RETRY_TEXT } from "../src/nous/save-request.js";
@@ -2210,6 +2211,8 @@ describe("Nous's turns", () => {
     await browser.service.send(owner, "Καλημέρα");
     await vi.waitFor(() => expect(browser.requests).toHaveLength(1));
     expect(browser.requests[0]!.system).toBe(`${NOUS_CLOUD_PERSONA}\n${NOUS_CLOUD_BROWSER}`);
+    // fast.17 lab 3/12: a site whose read gets a bot check (example.invalid, Cloudflare 403) goes to a pane, never "cannot be opened".
+    expect(NOUS_CLOUD_BROWSER).toMatch(/refuses \(a bot or security check, HTTP 403\) goes to a pane[\s\S]*never tell them a site cannot be opened before a pane tried/);
     await browser.service.idle(owner);
     const stable = serviceFixture([], { settings: async () => nousSettingsSchema.parse({ enabled: true }) });
     await stable.service.send(owner, "Καλημέρα");
@@ -2661,6 +2664,29 @@ describe("Nous's turns", () => {
         await vi.advanceTimersByTimeAsync(90_000);
         expect(f.requests).toHaveLength(2 + NOUS_ITEM_HOLDS);
         expect(f.requests.at(-1)!.prompt).toContain("step 3 can run now");
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("step log 3/12 (7 restarts brought every left item back): a left item stays left across an API restart for 24 h, then comes back once", async () => {
+      vi.useFakeTimers();
+      try {
+        const line = "Program futo-microgrant is due: move it (space_programs upsert or add_mail naming it, or its step sent to a pane naming it).";
+        const push = (f: ReturnType<typeof serviceFixture>) => f.service.notice(owner, "program-due", line, undefined, { items: [{ key: "program:futo-microgrant", kind: "PLAN", always: true, line }] });
+        const first = serviceFixture([nothing, nothing, nothing], { limits: { inboxDebounceMs: 60_000 } });
+        await push(first);
+        await vi.advanceTimersByTimeAsync(4 * 60_000);
+        expect(first.requests).toHaveLength(1 + NOUS_ITEM_HOLDS);
+        // A new service on the same store is the API after a restart: the same unchanged push runs no turn.
+        const restarted = serviceFixture([nothing, nothing, nothing], { limits: { inboxDebounceMs: 60_000 }, repository: first.repository });
+        await push(restarted);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(restarted.requests).toHaveLength(0);
+        // Past 24 h it is raised again with its holds.
+        await vi.advanceTimersByTimeAsync(LEFT_ITEMS_TTL_MS);
+        const nextDay = serviceFixture([nothing, nothing, nothing], { limits: { inboxDebounceMs: 60_000 }, repository: first.repository });
+        await push(nextDay);
+        await vi.advanceTimersByTimeAsync(4 * 60_000);
+        expect(nextDay.requests).toHaveLength(1 + NOUS_ITEM_HOLDS);
       } finally { vi.useRealTimers(); }
     });
 

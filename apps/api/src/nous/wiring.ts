@@ -50,6 +50,7 @@ import { createWaitLineGate } from "./wait-lines.js";
 import { predictionAccuracy } from "./predictions.js";
 import { browserCensus } from "../browser-census-routes.js";
 import type { NousOpsDeps } from "./ops-views.js";
+import { LEFT_ITEMS_NOTE } from "./left-items.js";
 import { NOUS_TOKEN_NOTE_PREFIX, nousLosingWeeks, type NousLostRow } from "./lost-tokens.js";
 import { createNousTokenMonitor, type NousHeldMode, type NousProviderRoom, nousIdlePools, nousPoolUtilization, nousProviderRooms, nousProviderRoomText, nousTokenModel, poolBackAt, readNousTokens, renderNousTokens, renderNousTokenSummary } from "./tokens.js";
 import type { VaultModule } from "../vault/wiring.js";
@@ -78,6 +79,7 @@ import { controlQuotaHandovers, createQuotaHandover, HANDOVER_TURN, handoverCove
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost } from "../cli-auth-transfer.js";
 import { afterRunningInstall, nousCloudGatewaySteps, withModelNote } from "./nous-cloud-turn.js";
+import { nousCloudPolicyReader } from "./nous-cloud-policy.js";
 import { NOUS_CLOUD_NO_MODEL } from "./nous-cloud-operator.js";
 import { CHESS_MOVE_SOCKET, createWorkerCliMoveRunner, startWorkerCallSpan, workerCallSpans } from "../chess/chess-cli.js";
 import { NOUS_MCP_PATH, postToWorkerWhenUp, registerNousMcpRoute, signNousToken } from "./mcp.js";
@@ -88,7 +90,7 @@ import { createStuckPanes } from "./stuck-panes.js";
 import { createHostSwap, createServerLoad, paneRootsFrom, renderServerLoad, type HostSwapReader, type NousLoadState, type ServerLoadDeps } from "./server-load.js";
 import { createHeldDispatch, heldModelRunning, type HeldModel } from "./held-dispatch.js";
 import { createNousMailContext } from "./mail-context.js";
-import { stableQueueIdle, TEST_RESOURCE_CREATED } from "./allowances.js";
+import { OPERATOR_READS_ACCOUNT_HELD, operatorReadsAccount, stableQueueIdle, TEST_RESOURCE_CREATED } from "./allowances.js";
 import { overtakenEvidence, type OvertakenFacts } from "./overtaken.js";
 import { mirrorLedger, syncRailLedger } from "./rail-ledger.js";
 import { onModelUnavailable } from "../model-unavailable.js";
@@ -434,7 +436,8 @@ export function nousTurnBackend(options: Pick<NousWiringOptions, "runner" | "con
     const attempts: Array<{ label: string | null; run: (step: AbortSignal) => Promise<NousRunResult> }> = [
       // The runner already named the picked Claude model.
       ...(await claudeReady() ? [{ label: null, run: (step: AbortSignal) => afterRunningInstall(() => host.claudeAgentTools({ ...tools, system: withModelNote(tools.system, body.model), model: body.model, effort: body.effort, fallbackModel: body.fallbackModel ?? null }, step, onText), step) }] : []),
-      ...(gateway ? nousCloudGatewaySteps(gateway, host.openCodeAgentTools, tools, onText, body.caller === "nous-operator") : [])
+      ...(gateway ? nousCloudGatewaySteps(gateway, host.openCodeAgentTools, tools, onText, body.caller === "nous-operator",
+        await nousCloudPolicyReader.routes(gateway, body.caller === "nous-operator")) : [])
     ];
     let last: unknown = null;
     let shown = false;
@@ -636,7 +639,7 @@ export function helperRunner(options: NousWiringOptions, backend: ReturnType<typ
 export interface NousWiring {
   service: NousService; /** The owner's notes (mail-triggers.ts reads the mail rules). */ notes(owner: string): Promise<NousNote[]>;
   /** Workspace files named in Space's texts, filed in Agent Files (nous_msg:8e7e6c25). */
-  fileMentions: FileMentions;
+  fileMentions: FileMentions; /** The program registry: Mail Copilot sends from the address each program was applied with. */ programs: { list(owner: string): Promise<import("@space/contracts").NousProgram[]> };
   /** On, autonomous here, and its model working. */
   active(owner: string): Promise<boolean>;
   /** Ask Last step 7: new copilot questions wait for Nous (its switch, Nous on, its model working). */
@@ -1494,7 +1497,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     })) : []);
     const notDone = notDonePage?.counts.NOT_DONE ?? 0;
     const requestsWaiting = renderRequestsWaiting(waits.requests, waits, waits.now, notDone);
-    const worldSections = renderNousWorldSections({ rooms: samples, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE),
+    const worldSections = renderNousWorldSections({ rooms: samples, notifications, plans, tasks: [...running, ...open], trains, decisions, query, notes: notes.filter((note) => !archived.has(note.key) && !note.key.startsWith(REQUEST_DONE_NOTE_PREFIX) && !note.key.startsWith(NOUS_TOKEN_NOTE_PREFIX) && note.key !== NOUS_SCORE_RESET_NOTE && note.key !== LEFT_ITEMS_NOTE),
       notesMatchedOnly: reason === "INBOX" || reason === "STANDING" || reason === "DECISION" || reason === "HEARTBEAT", notesByReference: reason === "INBOX",
       now: new Date().toISOString(), server, utilization: [utilization ? renderNousUtilization(utilization, tokenState ? quotaLimit(nousProviderRooms(tokenState.accounts, tokenState.api ?? null, Date.now())) : null) : null, scoreText(owner), score.leversText(owner), marketing?.line(owner),
         tokenUsageLine].filter(Boolean).join("\n") || null, held: heldLine, operatorFacts, goals: goalsText, requestsWaiting,
@@ -1624,6 +1627,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       case "MAIL:REVIEW": {
         const mailPane = pane ?? (await ownerPanes(owner, "MAIL_COPILOT"))[0];
         if (!mail || !mailPane) throw new Error("No Mail Copilot pane is open.");
+        if (/^Approved by /.test(decision.answer ?? "") && /^(?:approve|edit)$/i.test(action.decision) && operatorReadsAccount(await mail.reviewSenders(owner, action.itemId))) throw new Error(OPERATOR_READS_ACCOUNT_HELD);
         await mail.decideReview(owner, mailPane, mailCopilotReviewDecideSchema.parse({ reviewId: action.itemId, decision: action.decision, ...(action.text ? { text: action.text } : {}), ...note }), by);
         break;
       }
@@ -2332,7 +2336,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     requestActed: (owner, keys) => requestDone.acted(owner, keys),
     requestsNamed: (owner, requests, replyTo) => requestDone.named(owner, requests, replyTo),
     // shortcut: only Mail reviews have requiresReview memories (Marketing, Freelance and Job pass no review flag yet); add theirs when they do.
-    reviewRequiredBy: async (owner, action) => action.copilot === "MAIL" && options.copilots.mail ? options.copilots.mail.reviewRequiredBy(owner, action.itemId) : null,
+    reviewRequiredBy: async (owner, action) => action.copilot === "MAIL" && options.copilots.mail ? options.copilots.mail.reviewRequiredBy(owner, action.itemId) : null, reviewSenders: async (owner, action) => action.copilot === "MAIL" && options.copilots.mail ? options.copilots.mail.reviewSenders(owner, action.itemId) : [],
     reviewUnsendable: async (owner, action, mail = options.copilots.mail) => !mail ? null : action.type === "MAIL_SEND" ? mail.draftUnsendable(owner, action.mail) : action.copilot === "MAIL" ? mail.reviewUnsendable(owner, action.itemId) : null,
     planTitle: async (owner, id) => { const plan = await store.getClipboardItem(owner, id); return plan ? planTitleOf(plan) : null; },
     selectModel: pickModel,
@@ -3330,7 +3334,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   });
   return {
     service, notes: (owner) => repository.listNotes(owner),
-    fileMentions,
+    fileMentions, programs,
     providerRooms: async (owner) => { const state = await tokens(owner); return nousProviderRooms(state.accounts, state.api ?? null, Date.now()); },
     attachmentPath: async (request, id) => (await attachments.file(await nousOwner(options, request), id)).path,
     holdPanePrompt: async (pane, text, keepRelease) => {

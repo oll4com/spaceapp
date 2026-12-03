@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { resolveDesignFormat, type DesignAsset, type DesignAssetMadeBy, type VideoAsset } from "@space/contracts";
 import { api, type ArtifactMetadataPayload } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { X } from "../ui-theme/app-icons.js";
+import { usePhoneWidth } from "./use-phone-width.js";
 import "./file-info.css";
+
+const FileInfoSheet = lazy(() => import("./FileInfoSheet.js"));
 
 // The Details dialog of Agent Files and the Design pane (operator request 2026-10-19): what a file shows, who made it, its
 // measured size and the metadata it carries inside (a design PNG's `spaceapp:design`). A Design pane passes the asset
@@ -37,6 +40,7 @@ function bytesText(bytes: number): string {
 export function FileInfoDialog({ artifactId, filename, asset, onClose }: FileInfoDialogProps) {
   const [data, setData] = useState<ArtifactMetadataPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const phone = usePhoneWidth();
   useEffect(() => {
     let live = true;
     setData(null);
@@ -45,10 +49,11 @@ export function FileInfoDialog({ artifactId, filename, asset, onClose }: FileInf
     return () => { live = false; };
   }, [artifactId]);
   useEffect(() => {
+    if (phone) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, phone]);
 
   const design = data?.design ?? null;
   const designAsset = asset && "engine" in asset ? asset : null;
@@ -83,6 +88,17 @@ export function FileInfoDialog({ artifactId, filename, asset, onClose }: FileInf
     ] : [])
   ];
 
+  const facts = (
+    <>
+      <dl className="file-info-facts">
+        {rows.map(([name, value]) => <div className="file-info-fact" key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+      </dl>
+      {!data && !error ? <p className="file-info-note" role="status">Reading the file…</p> : null}
+      {error ? <p className="file-info-note" role="alert">The file details could not be read: {error}</p> : null}
+    </>
+  );
+  if (phone) return <Suspense fallback={null}><FileInfoSheet filename={filename} onClose={onClose}>{facts}</FileInfoSheet></Suspense>;
+
   return (
     <div className="attachment-modal file-info-modal" role="dialog" aria-modal="true" aria-label={`Details of ${filename}`} onClick={onClose}>
       <div className="attachment-modal-body file-info-body" onClick={(event) => event.stopPropagation()}>
@@ -90,11 +106,7 @@ export function FileInfoDialog({ artifactId, filename, asset, onClose }: FileInf
           <strong className="file-info-title" title={filename}>{filename}</strong>
           <button type="button" className="file-info-close" aria-label="Close details" title="Close details" autoFocus onClick={onClose}><X aria-hidden="true" /></button>
         </div>
-        <dl className="file-info-facts">
-          {rows.map(([name, value]) => <div className="file-info-fact" key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
-        </dl>
-        {!data && !error ? <p className="file-info-note" role="status">Reading the file…</p> : null}
-        {error ? <p className="file-info-note" role="alert">The file details could not be read: {error}</p> : null}
+        {facts}
       </div>
     </div>
   );

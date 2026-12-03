@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useForm } from "react-hook-form";
 import { api, SpaceApiError } from "../../api.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 import { InfoTip } from "../ui-controls/InfoTip.js";
@@ -30,8 +31,9 @@ export function LoginPasswordSettingsCard({ googleAuthEnabled = true }: { google
   const language = useUiLanguage();
   const t = (text: string) => uiText(language, text);
   const about = (label: string) => uiText(language, "About {label}", { label: t(label) });
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
+  // React Hook Form (plan clipboard:uY7PO19Wt0Ke) holds the two fields; the checks and messages stay in save().
+  const { register, handleSubmit, reset, watch } = useForm<{ next: string; confirm: string }>({ defaultValues: { next: "", confirm: "" } });
+  const [next, confirm] = watch(["next", "confirm"]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -50,7 +52,7 @@ export function LoginPasswordSettingsCard({ googleAuthEnabled = true }: { google
   }, [until]);
   const steppedUp = until > now;
 
-  async function save() {
+  async function save({ next, confirm }: { next: string; confirm: string }) {
     setError(null);
     setDone(false);
     if (next.length < 12) return setError(t("The new password needs at least 12 characters."));
@@ -58,7 +60,7 @@ export function LoginPasswordSettingsCard({ googleAuthEnabled = true }: { google
     setBusy(true);
     try {
       await api.changePassword(next);
-      setNext(""); setConfirm("");
+      reset();
       setDone(true);
       void readStatus();
     } catch (cause) {
@@ -73,14 +75,14 @@ export function LoginPasswordSettingsCard({ googleAuthEnabled = true }: { google
   }
 
   return <section className="agent-settings-card settings-flat-card" aria-label={t("Login password")}>
-    {steppedUp ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    {steppedUp ? <form onSubmit={handleSubmit(save)}>
       <div className="settings-flat-row" style={WRAP}>
         <p className="settings-flat-row-copy" role="status" style={{ flex: "1 1 100%", margin: 0 }}><small>{uiText(language, "Confirmed it is you until {time}. Choose the new password.", { time: new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })}</small></p>
         <label className="settings-flat-row-copy" style={{ flex: "1 1 100%" }}><small>{t("New password")}</small>
           <InfoTip text={t("At least 12 characters. Saving it signs out your other sessions.")} label={about("New password")} />
-          <input type="password" name="new-password" autoComplete="new-password" aria-label={t("New password")} minLength={12} maxLength={500} required value={next} onChange={(event) => setNext(event.target.value)} /></label>
+          <input type="password" autoComplete="new-password" aria-label={t("New password")} minLength={12} maxLength={500} required {...register("next")} /></label>
         <label className="settings-flat-row-copy" style={{ flex: "1 1 100%" }}><small>{t("Confirm new password")}</small>
-          <input type="password" name="confirm-password" autoComplete="new-password" aria-label={t("Confirm new password")} minLength={12} maxLength={500} required value={confirm} onChange={(event) => setConfirm(event.target.value)} /></label>
+          <input type="password" autoComplete="new-password" aria-label={t("Confirm new password")} minLength={12} maxLength={500} required {...register("confirm")} /></label>
       </div>
       <div className="settings-flat-actions">
         <button type="submit" className="settings-flat-button" disabled={busy || !next || !confirm}>{t("Save password")}</button>

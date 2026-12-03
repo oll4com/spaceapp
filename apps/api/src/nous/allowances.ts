@@ -1,5 +1,7 @@
 import { NOUS_RESTART_HOLD_LINE, NOUS_SEND_HOLD_LINE, type NousDecision, type NousTestTarget } from "@space/contracts";
 import type { ReleaseTrain } from "../release-trains.js";
+import { operatorReadsAccount } from "../mail-copilot/operator-reads.js";
+export { operatorReadsAccount, OPERATOR_READS_ACCOUNT_HELD, OPERATOR_READS_ACCOUNT_REASON } from "../mail-copilot/operator-reads.js";
 
 /**
  * "May send to third parties" (`nous.maySend`, operator DIRECTION decision 2026-10-28; operator 31/10 16:07 BKK «Βγάλε όλα τα όρια!!
@@ -65,11 +67,14 @@ const FUNDING_PLAN = /\b(?:fund(?:ing|s|rais\w*)?|credits?|grants?|startup progr
 // 23/11 Banggood e9aea0da ("Affiliate, όχι χρηματοδότηση", "not funding/investor"): Nous's own denial names no funding, so a negated word is dropped first.
 const NOT_FUNDING = new RegExp(`(?:\\b(?:not|no|non)\\b-?|(?<!\\p{L})(?:όχι|ούτε)(?!\\p{L}))\\s*(?:${FUNDING_PLAN.source})\\p{L}*(?:\\/[\\p{L}-]+)*`, "giu");
 const REVIEW_BACK = /^(?:reject|decline|revise|cancel|complete)$/i;
-export function operatorReadsFirst(decision: Decision & { title?: string; body?: string }, planTitle?: string | null): boolean {
+/** `reviewSenders`: the mailbox and From the review's record names (never Nous's wording); undefined when it is no Mail review. */
+export function operatorReadsFirst(decision: Decision & { title?: string; body?: string }, planTitle?: string | null, reviewSenders?: string[]): boolean {
+  if (decision.refs.operatorReadsFirst === true) return true;
   const mailReview = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL";
   if (decision.category !== "EXTERNAL" && !mailReview) return false;
   if (decision.action?.type === "COPILOT" && (decision.action.item === "REVIEW" || decision.action.item === "CAMPAIGN") && REVIEW_BACK.test(decision.action.decision)) return false;
-  return READ_FIRST_KINDS.has(decision.refs.sendKind ?? "")
+  return (mailReview && operatorReadsAccount(reviewSenders ?? []))
+    || READ_FIRST_KINDS.has(decision.refs.sendKind ?? "")
     || Boolean(planTitle && FUNDING_PLAN.test(planTitle))
     || Boolean(decision.title && FUNDING_PLAN.test(decision.title))
     || (mailReview && FUNDING_PLAN.test([decision.body, sendActionText(decision.action)].filter(Boolean).join("\n").replace(NOT_FUNDING, "")));

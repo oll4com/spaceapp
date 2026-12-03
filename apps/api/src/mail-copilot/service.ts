@@ -19,12 +19,15 @@ import type { MailCopilotKickoff } from "./kickoff.js";
 import { EMPTY_PROMPT_WHY } from "../copilot-brief-watch.js";
 import { buildMime, header, parseParticipants, parsePayload, type MimeAttachment } from "./gmail-mime.js";
 import { sanitizeMailHtml } from "./html-sanitizer.js";
+import { counterparts, historyEvidence, programEvidence, resolveSender, signinEvidence, SHARED_MAIL_DOMAIN } from "./sender-resolution.js";
 import { decodeEntities } from "../job-apply/gmail-mailbox.js";
 import { linksMissingFromText } from "../mail-html-text.js";
 import { mailCopilotNoticeKey } from "./notify.js";
 import { offeredStep } from "../nous/offered-step.js";
+import { needsPaymentCheck, PAYMENT_CHECK_MISSING, paymentLine, shopMailForOperator, type PaymentCheck } from "../olla-shop.js";
+import { operatorReadsAccount } from "./operator-reads.js";
 import { RESET_ASK, resetRefusal } from "../signin-readback.js";
-import type { SiteSignin } from "@space/contracts";
+import type { NousProgram, SiteSignin } from "@space/contracts";
 
 /** The owner's Google connector: every account allowed for Space and an access token per capability. */
 export interface MailCopilotGoogleAccess {
@@ -41,6 +44,8 @@ export interface MailCopilotServiceOptions {
   google(): MailCopilotGoogleAccess | null;
   /** The stored sign-in record of a site (domain): a support mail about the password of a site whose sign-in works is refused (nous_msg:fe72e061). */
   siteSignin?(owner: string, domain: string): Promise<SiteSignin | null>;
+  /** Nous's program registry: the address each program was applied with is the From for that counterpart (operator 3/12, nous_msg:b8dd0b77). */
+  programs?(owner: string): Promise<NousProgram[]>;
   gmailFetch?: typeof fetch;
   /** Open tracking (mail-campaigns/open-tracking.ts): one recipient's tracked HTML part; null when tracking is off on this instance. */
   track?(owner: string, input: { recipient: string; recipientName: string; subject: string; text: string; from?: string }): Promise<string> | null;
@@ -79,8 +84,6 @@ const bouncedFor = (events: MailCopilotEvent[], sentTo: string[]) => events.some
   const named = addressesIn(event.payload.snippet).filter((address) => !/^(mailer-daemon|postmaster)@/.test(address));
   return !named.length || named.some((address) => sentTo.includes(address));
 });
-// shortcut: a short list of shared mail providers, whose domain says nothing about the recipient; add one when a decision's recipient is on another.
-const SHARED_MAIL_DOMAIN = /@(gmail|googlemail|yahoo|outlook|hotmail|live|msn|icloud|me|aol|proton|protonmail|pm|gmx|yandex|zoho|mail)\.[a-z.]+$/;
 /** Rule 12/11 (Space memory 966252e2): a credits or startup-program mail is the operator's to read and goes from a company address, never drafted by the copilot from a shared one. */
 const PROGRAM_MAIL = /\b(?:startup|start-up|accelerator|incubator|affiliate|partner|inception|open[- ]source|founders?)\s+(?:program(?:me)?s?|application)\b|\bfor startups\b|\b(?:free|api|cloud|gpu|compute|startup)\s+credits?\b|\bcredits?\s+(?:program|grant|tier)\b/i;
 /** Operator rule mailmem:SLvZ9IZgCRc4 (12/11): funding, program, credits, grant and investor mail always gets a draft and the operator's review. */
@@ -391,6 +394,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
 
   /** The rule memory that requires the operator to read this review (`reviewRequiringMemories`), or null. */
   async function requiredMemory(owner: string, draft: MailComposeInput | undefined, message: string, account: string | null | undefined, reasoning?: string | null) {
+    // Operator 3/12 nous_msg:ce8cce07: example.invalid customer and order/payment mail is the operator's card, never held for Nous nor sent by maySend.
+    const shop = shopMailForOperator(draft);
+    if (shop) return { id: "olla-shop", text: shop };
     const address = draft?.to[0] ? senderAddress(draft.to[0]).toLowerCase() : undefined;
     // 22/11 (lessons-1121-investor-review-autosent, mailrev:nH4I_tSo5hnu): include draft body and reasoning so funding/investor rules match.
     const item = [draft?.subject, message.replace(/^Review: /, ""), draft?.text, reasoning].filter(Boolean).join(" ");
@@ -416,13 +422,13 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     const inPane = new Set(paneAccountEmails(pane, accounts));
     return accounts.map((account) => ({ ...account, inPane: inPane.has(account.email) }));
   }
-  async function clientFor(owner: string, email: string, capability: ConnectorCapability = "MAIL_READ"): Promise<GmailClient> {
+  async function clientFor(owner: string, email: string, capability: ConnectorCapability = "MAIL_READ", foreground = false): Promise<GmailClient> {
     const google = options.google();
     if (!google?.googleConfigured) throw new SpaceConflictError("Google access is unavailable on this server.");
     const token = await google.googleAccessToken(owner, email, capability).catch(() => {
       throw new SpaceConflictError(`${email} has not allowed ${capability === "MAIL_ORGANIZE" ? "full Gmail access" : "reading its Gmail"} for Space. Allow it in Setup → Accounts.`);
     });
-    return createGmailClient({ accessToken: token, fetchImpl: options.gmailFetch });
+    return createGmailClient({ accessToken: token, fetchImpl: options.gmailFetch, account: email, foreground });
   }
   /** The connector that answers invitations for `email`; names the re-consent when the account never allowed Google Calendar (12/11). */
   async function calendarAccess(owner: string, email: string) {
@@ -709,10 +715,44 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         answered = other ? headersOf(await client.message(String(other.id), "metadata").catch((error) => { throw gmailError(input.account, error); })) : undefined;
       }
     }
+    const known = await establishedSender(owner, input, threadId ?? undefined);
+    if (known.from || known.candidates.length) {
+      const alias = known.from === input.account.toLowerCase() ? { email: known.from, name: "" } : (await client.sendAs().catch(() => [])).find((entry) => entry.email === known.from);
+      const sender = alias ? { from: alias.email, ...(alias.name ? { fromName: alias.name } : {}) } : (await senderFor(client, input.account, answered, ourFrom)).sender;
+      return { sender, reason: known.reason, unsendable: alias ? null : known.from
+        ? { why: `${known.from} is the address this counterpart knows us by (${known.reason}), and ${input.account} cannot send as it.`, remedy: `add ${known.from} under Gmail's "Send mail as" for ${input.account}, or send from ${known.from}'s own account.` }
+        : { why: `${known.reason} The From is not clear.`, remedy: `the operator says which of ${known.candidates.join(", ")} this counterpart knows us by, and the program's account is corrected to it.` } };
+    }
     const { sender, unsendable } = await senderFor(client, input.account, answered, ourFrom);
-    return { sender, unsendable: unsendable ? {
+    return { sender, reason: null, unsendable: unsendable ? {
       why: `This thread was written ${ourFrom ? "from" : "to"} ${unsendable}, which ${input.account} cannot send as; sending from ${sender.from} would break the rule to send only from corporate addresses.`,
       remedy: `add ${unsendable} under Gmail's "Send mail as" for ${input.account}, or send from ${unsendable}'s own route.` } : null };
+  }
+  /** An earlier review of this very mail (account, thread, answered message, recipients, subject, text) still open or sent; a rejected one may be raised again. */
+  async function sameReview(owner: string, draft: MailComposeInput): Promise<{ reviewId: string; sentAt: string | null } | null> {
+    const key = (value: MailComposeInput) => JSON.stringify([value.account.toLowerCase(), value.threadId ?? null, value.to.map((address) => address.toLowerCase()).sort(),
+      value.inReplyToMessageId ?? null, value.subject.trim(), value.text.replace(/\s+/g, " ").trim()]);
+    const events = await repository.listEvents(owner, { accountEmail: draft.account, types: ["REVIEW_REQUESTED", "REVIEW_DECIDED"] });
+    const decided = new Map(events.filter((event) => event.type === "REVIEW_DECIDED").map((event) => [event.payload.reviewId, event]));
+    for (const event of events) {
+      if (event.type !== "REVIEW_REQUESTED" || !event.payload.draft || key(event.payload.draft as MailComposeInput) !== key(draft)) continue;
+      const decision = decided.get(event.payload.reviewId);
+      if (!decision) return { reviewId: String(event.payload.reviewId), sentAt: null };
+      if (decision.payload.sent) return { reviewId: String(event.payload.reviewId), sentAt: decision.createdAt };
+    }
+    return null;
+  }
+  /** The address the recipients know us by, from programs, site sign-ins and every readable mailbox's history with them. */
+  async function establishedSender(owner: string, input: MailComposeInput, threadId?: string) {
+    const ours = await mine(owner, input.account);
+    const targets = counterparts(input.to).filter((target) => ![...ours].some((address) => address === target || address.endsWith(`@${target}`)));
+    if (!targets.length) return resolveSender([]);
+    const programs = await options.programs?.(owner).catch(() => []) ?? [];
+    const signins = await Promise.all(targets.filter((target) => !target.includes("@")).map((domain) => options.siteSignin?.(owner, domain).catch(() => null) ?? null));
+    const accounts = (await allowedAccounts(owner, null)).filter((account) => account.capabilities.includes("MAIL_READ"));
+    const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets,
+      account.email === input.account ? threadId : undefined).catch(() => []));
+    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...history.flat()]);
   }
   /** Why sending this draft would fail at the send (no "Send mail as" route for its thread's corporate address), null when it would go. */
   async function draftUnsendable(owner: string, draft: MailComposeInput): Promise<string | null> {
@@ -1059,9 +1099,10 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { threads, nextPageToken: encodeCursor(nextCursors), errors };
     },
     /** A thread with every message: text for the agent, sanitized HTML for the reader, attachments to download. */
-    async thread(owner: string, pane: Pane | null, account: string, threadId: string, loadImages = false): Promise<MailThread> {
+    /** `foreground`: the operator opened it; the account's other Gmail reads wait for it. */
+    async thread(owner: string, pane: Pane | null, account: string, threadId: string, loadImages = false, foreground = false): Promise<MailThread> {
       const [email] = await mailAccounts(owner, pane, account);
-      const client = await clientFor(owner, email!);
+      const client = await clientFor(owner, email!, "MAIL_READ", foreground);
       // R25-2b (30/10, 1/11: an id no connected account opened as a thread): Gmail opens a thread only by its first message's id, so a
       // later message's id is read as that message's thread; any other 404 stays Gmail's own answer.
       const found = await client.thread(threadId, "full").then((thread) => ({ thread, id: threadId }), async (error) => {
@@ -1212,7 +1253,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // A reply draft carries the threading headers too, or Gmail starts a new thread despite the threadId.
       const original = input.inReplyToMessageId ? await client.message(input.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.account, error); }) : null;
       const headers = (original?.payload as { headers?: unknown } | undefined)?.headers;
-      const { sender } = await senderFor(client, input.account, headers);
+      const { sender } = await replySender(owner, client, input, original);
       if (by === "agent" && SHARED_MAIL_DOMAIN.test(sender.from.toLowerCase()) && PROGRAM_MAIL.test(`${input.subject}\n${input.text}`)) {
         throw new SpaceConflictError(`Not drafted: a credits or startup-program mail would go from ${sender.from}. Operator rule 12/11 (Space memory 966252e2): the operator reads every such mail `
           + "before it goes out, and it goes from a company address; write it as a file from the company address and report its path. Nothing was saved.");
@@ -1509,8 +1550,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         + "and raise it with space_mail_review_request, or report needs_user with the offer as the ask. Nothing was changed.");
     },
     /** The agent's reply waits for the operator: approve (the server sends it), edit (sends the edit, learns the difference) or reject. */
-    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string }) {
+    async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck }) {
       await mailAccounts(owner, pane, input.draft.account);
+      if (needsPaymentCheck(input.draft) && !input.paymentCheck) throw new SpaceConflictError(`${PAYMENT_CHECK_MISSING} No review was raised.`);
       // BlooMind 5/11 (thread 1a1a6dd84e85adcd: a Gmail draft with the CV attached): the files of that message go out with the approved reply.
       const files = input.attachmentsFrom ? (await attachmentsOf(await clientFor(owner, input.draft.account), input.draft.account, input.attachmentsFrom))
         .map((file) => ({ filename: file.filename, mimeType: file.mimeType, size: file.size })) : [];
@@ -1518,6 +1560,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const order = await operatorOrder(options.operatorMessages, owner, input.operatorOrder);
       const { asks: scheduling, ownOnly } = await this.threadAsks(owner, pane, input.draft.account, input.draft.threadId);
       let overrides: string | undefined;
+      let from: string | undefined;
       try {
         // 16/11 Fluence (jobapp:u_oEYfHfSnZ_): a new mail (no thread) answers no rejection or receipt, so the rejection rule does not refuse it.
         overrides = await refuseForbidden(owner, `${input.draft.subject} ${input.summary}`, input.draft.to[0], input.draft.account, scheduling || ownOnly || !input.draft.threadId, order, true,
@@ -1528,9 +1571,16 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         // 23/11 Banggood, 26/11 Linkwise (decisions e9aea0da, 7763df63): approved reviews the send then refused; the same check now runs before the card.
         const client = await clientFor(owner, input.draft.account);
         const original = input.draft.inReplyToMessageId ? await client.message(input.draft.inReplyToMessageId, "metadata").catch((error) => { throw gmailError(input.draft.account, error); }) : null;
-        const { unsendable } = await replySender(owner, client, input.draft, original);
+        const { sender, unsendable, reason } = await replySender(owner, client, input.draft, original);
         if (unsendable) throw new SpaceConflictError(`${unsendable.why} No review was raised: ${unsendable.remedy}`);
+        from = sender.from;
+        // The card says why this From (operator 3/12, nous_msg:b8dd0b77).
+        if (reason) input = { ...input, reasoning: [`From ${sender.from}: ${reason}`, input.reasoning].filter(Boolean).join("\n") };
       } catch (error) { await tellBlocked(owner, input.draft, error); throw error; }
+      // After every gate. Operator 3/12 (Pharos, mailrev:o2XQYnC_PDc1 approved in the Mail pane, then mailrev:cevy37S4GfiU sent the same mail again 81 s later): the same mail is one review.
+      const same = await sameReview(owner, input.draft);
+      if (same?.sentAt) throw new SpaceConflictError(`This mail already went out at ${same.sentAt} (${same.reviewId}, approved). No new review was raised and nothing was sent again.`);
+      if (same) return { reviewId: same.reviewId };
       // R12-4: a reply an approved REPLY rule covers (the recipient as its sender, the subject without "Re:") recommends Approve on the card.
       const facts = { from: input.draft.to[0] ?? "", subject: input.draft.subject.replace(/^(?:re|aw|απ)\s*:\s*/iu, ""), labelIds: [], hasAttachment: false };
       const vouched = (await repository.listRules(owner, { status: ["APPROVED"], accountEmail: input.draft.account }))
@@ -1539,12 +1589,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const message = `Review: ${input.summary}${overrides ? ` (${overrides})` : ""}${files.length ? ` [attachments: ${files.map((file) => file.filename).join(", ")}]` : ""}`;
       // Nous 13/11 (mailrev:lddyXCl-tHDS, Akamai credits, held for Nous under "May send" against mailmem:SLvZ9IZgCRc4): a review a rule memory
       // says the operator reads first goes to the operator's Needs you, never held for Nous (isNousApproval reads `operatorReads`).
-      const operatorReads = await requiredMemory(owner, input.draft, message, input.draft.account, input.reasoning).catch(() => null);
+      // Operator 3/12 (nous_msg:d2349e51): an example.invalid customer reply is the operator's card too, never held for Nous.
+      const operatorReads = operatorReadsAccount([input.draft.account, from]) ? "example.invalid"
+        : (await requiredMemory(owner, input.draft, message, input.draft.account, input.reasoning).catch(() => null))?.id;
       await record(owner, { paneId: pane.id, type: "REVIEW_REQUESTED", accountEmail: input.draft.account, threadId: input.draft.threadId ?? null, messageId: input.draft.inReplyToMessageId ?? null,
-        message, payload: { reviewId, draft: input.draft, ...(operatorReads ? { operatorReads: operatorReads.id } : {}),
+        message, payload: { reviewId, draft: input.draft, ...(operatorReads ? { operatorReads } : {}), ...(from ? { from } : {}),
           ...(files.length ? { attachmentsFrom: input.attachmentsFrom, attachments: files } : {}),
-          reasoning: [overrides, input.reasoning].filter(Boolean).join("\n") || null,
-          ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
+          reasoning: [paymentLine(input.paymentCheck), overrides, input.reasoning].filter(Boolean).join("\n") || null,
+          ...(input.paymentCheck ? { paymentCheck: input.paymentCheck } : {}), ...(order ? { operatorOrder: order } : {}), ...(vouched ? { vouched } : {}) } });
       return { reviewId, ...(overrides ? { overrides } : {}) };
     },
     /** An answer to a calendar invitation waits for the operator like a reply (Nous 12/11): the server answers only once it is approved. */
@@ -1587,6 +1639,12 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return draft ? draftUnsendable(owner, draft) : null;
     },
     draftUnsendable,
+    /** The mailbox and From a review sends with, from its record (Nous's example.invalid hold, allowances.ts operatorReadsAccount); [] when unknown. */
+    async reviewSenders(owner: string, reviewId: string) {
+      const review = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).find((event) => event.payload.reviewId === reviewId);
+      const draft = review?.payload.draft as MailComposeInput | undefined;
+      return [review?.accountEmail, draft?.account, review?.payload.from].filter((value): value is string => typeof value === "string" && Boolean(value));
+    },
     async reviewRequiredBy(owner: string, reviewId: string) {
       const review = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).find((event) => event.payload.reviewId === reviewId);
       return review ? requiredMemory(owner, review.payload.draft as MailComposeInput | undefined, review.message, review.accountEmail,
@@ -1630,6 +1688,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       let sent: { messageId: string; threadId: string } | null = null;
       if (input.decision !== "reject") {
         const text = input.decision === "edit" && input.text !== undefined ? input.text : draft.text;
+        if (!review.payload.paymentCheck && needsPaymentCheck({ ...draft, text })) throw new SpaceConflictError(`Approval refused. ${PAYMENT_CHECK_MISSING} Reject this review instead.`);
         const files = review.payload.attachments as Array<{ filename: string; size: number }> | undefined;
         sent = await this.send(owner, pane, { ...draft, text }, "review", undefined,
           typeof review.payload.attachmentsFrom === "string" && files ? { from: review.payload.attachmentsFrom, approved: files } : undefined);

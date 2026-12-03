@@ -6,6 +6,7 @@ import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { ownerQuietNow } from "../owner-clock.js";
+import { ollaShopCard } from "../olla-shop.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
@@ -328,7 +329,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         // (6,275 read Mail Copilot notices for each of its questions).
         const open = await Promise.all([deps.repository.list(parsed.ownerUserId, { status: "WAITING", source: parsed.source, dedupeKey: parsed.dedupeKey, limit: 1 }),
           everyRecord(parsed.ownerUserId, { status: "WAITING", source: parsed.source, kind: parsed.kind })]).then((found) => found.flat()).catch(() => [] as SpaceNotification[]);
-        prior = open.find((item) => item.dedupeKey === parsed.dedupeKey) ?? open.find((item) => item.dedupeKey && sameNeedsYouTopic(item, parsed));
+        // Operator 3/12 nous_msg:ce8cce07 (c99efdc4, a Skroutz order card closed through an older thread's merged key): a shop card is never merged by topic, so the newest stays open.
+        prior = open.find((item) => item.dedupeKey === parsed.dedupeKey)
+          ?? (ollaShopCard(`${parsed.title}\n${parsed.body ?? ""}`) ? undefined : open.find((item) => item.dedupeKey && sameNeedsYouTopic(item, parsed)));
         if (prior) {
           const merged = [...new Set([...(Array.isArray(prior.payload.mergedKeys) ? prior.payload.mergedKeys as string[] : []), ...(prior.dedupeKey === parsed.dedupeKey ? [] : [parsed.dedupeKey])])];
           parsed = { ...parsed, dedupeKey: prior.dedupeKey, payload: { ...parsed.payload, ...(merged.length ? { mergedKeys: merged } : {}),
@@ -492,6 +495,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const closed: SpaceNotification[] = count ? before.map((item) => ({ ...item, status: "RESOLVED" as const })) : [];
       // 2/11: a key merged into another open card (the same topic) closes that card.
       if (!count) for (const item of (await everyRecord(owner, { status: "WAITING", payloadHas: "mergedKeys" })).filter((entry) => Array.isArray(entry.payload.mergedKeys) && entry.payload.mergedKeys.includes(dedupeKey))) {
+        await deps.repository.addPayload(owner, item.id, { resolvedReason: reason.slice(0, 300) }).catch(() => null);
         const updated = await deps.repository.setStatus(owner, item.id, "RESOLVED");
         if (updated?.status === "RESOLVED") { count += 1; closed.push(updated); }
       }

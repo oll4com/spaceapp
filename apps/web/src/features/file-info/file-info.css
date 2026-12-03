@@ -12,3 +12,8 @@
 .file-info-fact { display: contents; }
 .file-info-note { margin: 0.8rem 0 0; font-size: 0.8rem; color: #aeb8b4; }
 @media (max-width: 560px) { .file-info-facts { grid-template-columns: minmax(0, 1fr); } .file-info-facts dd { margin-bottom: 0.35rem; } }
+.file-info-sheet-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.55); }
+.file-info-sheet { position: fixed; inset: auto 0 0 0; z-index: 1001; display: flex; flex-direction: column; max-height: 88dvh; border-radius: 14px 14px 0 0; background: #17191a; color: #e3ded3; padding-bottom: env(safe-area-inset-bottom); outline: none; }
+.file-info-sheet-handle { width: 2.5rem; height: 0.3rem; margin: 0.6rem auto 0.2rem; border-radius: 999px; background: #4a4f4d; }
+.file-info-sheet-title { margin: 0.2rem 1.1rem 0; font-size: 0.95rem; }
+.file-info-sheet .file-info-body { width: 100%; max-height: none; }

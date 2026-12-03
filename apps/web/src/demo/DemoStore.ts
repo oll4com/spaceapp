@@ -2610,7 +2610,7 @@ export class DemoStore {
     displayBurnProjection: true, upstreamStreamTransport: "DEFAULT" as const, promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false,
     warmupWindows: "BOTH" as const, warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null,
     lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], disabledLiveProviders: [] as string[],
-    nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], updatedAt: DEMO_FIXED_AT
+    nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], nousCloudPolicy: {}, updatedAt: DEMO_FIXED_AT
   };
 
   private demoHeadroomSession() {

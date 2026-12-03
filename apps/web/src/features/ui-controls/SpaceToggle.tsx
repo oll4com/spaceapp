@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { mergeProps, useFocusRing, useSwitch } from "react-aria";
+import { useToggleState } from "react-stately";
 import { InfoTip } from "./InfoTip.js";
 import { useUiText } from "../ui-language/ui-language.js";
 import "./space-toggle.css";
@@ -38,22 +40,15 @@ export function SpaceToggle({
 }: SpaceToggleProps) {
   const classes = ["space-toggle", compact ? "space-toggle-compact" : null, className].filter(Boolean).join(" ");
   const accessibleLabel = ariaLabel ?? (typeof label === "string" ? label : undefined);
+  // React Aria (plan clipboard:uY7PO19Wt0Ke): switch semantics, press and keyboard handling, and a keyboard-only focus ring.
+  const ref = useRef<HTMLInputElement>(null);
+  const state = useToggleState({ isSelected: checked, onChange: (next) => { if (!disabled) onChange(next); } });
+  const { inputProps } = useSwitch({ "aria-label": accessibleLabel, isDisabled: disabled, isRequired: required, id, name, children: label }, state, ref);
+  const { focusProps, isFocusVisible } = useFocusRing();
 
   return (
-    <label className={classes} data-disabled={disabled ? "true" : undefined} title={title}>
-      <input
-        id={id}
-        name={name}
-        type="checkbox"
-        role="switch"
-        aria-label={accessibleLabel}
-        checked={checked}
-        disabled={disabled}
-        required={required}
-        onChange={(event) => {
-          if (!disabled) onChange(event.currentTarget.checked);
-        }}
-      />
+    <label className={classes} data-disabled={disabled ? "true" : undefined} data-focus-visible={isFocusVisible ? "true" : undefined} title={title}>
+      <input {...mergeProps(inputProps, focusProps)} ref={ref} required={required} />
       <span className="space-toggle-copy">
         <span className="space-toggle-label">{label}{help ? <ToggleHelp help={help} label={accessibleLabel ?? ""} /> : null}</span>
         {detail ? <small>{detail}</small> : null}

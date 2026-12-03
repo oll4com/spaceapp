@@ -13,7 +13,7 @@ const ask = (refs: Partial<NousDecision["refs"]> = {}, title = "Send the pilot o
 
 function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | null; size: number | null }> | null = null,
   reviewRequiredBy?: (owner: string, action: unknown) => Promise<{ id: string; text: string } | null>, planTitle?: (owner: string, id: string) => Promise<string | null>,
-  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>) {
+  reviewUnsendable?: (owner: string, action: unknown) => Promise<string | null>, reviewSenders?: (owner: string, action: unknown) => Promise<string[]>) {
   const repository = new InMemoryNousRepository();
   const raise = vi.fn(async () => ({}) as never);
   const resolve = vi.fn(async () => {});
@@ -23,7 +23,7 @@ function fixture(maySend = true, hashes: Array<{ ref: string; sha256: string | n
   const service = createNousService({ repository, runner: async () => ({ text: "", isError: false }), tools: { execute: vi.fn() } as never,
     world: async () => ({ text: "", overview: { plans: [], needsHands: [], trains: "", planMap: null } }), settings: async () => settings as never,
     saveSettings: async (_owner, value) => { settings = value as never; return value; }, notifications: { raise, resolve } as never, executeAction,
-    sendTexts: texts, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), timeZone: async () => "Asia/Bangkok" });
+    sendTexts: texts, ...(hashes ? { fileHashes: async () => hashes } : {}), ...(reviewRequiredBy ? { reviewRequiredBy } : {}), ...(planTitle ? { planTitle } : {}), ...(reviewUnsendable ? { reviewUnsendable } : {}), ...(reviewSenders ? { reviewSenders } : {}), timeZone: async () => "Asia/Bangkok" });
   return { repository, raise, resolve, executeAction, service, texts, setSettings: (value: object) => { settings = { ...settings, ...value }; } };
 }
 
@@ -133,6 +133,12 @@ describe("May send in the decision flow", () => {
     expect((await back.service.ask({ ...ask({}, "Send back the Arize reply?"), refs, action: { ...review, decision: "reject" } })).status).toBe("OPEN");
     expect(held).toHaveBeenCalledTimes(1);
     expect(back.executeAction).not.toHaveBeenCalled();
+    // Operator 3/12 nous_msg:ce8cce07 (decision 4bf6495e sent the example.invalid #160372 reply unseen): a shop or money mail is his card, its reason in plain words.
+    const shop = fixture(true, null, async () => ({ id: "olla-shop", text: "a reply from info@example.invalid to a customer is yours to read" }));
+    const olla = await shop.service.ask({ ...ask({}, "Send the reply to the #160372 customer?"), refs, action: review });
+    expect(olla.status).toBe("OPEN");
+    expect(olla.body).toMatch(/^Not covered by "May send to third parties": a reply from info@example.invalid to a customer is yours to read\.\n/);
+    expect(shop.executeAction).not.toHaveBeenCalled();
     // Memories that cannot be read hold it too; with no such memory the allowance runs it as before.
     const unread = fixture(true, null, async () => { throw new Error("db down"); });
     expect(await unread.service.ask({ ...ask({}, "Approve the Arize reply?"), refs, action: review })).toMatchObject({ status: "OPEN",
@@ -270,6 +276,37 @@ describe("May send in the decision flow", () => {
     const latsis = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Υπενθύμιση στη Latsis για γραπτή προσφορά (FCS-48897)"),
       body: "Ο Mail Copilot ετοίμασε υπενθύμιση για γραπτή προσφορά.", action: { ...mailApprove, itemId: "mailrev:latsis00001" } });
     expect(latsis.status).toBe("APPROVED");
+  });
+
+  it("operator 3/12 (nous_msg:d2349e51, mailrev:dkRjZDkFA39c sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
+    const senders = vi.fn(async (_owner: string, action: unknown) => {
+      const id = (action as { itemId: string }).itemId;
+      if (id === "mailrev:broken00001") throw new Error("database down");
+      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : ["spaceappdv@gmail.com", "ntheo@spaceapp.dev"];
+    });
+    const f = fixture(true, null, undefined, undefined, undefined, senders);
+    const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });
+    const { sendKind: _kind, ...noKind } = ask({ files: [] }).refs;
+    // Nous's wording names no example.invalid: the account comes from the review record.
+    const without = await f.service.ask({ ...ask({}, "Reply to the order #160372 customer (read the text first)"), refs: noKind, action: review("mailrev:olla0000001") });
+    const withKind = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Reply about the order"), action: { ...review("mailrev:olla0000002", "edit"), text: "Καλησπέρα," } });
+    const unreadable = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Reply to the customer"), action: review("mailrev:broken00001") });
+    for (const held of [without, withKind, unreadable]) expect(held.status).toBe("OPEN");
+    expect(without.body).toMatch(/^Not covered by "May send to third parties": mail to example.invalid customers is always yours to read before it goes\.\n/);
+    // "Always approve" for that kind does not send it either; sending it back sends nothing and still runs.
+    const again = { ...ask({ sendKind: "mail-review", files: [] }, "Reply to the next order"), action: review("mailrev:olla0000003") };
+    f.setSettings({ alwaysApprove: [{ ...nousDecisionKind(again)!, at: "2026-12-01T00:00:00.000Z" }] });
+    expect((await f.service.ask(again)).status).toBe("OPEN");
+    expect(f.executeAction).not.toHaveBeenCalled();
+    expect(operatorReadsFirst({ ...again, action: review("mailrev:olla0000003", "reject") }, null, ["info@example.invalid"])).toBe(false);
+    // A review from another mailbox is still covered.
+    f.setSettings({ alwaysApprove: [] });
+    const other = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Thank the accountant"), action: review("mailrev:other000001") });
+    expect([other.status, f.executeAction.mock.calls.length]).toEqual(["APPROVED", 1]);
+    // Nous's own "read it first" holds any send, a pane instruction included.
+    const flagged = await f.service.ask(ask({ operatorReadsFirst: true }, "Send the pilot offer to Bob? Read the text first."));
+    expect([flagged.status, flagged.body, f.executeAction.mock.calls.length]).toEqual(["OPEN", expect.stringContaining("Nous asked you to read it first"), 1]);
+    expect(operatorReadsFirst({ ...ask({ operatorReadsFirst: true }), category: "DIRECTION" })).toBe(true);
   });
 
   it("23/11 (nous_decision:8bf54f47 Moonstone): a send whose ask says it differs from an operator rule stays OPEN under maySend", async () => {

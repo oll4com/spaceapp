@@ -425,14 +425,32 @@
 /* Its toolbar (star, archive, send to agent, maximize, close), the whole-window size it keeps, its notice and the Undo after an archive. */
 /* Closed while "Conversation archived · Undo" shows: .jc-launch's display: flex would keep a closed dialog on screen. */
 .mc-mail-view:not([open]) { display: none; }
-.mc-mail-view-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
-.mc-mail-view-actions .jc-button { gap: 6px; }
+/* The notification's mail: a two-line title, small meta and a folded note; one row of icon buttons that never wraps (operator 3/12 nous_msg:5825a338). */
+.mc-mail-view-head { align-items: flex-start; gap: 8px; padding: 10px 8px 10px 16px; }
+.mc-mail-view-title { display: grid; flex: 1 1 auto; gap: 4px; min-width: 0; }
+.mc-mail-view-title h2 { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.mc-mail-view-title .mc-thread-meta { flex-wrap: nowrap; min-width: 0; }
+.mc-mail-view-people { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-mail-view-title time { flex: none; }
+.mc-mail-view-note { min-width: 0; color: var(--jc-muted); font-size: 12px; line-height: 1.4; }
+.mc-mail-view-note summary { cursor: pointer; overflow-wrap: anywhere; white-space: pre-line; }
+.mc-mail-view-note:not([open]) summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-mail-view-actions { display: flex; flex: 0 0 auto; flex-wrap: nowrap; align-items: center; gap: 2px; }
+.mc-mail-view-actions .jc-icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.mc-mail-view-actions .jc-icon-button svg { width: 18px; height: 18px; }
+.mc-mail-view-state { display: grid; justify-items: center; gap: 12px; margin: 0; padding: 32px 16px; text-align: center; }
+.mc-mail-view-state p { margin: 0; }
+@media (max-width: 420px) { .mc-mail-view-head { padding-left: 12px; } .mc-mail-view-actions .jc-icon-button { width: 28px; height: 28px; } }
 .mc-mail-view .mc-star-button.on { color: #f2c14e; }
 /* Like the Mail pane's star: yellow, without the rail's red pressed frame. */
 .space-shell .mc-mail-view .mc-star-button[aria-pressed="true"],
 .space-shell .mc-mail-view .mc-star-button[aria-pressed="true"]:hover:not(:disabled) { border-color: transparent; background: transparent; box-shadow: none; color: #f2c14e; }
 .mc-camp-full.mc-mail-view.maximized { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; inset: 0; border: 0; border-radius: 0; }
-.mc-mail-view.maximized .mc-message-html { height: calc(100dvh - 220px); }
+/* The open mail fills the dialog under the header (94vh, or the whole window maximized) instead of the pane's 60vh. */
+.mc-mail-view .mc-message-html { height: calc(94dvh - 200px); }
+.mc-mail-view.maximized .mc-message-html { height: calc(100dvh - 200px); }
+.mc-mail-view-note summary:focus-visible { outline-offset: 2px; border-radius: 4px; }
 .mc-mail-view-notice { position: absolute; left: 50%; bottom: 16px; z-index: 4; display: flex; align-items: center; gap: 8px; translate: -50% 0; max-width: calc(100% - 32px); margin: 0; padding: 10px 16px; border: 1px solid var(--jc-border);
   border-radius: 10px; background: var(--jc-raised); color: var(--jc-text); font-size: 13.5px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); animation: mc-rise 200ms cubic-bezier(0.22, 1, 0.36, 1); }
 .mc-mail-view-notice.error { padding-right: 6px; border-color: color-mix(in srgb, var(--jc-bad) 60%, transparent); color: var(--jc-bad); }

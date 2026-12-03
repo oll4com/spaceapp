@@ -41,11 +41,12 @@ import { fitPrompt, worldParts, type PromptPart } from "./prompt-budget.js";
 import { dispatchedAnswerOnly, outcomeMessageIds } from "./request-done.js";
 import { NOUS_SAVE_REQUEST } from "./save-request.js";
 import { helperPileText } from "./helper-pile.js";
+import { isLeft, loadLeftItems, saveLeftItems, type LeftItems } from "./left-items.js";
 import { NOUS_ITEM_HOLDS, QUESTION_ACT_LINE, REVIEW_ACT_LINE, dispatches, renderItemsHold, unhandledItems, type NousTurnAct, type NousTurnItem } from "./turn-items.js";
 import { createNousStepLog, type NousStepLog } from "./step-log.js";
 import { heldCardLine, heldQuestionItem, renderHeldQuestions, type HeldCopilotQuestion } from "./copilot-questions.js";
 import { MAY_DELETE_OWN_ANSWER, MAY_PUBLISH_ANSWER, MAY_RESTART_HOLD_LINE, MAY_RESTART_HOSTS_ANSWER, mayRestartHostsCovers, restartHostOf, type RestartFacts, type RestartHost, MAY_SEND_ANSWER, MAY_SEND_HOLD_LINE, deleteOwnTargets, mayDeleteOwnCovers, mayDeleteTestCovers, testDeleteTargets, type TestResourceRecord, mayPublishCovers, mayPublishProduct,
-  MAY_SEND_NOT_COVERED, maySendKind, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, NEVER_BUY_ANSWER, neutralizePricesLine, purchaseAsk, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
+  MAY_SEND_NOT_COVERED, maySendKind, RULE_DIFFERS_LINE, OPERATOR_READS_FIRST, operatorReadsFirst, operatorReadsAccount, OPERATOR_READS_ACCOUNT_REASON, NEVER_BUY_ANSWER, neutralizePricesLine, purchaseAsk, MAY_CLEAN_SYSTEM_ANSWER, mayCleanSystemCovers, cleanupTargets, priceTokens, pricesLine, sendActionText, type OwnArtifact, type PublishFacts } from "./allowances.js";
 
 /**
  * Nous's turns, one at a time per owner. A turn starts from the operator's message, from what the room monitor and the
@@ -749,6 +750,8 @@ export interface NousServiceDeps {
   mailContext?(owner: string, refs: NousDecision["refs"], named?: string[]): Promise<string[]>;
   /** Nous 13/11: the copilot's rule memory that requires this review (so the operator reads it before it goes out), or null. */
   reviewRequiredBy?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" }>): Promise<{ id: string; text: string } | null>;
+  /** A Mail review's mailbox and From, read from its record (operatorReadsFirst's example.invalid hold). */
+  reviewSenders?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" }>): Promise<string[]>;
   /** Queue.md 1219: why approving this Mail review or MAIL_SEND would fail at the send (no "Send mail as" route for its thread's address), or null. */
   reviewUnsendable?(owner: string, action: Extract<NousDecisionAction, { type: "COPILOT" | "MAIL_SEND" }>): Promise<string | null>;
   /** A plan's title (refs.planId), so a send of a funding or credits plan stays the operator's (OPERATOR_READS_FIRST). */
@@ -899,7 +902,9 @@ interface OwnerRuntime {
   /** Slice 4 (21/11: 268 of ~1,500 calls refused, the same ask retried 8 times across turns): calls a gate refused, by tool and arguments. */
   refusals: Map<string, { name: string; args: string; display: string; at: number }>;
   /** Goal 5acd171d (22/11): the items a turn left after NOUS_ITEM_HOLDS reminders, by key, to their line's shape (leftShape). */
-  left: Map<string, string>;
+  left: LeftItems;
+  /** The stored left items (left-items.ts), read once after a restart before the first push. */
+  leftLoaded?: Promise<void>;
   /** How many turns in a row held each item (holdItems), by key. */
   itemHolds: Map<string, number>;
 }
@@ -910,7 +915,7 @@ interface OwnerRuntime {
  */
 const leftShape = (item: NousTurnItem) => item.shape ?? item.line.replace(/\d+(?:[.,]\d+)?/g, "#").replace(/\s+/g, " ").trim();
 /** The items not left unchanged (copilot questions and reviews always count). */
-const unleft = (left: Map<string, string>, items: NousTurnItem[] | undefined) => items?.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || left.get(item.key) !== leftShape(item));
+const unleft = (left: LeftItems, items: NousTurnItem[] | undefined, at: number) => items?.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || !isLeft(left, item.key, leftShape(item), at));
 
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
@@ -1297,6 +1302,11 @@ export function createNousService(deps: NousServiceDeps) {
     void runTurn(owner, "OPERATOR", { claim: free.map((message) => message.id) });
   }
   /** A held automatic turn: counted for the line the probe writes when the gateway answers again. */
+  const leftReady = (owner: string, entry: OwnerRuntime) => entry.leftLoaded ??= loadLeftItems(deps.repository, owner, now())
+    .then((stored) => { for (const [key, value] of stored) if (!entry.left.has(key)) entry.left.set(key, value); })
+    .catch((error) => warn({ err: error, owner }, "Nous left items load failed."));
+  const saveLeft = (owner: string, entry: OwnerRuntime) => void saveLeftItems(deps.repository, owner, entry.left, now())
+    .catch((error) => warn({ err: error, owner }, "Nous left items save failed."));
   const holding = (entry: OwnerRuntime) => { if (entry.hold) entry.hold.held += 1; return entry.hold !== null; };
 
   /**
@@ -1308,6 +1318,7 @@ export function createNousService(deps: NousServiceDeps) {
   async function holdItems(owner: string, entry: OwnerRuntime, live: LiveTurn, extra: { standing?: QueuedStanding; lines?: Array<[string, InboxLine]> }, silent: boolean): Promise<Set<string>> {
     const held = new Set<string>();
     const lines = extra.lines ?? [];
+    await leftReady(owner, entry);
     // Step 1: a carried question or review no longer held (answered, released) needs no act; a held one the turn only showed is woken again below.
     const shown = new Set(live.questions.map((item) => item.key));
     const items = [...(extra.standing?.items ?? []), ...lines.flatMap(([, line]) => line.items ?? [])].filter((item) => (item.kind !== "QUESTION" && item.kind !== "REVIEW") || shown.has(item.key));
@@ -1316,12 +1327,14 @@ export function createNousService(deps: NousServiceDeps) {
     if (lines.length) for (const key of entry.itemHolds.keys()) if (!items.some((item) => item.key === key)) entry.itemHolds.delete(key);
     if (!items.length) return held;
     const left = unhandledItems(items, live.acts);
-    for (const item of items) if (!left.includes(item)) { entry.left.delete(item.key); entry.itemHolds.delete(item.key); }
+    const moved = items.filter((item) => !left.includes(item));
+    for (const item of moved) entry.itemHolds.delete(item.key);
+    if (moved.filter((item) => entry.left.delete(item.key)).length) saveLeft(owner, entry);
     const acted = [...new Set(items.filter((item) => item.requestKey && !left.includes(item)).map((item) => item.requestKey!))];
     if (acted.length) await deps.requestActed?.(owner, acted).catch((error) => warn({ err: error, owner }, "Nous request act record failed."));
     // Held copilot questions, R37-1 reviews and the 90 % push's items hold whatever the turn answered; the other items only a NOTHING_NEW.
     // An item already left unchanged holds no turn again (a copy of its line that came before it was left still carries it).
-    const heldBack = unleft(entry.left, silent ? left : left.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || item.always))!;
+    const heldBack = unleft(entry.left, silent ? left : left.filter((item) => item.kind === "QUESTION" || item.kind === "REVIEW" || item.always), now())!;
     if (!heldBack.length) return held;
     const leftKeys = new Set(heldBack.map((item) => item.key));
     // The count is the item's, not its line's: Standing orders send utilization-low again as each pane finishes, and a line's own count
@@ -1354,7 +1367,8 @@ export function createNousService(deps: NousServiceDeps) {
       // an urgent line already waiting still takes them within seconds. They ran 5 s on: 160 of 336 INBOX turns 05-12 UTC were these re-runs.
       if (fresh) entry.inboxSince = now();
     }
-    for (const item of spent) { entry.left.set(item.key, leftShape(item)); entry.itemHolds.delete(item.key); }
+    for (const item of spent) { entry.left.set(item.key, { shape: leftShape(item), at: now() }); entry.itemHolds.delete(item.key); }
+    if (spent.length) saveLeft(owner, entry);
     // The fate of what the turn did not move: held for another turn, or given up after its holds (shown nowhere else).
     if (again.length) step(owner, "items.held", { turnId: live.turnId, must: itemsOf(again) });
     if (spent.length) step(owner, "items.left", { turnId: live.turnId, why: `no act after ${NOUS_ITEM_HOLDS} holds: held no more while unchanged`, must: itemsOf(spent) });
@@ -1942,8 +1956,17 @@ export function createNousService(deps: NousServiceDeps) {
   }
 
   /** Rule SLvZ9IZgCRc4 (16/11): a funding, credits or program send stays the operator's to read, whatever maySend says. */
-  const readsFirst = async (owner: string, decision: Pick<NousDecision, "category" | "title" | "body" | "action" | "refs">) => operatorReadsFirst(decision,
-    decision.refs.planId && deps.planTitle ? await deps.planTitle(owner, decision.refs.planId).catch(() => null) : null);
+  /** 3/12 (mailrev:dkRjZDkFA39c): a Mail review approve/edit's mailbox and From, read from its record; null when unreadable (held), undefined otherwise. */
+  const sendersOf = async (owner: string, decision: Pick<NousDecision, "action">): Promise<string[] | null | undefined> => {
+    const review = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL" && decision.action.item === "REVIEW"
+      && /^(?:approve|edit)$/i.test(decision.action.decision) ? decision.action : null;
+    return review && deps.reviewSenders ? deps.reviewSenders(owner, review).catch(() => null) : undefined;
+  };
+  const readsFirst = async (owner: string, decision: Pick<NousDecision, "category" | "title" | "body" | "action" | "refs">, known?: string[] | null) => {
+    const senders = known === undefined ? await sendersOf(owner, decision) : known;
+    return senders === null || operatorReadsFirst(decision,
+      decision.refs.planId && deps.planTitle ? await deps.planTitle(owner, decision.refs.planId).catch(() => null) : null, senders);
+  };
   /** Ledger source ALLOWANCE: kept with the operator's answers, never scored as one (match null). */
   /** R10-18: "Held: <file> changed since you were asked (was <sha8>, now <sha8>)." for the first file that differs or is gone, else null. */
   async function changedFiles(owner: string, decision: Pick<NousDecision, "refs">): Promise<string | null> {
@@ -2442,7 +2465,8 @@ export function createNousService(deps: NousServiceDeps) {
       // Goal 5acd171d (22/11: 45 of 89 "I left" answers repeated items already left, each re-push a turn and two held re-runs): an item left
       // after its reminders holds no turn again while its line is unchanged and no act moved it; a line of only such items rides with the
       // next turn (routine). NOUS_ITEM_HOLDS bounds turns per item, a re-push no longer resets it. Copilot questions and reviews keep theirs.
-      const fresh = unleft(entry.left, options.items);
+      await leftReady(owner, entry);
+      const fresh = unleft(entry.left, options.items, now());
       if (fresh && fresh.length < options.items!.length) options = fresh.length ? { ...options, items: fresh } : { ...options, items: undefined, routine: true };
       // A routine line never replaces a waiting line of the same key that says something (the pane's real report stays).
       if (options.routine && entry.inbox.has(key) && !entry.inbox.get(key)!.routine) { step(owner, "line.dropped", { key, why: "routine, and a waiting line of this key says more" }); await options.onDiscard?.(); return; }
@@ -2488,7 +2512,8 @@ export function createNousService(deps: NousServiceDeps) {
       // R13-9: a pendings list's slot is kept on its inbox line (meta.pendingsList), so a restart never posts it again within 3 hours.
       await addMessage(owner, null, "INBOX", "DONE", clip(`${reason === "STANDING" ? "Standing orders turn" : reason === "REVIEW" ? "Daily self-review" : "Away round"}: ${first.replace(/^## /, "").replace(/^# /, "")}`, 400), { standing: reason, ...(options.meta ?? {}) });
       // Goal 5acd171d: the requests sweep's items too (22/11 the same 3 requests were left at 02:57 and again at 03:32, two held re-runs each).
-      const items = unleft(entry.left, options.items);
+      await leftReady(owner, entry);
+      const items = unleft(entry.left, options.items, now());
       const standing: QueuedStanding = { reason, text, attempt: 1, notBefore: now(), ...(items?.length ? { items } : {}) };
       if (entry.running || (deps.cloudBox && operatorTurns(entry).length)) { entry.queuedStanding = standing; return told("QUEUED", "a turn is running; this one runs after it"); }
       // A pending inbox batch waits: the turn's end reschedules it (next), its lines stay in the inbox.
@@ -2549,7 +2574,11 @@ export function createNousService(deps: NousServiceDeps) {
       // Security review P1-3 (Nous Pro step 7, C7 remainder): an ask from a turn the operator started on a paired phone is never approved
       // by an allowance, an "Always approve" or an Away grant: it is a card he answers with the phone's signed decide or on a computer.
       // The release OK stays: it is his own yes for that version (operator 29/10 14:11 BKK).
-      const settings = options.phone ? { ...stored, alwaysApprove: [], maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, mayCleanSystem: false } : stored;
+      // Operator 3/12 (nous_msg:d2349e51): refs.operatorReadsFirst or an example.invalid customer reply is held the same way, whatever the allowance.
+      const senders = await sendersOf(input.ownerUserId, input);
+      const operatorCard = input.refs.operatorReadsFirst === true || senders === null || operatorReadsAccount(senders ?? []);
+      const holdAll = options.phone || operatorCard;
+      const settings = holdAll ? { ...stored, alwaysApprove: [], maySend: false, mayDeleteOwn: false, mayPublish: false, mayRestartHosts: false, mayCleanSystem: false } : stored;
       const standing = kind ? settings.alwaysApprove?.find((rule) => rule.key === kind.key) : undefined;
       // Goal 7365014c-c: after the operator's own yes to the last 3 decisions of a kind "Always approve" covers, the card suggests it.
       const lastOfKind = kind && !standing ? (await deps.repository.listDecisions(input.ownerUserId, { statuses: ["APPROVED", "DECLINED", "ANSWERED"] }))
@@ -2571,13 +2600,14 @@ export function createNousService(deps: NousServiceDeps) {
       // lessons-unclear-card (27/11, nous_decision:fe3c969b «Τι με ρωτάς δεν έχω καταλάβει;;;»): the card opened with the memory's id and 300 characters
       // of its internal text; the operator reads in plain words why it is his (Nous reads the rule in the copilot memory itself).
       const heldFor = (review && deps.reviewRequiredBy ? await deps.reviewRequiredBy(input.ownerUserId, review).then((memory) => memory
-        && "your Mail Copilot rules say you read this mail before it goes", () => "the Mail Copilot rules could not be read to check this mail") : null)
+        && (memory.id === "olla-shop" ? memory.text : "your Mail Copilot rules say you read this mail before it goes"), () => "the Mail Copilot rules could not be read to check this mail") : null)
         || (asked ? `the open decision "${clip(asked.title, 200)}" already asks you about this item` : null)
         || replacedUnread(input, coveredKind && options.replaces ? open.find((decision) => decision.id === options.replaces) : undefined)
         // Daily Nous errors 23/11 (nous_decision:8bf54f47 Moonstone, 16/11 and 21/11 alike): Nous said the send differs from an operator rule
         // (space_ask_operator ruleDiffers) and maySend mailed it at once; whether it really differs is the operator's to judge.
         || (coveredKind && input.body.includes(`\n\n${RULE_DIFFERS_LINE} `) ? "this send differs from your rule, so it is yours to read" : null);
-      const readFirst = coveredKind ? await readsFirst(input.ownerUserId, input) : false;
+      const readFirst = (operatorCard && !options.phone && stored.maySend && Boolean(maySendKind(input))) || (coveredKind ? await readsFirst(input.ownerUserId, input, senders) : false);
+      const readReason = !operatorCard ? OPERATOR_READS_FIRST : input.refs.operatorReadsFirst ? "Nous asked you to read it first" : OPERATOR_READS_ACCOUNT_REASON;
       const sendKind = heldFor || readFirst ? null : coveredKind;
       // "May delete what Nous created" (2026-10-28): Nous's own Agent Files go at once, a copy kept first; anything else stays a card.
       // R27-1: and test VMs/CTs and their snapshots an agent pane recorded creating, named in refs.testDeletes (the record is the "copy kept").
@@ -2590,12 +2620,12 @@ export function createNousService(deps: NousServiceDeps) {
       const publish = product && settings.mayPublish && deps.mayPublish ? mayPublishCovers({ decision: input, facts: { train: channelTrain } }) : null;
       // R13-15b (operator 29/10 14:14 BKK «Γενικά δεν θα με ρωτάς τίποτα για τις εκδόσεις από τη στιγμή που σου έδωσα ένα αρχικό οκ να
       // προχωρήσεις!!!!»): a newer candidate of a version the operator approved (the live train's approvedSha is an earlier candidate) runs on that yes.
-      const releaseOk = product && !publish?.covered && deps.mayPublish ? await releaseOkFor(input.ownerUserId, product, channelTrain).catch(() => null) : null;
+      const releaseOk = product && !publish?.covered && deps.mayPublish && !input.refs.operatorReadsFirst ? await releaseOkFor(input.ownerUserId, product, channelTrain).catch(() => null) : null;
       // R16-1 "May run guarded host restarts": a guarded Browser Host or pane host restart runs at once, or waits with no card for its preconditions.
       const restartHost = !standing && settings.mayRestartHosts && deps.mayRestartHosts ? restartHostOf(input) : null;
       const restart = restartHost ? mayRestartHostsCovers({ decision: input, facts: await deps.mayRestartHosts!.facts(input.ownerUserId, restartHost)
         .catch(() => ({ stableQueueIdle: null, browsersHeld: null, panesMidTurn: null })) }) : null;
-      const allowanceLine = readFirst ? `${MAY_SEND_NOT_COVERED}: ${OPERATOR_READS_FIRST}.` : heldFor ? `${MAY_SEND_NOT_COVERED}: ${heldFor}.` : own ? own.covered ? testDeleteTargets(input) ? `${MAY_DELETE_OWN_ANSWER}: test VMs, CTs or snapshots agent panes recorded creating (${own.keptIn}).`
+      const allowanceLine = readFirst ? `${MAY_SEND_NOT_COVERED}: ${readReason}.` : heldFor ? `${MAY_SEND_NOT_COVERED}: ${heldFor}.` : own ? own.covered ? testDeleteTargets(input) ? `${MAY_DELETE_OWN_ANSWER}: test VMs, CTs or snapshots agent panes recorded creating (${own.keptIn}).`
           : `${MAY_DELETE_OWN_ANSWER}: files Nous made itself; a copy of each is kept in ${own.keptIn}.` : `Not covered by "May delete what Nous created": ${own.reason}.`
         : clean ? clean.covered ? `${MAY_CLEAN_SYSTEM_ANSWER}: only regenerable targets (${clean.targets.join(", ")}).` : `Not covered by "May clean regenerable system files": ${clean.reason}.`
         : releaseOk ? releaseOkAnswer(releaseOk)
@@ -2626,7 +2656,7 @@ export function createNousService(deps: NousServiceDeps) {
         }
       }
       // Away (plan clipboard:B7eTUHTJYg3X): a decision the operator's grant covers is approved by it and runs now; the record says so.
-      const away = deps.away && !options.phone ? await deps.away.current(input.ownerUserId).catch(() => null) : null;
+      const away = deps.away && !holdAll ? await deps.away.current(input.ownerUserId).catch(() => null) : null;
       if (standing) {
         const answer = clip(`Approved by your "Always approve" for: ${standing.label}`, 2_000);
         const approved = await deps.repository.answerDecision(input.ownerUserId, decision.id, { status: "APPROVED", answer });

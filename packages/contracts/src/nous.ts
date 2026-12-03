@@ -515,6 +515,9 @@ export const nousDecisionRefsSchema = z.object({
     .describe("An EXTERNAL send's kind in lower-case words with hyphens (pilot-offer, mail-reply, job-followup); the same kind every time for the same kind of send."),
   recipients: z.array(z.string().trim().email().max(320)).max(50).optional()
     .describe("Every address an EXTERNAL send reaches."),
+  /** Operator 3/12 (nous_msg:d2349e51): Nous's own "read the text first" ask is never run by an allowance. */
+  operatorReadsFirst: z.literal(true).optional()
+    .describe("true when the operator must read this before it runs: no allowance (\"May send to third parties\" included) approves it; it stays their card."),
   /** R13-12: the site an EXTERNAL ask is about; Space puts its Vault logins and its mail on the card. */
   site: z.string().trim().min(3).max(200).optional().describe("The site an EXTERNAL ask is about (e.g. upwork.com): Space adds its Vault logins and its mail of 30 days to the card."),
   /** R10-18 (operator rule d5ee2808: an e-mail is approved as its exact text): written by the server at ask time, re-checked on the yes. */

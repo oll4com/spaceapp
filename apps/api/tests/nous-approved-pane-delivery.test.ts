@@ -11,7 +11,7 @@ import { roomPromptFingerprint } from "../src/room-terminal-screen.js";
 // Nous ask the operator again. Eva/Paul (an idle OpenCode pane) got neither approved Warm answer: "Not answered: … prompt changed".
 
 const room = { id: "room:main0001", name: "Main", kind: "WORKSPACE", ownerUserId: "user:operator", archivedAt: null } as unknown as Room;
-const pane = (extra: Partial<Pane> = {}) => ({ id: "pane:eva00001", roomId: room.id, paneName: "Eva", title: "Paul", mode: "TERMINAL", terminalRuntimeId: "cli:opencode", isClosed: false, ...extra }) as unknown as Pane;
+const pane = (extra: Partial<Pane> = {}) => ({ id: "pane:eva00001", roomId: room.id, paneName: "Eva", title: "Paul", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false, ...extra }) as unknown as Pane;
 const asked = "2026-12-03T06:26:21.309Z";
 const decision = (extra: Partial<NousDecision> = {}): NousDecision => ({
   id: "nous_decision:7528797ff355", ownerUserId: "user:operator", category: "DIRECTION", title: "Warm fixes for Eva/Paul", body: "b", options: [], recommendation: null, refs: {},

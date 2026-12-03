@@ -1,4 +1,4 @@
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayApiKeyLimitInputSchema, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayPaceDay, gatewayProviderOrderOf, isGatewayFreePlan } from "@space/contracts";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_PLAN_PAUSE_REASON, GATEWAY_FREE_PLAN_SERVED_PROVIDERS, gatewayApiKeyLimitInputSchema, gatewayCompressionProvidersSchema, gatewayFreePlanPaused, gatewayPaceDay, gatewayProviderOrderOf, isGatewayFreePlan, nousCloudPolicySchema } from "@space/contracts";
 import { rollbackKeepingError } from "./rollback.js";
 import type {
   GatewayAccount, GatewayAccountStatus, GatewayApiKey, GatewayResetGrant, GatewayApiKeyLimit, GatewayCompressionMode, GatewayLimitType,
@@ -496,7 +496,8 @@ export const defaultGatewaySettings: Omit<GatewaySettings, "updatedAt"> = {
   lanPort: null,
   lanAllowedSources: [],
   disabledLiveProviders: [],
-  nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }]
+  nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }],
+  nousCloudPolicy: {}
 };
 
 const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> = {
@@ -535,7 +536,8 @@ const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> 
   lanPort: "lan_port",
   lanAllowedSources: "lan_allowed_sources",
   disabledLiveProviders: "disabled_live_providers",
-  nousCloudNewKeyLimits: "nous_cloud_new_key_limits"
+  nousCloudNewKeyLimits: "nous_cloud_new_key_limits",
+  nousCloudPolicy: "nous_cloud_policy"
 };
 
 const iso = (value: unknown): string | null => value === null || value === undefined ? null : new Date(value as string).toISOString();
@@ -609,6 +611,8 @@ function settingsRecord(row: Record<string, unknown>): GatewaySettings {
     disabledLiveProviders: (row.disabled_live_providers as string[] | null | undefined) ?? [],
     // A database without migration 0430 yet reads as the default US$5 a day.
     nousCloudNewKeyLimits: newKeyLimitsOf(row.nous_cloud_new_key_limits),
+    // A database without migration 0432 yet, or an unreadable value, keeps every box on its built-in order.
+    nousCloudPolicy: nousCloudPolicySchema.catch({}).parse(row.nous_cloud_policy ?? {}),
     updatedAt: iso(row.updated_at)!
   };
 }
@@ -848,7 +852,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
     const assignments = entries.map(([key], index) => `${settingsColumns[key]}=$${index + 1}`);
     const row = (await this.pool.query<Record<string, unknown>>(
       `UPDATE space_gateway_settings SET ${assignments.join(", ")}, updated_at=now() WHERE settings_id=1 RETURNING *`,
-      entries.map(([key, value]) => (key === "compressionProviders" || key === "providerOrder" || key === "nousCloudNewKeyLimits" ? JSON.stringify(value) : value)))).rows[0];
+      entries.map(([key, value]) => (key === "compressionProviders" || key === "providerOrder" || key === "nousCloudNewKeyLimits" || key === "nousCloudPolicy" ? JSON.stringify(value) : value)))).rows[0];
     return row ? settingsRecord(row) : this.getSettings();
   }
 
@@ -1594,7 +1598,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
 export class InMemoryGatewayRepository implements GatewayRepository {
   settings: GatewaySettings = { ...defaultGatewaySettings, planPriority: [...defaultGatewaySettings.planPriority],
     lanAllowedSources: [...defaultGatewaySettings.lanAllowedSources], compressionProviders: {}, providerOrder: gatewayProviderOrderOf(null),
-    nousCloudNewKeyLimits: defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), updatedAt: new Date(0).toISOString() };
+    nousCloudNewKeyLimits: defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), nousCloudPolicy: {}, updatedAt: new Date(0).toISOString() };
   accounts: GatewayAccountRecord[] = [];
   keys: GatewayApiKeyRecord[] = [];
   logs: GatewayRequestLog[] = [];
@@ -1607,7 +1611,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
   async getSettings() {
     return { ...this.settings, planPriority: [...this.settings.planPriority], lanAllowedSources: [...this.settings.lanAllowedSources],
       compressionProviders: copyProviders(this.settings.compressionProviders), providerOrder: this.settings.providerOrder.map((entry) => ({ ...entry })),
-      nousCloudNewKeyLimits: this.settings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })) };
+      nousCloudNewKeyLimits: this.settings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), nousCloudPolicy: structuredClone(this.settings.nousCloudPolicy) };
   }
   async updateSettings(patch: GatewaySettingsUpdateRequest) {
     const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));

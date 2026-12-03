@@ -331,6 +331,17 @@ export const gatewayApiKeyCreatedResponseSchema = z.object({
   plainKey: z.string().regex(/^sk-sgw-[A-Za-z0-9_-]{32,64}$/)
 }).strict();
 
+/** A Nous Cloud box's Gateway steps (apps/api/src/nous/nous-cloud-turn.ts): Claude, Gemini (Antigravity), the key's Space Auto. */
+export const NOUS_CLOUD_ROUTES = ["claude", "gemini", "auto"] as const;
+const nousCloudRouteOrderSchema = z.array(z.enum(NOUS_CLOUD_ROUTES)).min(1).max(NOUS_CLOUD_ROUTES.length).refine((routes) => new Set(routes).size === routes.length, "A step is listed twice.");
+/** The nousapp.dev admin's central policy for every box; an unset field keeps the box's built-in order and the key's own model list. */
+export const nousCloudPolicySchema = z.object({
+  turns: z.object({ operator: nousCloudRouteOrderSchema, background: nousCloudRouteOrderSchema }).partial().strict(),
+  /** Models a box may name; others are refused 403 by the box Gateway route ("auto" is the key's own pick and always passes). */
+  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100)
+}).partial().strict();
+export type NousCloudPolicy = z.infer<typeof nousCloudPolicySchema>;
+
 export const gatewaySettingsSchema = z.object({
   routingStrategy: gatewayRoutingStrategySchema,
   stickyThreadsEnabled: z.boolean(),
@@ -402,6 +413,7 @@ export const gatewaySettingsSchema = z.object({
   disabledLiveProviders: z.array(z.string().trim().min(1).max(40)).max(40),
   /** The limits a new Nous Cloud account key starts with (nousapp.dev admin › Limits); existing keys keep theirs. */
   nousCloudNewKeyLimits: z.array(gatewayApiKeyLimitInputSchema).max(20),
+  nousCloudPolicy: nousCloudPolicySchema,
   updatedAt: isoSchema
 }).strict();
 

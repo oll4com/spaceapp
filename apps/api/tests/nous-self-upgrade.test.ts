@@ -640,10 +640,10 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(outcome.result.split("\n")[0]).toBe("FAILED restart pane:bob00001: Native controls for this CLI runtime are not supported.");
     expect(outcome.result).toContain('"dotId":null');
     // 13/11 review ("FAILED panes.open: [" ×4): a multi-line error stays whole on the first line.
-    const issues = JSON.stringify([{ code: "too_big", path: ["counts", "opencode"], message: "Too big: expected number to be <=16" }], null, 2);
+    const issues = JSON.stringify([{ code: "too_big", path: ["counts", "codex"], message: "Too big: expected number to be <=16" }], null, 2);
     f.roomTool.mockResolvedValueOnce({ ok: false, display: "Space Control failed", result: JSON.stringify({ status: "FAILED", results: [{ index: 0, status: "FAILED", error: issues }] }) });
-    const open = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 40 } } }] }, ctx);
-    expect(open.result.split("\n")[0]).toBe('FAILED panes.open: [ { "code": "too_big", "path": [ "counts", "opencode" ], "message": "Too big: expected number to be <=16" } ]');
+    const open = await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { codex: 40 } } }] }, ctx);
+    expect(open.result.split("\n")[0]).toBe('FAILED panes.open: [ { "code": "too_big", "path": [ "counts", "codex" ], "message": "Too big: expected number to be <=16" } ]');
     // A receipt with nothing failed is unchanged.
     expect((await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "stop", target: { paneIds: ["pane:andy0001"], state: "OPEN" } }] }, ctx)).result).toBe("ran space_control");
     // Slice 19 (14/11 12:58 UTC: "UNKNOWN: {\"dotId\":…"): an unconfirmed action is named first and says not to repeat it blind; still a failure.
@@ -1563,9 +1563,9 @@ describe("U4: the top tool failures of 19/10", () => {
       expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "watch", operation: "status", id: "w1" }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("This room's watches: none") });
       // Daily Nous errors 14/11 slice 6 (panes.open ×5): a count panes.open refuses names its shape.
-      const counts = 'panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total (opencode: Too big). Pane types: codex';
+      const counts = 'panes.open counts must be {"<pane type>": n}, each n a whole number from 1 to 16 and 1 to 16 panes in total (codex: Too big). Pane types: codex';
       f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, status: "FAILED", detail: counts, error: counts }]));
-      expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 40 } } }] }, ctx))
+      expect(await f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { codex: 40 } } }] }, ctx))
         .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Pane types: codex") });
       const changed = "The CLI session changed during the model switch.";
       f.roomTool.mockResolvedValueOnce(receipt([{ index: 0, paneId: "pane:andy0001", status: "FAILED", detail: changed, error: changed }]));

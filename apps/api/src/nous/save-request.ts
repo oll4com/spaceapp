@@ -63,9 +63,13 @@ export function reportSettled(report: MovedReport, newest: MovedReport | null | 
   // 30/11 Cleo/Iris (saved on Nous's ask, told "close it", the close refused ×3 as unfinished): the turn of a verified save is no new work, so a report 30+ min old at that ask stays settled.
   const atAsk = savedAsk !== undefined && savedAsk - Date.parse(report.at) >= STALE_WAIT_MS;
   if (!atAsk && (!times.length || now - Math.max(...times) < STALE_WAIT_MS)) return false;
-  return STALE_WAIT_REPORTS.has(report.status)
-    || ((report.status === "PROGRESS" || report.status === "STARTED") && newest?.status === "TURN_END" && newest.source === "AUTO" && newest.at >= report.at);
+  const progress = report.status === "PROGRESS" || report.status === "STARTED";
+  // Operator 3/12 (Eva/Cody idle 3 days on a 30/11 progress report: Codex stopped mid-turn on its quota, so no turn end ever came): unmoved NO_TURN_END_MS settles it too.
+  return STALE_WAIT_REPORTS.has(report.status) || (progress && newest?.status === "TURN_END" && newest.source === "AUTO" && newest.at >= report.at)
+    || (progress && times.length > 0 && now - Math.max(...times) >= NO_TURN_END_MS);
 }
+/** How long a progress or started report with no turn end after it holds an idle pane: a CLI stopped mid-turn (quota, crash) writes none. */
+export const NO_TURN_END_MS = 2 * 60 * 60_000;
 /** The ask of a verified save the pane ran after it (its state moved after the ask), for `reportSettled`; a save of the pane's own has no ask before it. */
 export const savedAskOf = (ask: number | undefined, since: string | null | undefined): number | undefined => ask !== undefined && Date.parse(since ?? "") > ask ? ask : undefined;
 /** A pane's own work is open: its newest work report (`last`) is not done or failed and has not settled. Needs-you and question reports never settle. */

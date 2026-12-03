@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { InMemoryMailCopilotRepository, InMemorySpaceNotificationsRepository } from "@space/db";
-import { defaultMailCopilotPaneMetadata, eventSchema, type ConnectorCapability, type Event, type MailCopilotEvent, type MailCopilotRun, type Pane } from "@space/contracts";
+import { defaultMailCopilotPaneMetadata, eventSchema, type ConnectorCapability, type Event, type MailCopilotEvent, type MailCopilotRun, type NousProgram, type Pane } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
@@ -75,7 +75,7 @@ const google: MailCopilotGoogleAccess = {
 };
 
 /** A signed-in owner, a Mail Copilot pane, the operator's session and the agent's bridge token; the kickoff is recorded, not typed. */
-async function fixture(inbox: FakeMessage[]) {
+async function fixture(inbox: FakeMessage[], aliases: string[] = []) {
   const root = await mkdtemp(join(tmpdir(), "space-mail-copilot-run-"));
   temporaryRoots.push(root);
   const wrapper = join(root, "codex-vscode-parity");
@@ -86,7 +86,7 @@ async function fixture(inbox: FakeMessage[]) {
     SPACE_CLI_WORKSPACE_ROOT: join(root, "workspaces"), SPACE_BROWSER_TOOL_BRIDGE_ENABLED: "true", SPACE_INTERNAL_API_TOKEN: "internal-token-for-mail-copilot-tests", SPACE_ARTIFACT_ROOT: root
   });
   const store = new InMemorySpaceStore();
-  const gmail = fakeGmail("token-me", inbox);
+  const gmail = fakeGmail("token-me", inbox, aliases);
   const eventBus = new SpaceEventBus();
   const roomEvents: Event[] = [];
   eventBus.subscribe((event) => { if (event.type === "MAIL_COPILOT_UPDATED") roomEvents.push(event); });
@@ -240,7 +240,7 @@ describe("mail copilot run loop", () => {
       // The lesson counts a use when recalled and another when the report names it.
       expect((await app.inject({ method: "GET", url: "/api/mail-copilot/memory?kinds=LESSON", headers })).json().memories[0].uses).toBe(2);
       // Two approvals of one review racing each other send once.
-      const second = (await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { draft, summary: "Second reply", reasoning: "race test" } })).json().reviewId as string;
+      const second = (await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { draft: { ...draft, text: `${draft.text} (second)` }, summary: "Second reply", reasoning: "race test" } })).json().reviewId as string;
       const raced = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: `${paneUrl}/review`, headers, payload: { reviewId: second, decision: "approve" } })));
       expect(raced.map((response) => response.statusCode)).toEqual([200, 200]);
       expect(sends()).toBe(before + 1);
@@ -319,6 +319,29 @@ describe("mail copilot run loop", () => {
       expect(await reviews.reviewRequiredBy(owner, "mailrev:unknown00001")).toBeNull();
       // Akamai 13/11: the review's card names that rule, so "May send" never holds it for Nous (isNousApproval).
       expect((await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] }))[0]?.payload.operatorReads).toBe(rule.id);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("records an example.invalid customer reply's From and holds it for the operator, never for Nous (operator 3/12, mailrev:dkRjZDkFA39c)", async () => {
+    const { app, agent, repository, store, pane } = await fixture([
+      { id: "m1", threadId: "t1", from: "Customer <agkika@gmail.example>", to: "Olla <info@example.invalid>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Πότε έρχεται;" },
+      { id: "m2", threadId: "t2", from: "Ann <ann@acme.example>", subject: "Invoice", minutesAgo: 20, labelIds: ["INBOX"], plain: "Thanks" }], ["info@example.invalid"]);
+    try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      const raise = (threadId: string, to: string, messageId: string) => app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: {
+        draft: { account: "me@gmail.com", to: [to], subject: "Re: order", text: "Καλησπέρα, φεύγει αύριο.", threadId, inReplyToMessageId: messageId }, summary: "Order reply" } });
+      const olla = await raise("t1", "agkika@gmail.example", "m1");
+      const other = await raise("t2", "ann@acme.example", "m2");
+      expect([olla.statusCode, other.statusCode]).toEqual([200, 200]);
+      const reviews = createMailCopilotService({ google: () => google, repository });
+      expect(await reviews.reviewSenders(owner, olla.json().reviewId)).toContain("info@example.invalid");
+      expect(await reviews.reviewSenders(owner, other.json().reviewId)).not.toContain("info@example.invalid");
+      expect(await reviews.reviewSenders(owner, "mailrev:unknown00001")).toEqual([]);
+      const events = await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] });
+      const payloadOf = (id: string) => events.find((event) => event.payload.reviewId === id)!.payload;
+      expect([payloadOf(olla.json().reviewId).operatorReads, payloadOf(other.json().reviewId).operatorReads]).toEqual(["example.invalid", undefined]);
     } finally {
       await app.close();
     }
@@ -560,6 +583,50 @@ describe("mail copilot run loop", () => {
     expect(await service.reviewUnsendable(owner, "mailrev:unknown00001")).toBeNull();
   });
 
+  // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή»): decision 4bf6495e sent the #160372 deposit reply under maySend, unseen, no bank check.
+  it("refuses a shop customer's payment reply without paymentCheck, at the request and at approval; with one the card shows it and stays the operator's", async () => {
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση 7,50€." }]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const owner = "user:owner";
+    const draft = { account: "me@gmail.com", to: ["client@example.gr"], cc: [], bcc: [], subject: "Re: Παραγγελία #160372 Olla", text: "Λάβαμε την κατάθεσή σας, η παραγγελία φεύγει αύριο.", threadId: "t1" };
+    await expect(service.requestReview(owner, pane, { draft, summary: "Deposit received" })).rejects.toThrow("carries no paymentCheck");
+    const paymentCheck = { status: "FOUND" as const, bank: "Eurobank", date: "2026-12-02", amount: "€7,50", source: "Eurobank statement export 3/12" };
+    const { reviewId } = await service.requestReview(owner, pane, { draft, summary: "Deposit received", paymentCheck });
+    const raised = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).find((event) => event.payload.reviewId === reviewId)!;
+    expect(raised.payload).toMatchObject({ paymentCheck, operatorReads: "olla-shop", reasoning: expect.stringContaining("Payment check: found €7,50 on 2026-12-02 at Eurobank") });
+    // maySend reads this (reviewRequiredBy), so Nous's ask stays the operator's card.
+    expect(await service.reviewRequiredBy(owner, reviewId)).toMatchObject({ id: "olla-shop", text: expect.stringContaining("order, payment, deposit or refund") });
+    // A review raised before this gate has no check: approval is refused, a reject still goes through.
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: null, type: "REVIEW_REQUESTED", status: null,
+      message: "Review: Deposit received", payload: { reviewId: "mailrev:noPaymentCheck1", draft } });
+    await expect(service.decideReview(owner, pane, { reviewId: "mailrev:noPaymentCheck1", decision: "approve" }, "nous")).rejects.toThrow("Approval refused");
+    expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
+    expect(await service.decideReview(owner, pane, { reviewId: "mailrev:noPaymentCheck1", decision: "reject" })).toMatchObject({ decision: "reject", sent: null });
+    expect(await service.decideReview(owner, pane, { reviewId, decision: "approve" })).toMatchObject({ sent: { threadId: "t1" } });
+  });
+
+  it("raises the same mail once: an open review is reused, a sent one refuses, a rejected one may be raised again (Pharos 3/12, mailrev:cevy37S4GfiU)", async () => {
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Bizdev <bizdev@partner.example>", subject: "Workload details", minutesAgo: 30, labelIds: ["INBOX"], plain: "Send us the details." }]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const owner = "user:owner";
+    const draft = { account: "me@gmail.com", to: ["bizdev@partner.example"], cc: [], bcc: [], subject: "Re: Workload details", text: "Here are the details.", threadId: "t1" };
+    const { reviewId } = await service.requestReview(owner, pane, { draft, summary: "Details" });
+    expect((await service.requestReview(owner, pane, { draft: { ...draft, text: " Here are  the details.\n" }, summary: "Details again" })).reviewId).toBe(reviewId);
+    await service.decideReview(owner, pane, { reviewId, decision: "approve" });
+    await expect(service.requestReview(owner, pane, { draft, summary: "Details again" })).rejects.toThrow("already went out");
+    expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(1);
+    const other = { ...draft, text: "Other text." };
+    const first = await service.requestReview(owner, pane, { draft: other, summary: "Other" });
+    await service.decideReview(owner, pane, { reviewId: first.reviewId, decision: "reject" });
+    expect((await service.requestReview(owner, pane, { draft: other, summary: "Other" })).reviewId).not.toBe(first.reviewId);
+  });
+
   it("answers a thread whose newest mail is our own corporate one from that address, never treating its third-party To as us (mailrev:7HMFUwuxnRSJ, NVIDIA 21/11)", async () => {
     const ours = (id: string, threadId: string, from: string) => ({ id, threadId, from: `Ntheo <${from}>`, to: "NVIDIA Inception <inception@partner.example>", subject: "Inception application", minutesAgo: 30, labelIds: ["SENT"], plain: "Our application." });
     const gmail = fakeGmail("token-me", [ours("o1", "t-ours", "ntheo@corp.example"),
@@ -581,6 +648,30 @@ describe("mail copilot run loop", () => {
     await expect(refused).rejects.toThrow("This thread was written from ntheo@other.example, which me@gmail.com cannot send as");
     await expect(refused).rejects.not.toThrow("partner.example");
     expect(froms()).toHaveLength(2);
+  });
+
+  it("sends from the address a program was applied with, even when the thread was written to another of ours, and names why on the card (operator 3/12, nous_msg:b8dd0b77)", async () => {
+    const inbound = { id: "j1", threadId: "t-jb", from: "Joybuy Affiliates <affiliates@joybuy.example>", to: "ntheo@corp.example", subject: "Your publisher terms", minutesAgo: 60, labelIds: ["INBOX"], plain: "Please confirm." };
+    const programs = async () => [{ id: "impact-joybuy", program: "Joybuy on Impact", account: "partners@unbox.example (account 8208473)", appliedAt: "2026-11-14T00:43:00.000Z",
+      createdAt: "2026-11-14T00:43:00.000Z", contacts: ["affiliates@joybuy.example"], mails: [], url: null }] as unknown as NousProgram[];
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const draft = { account: "me@gmail.com", to: ["affiliates@joybuy.example"], cc: [], bcc: [], subject: "Re: Your publisher terms", text: "Confirmed. Ntheo", threadId: "t-jb" };
+    const routed = fakeGmail("token-me", [inbound], ["ntheo@corp.example", "partners@unbox.example"]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => google, gmailFetch: routed.fetchImpl, repository, programs });
+    const { reviewId } = await service.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" });
+    const [card] = await repository.listEvents("user:owner", { types: ["REVIEW_REQUESTED"] });
+    expect(card!.payload.reasoning).toMatch(/^From partners@unbox\.example: application: program impact-joybuy \(Joybuy on Impact\) applied with partners@unbox\.example \(account 8208473\) \(2026-11-14\)/);
+    await service.decideReview("user:owner", pane, { reviewId, decision: "approve" }, "nous");
+    const sent = routed.writes.find((write) => write.path === "/messages/send");
+    expect(Buffer.from(String(sent!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: partners@unbox\.example\r\n/);
+    // No Send-as for the applied address: refused naming it, never sent from the thread's ntheo@ or the Gmail account.
+    const unrouted = fakeGmail("token-me", [inbound], ["ntheo@corp.example"]);
+    const strict = createMailCopilotService({ google: () => google, gmailFetch: unrouted.fetchImpl, repository: new InMemoryMailCopilotRepository(), programs });
+    await expect(strict.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" })).rejects.toThrow(
+      "partners@unbox.example is the address this counterpart knows us by (application: program impact-joybuy");
+    expect(unrouted.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
   });
 
   it("sends a review with the attachments of the Gmail draft it names, and refuses when they changed after the review (BlooMind 5/11)", async () => {
@@ -623,7 +714,7 @@ describe("mail copilot run loop", () => {
     expect((await repository.listEvents(owner, { types: ["SENT"] }))[0]!.payload.attachments).toEqual(["Nikolaos-CV.pdf"]);
 
     // The draft's files changed after the review: nothing is sent, a new review is needed.
-    const second = await review("d1");
+    const second = await service.requestReview(owner, pane, { draft: { ...draft, text: `${draft.text} Again.` }, summary: "Send Tamara the CV", attachmentsFrom: "d1" });
     draftMail.files = [{ id: "att-other", filename: "Other.pdf", mimeType: "application/pdf", data: pdf }];
     await expect(service.decideReview(owner, pane, { reviewId: second.reviewId, decision: "approve" })).rejects.toThrow("changed since the review");
     expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(1);
@@ -689,8 +780,9 @@ describe("mail copilot run loop", () => {
       { id: "m1", threadId: "t1", from: "Anna Client <anna@acme.com>", subject: "Invoice question", minutesAgo: 30, labelIds: ["INBOX"], plain: "Can you resend the invoice?" }]);
     try {
       const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      let raised = 0;
       const review = async (to: string) => {
-        const draft = { account: "me@gmail.com", to: [to], subject: "Re: Invoice question", text: "Attached again.", threadId: "t1" };
+        const draft = { account: "me@gmail.com", to: [to], subject: "Re: Invoice question", text: `Attached again (${++raised}).`, threadId: "t1" };
         const { reviewId } = (await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { draft, summary: "Resend the invoice" } })).json();
         const event = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"], limit: 50 })).find((item) => item.payload.reviewId === reviewId)!;
         const raise = vi.fn(async () => null);

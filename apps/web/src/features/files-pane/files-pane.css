@@ -1018,3 +1018,5 @@
 }
 
 
+.files-pane-upload { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.75rem; font-size: 0.8rem; }
+.files-pane-upload progress { flex: 1; max-width: 16rem; height: 0.4rem; }
