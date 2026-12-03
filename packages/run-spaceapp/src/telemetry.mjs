@@ -23,6 +23,11 @@ export function isInstallPingAllowed({ consent, env = process.env }) {
   return consent === true;
 }
 
+/** Automated runs (node --test sets NODE_TEST_CONTEXT; labs set SPACEAPP_TELEMETRY_INTERNAL=1) mark every ping internal, so they never count as real installs. */
+export function isInternalRun(env = process.env) {
+  return Boolean(env.NODE_TEST_CONTEXT) || TELEMETRY_ENABLED_VALUES.has(String(env.SPACEAPP_TELEMETRY_INTERNAL ?? "").trim().toLowerCase());
+}
+
 export function normalizeOs(platform) {
   if (platform === "win32") return "windows";
   if (platform === "darwin") return "macos";
@@ -53,7 +58,8 @@ export async function sendInstallPing(
   {
     request = globalThis.fetch,
     endpoint = INSTALL_PING_ENDPOINT,
-    timeoutMs = INSTALL_PING_TIMEOUT_MS
+    timeoutMs = INSTALL_PING_TIMEOUT_MS,
+    env = process.env
   } = {}
 ) {
   if (typeof request !== "function") {
@@ -68,7 +74,7 @@ export async function sendInstallPing(
         "content-type": "application/json",
         "user-agent": `spaceapp-launcher/${payload.version}`
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(isInternalRun(env) ? { ...payload, internal: true } : payload),
       signal: controller.signal
     });
     if (!response.ok) {

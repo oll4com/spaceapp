@@ -70,13 +70,23 @@ test("sendInstallPing POSTs JSON and accepts a 204", async () => {
     runtime: "0.1.17",
     install_date: "2026-08-05"
   };
-  const sent = await sendInstallPing(payload, { request: fakeRequest });
+  const sent = await sendInstallPing(payload, { request: fakeRequest, env: {} });
   assert.equal(sent, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://spaceapp.dev/install-ping.php");
   assert.equal(calls[0].options.method, "POST");
   assert.equal(calls[0].options.headers["content-type"], "application/json");
   assert.deepEqual(JSON.parse(calls[0].options.body), payload);
+});
+
+test("automated runs mark their pings internal so they never count as installs", async () => {
+  const bodies = [];
+  const request = async (_url, options) => { bodies.push(JSON.parse(options.body)); return { ok: true, status: 204 }; };
+  await sendInstallPing({ app: "spaceapp" }, { request });
+  await sendInstallPing({ app: "spaceapp" }, { request, env: { SPACEAPP_TELEMETRY_INTERNAL: "1" } });
+  await sendInstallPing({ app: "spaceapp" }, { request, env: {} });
+  // The first call inherits this runner's NODE_TEST_CONTEXT.
+  assert.deepEqual(bodies.map((body) => body.internal), [true, true, undefined]);
 });
 
 test("sendInstallPing rejects non-2xx responses", async () => {
