@@ -1,7 +1,34 @@
-# CVE-2026-118773 (glob 13.0.6, fixed in 14.0.2) and CVE-2026-118764 (minimatch 10.2.5, fixed in 11.0.1) are bundled inside
-# npm 11.21.1, the newest npm 11 (it requires glob ^13 and minimatch ^10; npm 12 is a new major and is held). Both are denial
-# of service from attacker-controlled glob patterns. In these images npm runs only on the image's own installs and the user's
-# own packages in the CLI container, never on a pattern from the network. Swapping a major inside npm could break the CLI
-# container's runtime installs. Remove once an npm 11 release bundles the fixed versions.
-CVE-2026-118773 exp:2026-12-01
-CVE-2026-118764 exp:2026-12-01
+# Each entry below is inside npm 11.21.1's bundled dependencies (/usr/local/lib/node_modules/npm/node_modules), fixed only
+# in the package's next major, and swapping that major in breaks npm (tested 2026-12-03: minimatch 11 needs a module npm 11
+# does not ship; npm 12.2.3 bundles the same ranges). In these images npm runs only on the image's own installs and the user's
+# own packages in the CLI container, never on an archive or pattern from the network. Risk accepted by operator decision
+# ff9675b6 on 2026-12-03, until 2027-02-01. Patches inside npm's own ranges stay in the Dockerfile instead (tar 7.5.24 fixes
+# CVE-2026-140242, glob 13.0.7 fixes CVE-2026-118773). Remove an entry once an npm 11 release bundles its fix.
+
+# tar 7.5.24 bundled inside npm 11.21.1 (npm requires tar ^7.5.22); fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2).
+CVE-2026-140230 exp:2027-02-01
+CVE-2026-140231 exp:2027-02-01
+CVE-2026-140234 exp:2027-02-01
+CVE-2026-140235 exp:2027-02-01
+CVE-2026-140236 exp:2027-02-01
+CVE-2026-140237 exp:2027-02-01
+CVE-2026-140238 exp:2027-02-01
+CVE-2026-140239 exp:2027-02-01
+CVE-2026-140240 exp:2027-02-01
+CVE-2026-140241 exp:2027-02-01
+CVE-2026-140244 exp:2027-02-01
+CVE-2026-140245 exp:2027-02-01
+CVE-2026-140246 exp:2027-02-01
+CVE-2026-140247 exp:2027-02-01
+CVE-2026-140248 exp:2027-02-01
+CVE-2026-140249 exp:2027-02-01
+CVE-2026-140250 exp:2027-02-01
+CVE-2026-140251 exp:2027-02-01
+CVE-2026-140252 exp:2027-02-01
+
+# glob 13.0.7 bundled inside npm 11.21.1 (npm requires glob ^13); CVE-2026-137196 is fixed only in glob 14.0.6.
+CVE-2026-137196 exp:2027-02-01
+
+# minimatch 10.2.5 bundled inside npm 11.21.1 (npm requires minimatch ^10); fixed only in minimatch 11.0.1 and 11.0.8.
+CVE-2026-118764 exp:2027-02-01
+CVE-2026-140006 exp:2027-02-01
