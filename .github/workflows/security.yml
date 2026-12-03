@@ -57,7 +57,7 @@ jobs:
   source:
     name: Source, dependencies, and SBOM
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75 # the full test:public needs ~41 min (CI uses 75); 35 cut it off on 23c45b99
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
