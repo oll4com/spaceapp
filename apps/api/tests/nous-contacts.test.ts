@@ -112,7 +112,7 @@ function setup() {
     return thread;
   };
   const readable = [crew, lab];
-  const contacts = createNousContacts({ repository,
+  const contacts = createNousContacts({ repository, gmailUnitsPerSecond: Infinity,
     mail: { readableAccounts: async () => [...readable], readMailbox: async (_owner, account) => boxes[account as keyof typeof boxes].reader },
     programs: { list: async (_owner, page) => programs.filter((entry) => !page || entry.page === page) },
     warn: (error) => { errors.push(error); } });
@@ -191,6 +191,41 @@ describe("Nous contacts sync and views", () => {
     await contacts.sync(owner);
     expect(boxes[crew].calls.some((call) => call.startsWith("listThreads after:"))).toBe(true);
     expect(errors).toEqual([]);
+  });
+
+  it("a Gmail rate limit in the middle of a backfill pauses quietly and the next round resumes from the cursor", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { contacts, boxes, errors, repository } = setup();
+      const original = boxes[crew].reader.thread;
+      let limited = true;
+      // SENT's second page: Gmail answers its per-user per-minute quota with 403 and a time two minutes away.
+      boxes[crew].reader.thread = async (id, headers) => {
+        if (id === "1a1e735bff1992a1" && limited) { limited = false; boxes[crew].calls.push(`thread ${id}`); throw new GmailMailboxError(403, "Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute.", true, 120_000); }
+        return original(id, headers);
+      };
+      await contacts.sync(owner);
+      expect(errors).toEqual([]);
+      expect(await repository.sync(owner, crew)).toMatchObject({ lastError: null, failures: 0 });
+      expect((await repository.backfills(owner, crew)).find((row) => row.target === "sent")).toMatchObject({ pageToken: "2", done: false });
+      const listing = await contacts.list(owner);
+      expect(listing.sync.accounts.find((row) => row.account === crew)).toMatchObject({ error: null, catchingUp: true });
+
+      // Still paused: no Gmail read; past the time Gmail named, SENT goes on from page two.
+      boxes[crew].calls.length = 0;
+      await contacts.sync(owner);
+      expect(boxes[crew].calls.filter((call) => call.startsWith("thread"))).toEqual([]);
+      vi.setSystemTime(Date.now() + 121_000);
+      await contacts.sync(owner);
+      expect(boxes[crew].calls).toContain("thread 1a1e735bff1992a1");
+      // SENT has three pages: the resumed listing reads only pages two and three.
+      expect(boxes[crew].calls.filter((call) => call === "listThreads SENT")).toHaveLength(2);
+      expect((await repository.backfills(owner, crew)).find((row) => row.target === "sent")).toMatchObject({ done: true });
+      expect((await contacts.messages(owner, "johnr@anthropic.com")).messages).toHaveLength(3);
+      expect(errors).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pins, notes, merges a domain and a company, and adds a contact by hand", async () => {

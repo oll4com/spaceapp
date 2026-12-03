@@ -1051,6 +1051,14 @@ export interface VaultStateResponse {
   vault: { vaultId: string; epoch: number; delegationGeneration: number; kdf: VaultKdfParams; unlockKeyVersion: number; hasRecovery: boolean; auditSeq: number } | null;
 }
 
+/** The CSRF and client headers a write needs, for uploads sent outside request() (Uppy in the Files pane). */
+async function writeRequestHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { [csrfHeaderName]: csrfToken ?? (await singleFlightRequest("csrf", fetchCsrfToken)) };
+  const client = clientHeader();
+  if (client) headers["X-Space-Client"] = client;
+  return headers;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     ...((init?.headers as Record<string, string> | undefined) ?? {})
@@ -4708,6 +4716,11 @@ export const api = {
     if (query.mode) params.set("mode", query.mode);
     if (query.limit) params.set("limit", String(query.limit));
     return request<FileSearchResponse>(`/api/files/search?${params.toString()}`, { cache: "no-store" });
+  },
+  /** The Files pane's upload with progress (Uppy, plan clipboard:uY7PO19Wt0Ke); Uppy loads on the first upload. */
+  filesUploadWithProgress: async (files: File[], targetDir: string, mode: "user" | "admin", onProgress?: (percent: number) => void) => {
+    const [{ uploadFilesWithUppy }, headers] = await Promise.all([import("./features/files-pane/uppy-upload.js"), writeRequestHeaders()]);
+    return uploadFilesWithUppy({ files, targetDir, mode, headers, onProgress });
   },
   filesUpload: (formData: FormData) =>
     request<{ ok: boolean; uploadedCount: number; files: string[] }>("/api/files/upload", {

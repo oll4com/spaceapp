@@ -239,7 +239,7 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
     const params = parseQuery(threadParamsSchema, request.params);
     const query = parseQuery(paneQuery.extend({ account: emailSchema, images: z.enum(["0", "1"]).default("0") }).strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
-    return { thread: await service.thread(owner, pane, query.account, params.threadId, query.images === "1") };
+    return { thread: await service.thread(owner, pane, query.account, params.threadId, query.images === "1", true) };
   });
 
   app.post("/api/mail-copilot/threads/:threadId/modify", routeOptions, async (request) => {

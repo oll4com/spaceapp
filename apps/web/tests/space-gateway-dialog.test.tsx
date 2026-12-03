@@ -18,7 +18,7 @@ const settings: GatewaySettings = {
   displayAccountWindows: "BOTH", displayBurnProjection: true,
   upstreamStreamTransport: "DEFAULT", promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false, warmupWindows: "BOTH",
   warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null, lanMode: "ENV", lanHost: null, lanPort: null,
-  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], updatedAt: "2026-10-11T10:00:00.000Z"
+  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, updatedAt: "2026-10-11T10:00:00.000Z"
 };
 
 const status: GatewayStatus = {

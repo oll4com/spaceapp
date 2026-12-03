@@ -8,6 +8,7 @@ import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
 import type { GmailJson, GmailMetadataReader } from "../mail-copilot/gmail-client.js";
 import { mapLimited } from "../mail-copilot/gmail-client.js";
 import { header, parseParticipants } from "../mail-copilot/gmail-mime.js";
+import { GmailBusy, pacedGmailReader } from "./contacts-gmail-pace.js";
 
 // Nous «Επαφές» (operator 3/12, nous_msg:928678b24d964c59ac46a899, plan clipboard:D-VJNPQKyV41; design docs/agents/nous-contacts.md).
 // Read only over mail: the sync uses GmailMetadataReader, which has no call that sends, labels, archives, trashes or reads a body.
@@ -36,6 +37,8 @@ export interface NousContactsDeps {
   programs?: { list(owner: string, page?: NousProgram["page"]): Promise<NousProgram[]> } | undefined;
   now?: () => Date;
   warn?: (error: unknown, message: string) => void;
+  /** Technical: Gmail units a second per account (default CONTACTS_GMAIL_UNITS_PER_SECOND); tests run unpaced. */
+  gmailUnitsPerSecond?: number;
 }
 
 const fold = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -72,6 +75,8 @@ export function createNousContacts(deps: NousContactsDeps) {
   const now = () => (deps.now?.() ?? new Date());
   const running = new Map<string, Promise<void>>();
   const pausedUntil = new Map<string, number>();
+  /** Gmail rate-limited the account: its reads wait until then, without an error (not a failure either). */
+  const busyUntil = new Map<string, number>();
   const caughtUp = new Map<string, boolean>();
   /** When the owner's last round started: a mailbox that keeps failing has no last sync, and must not start a round on every read. */
   const startedAt = new Map<string, number>();
@@ -244,10 +249,11 @@ export function createNousContacts(deps: NousContactsDeps) {
   async function syncAccount(owner: string, directory: Directory, account: string, open: () => Promise<GmailMetadataReader>, ours: Set<string>, ownDomains: Set<string>, deadline: number): Promise<boolean> {
     const key = `${owner}\n${account}`;
     if ((pausedUntil.get(key) ?? 0) > Date.now()) return true;
+    if ((busyUntil.get(key) ?? 0) > Date.now()) return false;
     const stored = await repository.sync(owner, account);
     const state = { historyId: stored?.historyId ?? null };
     try {
-      const reader = await open();
+      const reader = pacedGmailReader(await open(), { deadline, ...(deps.gmailUnitsPerSecond ? { unitsPerSecond: deps.gmailUnitsPerSecond } : {}) });
       const box: Mailbox = { account, ours, ownDomains };
       const fresh = await readHistory(owner, directory, box, reader, state, deadline);
       const done = fresh && await backfill(owner, directory, box, reader, deadline);
@@ -255,6 +261,12 @@ export function createNousContacts(deps: NousContactsDeps) {
       pausedUntil.delete(key);
       return done;
     } catch (error) {
+      if (error instanceof GmailBusy) {
+        // The backfill cursor is already stored page by page; the history id read so far is kept here.
+        busyUntil.set(key, error.until);
+        await repository.putSync(owner, { account, historyId: state.historyId, lastSyncedAt: stored?.lastSyncedAt ?? null, lastError: null, failures: stored?.failures ?? 0 });
+        return false;
+      }
       const failures = (stored?.failures ?? 0) + 1;
       if (failures >= 3) pausedUntil.set(key, Date.now() + FAILURE_PAUSE_MS);
       await repository.putSync(owner, { account, historyId: state.historyId, lastSyncedAt: stored?.lastSyncedAt ?? null, lastError: failMessage(error), failures });

@@ -90,8 +90,10 @@ describe("working pane close guard", () => {
 
 /** 2026-11-15 REVIEW (operator corrections: panes closed with work left): a pane whose newest own report is not done or failed keeps its work. */
 describe("open work close guard", () => {
+  // Operator 3/12: a progress report unmoved two hours settles (NO_TURN_END_MS), so Andy's is 10 minutes old.
+  const andyAt = new Date(Date.now() - 10 * 60_000).toISOString();
   const reports: Record<string, { status: string; at: string; summary: string }> = {
-    "pane:andy0001": { status: "PROGRESS", at: "2026-11-14T20:00:00.000Z", summary: "Step 2 of 4 deployed" },
+    "pane:andy0001": { status: "PROGRESS", at: andyAt, summary: "Step 2 of 4 deployed" },
     "pane:bob00001": { status: "DONE", at: "2026-11-14T20:05:00.000Z", summary: "All green" }
   };
   const base = { quotaWaits: async () => [], paneLastWorkReport: async (_owner: string, paneId: string) => reports[paneId] ?? null };
@@ -99,7 +101,7 @@ describe("open work close guard", () => {
   it("holds the close of a pane whose last report is progress, through both tools; done, force and a handed-over pane pass", async () => {
     const f = tools(base);
     expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"] }, ctx)).toMatchObject({ ok: false, refused: true,
-      result: expect.stringContaining('Andy last reported progress at 2026-11-14 20:00 UTC ("Step 2 of 4 deployed")') });
+      result: expect.stringContaining(`Andy last reported progress at ${andyAt.slice(0, 10)} ${andyAt.slice(11, 16)} UTC ("Step 2 of 4 deployed")`) });
     expect(await f.tools.execute("space_execute", { room: "Felix", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:andy0001"] } }] }, ctx)).toMatchObject({ refused: true });
     expect(f.roomTool).not.toHaveBeenCalled();
     expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"] }, ctx)).toMatchObject({ ok: true });

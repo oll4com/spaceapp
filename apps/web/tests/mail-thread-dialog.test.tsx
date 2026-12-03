@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailMessage } from "@space/contracts";
-import { MAIL_VIEW_MAXIMIZED_KEY, MAIL_VIEW_UNDO_MS, MailThreadDialog } from "../src/features/mail-copilot-pane/MailThreadDialog.js";
+import { MAIL_VIEW_MAXIMIZED_KEY, MAIL_VIEW_RETRY_BUDGET_MS, MAIL_VIEW_UNDO_MS, MailThreadDialog } from "../src/features/mail-copilot-pane/MailThreadDialog.js";
 
 const apiMock = vi.hoisted(() => ({
   mailThread: vi.fn(), modifyMailThread: vi.fn(), requestMailFix: vi.fn(),
@@ -64,7 +64,8 @@ describe("MailThreadDialog actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unstar", hidden: true }));
     expect(screen.getByRole("button", { name: "Star", hidden: true })).toBeTruthy();
     await waitFor(() => expect(apiMock.modifyMailThread).toHaveBeenLastCalledWith("pane:mail00001", "t1", { account: "me@gmail.com", action: "unstar" }));
-    expect((await screen.findByRole("alert", { hidden: true })).textContent).toBe("Gmail said no");
+    // Never Gmail's own text.
+    expect((await screen.findByRole("alert", { hidden: true })).textContent).toBe("The action failed.");
     expect(screen.getByRole("button", { name: "Unstar", hidden: true })).toBeTruthy();
   });
 
@@ -127,7 +128,7 @@ describe("MailThreadDialog actions", () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
     expect(screen.queryByText("Conversation archived")).toBeNull();
     expect(screen.getByRole("dialog", { hidden: true }).hasAttribute("open")).toBe(true);
-    expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("Gmail is down");
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("The action failed.");
     expect(screen.getByRole("button", { name: "Archive", hidden: true })).toBeTruthy();
     act(() => { vi.advanceTimersByTime(MAIL_VIEW_UNDO_MS * 2); });
     expect(onClose).not.toHaveBeenCalled();
@@ -152,7 +153,7 @@ describe("MailThreadDialog actions", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Instructions for the agent", hidden: true }), { target: { value: "Ask for the PO number" } });
     fireEvent.submit(screen.getByRole("form", { name: "Send to agent", hidden: true }));
     const failure = await screen.findByRole("alert", { hidden: true });
-    expect(failure.textContent).toBe("Copilot is offline");
+    expect(failure.textContent).toBe("The mail could not be sent to the copilot.");
     // Inside the reopened box, which would cover a floating notice.
     expect(failure.closest("form")).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "Instructions for the agent", hidden: true }) as HTMLTextAreaElement).value).toBe("Ask for the PO number");
@@ -199,5 +200,91 @@ describe("MailThreadDialog actions", () => {
     fireEvent.click(back);
     expect(screen.getByRole("button", { name: "Archive", hidden: true })).toBeTruthy();
     await waitFor(() => expect(apiMock.modifyMailThread).toHaveBeenCalledWith(undefined, "t1", { account: "me@gmail.com", action: "unarchive" }));
+  });
+
+  // Operator 3/12 (nous_msg:5825a3384dc0460890f5b243): a compact header, one row of icons, never a raw Gmail error.
+  it("heads with the subject, folds the notification text into a note and keeps one row of icon buttons", async () => {
+    const title = "Invoice\nAnna asks for the PO number.\nWhat you need to do: reply with it.";
+    render(<MailThreadDialog mail={{ ...mail, title }} onClose={() => undefined} />);
+    await screen.findByText("Please find the invoice.");
+    const heading = screen.getByRole("heading", { hidden: true });
+    expect(heading.textContent).toBe("Invoice");
+    expect(heading.getAttribute("title")).toBe("Invoice");
+    expect(screen.getByText(/Anna asks for the PO number/).closest("details")?.hasAttribute("open")).toBe(false);
+    expect(screen.getByText("Anna → Me")).toBeTruthy();
+    const group = screen.getByRole("group", { name: "Mail actions", hidden: true });
+    const buttons = [...group.querySelectorAll("button")];
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Star", "Archive", "Send to agent", "Send to agent with instructions", "Maximize", "Close"]);
+    // Icons only: no text label to wrap.
+    for (const button of buttons) expect(button.textContent).toBe("");
+    // The CSS (one row, two-line clamp) is held by mail-thread-dialog-style.test.ts.
+  });
+
+  it("waits quietly through a Gmail rate limit and loads the mail on a retry", async () => {
+    vi.useFakeTimers();
+    apiMock.mailThread.mockRejectedValueOnce(Object.assign(new Error("CONFLICT: me@gmail.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute."), { status: 409 }));
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByRole("status", { hidden: true }).textContent).toBe("Loading… (Gmail asks for a short wait)");
+    expect(screen.queryByText(/rateLimitExceeded|CONFLICT/)).toBeNull();
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(2_000); await Promise.resolve(); await Promise.resolve(); });
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Please find the invoice.")).toBeTruthy();
+  });
+
+  it("honors the server's Retry-After, then after the retries says so in words with Retry and Open in Gmail", async () => {
+    vi.useFakeTimers();
+    const limited = Object.assign(new Error("Gmail rate limit reached"), { status: 429, details: { retryAfterSeconds: 7 } });
+    apiMock.mailThread.mockRejectedValue(limited);
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(6_999); await Promise.resolve(); });
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(1); await Promise.resolve(); await Promise.resolve(); });
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(2);
+    for (let elapsed = 7_000; elapsed <= MAIL_VIEW_RETRY_BUDGET_MS; elapsed += 7_000) await act(async () => { vi.advanceTimersByTime(7_000); await Promise.resolve(); await Promise.resolve(); });
+    const failure = screen.getByRole("alert", { hidden: true });
+    expect(failure.textContent).toContain("The mail could not be loaded.");
+    expect(failure.textContent).not.toMatch(/rate limit/);
+    expect(screen.getByRole("link", { name: "Open in Gmail", hidden: true }).getAttribute("href")).toBe("https://mail.google.com/mail/u/me%40gmail.com/#all/t1");
+    const calls = apiMock.mailThread.mock.calls.length;
+    apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [message] } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry", hidden: true })); await Promise.resolve(); await Promise.resolve(); });
+    expect(apiMock.mailThread).toHaveBeenCalledTimes(calls + 1);
+    expect(screen.getByText("Please find the invoice.")).toBeTruthy();
+  });
+
+  it("keeps a reply's notification text as the note once the thread's subject differs", async () => {
+    render(<MailThreadDialog mail={{ ...mail, title: "Re: Invoice — Anna asks for the PO number" }} onClose={() => undefined} />);
+    await screen.findByText("Please find the invoice.");
+    expect(screen.getByRole("heading", { hidden: true }).textContent).toBe("Invoice");
+    expect(screen.getByText("Re: Invoice — Anna asks for the PO number").closest("details")).toBeTruthy();
+  });
+
+  it("keeps retrying for the whole minute even when each request takes a while", async () => {
+    vi.useFakeTimers();
+    // Each answer takes 3 s (the server retries Gmail too).
+    apiMock.mailThread.mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("Gmail rate limit reached"), { status: 429 })), 3_000)));
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50_000); });
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+    expect(screen.getByRole("status", { hidden: true }).textContent).toBe("Loading… (Gmail asks for a short wait)");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toContain("Gmail may be busy");
+  });
+
+  it("Load images reloads every time and says so when the images could not come, keeping the mail", async () => {
+    apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [{ ...message, blockedImages: true }] } });
+    render(<MailThreadDialog mail={mail} onClose={() => undefined} />);
+    await screen.findByText("Please find the invoice.");
+    apiMock.mailThread.mockRejectedValue(new Error("INTERNAL: boom"));
+    fireEvent.click(screen.getByRole("button", { name: "Load images", hidden: true }));
+    expect((await screen.findByRole("alert", { hidden: true })).textContent).toBe("The images could not be loaded.");
+    expect(screen.getByText("Please find the invoice.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Load images", hidden: true }));
+    await waitFor(() => expect(apiMock.mailThread).toHaveBeenCalledTimes(3));
+    expect(apiMock.mailThread).toHaveBeenLastCalledWith("pane:mail00001", "me@gmail.com", "t1", true);
   });
 });

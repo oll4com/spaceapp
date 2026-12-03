@@ -6,10 +6,13 @@ import { NOUS_SAVE_REQUEST, staleAutoQuestion } from "./save-request.js";
 import { openPlanStep } from "./stalled-plans.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import { BRIEF_MODES } from "./tool-guards.js";
+import { freeZenGuard } from "./free-zen-guard.js";
+// tools.ts takes the open and close guards through here (its line budget).
+export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
 
 /**
  * Busy-pane guard (operator 28/11 22:16 BKK, nous_msg:347b005c): a pane whose own task is unfinished takes no other task;
- * new work goes to a new pane (space_open_panes). tools.ts calls it for space_send_to_pane and space_execute prompts.
+ * new work goes to a new pane (space_open_panes). tools.ts calls it for space_send_to_pane and space_execute prompts; it also holds work for free Zen panes.
  */
 
 /** A newest report in one of these leaves the pane's task unfinished (DONE, FAILED, TURN_END and TODO do not). */
@@ -99,6 +102,9 @@ const read = <T,>(get: () => Promise<T> | undefined) => Promise.resolve().then(g
 export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: string, ctx: NousToolContext, roomId: string, relayed: ReadonlySet<string> = new Set()): Promise<{ held: Pane[]; text: string } | null> {
   const cli = ctx.answering || NOUS_SAVE_REQUEST.test(text) ? [] : panes.filter((pane) => !BRIEF_MODES.has(pane.mode));
   if (!cli.length) return null;
+  // Operator 3/12 (nous_msg:711db3e3): an OpenCode pane on a free Zen model takes no work, busy or not (free-zen-guard.ts).
+  const zen = freeZenGuard(cli);
+  if (zen) return zen;
   const [queued, plans, tasks] = await Promise.all([read(() => deps.queuedPrompts?.(ctx.owner, roomId)), read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner))]);
   const busy = (await Promise.all(cli.map(async (pane) => {
     const [work, newest, observed] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id)), read(() => deps.inspectPane(pane))]);

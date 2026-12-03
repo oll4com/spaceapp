@@ -12,6 +12,7 @@ function sourceFiles(directory: string): string[] {
 
 describe("Space checkbox switch inventory", () => {
   it("routes every native checkbox through SpaceToggle", () => {
+    expect(readFileSync("src/features/ui-controls/SpaceToggle.tsx", "utf8")).toContain("useSwitch(");
     const matches = sourceFiles("src").flatMap((path) => {
       const count = readFileSync(path, "utf8").match(/type="checkbox"/g)?.length ?? 0;
       return Array.from({ length: count }, () => relative("src", path));
@@ -25,8 +26,8 @@ describe("Space checkbox switch inventory", () => {
       "features/agent-files/SignDialog.tsx", // "Save it to my signatures": a choice for this one signing, not a stored setting (0d3b186db7)
       "features/nous/NousDock.tsx", // Nous's On/Off power switch (role="switch", operator request 2026-10-17)
       "features/vault/VaultDock.tsx", // select all dead sites for the bulk delete (picking several items from a list, 599dc90542)
-      "features/vault/VaultDock.tsx", // select one dead site for the bulk delete
-      "features/ui-controls/SpaceToggle.tsx"
+      "features/vault/VaultDock.tsx" // select one dead site for the bulk delete
+      // SpaceToggle's input comes from React Aria's useSwitch (role="switch", plan clipboard:uY7PO19Wt0Ke), so it has no literal here.
     ].sort();
     expect(matches).toEqual(allowed);
 

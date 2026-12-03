@@ -47,6 +47,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
   const [showHidden, setShowHidden] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
 
   const [entries, setEntries] = useState<FileItem[]>([]);
   const [parentPath, setParentPath] = useState<string | null>(null);
@@ -300,20 +301,17 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
 
   async function handleFilesDropped(files: FileList) {
     if (mode !== "admin" || files.length === 0) return;
-    const formData = new FormData();
-    formData.append("targetDir", currentPath);
-    formData.append("mode", mode);
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (file) formData.append("files", file);
-    }
+    setUploadPercent(0);
     try {
-      await api.filesUpload(formData);
+      const result = await api.filesUploadWithProgress(Array.from(files), currentPath, mode, setUploadPercent);
+      // Files that were saved stay saved; the listing is refreshed either way.
       void loadDirectory(currentPath);
+      if (result.failed.length) alert(result.failed.map((file) => `${file.name}: ${file.message}`).join("\n"));
     } catch (err) {
-      // Some files may already be saved (UPLOAD_PARTIALLY_SAVED), so the listing is refreshed too.
       void loadDirectory(currentPath);
       alert(err instanceof Error ? err.message : t("Upload failed"));
+    } finally {
+      setUploadPercent(null);
     }
   }
 
@@ -325,6 +323,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
 
   return (
     <div className="files-pane-root" data-space-pane-id={pane?.id}>
+      {uploadPercent !== null ? <div className="files-pane-upload" role="status">{t("Uploading… {percent}%", { percent: Math.round(uploadPercent) })}<progress max={100} value={uploadPercent} aria-hidden="true" /></div> : null}
       {/* Hidden File Picker */}
       <input
         ref={fileInputRef}

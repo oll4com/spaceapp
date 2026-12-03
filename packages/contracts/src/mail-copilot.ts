@@ -692,7 +692,15 @@ export const mailCopilotReviewRequestSchema = z.object({
   /** nous_msg:8f84e7e6: the operator's own message to Nous (under 48 hours old) ordering this reply; a memory that forbids it no longer blocks the review. */
   operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional(),
   /** The Gmail message (of the same account) whose attachments go out with the reply, such as the thread's draft holding a CV. */
-  attachmentsFrom: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/).optional()
+  attachmentsFrom: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/).optional(),
+  /** Operator 3/12 nous_msg:ce8cce07: a shop customer's payment, deposit, delivery or refund reply names the bank check (FOUND: bank, date, amount). */
+  paymentCheck: z.object({
+    status: z.enum(["FOUND", "NOT_FOUND"]),
+    bank: z.string().trim().min(1).max(200).optional(),
+    date: z.string().trim().min(1).max(100).optional(),
+    amount: z.string().trim().min(1).max(100).optional(),
+    source: z.string().trim().min(1).max(500)
+  }).strict().refine((check) => check.status === "NOT_FOUND" || (check.bank && check.date && check.amount), "A FOUND payment names its bank, date and amount.").optional()
 }).strict();
 /** An answer to a calendar invitation (12/11): reviewed like a reply, sent by the server only after the operator approves it. */
 export const mailCopilotRsvpRequestSchema = z.object({

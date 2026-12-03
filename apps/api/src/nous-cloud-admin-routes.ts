@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
-import { gatewayApiKeyLimitInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { gatewayApiKeyLimitInputSchema, nousCloudPolicySchema, SPACE_INSTALL_ROOT } from "@space/contracts";
 import { sendApiError } from "./http-errors.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
 import { NOUS_CLOUD_KEY_PREFIX, sameSecret } from "./nous-cloud-routes.js";
@@ -13,7 +13,7 @@ import { NOUS_CLOUD_KEY_PREFIX, sameSecret } from "./nous-cloud-routes.js";
  */
 export const NOUS_CLOUD_ADMIN_PREFIX = "/api/nous-cloud/admin";
 export const NOUS_CLOUD_ADMIN_PATHS = [`${NOUS_CLOUD_ADMIN_PREFIX}/accounts`, `${NOUS_CLOUD_ADMIN_PREFIX}/accounts/:account/logs`,
-  `${NOUS_CLOUD_ADMIN_PREFIX}/accounts/:account/limits`, `${NOUS_CLOUD_ADMIN_PREFIX}/defaults`];
+  `${NOUS_CLOUD_ADMIN_PREFIX}/accounts/:account/limits`, `${NOUS_CLOUD_ADMIN_PREFIX}/defaults`, `${NOUS_CLOUD_ADMIN_PREFIX}/policy`];
 const ADMIN_KEY_FILE = join(SPACE_INSTALL_ROOT, "secrets", "space-nous-cloud-admin.key");
 /** Technical page size of the log view; nextCursor reads the rest. */
 const LOG_PAGE = 100;
@@ -76,5 +76,16 @@ export function registerNousCloudAdminRoutes(app: FastifyInstance, options: { ro
     let applied = 0;
     if (body.applyToAll) for (const key of await cloudKeys()) if (await options.service().updateApiKey(key.id, { limits: body.limits })) applied += 1;
     return { limits: saved.nousCloudNewKeyLimits, applied };
+  });
+
+  // Phase 4: the boxes' central policy (step order per turn kind, models a box may name); a PUT replaces it whole, {} = built-in.
+  app.get(`${NOUS_CLOUD_ADMIN_PREFIX}/policy`, options.routeOptions, async (request, reply) => {
+    if (!await allowed(request)) return sendApiError(reply, 401, "NOUS_CLOUD_ADMIN_REQUIRED", refuse);
+    return { policy: (await options.service().getSettings()).nousCloudPolicy };
+  });
+  app.put(`${NOUS_CLOUD_ADMIN_PREFIX}/policy`, options.routeOptions, async (request, reply) => {
+    if (!await allowed(request)) return sendApiError(reply, 401, "NOUS_CLOUD_ADMIN_REQUIRED", refuse);
+    const body = z.object({ policy: nousCloudPolicySchema }).strict().parse(request.body);
+    return { policy: (await options.service().updateSettings({ nousCloudPolicy: body.policy })).nousCloudPolicy };
   });
 }

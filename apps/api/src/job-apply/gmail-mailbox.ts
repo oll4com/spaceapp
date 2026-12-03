@@ -10,8 +10,8 @@ const GMAIL_PAGE = 500;
 const MAX_RAW_CHARS = 2_000_000;
 
 export class GmailMailboxError extends Error {
-  /** `rateLimited`: Gmail's rate or quota limit, still answered after the retries. */
-  constructor(readonly status: number, message: string, readonly rateLimited = false) { super(message); }
+  /** `rateLimited`: Gmail's rate or quota limit, still answered after the retries; `retryAfterMs`: when Gmail said to try again. */
+  constructor(readonly status: number, message: string, readonly rateLimited = false, readonly retryAfterMs: number | null = null) { super(message); }
 }
 
 function header(headers: unknown, name: string): string {
@@ -125,7 +125,7 @@ export function gmailRateLimited(status: number, body: unknown): boolean {
     || /quota exceeded|rate limit/i.test(String(error?.message ?? "")) || error?.status === "RESOURCE_EXHAUSTED");
 }
 /** Retry-After in seconds or as an HTTP date, in milliseconds from `nowMs`. */
-function retryAfterMs(value: string | null, nowMs: number): number | null {
+export function retryAfterMs(value: string | null, nowMs: number): number | null {
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);

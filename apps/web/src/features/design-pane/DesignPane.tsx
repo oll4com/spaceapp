@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { DesignAsset, DesignRequest, Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
@@ -9,7 +9,7 @@ import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { ClipboardList, Image, Images, Palette, PanelRight, Settings, Terminal } from "../ui-theme/app-icons.js";
+import { ClipboardList, Image, Images, Palette, PanelRight, PenTool, Settings, Terminal } from "../ui-theme/app-icons.js";
 import { BrandKitsTab } from "./BrandKitsTab.js";
 import { LibraryTab } from "./LibraryTab.js";
 import { RequestsTab } from "./RequestsTab.js";
@@ -29,10 +29,12 @@ export interface DesignPaneProps {
   terminal: ReactNode;
 }
 
-export type DesignRailTab = "studio" | "requests" | "library" | "brand-kits" | "setup" | "terminal";
-const RAIL_TABS: readonly DesignRailTab[] = ["requests", "library", "brand-kits", "setup", "terminal"];
-const TAB_LABELS: Record<DesignRailTab, string> = { studio: "Studio", requests: "Requests", library: "Library", "brand-kits": "Brand kits", setup: "Setup", terminal: "Terminal" };
-const TAB_ICONS = { studio: Image, requests: ClipboardList, library: Images, "brand-kits": Palette, setup: Settings, terminal: Terminal } as const;
+export type DesignRailTab = "studio" | "requests" | "library" | "brand-kits" | "whiteboard" | "setup" | "terminal";
+const RAIL_TABS: readonly DesignRailTab[] = ["requests", "library", "brand-kits", "whiteboard", "setup", "terminal"];
+const TAB_LABELS: Record<DesignRailTab, string> = { studio: "Studio", requests: "Requests", library: "Library", "brand-kits": "Brand kits", whiteboard: "Whiteboard", setup: "Setup", terminal: "Terminal" };
+const TAB_ICONS = { studio: Image, requests: ClipboardList, library: Images, "brand-kits": Palette, whiteboard: PenTool, setup: Settings, terminal: Terminal } as const;
+// Excalidraw is large: the whiteboard loads only when its tab opens (plan clipboard:uY7PO19Wt0Ke).
+const WhiteboardTab = lazy(() => import("./WhiteboardTab.js"));
 const OPEN_STATUSES: readonly DesignRequest["status"][] = ["QUEUED", "TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"];
 
 /** The tabs a layout offers, in strip order: the Studio leads only when it is a tab of its own (stacked). */
@@ -149,6 +151,7 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
           {railOpen && activeTab === "requests" ? <RequestsTab paneId={pane.id} requests={data.requests} onOpen={openInStudio} onChanged={() => void data.refresh()} /> : null}
           {railOpen && activeTab === "library" ? <LibraryTab paneId={pane.id} assets={data.assets} brandKits={data.brandKits} onOpen={openAsset} onChanged={() => void data.refresh()} onUploadFiles={uploadFiles} /> : null}
           {railOpen && activeTab === "brand-kits" ? <BrandKitsTab pane={pane} brandKits={data.brandKits} onChanged={() => void data.refresh()} /> : null}
+          {railOpen && activeTab === "whiteboard" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the whiteboard…")}</p>}><WhiteboardTab paneId={pane.id} /></Suspense> : null}
           {railOpen && activeTab === "setup" && data.settings ? (
             <SetupTab pane={pane} settings={data.settings} brandKits={data.brandKits} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
               onSettingsChange={data.setSettings} onSwitchAgent={(runtimeId, accountProfileId) => void agent.switchAgent(runtimeId, accountProfileId)} onSetDefault={() => void agent.setAsDefault()} />

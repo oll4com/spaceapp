@@ -30,7 +30,8 @@ export const SPACE_GATEWAY_MIGRATIONS = [
   "0421_gateway_key_providers.sql",
   "0426_nous_cloud_key_providers.sql",
   "0429_space_gateway_disabled_live_providers.sql",
-  "0430_space_gateway_requests_limit.sql"
+  "0430_space_gateway_requests_limit.sql",
+  "0432_space_gateway_nous_cloud_policy.sql"
 ] as const;
 
 /** Space files that also change Space's own tables: only their gateway statements are applied (each must still match the file). */
