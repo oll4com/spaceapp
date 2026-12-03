@@ -42,3 +42,22 @@ e5a2a1dc6e63af7d9eecc8b5809c6d566dcb3b9c:packages/gateway/src/providers/claude/o
 1a2d8e7270eb8ae454563ca7b54378f9a8e49f79:packages/gateway/src/providers/make/make-relay.ts:generic-api-key:30
 1a2d8e7270eb8ae454563ca7b54378f9a8e49f79:scripts/space-app-studio-build.mjs:generic-api-key:43
 1a2d8e7270eb8ae454563ca7b54378f9a8e49f79:scripts/space-app-studio-build.mjs:generic-api-key:48
+# Scheduled Security (run 46453683247, 30/11/2026), reviewed 03/12/2026: synthetic test secrets, fake MCP/host tokens, opaque Vault key handles,
+# the RFC 6238 TOTP test seed, a fake GitLab token in the masking test and a port/path in a review note; none is a credential.
+2246df9b06651b9bee81773a488b722eccbbefdd:docs/quality/review-findings.json:generic-api-key:5741
+12d400c1a0b780c50b95c4570ae2c3503439ae72:apps/api/tests/headless-signup.test.ts:generic-api-key:8
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/gateway-vault-key.test.ts:generic-api-key:70
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/mail-campaigns-senders.test.ts:generic-api-key:104
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/mail-campaigns-senders.test.ts:generic-api-key:105
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/mail-campaigns-senders.test.ts:generic-api-key:108
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/request-correlation.test.ts:generic-api-key:34
+315b6e1fde756964b805526a5a3194886789d08f:apps/api/tests/sentry-errors.test.ts:generic-api-key:34
+315b6e1fde756964b805526a5a3194886789d08f:apps/web/tests/sensitive-data-mask.test.tsx:gitlab-pat:50
+315b6e1fde756964b805526a5a3194886789d08f:apps/worker/tests/nous-turn-lingering.test.ts:generic-api-key:13
+315b6e1fde756964b805526a5a3194886789d08f:apps/web/tests/vault-dock.test.tsx:generic-api-key:574
+c32b1c18bebaf373908fb4292418157718fa63e4:apps/api/tests/cli-auth-transfer.test.ts:generic-api-key:227
+c32b1c18bebaf373908fb4292418157718fa63e4:apps/api/tests/nous-public.test.ts:generic-api-key:54
+c32b1c18bebaf373908fb4292418157718fa63e4:apps/api/tests/nous-public.test.ts:generic-api-key:66
+c32b1c18bebaf373908fb4292418157718fa63e4:apps/api/tests/nous-tool-errors-1311.test.ts:generic-api-key:83
+c32b1c18bebaf373908fb4292418157718fa63e4:apps/api/tests/nous-tool-errors-1311.test.ts:generic-api-key:92
+9ced5564e18aa7e1eeb7bccee37f6a80bda20e24:apps/api/tests/google-redirect-uri.test.ts:generic-api-key:35
