@@ -85,7 +85,7 @@ event ID and that install ID:
 - From SpaceApp: `setup_completed` (the owner account was created), `first_cli`
   (which CLI started first, for example `opencode`), `first_answer` (an agent
   finished its first answer) and at most one `active` event a day when the owner
-  opens SpaceApp, with the screen size, pixel ratio, browser family and major
+  opens SpaceApp or comes back to an open tab, with the screen size, pixel ratio, browser family and major
   version, UI language and SpaceApp version.
 
 The site derives the country from the request and never stores the IP address.
@@ -98,6 +98,8 @@ With telemetry No, nothing is sent.
 The environment variable `SPACEAPP_TELEMETRY` overrides the answer: `0`, `false`,
 `no` or `off` never send the ping or the `first_answer` event; `1`, `true`,
 `yes` or `on` send them, which is how unattended installs opt in.
+Test runs (`node --test`) and labs that set `SPACEAPP_TELEMETRY_INTERNAL=1` add
+`"internal": true` to the launcher's pings, so they never count as real installs.
 
 The legacy `standard` profile runs the workflow service and managed Chromium. Resource limits are maximums, not immediate RAM or
 disk reservations. The launcher stores only non-secret configuration in the
