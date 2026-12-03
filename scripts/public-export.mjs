@@ -160,6 +160,11 @@ const publicScripts = new Set([
   "scripts/space-progress.mjs",
   // Space 498fdd77ab (14/11): apps/api/src/safe-child-process.ts forks it at boot; missing, every buffered command forks the API.
   "scripts/space-exec-helper.mjs",
+  // Space 3a76955359 (2/12): apps/api/src/nous/rsi/step-log-review.ts loads the step-log reader, which imports its round checks.
+  "scripts/space-nous-step-log.mjs",
+  "scripts/space-nous-step-log-rounds.mjs",
+  // apps/api/tests/nous-rsi-prompt-modules.test.ts imports the merge queue's RSI separation rule (pure functions, no host path).
+  "scripts/space-rsi-separation.mjs",
   "scripts/space-task.mjs",
   "scripts/space-test-resource.mjs",
   "deploy/space-harness-pane-env.mjs",
