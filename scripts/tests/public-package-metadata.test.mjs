@@ -254,9 +254,15 @@ test("temporary vulnerability ignores are narrow, documented, and expiring", asy
   // (DoS from attacker patterns, fixed only in their next majors); ignored until an npm 11 release bundles the fixes. Temporal
   // 1.25.0 ships zip 9.0.5, so the zip ignore left (CORE-002); its rustls is still 0.23.36, so both rustls ignores
   // were renewed until 2026-12-01 (Nous decision 2/11: still matching, Temporal reached without TLS). Temporal 1.27.0 ships
-  // rustls 0.23.46, so both rustls ignores left (2026-12-03, public Security red on 23c45b99).
-  assert.deepEqual(activeEntries, ["CVE-2026-118773 exp:2026-12-01", "CVE-2026-118764 exp:2026-12-01"]);
-  assert.match(ignoreFile, /bundled inside\s+# npm 11\.21\.1/);
+  // rustls 0.23.46, so both rustls ignores left (2026-12-03, public Security red on 23c45b99). Left: only CVEs inside npm
+  // 11.21.1's bundle fixed only in a next major (tar 8, glob 14, minimatch 11), accepted by operator decision ff9675b6.
+  const npmBundle = [
+    ...[230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 244, 245, 246, 247, 248, 249, 250, 251, 252].map((n) => `CVE-2026-140${n}`),
+    "CVE-2026-137196", "CVE-2026-118764", "CVE-2026-140006",
+  ];
+  assert.deepEqual(activeEntries, npmBundle.map((id) => `${id} exp:2027-02-01`));
+  assert.match(ignoreFile, /inside npm 11\.21\.1's bundled dependencies/);
+  assert.match(ignoreFile, /operator decision\s+# ff9675b6 on 2026-12-03/);
   assert.doesNotMatch(ignoreFile, /trustProxy/i);
 });
 
