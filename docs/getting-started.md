@@ -315,12 +315,14 @@ the goal into plans and panes and keeps working on it until it is done. It
 asks you before anything that releases, deletes, spends money or contacts
 someone outside SpaceApp.
 
-Nous is **off** until you turn it on, and it needs Claude Code:
+Nous is **off** until you turn it on:
 
-1. connect Claude Code under the CLI providers (your Claude subscription
-   login, or an Anthropic API key with `credentials set claude`);
-2. open the Nous dock and switch on **Work on my behalf**. It turns on only
-   once Claude Code is signed in; until then the dock says what is missing.
+1. optional but recommended: connect Claude Code under the CLI providers (your
+   Claude subscription login, or an Anthropic API key with
+   `credentials set claude`); without it, Nous's turns run on the free
+   OpenCode Zen model picked above;
+2. open the Nous dock and switch on **Work on my behalf**. If Nous cannot run
+   yet, the dock says what is missing.
 
 Each Nous turn is a headless Claude Code run in the `spaceapp-cli` container,
 on your own Claude account, with only Nous's tools. It runs in any profile,
@@ -346,6 +348,30 @@ volume, and the files it writes for panes are in its `nous` folder there.
 
 See the [Nous guide](nous.md) for goals, the decisions Nous leaves to you,
 its allowances and its tools.
+
+## First 5 minutes → Day 2
+
+Three steps that leave you with real work waiting the next morning:
+
+1. **One task on the free model.** In the Getting Started room, give OpenCode
+   a small task on its free starter model, for example
+   `Explain how this project is laid out`. No paid account or API key needed.
+2. **One real repository.** Register a repository you work on (see
+   [Register a workspace](#register-a-workspace)), then open a Claude Code,
+   Codex or OpenCode pane on it:
+
+   ```bash
+   npx --yes run-spaceapp@latest workspace add /path/to/your/repo
+   ```
+
+3. **One reason to come back tomorrow.** Switch on **Work on my behalf** in the
+   Nous dock and give it an overnight goal, for example
+   `/goal Make the test suite of my-repo pass, then push the fix to a new branch`.
+   Nous works on it in turns of its own and asks you before the push; in the
+   morning the Goals tab shows what it did and what waits for you. For this to
+   run while your laptop is closed, install on an always-on server or VPS (see
+   [Requirements](#requirements)) and reach it with
+   `ssh -N -L 4911:127.0.0.1:4911 you@your-server`.
 
 ## Verify the installation
 
