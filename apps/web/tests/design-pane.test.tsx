@@ -83,7 +83,7 @@ describe("DesignPane", () => {
   it("is a copilot kind that opens with Claude Code, with the Studio as a tab only when stacked", () => {
     expect(copilotKindForMode("DESIGN")).toBe(DESIGN_KIND);
     expect(DESIGN_KIND).toMatchObject({ preferredRuntimeId: "cli:claude", settingsKey: "design", label: "Design" });
-    expect(tabsForLayout("split")).toEqual(["requests", "library", "brand-kits", "setup", "terminal"]);
+    expect(tabsForLayout("split")).toEqual(["requests", "library", "brand-kits", "whiteboard", "setup", "terminal"]);
     expect(tabsForLayout("stacked")[0]).toBe("studio");
     expect(resolveActiveTab("studio", "split")).toBe("requests");
   });

@@ -3,7 +3,7 @@ import type { MailThread, MailThreadAction } from "@space/contracts";
 import { api } from "../../api.js";
 import { Archive, Bot, Maximize2, Minimize2, Pencil, Star, Undo2, X } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
-import { MessageCard } from "./MailClient.js";
+import { MessageCard, mailTime, participantLabel } from "./MailClient.js";
 import "../copilot-kit/copilot-pane.css";
 import "./mail-copilot-pane.css";
 
@@ -14,7 +14,24 @@ export const MAIL_VIEW_MAXIMIZED_KEY = "space:mail-view:maximized";
 /** How long "Archived · Undo" stays before the dialog is gone (the Mail pane's snackbar time). */
 export const MAIL_VIEW_UNDO_MS = 6_000;
 const NOTICE_MS = 5_000;
+/** How long a rate-limited read keeps retrying before the dialog says so (backoff 2, 4, 8, 16, 30 s). */
+export const MAIL_VIEW_RETRY_BUDGET_MS = 60_000;
 type ModifyKind = "star" | "inbox";
+
+/** Gmail's per-user quota (429, rateLimitExceeded, the API's CONFLICT "rate limit"): clears within a minute. */
+export function isMailRateLimit(cause: unknown): boolean {
+  if ((cause as { status?: number })?.status === 429) return true;
+  return /rate ?limit|quota exceeded/i.test(cause instanceof Error ? cause.message : String(cause));
+}
+/** The wait before retry n: the server's Retry-After when it sent one, else doubling from 2 s, at most 30 s. */
+function retryWaitMs(cause: unknown, attempt: number): number {
+  const seconds = Number((cause as { details?: { retryAfterSeconds?: unknown } })?.details?.retryAfterSeconds);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : Math.min(2000 * 2 ** attempt, 30_000);
+}
+/** Never Gmail's or the API's raw text to the operator. */
+function failureText(cause: unknown, fallback: string): string {
+  return isMailRateLimit(cause) ? "Gmail is busy right now. Try again in a minute." : fallback;
+}
 
 function readMaximized(): boolean {
   try { return window.localStorage.getItem(MAIL_VIEW_MAXIMIZED_KEY) === "1"; } catch { return false; }
@@ -36,7 +53,10 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
   const undoButton = useRef<HTMLButtonElement>(null);
   const [paneId, setPaneId] = useState(mail.paneId);
   const [thread, setThread] = useState<MailThread | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // "busy": the retries for Gmail's rate limit ran out; "failed": any other failure.
+  const [load, setLoad] = useState<"loading" | "waiting" | "busy" | "failed">("loading");
+  const shown = useRef(false);
+  const [reload, setReload] = useState(0);
   const [images, setImages] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [maximized, setMaximized] = useState(readMaximized);
@@ -67,8 +87,12 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
   }, [archived]);
   useEffect(() => {
     let cancelled = false;
-    api.mailThread(paneId, mail.account, mail.threadId, images).then(({ thread: loaded }) => {
+    let timer: number | undefined;
+    const started = Date.now();
+    setLoad("loading");
+    const read = (attempt: number): void => void api.mailThread(paneId, mail.account, mail.threadId, images).then(({ thread: loaded }) => {
       if (cancelled) return;
+      shown.current = true;
       setThread(loaded);
       // Labels come from the first load; a reload for images must not undo what the operator just did.
       if (!labelsLoaded.current) {
@@ -82,11 +106,20 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
       if (cancelled) return;
       const message = cause instanceof Error ? cause.message : String(cause);
       // The Mail Copilot pane that raised the notification was removed: the mailbox is the owner's, so read it without the pane.
-      if (paneId && (cause as { status?: number }).status === 404 && /\bpane\b.*\bnot found\b/i.test(message)) setPaneId(undefined);
-      else setError(message);
+      if (paneId && (cause as { status?: number }).status === 404 && /\bpane\b.*\bnot found\b/i.test(message)) { setPaneId(undefined); return; }
+      const left = MAIL_VIEW_RETRY_BUDGET_MS - (Date.now() - started);
+      if (isMailRateLimit(cause) && left > 0) {
+        setLoad("waiting");
+        timer = window.setTimeout(() => read(attempt + 1), Math.min(retryWaitMs(cause, attempt), left));
+        return;
+      }
+      // A reload for images keeps the mail on screen and says why the images did not come.
+      if (shown.current) setNotice({ text: uiText(language, failureText(cause, "The images could not be loaded.")), error: true });
+      setLoad(isMailRateLimit(cause) ? "busy" : "failed");
     });
-    return () => { cancelled = true; };
-  }, [paneId, mail.account, mail.threadId, images]);
+    read(0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [paneId, mail.account, mail.threadId, images, reload]); // eslint-disable-line react-hooks/exhaustive-deps -- language only words a notice
   // "Conversation archived · Undo" stays its time, then the dialog is gone.
   useEffect(() => {
     if (!archived) return;
@@ -109,7 +142,7 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
     run.then(() => { if (latest.current[kind] === id) landed?.(); }, (cause: unknown) => {
       if (latest.current[kind] !== id) return;
       revert();
-      setNotice({ text: cause instanceof Error ? cause.message : uiText(language, "The action failed."), error: true });
+      setNotice({ text: uiText(language, failureText(cause, "The action failed.")), error: true });
     });
   }, [language, mail.account, paneId, mail.threadId]);
 
@@ -154,11 +187,18 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
     }, (cause: unknown) => {
       // The instructions stay so a retry does not mean typing them again.
       if (trimmed) setNoteOpen(true);
-      setNotice({ text: cause instanceof Error ? cause.message : uiText(language, "The mail could not be sent to the copilot."), error: true });
+      setNotice({ text: uiText(language, failureText(cause, "The mail could not be sent to the copilot.")), error: true });
     }).finally(() => setSending(false));
   };
 
-  const subject = thread?.subject || mail.title;
+  // The notification's text: its first line (the subject) heads the dialog, the rest (summary, what to do) is a folded note.
+  const [firstLine = "", ...restLines] = mail.title.trim().split(/\r?\n/);
+  const subject = thread?.subject || firstLine;
+  // Once the thread is read, text that does not start with its subject (a reply's "Re: …", a rule's "Sent to the copilot …") stays whole.
+  const fullTitle = mail.title.trim();
+  const noteText = (!thread?.subject ? restLines.join("\n") : fullTitle.startsWith(thread.subject) ? fullTitle.slice(thread.subject.length) : fullTitle)
+    .replace(/^[\s—–:-]+/, "").trim();
+  const newest = thread?.messages.at(-1);
   // A conversation of only the account's own sent mail never was in the inbox: no Move to Inbox for it.
   const sentOnly = Boolean(thread?.messages.length) && Boolean(thread?.messages.every((message) => message.labelIds.includes("SENT") && !message.labelIds.includes("INBOX")));
   const toggle = (id: string) => setExpanded((current) => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
@@ -167,8 +207,17 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
       <dialog ref={dialog} className={`jc-launch mc-camp-full mc-mail-view${maximized ? " maximized" : ""}`} aria-label={subject}
         onCancel={(event) => { event.preventDefault(); if (noteOpen) setNoteOpen(false); else onClose(); }} onClose={() => { if (!archivedRef.current) onClose(); }}
         onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-        <div className="mc-camp-full-head">
-          <div className="mc-camp-full-title"><strong>{subject}</strong><small className="jc-muted">{mail.account}</small></div>
+        <div className="mc-camp-full-head mc-mail-view-head">
+          <div className="mc-mail-view-title">
+            <h2 title={subject}>{subject}</h2>
+            <div className="mc-thread-meta">
+              {newest ? <>
+                <span className="mc-mail-view-people">{participantLabel(newest.from)}{newest.to.length ? ` → ${newest.to.map(participantLabel).join(", ")}` : ""}</span>
+                <time dateTime={newest.receivedAt ?? undefined} title={newest.receivedAt ?? undefined}>{mailTime(newest.receivedAt)}</time>
+              </> : <span>{mail.account}</span>}
+            </div>
+            {noteText ? <details className="mc-mail-view-note"><summary>{noteText}</summary></details> : null}
+          </div>
           <div className="mc-mail-view-actions" role="group" aria-label={t("Mail actions")}>
             <button type="button" className={`jc-icon-button mc-star-button${starred ? " on" : ""}`} aria-label={t(starred ? "Unstar" : "Star")} title={t(starred ? "Unstar" : "Star")}
               aria-pressed={Boolean(starred)} disabled={starred === null} onClick={toggleStar}><Star aria-hidden="true" /></button>
@@ -177,7 +226,7 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
               : sentOnly ? null
                 : <button type="button" className="jc-icon-button" aria-label={t("Move to Inbox")} title={t("Move to Inbox")} disabled={!thread} onClick={moveToInbox}><Undo2 aria-hidden="true" /></button>}
             {paneId ? <>
-              <button type="button" className="jc-button" title={t("Send to Mail Copilot as it is")} disabled={sending} onClick={() => sendToAgent("")}><Bot aria-hidden="true" /> {t("Send to agent")}</button>
+              <button type="button" className="jc-icon-button" aria-label={t("Send to agent")} title={t("Send to Mail Copilot as it is")} disabled={sending} onClick={() => sendToAgent("")}><Bot aria-hidden="true" /></button>
               <button type="button" className={`jc-icon-button${noteOpen ? " selected" : ""}`} aria-label={t("Send to agent with instructions")} title={t("Send to agent with instructions")}
                 aria-expanded={noteOpen} disabled={sending} onClick={openNote}><Pencil aria-hidden="true" /></button>
             </> : null}
@@ -187,10 +236,18 @@ export function MailThreadDialog({ mail, onClose }: { mail: MailThreadRef; onClo
           </div>
         </div>
         <div className="mc-mail-view-body">
-          {error ? <p role="alert">{error}</p> : !thread ? <p className="jc-muted">{t("Loading…")}</p> : thread.messages.map((message) => (
+          {thread ? thread.messages.map((message) => (
             <MessageCard key={message.messageId} message={message} paneId={paneId} expanded={expanded.has(message.messageId)}
-              onToggle={() => toggle(message.messageId)} onLoadImages={() => setImages(true)} />
-          ))}
+              onToggle={() => toggle(message.messageId)} onLoadImages={() => { setImages(true); setReload((count) => count + 1); }} />
+          )) : load === "busy" || load === "failed" ? (
+            <div className="mc-mail-view-state" role="alert">
+              <p>{t(load === "busy" ? "The mail could not be loaded. Gmail may be busy; try again in a minute." : "The mail could not be loaded.")}</p>
+              <div className="jc-actions">
+                <button type="button" className="jc-button primary" onClick={() => setReload((count) => count + 1)}>{t("Retry")}</button>
+                <a className="jc-button ghost" href={`https://mail.google.com/mail/u/${encodeURIComponent(mail.account)}/#all/${encodeURIComponent(mail.threadId)}`} target="_blank" rel="noreferrer">{t("Open in Gmail")}</a>
+              </div>
+            </div>
+          ) : <p className="mc-mail-view-state jc-muted" role="status">{t(load === "waiting" ? "Loading… (Gmail asks for a short wait)" : "Loading…")}</p>}
         </div>
         {noteOpen ? (
           <form className="mc-fix-sheet" aria-label={t("Send to agent")} onSubmit={(event) => { event.preventDefault(); sendToAgent(note); }}>

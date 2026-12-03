@@ -43,13 +43,24 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
     expect(await waits(-Infinity, done).due(owner, [input({ report: turnEnd })], T0 + 31 * MIN)).toEqual([]);
   });
 
+  it("operator 3/12: lists a done answer that ends on a question nobody carried to the operator", async () => {
+    const asks = { ...blocked, source: "AUTO", status: "TURN_END", summary: "Report written.", body: "Report written.\nShould I start the EIC proposal for January?" } as unknown as PaneReport;
+    const items = await waits().due(owner, [input({ report: asks })], T0 + 40 * MIN);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.line).toContain('its last answer asks the operator ("Should I start the EIC proposal for January?") at 19:07 UTC');
+    const done = { ...asks, body: "Report written. Nothing was sent." } as unknown as PaneReport;
+    expect(await waits(-Infinity, done).due(owner, [input({ report: done })], T0 + 40 * MIN)).toEqual([]);
+  });
+
   it("leaves a pane that was prompted, is working, has its wait recorded, or holds the operator's card", async () => {
     const at = T0 + 40 * MIN;
     expect(await waits(T0 + 5 * MIN).due(owner, [input()], at)).toEqual([]);
     expect(await waits().due(owner, [input({ state: "working" })], at)).toEqual([]);
     const check = (next: number | null): NousPaneCheck => ({ paneId: emma.id, roomId: room.id, checkedAt: new Date(T0 + 10 * MIN).toISOString(), verdict: "WAITING_OPERATOR", note: null,
       nextCheckAt: next === null ? null : new Date(next).toISOString() });
-    expect(await waits().due(owner, [input({ check: check(at + 30 * MIN) })], at)).toEqual([]);
+    // Operator 3/12: WAITING_OPERATOR with no card behind it holds nothing (the card check above is what holds); another wait still does.
+    expect(await waits().due(owner, [input({ check: check(at + 30 * MIN) })], at)).toHaveLength(1);
+    expect(await waits().due(owner, [input({ check: { ...check(at + 30 * MIN), verdict: "WAITING_DATE" } })], at)).toEqual([]);
     // Its look came due and nothing moved: listed again.
     expect(await waits().due(owner, [input({ check: check(at - MIN) })], at)).toHaveLength(1);
     expect(await waits().due(owner, [input({ notifications: [{ id: "notification:1", source: "SECURITY_COPILOT" } as SpaceNotification] })], at)).toEqual([]);

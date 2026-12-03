@@ -1,7 +1,7 @@
 import type { SpaceNotification } from "@space/contracts";
 import { paneLabel } from "./digest.js";
 import type { BoardPaneInput } from "./pane-board.js";
-import { STALE_WAIT_MS } from "./save-request.js";
+import { awaitsOperator, STALE_WAIT_MS } from "./save-request.js";
 import type { NousTurnItem } from "./turn-items.js";
 
 /**
@@ -39,22 +39,26 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         if (pane.isClosed || input.state === "working" || input.decisions.length || input.notifications.some((item) => !deps.nousCard(item))) continue;
         // Cheap first: the board's newest report is the ask itself or the turn end that follows it, and at least STALE_WAIT_MS old.
         const board = input.report;
-        if (!board || !(ASKS.has(board.status) || board.status === "TURN_END") || now - Date.parse(board.at) < STALE_WAIT_MS) continue;
-        const report = ASKS.has(board.status) && board.source === "AGENT" ? board : await deps.lastWorkReport(owner, pane.id).catch(() => null);
-        if (!report || !ASKS.has(report.status)) continue;
+        if (!board || now - Date.parse(board.at) < STALE_WAIT_MS) continue;
+        // Operator 3/12 («δεν μου εχει ερθει κανενα need you», 9 panes held on a closing question with no card): an answer ending on a question asks too.
+        const question = board.status === "TURN_END" || board.status === "DONE" ? awaitsOperator({ status: board.status, summary: board.summary, body: board.body ?? null }, false) : null;
+        if (!question && !(ASKS.has(board.status) || board.status === "TURN_END")) continue;
+        const report = question ? board : ASKS.has(board.status) && board.source === "AGENT" ? board : await deps.lastWorkReport(owner, pane.id).catch(() => null);
+        if (!report || (!question && !ASKS.has(report.status))) continue;
         const asked = Date.parse(report.at);
         if (now - asked < STALE_WAIT_MS || deps.promptedAt(pane.id) > asked) continue;
-        // Nous recorded a look at it after the report: wait for that look (or for good when it set none).
-        if (check && Date.parse(check.checkedAt) > asked && check.verdict && (!check.nextCheckAt || Date.parse(check.nextCheckAt) > now)) continue;
+        // Nous recorded a look at it after the report: wait for that look (or for good when it set none). WAITING_OPERATOR holds only behind a card or decision (checked above).
+        if (check && check.verdict !== "WAITING_OPERATOR" && Date.parse(check.checkedAt) > asked && check.verdict && (!check.nextCheckAt || Date.parse(check.nextCheckAt) > now)) continue;
         const key = `${owner}\u0000${pane.id}`, last = listed.get(key);
         if (last && last.at === report.at && now - last.listedAt < WAIT_RELIST_MS) continue;
         const label = `${room.name}/${paneLabel(pane)}`;
         pending.set(`wait:${pane.id}:${report.at}`, { key, at: report.at });
         items.push({ key: `wait:${pane.id}:${report.at}`, kind: "WAIT", pane: pane.id, paneName: label,
-          line: `${label} (${pane.id}) · reported ${report.status.toLowerCase().replace("_", " ")} at ${hhmm(report.at)} UTC ("${report.summary.replace(/\s+/g, " ")}"), `
+          line: `${label} (${pane.id}) · ${question ?? `reported ${report.status.toLowerCase().replace("_", " ")}`} at ${hhmm(report.at)} UTC ("${report.summary.replace(/\s+/g, " ")}"), `
             + `${Math.round((now - asked) / 60_000)} min with nothing sent to it and no wait recorded → help it now: fix what blocks it (send it the fix or its next step, `
             + "or brief a pane that can), answer its decision (space_send_to_pane / space_answer_pane, or space_ask_operator with your recommendation when it is the operator's), "
-            + "or record its wait (space_pane_checked WAITING_OPERATOR or WAITING_DATE with nextCheckInMinutes)" });
+            + "or record its wait (space_pane_checked WAITING_DATE with nextCheckInMinutes; WAITING_OPERATOR only behind the operator's Needs you card or decision), "
+            + "or, its task done and nothing left to wait on, save and close it (a future step goes into a task bound to it, which reopens it when due)" });
       }
       return items;
     },
@@ -64,7 +68,7 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
       pending.clear();
     },
     section: (items: readonly NousTurnItem[]) => items.length
-      ? ["## Panes asking for help (their own blocked or needs-decision report, 30+ min with nothing sent to them and no wait recorded)", ...items.map((item) => `- ${item.line}`)].join("\n") : "",
+      ? ["## Panes asking for help (their own blocked or needs-decision report, or an answer ending on a question, 30+ min with nothing sent to them and no wait recorded)", ...items.map((item) => `- ${item.line}`)].join("\n") : "",
   };
 }
 export type UnansweredWaits = ReturnType<typeof createUnansweredWaits>;

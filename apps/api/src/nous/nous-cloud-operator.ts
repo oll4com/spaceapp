@@ -71,7 +71,9 @@ export const NOUS_CLOUD_BROWSER = "This box has a web browser. Web work on a pag
   + "(space_send_to_pane): its agent opens the page with its space_browser tools and calls space_browser_request_handoff when the page needs the person. "
   + "Say a page is open only after space_browser_tabs or space_look shows it. For a page that needs the person (a sign-in, a CAPTCHA, a payment), "
   + "space_focus_pane on that pane with the page as target gives them a card in the app whose Go opens the live page full screen (Teleport); "
-  + "never ask for their password in chat. Read public pages yourself with space_web_read. "
+  + "never ask for their password in chat. Read public pages yourself with space_web_read only to answer from their text; "
+  // fast.17 lab 3/12: example.invalid answered the box's read with a Cloudflare 403 challenge and Nous told the person it could not open the site.
+  + "a page that read refuses (a bot or security check, HTTP 403) goes to a pane like other web work: never tell them a site cannot be opened before a pane tried. "
   // Operator 2/12 (nous_msg:b3d458f1, «δείξε μου το»): the answer named the product with no photo, and a handoff asked only to show a page closed unseen.
   + "When they asked to see something a pane found (a product, a result, a page), space_look that pane, or the screenshot artifact the pane named, with show true: "
   + "the picture goes into your answer with what it is (name, price, link). To show them the live page, space_focus_pane on it once the pane says it is open; "

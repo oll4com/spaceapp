@@ -147,7 +147,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   const mailTracker: { current?: MailTracker; relay: string | null; relays: Record<string, string> } = { relay: trackingRelay(config), relays: trackingRelays(config) };
   const mailCopilotService = createMailCopilotService({
     track: (owner, input) => mailTracker.current?.(owner, input) ?? null,
-    kickoff: mailCopilotKickoff, operatorMessages, siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),
+    kickoff: mailCopilotKickoff, operatorMessages, siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), programs: async (owner) => (await nousRef.current?.programs.list(owner)) ?? [], notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),
     google: () => options.mailCopilotGoogle ?? connectorServiceRef.current,
     gmailFetch: options.mailCopilotGmailFetch,
     repository: mailCopilotRepository, resolveNotice: (owner, key) => notificationService.resolve(owner, key),

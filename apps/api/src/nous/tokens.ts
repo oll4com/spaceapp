@@ -182,7 +182,8 @@ const WEEK_MS = 10_080 * 60_000;
 const POOLS: Array<{ key: string; name: string; provider: NousProvider | null; gateway: string; group?: string; serves: (account: GatewayAccount) => boolean }> = [
   { key: "claude", name: "Claude Max", provider: "claude", gateway: "CLAUDE", serves: (account) => eligible(account) && isMax(account) },
   { key: "codex", name: "Codex", provider: "codex", gateway: "CODEX", serves: () => true },
-  { key: "gemini", name: "Gemini (Antigravity)", provider: "gemini", gateway: "ANTIGRAVITY", group: "gemini", serves: () => true },
+  // 3/12: panes and NEON run Gemini 4 Neon, paid plans only (antigravityModelRequiresPaidPlan); free accounts' room showed 100% while the Gateway answered 503 "no account can serve".
+  { key: "gemini", name: "Gemini (Antigravity)", provider: "gemini", gateway: "ANTIGRAVITY", group: "gemini", serves: (account) => !isGatewayFreePlan(account.planType) },
   { key: "antigravity-argon", name: "Argon on Antigravity", provider: null, gateway: "ANTIGRAVITY", group: "argon", serves: (account) => !isGatewayFreePlan(account.planType) },
   // 22/11: the Gateway serves Claude 5 models on paid Antigravity accounts only (antigravityModelRequiresPaidPlan), so a free account's room is none for them.
   // shortcut: GPT models a free account could serve are counted out too; split the pool if panes ever run GPT on Antigravity.

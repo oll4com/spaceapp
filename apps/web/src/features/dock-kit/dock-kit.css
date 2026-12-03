@@ -824,3 +824,9 @@ textarea.dock-kit-field {
     transition: none;
   }
 }
+
+/* The Clipboard dock's rich-text note (Tiptap): sized like the plain textarea. */
+.clipboard-rich-note { min-height: 5rem; max-height: 40vh; overflow: auto; outline: none; }
+.clipboard-rich-note:focus-visible { border-color: var(--dock-accent); }
+.clipboard-rich-note > :first-child { margin-top: 0; }
+.clipboard-rich-note > :last-child { margin-bottom: 0; }
