@@ -194,16 +194,18 @@ export function questionBody(tail: string): string | null {
   const first = cursor < 0 ? -1 : lines.slice(0, cursor + 1).findLastIndex((line) => /^[❯›>]?\s*1[.)]\s/.test(line));
   const end = first >= 0 ? first - 1 : lines.findLastIndex((line) => text(line) && (/\?\s*$/.test(line) || /\p{Script=Greek}.*[;;]\s*$/u.test(line)));
   if (first < 0 && end < 0) return null;
-  // A question wrapped across lines in a narrow pane: a line that goes on in lower case continues the one above it.
+  // A question wrapped across lines in a narrow pane: a line that goes on in lower case continues the one above it; above a menu so does
+  // one that starts with no capital (stable 30/11 card 48a24d1e asked only "100G + 400G);", the last line of its question).
   let start = end >= 0 && text(lines[end]!) ? end : end + 1;
-  while (start > 0 && start <= end && /^\p{Ll}/u.test(lines[start]!) && text(lines[start - 1]!) && !/[.!?;;:]\s*$/.test(lines[start - 1]!)) start -= 1;
+  while (start > 0 && start <= end && (first >= 0 ? !/^\p{Lu}/u.test(lines[start]!) : /^\p{Ll}/u.test(lines[start]!)) && text(lines[start - 1]!) && !/[.!?;;:]\s*$/.test(lines[start - 1]!)) start -= 1;
   const options: string[] = [];
-  let described = true;
+  // An option's description runs over every text line under it, until the next option or a rule line.
+  let joiner: string | null = null;
   for (const line of lines.slice(end + 1)) {
     const option = /^[❯›>]?\s*(\d{1,2})[.)]\s+(.+)$/.exec(line);
-    if (option) options.push(`${option[1]}. ${option[2]}`);
-    else if (!described && text(line)) options[options.length - 1] += ` — ${line}`;
-    described = !option;
+    if (option) { options.push(`${option[1]}. ${option[2]}`); joiner = " — "; }
+    else if (joiner && text(line)) { options[options.length - 1] += `${joiner}${line}`; joiner = " "; }
+    else joiner = null;
   }
   return [lines.slice(start, end + 1).join(" "), ...options].filter(Boolean).join("\n");
 }

@@ -47,6 +47,18 @@ const promptedRooms = new Map<string, number>();
 export function notePanePrompted(roomId: string, at = Date.now()): void { promptedRooms.set(roomId, at); }
 /** W45 step 1: the decision an OVERLAP gets when an agent's text went to one of its panes (progress.ts waitCloser reads it as an agent's). */
 export const OVERLAP_COORDINATED = "A coordination text Space sent for Nous or the Room Agent went to one of these panes.";
+type OpenOverlap = { at: number; paneIds: string[]; names: string[] };
+/** Started monitors' open overlaps (roomId → eventId → overlap), for openOverlapNames. */
+const runningOverlaps = new Set<Map<string, Map<string, OpenOverlap>>>();
+/** What a text answering this overlap names: its files and queue tickets; worktree and branch names are words like "space" (REV1130-002). */
+function overlapNames(overlap: { title: string; detail: string; files?: string[] }): string[] {
+  return [...(overlap.files ?? []), ...`${overlap.title} ${overlap.detail}`.match(/\bq-\d{8}-\d{6}-\w+/g) ?? []];
+}
+/** Busy-pane guard: the names of every open OVERLAP notice naming this pane; a coordination text naming one answers that notice. */
+export function openOverlapNames(paneId: string): string[] {
+  return [...runningOverlaps].flatMap((rooms) => [...rooms.values()].flatMap((open) => [...open.values()]))
+    .filter((entry) => entry.paneIds.includes(paneId)).flatMap((entry) => entry.names);
+}
 
 export interface RoomMonitorObservation { activity: RoomAgentPaneActivity; reason: string | null }
 
@@ -122,7 +134,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
   /** R10-6: when each overlap was last recorded per room, and on which files. */
   const overlapSeen = new Map<string, Map<string, { at: number; files: Set<string> }>>();
   /** W45 step 1: per room, the open OVERLAP events and their panes, settled by an agent's text to one of them (every scan, no read). */
-  const overlapOpen = new Map<string, Map<string, { at: number; paneIds: string[] }>>();
+  const overlapOpen = new Map<string, Map<string, OpenOverlap>>();
   let running = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let lastPrune = 0;
@@ -180,12 +192,12 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     overlapDue.set(roomId, now() + ROOM_MONITOR_OVERLAP_MS);
     const overlaps = await options.readOverlaps(roomId);
     let recorded = overlapEvents.get(roomId);
-    const open = overlapOpen.get(roomId) ?? new Map<string, { at: number; paneIds: string[] }>();
+    const open = overlapOpen.get(roomId) ?? new Map<string, OpenOverlap>();
     overlapOpen.set(roomId, open);
     if (!recorded) {
       const stored = (await options.repository.listEvents(roomId, { statuses: OVERLAP_STATUSES })).filter((event) => event.kind === "OVERLAP");
       recorded = new Map(stored.map((event) => [event.title, event.eventId]));
-      for (const event of stored) if (event.status === "OPEN" || event.status === "ESCALATED") open.set(event.eventId, { at: Date.parse(event.createdAt), paneIds: [] });
+      for (const event of stored) if (event.status === "OPEN" || event.status === "ESCALATED") open.set(event.eventId, { at: Date.parse(event.createdAt), paneIds: [], names: [] });
       overlapEvents.set(roomId, recorded);
     }
     const current = new Set(overlaps.map((overlap) => overlap.title));
@@ -199,7 +211,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     }
     for (const overlap of overlaps) {
       const entry = open.get(recorded.get(overlap.title) ?? "");
-      if (entry) entry.paneIds = overlap.paneIds ?? [];
+      if (entry) Object.assign(entry, { paneIds: overlap.paneIds ?? [], names: overlapNames(overlap) });
     }
     const seen = overlapSeen.get(roomId) ?? new Map<string, { at: number; files: Set<string> }>();
     overlapSeen.set(roomId, seen);
@@ -213,7 +225,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       const event = await options.repository.addEvent({ roomId, paneId: null, paneName: null, kind: "OVERLAP", severity: "ATTENTION",
         title: overlap.title.slice(0, 200), detail: overlap.detail.slice(0, 2000) });
       recorded.set(overlap.title, event.eventId);
-      open.set(event.eventId, { at: Date.parse(event.createdAt), paneIds: overlap.paneIds ?? [] });
+      open.set(event.eventId, { at: Date.parse(event.createdAt), paneIds: overlap.paneIds ?? [], names: overlapNames(overlap) });
       await options.onEvent?.(event);
       options.onAttention?.(event);
     }
@@ -334,10 +346,11 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
     scanRoom,
     start(intervalMs = 1_000) {
       if (timer) return;
+      runningOverlaps.add(overlapOpen);
       timer = setInterval(() => void tick().catch((error) => options.log?.warn({ err: error }, "Room Agent monitor tick failed.")), intervalMs);
       timer.unref?.();
     },
-    stop() { if (timer) clearInterval(timer); timer = null; },
+    stop() { if (timer) clearInterval(timer); timer = null; runningOverlaps.delete(overlapOpen); },
     /** A room switched off forgets its state, so switching it on does not replay old changes. */
     forget,
   };

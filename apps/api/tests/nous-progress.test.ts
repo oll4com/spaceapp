@@ -224,6 +224,15 @@ describe("Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR)", () => {
     expect(card.reliabilityAdjusted?.sample).toBe(facts.length - 2);
   });
 
+  it("30/11 (\"other 33\" in 7 d were route faults score.ts excuses): a route's 503, sign-in, OpenCode start or CLI VPN broker fault is an outage", () => {
+    const errors = ["gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini returned HTTP 503. (earlier: gemini-4-neon-high · Gemini Neon (Antigravity): Gemini returned HTTP 503.)",
+      "gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini needs a new sign-in.", "Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.",
+      "Claude Sonnet 5.5 · Claude: {\"code\":\"BROKER_FAILED\",\"message\":\"The protected CLI VPN operation failed (Error: nsenter failed (1)\"}", "Gemini returned an empty answer.",
+      "Claude Sonnet 5.5 · Claude: Claude Code has no available tokens/quota right now (earlier: Gemini returned HTTP 503.)", "Claude Code stopped.", "Invalid system prompt."];
+    const facts = errors.map((error, index) => turn(40 + index, { status: "FAILED", error }));
+    expect(failureCauses(facts)).toEqual({ gateway: 5, quota: 1, system_prompt: 1, timeout: 0, other: 1, systemPromptLast: turn(47).endedAt });
+  });
+
   it("R38-1 (1/11 05:00-08:59 UTC: 42 operator turns \"Invalid prompt.\" read as other): the worker's prompt check is SYSTEM_PROMPT, and it stays in reliability adjusted", () => {
     const facts = [...sampleFacts(), turn(20, { status: "FAILED", error: "Invalid prompt." }), turn(21, { status: "FAILED", error: "Invalid system prompt." }),
       turn(22, { status: "FAILED", error: "Claude Code stopped." })];

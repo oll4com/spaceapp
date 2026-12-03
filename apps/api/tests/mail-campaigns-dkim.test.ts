@@ -69,6 +69,18 @@ describe("DKIM signature of SMTP campaign mail", () => {
     expect(asked).toContain("vault_key:dkimkey01");
   });
 
+  it("a no-reply SMTP sender's bounces go to its signed-in mailbox of the same domain (operator 29/11)", async () => {
+    const envelopes: Array<{ from: string; to: string }> = [];
+    const transports = createMailTransports({ google: () => null, heloName: "example.invalid", keptKey: async () => "smtp-password",
+      smtp: { check: async () => "ok", submit: async (_options, envelope) => { envelopes.push(envelope); return { providerId: "Q1" }; } } });
+    const sender = (username: string) => ({ domain: "brand.example", address: "noreply@brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username, vaultKeyId: "vault_key:smtppass1" } }) as Parameters<MailTransports["for"]>[1];
+    await transports.for("user:o", sender("info@brand.example")).send(mime(), { from: "noreply@brand.example", to: "buyer@example.gr" });
+    await transports.for("user:o", sender("relay-login")).send(mime(), { from: "noreply@brand.example", to: "buyer@example.gr" });
+    await transports.for("user:o", sender("info@other.example")).send(mime(), { from: "noreply@brand.example", to: "buyer@example.gr" });
+    expect(envelopes.map((envelope) => envelope.from)).toEqual(["info@brand.example", "noreply@brand.example", "noreply@brand.example"]);
+  });
+
   it("sets and clears an SMTP sender's DKIM key; Gmail senders sign their own", async () => {
     const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports: { for: () => ({}) } as unknown as MailTransports });
     const base = { displayName: "oll4", footerAddress: "oll4, Athens" };

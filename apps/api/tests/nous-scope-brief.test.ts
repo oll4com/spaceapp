@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
-import { createNousTools, scopeLimitsLost, type NousToolDeps } from "../src/nous/tools.js";
+import { createNousTools, scopeLimitsLost, scopeWidened, type NousToolDeps } from "../src/nous/tools.js";
+import { signUpIdentityHold } from "../src/nous/tool-guards.js";
 
 /** 14/11 slice 22 (Daily Nous errors, ~16 corrections "acted beyond the order"): the operator's «μόνο …» limit lost in the brief to a pane. */
 
@@ -37,6 +38,22 @@ describe("scopeLimitsLost", () => {
   });
 });
 
+describe("scopeWidened", () => {
+  // Correction 28/11 2ea8dcda: the order e7eb5e7c named the API; the brief took the caps off the whole host.
+  const io = "θελω να ενημερωσεις την μνημη α μην γινει ξανα η αλλαγη και ο περιορισμός στο api γιατι βγαζει εκτος το spaceapp!!";
+  it("names an everywhere/every-host scope the operator never wrote", () => {
+    expect(scopeWidened(io, "Remove the IO write caps everywhere: drop-ins, build slice, queue.")).toBe("everywhere");
+    expect(scopeWidened(io, "Lift io.max on every service of vm208.")).toBe("every service");
+    expect(scopeWidened(io, "Αφαίρεσε τα IO caps από παντού.")).toBe("παντου");
+  });
+  it("keeps quiet when the brief stays on target or the operator said all", () => {
+    expect(scopeWidened(io, "Remove the IO caps only on the API path (space-api, Postgres); keep the CLI guard caps.")).toBeNull();
+    expect(scopeWidened("κλεισε τα backup σε όλους τους servers", "Disable backups on every server.")).toBeNull();
+    expect(scopeWidened("restart every pane host", "Restart the pane host on every host.")).toBeNull();
+    expect(scopeWidened(io, "Make sure all tests pass.")).toBeNull();
+  });
+});
+
 describe("space_send_to_pane: the operator's limit", () => {
   const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
   const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], roomTool,
@@ -52,6 +69,25 @@ describe("space_send_to_pane: the operator's limit", () => {
     expect(roomTool).not.toHaveBeenCalled();
     expect(await send("Disable the B2 backup timers on every host.", ctx)).toMatchObject({ ok: true });
     expect(roomTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a brief that widens the order once, then the same send passes", async () => {
+    const ctx = { ...turn("βγαλε τον περιορισμο στο api"), turnId: "nous_turn:wide" } as never;
+    const held = await send("Remove the IO caps everywhere.", ctx) as { ok: boolean; refused?: boolean; result: string };
+    expect(held).toMatchObject({ ok: false, refused: true });
+    expect(held.result).toContain("«everywhere»");
+    expect(await send("Remove the IO caps everywhere.", ctx)).toMatchObject({ ok: true });
+  });
+
+  it("holds a sign-up brief that names no address once in any turn, then the same send passes (corrections fa4290a8, 42da77ca)", async () => {
+    const ctx = { ...turn("θελω google partner για το oll4.com", "STANDING"), turnId: "nous_turn:signup" } as never;
+    const held = await send("Create the Google Partners account for oll4.com and add the MCC.", ctx) as { ok: boolean; refused?: boolean; result: string };
+    expect(held).toMatchObject({ ok: false, refused: true });
+    expect(held.result).toContain("personal Google");
+    expect(await send("Create the Google Partners account for oll4.com and add the MCC.", ctx)).toMatchObject({ ok: true });
+    expect(signUpIdentityHold("Sign up to Azure with lab@example.invalid (the company mailbox).")).toBeNull();
+    expect(signUpIdentityHold("Δημιούργησε λογαριασμό Azure για την εταιρεία.")).not.toBeNull();
+    for (const brief of ["Find why inbox εγγραφές stay stuck and fix it.", "Read the account's credits on Civo.", "Sign in to Upwork with the Vault login."]) expect(signUpIdentityHold(brief)).toBeNull();
   });
 
   it("passes a brief that keeps it, a standing turn and a pane's own message", async () => {

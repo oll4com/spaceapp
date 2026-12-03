@@ -97,6 +97,30 @@ it("reads the Affiliate page's own rows, shows the network and commission on the
   expect(screen.getAllByRole("region").map((group) => group.getAttribute("aria-label"))).toEqual(["Banggood"]);
 });
 
+// Investors (operator 1/12): an investor row names the programs its backing unlocks, and the program names its partner investors; each opens the other.
+it("links the Investors page and Startup programs both ways: a partner chip and a button that opens the linked program", async () => {
+  const vercel: NousProgram = { ...base, id: "vercel-for-startups", parent: "Vercel", program: "Vercel for Startups", project: null, status: "NOT_APPLIED" };
+  const yc: NousProgram = { ...base, id: "yc", page: "investors", parent: "Y Combinator", program: "YC W27", project: null,
+    investor: { kind: "ACCELERATOR", stages: ["pre-seed"], checkSize: "$500K", geography: "Global", focus: null, partnerOf: ["vercel-for-startups"], fit: "HIGH" } };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).includes("page=investors") ? { programs: [yc] }
+    : String(input).includes("page=startup") ? { programs: [vercel] } : { data: [] })));
+  const opened = vi.fn();
+  const view = render(<NousPrograms page="investors" active onOpenLinked={opened} />);
+  const line = await screen.findByRole("button", { name: /YC W27/ });
+  await screen.findByText("Vercel partner");
+  expect(line.textContent).toContain("Accelerator");
+  fireEvent.click(line);
+  const facts = document.querySelector<HTMLElement>('.nous-program-body dl[aria-label="Investor"]')!;
+  expect([...facts.querySelectorAll("dt")].map((label) => label.textContent)).toEqual(["Kind", "Stages", "Ticket", "Geography", "Fit for SpaceApp"]);
+  fireEvent.click(screen.getByRole("button", { name: "Vercel › Vercel for Startups" }));
+  expect(opened).toHaveBeenCalledWith("startup", "vercel-for-startups");
+  view.unmount();
+  render(<NousPrograms page="startup" active focus={{ id: "vercel-for-startups", at: 1 }} onOpenLinked={opened} />);
+  await screen.findByText("1 partner investor");
+  fireEvent.click(await screen.findByRole("button", { name: "Y Combinator › YC W27" }));
+  expect(opened).toHaveBeenCalledWith("investors", "yc");
+});
+
 // Operator 7/11 16:19 BKK (nous_msg:8cb6b284): every approved row shows the whole grant's indicative value, from the same worth() as the totals.
 it("shows an approved row's indicative value from its amount or its monthly benefits, and no chip without a number", async () => {
   const line = { what: "Pro plan", account: null, perMonth: null, total: null, used: null, remaining: null, usageAt: null, validUntil: null, status: "ACTIVE" as const,
@@ -396,4 +420,28 @@ it("filters by usage and by any picked amount ranges together with the other chi
   fireEvent.click(within(amounts).getByRole("button", { name: /^5,000–10,000/ }));
   fireEvent.click(within(amounts).getByRole("button", { name: /^< 1,000/ }));
   expect(shown()).toHaveLength(4);
+});
+
+// Operator 3/12 (nous_msg:afe845ab): the Investors page tags each investor with its starting ticket, stages and replies, and filters by them.
+it("tags investors with ticket, stages and replies and filters by each", async () => {
+  const investor = (id: string, checkSize: string | null, stages: string[], extra: Partial<NousProgram> = {}): NousProgram => ({ ...base, id, page: "investors", parent: id, program: `${id} fund`, project: null,
+    investor: { kind: "VC", stages, checkSize, geography: null, focus: null, partnerOf: [], fit: null }, ...extra });
+  const list = [
+    investor("alpha", "$100K-$1M", ["pre-seed", "seed"], { status: "IN_PROGRESS", mails: [{ date: "2026-11-10T10:00:00.000Z", direction: "RECEIVED", from: "a@alpha.vc", to: [], subject: "Invitation: Alpha <> OLL4", gmailAccount: null, threadId: null }] }),
+    investor("beta", "$2M-$10M", ["series A"], { status: "APPLIED" }),
+    investor("gamma", "Not published", ["seed"], { status: "NOT_APPLIED" })
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).includes("page=investors") ? { programs: list } : String(input).includes("page=startup") ? { programs: [] } : { data: [] })));
+  render(<NousPrograms page="investors" active />);
+  const alpha = await screen.findByRole("button", { name: /alpha fund/ });
+  expect(alpha.textContent).toContain("Meeting held");
+  expect(alpha.textContent).toContain("From 100K–250K");
+  expect(alpha.textContent).toContain("Pre-seed");
+  const tickets = screen.getByRole("group", { name: "Investor tickets" }), stages = screen.getByRole("group", { name: "Investor stages" }), replies = screen.getByRole("group", { name: "Investor replies" });
+  fireEvent.click(within(stages).getByRole("button", { name: /^Seed/ }));
+  expect(screen.queryByRole("button", { name: /beta fund/ })).toBeNull();
+  expect(within(tickets).getByRole("button", { name: /1M–5M/ }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(within(replies).getByRole("button", { name: /Not contacted/ }));
+  expect(screen.queryByRole("button", { name: /alpha fund/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /gamma fund/ })).toBeTruthy();
 });

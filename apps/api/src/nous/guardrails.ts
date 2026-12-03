@@ -59,9 +59,9 @@ export function classifyNousOutgoing(text: string, allow: NousAllowances = NONE)
  * A pane prompt Nous would answer: the Room Agent's screen check (protected approvals and destructive commands) plus
  * the outgoing rules, so "Publish to npm? (y/n)" is the operator's too.
  */
-export function classifyNousPrompt(screen: string, allow: NousAllowances = NONE): NousCriticalVerdict | null {
+export function classifyNousPrompt(screen: string, allow: NousAllowances = NONE, answer = ""): NousCriticalVerdict | null {
   const recent = screen.split("\n").slice(-40).join("\n");
-  const checked = classifyPaneApproval(recent);
+  const checked = classifyPaneApproval(recent, answer);
   // The operator's allowances lift only their own reason: a promote without any other queue control, Warm code.
   const reasons = checked.reasons.filter((reason) => !(allow.warm && reason === "Warm and room-switch code")
     && !(allow.promote && reason === "stable promotion and queue control" && PROMOTE.test(recent) && !QUEUE_CONTROL.test(recent)));

@@ -114,6 +114,8 @@ export function classifySpaceFailure(message: string): SpaceFailureKind {
   if (/returned HTTP 40[04]\b|returned an empty answer|returned no answer content|requested a tool outside Nous/i.test(message)) return "unavailable";
   // Daily Nous errors 27/11 06:43/06:51Z: OpenCode that never started (CLI VPN broker stall) is the route's fault, so fail over, not end the turn.
   if (/OpenCode (?:did not start its server|stopped before its server started|could not connect the Nous tools)/i.test(message)) return "unavailable";
+  // Daily Nous errors 29/11 18:14Z: the CLI VPN broker failing one runtime's netns entry (cli-resource-guard GUARD_LOCK_TIMEOUT) is that route's fault.
+  if (/\bCLI VPN (?:operation|broker)\b|\bBROKER_TIMEOUT\b/i.test(message)) return "unavailable";
   return "other";
 }
 
@@ -134,7 +136,7 @@ export function refusalResetAt(message: string, now: number): number | null {
 // Without a reset in the refusal, a pool refusal is probed again after 5 minutes (the Gateway's cached quota may be stale), a throttle or outage after 1.
 const QUOTA_PROBE_MS = 5 * 60_000;
 const TRANSIENT_MS = 60_000;
-// A route the worker stopped for silence (apps/worker/src/nous-turn.ts NOUS_FIRST_REPLY_MS, 5 min) cost a turn 5 minutes to find out: after 1 minute's
+// A route the worker stopped for silence (apps/worker/src/nous-turn.ts NOUS_FIRST_REPLY_MS, 2 min since 28/11) cost a turn 5 minutes to find out: after 1 minute's
 // rest each next turn paid it again (Response time 27-28/11: 10 such stops, 22:06/22:22/22:31Z one outage), so it rests three times that.
 const SILENT_MS = 15 * 60_000;
 const SILENT = /sent no reply within/i;

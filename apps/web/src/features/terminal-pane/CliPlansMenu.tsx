@@ -176,7 +176,8 @@ function resolvePlanDisplaySteps(plan: ClipboardItem): DisplayStep[] {
   if (parsed.length > 0) {
     const total = parsed.length;
     const planProgress = plan.progressPercentage || 0;
-    if (plan.executionStatus === "COMPLETED" || planProgress === 100) {
+    // A plan closed below 100% is parked (planShownStatus), so its stages are not all done (operator 2/12: «18 of 18» beside 0%).
+    if (planProgress === 100) {
       return parsed.map((s) => ({ ...s, status: "COMPLETED", progress: 100 }));
     }
     const completedCount = Math.floor((planProgress / 100) * total);

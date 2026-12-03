@@ -6,7 +6,7 @@ import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { ownerQuietNow } from "../owner-clock.js";
-import { CARD_TRANSLATOR_VERSION, translateCard, translateMail, type CardTranslate } from "./translate.js";
+import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
 export const pushDeviceId = (token: string) => `push_device:${createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
@@ -56,7 +56,7 @@ export const NOUS_APPROVAL_ALLOWANCE = "maySend";
 export const NOUS_QUESTION_HOLD_MS = 60 * 60_000;
 /**
  * 13/11 19:25 BKK (Iris, public-host Space Link): the operator answered the pane's card "Ready now", its next needs-you carried a 2-minute pairing code,
- * was held for Nous and expired unseen. A card the operator is waiting for (an answer on its pane this recent) or a code this short-lived shows at once.
+ * was held for Nous and expired unseen. An agent's card the operator is waiting for (an answer on its pane this recent) or a code this short-lived shows at once.
  */
 export const OPERATOR_JUST_ANSWERED_MS = 10 * 60_000;
 // DEV3D-049: "within", "changes" and «μέσα σε» are expiry words too ("enter the code within 60 seconds").
@@ -136,7 +136,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     const threadId = await threadOf?.(notification.ownerUserId, notification.id).catch(() => null) ?? null;
     // `channelId`: Expo reads a data push's Android channel from it (else its fallback channel); a phone without "spaceapp" falls back the same way.
     const data = { notificationId: notification.id, title: `${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.title}`, body, message: body,
-      source: notification.source, channelId: "spaceapp", ...(threadId ? { threadId, tag: threadId } : {}), ...appointmentPush(notification) };
+      source: notification.source, channelId: "spaceapp", ...(threadId ? { threadId, tag: threadId } : {}), ...appointmentPush(notification), ...alarmPush(notification) };
     for (const token of await deps.repository.pushTokens(notification.ownerUserId, levels)) {
       const result = await push.send(token, data).catch((error: unknown) => { deps.log?.warn({ err: error, notificationId: notification.id }, "Notification push failed."); return "FAILED" as const; });
       if (result === "INVALID_TOKEN") await disableDevice(token, notification.id);
@@ -167,7 +167,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   };
   async function translateLater(record: SpaceNotification, language: UiLanguage) {
     // A translation an older translator made is made again once (it shows meanwhile); a failure keeps it.
-    if ((needsYouTranslation(record, language)?.version ?? 0) >= CARD_TRANSLATOR_VERSION) return;
+    // A Greek one that still reads English is made again too (stable 23/11, card 0cbcf2e5); a failure waits its 10 minutes.
+    const stored = needsYouTranslation(record, language);
+    if ((stored?.version ?? 0) >= CARD_TRANSLATOR_VERSION && !(language === "el" && readsEnglish(`${stored!.title}\n${stored!.body}\n${stored!.question}`))) return;
     const { from } = needsYouCardTexts(record);
     const key = `${language}\n${from}`;
     // The dock reads Needs you every few seconds: one model call per card text at a time.
@@ -183,6 +185,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       });
       if (!translated) {
         markFailed(key);
+        // A stored translation means the card needs one, so null here is a translator without Space Gateway's URL or key; never silent (stable 30/11, 0cbcf2e5).
+        if (stored) throw new Error("The card translator is not set up (no Space Gateway URL or key file), so the stored translation stays.");
         return;
       }
       translations.delete(key);
@@ -287,7 +291,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const base = await deps.nous?.recommend?.({ ownerUserId: parsed.ownerUserId, source: parsed.source, kind: parsed.kind, options: asked.options }).catch(() => null);
         if (base) parsed = { ...parsed, body: notificationRaiseInputSchema.shape.body.parse(`${parsed.body}\n\nRecommended "${base.option}" by your last ${base.answers} answers.`),
           payload: { ...parsed.payload, ask: { ...asked, recommended: base.option }, baseRate: base } };
-        else {
+        // Space's own plan card (`derived`) takes only his past answers, never a default (30/11, plan clipboard:_PGpeausc0_y).
+        else if (parsed.payload.derived !== true) {
           // Audit §4 item 8: no producer nor base rate recommends: Go now, else the first option that is no completion ("Done": only the operator
           // says it, 16/11 21:55 BKK), marked so "Always answer like this" never stores it; none such: no recommendation.
           // Daily Nous errors 26/11: a "Start now?" card verified live recommends Go now itself; unverified, its page may be done or need a re-check.
@@ -305,7 +310,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           payload: { ...parsed.payload, ask: { ...picked, recommended: fix.option } } };
       }
       // Read before the raise: a refresh of the answered record would replace its answer. Before the refresh too, which then drops its hold.
-      const awaited = isNousFirstCard(parsed) && (EXPIRING_CODE.test(`${parsed.title}\n${parsed.body}`) || Boolean(parsed.paneId
+      // Operator 2/12 (nous_msg:48a2da9a): only an agent's pane waits on its next step; a copilot's next question after an answer on its pane is still Nous's first.
+      const awaited = isNousFirstCard(parsed) && (EXPIRING_CODE.test(`${parsed.title}\n${parsed.body}`) || Boolean(parsed.source === "AGENT" && parsed.paneId
         && (await everyRecord(parsed.ownerUserId, { status: "ALL", paneId: parsed.paneId }).catch(() => [] as SpaceNotification[])).some((item) => {
           const at = Date.parse(String((item.payload.answer as { at?: unknown } | undefined)?.at ?? ""));
           return Date.parse(now()) - at < OPERATOR_JUST_ANSWERED_MS;
@@ -564,4 +570,12 @@ function appointmentPush(notification: SpaceNotification): Record<string, string
   const joinUrl = /^https?:\/\//i.test(text(notification.payload.joinUrl)) ? text(notification.payload.joinUrl) : "";
   const startsAt = text(notification.payload.startsAt);
   return { kind: "APPOINTMENT_REMINDER", channelId: "appointments", title: notification.title, ...(startsAt ? { startsAt } : {}), ...(joinUrl ? { joinUrl, categoryId: "appointment" } : {}) };
+}
+
+/** An alarm's ring (plan clipboard:oqnxOPjB5ppG): the Nous app rings it on its alarm screen unless its own schedule already rang this alarm at this time. */
+function alarmPush(notification: SpaceNotification): Record<string, string> {
+  if (notification.kind !== "ALARM") return {};
+  const text = (value: unknown) => typeof value === "string" || typeof value === "number" ? String(value) : "";
+  return { kind: "ALARM", channelId: "alarms", title: notification.title, alarmId: text(notification.payload.alarmId), ringsAt: text(notification.payload.ringsAt),
+    snoozeMinutes: text(notification.payload.snoozeMinutes), sound: text(notification.payload.sound) };
 }

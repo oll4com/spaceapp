@@ -13,9 +13,10 @@ export const HEADLESS_ROUTES: Readonly<Record<string, HeadlessRule>> = {
   "GET /api/auth/google/callback": true, "POST /api/auth/app-handoff": true, "GET /api/auth/devices": true, "POST /api/auth/devices/:id/revoke": true,
   // nous (no pane board: the user's VM has no rooms of panes)
   "GET /api/nous": true, "GET /api/nous/messages": true, "GET /api/nous/messages/operator-index": true, "GET /api/nous/attachments/:id": true,
+  "GET /api/nous/media": true, "GET /api/nous/media/:id": true, "POST /api/nous/media": true, "POST /api/nous/media/:id/copy": true, "DELETE /api/nous/media/:id": true,
   "GET /api/nous/decisions": true, "GET /api/nous/decisions/:id/files": true, "GET /api/nous/overview": true, "GET /api/nous/progress": true,
   "GET /api/nous/goals": true, "GET /api/nous/goals/:id/history": true, "GET /api/nous/requests": true, "GET /api/nous/shared-files": true,
-  "POST /api/nous/messages": true, "POST /api/nous/stop": true, "PUT /api/nous/read-mark": true, "POST /api/nous/attachments": true, "POST /api/nous/goals": true,
+  "POST /api/nous/messages": true, "POST /api/nous/stop": true, "PUT /api/nous/read-mark": true, "PUT /api/nous/messages/:id/reaction": true, "POST /api/nous/attachments": true, "POST /api/nous/goals": true,
   "POST /api/nous/goals/reorder": true, "POST /api/nous/decisions/:id/answer": true, "POST /api/nous/decisions/:id/feedback": true,
   "POST /api/nous/away": true, "PATCH /api/nous/goals/:id": true, "DELETE /api/nous/goals/:id": true, "PATCH /api/nous/settings": true,
   "DELETE /api/nous/messages": true, "DELETE /api/nous/attachments/:id": true, "DELETE /api/nous/shared-files/:shareId": true,

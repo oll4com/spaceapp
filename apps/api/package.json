@@ -22,7 +22,7 @@
     "@fastify/helmet": "^13.0.2",
     "@fastify/multipart": "^10.0.0",
     "@fastify/rate-limit": "^10.3.0",
-    "@fastify/websocket": "^11.2.0",
+    "@fastify/websocket": "^11.3.8",
     "@space/browser-host": "0.2.5",
     "@space/cli-host": "0.2.5",
     "@space/codex-app-server": "0.2.5",

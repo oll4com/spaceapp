@@ -164,20 +164,39 @@ describe("finished + save-verified close guard", () => {
     expect(bobSave).toHaveBeenCalledWith(expect.objectContaining({ scope: "ROOM", roomId: felix.id, provenance: "nous:pane-close:pane:bob00001",
       body: "Bob (pane:bob00001) closed with no room on its provider; it had finished and could not save to memory itself\nIt sent no report." }), expect.any(String));
     expect(await mixed.tools.execute("space_close_pane", { room: "Felix", panes: ["Andy"], force: true }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("Andy: kept open (busy: ") });
-    // The operator's own close order with force passes the save and quota holds through either tool; force alone does not (above).
+    // The operator's own close order passes the save and quota holds through either tool; force alone does not (above).
+    // Operator 28/11 15:17 BKK (nous_msg:6ccf8a58): this turn's order needs no force, and any form of κλείνω is an order.
     const ordered = { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:1", person: true, content: "give their work to Claude and close those Antigravity panes" } } } as never;
     const orderedTools = tools({ closeouts, quotaWaits: async () => [{ paneId: "pane:bob00001", label: "Bob", since, resetsAt: "2026-11-14T14:00:00.000Z" }] });
-    expect(await orderedTools.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"] }, ordered)).toMatchObject({ refused: true });
+    expect(await orderedTools.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"] }, ordered)).toMatchObject({ ok: true });
     expect(await orderedTools.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"], force: true }, ordered)).toMatchObject({ ok: true });
+    const said = (content: string) => ({ ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:6ccf8a58", person: true, content } } }) as never;
+    for (const content of ["Πρέπει να μπορώ να κλείσω panes ακόμα και αν δεν έχει γίνει save memory!", "κλείσ' τα όλα", "Κλείνε τον Bob", "closing Bob and Andy now"]) {
+      expect(await tools({ closeouts, quotaWaits: async () => [] }).tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"] }, said(content))).toMatchObject({ ok: true });
+    }
+    // A "don't close" from the operator, or Nous's own (standing-order) close with no order, still waits for the save.
+    for (const content of ["μην κλείνεις τον Bob", "do not close Bob", "Τι κάνει ο Bob;"]) {
+      expect(await tools({ closeouts, quotaWaits: async () => [] }).tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"] }, said(content))).toMatchObject({ refused: true });
+    }
+    expect(await tools({ closeouts, quotaWaits: async () => [] }).tools.execute("space_execute", { room: "Felix", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:bob00001", "pane:andy0001"] } }] },
+      said("κλείσε Bob και Andy"))).not.toMatchObject({ refused: true });
     expect(await orderedTools.tools.execute("space_execute", { room: "Felix", actions: [{ kind: "pane", operation: "close", target: { paneIds: ["pane:bob00001", "pane:andy0001"] }, force: true }] }, ordered))
       .not.toMatchObject({ refused: true });
     // 28/11 Work/Zoe…, Alex/Kate (case 3): the operator's order from an earlier turn, named by its message id, passes too; a Nous note or a non-close message does not.
-    const conversation = [{ id: "nous_msg:50ad2dd4", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "Give their work to Claude and close those specific Antigravity panes!" },
-      { id: "nous_msg:nousown1", ownerUserId: owner, kind: "NOUS", meta: {}, content: "close Bob" },
-      { id: "nous_msg:keepthem", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "do not close Bob" }];
+    // REV1128-005: only a recent order naming each pane, or all panes; an old one, an unrelated "close the Hetzner ticket" or one naming other panes does not.
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    const conversation = [{ id: "nous_msg:50ad2dd4", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "Give their work to Claude and close Bob and Andy!", createdAt: at(30) },
+      { id: "nous_msg:allpanes", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "close all panes", createdAt: at(5) },
+      { id: "nous_msg:nousown1", ownerUserId: owner, kind: "NOUS", meta: {}, content: "close Bob", createdAt: at(5) },
+      { id: "nous_msg:keepthem", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "do not close Bob", createdAt: at(5) },
+      { id: "nous_msg:hetzner1", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "close the Hetzner ticket", createdAt: at(5) },
+      { id: "nous_msg:onlybob1", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "close Bob", createdAt: at(5) },
+      { id: "nous_msg:oldorder", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "close Bob and Andy", createdAt: at(3 * 60) }];
     const later = tools({ closeouts, listConversation: async () => conversation as never });
-    expect(await later.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"], force: true, operatorMessageId: "nous_msg:50ad2dd4" }, ctx)).toMatchObject({ ok: true });
-    for (const id of ["nous_msg:nousown1", "nous_msg:keepthem"]) {
+    for (const id of ["nous_msg:50ad2dd4", "nous_msg:allpanes"]) {
+      expect(await later.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"], force: true, operatorMessageId: id }, ctx)).toMatchObject({ ok: true });
+    }
+    for (const id of ["nous_msg:nousown1", "nous_msg:keepthem", "nous_msg:hetzner1", "nous_msg:onlybob1", "nous_msg:oldorder"]) {
       expect(await later.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob", "Andy"], force: true, operatorMessageId: id }, ctx)).toMatchObject({ refused: true });
     }
     later.roomTool.mockClear();

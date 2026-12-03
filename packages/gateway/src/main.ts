@@ -25,7 +25,7 @@ import { registerWeeklyRemainingRoute } from "./providers/codex/weekly-remaining
 import { registerCodexModelRoutes } from "./providers/codex/models.js";
 import { createCodexRefresher } from "./providers/codex/credentials.js";
 import { startCodexUsagePoller } from "./providers/codex/usage-refresh.js";
-import { registerAntigravityProxyRoutes } from "./providers/antigravity/antigravity-proxy.js";
+import { antigravityKeyTenant, registerAntigravityProxyRoutes } from "./providers/antigravity/antigravity-proxy.js";
 import { registerImageRoutes } from "./providers/images/images-route.js";
 import { createAntigravityRefresher } from "./providers/antigravity/credentials.js";
 import { startAntigravityUsagePoller } from "./providers/antigravity/usage-refresh.js";
@@ -207,8 +207,8 @@ async function main() {
         settleKeyUsage, checks: modelChecks, internalToken: config.internalToken, geminiProChat: images.geminiProChat,
         // The Claude credit pools' spend since their grant began, from the gateway's daily sums.
         creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0) });
-      registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression,
-        tenant: tenancy ? helpers : undefined });
+      registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression, settleKeyUsage,
+        tenant: tenancy ? helpers : antigravityKeyTenant(helpers) });
       // Make AI (plan clipboard:F1nJVLcoWdd- step 4): off until SPACE_GATEWAY_MAKE_MODEL names the relay's model; never in NGW_MODE.
       if (!tenancy) registerMakeRelayRoutes(app, helpers, { model: process.env.SPACE_GATEWAY_MAKE_MODEL?.trim() || null, logs, settleKeyUsage,
         dailyCredits: Number(process.env.SPACE_GATEWAY_MAKE_DAILY_CREDITS) || undefined,

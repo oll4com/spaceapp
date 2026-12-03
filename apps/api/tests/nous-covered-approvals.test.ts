@@ -232,6 +232,16 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect((await mail.results(owner, id)).campaign).toMatchObject({ status: "APPROVED", pauseReason: null });
     expect((await mail.events(owner, { campaignId: id })).map((row) => row.message)).toContain("\"oll4 support\" resumed by Nous.");
     expect(NOUS_SUBAGENT_EXCLUDED.has("space_mail_campaign_resume")).toBe(true);
+    // Operator 29/11: Nous lifts a HARD_BOUNCE our setup caused under the same allowance, never an opt-out.
+    await mail.addSuppressions(owner, [{ pattern: "a@shop-a.gr", reason: "HARD_BOUNCE", source: "t", note: "5.7.25" }, { pattern: "b@shop-b.gr", reason: "UNSUBSCRIBE", source: "t", note: "" }]);
+    const why = "5.7.25 reverse DNS before the PTR fix";
+    covered = false;
+    expect(await nous.execute("space_mail_suppression_lift", { pattern: "a@shop-a.gr", why }, ctx)).toMatchObject({ ok: false, refused: true });
+    covered = true;
+    expect(await nous.execute("space_mail_suppression_lift", { pattern: "b@shop-b.gr", why }, ctx)).toMatchObject({ ok: false, refused: true });
+    expect((await nous.execute("space_mail_suppression_lift", { pattern: "A@shop-a.gr", why }, ctx)).ok).toBe(true);
+    expect((await mail.suppressions(owner, {})).map((row) => row.pattern)).toEqual(["b@shop-b.gr"]);
+    expect(NOUS_SUBAGENT_EXCLUDED.has("space_mail_suppression_lift")).toBe(true);
   });
 });
 

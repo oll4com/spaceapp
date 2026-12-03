@@ -181,3 +181,15 @@ describe("TURN_CLAIMS asked-unquoted (15/11 REVIEW corrections)", () => {
       "If you want me to restart it, say so.", "Αν θέλεις να το κλείσω, πες το.", "Whenever you want me to promote, I will."]) expect(askedUnquotedSentence(text)).toBeNull();
   });
 });
+
+describe("TURN_CLAIMS release-scope (W49 audit, corrections 25, 40, 46)", () => {
+  it("finds a version said to be out in an answer that names nothing it leaves out, not one that names its scope", async () => {
+    const { releaseScopeClaim } = await import("../src/nous/service.js");
+    expect(releaseScopeClaim("Το Nous Cloud 0.1.13 δημοσιεύτηκε. Το ξυπνητήρι χτυπά.")).toBe("Το Nous Cloud 0.1.13 δημοσιεύτηκε.");
+    expect(releaseScopeClaim("Nous Cloud 0.1.13 is published. The alarm rings when closed.")).toBe("Nous Cloud 0.1.13 is published.");
+    expect(releaseScopeClaim("Το 0.1.13 βγήκε στο oll4.com/cloud.")).toBe("Το 0.1.13 βγήκε στο oll4.com/cloud.");
+    for (const text of ["Nous Cloud 0.1.13 is published with the alarm fix; the a-h fixes are not in it, they go into 0.1.14 (Dana).",
+      "Το 0.1.13 βγήκε: έχει μόνο το ξυπνητήρι, οι διορθώσεις a–h μπαίνουν στην επόμενη.", "1.2.5 is released and carries everything you asked.",
+      "Is 0.1.13 published?", "0.1.13 is not ready yet.", "Released on 30.11.2026 at noon."]) expect(releaseScopeClaim(text)).toBeNull();
+  });
+});

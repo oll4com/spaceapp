@@ -40,8 +40,9 @@ const MOVED = "hit its Claude usage limit; Space moved it to Space Gateway on th
  * 21/11 16:08Z: TERMINAL panes back to 160k (operator: a coding pane compacted 2 minutes after it started).
  * 21/11 17:35Z: Design and Video panes compact at 120k too (plan clipboard:nsWKwUFhUFWA slice 2).
  * 28/11 04:10Z: coding panes compact at 400k (operator: 160k compacted a fresh pane 42 s into its first turn; docs/agents/claude-compact-window.md).
+ * 30/11: TERMINAL panes compact at 250k (operator decision nous_decision:2e16f34d, trial with rollback).
  */
-export const CLAUDE_LAUNCH_ENV_SINCE = "2026-11-28T04:10:30Z";
+export const CLAUDE_LAUNCH_ENV_SINCE = "2026-11-30T13:00:00Z";
 
 export type ClaudeLimitOutcome = "MOVED" | "STAYS" | "NOT_CONTINUED";
 

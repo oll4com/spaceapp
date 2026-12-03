@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { NousRequestStatus } from "./nous.js";
+import type { NeedsYouField } from "./notifications.js";
 
 /**
  * «Εισερχόμενα» v2 (spec v2 §2-§4, plan clipboard:aE7U1J_gU9OV, operator approval 15/11 20:39 BKK): one Thread per request, plan or item, built
@@ -39,6 +40,10 @@ export interface InboxAsk {
   kind: "APPROVAL" | "QUESTION" | "HANDS" | "OFF_SPACE";
   options: string[];
   recommended?: string;
+  /** A value the operator types (needs-you `answerKind`): the card leads with a text field, sent as ANSWER text. */
+  answerKind?: "text";
+  /** With answerKind "text": one box per value (needs-you `fields`). */
+  fields?: NeedsYouField[];
   action?: string;
   always?: { key: string; label: string };
   files?: string[];
@@ -113,8 +118,9 @@ const INTERNAL_IDS = new RegExp(INTERNAL_ID.source, "g");
  */
 export function inboxPlainLine(text: string, max = 160): string {
   const first = (text.split("\n").map((line) => line.trim()).find(Boolean) ?? "").replace(/^[•*-]\s+/, "");
-  const line = first.replace(/\s*\([^()]*\)/g, (group) => INTERNAL_ID.test(group) ? "" : group).replace(INTERNAL_IDS, "")
-    .replace(/\s+([.,;:])/g, "$1").replace(/\s{2,}/g, " ").trim();
+  // (?<!\s): a whitespace run is tried from its start only, so a long run without "(" or a stop is linear (CodeQL polynomial-redos).
+  const line = first.replace(/(?<!\s)\s*\([^()]*\)/g, (group) => INTERNAL_ID.test(group) ? "" : group).replace(INTERNAL_IDS, "")
+    .replace(/(?<!\s)\s+([.,;:])/g, "$1").replace(/\s{2,}/g, " ").trim();
   if (line.length <= max) return line;
   const space = line.lastIndexOf(" ", max);
   return `${line.slice(0, space > max * 0.6 ? space : max).trimEnd()}…`;
@@ -200,17 +206,24 @@ export const inboxQuerySchema = z.object({
 }).strict();
 export type InboxQuery = z.infer<typeof inboxQuerySchema>;
 
-export const INBOX_VERBS = ["APPROVE", "DECLINE", "ANSWER", "DONE", "DISMISS"] as const;
+export const INBOX_VERBS = ["APPROVE", "DECLINE", "ANSWER", "DONE", "DISMISS", "FOLLOW_UP"] as const;
 export type InboxVerb = typeof INBOX_VERBS[number];
-/** POST /api/inbox/threads/:id/act: an answer goes to one open ask (`askId`, its ref); DONE and DISMISS act on the Thread. */
+/**
+ * POST /api/inbox/threads/:id/act: an answer goes to one open ask (`askId`, its ref); DONE and DISMISS act on the Thread. FOLLOW_UP (operator 2/12,
+ * plan g4ym6_9tFv5J): on a request's Thread, `prompt` goes to Nous as a new operator message tied to that request, which reopens; `clientId` makes a retry answer the first send.
+ */
 export const inboxActInputSchema = z.object({
   verb: z.enum(INBOX_VERBS),
   askId: z.string().min(1).max(200).optional(),
   option: z.string().trim().min(1).max(500).optional(),
   text: z.string().trim().min(1).max(2_000).optional(),
-  always: z.boolean().optional()
+  always: z.boolean().optional(),
+  // As unbounded as a Nous chat message (nousSendInputSchema); the request body limit bounds it.
+  prompt: z.string().trim().min(1).optional(),
+  clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional()
 }).strict().refine((input) => !["APPROVE", "DECLINE", "ANSWER"].includes(input.verb) || Boolean(input.askId), { message: "An answer names its ask.", path: ["askId"] })
-  .refine((input) => input.verb !== "ANSWER" || Boolean(input.option || input.text), { message: "An answer needs an option or text.", path: ["text"] });
+  .refine((input) => input.verb !== "ANSWER" || Boolean(input.option || input.text), { message: "An answer needs an option or text.", path: ["text"] })
+  .refine((input) => input.verb !== "FOLLOW_UP" || Boolean(input.prompt), { message: "Write what Nous should do next.", path: ["prompt"] });
 export type InboxActInput = z.infer<typeof inboxActInputSchema>;
 // Technical: the ids a select-all sends at once (the list's own page size).
 export const inboxDoneAllInputSchema = z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(500) }).strict();
@@ -229,4 +242,5 @@ export interface InboxPage extends InboxBadge {
   /** `tabs`: the four tabs' counters; needs + done + updates is the badge (an INFO Thread shows in its tab and is not counted). */
   summary: { operator: number; unseen: number; working: number; held?: number; tabs?: Record<"needs" | "done" | "updates" | "requests", number> };
 }
-export interface InboxActResult extends InboxBadge { thread: InboxThreadView | null; display: string | null }
+/** `messageId`: FOLLOW_UP's new operator message (nous_msg:…); `reopened`: whether the request went back to In progress (false: it already was). */
+export interface InboxActResult extends InboxBadge { thread: InboxThreadView | null; display: string | null; messageId?: string; reopened?: boolean }

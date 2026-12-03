@@ -45,6 +45,8 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
   /** The owner's encrypted Live connections saved in First Setup; the server's own keys stay the fallback. */
   setupOwnerVoiceRuntime: SetupOwnerVoiceRuntime;
   setupVoiceCredentials: SetupVoiceCredentials;
+  /** Live pane providers turned off in Space Gateway › Settings; Nous Live keeps its own voice. */
+  liveProvidersOff?: () => Promise<string[]>;
 }) {
   const { config, decisionsService, store, routeOptions: defaultRouteRateLimitOptions,
     websocketRouteOptions: defaultWebsocketRateLimitOptions, assertRoomAccess, setupOwnerVoiceRuntime, setupVoiceCredentials } = options;
@@ -65,8 +67,12 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
     const models = await fetchOpenAiModels(config);
     return openAiModelsResponseSchema.parse({ models });
   });
+  // Unreadable Gateway settings leave every provider to its keys: the switch is a preference, not a credential.
+  const providersOff = async () => new Set(await options.liveProvidersOff?.().catch(() => []) ?? []);
+  const PROVIDER_OFF = "Turned off in Space Gateway › Settings › Live voice providers.";
   app.get("/api/voice/providers", defaultRouteRateLimitOptions, async (request) => {
-    return request.user ? setupOwnerVoiceRuntime.status(request.user.id) : getLiveAudioProvidersStatus(config);
+    const [status, off] = await Promise.all([request.user ? setupOwnerVoiceRuntime.status(request.user.id) : getLiveAudioProvidersStatus(config), providersOff()]);
+    return { ...status, providers: status.providers.map((provider) => off.has(provider.id) ? { ...provider, configured: false, missingReason: PROVIDER_OFF } : provider) };
   });
   // --- WebSocket Proxy for Voice Live sessions ---
   // The browser cannot connect directly to external WebSocket endpoints (Google, Vercel)
@@ -95,6 +101,7 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
     }
     const input = parseBody(voiceRealtimeSessionRequestSchema, request.body);
     const provider: LiveAudioProviderId = input.provider || inferProviderFromModel(input.model);
+    if ((await providersOff()).has(provider)) return sendApiError(reply, 409, "LIVE_PROVIDER_OFF", PROVIDER_OFF);
     if (provider === "openai" && (await setupVoiceCredentials.resolve(request.user.id, provider))?.source !== "OWNER") {
       const settings = buildVoiceTranscriptionSettings(config);
       if (!settings.enabled) {

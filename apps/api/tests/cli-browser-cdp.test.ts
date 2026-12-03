@@ -1,7 +1,9 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
+import websocket from "@fastify/websocket";
+import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { BrowserControlLease, PaneBrowserSession } from "@space/contracts";
@@ -123,6 +125,10 @@ function closeCode(socket: WebSocket): Promise<number> {
 async function attach(app: Awaited<ReturnType<typeof fixture>>["app"], paneId: string | null, token: string | null) {
   const messages: string[] = [];
   let closed: Promise<number> = Promise.resolve(-1);
+  // injectWS supplies numeric 13; ws requires the string a real HTTP upgrade carries.
+  app.server.prependOnceListener("upgrade", (request) => {
+    if (typeof request.headers["sec-websocket-version"] === "number") request.headers["sec-websocket-version"] = String(request.headers["sec-websocket-version"]);
+  });
   const socket = await app.injectWS(paneId ? `${cliBrowserCdpPath}?paneId=${encodeURIComponent(paneId)}` : cliBrowserCdpPath,
     { headers: token ? { [cliBrowserBridgeTokenHeader]: token } : {} },
     { onInit(ws) { closed = closeCode(ws); ws.on("message", (data) => messages.push(data.toString("utf8"))); } });
@@ -323,6 +329,157 @@ describe("CLI browser CDP proxy", () => {
     }
   });
 
+  it("refuses for the opener's current document only; old documents and Playwright's utility world reload the popup instead (Nous 1/12)", async () => {
+    const pages = [{ targetId: "popup", type: "page", openerId: "opener" }, { targetId: "opener", type: "page" },
+      { targetId: "popup-2", type: "page", openerId: "blob-opener" }, { targetId: "blob-opener", type: "page" },
+      { targetId: "popup-3", type: "page", openerId: "opener-3" }, { targetId: "opener-3", type: "page" }, { targetId: "third", type: "page", openerId: "opener-3" }];
+    const chrome = await fakeChrome((message) => {
+      const { method, params, sessionId } = message as { method: string; params?: { targetId?: string }; sessionId?: string };
+      if (method === "Target.getTargets") return { targetInfos: pages };
+      if (method === "Target.attachToTarget") return { sessionId: `s-${params?.targetId}` };
+      const url = sessionId === "s-blob-opener" ? "blob:https://site.example/6f1c" : "https://site.example/";
+      return method === "Page.getFrameTree" ? { frameTree: { frame: { id: "f", loaderId: "doc-now", url } } } : {};
+    });
+    const { app, store, config, jobPane } = await fixture(chrome.port);
+    try {
+      const marks = createCliBrowserDocumentMarks();
+      const proxy = createCliBrowserCdpProxy({ store, config, isBrowserPane, documentMarks: marks });
+      // Playwright's snapshots in the opener: no refusal, no reload of the popup (OAuth popups keep working).
+      marks.mark(jobPane.id, "opener", "doc-now", "Runtime.callFunctionOn", true);
+      expect(await proxy.openerDirtiedBy(jobPane, "popup")).toBeNull();
+      expect(marks.isDirty(jobPane.id, "popup", "doc-p")).toBe(false);
+      // Code in an older document of the opener: no refusal, but that document may have reached the popup, so it reloads.
+      marks.mark(jobPane.id, "opener", "doc-old", "Runtime.evaluate");
+      expect(await proxy.openerDirtiedBy(jobPane, "popup")).toBeNull();
+      expect([marks.isDirty(jobPane.id, "popup", "doc-p"), marks.touchedBy(jobPane.id, "popup")]).toEqual([true, null]);
+      expect(marks.isDirty(jobPane.id, "opener", "doc-now")).toBe(true);
+      expect(marks.touchedBy(jobPane.id, "opener", "doc-now")).toBeNull();
+      // Code in its current document refuses.
+      marks.mark(jobPane.id, "opener", "doc-now", "Runtime.evaluate");
+      expect(await proxy.openerDirtiedBy(jobPane, "popup")).toBe("Runtime.evaluate");
+      // Review 3 (probe 1/12): an old document's code lives on in a blob: page it built (it reached the popup by window name) or in an
+      // untouched tab of the group, so then the old marks refuse as before.
+      marks.mark(jobPane.id, "blob-opener", "doc-old", "Runtime.evaluate");
+      expect(await proxy.openerDirtiedBy(jobPane, "popup-2")).toBe("Runtime.evaluate");
+      marks.mark(jobPane.id, "opener-3", "doc-old", "Runtime.callFunctionOn");
+      const closeTabs: string[] = [];
+      expect(await proxy.openerDirtiedBy(jobPane, "popup-3", closeTabs)).toBe("Runtime.callFunctionOn");
+      expect(closeTabs).toEqual(["opener-3", "third"]);
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("links only a tab Chrome created with opener access: noopener and target=_blank tabs are never refused (Nous 1/12, probe 1/12)", async () => {
+    const pages = [{ targetId: "opener", type: "page" }, { targetId: "blank", type: "page", openerId: "opener", canAccessOpener: false },
+      { targetId: "opener-2", type: "page" }, { targetId: "nulled", type: "page", openerId: "opener-2", canAccessOpener: false }, { targetId: "unseen", type: "page", openerId: "opener", canAccessOpener: false }];
+    const chrome = await fakeChrome((message) => {
+      const { method, params } = message as { method: string; params?: { targetId?: string } };
+      if (method === "Target.getTargets") return { targetInfos: pages };
+      if (method === "Target.attachToTarget") return { sessionId: `s-${params?.targetId}` };
+      return method === "Page.getFrameTree" ? { frameTree: { frame: { id: "f", loaderId: "doc-now", url: "https://site.example/" } } } : {};
+    });
+    const { app, store, config, jobPane } = await fixture(chrome.port);
+    try {
+      const marks = createCliBrowserDocumentMarks();
+      const proxy = createCliBrowserCdpProxy({ store, config, isBrowserPane, documentMarks: marks });
+      const filter = createCliBrowserCdpTargetFilter(() => undefined, { paneId: jobPane.id, marks });
+      const announce = (method: string, targetId: string, canAccessOpener: boolean) => filter.fromChrome(JSON.stringify({ method,
+        params: { targetInfo: { targetId, type: "page", url: "", openerId: targetId === "nulled" ? "opener-2" : "opener", canAccessOpener } } }));
+      // Probe 1/12: Chrome names the opener of every new tab, noopener ones included; canAccessOpener at creation tells them apart
+      // (a popup whose opener was nulled later still answers its opener's handle, and was created with access).
+      announce("Target.targetCreated", "blank", false);
+      announce("Target.targetInfoChanged", "blank", false);
+      announce("Target.targetCreated", "nulled", true);
+      announce("Target.targetInfoChanged", "nulled", false);
+      marks.mark(jobPane.id, "opener", "doc-now", "Runtime.evaluate");
+      marks.mark(jobPane.id, "opener-2", "doc-now", "Runtime.callFunctionOn");
+      expect(await proxy.openerDirtiedBy(jobPane, "blank")).toBeNull();
+      expect(marks.isDirty(jobPane.id, "blank", "doc-b")).toBe(false);
+      // A tab no agent connection saw being created counts as linked. The refusal names every other live tab of the group to close
+      // (Nous 1/12 (3)): a touched tab may have put code into the untouched ones too.
+      const closeTabs: string[] = [];
+      expect(await proxy.openerDirtiedBy(jobPane, "unseen", closeTabs)).toBe("Runtime.evaluate");
+      expect(closeTabs).toEqual(["opener"]);
+      expect(await proxy.openerDirtiedBy(jobPane, "nulled")).toBe("Runtime.callFunctionOn");
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("names a touched tab that can script the fill's tab through window.opener, and asks Chrome only when another tab is touched (plan clipboard:OdYpBa584LNU step 1)", async () => {
+    const pages = [{ targetId: "fill", type: "page", openerId: "opener", canAccessOpener: true }, { targetId: "opener", type: "page" }, { targetId: "other", type: "page" },
+      { targetId: "popup-of-fill", type: "page", openerId: "fill", canAccessOpener: true }, { targetId: "dropped", type: "page", openerId: "fill", canAccessOpener: false },
+      // Probe 1/12: once its opener closed a popup keeps only openerFrameId, the opener's frame (a top frame's id is its tab's).
+      { targetId: "orphan", type: "page", openerFrameId: "closed" }, { targetId: "lone", type: "page", openerFrameId: "closed-2" },
+      { targetId: "sibling", type: "page", openerFrameId: "closed-2" }, { targetId: "unknown-opener", type: "page", openerFrameId: "iframe-of-closed" }];
+    const chrome = await fakeChrome((message) => message.method === "Target.getTargets" ? { targetInfos: pages } : {});
+    const { app, store, config, jobPane } = await fixture(chrome.port);
+    try {
+      const marks = createCliBrowserDocumentMarks();
+      const proxy = createCliBrowserCdpProxy({ store, config, isBrowserPane, documentMarks: marks });
+      const asked = () => chrome.received.filter((text) => text.includes("Target.getTargets")).length;
+      marks.mark(jobPane.id, "fill", "doc-1", "Runtime.evaluate");
+      expect(await proxy.openerDirtiedBy(jobPane, "fill")).toBeNull();
+      expect(asked()).toBe(0);
+      marks.mark(jobPane.id, "other", "doc-2", "Runtime.evaluate");
+      expect(await proxy.openerDirtiedBy(jobPane, "fill")).toBeNull();
+      expect(asked()).toBe(1);
+      // Probe 1/12: after `w.opener = null` Chrome says canAccessOpener false, yet the opener still reaches the popup.
+      marks.mark(jobPane.id, "dropped", "doc-3", "DOM.setAttributeValue");
+      expect(marks.isDirty(jobPane.id, "fill", "doc-9")).toBe(false);
+      expect(await proxy.openerDirtiedBy(jobPane, "fill")).toBe("DOM.setAttributeValue");
+      // Its code may be in the group's windows: each of their next fills reloads, also once the touched tab closed.
+      expect(["fill", "opener", "popup-of-fill"].map((id) => marks.isDirty(jobPane.id, id, "doc-9"))).toEqual([true, true, true]);
+      expect(marks.isDirty(jobPane.id, "other", "doc-9")).toBe(false);
+      // Either direction, across the group: a popup reaches the tab that opened it through window.opener.
+      expect(await proxy.openerDirtiedBy(jobPane, "popup-of-fill")).not.toBeNull();
+      // A touched opener that closed reaches nothing any more: the fill goes on and reloads its tab, unless a sibling it may have scripted lives.
+      marks.mark(jobPane.id, "closed", "doc-4", "Runtime.callFunctionOn"); marks.forgetTarget("closed");
+      expect(marks.isDirty(jobPane.id, "orphan", "doc-9")).toBe(false);
+      expect(await proxy.openerDirtiedBy(jobPane, "orphan")).toBeNull();
+      expect(marks.isDirty(jobPane.id, "orphan", "doc-9")).toBe(true);
+      marks.mark(jobPane.id, "closed-2", "doc-5", "Runtime.evaluate"); marks.forgetTarget("closed-2");
+      expect(await proxy.openerDirtiedBy(jobPane, "lone")).toBe("Runtime.evaluate");
+      expect(marks.isDirty(jobPane.id, "sibling", "doc-9")).toBe(true);
+      // An opener frame no listed tab is, and no mark names, counts as touched: here too only a reload.
+      expect(await proxy.openerDirtiedBy(jobPane, "unknown-opener")).toBeNull();
+      expect(marks.isDirty(jobPane.id, "unknown-opener", "doc-9")).toBe(true);
+      // Review 1/12: a fill tab Chrome does not list refuses.
+      expect(await proxy.openerDirtiedBy(jobPane, "unlisted")).toBe("UNKNOWN");
+      expect(marks.isDirty(jobPane.id, "unlisted", "doc-9")).toBe(true);
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("closes a connection whose pane a Vault fence covered while the proxy was still resolving it (review 1/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, config, room, token, session } = await fixture(chrome.port);
+    const bare = Fastify();
+    try {
+      const browserPane = store.createPane({ roomId: room.id, title: "Browser", mode: "BROWSER" });
+      store.createPaneBrowserSession({ paneId: browserPane.id, roomId: room.id, agentNumber: 2, profileId: "profile:test", profilePath: session.profilePath, viewport: "desktop" });
+      // The first check passes; the fence goes up before the socket is tracked, so closeForPane could not see it.
+      const owners: Array<string | null> = [null, "user:alice"];
+      const proxy = createCliBrowserCdpProxy({ store, config, isBrowserPane,
+        vaultProtection: { ownerOf: async () => owners.length ? owners.shift()! : "user:alice", release: async () => false } });
+      await bare.register(websocket);
+      proxy.register(bare, {});
+      await bare.ready();
+      expect(await (await attach(bare as never, browserPane.id, token)).closed).toBe(cliBrowserCdpCloseCodes.VAULT_PROTECTED);
+      expect(owners).toEqual([]);
+      expect(chrome.received).toHaveLength(0);
+    } finally {
+      await bare.close();
+      await app.close();
+      await chrome.close();
+    }
+  });
+
   it("DEV3D-065: another agent's Vault flow hold refuses the connection only while the flow's tab is open; a closed flow tab ends it", async () => {
     const chrome = await fakeChrome();
     const { app, store, config, room, token, session } = await fixture(chrome.port);
@@ -345,7 +502,134 @@ describe("CLI browser CDP proxy", () => {
     }
   });
 
-  it("marks the documents a session scripts or changes in the page's own world, and leaves clicks, typing, snapshots in an isolated world and http(s) navigation clean (Vault review 2026-10-22)", () => {
+  it("keeps the document marks across an API restart; a lookup the restart cut short latches its tab (plan clipboard:OdYpBa584LNU step A)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-doc-marks-"));
+    try {
+      const file = join(dir, "marks.jsonl");
+      const before = createCliBrowserDocumentMarks(file);
+      before.mark("pane:a", "t1", "doc-1", "Runtime.evaluate");
+      before.mark("pane:a", "t2", null, "DOM.setAttributeValue");
+      before.latch("pane:b", "Page.addScriptToEvaluateOnNewDocument");
+      before.mark("pane:a", "t3", "doc-3", "Runtime.evaluate");
+      before.forgetTarget("t3");
+      before.pending("pane:a", "t4", 1);
+      before.pending("pane:a", "t5", 1); before.pending("pane:a", "t5", -1);
+      before.mark("pane:q", "tq", "doc-q", "Runtime.callFunctionOn", true);
+      await writeFile(file, '["m","pane:a","t1"', { flag: "a" }); // a crash cut the last line short
+      const after = createCliBrowserDocumentMarks(file);
+      expect(after.dirtiedBy("pane:a", "t1", "doc-1")).toBe("Runtime.evaluate");
+      expect(after.isDirty("pane:a", "t1", "doc-2")).toBe(false);
+      expect(after.dirtiedBy("pane:a", "t2", "doc-9")).toBe("DOM.setAttributeValue");
+      expect(after.dirtiedBy("pane:b", "t9", "doc-1")).toBe("Page.addScriptToEvaluateOnNewDocument");
+      expect(after.dirtiedBy("pane:a", "t3", "doc-new")).toBe("Runtime.evaluate");
+      expect(after.dirtiedBy("pane:a", "t4", "doc-4")).toBe("UNKNOWN");
+      expect(after.isDirty("pane:a", "t5", "doc-5")).toBe(false);
+      // A mark only Playwright's utility world made stays out of the opener check after a restart too (Nous 1/12).
+      expect([after.dirtiedBy("pane:q", "tq", "doc-q"), after.touchedBy("pane:q", "tq")]).toEqual(["Runtime.callFunctionOn", null]);
+      // The second start reads the compacted log the first one wrote, and a clean document stays clean.
+      const again = createCliBrowserDocumentMarks(file);
+      expect(["t1", "t2", "t4"].map((target) => again.isDirty("pane:a", target, "doc-1"))).toEqual([true, true, true]);
+      expect(again.isDirty("pane:c", "t1", "doc-1")).toBe(false);
+      expect(again.persistent).toBe(true);
+      // Review 1/12: the line that triggers a compaction is in the snapshot; a pane latch and its end outlive the restart too.
+      again.latch("pane:d", "Page.setDocumentContent", 1_000);
+      for (let i = 0; i < 25_000; i++) { again.pending("pane:a", "busy", 1); again.pending("pane:a", "busy", -1); }
+      again.mark("pane:a", "t6", "doc-6", "Runtime.evaluate");
+      await Promise.resolve();
+      expect((await readFile(file, "utf8")).split("\n").length).toBeLessThan(20);
+      const compacted = createCliBrowserDocumentMarks(file);
+      expect([compacted.isDirty("pane:a", "t6", "doc-6"), compacted.latchedBy("pane:d")]).toEqual([true, "Page.setDocumentContent"]);
+      compacted.unlatchBefore("pane:d", 999);
+      expect(compacted.latchedBy("pane:d")).toBe("Page.setDocumentContent");
+      compacted.unlatchBefore("pane:d", 1_001);
+      expect(createCliBrowserDocumentMarks(file).latchedBy("pane:d")).toBeNull();
+      // A folder others can write (an agent, a test harness under another user) is never used: the marks stay in memory.
+      const shared = join(dir, "shared");
+      await mkdir(shared, { mode: 0o777 });
+      await chmod(shared, 0o777);
+      const memoryOnly = createCliBrowserDocumentMarks(join(shared, "marks.jsonl"));
+      memoryOnly.mark("pane:a", "t1", "doc-1");
+      expect(memoryOnly.persistent).toBe(false);
+      await expect(readFile(join(shared, "marks.jsonl"), "utf8")).rejects.toThrow();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("ends a pane latch once the pane's Chrome started after it (review 1/12: a persisted latch would otherwise never end)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, config, jobPane } = await fixture(chrome.port);
+    try {
+      const marks = createCliBrowserDocumentMarks();
+      const proxy = createCliBrowserCdpProxy({ store, config, isBrowserPane, documentMarks: marks });
+      marks.latch(jobPane.id, "Page.setDocumentContent", Date.now() + 60_000);
+      expect(await proxy.documentDirty(jobPane.id, "t1", "doc-1")).toBe(true);
+      marks.unlatchBefore(jobPane.id, Number.MAX_SAFE_INTEGER);
+      marks.latch(jobPane.id, "Page.setDocumentContent", 0);
+      expect(await proxy.documentDirtiedBy(jobPane.id, "t1", "doc-1")).toBeNull();
+      expect(await proxy.documentDirty(jobPane.id, "t1", "doc-1")).toBe(false);
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("marks a document for code in any isolated world; only Playwright's utility world stays out of the opener check (Nous 1/12)", () => {
+    const marks = createCliBrowserDocumentMarks();
+    const sent: Array<Record<string, unknown>> = [];
+    const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:iso", marks });
+    const chrome = (message: Record<string, unknown>) => filter.fromChrome(JSON.stringify(message));
+    const client = (message: Record<string, unknown>) => filter.fromClient(JSON.stringify(message));
+    const answer = (loaderId: string) => { for (const message of sent.splice(0)) if (message.method === "Page.getFrameTree") chrome({ id: message.id, result: { frameTree: { frame: { id: "f", loaderId } } } }); };
+    for (const [session, target] of [["s1", "t1"], ["s2", "t2"]]) chrome({ method: "Target.attachedToTarget", params: { sessionId: session, targetInfo: { targetId: target, type: "page" } } });
+    // Probe 1/12: code in an isolated world kept reading the field after the fence closed the socket, so a snapshot marks its document too.
+    chrome({ method: "Runtime.executionContextCreated", params: { context: { id: 2, name: "__playwright_utility_world_g1", uniqueId: "u-2", auxData: { isDefault: false } } }, sessionId: "s1" });
+    client({ id: 1, method: "Runtime.callFunctionOn", params: { functionDeclaration: "() => 1", executionContextId: 2 }, sessionId: "s1" });
+    answer("doc-1");
+    expect([marks.dirtiedBy("pane:iso", "t1", "doc-1"), marks.touchedBy("pane:iso", "t1"), marks.otherTabsTouched("pane:iso", "t2")]).toEqual(["Runtime.callFunctionOn", null, false]);
+    // A world the agent named itself counts like the page's own world.
+    client({ id: 2, method: "Page.createIsolatedWorld", params: { frameId: "f", worldName: "agent" }, sessionId: "s2" });
+    chrome({ id: 2, result: { executionContextId: 7 }, sessionId: "s2" });
+    chrome({ method: "Runtime.executionContextCreated", params: { context: { id: 7, name: "agent", uniqueId: "u-7", auxData: { isDefault: false } } }, sessionId: "s2" });
+    client({ id: 3, method: "Runtime.evaluate", params: { expression: "1", contextId: 7 }, sessionId: "s2" });
+    answer("doc-2");
+    expect([marks.touchedBy("pane:iso", "t2"), marks.otherTabsTouched("pane:iso", "t1")]).toEqual(["Runtime.evaluate", true]);
+    // The page's own world on a document only the utility world touched: now it counts for the opener check.
+    client({ id: 4, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "s1" });
+    answer("doc-1");
+    expect(marks.touchedBy("pane:iso", "t1", "doc-1")).toBe("Runtime.evaluate");
+    // Review 3: Chrome reads only the context field a method defines, so another field naming the utility world proves nothing.
+    for (const [id, method, params] of [[7, "Runtime.evaluate", { expression: "1", executionContextId: 2 }], [8, "Runtime.compileScript", { expression: "1", contextId: 2, persistScript: true }],
+      [9, "Runtime.evaluate", { expression: "1", contextId: 2, uniqueContextId: "u-other" }]] as const) {
+      client({ id, method, params, sessionId: "s1" });
+      answer(`doc-${id}`);
+      expect(marks.touchedBy("pane:iso", "t1", `doc-${id}`), method).toBe(method);
+    }
+    client({ id: 10, method: "Runtime.evaluate", params: { expression: "1", uniqueContextId: "u-2" }, sessionId: "s1" });
+    answer("doc-10");
+    expect([marks.isDirty("pane:iso", "t1", "doc-10"), marks.touchedBy("pane:iso", "t1", "doc-10")]).toEqual([true, null]);
+    // An init script with code in a named world runs again in the reloaded document: it latches the pane; Playwright's empty one does not.
+    client({ id: 5, method: "Page.addScriptToEvaluateOnNewDocument", params: { source: "", worldName: "__playwright_utility_world_g1" }, sessionId: "s1" });
+    expect(marks.latchedBy("pane:iso")).toBeNull();
+    client({ id: 6, method: "Page.addScriptToEvaluateOnNewDocument", params: { source: "setInterval(read)", worldName: "__playwright_utility_world_g1" }, sessionId: "s1" });
+    expect(marks.latchedBy("pane:iso")).toBe("Page.addScriptToEvaluateOnNewDocument");
+  });
+
+  it("latches the tab when the lookups before and after a command name different documents (probe 1/12, plan clipboard:OdYpBa584LNU step 4)", () => {
+    const marks = createCliBrowserDocumentMarks();
+    const sent: Array<Record<string, unknown>> = [];
+    const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:nav", marks });
+    const answer = (index: number, loaderId: string) => filter.fromChrome(JSON.stringify({ id: sent.filter((m) => m.method === "Page.getFrameTree")[index]!.id, result: { frameTree: { frame: { id: "f", loaderId } } } }));
+    filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s1", targetInfo: { targetId: "t1", type: "page" } } }));
+    for (const [index, before, afterward] of [[0, "doc-1", "doc-1"], [2, "doc-2", "doc-3"]] as const) {
+      const decision = filter.fromClient(JSON.stringify({ id: index + 1, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "s1" }));
+      expect(decision.forward && sent.filter((m) => m.method === "Page.getFrameTree")).toHaveLength(index + 1);
+      if (decision.forward) decision.after?.();
+      answer(index, before); answer(index + 1, afterward);
+      // The same document both times marks it alone; two documents leave the one the command ran in unknown, so the tab latches.
+      expect([marks.isDirty("pane:nav", "t1", before), marks.isDirty("pane:nav", "t1", "doc-4")]).toEqual([true, index > 0]);
+    }
+  });
+
+  it("marks the documents a session scripts or changes in the page's own world, and leaves clicks, typing, screenshots and http(s) navigation clean (Vault review 2026-10-22)", () => {
     const marks = createCliBrowserDocumentMarks();
     const sent: Array<Record<string, unknown>> = [];
     const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:browser1", marks });
@@ -359,10 +643,8 @@ describe("CLI browser CDP proxy", () => {
     chrome({ method: "Target.attachedToTarget", params: { sessionId: "s1", targetInfo: { targetId: "t1", type: "page" }, waitingForDebugger: false } });
     chrome({ method: "Runtime.executionContextCreated", params: { context: { id: 1, name: "", auxData: { isDefault: true, frameId: "frame-1" } } }, sessionId: "s1" });
     chrome({ method: "Runtime.executionContextCreated", params: { context: { id: 2, name: "__playwright_utility_world__", uniqueId: "u-2", auxData: { isDefault: false, frameId: "frame-1" } } }, sessionId: "s1" });
-    // Playwright's snapshots and clicks: the utility world, Input, Accessibility, screenshots, http(s) navigation.
+    // Playwright's clicks: Input, Accessibility, screenshots, http(s) navigation (its snapshots mark quietly since Nous 1/12, tested apart).
     for (const message of [
-      { id: 1, method: "Runtime.callFunctionOn", params: { functionDeclaration: "() => 1", executionContextId: 2 }, sessionId: "s1" },
-      { id: 2, method: "Runtime.evaluate", params: { expression: "1", uniqueContextId: "u-2" }, sessionId: "s1" },
       { id: 3, method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x: 1, y: 1 }, sessionId: "s1" },
       { id: 4, method: "Input.insertText", params: { text: "x" }, sessionId: "s1" },
       { id: 5, method: "Accessibility.getFullAXTree", params: {}, sessionId: "s1" },
@@ -381,21 +663,22 @@ describe("CLI browser CDP proxy", () => {
     expect(marks.isDirty("pane:browser1", "t1", "loader-2")).toBe(false);
     expect(marks.isDirty("pane:browser1", "t2", "loader-1")).toBe(false);
     expect(marks.isDirty("pane:other", "t1", "loader-1")).toBe(false);
-    // A DOM change, a call in the default world: the same. An isolated world the session made itself is clean.
+    // A DOM change, a call in the default world, code in a world the agent named itself (Nous 1/12): the same.
     client({ id: 12, method: "DOM.setAttributeValue", params: { nodeId: 1, name: "x", value: "y" }, sessionId: "s1" });
     answerFrameTree("loader-2");
     expect(marks.isDirty("pane:browser1", "t1", "loader-2")).toBe(true);
     client({ id: 13, method: "Page.createIsolatedWorld", params: { frameId: "frame-1", worldName: "mine" }, sessionId: "s1" });
     expect(chrome({ id: 13, result: { executionContextId: 9 }, sessionId: "s1" })).not.toBeNull();
     client({ id: 14, method: "Runtime.evaluate", params: { expression: "1", contextId: 9 }, sessionId: "s1" });
+    answerFrameTree("loader-3");
     client({ id: 15, method: "Runtime.callFunctionOn", params: { functionDeclaration: "() => 1", executionContextId: 1 }, sessionId: "s1" });
     answerFrameTree("loader-3");
     expect(marks.isDirty("pane:browser1", "t1", "loader-3")).toBe(true);
-    expect(sent.filter((message) => message.method === "Page.getFrameTree")).toHaveLength(3);
+    expect(sent.filter((message) => message.method === "Page.getFrameTree")).toHaveLength(4);
     // A Vault fill's answer names the command that first dirtied each document (28/10: Job Copilot sign-ups after browser_evaluate).
     expect(marks.dirtiedBy("pane:browser1", "t1", "loader-1")).toBe("Runtime.evaluate");
     expect(marks.dirtiedBy("pane:browser1", "t1", "loader-2")).toBe("DOM.setAttributeValue");
-    expect(marks.dirtiedBy("pane:browser1", "t1", "loader-3")).toBe("Runtime.callFunctionOn");
+    expect(marks.dirtiedBy("pane:browser1", "t1", "loader-3")).toBe("Runtime.evaluate");
     expect(marks.dirtiedBy("pane:browser1", "t1", "loader-9")).toBeNull();
     expect(marks.dirtiedBy("pane:browser1", "t1", null)).toBe("UNKNOWN_DOCUMENT");
     expect(marks.dirtiedBy("pane:other", "t1", "loader-1")).toBeNull();
@@ -412,6 +695,33 @@ describe("CLI browser CDP proxy", () => {
     third.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s9", targetInfo: { targetId: "own", type: "page" } } }));
     third.fromClient(JSON.stringify({ id: 1, method: "Page.navigate", params: { url: "javascript:void 0" }, sessionId: "s9" }));
     expect(navigated.isDirty("pane:browser3", "any", "loader-9")).toBe(true);
+    // Probe 2/12: a service or shared worker's code outlives the page's reload, so a call there latches the pane; a dedicated worker's dies with its page.
+    for (const [type, latches] of [["service_worker", true], ["shared_worker", true], ["worker", false]] as const) {
+      const workerMarks = createCliBrowserDocumentMarks();
+      const worker = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane:browser4", marks: workerMarks });
+      worker.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s9", targetInfo: { targetId: "own", type: "page" } } }));
+      worker.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s-w", targetInfo: { targetId: "w", type } }, sessionId: "s9" }));
+      worker.fromClient(JSON.stringify({ id: 1, method: "Runtime.enable", params: {}, sessionId: "s-w" }));
+      expect(workerMarks.latchedBy("pane:browser4")).toBeNull();
+      worker.fromClient(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: "self.x = 1" }, sessionId: "s-w" }));
+      expect(workerMarks.latchedBy("pane:browser4")).toBe(latches ? "Runtime.evaluate" : null);
+    }
+    // Review 2 (1/12): an explicit attach, a dedicated worker under a shared one, or a non-flat session's message latch or are refused.
+    for (const path of ["explicit", "nested", "non-flat"] as const) {
+      const pathMarks = createCliBrowserDocumentMarks();
+      const filter = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane:browser5", marks: pathMarks });
+      const event = (sessionId: string, type: string, parentId: string) => filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { targetId: `t-${sessionId}`, type } }, sessionId: parentId }));
+      filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s9", targetInfo: { targetId: "own", type: "page" } } }));
+      if (path === "explicit") {
+        filter.fromClient(JSON.stringify({ id: 1, method: "Target.attachToTarget", params: { targetId: "t-s-x" }, sessionId: "s9" }));
+        event("s-x", "iframe", "s9");
+        filter.fromChrome(JSON.stringify({ id: 1, result: { sessionId: "s-x" }, sessionId: "s9" }));
+      } else if (path === "nested") { event("s-shared", "shared_worker", "s9"); event("s-x", "worker", "s-shared"); }
+      const decision = filter.fromClient(JSON.stringify(path === "non-flat"
+        ? { id: 2, method: "Target.sendMessageToTarget", params: { sessionId: "inner", message: "{}" }, sessionId: "s9" }
+        : { id: 2, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "s-x" }));
+      expect([decision.forward, pathMarks.latchedBy("pane:browser5")]).toEqual(path === "non-flat" ? [false, null] : [true, "Runtime.evaluate"]);
+    }
     const unknownSession = createCliBrowserDocumentMarks();
     const fourth = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane:browser4", marks: unknownSession });
     expect(fourth.fromClient(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "never-attached" })).forward).toBe(false);
@@ -433,7 +743,7 @@ describe("CLI browser CDP proxy", () => {
     expect(sent.filter((message) => message.method === "Page.getFrameTree")).toHaveLength(1);
   });
 
-  it("keeps Playwright calls on observed isolated-world objects clean, while unknown and main-world objects fail closed", () => {
+  it("marks Playwright calls on observed utility-world objects quietly, while unknown and main-world objects count fully (Nous 1/12)", () => {
     const marks = createCliBrowserDocumentMarks();
     const sent: Array<Record<string, unknown>> = [];
     const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:browser1", marks });
@@ -453,11 +763,19 @@ describe("CLI browser CDP proxy", () => {
     client({ id: 7, method: "DOM.resolveNode", params: { backendNodeId: 8, executionContextId: 2 }, sessionId: "s1" });
     chrome({ id: 7, result: { object: { type: "object", objectId: "resolved-isolated" } }, sessionId: "s1" });
     client({ id: 8, method: "Runtime.callFunctionOn", params: { objectId: "resolved-isolated" }, sessionId: "s1" });
-    expect(sent.filter((message) => message.method === "Page.getFrameTree")).toHaveLength(0);
+    // Each settle answers the lookups out with a new document, so every check reads the marks of its own command alone.
+    let documents = 0;
+    const settle = () => {
+      const loaderId = `doc-${++documents}`;
+      for (const message of sent.splice(0)) if (message.method === "Page.getFrameTree") chrome({ id: message.id, result: { frameTree: { frame: { id: "f", loaderId } } } });
+      return loaderId;
+    };
+    const quiet = settle();
+    expect([marks.isDirty("pane:browser1", "s1", quiet), marks.touchedBy("pane:browser1", "s1", quiet)]).toEqual([true, null]);
     const expectDirty = (params: Record<string, unknown>, sessionId = "s1") => {
-      sent.length = 0;
+      settle();
       client({ id: 20, method: "Runtime.callFunctionOn", params, sessionId });
-      expect(sent.filter((message) => message.method === "Page.getFrameTree")).toHaveLength(1);
+      expect(marks.touchedBy("pane:browser1", sessionId, settle())).toBe("Runtime.callFunctionOn");
     };
     // Never infer a context from the opaque objectId, another session, arguments or an extra context hint.
     expectDirty({ objectId: "utility" }, "s2");
@@ -525,6 +843,12 @@ describe("CLI browser CDP proxy", () => {
     expect(filter.fromClient(JSON.stringify({ id: 2, method: "Target.getTargets", sessionId: "browser" })).forward).toBe(true);
     const listed = JSON.parse(filter.fromChrome(JSON.stringify({ id: 2, result: { targetInfos: ["mine", "foreign"].map((targetId) => ({ targetId, type: "page" })) }, sessionId: "browser" }))!);
     expect(listed.result.targetInfos).toEqual([{ targetId: "mine", type: "page" }]);
+    // Probe 1/12 (plan clipboard:OdYpBa584LNU step 3): a page session's own discovery names other tabs too; those events stay hidden.
+    filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "page", targetInfo: { targetId: "mine", type: "page" }, waitingForDebugger: false } }));
+    const info = (method: string, targetId: string) => JSON.stringify({ method, params: { targetInfo: { targetId, type: "page", url: "https://other.example/", title: "Other" } }, sessionId: "page" });
+    expect([info("Target.targetCreated", "foreign"), info("Target.targetInfoChanged", "foreign")].map((event) => filter.fromChrome(event))).toEqual([null, null]);
+    expect(filter.fromChrome(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "foreign" }, sessionId: "page" }))).toBeNull();
+    expect(filter.fromChrome(info("Target.targetCreated", "mine"))).not.toBeNull();
     expect(filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "new-session", targetInfo: { targetId: "unclaimed", type: "page" }, waitingForDebugger: true } }))).toBeNull();
     expect(sent).toMatchObject([{ method: "Runtime.runIfWaitingForDebugger", sessionId: "new-session" }, { method: "Target.detachFromTarget" }]);
     // A Space-created tab is rediscovered once the store confirms this pane owns it.
@@ -552,7 +876,7 @@ describe("CLI browser CDP proxy", () => {
     expect(marks.dirtiedBy("pane:mine", "new-tab", "new-loader")).toBeNull();
   });
 
-  it.each(["detach", "foreign", "destroy"])("ignores a late document lookup after %s instead of latching every future tab", (change) => {
+  it.each(["detach", "foreign", "destroy"])("latches only its own tab on a late document lookup after %s, never every future tab", (change) => {
     const marks = createCliBrowserDocumentMarks();
     const sent: Record<string, unknown>[] = [];
     const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:mine", marks });
@@ -564,6 +888,99 @@ describe("CLI browser CDP proxy", () => {
     else filter.fromChrome(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "mine" } }));
     filter.fromChrome(JSON.stringify({ id: sent[0]!.id, error: { code: -32001, message: "Session with given id not found" } }));
     expect(marks.dirtiedBy("pane:mine", "fresh-tab", "fresh-loader")).toBeNull();
+    // The command may have run before the change: its own tab stays dirty (a detached tab is still open).
+    expect(marks.dirtiedBy("pane:mine", "mine", "fresh-loader")).toBe(change === "destroy" ? "UNKNOWN" : "Runtime.callFunctionOn");
+  });
+
+  it("keeps a tab's marks when it navigates away, detaches or crashes, and collapses them into one tab mark only when Chrome closes the tab", () => {
+    const marks = createCliBrowserDocumentMarks();
+    const sent: Record<string, unknown>[] = [];
+    const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:mine", marks });
+    filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s-a", targetInfo: { targetId: "tab-a", type: "page" } } }));
+    const dirty = (id: number, method: string, loaderId: string) => {
+      filter.fromClient(JSON.stringify({ id, method, params: method === "Runtime.evaluate" ? { expression: "1" } : { objectId: "opaque" }, sessionId: "s-a" }));
+      filter.fromChrome(JSON.stringify({ id: sent.at(-1)!.id, result: { frameTree: { frame: { loaderId } } } }));
+    };
+    dirty(1, "Runtime.evaluate", "loader-1");
+    for (let n = 2; n <= 7; n++) dirty(n, "Runtime.callFunctionOn", `loader-${n}`);
+    // Back can restore loader-1 from the bfcache under 6 newer documents (probe 1/12): it stays dirty, and nothing latched.
+    expect(marks.dirtiedBy("pane:mine", "tab-a", "loader-1")).toBe("Runtime.evaluate");
+    expect(marks.isDirty("pane:mine", "tab-a", "never-seen")).toBe(false);
+    // Navigation, a detached session or a crashed renderer leaves the tab, and its bfcache, open.
+    filter.fromChrome(JSON.stringify({ method: "Page.frameNavigated", params: { frame: { id: "tab-a", loaderId: "loader-8" } }, sessionId: "s-a" }));
+    filter.fromChrome(JSON.stringify({ method: "Runtime.executionContextsCleared", params: {}, sessionId: "s-a" }));
+    filter.fromChrome(JSON.stringify({ method: "Target.detachedFromTarget", params: { sessionId: "s-a" } }));
+    filter.fromChrome(JSON.stringify({ method: "Target.targetCrashed", params: { targetId: "tab-a", status: "crashed", errorCode: 1 } }));
+    expect(marks.isDirty("pane:mine", "tab-a", "loader-1")).toBe(true);
+    // Target ids are never reused: a closed tab's documents collapse into one tab mark in every pane (its popups' fills read it).
+    marks.mark("pane:other", "tab-a", "loader-x", "Runtime.evaluate");
+    filter.fromChrome(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "tab-a" } }));
+    expect(marks.touchedBy("pane:mine", "tab-a")).toBe("Runtime.evaluate");
+    expect(marks.touchedBy("pane:other", "tab-a")).toBe("Runtime.evaluate");
+    expect(marks.touchedBy("pane:third", "tab-a")).toBeNull();
+  });
+
+  it("keeps a tab dirty while its document lookup is out, and latches it when the connection closes first", () => {
+    const marks = createCliBrowserDocumentMarks();
+    const sent: Record<string, unknown>[] = [];
+    const onDirty = vi.fn();
+    const filter = createCliBrowserCdpTargetFilter((message) => sent.push(message), { paneId: "pane:mine", marks, onDirty });
+    filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s-a", targetInfo: { targetId: "tab-a", type: "page" } } }));
+    filter.fromClient(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "s-a" }));
+    // The command may have run already (a busy page delays the answer): a fill asking now reloads, whatever document it sees.
+    expect(marks.isDirty("pane:mine", "tab-a", "loader-1")).toBe(true);
+    // The client cannot use the lookup's id, so Chrome's answer to its own getFrameTree cannot settle the lookup (review 1/12).
+    expect(filter.fromClient(JSON.stringify({ id: sent.at(-1)!.id, method: "Page.getFrameTree", sessionId: "s-a" }))).toMatchObject({ forward: false });
+    expect(filter.fromClient(JSON.stringify({ id: Number(sent.at(-1)!.id) + 1, sessionId: "s-a" }))).toMatchObject({ forward: false });
+    filter.fromChrome(JSON.stringify({ id: sent.at(-1)!.id, result: { frameTree: { frame: { loaderId: "loader-1" } } } }));
+    expect(marks.isDirty("pane:mine", "tab-a", "loader-2")).toBe(false);
+    filter.fromClient(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: "2" }, sessionId: "s-a" }));
+    filter.close();
+    expect(marks.dirtiedBy("pane:mine", "tab-a", "loader-2")).toBe("Runtime.evaluate");
+    expect(marks.isDirty("pane:mine", "tab-b", "loader-1")).toBe(false);
+    expect(onDirty.mock.calls.map(([source]) => source.scope)).toEqual(["DOCUMENT", "TARGET"]);
+  });
+
+  it("latches only the tab whose new document no longer fits the pane's 5,000, and a closed tab frees its room", () => {
+    const marks = createCliBrowserDocumentMarks();
+    for (let n = 0; n < 5_000; n++) marks.mark("pane:mine", `tab-${n % 2}`, `loader-${n}`, "Runtime.evaluate");
+    expect(marks.mark("pane:mine", "tab-1", "loader-4999", "DOM.focus")).toBeNull();
+    expect(marks.mark("pane:mine", "tab-1", "loader-new", "DOM.setAttributeValue")).toBe("TARGET");
+    expect(marks.dirtiedBy("pane:mine", "tab-1", "never-seen")).toBe("DOM.setAttributeValue");
+    expect(marks.isDirty("pane:mine", "tab-2", "fresh")).toBe(false);
+    expect(marks.latchedBy("pane:mine")).toBeNull();
+    marks.forgetTarget("tab-0");
+    expect(marks.mark("pane:mine", "tab-2", "fresh", "Runtime.evaluate")).toBe("DOCUMENT");
+  });
+
+  it("collapses a destroyed target into one tab mark across panes, even a hidden one, and keeps sibling marks and pane latches", () => {
+    const marks = createCliBrowserDocumentMarks();
+    const filter = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "observer", marks });
+    filter.setForeignPages(["closed"]);
+    for (const pane of ["first", "second", "latched"]) {
+      marks.mark(pane, "closed", "old", "Runtime.evaluate");
+      marks.mark(pane, "sibling", "old", "DOM.setAttributeValue");
+    }
+    marks.latch("latched", "Page.addScriptToEvaluateOnNewDocument");
+    expect(filter.fromChrome(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "closed" } }))).toBeNull();
+    for (const pane of ["first", "second"]) {
+      // Review 1/12: one tab mark stays, for the openerFrameId of its popups.
+      expect(marks.dirtiedBy(pane, "closed", "new")).toBe("Runtime.evaluate");
+      expect(marks.dirtiedBy(pane, "sibling", "old")).toBe("DOM.setAttributeValue");
+    }
+    expect(marks.isDirty("latched", "closed", "old")).toBe(true);
+    expect(marks.latchedBy("latched")).toBe("Page.addScriptToEvaluateOnNewDocument");
+  });
+
+  it.each(["init", "non-web"])("preserves the %s pane latch after its target is destroyed", (cause) => {
+    const marks = createCliBrowserDocumentMarks();
+    const filter = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane", marks });
+    filter.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "session", targetInfo: { targetId: "tab", type: "page" } } }));
+    const method = cause === "init" ? "Page.addScriptToEvaluateOnNewDocument" : "Page.navigate";
+    filter.fromClient(JSON.stringify({ id: 1, method, params: cause === "non-web" ? { url: "javascript:void 0" } : {}, sessionId: "session" }));
+    filter.fromChrome(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "tab" } }));
+    expect(marks.isDirty("pane", "another-tab", "new-loader")).toBe(true);
+    expect(marks.dirtiedBy("pane", "another-tab", "new-loader")).toBe(method);
   });
 
   it("reports only caller metadata when its own page becomes dirty or latches, once per mark", () => {
@@ -946,8 +1363,18 @@ describe("CLI browser CDP proxy", () => {
     const { reply, handoffs } = await handoffOnPage({ host: "app.usebraintrust.com", url: "https://app.usebraintrust.com/auth/login/", widget: false,
       text: "Sign in\nEmail\nPassword\n2-step authentication\nEnter the 6-digit code generated by your authenticator app.\nUse backup code instead\nCancel\nVerify" },
     { kind: "MFA", reason: "Braintrust: one code from your phone.", triedStored: true, currentUrl: "https://www.google.com/" });
-    expect(reply.handoff?.reason).toMatch(/^MFA: \[site:usebraintrust\.com\] .*The page asks for the code from your authenticator app\. Braintrust: one code/);
+    expect(reply.handoff?.reason).toMatch(/^MFA: \[site:usebraintrust\.com\] The page asks for the code from your authenticator app or MFA device\. Braintrust: one code/);
     expect(reply.handoff.reason).not.toContain("google.com");
+    expect(handoffs).toHaveLength(1);
+  });
+
+  // Operator 30/11 00:06: AWS asked for the code of an MFA device; the guard read "Enter the code" as a mailed code and refused the handoff.
+  it("hands an AWS MFA-device code to the operator, never sends it to the mailbox", async () => {
+    const { reply, handoffs } = await handoffOnPage({ host: "us-east-2.signin.aws.amazon.com", url: "https://us-east-2.signin.aws.amazon.com/oauth", widget: false,
+      text: "Multi-factor authentication\nYour account is secured using multi-factor authentication (MFA). To finish signing in, enter the code from your MFA device.\nMFA code\nSubmit" },
+    { kind: "MFA", reason: "AWS root sign-in: the code from the phone's authenticator.", triedStored: true });
+    expect(reply.status).not.toBe("MAIL_CODE");
+    expect(reply.handoff?.reason).toContain("The page asks for the code from your authenticator app or MFA device. AWS root sign-in");
     expect(handoffs).toHaveLength(1);
   });
 

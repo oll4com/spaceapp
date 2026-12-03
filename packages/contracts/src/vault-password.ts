@@ -93,7 +93,7 @@ function parsePasswordRules(rules: string) {
     else if (name === "required" || name === "allowed") {
       // A rule lists classes and [custom] characters separated by commas; one required rule means "at least one of these".
       let alphabet = "";
-      for (const token of value.match(/\[[^\]]*\]|[^,\s]+/g) ?? []) {
+      for (const token of value.match(/\[[^\]]*(?:\]|$)|[^,\s]+/g) ?? []) {
         if (token.startsWith("[")) alphabet += token.slice(1, -1).replace(/[^\x21-\x7e]/g, "");
         else if (token === "ascii-printable" || token === "unicode") alphabet += VAULT_PASSWORD_LOWER + VAULT_PASSWORD_UPPER + VAULT_PASSWORD_DIGITS + SPECIAL;
         else alphabet += classOf[token.toLowerCase()] ?? "";

@@ -21,6 +21,8 @@ export interface NousPlanActivity {
   changedAt: string; hours: number;
   /** The pane working on it: null when no open pane does; its state is null when the room could not be read. */
   pane: { label: string; state: string | null; since: string | null } | null;
+  /** No open pane Nous sees, but a live pane in a room Nous is kept out of (nousExcluded) works on it: never stalled, never "open a pane". */
+  elsewhere: boolean;
   /** The pane's newest report, "HH:MM UTC status: summary". */
   lastReport: string | null;
   /** Its progress is controlled by a managed plan execution: Nous nudges only its pane. */
@@ -62,6 +64,8 @@ export async function nousPlanActivity(input: {
   /** A hard server hold (merge queue paused or down, plan controller off: plan-map.ts HARD_HOLDS) is on: every held plan stays held. */
   hardHold?: boolean;
   stalledHours?: number; now?: Date;
+  /** The plans live panes in Nous-excluded rooms work on (`plansOnHiddenPanes`). */
+  elsewhere?: Set<string>;
 }): Promise<NousPlanActivity[]> {
   const now = input.now ?? new Date();
   const stalledHours = input.stalledHours ?? NOUS_STALLED_PLAN_HOURS;
@@ -88,21 +92,49 @@ export async function nousPlanActivity(input: {
     // board line or an unreadable room): no wait on the whole plan (recorded, another plan, its pane's board or report) hides a step that can
     // run while no pane works on it. Only a hard server hold, or a plan with no runnable step (the waiting ones marked BLOCKED), stays held.
     const hidden = hold !== null && (input.hardHold === true || !openStep || pane?.state === "working");
-    const reason = unknown || hidden ? null
+    // 28/11 08:02 UTC (operator ran clipboard:CCIzkVBIbPpG in their Nous-off room Alex; Nous dispatched it again): their pane counts as the plan's.
+    const elsewhere = !open && input.elsewhere?.has(plan.id) === true;
+    // 28/11 14:10 UTC (Emma worked on clipboard:wlUxcV7ZoUHe while its own pane Bob sat done; Space sent Bob "Continue plan"): another open pane working with its newest report on the plan holds it.
+    const workedBy = (input.reports ?? []).some((entry) => entry.planId === plan.id && entry.paneId !== plan.paneId
+      && input.samples.some(({ sample }) => sample?.data.some((other) => other.id === entry.paneId && !other.isClosed) && sample.activity[entry.paneId] === "working"));
+    const reason = unknown || hidden || elsewhere || workedBy ? null
       : hours >= stalledHours ? `unchanged ${hoursText(hours)}`
       : !pane ? "no open pane"
       : waited >= NOUS_STALLED_WAITING_HOURS ? `pane waiting ${hoursText(waited)}`
       : silent >= NOUS_STALLED_SILENT_HOURS ? `pane working with no report for ${hoursText(silent)}` : null;
     return { planId: plan.id, title: plan.title ?? plan.text.slice(0, 80), status: plan.executionStatus ?? "IN_PROGRESS", percent: plan.progressPercentage,
-      nextStep: openStep ?? nextPlanStep(plan), changedAt, hours, pane,
+      nextStep: openStep ?? nextPlanStep(plan), changedAt, hours, pane, elsewhere,
       lastReport: report ? `${report.at.slice(11, 16)} UTC ${report.status.toLowerCase().replace(/_/g, " ")}: "${oneLine(report.summary, Infinity)}"` : null,
       managed: managedPlans.has(plan.id), lastNudgedAt: mark?.lastNudgedAt ?? null, stalled: reason !== null, reason, hold, openStep,
-      ready: !hidden && openStep !== null && (pane?.state === "idle" || pane?.state === "done") && !managedPlans.has(plan.id) };
+      ready: !hidden && !workedBy && openStep !== null && (pane?.state === "idle" || pane?.state === "done") && !managedPlans.has(plan.id) };
   });
 }
 
 const paneText = (item: NousPlanActivity) => item.pane
-  ? `pane ${item.pane.label} ${item.pane.state ?? "state unknown"}${item.pane.since ? ` since ${minute(item.pane.since)}` : ""}` : "no open pane";
+  ? `pane ${item.pane.label} ${item.pane.state ?? "state unknown"}${item.pane.since ? ` since ${minute(item.pane.since)}` : ""}`
+  : item.elsewhere ? "on a pane in a room Nous is kept out of (the operator's; do not open another)" : "no open pane";
+
+/** Plans a live pane in a Nous-excluded room works on: the newest report naming the plan is that pane's, and its newest report names no other plan. */
+export function plansOnHiddenPanes(planReports: PaneReport[], latest: PaneReport[], hiddenPanes: Set<string>): Set<string> {
+  const newest = new Map(latest.map((report) => [report.paneId, report]));
+  return new Set(planReports.filter((report) => report.planId && hiddenPanes.has(report.paneId)
+    && [null, report.planId].includes(newest.get(report.paneId)?.planId ?? null)).map((report) => report.planId!));
+}
+
+/** `plansOnHiddenPanes` for the owner's Nous-excluded rooms: only their open panes' ids and reports are read, nothing else; a failed read hides no plan. */
+export async function hiddenRoomPlans(read: { rooms(): Promise<Array<{ id: string; nousExcluded?: boolean | null; archivedAt?: unknown }>>; panes(roomId: string): Promise<Array<{ id: string }>>;
+  planReports(): Promise<PaneReport[]> }, latest: PaneReport[]): Promise<Set<string>> {
+  try {
+    const rooms = (await read.rooms()).filter((room) => room.nousExcluded && !room.archivedAt);
+    if (!rooms.length) return new Set();
+    const panes = new Set((await Promise.all(rooms.map((room) => read.panes(room.id)))).flat().map((pane) => pane.id));
+    return plansOnHiddenPanes(await read.planReports(), latest, panes);
+  } catch { return new Set(); }
+}
+
+/** 28/11 08:01 UTC (operator stopped Dino/Cody; Space sent it "Continue plan" 51 s later): a pane whose last turn was interrupted gets no step or hand-out until a new prompt. */
+export const paneInterrupted = (samples: Array<{ sample: DashboardAgentsSample | null }>, paneId: string | null) =>
+  Boolean(paneId && samples.some(({ sample }) => sample?.details[paneId]?.reason === "Interrupted"));
 
 /** The world's section: one line per open plan. */
 export function renderNousPlanActivity(items: NousPlanActivity[]): string {

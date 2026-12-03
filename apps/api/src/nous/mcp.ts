@@ -5,9 +5,12 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
 import type { NousAttachments } from "./attachments.js";
+import { registerNousCapabilitiesRoute } from "./capabilities.js";
 import type { NousService } from "./service.js";
 import type { NousToolDefinition } from "./tools.js";
 import { NOUS_HELPER_PREFIX, NOUS_SUBAGENT_EXCLUDED, nousSubagentTools, type NousSubagents } from "./subagents.js";
+import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "./nous-cloud-operator.js";
+import { NOUS_SELFTEST_TURN_PREFIX } from "./selftest.js";
 
 /**
  * Nous's tools over HTTP MCP for its headless Claude Code turn. The CLI reaches the API with the turn's token (an HMAC
@@ -17,14 +20,15 @@ import { NOUS_HELPER_PREFIX, NOUS_SUBAGENT_EXCLUDED, nousSubagentTools, type Nou
 export const cliNousPathPrefix = "/api/cli/nous/";
 export const NOUS_MCP_PATH = "/api/cli/nous/mcp";
 
-/** `deferred`: a runner without Claude Code's ToolSearch (Gemini, OpenCode, Codex, Chat) gets slim schemas and space_tool_schema. */
+/** `deferred`: a runner without Claude Code's ToolSearch (Gemini, OpenCode, Codex, Chat) gets the short list (compactNousTools) and space_tool_schema. */
 /** `tenant`: a turn run in that tenant's Nous Computer cell; its MCP calls count only through that cell's relay (x-space-cell). */
-interface NousTokenClaims { owner: string; turnId: string; expiresAt: number; deferred?: boolean; tenant?: string }
+/** `lean`: a Nous Cloud operator turn, which lists only NOUS_CLOUD_OPERATOR_TOOLS (slim). */
+interface NousTokenClaims { owner: string; turnId: string; expiresAt: number; deferred?: boolean; lean?: boolean; tenant?: string }
 const b64 = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 const sign = (secret: string, payload: string) => createHmac("sha256", secret).update(`nous-mcp:${payload}`).digest("base64url");
 
 export function signNousToken(secret: string, claims: NousTokenClaims): string {
-  const payload = b64(JSON.stringify({ o: claims.owner, t: claims.turnId, e: claims.expiresAt, ...(claims.deferred ? { d: 1 } : {}), ...(claims.tenant ? { n: claims.tenant } : {}) }));
+  const payload = b64(JSON.stringify({ o: claims.owner, t: claims.turnId, e: claims.expiresAt, ...(claims.deferred ? { d: 1 } : {}), ...(claims.lean ? { l: 1 } : {}), ...(claims.tenant ? { n: claims.tenant } : {}) }));
   return `nous.${payload}.${sign(secret, payload)}`;
 }
 
@@ -35,10 +39,10 @@ export function verifyNousToken(secret: string, token: string | undefined, now =
   const given = Buffer.from(match[2]!);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
   try {
-    const claims = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8")) as { o?: unknown; t?: unknown; e?: unknown; d?: unknown; n?: unknown };
+    const claims = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8")) as { o?: unknown; t?: unknown; e?: unknown; d?: unknown; l?: unknown; n?: unknown };
     if (typeof claims.o !== "string" || typeof claims.t !== "string" || typeof claims.e !== "number" || claims.e < now) return null;
     if (claims.n !== undefined && typeof claims.n !== "string") return null;
-    return { owner: claims.o, turnId: claims.t, expiresAt: claims.e, ...(claims.d === 1 ? { deferred: true } : {}), ...(claims.n ? { tenant: claims.n } : {}) };
+    return { owner: claims.o, turnId: claims.t, expiresAt: claims.e, ...(claims.d === 1 ? { deferred: true } : {}), ...(claims.l === 1 ? { lean: true } : {}), ...(claims.n ? { tenant: claims.n } : {}) };
   } catch {
     return null;
   }
@@ -85,6 +89,30 @@ export function slimNousTools(tools: NousToolDefinition[]): NousToolDefinition[]
   return [...tools.map((tool) => ({ ...tool, inputSchema: slimSchema(tool.inputSchema, true) as Record<string, unknown> })), toolSchemaTool];
 }
 
+/**
+ * Token audit 2/12: the slim list was still 36.6k tokens on every request of a runner without ToolSearch (Claude Code's prefix 13.3k). A deferred
+ * turn lists most tools in short (first sentence, every gate sentence, no argument fields); space_tool_schema or the first call loads one whole.
+ * Listed whole: the tools of >=30% of turns (7 d to 3/12: send 57%, pane_checked 47%, followup 39%, reports 34%) and the gate itself.
+ */
+export const NOUS_LISTED_WHOLE: ReadonlySet<string> = new Set(["space_send_to_pane", "space_pane_checked", "space_nous_followup", "space_pane_reports", "space_ask_operator"]);
+const GATE_SENTENCE = /\b(?:RELEASE|DESTRUCTIVE|EXTERNAL|DIRECTION)\b|space_ask_operator|ask the operator/;
+const compactSchemaTool = {
+  ...toolSchemaTool,
+  description: "Most tools are listed in short (no argument fields). Call this once with the names of all the tools you will use to read their whole "
+    + "descriptions and argument schemas. A short-listed tool called before that is not run: it answers with its definition, and the next call runs."
+};
+
+export function compactNousDescription(text: string): string {
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const first = sentences[0]!.length <= 100 || GATE_SENTENCE.test(sentences[0]!) ? sentences[0]! : `${sentences[0]!.slice(0, 100).replace(/\s+\S*$/, "")}…`;
+  return [first, ...sentences.slice(1).filter((sentence) => GATE_SENTENCE.test(sentence))].join(" ");
+}
+
+export function compactNousTools(tools: NousToolDefinition[]): NousToolDefinition[] {
+  return [...slimNousTools(tools).slice(0, -1).map((tool) => NOUS_LISTED_WHOLE.has(tool.name) ? tool
+    : { ...tool, description: compactNousDescription(tool.description), inputSchema: { type: "object" } }), compactSchemaTool];
+}
+
 const rpcSchema = z.object({ jsonrpc: z.literal("2.0"), id: z.union([z.string(), z.number()]).optional(), method: z.string().max(100), params: z.unknown().optional() });
 const callSchema = z.object({ name: z.string().max(100), arguments: z.record(z.string(), z.unknown()).optional(), _meta: z.record(z.string(), z.unknown()).optional() });
 
@@ -97,7 +125,18 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   answerMs?: number;
   /** Nous Computer: does this x-space-cell proof come from the tenant's own cell? Without it, a cell turn's token is refused. */
   cellProven?: (tenantId: string, proof: string | string[] | undefined) => boolean;
+  /** The box runs a browser host: a lean turn also lists NOUS_CLOUD_BROWSER_TOOLS. */
+  cloudBrowser?: boolean;
 }): void {
+  // The short-listed tools a deferred runner has read whole, by its turn token (one runner session; a failover's new token loads again).
+  const loaded = new Map<string, { expiresAt: number; names: Set<string> }>();
+  const loadedFor = (bearer: string, expiresAt: number) => {
+    for (const [key, entry] of loaded) if (entry.expiresAt < Date.now()) loaded.delete(key);
+    const entry = loaded.get(bearer) ?? { expiresAt, names: new Set<string>() };
+    loaded.set(bearer, entry);
+    return entry.names;
+  };
+  registerNousCapabilitiesRoute(app, { tools: async () => typeof deps.tools === "function" ? deps.tools() : deps.tools, browser: deps.cloudBrowser === true, routeOptions: deps.routeOptions });
   // Claude Code may open a server-to-client stream first; this server only answers requests.
   app.get(NOUS_MCP_PATH, deps.routeOptions, async (_request, reply) => reply.code(405).header("allow", "POST").send());
   app.post(NOUS_MCP_PATH, deps.routeOptions, async (request, reply) => {
@@ -107,7 +146,9 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
     if (claims.tenant && !deps.cellProven?.(claims.tenant, request.headers["x-space-cell"])) return reply.code(403).send({ error: "This Nous turn runs in a cell; call through its relay." });
     const helper = claims.turnId.startsWith(NOUS_HELPER_PREFIX) ? deps.subagents?.running(claims.owner, claims.turnId) ?? null : undefined;
     if (helper === null) return reply.code(403).send({ error: "This Nous helper is over." });
-    if (!helper && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
+    // run-spaceapp selftest (1.2.6 lab: a 403 here failed it on the free model): its server-signed turn gets the server, no tools.
+    const selftest = !helper && claims.turnId.startsWith(NOUS_SELFTEST_TURN_PREFIX);
+    if (!helper && !selftest && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
     const parsed = rpcSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
     const { id, method, params } = parsed.data;
@@ -122,10 +163,14 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
       return helper ? nousSubagentTools(tools) : tools;
     };
     if (method === "tools/list") {
+      if (selftest) return answer({ tools: [] });
       const tools = await visibleTools();
-      return answer({ tools: [...(claims.deferred ? slimNousTools(tools) : tools), ...(deps.attachments?.tools ?? [])] });
+      const listed = claims.lean ? tools.filter((tool) => NOUS_CLOUD_OPERATOR_TOOLS.has(tool.name) || (deps.cloudBrowser === true && NOUS_CLOUD_BROWSER_TOOLS.has(tool.name))) : tools;
+      return answer({ tools: [...(claims.lean ? slimNousTools(listed) : claims.deferred ? compactNousTools(listed) : listed), ...(deps.attachments?.tools ?? [])] });
     }
+    const compact = claims.deferred === true && !claims.lean;
     if (method === "tools/call") {
+      if (selftest) return answer({ content: [{ type: "text", text: "The selftest runs no tools." }], isError: true });
       const call = callSchema.safeParse(params);
       if (!call.success) return { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid tool call." } };
       if (call.data.name === NOUS_TOOL_SCHEMA) {
@@ -135,12 +180,21 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
         const tools = await visibleTools();
         const found = Array.isArray(names) ? tools.filter((tool) => names.includes(tool.name)) : [];
         const missing = Array.isArray(names) ? names.filter((name) => !found.some((tool) => tool.name === name)) : [];
+        if (compact) for (const tool of found) loadedFor(bearer!, claims.expiresAt).add(tool.name);
         const text = found.length ? JSON.stringify(found) + (missing.length ? `\nNo tool named ${missing.map(String).join(", ")}.` : "")
           : `${NOUS_TOOL_SCHEMA} takes {"names": ["space_..."]}, names from your tool list.`;
         return answer({ content: [{ type: "text", text }], isError: !found.length });
       }
       if (helper && NOUS_SUBAGENT_EXCLUDED.has(call.data.name)) {
         return answer({ content: [{ type: "text", text: `${call.data.name} stays with Nous: say in your report what it should do.` }], isError: true });
+      }
+      if (compact && !NOUS_LISTED_WHOLE.has(call.data.name) && !loadedFor(bearer!, claims.expiresAt).has(call.data.name)) {
+        const tool = (await visibleTools()).find((entry) => entry.name === call.data.name);
+        if (tool) {
+          loadedFor(bearer!, claims.expiresAt).add(tool.name);
+          return answer({ content: [{ type: "text", text: `Not run yet: your list has ${tool.name} in short, so this is its whole definition. `
+            + `Call it again with arguments that follow it.\n${JSON.stringify(tool)}` }], isError: true });
+        }
       }
       if (helper) deps.subagents!.countCall(claims.turnId);
       if (deps.attachments?.handles(call.data.name)) {

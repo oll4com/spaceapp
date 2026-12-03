@@ -73,6 +73,12 @@ export function isSweepableTestContainer({ state, ageMs, restartable, maxAgeMs }
   return state === "running" && ageMs > maxAgeMs;
 }
 
+/** Docker prints CreatedAt as "2026-11-30 09:18:40 +0200 EET"; Date cannot read the zone name, so it is dropped
+ * (hz 30/11, EET: NaN aged every running test server Infinity and each worker's sweep removed the others'). */
+export function dockerCreatedAtMs(createdAt: string): number {
+  return new Date(createdAt.split(" ").slice(0, 3).join(" ")).getTime();
+}
+
 /** Sweeps dead or leaked test containers labeled `space.disposable-test=1`.
  * Exited or dead containers (restartable ones only after maxAgeMs), created containers older than 1 minute, and abandoned
  * running containers older than maxAgeMs (default 15 minutes) are force-removed. */
@@ -97,8 +103,9 @@ export function sweepDeadTestContainers({ maxAgeMs = 15 * 60_000, now = Date.now
     const createdAtStr = parts[3]?.trim();
     if (!id || !state) continue;
 
-    const createdAt = new Date(createdAtStr || "").getTime();
-    const ageMs = !Number.isNaN(createdAt) ? now - createdAt : Infinity;
+    const createdAt = dockerCreatedAtMs(createdAtStr || "");
+    // An unreadable age never makes a running server "abandoned": that swept other workers' servers mid-test.
+    const ageMs = !Number.isNaN(createdAt) ? now - createdAt : 0;
 
     if (isSweepableTestContainer({ state, ageMs, restartable: parts[4]?.trim() === "1", maxAgeMs })) {
       try {

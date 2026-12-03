@@ -571,7 +571,7 @@ describe("VaultDock", () => {
   });
   it("takes an authenticator key or otpauth link, shows its live code with the seconds left and copies it, and shows a login's code in its row (plan clipboard:3aH7Gpr9F-yJ)", async () => {
     // Synthetic key (RFC 6238's test key), never a real one.
-    const key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    const key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // gitleaks:allow
     const withOtp = { ...changed, metadata: { ...changed.metadata, fieldRoles: ["PASSWORD", "OTP"] as VaultItemRecord["metadata"]["fieldRoles"] }, fields: { PASSWORD: envelope, OTP: envelope } };
     mocks.vaultItems.mockResolvedValue({ items: [withOtp.metadata] });
     mocks.vaultItem.mockResolvedValue({ item: withOtp });

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shortTmpRoot } from "../api/tests/support/short-tmp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,6 +24,9 @@ export default defineConfig({
       "**/dist/**",
       "**/.git/**"
     ],
+    // A Codex pane's TMPDIR (83 bytes) leaves no room for a test's Unix socket (~107 bytes): listen fails with EINVAL. Only past 66
+    // bytes, where the Postgres tests' socket no longer fits anyway: the pane host's /tmp is private, so Docker cannot bind-mount from it.
+    env: { TMPDIR: shortTmpRoot(undefined, 66) },
     maxWorkers: 2,
     minWorkers: 1
   }

@@ -110,8 +110,11 @@ export function createUrlLook(config: { chromePath: string; resolve?: Resolver }
 
 /** The tool's answer for a URL look: the image, the page it ended on, and how to cite it in a Done. */
 export async function lookAtUrl(look: UrlLook | undefined, url: string, maxBytes: number): Promise<NousToolOutcome> {
-  if (!look) return { ok: false, display: "No page looks here", result: "This instance cannot open a page for a look (no Chrome): look at a browser pane instead." };
+  const none: NousToolOutcome = { ok: false, display: "No page looks here", result: "This instance cannot open a page for a look (no Chrome): space_look the browser pane that has the page, or the screenshot it took (artifactId), instead." };
+  if (!look) return none;
   const shot = await look(url).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
+  // A box's core has no Chrome at the configured path (fast.16 lab 3/12: "spawn /usr/bin/google-chrome ENOENT"): the same answer as no look.
+  if (shot instanceof Error && /^spawn \S+ ENOENT/.test(shot.message)) return none;
   if (shot instanceof Error) return { ok: false, ...(shot instanceof PublicUrlRefusedError ? { refused: true } : {}), display: `Could not look at ${url.slice(0, 120)}`, result: `${shot.message} Nothing was captured.` };
   if (shot.png.length > maxBytes) return { ok: false, display: "The page image is too large", result: `The page image is ${Math.round(shot.png.length / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.` };
   return { ok: true, display: `Looked at ${shot.url.slice(0, 120)}`, images: [{ data: shot.png.toString("base64"), mimeType: "image/png" }],

@@ -128,6 +128,27 @@ describe("a terminal pane's done or failed report releases its own CLI browser a
   });
 });
 
+describe("a Job Copilot's own browser is released when its run ends (score lever Idle open browsers 30/11)", () => {
+  it("stops it without closing the pane even while its agent reads attached; keeps one used since the end, a handoff's or a typed form's", async () => {
+    const ended = Date.parse(ago(2));
+    const job = (paneId: string, extra: Partial<BrowserRow> = {}) => row(paneId, { mode: "JOB_APPLY", title: "Job Copilot 8",
+      agent: { paneId, title: "Codex", paneName: null, roomId: "room:a", roomName: "A", drivenAt: ago(3), active: true }, ...extra } as Partial<BrowserRow>);
+    const sessions = [job("pane:j-done"), job("pane:j-driven", { agent: { paneId: "pane:j-driven", title: "Codex", paneName: null, roomId: "room:a", roomName: "A", drivenAt: ago(1), active: true } } as Partial<BrowserRow>),
+      job("pane:j-viewed"), job("pane:j-handoff", { handoff: { status: "PENDING", requestedAt: ago(3) } } as Partial<BrowserRow>), job("pane:j-typed")];
+    const stopPane = vi.fn(async () => undefined);
+    const closePane = vi.fn(async () => undefined);
+    const recordAuditEvent = vi.fn(async (input: unknown) => input);
+    const reaper = startBrowserReaper({ store: { dueTaskSchedules: async () => [], getRoom: async () => ({ ownerUserId: "user:operator" }), recordAuditEvent } as never,
+      census: async () => ({ sessions }), usedAt: (paneId) => paneId === "pane:j-viewed" ? Date.parse(ago(1)) : null,
+      release: { agentFor: () => null, reports: async () => null, typedForm: async (paneId) => paneId === "pane:j-typed" }, stopPane, closePane, warn: vi.fn(), now: () => NOW });
+    for (const paneId of ["pane:j-done", "pane:j-driven", "pane:j-viewed", "pane:j-handoff", "pane:j-typed", "pane:missing"]) await reaper.releaseOwn(paneId, ended, "its Job Copilot run ended");
+    reaper.stop();
+    expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:j-done"]);
+    expect(closePane).not.toHaveBeenCalled();
+    expect(recordAuditEvent.mock.calls.map(([event]) => [(event as { targetId: string }).targetId, (event as { action: string }).action])).toEqual([["pane:j-done", BROWSER_RELEASED_ACTION]]);
+  });
+});
+
 describe("stopped or empty browser panes close (operator 14/11 09:42 BKK, nous_msg:efbc6ddef88f4e2daebfa884)", () => {
   it("closes a BROWSER pane whose browser is stopped or has no tab, with no pane check verdict read; keeps a fresh one and one a handoff, lease, tab or other mode holds", async () => {
     const pane = (id: string, extra: object = {}) => ({ id, roomId: "room:a", mode: "BROWSER", title: "Browser", paneName: id.slice(5), isClosed: false, updatedAt: ago(60), ...extra });

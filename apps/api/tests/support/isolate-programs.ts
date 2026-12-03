@@ -9,3 +9,5 @@ process.env.SPACE_NOUS_PROGRAMS_USAGE_FILE = join(tmpdir(), "space-test-no-progr
 process.env.SPACE_PROGRAM_METERS = "off";
 // The LiveKit Inference ledger (src/livekit-meter.ts): a test's Live or Video call never reaches this server's real ledger.
 process.env.SPACE_LIVEKIT_LEDGER = join(tmpdir(), `space-test-livekit-${process.pid}.jsonl`);
+// The CDP document marks log (createCliBrowserDocumentMarks): a test app never rewrites a live instance's file under var/artifacts.
+process.env.SPACE_CDP_DOCUMENT_MARKS_FILE = join(tmpdir(), `space-test-doc-marks-${process.pid}`, "marks.jsonl");

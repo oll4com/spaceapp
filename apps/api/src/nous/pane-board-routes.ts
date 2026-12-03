@@ -9,6 +9,7 @@ import type { NewNousLedgerRow } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { grantsFromOperatorLine, noteOperatorPromoteLine } from "../queue-operator-grants.js";
 import { requestNousClient } from "../request-helpers.js";
+import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
 import { cardTextMatched, cardWordsConfirm } from "./predictions.js";
@@ -292,6 +293,9 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     } else if (target.kind === "MAIL_FIX" || target.kind === "ACK") {
       routed = "ACK";
       display = `Noted: ${answer}.`;
+    } else if (planCard && input.option === PLAN_DO_IT_YOURSELF) {
+      // 30/11 (plan clipboard:_PGpeausc0_y, lessons-1101-hands-card-recommend): his usual answer to a hands card was "do it yourself".
+      display = await attempt(() => toNous("\n(He wants an agent to do it: give it to a pane now and change the plan's wait; ask him again only for what no agent can do: a code, money or his ID.)"));
     } else if (planCard && input.option === "Not now") {
       routed = "ACK";
       display = "Not now: it leaves Needs you and comes back only when the plan's wait changes.";

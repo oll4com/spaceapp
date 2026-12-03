@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import type { NousOverview, NousPlanHold, NousPlanHolds } from "@space/contracts";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockChips, DockState } from "../dock-kit/DockKit.js";
@@ -27,7 +27,8 @@ const GROUP_TITLE = new Map(GROUPS);
 const when = (iso: string) => formatUserTime(iso, { withDate: true });
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const DATES_SHOWN = 6;
-const isPlanView = (value: unknown): value is "list" | "diagram" => value === "list" || value === "diagram";
+const isPlanView = (value: unknown): value is "list" | "diagram" | "graph" => value === "list" || value === "diagram" || value === "graph";
+const NousPlanGraph = lazy(() => import("./NousPlanGraph.js"));
 
 export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | null; onOpen(id: string): void }) {
   const [view, setView] = useNousUiState("plans.view", "list", isPlanView);
@@ -60,7 +61,7 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
         </p>
         {/* The diagram is for a desktop: in a container under 40rem the toggle and the diagram are hidden by CSS and the list shows. */}
         <div className="nous-plan-map-toggle">
-          <DockChips label="Plan map view" value={view} onChange={setView} options={[{ id: "list", label: "List" }, { id: "diagram", label: "Diagram" }]} />
+          <DockChips label="Plan map view" value={view} onChange={setView} options={[{ id: "list", label: "List" }, { id: "diagram", label: "Diagram" }, { id: "graph", label: "Graph" }]} />
         </div>
       </div>
 
@@ -72,6 +73,7 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
       ) : null}
 
       {view === "diagram" ? <PlanDiagram plans={plans} blockers={holds.unblockFirst} onOpen={onOpen} /> : null}
+      {view === "graph" ? <Suspense fallback={<DockState kind="loading" title="Loading the plan graph" />}><NousPlanGraph plans={plans} onOpen={onOpen} /></Suspense> : null}
 
       <div className="nous-plans-list">
         <section className="nous-plans-section" aria-label="Unblock first">

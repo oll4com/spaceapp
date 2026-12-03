@@ -192,7 +192,9 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     if (key.allowedProviders?.length) {
       const keyOnly = request.headers["x-space-gateway-route"] === "CLAUDE_API_KEY" && isLoopback(request.socket.remoteAddress)
         && sameToken(String(request.headers["x-space-internal-token"] ?? "") || null, options.internalToken ?? null);
-      const provider = requestProvider(request.url.split("?")[0]!, Boolean(request.headers["anthropic-version"]), keyOnly);
+      const bodyModel = request.body && typeof request.body === "object" && !Array.isArray(request.body) && typeof (request.body as { model?: unknown }).model === "string"
+        ? (request.body as { model: string }).model : null;
+      const provider = requestProvider(request.url.split("?")[0]!, Boolean(request.headers["anthropic-version"]), keyOnly, key.enforcedModel ?? bodyModel);
       if (!provider || !key.allowedProviders.includes(provider)) return reply.code(403).send(gatewayErrors.providerNotAllowed(provider));
     }
     const at = now().getTime();

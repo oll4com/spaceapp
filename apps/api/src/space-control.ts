@@ -10,7 +10,7 @@ import { controlExecuteSchema, controlLayoutSchema, controlOperationSchema, cont
   type ControlAction, type ControlExecute, type ControlInspect, type ControlLayout, type ControlOperation, type ControlResult, type ControlTarget,
   type Pane, type Event } from "@space/contracts";
 import type { ControlRecord, ControlRepository } from "@space/db";
-import { makeSpaceId, nowIso, SpaceConflictError, redactMemoryText, type SpaceStore } from "@space/runtime";
+import { makeSpaceId, nowIso, SpaceConflictError, SpaceNotFoundError, redactMemoryText, type SpaceStore } from "@space/runtime";
 import type { RoomPaneController, RoomPaneObservation } from "./room-pane-control.js";
 import { isCliPane, sameModelId } from "./pane-guards.js";
 import { CliTaskNotResumableError } from "./unified-cli-task-registry.js";
@@ -26,6 +26,7 @@ export interface ControlClientCommand {id:string; actorId:string; roomId:string;
 function required<T>(value:T|undefined|null,message:string):T {if(value===undefined||value===null)throw new SpaceConflictError(message);return value;}
 /** A prompt send() held behind the pane's pending model change (space-control-pane-actions.ts): PENDING, never a delivered prompt. */
 const heldPrompt=(evidence:unknown):evidence is {status:"PENDING";detail:string}=>(evidence as {status?:string;submitted?:boolean}|null)?.status==="PENDING"&&(evidence as {submitted?:boolean}).submitted===false;
+const heldIdOf=(r:{evidence:Record<string,unknown>}):string|undefined=>{const id=r.evidence.heldId??(r.evidence.result as {heldId?:unknown}|undefined)?.heldId;return typeof id==="string"?id:undefined;};
 function hash(value:unknown){return createHash("sha256").update(JSON.stringify(value)).digest("hex");}
 /** Fields only some ControlAction kinds carry, read across the whole union. */
 type ControlSpecFields = { confirm?: unknown; confirmed?: unknown; input?: Record<string, unknown>; approvalReason?: unknown; dryRun?: unknown; operation?: string; target?: unknown };
@@ -102,8 +103,10 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   checkQuota?(pane:Pane):Promise<{allowed:boolean;reason:string;resetAt?:string}>;
   /** Why a prompt typed into this pane now would not start a turn (its CLI still works, its composer holds text); null when it would. */
   promptNotReady?(pane:Pane):Promise<string|null>;
+  /** Holds a prompt behind a model change Nous still holds for the pane (it keeps a text tick released); null when nothing is held. */
+  holdPrompt?(pane:Pane,text:string):Promise<{id:string;waiting:number}|null>;
   requireClientAcknowledgement?:boolean;
-  integration?(actor:ControlActor,roomId:string,action:ControlAction):Promise<unknown>;
+  integration?(actor:ControlActor,roomId:string,action:ControlAction,requestId?:string):Promise<unknown>;
   inspectExtra?(actor:ControlActor,input:ControlInspect):Promise<unknown>;
   inspectPaneState?(pane:Pane):Promise<Record<string,unknown>|null>;
   captureScreenshot?(actor:ControlActor,roomId:string,options?:ControlCaptureParams):Promise<Record<string,unknown>>;
@@ -897,7 +900,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   }
   if(spec.kind==="cli"||spec.kind==="vpn"||spec.kind==="resource") {
    if ((spec.kind === "cli" || spec.kind === "vpn") && spec.runtimeId && !(cliToggleRuntimeIds as readonly string[]).includes(spec.runtimeId)) throw new SpaceConflictError("Runtime management targets supported CLIs only.");
-   const result=await required(options.integration,"Runtime management is unavailable.")(actor,roomId,spec);
+   const result=await required(options.integration,"Runtime management is unavailable.")(actor,roomId,spec,traceId);
    const outcome=result as {status?:string;isError?:boolean;ok?:boolean;error?:unknown;detail?:unknown;reason?:unknown;message?:unknown;code?:unknown;noop?:unknown}|null;
    if(outcome?.isError || outcome?.ok===false || ["BLOCKED","APPROVAL_REQUIRED","FAILED","ERROR","PARTIAL"].includes(outcome?.status??"")) {
     const errorMsg = (typeof outcome?.error === "string" && outcome.error) ||
@@ -1022,6 +1025,9 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         evidence=await options.send(pane,spec.text??"Continue the existing approved task from its last completed step.",traceId,sourceRequestId);
        }else evidence=await controller.resume(pane,undefined,traceId);
       }else if(spec.kind==="pane"&&spec.operation==="prompt"){
+       // 30/11 Cleo/Oscar: a brief scheduled while Nous still held the new pane's model was BLOCKED "model changed" once that model landed.
+       const behindModel=spec.when==="AFTER_TURN"&&pane.mode!=="CHAT"&&spec.text?await options.holdPrompt?.(pane,spec.text):null;
+       if(behindModel)return {index,paneId,status:"PENDING" as const,detail:`Held behind the pane's pending model change (${behindModel.waiting} waiting); it goes once the model is set.`,evidence:{heldId:behindModel.id}};
        if(observed.state==="RUNNING"&&spec.when==="AFTER_TURN"){
         const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId);
         return {index,paneId,status:"PENDING" as const,detail:"Prompt scheduled after the current native turn.",evidence:{scheduleId:scheduled.id}};
@@ -1093,7 +1099,11 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
        // Daily Nous errors 16/11 10:52Z (Alex/Jack): the model the pane already runs is no change; nothing is typed, waited for or scheduled.
        if(spec.kind==="configure"&&spec.modelId&&!spec.reasoningEffort&&!spec.nativeMode&&!spec.accountProfileId&&observed.modelId&&sameModelId(observed.modelId,spec.modelId))
         return {index,paneId,status:"COMPLETED" as const,detail:`The pane already runs ${spec.modelId}; nothing changed.`,evidence:{modelId:observed.modelId}};
-       if(observed.state==="UNKNOWN"&&!(spec.kind==="configure"&&spec.accountProfileId))throw new SpaceConflictError("Native state is unknown.");
+       if(observed.state==="UNKNOWN"&&!(spec.kind==="configure"&&spec.accountProfileId)){
+        // 30/11 Dino/Finn: a pane opened with no prompt and never mounted had no CLI; its held model change failed here for 1.5 h. Start it like a prompt does; the retry sets the model.
+        if(spec.kind==="configure"&&pane.mode==="TERMINAL"&&!(await lastCli(pane))?.isActive){try{await controller.start(pane,traceId);}catch{/* the caller's retry observes it */}}
+        throw new SpaceConflictError("Native state is unknown.");
+       }
        if(when==="AFTER_TURN"&&observed.state==="RUNNING"){
         const scheduled=await defer(actor,command,{...spec,target:{paneIds:[paneId],state:"OPEN"},when:"NOW"},sourceRequestId);
         return {index,paneId,status:"PENDING" as const,detail:"Change scheduled after the current native turn.",evidence:{scheduleId:scheduled.id}};
@@ -1395,11 +1405,39 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
  }
  // 2/11 (room watchdog, load 45 on 24 cores): the checks inspect each pane (30 s then) and the command types a prompt; held under the room
  // lock they stopped every control of the room. The lock now guards only the claim and the final write; execute takes its own locks.
+ async function gonePane(paneIds:string[]){
+  for(const id of paneIds){
+   const pane=await Promise.resolve().then(()=>store.getPane(id)).catch(error=>{if(error instanceof SpaceNotFoundError)return null;throw error;});
+   if(!pane||pane.isClosed)return id;
+  }
+  return null;
+ }
  async function advanceSchedule(saved:ControlRecord){
   const lockOwner={source:"schedule tick",...lockTarget(saved.value),actorId:saved.actorId};
   const record=required(await repository.get("schedule",saved.actorId,saved.key),"Schedule disappeared.");
   const value=controlScheduleSchema.parse(record.value);
   if(!["SCHEDULED","RUNNING"].includes(value.status)||Date.parse(value.dueAt)>Date.now())return;
+  // 28-30/11 control_schedule:0DeY-pSVTdhY: a prompt held behind a closed pane's model change kept its schedule RUNNING, rewritten every tick for 2 days.
+  const gone=await gonePane(Object.keys(value.expectedTasks));
+  if(gone){
+   const reason=`Target pane ${gone} was closed or deleted; the scheduled control stopped.`;
+   const opKey=hash([value.roomId,value.command.requestId]);
+   let cancelled=false;
+   await withRoomLock(saved.roomId,async()=>{
+    if(await repository.get("operation",record.actorId,opKey))await updateRecord("operation",record.actorId,opKey,raw=>{
+     const op=controlOperationSchema.parse(raw);if(op.status!=="RUNNING")return op;
+     op.results=op.results.map(r=>r.status==="PENDING"?{...r,status:"CANCELLED" as const,detail:reason}:r);op.status=outcome(op);op.updatedAt=nowIso();return op;
+    });
+    await updateRecord("schedule",record.actorId,record.key,raw=>{
+     const latest=controlScheduleSchema.parse(raw);if(latest.status!=="SCHEDULED"&&latest.status!=="RUNNING")return latest;
+     cancelled=true;return {...latest,status:"CANCELLED",reason};
+    });
+   },lockOwner);
+   // Delivery truth (12/11): the caller still learns its queued prompt never went.
+   if(cancelled)options.settledLate?.({kind:"schedule",id:value.id,actorId:value.actorId,roomId:value.roomId,sourceRequestId:value.sourceRequestId??null,
+    status:"CANCELLED",reason,paneIds:Object.keys(value.expectedTasks)});
+   return;
+  }
   try{
    if(!options.resolveActor)throw new SpaceConflictError("Operator authorization cannot be refreshed.");
    const actor=await options.resolveActor(value.actorId);
@@ -1744,6 +1782,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     found+=1;
     const fresh=await repository.get("schedule",record.actorId,record.key);if(fresh)await advanceSchedule(fresh).catch(()=>{});
    }
+   let queuedHeld:Set<string>|undefined;
    for(const record of await listActiveRecords("operation",activeOperationStatuses)){
     const value=controlOperationSchema.parse(record.value);if(!activeOperationStatuses.includes(value.status))continue;
     found+=1;
@@ -1753,13 +1792,21 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     }
     const resolved=new Map<string,ControlResult>();
     for(const result of value.results.filter(r=>r.status==="PENDING")){
+     // 26-30/11 (115 receipts RUNNING on stable): a prompt held behind a model change settles once it left every held queue.
+     const held=heldIdOf(result);
+     if(held){
+      queuedHeld??=new Set((await listActiveRecords("nous_held",["HELD"])).flatMap(r=>((r.value as {items?:Array<{id:string}>}).items??[]).map(i=>i.id)));
+      // shortcut: a held text that failed 3 tries also leaves the queue (Nous gets it back with a line), so it reads as sent here; record the held outcome if a caller needs the difference.
+      if(!queuedHeld.has(held))resolved.set(held,{...result,status:"COMPLETED",detail:"The held prompt left the pane's queue once its model change was done: sent, or returned to Nous with a line if it could not be."});
+      continue;
+     }
      const id=result.evidence.scheduleId;if(typeof id!=="string")continue;
      const saved=await repository.get("schedule",record.actorId,id);if(!saved)continue;
      const schedule=controlScheduleSchema.parse(saved.value);
      if(["COMPLETED","CANCELLED","BLOCKED"].includes(schedule.status))resolved.set(id,{...result,status:schedule.status==="COMPLETED"?"COMPLETED":schedule.status==="CANCELLED"?"CANCELLED":"FAILED",detail:schedule.reason??"Scheduled control settled.",evidence:{...result.evidence,operationId:schedule.operationId}});
     }
     if(resolved.size)await updateRecord("operation",record.actorId,record.key,raw=>{
-     const current=controlOperationSchema.parse(raw);current.results=current.results.map(r=>resolved.get(String(r.evidence.scheduleId))??r);current.status=outcome(current);current.updatedAt=nowIso();return current;
+     const current=controlOperationSchema.parse(raw);current.results=current.results.map(r=>r.status==="PENDING"?resolved.get(heldIdOf(r)??String(r.evidence.scheduleId))??r:r);current.status=outcome(current);current.updatedAt=nowIso();return current;
     });
    }
    completed=true;

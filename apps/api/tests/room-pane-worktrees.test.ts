@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { type AgentRuntimeRegistry, type RoomPaneBatchItem, type SpaceWorktree } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
+import { operatorPaneReason } from "../src/queue-operator-grants.js";
 import { createRoomPaneCommands } from "../src/room-pane-commands.js";
 import { execGit, WorktreeService } from "../src/worktrees/worktree-service.js";
 
@@ -127,9 +128,13 @@ it("gives a T3 Code pane its own worktree of the room project, as for CLI panes"
   expect(create).toHaveBeenCalledTimes(3);
 });
 
-it("opens Nous's panes blue and everyone else's uncolored", async () => {
+it("opens Nous's panes blue and everyone else's uncolored, and a fresh pane Nous opened is never the operator's", async () => {
   const { room, commands } = setup(new WorktreeService(await scratchRoot()), "/test/project");
-  const open = (requestId: string) => commands.execute(room.id, "user_1", { requestId, catalogVersion: commands.version, action: { type: "OPEN_PANES", counts: { files: 1 } } }, "trace_1");
+  const open = (requestId: string, counts: Record<string, number> = { files: 1 }) => commands.execute(room.id, "user_1", { requestId, catalogVersion: commands.version, action: { type: "OPEN_PANES", counts } }, "trace_1");
   expect((await open("nous:turn_1:call_1")).data.map(pane => pane.categoryColor)).toEqual(["blue"]);
   expect((await open("room-agent:abc")).data.map(pane => pane.categoryColor)).toEqual([null]);
+  // 30/11 Bruno/Bob: Nous opened a CLI pane and could not close it a minute later ("Space never prompted it: the operator works there").
+  const cli = (pane: object) => ({ ...pane, mode: "TERMINAL", terminalRuntimeId: "cli:claude" }) as never;
+  const [nous] = (await open("nous:turn_2:call_1")).data, [operator] = (await open("control_open_x")).data;
+  expect([operatorPaneReason(cli(nous!)), operatorPaneReason(cli(operator!))]).toEqual([null, expect.stringContaining("Space never prompted it")]);
 });

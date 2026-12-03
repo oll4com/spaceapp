@@ -5,13 +5,13 @@ import {
   cliVpnConnectionSchema, cliVpnProfileIdSchema, cliVpnRoutingStatusSchema, replaceCliVpnProfileInputSchema,
   type CliGlobalEgressStatus, type CliRuntimeSetting, type CliRuntimeVpnStatus, type CliVpnConnection
 } from "@space/contracts";
-import { nowIso, type SpaceStore } from "@space/runtime";
+import type { SpaceStore } from "@space/runtime";
 import type { SpaceApiConfig } from "./config.js";
 import type { CliVpnBroker } from "./cli-vpn.js";
 import { sendApiError } from "./http-errors.js";
 import type { AuditRecorder } from "./request-audit.js";
 
-export type CliVpnApplicationsReader = (settings: readonly CliRuntimeSetting[]) => Promise<{
+export type CliVpnApplicationsReader = (settings: readonly CliRuntimeSetting[], options?: { lastSettled?: boolean }) => Promise<{
   connection: CliVpnConnection | undefined;
   applications: CliRuntimeVpnStatus[];
   egress: CliGlobalEgressStatus;
@@ -50,12 +50,12 @@ export function registerCliEgressRoutes(app: FastifyInstance, options: {
       return sendApiError(reply, 403, "ADMIN_REQUIRED", "CLI egress settings require the ADMIN role.");
     }
     const settings = await store.listCliRuntimeSettings();
-    return (await readCliVpnApplications(settings)).egress;
+    return (await readCliVpnApplications(settings, { lastSettled: true })).egress;
   });
 
   app.get("/api/cli/vpn/routing-status", defaultRouteRateLimitOptions, async () => {
     const settings = await store.listCliRuntimeSettings();
-    const vpn = await readCliVpnApplications(settings);
+    const vpn = await readCliVpnApplications(settings, { lastSettled: true });
     return cliVpnRoutingStatusSchema.parse({
       vpnSupported: config.cliVpnEnabled,
       selectedRoute: vpn.egress.selectedRoute,
@@ -64,7 +64,7 @@ export function registerCliEgressRoutes(app: FastifyInstance, options: {
       egressIpv6: vpn.connection?.egressIpv6 ?? null,
       relay: vpn.connection?.relay ?? null,
       applications: vpn.applications,
-      checkedAt: nowIso()
+      checkedAt: vpn.egress.checkedAt
     });
   });
 

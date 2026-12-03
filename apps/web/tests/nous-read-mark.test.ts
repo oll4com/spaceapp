@@ -21,6 +21,22 @@ describe("Nous last-read mark", () => {
     // The rows above took their real height: t2 and t3 moved up out of view before the mark was saved, then the operator reads on.
     expect(nextReadMark(ats, box, "t1", { top: 300, bottom: 500 }, seen)).toBe("t5");
   });
+  it("reads the rows a fast scroll passed between two frames, but not those a jump or opening at the newest passed (operator 30/11, phone)", () => {
+    const rows = Array.from({ length: 12 }, (_, n) => `t${String(n + 1).padStart(2, "0")}`);
+    const swept = { at: null as string | null }, seen = new Set<string>();
+    expect(nextReadMark(rows, box, "t01", { top: 0, bottom: 250 }, seen, swept)).toBe("t02");
+    // The next sampled frame is 800px further down: t03 to t08 ended inside no frame.
+    expect(nextReadMark(rows, box, "t02", { top: 800, bottom: 1050 }, seen, swept)).toBe("t10");
+    // A jump (swept.at back to null) past unread rows leaves them unread.
+    expect(nextReadMark(rows, box, "t02", { top: 800, bottom: 1050 }, new Set(), { at: null })).toBe("t02");
+  });
+  it("reads nothing while a row in view is still an unpainted placeholder, then reads it once painted (dev 30/11)", () => {
+    const swept = { at: "t1" as string | null }, seen = new Set<string>();
+    const placeholder = (index: number) => ({ ...box(index), skipped: index === 2 });
+    expect(nextReadMark(ats, placeholder, "t1", { top: 100, bottom: 300 }, seen, swept)).toBe("t1");
+    expect([seen.size, swept.at]).toEqual([0, "t1"]);
+    expect(nextReadMark(ats, box, "t1", { top: 100, bottom: 300 }, seen, swept)).toBe("t3");
+  });
   it("never moves back while they read older messages", () => {
     expect(nextReadMark(ats, box, "t4", { top: 0, bottom: 200 }, new Set())).toBe("t4");
   });

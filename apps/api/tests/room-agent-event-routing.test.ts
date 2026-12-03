@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RoomAgentEvent, RoomAgentSession } from "@space/contracts";
+import { needsYou, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
+import { noticeOfNotification } from "../src/nous/unified-inbox-routes.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { createPaneReports } from "../src/pane-reports.js";
-import { createRoomAgentEventRouting, handsCountsIn, hasWaitingEvents, markSentToNous, roomsSentToNous, withoutNousRooms } from "../src/room-agent-event-routing.js";
+import { createRoomAgentEventRouting, handsCountsIn, hasWaitingEvents, markSentToNous, roomsSentToNous, settlePaneStateNotices, withoutNousRooms } from "../src/room-agent-event-routing.js";
 
 const at = "2026-10-17T13:00:00.000Z";
 const event = (patch: Partial<RoomAgentEvent> = {}): RoomAgentEvent => ({
@@ -11,7 +12,9 @@ const event = (patch: Partial<RoomAgentEvent> = {}): RoomAgentEvent => ({
   title: "Bob is waiting", detail: "Approve the deploy?", status: "OPEN", decision: null, createdAt: at, updatedAt: at, ...patch
 });
 
-function setup(nous: { active: boolean; offRoom?: string }, stored: RoomAgentEvent[] = [], question: (event: RoomAgentEvent) => Promise<string | null> = async () => "Ship it?") {
+type Context = { about: string | null; browserPage: { roomId: string; paneId: string; target?: string } | null };
+function setup(nous: { active: boolean; offRoom?: string }, stored: RoomAgentEvent[] = [], question: (event: RoomAgentEvent) => Promise<string | null> = async () => "Ship it?",
+  context: (event: RoomAgentEvent) => Promise<Context> = async () => ({ about: 'Bob works on "Deploy the API"', browserPage: null })) {
   const raise = vi.fn<(input: { dedupeKey?: string | null }) => Promise<never>>(async () => ({}) as never);
   const resolve = vi.fn(async () => true as never);
   // Every raise is a record, whatever the operator did with it since (the sweep's "raised already").
@@ -25,7 +28,7 @@ function setup(nous: { active: boolean; offRoom?: string }, stored: RoomAgentEve
     roomOwner: async () => "user:operator",
     // false also when the Nous job does not run on this instance or its model is paused: Nous's own active() covers both.
     nousActive: async (_owner, roomId) => nous.active && roomId !== nous.offRoom,
-    notifications: { raise, resolve, list }, telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question,
+    notifications: { raise, resolve, list }, telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question, context,
     events: { listEvents: async () => stored.filter((item) => item.status === "OPEN" || item.status === "ESCALATED"), updateEvent: updateEvent as never }
   });
   return { routing, raise, resolve, enqueueTelegramNotice, updateEvent };
@@ -43,6 +46,55 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     expect(raise.mock.calls[0]![0]).toMatchObject({ source: "ROOM_AGENT", severity: "ATTENTION", dedupeKey: "room-agent-event:room_agent_event:ev000001" });
     expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     expect(await routing.sentToNous("room:nous000001")).toBe(false);
+  });
+
+  it("a card that is no question says what happened, what it needs and the pane's task (stable 30/11 card be997d8d showed only the task)", async () => {
+    const { routing, raise } = setup({ active: false });
+    await routing.route(event({ kind: "SIGN_IN", title: "Bob needs sign-in", detail: "Deploy the API" }));
+    await settle();
+    expect(raise.mock.calls[0]![0]).toMatchObject({ body: "Bob needs sign-in\n\nNeeds you: Sign in to this CLI.\n\nDeploy the API" });
+  });
+
+  describe("a usage limit is a toast, never a Needs you card (operator 3/12 nous_msg:9fd4c3ed)", () => {
+    it("raises one notification the toast shows, outside Needs you and the Inbox's asks, saying no 'Needs you'; the limit ending resolves it and adds nothing", async () => {
+      const repository = new InMemorySpaceNotificationsRepository();
+      const notifications = createNotificationService({ repository, eventBus: { publish: () => {} }, userSettings: async () => ({ notifications: null }) as never,
+        recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
+      const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
+        telegram: { enqueueTelegramNotice: vi.fn(async () => undefined) }, log: { warn: vi.fn() }, question: async () => null, context: async () => ({ about: null, browserPage: null }),
+        events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
+      const limit = event({ kind: "USAGE_LIMIT", title: "Bob hit a usage limit", detail: "Deploy the API" });
+      await routing.route(limit);
+      // The autopilot's escalation of the same event refreshes the one card.
+      await routing.route({ ...limit, status: "ESCALATED", decision: "Needs you: Switch the model or account, or wait for the limit to reset." });
+      await vi.waitFor(async () => expect(await notifications.list("user:operator", { status: "ALL", limit: 50 })).toHaveLength(1));
+      const [card] = await notifications.list("user:operator", { status: "ALL", limit: 50 });
+      expect(card).toMatchObject({ source: "ROOM_AGENT", kind: "USAGE_LIMIT", status: "OPEN", body: "Bob hit a usage limit\n\nDeploy the API" });
+      expect(needsYou(card!)).toBe(false);
+      expect(noticeOfNotification(card!)).toMatchObject({ kind: "ALERT", status: "UNREAD" });
+      expect(await notifications.list("user:operator", { status: "NEEDS_YOU", limit: 50 })).toEqual([]);
+      // The toast reads the pending list's open records.
+      expect((await notifications.pending("user:operator")).latest.map((item) => item.id)).toEqual([card!.id]);
+
+      await routing.route({ ...limit, status: "RESOLVED", decision: "The pane moved on." });
+      await vi.waitFor(async () => expect((await notifications.list("user:operator", { status: "ALL", limit: 50 }))[0]?.status).toBe("RESOLVED"));
+      expect(await notifications.list("user:operator", { status: "ALL", limit: 50 })).toHaveLength(1);
+    });
+
+    it("at start resolves the usage-limit cards still waiting from before, and nothing else", async () => {
+      const repository = new InMemorySpaceNotificationsRepository();
+      const notifications = createNotificationService({ repository, eventBus: { publish: () => {} }, userSettings: async () => ({ notifications: null }) as never,
+        recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
+      const base = { ownerUserId: "user:operator", roomId: "room:nous000001", paneId: "pane:nous000001", severity: "ATTENTION" as const, body: "", link: {}, payload: {}, telegram: false };
+      for (const n of [1, 2]) await notifications.raise({ ...base, source: "ROOM_AGENT", kind: "USAGE_LIMIT", title: `Pane ${n} hit a usage limit`, dedupeKey: `room-agent-event:limit${n}` });
+      await notifications.raise({ ...base, source: "ROOM_AGENT", kind: "SIGN_IN", title: "Bob needs sign-in", dedupeKey: "room-agent-event:sign1" });
+      await notifications.raise({ ...base, source: "AGENT", kind: "NEEDS_YOU", title: "Pick a name", dedupeKey: "agent:needs-you:1" });
+      expect(await settlePaneStateNotices(notifications)).toBe(2);
+      const all = await notifications.list("user:operator", { status: "ALL", limit: 50 });
+      expect(Object.fromEntries(all.map((item) => [item.kind, item.status]))).toEqual({ USAGE_LIMIT: "RESOLVED", SIGN_IN: "OPEN", NEEDS_YOU: "OPEN" });
+      expect((await notifications.list("user:operator", { status: "NEEDS_YOU", limit: 50 })).map((item) => item.kind).sort()).toEqual(["NEEDS_YOU", "SIGN_IN"]);
+      expect(await settlePaneStateNotices(notifications)).toBe(0);
+    });
   });
 
   it("on, but the room keeps Nous out (DEV3D-007): its question reaches the operator at once, never held for Nous", async () => {
@@ -78,7 +130,9 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     expect(raise.mock.calls[0]![0]).toMatchObject({ source: "ROOM_AGENT", kind: "QUESTION", severity: "ATTENTION", paneId: "pane:nous000001",
       dedupeKey: "room-agent-event:room_agent_event:ev000001", body: expect.stringContaining("Nous did not answer it within 10 minutes") });
     // Operator 21/11 18:06 BKK: the card carries the question and its options, to be answered from the phone.
-    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/in the pane\.\n\nShip it\?\n1\. Yes \(Recommended\) — Now\.\n2\. No — Later\.$/) });
+    // Operator 30/11 00:06: what the pane works on first, the question as the card's own question with the menu as options.
+    expect(raise.mock.calls[0]![0]).toMatchObject({ body: expect.stringMatching(/^About: Bob works on "Deploy the API"\n\nShip it\?\n1\. Yes \(Recommended\) — Now\.\n2\. No — Later\.\n\nNeeds you/),
+      payload: { ask: { question: "Ship it?", options: ["Yes", "No"], recommended: "Yes", answer: { kind: "NOUS" } } } });
     expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     expect(hasWaitingEvents({ messages: [meta(stored[0]!.createdAt)] } as unknown as RoomAgentSession)).toBe(false);
     expect(await handsCountsIn(new Set(["room:nous000001"]), async () => stored)).toEqual({ "room:nous000001": 1 });
@@ -124,7 +178,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     await routing.sweep(["room:nous000001"]);
     await settle();
     expect(raise).toHaveBeenCalledTimes(1);
-    expect(raise.mock.calls[0]![0]).toMatchObject({ kind: "QUESTION", body: expect.stringMatching(/\n\nShip it\?\n1\. Yes\n2\. No$/) });
+    expect(raise.mock.calls[0]![0]).toMatchObject({ kind: "QUESTION", body: expect.stringMatching(/\n\nShip it\?\n1\. Yes\n2\. No\n\n/) });
 
     // (c) The question is gone after the card: the event closes and its card is resolved.
     screen.text = "   ";
@@ -197,7 +251,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       await open.routing.route(done);
       await settle();
       expect(open.raise).toHaveBeenCalledTimes(1);
-      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: "Needs you\n\nDeploy to dev now?\n1. Yes (Recommended)\n2. No" });
+      expect(open.raise.mock.calls[0]![0]).toMatchObject({ body: 'About: Bob works on "Deploy the API"\n\nDeploy to dev now?\n1. Yes (Recommended)\n2. No\n\nNeeds you' });
       expect(open.enqueueTelegramNotice).toHaveBeenCalledTimes(1);
     });
   });
@@ -266,5 +320,29 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     await service.raise({ ...base, source: "JOB_COPILOT", kind: "CAPTCHA", dedupeKey: "c" });
     await service.raise({ ...base, source: "BROWSER_HANDOFF", kind: "REQUESTED", dedupeKey: "h" });
     expect(enqueue).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Room Agent question cards say what, why and where (operator 30/11 00:06)", () => {
+  const question = event({ kind: "QUESTION", title: "Dana has a question for you", status: "ESCALATED", decision: "Needs you: Answer its question in the pane." });
+  it("needs an about line; carries the menu as options (Claude Code's extras left out), a typed answer with no menu, and the held browser tab", async () => {
+    const vague = setup({ active: false }, [], async () => "Ship it?", async () => ({ about: null, browserPage: null }));
+    await vague.routing.route(question);
+    await settle();
+    expect(vague.raise).not.toHaveBeenCalled();
+    expect(vague.enqueueTelegramNotice).not.toHaveBeenCalled();
+
+    const page = { roomId: "room:nous000001", paneId: "pane:browser", target: "tab:aws" };
+    const menu = setup({ active: false }, [], async () => "Which name do I set?\n1. mta.spaceapp.dev (Recommended) — Neutral\n2. example.invalid — Simple\n3. Type something.\n4. Chat about this",
+      async () => ({ about: 'Dana works on "Set up AWS SES"', browserPage: page }));
+    await menu.routing.route(question);
+    await settle();
+    expect(menu.raise.mock.calls[0]![0]).toMatchObject({ payload: { browserPage: page,
+      ask: { question: "Which name do I set?", options: ["mta.spaceapp.dev", "example.invalid"], recommended: "mta.spaceapp.dev", answer: { kind: "NOUS" } } } });
+
+    const typed = setup({ active: false }, [], async () => "What is the IAM user called?");
+    await typed.routing.route(question);
+    await settle();
+    expect((typed.raise.mock.calls[0]![0] as { payload: { ask: unknown } }).payload.ask).toEqual({ question: "What is the IAM user called?", answerKind: "text", answer: { kind: "NOUS" } });
   });
 });

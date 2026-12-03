@@ -286,7 +286,7 @@ describe("mail copilot mailbox", () => {
     expect(Buffer.from(/text\/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=]+)/.exec(raw)![1]!, "base64").toString("utf8")).toBe("Thanks Άννα, received.");
     const draft = await app.inject({ method: "POST", url: "/api/mail-copilot/drafts", headers,
       payload: { paneId: pane.id, account: "me@gmail.com", to: ["x@y.com"], subject: "Hello", text: "Draft body" } });
-    expect(draft.json()).toEqual({ draftId: "draft-1", messageId: "draft-msg-1" });
+    expect(draft.json()).toEqual({ draftId: "draft-1", messageId: "draft-msg-1", threadId: null });
     await app.inject({ method: "POST", url: "/api/mail-copilot/drafts", headers,
       payload: { paneId: pane.id, account: "me@gmail.com", to: ["anna@acme.com"], subject: "Re: Invoice", text: "Draft reply", threadId: "t1", inReplyToMessageId: "m1" } });
     const replyDraft = me.writes.filter((write) => write.path === "/drafts").at(-1)!.body as { message: { raw: string; threadId: string } };
@@ -528,5 +528,39 @@ describe("tracked send (operator 22/11: who opened it)", () => {
     const off = createMailCopilotService({ google, gmailFetch: me.fetchImpl, repository: new InMemoryMailCopilotRepository(), track: () => null });
     await expect(off.send("user:owner", null, input as never)).rejects.toThrow("nothing was sent");
     expect(me.writes.filter((write) => write.path === "/messages/send")).toHaveLength(2);
+  });
+});
+
+describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, STACKIT thread 1a232183470b41f1)", () => {
+  const stackit = { id: "m-stackit", threadId: "t-stackit", from: "startups @digits.schwarz <startups@digits.schwarz>", subject: "STACKIT Cloud for Startups", minutesAgo: 60, labelIds: ["INBOX", "UNREAD"],
+    plain: "Hello SpaceApp Team, Thank you for your application to STACKIT Cloud for Startups. Unfortunately, we have to let you know that we cannot accept you into the program. "
+      + "However, we would like to offer you a call with our ISV experts to discuss how SpaceApp could run on STACKIT." };
+  const plain = { id: "m-plain", threadId: "t-plain", from: "Acme Startups <startups@acme.example>", subject: "Acme for Startups", minutesAgo: 50, labelIds: ["INBOX"],
+    plain: "Thank you for applying to Acme for Startups. Unfortunately we cannot accept your application at this time. We wish you the best." };
+  const setup = () => {
+    const gmail = fakeGmail("token-me", [stackit, plain]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => googleAccess([{ email: "me@gmail.com", capabilities: full, token: "token-me" }]), gmailFetch: gmail.fetchImpl, repository });
+    return { gmail, repository, service, owner: "user:owner", archived: (threadId: string) => gmail.writes.some((write) => write.path === `/threads/${threadId}/modify`) };
+  };
+
+  it("refuses the copilot's archive of a decline that offers a call, until a review or needs-you item exists; a plain decline still archives", async () => {
+    const { service, repository, owner, archived } = setup();
+    await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/offers a next step .*offer you a call with our ISV experts.*space_mail_review_request/s);
+    await expect(service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "trash" }, "agent")).rejects.toThrow(/Not archived/);
+    expect(archived("t-stackit")).toBe(false);
+    // The operator's own archive is theirs.
+    await service.modify(owner, null, "t-stackit", { account: "me@gmail.com", action: "archive" });
+    expect(archived("t-stackit")).toBe(true);
+    // A plain rejection with no offer is archived as before.
+    await service.modify(owner, null, "t-plain", { account: "me@gmail.com", action: "archive" }, "agent");
+    expect(archived("t-plain")).toBe(true);
+    // Its report as archived: refused for the offer, accepted once a needs-you item carries it.
+    const item = await repository.createEvent({ ownerUserId: owner, paneId: "pane:mail", runId: null, accountEmail: "me@gmail.com", threadId: "t-stackit", messageId: "m-stackit",
+      type: "TRIAGE", status: "PENDING", message: "Triage: STACKIT Cloud for Startups", payload: {} });
+    const pane = { id: "pane:mail", mode: "MAIL_COPILOT" } as never;
+    await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "απόρριψη, δεν απαντάται", memoryIds: [] })).rejects.toThrow(/Not archived/);
+    await service.record(owner, { paneId: "pane:mail", type: "NEEDS_USER", accountEmail: "me@gmail.com", threadId: "t-stackit", message: "Take the ISV call?", payload: {} });
+    await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "the call waits in Needs you", memoryIds: [] })).resolves.toMatchObject({ type: "ARCHIVED" });
   });
 });

@@ -12,6 +12,7 @@ import { isClaudeDirectParityRuntime } from "../cli-parity.js";
 import type { PaneBrowserAccountControl } from "../pane-browser-routes.js";
 import { GitControlError } from "../source-control/errors.js";
 import type { NotificationService } from "../notifications/service.js";
+import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
 import { apiPackageVersion } from "../package-version.js";
 import { registerMarketingCopilotRoutes, type MarketingCopilotRouteDependencies } from "./routes.js";
 import { createMarketingCopilotMetrics, marketingPaneOwners } from "./metrics.js";
@@ -48,7 +49,7 @@ export interface MarketingCopilotWiring extends Omit<MarketingCopilotRouteDepend
   operatorMessages?: MarketingCopilotServiceOptions["operatorMessages"];
 }
 
-const KICKOFF = (runId: string) => `Marketing Copilot run ${runId} started in this pane. Read the space-marketing-copilot skill (SKILL.md and references/channels.md), then loop: call space_marketingcopilot space_marketing_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call); ground every claim in space_marketing_facts, recall memory before drafting, ask for a review under Assist and on capped channels, publish only after space_marketing_publish_begin succeeds, and report the published URL with space_marketing_publish_done. For a post's graphic ask the Design pane with space_design space_design_request (callback {kind:"MARKETING_POST", postId}): the delivery attaches it to the post.`;
+const KICKOFF = (runId: string) => `Marketing Copilot run ${runId} started in this pane. Read the space-marketing-copilot skill (SKILL.md and references/channels.md), then loop: call space_marketingcopilot space_marketing_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); ground every claim in space_marketing_facts, recall memory before drafting, ask for a review under Assist and on capped channels, publish only after space_marketing_publish_begin succeeds, and report the published URL with space_marketing_publish_done. For a post's graphic ask the Design pane with space_design space_design_request (callback {kind:"MARKETING_POST", postId}): the delivery attaches it to the post.`;
 
 /** Which notification an event raises or resolves: the key pairs a request with the decision that ends it. */
 /**
@@ -103,6 +104,14 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey); return; }
     const settings = service.settingsOf(pane).notifications;
     if (plan.action === "published" ? !settings.published : !settings.needsYou) return;
+    if (event.type === "NEEDS_USER") {
+      const question = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
+      await raiseNeedsUserSplit((raised) => notifications.raise(raised), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT",
+        link: { roomId: pane.roomId, paneId: pane.id, target: event.postId ? `post:${event.postId}` : `event:${event.id}` }, paneTitle: pane.title, eventId: event.id, message: event.message, dedupeKey,
+        ask: question ? makeNeedsYouAsk(question, { kind: "NOUS" }, Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) : null,
+        checked: [event.postId ? `Post: ${event.postId}, read by ${pane.title}` : `Plan: ${pane.title}'s posts and runs`, `Rules and settings: nothing ${pane.title} may do alone settles it`], telegram: settings.telegram });
+      return;
+    }
     // Needs you as questions (plan clipboard:5AQvaoSR-IZa): the operator answers or decides from the card.
     const decide = (item: "REVIEW" | "RULE" | "CAMPAIGN", itemId: unknown) => itemId ? makeNeedsYouAsk(event.message, { kind: "COPILOT_DECISION", copilot: "MARKETING", item, itemId: String(itemId) }, ["Approve", "Decline"],
       event.payload.vouched ? "Approve" : null) : null;

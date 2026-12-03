@@ -74,7 +74,8 @@ function technicalBatch(captureId: string) {
         transport: "HTTP" as const,
         phase: "COMPLETE" as const,
         method: "GET" as const,
-        pathTemplate: "/api/rooms/123456789012345678",
+        // 30/11 capture: an 18-letter route name was stored as ":id" and an encoded "room:" id was stored raw.
+        pathTemplate: "/api/marketing-copilot/room%3A123456789012345678",
         status: 200,
         durationMs: 12,
         correlationId: "sk-proj_private-correlation"
@@ -299,7 +300,7 @@ describe("AppDiagnosticsService", () => {
     const payload = gunzipSync(await readFile(join(root, technical.relativePath))).toString("utf8");
     const sidecarPath = join(root, `${technical.relativePath}.meta.json`);
     const sidecar = JSON.parse(await readFile(sidecarPath, "utf8"));
-    expect(payload).toContain("/api/rooms/:id");
+    expect(payload).toContain("/api/marketing-copilot/:id");
     expect(payload).toContain("/src/App.tsx");
     expect(payload).not.toContain("123456789012345678");
     expect(payload).not.toContain("/home/operator/private");

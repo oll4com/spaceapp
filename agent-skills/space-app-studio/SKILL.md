@@ -22,9 +22,9 @@ from the previews you capture. Other panes never call these tools.
 | `space_appstudio` | loop `space_appstudio_next`, `space_appstudio_done`; operator `space_appstudio_ask`, `space_appstudio_answer_wait`; activity `space_appstudio_note`; preview `space_appstudio_devices`, `space_appstudio_preview`; APK `space_appstudio_build_apk`, `space_appstudio_build_status` |
 
 Sessions without these MCP tools call them on demand:
-`echo '{"serverId":"space_appstudio","toolName":"space_appstudio_next","arguments":{}}' | space-capability call`
+`echo '{"serverId":"space_appstudio","toolName":"space_appstudio_next","arguments":{}}' | space-capability call --compact`
 
-Expo setup, the web export and the preview checklist: `references/expo.md`.
+Expo setup, the web export and the preview checklist: `references/expo.md`. Open-source UI/UX libraries to build with: `references/ui-stack.md`.
 
 ## The loop
 

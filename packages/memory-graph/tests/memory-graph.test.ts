@@ -477,7 +477,7 @@ describe("createMemoryGraphSnapshotStore", () => {
     await expect(store.read()).resolves.toBeNull();
   });
 
-  it("fails closed when a persisted snapshot is malformed or exceeds contract bounds", async () => {
+  it("fails closed when a persisted snapshot is malformed or its summary counts do not match", async () => {
     const root = await mkdtemp(join(tmpdir(), "space-memory-graph-invalid-"));
     cleanupRoots.push(root);
     const store = createMemoryGraphSnapshotStore({ rootDir: root });
@@ -491,7 +491,7 @@ describe("createMemoryGraphSnapshotStore", () => {
     });
     await writeFile(join(root, "snapshot.json"), `${JSON.stringify({
       ...snapshot,
-      summary: { ...snapshot.summary, sourceCount: 25 }
+      summary: { ...snapshot.summary, recordCount: snapshot.summary.recordCount + 1 }
     })}\n`, "utf8");
     await expect(store.read()).resolves.toBeNull();
   });

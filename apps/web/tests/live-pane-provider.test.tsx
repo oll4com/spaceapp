@@ -32,7 +32,10 @@ const mockPane: Pane = {
 };
 
 describe("LivePane Provider Selection & Dynamic Config", () => {
-  beforeEach(() => vi.spyOn(api, "getLivePersonalMemory").mockResolvedValue({ items: [], revision: 0 }));
+  beforeEach(() => {
+    vi.spyOn(api, "getLivePersonalMemory").mockResolvedValue({ items: [], revision: 0 });
+    vi.spyOn(api, "liveAudioProviders").mockResolvedValue({ providers: [] });
+  });
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -128,6 +131,17 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     expect(options.find((o) => o.value === "google")!.disabled).toBe(false);
   });
 
+  it("moves a saved provider that is off to the first one that works", async () => {
+    vi.spyOn(api, "liveAudioProviders").mockResolvedValue({ providers: [
+      { id: "openai", configured: false, missingReason: "Turned off in Space Gateway › Settings › Live voice providers." },
+      { id: "google", configured: false }, { id: "livekit", configured: true }
+    ] });
+    const { container } = render(<LivePane pane={mockPane} />);
+    await act(async () => {});
+    expect((container.querySelector("#live-voice-provider-select") as HTMLSelectElement).value).toBe("livekit");
+    expect((container.querySelector("#live-voice-model-select") as HTMLSelectElement).value).toBe("livekit/cartesia-sonic-3");
+  });
+
   it("switches to Google Gemini Live and dynamically updates model, voice, and title", async () => {
     const { container } = render(<LivePane pane={mockPane} />);
 
@@ -157,6 +171,7 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
   });
 
   it("switches to Amazon Nova 2 Sonic and dynamically updates model and voice", async () => {
+    vi.spyOn(api, "liveAudioProviders").mockResolvedValue({ providers: [{ id: "amazon", configured: true }] });
     const { container } = render(<LivePane pane={mockPane} />);
 
     const providerSelect = container.querySelector("#live-voice-provider-select") as HTMLSelectElement;
@@ -175,6 +190,22 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     const voiceOptions = Array.from(voiceSelect.options).map((o) => o.value);
     expect(voiceOptions).toContain("Matthew");
     expect(voiceOptions).toContain("Ruth");
+  });
+
+  it("lists only the models of the chosen type, and no voice for transcription", async () => {
+    const { container } = render(<LivePane pane={mockPane} />);
+    const select = (id: string) => container.querySelector(id) as HTMLSelectElement;
+    const values = (id: string) => Array.from(select(id).options).map((o) => o.value);
+    expect(values("#live-voice-model-select")).not.toContain("gpt-transcribe");
+
+    await act(async () => { fireEvent.change(select("#live-voice-kind-select"), { target: { value: "transcription" } }); });
+    expect(values("#live-voice-model-select")).toEqual(["gpt-transcribe"]);
+    expect(values("#live-voice-provider-select")).not.toContain("google");
+    expect(container.querySelector("#live-voice-select")).toBeNull();
+
+    await act(async () => { fireEvent.change(select("#live-voice-kind-select"), { target: { value: "conversation" } }); });
+    await act(async () => { fireEvent.change(select("#live-voice-model-select"), { target: { value: "gpt-realtime-2.1" } }); });
+    expect(values("#live-voice-select")).not.toContain("gleam");
   });
 
   it("switches to Vercel AI Gateway and dynamically updates model, voice, and title", async () => {

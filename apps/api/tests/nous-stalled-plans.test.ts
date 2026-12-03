@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ClipboardItem, Pane } from "@space/contracts";
 import { InMemoryNousPlanMarksRepository, type PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../src/room-routes.js";
-import { nousPlanActivity, planFingerprint, renderNousPlanActivity, renderStandingPlansPrompt } from "../src/nous/stalled-plans.js";
+import { hiddenRoomPlans, nousPlanActivity, planFingerprint, plansOnHiddenPanes, renderNousPlanActivity, renderStandingPlansPrompt } from "../src/nous/stalled-plans.js";
 
 // Stalled plans (plan clipboard:8s0ZNiO3q5ZT S4; standing orders 2026-10-21).
 const at = (time: string) => `2026-10-17T${time}:00.000Z`;
@@ -108,5 +108,33 @@ describe("stalled plans", () => {
       samples: [{ room: { id: "room:main0001" }, sample: sample([]) }, { room: { id: "room:other001" }, sample: null }], plans: [
         plan("clipboard:a", "Alpha", 40, "pane:gone0001", at("09:30"), { roomId: "room:main0001" }), plan("clipboard:b", "Beta", 40, "pane:bob00001", at("09:30"), { roomId: "room:other001" })] });
     expect(items.map((item) => [item.title, item.stalled, item.reason])).toEqual([["Alpha", true, "no open pane"], ["Beta", false, null]]);
+  });
+
+  it("a live pane in a Nous-excluded room working on a plan is its pane: never stalled, never 'open a pane' (operator 28/11 08:02 UTC)", async () => {
+    const named = (paneId: string, planId: string | null, time: string): PaneReport => ({ ...report(paneId, time, "step 1"), roomId: "room:alex0001", status: "STARTED", planId });
+    const hidden = new Set(["pane:andy0001", "pane:eve00001"]);
+    // Andy (hidden, newest report on the plan) counts; Eve moved on to another plan; Bob is not in a hidden room.
+    const elsewhere = plansOnHiddenPanes([named("pane:andy0001", "clipboard:a", "07:56"), named("pane:eve00001", "clipboard:b", "07:00"), named("pane:bob00001", "clipboard:c", "07:00")],
+      [named("pane:andy0001", null, "07:58"), named("pane:eve00001", "clipboard:z", "07:30"), named("pane:bob00001", "clipboard:c", "07:00")], hidden);
+    expect([...elsewhere]).toEqual(["clipboard:a"]);
+    // Only open panes of Nous-excluded, unarchived rooms count; a failed read hides no plan.
+    const rooms = async () => [{ id: "room:alex0001", nousExcluded: true, archivedAt: null }, { id: "room:main0001", nousExcluded: false }, { id: "room:old00001", nousExcluded: true, archivedAt: at("01:00") }];
+    const panes = async (roomId: string) => roomId === "room:alex0001" ? [{ id: "pane:andy0001" }] : [{ id: "pane:bob00001" }];
+    expect([...await hiddenRoomPlans({ rooms, panes, planReports: async () => [named("pane:andy0001", "clipboard:a", "07:56"), named("pane:bob00001", "clipboard:c", "07:00")] }, [])]).toEqual(["clipboard:a"]);
+    expect([...await hiddenRoomPlans({ rooms: async () => { throw new Error("down"); }, panes, planReports: async () => [] }, [])]).toEqual([]);
+    const items = await nousPlanActivity({ owner: "user:operator", now: new Date(at("10:00")), marks: new InMemoryNousPlanMarksRepository(), elsewhere,
+      samples: [{ sample: sample([]) }], plans: [plan("clipboard:a", "Alpha", 0, null), plan("clipboard:b", "Beta", 0, null)] });
+    expect(items.map((item) => [item.title, item.stalled, item.elsewhere])).toEqual([["Alpha", false, true], ["Beta", true, false]]);
+    expect(renderNousPlanActivity(items)).toContain("Alpha\" 0%: unchanged 8 h (since 2026-10-17 02:00 UTC); on a pane in a room Nous is kept out of");
+  });
+  it("a plan another open pane works on (its newest report names it) is neither ready nor stalled on its own idle pane (operator 28/11 14:10 UTC)", async () => {
+    const steps = [{ id: "step-4", order: 4, title: "Rollout", status: "PENDING", progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }] as never;
+    const named = (paneId: string, planId: string): PaneReport => ({ ...report(paneId, "09:50", "step 5"), status: "PROGRESS", planId });
+    const samples = [{ sample: sample([[pane("pane:bob00001", "Bob"), "done", at("09:55")], [pane("pane:emma0001", "Emma"), "working", at("09:40")], [pane("pane:cody0001", "Cody"), "idle", at("09:00")]]) }];
+    const items = await nousPlanActivity({ owner: "user:operator", now: new Date(at("10:00")), marks: new InMemoryNousPlanMarksRepository(), samples,
+      reports: [named("pane:emma0001", "clipboard:a"), named("pane:cody0001", "clipboard:b")],
+      plans: [plan("clipboard:a", "Alpha", 36, "pane:bob00001", at("02:00"), { steps }), plan("clipboard:b", "Beta", 36, "pane:bob00001", at("02:00"), { steps })] });
+    // Emma works on Alpha: Bob gets no "Continue plan"; Cody is idle, so Beta still goes to Bob.
+    expect(items.map((item) => [item.title, item.ready, item.stalled])).toEqual([["Alpha", false, false], ["Beta", true, true]]);
   });
 });

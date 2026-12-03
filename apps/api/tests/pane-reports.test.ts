@@ -360,6 +360,10 @@ describe("pane reports", () => {
     expect(questionBody(menu("Which instance should the fix", "deploy to first?"))).toBe(["Which instance should the fix deploy to first?", ...options].join("\n"));
     expect(questionBody(menu("Σε ποιο instance να πάει πρώτα;"))).toBe(["Σε ποιο instance να πάει πρώτα;", ...options].join("\n"));
     expect(questionBody(menu("Pick the deploy target"))).toBe(["Pick the deploy target", ...options].join("\n"));
+    // Stable 30/11 card 48a24d1e: a wrapped line starting with a digit is still the question, every description line stays.
+    expect(questionBody(["☐ vm231", "Να σβήσω το vm231 (δίσκοι", "100G + 400G);", "❯ 1. Διαγραφή τώρα (Recommended)", "     Stop + destroy, μαζί και",
+      "     το runner token.", "  2. Μόνο stop", "─────────", "Chat about this"].join("\n")))
+      .toBe(["Να σβήσω το vm231 (δίσκοι 100G + 400G);", "1. Διαγραφή τώρα (Recommended) — Stop + destroy, μαζί και το runner token.", "2. Μόνο stop"].join("\n"));
     // A numbered list in a turn's output is no menu (no cursor on it), so an answered question stays gone.
     expect(questionBody("Done:\n1. Fixed the parser\n2. Added a test\n> ")).toBeNull();
   });

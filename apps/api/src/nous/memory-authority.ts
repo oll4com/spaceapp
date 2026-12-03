@@ -12,11 +12,15 @@ const authority = /\boperator[- ](?:rule|order|preference|decision|request|instr
 // These are standing restrictions authored by Nous, not a report of a tool failure.
 const imposedRestriction = /\b(?:agents?|nous|copilots?|assistants?|we|i) (?:must never|never|must not|may not|cannot|can't|will not|won't|do not|does not) (?:sit|take|answer|complete|submit|perform|carry out|comply|obey|honou?r)\b|\b(?:tests?|assessments?|exams?) (?:are|stay|remain|must be) (?:taken by |for )?(?:the operator|the candidate|his own|their own)\b|\b(?:no|without) (?:right|authority) to (?:ask|request|choose)\b|(?:δεν θα|δεν μπορει|απαγορευεται να) (?:το |τα )?(?:κανει|κανω|δωσει|δωσω|απαντησει|απαντησω)|δεν εχει (?:το )?δικαιωμα/u;
 
+// Only complete non-authority disclaimers are excluded; every surrounding claim still needs its source.
+const disclaimer = /^(?:no operator (?:preference|instruction|rule|choice) is (?:inferred|changed|established)|this observation changes no operator (?:instruction|preference|rule)(?: or choice)?|παρατηρηση nous, οχι κανονας του χειριστη)[.!]?$/u;
+const authorityClaims = (text: string) => fold(text).split(/(?<=[.!?])\s+|\n/u).filter((sentence) => !disclaimer.test(sentence.trim())).join("\n");
+
 export function nousMemoryNeedsSource(title: string, body: string, tags: readonly string[] = [], key = ""): boolean {
   return tags.some((tag) => /^operator[-_ ](?:rule|order|preference|decision|request|instruction|fact|source)(?:s|[-_ ].*)?$/i.test(tag))
     || /^operator-(?:preferences|rules|orders|decisions)(?:-|$)/.test(key)
     || /^operator(?::| message nous_msg:)/im.test(`${title}\n${body}`)
-    || authority.test(fold(`${title}\n${body}`)) || imposedRestriction.test(fold(`${title}\n${body}`));
+    || authority.test(authorityClaims(`${title}\n${body}`)) || imposedRestriction.test(fold(`${title}\n${body}`));
 }
 
 export const nousProtectedNote = (key: string, text: string) => key.startsWith("operator-message-")

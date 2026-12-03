@@ -80,7 +80,7 @@ export type VaultLoginRef = { label?: unknown; account?: unknown };
 
 /** The accounts a sign-in ask names: the e-mail addresses in its reason and the sign-in page's own hint, lower-case. */
 export function namedAccounts(...texts: Array<string | null | undefined>): string[] {
-  return [...new Set(texts.flatMap((text) => text?.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []))];
+  return [...new Set(texts.flatMap((text) => text?.toLowerCase().match(/(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []))];
 }
 
 /** A stored login of one of the accounts: its Google account, or a word of its label that is the address or its user name. */

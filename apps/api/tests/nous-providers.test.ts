@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createNousProviderCatalog, NOUS_PUBLIC_NO_CLAUDE } from "../src/nous/providers.js";
+import { createNousProviderCatalog, NOUS_CLOUD_NO_CLAUDE, NOUS_PUBLIC_NO_CLAUDE } from "../src/nous/providers.js";
 
 const active = (provider: string, planType = "subscription") => ({ provider, status: "ACTIVE", planType });
 const astra = { id: "gpt-6-astra", label: "GPT-6 Astra", efforts: ["low", "high", "xhigh"] };
@@ -106,6 +106,10 @@ describe("Nous provider catalog", () => {
     // Without Claude a public install still answers on the free model: the reason says so, not "API credits do not serve Nous".
     const none = createNousProviderCatalog({ publicCredentialHost: true, listAccounts: async () => ({ data: [] }) });
     expect((await none.list()).find((provider) => provider.id === "claude")).toMatchObject({ available: false, reason: NOUS_PUBLIC_NO_CLAUDE });
+    // A Nous Cloud box never promises the free model (operator 29/11 nous_msg:7600fd2e).
+    const box = createNousProviderCatalog({ publicCredentialHost: true, nousCloudBox: true, listAccounts: async () => ({ data: [] }) });
+    expect((await box.list()).find((provider) => provider.id === "claude")).toMatchObject({ available: false, reason: NOUS_CLOUD_NO_CLAUDE });
+    expect(NOUS_CLOUD_NO_CLAUDE).not.toMatch(/free|opencode/i);
   });
 
   it("does not advertise an active embeddings-only OpenAI account as a working Nous provider", async () => {

@@ -338,7 +338,7 @@ describe("inboxPlainLine (operator 16/11 12:05, plan clipboard:LkwKdOOh2mXK step
     expect(line).not.toMatch(/nous_msg|mktevt|FACT|artifact|Second line/);
     expect(line.length).toBeLessThanOrEqual(161);
     expect(line.endsWith("…")).toBe(true);
-    expect(inboxPlainLine("• Open http://127.0.0.1:4911:4940/x (port 4940)")).toBe("Open http://127.0.0.1:4911:4940/x (port 4940)");
+    expect(inboxPlainLine("• Open http://127.0.0.1:4940/x (port 4940)")).toBe("Open http://127.0.0.1:4940/x (port 4940)");
     expect(inboxPlainLine(inboxPlainLine(review))).toBe(line);
     expect(inboxThreadState([ask("a", false, { title: "T", body: review })], "T").now).toBe(line);
   });

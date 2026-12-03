@@ -143,11 +143,13 @@ export function createInboxService(deps: InboxServiceDeps) {
         || (record.paneId ? await paneOpen(record.paneId) : false));
       const ask: InboxAsk = defined({ open: waits(record), forOperator,
         kind: place === "PANE" ? "HANDS" as const : place === "OFF_SPACE" ? "OFF_SPACE" as const : /REVIEW|APPROVAL|PROPOSED/.test(record.kind) ? "APPROVAL" as const : "QUESTION" as const,
-        options: asked.options ?? [], recommended: asked.recommended,
+        options: asked.options ?? [], recommended: asked.recommended, answerKind: asked.answerKind, fields: asked.fields,
         // Operator 20/11 (Nous app, AWS WAF card from CLI Work/Nik): the browser pane holding the card's page (rule of 2/11), never the asking CLI.
         goToPane: place !== "PANE" ? undefined : needsYouBrowserPage(record)
           ?? (record.roomId && record.paneId ? defined({ roomId: record.roomId, paneId: record.paneId, target: record.link.target }) : undefined) });
-      const closer: Draft = record.status === "ACKED" ? { ...base, type: "ANSWER", actor: "You", at: record.ackedAt ?? record.updatedAt }
+      // Operator 29/11 (nous_msg:81dbd065): the answer row says what he answered, not the question again.
+      const answer = (record.payload.answer as { text?: unknown } | undefined)?.text;
+      const closer: Draft = record.status === "ACKED" ? { ...base, ...(typeof answer === "string" && answer ? { title: answer } : {}), type: "ANSWER", actor: "You", at: record.ackedAt ?? record.updatedAt }
         : { ...base, type: "CLOSED", at: settledAt };
       return { ref: record.id, opener: { ...base, type: "ASK", at: record.createdAt, ask }, open: waits(record), closer, group, thread };
     }
@@ -183,15 +185,17 @@ export function createInboxService(deps: InboxServiceDeps) {
 
   function requestMirror(request: NousOperatorRequest): Mirror {
     const base = { ref: request.messageId, priority: "INFO" as const };
+    // A follow-up written in a request's Thread (plan g4ym6_9tFv5J) joins that Thread; the request it continues keeps the status the Thread shows.
+    const of = request.followUpOf;
     return { ref: request.messageId, opener: { ...base, type: "REQUEST", actor: "You", title: firstLine(request.text), body: request.text, at: request.createdAt },
       // Not answered and not done yet both still wait on Nous (16/11: they closed at birth and never showed as requests).
       open: request.status !== "DONE" && request.status !== "ANSWERED",
       closer: { ...base, type: "CLOSED", actor: "Nous", title: (request.doneSummary ?? (request.status === "DONE" ? "Done" : "Answered")).slice(0, 200), body: request.doneSummary ?? "",
         at: request.doneAt ?? request.answeredAt ?? request.createdAt },
       // A request does not name a plan Thread into being: with none yet it is its own Thread, which later work on its plan joins.
-      group: defined({ requestId: request.messageId, planId: request.planId, planNamed: false }),
-      thread: { title: firstLine(request.text), origin: "OPERATOR", originLabel: "You", progress: request.planPercent ?? null,
-        refs: defined({ requestId: request.messageId, planId: request.planId, ticketIds: request.tickets?.length ? request.tickets : undefined, requestStatus: request.status, where: request.where }) } };
+      group: of ? { requestId: of } : defined({ requestId: request.messageId, planId: request.planId, planNamed: false }),
+      thread: { title: firstLine(request.text), origin: "OPERATOR", originLabel: "You", progress: of ? null : request.planPercent ?? null,
+        refs: of ? { requestId: of } : defined({ requestId: request.messageId, planId: request.planId, ticketIds: request.tickets?.length ? request.tickets : undefined, requestStatus: request.status, where: request.where }) } };
   }
 
   async function resolve(owner: string, mirror: Mirror, panePlans: () => Promise<Map<string, string>>): Promise<InboxThread> {
@@ -407,6 +411,31 @@ export function createInboxService(deps: InboxServiceDeps) {
         if (!thread?.refs.requestId || thread.closedAt) return;
         const event = await repository.append(owner, `pane_report:${report.id}:PROGRESS:0`, { threadId: thread.id, type: "PROGRESS", at: report.at, actor,
           title: line, body: "", priority: "INFO", ref: `progress:${planId}` });
+        if (event) await refresh(owner, thread.id, [], false);
+      });
+    },
+    /**
+     * The operator's follow-up in a request's Thread (plan g4ym6_9tFv5J): its REQUEST, under the key the requests sync writes for it, so the
+     * Thread shows it and reopens at once and the sync adds nothing twice.
+     */
+    followUp(owner: string, threadId: string, message: { id: string; content: string; createdAt: string }): Promise<void> {
+      return serial(owner, async () => {
+        // Reopened before this (request-done.ts): the request reads In progress now, not after the requests sync that follows.
+        const thread = await repository.thread(owner, threadId);
+        const status = thread?.refs.requestStatus;
+        if (thread && status && status !== "IN_PROGRESS" && status !== "WAITS_FOR_YOU") await repository.saveThread({ ...thread, refs: { ...thread.refs, requestStatus: "IN_PROGRESS" } });
+        const event = await repository.append(owner, `${message.id}:REQUEST:0`, { threadId, type: "REQUEST", at: message.createdAt, actor: "You",
+          title: firstLine(message.content), body: message.content, priority: "INFO", ref: message.id });
+        if (event) await refresh(owner, threadId, [], false);
+      });
+    },
+    /** Nous's answer to a follow-up, in the follow-up's Thread: a line of the conversation, not news. */
+    answer(owner: string, followUpId: string, answer: { id: string; content: string; createdAt: string }): Promise<void> {
+      return serial(owner, async () => {
+        const thread = await repository.threadOfRef(owner, followUpId);
+        if (!thread) return;
+        const event = await repository.append(owner, `${answer.id}:ANSWER:0`, { threadId: thread.id, type: "ANSWER", at: answer.createdAt, actor: "Nous",
+          title: firstLine(answer.content), body: answer.content, priority: "INFO", ref: answer.id });
         if (event) await refresh(owner, thread.id, [], false);
       });
     },

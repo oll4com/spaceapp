@@ -103,13 +103,13 @@ describe("release trains", () => {
     const repo = new InMemoryControlRepository();
     await changeReleaseTrain(repo, op({ op: "open", version: "1.1.10" }), agent(jack));
     await changeReleaseTrain(repo, op({ op: "candidate", sourceSha: "b5e2d1c0aa" }), self(jack));
-    const lab = { acceptanceSha256: "A".repeat(64), allCasesPass: true, freshInstall: true, ciGreen: true, versionVerified: true, warm: "NONE", previousVersion: "1.1.9" };
+    const lab = { acceptanceSha256: "A".repeat(64), allCasesPass: true, freshInstall: true, ciGreen: true, versionVerified: true, rollbackKeepsData: true, warm: "NONE", previousVersion: "1.1.9" };
     await expect(changeReleaseTrain(repo, op({ op: "lab", sourceSha: "b5e2d1c0aa", lab }), agent(jack))).rejects.toThrow("Only the captain pane (Jack) records the lab proof");
     await expect(changeReleaseTrain(repo, op({ op: "lab", sourceSha: "b5e2d1c0aa", lab }), self(finn))).rejects.toThrow("Only the captain pane (Jack)");
     await expect(changeReleaseTrain(repo, op({ op: "lab", sourceSha: "0000000aaa", lab }), self(jack))).rejects.toThrow("name the current candidate's sourceSha exactly");
     const train = await changeReleaseTrain(repo, op({ op: "lab", sourceSha: "b5e2d1c0aa", lab }), self(jack));
     expect(train.lab).toMatchObject({ sourceSha: "b5e2d1c0aa", acceptanceSha256: "a".repeat(64), by: "Jack", previousVersion: "1.1.9" });
-    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("Lab proof for b5e2d1c0aa: all cases PASS yes, fresh install yes, CI green yes, space-version verify yes, Warm NONE, rollback to 1.1.9; recorded by Jack");
+    expect((await releaseTrainLines([train], async () => true)).join("\n")).toContain("Lab proof for b5e2d1c0aa: all cases PASS yes, fresh install yes, CI green yes, space-version verify yes, rollback keeps data yes, Warm NONE, rollback to 1.1.9; recorded by Jack");
     // The approval names the commit it checked: a candidate changed meanwhile is not approved.
     await changeReleaseTrain(repo, op({ op: "candidate", sourceSha: "c6f3e2d1bb" }), self(jack));
     await expect(changeReleaseTrain(repo, op({ op: "approve", sourceSha: "b5e2d1c0aa" }), { ...agent(null), operatorApproved: true })).rejects.toThrow("The candidate changed to c6f3e2d1bb");

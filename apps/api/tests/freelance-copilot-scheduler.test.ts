@@ -114,13 +114,14 @@ describe("freelance copilot scheduler", () => {
     const notice = vi.fn();
     const service = createFreelanceCopilotService({ repository, crypto, mailboxes: { open: async () => { throw new Error("no mailbox"); } }, now: clock, notice });
     const dana = pane("pane:flblock01");
-    const hunt = async (outcome: "done" | "skipped") => {
+    const hunt = async (outcome: "done" | "skipped" | "empty") => {
       at += 21 * 60_000;
       if (!(await service.queueHunt(owner, dana))) return false;
       await service.startRun(owner, dana.id);
       const next = await service.nextItem(owner, dana, { waitMs: 0 });
       if (next.done || !("item" in next)) throw new Error("the hunt was not handed out");
-      await service.reportItem(owner, dana, { eventId: next.item.id, outcome, summary: outcome === "done" ? "Applied to 2 jobs" : "No application. Upwork: Connects 0 (10 needed, not buying)" });
+      if (outcome === "done") await service.addLead(owner, dana, { channel: "UPWORK", url: null, externalId: `job-${at}`, title: "React dashboard fix", budget: null, status: "QUALIFIED", facts: {}, client: null, description: null, score: 80, notes: null }, "AGENT");
+      await service.reportItem(owner, dana, { eventId: next.item.id, outcome: outcome === "empty" ? "done" : outcome, summary: outcome === "done" ? "Applied to 2 jobs" : "No application. Upwork: Connects 0 (10 needed, not buying)" });
       await service.stopRun(owner, dana.id);
       return true;
     };
@@ -139,6 +140,13 @@ describe("freelance copilot scheduler", () => {
     at += 3 * 60 * 60_000;
     expect(await hunt("skipped")).toBe(true);
     expect(notice).toHaveBeenCalledTimes(1);
+      // 1/12 stable: hunts closed "done" that found, drafted and sent nothing (Upwork Connects 0, 51 of 55 in a day) are a block too; one with a lead is not.
+    at += 3 * 60 * 60_000;
+    expect(await hunt("done")).toBe(true);
+    expect(await hunt("empty")).toBe(true);
+    expect(await hunt("empty")).toBe(true);
+    expect(await hunt("empty")).toBe(false);
+    expect(notice).toHaveBeenCalledTimes(2);
   });
 
   it("pairs every needs-you notification with the decision that resolves it, the client handoff first", () => {

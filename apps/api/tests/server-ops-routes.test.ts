@@ -22,7 +22,8 @@ async function build({ managedHere = true, busy = false, refuse = false } = {}) 
     run: async (file, args) => {
       calls.push([file, ...args].join(" "));
       if (args[0] === "show") return "ActiveState=inactive\nResult=success\nExecMainStartTimestamp=@1793934000\nExecMainExitTimestamp=@1793934060\n";
-      if (refuse && args[1] === "assert-restart-safe") throw Object.assign(new Error("exit 2"), { stderr: '{"ok":false,"code":"CLI_HOST_ACTIVE_SESSIONS","activeSessionCount":3}' });
+      // As the host control scripts do: active sessions refuse unless the guard was told to allow them.
+      if (refuse && args[1] === "assert-restart-safe" && !args.includes("--allow-active-sessions")) throw Object.assign(new Error("exit 2"), { stderr: '{"ok":false,"code":"CLI_HOST_ACTIVE_SESSIONS","activeSessionCount":3}' });
       return "";
     },
     cleanWorktrees: async (excludePaths) => ({ cleaned: [{ path: "/w/a", branch: "a", reason: "merged" }], preserved: excludePaths.map((path) => ({ path, branch: "b", reason: "open pane" })) })
@@ -73,5 +74,16 @@ describe("server operations (Nous Settings, nous_msg:5249d11d)", () => {
     const answer = await refused.call("POST", "/restart", { service: "pane-hosts" });
     expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it." });
     expect(refused.calls.some((line) => line.includes("systemctl restart"))).toBe(false);
+  });
+
+  it("holds the Browser Host restart while browser sessions run (1/12: it ran with --allow-active-sessions and would end a live handoff)", async () => {
+    const refused = await build({ refuse: true });
+    const answer = await refused.call("POST", "/restart", { service: "browser-host" });
+    expect(answer.json().error).toMatchObject({ code: "HOST_BUSY", message: "Not restarted: 3 sessions are running on it." });
+    expect(refused.calls.some((line) => line.includes("systemctl restart"))).toBe(false);
+    const idle = await build();
+    expect((await idle.call("POST", "/restart", { service: "browser-host" })).json()).toMatchObject({ status: "RESTARTED", service: "browser-host" });
+    expect(idle.calls).toContain("/usr/bin/sudo -n /usr/bin/systemctl restart space-browser-host.service");
+    expect(idle.calls.some((line) => line.includes("--allow-active-sessions"))).toBe(false);
   });
 });

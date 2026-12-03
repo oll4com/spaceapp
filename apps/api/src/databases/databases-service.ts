@@ -12,6 +12,7 @@ import type {
 import { encryptSecret, decryptSecret } from "./crypto.js";
 import { closeAdapterForConnection, getAdapterForConnection } from "./adapter-factory.js";
 import type { DatabaseAdapter } from "./types.js";
+import { resolveInsideRoot } from "../project-paths.js";
 
 
 let internalPool: pg.Pool | null = null;
@@ -51,6 +52,22 @@ export class DatabasesService {
   private isUserAdmin(user?: UserContext | null): boolean {
     const role = user?.role?.toUpperCase();
     return role === "ADMIN" || role === "OPERATOR";
+  }
+
+  /** Set from the API config at route registration; empty confines every USER path to nothing. */
+  projectsRoot = "";
+
+  // A USER may scan or open files only inside the projects root (else the app's own database file opened as SQLite).
+  private async confinePath(target: string | null | undefined, user?: UserContext | null): Promise<string | null> {
+    if (this.isUserAdmin(user)) return target ?? null;
+    return resolveInsideRoot(target ?? "", this.projectsRoot);
+  }
+
+  private async confineSqlite(conn: DatabaseConnection, user?: UserContext | null): Promise<DatabaseConnection> {
+    if (conn.engine !== "SQLITE") return conn;
+    const filename = await this.confinePath(conn.filename, user);
+    if (!filename) throw new Error("A SQLite file must be inside the projects folder.");
+    return { ...conn, filename };
   }
 
   private getInternalConnection(mode?: "user" | "admin"): DatabaseConnection {
@@ -324,7 +341,7 @@ export class DatabasesService {
   }
 
   async getAdapter(id: string, user?: UserContext | null, mode?: "user" | "admin"): Promise<DatabaseAdapter> {
-    const conn = await this.getConnection(id, user, mode);
+    const conn = await this.confineSqlite(await this.getConnection(id, user, mode), user);
 
     let decryptedPassword = "";
     if (!conn.isInternal) {
@@ -339,9 +356,10 @@ export class DatabasesService {
     return getAdapterForConnection(conn, decryptedPassword, internalUrl);
   }
 
-  async testNewConnection(input: CreateDatabaseConnectionInput): Promise<{ ok: boolean; version?: string; error?: string }> {
-    const dummyConn: DatabaseConnection = {
-      id: "test-probe",
+  async testNewConnection(input: CreateDatabaseConnectionInput, user?: UserContext | null): Promise<{ ok: boolean; version?: string; error?: string }> {
+    const dummyConn: DatabaseConnection = await this.confineSqlite({
+      // One id per probe: the adapter cache is keyed by id, so a shared id let two users' probes share one adapter.
+      id: `test-probe-${nanoid()}`,
       ownerUserId: "test",
       projectPath: input.projectPath,
       name: input.name,
@@ -357,7 +375,7 @@ export class DatabasesService {
       options: input.options || {},
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
-    };
+    }, user);
 
     const adapter = getAdapterForConnection(dummyConn, input.password);
     try {
@@ -368,15 +386,23 @@ export class DatabasesService {
     }
   }
 
-  async discoverDatabases(projectPath: string): Promise<DatabaseDiscoveryItem[]> {
+  async discoverDatabases(requestedPath: string, user?: UserContext | null): Promise<DatabaseDiscoveryItem[]> {
     const results: DatabaseDiscoveryItem[] = [];
-    if (!projectPath || !projectPath.startsWith("/")) return results;
+    if (!requestedPath || !requestedPath.startsWith("/")) return results;
+    const projectPath = await this.confinePath(requestedPath, user);
+    if (!projectPath) return results;
+    // Every child is confined again: a symlink inside the project may point outside the root.
+    const readInside = async (file: string) => {
+      const real = await this.confinePath(file, user);
+      if (!real) throw new Error("outside the projects folder");
+      return readFile(real, "utf8");
+    };
 
     try {
       // 1. Check .space/databases.json
       const spaceDbConfig = path.join(projectPath, ".space", "databases.json");
       try {
-        const raw = await readFile(spaceDbConfig, "utf8");
+        const raw = await readInside(spaceDbConfig);
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
           for (const item of parsed) {
@@ -402,7 +428,7 @@ export class DatabasesService {
       for (const envName of envFiles) {
         try {
           const envPath = path.join(projectPath, envName);
-          const content = await readFile(envPath, "utf8");
+          const content = await readInside(envPath);
           const lines = content.split("\n");
 
           for (const line of lines) {
@@ -453,7 +479,7 @@ export class DatabasesService {
       for (const composeName of composeFiles) {
         try {
           const composePath = path.join(projectPath, composeName);
-          const content = await readFile(composePath, "utf8");
+          const content = await readInside(composePath);
           if (content.includes("postgres") || content.includes("timescale")) {
             results.push({
               engine: "POSTGRES",
@@ -487,11 +513,15 @@ export class DatabasesService {
       const checkDirs = [projectPath, path.join(projectPath, "prisma"), path.join(projectPath, "data"), path.join(projectPath, "db")];
       for (const dir of checkDirs) {
         try {
-          const files = await readdir(dir);
+          const realDir = await this.confinePath(dir, user);
+          if (!realDir) continue;
+          const files = await readdir(realDir);
           for (const file of files) {
             if (file.endsWith(".sqlite") || file.endsWith(".sqlite3") || file.endsWith(".db")) {
               const fullPath = path.join(dir, file);
-              const st = await stat(fullPath);
+              const realFile = await this.confinePath(fullPath, user);
+              if (!realFile) continue;
+              const st = await stat(realFile);
               if (st.isFile() && st.size > 0) {
                 results.push({
                   engine: "SQLITE",

@@ -37,6 +37,8 @@ const store = PostgresSpaceStore.fromConnectionString(config.databaseUrl, {
 });
 const manager = createBrowserSessionManager({ store, config });
 const startedAt = new Date().toISOString();
+// Read once at start: a deploy moves HEAD under a running host, and /readyz must show the commit it actually runs.
+const buildCommit = readBrowserHostBuildCommit();
 const captureRecovery = await manager.recoverCaptureJobs?.();
 if (captureRecovery && (captureRecovery.failedSegments > 0 || captureRecovery.requeuedJobs.length > 0)) {
   process.stderr.write(`Browser Host capture recovery: ${JSON.stringify(captureRecovery)}\n`);
@@ -55,7 +57,7 @@ const handler: BrowserHostRequestHandler = {
     return {
       hostPid: process.pid,
       startedAt,
-      buildCommit: readBrowserHostBuildCommit(),
+      buildCommit,
       status: manager.status(),
       capacity: manager.capacity?.() ?? null,
       captureMetrics,

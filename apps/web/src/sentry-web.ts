@@ -35,12 +35,16 @@ export function privateReplayEnvelope(envelope: Envelope, allowed: boolean): Env
   return [headers, items] as Envelope;
 }
 
+export const REPLAY_IGNORED_INPUTS = "input, textarea, select";
+
 export function initializeWebSentry(config: Omit<SpaceSentryConfig, "service">) {
   let replay: ReturnType<typeof Sentry.replayIntegration> | undefined;
   const guard = createReplayGuard(() => { void replay?.stop(); });
   const enabled = initSpaceSentry((base) => {
     if (!replayForbidden()) replay = Sentry.replayIntegration({
       maskAllText: true, maskAllInputs: true, blockAllMedia: true, block: [SENTRY_PRIVATE_SURFACES],
+      // React keeps rrweb's hooked value setter on inputs mounted before stop(); a later set emitted and ran a 7.7 s DOM checkout (capture 30/11).
+      ignore: [REPLAY_IGNORED_INPUTS],
       useCompression: false, stickySession: false, networkCaptureBodies: false, networkDetailAllowUrls: [],
       beforeAddRecordingEvent: () => null, beforeErrorSampling: () => guard.allowed()
     });

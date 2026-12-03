@@ -1,7 +1,8 @@
-import { needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { BrowserControlActivity } from "./browser-control-activity.js";
 import { isBrowserPane } from "./pane-guards.js";
+import { vaultFencedTargets } from "./vault/fence-hooks.js";
 
 /**
  * Operator 2/11 13:15 BKK («το go to pane παει στο cli Και εκει δεν μπορώ να κανω τιποτα!! … πρεπει να με πηγαινει στο broswer στην σελιδα που
@@ -12,7 +13,7 @@ import { isBrowserPane } from "./pane-guards.js";
  * Operator 3/11 19:25 BKK (a phone-only update card on Cleo/Iris opened Alex/Bob's Google Calendar): only an exact tab or address crosses rooms;
  * a guess (the same site, a site the card names) stays with that CLI's browser and its room's.
  */
-export interface LiveBrowser { roomId: string; paneId: string; pages: readonly { pageId: string; url: string | null; isActive: boolean }[]; driverPaneId: string | null }
+export interface LiveBrowser { roomId: string; paneId: string; pages: readonly { pageId: string; url: string | null; isActive: boolean }[]; driverPaneId: string | null; sessionId?: string }
 /** `url`: the page's address the card keeps (`payload.pageUrl`), so a tab id that is gone still finds the page; `ownBrowser`: the card's own
  *  pane is a browser (third choice, after the tab and the address anywhere); `heldPaneId`: the browser that held a tab now gone (its address opens there). */
 export interface BrowserPageAsk { roomId: string; paneId: string; target?: string; text: string; url?: string; ownBrowser?: boolean; heldPaneId?: string }
@@ -79,7 +80,7 @@ export function pickBrowserPage(browsers: readonly LiveBrowser[], ask: BrowserPa
   return room ? { roomId: ask.roomId, paneId: room, target: `url:${url}` } : null;
 }
 
-type PageDeps = { store: Pick<SpaceStore, "getPane" | "getRoom" | "listPanes" | "listActivePaneBrowserSessions">;
+type PageDeps = { store: Pick<SpaceStore, "getPane" | "getRoom" | "listPanes" | "listActivePaneBrowserSessions"> & Partial<Pick<SpaceStore, "getActiveBrowserHandoffRequest">>;
   agents?: Pick<BrowserControlActivity, "agentFor">; log?: (error: unknown) => void };
 
 /** The owner's live browsers in every room, with their tabs. */
@@ -92,7 +93,7 @@ async function liveBrowsers(deps: PageDeps, owner: string): Promise<LiveBrowser[
   const browsers: LiveBrowser[] = [];
   for (const session of await deps.store.listActivePaneBrowserSessions()) {
     if (await ownerOf(session.roomId) !== owner) continue;
-    browsers.push({ roomId: session.roomId, paneId: session.paneId, driverPaneId: deps.agents?.agentFor(session.paneId)?.paneId ?? null,
+    browsers.push({ roomId: session.roomId, paneId: session.paneId, sessionId: session.sessionId, driverPaneId: deps.agents?.agentFor(session.paneId)?.paneId ?? null,
       pages: session.pages.map((page) => ({ pageId: page.pageId, url: page.url, isActive: page.isActive })) });
   }
   return browsers;
@@ -134,14 +135,41 @@ export function createNeedsYouBrowserPages(deps: PageDeps) {
 }
 
 /**
+ * Operator 30/11 00:06 (the AWS MFA tab in Cleo was Vault-fenced, so its address reads null): the tab a Vault fence or an open browser handoff holds
+ * in a browser near the pane (the one it drives first, then its room's); null when none. A fenced tab the session does not list still counts.
+ * shortcut: a fence lasts until its tab closes, so an older fenced tab near the pane also passes a code card for another site; match the fence's origin if that shows up.
+ */
+async function heldTabIn(deps: PageDeps, browsers: readonly LiveBrowser[], pane: { id: string; roomId: string }): Promise<NeedsYouBrowserPage | null> {
+  const near = browsers.filter((browser) => browser.paneId === pane.id || browser.driverPaneId === pane.id || browser.roomId === pane.roomId)
+    .sort((a, b) => Number(b.driverPaneId === pane.id || b.paneId === pane.id) - Number(a.driverPaneId === pane.id || a.paneId === pane.id));
+  for (const browser of near) {
+    const fenced = await vaultFencedTargets(deps.store, browser.paneId);
+    const handoff = browser.sessionId && deps.store.getActiveBrowserHandoffRequest
+      ? await Promise.resolve(deps.store.getActiveBrowserHandoffRequest(browser.sessionId)).catch(() => null) : null;
+    const pageId = browser.pages.find((page) => fenced.includes(page.pageId))?.pageId ?? fenced[0]
+      ?? (handoff ? (browser.pages.find((page) => page.isActive) ?? browser.pages[0])?.pageId : undefined);
+    if (pageId) return { roomId: browser.roomId, paneId: browser.paneId, target: `tab:${pageId}` };
+  }
+  return null;
+}
+export const createHeldTab = (deps: PageDeps) => async (owner: string, pane: { id: string; roomId: string }) => heldTabIn(deps, await liveBrowsers(deps, owner), pane);
+/** Where a card about a page should take the operator: a held tab near the pane, else the browser holding its page (pickBrowserPage); null when none. */
+export const createPageFor = (deps: PageDeps) => async (owner: string, ask: BrowserPageAsk): Promise<NeedsYouBrowserPage | null> => {
+  const browsers = await liveBrowsers(deps, owner);
+  return await heldTabIn(deps, browsers, { id: ask.paneId, roomId: ask.roomId }) ?? pickBrowserPage(browsers, ask, await roomBrowserIds(deps, ask.roomId));
+};
+
+/**
  * 16/11 REVIEW (nous_msg:33444df3: a Shopify SMS code card on Dino/Bob while no Shopify tab was open anywhere): whether a one-time code card's page
  * is open: the target's tab in any browser, else a tab at the target's site, or at a site the card's words name, in a browser near the pane
- * (its own, its room's, the one it drives).
+ * (its own, its room's, the one it drives). A tab a Vault fence or an open handoff holds near the pane counts too (heldTabIn).
  */
 export function createCodePageOpen(deps: PageDeps) {
   return async (owner: string, pane: { id: string; roomId: string }, target: string | undefined, text: string): Promise<boolean> => {
     const browsers = await liveBrowsers(deps, owner);
-    if (target?.startsWith("tab:")) return browsers.some((browser) => browser.pages.some((page) => page.pageId === target.slice(4)));
+    const held = await heldTabIn(deps, browsers, pane);
+    if (target?.startsWith("tab:")) return held?.target === target || browsers.some((browser) => browser.pages.some((page) => page.pageId === target.slice(4)));
+    if (held) return true;
     const site = target?.startsWith("url:") ? siteOf(target.slice(4)) : null;
     return browsers.some((browser) => (browser.paneId === pane.id || browser.roomId === pane.roomId || browser.driverPaneId === pane.id)
       && browser.pages.some((page) => { const at = siteOf(page.url); return Boolean(at && (site ? at === site : namesSite(text, at))); }));
@@ -165,6 +193,15 @@ export function createNeedsYouPlaces(deps: PageDeps & { notifications: { addPayl
     if (rebind) await deps.notifications.addPayload(card.ownerUserId, card.id, rebind).catch((error: unknown) => deps.log?.(error));
     return { page, place, url };
   };
+}
+
+/** Goal 7365014c (card c154350b closed unanswered 29/11): only a card that exists to send the operator to a page closes when the page is gone (a code
+ *  is typed there, a Go now-only card offers nothing else, 74a2b433); any other ask stays open. */
+export function needsYouPageOnly(card: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload">): boolean {
+  const ask = needsYouAsk(card);
+  return card.source === "BROWSER_HANDOFF" || /HANDOFF|SIGN_IN|LOGIN|CAPTCHA/i.test(card.kind) || ask.question === NEEDS_YOU_START_NOW
+    || Boolean((card.payload.ask as { code?: unknown } | undefined)?.code)
+    || (ask.options?.length === 1 && ask.options[0] === NEEDS_YOU_GO_NOW && !ask.answerKind);
 }
 
 /** The same search without the rebind, the owner's browsers read once for many cards: the Inbox's status line (inbox/ask-live.ts) reads, it never writes. */

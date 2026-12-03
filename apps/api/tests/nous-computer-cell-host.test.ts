@@ -2,7 +2,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, connect } from "node:net";
+import { createServer, connect, type AddressInfo } from "node:net";
+const createTcpServer = createServer;
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -46,7 +47,7 @@ describe("cell host", () => {
 
   it("gives the tap its address, closes the netns and starts the cell's proxy before the jailer", async () => {
     const all: string[] = [];
-    const host = createCellHost({ ...opts(), jailerPath: "jailer", hubSubnets: ["95.111.197.127/32"], egressBytesPerSecond: 12_500_000, run: async (cmd, args) => {
+    const host = createCellHost({ ...opts(), jailerPath: "jailer", hubSubnets: ["95.111.197.127/32"], egressBytesPerSecond: 12_500_000, egressMaxConnections: 256, egressNewHostsPerHour: 300, run: async (cmd, args) => {
       all.push([cmd, ...args].join(" "));
       if (cmd === "jailer") await mkdir(join(dir, "jail", "firecracker", id, "root", "run"), { recursive: true }).then(() => writeFile(join(dir, "jail", "firecracker", id, "root", "run", "firecracker.socket"), ""));
     } });
@@ -59,7 +60,7 @@ describe("cell host", () => {
     ]);
     expect(run[2]).toContain("172.16.0.1/30 dev tap0");
     expect(run[5]).toContain(`--netns ${ns} --listen 172.16.0.1:3128`);
-    expect(run[5]).toContain("--deny 95.111.197.127/32 --rate 12500000");
+    expect(run[5]).toContain("--deny 95.111.197.127/32 --rate 12500000 --max-conns 256 --new-hosts-per-hour 300");
     expect(run[6]).toMatch(/jailer/);
     expect(CELL_NETNS_RULESET).toMatch(/input .*policy drop.*tcp dport 3128 accept/);
     expect(CELL_NETNS_RULESET).toMatch(/forward .*policy drop/);
@@ -103,6 +104,12 @@ describe("cell host", () => {
     expect(existsSync(join(claims, "12345"))).toBe(false);
     expect(await readFile(join(dir, "cold", cid, "user.ext4"), "utf8")).toBe("user.ext4");
     expect(await readFile(join(claims, "12346"), "utf8")).toBe("someone-else");
+    // The cell's egress record goes with it to cold and comes back on download (the host keeps no copy meanwhile).
+    expect(await readFile(join(dir, "cold", cid, "egress.log.1.gz"), "utf8")).toBe("egress.log.1.gz");
+    await host.download(tenant, cid);
+    expect(await readFile(join(cdir, "egress.log"), "utf8")).toBe("egress.log");
+    expect(existsSync(join(dir, "cold", cid))).toBe(false);
+    await host.upload(tenant);
     // A crash between the exclusive claim and the uid file: destroy still frees it.
     await writeFile(join(claims, "12347"), cid);
     await host.destroy(tenant.tenantId, { hostId: null, objectKey: cid });
@@ -143,6 +150,18 @@ describe("cell host", () => {
     server.close();
     expect(seen).toEqual(["CONNECT 5252", '{"op":"ping"}', "CONNECT 5252", '{"op":"set-time","epochMs":1800000000000}']);
   });
+
+  it("opens a browser cell's CDP stream on vsock 5254, keeping bytes that came with the OK line", async () => {
+    const host = createCellHost({ ...opts(), run: async () => undefined });
+    const sock = join(dir, "jail", "firecracker", id, "root", "v.sock");
+    await mkdir(join(dir, "jail", "firecracker", id, "root"), { recursive: true });
+    const server = createServer((c) => c.once("data", (d) => c.write(String(d) === "CONNECT 5254\n" ? "OK 1073741825\nHTTP/1.1" : "no\n")));
+    await new Promise<void>((r) => server.listen(sock, r));
+    const stream = await host.cdp(cell.tenantId);
+    expect(String(await new Promise((r) => stream.once("data", r).resume()))).toBe("HTTP/1.1");
+    stream.destroy();
+    server.close();
+  });
 });
 
 // The public export ships neither script (cells run only on the operator's hosts): there the two socket tests have nothing to start.
@@ -177,6 +196,23 @@ describe("space-vm-agent", () => {
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 4000 });
     } finally {
       proc.kill();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!existsSync(VM_AGENT))("forwards each host stream on the CDP port to the guest's local Chrome port (browser cell)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vm-agent-fwd-"));
+    const chrome = createTcpServer((c) => c.on("data", (d) => c.write(`chrome:${d}`)));
+    await new Promise<void>((r) => chrome.listen(0, "127.0.0.1", r));
+    const path = join(dir, "cdp.sock");
+    const proc = spawn("python3", ["-I", "-B", VM_AGENT, "--unix", join(dir, "a.sock"), "--relay", "0", "--forward", `5254=127.0.0.1:${(chrome.address() as AddressInfo).port}`, "--forward-unix", path]);
+    try {
+      await new Promise((r) => proc.stdout.once("data", r));
+      const reply = (msg: string) => new Promise<string>((resolve) => { const c = connect(path, () => c.write(msg)); c.once("data", (d) => (c.end(), resolve(String(d)))); });
+      expect(await Promise.all([reply("a"), reply("b")])).toEqual(["chrome:a", "chrome:b"]);
+    } finally {
+      proc.kill();
+      chrome.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -218,5 +254,35 @@ print(round(time.monotonic() - t, 2))`;
     const took = Number(execFileSync("python3", ["-I", "-B", "-c", code, CELL_PROXY], { encoding: "utf8" }));
     expect(took).toBeGreaterThan(0.9);
     expect(took).toBeLessThan(1.6);
+  });
+
+  it.skipIf(!existsSync(CELL_PROXY))("refuses a new host past --new-hosts-per-hour (429, logged) but not a host seen this hour", async () => {
+    const log = join(await mkdtemp(join(tmpdir(), "cell-proxy-")), "egress.log");
+    const proc = spawn("python3", ["-I", "-B", CELL_PROXY, "--listen", "127.0.0.1:0", "--new-hosts-per-hour", "2", "--max-conns", "8", "--log", log]);
+    const port = Number((await new Promise<string>((r) => proc.stdout.once("data", (d) => r(String(d))))).split(" ")[1]);
+    const ask = (host: string) => new Promise<string>((resolve) => {
+      const c = connect(port, "127.0.0.1", () => c.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: x\r\n\r\n`));
+      let out = "";
+      c.on("data", (d) => (out += d)).on("close", () => resolve(out.split("\r\n")[0]!));
+    });
+    try {
+      expect(await ask("a.invalid")).toBe("HTTP/1.1 403 Forbidden"); // counted, then refused by the resolver
+      expect(await ask("B.invalid")).toBe("HTTP/1.1 403 Forbidden");
+      expect(await ask("c.invalid")).toBe("HTTP/1.1 429 Too Many Requests");
+      expect(await ask("b.invalid")).toBe("HTTP/1.1 403 Forbidden");
+      const lines = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+      expect(lines.map((l) => l.status)).toEqual([403, 403, 429, 403]);
+    } finally {
+      proc.kill();
+    }
+  });
+
+  it.skipIf(!existsSync(CELL_PROXY))("--max-conns counts open connections and frees each on close", () => {
+    const code = `import importlib.util, sys
+spec = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
+l = p.Limits(2, 0); r = [l.enter(), l.enter(), l.enter()]; l.leave(); r.append(l.enter())
+h = p.Limits(0, 1); r += [h.host_ok("a", 0), h.host_ok("b", 10), h.host_ok("A", 20), h.host_ok("b", 3700)]
+print(r)`;
+    expect(execFileSync("python3", ["-I", "-B", "-c", code, CELL_PROXY], { encoding: "utf8" }).trim()).toBe("[True, True, False, True, True, False, True, True]");
   });
 });

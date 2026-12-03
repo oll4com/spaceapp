@@ -524,7 +524,8 @@ export function freelanceUrlMatchesChannel(raw: string, channelId: FreelanceChan
 /** A messenger named as the thing to build (a bot, its API, an integration), not as a way to talk. */
 const MESSENGER_PRODUCT = String.raw`(?![\s-]+(?:business\s+|cloud\s+)?(?:bots?|chat\s?bots?|apis?|integrations?|mini[\s-]?apps?|webhooks?|automation)\b)`;
 const OFF_PLATFORM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  { id: "email-address", pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
+  // (?<!…): tried from the start of a run of address characters only, so a long run without "@" is linear.
+  { id: "email-address", pattern: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
   { id: "phone-number", pattern: /(?:\+|\b00)\d[\d\s().-]{7,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/ },
   // "Telegram bot" or "WhatsApp API" is product wording (operator 14/11: such jobs get proposals); "on Telegram", a handle or a t.me link is contact.
   { id: "messenger", pattern: new RegExp(`\\b(?:telegram|whats\\s?app|skype|discord|wechat|viber)\\b${MESSENGER_PRODUCT}`, "i") },
@@ -533,7 +534,8 @@ const OFF_PLATFORM_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
   { id: "off-platform-payment", pattern: /\b(?:pay(?:ment)?\s+(?:me\s+)?(?:directly|outside|off[- ]platform)|paypal|western union|wire (?:me|it) directly)\b/i }
 ];
 // A link with a scheme or www, or a bare domain on a common TLD (lowercase TLD, so "ASP.NET" is not one; "Node.js" is no TLD here).
-const FREELANCE_LINK = /(?:https?:\/\/|\bwww\.)[^\s)<>"']+|\b(?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|dev|app|ai|co|me|gr|th|uk|de|eu|us|xyz|info|biz|link|site|page|sh|so|gg|ly|to|tv|cc|tech|online|store|pro)\b(?![A-Za-z0-9-])[^\s)<>"']*/g;
+// Labels bounded at DNS's 63 chars and 127 labels: unbounded, a long dotted or hyphenated run took seconds (CodeQL polynomial-redos).
+const FREELANCE_LINK = /(?:https?:\/\/|\bwww\.)[^\s)<>"']+|\b(?:[A-Za-z0-9-]{1,63}\.){1,127}(?:com|net|org|io|dev|app|ai|co|me|gr|th|uk|de|eu|us|xyz|info|biz|link|site|page|sh|so|gg|ly|to|tv|cc|tech|online|store|pro)\b(?![A-Za-z0-9-])[^\s)<>"']*/g;
 /**
  * Operator rule 2026-11-26 (Upwork Policy Warning): no off-platform link or contact detail in any marketplace message, before
  * or after a contract and even when approved. Only the platform's own pages may be linked; a portfolio goes as a platform attachment.
@@ -541,7 +543,7 @@ const FREELANCE_LINK = /(?:https?:\/\/|\bwww\.)[^\s)<>"']+|\b(?:[A-Za-z0-9-]+\.)
 export function freelanceOffPlatformIssues(text: string, channel: FreelanceChannel): string[] {
   const issues = new Set(OFF_PLATFORM_RULES.filter((rule) => rule.pattern.test(text)).map((rule) => rule.id));
   for (const match of text.matchAll(FREELANCE_LINK)) {
-    const host = match[0].replace(/^https?:\/\//i, "").split(/[/:?#]/)[0]!.toLowerCase().replace(/\.+$/, "");
+    const host = match[0].replace(/^https?:\/\//i, "").split(/[/:?#]/)[0]!.toLowerCase().replace(/(?<!\.)\.+$/, ""); // (?<!\.): a long dot run not at the end is linear
     if (!FREELANCE_CHANNEL_HOSTS[channel].some((entry) => host === entry || host.endsWith(`.${entry}`))) issues.add("outside-link");
   }
   return [...issues];
@@ -581,7 +583,7 @@ export const freelanceMailboxInputSchema = freelanceMailboxConfigSchema.extend({
 export type FreelanceMailboxInput = z.infer<typeof freelanceMailboxInputSchema>;
 /** Which platform a mail comes from: its sender's domain (donotreply@upwork.com is Upwork). */
 export function freelanceChannelOfSender(from: string): FreelanceChannel | null {
-  const host = from.toLowerCase().split("@").pop()?.replace(/[>\s]+$/, "") ?? "";
+  const host = from.toLowerCase().split("@").pop()?.replace(/(?<![>\s])[>\s]+$/, "") ?? "";
   return FREELANCE_CHANNELS.find((id) => FREELANCE_CHANNEL_HOSTS[id].some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) ?? null;
 }
 

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { nousProgramGmailUrl, OPERATOR_UPDATE_KIND, operatorUpdateLinkSchema, type NousProgram, type OperatorUpdatePayload, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import type { NotificationService } from "../notifications/service.js";
-import { replyOverdue } from "./programs.js";
+import { offeredStep } from "./offered-step.js";
+import type { NousTurnItem } from "./turn-items.js";
 
 /**
  * Nous › Updates (operator 4/11 15:04 and 15:09 BKK, R73: «όταν υπάρχει έγκριση για οποιοδήποτε πρόγραμμα θέλω να μου έρχεται πλήρης αναφορά»):
@@ -26,10 +27,10 @@ export type OperatorUpdateArgs = z.infer<typeof operatorUpdateArgsSchema>;
 const LABELS = {
   en: { APPROVED: "Approved", REJECTED: "Rejected", AMOUNT: "New amount", what: "What it is", gives: "What it gives", use: "How we use it and what it needs",
     valid: "valid until", terms: "Conditions and commitments", account: "Account", project: "Project", applied: "Applied", decided: "Decided", why: "Why", next: "Next step",
-    benefits: "Benefits", mails: "Mails", page: "Program page", before: "Before", missing: "not written yet" },
+    benefits: "Benefits", mails: "Mails", page: "Program page", before: "Before", missing: "not written yet", offer: "with an offer" },
   el: { APPROVED: "Εγκρίθηκε", REJECTED: "Απορρίφθηκε", AMOUNT: "Νέο ποσό", what: "Τι είναι", gives: "Τι δίνει", use: "Πώς το χρησιμοποιούμε και τι χρειάζεται",
     valid: "ισχύει έως", terms: "Όροι και δεσμεύσεις", account: "Λογαριασμός", project: "Έργο", applied: "Αίτηση", decided: "Απόφαση", why: "Γιατί", next: "Επόμενο βήμα",
-    benefits: "Παροχές", mails: "Mails", page: "Σελίδα του προγράμματος", before: "Πριν", missing: "δεν έχει γραφτεί ακόμα" }
+    benefits: "Παροχές", mails: "Mails", page: "Σελίδα του προγράμματος", before: "Πριν", missing: "δεν έχει γραφτεί ακόμα", offer: "με πρόταση" }
 } as const;
 const day = (value: string | null) => value ? value.slice(0, 10) : null;
 const amountText = (program: NousProgram) => program.amount ? program.amount.text : null;
@@ -60,15 +61,17 @@ export function programUpdate(program: NousProgram, change: Change, language: Ui
     ...(program.mails.length ? [`${l.mails}:`, ...program.mails.map((mail) => `- ${day(mail.date)} ${mail.direction === "SENT" ? "→" : "←"} ${mail.direction === "SENT" ? mail.to.join(", ") : mail.from} · "${mail.subject}"`)] : []),
     `(${program.id})`
   ].join("\n");
-  const body = [gives || null, program.whatItIs].filter(Boolean).join(" · ") || name;
-  return { title: `${l[change]}: ${name}`, body: body.slice(0, 1_000), payload: { report, links, programId: program.id } satisfies OperatorUpdatePayload };
+  // Operator 2/12 (nous_msg:bf44f2bd, STACKIT): "Rejected" showed only the amount and hid the ISV call they offered; an offer leads title and body.
+  const offer = offeredStep(program.nextAction) ? program.nextAction : null;
+  const body = [offer ? `${l.next}: ${offer}` : null, gives || null, program.whatItIs].filter(Boolean).join(" · ") || name;
+  return { title: `${l[change]}${offer ? ` (${l.offer})` : ""}: ${name}`, body: body.slice(0, 1_000), payload: { report, links, programId: program.id } satisfies OperatorUpdatePayload };
 }
 
 export function createOperatorUpdates(deps: {
   notifications: Pick<NotificationService, "list" | "raise">;
   language(owner: string): Promise<UiLanguage>;
-  /** An inbox line that wakes Nous (service.notice). */
-  notice?(owner: string, key: string, line: string): Promise<void>;
+  /** An inbox line that wakes Nous (service.notice); `items` hold the turn until Nous acts on them. */
+  notice?(owner: string, key: string, line: string, items?: NousTurnItem[]): Promise<void>;
   now?: () => number;
 }) {
   const now = deps.now ?? Date.now;
@@ -90,6 +93,13 @@ export function createOperatorUpdates(deps: {
    * without its two use fields (saved all the same, operator 7/11) waits for them and asks Nous. Returns the report posted, if any.
    */
   async function programChanged(owner: string, before: NousProgram | null, after: NousProgram): Promise<string | null> {
+    // Operator 2/12 (STACKIT): a next step offered or left to the operator is Nous's to carry out or ask, whatever the status; one item per new nextAction.
+    const offer = after.nextAction !== before?.nextAction ? offeredStep(after.nextAction) : null;
+    if (offer) {
+      const line = `Program ${after.id} (${after.parent} › ${after.program}, ${after.status}) names a next step someone offered or left to the operator: "${after.nextAction}". `
+        + "Act on it now: take it up (a pane drafts the reply for the operator's review) or ask the operator with space_ask_operator naming the program id; never leave it as a note.";
+      await deps.notice?.(owner, `program-offer:${after.id.slice(0, 120)}`, line, [{ key: `program-offer:${after.id}`, kind: "WAIT", line, refs: [after.id], always: true }]);
+    }
     if (!DECIDED.has(after.status)) return null;
     const recent = Boolean(after.decidedAt) && Date.parse(after.decidedAt!) >= now() - OPERATOR_UPDATE_RECENT_MS;
     // A program first recorded already decided is news only when the decision is recent (or undated): the data panes also record history.
@@ -108,7 +118,7 @@ export function createOperatorUpdates(deps: {
   return {
     post,
     programChanged,
-    /** Space's start: recent decisions with no entry yet get theirs (or Nous is asked for the use fields first); programs past their reply date go to Nous. */
+    /** Space's start: recent decisions with no entry yet get theirs (or Nous is asked for the use fields first); due follow-ups are program-round.ts's. */
     async sweep(owner: string, programs: NousProgram[]): Promise<number> {
       const recent = programs.filter((program) => DECIDED.has(program.status) && program.decidedAt && Date.parse(program.decidedAt) >= now() - OPERATOR_UPDATE_RECENT_MS);
       const unreported: NousProgram[] = [];
@@ -117,13 +127,6 @@ export function createOperatorUpdates(deps: {
         unreported.push(program);
       }
       await askForUse(owner, unreported.filter(missingUse));
-      // 14/11 (12 startup programs past their reply date, GitHub SOSF's "follow up if no update by Nov 7" among them): nothing chased them.
-      const overdue = programs.filter((program) => replyOverdue(program, now()));
-      if (overdue.length) await deps.notice?.(owner, `program-reply-overdue:${overdue.map((program) => program.id).join(",").slice(0, 160)}`,
-        `${overdue.length} program${overdue.length === 1 ? " is" : "s are"} past the date ${overdue.length === 1 ? "it was" : "they were"} to answer by, with no decision: `
-        + `${overdue.map((program) => `${program.id} (${program.parent} › ${program.program}, by ${day(program.expectedReplyBy)})`).join(", ")}. Read each one's mail; `
-        + "with no answer, send the follow-up its page or notes call for and write the new expectedReplyBy with space_programs upsert; with an answer, write its decision "
-        + "and the mail as its source. A decision only with the mail or page that says it.");
       let posted = 0;
       for (const program of unreported.filter((entry) => !missingUse(entry))) if (await programChanged(owner, null, program)) posted += 1;
       return posted;

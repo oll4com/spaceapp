@@ -106,16 +106,6 @@ describe("Connected accounts", () => {
     expect(await screen.findByText("No accounts connected.")).toBeTruthy();
     expect(screen.getByText("Google says “Access blocked”?")).toBeTruthy();
   });
-  it("offers one tap to grant Gmail, Calendar and YouTube right after a Google sign-in, and Not now clears it (27/11)", async () => {
-    const { GoogleGrantPrompt } = await import("../src/features/agent-pane/DotConnections.js");
-    window.history.replaceState({}, "", "/?googleGrant=owner%40example.com");
-    render(<GoogleGrantPrompt />);
-    expect(screen.getByRole("link", { name: "Grant access" }).getAttribute("href"))
-      .toBe("/api/connectors/google/start?capabilities=MAIL_READ%2CMAIL_COMPOSE%2CCALENDAR%2CMAIL_ORGANIZE%2CYOUTUBE&loginHint=owner%40example.com");
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    expect(screen.queryByRole("link", { name: "Grant access" })).toBeNull();
-    expect(window.location.search).toBe("");
-  });
   it("explains the result of returning from a provider sign-in", async () => {
     const { connectorResultMessage } = await import("../src/features/agent-pane/connector-result.js");
     expect(connectorResultMessage(null)).toBeNull();

@@ -221,6 +221,12 @@ function registerOperations(app: FastifyInstance, service: MailCampaignsService,
     await deps.audit(request, "mail_campaigns.campaign.stop", id, {});
     return { campaign };
   });
+  route("delete", "campaigns/:id", async (who, request) => {
+    const { id } = parseQuery(campaignParams, request.params);
+    await service.remove(who.owner, id, who.person ? "the operator" : who.paneId ?? who.by);
+    await deps.audit(request, "mail_campaigns.campaign.delete", id, {});
+    return { deleted: id };
+  });
   // ---- the deliverability lab ----------------------------------------------------------------------------
   route("post", "campaigns/:id/lab", async (who, request) => service.runLab(who.owner, parseQuery(campaignParams, request.params).id));
   route("get", "campaigns/:id/lab", async (who, request) => service.labResults(who.owner, parseQuery(campaignParams, request.params).id));

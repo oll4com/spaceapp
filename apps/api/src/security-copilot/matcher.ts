@@ -1,4 +1,5 @@
 import { securityAdvisoryUrlAllowed, type SecurityAdvisory, type SecurityInventory, type SecurityPriority, type SecurityProduct, type SecuritySeverity } from "@space/contracts";
+import type { NucleiHit } from "./nuclei.js";
 
 // Security Copilot matching (plan clipboard:8ce8_URHW9Dk step 4): pure functions that turn an inventory and the public feeds
 // into finding records. Distro security metadata (dnf updateinfo, apt's security origin) is the truth for distro packages; NVD
@@ -223,6 +224,16 @@ export function exposureFindings(ip: string, vulns: string[], kev: Map<string, K
   return vulns.filter((id) => /^CVE-\d{4}-\d{4,8}$/.test(id)).map((id) => {
     const enriched = withKev(advisory({ id, sources: ["INTERNETDB"], title: `Seen from the internet on ${ip}: ${id}`, severity: "UNKNOWN", references: [`https://nvd.nist.gov/vuln/detail/${id}`] }), kev);
     return { advisoryId: id, advisory: enriched, package: `exposed:${ip}`, installedVersion: "", fixedVersion: null, priority: priorityOf(enriched) };
+  });
+}
+
+/** Nuclei hits on our own origins (nuclei.ts): one finding per template and origin, its title built here from the template id and origin. */
+export function webScanFindings(hits: NucleiHit[], kev: Map<string, KevEntry>): FindingDraft[] {
+  return hits.map((hit) => {
+    const id = hit.cves[0] ?? `NUCLEI:${hit.templateId}`;
+    const enriched = withKev(advisory({ id, aliases: [...hit.cves.slice(1), `NUCLEI:${hit.templateId}`].filter((alias) => alias !== id), sources: ["WEBSCAN"],
+      title: `Nuclei template ${hit.templateId} matched on ${hit.target}`, severity: hit.severity, references: hit.cves.map((cve) => `https://nvd.nist.gov/vuln/detail/${cve}`) }), kev);
+    return { advisoryId: id, advisory: enriched, package: `web:${new URL(hit.target).host}`, installedVersion: "", fixedVersion: null, priority: priorityOf(enriched) };
   });
 }
 

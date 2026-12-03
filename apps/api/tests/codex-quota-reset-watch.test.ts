@@ -27,5 +27,6 @@ describe("Codex quota reset watch", () => {
       ["user_admin", "SYSTEM", "CODEX_QUOTA_RESET", "ATTENTION", "b"]
     ]);
     expect(raised[1]!.body).toBe("b@example.com has quota again (5h 100% left, week no data).");
+    expect(raised.map((n) => n.dedupeKey)).toEqual(["codex-quota-reset:a", "codex-quota-reset:b"]);
   });
 });

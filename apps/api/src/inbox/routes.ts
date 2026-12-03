@@ -30,6 +30,11 @@ export interface InboxRoutesDeps {
   dismissDecision(owner: string, id: string): Promise<NousDecision | null>;
   /** ask-live.ts: the live state of the open hands cards among these notification ids. */
   askLive?(owner: string, refs: string[]): Promise<Map<string, InboxAskLive>>;
+  /**
+   * request-follow-up.ts (plan g4ym6_9tFv5J): FOLLOW_UP's prompt to Nous, tied to the Thread's request, which reopens; the Thread shows the prompt
+   * at once. Without it the verb is refused.
+   */
+  followUp?(request: FastifyRequest, owner: string, thread: InboxThread, events: InboxEvent[], input: { prompt: string; clientId?: string }): Promise<{ messageId: string; reopened: boolean }>;
   /** The operator's time zone: a date in the search is his day (UTC without it). */
   timeZone?(owner: string): Promise<string>;
 }
@@ -56,6 +61,20 @@ const waits = (record: SpaceNotification) => record.status === "OPEN" || record.
 const isDecision = (ref: string) => ref.startsWith("nous_decision:");
 const isRequest = (ref: string) => ref.startsWith("nous_msg:");
 const ALREADY = "Already answered.";
+
+/**
+ * The rows a Thread shows. A request a follow-up reopened (plan g4ym6_9tFv5J) is said by the follow-up's own row: the request's opener the
+ * requests sync appends again (it keeps the request open) would repeat the original request under the prompt (lab 2/12), so it is not shown.
+ */
+export function shownEvents(events: readonly InboxEvent[]): InboxEvent[] {
+  return events.filter((event, index) => {
+    if (event.type !== "REQUEST" || !event.ref) return true;
+    const before = events.slice(0, index);
+    const settled = before.findLastIndex((row) => row.ref === event.ref && (row.type === "CLOSED" || row.type === "ANSWER"));
+    if (settled < 0 || !before.some((row) => row.type === "REQUEST" && row.ref === event.ref)) return true;
+    return !before.slice(settled + 1).some((row) => row.type === "REQUEST" && row.ref !== event.ref);
+  });
+}
 
 export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps): void {
   const { routeOptions, repository, inbox } = deps;
@@ -131,7 +150,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
   app.get("/api/inbox/threads/:id", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     const { events, state, view: of } = await load(owner, await found(owner, String((request.params as { id?: unknown }).id ?? "")));
-    return { thread: (await withLive(owner, [of(state.openAsks)]))[0]!, events };
+    return { thread: (await withLive(owner, [of(state.openAsks)]))[0]!, events: shownEvents(events) };
   });
 
   /** One verb on one Thread; the refs it wrote to, to sync. */
@@ -200,11 +219,28 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const owner = await deps.owner(request);
     const thread = await found(owner, String((request.params as { id?: unknown }).id ?? ""));
     const input = deps.parseBody(inboxActInputSchema, request.body);
+    if (input.verb === "FOLLOW_UP") return followUp(request, owner, thread, input);
     const done = await act(request, owner, thread, input);
     await settle(owner, thread.id, done, input.verb === "DISMISS");
     const after = await repository.thread(owner, thread.id);
     return { ...await inbox.badge(owner), thread: after ? await view(owner, after) : null, display: done.display };
   });
+
+  /** One more prompt in a request's Thread: it goes to Nous as a follow-up of that request; what the Thread reported is seen. */
+  async function followUp(request: FastifyRequest, owner: string, thread: InboxThread, input: InboxActInput): Promise<InboxActResult> {
+    if (!deps.followUp) throw new SpaceConflictError("Follow-ups cannot be sent from here.");
+    if (!thread.refs.requestId) throw new SpaceConflictError("Only a request's thread takes a follow-up.");
+    const { events } = await load(owner, thread);
+    // He read the Done (and the updates) he writes under: they are acknowledged, so the reopened request is no longer a Done to see. First, so
+    // their closing rows come before his prompt (lab 2/12: acked after, "Nous · closed · Your request is done" read under the prompt as if it closed again).
+    for (const ref of new Set(events.filter((event) => SEEN.has(event.type) && event.ref && !isDecision(event.ref) && !isRequest(event.ref)).map((event) => event.ref!))) {
+      if (await ackIfWaiting(owner, ref, undefined, "followed up in the inbox")) await inbox.syncRef(owner, ref);
+    }
+    const sent = await deps.followUp(request, owner, thread, events, { prompt: input.prompt!, ...(input.clientId ? { clientId: input.clientId } : {}) });
+    await inbox.seenProgress(owner, thread.id);
+    const after = await repository.thread(owner, thread.id);
+    return { ...await inbox.badge(owner), thread: after ? await view(owner, after) : null, display: null, messageId: sent.messageId, reopened: sent.reopened };
+  }
 
   /** «Όλα Done» on a selection: what still waits for an answer is skipped, not closed. */
   app.post("/api/inbox/done-all", routeOptions, async (request) => {

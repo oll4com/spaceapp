@@ -223,6 +223,17 @@ describe("Space control",()=>{
   expect(c.controller.configure).not.toHaveBeenCalled();
   expect(promptNotReady).not.toHaveBeenCalled();
  });
+ it("an after-turn prompt waits behind a model change Nous still holds, never scheduled against the old model (30/11 Cleo/Oscar)",async()=>{
+  const c=fixture(),pane=c.panes[0]!;
+  let notReady:string|null="its composer is not drawn yet";
+  const holdPrompt=vi.fn(async()=>({id:"nous_held:one",waiting:2}));
+  const service=createSpaceControl({...c.options,promptNotReady:async()=>notReady,holdPrompt,resolveActor:async()=>actor});
+  const sent=await service.execute(actor,controlExecuteSchema.parse({roomId:c.room.id,requestId:"behind-model",actions:[{kind:"pane",operation:"prompt",target:{paneIds:[pane.id]},text:"Brief",when:"AFTER_TURN"}]}),true);
+  expect(sent.results[0]).toMatchObject({status:"PENDING",detail:"Held behind the pane's pending model change (2 waiting); it goes once the model is set."});
+  expect(holdPrompt).toHaveBeenCalledWith(expect.objectContaining({id:pane.id}),"Brief");
+  notReady=null;await service.tick();
+  expect(c.send).not.toHaveBeenCalled();
+ });
  it("an after-turn prompt waits for the pane's next empty prompt while its CLI still works, never typed now (31/10 Alex/Max)",async()=>{
   const c=fixture(),pane=c.panes[0]!;
   let notReady:string|null="its CLI is working";
@@ -459,6 +470,17 @@ describe("Space control",()=>{
   c.controller.inspect.mockImplementation(async(p:Pane,freshness?:{fresh?:boolean})=>({paneId:p.id,title:p.title,runtimeId:"cli:gemini",sessionId:"session:one",state:started&&freshness?.fresh?"IDLE":"UNKNOWN",nativeTaskRef:null,modelId:null,nativeMode:null,checkedAt:new Date().toISOString(),tasks:[]}) as never);
   const result=await c.execute([{kind:"pane",operation:"start",target:{paneIds:[c.panes[0]!.id]}}]);
   expect(result.status).toBe("COMPLETED");expect(c.controller.start).toHaveBeenCalledOnce();
+ });
+ it("a model change to a pane whose CLI never started starts it, so the held retry can land (30/11 Dino/Finn idle 1.5 h)",async()=>{
+  const c=fixture(),pane=c.panes[0]!;
+  c.controller.inspect.mockImplementation(async(p:Pane)=>({paneId:p.id,title:p.title,runtimeId:"cli:codex",sessionId:null,state:"UNKNOWN",nativeTaskRef:null,modelId:null,nativeMode:null,checkedAt:new Date().toISOString(),tasks:[]}) as never);
+  const change=[{kind:"configure",target:{paneIds:[pane.id]},modelId:"gpt-6-astra",when:"AFTER_TURN"}];
+  const first=await c.execute(change,"request:no-cli");
+  expect(JSON.stringify(first)).toContain("Native state is unknown");expect(c.controller.start).toHaveBeenCalledOnce();
+  // A CLI already starting (active session) is left alone: no second launch.
+  c.store.createPaneCliSession({paneId:pane.id,roomId:c.room.id,runtimeId:"cli:codex",providerId:"codex",agentId:"codex",modelId:"test",reasoningEffort:"low",launchMode:"FRESH",cwd:"/tmp",codexThreadId:null,status:"IDLE"});
+  await c.execute(change,"request:starting");
+  expect(c.controller.start).toHaveBeenCalledOnce();
  });
  it("a start after the CLI exited is a new session, not an unconfirmed resume; a resume still needs the prior native task (EXT-G-6)",async()=>{
   // 2/11 dev: a Gemini pane's start after /quit answered UNKNOWN "The original native task has not been confirmed after resume."

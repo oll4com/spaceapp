@@ -89,3 +89,15 @@ describe("reading every mail before approving", () => {
     expect((await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 1, perDay: 90, maxHardBounces: 0 + 1 } })).pacing.maxHardBounces).toBe(1);
   });
 });
+
+describe("deleting a campaign (operator 29/11: test campaigns go for good)", () => {
+  it("refuses one that can still send, deletes a stopped one and keeps who it was sent to unsuppressed", async () => {
+    const { service, owner, campaign } = await setup();
+    await service.submit(owner, campaign.id);
+    await expect(service.remove(owner, campaign.id, "t")).rejects.toThrow(/IN_REVIEW: stop it first/);
+    await service.stop(owner, campaign.id, "t");
+    await service.remove(owner, campaign.id, "t");
+    await expect(service.campaign(owner, campaign.id)).rejects.toThrow(/not found/i);
+    await expect(service.remove(owner, campaign.id, "t")).rejects.toThrow(/not found/i);
+  });
+});

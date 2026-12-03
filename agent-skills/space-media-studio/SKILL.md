@@ -66,7 +66,7 @@ page could not show, and `blockedWrites` (writes the capture browser stopped).
 | `--instance` | Opens | Session |
 |---|---|---|
 | `stable` | the operator's instance (`127.0.0.1:4911`) | broker; read-only scope for live rooms |
-| `dev` | http://127.0.0.1:4911:4940 (copy of stable's data) | broker, dev's own cookie |
+| `dev` | http://127.0.0.1:4940 (copy of stable's data) | broker, dev's own cookie |
 | `mock` | the public demo at https://spaceapp.dev/spaceappmock/ | none (local demo data) |
 
 - The `MEDIA_CAPTURE` scope ships with the broker in stable's deploy. Until the operator promotes it, the engine answers

@@ -8,10 +8,13 @@ type OwnerSettings = Pick<UserSettings, "dateTime" | "notifications"> | null | u
  * context (plan clipboard:ubQLgcTtQWA_): agents write times to the operator in their zone, never in UTC or Athens time.
  */
 export async function ownerClockLine(store: Pick<SpaceStore, "getUserSettings">, owner: string, now = new Date()): Promise<string> {
-  const timeZone = ownerWorkingTimeZone(await store.getUserSettings(owner));
+  const settings = await store.getUserSettings(owner);
+  const timeZone = ownerWorkingTimeZone(settings);
   const local = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }).format(now);
-  return `The operator's working time zone is ${timeZone}; their local time now is ${local}. Write every time to them in this zone.`;
+  const country = settings?.dateTime?.country;
+  const where = country ? `The operator is in ${new Intl.DisplayNames(["en"], { type: "region" }).of(country) ?? country} now (their phone's internet address); answer for that country. ` : "";
+  return `${where}The operator's working time zone is ${timeZone}; their local time now is ${local}. Write every time to them in this zone.`;
 }
 
 /** The operator's quiet hours now (plan clipboard:9XSwTPyxXP1W): their local time, whether it is their night, and when it ends. */

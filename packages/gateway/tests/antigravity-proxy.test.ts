@@ -5,7 +5,7 @@ import { InMemoryGatewayRepository } from "@space/db";
 import { AccountPool, type StoredCredentials } from "../src/accounts/account-pool.js";
 import { antigravityAccountActions, registerAntigravitySignInRoutes } from "../src/admin/antigravity-sign-in.js";
 import { createCredentialCipher } from "../src/credential-cipher.js";
-import { registerAntigravityProxyRoutes, type AntigravityProxyOptions } from "../src/providers/antigravity/antigravity-proxy.js";
+import { antigravityKeyTenant, registerAntigravityProxyRoutes, type AntigravityProxyOptions } from "../src/providers/antigravity/antigravity-proxy.js";
 import { antigravityModelRequiresPaidPlan, fetchQuotaSummary, parseQuotaSummary, quotaGroupForModel } from "../src/providers/antigravity/code-assist.js";
 import { parseAntigravityTokenFile } from "../src/providers/antigravity/oauth.js";
 import { CodeAssistStreamInspector, parseResetsIn } from "../src/providers/antigravity/stream.js";
@@ -244,6 +244,53 @@ describe("Antigravity proxy", () => {
     await logs.flush();
     expect(await repository.listRequestLogs({ limit: 5 })).toEqual([expect.objectContaining({ model: "gemini-3.1-flash-image", inputTokens: 9, outputTokens: 1290,
       status: "success" })]);
+  });
+
+  it("lets a Space Gateway key reach the pooled model calls only when its provider list names antigravity (Nous Cloud, 28/11)", async () => {
+    // Stand-in for the server's key check: the test header names the key's provider list ("" = an unrestricted key).
+    const helpers = { authenticate: async (request: import("fastify").FastifyRequest) => {
+      const listed = String(request.headers["x-test-providers"] ?? "");
+      request.gatewayApiKey = { id: "gw_key:box", allowedProviders: listed ? listed.split(",") : [], allowedModels: [], limits: [] } as unknown as NonNullable<typeof request.gatewayApiKey>;
+      return true;
+    } };
+    const { app, calls } = await setup(() => reply("SPACE_AGY_OK"), { tenant: antigravityKeyTenant(helpers) });
+    const call = (providers: string) => app.inject({ method: "POST", url: "/v1internal:streamGenerateContent?alt=sse",
+      headers: { authorization: "Bearer sk-sgw-box", "content-type": "application/json", "x-test-providers": providers }, payload: JSON.stringify(generate()) });
+    for (const providers of ["", "codex", "claude,codex"]) expect((await call(providers)).statusCode).toBe(403);
+    expect(calls).toHaveLength(0);
+    const allowed = await call("claude,antigravity");
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.body).toContain("SPACE_AGY_OK");
+    expect(calls[0]).toMatchObject({ token: "token-a", path: "/v1internal:streamGenerateContent?alt=sse", body: { project: "project-a", model: "gemini-3.8-flash-high" } });
+    expect(calls[0]!.headers["user-agent"]).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+$/);
+  });
+
+  it("holds a Space Gateway key to its limits on the pooled model calls and counts each call against them (REV1128-013)", async () => {
+    // A Nous Cloud box key: US$5 a day, no model list.
+    const limit = { limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, currentValue: 0, modelFilter: null, resetAt: "2999-01-01T00:00:00.000Z" };
+    const helpers = { authenticate: async (request: import("fastify").FastifyRequest) => {
+      request.gatewayApiKey = { id: "gw_key:box", allowedProviders: ["antigravity"], allowedModels: [], limits: [limit] } as unknown as NonNullable<typeof request.gatewayApiKey>;
+      return true;
+    } };
+    const settled: Array<{ keyId: string; inputTokens: number; outputTokens: number; costMicros: number; model: string | null }> = [];
+    const { app, calls } = await setup(() => reply("SPACE_AGY_OK"), { tenant: antigravityKeyTenant(helpers),
+      settleKeyUsage: async (keyId, usage) => { settled.push({ keyId, ...usage }); } });
+    const call = (model?: string) => app.inject({ method: "POST", url: "/v1internal:streamGenerateContent?alt=sse",
+      headers: { authorization: "Bearer sk-sgw-box", "content-type": "application/json" }, payload: JSON.stringify(generate(model)) });
+    expect((await call()).statusCode).toBe(200);
+    await vi.waitFor(() => expect(settled).toHaveLength(1));
+    // Gemini 3.8 Flash list prices in micro-dollars: 400 fresh + 800 cached input, 7 + 3 thinking output.
+    expect(settled[0]).toMatchObject({ keyId: "gw_key:box", inputTokens: 1200, outputTokens: 7, model: "gemini-3.8-flash-high",
+      costMicros: Math.round(400 * 0.75 + 800 * 0.075 + 10 * 3.75) });
+    // A model the gateway cannot price would never count against the cap: refused before any upstream call.
+    const unpriced = await call("claude-opus-5-5-high");
+    expect(unpriced.statusCode).toBe(400);
+    limit.currentValue = 5_000_000;
+    const over = await call();
+    expect(over.statusCode).toBe(429);
+    expect(over.json().error).toMatchObject({ code: 429, status: "RESOURCE_EXHAUSTED" });
+    expect(calls).toHaveLength(1);
+    expect(settled).toHaveLength(1);
   });
 
   it("sends model calls to the least-used account of the model's quota group with that account's project", async () => {

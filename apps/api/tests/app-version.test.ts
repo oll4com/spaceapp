@@ -8,6 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 import {
   compareSemver,
   createAppVersionReader,
+  managedBox,
   parseSemver,
   semverOffsetRecent
 } from "../src/app-version.js";
@@ -93,6 +94,17 @@ describe("createAppVersionReader", () => {
     const publicStatus = await createAppVersionReader({ appVersionEnv: "1.1.2", publicDistribution: true }).status();
     expect(publicStatus).toMatchObject({ updateAvailable: true, updateCommand: "npx --yes run-spaceapp@latest update" });
     expect((await createAppVersionReader({ appVersionEnv: "1.1.2" }).status()).updateCommand).toBeNull();
+  });
+
+  it("shows a Nous Cloud box no update and no command: its provisioner upgrades it (plan clipboard:wlUxcV7ZoUHe step 9)", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ tag_name: "v1.1.3" }) });
+    vi.stubGlobal("fetch", fetch);
+    const status = await createAppVersionReader({ appVersionEnv: "1.1.2", publicDistribution: true, managed: true }).status();
+    expect(status).toMatchObject({ appRelease: "v1.1.2", managed: true, updateAvailable: false, updateCommand: null, githubLatest: null, behindCount: 0 });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(managedBox({ nousCloudGatewayUrl: "https://box/api/nous-cloud/gateway/v1", nousCloudGatewayKeyFile: "/opt/spaceapp/secrets/nous-cloud-gateway.key" })).toBe(true);
+    expect(managedBox({ nousCloudGatewayUrl: "https://box/api/nous-cloud/gateway/v1", nousCloudGatewayKeyFile: null })).toBe(false);
+    expect(managedBox({})).toBe(false);
   });
 
   it("keeps updateAvailable false when no GitHub latest is reachable", async () => {

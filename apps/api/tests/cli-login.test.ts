@@ -556,7 +556,8 @@ describe("CLI login endpoint", () => {
       store,
       config,
       cliHostClient,
-      cliLoginTimeoutMs: 100,
+      // Past the attach even under suite load: a timeout during attach is undone by its RUNNING write (cli-terminal.ts attach, Warm-protected).
+      cliLoginTimeoutMs: 3_000,
       auth: {
         sessionSecret: "test-secret-with-enough-length",
         devLogin: true,
@@ -592,7 +593,7 @@ describe("CLI login endpoint", () => {
       status: "ERROR",
       statusReason: "CLI login timed out after 15 minutes. Retry login in this pane.",
       isActive: false
-    }));
+    }), { timeout: 10_000 });
     expect(terminate).toHaveBeenCalledTimes(1);
     expect(messages.slice(lifecycleStart).filter((message) => message.type === "status" || message.type === "error")).toEqual([
       expect.objectContaining({

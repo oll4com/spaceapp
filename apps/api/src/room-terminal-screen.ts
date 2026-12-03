@@ -435,16 +435,35 @@ function composerText(screen: string): string {
   return compactSpaces(composer.join("")).slice(1);
 }
 
+const FINGERPRINT_TAIL_CHARS = 800;
 /**
- * Identifies the question a CLI is showing: the last non-blank lines of the redacted screen.
+ * Identifies the question a CLI is showing: the last non-blank characters of the redacted screen.
  * An answer decided on one inspection is refused when the screen now shows another question.
  */
 export function roomPromptFingerprint(redactedScreen: string): string {
-  const lines = redactedScreen.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).slice(-20);
+  const lines = redactedScreen.split("\n").map(fingerprintLine).filter(Boolean);
   // 14/11 REVIEW item 5 (4 answers refused 13/11 at ~2 min): Claude's "will automatically block this request in 0:28" ticks every second, so the
   // same question never matched its own fingerprint; the countdown (wrapped or not) is not part of the question.
-  const question = lines.join("\n").replace(/(automatically \w+ this request\s+in\s+)\d+:\d{2}/gi, "$1-:--");
+  // nous_msg:1d430271 review: the bottom of the screen without whitespace, so the same question rewrapped at another width matches.
+  const question = lines.join("\n").replace(/(automatically \w+ this request\s+in\s+)\d+:\d{2}/gi, "$1-:--").replace(/\s+/g, "").slice(-FINGERPRINT_TAIL_CHARS);
   return createHash("sha256").update(question).digest("hex").slice(0, 16);
+}
+/**
+ * A screen line without what a CLI redraws while the question stays (operator nous_msg:1d430271, an idle OpenCode pane's approved
+ * answer refused as "prompt changed"): frames, bars and spinner glyphs, and only the status rows' own meters: "(… esc to interrupt)",
+ * "· 5.5s · 140.7 tok/s", "13,724 tokens", "7% used", "$0.12 spent", "97% context left", "13.7K (7%) ctrl+p" and an MCP row's state.
+ * The question's own words, numbers, times and option marks (●/○) stay, so two questions that differ there never match.
+ */
+function fingerprintLine(line: string): string {
+  return line
+    .replace(/[\u2500-\u259f\u2800-\u28ff✻✶✳✢✽✺✹✷·•⏺]/g, " ")
+    .replace(/\([^()]*\besc to interrupt\)/gi, "(esc to interrupt)")
+    .replace(/(?:(?:\d+h\s*)?(?:\d+m\s*)?\d+(?:\.\d+)?s\s+)?\d+(?:\.\d+)?\s*tok\/s\b/g, "# tok/s")
+    .replace(/(^|\s{2,})(?:\d[\d,.]*[kKmM]?\s+tokens|\d+%\s+used|\$\d[\d,.]*\s+spent)\s*$/, "$1#")
+    .replace(/\b\d+%\s+context left\b/g, "# context left")
+    .replace(/\d[\d,.]*[kKmM]?\s*\(\d+%\)(?=\s+ctrl\+p\b)/g, "#")
+    .replace(/(\s{2,})(?:Connected|Connecting|Disconnected|Disabled|Failed|Needs auth(?:entication)?)\s*$/, "$1~")
+    .replace(/\s+/g, " ").trim();
 }
 
 /** A permission or confirmation prompt (as opposed to a session or model picker). */

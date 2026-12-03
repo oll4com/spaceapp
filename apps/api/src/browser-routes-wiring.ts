@@ -1,13 +1,14 @@
-import type { Pane } from "@space/contracts";
+import { dirname, join } from "node:path";
+import type { JobApplyEvent, Pane } from "@space/contracts";
 import type { SpaceEventBus, SpaceStore } from "@space/runtime";
 import type { FastifyInstance } from "fastify";
 import { browserCensus, registerBrowserCensusRoutes } from "./browser-census-routes.js";
 import { browserAgentOf, type BrowserControlActivity } from "./browser-control-activity.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { pageHasTypedText } from "./browser-page-readout.js";
-import { idleRoomBrowser, operatorFirstBrowsers, scheduledPanes, startBrowserReaper, type ReleaseDeps } from "./browser-reaper.js";
+import { BROWSER_START_GRACE_MS, idleRoomBrowser, operatorFirstBrowsers, scheduledPanes, startBrowserReaper, type ReleaseDeps } from "./browser-reaper.js";
 import { registerCliBrowserBridgeRoutes } from "./cli-browser-bridge-routes.js";
-import { browserHandoffPendingReason, createCliBrowserCdpProxy } from "./cli-browser-cdp.js";
+import { browserHandoffPendingReason, createCliBrowserCdpProxy, createCliBrowserDocumentMarks } from "./cli-browser-cdp.js";
 import type { SpaceApiConfig } from "./config.js";
 import { registerInternalAgentActionRoutes } from "./internal-agent-action-routes.js";
 import { createNeedsYouPageWatch } from "./needs-you-page-watch.js";
@@ -62,7 +63,8 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     assertPaneCliRuntimeEnabled, cliAccountBalancer, cliPaneReopener, claudeDirectPins, resolveCliSessionAccountProfile, cliUserHosting, loadNativeCliModels } = deps;
   const vault = registerVault(app, { config, auth, store, browser: browserSessionManager, routeOptions: defaultRouteRateLimitOptions, overrides: options.vault, paneAccount: effectivePaneProfileId, crypto: connectorCrypto, controlActivity: browserControlActivity, keySaved: deps.vaultKeySaved, reconcileKeys: deps.vaultKeysReconcile,
     // The CDP proxy is made below; it is asked only per fill, long after start.
-    documentDirty: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirty(paneId, targetId, document), documentDirtiedBy: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirtiedBy(paneId, targetId, document) });
+    documentDirty: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirty(paneId, targetId, document), documentDirtiedBy: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirtiedBy(paneId, targetId, document),
+    openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs) });
   // Operator 5/11 14:47 BKK: unused browsers close by themselves, and an agent browser never refuses the operator's (browser-reaper.ts).
   // The CDP proxy is made below; these read it only per sweep or request, long after start.
   const census = () => browserCensus({ store, agentOf: (paneId) => browserAgentOf(store, browserControlActivity, paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0) });
@@ -89,6 +91,8 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
   });
 
+  const documentMarks = createCliBrowserDocumentMarks(process.env.SPACE_CDP_DOCUMENT_MARKS_FILE || join(dirname(config.browserSessionsProfileRoot), "cdp-document-marks", "marks.jsonl"));
+  if (!documentMarks.persistent) app.log.warn("Vault document marks live in memory only: their folder is not this process's own 0700 folder.");
   // CLI agents attach element-level automation to a pane browser through this proxy; operator control drops it.
   const cliBrowserCdpProxy = createCliBrowserCdpProxy({
     store,
@@ -98,6 +102,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     assertRuntimeEnabled: (runtimeId) => cliRuntimeVisibility.assertEnabled(runtimeId),
     vaultProtection: vault.protection,
     vaultFlowBrowser: browserSessionManager,
+    documentMarks,
     log: app.log,
     onConnected: (request, resolution) => {
       browserControlActivity.noteAgent(resolution.pane.id, resolution.claims.paneId);
@@ -130,6 +135,18 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     } } : {}),
     release });
   app.addHook("onClose", async () => reaper.stop());
+  // Score lever Idle open browsers 30/11: 35 of 55 reaps in 7 days were Job Copilots' own browsers left 15-40 min after a run ended; release it
+  // BROWSER_START_GRACE_MS after the end (a stopped run often starts again within the minute) unless a run is going again.
+  const stopJobRunEnds = eventBus.subscribe((event) => {
+    const ended = event.type === "JOB_APPLY_UPDATED" ? (event.payload as { event?: JobApplyEvent }).event : undefined;
+    if (!ended?.paneId || (ended.type !== "RUN_FINISHED" && ended.type !== "RUN_STOPPED")) return;
+    const { ownerUserId, paneId } = ended;
+    setTimeout(() => void (async () => {
+      if ((await jobApplyService.runView(ownerUserId, paneId)).status === "RUNNING") return;
+      await reaper.releaseOwn(paneId, Date.parse(ended.createdAt), "its Job Copilot run ended");
+    })().catch((error: unknown) => app.log.warn({ err: error, paneId }, "A Job Copilot browser could not be released.")), BROWSER_START_GRACE_MS).unref();
+  });
+  app.addHook("onClose", async () => stopJobRunEnds());
   paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
     config, readGeminiAccountProfileDetails, store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, cliBrowserCdpProxy,
     controlActivity: browserControlActivity, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations,

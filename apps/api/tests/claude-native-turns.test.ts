@@ -286,3 +286,13 @@ it("records the live Claude conversation on its task once a turn is written, so 
   await record(session, { nativeSessionId, tasks: turn });
   expect(getRevision.mock.calls.length).toBe(readsAfterRecord);
 });
+
+it("names the newest main-chain answer's whole request input as contextTokens, null after a compaction (scheduled-task /clear, 30/11)", () => {
+  const usage = (timestamp: string, cacheRead: number, extra: Record<string, unknown> = {}) => line({ type: "assistant", timestamp, ...extra,
+    message: { id: `msg-${timestamp}`, model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 2, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 1_000 } } });
+  const lines = [prompt("2026-10-10T06:50:00.000Z", "Read the mail signals."), usage("2026-10-10T06:50:05.000Z", 150_000),
+    usage("2026-10-10T06:50:06.000Z", 900_000, { isSidechain: true }), turnDuration("2026-10-10T06:50:07.000Z", 7_000)];
+  expect(claudeTaskTimeline(lines, false, observedAt).contextTokens).toBe(151_002);
+  expect(claudeTaskTimeline([...lines, line({ type: "system", subtype: "compact_boundary", timestamp: "2026-10-10T06:51:00.000Z" })], false, observedAt).contextTokens).toBeNull();
+  expect(claudeTaskTimeline([prompt("2026-10-10T06:50:00.000Z", "hi")], false, observedAt).contextTokens).toBeNull();
+});

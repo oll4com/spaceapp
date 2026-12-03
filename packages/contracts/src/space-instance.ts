@@ -76,6 +76,8 @@ export const instanceBackgroundJobs = [
   "memory-maintenance-notify",
   // Notifies the admins when Space Gateway (shared by stable and dev) has been down a minute; one instance announces it.
   "gateway-down-notify",
+  // Notifies the admins when the Nous Cloud rollout halts or rolls back (plan clipboard:wlUxcV7ZoUHe step 12); one instance announces it.
+  "nous-cloud-rollout-notify",
   // Token usage page: reads Claude Code transcripts through the sudo helper, which only stable has.
   "token-usage-claude",
   // Nous answers panes and copilots on its own from the monitor and the notifications; one instance acts for an owner.
@@ -84,6 +86,8 @@ export const instanceBackgroundJobs = [
   "appointment-reminders",
   // Nous's pane board: one cheap Claude summary run per changed batch of panes, in stable's worker only.
   "nous-pane-board",
+  // Nous › Contacts reads the owners' Gmail (metadata only) every minute; dev reads it only when its tab or tool asks.
+  "nous-contacts-sync",
   // Space Gateway's pace cap exempts the panes of open operator requests; one instance sends that list (dev shares the gateway).
   "gateway-priority-panes"
 ] as const;

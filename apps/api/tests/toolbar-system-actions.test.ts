@@ -188,6 +188,8 @@ async function setup(overrides: CreateAppOptions = {}) {
     codexLbSpeedDefaultsProvider: overrides.codexLbSpeedDefaultsProvider ?? (async () => speedDefaults),
     codexLbSpeedDefaultUpdater: speedDefaultUpdater
   });
+  // Boot here, not in the first inject: under suite load ready() took >1 s and ran out vi.waitFor's 1 s default (red on dev 29/11).
+  await app.ready();
   return { app, store, cliReaper, cliTerminator, kernelReclaimer, speedDefaultUpdater };
 }
 

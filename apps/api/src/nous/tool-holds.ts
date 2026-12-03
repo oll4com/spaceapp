@@ -16,7 +16,7 @@ export function historicalToolHold(name: string, error: string): boolean {
   if (/^Invalid arguments:|^No (?:open pane|room) named "/.test(error)) return true;
   if (SPACE_DATABASE_DOWN.test(error) && !/statement timeout|\b57014\b/i.test(error)) return true;
   // tools.ts's catch holds these for every tool (PANE_READY_GATE, NAMES_NEXT_CALL).
-  if (/question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:RUNNING|EXITED)\)|^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|^Only copilot panes \(/.test(error)) return true;
+  if (/question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)|^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|^Only copilot panes \(/.test(error)) return true;
   // Slice 15: the operator's control lease on a CLI pane (tools.ts OPERATOR_HOLDS_CONTROL).
   if (/^[^\n]*?Take control of this CLI pane before changing its active session\./.test(error)) return true;
   switch (name) {
@@ -125,6 +125,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     // 22/11: a non-domain site (21/11 02:22Z, the schema's ZodError) is answered with a note or the stored site whose domain holds it since 26da4a64a5/b618c3787c.
     case "space_site_signin_get": return /"message": "Use a public site domain or http\(s\) URL without credentials"/.test(error);
     case "space_request_done": return /^No such plan$/.test(error);
+    // Daily Nous errors 30/11 08:43Z (nous_msg:a01d668e): a reopen of a request that reads Done is a held gate since d04a7f3c04.
+    case "space_open_requests": return /^nous_msg:\S+ reads Done: notification:\S+ \(/.test(error);
     case "space_settle_decision": return / is not one of your decisions\.|: nothing to settle\b/.test(error);
     case "space_tool_result": return /^No (?:long answer of call|answer of) \S+ is kept/.test(error);
     case "space_resolve_notification": return /^No (?:open )?notification \S+/.test(error);
@@ -153,7 +155,7 @@ export function historicalToolHold(name: string, error: string): boolean {
       if (/ is not a decision a [\w ]+ copilot's \w+ takes: use |^An approved decision cannot decide a /.test(error)) return true;
       // 22/11 09:31Z: a call without checked is held as "Invalid arguments: checked: …" since 52eb9985b4, so this answer no longer occurs.
       if (/^checked is required: Ask last /.test(error)) return true;
-      if (/^The action approves no ticket\.|^The action's (?:room|pane) ".* (?:is not one of|is not in) |^replaces names \S+, which is not an open decision| approved this exact action at |^prediction\.answer .* Nothing asked\.$/.test(error)) return true;
+      if (/^The action approves no ticket\.|^The action's (?:room|pane) ".* (?:is not one of|is not in) |^replaces names \S+, which is not an open decision| approved this exact action at |^prediction\.answer .* Nothing asked\.$| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$/.test(error)) return true;
       // File refs use the same reader's boundary, missing-file and binary-text refusals as space_files_read.
       return historicalToolHold("space_files_read", error);
     // 18/11 (×5 EACCES on a pane's file in the own folder, now replaced through a copy; "exists" names mode replace or append): the answer names the next call.

@@ -63,20 +63,34 @@ export const readTicketStatus = async (ticketId: string, roots?: string[]): Prom
 /** R44-2: the ids a follow-up's note waits on; two open follow-ups never name the same one. R47-2: every copilot item a decision decides too. */
 // 2026-11-16 REVIEW (15/11: nous_msg:a6bd8d9a ×8 follow-ups, INBOX turn cost $0.61 → $1.02): an operator message and a plan too.
 const FOLLOWED_IDS = /\b(?:nous_decision|review|mailrev|mktpost|mcamp|mktcamp|flmsg|fllead|nous_msg|clipboard):[A-Za-z0-9_-]{6,80}/g;
+// 30/11 (request 7561fe8b: 24 follow-ups in 2 h): "request 7561fe8b", nous_msg:7561fe8b and its full id are one request, compared by requestKey.
+const REQUEST_WORDS = /\b[Rr]equests? ([0-9a-f]{8})(?![0-9A-Za-z_-])/g;
+const followedKey = (id: string) => id.startsWith("nous_msg:") ? requestKey(id) : id;
+const followedIds = (note: string) => new Set([...note.match(FOLLOWED_IDS) ?? [], ...[...note.matchAll(REQUEST_WORDS)].map((m) => `nous_msg:${m[1]}`)].map(followedKey));
 
 /** 17/11 REVIEW (16/11: chains rewritten ×22 on nous_msg:b3744e80, ×21, ×11): a note's dates, times and "Re-checked …" words, which a rewrite alone changes. */
 const NOTE_DATES = /(?:\b\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}(?::\d{2})?|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:today|tonight|tomorrow)\b)(?:\s*(?:UTC|BKK|Z)\b)?/gi;
 const RECHECKED = /\bre-?checked\b[^.;\n]*[.;]?/gi;
 export const noteCore = (note: string) => note.replace(RECHECKED, " ").replace(NOTE_DATES, " ").replace(/[\s,;:()\-–]+/g, " ").trim().toLowerCase();
+const ABOUT_PANE = /\(about [^()]+, pane:[\w-]+\)$/;
+// Such notes name requests by short id ("requests 1117b6c0, dee27dc5"); never part of a longer id, a ticket or a sha.
+const SHORT_ID = /(?<![0-9A-Za-z_:-])[0-9a-f]{8}(?![0-9A-Za-z_-])/g;
 /** The holds a dated wait may keep the push lines quiet on: an operator order or a date (deferralHold's labels). */
 const QUIET_HOLDS = new Set(["the operator's hands", "a real date"]);
 /**
  * 17/11 REVIEW (follow-up churn): the requests and plans (requestKey) an open time follow-up with a future dueAt holds on the operator or a date
- * named in its wait reason, and "utilization" when its note is about Utilization: the push lines leave them out until it fires.
+ * named in its wait reason, and "utilization" when its note is about Utilization: the push lines leave them out until it fires. Also the
+ * requests and plans an open pane or ticket follow-up names.
  */
 export function datedHolds(items: readonly NousFollowup[], at: number): Set<string> {
   const held = new Set<string>();
   for (const item of items) {
+    // Step log 30/11 (18 open requests were turn items 252 times, 227 left unmoved): one handed to a pane or waiting on a queue ticket is theirs until that follow-up fires. Never "utilization" (22/11).
+    // A time with room and pane is stored as TIME "(about <pane>, pane:…)" (tools.ts, 29/11): until it is due it waits on that pane like a PANE one.
+    if (item.status === "OPEN" && (item.trigger.kind !== "TIME" || (Date.parse(item.trigger.dueAt) > at && ABOUT_PANE.test(item.note)))) {
+      for (const id of [...item.note.match(REQUEST_IDS) ?? [], ...(item.note.match(SHORT_ID) ?? []).map((short) => `nous_msg:${short}`)]) held.add(requestKey(id));
+      continue;
+    }
     // 22/11 (operator nous_msg:0e499daa, load 15-36 % overnight): the note's own words (its re-check date, "operator", "approve") are no wait; the
     // trigger's dueAt is the time, and only a hold named in the "(wait reason: …)" the run-now gate kept counts, its plain dates stripped.
     const reason = item.note.match(WAIT_REASON_TAIL)?.[1]?.replace(NOTE_DATES, " ") ?? "";
@@ -155,19 +169,33 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
       // R44-2 (2/11: four follow-ups for one Temu approval): an open follow-up whose note names the same decision or review is that follow-up.
       // Token audit 21/11 (51 refusals in 3 days, nearly all on a nous_msg, each retried): one operator request sent to several panes waits on
       // each of them, so for a nous_msg only a wait of the same kind is that follow-up (a wake on another pane or a ticket is set at once).
-      const named = new Set(args.note.match(FOLLOWED_IDS) ?? []);
+      const named = followedIds(args.note);
       const samePane = (item: NousFollowup) => !!pane && item.trigger.kind === "PANE" && item.trigger.paneId === pane.paneId;
       const sameWait = (item: NousFollowup, id: string) => !id.startsWith("nous_msg:") || samePane(item)
         || (!pane && args.ticket === undefined && item.trigger.kind === "TIME");
       const same = named.size ? (await deps.repository.list(owner, 0)).find((item) => item.status === "OPEN"
-        && (item.note.match(FOLLOWED_IDS) ?? []).some((id) => named.has(id) && sameWait(item, id))) : undefined;
+        && [...followedIds(item.note)].some((id) => named.has(id) && sameWait(item, id))) : undefined;
       if (same && args.replaces === same.id) await deps.repository.close(owner, same.id, "CANCELLED", "Replaced by Nous");
       // The same pane again already wakes Nous: nothing to retry.
       else if (same && samePane(same)) return { ok: true, display: `${same.id} already waits on ${pane!.paneLabel}`, result: `Nothing added: ${same.id} already wakes you when ${pane!.paneLabel} finishes: ${lineOf(same)}` };
       else if (same) {
-        const id = (same.note.match(FOLLOWED_IDS) ?? []).find((each) => named.has(each))!;
+        const id = (same.note.match(FOLLOWED_IDS) ?? []).find((each) => named.has(followedKey(each))) ?? [...followedIds(same.note)].find((each) => named.has(each))!;
         return { ok: false, refused: true, display: `${same.id} already follows ${id}`, result: `${same.id} is already open on ${id}; nothing added. Keep it, or pass replaces: ${same.id} to set this one in its place: ${lineOf(same)}` };
       }
+      // 30/11: `replaces` cancelled the old one only when both notes named the same id, so a reworded replacement left both open.
+      const retire = async () => { if (replaced?.status === "OPEN" && replaced.id !== same?.id) await deps.repository.close(owner, replaced.id, "CANCELLED", "Replaced by Nous"); };
+      // R23-4 for tickets, 30/11 for panes (48 of 214 pane follow-ups in 7 days set beside an open one on that pane, e.g. Cody ×3 at 03:16 29/11,
+      // each asking its own "save to memory"): a ticket or pane Nous already waits on keeps ONE follow-up; the note joins it.
+      const join = async (watching: NousFollowup | undefined, what: string) => {
+        if (!watching) return null;
+        const joined = watching.note.split("\n").map((line) => line.trim()).includes(args.note!.trim()) ? watching : await deps.repository.appendNote(owner, watching.id, args.note!.trim());
+        if (!joined) return null;
+        await retire();
+        return { ok: true, display: `Added to the follow-up on ${what}`, result: `${what[0]!.toUpperCase()}${what.slice(1)} already has a follow-up; `
+          + `${joined === watching ? "it already holds this note" : "this note joined it"}, one line ${describe(joined.trigger)}: ${lineOf(joined)}` };
+      };
+      const openOn = async (match: (trigger: NousFollowupTrigger) => boolean) => (await deps.repository.list(owner, 0))
+        .find((item) => item.status === "OPEN" && item.id !== args.replaces && match(item.trigger));
       // 1057 (13/11 REVIEW: deferrals that could have run): a time wait whose note names a merge-queue ticket still running fires when that
       // ticket ends instead. shortcut: tickets only; a wait on a pane's or plan's job named in the note still keeps its time.
       const namedTicket = args.ticket || pane ? undefined : args.note.match(TICKET_IN_WORDS)?.[0];
@@ -176,17 +204,15 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
       const moved = ticket && !args.ticket ? ` Its note names ticket ${ticket}, still ${namedStatus}: it fires when that ticket ends, not at the time given.` : "";
       let trigger: NousFollowupTrigger;
       if (ticket) {
-        // R23-4 (1/11 00:00 UTC: four follow-ups on one ticket each asked a promote): a ticket Nous already watches keeps ONE follow-up; the note joins it.
-        const watching = (await deps.repository.list(owner, 0)).find((item) => item.status === "OPEN" && item.trigger.kind === "TICKET" && item.trigger.ticketId === ticket);
-        if (watching) {
-          const notes = watching.note.split("\n").map((line) => line.trim());
-          const joined = notes.includes(args.note.trim()) ? watching : await deps.repository.appendNote(owner, watching.id, args.note.trim());
-          if (joined) return { ok: true, display: `Added to the follow-up on ticket ${ticket}`, result: `Ticket ${ticket} already has a follow-up; `
-            + `${joined === watching ? "it already holds this note" : "this note joined it"}, one line when the ticket ends: ${lineOf(joined)}${moved}` };
-        }
+        // R23-4 (1/11 00:00 UTC: four follow-ups on one ticket each asked a promote).
+        const joined = await join(await openOn((trigger) => trigger.kind === "TICKET" && trigger.ticketId === ticket), `ticket ${ticket}`);
+        if (joined) return { ...joined, result: `${joined.result}${moved}` };
         trigger = { kind: "TICKET", ticketId: ticket };
-      } else if (pane) trigger = { kind: "PANE", ...pane };
-      else {
+      } else if (pane) {
+        const joined = await join(await openOn((trigger) => trigger.kind === "PANE" && trigger.paneId === pane.paneId), pane.paneLabel);
+        if (joined) return joined;
+        trigger = { kind: "PANE", ...pane };
+      } else {
         const due = args.at !== undefined ? Date.parse(args.at) : now() + args.inMinutes! * 60_000;
         if (due <= now()) return fail("The time must be in the future.");
         // 15/11 REVIEW (nous_followup:51563d56 → e77e225f, "else re-arm 12 h" twice): a time wait held only by a reason that names no hold
@@ -202,6 +228,7 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
           + "(a date, the operator or a third party, a ticket, a reset), or give room and pane to be woken when that pane finishes. Nothing was set.");
         trigger = { kind: "TIME", dueAt: new Date(due).toISOString() };
       }
+      await retire();
       const added = await deps.repository.add({ ownerUserId: owner, note: args.note, trigger });
       const rearm = trigger.kind === "PANE" && POST_REBOOT.test(args.note) ? ` If ${trigger.paneLabel} closes at the reboot, the server arms this check itself `
         + `${POST_REBOOT_DELAY_MS / 60_000} min later; keep the plan step IN_PROGRESS until it reports.` : "";

@@ -1,0 +1,50 @@
+[
+  {
+    "at": "2026-12-02T20:03:23.747Z",
+    "name": "space_note",
+    "args": {
+      "key": "lessons-refs-files-private-nous",
+      "text": "Παρατήρηση Nous, όχι κανόνας του χειριστή. Αιτία: μη επαληθευμένη πρόσβαση σε αρχεία που αναφέρονται σε απόφαση. Στις 12/11 καταγράφηκαν 33 αποτυχίες με ιδιωτικές διαδρομές· η συμβουλή να γράφω στο active μέσω space_files_write ήταν λανθασμένη, επειδή το εργαλείο γράφει μόνο στον δικό μου φάκελο nous. Στον έλεγχο 3/12: γράφω με space_files_write μέσα στο nous, επαληθεύω το αποτέλεσμα και χρησιμοποιώ επιτρεπόμενη δημοσιευμένη αντιγραφή ή artifact όταν χρειάζεται ανάγνωση από τον χειριστή. Για αρχείο pane χρησιμοποιώ την πραγματική διαδρομή της αναφοράς και ζητώ προσβάσιμη αντιγραφή από τον ιδιοκτήτη αν η πρόσβαση αποτύχει. Δεν ξαναδοκιμάζω την ίδια απαγορευμένη διαδρομή ούτε γενικεύω ότι κάθε nous αρχείο είναι απρόσιτο. Τα σφάλματα /proc/self/fd/88 και /91 της 2/12 είναι ξεχωριστή τεχνική αιτία· χρειάζονται έλεγχο του writer πριν αποδοθούν σε permissions."
+    }
+  },
+  {
+    "at": "2026-12-02T20:03:30.549Z",
+    "name": "space_note",
+    "args": {
+      "key": "lessons-refs-files-private-nous",
+      "text": "Daily review observation 2026-12-03: the previous lesson recommended space_files_write into active/, but the current tool is limited to its own nous folder. That recommendation was technically inaccurate. The 2026-12-02 writer failures were ENOENT on /proc/self/fd/88/nvidia-referral-request.md and /proc/self/fd/91/anthropic-referral-request.md (2/24 calls); permissions have not been established as their cause. Working sequence: write within the tool's documented nous root, check its returned path, and reference the resulting readable file or published artifact. A pane-owned private file requires a readable copy by its owner. This observation changes no operator instruction or choice."
+    }
+  },
+  {
+    "at": "2026-12-02T20:03:35.514Z",
+    "name": "space_note",
+    "args": {
+      "key": "lessons-review-writer-enoent",
+      "text": "2026-12-03 REVIEW: 2/24 space_files_write calls failed on 2/12 with ENOENT for /proc/self/fd/88/nvidia-referral-request.md and /proc/self/fd/91/anthropic-referral-request.md. These failures prevented two drafts from being written. The paths name transient descriptors. Root cause is unverified; Andy's code review includes descriptor lifetime and parent-directory handling. Successful completion requires writing a file followed by reading the returned path. No operator preference is inferred."
+    }
+  },
+  {
+    "at": "2026-12-02T20:05:33.861Z",
+    "name": "space_send_to_pane",
+    "args": {
+      "room": "Bruno",
+      "panes": [
+        "Andy"
+      ],
+      "when": "now",
+      "text": "Continue your existing task 'Reduce Daily Nous errors' (goal nous_goal:e803a6631fd046bb88ae0eda); live Codex quota has recovered and your screen now confirms gpt-6-astra high. Daily review evidence and measured causes appended to /var/lib/spaceapp-user/agent-workspace/nous/upgrades/queue.md under ## 2026-12-03 REVIEW. Read that block; inspect only actual incidents after 2026-12-02 01:57Z, reuse existing fixes before adding code, coordinate owners. Prioritize reproducible files_write ENOENT x2 and sender capability failure x1. This review also found factual note writes held by memorySourceRequired: apps/api/src/nous/tools.ts:301-303,3143-3152 (protectedNote and needsSource), including a plain ENOENT observation; later concise lesson saved. Reproduce classification before any fix, preserve operator-sourced notes and all auth/Vault/approval gates. Review technically stale and duplicate lessons without deleting sourced instructions; queue lists remaining groups. Implement focused fixes with meaningful tests in your worktree and submit dev ticket, report exact evidence/tests/ticket. No changes to operator model choices or allowances."
+    }
+  },
+  {
+    "at": "2026-12-02T20:05:44.596Z",
+    "name": "space_send_to_pane",
+    "args": {
+      "room": "Bruno",
+      "panes": [
+        "Andy"
+      ],
+      "when": "now",
+      "text": "Continue your existing Daily Nous errors task, Plan ID clipboard:1NF6u6gcCwtj step 4, goal nous_goal:e803a6631fd046bb88ae0eda. Codex quota recovered; your screen confirms gpt-6-astra high. Same-task evidence update: read ## 2026-12-03 REVIEW at /var/lib/spaceapp-user/agent-workspace/nous/upgrades/queue.md. Prioritize actual incidents after 2026-12-02 01:57Z: files_write ENOENT x2, compose sender capability x1. Inspect current writer before diagnosing. Note guard source also read at apps/api/src/nous/tools.ts:301-303,3143-3152: factual ENOENT observations were held by needsSource, later concise lesson saved; investigate false positive while preserving sourced instructions/auth/Vault/approval gates. Review existing fixes before modifying, coordinate owners, focused meaningful tests and dev queue ticket. This is continuation of the task in your latest started report, not a new task."
+    }
+  }
+]

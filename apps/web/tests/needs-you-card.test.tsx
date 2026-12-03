@@ -73,6 +73,23 @@ describe("NeedsYouCard", () => {
     expect(screen.getAllByText(/Should the release wait/)).toHaveLength(1);
   });
 
+  it("operator 30/11 (nous_msg:81dbd065): a typed ask with fields is one box per value, closed or open, sent as {label: value}", async () => {
+    const boxes = card({ source: "NOUS", title: "Weight loss plan", body: "Starting weight, height, age",
+      payload: { paneMode: "TERMINAL", ask: { question: "Starting weight, height, age", answerKind: "text",
+        fields: [{ label: "Weight (kg)", type: "number" }, { label: "Height (cm)", type: "number" }, { label: "Age", type: "number" }], answer: { kind: "NOUS" } } } });
+    render(<NeedsYouCard variant="peek" item={boxes} />);
+    expect(screen.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Weight (kg)"), { target: { value: "92" } });
+    fireEvent.change(screen.getByLabelText("Age"), { target: { value: "41" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(answers).toEqual([{ text: JSON.stringify({ "Weight (kg)": "92", Age: "41" }) }]));
+    cleanup();
+    render(<NeedsYouCard variant="row" item={boxes} open />);
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(3);
+    expect(screen.queryByRole("textbox", { name: "Your answer" })).toBeNull();
+  });
+
   it("operator 4/11 18:42 BKK: a card asking for a value leads with a text field and Send, closed or open, never focused by itself; every card takes his words", async () => {
     const value = card({ source: "NOUS", kind: "NEEDS_HANDS", title: "Hetzner claim", body: "Form A needs the applicant's phone.",
       payload: { paneMode: "TERMINAL", ask: { question: "Which phone goes on Form A as the applicant's phone?", answerKind: "text", answer: { kind: "NOUS" } } } });

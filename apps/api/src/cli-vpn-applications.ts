@@ -21,7 +21,10 @@ export function createCliVpnApplicationsReader(options: {
   config: SpaceApiConfig;
   store: SpaceStore;
   cliVpnSessionPidResolver: (sessions: readonly PaneCliSession[]) => Promise<Map<string, number>>;
-  inspectCliVpnStatus: (runtimes: Parameters<CliVpnBroker["inspectRuntimes"]>[0]) => ReturnType<CliVpnBroker["inspectRuntimes"]>;
+  inspectCliVpnStatus: (
+    runtimes: Parameters<CliVpnBroker["inspectRuntimes"]>[0],
+    options?: { lastSettled?: boolean }
+  ) => ReturnType<CliVpnBroker["inspectRuntimes"]>;
 }) {
   const { config, store, cliVpnSessionPidResolver, inspectCliVpnStatus } = options;
   function unavailableCliVpnConnection(error: unknown) {
@@ -42,7 +45,8 @@ export function createCliVpnApplicationsReader(options: {
     });
   }
 
-  async function readCliVpnApplications(settings: readonly CliRuntimeSetting[]): Promise<{
+  /** `lastSettled` only for GET status displays (CliVpnBrokerClient.inspectRuntimesCached); writes read as before. */
+  async function readCliVpnApplications(settings: readonly CliRuntimeSetting[], options?: { lastSettled?: boolean }): Promise<{
     connection: ReturnType<typeof unavailableCliVpnConnection> | undefined;
     applications: CliRuntimeVpnStatus[];
     egress: CliGlobalEgressStatus;
@@ -87,7 +91,7 @@ export function createCliVpnApplicationsReader(options: {
           const pid = pidBySessionId.get(session.sessionId);
           return pid ? [pid] : [];
         })
-      })));
+      })), options);
       const inspectionByRuntime = new Map(inspection.runtimes.map((item) => [item.runtimeId, item]));
       const selectedConnection = inspection.selectedRoute === "direct"
         ? inspection.profiles.greece
@@ -96,6 +100,8 @@ export function createCliVpnApplicationsReader(options: {
       const applications = sessionGroups.map(({ runtimeId, sessions }) => {
         const inspected = inspectionByRuntime.get(runtimeId);
         const isolatedPids = new Set(inspected?.isolatedPids ?? []);
+        // Only pids the broker saw outside the namespace: a last settled inspection never saw a session started after it.
+        const legacyPids = new Set(inspected?.legacyPids ?? []);
         const runningSessions = sessions.filter((session) => pidBySessionId.has(session.sessionId));
         const vpnEnabled = settingByRuntime.get(runtimeId)?.vpnEnabled === true;
         const vpnRequested = vpnEnabled && inspection.selectedRoute !== "direct";
@@ -107,7 +113,7 @@ export function createCliVpnApplicationsReader(options: {
             ? []
             : runningSessions.map((session) => session.sessionId);
         const restartRequiredSessionIds = vpnRequested && routeReady && runtimeUsesVpn
-          ? runningSessions.filter((session) => !isolatedPids.has(pidBySessionId.get(session.sessionId)!)).map((session) => session.sessionId)
+          ? runningSessions.filter((session) => legacyPids.has(pidBySessionId.get(session.sessionId)!)).map((session) => session.sessionId)
           : [];
         return cliRuntimeVpnStatusSchema.parse({
           runtimeId,
@@ -131,7 +137,7 @@ export function createCliVpnApplicationsReader(options: {
             appliedSessionIds: application.appliedSessionIds,
             restartRequiredSessionIds: application.restartRequiredSessionIds
           })),
-          checkedAt: nowIso()
+          checkedAt: inspection.checkedAt ?? nowIso()
         })
       };
     } catch (error) {

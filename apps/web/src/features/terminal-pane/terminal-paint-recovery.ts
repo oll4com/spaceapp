@@ -1,5 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 import { emitAppDiagnosticsPerformance } from "../../app-diagnostics/app-diagnostics-performance.js";
+import { getAppDiagnosticsClientState } from "../../app-diagnostics/app-diagnostics-bootstrap.js";
 import {
   edgeLeakShouldEmit,
   scanTerminalEdgeLeak
@@ -91,7 +92,8 @@ export function watchTerminalPaint(
     const bounds = host.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return;
     if (terminalPaintIsStale(terminal, host)) terminal.refresh(0, terminal.rows - 1);
-    recordEdgeLeak();
+    // The edge-leak scan is Debug evidence only: with Debug off, 16 scans after a warm reveal cost ~190+ ms of main thread.
+    if (getAppDiagnosticsClientState().status?.isEnabled) recordEdgeLeak();
   };
   const schedule = () => {
     if (timer !== null || !eligible()) return;

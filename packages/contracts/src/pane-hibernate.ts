@@ -16,5 +16,9 @@ export function paneHibernateMinutes(settings: { paneHibernate?: unknown } | nul
 
 /** The status reason a slept pane's last session keeps; the next message resumes a session whose reason starts with it. */
 export const PANE_HIBERNATED_REASON = "Sleeping: idle, stopped to save memory; the next message resumes this conversation.";
+// 29/11: a sleeping pane had no idle start, so Nous's closeout refused it as "unknown" (42 refusals in 3 days); the reason carries it.
+export const hibernatedReason = (idleSince: string) => `${PANE_HIBERNATED_REASON} Idle since ${idleSince}.`;
+export const hibernatedIdleSince = (session: { statusReason?: string | null } | null | undefined) =>
+  /^Sleeping:.* Idle since (\S+)\.$/.exec(session?.statusReason ?? "")?.[1] ?? null;
 export const isHibernatedSession = (session: { status: string; statusReason?: string | null } | null | undefined) =>
   session?.status === "EXITED" && Boolean(session.statusReason?.startsWith("Sleeping:"));

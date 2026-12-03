@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryGatewayRepository, type GatewayApiKeyRecord } from "@space/db";
 import { generateGatewayApiKey } from "../src/api-keys.js";
-import { applyRequestPolicy, assertModelAllowed, checkKeyLimits, PolicyRejection, trackKeyRequest, trackKeySettlement } from "../src/policy.js";
+import { applyRequestPolicy, assertModelAllowed, checkKeyLimits, PolicyRejection, requestProvider, trackKeyRequest, trackKeySettlement } from "../src/policy.js";
 import { createGatewayServer } from "../src/server.js";
 
 const nowIso = "2030-01-01T00:00:00.000Z";
@@ -49,6 +49,17 @@ describe("Space Gateway hardening (security addendum step 8)", () => {
     next();
   });
 
+  it("a REQUESTS limit counts settled and running requests (Nous Cloud admin Phase 2)", () => {
+    const requests = (currentValue: number) => keyWith({ id: `gw_key:${"e".repeat(32)}`, limits: [{ ...costCap(currentValue), limitType: "REQUESTS", maxValue: 3 }] });
+    expect(() => checkKeyLimits(requests(2), null, nowIso)).not.toThrow();
+    expect(() => checkKeyLimits(requests(3), null, nowIso)).toThrow(/requests daily limit exceeded/);
+    const running = trackKeyRequest(requests(0).id);
+    const current = trackKeyRequest(requests(0).id);
+    expect(() => checkKeyLimits(requests(1), null, nowIso)).not.toThrow();
+    expect(() => checkKeyLimits(requests(2), null, nowIso)).toThrow(PolicyRejection);
+    running(); current();
+  });
+
   it("limits how many requests one key starts per minute", async () => {
     const repository = new InMemoryGatewayRepository();
     const { plainKey, keyHash, keyPrefix } = generateGatewayApiKey();
@@ -64,5 +75,23 @@ describe("Space Gateway hardening (security addendum step 8)", () => {
     }
     expect(statuses).toEqual([503, 503, 429]);
     await server.app.close();
+  });
+});
+
+describe("requestProvider", () => {
+  it("names the pooled Antigravity model calls antigravity, so only a key listing it reaches them (Nous Cloud, 28/11)", () => {
+    expect(requestProvider("/v1internal:streamGenerateContent", false, false)).toBe("antigravity");
+    expect(requestProvider("/v1internal:generateContent", false, false)).toBe("antigravity");
+    expect(requestProvider("/v1internal:loadCodeAssist", false, false)).toBeNull();
+    expect(requestProvider("/v1/chat/completions", false, false)).toBe("codex");
+  });
+
+  it("maps /images/v1/generate to its image model's provider so scoped Nous Cloud keys can edit photos (30/11)", () => {
+    expect(requestProvider("/images/v1/generate", false, false, "gemini-3.1-flash-image")).toBe("antigravity");
+    expect(requestProvider("/images/v1/generate", false, false, "gemini-3-pro-image")).toBe("antigravity");
+    expect(requestProvider("/images/v1/generate", false, false, "gpt-image")).toBe("codex");
+    expect(requestProvider("/images/v1/generate", false, false, "gpt-image-2")).toBe("codex");
+    expect(requestProvider("/images/v1/generate", false, false, "unknown-model")).toBeNull();
+    expect(requestProvider("/images/v1/generate", false, false, null)).toBeNull();
   });
 });

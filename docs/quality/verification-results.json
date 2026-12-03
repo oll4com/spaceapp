@@ -9,7 +9,7 @@
     "estimationMethod": "Mean of the ten plan steps' progress recorded in PLAN clipboard:wxc6q7AaaMt6. Engineering judgement, not a test pass rate.",
     "estimateIsTestPassRate": false,
     "deployed": true,
-    "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4911:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
+    "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
     "independentReview": {
       "status": "Internal reviews of the public run-spaceapp 1.1.5 tree (oll4com/spaceapp 8a3e1f0, the release commit; npm next 1.1.5), each given the byte-for-byte source archive and the snapshot README with the neutral prompt of review-pack.md. Neither reviewer had network access for npm ci.",
       "reviews": [
@@ -221,7 +221,7 @@
       "estimationMethod": "Mean of the ten plan steps' progress recorded in PLAN clipboard:wxc6q7AaaMt6. Engineering judgement, not a test pass rate.",
       "estimateIsTestPassRate": false,
       "deployed": true,
-      "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4911:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
+      "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
       "independentReview": {
         "status": "Final reviews on dev bc484aa8c6 (2026-10-12), each given a Git clone of that commit and QUALITY_SNAPSHOT.json",
         "reviews": [
@@ -2653,7 +2653,7 @@
       "estimationMethod": "Mean of the ten plan steps' progress recorded in PLAN clipboard:wxc6q7AaaMt6. Engineering judgement, not a test pass rate.",
       "estimateIsTestPassRate": false,
       "deployed": true,
-      "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4911:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
+      "deployPath": "Merge queue only. Since 2026-10-12 every batch deploys to the dev instance (http://127.0.0.1:4940) after an isolated build and npm run test:deploy; stable changes only when the operator runs space-queue promote (docs/runbooks/stable-dev-instances.md)",
       "independentReview": {
         "status": "Preliminary reviews performed on live 521f81acee (2026-10-12); final reviews pending at the final SHA",
         "reviews": [

@@ -5,6 +5,7 @@
  * least RELATIVE_FLOOR of the best one (inclusive on purpose: the operator wants nothing relevant left out): a relevance threshold, not a count.
  */
 import { NOUS_PROMPT_MAX_CHARS, type NousMessage } from "@space/contracts";
+import { quoteNote, reactionLine } from "./reactions.js";
 
 const STOP = new Set(("the and for with that this from not are was were his him her you your have has had its but all any can will what when then than into "
   + "out who how why each one two only also more most very just been being does did done said says say instead never always before after their them they there "
@@ -175,6 +176,19 @@ export function withoutSaid(text: string, earlier: readonly string[]): string {
   }).join("\n\n").trim();
 }
 
+/**
+ * A box answer's text blocks (one per stretch of text between tool calls) without a block that a later block says again (box 3/12
+ * nous_msg:9bcdad2f: «Καλημέρα!…» written before a tool call and again after it): the later one stays. Whole blocks only, never paragraphs
+ * inside one (a list of like items stays); 80% of the larger block's words, numbers and short words too; a block with code always stays.
+ */
+export function withoutRepeats(blocks: readonly string[]): string[] {
+  const tokens = blocks.map((block) => new Set(block.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []));
+  return blocks.filter((block, index) => block.includes("```") || !tokens[index]!.size || !tokens.slice(index + 1).some((later) => {
+    const own = tokens[index]!;
+    return [...own].filter((word) => later.has(word)).length >= 0.8 * Math.max(own.size, later.size);
+  }));
+}
+
 /** The ids a text names: records (nous_msg:, pane:, clipboard:, notification:, task:, nous_goal:, …) and merge-queue tickets. */
 export const references = (text: string): string[] => text.match(/\b[a-z_]+:[A-Za-z0-9_-]{8,}|\bq-\d{8}-\d{6}-[a-z0-9]{2,12}/g) ?? [];
 
@@ -182,11 +196,14 @@ export const references = (text: string): string[] => text.match(/\b[a-z_]+:[A-Z
 export function historyLines(messages: readonly NousMessage[]): Array<{ id: string; at: string; text: string }> {
   return messages.flatMap((message) => {
     if (message.status === "RUNNING") return [];
-    const text = message.kind === "OPERATOR" ? `Operator: ${message.content}`
+    const answerFiles = message.kind === "ANSWER" && Array.isArray(message.meta?.attachmentIds) && message.meta.attachmentIds.length
+      ? `\n[Attachments sent with this reply: ${(message.meta.attachmentIds as string[]).join(", ")}]` : "";
+    const text = message.kind === "OPERATOR" ? `Operator${quoteNote(message)}: ${message.content}`
       : message.kind === "INBOX" ? `${message.meta?.standing ? "Standing orders (from Space, not the operator)" : "Inbox (room monitor and notifications, not the operator)"}:\n${message.content}`
         : message.kind === "DECISION" ? message.content
-          : message.kind === "ANSWER" && message.content.trim() ? `Nous: ${message.content}` : "";
-    return text ? [{ id: message.id, at: message.createdAt, text }] : [];
+          : message.kind === "ANSWER" && message.content.trim() ? `Nous: ${message.content}${answerFiles}` : "";
+    const reaction = reactionLine(message);
+    return [...(text ? [{ id: message.id, at: message.createdAt, text }] : []), ...(reaction ? [reaction] : [])];
   });
 }
 

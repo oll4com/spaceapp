@@ -50,10 +50,10 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 /** The public-address gate of web reads and network checks (a security refusal, never a failed check). */
 export const PUBLIC_ADDRESS_GATE = /private or local address|Private and local addresses|This address is not fetched|URLs with credentials|PTR takes a public IP address/;
 // Designed refusals, not mistakes: private or mode-700 files, the workspace boundary, and guards whose answer names the next call (nearest real paths, branches, the repo holding it) (R84).
-export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(/;
+export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$/;
 export const SECRET_OR_PRIVATE_GATE = /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace/;
 // Guards that keep an answer off a changed question or a running turn, and input off a CLI not ready or stopped, are no mistakes; the answer names the pane's state.
-export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:RUNNING|EXITED)\)/;
+export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)/;
 // The operator holds this CLI pane's control lease in a browser tab, so Space keeps Nous off it.
 export const OPERATOR_HOLDS_CONTROL = /^Take control of this CLI pane before changing its active session\./;
 // routes.ts linkOf: a name no linked SpaceApp has, or several share.
@@ -112,8 +112,11 @@ export const NOUS_CONVERSATION_PAGE_CHARS = 30_000;
 export const NOUS_NOTES_PAGE = 40;
 // Old facts were told as current, so the warning is said where the old fact is read.
 export const DATED_FACTS = "Each entry was true on its date: before you state a balance, credit, renewal, token, risk or pane state from an older one as current, check it on its real surface now, or give its date and say you did not re-check it.";
+export { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 // 14/11 (UpCloud's €5.000 wait, Hetzner's credit: told from older notes and reports): a note older than today carries it too.
 export const datedNotes = (notes: Array<{ updatedAt: string }>) => notes.some((note) => note.updatedAt.slice(0, 10) < new Date().toISOString().slice(0, 10)) ? `${DATED_FACTS}\n\n` : "";
+
+export { eachPaneModel } from "./set-pane-model-panes.js";
 
 type ZodIssue = z.ZodError["issues"][number];
 /** A union's refusal lists the issues of the branch nearest the input (fewest issues, the last on a tie), each with its full path, so the next call is right (R17-4). */
@@ -128,14 +131,96 @@ export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] =
 /** On a tool whose schema was not in the prompt, the one key the schema does not know fills the one missing required key, JSON text parsed (R84). */
 export function renamedArgs(schema: unknown, raw: Record<string, unknown>, issues: readonly ZodIssue[]): Record<string, unknown> | null {
   if (!(schema instanceof z.ZodObject)) return null;
+  const top = renamedKeys(schema, raw, issues.filter((issue) => issue.path.length === 1 && raw[issue.path[0] as string] === undefined).map((issue) => String(issue.path[0])));
+  // 3/12 (7 days: space_plan_update/space_goal_update waitsOn {reason} ×12, space_nous_outcome items {request, status, note} ×12): the same
+  // renames inside each nested object the schema refuses, read from the issues of the top-level result.
+  const named = (top ?? raw) as Record<string, unknown>;
+  const nested = schema.safeParse(named);
+  if (nested.success) return top;
+  const copy = structuredClone(named);
+  let changed = false;
+  const parents = new Map<string, Array<string | number>>();
+  for (const issue of nested.error.issues) {
+    const parent = issue.code === "unrecognized_keys" ? issue.path : issue.path.slice(0, -1);
+    if (parent.length) parents.set(parent.join("."), parent as Array<string | number>);
+  }
+  for (const parent of parents.values()) {
+    const at = parent.reduce<unknown>((value, key) => (value as Record<string | number, unknown> | undefined)?.[key], copy);
+    const sub = bare(parent.reduce<z.ZodType | undefined>((field, key) => fieldAt(field, key), schema));
+    if (!(sub instanceof z.ZodObject) || !at || typeof at !== "object" || Array.isArray(at)) continue;
+    const obj = at as Record<string, unknown>;
+    const missing = nested.error.issues.filter((issue) => issue.path.length === parent.length + 1 && issue.path.slice(0, -1).join(".") === parent.join(".") && obj[issue.path.at(-1) as string] === undefined).map((issue) => String(issue.path.at(-1)));
+    const fixed = renamedKeys(sub, obj, missing);
+    if (!fixed) continue;
+    for (const key of Object.keys(obj)) delete obj[key];
+    Object.assign(obj, fixed);
+    changed = true;
+  }
+  return changed ? copy : top;
+}
+
+/** One object's renames: the one stray fills the one missing key; otherwise each stray fills the one absent key it names (an optional one only when its value fits). */
+function renamedKeys(schema: z.ZodObject, raw: Record<string, unknown>, missing: readonly string[]): Record<string, unknown> | null {
   const shape = schema.shape as Record<string, z.ZodType>;
-  const missing = [...new Set(issues.filter((issue) => issue.path.length === 1 && raw[issue.path[0] as string] === undefined).map((issue) => String(issue.path[0])))];
-  const extra = Object.keys(raw).filter((key) => !(key in shape));
+  missing = [...new Set(missing)];
+  const extra = Object.keys(raw).filter((key) => !(key in shape) && raw[key] !== undefined);
   let named = raw;
   if (missing.length === 1 && extra.length === 1) { const { [extra[0]!]: value, ...rest } = raw; named = { ...rest, [missing[0]!]: jsonText(value) }; }
+  // 30/11 05:39-05:50Z space_set_pane_model {panes, model} ×4 lost both: with several strays, each fills the one missing key it names.
+  else for (const key of extra) {
+    const meant = Object.keys(shape).filter((want) => named[want] === undefined && namesArg(key, want)
+      && (missing.includes(want) || (typeof named[key] !== "boolean" && shape[want]!.safeParse(fitArg(shape[want]!, named[key])).success)));
+    if (meant.length === 1) { const { [key]: value, ...rest } = named; named = { ...rest, [meant[0]!]: jsonText(value) }; }
+  }
   // A value that does not fit its field is tried as JSON text, as its one item, or as a list of it.
   const fitted = Object.fromEntries(Object.entries(named).map(([key, value]) => [key, shape[key] ? fitArg(shape[key], value) : value]));
   return named !== raw || Object.keys(fitted).some((key) => fitted[key] !== raw[key]) ? fitted : null;
+}
+
+/** A field without its optional, nullable and default wrappers. */
+function bare(field: z.ZodType | undefined): z.ZodType | undefined {
+  while (field instanceof z.ZodOptional || field instanceof z.ZodNullable || field instanceof z.ZodDefault) field = field.unwrap() as z.ZodType;
+  return field;
+}
+
+/** The field at one step of an issue path. */
+function fieldAt(field: z.ZodType | undefined, key: string | number): z.ZodType | undefined {
+  field = bare(field);
+  if (typeof key === "number") return field instanceof z.ZodArray ? field.element as z.ZodType : undefined;
+  return field instanceof z.ZodObject ? (field.shape as Record<string, z.ZodType>)[key] : undefined;
+}
+
+// What a model calls "the words to type or say": a stray one of these names the one such argument the call left out.
+const TEXT_ARGS = new Set(["text", "answer", "message", "prompt", "input", "reply", "body", "content"]);
+const NAME_ENDINGS = new Set(["", "s", "id", "ids", "label", "ref", "token"]);
+const argStem = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
+// A name the model keeps giving for an argument no ending rule reaches (7 days to 29/11: space_nous_followup {minutes} ×12, each refused and retried;
+// 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}). Keys are argStem forms.
+const ARG_ALIASES: Record<string, string> = { minutes: "inMinutes", type: "kind", reason: "what", status: "outcome", how: "outcome", result: "outcome",
+  request: "summary", note: "summary", messageid: "id" };
+
+// REV1129-001: a bare prefix filled reason→reasoningEffort, siteAccountEmail→site, answerKind→answer; only these endings name the same argument.
+function namesArg(stray: string, key: string): boolean {
+  const stem = argStem(stray);
+  if (ARG_ALIASES[stem] === key) return true;
+  const [short, long] = [argStem(key), stem].sort((a, b) => a.length - b.length) as [string, string];
+  return (short.length >= 3 && long.startsWith(short) && NAME_ENDINGS.has(long.slice(short.length))) || (TEXT_ARGS.has(stem) && TEXT_ARGS.has(argStem(key)));
+}
+
+/**
+ * Daily Nous errors 28/11 19:10Z (space_answer_pane {text}; 22/11 space_files_read {artifact}): a call that parses but names one OPTIONAL
+ * argument wrongly loses it (zod drops unknown keys) and the handler finds nothing. The one stray key fills the one argument left out that
+ * it means by name (artifact for artifactId) or as the call's words (text for answer), when its value fits. Never a boolean: a flag is not guessed.
+ */
+export function renamedOptionalArg(schema: unknown, raw: Record<string, unknown>): Record<string, unknown> | null {
+  if (!(schema instanceof z.ZodObject)) return null;
+  const shape = schema.shape as Record<string, z.ZodType>;
+  const stray = Object.keys(raw).filter((key) => !(key in shape) && raw[key] !== undefined);
+  if (stray.length !== 1 || typeof raw[stray[0]!] === "boolean") return null;
+  const meant = Object.keys(shape).filter((key) => raw[key] === undefined && namesArg(stray[0]!, key) && shape[key]!.safeParse(fitArg(shape[key]!, raw[stray[0]!])).success);
+  if (meant.length !== 1) return null;
+  const { [stray[0]!]: value, ...rest } = raw;
+  return { ...rest, [meant[0]!]: fitArg(shape[meant[0]!]!, value) };
 }
 
 function jsonText(value: unknown): unknown {
@@ -197,8 +282,8 @@ export const operatorAsk = (item: Pick<SpaceNotification, "kind" | "source" | "d
   || Boolean((item.payload.ask as { code?: unknown } | undefined)?.code)
   || (item.source === "NOUS" && /^nous:(pane|plan|closed-pane):/.test(item.dedupeKey ?? ""));
 /** Null when Nous may close a Needs you item with a reason, else what makes it the operator's: a sign-in or code, pairing, a Vault change, payment or KYC, their own interview or test (nous_msg:6573b247). */
-const PAIRING_ASK = /\bpairing\b|\bpair (?:a |the |this |my |his )?(?:device|phone|app|browser)\b|σύζευξ/i;
-const VAULT_ASK = /\bvault\b/i;
+export const PAIRING_ASK = /\bpairing\b|\bpair (?:a |the |this |my |his )?(?:device|phone|app|browser)\b|σύζευξ/i;
+export const VAULT_ASK = /\bvault\b/i;
 const PAYMENT_ASK = /\b(?:pay(?:ment|ing)?|paid|invoice|billing|checkout|purchase|credit card|debit card|card details|bank transfer|wire transfer|top[- ]?up|kyc|identity verification|verify (?:your|my|his) identity|passport|id document)\b|πληρω|ταυτοποίησ/i;
 const OWN_TEST_ASK = /\binterview|\bassessment\b|\bexam\b|\b(?:coding|skills?|online|technical|take[- ]home|aptitude|personality) (?:test|challenge|quiz)\b|συνέντευξ/i;
 export const securityAsk = (item: Pick<SpaceNotification, "kind" | "source" | "title" | "body" | "payload">): string | null => {
@@ -246,9 +331,8 @@ export function effortSuffixed(modelId: string, models?: ReadonlyArray<{ id: str
     : (effort === "xhigh" || effort === "max" || effort === "ultra") && supported.includes("high") ? "high" : effort;
   return { modelId: found.id, reasoningEffort: mapped };
 }
-/** 2026-11-06 REVIEW: the pools a quota-reset wait may name, by tokens.ts' pool keys; a pool with this much of a window left has room. */
+/** 2026-11-06 REVIEW: the pools a quota-reset wait may name, by tokens.ts' pool keys (room is tokens.ts poolLocked). */
 export const QUOTA_POOLS: Array<[string, RegExp]> = [["claude", /\bclaude\b|\bopus\b|\bsonnet\b/i], ["codex", /\bcodex\b/i], ["gemini", /\bgemini\b|\bantigravity\b/i]];
-export const QUOTA_ROOM_PERCENT = 10;
 /** A wait on a provider's room that names no reset ("when Claude has room", "no provider room now", noRoomGuard's refusal). */
 export const ROOM_WAIT = /\bno (?:provider )?room\b|\bhas room\b|\bnoRoomGuard\b|\bwithout room\b|χωρίς (?:όριο|χώρο)/i;
 /** A freeze names a period work must not run and only the operator sets one; a freeze with no period (a UI freeze bug) passes. */
@@ -572,6 +656,35 @@ export function scopeLimitsLost(message: string, brief: string): string[] {
   });
   return [...after, ...before];
 }
+// Correction 28/11 2ea8dcda: «ο περιορισμός στο api» (e7eb5e7c) became "NO IO write caps on vm208 … every deploy" (dc7cfbe6b0); a brief may say all only when the operator did.
+const SCOPE_ALL_SAID = /\b(?:every\w*|all|any\w*|each)\b|(?<!\p{L})(?:παντου|οπουδηποτε|καθε|ολ(?:α|ες|ους|οι|ων|η|ο|ου|ης))(?!\p{L})/u;
+const SCOPE_WIDENED = /\b(?:everywhere|anywhere|across the board|(?:every|all(?: the)?|each) (?:hosts?|servers?|vms?|machines?|services?|units?|drop-?ins?|instances?|nodes?|places?|paths?|sites?|pages?|accounts?|repos?))\b|(?<!\p{L})(?:παντου|οπουδηποτε)(?!\p{L})/u;
+/** The brief's "everywhere"/"every host" when the operator's message names no such scope, or null. */
+export function scopeWidened(message: string, brief: string): string | null {
+  if (SCOPE_ALL_SAID.test(foldScope(message.split("[[Attachments")[0]!))) return null;
+  return foldScope(brief).match(SCOPE_WIDENED)?.[0].trim() ?? null;
+}
+/** The scope hold's title and text for a brief that drops the operator's limit or widens their order, or null. */
+export function scopeHoldText(message: string, brief: string): [string, string] | null {
+  const lost = scopeLimitsLost(message, brief);
+  const widened = lost.length ? null : scopeWidened(message, brief);
+  const again = (when: string) => `(a translation may follow) and send again; if ${when}, send it again unchanged (in this turn it passes). Nothing sent.`;
+  if (widened) return ["Held once: the brief widens the operator's order", `The brief says «${widened}»; the operator's message names no such scope. A widened brief `
+    + `made a pane act beyond the order (28/11 2ea8dcda: «ο περιορισμός στο api» became no IO caps on the whole host). Name the target in their words ${again("they meant all of it")}`];
+  return lost.length ? ["Held once: the brief leaves out the operator's limit", `The operator limited this order: ${lost.map((clause) => `«${clipText(clause, 120)}»`).join(", ")}. `
+    + `Briefs without the limit made panes act beyond the order (B2 off on every host for «μονο για το azure server»). Put the limit in the brief in their words ${again("it already says the same")}`] : null;
+}
+// Corrections 23/11 fa4290a8 (oll4.com's Google Partners) and 28/11 42da77ca (an Azure account): panes signed up under the operator's personal Google
+// because the brief named no address. A sign-up brief names the address it signs up with.
+const SIGN_UP = /\bsign(?:ing)?[ -]?up\b|\b(?:create|register|open)\b[^.\n]{0,30}\baccount\b|δημιουργ[^.\n]{0,30}λογαριασμ|(?<!\p{L})εγγραφ(?:η|ειτε|ου)(?!\p{L})/u;
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
+/** The hold's title and text for a brief that has a pane sign up with no address named, or null. */
+export function signUpIdentityHold(brief: string): [string, string] | null {
+  if (!SIGN_UP.test(foldScope(brief)) || EMAIL.test(brief)) return null;
+  return ["Held once: the sign-up names no address", "The brief has the pane sign up or create an account and names no address to use. Panes then used the operator's "
+    + "personal Google (23/11 fa4290a8 Google Partners for oll4.com, 28/11 42da77ca Azure, never asked). Name the address it signs up with: the company's mailbox "
+    + "for a company account, the operator's personal one only when they said so; and send again. If it creates no account, send it again unchanged (in this turn it passes). Nothing sent."];
+}
 // "Focus on step 3 until 14:00" is the pane's own work, not the operator's focus.
 const TIMED_FOCUS_WORD = /(?<![\p{L}_])focus(?![\p{L}_])(?! on (?!(?:the |το |στο )?(?:card|field|form|pane|page|checkout)))|εστιασ/u;
 const TIMED_FOCUS_NEGATED = /(?:^|\s)(?:δεν|μην|οχι|ουτε|not|never|no longer|instead of)(?=\s|$)/u;
@@ -587,11 +700,14 @@ const timedSentence = (word: RegExp) => (text: string): string | null => {
 export const timedFocusSentence = timedSentence(TIMED_FOCUS_WORD);
 /** Nous must not delay a promote without reason, e.g. by timing it after the operator's interviews (correction 87b8e25d). */
 // At most one promote an hour, so a sentence tying the next one to that hour is not a timed promote.
-const PROMOTE_HOURLY = /(?:μια|1|60) (?:ωρα|λεπτ)\p{L}* (?:μετα|απο) (?:το |τον |την )?(?:τελευται|προηγουμεν)|ανα ωρα|την ωρα|ωριαι|\b(?:an?|one|1) hour (?:after|since) the (?:last|previous)|\b60 min\p{L}* (?:after|since) the (?:last|previous)|\bper hour\b|\bhourly\b/u;
+const PROMOTE_HOURLY = /(?:μια|1|60) (?:ωρα|λεπτ)\p{L}* (?:μετα|απο) (?:το |τον |την )?(?:τελευται|προηγουμεν)|ανα ωρα|την ωρα|ωριαι|\b(?:an?|one|1) hour (?:after|since) the (?:last|previous)|\b60 min\p{L}* (?:after|since) the (?:last|previous)|\bper hour\b|\bhourly\b|\bone an hour\b/u;
+// Step log 30/11 06:58Z: «το προηγούμενο στο stable έγινε περίπου στις 06:50Z» says when a promote went, it sets none (a bare "στις 06:50" already passed).
+const PROMOTE_PAST = /(?<!\p{L})(?:εγινε|περασε|μπηκ(?:ε|αν)|βγηκε|ολοκληρωθηκε|went live|deployed|landed|ran)(?: \S+)? (?:γυρω|περιπου|around|about)(?!\p{L})/u;
 const timedPromote = timedSentence(/(?<![\p{L}_])promot/u);
 export const timedPromoteSentence = (text: string): string | null => {
   const sentence = timedPromote(text);
-  return sentence && PROMOTE_HOURLY.test(sentence.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()) ? null : sentence;
+  const plain = sentence?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase() ?? "";
+  return PROMOTE_HOURLY.test(plain) || PROMOTE_PAST.test(plain) ? null : sentence;
 };
 /** An error code a flow answered (STEP_UP_REQUIRED, PAIRING_FAILED, ...); upper case only, so prose about a failure does not count. */
 const FLOW_ERROR_CODE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:REQUIRED|FAILED|DENIED|FORBIDDEN|INVALID|EXPIRED|ERROR|UNAUTHORI[SZ]ED)\b/;
@@ -656,7 +772,7 @@ export async function workingSigninHold(signins: Pick<SiteSigninsRepository, "li
 /** A site recipe's `mfa` naming a code only the operator's phone shows. */
 const PHONE_MFA = /authenticator|\bsms\b|text message|phone|κινητ/i;
 export const NOUS_MAIL_CODE_RULE = "a code that reaches a connected mailbox is an agent's (operator 2/11 10:15 BKK: Twitch 2FA and PayPal SMS cards whose codes also come by mail)";
-const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
+export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
 export const SUPPORT_ASK = /\b(?:password|reset|locked|access|support|recover(?:y)?)\b|υποστήριξ|υποστηριξ|κωδικ|επαναφορ/i;
 // Handlers answer whole; a long answer is paged in execute (space_tool_result reads on), never cut (operator 31/10 «Βγάλε όλα τα όρια»).
 export const clip = (text: string, max = Infinity) => text.length > max ? `${text.slice(0, max - 20)}\n…(truncated)` : text;

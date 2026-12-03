@@ -3,6 +3,7 @@ import type { McpPayload, ReadyzPayload } from "../../api.js";
 import { useState } from "react";
 import { Activity, GitCompare, HardDrive, RefreshCw, ServerCog, ShieldCheck, UserCheck, type LucideIcon } from "../ui-theme/app-icons.js";
 import { useAppVersion } from "../app-version/use-app-version.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { statusTone } from "../status-tone.js";
 import { DockIconButton, DockNotice, DockToolbar } from "../dock-kit/DockKit.js";
 
@@ -52,6 +53,7 @@ export function HealthDock({
     ? `${formatBytes(storageReadiness.app.availableBytes)} free / root ${storageReadiness.root.usedPercent}% / dedicated ${storageReadiness.dedicatedAppVolume ? "yes" : "no"}`
     : "Checking storage";
   const appVersion = useAppVersion();
+  const t = useUiText();
   const versionDetail = appVersion?.athensTag
     ? `${appVersion.athensTag}`
     : appVersion?.shortCommit
@@ -130,7 +132,9 @@ export function HealthDock({
           value={versionValue}
           detail={versionDetail}
           meta={
-            appVersion?.updateAvailable && appVersion.githubLatest
+            appVersion?.managed
+              ? t("Updates automatically")
+              : appVersion?.updateAvailable && appVersion.githubLatest
               ? `Update available: ${appVersion.githubLatest}`
               : appVersion?.checkedAt
                 ? "Up to date"

@@ -1,5 +1,5 @@
-import type { CreateRemoteRepositoryInput, GitRemoteRepository, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
-import { AdapterBase, invalid, numericId, object, permission, repositoryName, requiredTarget, segment, text } from "./base.js";
+import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestStatus, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
+import { AdapterBase, array, invalid, numericId, object, permission, repositoryName, requiredTarget, segment, text } from "./base.js";
 import { GitControlError } from "../errors.js";
 
 /** GitHub and the compatible Gitea/Forgejo APIs share mapping, never provider identity. */
@@ -84,4 +84,25 @@ export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapt
     }, data => this.map(data));
   }
   async create(name: string, privateRepo: boolean) { return this.createRepository({ name, private: privateRepo }); }
+  /** GitHub only: the newest pull request whose head is `branch` of this repository (forks are not searched), with its head's check runs. */
+  async pullRequest(fullName: string, branch: string): Promise<PullRequestStatus | null> {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    const repo = `/repos/${parts.map(segment).join("/")}`;
+    const [pull] = array(await this.data(`${repo}/pulls`, "GET", undefined, { head: `${parts[0]}:${branch}`, state: "all", per_page: 1 }));
+    if (pull === undefined) return null;
+    const pr = object(pull);
+    let checks: PullRequestStatus["checks"] = null;
+    try {
+      // shortcut: counts cover the first 100 check runs, the pull request page lists the rest; page if a repo runs more.
+      const runs = array(object(await this.data(`${repo}/commits/${segment(text(object(pr.head).sha))}/check-runs`, "GET", undefined, { per_page: 100 })).check_runs).map(object);
+      checks = { passed: 0, failed: 0, pending: 0, failedUrl: null };
+      for (const run of runs) {
+        if (run.status !== "completed") checks.pending++;
+        else if (["success", "neutral", "skipped"].includes(run.conclusion)) checks.passed++;
+        else { checks.failed++; checks.failedUrl ??= typeof run.html_url === "string" ? this.clone(run.html_url) : null; }
+      }
+    } catch (error) { if (!(error instanceof GitControlError) || ![403, 404].includes(error.statusCode)) throw error; }
+    return { number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
+      draft: pr.draft === true, url: this.clone(text(pr.html_url)), checks };
+  }
 }

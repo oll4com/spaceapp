@@ -42,8 +42,15 @@ function credentialDirs() {
     .concat(`${SPACE_INSTALL_ROOT}/var`, varDir ? [path.resolve(varDir)] : []);
 }
 
+// Resolves the nearest existing ancestor: a symlinked parent above missing folders must not pass as inside (mkdir -p follows it).
 async function realEntryPath(target: string) {
-  return path.join(await realpath(path.dirname(target)).catch(() => path.dirname(target)), path.basename(target));
+  const rest = [path.basename(target)];
+  for (let dir = path.dirname(target); ; dir = path.dirname(dir)) {
+    const real = await realpath(dir).catch(() => undefined);
+    if (real !== undefined) return path.join(real, ...rest);
+    if (path.dirname(dir) === dir) return target;
+    rest.unshift(path.basename(dir));
+  }
 }
 
 async function assertNotCredentialPath(target: string, verb: string) {

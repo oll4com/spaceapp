@@ -6,6 +6,7 @@ import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.j
 import { cliHealthChecks } from "./cli-canary-health.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
+import { memoryEmbeddingOutcome } from "./memory-embedding-smoke.js";
 import type { createHttpObservability } from "./observability.js";
 import { SystemHealthMonitor } from "./system-health-service.js";
 import { SystemTopologyService } from "./system-topology-service.js";
@@ -77,6 +78,14 @@ export function createSystemHealthServices(deps: SystemHealthDeps) {
         const g = await store.getMcpGatewayStatus();
         return { status: g.status === "VERIFIED" ? "healthy" : g.status === "ERROR" ? "critical" : "unavailable",
           detail: "Latest gateway verification", values: [{ label: "Servers", value: String(g.serverCount) }, { label: "Tools", value: String(g.toolCount) }, { label: "Last discovery", value: g.lastDiscoveryAt ?? "Unavailable" }] };
+      } },
+      // Space Memory and Nous lessons fall back to keywords on a failed embedding, so only this check shows it (bge-m3 missing on stable 11-30/11).
+      { id: "memory-embeddings", label: "Memory embeddings", collect: async () => {
+        if (!config.memoryEmbeddingProvider || !config.memoryEmbeddingModel) return { status: "disabled", detail: "Not configured", values: [] };
+        const last = memoryEmbeddingOutcome();
+        const values = [{ label: "Model", value: config.memoryEmbeddingModel }, { label: "Last embedding", value: last?.at ?? "None since the API started" }];
+        if (!last) return { status: "unavailable", detail: "No embedding since the API started", values };
+        return { status: last.error ? "critical" : "healthy", detail: last.error?.slice(0, 500) ?? "The last embedding succeeded", values };
       } },
       { id: "provider", label: "Active provider", collect: async () => {
         const targets = await readToolbarProviderTargets(); const current = targets.data.find(p => p.isCurrent);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as contracts from "../src/index.js";
+import { noRepeatedBy } from "../src/array-rules.js";
 
 // ARCH-002: "an array must not repeat a value" is one business rule that several schemas share. This pins what each of
 // them answers for a repeated and for a distinct list (message and path), so moving the rule out of the schema files
@@ -43,4 +44,35 @@ describe("list fields behind module-private schemas", () => {
       expect(item.schema.safeParse(item.ok).error?.issues ?? []).toEqual([]);
     });
   }
+});
+
+// ARCH-002 (2026-12-01): the same rule keyed by one field of each item (noRepeatedBy); message and path pinned.
+describe("lists that must not repeat a key", () => {
+  type Parse = { safeParse(input: unknown): { success: boolean; error?: { issues: Array<{ message: string; path: unknown[] }> } } };
+  const issues = (schema: unknown, input: unknown) => ((schema as Parse).safeParse(input).error?.issues ?? []).map((issue) => [issue.message, issue.path]);
+  const check = (id: string) => ({ id, kind: "TEXT_INCLUDES", expected: "ok" });
+  const order = contracts.GATEWAY_DEFAULT_PROVIDER_ORDER;
+  const pdf = (filename: string) => ({ filename, contentBase64: "JVBERi0xLjQ=" });
+  const attachments = (contracts.mailTemplateContentPatchSchema as unknown as { shape: Record<string, unknown> }).shape.attachments;
+  const cases = [
+    { name: "taskAcceptanceSchema", schema: contracts.taskAcceptanceSchema, dup: { version: 1, checks: [check("a"), check("a")] }, ok: { version: 1, checks: [check("a"), check("b")] }, message: "Acceptance check IDs must be unique." },
+    { name: "gatewayProviderOrderSchema", schema: contracts.gatewayProviderOrderSchema, dup: [order[0], order[0], ...order.slice(2)], ok: order, message: "Each provider route once." },
+    { name: "mail template attachments", schema: attachments, dup: [pdf("a.pdf"), pdf("A.PDF")], ok: [pdf("a.pdf"), pdf("b.pdf")], message: "Two attachments share a file name." }
+  ];
+  for (const item of cases) {
+    it(`${item.name}: a repeated key is refused with its message at the list, distinct keys pass`, () => {
+      expect(issues(item.schema, item.dup)).toEqual([[item.message, []]]);
+      expect(issues(item.schema, item.ok)).toEqual([]);
+    });
+  }
+});
+
+describe("noRepeatedBy", () => {
+  it("compares the key of each item and returns its message", () => {
+    const [check, message] = noRepeatedBy((item: { id: string }) => item.id.toLowerCase(), "Repeated id.");
+    expect(message).toBe("Repeated id.");
+    expect(check([])).toBe(true);
+    expect(check([{ id: "a" }, { id: "b" }])).toBe(true);
+    expect(check([{ id: "a" }, { id: "A" }])).toBe(false);
+  });
 });

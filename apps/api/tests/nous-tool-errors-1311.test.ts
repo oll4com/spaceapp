@@ -110,7 +110,7 @@ describe("Daily Nous errors 13/11 evening: failures after the 17:30/17:47 promot
   it("refuses a plan's OPERATOR wait for a site or a sign-in with no link: it becomes the plan's Needs you card (14/11 correction 824bd787)", async () => {
     const update = vi.fn(async () => plan);
     const f = tools({ plans: { list: async () => [plan], get: async () => plan, update } as never });
-    const wait = (what: string) => f.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what } }, ctx);
+    const wait = (what: string) => f.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what, ask: { question: "Do it", answer: "DONE", url: "https://example.com/", steps: ["Do it"] } } }, ctx);
     expect(await wait("npm login για το latest του run-spaceapp 1.2.2")).toMatchObject({ ok: false, display: "The wait needs its link", result: expect.stringContaining("https link") });
     expect(await wait("Open the product page and accept the new layout")).toMatchObject({ ok: false, display: "The wait needs its link", result: expect.stringContaining("url:https://") });
     expect(update).not.toHaveBeenCalled();
@@ -250,6 +250,21 @@ describe("Daily Nous errors 14/11: the tool round after the 13/11 promotes", () 
     roomTool.mockClear();
     expect((await f("WAITING_FOR_INPUT").execute("space_set_pane_model", { room: "Felix", pane: "Andy", modelId: "gpt-6.1-sol" }, ctx)).ok).toBe(false);
     expect(roomTool).not.toHaveBeenCalledWith("restart_pane", expect.anything(), expect.anything());
+  });
+  it("sets each pane of a panes list, given as JSON text with model for modelId (Daily Nous errors 30/11, set_pane_model ×8)", async () => {
+    const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
+    const listPanes = async (roomId: string) => [pane("pane:andy0001", "Andy", roomId), pane("pane:bob00001", "Bob", roomId)];
+    const f = tools({ roomTool, listPanes });
+    const set = await f.execute("space_set_pane_model", { room: "Felix", panes: "[\"Andy\", \"Bob\"]", model: "claude-opus-5-5" }, ctx);
+    expect(set.ok).toBe(true);
+    const calls = () => roomTool.mock.calls as unknown as Array<[string, Record<string, unknown>]>;
+    expect(calls().filter(([name]) => name === "set_pane_model").map(([, args]) => [args.pane, args.modelId]))
+      .toEqual([["pane:andy0001", "claude-opus-5-5"], ["pane:bob00001", "claude-opus-5-5"]]);
+    // One pane in a list is that pane; an unknown one is still refused by name.
+    roomTool.mockClear();
+    expect((await f.execute("space_set_pane_model", { room: "Felix", panes: ["Bob"], modelId: "claude-opus-5-5" }, ctx)).ok).toBe(true);
+    expect(calls().filter(([name]) => name === "set_pane_model")).toHaveLength(1);
+    expect((await f.execute("space_set_pane_model", { room: "Felix", panes: ["Zed"], modelId: "claude-opus-5-5" }, ctx)).ok).toBe(false);
   });
   it("says a task_update id is a plan (task_update ×5 \"is no task id\")", async () => {
     const update = vi.fn(async () => { throw new Error("Task item task:mmeF0-e3x4Gq was not found."); });

@@ -675,7 +675,8 @@ describe("CLI VPN API", () => {
             mode: runtime.runtimeId === "cli:opencode" ? "vpn" as const : "direct" as const,
             isolatedPids: runtime.runtimeId === "cli:opencode" ? runtime.pids : [],
             legacyPids: []
-          }))
+          })),
+          checkedAt
         }))
       })
     });
@@ -687,6 +688,7 @@ describe("CLI VPN API", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
+      checkedAt, // the broker's answer time, not the read's
       vpnSupported: true,
       connectionStatus: "CONNECTED",
       egressIpv4: "150.228.63.199",

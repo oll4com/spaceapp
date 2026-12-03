@@ -8,7 +8,7 @@ import { InMemoryNousRepository } from "@space/db";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { classifySpaceFailure, createSpaceRouter, nearestEffort, refusalResetAt, routeModel, spaceAttempts, SpaceRouteError, type SpaceRoute } from "../src/nous/space-provider.js";
-import { NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
+import { NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
 
 const route = (name: SpaceRoute["route"], provider: SpaceRoute["provider"], prefix: string, models: SpaceRoute["models"], extra: Partial<SpaceRoute> = {}): SpaceRoute =>
   ({ route: name, name, runtime: provider, prefix, provider, enabled: true, available: true, reason: null, models, ...extra });
@@ -123,6 +123,9 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(classifySpaceFailure("OpenCode requested a tool outside Nous.")).toBe("unavailable");
     // 27/11 06:43/06:51Z: OpenCode that never started fails over instead of ending the turn.
     expect(classifySpaceFailure("Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.")).toBe("unavailable");
+    // 29/11 18:14Z: the CLI VPN broker failing to enter one runtime's netns fails over too.
+    expect(classifySpaceFailure('Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): call last): File \\"[redacted]\\", line 718, in main with guard_lock(ENTER_LOCK_SE…')).toBe("unavailable");
+    expect(classifySpaceFailure('Claude: {"code":"BROKER_TIMEOUT","message":"The protected CLI VPN broker timed out."}')).toBe("unavailable");
     // 23/11: the worker's first-reply stop (apps/worker/src/nous-turn.ts NOUS_FIRST_REPLY_MS) fails over, unlike the 20-minute stop.
     expect(classifySpaceFailure("Claude sent no reply within 5 minutes of the start: the route was unavailable.")).toBe("unavailable");
     // 4/11 09:42Z: the gateway's fill-first refusal, before and after its text named each account, is a pool without room, not a throttle.
@@ -518,8 +521,10 @@ describe("Space provider router", () => {
     await turn([push]);
     await turn([push]);
     await turn([push]);
-    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["STANDING", false], ["STANDING", "push"], ["STANDING", false],
-      ["STANDING", false], ["STANDING", "push"], ["STANDING", false]]);
+    // 29/11: a turn that starts with an act-needed item runs at high from its first step (medium moved work in 39 % of push turns, high in 61 %); only a turn with none stays at medium.
+    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["STANDING", "push"], ["STANDING", "push"], ["STANDING", false],
+      // The last turn's push was left twice already (unleft), so it carries no item.
+      ["STANDING", "push"], ["STANDING", "push"], ["STANDING", false]]);
   });
 
   it("keeps the earlier attempt's calls inside the prompt's technical bound", () => {
@@ -790,5 +795,16 @@ describe("a self-hosted install's Nous never promises the tools it hides (clean-
     expect(await systemOf(true)).toBe(`You are Nous.\n\n${NOUS_PUBLIC_NOTE}`);
     expect(await systemOf(false)).toBe("You are Nous.");
     expect(NOUS_PUBLIC_NOTE).toMatch(/no web search, no source repository, merge queue or release trains/);
+  });
+
+  it("tells Nous on a Nous Cloud box that SpaceApp updates itself, never to have the user update it (plan clipboard:wlUxcV7ZoUHe step 9)", async () => {
+    const pick = async () => ({ provider: "claude" as const, model: "claude-opus-5-5", effort: "high", fallbackModel: null });
+    const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason: "OPERATOR", system: "You are Nous.", prompt: "Hi.", acted: () => false } as never;
+    const run = vi.fn<(request: { system: string }) => Promise<{ text: string; isError: boolean; costUsd: null; tokens: null }>>(async () => ({ text: "Hello.", isError: false, costUsd: null, tokens: null }));
+    const config = { publicDistribution: true, nousCloudGatewayUrl: "https://box/api/nous-cloud/gateway/v1", nousCloudGatewayKeyFile: "/opt/spaceapp/secrets/nous-cloud-gateway.key" };
+    await turnRunner({ config, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never, { run, unavailable: async () => null } as never, pick as never, async () => false)(turn, new AbortController().signal);
+    expect(run.mock.calls[0]![0].system).toBe(`You are Nous.\n\n${NOUS_PUBLIC_NOTE}\n\n${NOUS_MANAGED_NOTE}`);
+    expect(NOUS_MANAGED_NOTE).toMatch(/updates itself/);
+    expect(NOUS_MANAGED_NOTE).not.toMatch(/npx|run-spaceapp/);
   });
 });

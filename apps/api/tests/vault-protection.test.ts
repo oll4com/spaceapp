@@ -402,6 +402,8 @@ describe("Vault fill path for agents and Nous", () => {
     /** The CDP proxy's document marks: whether an agent session scripted the document (absent: the host reloads every time). */
     documentDirty?: (paneId: string, targetId: string, document: string | null) => boolean;
     documentDirtiedBy?: (paneId: string, targetId: string, document: string | null) => string | null;
+    /** The CDP proxy's opener check (plan clipboard:OdYpBa584LNU step 1). */
+    openerDirtiedBy?: (pane: Pane, targetId: string, closeTabs?: string[]) => Promise<string | null>;
     /** Whether the host says it takes freshDocument (default: when the marks are given); an older host never gets the field. */
     hostAcceptsFresh?: boolean;
     /** Whether the host says it takes a generate policy (queue item 37: after its guarded restart). */
@@ -463,7 +465,7 @@ describe("Vault fill path for agents and Nous", () => {
       { id: OTHER, roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }, { id: "pane:bobsbrowser", roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }] as Pane[];
     const siteSignins = new InMemorySiteSigninsRepository();
     const agent = createVaultAgent({ siteSignins, paneAccount: async () => "google:synthetic", repository, broker: { issueUse, signupAutoGrant } as never, protection, browser: { vaultTarget, vaultFill, ...browserTabs }, listPanes: async () => panes,
-      paneOwner: async (paneId) => paneId === "pane:bobsbrowser" ? "user:bob" : "user:alice", documentDirty: options.documentDirty, documentDirtiedBy: options.documentDirtiedBy });
+      paneOwner: async (paneId) => paneId === "pane:bobsbrowser" ? "user:bob" : "user:alice", documentDirty: options.documentDirty, documentDirtiedBy: options.documentDirtiedBy, openerDirtiedBy: options.openerDirtiedBy });
     const vault = { repository, protection, broker: { issueUse }, agent } as unknown as VaultModule;
     const app = Fastify();
     registerVaultAgentBridge(app, vault, { store: { getRoom: () => ({ ownerUserId: "user:alice" }) }, requireBridge: async () => ({ claims: { roomId: "room:vaultroom1", paneId: "pane:cliterminal1", cliSessionId: "cli_session:vault01" } }) });
@@ -491,6 +493,29 @@ describe("Vault fill path for agents and Nous", () => {
       expect((await changed.siteSignins.get("user:alice", LOGIN))!.history.map((event) => event.reason))
         .toContain("Password reset on the operator's order nous_msg:fe72e061203043b6af2039e9");
     } finally { await changed.app.close(); }
+  });
+
+  it("lets a sign-up on another subdomain's store past a sibling store's working sign-in, and refuses one for the same store (GoAffPro 30/11)", async () => {
+    const STORE = "https://store-b.login.example";
+    const other = await bridgeApp({ grants: [[STORE]], origin: STORE, hostTakesPolicy: true });
+    try {
+      // The domain's record holds the working login of https://login.example (the fixture item's only origin).
+      await other.siteSignins.record("user:alice", { site: LOGIN, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: other.handle }, "cli:test");
+      expect((await other.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "FILLED" });
+      // The new store's reset lands in its own record; the sibling's record and its login handle stay as they were.
+      expect((await other.siteSignins.get("user:alice", STORE, "store-b.login.example"))!.history.map((event) => event.outcome)).toEqual(["CHANGED"]);
+      expect(await other.siteSignins.get("user:alice", LOGIN)).toMatchObject({ vaultHandle: other.handle, successCount: 1 });
+      // That store's own working sign-in refuses another sign-up there.
+      await other.siteSignins.record("user:alice", { site: STORE, accountLabel: "store-b.login.example", outcome: "SUCCESS", method: "VAULT_LOGIN" }, "cli:test");
+      expect((await other.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
+    } finally { await other.app.close(); }
+    // A sign-up on the stored login's own host stays refused.
+    const same = await bridgeApp({ grants: [[LOGIN]], hostTakesPolicy: true });
+    try {
+      await same.siteSignins.record("user:alice", { site: LOGIN, accountLabel: "main", outcome: "SUCCESS", method: "VAULT_LOGIN", vaultHandle: same.handle }, "cli:test");
+      expect((await same.generate("NEW_ACCOUNT")).json()).toMatchObject({ status: "BLOCKED", reason: "SIGNIN_WORKS" });
+      expect(same.vaultFill).not.toHaveBeenCalled();
+    } finally { await same.app.close(); }
   });
 
   it("records a submitted Vault login as pending, without claiming sign-in success", async () => {
@@ -618,6 +643,46 @@ describe("Vault fill path for agents and Nous", () => {
     await signup.app.close();
   });
 
+  it("lets an agent close the named opener after a refused fill while earlier secrets stay fenced (Nous 1/12)", async () => {
+    let closed = false;
+    const locked = await bridgeApp({ documentDirty: () => true, openerDirtiedBy: async (_pane, _targetId, closeTabs) => {
+      if (closed) return null;
+      closeTabs?.push("target-9");
+      return "Runtime.evaluate";
+    } });
+    registerVaultFences(locked.app, { protection: locked.vault.protection, config });
+    locked.app.post("/api/cli/browser/actions", async () => ({ ok: true }));
+    locked.app.post("/api/cli/browser/commands", async (request) => {
+      const { command } = request.body as { command: { type: string; pageId: string } };
+      if (command.type === "CLOSE_PAGE" && command.pageId === "target-9") closed = true;
+      return { activePageId: "target-1", pages: [{ pageId: "target-1", kind: "page", isActive: true, url: LOGIN, title: SENTINEL }] };
+    });
+    const earlier = { targetId: "target-0", origin: LOGIN, document: "doc-0", viewer: VAULT_BLIND_FENCE };
+    locked.rows.set(PROTECTED, { owner: "user:alice", fill: earlier });
+    const headers = { [cliBrowserBridgeTokenHeader]: agentToken("pane:cliterminal1") };
+    const read = () => locked.app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+      payload: { actions: [{ targetPaneId: PROTECTED, action: { type: "extract_text" } }] } });
+    try {
+      const refused = (await locked.fill()).json();
+      expect(refused).toMatchObject({ status: "BLOCKED", reason: "OPENER_TAB_SCRIPTED", dirtiedBy: "Runtime.evaluate", closeTabs: ["target-9"] });
+      expect(refused.next).toContain("space_browser_tab_close");
+      expect(locked.vaultFill).not.toHaveBeenCalled();
+      expect(await locked.vault.protection.fencedTargets(PROTECTED)).toContain("target-0");
+      expect(await locked.vault.protection.viewerOf(PROTECTED)).toBe(VAULT_BLIND_FENCE);
+      expect((await read()).statusCode).toBe(409);
+      const answer = await locked.app.inject({ method: "POST", url: "/api/cli/browser/commands", headers,
+        payload: { targetPaneId: PROTECTED, command: { type: "CLOSE_PAGE", pageId: refused.closeTabs[0] } } });
+      expect(answer.statusCode).toBe(200);
+      expect(closed).toBe(true);
+      expect(answer.json()).toEqual({ activePageId: "target-1", pages: [{ pageId: "target-1", kind: "page", isActive: true }] });
+      expect(answer.body).not.toContain(SENTINEL);
+      expect((await read()).statusCode).toBe(409);
+      expect((await locked.fill()).json()).toMatchObject({ status: "FILLED" });
+      expect(locked.vaultFill.mock.calls[0]![1]).toMatchObject({ freshDocument: true });
+      expect(await locked.vault.protection.fencedTargets(PROTECTED)).toContain("target-0");
+    } finally { await locked.app.close(); }
+  });
+
   it("tells the host whether the document needs a reload from the CDP proxy's marks, and passes the host's reason to the agent (Vault review 2026-10-22)", async () => {
     // No marks known (no proxy): the request carries no freshDocument, so the host reloads (its safe default).
     const unknown = await bridgeApp();
@@ -637,6 +702,26 @@ describe("Vault fill path for agents and Nous", () => {
     expect(clean.vaultFill.mock.calls[0]![1]).toMatchObject({ mode: "FILL", freshDocument: false });
     expect((await clean.fill()).json()).not.toHaveProperty("reloaded");
     await clean.app.close();
+    // Step 1 (probe 1/12: a script in the opener read a same-origin popup's password, also after the popup reloaded): no fill, the fence lifts.
+    const asks: string[] = [];
+    const opened = await bridgeApp({ documentDirty: () => false, openerDirtiedBy: async (pane, targetId) => { asks.push(`${pane.id} ${targetId} ${opened.rows.has(PROTECTED)}`); return "Runtime.evaluate"; } });
+    expect((await opened.fill()).json()).toMatchObject({ status: "BLOCKED", reason: "OPENER_TAB_SCRIPTED", dirtiedBy: "Runtime.evaluate" });
+    expect(asks).toEqual([`${PROTECTED} target-1 true`]);
+    expect(opened.vaultFill).not.toHaveBeenCalled();
+    expect(opened.rows.has(PROTECTED)).toBe(false);
+    await opened.app.close();
+    const unsure = await bridgeApp({ documentDirty: () => false, openerDirtiedBy: async () => { throw new Error("Chrome did not answer"); } });
+    expect((await unsure.fill()).json()).toMatchObject({ status: "BLOCKED", reason: "OPENER_TAB_SCRIPTED" });
+    await unsure.app.close();
+    const alone = await bridgeApp({ documentDirty: () => false, openerDirtiedBy: async () => null });
+    expect((await alone.fill()).json()).toMatchObject({ status: "FILLED" });
+    await alone.app.close();
+    // Plan clipboard:OdYpBa584LNU step B: the marks are read only once the fence is up (it closes the agent's CDP sockets first).
+    const fencedFirst: boolean[] = [];
+    const ordered = await bridgeApp({ documentDirty: () => { fencedFirst.push(ordered.rows.has(PROTECTED)); return false; } });
+    await ordered.fill();
+    expect(fencedFirst).toEqual([true]);
+    await ordered.app.close();
     // R20-7 (30/10 13:15 BKK, Allianz: FILLED, nothing said, the reload had emptied every other field): a fill after a reload says so and why.
     const reloadedFill = await bridgeApp({ documentDirty: () => true, documentDirtiedBy: () => "Page.captureScreenshot" });
     expect((await reloadedFill.fill()).json()).toMatchObject({ reloaded: true, dirtiedBy: "Page.captureScreenshot" });

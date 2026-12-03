@@ -1010,6 +1010,31 @@ describe("CLI terminal protocol-v2 control", () => {
     }
   });
 
+  it("logs a socket attach with each step's elapsed ms (goal e803a663 c3)", async () => {
+    const harness = await createHarness();
+    const auth = authFor("user:controller");
+    try {
+      const session = await issueSession(harness, auth);
+      const read = harness.store.getPaneCliSession.bind(harness.store);
+      vi.spyOn(harness.store, "getPaneCliSession").mockImplementation(async (id) => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+        return read(id);
+      });
+      const info = vi.spyOn(harness.app.log, "info");
+      const socket = await connect(harness, session, auth, { tabLineageId: firstTabLineageId, pageClientId: firstPageClientId });
+      await waitForFrame(socket.frames, (frame) => frame.type === "ready");
+      const logged = info.mock.calls.map(([fields]) => fields as { eventType?: string; attachSteps?: Record<string, number> })
+        .find((fields) => fields?.eventType === "SOCKET_ATTACHED");
+      expect(Object.keys(logged?.attachSteps ?? {})).toEqual(["session", "scope", "runtime", "attach", "control"]);
+      const steps = Object.values(logged!.attachSteps!);
+      expect(steps[0]).toBeGreaterThanOrEqual(55);
+      expect(steps).toEqual([...steps].sort((a, b) => a - b));
+      socket.socket.terminate();
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
   it("transfers authority to the latest active page while both tabs remain connected", async () => {
     const harness = await createHarness();
     const auth = authFor("user:controller");

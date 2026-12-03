@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentRuntime } from "@space/contracts";
-import { createCliAuthTransfer, createPublicCredentialHost, type CredentialHost } from "../src/cli-auth-transfer.js";
+import { BOX_NO_FREE_MODEL, createCliAuthTransfer, createPublicCredentialHost, type CredentialHost } from "../src/cli-auth-transfer.js";
 import { createCliCredentialStatusCache, observeCliRuntimeCredential } from "../src/cli-runtimes.js";
 
 const login = JSON.stringify({ tokens: { refresh_token: "synthetic-refresh-token" } });
@@ -134,6 +134,15 @@ describe("CLI login transfer", () => {
       const aborted = new AbortController();
       aborted.abort();
       expect(await host.openCodeText("opencode/big-pickle", "Hello", 5_000, aborted.signal)).toBeNull();
+      // A Nous Cloud box (operator 29/11): no free-model text and no Nous turn off its Gateway ever reach the CLI container.
+      const box = createPublicCredentialHost({ publicDistribution: true, cliEnabled: true, cliHostSocketPath: join(root, "host.sock"),
+        nousCloudGatewayUrl: "https://gw.example/v1", nousCloudGatewayKeyFile: "/run/key" })!;
+      requests.length = 0;
+      expect(await box.openCodeText("opencode/big-pickle", "Hello", 5_000)).toBeNull();
+      expect(await box.openCodeModels("opencode")).toBe("");
+      const turn = { system: "s", prompt: "p", mcpUrl: "http://x/api/cli/nous/mcp", mcpToken: "t".repeat(32), maxTurns: 1, shell: false, stream: false };
+      await expect(box.openCodeAgentTools(turn, new AbortController().signal)).rejects.toThrow(BOX_NO_FREE_MODEL);
+      expect(requests).toEqual([]);
       agent.close();
       // No agent (an older public image): the badge stays unverified and imports report it, never write elsewhere.
       expect(await host.status("/usr/local/bin/codex-vscode-parity")).toBeNull();

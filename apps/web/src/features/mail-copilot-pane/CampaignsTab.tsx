@@ -75,6 +75,13 @@ function IconButton({ label, onClick, children, disabled }: { label: string; onC
   return <button type="button" className="mc-camp-icon" aria-label={label} title={label} disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
+// Case- and accent-blind: the operator types Greek with or without tonos.
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const matches = (query: string, ...fields: Array<string | null | undefined>) => !query.trim() || fields.some((field) => field && fold(field).includes(fold(query.trim())));
+function CardSearch({ label, value, onChange }: { label: string; value: string; onChange(value: string): void }) {
+  return <div className="mc-camp-filters"><label className="mc-camp-search"><Search aria-hidden="true" /><input type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} /></label></div>;
+}
+
 // ---- campaigns ----------------------------------------------------------------------------------
 
 function CampaignsView({ isVisible, target }: { isVisible: boolean; target: { id: string; at: number } | null }) {
@@ -83,15 +90,17 @@ function CampaignsView({ isVisible, target }: { isVisible: boolean; target: { id
   const [openId, setOpenId] = useState<string | null>(target?.id ?? null);
   useEffect(() => { if (target) setOpenId(target.id); }, [target]);
   const campaigns = useLoad(() => api.mailCampaigns().then((answer) => answer.campaigns), []);
+  const [search, setSearch] = useState("");
   if (openId) return <CampaignDetail id={openId} isVisible={isVisible} onBack={() => { setOpenId(null); void campaigns.reload(); }} />;
   // What waits for the operator comes first; the server's order otherwise.
-  const rows = [...(campaigns.data ?? [])].sort((a, b) => Number(b.status === "IN_REVIEW") - Number(a.status === "IN_REVIEW"));
+  const rows = (campaigns.data ?? []).filter((campaign) => matches(search, campaign.name, campaign.goal)).sort((a, b) => Number(b.status === "IN_REVIEW") - Number(a.status === "IN_REVIEW"));
   return (
     <section className="mc-camp-section" aria-label={t("Campaigns")}>
       <div className="mc-camp-bar">
         <span className="mc-camp-bar-title">{t("Campaigns")}{campaigns.data ? <span className="mc-camp-count">{campaigns.data.length}</span> : null}</span>
         <IconButton label={t("Refresh")} onClick={() => void campaigns.reload()}><RefreshCw aria-hidden="true" /></IconButton>
       </div>
+      <CardSearch label={t("Search campaigns")} value={search} onChange={setSearch} />
       {campaigns.error ? <p className="mc-camp-alert" role="alert">{campaigns.error}</p> : null}
       {campaigns.data && !campaigns.data.length ? <p className="mc-camp-empty">{t("No campaigns yet. Ask the copilot (or Nous) to prepare one; it waits here for your approval.")}</p> : null}
       <ul className="mc-camp-cards">
@@ -425,6 +434,13 @@ function ListsView() {
   const [query, setQuery] = useState("");
   const [contacts, setContacts] = useState<MailContact[] | null>(null);
   const [suppressions, setSuppressions] = useState<MailSuppression[] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  // The operator's own call (29/11): the server lets only a signed-in person change a list's consent basis.
+  const markConsent = async (list: MailList & { health: MailListHealth }) => {
+    try { const answer = await api.setMailListConsent(list.id, "CONSENT"); setOpenList({ ...list, ...answer.list }); setNotice(null); await lists.reload(); }
+    catch (caught) { setNotice(errorText(caught, t("That did not work."))); }
+  };
   useEffect(() => {
     if (!openList) return;
     void api.mailCampaignListContacts(openList.id, { health: health || undefined, q: query || undefined }).then((answer) => setContacts(answer.contacts)).catch(() => setContacts([]));
@@ -433,7 +449,9 @@ function ListsView() {
     return (
       <section className="mc-camp-section" aria-label={t("List {name}", { name: openList.name })}>
         <div className="mc-camp-bar"><IconButton label={t("Lists")} onClick={() => { setOpenList(null); setContacts(null); }}><ArrowLeft aria-hidden="true" /></IconButton></div>
-        <header className="mc-camp-head"><span className="mc-camp-status" data-status="neutral">{openList.consentBasis}</span><h3>{openList.name}</h3></header>
+        <header className="mc-camp-head"><span className="mc-camp-status" data-status="neutral">{openList.consentBasis}</span><h3>{openList.name}</h3>
+          {openList.consentBasis !== "CONSENT" ? <button type="button" className="mc-camp-button primary" onClick={() => void markConsent(openList)}><Check aria-hidden="true" /> {t("Mark as CONSENT")}</button> : null}</header>
+        {notice ? <p className="mc-camp-alert" role="alert">{notice}</p> : null}
         <HealthBar health={openList.health} t={t} />
         <div className="mc-camp-filters">
           <select aria-label={t("Health")} value={health} onChange={(event) => setHealth(event.target.value)}>
@@ -456,8 +474,9 @@ function ListsView() {
   }
   return (
     <section className="mc-camp-section" aria-label={t("Lists")}>
+      <CardSearch label={t("Search lists")} value={search} onChange={setSearch} />
       {lists.error ? <p className="mc-camp-alert" role="alert">{lists.error}</p> : null}
-      <ul className="mc-camp-cards">{(lists.data ?? []).map((list) => (
+      <ul className="mc-camp-cards">{(lists.data ?? []).filter((list) => matches(search, list.name, list.description)).map((list) => (
         <li key={list.id}><button type="button" className="mc-camp-card" onClick={() => setOpenList(list)}>
           <span className="mc-camp-card-top"><strong className="mc-camp-card-name">{list.name}</strong><span className="mc-camp-status" data-status="neutral">{list.consentBasis}</span></span>
           <HealthBar health={list.health} t={t} /></button></li>
@@ -481,6 +500,7 @@ function TemplatesView() {
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const templates = useLoad(() => api.mailCampaignTemplates().then((answer) => answer.templates), []);
   const [open, setOpen] = useState<{ template: MailTemplate; version: MailTemplateVersion } | null>(null);
+  const [search, setSearch] = useState("");
   if (open) {
     return (
       <section className="mc-camp-section" aria-label={t("Template {name}", { name: open.template.name })}>
@@ -497,8 +517,9 @@ function TemplatesView() {
   }
   return (
     <section className="mc-camp-section" aria-label={t("Templates")}>
+      <CardSearch label={t("Search templates")} value={search} onChange={setSearch} />
       {templates.error ? <p className="mc-camp-alert" role="alert">{templates.error}</p> : null}
-      <ul className="mc-camp-cards">{(templates.data ?? []).map((template) => (
+      <ul className="mc-camp-cards">{(templates.data ?? []).filter((template) => matches(search, template.name, template.subject)).map((template) => (
         <li key={template.id}><button type="button" className="mc-camp-card" onClick={() => void api.mailCampaignTemplate(template.id).then((answer) => setOpen(answer))}>
           <span className="mc-camp-card-top"><strong className="mc-camp-card-name">{template.name}</strong><span className="mc-camp-status" data-status="neutral">v{template.currentVersion}</span></span>
           <span className="mc-camp-card-goal">{template.subject}</span></button></li>

@@ -22,7 +22,13 @@ export interface AppVersionStatus {
   checkedAt: string | null;
   /** How this installation updates itself; only the public installer (run-spaceapp) has one. */
   updateCommand: string | null;
+  /** A Nous Cloud box: its provisioner upgrades it, so it shows no update and no command (plan clipboard:wlUxcV7ZoUHe step 9). */
+  managed: boolean;
 }
+
+/** A Nous Cloud box is one the oll4-cloud provisioner upgrades by itself: its user never updates SpaceApp (operator 28/11). */
+export const managedBox = (config: { nousCloudGatewayUrl?: string | null; nousCloudGatewayKeyFile?: string | null }): boolean =>
+  Boolean(config.nousCloudGatewayUrl && config.nousCloudGatewayKeyFile);
 
 /** The public installer updates in place to the npm latest release. */
 export const PUBLIC_UPDATE_COMMAND = "npx --yes run-spaceapp@latest update";
@@ -144,6 +150,7 @@ async function fetchLatestGithubRelease(repo: string): Promise<string | null> {
 export function createAppVersionReader(options: {
   appVersionEnv?: string;
   publicDistribution?: boolean;
+  managed?: boolean;
   githubRepo?: string;
   gitRoot?: string;
   now?: () => Date;
@@ -169,7 +176,7 @@ export function createAppVersionReader(options: {
         runGit(["branch", "--show-current"], gitRoot),
         runGit(["status", "--porcelain=v1", "--untracked-files=no"], gitRoot),
         resolveAthensTag(gitRoot),
-        getLatestCached()
+        options.managed ? null : getLatestCached()
       ]);
       const appRelease = normalizeVersion(options.appVersionEnv);
       const dirty = dirtyMaybe != null && dirtyMaybe.length > 0;
@@ -187,7 +194,8 @@ export function createAppVersionReader(options: {
         updateAvailable,
         behindCount: githubLatest ? semverOffsetRecent(appRelease, githubLatest) : 0,
         checkedAt,
-        updateCommand: options.publicDistribution ? PUBLIC_UPDATE_COMMAND : null
+        updateCommand: options.publicDistribution && !options.managed ? PUBLIC_UPDATE_COMMAND : null,
+        managed: options.managed === true
       };
     }
   };

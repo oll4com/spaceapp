@@ -12,7 +12,7 @@ import { accountName, formatCost, formatCostPrecise, formatDateTime, formatToken
 const efforts: GatewayReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const limitTypes: { value: GatewayLimitType; label: string }[] = [
   { value: "TOTAL_TOKENS", label: "Total tokens" }, { value: "INPUT_TOKENS", label: "Input tokens" }, { value: "OUTPUT_TOKENS", label: "Output tokens" },
-  { value: "COST_USD", label: "Cost (USD)" }
+  { value: "COST_USD", label: "Cost (USD)" }, { value: "REQUESTS", label: "Requests" }
 ];
 const limitWindows: { value: GatewayLimitWindow; label: string }[] = [{ value: "DAILY", label: "Per day" }, { value: "WEEKLY", label: "Per week" }, { value: "MONTHLY", label: "Per month" }];
 

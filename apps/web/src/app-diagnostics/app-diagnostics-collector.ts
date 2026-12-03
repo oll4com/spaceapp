@@ -6,8 +6,10 @@ import {
   appDiagnosticsEventBatchMaxBytes,
   appDiagnosticsEventBatchMaxEvents,
   appDiagnosticsEventBatchSchema,
+  appDiagnosticsSelectionSurfaces,
   appDiagnosticsSnapshotMaxElements,
   appDiagnosticsTechnicalEventSchema,
+  isAppDiagnosticsRouteId,
   type AppDiagnosticsDomSnapshot,
   type AppDiagnosticsEventBatch,
   type AppDiagnosticsTechnicalEvent
@@ -41,7 +43,7 @@ export interface AppDiagnosticsCollector {
 export interface CreateAppDiagnosticsCollectorOptions {
   captureId: string;
   clientId: string;
-  upload(batch: AppDiagnosticsEventBatch, signal: AbortSignal): Promise<void>;
+  upload(batch: AppDiagnosticsEventBatch, signal: AbortSignal, keepalive?: boolean): Promise<void>;
   onStats?: (stats: AppDiagnosticsCollectorStats) => void;
   onInactiveCapture?: () => void;
   flushIntervalMs?: number;
@@ -50,10 +52,8 @@ export interface CreateAppDiagnosticsCollectorOptions {
   now?: () => Date;
 }
 
-type UploadFailure = Error & { code?: string };
+type UploadFailure = Error & { code?: string; status?: number };
 
-const dynamicRouteSegmentPattern = /^(?:\d+|[0-9a-f]{8}-[0-9a-f-]{27,}|[A-Za-z0-9_-]{10,})$/i;
-const staticRouteSegments = new Set(["client-events"]);
 const diagnosticsPathPattern = /^\/api\/(?:auth\/csrf|app-diagnostics|admin\/app-diagnostics)(?:\/|$)/;
 const safeNamePattern = /^[A-Za-z][A-Za-z0-9._:-]{0,99}$/;
 const safeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]{5,99}$/;
@@ -61,6 +61,8 @@ const safeCorrelationIdPattern = /^(?:correlation|req|request|trace):[A-Za-z0-9_
 const maxSnapshotPayloadBytes = 240 * 1024;
 const flickerMutationThreshold = 6;
 const flickerSnapshotCooldownMs = 2_000;
+// An unchanged terminal is recorded again after this long, so a quiet pane still shows in the capture.
+const terminalRenderRepeatMs = 30_000;
 const structuralRoles = new Set([
   "alert", "button", "cell", "checkbox", "dialog", "form", "grid", "gridcell",
   "heading", "link", "list", "listbox", "listitem", "main", "menu", "menuitem",
@@ -74,6 +76,36 @@ const normalizedErrorNames = new Set([
   "SyntaxError", "TypeError", "URIError", "UnhandledRejection"
 ]);
 const sensitiveTechnicalNamePattern = /(api[_-]?key|authorization|bearer|cookie|credential|password|secret|session|token)/i;
+
+type LongFrameScript = { invokerType: string; invoker?: string; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number; duration: number; forcedStyleAndLayoutDuration?: number };
+const longFrameInvokerTypes = ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script"] as const;
+
+function longTaskScript(script: LongFrameScript, frameLayout?: number) {
+  const invokerType = longFrameInvokerTypes.find((type) => type === script.invokerType);
+  if (!invokerType) return undefined;
+  const name = (value: string | undefined) => {
+    // Element ids ("BUTTON#x.onclick") and URLs never leave the page.
+    const cleaned = value && !/[/?]/.test(value) ? value.replace(/#[^.]*/g, "").replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 100) : "";
+    return /^[A-Za-z0-9]/.test(cleaned) && !sensitiveTechnicalNamePattern.test(cleaned) ? cleaned : undefined;
+  };
+  let sourceFile: string | undefined;
+  try {
+    const url = script.sourceURL ? new URL(script.sourceURL, window.location.href) : null;
+    sourceFile = url ? url.origin === window.location.origin ? name(url.pathname.split("/").pop()) : "external" : undefined;
+  } catch { sourceFile = undefined; }
+  const charPosition = script.sourceCharPosition;
+  const ms = (value: number | undefined) => typeof value === "number" && Number.isFinite(value) ? Math.min(120_000, Math.max(0, value)) : undefined;
+  return {
+    invokerType,
+    invoker: name(script.invoker),
+    sourceFile,
+    sourceFunctionName: name(script.sourceFunctionName),
+    sourceCharPosition: Number.isInteger(charPosition) && charPosition! >= -1 ? Math.min(charPosition!, 1_000_000_000) : undefined,
+    durationMs: Math.min(120_000, Math.max(0, script.duration)),
+    forcedLayoutMs: ms(script.forcedStyleAndLayoutDuration),
+    frameLayoutMs: ms(frameLayout)
+  };
+}
 
 function boundedInteger(value: number | undefined, fallback: number, minimum: number, maximum: number): number {
   return typeof value === "number" && Number.isFinite(value)
@@ -139,9 +171,7 @@ export function templateAppDiagnosticsPath(input: RequestInfo | URL | string): s
     const normalized = pathname
       .split("/")
       .map((segment, index) => (
-        index > 0 &&
-        !staticRouteSegments.has(segment) &&
-        (dynamicRouteSegmentPattern.test(segment) || sensitiveTechnicalNamePattern.test(segment))
+        index > 0 && (isAppDiagnosticsRouteId(segment) || sensitiveTechnicalNamePattern.test(segment))
           ? ":id"
           : segment
       ))
@@ -331,11 +361,18 @@ export function createAppDiagnosticsCollector(
 
   const record = (input: AppDiagnosticsEventInput): number | null => {
     if (stopped) return null;
-    const event = appDiagnosticsTechnicalEventSchema.parse({
+    const parsed = appDiagnosticsTechnicalEventSchema.safeParse({
       ...input,
-      sequence: ++sequence,
+      sequence: sequence + 1,
       occurredAt: now().toISOString()
     });
+    // Recording runs inside the app's own fetch, sockets and listeners: an event the contract refuses is dropped, never thrown.
+    if (!parsed.success) {
+      unreportedDroppedEvents += 1;
+      return null;
+    }
+    const event = parsed.data;
+    sequence += 1;
     events.push(event);
     bufferedBytes += eventByteSize(event);
     enforceBufferBounds();
@@ -362,23 +399,32 @@ export function createAppDiagnosticsCollector(
       ))
       .slice(0, 4)
       .map((snapshot) => ({ ...snapshot, nodes: [...snapshot.nodes] }));
-    const make = () => appDiagnosticsEventBatchSchema.parse({
-      captureId: options.captureId,
-      clientId: options.clientId,
-      batchId,
-      firstSequence: selectedEvents[0]!.sequence,
-      lastSequence: selectedEvents.at(-1)!.sequence,
-      startedAt: selectedEvents[0]!.occurredAt,
-      endedAt: selectedEvents.at(-1)!.occurredAt,
-      droppedBeforeBatch: unreportedDroppedEvents,
-      events: selectedEvents,
-      snapshots: selectedSnapshots
-    });
+    const make = () => {
+      // A clock set back mid-batch made endedAt precede startedAt: the batch failed every flush and the buffer filled up.
+      const times = selectedEvents.map((event) => event.occurredAt).sort();
+      return {
+        captureId: options.captureId,
+        clientId: options.clientId,
+        batchId,
+        firstSequence: selectedEvents[0]!.sequence,
+        lastSequence: selectedEvents.at(-1)!.sequence,
+        startedAt: times[0],
+        endedAt: times.at(-1),
+        droppedBeforeBatch: unreportedDroppedEvents,
+        events: selectedEvents,
+        snapshots: selectedSnapshots
+      };
+    };
+    const byteSize = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
     let batch = make();
-    while (new TextEncoder().encode(JSON.stringify(batch)).byteLength > appDiagnosticsEventBatchMaxBytes) {
+    let size = byteSize(batch);
+    while (size > appDiagnosticsEventBatchMaxBytes) {
       const snapshot = selectedSnapshots.at(-1);
       if (snapshot?.nodes.length) {
-        snapshot.nodes = snapshot.nodes.slice(0, Math.floor(snapshot.nodes.length * 0.75));
+        // Cut the excess in one step and validate once: a 25% cut per full re-validation froze the page 276-484 ms after a flicker (30/11).
+        const nodeBytes = byteSize(snapshot.nodes) / snapshot.nodes.length;
+        snapshot.nodes = snapshot.nodes.slice(0, Math.max(0, snapshot.nodes.length - Math.ceil((size - appDiagnosticsEventBatchMaxBytes) / nodeBytes) - 1));
+        snapshot.truncated = true;
       } else if (selectedSnapshots.length) {
         selectedSnapshots = selectedSnapshots.slice(0, -1);
       } else if (selectedEvents.length > 1) {
@@ -387,11 +433,12 @@ export function createAppDiagnosticsCollector(
         return null;
       }
       batch = make();
+      size = byteSize(batch);
     }
-    return batch;
+    return appDiagnosticsEventBatchSchema.parse(batch);
   };
 
-  const flushNow = async (): Promise<void> => {
+  const flushNow = async (keepalive = false): Promise<void> => {
     if (stopped || inFlight || navigator.onLine === false) {
       await (inFlight ?? Promise.resolve());
       return;
@@ -402,7 +449,7 @@ export function createAppDiagnosticsCollector(
     uploadAbort = new AbortController();
     inFlight = (async () => {
       try {
-        await options.upload(batch, uploadAbort!.signal);
+        await options.upload(batch, uploadAbort!.signal, keepalive);
         if (!stopped) {
           uploadAttempts = 0;
           dropThrough(batch.lastSequence, false);
@@ -422,6 +469,8 @@ export function createAppDiagnosticsCollector(
           options.onInactiveCapture?.();
           return;
         }
+        // 30/11 04:14: a 5 s API restart outlasted three tries and dropped 152 events; an unreachable server keeps the batch.
+        if (failure.status === undefined || (failure.status >= 502 && failure.status <= 504)) return;
         uploadAttempts += 1;
         if (uploadAttempts >= maxRetryAttempts) {
           uploadAttempts = 0;
@@ -533,7 +582,12 @@ export function createAppDiagnosticsCollector(
     if (detail) record(detail);
   };
   const onPageShow = () => record({ category: "LIFECYCLE", event: "PAGE_SHOW" });
-  const onPageHide = () => record({ category: "LIFECYCLE", event: "PAGE_HIDE" });
+  const onPageHide = () => {
+    record({ category: "LIFECYCLE", event: "PAGE_HIDE" });
+    // The page is going away: the last events only arrive on a request that outlives it.
+    // shortcut: keepalive bodies cap at 64 KiB and a batch already in flight is not resent, split and resend if page tails still go missing.
+    void flushNow(true);
+  };
   const onPointer = (event: PointerEvent) => record({
     category: "INTERACTION",
     event: "POINTER",
@@ -560,8 +614,11 @@ export function createAppDiagnosticsCollector(
     const runtime = element?.closest<HTMLElement>("[data-room-runtime-id]");
     const room = element?.closest<HTMLElement>("[data-space-room-id], [data-room-id]");
     const pane = element?.closest<HTMLElement>("[data-space-pane-id], [data-pane-id]");
-    const settings = element?.closest(".settings-dock, [data-diagnostics-surface='SETTINGS']");
-    if (!runtime && !room && !pane && !settings) return;
+    const settings = element?.closest(".agent-settings-dock, [data-diagnostics-surface='SETTINGS']");
+    const dockId = element?.closest<HTMLElement>(".dock-cache-slot")?.dataset.dockId?.toUpperCase().replaceAll("-", "_");
+    const surface = settings ? "SETTINGS" : pane ? "PANE" : runtime || room ? "ROOM" :
+      appDiagnosticsSelectionSurfaces.find((name) => name === dockId);
+    if (!surface) return;
     const roomId = safeId(
       runtime?.dataset.roomRuntimeId ??
       pane?.dataset.spaceRoomId ??
@@ -571,7 +628,7 @@ export function createAppDiagnosticsCollector(
     const paneId = safeId(pane?.dataset.spacePaneId ?? pane?.dataset.paneId);
     record({
       category: "SELECTION",
-      surface: settings ? "SETTINGS" : pane ? "PANE" : "ROOM",
+      surface,
       ...(roomId ? { roomId } : {}),
       ...(paneId ? { paneId } : {})
     });
@@ -722,12 +779,13 @@ export function createAppDiagnosticsCollector(
   };
   const mutationObserver = typeof MutationObserver === "function"
     ? new MutationObserver((records) => {
-        if (mutationTimer === null) mutationWindowStartedAt = performance.now();
+        let counted = false;
         for (const mutation of records) {
           const targetElement = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
           if (targetElement?.closest(".terminal-xterm, .xterm")) {
             continue;
           }
+          counted = true;
           addedNodes += mutation.addedNodes.length;
           removedNodes += mutation.removedNodes.length;
           if (mutation.type === "attributes") {
@@ -742,7 +800,10 @@ export function createAppDiagnosticsCollector(
             }
           }
         }
-        if (mutationTimer !== null) window.clearTimeout(mutationTimer);
+        // 30/11: terminal output kept re-arming this timer, so 13 changes spread over 54 s were reported as one flicker.
+        if (!counted) return;
+        if (mutationTimer === null) mutationWindowStartedAt = performance.now();
+        else window.clearTimeout(mutationTimer);
         mutationTimer = window.setTimeout(flushMutations, mutationFlushMs);
       })
     : null;
@@ -757,9 +818,20 @@ export function createAppDiagnosticsCollector(
   if (typeof PerformanceObserver === "function") {
     try {
       performanceObserver = new PerformanceObserver((list) => {
+        const interactions = new Map<number, number>();
         for (const entry of list.getEntries()) {
           if (entry.entryType === "longtask") {
             record({ category: "PERFORMANCE", metric: "LONG_TASK", durationMs: entry.duration });
+          } else if (entry.entryType === "long-animation-frame") {
+            const top = ((entry as PerformanceEntry & { scripts?: LongFrameScript[] }).scripts ?? [])
+              .reduce<LongFrameScript | undefined>((longest, script) => !longest || script.duration > longest.duration ? script : longest, undefined);
+            const frame = entry as PerformanceEntry & { styleAndLayoutStart?: number };
+            const script = top && longTaskScript(top, frame.styleAndLayoutStart ? frame.startTime + frame.duration - frame.styleAndLayoutStart : undefined);
+            record({ category: "PERFORMANCE", metric: "LONG_TASK", durationMs: entry.duration, ...(script ? { longTaskScript: script } : {}) });
+          } else if (entry.entryType === "event") {
+            // One interaction (pointerdown, pointerup, click) reports several events: keep its slowest.
+            const { interactionId = 0, duration } = entry as PerformanceEntry & { interactionId?: number };
+            if (interactionId) interactions.set(interactionId, Math.max(interactions.get(interactionId) ?? 0, duration));
           } else if (entry.entryType === "layout-shift") {
             const shift = entry as PerformanceEntry & { value?: number; hadRecentInput?: boolean };
             record({
@@ -770,14 +842,26 @@ export function createAppDiagnosticsCollector(
             });
           }
         }
+        for (const durationMs of interactions.values()) record({ category: "PERFORMANCE", metric: "INTERACTION_LATENCY", durationMs });
       });
-      performanceObserver.observe({ entryTypes: ["longtask", "layout-shift"] });
+      // Long animation frames name the script that ran (Chromium 123+); plain long tasks only where they are missing.
+      const longFrames = PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame");
+      performanceObserver.observe({ type: longFrames ? "long-animation-frame" : "longtask" });
+      performanceObserver.observe({ type: "layout-shift" });
+      // 16 ms is the lowest threshold Event Timing accepts: every interaction that waited at least a frame.
+      performanceObserver.observe({ type: "event", durationThreshold: 16 } as PerformanceObserverInit);
     } catch {
       performanceObserver = null;
     }
   }
 
+  const terminalRenderSeen = new Map<string, { signature: string; at: number }>();
   const terminalRenderSampler = createTerminalRenderSampler((sample, anomaly) => {
+    // 30/11 capture: 41% of samples repeated the pane's previous one; record a change, an anomaly or a quiet pane every 30 s.
+    const key = `${sample.roomId}/${sample.paneId}`, at = sample.observedAt, seen = terminalRenderSeen.get(key);
+    const signature = JSON.stringify([sample.surfaceGeneration, sample.visibility, sample.verdict, sample.reasons, sample.geometry]);
+    if (!anomaly && seen?.signature === signature && at - seen.at < terminalRenderRepeatMs) return;
+    terminalRenderSeen.set(key, { signature, at });
     record({ category: "PERFORMANCE", metric: "TERMINAL_RENDER", roomId: sample.roomId, paneId: sample.paneId,
       durationMs: sample.sampleDurationMs, terminalRender: sample });
     if (anomaly) record({ category: "ANOMALY", anomaly: "TERMINAL_RENDER",
@@ -813,7 +897,7 @@ export function createAppDiagnosticsCollector(
 
   const collector: AppDiagnosticsCollector = {
     record,
-    flushNow,
+    flushNow: () => flushNow(),
     stats: currentStats,
     stop: () => {
       if (stopped) return;

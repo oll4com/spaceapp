@@ -74,6 +74,27 @@ describe("marketing copilot run loop", () => {
     }
   });
 
+  it("a needs-user note asks its ask alone with its options; its details are an INFO report, and with no ask the report is all (operator 30/11 nous_msg:0e4208da)", async () => {
+    const { app, headers, agent } = await fixture();
+    const cards = async () => (await app.inject({ method: "GET", url: "/api/notifications?status=ALL&source=MARKETING_COPILOT", headers })).json().notifications as Array<{ kind: string; severity: string; title: string; body: string; payload: Record<string, unknown> }>;
+    try {
+      expect((await app.inject({ method: "POST", url: `${cli}/note`, headers: agent, payload: { message: "LinkedIn locked the page after 3 posts today.", needsUser: true,
+        ask: "Unlock the LinkedIn page today?", options: ["Done", "Later"], recommended: "Done" } })).statusCode).toBe(200);
+      await vi.waitFor(async () => expect(await cards()).toHaveLength(2));
+      const question = (await cards()).find((card) => card.kind === "NEEDS_USER")!;
+      expect(question).toMatchObject({ severity: "ATTENTION", title: "Unlock the LinkedIn page today?" });
+      expect(question.payload.ask).toMatchObject({ question: "Unlock the LinkedIn page today?", options: ["Done", "Later"], recommended: "Done", answer: { kind: "NOUS" } });
+      expect(question.body).not.toContain("3 posts");
+      expect((await cards()).find((card) => card.kind === "REPORT")).toMatchObject({ severity: "INFO",
+        body: "LinkedIn locked the page after 3 posts today.\n\nWhat you need to do: Unlock the LinkedIn page today? (asked in its own card)" });
+      await app.inject({ method: "POST", url: `${cli}/note`, headers: agent, payload: { message: "Weekly: 4 posts, 120 views.", needsUser: true } });
+      await vi.waitFor(async () => expect(await cards()).toHaveLength(3));
+      expect((await cards()).filter((card) => card.kind === "NEEDS_USER")).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("turns a Start on a quiet queue into one brief to plan the next posts (operator 2026-10-28)", async () => {
     const { app, headers, agent, paneUrl } = await fixture();
     try {

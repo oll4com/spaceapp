@@ -225,3 +225,21 @@ export function createNousLessons(deps: NousLessonsDeps) {
     count: async (owner: string, notes?: NousNote[]) => (await lessonsOf(owner, notes)).length };
 }
 export type NousLessons = ReturnType<typeof createNousLessons>;
+
+/**
+ * Operator 30/11 08:43 BKK nous_msg:36ccec87 («Γιατί δεν βρήκες το πρόβλημα μόνο σου να το διορθώσεις και έπρεπε να στο πω εγω;;»): a tool refusal from a
+ * Space rule or defect (close guard, busy-pane guard, card refusal, FIELD_NOT_FOUND) tells Nous in the result to brief its fix, so it is never relayed as a limit.
+ */
+export const SPACE_DEFECT_NOTE = "If this asks for something you can fix in your own call, fix it and call again. Otherwise this is a Space defect or guard: "
+  + "find the code with space_git and brief a code-fix pane in this same turn; do not relay it as a limit (unless it enforces the operator's own rule or order as meant).";
+
+// The guard families the operator named (close and working guards, busy-pane guard, card refusals, Vault FIELD_NOT_FOUND); lookup misses and arg errors are Nous's own.
+const SPACE_GUARD = /not ready to close|\bwas not closed\b|Could not read whether the panes finished|the CLI turn still runs|\bBusy-pane guard:|\bNothing raised\.|"reason":"FIELD_NOT_FOUND/m;
+// Real operator gates (a RELEASE, EXTERNAL or DESTRUCTIVE ask) are never a Space defect.
+const OPERATOR_GATE = /"category":"(?:RELEASE|EXTERNAL|DESTRUCTIVE)"/;
+
+/** The note to append to a handler's refusal from a Space guard, or "" (ok, a HELPER turn, another refusal, or an operator gate). */
+export function spaceDefectNote(outcome: { ok: boolean; display: string; result: string }, reason?: string): string {
+  const text = `${outcome.display}\n${outcome.result}`;
+  return outcome.ok || reason === "HELPER" || !SPACE_GUARD.test(text) || OPERATOR_GATE.test(text) ? "" : `\n\n${SPACE_DEFECT_NOTE}`;
+}

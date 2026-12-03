@@ -1,6 +1,4 @@
-import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { loadavg } from "node:os";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -8,7 +6,8 @@ import { NOUS_LOAD_TARGET, nousLoadRangeSchema, type Pane, type NousLoad, type N
 import type { NousLoadBucket, NousRepository } from "@space/db";
 import type { HealthCollectorSample } from "../system-health-collector.js";
 import { classifyLoad, hostSwapText, type HostSwap, type HostSwapReader, type NousLoadLevel } from "./server-load.js";
-import type { NousPoolKey } from "./tokens.js";
+import { quotaLimitText } from "./model-routing.js";
+import { nousProviderAdvice, type NousPoolKey, type NousProviderRoom } from "./tokens.js";
 
 /**
  * Nous's Load (operator 31/10 13:58 BKK, plan clipboard:f4SH36t3fJ6c): the share of the server's capacity and of the token pools that Nous
@@ -110,7 +109,11 @@ const partText = (summary: NousUtilization) => summary.parts.map((part) => `${pa
 const avgText = (value: number | null) => value === null ? "?" : `${Math.round(value)}%`;
 
 /** The world's line right after the Server line (plan clipboard:f4SH36t3fJ6c step 3): the share in use, its averages, and what to do with the headroom. */
-export function renderNousUtilization(summary: NousLoadSummary): string {
+/** B9 on the provider advice's own reasons (model-routing.ts quotaLimitText). */
+export const quotaLimit = (rooms: NousProviderRoom[]): string | null => quotaLimitText(rooms, nousProviderAdvice(rooms).avoid);
+
+/** `quotas` (quotaLimit): every code pool is spent or past its pace, so the headroom is not pushed (plan clipboard:ctLH0WLP19Wf B9). */
+export function renderNousUtilization(summary: NousLoadSummary, quotas: string | null = null): string {
   const { overall, target, averages } = summary;
   const part = (key: NousLoadPartKey) => summary.parts.find((entry) => entry.key === key)?.percent ?? null;
   const head = `Utilization ${Math.round(overall)}% (target ${target}%; avg today ${avgText(averages.today.value)}, yesterday ${avgText(averages.today.previous)}, 7 days ${avgText(averages.week.value)})`;
@@ -121,6 +124,7 @@ export function renderNousUtilization(summary: NousLoadSummary): string {
   if (tokens !== null && tokens < 60 && ((cpu ?? 0) >= 75 || (memory ?? 0) >= 85)) advice.push("the token pools have room but the server is busy: leave heavy builds for later, use helpers for reading and thinking");
   const what = summary.limit ? `: at a limit (${summary.limit}); start nothing new until it clears.`
     : overall >= target ? ": at the target; keep the work going, never past OVERLOADED or a pool's room."
+      : quotas ? `: under the target, and ${quotas}; Space pushes no more work until a code pool has room (Provider advice).`
       : `: headroom ${Math.round(target - overall)}% → start more parallel work now: idle panes, helpers (space_subagents), stalled plans, waiting requests${advice.length ? `; ${advice.join("; ")}` : ""}.`;
   return `${head}${what} Parts: ${partText(summary)}.${target ? " Raise the average: it is a standing objective." : ""}`;
 }
@@ -151,7 +155,9 @@ export function renderUtilizationLow(summary: NousLoadSummary, waiting: { plans:
     + `Runnable: ${waiting.plans} plan${waiting.plans === 1 ? "" : "s"} with a step to run, ${waiting.requests} operator request${waiting.requests === 1 ? "" : "s"}, `
     + `${improvements.length} daily-improvement fix${improvements.length === 1 ? "" : "es"}, ${findings.length} quality-registry finding${findings.length === 1 ? "" : "s"}${goals ? `, ${goals} active goal${goals === 1 ? "" : "s"}` : ""}. Fill the idle capacity now, in parallel: hand each free CLI pane below its next piece of work `
     + `(a plan step, a request, an improvement fix or a registry finding as a code change in its own worktree) before it closes, open new panes for the rest, helpers (space_subagents) for independent reading; `
-    + `close only panes whose work is done and that nothing below fits; never past OVERLOADED or a pool's room.`
+    // Step log 30/11 05:30-05:58Z: "never past a pool's room" beside "Claude Max 97%" read as no room; six waits on the reset were refused (tools.ts "Run it now").
+    + `close only panes whose work is done and that nothing below fits; never past OVERLOADED or a pool whose every account is used up. `
+    + `A pool with any room left takes work now: a quota reset ahead is no reason to wait, and a follow-up or goal wait on it is refused.`
     + (improvements.length ? `\nDaily-improvement queue (nous/upgrades/queue.md OPEN lines, cause only: the evidence and fix are in the file):\n${improvements.map((line) => `- ${line}`).join("\n")}` : "")
     + (findings.length ? `\nQuality registry (docs/quality/review-findings.json, resolution open or partial; one finding a pane: read its disposition, re-check it on origin/dev; `
       + `code can finish it → fix it with a test and a dev-queue ticket and set resolution "fixed" with the commit; it waits on a decision or a release → leave it): `
@@ -213,31 +219,21 @@ export const goalPieces = (goals: NousGoal[]): Array<{ key: string; text: string
  */
 export const NOUS_SWEEP_PANE_TITLE = "Hygiene sweeps (Space)";
 export const sweepPane = (pane: Pick<Pane, "title" | "titleSource">) => pane.titleSource === "manual" && pane.title === NOUS_SWEEP_PANE_TITLE;
-
 /**
- * 22/11 (operator nous_msg:37276cdc «Δεν έχεις πουσαρει καθόλου όλο το βράδυ στο 90%»): when every plan, fix, finding and goal is given, a free strong
- * pane gets a hygiene sweep of one code area: unlabeled GitHub issues, failing/flaky tests, tsc errors, then eslint warnings (~4k), so the hand-out never runs dry.
+ * Where Space opens a sweep pane: GPT-6 Astra, null while Codex is shut. Sweeps change code, so never Flash 3.8 or Antigravity (operator 30/11,
+ * model-routing.ts CODE_MODEL_RULE), and never Claude: its room is for the work itself.
  */
-export function sweepPieces(root: string): Array<{ key: string; text: string }> {
-  const dirs = (path: string) => { try { return readdirSync(join(root, path), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; } };
-  const sources = ["apps", "packages"].flatMap((top) => dirs(top).filter((name) => dirs(`${top}/${name}`).includes("src")).map((name) => `${top}/${name}/src`));
-  // 22/11: apps/web/src/assets (only PNG/SVG, nothing eslint or tsc reads) went to a pane 3 times in 90 min; an area needs a code file.
-  const code = (path: string, recursive: boolean) => { try { return readdirSync(join(root, path), { recursive }).some((name) => /\.[cm]?[jt]sx?$/.test(String(name))); } catch { return false; } };
-  const areas = [...sources.flatMap((src) => [...(code(src, false) ? [`${src}/*.ts(x)`] : []), ...dirs(src).filter((name) => code(`${src}/${name}`, true)).map((name) => `${src}/${name}`)]),
-    ...(dirs(".").includes("scripts") ? ["scripts"] : [])];
-  return areas.map((area) => ({ key: `sweep:${area}`, text: `Hygiene sweep of ${area} (this pane is Space's own sweep pane: it takes only sweeps). `
-    + "Take the first source that has something: (1) an open GitHub issue without a label (gh issue list --state open --search no:label): fix it, or label it with what it waits on; "
-    + `(2) a test of ${area} that fails or flakes on origin/dev (the dev merge queue's FAILED batches: space-queue status --target dev --json); (3) tsc errors of its app or package; `
-    + `(4) eslint warnings in ${area} (npm run lint's eslint command on that path): clear one file's warnings with no behaviour change. Work in your own worktree from dev, with a test `
-    + "where behaviour changes; do not change --max-warnings in package.json; the ceiling is lowered once, separately; submit to the dev merge queue and report the ticket with space-progress done. "
-    + "Never touch Warm, terminal resize or other operator-protected code (AGENTS.md); nothing to fix there → report that in one line with space-progress done." }))
-    // 22/11 CONFLICT storm: ~17 sweeps each lowering the one --max-warnings line conflicted every batch; one held piece lowers it for all.
-    .concat({ key: "sweep:lint-ceiling", text: "Lint ceiling (the only hand-out that edits --max-warnings): in your own worktree from dev, run npm run lint's eslint command, "
-      + "set --max-warnings in package.json to the real warning count it reports (never higher than now), change nothing else, submit that one ticket to the dev "
-      + "merge queue and report it with space-progress done." });
-}
+export const SWEEP_PANE_MODEL = { codex: "gpt-6-astra" } as const;
+export type SweepPaneType = keyof typeof SWEEP_PANE_MODEL;
+export const sweepPaneType = (shut: readonly string[]): SweepPaneType | null => shut.includes("codex") ? null : "codex";
+/** A sweep pane on that model takes sweeps as a strong pane does. */
+export const sweepModel = (model: string | null | undefined) => /astra/i.test(model ?? "");
 
-/** A hand-out text sweepPieces wrote (a sweep or the lint ceiling). */
+// Operator 30/11: sweeps only where a signal is (sweep-signals.ts), no longer one per code area as filler for idle capacity.
+export { readSweepSignals } from "./sweep-signals.js";
+export { tickSnapshot } from "./step-snapshot.js";
+
+/** A hand-out text of a sweep (sweep-signals.ts; earlier area sweeps and the lint ceiling). */
 export const sweepHandout = (text: string) => /^(?:Hygiene sweep of |Lint ceiling \()/.test(text);
 
 /** Whether any git-changed file path falls in a `sweep:<area>` piece (goal 5acd171d: skip clean areas until dev touches them). */

@@ -1,6 +1,7 @@
 import { makeNeedsYouAsk, resolveMailCopilotPaneMetadata, type MailCopilotEvent, type NeedsYouAsk, type Pane } from "@space/contracts";
 import type { NotificationService } from "../notifications/service.js";
-import { allNotifications, withCheckedBlock } from "../nous/pane-notices.js";
+import { allNotifications } from "../nous/pane-notices.js";
+import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
 
 const NEEDS_YOU = new Set(["QUESTION", "REVIEW_REQUESTED", "NEEDS_USER", "RULE_PROPOSED"]);
 const RESOLVES = new Set(["ANSWERED", "REVIEW_DECIDED", "RULE_DECIDED"]);
@@ -41,13 +42,23 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
     return;
   }
   if (!settings.notifications.needsYou) return;
+  // Operator rule 28/11: a job test or interview invite stays for the Job Copilot, with no Mail Copilot card.
+  if (event.type === "NEEDS_USER" && event.payload.forJobCopilot) return;
+  const link = { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` };
+  if (event.type === "NEEDS_USER") {
+    const question = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
+    // Words on the card hand the mail to the copilot (Send to AI), an option acknowledges.
+    await raiseNeedsUserSplit((raised) => notifications.raise(raised), { ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", link, paneTitle: pane.title, eventId: event.id,
+      message: event.message, dedupeKey: mailCopilotNoticeKey(key), checked: mailChecked(event, pane), telegram: telegram === true,
+      ask: question ? makeNeedsYouAsk(question, { kind: "MAIL_FIX", ...(event.accountEmail ? { account: event.accountEmail } : {}), ...(event.threadId ? { threadId: event.threadId } : {}) }, ["I handled it", "Ignore it"]) : null });
+    return;
+  }
   if (FIX_NEWS.has(event.type)) {
     // The operator's own click needs no notice; the copilot taking a mail on its own, and every fix, do.
     if (event.type === "FIX_REQUESTED" && event.payload.by !== "rule") return;
     await notifications.raise({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "INFO",
       title: event.type === "FIXED" ? `Mail Copilot fixed a mail (${pane.title})` : `Mail Copilot took a mail to fix (${pane.title})`, body: event.message,
-      link: { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` },
-      dedupeKey: `mail-copilot:${event.type}:${event.id}`, payload: { eventId: event.id }, telegram });
+      link, dedupeKey: `mail-copilot:${event.type}:${event.id}`, payload: { eventId: event.id }, telegram });
     return;
   }
   if (RULE_NEWS.has(event.type)) {
@@ -57,8 +68,7 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
     return;
   }
   await notifications.raise({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "ATTENTION",
-    title: `Mail Copilot needs you (${pane.title})`, body: event.type === "NEEDS_USER" ? withCheckedBlock(event.message, mailChecked(event, pane), 2_000) : event.message,
-    link: { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` },
+    title: `Mail Copilot needs you (${pane.title})`, body: event.message, link,
     dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}) }, telegram });
 }
 
@@ -92,8 +102,5 @@ function mailAsk(event: MailCopilotEvent): NeedsYouAsk {
       Array.isArray(event.payload.options) ? event.payload.options.map(String) : []);
   }
   if (event.type === "REVIEW_REQUESTED") return decide("REVIEW", event.payload.reviewId);
-  if (event.type === "RULE_PROPOSED") return decide("RULE", event.payload.ruleId);
-  // NEEDS_USER: a mail only the operator handles; words hand it to the copilot (Send to AI).
-  return makeNeedsYouAsk("What should Mail Copilot do with this mail?", { kind: "MAIL_FIX", ...(event.accountEmail ? { account: event.accountEmail } : {}), ...(event.threadId ? { threadId: event.threadId } : {}) },
-    ["I handled it", "Ignore it"]);
+  return decide("RULE", event.payload.ruleId);
 }

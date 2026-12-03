@@ -6,6 +6,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { WorktreeService } from "./worktrees/worktree-service.js";
+import { nousOpened } from "./space-prompts.js";
 
 export interface SkippedPaneType { typeId: string; label: string; reason: string }
 
@@ -155,6 +156,7 @@ export function createRoomPaneCommands(options: {
     const inputs = await resolve(roomId, items);
     // Operator 12/11: a pane Nous opens (its request ids start with "nous:") is blue, so the operator tells it apart; 0320 colored the earlier ones.
     const panes = await options.store.createPanes(command.requestId.startsWith("nous:") ? inputs.map((input) => ({ ...input, categoryColor: "blue" as const })) : inputs, traceId, claim);
+    if (command.requestId.startsWith("nous:")) for (const pane of panes) nousOpened.add(pane.id);
     return { roomId, requestId: command.requestId, data: panes, skipped: [] as SkippedPaneType[] };
   }
   return { catalog, resolve, execute, version: PANE_CATALOG_VERSION };

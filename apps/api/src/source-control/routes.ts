@@ -89,6 +89,11 @@ export function registerSourceControlRoutes(app: FastifyInstance, options: Sourc
     const query = z.object({ bindingId: z.string().min(1).max(160), path: z.string().min(1).max(4096), staged: z.enum(["true", "false"]).default("false"), comparison: z.enum(["local", "remote"]).default("local") }).parse(request.query);
     return service.diff(await authorizedBinding(request, query.bindingId), query.bindingId, query.path, query.staged === "true", query.comparison === "remote");
   }));
+  app.get("/api/source-control/pull-request", rateLimitOptions, handler(async request => {
+    // eslint-disable-next-line no-control-regex -- rejects control characters on purpose
+    const query = z.object({ bindingId: z.string().min(1).max(160), branch: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/) }).parse(request.query);
+    return { pullRequest: await service.pullRequest(await authorizedBinding(request, query.bindingId), query.bindingId, query.branch) };
+  }));
   app.get("/api/source-control/publish-pending", rateLimitOptions, handler(async request => {
     const query = z.object({ projectPath: z.string().min(1).max(4096) }).strict().parse(request.query);
     const ownerId = await owner(request); const root = await authorizeRoot(request, query.projectPath);

@@ -1,4 +1,4 @@
-import { isHibernatedSession, type Pane, type PaneCliSession } from "@space/contracts";
+import { hibernatedIdleSince, isHibernatedSession, type Pane, type PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { isCliPane } from "./pane-guards.js";
 import { geminiTurnRunning } from "./gemini-native-turns.js";
@@ -89,8 +89,8 @@ export async function readDashboardActivity(panes: Pane[], store: SpaceStore,
         const session = await store.getActivePaneCliSession(pane.id);
         if (!session || session.status === "EXITED") {
           // 15/11: a slept pane read "Not running" like a dead one, so it was restarted; its next message resumes it.
-          const asleep = isHibernatedSession(session ?? (await store.listPaneCliSessions(pane.id, 1))[0]);
-          set(pane.id, { status: "idle", reason: asleep ? "Sleeping" : "Not running", source: "session" });
+          const last = session ?? (await store.listPaneCliSessions(pane.id, 1))[0], asleep = isHibernatedSession(last);
+          set(pane.id, { status: "idle", reason: asleep ? "Sleeping" : "Not running", since: hibernatedIdleSince(last), source: "session" });
         } else if (session.purpose !== "NORMAL") {
           set(pane.id, { status: "idle", reason: session.purpose === "LOGIN" ? "Sign-in session" : "Not running", source: "session" });
         } else if (session.status === "ERROR") {

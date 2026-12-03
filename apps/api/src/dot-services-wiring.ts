@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { connectorCapabilities, type Pane } from "@space/contracts";
 import { PostgresConnectorAccountsRepository, PostgresDotDelegationsRepository, PostgresDotDeliverablesRepository, PostgresDotSchedulesRepository, type AutoRouteShadowRepository, type PostgresDotGoalsRepository, type PostgresDotsRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId, redactMemoryText, type SpaceEventBus, type SpaceStore } from "@space/runtime";
@@ -156,7 +157,9 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
   const connectorService = connectorAccountsRepository ? createConnectorService({
     accounts: connectorAccountsRepository,
     crypto: connectorCrypto,
-    google: auth.googleClientId ? createGoogleConnector({ clientId: auth.googleClientId, clientSecret: auth.googleClientSecret }) : null,
+    google: auth.googleClientId ? createGoogleConnector({ clientId: auth.googleClientId, clientSecret: auth.googleClientSecret })
+      : config.nousCloudGatewayUrl && config.nousCloudGatewayKeyFile ? createGoogleConnector({ clientId: "", tokenRelay: {
+        url: `${config.nousCloudGatewayUrl.replace(/\/v1\/?$/, "")}/google/token`, key: async () => (await readFile(config.nousCloudGatewayKeyFile!, "utf8")).trim() } }) : null,
     microsoft: microsoftConnectorConfigured ? createMicrosoftConnector({ clientId: process.env.SPACE_MICROSOFT_CLIENT_ID!,
       clientSecret: process.env.SPACE_MICROSOFT_CLIENT_SECRET!, tenant: process.env.SPACE_MICROSOFT_TENANT || "common" }) : null,
     microsoftReason: "Microsoft needs an app registration on this server (SPACE_MICROSOFT_CLIENT_ID and SPACE_MICROSOFT_CLIENT_SECRET).",

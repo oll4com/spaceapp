@@ -61,14 +61,29 @@ describe("nous computer cell provisioning (one EU region)", () => {
     const hosts = '[{"id":"nc-cells","ramMib":28672,"maxAwake":12,"url":"http://192.0.2.231:7231"}]';
     const env = { SPACE_CELLS_REGION: "eu", SPACE_CELLS_HOSTS: hosts, SPACE_CELLS_RUNNER_TOKEN_FILE: join(dir, "token"), SPACE_CELLS_AI_KEY_SEAL_FILE: join(dir, "ai-seal"),
       SPACE_NOUS_GATEWAY_ADMIN_URL: "https://192.0.2.240:8443", SPACE_NOUS_GATEWAY_ADMIN_TLS_DIR: dir };
-    expect(nousComputerFromEnv({}, pool as PgPoolLike)).toBeNull();
-    const computer = nousComputerFromEnv(env, pool as PgPoolLike)!;
+    expect(await nousComputerFromEnv({}, pool as PgPoolLike)).toBeNull();
+    const computer = (await nousComputerFromEnv(env, pool as PgPoolLike))!;
     expect((await computer.cells.hostMetrics()).map((host) => host.hostId)).toEqual(["nc-cells"]);
     expect(typeof computer.lifecycle.requestDeletion).toBe("function");
     expect(typeof computer.aiKeys.connect).toBe("function");
-    expect(() => nousComputerFromEnv({ ...env, SPACE_CELLS_AI_KEY_SEAL_FILE: "" }, pool as PgPoolLike)).toThrow("SPACE_CELLS_AI_KEY_SEAL_FILE");
-    expect(() => nousComputerFromEnv({ ...env, SPACE_CELLS_HOSTS: hosts.replace(/,"url":"[^"]+"/, "") }, pool as PgPoolLike)).toThrow("nc-cells.url");
-    expect(() => nousComputerFromEnv({ ...env, SPACE_NOUS_GATEWAY_ADMIN_URL: "" }, pool as PgPoolLike)).toThrow("SPACE_NOUS_GATEWAY_ADMIN_URL");
-    expect(() => nousComputerFromEnv({ ...env, SPACE_CELLS_HOSTS: hosts.replace("http://", "file://") }, pool as PgPoolLike)).toThrow(CellsConfigError);
+    await expect(nousComputerFromEnv({ ...env, SPACE_CELLS_AI_KEY_SEAL_FILE: "" }, pool as PgPoolLike)).rejects.toThrow("SPACE_CELLS_AI_KEY_SEAL_FILE");
+    await expect(nousComputerFromEnv({ ...env, SPACE_CELLS_HOSTS: hosts.replace(/,"url":"[^"]+"/, "") }, pool as PgPoolLike)).rejects.toThrow("nc-cells.url");
+    await expect(nousComputerFromEnv({ ...env, SPACE_NOUS_GATEWAY_ADMIN_URL: "" }, pool as PgPoolLike)).rejects.toThrow("SPACE_NOUS_GATEWAY_ADMIN_URL");
+    await expect(nousComputerFromEnv({ ...env, SPACE_CELLS_HOSTS: hosts.replace("http://", "file://") }, pool as PgPoolLike)).rejects.toThrow(CellsConfigError);
+
+    // D2: the seal root unwrapped by Cloud KMS at start (calls recorded, never sent); the hub refuses to start when KMS refuses.
+    const certConfig = join(dir, "certificate_config.json"), wif = join(dir, "wif.json");
+    await writeFile(join(dir, "w.crt"), "-----BEGIN CERTIFICATE-----\nTEFG\n-----END CERTIFICATE-----\n");
+    await writeFile(certConfig, JSON.stringify({ cert_configs: { workload: { cert_path: join(dir, "w.crt"), key_path: join(dir, "key.pem") } } }));
+    await writeFile(wif, JSON.stringify({ type: "external_account", subject_token_type: "urn:ietf:params:oauth:token-type:mtls", audience: "//iam.googleapis.com/x",
+      token_url: "https://sts.mtls.googleapis.com/v1/token", credential_source: { certificate: { certificate_config_location: certConfig } } }));
+    const kmsEnv = { ...env, SPACE_CELLS_AI_KEY_SEAL_FILE: "", SPACE_CELLS_AI_KEY_KMS_KEY_NAME: "projects/p/locations/europe-west3/keyRings/nc-eu/cryptoKeys/ai-key-root",
+      SPACE_CELLS_AI_KEY_WRAPPED_FILE: join(dir, "token"), GOOGLE_APPLICATION_CREDENTIALS: wif };
+    const urls: string[] = [];
+    const kms = (plaintext: Buffer) => async (url: string) => { urls.push(url); return url.startsWith("https://sts.") ? { status: 200, body: '{"access_token":"t"}' } : { status: 200, body: JSON.stringify({ plaintext: plaintext.toString("base64") }) }; };
+    expect(typeof (await nousComputerFromEnv(kmsEnv, pool as PgPoolLike, kms(Buffer.alloc(32, 1))))!.aiKeys.connect).toBe("function");
+    expect(urls).toEqual(["https://sts.mtls.googleapis.com/v1/token", "https://cloudkms.googleapis.com/v1/projects/p/locations/europe-west3/keyRings/nc-eu/cryptoKeys/ai-key-root:decrypt"]);
+    await expect(nousComputerFromEnv(kmsEnv, pool as PgPoolLike, kms(Buffer.alloc(16)))).rejects.toThrow("32 bytes");
+    await expect(nousComputerFromEnv({ ...kmsEnv, GOOGLE_APPLICATION_CREDENTIALS: "" }, pool as PgPoolLike)).rejects.toThrow("GOOGLE_APPLICATION_CREDENTIALS");
   });
 });

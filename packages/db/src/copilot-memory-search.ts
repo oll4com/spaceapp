@@ -72,7 +72,8 @@ export const COPILOT_NEVER_QUERY = "never or no or not or don't or ποτέ or �
 // Nous 1/11 (flmem:Gs0w0eSD8Cuy "no reply yet" refused Cleo/Dana's Upwork review): a status ("yet", "so far", "received") is no rule.
 const NEVER_RAISE = /\b(?:never|no|not|don'?t|do not)\s+(?:(?:a|an|any|send|write|raise|ask|make)\s+){0,2}(?:reply|replies|draft|drafts|review|reviews|question|questions|notification|notifications|thank-you|card|cards)\b(?!\s+(?:yet|so\s+far|received)\b)/iu;
 /** R13-5: Greek negations and acts, read case- and accent-folded («Καμία απάντηση», «μην ρωτάς», «δεν θέλω ειδοποίηση»). */
-const GREEK_RAISE = /(?:^|[^\p{L}])(?:ποτε|οχι|μην|δεν|καμια|κανενα|κανεις|ουδεποτε)\s+(?:\p{L}+\s+){0,2}?(?:απαντ|προχειρ|ελεγχ|ερωτ|ρωτ|ειδοποι)/u;
+// 30/11 (mailmem:hmD40AGHt6IY refused the GARVEE reply): «όσα δεν θέλουν/χρειάζονται απάντηση», «δεν αφορά απαντήσεις» describe mail, they ban nothing.
+const GREEK_RAISE = /(?:^|[^\p{L}])(?:ποτε|οχι|μην|δεν|καμια|κανενα|κανεις|ουδεποτε)\s+(?!(?:θελουν|χρειαζ|απαιτ|αφορ)\p{L}*)(?:\p{L}+\s+){0,2}?(?:απαντ|προχειρ|ελεγχ|ερωτ|ρωτ|ειδοποι)/u;
 const BAN_WORDS = new Set(("never not don reply replies draft drafts review reviews request requests question questions notification notifications raise ask card cards send write "
   + "ποτε οχι μην δεν καμια κανενα κανεις ουδεποτε απαντηση απαντας απαντα προχειρο ελεγχος ερωτηση ρωτας ειδοποιηση και για που την τον της του στο στη απο αυτο").split(" "));
 /** R16-10 (29/10 19:33 BKK: «ζητά» and «τις» alone matched): Greek and English function words never count as shared words (folded). */
@@ -94,7 +95,7 @@ function namedScope(text: string): { ids: Set<string>; addresses: Set<string> } 
     if (prefixed && !prefixed[1]!.endsWith("mem")) ids.add(token).add(prefixed[2]!);
     else if (/^[A-Za-z0-9_-]{12}$/.test(token) && /\d/.test(token) && /[A-Za-z]/.test(token)) ids.add(token);
   }
-  return { ids, addresses: new Set((text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((address) => address.toLowerCase())) };
+  return { ids, addresses: new Set((text.match(/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((address) => address.toLowerCase())) };
 }
 /** Step 3 (jobmem:S60Ur8lh8uZK "never ask the operator for … grades or GPA"): "never ask" forbids a question whatever it asks about. */
 const NEVER_ASK = /\b(?:never|don'?t|do not)\s+ask\b/iu;

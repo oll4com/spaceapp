@@ -393,6 +393,8 @@ const NEW_PANE_ACCOUNT_WAIT_MS = 3_000;
 const HIDDEN_INPUT_ECHO_TTL_MS = 5_000;
 const PASTE_INPUT_GUARD_MS = 2_500;
 const TURN_STOP_SETTLE_MS = 1_000;
+// Technical bound: a dead pane seen again within a minute (room switching) asks nothing new; a later visit checks for a resume.
+const WAKE_REVISIT_RECHECK_MS = 60_000;
 // Claude Code's chat:killAgents chord (Ctrl+X Ctrl+K). The first press only asks for a second
 // within 3 s, so one click never stops agents, and a double click must not confirm it either.
 const CLAUDE_STOP_BACKGROUND_AGENTS_SEQUENCE = "\u0018\u000b";
@@ -1914,6 +1916,8 @@ export const TerminalPane = memo(function TerminalPane({
   const [dragActive, setDragActive] = useState(false);
   const [terminalStatus, setTerminalStatus] = useState<TerminalConnectionStatus>("idle");
   const wakeAskedForRef = useRef<PaneCliSessionResponse | null | undefined>(undefined);
+  const wakeAskedAtRef = useRef(0);
+  const wakeNewVisitRef = useRef(false);
   const terminalStatusRef = useRef<TerminalConnectionStatus>("idle");
   terminalStatusRef.current = terminalStatus;
   const [terminalControlState, setTerminalControlState] = useState<PaneCliTerminalControlState>("AVAILABLE");
@@ -3624,10 +3628,15 @@ export const TerminalPane = memo(function TerminalPane({
   // 15/11 (operator nous_msg:5295e5b7, Warm approved by Nous): the operator focusing a sleeping pane resumes it, without Start or a restart.
   // Asked once per session state, so focusing a dead or never-started pane again costs nothing; the server starts nothing for those.
   function wakeIfSleeping(): void {
-    if (observerOnly || loading || pending || isTerminalLoginSession) return;
+    if (pane.id.startsWith("pane:optimistic-") || observerOnly || loading || pending || isTerminalLoginSession) return;
     const current = sessionResponseRef.current;
-    if ((current?.websocket && terminalStatus !== "closed") || wakeAskedForRef.current === current) return;
+    if (current?.websocket && terminalStatus !== "closed") return;
+    // The first check of a visit decides the revisit, so the rest of the visit asks nothing new.
+    const revisit = wakeNewVisitRef.current && Date.now() - wakeAskedAtRef.current >= WAKE_REVISIT_RECHECK_MS;
+    wakeNewVisitRef.current = false;
+    if (wakeAskedForRef.current === current && !revisit) return;
     wakeAskedForRef.current = current;
+    wakeAskedAtRef.current = Date.now();
     void api.wakeCliPane?.(pane.id).then(async ({ woke }) => {
       // 26/11 (operator approved, Zoe/Emma): Nous or the scheduler may already have resumed it; follow that new session.
       if (!woke) {
@@ -3637,7 +3646,10 @@ export const TerminalPane = memo(function TerminalPane({
       api.clearActiveCliSessionFlight?.(pane.id);
       setConnectionAlert(null);
       void loadRuntimes(false);
-    }).catch(() => undefined);
+    }).catch(() => {
+      // A failed request asked nothing: the next visit or focus asks again.
+      if (wakeAskedForRef.current === current) wakeAskedForRef.current = undefined;
+    });
   }
 
   // 26/11 (operator approved this Warm change): a sleeping pane also wakes when its room opens and when it falls asleep in view.
@@ -3646,6 +3658,10 @@ export const TerminalPane = memo(function TerminalPane({
   useEffect(() => {
     if (terminalStatus === "closed") terminalClosedAtRef.current = Date.now();
   }, [terminalStatus]);
+  // A new visit re-asks a dead pane only after WAKE_REVISIT_RECHECK_MS, so a resume done elsewhere is followed and warm switches send nothing.
+  useEffect(() => {
+    if (!isVisible) wakeNewVisitRef.current = true;
+  }, [isVisible]);
   useEffect(() => {
     if (!isVisible || pane.isMinimized) return;
     const timer = window.setTimeout(wakeIfSleeping, Math.max(0, terminalClosedAtRef.current + 2_000 - Date.now()));
@@ -4662,7 +4678,7 @@ export const TerminalPane = memo(function TerminalPane({
             event.target === document ||
             event.target === window);
         if (!routedToTerminal) {
-          if (showCliDebugMode || hasRecentTerminalIntent()) {
+          if ((showCliDebugMode || hasRecentTerminalIntent()) && (targetInsidePane || activeInsidePane)) {
             updateClipboardDebug("info", "native paste ignored", `${describeTerminalRouting(event.target, activeElement, terminalHost)}; recentTerminalIntent=${hasRecentTerminalIntent()}.`);
           }
           return;
@@ -4703,7 +4719,8 @@ export const TerminalPane = memo(function TerminalPane({
             event.target === document ||
             event.target === window);
         if (!routedToTerminal) {
-          if ((showCliDebugMode || hasRecentTerminalIntent()) && isPasteShortcut) {
+          // A paste in another pane is not this pane's to report: its panel covered panes nobody pasted into (30/11 03:42:57).
+          if ((showCliDebugMode || hasRecentTerminalIntent()) && isPasteShortcut && (targetInsidePane || activeInsidePane)) {
             updateClipboardDebug("info", "Ctrl+V ignored", `${describeTerminalRouting(event.target, activeElement, terminalHost)}; recentTerminalIntent=${hasRecentTerminalIntent()}.`);
           }
           return;
@@ -4746,7 +4763,7 @@ export const TerminalPane = memo(function TerminalPane({
             event.target === document ||
             event.target === window);
         if (!routedToTerminal) {
-          if (showCliDebugMode || hasRecentTerminalIntent()) {
+          if ((showCliDebugMode || hasRecentTerminalIntent()) && (targetInsidePane || activeInsidePane)) {
             updateClipboardDebug("info", "beforeinput paste ignored", `${describeTerminalRouting(event.target, activeElement, terminalHost)}; recentTerminalIntent=${hasRecentTerminalIntent()}.`);
           }
           return;
@@ -5482,7 +5499,7 @@ export const TerminalPane = memo(function TerminalPane({
                 scheduleModelSettingsRefreshAfterParsedOutput(refreshOutputToken, refreshOutputRevision);
               }
             }).catch(handleTerminalReplayFailure);
-            recoverBrokenTerminalGeometry();
+            terminalGeometryCoordinatorRef.current?.repairSoon();
           }
           return;
         }
