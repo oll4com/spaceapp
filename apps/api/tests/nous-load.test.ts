@@ -261,6 +261,8 @@ describe("the Load monitor", () => {
     expect(line).toMatch(/^Utilization 30% \(target 90%; avg today 30%, yesterday \?, 7 days 30%\): headroom 60% → start more parallel work now: idle panes, helpers \(space_subagents\), stalled plans, waiting requests\./);
     expect(line).toContain("Parts: CPU 40%, Memory 50%, Load 0%, Pressure 0%, Tokens ? (no Gateway sample), CLI panes 30% (3 of 10 working), Helpers 0% (0 of 5 slots).");
     expect(renderUtilizationLow(summary, { plans: 2, requests: 1 })).toContain("Runnable: 2 plans with a step to run, 1 operator request, 0 daily-improvement fixes, 0 quality-registry findings.");
+    // Step log 30/11: the push says what the "Run it now" gate enforces, so Nous does not try a wait on the reset (six refused in 28 min).
+    expect(renderUtilizationLow(summary, { plans: 2, requests: 1 })).toContain("A pool with any room left takes work now: a quota reset ahead is no reason to wait");
     // 21/11: the daily review's OPEN fixes are runnable work, each to its cause.
     const improvements = upgradeQueueOpen("## 2026-11-20 REVIEW\n- OPEN 2026-11-20 REVIEW: X fails; evidence: 5 of 9; fix: retry\n- DONE 2026-11-19 REVIEW: Y\n- OPEN (not taken): Z (1)");
     expect(improvements).toEqual(["2026-11-20 REVIEW: X fails", "(not taken): Z (1)"]);

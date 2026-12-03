@@ -37,8 +37,9 @@ describe("Agent Proof room autosweep (operator 2/11 10:04 BKK)", () => {
     const audits: Array<Record<string, unknown>> = [];
     const removed: string[] = [];
     const proofState = { removeProofState: async (key: string) => { removed.push(key); } };
+    const published: Array<{ type: string; roomId: string | null }> = [];
     const deleted = await deleteRoomWithTeardown({
-      config: { browserEvidenceArtifactRoot: "/tmp/none" }, cliRenderAi: { dispose: () => undefined },
+      config: { browserEvidenceArtifactRoot: "/tmp/none" }, cliRenderAi: { dispose: () => undefined }, publish: (event: { type: string; roomId: string | null }) => { published.push(event); },
       store: { listPanes: async () => [], deleteRoom: async (id: string) => ({ ...room(id, "AGENT_PROOF", 31), paneCap: 16, description: null }) },
       browserSessionManager: { stopPane: async () => undefined }, cliTerminalManager: { detachSession: async () => undefined },
       youtubePlaybackStore: proofState, youtubeAccountStore: proofState, browserAccountStore: proofState
@@ -47,6 +48,8 @@ describe("Agent Proof room autosweep (operator 2/11 10:04 BKK)", () => {
       log: { info: () => undefined, error: () => undefined } as never, reason: "proof-room-autosweep", audit: async (input) => { audits.push(input); }
     });
     expect(deleted.id).toBe("room:emptyOld");
+    // 30/11 (operator approved): open room lists learn of the deletion without a reload.
+    expect(published).toEqual([expect.objectContaining({ type: "ROOM_DELETED", roomId: null })]);
     expect(removed).toEqual(Array(3).fill("user:operator:proof:room:emptyOld"));
     expect(audits).toEqual([expect.objectContaining({ action: "room.delete", targetId: "room:emptyOld", metadata: expect.objectContaining({ reason: "proof-room-autosweep" }) })]);
   });

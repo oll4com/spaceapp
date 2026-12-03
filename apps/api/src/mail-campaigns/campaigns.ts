@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { consentDailyCap, mailAttachmentInfo, healthSendable, mailAddressDomain, mailCampaignFingerprintInput, MAIL_CAMPAIGN_APPROVED_STATES, MAIL_WARMUP_DAILY, makeNeedsYouAsk,
   renderMailTemplate, type MailCampaign, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
   type MailSender, type NotificationRaiseInput } from "@space/contracts";
@@ -321,7 +321,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     // Bad signals: hard bounces over 2 % (after 30 sent) or complaints (plan vxtgxdSGE586 step 8: bounce > 2 %, complaints > 0.1 %).
     const stats = await repository.campaignStats(owner, row.id);
     const sent = stats.byStatus.SENT ?? 0;
-    if ((sent >= 30 && stats.bounced.hard / sent > 0.02) || (row.pacing.maxHardBounces !== undefined && stats.bounced.hard > row.pacing.maxHardBounces)
+    // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume); otherwise at least
+    // 2 hard bounces: one alone (1/35) re-paused every resume, since the check runs before any send can dilute the rate.
+    if ((row.pacing.maxHardBounces !== undefined ? stats.bounced.hard > row.pacing.maxHardBounces : (sent >= 30 && stats.bounced.hard >= 2 && stats.bounced.hard / sent > 0.02))
       || stats.complained >= 2 || (sent >= 1000 && stats.complained / sent > 0.001)) {
       await pause(owner, row, `${stats.bounced.hard} hard bounces and ${stats.complained} complaints in ${sent} sent: check the list's health before resuming`, true);
       await repository.updateSender(owner, sender.id, { warmup: { stage: Math.max(0, sender.warmup.stage - 1), since: at.toISOString() } });
@@ -636,10 +638,22 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       // The copy shows the mail the first recipient would get (their list fields filled), as the operator reads it in the review.
       const { first, values } = await firstRecipient(owner, row, version, sender, (name) => `[${name}]`);
       const rendered = renderMailTemplate(version, values);
+      // a test copy opens the sender's own unsubscribe page in its test mode (t=test removes nobody); other domains keep mailto
+      const testUnsubscribe = deps.unsubscribeBases?.[sender.domain] ? `${deps.unsubscribeBases[sender.domain]}test` : null;
+      // a tracked campaign's test copy is tracked too (operator 29/11: see the test's opens and clicks before the send), as a single mail of its own
+      // token, so the campaign's own counts never include it
+      const relay = row.track ? relayFor(sender) : null;
       const results = [];
       for (const seed of targets) {
-        const { raw, messageId } = buildCampaignMime({ from: sender.address, fromName: sender.displayName, to: seed, replyTo: sender.replyTo, ...rendered, language: template.language,
-          campaignId: row.id, contactId: "mcontact:test-seed", senderDomain: sender.domain, listId: row.listIds[0]!, senderId: sender.id, footerAddress: sender.footerAddress, unsubscribeUrl: null, test: true, attachments: version.attachments });
+        let tracking: { html: string; openPixel: string } | null = null;
+        if (relay) {
+          const token = randomBytes(24).toString("base64url");
+          const tracked = trackLinks(rendered.html, relay, token, Boolean(deps.trackingRelays?.[sender.domain]));
+          await repository.trackMessage({ token, ownerUserId: owner, recipient: seed, recipientName: "", subject: `${template.language === "el" ? "[ΔΟΚΙΜΗ] " : "[TEST] "}${rendered.subject}`, links: tracked.links });
+          tracking = { html: tracked.html, openPixel: openPixel(relay, token) };
+        }
+        const { raw, messageId } = buildCampaignMime({ from: sender.address, fromName: sender.displayName, to: seed, replyTo: sender.replyTo, ...rendered, ...tracking, language: template.language,
+          campaignId: row.id, contactId: "mcontact:test-seed", senderDomain: sender.domain, listId: row.listIds[0]!, senderId: sender.id, footerAddress: sender.footerAddress, unsubscribeUrl: testUnsubscribe, test: true, attachments: version.attachments });
         const sent = await deps.transports.for(owner, sender).send(raw, { from: sender.address, to: seed });
         results.push({ seed, messageId: sent.messageId ?? messageId, providerId: sent.providerId, asRecipient: first?.address ?? null });
       }
@@ -699,6 +713,13 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       await deps.notify?.resolve(owner, campaignReviewKey(id));
       await deps.event(owner, "STOPPED", `"${row.name}" stopped by ${by}.`, {}, id);
       return campaign(owner, id);
+    },
+    /** Operator 29/11: test campaigns go for good. Only one that can send nothing more; its event is kept without the campaign id (events cascade). */
+    async remove(owner: string, id: string, by: string) {
+      const row = await campaign(owner, id);
+      if (!await repository.deleteCampaign(owner, id, ["DRAFT", "TESTING", "STOPPED", "DONE"])) throw new SpaceConflictError(`"${row.name}" is ${row.status}: stop it first, then delete it.`);
+      await deps.notify?.resolve(owner, campaignReviewKey(id));
+      await deps.event(owner, "NOTE", `Campaign "${row.name}" (${id}, ${row.status}) deleted by ${by}.`, {}, null);
     },
     /** A campaign's counts only (the Nous Marketing page; results() adds every send). */
     stats: (owner: string, id: string) => repository.campaignStats(owner, id),

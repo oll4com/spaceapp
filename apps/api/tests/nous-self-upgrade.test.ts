@@ -7,7 +7,8 @@ import type { ClipboardItem, Pane, Room, SpaceNotification } from "@space/contra
 import { InMemoryControlRepository, InMemoryNousRepository } from "@space/db";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousService, NOUS_PERSONA, operatorMessagesToAnswer, type NousRunner } from "../src/nous/service.js";
-import { createNousTools, missingArgsShape, nightSlotNote, sendWorkKeys, nousExecuteTarget, renamedArgs, securityAsk, unprovenNowHold, type NousToolDeps } from "../src/nous/tools.js";
+import { createNousTools, missingArgsShape, nightSlotNote, sendWorkKeys, nousExecuteTarget, renamedArgs, renamedOptionalArg, securityAsk, unprovenNowHold, type NousToolDeps } from "../src/nous/tools.js";
+import { schemas } from "../src/nous/tool-definitions.js";
 import { z } from "zod";
 import { createHeldDispatch, type HeldDelivery } from "../src/nous/held-dispatch.js";
 import { FilesystemError } from "../src/filesystem-error.js";
@@ -75,7 +76,7 @@ describe("U1: every operator message gets an answer", () => {
     await vi.waitFor(() => expect(prompts).toHaveLength(2));
     await service.idle(owner);
 
-    expect(prompts[0]).toMatch(/# Operator messages to answer \(oldest first; your final message answers each one\)\n1\. .+ GMT\+7: πρώτο\n\n---/);
+    expect(prompts[0]).toMatch(/# Operator messages to answer \(oldest first; your final message answers each one\)\n1\. .+ GMT\+7, (?:morning|afternoon|evening|night): πρώτο\n\n---/);
     const second = prompts[1]!.slice(prompts[1]!.indexOf("# Operator messages to answer"));
     expect(second).toMatch(/^# Operator messages to answer .+\n1\. .+: δεύτερο\n2\. .+: τρίτο\n\n---\n\nAnswer every operator message listed/);
     expect(second).not.toContain("πρώτο");
@@ -145,6 +146,16 @@ describe("U2: the operator's facts and rules are pinned in the world", () => {
     expect(recallEntries(text, "Hetzner").map((entry) => entry.id)).toEqual(["space_memory:bbbbbbbb0000000000000002"]);
   });
 
+  it("recalls the topic's newest observation first: a later save of older findings never hides the verified fix (Hetzner rDNS, 29/11)", () => {
+    const at = (id: string, createdAt: string, title: string, line: string) =>
+      `<!-- space-memory:id=space_memory:${id} -->\n## 2026-11-29 - Space canonical memory: ${title}\n\n- created_at=${createdAt}\n- Tags: hetzner, rdns\n- ${line}\n`;
+    const text = ["# Space Memory 2026-11\n",
+      at("a857818c0000000000000000", "2026-11-29T15:13:47.335Z", "Hetzner rDNS login blocked", "29/11 14:30-14:40Z: NOT DONE, the PTR is still example.invalid."),
+      at("17646cce0000000000000000", "2026-11-29T16:42:29.811Z", "Hetzner rDNS example.invalid verified", "Verified 29/11 16:40Z: every resolver returns example.invalid."),
+      at("590eea9a0000000000000000", "2026-11-29T16:43:45.187Z", "Hetzner rDNS still unset", "29/11 14:21-14:29Z: login 403, the rDNS is still example.invalid.")].join("\n");
+    expect(recallEntries(text, "is the Hetzner rDNS done?").map((entry) => entry.id.slice(13, 21))).toEqual(["17646cce", "a857818c", "590eea9a"]);
+  });
+
   it("recalls from a changed or warmed memory exactly what a fresh read does (CPU report 12/11: entries and folded words are kept by their text)", async () => {
     const text = ["# Space Memory 2026-11\n",
       block("aaaaaaaa0000000000000001", "2026-11-10", "Hetzner server ordered", "infra", " The Greece server at Hetzner."),
@@ -153,7 +164,7 @@ describe("U2: the operator's facts and rules are pinned in the world", () => {
     const changed = `${text.replace("The Greece server at Hetzner.", "The Greece server at Hetzner, for the company.")}\n`
       + block("cccccccc0000000000000003", "2026-11-12", "Hetzner backup server", "infra", " supersedes=space_memory:bbbbbbbb0000000000000002");
     const query = "Hetzner server company";
-    expect(recallEntries(text, query).map((entry) => entry.id)).toEqual(["space_memory:aaaaaaaa0000000000000001", "space_memory:bbbbbbbb0000000000000002"]);
+    expect(recallEntries(text, query).map((entry) => entry.id)).toEqual(["space_memory:bbbbbbbb0000000000000002", "space_memory:aaaaaaaa0000000000000001"]);
     const kept = recallEntries(changed, query);
     expect(kept.map((entry) => entry.id)).toEqual(["space_memory:aaaaaaaa0000000000000001", "space_memory:cccccccc0000000000000003"]);
     expect(kept[0]!.body).toContain("for the company.");
@@ -677,6 +688,14 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(outcome.result).toMatch(/is capped at 16 active panes\.\nMain has \d+ open panes\. Idle or exited, close one first .*Andy \(pane:andy0001, idle\)\. Rooms with free slots: Cleo \(\d+ free of 16(, fits these 1)?\)\.$/);
   });
 
+  it("1-2/12 (14 space_open_panes refused 'panes.0.count: expected number, received undefined'): a pane without count opens one", async () => {
+    const f = tools({ rooms: async () => [room("room:main0001", "Main")] });
+    f.roomTool.mockResolvedValueOnce({ ok: true, display: "Opened panes", result: "Opened 1 pane." });
+    const outcome = await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "gemini" }] }, ctx);
+    expect(outcome.ok).toBe(true);
+    expect(f.roomTool.mock.calls[0]).toEqual(["open_panes", expect.objectContaining({ panes: [{ type: "gemini", count: 1 }] }), expect.anything()]);
+  });
+
   it("R43-1: a room at its cap closes finished panes with a verified save, oldest first, only as many as needed, then opens; else names them", async () => {
     // R42-4 (2/11: 12 space_open_panes refused "capped at 16", Alex and Bruno full of finished idle panes, the same open repeated a minute later).
     const entry = (id: string, name: string, minutes: number, closable: boolean, save: string, state = "idle", skip: string | null = null) =>
@@ -795,8 +814,79 @@ describe("U4: the top tool failures of 19/10", () => {
     const restart = z.object({ room: z.string(), panes: z.array(z.string()).min(1) });
     for (const panes of ['["Kate"]', "Kate"]) expect(renamedArgs(restart, { room: "Alex", panes }, restart.safeParse({ room: "Alex", panes }).error!.issues)).toEqual({ room: "Alex", panes: ["Kate"] });
     expect(renamedArgs(restart, { room: "Alex", pane: "Kate" }, restart.safeParse({ room: "Alex", pane: "Kate" }).error!.issues)).toEqual({ room: "Alex", panes: ["Kate"] });
+    // 30/11: space_set_pane_model {room, panes: "[\"Bob\"]", model} lost both args; several strays each fill the one missing key they name.
+    const setModel = z.object({ room: z.string(), pane: z.string(), modelId: z.string(), reasoningEffort: z.string().optional() });
+    const both = { room: "Cleo", panes: '["Bob"]', model: "claude-opus-5-5" };
+    expect(renamedArgs(setModel, both, setModel.safeParse(both).error!.issues)).toEqual({ room: "Cleo", pane: "Bob", modelId: "claude-opus-5-5" });
+    // Two panes in a one-pane field stay refused (one call per pane); a stray naming nothing stays as it is.
+    const pair = { room: "Cleo", panes: '["Cody","Hugo"]', model: "claude-opus-5-5" };
+    expect(setModel.safeParse(renamedArgs(setModel, pair, setModel.safeParse(pair).error!.issues)).success).toBe(false);
+    const odd = { room: "Cleo", target: "Bob", model: "claude-opus-5-5" };
+    expect(renamedArgs(setModel, odd, setModel.safeParse(odd).error!.issues)).toEqual({ room: "Cleo", target: "Bob", modelId: "claude-opus-5-5" });
     const f = tools({ rooms: async () => [room("room:main0001", "Main")] });
     expect(await f.tools.execute("space_room_status", { name: "Main" }, ctx)).toMatchObject({ ok: true, display: "Looked at Main" });
+  });
+
+  it("3/12: names Nous keeps getting wrong inside waitsOn and space_nous_outcome items are repaired, not refused", () => {
+    // 7 days to 3/12: waitsOn {reason} / {type, reason} ×12 and space_nous_outcome items {request, status|how|result, note, messageId} ×12, each refused.
+    const fix = (tool: keyof typeof schemas, raw: Record<string, unknown>) => {
+      const fixed = renamedArgs(schemas[tool], raw, schemas[tool].safeParse(raw).error!.issues);
+      return { fixed, ok: schemas[tool].safeParse(fixed).success };
+    };
+    const plan = fix("space_plan_update", { plan: "clipboard:pmNfryW0N_6D", waitsOn: { type: "DATE", until: "2026-11-30T11:02:00Z", reason: "All 3 code pools at 0-6% now" } });
+    expect(plan).toMatchObject({ ok: true, fixed: { waitsOn: { kind: "DATE", what: "All 3 code pools at 0-6% now" } } });
+    const goal = fix("space_goal_update", { goal: "nous_goal:0247c6c0b90946b89a8ba2c9", note: "round done", waitsOn: { kind: "DATE", until: "2026-12-04T09:00:00Z", reason: "the next job lot" } });
+    expect(goal).toMatchObject({ ok: true, fixed: { note: "round done", waitsOn: { what: "the next job lot" } } });
+    const items = fix("space_nous_outcome", { outcomes: JSON.stringify([
+      { messageId: "nous_msg:7ac79d0f290946eebc7234c9", status: "PENDING", note: "Found the cause" },
+      { request: "prepare the file for the 19.00 meeting", how: "SELF" },
+      { request: "inbox: Emma needs-decision", result: "SELF" }
+    ]) });
+    expect(items).toEqual({ ok: true, fixed: { requests: [
+      { id: "nous_msg:7ac79d0f290946eebc7234c9", outcome: "PENDING", summary: "Found the cause" },
+      { summary: "prepare the file for the 19.00 meeting", outcome: "SELF" },
+      { summary: "inbox: Emma needs-decision", outcome: "SELF" }
+    ] } });
+    // Still refused: a value that does not fit (an outcome Space does not know) and a pane given by name (it needs its pane:… id).
+    expect(fix("space_nous_outcome", { requests: [{ request: "x", status: "WORKING" }] }).ok).toBe(false);
+    expect(fix("space_nous_outcome", { requests: [{ summary: "x", outcome: "PENDING", pane: "Dino/Dana" }] })).toEqual({ fixed: null, ok: false });
+  });
+
+  it("28/11: the one OPTIONAL argument a call named wrongly fills the argument it means, by name or as the call's words", async () => {
+    // 28/11 19:10Z: space_answer_pane {room, pane, text: "1"} failed "Give an answer … (Ignored text: not arguments of this tool)"; 22/11 space_files_read {artifact}.
+    const answer = z.object({ room: z.string(), pane: z.string(), answer: z.string().optional(), submit: z.boolean().optional(), decline: z.boolean().optional() });
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", text: "1" })).toEqual({ room: "Main", pane: "Cody", answer: "1" });
+    const read = z.object({ path: z.string().optional(), artifactId: z.string().optional(), offset: z.number().int().optional() });
+    expect(renamedOptionalArg(read, { artifact_id: "artifact:abc" })).toEqual({ artifactId: "artifact:abc" });
+    // Left as they are (the refusal names them): the argument is already there, two stray keys, a flag, no argument it clearly means, or two it could mean.
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", answer: "1", text: "2" })).toBeNull();
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", text: "1", note: "x" })).toBeNull();
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", declined: true })).toBeNull();
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", reason: "why" })).toBeNull();
+    expect(renamedOptionalArg(z.object({ text: z.string().optional(), message: z.string().optional() }), { prompt: "hi" })).toBeNull();
+    // REV1129-001: a longer or shorter name that is another argument is no rename.
+    expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", answerKind: "choice" })).toBeNull();
+    expect(renamedOptionalArg(z.object({ reasoningEffort: z.string().optional(), mode: z.string().optional() }), { reason: "quota" })).toBeNull();
+    expect(renamedOptionalArg(z.object({ site: z.string().optional() }), { siteAccountEmail: "a@b.c" })).toBeNull();
+    expect(renamedOptionalArg(z.object({ room: z.string().optional(), pane: z.string().optional() }), { roomId: "room:x" })).toEqual({ room: "room:x" });
+    // Through the executor: the answer reaches the waiting prompt instead of "Give an answer".
+    const f = tools({ listPanes: async () => [pane("pane:andy0001", "Andy")] }, { "pane:andy0001": "WAITING_FOR_INPUT" });
+    const typed = await f.tools.execute("space_answer_pane", { room: "Main", pane: "Andy", text: "1" }, ctx);
+    expect(typed).toMatchObject({ ok: true });
+    expect(f.roomTool).toHaveBeenCalledWith("answer_pane_prompt", expect.objectContaining({ answer: "1" }), expect.anything());
+  });
+
+  it("29/11: a follow-up with a time and a pane is a time follow-up about that pane, and minutes is inMinutes", async () => {
+    // 7 days to 29/11: 33 "Give exactly one trigger" refusals, each retried: 22 gave room and pane with a time (13 of 19 retries kept the time), 12 calls gave minutes.
+    const run = vi.fn(async () => ({ ok: true, display: "Set a follow-up", result: "[nous_followup:abc123] OPEN at 05:30" }));
+    const f = tools({ followups: { run } as never, listPanes: async () => [pane("pane:andy0001", "Andy")] }, { "pane:andy0001": "RUNNING" });
+    const note = "Read Andy's deploy of the DNS change";
+    const set = await f.tools.execute("space_nous_followup", { op: "add", note, room: "Main", pane: "Andy", minutes: 30, reason: "the registrar applies the change at 06:00 UTC on 30/11" }, ctx);
+    expect(set).toMatchObject({ ok: true, result: expect.stringContaining("does not fire when Andy finishes") });
+    expect(run).toHaveBeenLastCalledWith("user:operator", expect.objectContaining({ inMinutes: 30, note: expect.stringContaining("(about Andy, pane:andy0001)") }), null);
+    // A pane with no time still wakes Nous when its turn ends.
+    await f.tools.execute("space_nous_followup", { op: "add", note, room: "Main", pane: "Andy" }, ctx);
+    expect(run).toHaveBeenLastCalledWith("user:operator", expect.objectContaining({ op: "add", note }), { paneId: "pane:andy0001", paneLabel: "Andy" });
   });
 
   it("9/11 REVIEW: a call with every required argument missing is held with the schema in one line, not counted a mistake", async () => {
@@ -937,6 +1027,36 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(f.roomTool).toHaveBeenCalledTimes(calls + 1);
   });
 
+  it("Daily Nous errors: infrastructure and campaign notes do not prescribe a website account", async () => {
+    const f = tools({ operatorRules: async () => [
+      { id: "space_memory:smtp", title: "Direct port 25 for unboxexpert.com and nousapp.dev", body:
+        "All unboxexpert.com and nousapp.dev outbound mail goes direct to MX. Bounce notices reach bounce@example.com, which the health job reads." },
+      { id: "space_memory:links", title: "UnboxExpert campaign links open unboxexpert.com pages", body:
+        "Every unboxexpert.com campaign link is checked live. Proof sent to reader@example.com, now on the do-not-mail list." },
+      { id: "space_memory:accounts", title: "Company account instructions", body:
+        "Applications for oll4.com use lab@example.invalid. Sign in to login.example.net with ops@example.com." },
+      { id: "space_memory:azure", title: "azure.com account", body:
+        "Sign in with ops@example.com. Proof sent to accounts@example.com and reply@example.com." },
+      { id: "space_memory:bare", title: "example.org account", body: "Use company@example.org." },
+      { id: "space_memory:use", title: "example.net", body: "Always use company@example.net for example.net." }
+    ] });
+    const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    expect((await send("Register unboxexpert.com in the partner program using browser profile 3.")).ok).toBe(true);
+    expect((await send("Enroll nousapp.dev using founders@nousapp.dev.")).ok).toBe(true);
+    // An address for another site in the same rule cannot authorize this company's application.
+    expect(await send("Apply for oll4.com with ops@example.com.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("names lab@example.invalid. Nothing sent.") });
+    expect((await send("Apply for oll4.com with lab@example.invalid.")).ok).toBe(true);
+    expect(await send("Enroll oll4.com using browser profile 3.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("names lab@example.invalid") });
+    expect(await send("Sign in to azure.com with accounts@example.com and reply@example.com.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining('operator rule "azure.com account" (space_memory:azure) names ops@example.com. Nothing sent.') });
+    expect(await send("Sign in to example.org with wrong@example.org.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("names company@example.org") });
+    expect(await send("Sign in to example.net with wrong@example.net.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("names company@example.net") });
+  });
+
   it("corrections 26/11: an order to send a marketplace draft is held while its text to send has a placeholder or off-platform contact", async () => {
     const drafts: Record<string, string> = {
       "/home/u/agent-workspace/nous/drafts/v2.md": "Hi Michael,\nI have built it since [CONFIRM month/year].\nBest,\nNikolaos",
@@ -988,11 +1108,11 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Check DNS records for oll4.com.")).ok).toBe(true);
     // space_notify_operator on an already-completed (non-parked) plan is held; a closed parked plan still passes.
     const notifyDone = await f.tools.execute("space_notify_operator", {
-      plan: "clipboard:DONE1234", title: "Start now", items: [{ text: "Approve https://example.com" }], checked: ["plan: checked"]
+      plan: "clipboard:DONE1234", title: "Start now", items: [{ text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
     }, ctx);
     expect(notifyDone).toMatchObject({ ok: false, refused: true, display: "That plan is already completed" });
     const notifyParked = await f.tools.execute("space_notify_operator", {
-      plan: "clipboard:PARK1234", title: "Parked ask", items: [{ text: "Approve https://example.com" }], checked: ["plan: checked"]
+      plan: "clipboard:PARK1234", title: "Parked ask", items: [{ text: "Solve the CAPTCHA at https://example.com" }], checked: ["plan: checked"]
     }, ctx);
     expect(notifyParked).toMatchObject({ ok: true });
   });
@@ -1030,6 +1150,21 @@ describe("U4: the top tool failures of 19/10", () => {
     live = true;
     expect(await run("browser.content", "Web")).toMatchObject({ ok: true });
     expect(f.roomTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves a browser action's bare pane id before checking whether it is open", async () => {
+    const web = { ...pane("pane:yK0fgbd2SEjQ", "Web"), mode: "BROWSER", terminalRuntimeId: null } as Pane;
+    const run = (f: ReturnType<typeof tools>) => f.tools.execute("space_execute", { room: "Main",
+      actions: [{ kind: "resource", operation: "browser.navigate", id: "yK0fgbd2SEjQ", input: { url: "https://example.com" } }] }, ctx);
+    const open = tools({ listPanes: async () => [web], browserSessionActive: async () => true });
+    expect(await run(open)).toMatchObject({ ok: true });
+    expect(open.roomTool).toHaveBeenCalledWith("space_control", expect.objectContaining({ arguments: {
+      actions: [{ kind: "resource", operation: "browser.navigate", id: web.id, input: { url: "https://example.com" } }]
+    } }), expect.anything());
+    const closed = tools({ listPanes: async () => [{ ...web, isClosed: true }] });
+    expect(await run(closed)).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("Web in Main is closed; reopen it (pane:yK0fgbd2SEjQ)") });
+    expect(closed.roomTool).not.toHaveBeenCalled();
   });
 
   it("takes a cli_session id as the pane, alone or inside a label, and counts it as an id (round 9b item 2, operator 28/10 14:57 BKK)", async () => {
@@ -1468,9 +1603,12 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("sends to a busy pane after its turn instead of failing \"now\"", async () => {
     const f = tools({}, { "pane:andy0001": "RUNNING" });
-    const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Next step.", when: "now" }, ctx);
-    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001", "pane:bob00001"], text: "Next step.", when: "after_turn" }, expect.anything());
+    // Busy-pane guard (operator 28/11): only the pane's own task goes after its turn; a bare "continue" is its own.
+    const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Continue.", when: "now" }, ctx);
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", { panes: ["pane:andy0001", "pane:bob00001"], text: "Continue.", when: "after_turn" }, expect.anything());
     expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy was busy: the text goes after the current turn") });
+    expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Next step.", when: "now" }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Busy-pane guard: not sent to Andy (its turn is running)") });
   });
 
   it("names the path and what the nearest action shape expects, never a bare \"Invalid input\" (R17-4)", async () => {
@@ -1537,7 +1675,7 @@ describe("U4: the top tool failures of 19/10", () => {
   it("sends the captain of an approved version its npm, GitHub, push and tag steps; everything else stays held (R13-15, operator 29/10 14:11 BKK)", async () => {
     // «Μην με ρωτάς ή μην ζητάς τίποτα για την 1.1.9, σου έχω δώσει τόσες ημέρες εντολή!!! Κάνε το»: 6 RELEASE asks for 1.1.9 in 24 h.
     let train = { product: "run-spaceapp", version: "1.1.9", status: "OPEN", sourceSha: "c9c9c9c9c9c9", approvedSha: "c9c9c9c9c9c9", captain: { paneId: "pane:andy0001", name: "Andy" } };
-    const yes = { id: "nous_decision:e755da44", status: "APPROVED", action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, answeredAt: "2026-10-29T03:26:00.000Z", createdAt: "2026-10-29T03:20:00.000Z" };
+    const yes = { id: "nous_decision:e755da44", title: "Publish run-spaceapp 1.1.9 to npm", answer: "approve", status: "APPROVED", action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, answeredAt: "2026-11-29T06:26:00.000Z", createdAt: "2026-11-29T06:20:00.000Z" };
     const f = tools({ liveTrains: async () => [train], decisions: async () => [yes] as never });
     const send = (text: string, pane = "Andy") => f.tools.execute("space_send_to_pane", { room: "Main", panes: [pane], text }, ctx);
     const sent = await send("Approve the GitHub npm environment gate, then npm publish and gh release create v1.1.9; git push and git tag v1.1.9.");
@@ -1706,7 +1844,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const states: Record<string, string> = { "pane:andy0001": "RUNNING", "pane:bob00001": "IDLE" };
     const f = tools({ allowances: async () => ({ promote: true, warm: false }), inspectPane: async (target) => ({ text: "", state: states[target.id] ?? "UNKNOWN", sessionId: "session:1", tasks: [] }) as never });
     const send = (text: string, pane: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: [pane], text }, ctx);
-    expect(await send("space-queue promote", "Andy")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Send it to an idle CLI pane of Main: Bob. Nothing sent.") });
+    expect(await send("space-queue promote", "Andy")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Busy-pane guard: not sent to Andy (its turn is running)") });
     expect(f.roomTool).not.toHaveBeenCalled();
     // A promote that still went after a turn (Bob turned busy after the check) names its schedule and the cancel call; the cancel ends it.
     f.roomTool.mockResolvedValueOnce({ ok: true, display: "Sent", result: JSON.stringify({ id: "op1", status: "RUNNING", results: [{ paneId: "pane:bob00001", status: "PENDING", evidence: { scheduleId: "control_schedule:abc123" } }] }) });
@@ -2401,6 +2539,28 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     rememberSpaceTyped("session:r75-finished", "the next step", Date.now());
     expect((await f.tools.execute("space_nous_followup", add, ctx)).ok).toBe(true);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("30/11 REVIEW: a short time wait whose note names a pane reads a finished one now and wakes on a working one's turn end", async () => {
+    const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
+    let state = "IDLE";
+    const f = tools({ followups: { run } as never, inspectPane: async () => ({ text: "", state, sessionId: "session:30-11-review", tasks: [] } as never),
+      paneLastReport: async () => ({ status: "DONE", source: "AGENT", at: new Date(Date.now() - 600_000).toISOString(), summary: "APK published" }) });
+    const add = { op: "add", note: "Read Main/Andy report (publish APK)", inMinutes: 60 };
+    const refused = await f.tools.execute("space_nous_followup", add, ctx);
+    expect(refused.result).toContain('Andy reported done at');
+    expect(run).not.toHaveBeenCalled();
+    // At work: the pane is the trigger, not the time.
+    state = "RUNNING";
+    const moved = await f.tools.execute("space_nous_followup", add, ctx);
+    expect(moved.result).toContain("fires when that pane's turn ends");
+    expect(run).toHaveBeenLastCalledWith(owner, expect.not.objectContaining({ inMinutes: 60 }), { paneId: "pane:andy0001", paneLabel: expect.any(String) });
+    // A long wait, a reason, or no pane named: the time stays.
+    state = "IDLE";
+    for (const args of [{ ...add, note: "Read Main/Andy report once the backup finishes (~04:15 UTC)", inMinutes: 180 }, { ...add, reason: "the release lands 03:00 UTC" }, { ...add, note: "Read the night batch result", inMinutes: 30 }]) {
+      expect((await f.tools.execute("space_nous_followup", args, ctx)).result).toBe("Set");
+      expect(run).toHaveBeenLastCalledWith(owner, expect.objectContaining({ inMinutes: args.inMinutes }), null);
+    }
   });
 });
 

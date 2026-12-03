@@ -582,7 +582,9 @@ describe("nousScore", () => {
       // 18/11 and 23/11: route faults the router fails over on, failing only when every route had one.
       'gemini-3.8-flash-high · Gemini 3.8 Flash (Antigravity): Gemini returned HTTP 403.', 'Gemini returned an empty answer.',
       'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode requested a tool outside Nous.', 'Claude sent no reply within 5 minutes of the start: the route was unavailable.',
-      'Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server. (earlier: Claude Opus 5.5 · Claude: Claude sent no reply within 5 minutes of the start: the route was unavailable.)'];
+      'Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server. (earlier: Claude Opus 5.5 · Claude: Claude sent no reply within 5 minutes of the start: the route was unavailable.)',
+      // 29/11 18:14Z: the CLI VPN broker's netns entry failed on the turn's first route.
+      'Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): …'];
     const charged = ['401 invalid_api_key (earlier: Codex: 429 Too Many Requests)', 'An unexpected bug (earlier: no available tokens)',
       'Claude Opus 5.5 · Claude: No answer within 20 minutes.'];
     const facts = [...held, ...charged].map((error, i) => nousTurnFactsSchema.parse({ turnId: `turn:${i}`, ownerUserId: owner, reason: 'OPERATOR', status: 'FAILED', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, tools: {}, outcomes: [], error }));
@@ -635,6 +637,11 @@ describe("nousScore", () => {
       // No bound message: each still counts.
       turn("unbound", 2 * HOUR, [{}, {}])];
     expect(nousScoreErrors({ now: NOW, timeZone: "UTC", facts, decisions: [], lessons: [] })).toMatchObject([{ day: "2026-11-03", corrections: 4 }]);
+    // 28/11 (nous_msg:bb0df550 charged twice): a later outcome naming the message by its short id is the same correction.
+    const full = "nous_msg:bb0df55049a2470886e9aba2";
+    const messages = [{ id: full, text: "αυτο το πλανο τρεχει ηδη", at: at(4 * HOUR) }];
+    const shortFacts = [turn("full", 3 * HOUR, [{ messageIds: [full] }]), turn("short", HOUR, [{ messageIds: ["nous_msg:bb0df550"] }])];
+    expect(nousScoreErrors({ now: NOW, timeZone: "UTC", facts: shortFacts, decisions: [], lessons: [], messages })).toMatchObject([{ day: "2026-11-03", corrections: 1 }]);
   });
 
   it("charges a complaint again about a mistake already charged as that one correction (14/11: intratrade ×2, provider ×3, load ×5)", () => {
@@ -736,13 +743,14 @@ describe("nousScore", () => {
     const program = (id: string, page: string, status: string) => ({ id, page: page as "startup", parent: "Parent", program: id, status: status as never, appliedAt: null, createdAt: at(HOUR) });
     const result = nousScore(input({ programs: [program("a", "startup", "APPROVED"), program("b", "startup", "REJECTED"), program("c", "startup", "APPLIED"),
       program("d", "startup", "DRAFT"), program("e", "startup", "CANCELLED"), program("f", "oll4-funding", "NOT_APPLIED"),
-      program("g", "affiliate", "APPROVED"), program("h", "affiliate", "APPLIED")] }));
+      program("g", "affiliate", "APPROVED"), program("h", "affiliate", "APPLIED"), program("i", "investors", "NOT_APPLIED")] }));
     const tile = result.tiles.find((entry) => entry.key === "projects")!;
     // 1 of 2 answered approved (the APPLIED one waits, the CANCELLED one was withdrawn): 50 points short × 0.2. Affiliate: 1 of 1, nothing.
     expect(tile.items.map((item) => [item.label, item.points])).toEqual([
       ["Startup programs: 1 of 2 answered applications approved (50 %)", -10], ["Parent › d", -1],
       ["Parent › c", -0.2], ["Parent › f", -0.2], ["Parent › h", -0.2], ["Affiliate programs: 1 of 1 answered applications approved (100 %)", 0]]);
     expect(tile.items.some((item) => item.label.includes("oll4.com funding"))).toBe(false);
+    // Investors (1/12) count with Startup programs; their NOT_APPLIED prospect (i) costs nothing.
     // Applying never costs more than not applying. Stable 14/11: 232 waiting at −1 → −0.2 (+185.6) and 78/403 → 78/171 answered (+5.7): ~+190, Nous said ~+160.
     expect(tile).toMatchObject({ points: -11.6, detail: "2 projects · lower success and more days cost more" });
     expect(tile.items.find((item) => item.id === "h")!.detail).toBe("Affiliate programs · applied");
@@ -801,6 +809,9 @@ describe("nousScore", () => {
     const between = lever([{ at: "2026-11-01T01:00:00.000Z", text: "Daily Nous errors seventh pass: fixed or explained" }])!.action;
     expect(between).toContain("space_remote failed ×2");
     expect(between).not.toContain("corrections");
+    // 30/11: the counts stay the window's, so the brief says where the last pass stopped.
+    expect(between).toContain("a pane reviewed every case up to 01/11 01:00Z: read and fix only the cases after it");
+    expect(lever([])!.action).not.toContain("a pane reviewed");
     // Reviewed after both: no lever, no push; the tile keeps its points.
     const after = run([{ at: "2026-11-01T03:00:00.000Z", text: "Daily Nous errors: every cause fixed or explained" }]);
     expect(after.levers.find((entry) => entry.label.startsWith("Daily Nous errors"))).toBeUndefined();

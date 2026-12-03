@@ -82,6 +82,15 @@ describe("Health dock presentation", () => {
     expect(tile("Version").textContent).toContain("Up to date");
   });
 
+  it("says a Nous Cloud box updates itself and never offers an update (plan clipboard:wlUxcV7ZoUHe step 9)", () => {
+    version.current = { appRelease: "1.2.4", currentCommit: null, shortCommit: null, currentBranch: null, dirty: false, athensTag: "v1.2.4",
+      githubLatest: null, githubTagUrl: null, updateAvailable: false, behindCount: 0, checkedAt: "2026-11-28T12:00:00Z", updateCommand: null, managed: true };
+    render(<HealthDock {...empty} />);
+    expect(tile("Version").querySelector(".status.ok")?.textContent).toBe("1.2.4");
+    expect(tile("Version").textContent).toContain("Updates automatically");
+    expect(tile("Version").textContent).not.toMatch(/Update available|Up to date|npx/);
+  });
+
   it("shows failed snapshots as unavailable and refreshes on demand", async () => {
     let finish: () => void = () => undefined;
     const onRefresh = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));

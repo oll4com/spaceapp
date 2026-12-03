@@ -4,6 +4,7 @@ export * from "./nous-shared-memory-seed.js";
 export * from "./schemas.js";
 export * from "./history-period.js";
 export * from "./nous-cloud.js";
+export * from "./nous-cloud-mode.js";
 export * from "./pane-hibernate.js";
 export * from "./token-usage-breakdown.js";
 export * from "./ui-language.js";
@@ -97,6 +98,7 @@ export * from "./vault-fill.js";
 export * from "./vault-handoff.js";
 export * from "./mobile-noise.js";
 export * from "./mobile-channel.js";
+export * from "./capabilities.js";
 
 export * from "./setup-catalog.js";
 
@@ -107,8 +109,10 @@ export * from "./nous-turn-stream.js";
 
 export * from "./site-signins.js";
 export * from "./appointments.js";
+export * from "./alarms.js";
 export * from "./signatures.js";
 export * from "./appointment-content.js";
 export * from "./file-mentions.js";
 export * from "./nous-programs.js";
+export * from "./nous-contacts.js";
 export * from "./nous-reports.js";

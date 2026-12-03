@@ -1,8 +1,10 @@
 // Nous RSI change ledger (plan clipboard:CCIzkVBIbPpG step 1): queue.md's DONE tickets become rows measured from raw turn facts.
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { nousTurnFactsSchema, type NousTurnFacts } from "@space/contracts";
 import { InMemoryNousChangesRepository } from "@space/db";
-import { changeVerdict, countMetric, createNousChanges, lineMetric, queueChanges, NOUS_CHANGE_WINDOW_MS } from "../src/nous/rsi/changes.js";
+import { changeVerdict, countMetric, createNousChanges, lineMetric, queueChanges, NOUS_CHANGE_WINDOW_MS, NOUS_PREDICTIONS_METRIC } from "../src/nous/rsi/changes.js";
+import { upgradeQueueOpenLines } from "../src/nous/utilization.js";
 
 const owner = "user:operator";
 const DAY = 86_400_000;
@@ -48,7 +50,10 @@ describe("Nous RSI change ledger", () => {
     expect(changeVerdict({ count: 12, turns: 3000 }, { count: 9, turns: 3000 })).toBe("NO_EFFECT");
     // Twice the failures in a week with twice the turns is the same rate.
     expect(changeVerdict({ count: 20, turns: 1000 }, { count: 40, turns: 2000 })).toBe("NO_EFFECT");
-    expect(changeVerdict({ count: 0, turns: 500 }, { count: 0, turns: 500 })).toBe("NO_EFFECT");
+    // Too few failures for any verdict: none, or 2 then 1 in ~3,300 turns a week (28/11 space_set_pane_model) can never read KEPT or WORSE.
+    expect(changeVerdict({ count: 0, turns: 500 }, { count: 0, turns: 500 })).toBe("UNMEASURED");
+    expect(changeVerdict({ count: 2, turns: 3098 }, { count: 1, turns: 3612 })).toBe("UNMEASURED");
+    expect(changeVerdict({ count: 4, turns: 3000 }, { count: 0, turns: 3000 })).toBe("KEPT");
     expect(changeVerdict({ count: 5, turns: 0 }, { count: 0, turns: 500 })).toBe("UNMEASURED");
   });
 
@@ -81,10 +86,98 @@ describe("Nous RSI change ledger", () => {
     expect((await repository.list(owner))[0]).toMatchObject({ verdict: "KEPT", after: { count: 0, turns: 20 } });
   });
 
+  it("a lesson is a change too: one row per text it had, measured by the tools it names", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    const written = new Date(deployed).toISOString();
+    const notes = [{ key: "lessons-db-columns", text: "space_db_query: read the table's columns before guessing one.", updatedAt: written },
+      { key: "lessons-tone", text: "Answer the operator in Greek.", updatedAt: written }, { key: "day-2026-11-10", text: "space_db_query ran", updatedAt: written }];
+    const facts = [...Array.from({ length: 10 }, () => turn(deployed - DAY, failed(3))), ...Array.from({ length: 10 }, () => turn(deployed + DAY, failed(5)))];
+    let now = deployed + 20 * DAY;
+    const changes = createNousChanges({ repository, queueText: async () => "", onStable: async () => true, turnFacts: async () => facts, notes: async () => notes, now: () => now });
+    await changes.tick(owner);
+    expect((await repository.list(owner)).map((row) => [row.kind, row.ref, row.metric, row.verdict, row.before?.count, row.after?.count])).toEqual([
+      ["LESSON", `lessons-db-columns@${written}`, "tool:space_db_query", "WORSE", 30, 50], ["LESSON", `lessons-tone@${written}`, null, "UNMEASURED", undefined, undefined]]);
+    // The same text is not measured twice; a rewritten lesson is a new change.
+    notes[0] = { ...notes[0]!, text: "space_db_query: use space_db_columns first.", updatedAt: new Date(deployed + 21 * DAY).toISOString() };
+    now = deployed + 22 * DAY;
+    await changes.tick(owner);
+    expect((await repository.list(owner)).map((row) => row.ref)).toEqual([`lessons-db-columns@${written}`, `lessons-tone@${written}`, `lessons-db-columns@${notes[0]!.updatedAt}`]);
+  });
+
   it("back-fills an old ticket in one tick: before, after and verdict", async () => {
     const repository = new InMemoryNousChangesRepository();
     const facts = [turn(deployed - DAY, failed(3)), turn(deployed + DAY, failed(40))];
-    await createNousChanges({ repository, queueText: async () => QUEUE.split("\n")[0]!, onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY }).tick(owner);
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => QUEUE.split("\n")[0]!, onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY,
+      reopen: async (line) => { reopened.push(line); } });
+    await changes.tick(owner);
     expect(await repository.list(owner)).toMatchObject([{ kind: "CODE", before: { count: 3, turns: 1 }, after: { count: 40, turns: 1 }, verdict: "WORSE" }]);
+    // Plan step 10: a fix measured WORSE goes back to the queue by itself, once, as a line the hand-out reads, its metric kept.
+    await changes.tick(owner);
+    expect(reopened.length).toBe(1);
+    expect(reopened[0]).toMatch(/^- OPEN 2026-11-30 RSI: the fix of q-20261110-120000-8149 made its cause worse; metric:tool:space_db_query; evidence: 3 in 1 turns the week before it, 40 in 1 the week after/);
+    expect(upgradeQueueOpenLines(reopened[0]!)).toEqual(reopened);
+    expect(lineMetric(reopened[0]!)).toBe("tool:space_db_query");
+  });
+
+  it("a second fix of the same metric that did not lower it goes back once, naming both (plan step 11)", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    const line = (ticket: string) => `- DONE x ${ticket} REVIEW: columns guessed; metric:tool:space_db_query; evidence: 9; fix: something`;
+    // The same rate every week: each fix measures NO_EFFECT.
+    const facts = Array.from({ length: 30 }, (_, index) => turn(deployed + (index - 9) * DAY, failed(2)));
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => [line("q-20261110-120000-aaaa"), line("q-20261111-120000-bbbb")].join("\n"), onStable: async () => true,
+      turnFacts: async () => facts, now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
+    await changes.tick(owner);
+    await changes.tick(owner);
+    expect((await repository.list(owner)).map((row) => row.verdict)).toEqual(["NO_EFFECT", "NO_EFFECT"]);
+    expect(reopened.length).toBe(1);
+    expect(reopened[0]).toMatch(/^- OPEN 2026-11-30 RSI: 2 fixes of one cause did not lower it \(q-20261110-120000-aaaa, q-20261111-120000-bbbb\); the last did not lower its cause; metric:tool:space_db_query; /);
+    expect(upgradeQueueOpenLines(reopened[0]!)).toEqual(reopened);
+  });
+
+  it("a verdict stored under an older rule is judged again from its counts before it counts as an earlier fix that did not lower it", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    // 28/11: q-20261117-022707-bdb9 was stored NO_EFFECT on 1 then 0 failures in ~3,500 turns, which changeVerdict now calls UNMEASURED.
+    await repository.add({ ownerUserId: owner, kind: "CODE", ref: "q-20261101-120000-0001", cause: "old", metric: "tool:space_db_query", deployedAt: new Date(deployed - 15 * DAY).toISOString(),
+      before: { count: 1, turns: 3498 }, after: { count: 0, turns: 3515 }, verdict: "NO_EFFECT", measuredAt: new Date(deployed - 8 * DAY).toISOString() });
+    const facts = Array.from({ length: 30 }, (_, index) => turn(deployed + (index - 9) * DAY, failed(2)));
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => "- DONE x q-20261110-120000-aaaa REVIEW: columns guessed; metric:tool:space_db_query; evidence: 9; fix: something",
+      onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
+    await changes.tick(owner);
+    expect((await repository.list(owner)).find((row) => row.ref === "q-20261110-120000-aaaa")?.verdict).toBe("NO_EFFECT");
+    expect(reopened).toEqual([]);
+  });
+
+  it("fixes measured with no turns on a side are UNMEASURED, never 'did not lower it', and send nothing back", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    const line = (ticket: string) => `- DONE x ${ticket} REVIEW: preview input; metric:tool:space_execute; evidence: 9; fix: something`;
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => [line("q-20261110-120000-aaaa"), line("q-20261111-120000-bbbb"), line("q-20261112-120000-cccc")].join("\n"),
+      onStable: async () => true, turnFacts: async () => [], now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
+    await changes.tick(owner);
+    await changes.tick(owner);
+    expect((await repository.list(owner)).map((row) => row.verdict)).toEqual(["UNMEASURED", "UNMEASURED", "UNMEASURED"]);
+    expect(reopened).toEqual([]);
+  });
+
+  it("a module text that runs is measured on the live predictions a week each side, and goes back when WORSE (plan step 9)", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    let now = deployed;
+    const reopened: string[] = [];
+    const asked: Array<[number, number]> = [];
+    const changes = createNousChanges({ repository, queueText: async () => "", onStable: async () => true, turnFacts: async () => [], now: () => now, reopen: async (text) => { reopened.push(text); },
+      modules: () => [{ id: "predict-operator", text: " Say no to DESTRUCTIVE cards. " }, { id: "empty", text: "" }],
+      predictions: async (_owner, from, to) => { asked.push([from, to]); return from < deployed ? { count: 10, turns: 100 } : { count: 40, turns: 100 }; } });
+    await changes.tick(owner);
+    const ref = `module:predict-operator@${createHash("sha256").update("Say no to DESTRUCTIVE cards.").digest("hex").slice(0, 12)}`;
+    expect(await repository.list(owner)).toMatchObject([{ kind: "PROMPT", ref, metric: NOUS_PREDICTIONS_METRIC, deployedAt: new Date(deployed).toISOString(), before: { count: 10, turns: 100 }, verdict: null }]);
+    now = deployed + NOUS_CHANGE_WINDOW_MS;
+    await changes.tick(owner);
+    await changes.tick(owner);
+    expect(await repository.list(owner)).toMatchObject([{ after: { count: 40, turns: 100 }, verdict: "WORSE" }]);
+    expect(asked).toEqual([[deployed - NOUS_CHANGE_WINDOW_MS, deployed], [deployed, deployed + NOUS_CHANGE_WINDOW_MS]]);
+    expect(reopened).toEqual([expect.stringMatching(new RegExp(`^- OPEN 2026-11-17 RSI: the module text ${ref} made Nous's live predictions worse; metric:predictions; evidence: 10 in 100 .*fix: put the module's text before this one back`))]);
   });
 });

@@ -179,13 +179,21 @@ function outlookBody(body: unknown): { text: string | null; textSource?: "html" 
   return { text: bounded(htmlToText(content), 20_000), textSource: "html" };
 }
 
-export function createGoogleConnector(input: { clientId: string; clientSecret?: string; fetchImpl?: typeof fetch }): ConnectorProviderClient {
+/**
+ * `tokenRelay`: a Nous Cloud box has no Google client of its own (its origin changes per sandbox), so its token requests go to stable's
+ * NOUS_CLOUD_GOOGLE_TOKEN_PATH with the box's key, and its accounts come from the Nous Cloud app (POST /api/connectors/google/server-code).
+ */
+export function createGoogleConnector(input: { clientId: string; clientSecret?: string; tokenRelay?: { url: string; key: () => Promise<string> }; fetchImpl?: typeof fetch }): ConnectorProviderClient {
   const fetchImpl = input.fetchImpl ?? fetch;
   const gmail = "https://gmail.googleapis.com/gmail/v1/users/me";
   const calendar = "https://www.googleapis.com/calendar/v3/calendars/primary";
   const authed = (token: string, init: RequestInit = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}`,
     accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
   async function tokenRequest(body: URLSearchParams) {
+    for (const [name, value] of [...body]) if (!value) body.delete(name);
+    const relay = input.tokenRelay;
+    if (relay) return json(await fetchImpl(relay.url, { method: "POST", body: JSON.stringify(Object.fromEntries(body)), signal: AbortSignal.timeout(25_000),
+      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${await relay.key()}` } }), "Google token request");
     body.set("client_id", input.clientId);
     if (input.clientSecret) body.set("client_secret", input.clientSecret);
     return json(await fetchImpl("https://oauth2.googleapis.com/token", { method: "POST", body, signal: AbortSignal.timeout(20_000),
@@ -194,6 +202,7 @@ export function createGoogleConnector(input: { clientId: string; clientSecret?: 
   return {
     provider: "GOOGLE",
     authorizeUrl({ redirectUri, state, codeChallenge, capabilities, loginHint }) {
+      if (input.tokenRelay) throw new ConnectorError(409, "CONNECTOR_FROM_APP", "Add Google accounts in the Nous Cloud app: Settings › Email accounts.");
       const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
       url.searchParams.set("client_id", input.clientId);
       url.searchParams.set("redirect_uri", redirectUri);
@@ -638,6 +647,24 @@ export function registerConnectorRoutes(app: FastifyInstance, service: Connector
       return { accountId, disconnected: true };
     } catch (error) { return failure(reply, error); }
   });
+  // The Nous Cloud app: a phone account's Android server auth code (Google AuthorizationClient, offline access); several accounts, each its own row.
+  app.post("/api/connectors/google/server-code", options.routeOptions, async (request, reply) => {
+    if (!interactive(request, reply)) return reply;
+    try {
+      const { code } = z.object({ code: z.string().min(10).max(1024) }).strict().parse(request.body);
+      const owner = await options.authenticatedOwner(request);
+      // The app sends the same one-use code again when it lost the answer (WireGuard fallback, 30/11): it gets the first exchange's account.
+      const key = createHash("sha256").update(`${owner}\n${code}`).digest("hex");
+      for (const [stale, entry] of serverCodes) if (entry.expiresAt <= Date.now()) serverCodes.delete(stale);
+      let linked = serverCodes.get(key)?.account;
+      if (!linked) {
+        linked = service!.complete(owner, "GOOGLE", { code, codeVerifier: "", redirectUri: "" }, request);
+        serverCodes.set(key, { account: linked, expiresAt: Date.now() + 600_000 });
+        linked.catch(() => serverCodes.delete(key));
+      }
+      return await linked;
+    } catch (error) { return failure(reply, error); }
+  });
   app.get("/api/connectors/:provider/start", options.routeOptions, async (request, reply) => {
     if (!interactive(request, reply)) return reply;
     try {
@@ -684,6 +711,8 @@ export function registerConnectorRoutes(app: FastifyInstance, service: Connector
  * Copied consent links by signed state: they finish in a browser without the Space session, so the PKCE verifier
  * and owner stay here. shortcut: in memory, an API restart drops pending links (copy again); move to the database if links must survive restarts.
  */
+/** Android server auth codes the box exchanged in the last 10 minutes (Google's codes live less), by sha256(owner, code). */
+const serverCodes = new Map<string, { account: Promise<unknown>; expiresAt: number }>();
 const connectorLinks = new Map<string, { owner: string; verifier: string; email: string; expiresAt: number }>();
 
 /** Where a connector flow started, when not a Dot: the return notice names that place. */

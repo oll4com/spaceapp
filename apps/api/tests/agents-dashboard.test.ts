@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { PANE_HIBERNATED_REASON } from "@space/contracts";
+import { hibernatedReason } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { geminiTurnRunning } from "../src/gemini-native-turns.js";
 import { roomTerminalState } from "../src/room-terminal-screen.js";
@@ -64,12 +64,13 @@ describe("dashboard native activity", () => {
     const [slept, dead] = ["Slept", "Dead"].map((title) => {
       const pane = store.createPane({ roomId: room.id, title, mode: "TERMINAL", terminalRuntimeId: "cli:gemini" });
       const session = store.createPaneCliSession({ paneId: pane.id, roomId: room.id, runtimeId: "cli:gemini", providerId: "gemini", agentId: "gemini", purpose: "NORMAL", status: "RUNNING" });
-      store.updatePaneCliSession(session.sessionId, { status: "EXITED", isActive: false, statusReason: title === "Slept" ? PANE_HIBERNATED_REASON : "CLI exited." }, "trace:test");
+      store.updatePaneCliSession(session.sessionId, { status: "EXITED", isActive: false, statusReason: title === "Slept" ? hibernatedReason("2026-11-29T08:24:00.000Z") : "CLI exited." }, "trace:test");
       return pane;
     });
     const result = await readDashboardActivity([slept!, dead!], store, vi.fn());
-    expect(result.details[slept!.id]).toMatchObject({ status: "idle", reason: "Sleeping" });
-    expect(result.details[dead!.id]).toMatchObject({ status: "idle", reason: "Not running" });
+    // 29/11: asleep it still says since when it is idle, so Nous's closeout does not refuse it as "unknown".
+    expect(result.details[slept!.id]).toMatchObject({ status: "idle", reason: "Sleeping", since: "2026-11-29T08:24:00.000Z" });
+    expect(result.details[dead!.id]).toMatchObject({ status: "idle", reason: "Not running", since: null });
   });
   it("reads the CLI of copilot, Design, App Studio and Video panes, whose terminal is a rail tab", async () => {
     const store = new InMemorySpaceStore();

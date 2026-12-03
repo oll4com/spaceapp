@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NOUS_ATTACHMENTS_MARKER, type NousMessage } from "@space/contracts";
 import { InMemoryNousAttachmentRepository } from "@space/db";
 import { registerNousAttachments } from "../src/nous/attachment-routes.js";
+import { createNousAttachments } from "../src/nous/attachments.js";
 import { registerNousMcpRoute, signNousToken } from "../src/nous/mcp.js";
 import { registerNousRoutes } from "../src/nous/routes.js";
 import type { NousService } from "../src/nous/service.js";
@@ -48,7 +51,7 @@ async function setup() {
     operatorMessageByClientId: vi.fn(async (who: string, id: string) => messages.find((message) => message.ownerUserId === who && message.meta.clientId === id) ?? null),
     repeatOf: vi.fn<(who: string, content: string) => Promise<NousMessage | null>>(async () => null),
     messages: vi.fn(async (who: string) => messages.filter((message) => message.ownerUserId === who)),
-    messagePage: vi.fn(async (who: string) => ({ messages: messages.filter((message) => message.ownerUserId === who), hasMore: false })),
+    messagePage: vi.fn(async (who: string) => ({ messages: messages.filter((message) => message.ownerUserId === who), hasMore: false, waiting: [] })),
     clear: vi.fn(async () => { const count = messages.length; messages.length = 0; return count; }),
     turnRunning: () => true,
     callTool: vi.fn()
@@ -243,5 +246,44 @@ describe("Nous attachments", () => {
     await files.link(owner, "nous_msg:old", [sent.id]);
     expect((await files.removeUnsent("2999-01-01T00:00:00.000Z")).map((row) => row.id)).toEqual([unsent.id]);
     expect(await files.get(owner, sent.id)).not.toBeNull();
+  });
+});
+
+describe("Nous attachments on a Nous Cloud box: its core has no ffmpeg (operator 29/11, nous_msg:c1dfb8a5)", () => {
+  async function boxPhoto() {
+    const root = await mkdtemp(join(tmpdir(), "nous-attachments-box-"));
+    roots.push(root);
+    const attachments = createNousAttachments({ repository: new InMemoryNousAttachmentRepository(), root, ffmpegPath: join(root, "no-ffmpeg"), ffprobePath: join(root, "no-ffprobe") });
+    const canvas = createCanvas(2400, 1200);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#e53935";
+    context.fillRect(0, 0, 2400, 1200);
+    const photo = await canvas.encode("jpeg", 90);
+    const sourcePath = join(root, "staged.jpg");
+    await writeFile(sourcePath, photo);
+    const [image] = await attachments.store(owner, [{ sourcePath, filename: "photo.jpg", fieldname: "files", declaredMimeType: "image/jpeg", byteSize: photo.length,
+      sha256: createHash("sha256").update(photo).digest("hex"), sample: photo.subarray(0, 64) }]);
+    return { attachments, id: image!.id };
+  }
+  const redAt = async (jpeg: Buffer) => {
+    const image = await loadImage(jpeg);
+    const canvas = createCanvas(image.width, image.height);
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    const [r, g, b] = canvas.getContext("2d").getImageData(image.width / 2, image.height / 2, 1, 1).data;
+    return { width: image.width, height: image.height, red: r! > 200 && g! < 80 && b! < 80 };
+  };
+
+  it("shows a sent photo's thumbnail instead of grey («τις δείχνει απλα γκρίζο»): the preview is the photo as a JPEG, at most 1,568 px", async () => {
+    const { attachments, id } = await boxPhoto();
+    const { path, mimeType } = await attachments.file(owner, id, true);
+    expect(mimeType).toBe("image/jpeg");
+    expect(await redAt(await readFile(path))).toEqual({ width: 1568, height: 784, red: true });
+  });
+
+  it("lets box Nous see the photo («δεν μπορεί να τις διαβάσει ο agent»): space_nous_attachment_view returns it as an image", async () => {
+    const { attachments, id } = await boxPhoto();
+    const result = await attachments.callTool(owner, "space_nous_attachment_view", { id });
+    expect(result).toMatchObject({ ok: true, images: [{ mimeType: "image/jpeg" }] });
+    expect(await redAt(Buffer.from(result.images[0]!.data, "base64"))).toEqual({ width: 1568, height: 784, red: true });
   });
 });

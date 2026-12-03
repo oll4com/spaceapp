@@ -44,7 +44,7 @@ describe("output policy texts", () => {
   });
 
   it("applies only to the measured clients, never to the internal key or with the off header; a key override wins", () => {
-    const base = { policy: "LEAN" as const, headerValue: undefined };
+    const base = { policy: "LEAN" as const, headerValue: undefined, project: null };
     expect(requestOutputPolicy({ ...base, key: key(), clientName: "Claude Code" })).toBe("LEAN");
     expect(requestOutputPolicy({ ...base, key: null, clientName: "Antigravity" })).toBe("LEAN");
     expect(requestOutputPolicy({ ...base, key: key(), clientName: "Anthropic SDK" })).toBe("OFF");
@@ -52,7 +52,10 @@ describe("output policy texts", () => {
     expect(requestOutputPolicy({ ...base, key: key({ name: INTERNAL_KEY_NAME }), clientName: "Codex CLI" })).toBe("OFF");
     expect(requestOutputPolicy({ ...base, key: key(), clientName: "Claude Code", headerValue: "off" })).toBe("OFF");
     expect(requestOutputPolicy({ ...base, key: key({ outputPolicyOverride: "OFF" }), clientName: "Claude Code" })).toBe("OFF");
-    expect(requestOutputPolicy({ policy: "OFF", headerValue: undefined, key: key({ outputPolicyOverride: "CONCISE" }), clientName: "Codex CLI" })).toBe("CONCISE");
+    expect(requestOutputPolicy({ ...base, policy: "OFF", key: key({ outputPolicyOverride: "CONCISE" }), clientName: "Codex CLI" })).toBe("CONCISE");
+    // 30/11: Space's own jobs ride the panes' key as headless Claude Code; only the wrapper's project tag tells them from a pane.
+    for (const project of ["nous", "nous-helper", "nous-operator", "agent-chat"]) expect(requestOutputPolicy({ ...base, key: key(), clientName: "Claude Code", project })).toBe("OFF");
+    for (const project of ["pane:abc", "claude-code", "nous-fan"]) expect(requestOutputPolicy({ ...base, key: key(), clientName: "Claude Code", project })).toBe("LEAN");
   });
 });
 

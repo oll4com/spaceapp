@@ -1,4 +1,8 @@
+import type { NotificationService } from "./notifications/service.js";
+import { managedBox } from "./app-version.js";
 import type { MailCampaignsService } from "./mail-campaigns/service.js";
+import { loadClaudeNativeTurns } from "./claude-native-turns.js";
+import { isClaudeDirectParityRuntime } from "./cli-parity.js";
 import type { MailCopilotGoogleAccess } from "./mail-copilot/service.js";
 import { controlExecuteSchema, type Pane } from "@space/contracts";
 import { PostgresSpaceStore } from "@space/db";
@@ -7,6 +11,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { registerNousCloudRoutes } from "./nous-cloud-routes.js";
+import { registerNousCloudAdminRoutes } from "./nous-cloud-admin-routes.js";
 import { registerAdminUserRoutes } from "./admin-user-routes.js";
 import { registerAgentSessionHistoryRoutes, registerAgentSessionThreadRoutes } from "./agent-session-routes.js";
 import { registerAppSignIn } from "./app-signin.js";
@@ -40,6 +45,8 @@ import type { TaskScheduleRunnerDeps } from "./task-schedules.js";
 import { registerTraceRoutes } from "./trace-routes.js";
 import { temporalWorkflowTaskFaults, type WorkflowTaskFault } from "./trace-workflow-faults.js";
 import { registerUserLinkRoutes } from "./user-link-routes.js";
+import { createPageTriggers, PAGE_TRIGGER_TICK_MS } from "./nous/page-triggers.js";
+import { createNousWeb } from "./nous/web.js";
 
 type Deps<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AppSignInDeps = Parameters<typeof registerAppSignIn>[1];
@@ -72,6 +79,8 @@ type UserToolRoutesDeps = Pick<Deps<typeof registerAgentSessionThreadRoutes>, "c
     store: SpaceStore; config: SpaceApiConfig; options: { gatewayAdminService?: GatewayAdminService; workflowTaskFaults?: (workflowIds: string[]) => Promise<WorkflowTaskFault[]> }; nousRef: { current: NousWiring | null };
     gatewayRepositoryFor: () => Parameters<typeof createGatewayAdminService>[0]["repository"];
     gatewayVaultKey?: Deps<typeof registerGatewayAdminRoutes>["vaultKey"];
+    /** Ε10: a routine's turn that ended wakes the phone. */
+    notificationService: Pick<NotificationService, "raise">;
     installTelemetry: Pick<ReturnType<typeof createInstallTelemetry>, "active" | "firstAnswer">;
     readDashboardAgents: Deps<typeof registerFirstAnswerWatch>["readRoom"];
     roomPaneController: Pick<ReturnType<typeof createRoomPaneCliController>, "inspect">;
@@ -131,7 +140,9 @@ export function registerSignInRoutes(app: FastifyInstance, deps: SignInRoutesDep
       google: () => deps.mailCopilotGoogle ?? connectorServiceRef.current, gmailFetch: deps.mailCopilotGmailFetch })
   });
 
-  registerNousCloudRoutes(app, { routeOptions: defaultRouteRateLimitOptions, gateway: deps.linkGateway && { url: config.gatewayUrl, keyByHash: deps.linkGateway.keyByHash, service: deps.linkGateway.service } });
+  registerNousCloudRoutes(app, { routeOptions: defaultRouteRateLimitOptions, claudeMax: config.nousCloudClaudeMax,
+    google: auth.googleClientId && auth.googleClientSecret ? { clientId: auth.googleClientId, clientSecret: auth.googleClientSecret } : null, gateway: deps.linkGateway && { url: config.gatewayUrl, keyByHash: deps.linkGateway.keyByHash, service: deps.linkGateway.service } });
+  if (deps.linkGateway) registerNousCloudAdminRoutes(app, { routeOptions: defaultRouteRateLimitOptions, service: deps.linkGateway.service });
   registerAdminUserRoutes(app, {
     store, userRoleCache, routeOptions: defaultRouteRateLimitOptions,
     recordAudit: (request, input) => recordAudit(store, request, input),
@@ -147,7 +158,7 @@ export function registerSignInRoutes(app: FastifyInstance, deps: SignInRoutesDep
 export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoutesDeps) {
   const { store, config, options, auth, nousRef, cliTerminalManager, cliRuntimeVisibility, codexParity, unifiedCliTaskRegistry, agentSessionHistoryService,
     visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry, readDashboardAgents, gatewayRepositoryFor, roomPaneController,
-    commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey } = deps;
+    commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey, notificationService } = deps;
   startMakeWebhooks(store, config.instance);
   /** Briefs a Marketing or Freelance Copilot pane (registerCopilotPaneRoutes sets it once those services exist): scheduled tasks reach them so. */
   const taskBrief: { current: TaskScheduleRunnerDeps["brief"] | null } = { current: null };
@@ -161,7 +172,7 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   });
 
   registerClipboardRoutes(app, {
-    store, routeOptions: defaultRouteRateLimitOptions
+    store, routeOptions: defaultRouteRateLimitOptions, onDeleted: (owner) => nousRef.current?.service.forgetOverview(owner)
   });
 
   registerClientErrorRoutes(app);
@@ -187,7 +198,9 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   registerTaskItemRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
     schedules: config.instanceJobs["task-schedules"] ? { inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
       answer: (pane, input, requestId) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace")), reopen: reopenClosedPane, openPane: openTaskPane,
-      brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line) => { await nousRef.current?.service.notice(owner, key, line); },
+      brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone) => { await nousRef.current?.service.notice(owner, key, line, onDone); }, routines: managedBox(config),
+      routineDone: async (owner, title, key) => { await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "ROUTINE_DONE", severity: "ATTENTION",
+        title: `${title}: done`, body: "Nous's answer is in the chat.", link: { surface: "nous" }, dedupeKey: key, payload: {}, telegram: null }); },
       // A Mail Copilot's task waits for its current turn (Space Control defers it), never typed into it.
       prompt: async (pane, owner, text) => {
         const receipt = await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId: pane.roomId, requestId: makeSpaceId("task_prompt"),
@@ -195,7 +208,23 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
         const failed = (receipt as { results?: Array<{ status?: string; error?: string; detail?: string }> }).results?.find((result) => result.status === "FAILED" || result.status === "CANCELLED");
         if (failed) throw new Error(failed.error ?? failed.detail ?? "Space Control did not take the prompt.");
       },
-      providerRooms: async (owner) => (await nousRef.current?.providerRooms(owner)) ?? [] } : null });
+      providerRooms: async (owner) => (await nousRef.current?.providerRooms(owner)) ?? [],
+      contextTokens: async (pane) => {
+        const session = await store.getActivePaneCliSession(pane.id);
+        if (!session || !isClaudeDirectParityRuntime(session.runtimeId)) return null;
+        const rootPid = (await cliTerminalManager.activeSessionPids([session]))?.get(session.sessionId) ?? null;
+        return (await loadClaudeNativeTurns({ paneId: pane.id, sessionId: session.sessionId, rootPid }, { fresh: true }))?.contextTokens ?? null;
+      } } : null });
+
+  // Plan clipboard:lIJvTm_bz0ck step Ε11: on a Nous Cloud box, each watched page's price or stock change is a Nous inbox line (nous/page-triggers.ts).
+  const web = createNousWeb();
+  const pageTriggers = createPageTriggers({ rooms: () => store.listRooms(), notes: async (owner) => await nousRef.current?.notes(owner) ?? [],
+    read: (url) => web.read({ url }), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line) });
+  let pageTriggerTimer: ReturnType<typeof setInterval> | null = null;
+  app.addHook("onReady", async () => {
+    if (managedBox(config)) (pageTriggerTimer = setInterval(() => void pageTriggers().catch((error) => app.log.warn({ err: error }, "Nous page triggers failed.")), PAGE_TRIGGER_TICK_MS)).unref?.();
+  });
+  app.addHook("onClose", async () => { if (pageTriggerTimer) clearInterval(pageTriggerTimer); });
 
   registerLinkInspectRoutes(app, { routeOptions: defaultRouteRateLimitOptions });
 

@@ -45,8 +45,16 @@ describe("Daily Nous errors 18/11", () => {
   });
 
   it("holds a campaign whose deliverability checks failed", async () => {
-    const mailCampaigns = { submit: async () => { throw new Error("Fix the failed checks first: DNSBL."); } };
+    const mailCampaigns = { campaign: async () => ({ status: "DRAFT" }), submit: async () => { throw new Error("Fix the failed checks first: DNSBL."); } };
     expect(await tools({ mailCampaigns } as never).execute("space_mail_campaign_submit", { campaign: "campaign:1" }, ctx)).toMatchObject({ ok: false, refused: true });
+  });
+
+  it("answers a submit of a campaign already in review with where it waits, not an error (1/12 08:27Z)", async () => {
+    const submit = vi.fn();
+    const mailCampaigns = { campaign: async () => ({ id: "mcamp:abcdef12", name: "EN lot", status: "IN_REVIEW" }), submit };
+    expect(await tools({ mailCampaigns } as never).execute("space_mail_campaign_submit", { campaign: "mcamp:abcdef12" }, ctx))
+      .toMatchObject({ ok: true, result: expect.stringContaining("mcamp:abcdef12 waits for the operator") });
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("reads the day's counted samples as the holds they are now", () => {

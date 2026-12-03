@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { atLeastOneOf } from "./update-rules.js";
 
 export const streamingProviderSchema = z.enum(["YOUTUBE", "TWITCH", "TIKTOK", "X", "DISCORD", "SPACE"]);
 export const streamingOAuthProviderSchema = z.enum(["YOUTUBE", "TWITCH", "TIKTOK", "X", "DISCORD"]);
@@ -453,7 +454,7 @@ export const updateStreamingBotMemoryInputSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
   body: z.string().trim().min(1).max(10000).optional(),
   status: z.enum(["PENDING", "APPROVED"]).optional()
-}).strict().refine(value => value.title !== undefined || value.body !== undefined || value.status !== undefined);
+}).strict().refine(...atLeastOneOf(["title", "body", "status"]));
 
 export const streamingBotTestInputSchema = z.object({
   platform: streamingBotPlatformSchema,

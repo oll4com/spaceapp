@@ -13,7 +13,17 @@ export interface NousAttachmentMeta {
   /** Extracted text of a document (a file under the artifact root) and how much of the document it covers. */
   textPath?: string | null;
   readable?: string | null;
+  /** Media library (plan clipboard:JES79C3K6kk7): AGENT = made by space_nous_image_edit, EDITED = saved from the app's editor; kept unsent. */
+  origin?: "AGENT" | "EDITED";
+  /** The photo this one was made from. */
+  parentId?: string;
+  /** A copy made only to send a library photo again; Media lists its source instead. */
+  sourceId?: string;
 }
+
+/** A photo in the Media library; `messageKind` is its message's kind (OPERATOR = sent), null when it has none. */
+export interface NousMediaRecord extends NousAttachmentRecord { messageKind: string | null }
+export interface NousMediaQuery { id?: string; origin?: "SENT" | "AGENT" | "EDITED"; parentId?: string; before?: string; limit: number }
 
 export interface NousAttachmentRecord extends NousAttachment {
   ownerUserId: string;
@@ -41,6 +51,8 @@ export interface NousAttachmentRepository {
   remove(owner: string, id: string): Promise<NousAttachmentRecord | null>;
   /** Files never sent with a message, uploaded before `before`; a sent file stays with its message (Clear conversation keeps both). */
   removeUnsent(before: string): Promise<NousAttachmentRecord[]>;
+  /** The owner's library photos, newest first: images sent or answered with a message, and kept AGENT/EDITED ones; `before` is the last id of the previous page. */
+  listMedia(owner: string, query: NousMediaQuery): Promise<NousMediaRecord[]>;
   dispose(): Promise<void>;
 }
 
@@ -95,9 +107,19 @@ export class InMemoryNousAttachmentRepository implements NousAttachmentRepositor
     return row;
   }
   async removeUnsent(before: string) {
-    const removed = [...this.rows.values()].filter((row) => !row.messageId && row.createdAt < before);
+    const removed = [...this.rows.values()].filter((row) => !row.messageId && !row.meta.origin && row.createdAt < before);
     for (const row of removed) this.rows.delete(row.id);
     return removed;
+  }
+  // shortcut: in memory nothing knows message kinds, so a linked photo without meta.origin counts as sent; Postgres joins nous_messages.
+  async listMedia(owner: string, query: NousMediaQuery) {
+    const all = [...this.rows.values()]
+      .filter((row) => row.ownerUserId === owner && row.kind === "IMAGE" && !row.meta.sourceId && (row.messageId || row.meta.origin))
+      .map((row) => ({ ...structuredClone(row), messageKind: row.messageId ? "OPERATOR" : null }))
+      .filter((row) => (!query.id || row.id === query.id) && (!query.origin || (row.meta.origin ?? "SENT") === query.origin) && (!query.parentId || row.meta.parentId === query.parentId))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
+    const start = query.before ? all.findIndex((row) => row.id === query.before) + 1 : 0;
+    return query.before && start === 0 ? [] : all.slice(start, start + query.limit);
   }
   async dispose() {}
 }
@@ -105,6 +127,8 @@ export class InMemoryNousAttachmentRepository implements NousAttachmentRepositor
 const columns = `id, owner_user_id AS "ownerUserId", message_id AS "messageId", kind, filename, mime_type AS "mimeType", byte_size AS "byteSize",
   sha256, storage_path AS "storagePath", meta, created_at AS "createdAt"`;
 type Row = Parameters<typeof recordOf>[0];
+const mediaColumns = `a.id, a.owner_user_id AS "ownerUserId", a.message_id AS "messageId", a.kind, a.filename, a.mime_type AS "mimeType",
+  a.byte_size AS "byteSize", a.sha256, a.storage_path AS "storagePath", a.meta, a.created_at AS "createdAt"`;
 
 export class PostgresNousAttachmentRepository implements NousAttachmentRepository {
   constructor(private readonly pool: PgPoolLike) {}
@@ -143,8 +167,18 @@ export class PostgresNousAttachmentRepository implements NousAttachmentRepositor
     return result.rows[0] ? recordOf(result.rows[0]) : null;
   }
   async removeUnsent(before: string) {
-    const result = await this.pool.query<Row>(`DELETE FROM nous_attachments WHERE message_id IS NULL AND created_at < $1 RETURNING ${columns}`, [before]);
+    const result = await this.pool.query<Row>(`DELETE FROM nous_attachments WHERE message_id IS NULL AND created_at < $1 AND NOT (meta ? 'origin') RETURNING ${columns}`, [before]);
     return result.rows.map(recordOf);
+  }
+  async listMedia(owner: string, query: NousMediaQuery) {
+    const origin = `COALESCE(a.meta->>'origin', CASE WHEN m.kind = 'OPERATOR' THEN 'SENT' ELSE 'AGENT' END)`;
+    const result = await this.pool.query<Row & { messageKind: string | null }>(`SELECT ${mediaColumns}, m.kind AS "messageKind"
+      FROM nous_attachments a LEFT JOIN nous_messages m ON m.id = a.message_id AND m.owner_user_id = a.owner_user_id
+      WHERE a.owner_user_id = $1 AND a.kind = 'IMAGE' AND NOT (a.meta ? 'sourceId') AND (a.message_id IS NOT NULL OR a.meta ? 'origin')
+        AND ($6::text IS NULL OR a.id = $6) AND ($2::text IS NULL OR ${origin} = $2) AND ($3::text IS NULL OR a.meta->>'parentId' = $3)
+        AND ($4::text IS NULL OR (a.created_at, a.id) < (SELECT created_at, id FROM nous_attachments WHERE owner_user_id = $1 AND id = $4))
+      ORDER BY a.created_at DESC, a.id DESC LIMIT $5`, [owner, query.origin ?? null, query.parentId ?? null, query.before ?? null, query.limit, query.id ?? null]);
+    return result.rows.map((row) => ({ ...recordOf(row), messageKind: row.messageKind }));
   }
   async dispose() { await (this.pool as { end?: () => Promise<void> }).end?.(); }
 }

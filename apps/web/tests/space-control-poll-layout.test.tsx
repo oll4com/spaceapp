@@ -56,6 +56,16 @@ it("cancels obsolete room measurements before their frame runs", async () => {
   expect(current.width).toHaveBeenCalled();
   expect(requests.map(request => request.roomId)).toEqual(["room:current"]);
 });
+it("releases an unfocused client once instead of on every poll", async () => {
+  pane("room:one");
+  renderHook(() => useSpaceControlClient("room:one", true, async () => {}, () => {}));
+  await paint();
+  vi.mocked(document.hasFocus).mockReturnValue(false);
+  act(() => { window.dispatchEvent(new Event("blur")); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  const released = vi.mocked(fetch).mock.calls.filter(([path]) => String(path).endsWith("client/release"));
+  expect(released).toHaveLength(1);
+});
 it("rechecks focus before collecting geometry after the scheduled frame", async () => {
   const p = pane("room:one");
   renderHook(() => useSpaceControlClient("room:one", true, async () => {}, () => {}));

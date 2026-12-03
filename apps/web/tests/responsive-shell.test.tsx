@@ -5423,6 +5423,13 @@ describe("Space responsive shell", () => {
     expect(fixture.requests.some((request) =>
       request.url.includes("room%3Aproof") && !request.url.endsWith("/dashboard-agents")
     )).toBe(false);
+
+    // 30/11 (operator approved): a room deleted elsewhere leaves the open list on the next catalog read, not on reload.
+    await act(async () => {
+      globalSource.emitSpaceEvent("ROOM_DELETED", { ...createdEvent, id: "event:proof-deleted", roomId: null, type: "ROOM_DELETED", payload: {} });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(fixture.requests.filter(isRoomCatalogRequest)).toHaveLength(roomRequestCountBeforeEvent + 2));
     window.removeEventListener("space:cli-runtime-visibility-changed", visibilityChanges);
   });
 

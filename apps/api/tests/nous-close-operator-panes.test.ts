@@ -81,6 +81,20 @@ describe("operator's panes close guard", () => {
     expect(await close(["Finn", "Kate"], "closeroom")).toMatchObject({ ok: true });
   });
 
+  // 28/11 nous_msg:0ee535e0: Nous opened Cody, Hugo and Iris (Codex) in Bruno; "close all codex panes" with force was refused as the operator's panes.
+  it("their earlier order naming the panes' type closes fresh panes of that type, never one they prompted or of another type", async () => {
+    const codex = (id: string, name: string) => ({ ...pane(id, name, MIN), terminalRuntimeId: "cli:codex" }) as Pane;
+    const cody = codex("pane:cody0028", "Cody"), iris = codex("pane:iris0028", "Iris"), jack = pane("pane:jack0028", "Jack", MIN);
+    noteOperatorPaneInput(iris.id, "fix this\r");
+    const conversation = [{ id: "nous_msg:closecodex", ownerUserId: owner, kind: "OPERATOR", meta: { person: true }, content: "κλείσε όλα τα Codex panes τώρα" }];
+    const f = tools([cody, iris, jack], {}, { listConversation: async () => conversation as never });
+    const close = (panes: string[]) => f.tools.execute("space_close_pane", { room: "Dino", panes, force: true, operatorMessageId: "nous_msg:closecodex" }, ctx);
+    expect(await close(["Jack"])).toMatchObject(refused);
+    expect(await close(["Iris"])).toMatchObject({ ...refused, result: expect.stringMatching(/^Iris \(the operator (?:prompted it last|gave it its first prompt)\)/) });
+    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(await close(["Cody"])).toMatchObject({ ok: true });
+  });
+
   it("refuses a pane the operator prompted last, or gave its first prompt, however old", async () => {
     const bob = pane("pane:bob00002", "Bob", 5 * 60 * MIN);
     const ada = pane("pane:ada00002", "Ada", 5 * 60 * MIN);

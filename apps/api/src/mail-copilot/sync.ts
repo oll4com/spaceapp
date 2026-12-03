@@ -1,12 +1,16 @@
 import { ownerWorkingTimeZone, type Pane, type Room, type UserSettings } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import type { MailCopilotService } from "./service.js";
+import { createCopilotPaneReopen, type CopilotReopenDeps } from "../copilot-pane-reopen.js";
 
 export interface MailCopilotSyncDeps {
   service: Pick<MailCopilotService, "accounts" | "syncState" | "syncAccount"> & Partial<Pick<MailCopilotService, "pruneActions" | "dailyRun" | "startForNewMail" | "keepAlive">>;
-  store: { listRooms(): Promise<Room[]> | Room[]; listPanes(roomId: string): Promise<Pane[]> | Pane[]; getUserSettings?(owner: string): Promise<UserSettings | null> | UserSettings | null };
+  store: { listRooms(): Promise<Room[]> | Room[]; listPanes(roomId: string, includeClosed?: boolean): Promise<Pane[]> | Pane[]; getUserSettings?(owner: string): Promise<UserSettings | null> | UserSettings | null };
   log: { warn(obj: Record<string, unknown>, message: string): void; info?(obj: Record<string, unknown>, message: string): void };
   intervalMs?: number;
   firstDelayMs?: number;
+  /** The Mail Copilot always runs (operator rule): an owner with no open Mail pane gets its newest closed one reopened, or Nous hears it has none. */
+  reopen?: CopilotReopenDeps;
 }
 
 const DEFAULT_INTERVAL_MS = 60_000;
@@ -25,9 +29,10 @@ export async function syncPaneAccounts(service: Pick<MailCopilotService, "accoun
     if (!account.inPane || account.access === "none" || done.has(key)) continue;
     done.add(key);
     accounts += 1;
-    const state = await service.syncState(owner, account.email);
-    if (state && state.consecutiveFailures >= 3 && Date.now() - Date.parse(state.updatedAt) < FAILURE_HOLD_MS) continue;
+    // 2/12: anything one account throws (its state read too) stays with that account; the others are read this round.
     try {
+      const state = await service.syncState(owner, account.email);
+      if (state && state.consecutiveFailures >= 3 && Date.now() - Date.parse(state.updatedAt) < FAILURE_HOLD_MS) continue;
       created += (await service.syncAccount(owner, pane, account.email)).created;
     } catch (error) {
       log.warn({ err: error, account: account.email, paneId: pane.id }, "Mail Copilot sync failed for an account");
@@ -46,16 +51,23 @@ export function createMailCopilotSync(deps: MailCopilotSyncDeps) {
   let first: NodeJS.Timeout | null = null;
   let running = false;
   let prunedAt = 0;
+  const reopener = createCopilotPaneReopen(deps.reopen);
   async function tick(): Promise<{ accounts: number; created: number }> {
     if (running) return { accounts: 0, created: 0 };
     running = true;
     const synced = new Set<string>();
     let created = 0;
+    const panes = reopener.collect();
+    const owners = new Set<string>(), open = new Set<string>();
     try {
       for (const room of await deps.store.listRooms()) {
         // An Agent Proof room's Mail Copilot (a proof's own pane) is never a live copilot: no sync, run, daily pass or kept-alive CLI on real mail.
         if (!room.ownerUserId || room.kind === "AGENT_PROOF") continue;
-        for (const pane of (await deps.store.listPanes(room.id)).filter((pane) => pane.mode === "MAIL_COPILOT" && !pane.isClosed)) {
+        owners.add(room.ownerUserId);
+        // Closed panes too, for the reopen below; a room deleted since listRooms() has none.
+        const mail = (await Promise.resolve(deps.store.listPanes(room.id, true)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return [] as Pane[]; throw error; })).filter((pane) => pane.mode === "MAIL_COPILOT");
+        for (const pane of mail) { panes.add(room.ownerUserId, room, pane); if (!pane.isClosed) open.add(room.ownerUserId); }
+        for (const pane of mail.filter((pane) => !pane.isClosed)) {
           const fresh = (await syncPaneAccounts(deps.service, room.ownerUserId, pane, deps.log, synced)).created;
           created += fresh;
           if (fresh && deps.service.startForNewMail) await deps.service.startForNewMail(room.ownerUserId, pane).catch((error: unknown) => deps.log.warn({ err: error, paneId: pane.id }, "Mail Copilot could not start a run for new mail"));
@@ -65,6 +77,20 @@ export function createMailCopilotSync(deps: MailCopilotSyncDeps) {
           }
           if (deps.service.keepAlive) await deps.service.keepAlive(room.ownerUserId, pane, room.name).catch((error: unknown) => deps.log.warn({ err: error, paneId: pane.id }, "Mail Copilot health check failed"));
         }
+      }
+      const closed = new Map(panes.candidates().map((entry) => [entry.owner, entry]));
+      for (const owner of owners) {
+        if (open.has(owner)) { reopener.paneOpen(owner); continue; }
+        const last = closed.get(owner);
+        if (last) {
+          const reopened = await reopener.reopen(owner, last.room, last.pane, "the Mail Copilot always runs (operator rule)");
+          if (reopened !== "FAILED") continue;
+          await reopener.noPane(owner, "Mail Copilot", `${last.pane.paneName ?? last.pane.title} in room ${last.room.name} is closed and did not reopen. The operator's rule: the Mail Copilot always runs. Reopen it or open a new one (space_open_panes).`);
+          continue;
+        }
+        // No Mail pane at all (its room was deleted): said only to an owner with a connected mailbox.
+        await reopener.noPane(owner, "Mail Copilot", "none exists (its room was deleted?), so no mail is synced or answered. The operator's rule: the Mail Copilot always runs. Open one (space_open_panes, mode MAIL_COPILOT).",
+          async () => (await deps.service.accounts(owner, null).catch(() => [])).some((account) => account.access !== "none"));
       }
       if (deps.service.pruneActions && Date.now() - prunedAt > PRUNE_EVERY_MS) {
         prunedAt = Date.now();

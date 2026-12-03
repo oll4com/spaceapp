@@ -24,11 +24,11 @@ codes, links, memories and tracker rows.
 | Server | Use it for |
 |---|---|
 | `space_browser` | `space_browser_start` (this pane), `space_browser_navigate`, `space_browser_tabs`, `space_browser_screenshot` (evidence artifacts), `space_browser_page_forms` (the visible form controls and their values), `space_browser_request_handoff` (kind `CAPTCHA`, `LOGIN`, `MFA`), `space_browser_handoff_status`, `space_browser_cancel_handoff`, `space_browser_reclaim_control`. |
-| `space_playwright_pane` | Element-level work on the **same** pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`, `browser_evaluate`. It refuses to start while the operator holds control. |
+| `space_playwright_pane` | Element-level work on the **same** pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`, `browser_find`. Fewest-rounds rules: the `space_playwright_pane` line of your pane bootstrap. It refuses to start while the operator holds control. |
 | `space_jobapply` | Run loop `space_job_next`, `space_job_report`; memory `space_job_memory_recall`, `space_job_memory_list`, `space_job_memory_remember`, `space_job_memory_update`, `space_job_memory_forget`; fields `space_job_fields_record`, `space_job_fields_list`; `space_job_event_log`; operator `space_job_question_ask`, `space_job_question_wait`, `space_job_review_request`, `space_job_review_wait`; tracker `space_job_application_start`, `space_job_application_update`, `space_job_applications_list`, `space_job_applications_check_mail` (confirms SUBMITTED rows by their confirmation emails in Gmail), `space_job_pacing_check`; profile `space_job_profile_get`, `space_job_profile_cv_text`, `space_job_profile_answer`, `space_job_profile_record_answer`; mail `space_job_mail_wait_for_code`, `space_job_mail_find_link`, `space_job_mail_recent`, `space_job_mail_search`, `space_job_mail_read`, `space_job_mail_draft`, `space_job_mail_organize`, `space_job_mail_triage`; calendar `space_job_calendar_list`, `space_job_calendar_create`; `space_job_handoff_wait`; salary `space_job_salary_research`. |
 
 Sessions without these MCP tools (Claude panes run native tools only) call them on demand:
-`echo '{"serverId":"space_jobapply","toolName":"space_job_next","arguments":{"waitMs":60000}}' | space-capability call`
+`echo '{"serverId":"space_jobapply","toolName":"space_job_next","arguments":{"waitMs":60000}}' | space-capability call --compact`
 (the same for `space_browser`).
 
 Start a session with `space_job_profile_get`. If `cv.path` is null or `mailboxConnected` is false, tell
@@ -144,9 +144,8 @@ same steps, and still record fields and memory.
    If the packet's placeholders (`Posting 123`) differ from the page, `space_job_application_update
    {id, company, role}` with the real company and title.
 4. `space_job_application_update {id, status: "FILLING"}` (a run packet is already FILLING).
-5. `browser_snapshot`, then fill **one field at a time by its own ref** (`browser_fill_form`
-   groups are fine when every entry carries its own ref). Never loop over "all visible text
-   inputs". Pick the control type the question implies: years → text input, proficiency →
+5. `browser_snapshot`, then fill the screen with **one `browser_fill_form`, every field by its own ref**
+   (the fewest-rounds rules of your pane bootstrap). Never loop over "all visible text inputs". Pick the control type the question implies: years → text input, proficiency →
    select, yes/no → the radio inside that question's own group, consent → that checkbox.
    Where Playwright is refused (a Vault-fenced page, the operator's control) use `space_browser`: to replace a field's
    text, Tab or Shift+Tab into it (that selects its text) and type (click + type appends); for a native dropdown, click
@@ -236,11 +235,11 @@ Boards that need a candidate account (SAP SuccessFactors, Workday, amazon.jobs, 
 or choose the password (skill `space-vault`).
 
 1. Look for the account first: `space_vault_list {site: "<host>"}`; an item of that site signs in with `space_vault_request_fill`.
-2. Open the sign-up form with `browser_navigate` (a fresh page). From that navigate until the fill, use only `browser_snapshot`,
-   `browser_click`, `browser_type`, `browser_select_option`, `browser_press_key`, `browser_file_upload` and `browser_wait_for`. No `browser_evaluate`,
-   no helper script that runs code in the page: either makes the page dirty, and the Vault reloads a dirty page
+2. Open the sign-up form with `space_browser_navigate` (a fresh page). From that navigate until the fill, use only the `space_browser`
+   tools: `space_browser_page_forms` and `space_browser_masked_screenshot` to read, `space_browser_click`, `space_browser_type`,
+   `space_browser_press` and `space_browser_upload_file`. No Playwright `browser_*` call (since 1/12 `browser_snapshot` and `browser_click`
+   count too: they run code in the page), no helper script: each makes the page dirty, and the Vault reloads a dirty page
    before it types. A reload loses a Workday "Create Account" dialog and sends amazon.jobs back to "Verify your e-mail" (28/10).
-   Read field values from the snapshot, not with `browser_evaluate`.
 3. Read the password rules the page states and pass them: `space_vault_generate_fill {purpose: "NEW_ACCOUNT", label, username,
    targetPaneId, policy}`. SAP SuccessFactors (`career*.successfactors.*`, `career*.sapsf.com`) caps passwords at 18:
    `policy {minLength: <the stated minimum, else 8>, maxLength: 18}`. Without stated rules, pass no policy. Every class
@@ -249,7 +248,7 @@ or choose the password (skill `space-vault`).
    - `FILLED`/`SUBMITTED`: continue the sign-up (e-mail code: `space_job_mail_wait_for_code`, typed with `space_browser`,
      `space_browser_press`), then sign in with the new item when the site asks.
    - `BLOCKED FIELD_NOT_FOUND_AFTER_RELOAD` with `dirtiedBy`: that command dirtied the page (`Runtime.evaluate` or
-     `Runtime.callFunctionOn`: `browser_evaluate`; a `DOM.` method: a DOM change).
+     `Runtime.callFunctionOn`: a Playwright `browser_*` call; a `DOM.` method: a DOM change).
      Navigate to the sign-up URL again and redo the steps of point 2 without it, then fill once more. `dirtiedBy`
      `Page.addScriptToEvaluateOnNewDocument` or `UNKNOWN` latches the pane until the API restarts: park the row `NEEDS_USER`
      with that code.

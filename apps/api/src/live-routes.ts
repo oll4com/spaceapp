@@ -21,6 +21,9 @@ import type { RoomAgentService } from "./room-agent.js";
 import type { RoomPaneController } from "./room-pane-control.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
+// A domain or URL in a Live search query; the lookbehind starts a match only at a run's start, so a long run without a dot stays linear.
+export const LIVE_DOMAIN_PATTERN = /(?:https?:\/\/)?((?<![a-zA-Z0-9-])[a-zA-Z0-9-]+\.(?:gr|com|org|net|io|co|app|ai)(?:\/[^\s]*)?)/i;
+
 /**
  * Live pane search, URL fetch, room context, personal memory and history (with their repositories and close hooks);
  * the parent retains authentication, CSRF, errors and rate limits.
@@ -49,7 +52,7 @@ export function registerLiveRoutes(app: FastifyInstance, options: {
     const results: Array<{ title: string; snippet: string; url?: string }> = [];
 
     // 1. If query contains a domain or URL-like term (e.g. "ola.gr"), fetch summary of that domain
-    const domainMatch = query.match(/(?:https?:\/\/)?([a-zA-Z0-9-]+\.(?:gr|com|org|net|io|co|app|ai)(?:\/[^\s]*)?)/i);
+    const domainMatch = query.match(LIVE_DOMAIN_PATTERN);
     if (domainMatch && domainMatch[1]) {
       try {
         const targetUrl = domainMatch[1].startsWith("http") ? domainMatch[1] : `https://${domainMatch[1]}`;

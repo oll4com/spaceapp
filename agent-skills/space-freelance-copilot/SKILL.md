@@ -25,10 +25,10 @@ developer you sell. Plan: clipboard PLAN `clipboard:EFWug5E7pVln`.
 |---|---|
 | `space_freelancecopilot` | `space_freelance_state`; loop `space_freelance_next`, `space_freelance_report`; leads `space_freelance_leads_list`, `space_freelance_lead_read`, `space_freelance_lead_add`, `space_freelance_lead_update`, `space_freelance_client_ready`; messages `space_freelance_message_draft`, `space_freelance_message_update`, `space_freelance_message_incoming`; operator `space_freelance_review_request`, `space_freelance_review_wait`, `space_freelance_review_supersede`, `space_freelance_question_ask`, `space_freelance_question_wait`; sending `space_freelance_send_begin`, `space_freelance_send_done`, `space_freelance_send_failed`; accounts `space_freelance_accounts_list`, `space_freelance_account_update`, `space_freelance_profile`; bookmarks `space_freelance_bookmarks_list`, `space_freelance_bookmark_save` (a profile, dashboard or sent proposal the operator will want to reopen), `space_freelance_bookmark_open`, `space_freelance_bookmark_delete`; mail `space_freelance_mail_recent`, `space_freelance_mail_read`, `space_freelance_mail_wait_for_code`, `space_freelance_mail_find_link`; `space_freelance_memory_recall`, `space_freelance_memory_remember`; `space_freelance_rules_list`, `space_freelance_rule_propose`; `space_freelance_note`. |
 | `space_browser` | `space_browser_start` (this pane), `space_browser_navigate`, `space_browser_tabs`, `space_browser_screenshot` (evidence), `space_browser_request_handoff` (kind `LOGIN`, `MFA`, `CAPTCHA`), `space_browser_handoff_status`, `space_browser_accounts` (the Google accounts, profileId and email, and the one the pane uses now). |
-| `space_playwright_pane` | Element-level work on the same pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`. It refuses while the operator holds control. |
+| `space_playwright_pane` | Element-level work on the same pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`, `browser_find`. Fewest-rounds rules: the `space_playwright_pane` line of your pane bootstrap. It refuses while the operator holds control. |
 
 Sessions without these MCP tools (Claude panes run native tools only) call them on demand:
-`echo '{"serverId":"space_freelancecopilot","toolName":"space_freelance_next","arguments":{"waitMs":60000}}' | space-capability call`
+`echo '{"serverId":"space_freelancecopilot","toolName":"space_freelance_next","arguments":{"waitMs":60000}}' | space-capability call --compact`
 (the same for `space_browser`). Playwright keeps page references only within one process: keep one running.
 
 References (read the one you need before acting): `references/channels.md` (each platform: registration,
@@ -70,7 +70,11 @@ address the platform's mail goes to (work@example.invalid aliases, Gmail) and as
 Every platform leaves from its own route of the CLI VPN system (`space_freelance_state` → `channels.<X>.egressRoute`;
 default Thailand, the accounts' declared country), everything else from the pane's route. A route that is down
 makes that platform's pages fail to load; it never falls back to this server. Then stop work on that platform and
-`space_freelance_note {needsUser: true}` naming the route; never try to reach the platform another way.
+`space_freelance_note {needsUser: true, ask}` naming the route; never try to reach the platform another way.
+A `needsUser` note always carries `ask`: the one question the operator answers or acts on, as a question
+(`Fiverr: verify your identity by 5 Dec?`), with `options` (2–6 one-tap answers) and `recommended` when they fit. The ask alone
+is the question card; `message` (stats, details) goes out as a separate INFO report that ends "What you need to do: …".
+A report with nothing for the operator to do is a plain `note` without `needsUser` (operator 30/11, nous_msg:0e4208da).
 
 ## The loop
 
@@ -82,7 +86,7 @@ Call `space_freelance_next` (waitMs up to 120000) until `done=true`:
   `space_freelance_message_incoming`, answer. Codes and links for a registration in progress: use them. Close the
   item with `space_freelance_report`.
 - **BRIEF**: something the operator asked for (a search, a revision of a message, an account to set up). Do it and
-  close it with `space_freelance_report {eventId, outcome: done | needs_user | skipped, summary}`.
+  close it with `space_freelance_report {eventId, outcome: done | needs_user | skipped, summary}`; `needs_user` also carries `ask`, as a `needsUser` note does.
   A question for Nous (a link it holds, a choice it can make) is a `space-progress needs-decision` report, never `needs_user`
   or a `needsUser` note: those reach the operator, who cannot answer what was meant for Nous (R10-13, 28/10).
 - **SEND**: a message the operator approved: send it (below).

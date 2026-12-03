@@ -30,10 +30,10 @@ const CLEAN_DISK_UNIT = "space-retention.service";
 const DEPLOY_REMOTES_UNIT = "space-deploy-remotes.service";
 const DEPLOY_REMOTES_LOG = `${SPACE_INSTALL_ROOT}/var/deploy-remotes.log`;
 const control = (script: string) => `${SPACE_INSTALL_ROOT}/scripts/${script}`;
-/** Each service: its units and the guard each is restarted through, as the guarded restarts run today
- * (the Browser Host restarts with open pane browsers; a pane host refuses while any CLI session runs). */
+/** Each service: its units and the guard each is restarted through. Each guard refuses while any session runs on its host
+ * (1/12: the Browser Host one ran with --allow-active-sessions and would have ended a live Press & Hold handoff). */
 const SERVICES = {
-  "browser-host": { units: ["space-browser-host.service"], guards: [[control("space-browser-host-control.mjs"), "--allow-active-sessions"]] },
+  "browser-host": { units: ["space-browser-host.service"], guards: [[control("space-browser-host-control.mjs")]] },
   "pane-hosts": {
     units: ["codex-pane-host.service", "space-admin-pane-host.service"],
     guards: [[control("codex-pane-host-control.mjs")], [control("codex-pane-host-control.mjs"), "--socket", "/run/space-admin-pane-host/pane-host.sock"]]

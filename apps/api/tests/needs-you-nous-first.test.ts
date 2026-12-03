@@ -95,6 +95,21 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
     expect((await f.waiting()).map((item) => item.id)).toContain(refreshed.id);
   });
 
+  // Operator 2/12 (nous_msg:48a2da9a): Mail Copilot's SK885776 stock and price question skipped Nous because the operator had answered that pane minutes before.
+  it("keeps a copilot's next question held for Nous after the operator answered its pane; only an agent's next ask shows at once", async () => {
+    const f = fixture();
+    const first = await f.notifications.raise(f.card({ body: "Hetzner sent invoice 085001365346 for 129,50 €." }), { realert: true });
+    expect(first.payload.heldForNous).toBeTruthy();
+    await f.notifications.setStatus(owner, first.id, "ACKED", { answer: { text: "Ignore it", at: new Date().toISOString(), routed: "NOUS" } });
+    const stock = await f.notifications.raise(f.card({ title: "Υπάρχει σε απόθεμα ο SK885776, σε ποια τιμή και με ποιον χρόνο παράδοσης να απαντήσω στην πελάτισσα;",
+      body: "Η Argyro Nathena ζητά ακόμη έναν θερμοστάτη Fan Coil SK885776 (είχε πάρει 4 το 2023)." }), { realert: true });
+    expect(stock.payload.heldForNous).toBeTruthy();
+    expect(await f.waiting()).toEqual([]);
+    const agent = await f.notifications.raise(f.card({ source: "AGENT", kind: "NEEDS_YOU", title: "Emma needs you", body: "Pair public-host with Space Link now?", dedupeKey: `agent:needs-you:${pane.id}`,
+      payload: { ask: { question: "Pair public-host with Space Link now?", answer: { kind: "PANE" } } } }), { realert: true });
+    expect(agent.payload.heldForNous).toBeFalsy();
+  });
+
   it("rule 2: a second card about the same billing account refreshes the first; resolving either key closes it", async () => {
     const f = fixture();
     const one = await f.notifications.raise(f.card({ body: "Google Cloud billing account 01A2B3-C4D5E6-F7G8H9: the payment failed, update the card", link: { target: "thread:a@b.gr:t1" } }));

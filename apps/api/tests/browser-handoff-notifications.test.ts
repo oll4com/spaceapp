@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eventSchema } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus, makeSpaceId } from "@space/runtime";
-import { browserHandoffNotificationKey, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
+import { browserHandoffFocus, browserHandoffNotificationKey, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { renderDailyReview } from "../src/nous/daily-review.js";
 
@@ -186,7 +186,7 @@ describe("browser handoff notifications", () => {
     stop();
   });
 
-  it("correction 19/11 74a2b433 & goal 7365014c: any browser-bound Needs you card of another pane resolves when that browser closes; unrelated cards stay", async () => {
+  it("correction 19/11 74a2b433 & goal 7365014c: a code or Go now card of another pane resolves when the browser holding its page closes; a yes/no card stays without its page; unrelated cards stay", async () => {
     const { store, repository, notifications, room } = setup();
     const eventBus = new SpaceEventBus();
     const stop = startBrowserHandoffNotifications({ store, notifications, eventBus, roomOwner: async () => owner, log: { warn: () => {} } });
@@ -202,6 +202,12 @@ describe("browser handoff notifications", () => {
     const leo = store.createPane({ roomId: room.id, title: "Leo", mode: "TERMINAL" });
     const other = store.createPane({ roomId: room.id, title: "Other browser", mode: "BROWSER" });
     const [code, hands, elsewhere, unrelated] = [await card(jack.id, true), await card(andy.id, false), await card(cleo.id, true, other.id), await card(leo.id, false, null)];
+    // 30/11 Bob's GoAffPro card: a yes/no ask about that page stays open and only loses the page (its Go).
+    const bob = store.createPane({ roomId: room.id, title: "Bob", mode: "TERMINAL" });
+    const yesNo = (await repository.raise({ ownerUserId: owner, roomId: room.id, paneId: bob.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
+      title: "Open 8 GoAffPro accounts?", body: "", link: { roomId: room.id, paneId: bob.id }, dedupeKey: `agent:needs-you:${bob.id}`,
+      payload: { browserPage: { roomId: room.id, paneId: browser.id, target: "tab:page:2" }, ask: { question: "Open the 8 accounts?", options: ["Go now", "Yes", "No"], answer: { kind: "PANE" } } },
+      telegram: null })).notification;
     store.updatePane(browser.id, { isClosed: true, status: "CLOSED" });
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: browser.id, turnId: null, workflowId: null, traceId: "pane-closed", type: "PANE_CLOSED",
       message: "closed", payload: {}, createdAt: new Date().toISOString() }));
@@ -210,6 +216,8 @@ describe("browser handoff notifications", () => {
       expect((await repository.get(owner, hands.id))?.status).toBe("RESOLVED");
     });
     expect((await repository.get(owner, hands.id))?.payload.resolvedReason).toBe("the browser holding its page was closed");
+    await vi.waitFor(async () => expect((await repository.get(owner, yesNo.id))?.payload.browserPage).toBeNull());
+    expect((await repository.get(owner, yesNo.id))).toMatchObject({ status: "OPEN", payload: { ask: { question: "Open the 8 accounts?" } } });
     expect((await repository.get(owner, elsewhere.id))?.status).toBe("OPEN");
     expect((await repository.get(owner, unrelated.id))?.status).toBe("OPEN");
     stop();
@@ -261,9 +269,18 @@ describe("browser handoff notifications", () => {
       reason: "LOGIN: [site:google.com] Sign in with the operator's account. Page https://accounts.google.com (open in the pane's browser) 1) Pick the account 2) Enter the password 3) Approve on the phone", ttlSeconds: 1800 });
     eventBus.publish(store.listEvents(room.id).find((event) => event.traceId === handoff.handoffRequestId)!);
     await vi.waitFor(async () => expect((await repository.list(owner, { status: "ALL", limit: 5 }))[0]).toMatchObject({
-      link: { roomId: room.id, paneId: pane.id, target: "tab:page:google" }, payload: { site: "google.com", ask: goNow("Sign in to google.com") },
-      body: "LOGIN: [site:google.com] Sign in with the operator's account. Page https://accounts.google.com (open in the pane's browser)\n1) Pick the account\n2) Enter the password\n3) Approve on the phone" }));
+      link: { roomId: room.id, paneId: pane.id, target: "tab:page:google" }, payload: { site: "accounts.google.com", ask: goNow("Sign in to accounts.google.com") },
+      body: "LOGIN: Sign in with the operator's account. Page https://accounts.google.com (open in the pane's browser)\n1) Pick the account\n2) Enter the password\n3) Approve on the phone" }));
     stop();
+    // Operator 30/11 00:06 (AWS MFA card titled «[site:amazon.com] Google account …@gmail.com …», its steps cut off): the tab's real host, the steps
+    // first, and Space's context line with the account addresses stays off the card.
+    const aws = [{ pageId: "page:aws", kind: "PAGE" as const, url: "https://us-east-2.signin.aws.amazon.com/oauth?x=1", title: "AWS", isActive: true, openerPageId: null }];
+    const mfa = browserHandoffFocus({ currentUrl: aws[0]!.url, pages: aws },
+      "MFA: [site:amazon.com] The page asks for the code from your authenticator app or MFA device. Enter the AWS root code 1) Open the authenticator 2) Type the code"
+      + "\nSpace: Google account someone@gmail.com (site sign-in recipe for amazon.com), signed in. Stored method VAULT_LOGIN, account other@gmail.com.");
+    expect(mfa).toMatchObject({ site: "us-east-2.signin.aws.amazon.com", target: "tab:page:aws", ask: { question: "Enter the sign-in code on us-east-2.signin.aws.amazon.com" } });
+    expect(mfa.body).toBe("MFA: The page asks for the code from your authenticator app or MFA device. Enter the AWS root code\n1) Open the authenticator\n2) Type the code");
+    expect(browserHandoffTitle("MFA: [site:amazon.com] Enter the AWS root code\nSpace: Google account someone@gmail.com")).toBe("Enter the AWS root code");
     // No open tab of that site: the page itself, as a new tab; without a session the address the reason names; nothing to go to: no target.
     expect(browserHandoffTarget({ currentUrl: "https://www.upwork.com/ab/account-security/login", pages }, null)).toBe("url:https://www.upwork.com/ab/account-security/login");
     expect(browserHandoffTarget({ currentUrl: "https://accounts.google.com/", pages }, null)).toBe("tab:page:google");

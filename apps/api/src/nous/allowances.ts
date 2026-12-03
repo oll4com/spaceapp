@@ -213,7 +213,8 @@ export function mayCleanSystemCovers(decision: Pick<Decision, "category" | "acti
 /**
  * "May publish after a green lab proof" (`nous.mayPublish`, brief C): the operator's RELEASE_APPROVE of a train's candidate is given by
  * the server when the captain's lab proof names exactly that candidate and is green (every case PASS, a fresh install, CI green,
- * space-version verify, no unapproved Warm change). Nothing else (operator 31/10 16:07 BKK: no security-scan, joined-commit or 24-hour
+ * space-version verify, a rollback to the previous version that keeps the data written on the candidate (plan clipboard:wlUxcV7ZoUHe
+ * §3.6), no unapproved Warm change). Nothing else (operator 31/10 16:07 BKK: no security-scan, joined-commit or 24-hour
  * rule). Hotfixes, promotes and every other RELEASE decision stay the operator's.
  */
 export const MAY_PUBLISH_ANSWER = "Approved by allowance mayPublish";
@@ -234,7 +235,7 @@ export function mayPublishCovers(input: { decision: Pick<NousDecision, "category
   const lab = train.lab;
   if (!lab || lab.sourceSha !== train.sourceSha) return { covered: false, reason: `no lab proof recorded for candidate ${train.sourceSha.slice(0, 10)}` };
   const red = [!lab.allCasesPass && "not every case PASS", !lab.freshInstall && "no fresh install", !lab.ciGreen && "CI not green",
-    !lab.versionVerified && "space-version verify not passed", lab.warm === "UNAPPROVED" && "an unapproved Warm change"].filter(Boolean);
+    !lab.versionVerified && "space-version verify not passed", !lab.rollbackKeepsData && "rollback to the previous version not proven to keep data", lab.warm === "UNAPPROVED" && "an unapproved Warm change"].filter(Boolean);
   if (red.length) return { covered: false, reason: `the lab proof is not green: ${red.join(", ")}` };
   return { covered: true, product, sourceSha: train.sourceSha };
 }
@@ -320,6 +321,14 @@ const SALE_KIND = /\b(?:lots?|sales?|sell\w*|buyers?|offers?|quotes?|invoices?)\
 // A conditional («αν δεν ανανεώσουμε», "if we don't pay") is still an ask, so it is never stripped.
 const NEGATED_BUY = /(?<!\p{L})(?:δεν|μην|οχι|χωρις)\s+(?:θα\s+|να\s+)?(?:αγορ\p{L}*|πληρω\p{L}*|ανανεω\p{L}*)|\b(?:not|no|never|without|don'?t|do not|does not)\s+(?:to\s+)?(?:buy(?:ing)?|purchas\w*|pay(?:ing|ment)?|subscrib\w*|renew\w*|top[- ]?up)\b/gu;
 const HEDGED_BUY = /\b(?:if|unless|whether|why not)\b|(?<!\p{L})(?:αν|εαν)(?!\p{L})/u;
+// 2/12 09:19Z (STACKIT ISV call asking for free credits): an ask for free, startup-program or grant credits at no cost is no purchase
+// unless it still names a money step that no "no/not/without/instead of" word negates (pay, subscribe, card, invoice, billing).
+const FREE_ASK = /\b(?:free|complimentary|no[- ]cost|at no cost|zero[- ]cost|startup (?:programs?|credits?)|grants?)\b|δωρεαν|δεν κοστιζ|χωρις (?:κοστος|χρεωση)|μηδενικο κοστος|επιχορηγ|(?<![\d.,])0\s?(?:€|eur\b|usd\b)|[€$£]\s?0(?![\d.,]*[1-9])/u;
+const MONEY_STEP = new RegExp(`${BUY.source}|\\b(?:cards?|invoic\\w*|bill(?:ed|ing)|charg\\w*)\\b|καρτα|τιμολογ|χρεω`, "u");
+// A negator and the next three words, e.g. "no payment or card", «χωρίς καμία πληρωμή», «αντί να αγοράσουμε», "free of charge".
+const NEGATED_SPAN = /(?<!\p{L})(?:no|not|never|without|nothing|don'?t|doesn'?t|do not|does not|instead of|rather than|free of|δεν|μην|μη|οχι|χωρις|καμια|κανενα|αντι|μηδεν)(?!\p{L})(?:[ -]+[\p{L}']+){1,3}/gu;
+// shortcut: a free ask strips negated money words even under "if" ("free credits; if we don't pay $49 it closes" reads free); add a producer flag if that misfires.
+const freeAskBuys = (folded: string) => MONEY_STEP.test(folded.replace(NEGATED_SPAN, (span) => (MONEY_STEP.test(span) ? " " : span))) && PAID.test(folded);
 export function purchaseAsk(text: string, sendKind?: string | null): boolean {
   const kind = sendKind?.toLowerCase() ?? "";
   const folded = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -328,5 +337,8 @@ export function purchaseAsk(text: string, sendKind?: string | null): boolean {
   // DEV3D-024: a sale kind spares a sale's price and package words, not a buy of a paid thing (an upwork-offer that needs Connects bought).
   // DEV3D-042: nor the word payment (πληρωμή): in a sale the customer pays ("5 seats, payment due in 30 days" is the operator's offer).
   if (SALE_KIND.test(kind) && !BUY.test(kind)) return SALE_BUY.test(active) && PAID_THING.test(folded);
+  if (FREE_ASK.test(folded)) return freeAskBuys(folded);
   return BUY.test(active) && PAID.test(folded);
 }
+// Operator 29/11: what "May send to third parties" lets Nous lift (a HARD_BOUNCE our setup caused) lives with the other allowances.
+export { mailSuppressionLiftHandler } from "./mail-suppression-lift.js";

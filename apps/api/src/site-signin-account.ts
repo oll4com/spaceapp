@@ -10,7 +10,8 @@ import { googleAccountSignInUrl } from "./youtube-accounts.js";
 
 /** Google's own sites hold many accounts: only an explicit account in the address (authuser, Email, login_hint) picks one there. */
 const GOOGLE_SITES = new Set(["google.com", "youtube.com", "gmail.com", "googleusercontent.com"]);
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// The domain's first label has no "." so the match stays linear on a dotted hint (CodeQL js/polynomial-redos 1273, SEC-019).
+const EMAIL = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 const SIGNED_IN = new Set(["CONNECTED", "SIGNED_IN"]);
 
 export interface SigninTarget {

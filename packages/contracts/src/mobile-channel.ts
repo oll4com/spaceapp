@@ -199,12 +199,16 @@ export type MobileRouteRule = {
   linkedDecisionSignature?: true;
   /** A goal's delete: the decide signature over the goal's text (C9, internal MASVS review), a class-A delete. */
   goalSignature?: true;
+  /** A plan's delete (operator nous_msg:fc0a97db): PLAN records only, the decide signature over the plan's text, as a goal's. */
+  planDeleteSignature?: true;
   /** An ADMIN operation (Nous settings' ops, nous_msg:7f3a38f5): an ADMIN user and the decide signature over mobileAdminOpSigningInput. */
   adminSignature?: true;
   /** Only the link whose Nous is this Nous's superior (POST /api/nous/link/superior, Space Link v2 step 9). */
   superior?: true;
   /** The superior's person-signed answer to a decision (step 9c): only A's person path sends it; space_remote refuses it (A's Nous never answers). */
   superiorSignature?: true;
+  /** Nous's autonomy level (plan lIJvTm_bz0ck Ε13, operator 1/12 option A): raising it needs the decide signature, lowering is one tap. */
+  autonomySignature?: true;
   /** An inbox verb (Nik 15/11): each ask it answers or cancels keeps its own route's signature rule (askRisk, decisionSignature). */
   inboxActSignature?: true;
 };
@@ -219,6 +223,16 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/goals": read, "GET /api/nous/goals/:id/history": read, "GET /api/nous/pane-board": read, "GET /api/nous/requests": read, "GET /api/nous/shared-files": read,
   // The Startup programs page (plan clipboard:17yLAnH5ZpyF): the Nous app reads it as the dock does.
   "GET /api/nous/programs": read,
+  // Nous › Contacts (plan clipboard:D-VJNPQKyV41): companies, addresses and the mail exchanged, read as the dock reads them; pin, note and merge by a person.
+  "GET /api/nous/contacts": read, "GET /api/nous/contacts/companies/:id": read, "GET /api/nous/contacts/messages": read, "POST /api/nous/contacts/sync": act,
+  "POST /api/nous/contacts/companies": actPerson, "PATCH /api/nous/contacts/companies/:id": actPerson, "POST /api/nous/contacts/companies/:id/domains": actPerson,
+  "POST /api/nous/contacts/companies/:id/merge": actPerson, "POST /api/nous/contacts/addresses": actPerson, "PATCH /api/nous/contacts/addresses": actPerson,
+  // The box's capability list for the Nous app's generic cards (plan clipboard:lIJvTm_bz0ck step Β1).
+  "GET /api/nous/capabilities": read,
+  // The phone's "I learned something" card deletes a skill (plan clipboard:lIJvTm_bz0ck step Δ6).
+  "DELETE /api/nous/skills/:name": act,
+  // Media and alarms as the box's Google-signed app session reads them (plan clipboard:lIJvTm_bz0ck step Β4); a paired phone only reads.
+  "GET /api/nous/media": read, "GET /api/nous/media/:id": read, "GET /api/alarms": read,
   // The Score view (plan clipboard:1NF6u6gcCwtj): the Nous app shows it as the dock does.
   "GET /api/nous/score": read, "GET /api/nous/score/history": read,
   // Token usage by process and provider, and the saved signatures and signature requests (operator 6/11, nous_msg:781819c5): the Nous app's views.
@@ -229,6 +243,12 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/tasks/runs": read,
   // The Nous app's Appointments tab (plan clipboard:ZLZgTYU1O-RD): the list as the dock reads it, and Completed / Cancel / Restore only.
   "GET /api/appointments": read, "PATCH /api/appointments/:id": { scope: "act", body: "statusOnly" },
+  // The Nous app's Email screen (plan clipboard:pmNfryW0N_6D): the mailbox as the Mail pane reads it, attachments for in-app preview, organize,
+  // drafts, and a send the person wrote and pressed Send on (a mail Nous wrote goes out only through its MAIL_SEND decision, decide-signed).
+  "GET /api/mail-copilot/accounts": read, "GET /api/mail-copilot/labels": read, "GET /api/mail-copilot/threads": read,
+  "GET /api/mail-copilot/threads/:threadId": read, "GET /api/mail-copilot/threads/:threadId/labels": read,
+  "GET /api/mail-copilot/messages/:messageId/attachments/:attachmentId": read,
+  "POST /api/mail-copilot/threads/:threadId/modify": act, "POST /api/mail-copilot/drafts": act, "POST /api/mail-copilot/messages/send": actPerson,
   // Space Link's Remote mark in the Nous app (ADR-014 Λ9): read who manages this SpaceApp, and take management back (it only narrows).
   "GET /api/instance-links/status": read, "GET /api/instance-links/load": read, "POST /api/instance-links/status/take-back": actPerson,
   // "From linked SpaceApps" in the Nous app's Decisions (Nous 15/11, brief IpFBoESGYYJm): the linked Nous's open decisions, answered as the dock does.
@@ -264,7 +284,7 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/live/voice": { scope: "read", person: true }, "PATCH /api/nous/live/voice": actPerson,
   "POST /api/nous/live/realtime": actPerson, "POST /api/nous/live/realtime/tool": actPerson,
   "POST /api/nous/live/realtime/exchange": actPerson,
-  "POST /api/nous/messages": actPerson, "DELETE /api/nous/messages": act, "POST /api/nous/stop": act, "PUT /api/nous/read-mark": act, "POST /api/nous/attachments": act,
+  "POST /api/nous/messages": actPerson, "DELETE /api/nous/messages": act, "POST /api/nous/stop": act, "PUT /api/nous/read-mark": act, "PUT /api/nous/messages/:id/reaction": act, "POST /api/nous/attachments": act,
   "DELETE /api/nous/attachments/:id": act,
   "POST /api/notifications/:id/answer": { scope: "act", person: true, body: "noAlways", askRisk: true },
   // A paired phone registers its own FCM token (operator 17/11, nous_msg:e58363a2): the phone the operator opens again gets pushes on its own.
@@ -276,6 +296,8 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "POST /api/notifications/:id/place": act, "GET /api/panes/:id/browser/pages": read,
   "POST /api/panes/:id/browser/teleport": actPerson, "GET /api/panes/:id/browser/teleport/frame": read,
   "POST /api/panes/:id/browser/teleport/input": actPerson, "POST /api/panes/:id/browser/teleport/upload": actPerson,
+  // Δ8 teach a task (plan clipboard:lIJvTm_bz0ck): the phone records its taps in a teleported browser as a skill's steps.
+  "POST /api/panes/:id/browser/teach": actPerson,
   "POST /api/panes/:id/browser/control/acquire": actPerson, "POST /api/panes/:id/browser/control/heartbeat": actPerson,
   "POST /api/panes/:id/browser/control/release": actPerson,
   // Go to pane from the phone (operator 14/11 nous_msg:8596b29a): a browser the idle reaper closed starts again as it was (its tabs), nothing else set.
@@ -284,10 +306,11 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "POST /api/control/v1/inspect": { scope: "read", body: "paneContent" },
   "POST /api/nous/goals": actPerson, "PATCH /api/nous/goals/:id": actPerson, "POST /api/nous/goals/reorder": actPerson,
   "DELETE /api/nous/shared-files/:shareId": act,
-  "PATCH /api/nous/settings": { scope: "act", person: true, body: "settingsEnabledAndTabs" },
+  "PATCH /api/nous/settings": { scope: "act", person: true, body: "settingsEnabledAndTabs", autonomySignature: true },
   "POST /api/nous/away": { scope: "act", person: true, body: "awayNoGrant" },
   "POST /api/nous/decisions/:id/answer": { scope: "decide", person: true, body: "noAlways", decisionSignature: true },
   "DELETE /api/nous/goals/:id": { scope: "decide", person: true, goalSignature: true },
+  "DELETE /api/clipboard-items/:id": { scope: "decide", person: true, planDeleteSignature: true },
   // Nous Settings Operations (operator nous_msg:5249d11d, 7f3a38f5): ADMIN, audited, guarded host operations. From the Nous app each POST
   // needs decide and the signature over the exact call (adminSignature), promote too: the same bar as a signed RELEASE decision (P0-1).
   "GET /api/admin/server-ops": read, "POST /api/admin/server-ops/clean-disk": { scope: "decide", adminSignature: true },
@@ -374,7 +397,7 @@ export function mobileBodyProblem(rule: MobileBodyRule, body: unknown, scopes: r
   // dockTabs only shows or hides the dock's tabs (operator nous_msg:5b21060a: the Nous app's Settings › Tabs); mediaPresets are the Media
   // tab's YouTube chips (nous_msg:e90fdeaf). The route's schema checks their values.
   // liveVoice is Nous Live's voice picker (nous_msg:7f739948).
-  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets and liveVoice.";
+  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice and autonomy.";
   if (rule === "startAsWas") return Object.keys(object).length ? "From a phone a pane browser starts as it was; set its address by touch." : null;
   if (rule === "paneContent") return object.section === "CONTENT" && typeof object.paneId === "string" ? null : "From a phone Space Control reads one pane's screen (section CONTENT, a paneId).";
   if (rule === "awayNoGrant") return "grant" in object ? "A grant widens what Nous may do; set it on a computer." : null;
@@ -428,8 +451,9 @@ export function mobileGoalContentHash(goal: { id: string; text: string }): strin
   return sha256Hex(vaultCanonicalJson({ id: goal.id, text: goal.text }));
 }
 
-/** The bytes a phone signs to answer a decision ("decide"), a risky needs-you ask ("ask") or to delete a goal ("goal-delete", answer "delete"). */
-export function mobileAnswerSigningInput(kind: "decide" | "ask" | "goal-delete", id: string, contentHash: string, answer: unknown): Uint8Array {
+/** The bytes a phone signs to answer a decision ("decide"), a risky needs-you ask ("ask") or to delete a goal or a plan ("goal-delete", "plan-delete";
+ * answer "delete", content hash `mobileGoalContentHash` over the record's id and text). */
+export function mobileAnswerSigningInput(kind: "decide" | "ask" | "goal-delete" | "plan-delete" | "autonomy", id: string, contentHash: string, answer: unknown): Uint8Array {
   return utf8(`spaceapp-${kind}-v1\n${id}\n${contentHash}\n${sha256Hex(vaultCanonicalJson(answer))}`);
 }
 

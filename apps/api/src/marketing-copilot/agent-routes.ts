@@ -100,9 +100,11 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
     return { facts: query.query ? searchPublicSpaceappKnowledge(query.query, 8) : PUBLIC_SPACEAPP_KNOWLEDGE };
   });
   handle("post", "next", async ({ owner, pane }, request) => service.nextItem(owner, pane, parseBody(z.object({ waitMs }).strict(), request.body ?? {})));
+  // Operator 30/11 (nous_msg:0e4208da): a needs-user question card asks `ask` alone (with its one-tap options); without it the text is an INFO report only.
+  const askFields = { ask: z.string().trim().min(1).max(300).optional(), options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional() };
   handle("post", "report", async ({ owner, pane }, request) => {
     const input = parseBody(z.object({
-      eventId: marketingEventIdSchema, outcome: z.enum(["drafted", "needs_user", "skipped", "done"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(marketingMemoryIdSchema).max(20).default([])
+      eventId: marketingEventIdSchema, outcome: z.enum(["drafted", "needs_user", "skipped", "done"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(marketingMemoryIdSchema).max(20).default([]), ...askFields
     }).strict(), request.body ?? {});
     const reported = await service.reportBrief(owner, pane, input);
     // A needs-you report learns the operator's local time and, at night, until when it is held (plan clipboard:9XSwTPyxXP1W).
@@ -144,7 +146,7 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
   handle("get", "rules", async ({ owner }) => ({ rules: await service.listRules(owner) }));
   handle("post", "rules", async ({ owner, pane }, request) => ({ rule: await service.proposeRule(owner, pane, parseBody(marketingRuleProposalSchema, request.body ?? {}), "AGENT") }));
   handle("post", "note", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ message: z.string().trim().min(1).max(1000), postId: marketingPostIdSchema.optional(), needsUser: z.boolean().default(false) }).strict(), request.body ?? {});
+    const input = parseBody(z.object({ message: z.string().trim().min(1).max(1000), postId: marketingPostIdSchema.optional(), needsUser: z.boolean().default(false), ...askFields }).strict(), request.body ?? {});
     return { event: await service.note(owner, pane, input), ...(input.needsUser ? { operator: await operatorHands(deps.store, owner) } : {}) };
   });
 }

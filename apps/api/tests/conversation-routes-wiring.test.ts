@@ -45,7 +45,7 @@ function wire(input: { telegramManager?: boolean; gateway?: boolean; hostHealth?
     youtubePlaybackStore: { getByPaneId: async (paneId: string) => ({ paneId, updatedAt: 7 }) }, notificationService: "notifications",
     claudeUsageProvider: "claude-usage", canonicalMemory: "canonical-memory", apiProviderAccountsProvider: "api-providers", healthMonitor: "health-monitor",
     systemServicesProvider: "system-services", systemAnalyticsService: { models: async (...args: unknown[]) => ({ models: args }) },
-    gatewayAdminService: input.gateway === false ? undefined : { status: async () => "gateway-status" }, jobApplyRepository: "job-repository",
+    gatewayAdminService: input.gateway === false ? undefined : { status: async () => "gateway-status", getSettings: async () => ({ disabledLiveProviders: ["amazon"] }) }, jobApplyRepository: "job-repository",
     ...Object.fromEntries(copilotNames.map((name) => [name, `${name}-value`])),
     spaceAgentAdapter: "space-agent", codexHistoryAccessCoordinator: "history-coordinator", setupOwnerVoiceRuntime: "voice-runtime",
     setupVoiceCredentials: "voice-credentials", decisionsService: "decisions", turnStarter: "turn-starter", codexTurnStarter: "codex-turn-starter",
@@ -70,13 +70,14 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
     expect(nousRef.current).toEqual({ nous: "wiring" });
   });
 
-  it("passes the agent pane, voice, voice attachment, turn and event routes their dependencies", () => {
+  it("passes the agent pane, voice, voice attachment, turn and event routes their dependencies", async () => {
     const { deps } = wire();
     const routeOptions = deps.defaultRouteRateLimitOptions;
     expect(arg("agentPane")).toEqual({ store: deps.store, spaceAgentAdapter: "space-agent", cliRuntimeVisibility: "visibility",
       codexHistoryAccessCoordinator: "history-coordinator", routeOptions });
     expect(arg("voice")).toEqual({ setupOwnerVoiceRuntime: "voice-runtime", setupVoiceCredentials: "voice-credentials", config: deps.config, decisionsService: "decisions",
-      store: deps.store, routeOptions, websocketRouteOptions: deps.defaultWebsocketRateLimitOptions, assertRoomAccess: "assert-room-access" });
+      store: deps.store, routeOptions, websocketRouteOptions: deps.defaultWebsocketRateLimitOptions, assertRoomAccess: "assert-room-access", liveProvidersOff: expect.any(Function) });
+    expect(await (arg("voice") as { liveProvidersOff: () => Promise<string[]> }).liveProvidersOff()).toEqual(["amazon"]);
     expect(arg("voiceAttachments")).toEqual({ config: deps.config, store: deps.store, routeOptions });
     expect(arg("turns")).toEqual({ config: deps.config, store: deps.store, eventBus: deps.eventBus, turnStarter: "turn-starter", codexTurnStarter: "codex-turn-starter",
       cliRuntimeVisibility: "visibility", routeOptions });

@@ -106,8 +106,8 @@ describe("antigravity usage services", () => {
     expect(freeFallback.gemini.weeklyResetAt).toBe("2026-11-14T14:54:03Z");
   });
 
-  async function collectOne(loadCodeAssist: Record<string, unknown>, check: (acc: Awaited<ReturnType<ReturnType<typeof createAntigravityUsageAccountProvider>>>["data"][number]) => void,
-    hiddenEmails?: () => Promise<Set<string>>) {
+  async function collectOne(loadCodeAssist: Record<string, unknown>, check: (acc: Awaited<ReturnType<ReturnType<typeof createAntigravityUsageAccountProvider>>>["data"][number], list: Awaited<ReturnType<ReturnType<typeof createAntigravityUsageAccountProvider>>>) => void,
+    hiddenEmails?: () => Promise<Map<string, string>>) {
     const tempDir = await mkdtemp(join(tmpdir(), "space-test-gemini-"));
     try {
       const p1Dir = join(tempDir, "space-gemini", "profiles", "in1", "home", ".gemini", "antigravity-cli");
@@ -176,7 +176,7 @@ describe("antigravity usage services", () => {
 
       const result = await provider();
       if (hiddenEmails) {
-        check(result.data[0]!);
+        check(result.data[0]!, result);
         return;
       }
       expect(result.data).toHaveLength(1);
@@ -267,9 +267,12 @@ describe("antigravity usage services", () => {
   });
 
   it("leaves out a profile whose account Space Gateway keeps out of rotation, at once and only that one", async () => {
-    let paused = new Set(["INDGMOPAI1@gmail.com".toLowerCase()]);
-    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc).toBeUndefined(), async () => paused);
-    paused = new Set(["someone-else@example.com"]);
+    let paused = new Map([["INDGMOPAI1@gmail.com".toLowerCase(), "PAUSED"]]);
+    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc, list) => {
+      expect(acc).toBeUndefined();
+      expect(list.outOfRotation?.[0]?.gatewayStatus).toBe("PAUSED");
+    }, async () => paused);
+    paused = new Map([["someone-else@example.com", "PAUSED"]]);
     await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("indgmopai1@gmail.com"), async () => paused);
   });
 
@@ -284,7 +287,7 @@ describe("antigravity usage services", () => {
       ({ email, status, provider, credentialsExpiresAt: null }) as GatewayAccountRecord;
     const hidden = emailsOutOfRotation([account("Paused@gmail.com", "PAUSED"), account("both@gmail.com", "PAUSED"), account("both@gmail.com", "ACTIVE"),
       account("codex@gmail.com", "PAUSED", "CODEX"), account("gone@gmail.com", "DEACTIVATED")], "ANTIGRAVITY", Date.now());
-    expect([...hidden].sort()).toEqual(["gone@gmail.com", "paused@gmail.com"]);
+    expect([...hidden].sort()).toEqual([["gone@gmail.com", "DEACTIVATED"], ["paused@gmail.com", "PAUSED"]]);
   });
 
   it("keeps a refreshed token in memory and never rewrites the CLI's shared token file", async () => {

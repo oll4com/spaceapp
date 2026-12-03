@@ -44,6 +44,8 @@ export interface NousOpenRequest {
   turnId: string; openedAt: string; reportedAt: string;
   /** The evidence of the last "looks finished" line Nous handled: the same evidence comes once. */
   evidence?: string;
+  /** When Nous handled that line: still open with no report, act or send since, it comes back after FINISHED_AGAIN_MS. */
+  evidenceAt?: string;
   /** The last turn that acted on it (hold A, plan clipboard:ZWJJdBgHm64Z): a step sent naming it, its wait recorded. */
   actedAt?: string;
   /** R21-5: the closed or gone pane whose line Nous handled: the same pane comes once. */
@@ -80,7 +82,11 @@ const OPEN_CLEANUP_KEY = `${REQUEST_DONE_NOTE_PREFIX}open-cleanup`;
 const UNFINISHED_SWEEP_KEY = `${REQUEST_DONE_NOTE_PREFIX}unfinished-sweep`;
 /** An open request with nothing new for this long comes back in the day's one batched line (and counts as "no act" in the REVIEW). */
 export const OPEN_QUIET_MS = 6 * 3_600_000;
+/** Response time 30/11 (nous_msg:912d62ca: its ticket live on stable 19:05Z, the line handled with no Done, Done 03:09Z): a spent "looks finished" line comes back hourly. */
+const FINISHED_AGAIN_MS = 3_600_000;
 const BACKFILL_MS = 7 * 86_400_000;
+/** B2 (plan clipboard:ctLH0WLP19Wf, 30/11: 4e9fee56 pushed 3 times for one NOUS_ANDROID 0.6.7): another message from the same release is the same evidence. */
+const evidenceFact = (text: string | null | undefined) => text?.replace(/^(the operator wrote from \S+ \S+) at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(nous_msg:[^)]+\)$/, "$1");
 const clipWords = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 /** A close's evidence: done's verified, DROPPED's reason, a reopen's note (operator 9/11 nous_msg:a45dfd55: closes judged from records only). */
 export const CLOSE_EVIDENCE_MIN = 20;
@@ -97,11 +103,21 @@ const UI_WORK = /\b(?:pages?|views?|screens?|site|website|landing|layout|ui)\b|�
 const UI_PROOF = /screen ?shot|space_look|space_authenticated_ui_proof|\.(?:png|jpe?g|webp)\b|στιγμιότυπ/iu;
 export const uiProofMissing = (work: string, proof: string): boolean => UI_WORK.test(work) && !UI_PROOF.test(proof);
 export const UI_PROOF_HINT = "The request is UI work (a page, a view, a site): verified names the screenshot or space_look of the real page you took this turn "
-  + "and what it showed (e.g. \"space_look https://…: the product page shows …\"). Take one now (space_look {url} opens the live page without a pane), then record it.";
+  + "and what it showed (e.g. \"space_look https://…: the product page shows …\"). Take one now: space_look the browser pane that did the work, or the screenshot it took (artifactId), "
+  + "with show true when the operator asked to see it; space_look {url} opens a public page without a pane where this instance has Chrome. Then record it.";
 
 // Operator 26/11 (nous_msg:3055345176be403e8e2b169f): notification:91b298a0 reached Done at 05:39 UTC while its draft held "[CONFIRM month/year]" and
 // its summary said «Μένει να συμπληρώσεις … και να τη στείλεις από το Upwork»; the operator found it only by chance. Unfinished work is a Needs you, never Done.
 // Bare TODO/TBD/XXX only in capitals: "todo" is a Spanish word in a client's mail.
+// Daily Nous errors 30/11 (after 14:25Z: character save and photo edit failed on the operator's box, "proven" on stable and the emulator): a Nous Cloud,
+// box or APK feature that needs server routes is live for the operator only once the box image they run carries those routes.
+const BOX_WORK = /\bnous cloud\b|\bbox(?:es)?\b|\bapk\b/iu;
+const SERVER_WORK = /\broutes?\b|\bendpoints?\b|\bapi\b|\/api\/|\bserver\b|\bbackend\b|διακομιστ|σερβερ/iu;
+const BOX_PROOF = /rollout\.line|sandbox[ .]?version|\bbox(?:es)?(?:'s)? (?:image|version|bundle)\b|\bfast\.\d+\b/iu;
+export const boxImageProofMissing = (work: string, proof: string): boolean => BOX_WORK.test(work) && SERVER_WORK.test(work) && !BOX_PROOF.test(proof);
+export const BOX_IMAGE_HINT = "Not recorded in Done: a Nous Cloud, box or APK feature that needs server routes works for the operator only once their box image carries "
+  + "those routes; stable or the emulator is not their box. Read space_ops_nous_cloud (rollout.line: the target and the boxes on it, or the box's sandbox.version), "
+  + "check the image there includes the commit or ticket with the routes, and name that in verified (rollout.line, sandbox.version or the fast.N bundle).";
 const PLACEHOLDER = /\[(?:confirm|todo|tbd|fill|placeholder|xxx|συμπληρωσε|επιβεβαιωσε)(?!\p{L})[^\]\n]*\]/iu;
 const PLACEHOLDER_WORD = /(?<![\p{L}\d_])(?:TODO|TBD|XXX+)(?![\p{L}\d_])/u;
 // A summary may name a placeholder it filled or removed («Το κενό [CONFIRM] το συμπλήρωσα»); a draft file's placeholder is always unfilled.
@@ -181,6 +197,9 @@ export function reopenedAtOf(notes: Array<{ key: string; text: string }>): Map<s
 /** D: the open requests with no outcome and no act for OPEN_QUIET_MS (the REVIEW's "no act for 6 h"). */
 export const quietRequestsOf = (notes: Array<{ key: string; text: string }>, now: number) =>
   openRequestsOf(notes).filter((entry) => now - Date.parse([entry.reportedAt, entry.actedAt ?? ""].sort().at(-1)!) >= OPEN_QUIET_MS);
+/** The q-… tickets of a pane's reports since `since`: their --ticket and those their text names. */
+export const reportedTickets = (reports: ReadonlyArray<{ at: string; ticket?: string | null; summary: string; body?: string | null }>, since: string): string[] =>
+  reports.filter((report) => report.at >= since).flatMap((report) => [...(report.ticket ? [report.ticket] : []), ...`${report.summary} ${report.body ?? ""}`.match(new RegExp(TICKET_IN_WORDS.source, "g")) ?? []]);
 /** The same request: its plan, a shared ticket, its exact id, or 60 % of its words. */
 function sameRequest(entry: NousOpenRequest, ref: { summary: string; id?: string; plan?: string; tickets?: string[] }, text = ref.summary): boolean {
   return (ref.plan !== undefined && entry.plan === ref.plan) || (ref.tickets ?? []).some((ticket) => entry.tickets?.includes(ticket))
@@ -234,6 +253,8 @@ export function createNousRequestDone(deps: {
   paneLastReport?(owner: string, paneId: string): Promise<{ at: string; status: string } | null>;
   /** The real pane of a CLI session whose id was bound as "pane:<session id>" (15/11 false "lost its pane"), else null. */
   sessionPane?(paneId: string): Promise<string | null>;
+  /** The q-… tickets the pane's reports since `since` name (their --ticket or their text). */
+  paneTickets?(owner: string, paneId: string, since: string): Promise<string[]>;
   /** The ticket deployed and its commit is on stable's main. */
   ticketOnStable?(ticketId: string): Promise<boolean>;
   /** The operator message since `since` written from `release`'s app at that version or newer ("NOUS_ANDROID 0.5.1 … nous_msg:…"), else null. */
@@ -317,6 +338,16 @@ export function createNousRequestDone(deps: {
     const shipped = entry.release ? await deps.releaseShipped?.(owner, entry.release, entry.openedAt).catch(() => null) : null;
     return shipped ?? pane ?? (entry.reportedDone ? `you reported it ${entry.reportedDone} but no Done record names it: check it and record its Done` : null);
   }
+  /** Response time 30/11 (6 Dones >6 h): tickets the request's pane reported since it got the work are bound to it, so the first promote carrying one says it looks finished; a plan's proof stays the plan. */
+  async function bindTickets(owner: string, entry: NousOpenRequest): Promise<NousOpenRequest> {
+    if (!entry.pane || entry.plan || !deps.paneTickets) return entry;
+    const reported = await deps.paneTickets(owner, entry.pane, entry.sentAt ?? entry.openedAt).catch(() => []);
+    const fresh = [...new Set(reported)].filter((ticket) => !entry.tickets?.includes(ticket));
+    if (!fresh.length) return entry;
+    const bound = { ...entry, tickets: [...(entry.tickets ?? []), ...fresh] };
+    await save(owner, bound);
+    return bound;
+  }
   /** Once: every operator turn's PENDING outcome of the last 7 days with no Done record opens, bound to its turn's operator message; later outcomes close as today. */
   async function backfill(owner: string): Promise<void> {
     const since = new Date(now() - BACKFILL_MS).toISOString();
@@ -392,6 +423,8 @@ export function createNousRequestDone(deps: {
   async function writeDone(owner: string, args: Args, origin?: string): Promise<{ ok: boolean; display: string; result: string; refused?: boolean; held?: boolean }> {
     const identity = args.plan ?? args.id ?? origin;
     if (!identity) return { ok: false, display: "The request needs an identity", result: "Give the original request id for a request without a plan." };
+    if (args.where !== "no code" && boxImageProofMissing(`${args.request} ${args.summary}`, args.verified ?? ""))
+      return { ok: false, refused: true, held: true, display: "Done needs the box image", result: BOX_IMAGE_HINT };
     // Operator 13/11 14:39 BKK: six decisions left to them reached Done, where Got it buries them. What waits on them is a Needs you, never Done.
     const held = args.plan ? await deps.plan(owner, args.plan).catch(() => null) : null;
     const claim = waitsOnOperatorClaim([args.request, args.summary, args.verified].filter(Boolean).join("\n"));
@@ -408,11 +441,15 @@ export function createNousRequestDone(deps: {
             : "Ask them with space_notify_operator (with the plan if there is one); record Done once they have answered and the work is finished.") };
     }
     const key = receiptKey(identity);
-    const saved = (await marks(owner)).get(key);
+    const notes = await deps.notes.listNotes(owner);
+    const saved = notes.find((note) => note.key === key)?.text;
     if (saved) return { ok: true, display: "This request is already in Done", result: `Already recorded: ${saved}. The operator was not alerted again.` };
     const dedupeKey = `nous:done:${identity}`;
+    // A reopened message (an Inbox follow-up, plan g4ym6_9tFv5J): what recorded it before then is not its Done, so the new Done reaches the operator.
+    const reopenedAt = reopenedAtOf(notes).get(identity.replace(/-\d+$/, ""));
+    const current = (record: SpaceNotification) => !reopenedAt || record.createdAt > reopenedAt;
     // Covers a restart between raising the record and writing its delivery receipt, including an already ACKED record.
-    const existing = (await deps.notifications.list(owner, { status: "ALL", source: "NOUS", kind: "REQUEST_DONE", dedupeKey, limit: 1 }))[0];
+    const existing = (await deps.notifications.list(owner, { status: "ALL", source: "NOUS", kind: "REQUEST_DONE", dedupeKey, limit: 1 })).filter(current)[0];
     const { plan, ...rest } = args;
     delete rest.id;
     // 30/10: three turns recorded one Needs-you fix at 16:17, 16:27:16 and 16:27:32 UTC. A record of the last 24 h with the same
@@ -422,13 +459,17 @@ export function createNousRequestDone(deps: {
       // 31/10 00:33 BKK: a promote carries many requests; only a feature ticket makes two records one request.
       const tickets: string[] = [];
       for (const ticket of args.tickets ?? []) if (!/^Promote dev\b/i.test(await deps.ticketSummary?.(ticket).catch(() => null) ?? "")) tickets.push(ticket);
-      const twin = (await recent(owner)).find((record) => {
+      const twin = (await recent(owner)).filter(current).find((record) => {
         const earlier = payloadOf(record);
         return (plan !== undefined && earlier.planId === plan) || tickets.some((ticket) => earlier.tickets?.includes(ticket))
           || overlap(words, String(earlier.summary ?? "")) >= 0.6;
       });
-      if (twin) await closeOpen(owner, args);
-      if (twin) return { ok: false, refused: true, display: "Already in Done", result: `Already in Done: ${recordLine(twin)} records this request; nothing was recorded again.` };
+      if (twin) {
+        await closeOpen(owner, args);
+        // Open requests 30/11 (81dbd065, 3903b4b3, d0f2137f): the twin closed the request but named another message, so this one read Not done forever.
+        await deps.notes.setNote(owner, key, `closed ${new Date(now()).toISOString()} with no alert: ${clipWords(String(payloadOf(twin).summary ?? twin.title), 300)}`);
+        return { ok: false, refused: true, display: "Already in Done", result: `Already in Done: ${recordLine(twin)} records this request; nothing was recorded again.` };
+      }
     }
     const payload = requestDonePayloadSchema.parse({ ...rest, ...(plan ? { planId: plan } : {}) });
     await closeOpen(owner, args);
@@ -440,13 +481,24 @@ export function createNousRequestDone(deps: {
   }
 
   /** space_open_requests reopen, unlocked: callers hold the owner's lock. */
-  async function reopenMessage(owner: string, ref: string, note: string): Promise<{ ok: boolean; line: string }> {
+  async function reopenMessage(owner: string, ref: string, note: string, operator = false): Promise<{ ok: boolean; line: string; held?: boolean }> {
     // Daily Nous errors 28/11 06:34Z: "nous_msg:01b4bfae", the short id requests go by, read as no such message; one match is that message.
-    const found = deps.requestStatus ? [...(await deps.requestStatus(owner, [ref])).keys()] : [ref];
+    const statuses = deps.requestStatus ? await deps.requestStatus(owner, [ref]) : null;
+    const found = statuses ? [...statuses.keys()] : [ref];
     const messageId = found.includes(ref) ? ref : byShortId(found.map((id) => ({ id })), ref)?.id;
     if (!messageId) return { ok: false, line: `${ref}: no such operator message, nothing reopened` };
     const notes = await deps.notes.listNotes(owner);
     if (openRequestsOf(notes).some((entry) => entry.messageId === messageId)) return { ok: false, line: `${messageId}: already open, nothing reopened` };
+    // Daily Nous errors 28/11 (nous_msg:e1cf06a2, 230fce7c): a 26/11 plan delivered with its Done record was reopened and told "never delivered".
+    // The operator's own follow-up in the Inbox (plan g4ym6_9tFv5J) reopens a Done request: he read the Done and asks for more.
+    const record = !operator && statuses?.get(messageId) === "DONE" ? (await allNotifications(deps.notifications.list, owner, { status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }))
+      .find((item) => item.status !== "RESOLVED" && (item.dedupeKey === `nous:done:${messageId}` || item.dedupeKey?.startsWith(`nous:done:${messageId}-`))) : undefined;
+    if (record && !note.includes(record.id)) {
+      const done = payloadOf(record);
+      return { ok: false, held: true, line: `${messageId} reads Done: ${record.id} (${record.createdAt.slice(0, 16).replace("T", " ")} UTC) «${clipWords(done.summary ?? record.body, 300)}»`
+        + `${done.where ? ` · where: ${done.where}` : ""}${done.verified ? ` · verified: ${clipWords(done.verified, 200)}` : ""}. Tell the operator what it delivered and where; `
+        + `reopen only for what it missed, with a note naming ${record.id} and what it missed. Nothing reopened.` };
+    }
     const at = new Date(now()).toISOString();
     const reason = clipWords(note, 300);
     const closes = closedRequestsOf(notes).filter((entry) => entry.messageId === messageId);
@@ -595,10 +647,10 @@ export function createNousRequestDone(deps: {
     /**
      * space_open_requests reopen (operator 6/11 nous_msg:2c610048, 9/11 nous_msg:a45dfd55): a message closed but not done goes back to work.
      * Its closes stay as notes marked reopened (the audit line), its own Done receipt goes, and a fresh open request carries the note;
-     * no Done record and no other message's note is touched.
+     * no Done record and no other message's note is touched. `operator`: the operator asked (an Inbox follow-up), so a Done record does not hold it.
      */
-    async reopen(owner: string, messageId: string, note: string): Promise<{ ok: boolean; line: string }> {
-      return serial(owner, () => reopenMessage(owner, messageId, note));
+    async reopen(owner: string, messageId: string, note: string, options: { operator?: boolean } = {}): Promise<{ ok: boolean; line: string; held?: boolean }> {
+      return serial(owner, () => reopenMessage(owner, messageId, note, options.operator === true));
     },
 
     /** Called only after a successful space_plan_create, with the server's turn reason, never a model-supplied flag. */
@@ -642,7 +694,9 @@ export function createNousRequestDone(deps: {
      * Done record closed in Done's 24 h window (the outcome reported again after that record), never simply the message this turn answers.
      */
     async named<T extends { summary: string; id?: string; plan?: string; tickets?: string[] }>(owner: string, requests: T[], replyTo: readonly string[]): Promise<T[]> {
-      if (requests.every((request) => request.id || request.plan)) return requests;
+      // 1/12 (3 crashes on stable): service.ts passes the model's raw arguments; an item with no summary is left as it is, for the tool's own validation to answer.
+      const matchable = (request: T) => Boolean(request) && typeof request === "object" && !request.id && !request.plan && typeof request.summary === "string";
+      if (!requests.some(matchable)) return requests;
       const notes = await deps.notes.listNotes(owner);
       const since = new Date(now() - DONE_WINDOW_MS).toISOString();
       const answered = (entry: NousOpenRequest) => Number(replyTo.includes(entry.messageId!));
@@ -650,7 +704,7 @@ export function createNousRequestDone(deps: {
         .sort((left, right) => answered(right) - answered(left) || right.openedAt.localeCompare(left.openedAt));
       const known = [...ordered(openRequestsOf(notes)), ...ordered(closedRequestsOf(notes).filter((entry) => entry.closedReason === "recorded in Done" && entry.closedAt! >= since))];
       return requests.map((request) => {
-        const entry = request.id || request.plan ? undefined : known.find((candidate) => sameRequest(candidate, request));
+        const entry = matchable(request) ? known.find((candidate) => sameRequest(candidate, request)) : undefined;
         return entry ? { ...request, id: entry.requestId ?? entry.messageId! } : request;
       });
     },
@@ -705,7 +759,8 @@ export function createNousRequestDone(deps: {
           await deps.notice(owner, `request-done:${mark.planId}`, `The operator's request "${mark.title.slice(0, 160)}" (${mark.planId}) is done: write its summary with space_request_done when it is live where they use it.`,
             async () => { await deps.notes.setNote(owner, key, JSON.stringify({ ...mark, reminded: true })); });
         }
-        const open = openRequestsOf([...notes].map(([key, text]) => ({ key, text })));
+        const open: NousOpenRequest[] = [];
+        for (const entry of openRequestsOf([...notes].map(([key, text]) => ({ key, text })))) open.push(await bindTickets(owner, entry));
         const quiet: NousOpenRequest[] = [];
         // A binding to a session id (written before tools.ts resolved it) moves to that session's pane instead of reading "lost its pane".
         const healed = async (owner: string, entry: NousOpenRequest) => {
@@ -735,14 +790,21 @@ export function createNousRequestDone(deps: {
           const evidence = evidences.get(entry.key) ?? null;
           const ref = entry.requestId ?? entry.messageId;
           let silent: Awaited<ReturnType<typeof silentSince>>;
-          if (evidence && evidence !== entry.evidence) {
+          // A line handled before evidenceAt existed (30/11) counts from its report: else it never comes back.
+          const handledAt = evidence && evidenceFact(evidence) === evidenceFact(entry.evidence) ? entry.evidenceAt ?? entry.reportedAt : undefined;
+          const again = handledAt !== undefined && now() - Date.parse(handledAt) >= FINISHED_AGAIN_MS
+            && ![entry.reportedAt, entry.actedAt, entry.sentAt].some((at) => at !== undefined && at > handledAt);
+          if (evidence && (handledAt === undefined || again)) {
             const line = `Request "${clipWords(entry.summary, 140)}"${ref ? ` (${ref})` : ""} looks finished: ${clipWords(evidence, 140)}; `
-              + "record it with space_request_done or keep it PENDING with a reason (space_nous_outcome). A Done record needs no pane: low mode or a follow-up never holds it.";
+              + (again ? `still open with no Done, step or report since ${entry.evidenceAt ? "you handled this at " : ""}${handledAt!.slice(11, 16)} UTC; ` : "")
+              + "record it with space_request_done; if a step remains, send it to a pane naming it, or keep it PENDING naming the pane or tickets it waits on (space_nous_outcome pane, tickets). A Done record needs no pane: low mode or a follow-up never holds it.";
             // Hold A: the turn that carries this line acts on it before it may answer NOTHING_NEW (31/10 11:18 UTC: consumed with nothing done).
             // `always`: or before it may end in words (27/11 be63e69c, 850b9678: turns answered about other work, or their Done was refused, and the line was spent).
+            // 1/12 (0bfce178 pushed hourly): seen when pushed, not when its turn ended, so a PENDING report in that turn counts as Nous's answer.
+            const seenAt = new Date(now()).toISOString();
             await nudge(owner, `request-open:${entry.key.slice(OPEN_REQUEST_PREFIX.length)}`, line, async () => {
               const current = openRequestsOf(await deps.notes.listNotes(owner)).find((item) => item.key === entry.key);
-              if (current) await save(owner, { ...current, evidence });
+              if (current) await save(owner, { ...current, evidence, evidenceAt: seenAt });
             }, [{ key: `request:${entry.key}`, kind: "REQUEST", line, requestKey: entry.key, finished: true, always: true, ...(entry.messageId ? { messageId: entry.messageId } : {}),
               ...(entry.plan ? { plan: entry.plan } : {}), ...(entry.pane ? { pane: entry.pane } : {}) }]);
           } else if (!evidence && !refsOf(entry).some((item) => toldFinished.has(item)) && entry.pane && entry.paneGone !== entry.pane

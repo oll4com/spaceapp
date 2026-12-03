@@ -180,7 +180,7 @@ export interface MailRuleSubject {
 }
 
 function senderAddress(from: string): string {
-  return (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
+  return (/<([^<>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase();
 }
 function senderDomain(from: string): string {
   return senderAddress(from).split("@").at(-1)?.trim() ?? "";
@@ -464,7 +464,7 @@ export interface MailHabitSender {
   lastAt: string;
 }
 
-const REPLY_PREFIX = /^\s*(re|fwd?|aw|wg|απ|σχετ|πρθ)\s*(\[\d+\])?\s*:\s*/iu;
+const REPLY_PREFIX = /^\s*(re|fwd?|aw|wg|απ|σχετ|πρθ)(?:\s*\[\d+\])?\s*:\s*/iu;
 /**
  * The shape of a subject, so mail of one kind groups together: lowercase, reply prefixes dropped, every run of
  * digits as "0" ("[Olla] [Ticket - #34470872]" → "[olla] [ticket - #0]").
@@ -667,7 +667,9 @@ export const mailCopilotReportRequestSchema = z.object({
   eventId: mailEventIdSchema,
   outcome: mailCopilotReportOutcomeSchema,
   summary: z.string().trim().min(1).max(1000),
-  memoryIds: z.array(mailMemoryIdSchema).default([])
+  memoryIds: z.array(mailMemoryIdSchema).default([]),
+  // Operator 30/11 (nous_msg:0e4208da): needs_user's question card asks this alone; without it the summary is an INFO report only.
+  ask: z.string().trim().min(1).max(300).optional()
 }).strict();
 
 export const mailCopilotQuestionAskSchema = z.object({

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PgClientLike, PgPoolLike } from "@space/db";
+import { gcpKmsKeyProvider } from "@space/gateway";
 import { createAccountLifecycle } from "./accounts.js";
 import { cellId } from "./firecracker-cell-driver.js";
 import { createRemoteCellDriver, provenCell } from "./cell-runner.js";
@@ -74,12 +75,22 @@ export const CELLS_TICK_MS = 30_000;
  * host's runner url, SPACE_CELLS_RUNNER_TOKEN_FILE, SPACE_CELLS_AI_KEY_SEAL_FILE (ai-key.ts) and the Nous Gateway admin (SPACE_NOUS_GATEWAY_ADMIN_URL, SPACE_NOUS_GATEWAY_ADMIN_TLS_DIR
  * with ca.pem, cert.pem, key.pem), and refuses to start without them: an account must never close without its gateway keys.
  */
-export function nousComputerFromEnv(env: NodeJS.ProcessEnv, pool: PgPoolLike) {
+/** The AI key seal: the KMS root (SPACE_CELLS_AI_KEY_KMS_KEY_NAME, _WRAPPED_FILE, GOOGLE_APPLICATION_CREDENTIALS) and/or the v1 seal file. */
+async function aiKeySealFromEnv(env: NodeJS.ProcessEnv, call?: Parameters<typeof gcpKmsKeyProvider>[0]["call"]) {
+  const file = env.SPACE_CELLS_AI_KEY_SEAL_FILE?.trim(), keyName = env.SPACE_CELLS_AI_KEY_KMS_KEY_NAME?.trim();
+  if (!file && !keyName) throw new CellsConfigError("Nous Computer cells need SPACE_CELLS_AI_KEY_KMS_KEY_NAME or SPACE_CELLS_AI_KEY_SEAL_FILE.");
+  const kmsMissing = ["SPACE_CELLS_AI_KEY_WRAPPED_FILE", "GOOGLE_APPLICATION_CREDENTIALS"].filter((name) => !env[name]?.trim());
+  if (keyName && kmsMissing.length) throw new CellsConfigError(`SPACE_CELLS_AI_KEY_KMS_KEY_NAME needs ${kmsMissing.join(", ")}.`);
+  const root = keyName ? await gcpKmsKeyProvider({ keyName, wrappedFile: env.SPACE_CELLS_AI_KEY_WRAPPED_FILE!.trim(), credentialConfigFile: env.GOOGLE_APPLICATION_CREDENTIALS!.trim(), call }).load() : undefined;
+  return createAiKeySeal(file ? readFileSync(file, "utf8").trim() : undefined, root);
+}
+
+export async function nousComputerFromEnv(env: NodeJS.ProcessEnv, pool: PgPoolLike, kmsCall?: Parameters<typeof gcpKmsKeyProvider>[0]["call"]) {
   const config = cellsRegionConfig(env);
   if (!config) return null;
   const missing = [
     ...config.hosts.filter((host) => !host.url).map((host) => `SPACE_CELLS_HOSTS ${host.id}.url`),
-    ...["SPACE_CELLS_RUNNER_TOKEN_FILE", "SPACE_CELLS_AI_KEY_SEAL_FILE", "SPACE_NOUS_GATEWAY_ADMIN_URL", "SPACE_NOUS_GATEWAY_ADMIN_TLS_DIR"].filter((name) => !env[name]?.trim())
+    ...["SPACE_CELLS_RUNNER_TOKEN_FILE", "SPACE_NOUS_GATEWAY_ADMIN_URL", "SPACE_NOUS_GATEWAY_ADMIN_TLS_DIR"].filter((name) => !env[name]?.trim())
   ];
   if (missing.length) throw new CellsConfigError(`Nous Computer cells need ${missing.join(", ")}.`);
   const tls = (name: string) => readFileSync(join(env.SPACE_NOUS_GATEWAY_ADMIN_TLS_DIR!, name));
@@ -87,7 +98,7 @@ export function nousComputerFromEnv(env: NodeJS.ProcessEnv, pool: PgPoolLike) {
   const driver = createRemoteCellDriver({ hosts: Object.fromEntries(config.hosts.map((host) => [host.id, host.url!])), token });
   const cells = createCellOrchestrator({ driver, store: createPgCellStore(pool), hosts: config.hosts.map(({ url: _url, ...host }) => host) });
   const keys = createGatewayKeyStatus({ url: env.SPACE_NOUS_GATEWAY_ADMIN_URL!, ca: tls("ca.pem"), cert: tls("cert.pem"), key: tls("key.pem") });
-  const aiKeys = createTenantAiKeys({ pool, seal: createAiKeySeal(readFileSync(env.SPACE_CELLS_AI_KEY_SEAL_FILE!, "utf8").trim()) });
+  const aiKeys = createTenantAiKeys({ pool, seal: await aiKeySealFromEnv(env, kmsCall) });
   const gateway = cellsGatewayUpstream(env);
   // The tenant's own key first; the gateway key only for the internal accounts listed in SPACE_CELLS_GATEWAY_TENANTS.
   const upstream: CellTurnDeps["upstream"] = async (tenantId, owner) => (await aiKeys.upstream(tenantId)) ?? gateway(tenantId, owner);

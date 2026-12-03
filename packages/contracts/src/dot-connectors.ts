@@ -40,9 +40,9 @@ export const microsoftConnectorScopes: Partial<Record<ConnectorCapability, strin
   CALENDAR: "Calendars.ReadWrite",
   MAIL_ORGANIZE: "Mail.ReadWrite"
 };
-/** A broader scope grants the narrower capability too: gmail.modify (Mail.ReadWrite) covers reading. Composing stays its own grant. */
+/** A broader scope grants the narrower capability too: gmail.modify covers reading, drafting and sending (operator 30/11: the Nous app asks only for it); Mail.ReadWrite covers reading, sending stays Mail.Send. */
 const impliedConnectorCapabilities: Record<ConnectorProvider, Partial<Record<ConnectorCapability, ConnectorCapability[]>>> = {
-  GOOGLE: { MAIL_ORGANIZE: ["MAIL_READ"] },
+  GOOGLE: { MAIL_ORGANIZE: ["MAIL_READ", "MAIL_COMPOSE"] },
   MICROSOFT: { MAIL_ORGANIZE: ["MAIL_READ"] }
 };
 export function connectorCapabilities(provider: ConnectorProvider, scopes: readonly string[]): ConnectorCapability[] {

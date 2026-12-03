@@ -10,8 +10,10 @@ const idParamSchema = z.object({ id: idSchema });
 export function registerClipboardRoutes(app: FastifyInstance, options: {
   store: Pick<SpaceStore, "upsertUser" | "listClipboardItems" | "upsertClipboardItem" | "deleteClipboardItem" | "setClipboardItemCompleted" | "updateClipboardItemProgress" | "updateClipboardNoteText" | "clearClipboardItems">;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  /** After a delete: Nous's reused overview still lists a deleted plan for up to NOUS_OVERVIEW_REUSE_MS (operator nous_msg:fc0a97db). */
+  onDeleted?: (ownerUserId: string) => void;
 }) {
-  const { store, routeOptions } = options;
+  const { store, routeOptions, onDeleted } = options;
   app.get("/api/clipboard-items", routeOptions, async (request) => {
     const query = listClipboardItemsQuerySchema.parse(request.query);
     const owner = await store.upsertUser(request.user!);
@@ -38,6 +40,7 @@ export function registerClipboardRoutes(app: FastifyInstance, options: {
     const params = idParamSchema.parse(request.params);
     const owner = await store.upsertUser(request.user!);
     const deleted = await store.deleteClipboardItem(owner.id, params.id);
+    onDeleted?.(owner.id);
     return { id: deleted.id, deleted: true };
   });
 

@@ -56,6 +56,15 @@ describe("opt-in web Sentry", () => {
     expect(payload).toContain('app:///assets/app-123.js');
   });
 
+  it("keeps rrweb's input handler from emitting, so a stale hooked setter after stop() cannot run a full DOM checkout", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ status: 200, headers: new Headers() })));
+    initializeWebSentry({ dsn: "https://public@example.com/1", release: "a".repeat(40), environment: "dev" });
+    const replay = Sentry.getClient<Sentry.BrowserClient>()!.getIntegrationByName("Replay") as unknown as { _recordingOptions: { ignoreSelector: string } };
+    const { ignoreSelector } = replay._recordingOptions;
+    for (const tag of ["input", "textarea", "select"]) expect(document.createElement(tag).matches(ignoreSelector)).toBe(true);
+    expect(document.createElement("div").matches(ignoreSelector)).toBe(false);
+  });
+
   it.each(['data-pane-mode="TERMINAL"', 'data-pane-mode="T3CODE"', 'data-pane-mode="MAIL_COPILOT"', 'data-dock-id="vault"', 'data-dock-id="mail"'])("denies Replay for hidden %s and permanently after removal", async (attribute) => {
     const stop = vi.fn(); const guard = createReplayGuard(stop);
     expect(guard.allowed()).toBe(true);

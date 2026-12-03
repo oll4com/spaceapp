@@ -34,3 +34,10 @@ export function sharedServerPaneEnvironment(env) {
   return harnessPaneEnvironment(env.DSH_SESSION_ID) ?? harnessPaneEnvironment(env.OPENCODE_SESSION_ID,
     { dir: process.env.SPACE_OPENCODE_PANE_ENV_DIR || OPENCODE_PANE_ENV_DIR, prefix: "opencode" });
 }
+
+/** The calling pane of a dispatcher tool call in the shared OpenCode server: OpenCode sends the calling session as
+ * _meta "ai.opencode/sessionID" with every MCP tool call. A dispatcher that runs in one pane's own environment keeps it. */
+export function openCodeCallerPaneEnvironment(meta, env = process.env) {
+  if (env.SPACE_PANE_ID) return null;
+  return harnessPaneEnvironment(meta?.["ai.opencode/sessionID"], { dir: env.SPACE_OPENCODE_PANE_ENV_DIR || OPENCODE_PANE_ENV_DIR, prefix: "opencode" });
+}

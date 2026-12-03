@@ -1,5 +1,6 @@
 import { normalizeMemoryQuery, memoryQueryTerms, memoryTermMatcher } from "./query-normalization.js";
 import { memoryTextWindows } from "./excerpt.js";
+import { newestOnTopicFirst } from "./recency.js";
 export { normalizeMemoryQuery } from "./query-normalization.js";
 /** Normalized title/body computed earlier from exactly `source`; ignored once a field no longer matches. */
 export interface MemorySearchTextHint { source: [title: string, body: string]; title: string; body: string }
@@ -54,7 +55,7 @@ export function searchMemoryDocuments<T extends SearchDocument>(documents: T[], 
     1 + Math.log(total / Math.max(1, candidates.filter(row => row.matched.includes(term)).length))]));
   const weigh = (list: string[]) => list.reduce((sum, term) => sum + weight.get(term)!, 0);
   const newest = candidates.reduce((max, row) => Math.max(max, Date.parse(row.document.createdAt) || 0), 0);
-  return candidates.map(({ document, normalizedDoc: { title, body, passages }, matched }) => {
+  const ranked = candidates.map(({ document, normalizedDoc: { title, body, passages }, matched }) => {
     const passageCoverage = passages.reduce((best, passage) =>
       Math.max(best, weigh(matched.filter(term => memoryTermMatches(passage, term)))), 0);
     const ageDays = Math.max(0, (newest - (Date.parse(document.createdAt) || 0)) / dayMs);
@@ -62,6 +63,7 @@ export function searchMemoryDocuments<T extends SearchDocument>(documents: T[], 
       weigh(matched.filter(term => memoryTermMatches(title, term))) * 2 + passageCoverage * 3 +
       4 * Math.pow(0.5, ageDays / 60);
     return { document, score };
-  }).sort((a, b) => b.score - a.score || b.document.createdAt.localeCompare(a.document.createdAt) || a.document.id.localeCompare(b.document.id))
-    .slice(0, limit).map(row => row.document);
+  }).sort((a, b) => b.score - a.score || b.document.createdAt.localeCompare(a.document.createdAt) || a.document.id.localeCompare(b.document.id));
+  // The age bonus above barely moves same-day entries, so the topic's newest observation is put first here.
+  return newestOnTopicFirst(ranked.map(row => ({ doc: row.document, score: row.score }))).slice(0, limit);
 }

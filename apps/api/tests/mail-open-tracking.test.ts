@@ -88,5 +88,7 @@ describe("mail open tracking", () => {
     expect(mailProxy("Mozilla/5.0", null, null)).toBe("Apple Mail Privacy");
     expect(mailProxy("x", "mail-sor-f41.outlook.com", null)).toBe("Outlook proxy");
     expect(mailProxy("Mozilla/5.0 (iPhone)", "ppp.forthnet.gr", "AS1241 Forthnet")).toBeNull();
+    expect(mailProxy("Mozilla/5.0 (Windows NT 10.0) Chrome/158.0", null, "AS15169 Google LLC")).toBe("Google link check");
+    expect(mailProxy("Mozilla/5.0 (Windows NT 10.0) Chrome/158.0", null, "AS16591 Google Fiber Inc.")).toBeNull();
   });
 });

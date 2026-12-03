@@ -44,7 +44,7 @@ const ARTIFACT_IN_PATH = /artifact:[A-Za-z0-9_-]{1,80}(?![A-Za-z0-9_-])/;
 export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps) {
   const { store, config, eventBus, browserSessionManager, controlRepository, cliRuntimeVisibility, controlUser, controlInvoke, vault,
     spaceControl, openControlPanes } = deps;
-  async function controlIntegration(actor: ControlActor, roomId: string, action: ControlAction) {
+  async function controlIntegration(actor: ControlActor, roomId: string, action: ControlAction, requestId?: string) {
     await controlUser(actor.id);
     if(action.kind==="resource"){
       if(action.operation==="access.cli")return controlInvoke(actor.id,"POST","/api/control/v1/grant",{roomId,enabled:z.boolean().parse(action.input.enabled)});
@@ -78,7 +78,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
         }finally{if(existing?.leaseId!==lease.leaseId)await browserSessionManager.releaseControl(pane,{leaseId:lease.leaseId},traceId,context);}
       }
       if(action.operation==="skills.read")return controlSkills(action.id);
-      if(action.operation==="panes.open")return openControlPanes(actor,roomId,action);
+      if(action.operation==="panes.open")return openControlPanes(actor,roomId,action,requestId);
       if(action.operation==="media.publish" || action.operation==="files.publish"){
         const input=controlPublishInput.parse(action.input);
         const buffer=input.text!==undefined?Buffer.from(input.text):Buffer.from(input.base64!,"base64");

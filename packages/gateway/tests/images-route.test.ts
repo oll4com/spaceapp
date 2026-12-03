@@ -261,6 +261,30 @@ describe("Gemini text route", () => {
   });
 });
 
+describe("Scoped keys on /images/v1/generate (30/11)", () => {
+  it("admits a key with allowedProviders to image models on its providers and refuses unlisted providers", async () => {
+    const { generate } = await setup(({ url }) => (url.includes("codex.test") ? codexImage() : geminiImage()), {
+      allowedProviders: ["claude", "codex"]
+    });
+    const denied = await generate({ model: "gemini-3.1-flash-image", prompt: "make me blond" });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error).toMatchObject({ code: "provider_not_allowed", message: expect.stringContaining("'antigravity'") });
+
+    const allowed = await generate({ model: "gpt-image", prompt: "make me blond" });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json().images).toHaveLength(1);
+
+    const unknown = await generate({ model: "not-a-model", prompt: "x" });
+    expect(unknown.statusCode).toBe(403);
+    expect(unknown.json().error.code).toBe("provider_not_allowed");
+
+    const box = await setup(() => geminiImage(), { allowedProviders: ["claude", "antigravity", "codex"] });
+    const boxOk = await box.generate({ model: "gemini-3.1-flash-image", prompt: "make me blond" });
+    expect(boxOk.statusCode).toBe(200);
+    expect(boxOk.json().images).toHaveLength(1);
+  });
+});
+
 describe("Image prices", () => {
   it("prices Gemini images by size and GPT Image by tokens; unknown stays null", () => {
     expect(imageCostUsd("gemini-3.1-flash-image", { imageSize: "4K" })).toBe(0.151);

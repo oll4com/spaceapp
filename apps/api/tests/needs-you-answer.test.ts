@@ -2,7 +2,7 @@
 // its ask routes the answer (a pane's next prompt, a copilot's question or decision, Mail Copilot's Send to AI, Nous, or a plain acknowledgement).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { eventSchema, makeNeedsYouAsk, type ClipboardItem, type NeedsYouAsk, type NousMessage, type Pane, type Room } from "@space/contracts";
+import { eventSchema, makeNeedsYouAsk, needsYouAnswerKind, type ClipboardItem, type NeedsYouAsk, type NousMessage, type Pane, type Room } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { ZodError } from "zod";
@@ -87,6 +87,21 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining(": Reject"), expect.anything());
   });
 
+  it("30/11 addendum (lessons-1101-hands-card-recommend): Space's plan card recommends from his past answers only, is never answered for him, and «Κάν' το εσύ» hands the work to an agent", async () => {
+    const f = await fixture(true, false, async () => ({ option: "Do it yourself", answers: 7 }));
+    const id = (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: null, source: "NOUS", kind: "NEEDS_YOU", severity: "ATTENTION",
+      title: "Wise", body: "Verify the Wise account", link: { roomId: room.id }, dedupeKey: "nous:plan:clipboard:wiseVerify1", telegram: null,
+      payload: { planId: "clipboard:wiseVerify1", derived: true, what: "Verify the Wise account", ask: { question: "Verify the Wise account", options: ["Done", "Do it yourself"], answer: { kind: "NOUS" } } } })).id;
+    const card = (await f.notifications.get(owner, id))!;
+    expect(card.payload).toMatchObject({ ask: { recommended: "Do it yourself" }, baseRate: { answers: 7 } });
+    expect(needsYouAnswerKind(card)).toBeNull();
+    f.deps.planWait.mockResolvedValue("Verify the Wise account");
+    expect((await f.answer(id, { option: "Do it yourself" })).statusCode).toBe(200);
+    expect(f.deps.unblockPlan).not.toHaveBeenCalled();
+    expect(f.deps.send).toHaveBeenLastCalledWith(owner, expect.stringContaining("He wants an agent to do it"), expect.anything());
+    expect(await f.notifications.get(owner, id)).toMatchObject({ status: "ACKED", payload: { answeredWait: "Verify the Wise account" } });
+  });
+
   it("operator 14/11 00:41 BKK (nous_msg:f8a4d2df): Space's own plan card leaves Needs you on every answer; Done also clears the plan's wait", async () => {
     const f = await fixture();
     const raisePlan = async () => (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: null, source: "NOUS", kind: "NEEDS_YOU", severity: "ATTENTION",
@@ -117,7 +132,7 @@ describe("answering a needs-you record from its card", () => {
     const f = await fixture();
     const condition = (what: string) => ({ reason: "Waits", since: "2026-11-13T05:00:00.000Z", resumedAt: null,
       conditions: [{ id: "c2", who: "OPERATOR", what, check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }] });
-    const planOf = (what: string, paneId: string | null = null) => ({ id: "clipboard:-VCYK0c2heK9", title: "Step 8", text: "", roomId: room.id, paneId, isCompleted: true,
+    const planOf = (what: string, paneId: string | null = pane.id) => ({ id: "clipboard:-VCYK0c2heK9", title: "Step 8", text: "Step 8\nThe contract starts the hosting", roomId: room.id, paneId, isCompleted: true,
       executionStatus: "COMPLETED", waitsOn: null, parked: condition(what) }) as unknown as ClipboardItem;
     const state = { plans: [planOf("Sign the contract")] };
     const needs = createPlanNeedsYou({ notifications: f.notifications, plans: async () => state.plans, decisions: async () => [] });
@@ -138,7 +153,7 @@ describe("answering a needs-you record from its card", () => {
     await tick();
     expect((await needs.sync(owner)).raised).toBe(1);
     const [renewed] = await waiting();
-    await f.answer(renewed!.id, { option: "Not now" });
+    await f.answer(renewed!.id, { text: "Later" });
     expect(await needs.sync(owner)).toEqual({ raised: 0, resolved: 0, missing: [] });
     await tick();
     expect((await needs.sync(owner, ["clipboard:-VCYK0c2heK9"])).raised).toBe(1);
@@ -417,12 +432,11 @@ describe("answering a needs-you record from its card", () => {
 
   it("Goal 7365014c: recommendedDefault cards log predicted: null and match: null; real recommended and baseRate cards still score", async () => {
     const f = await fixture();
-    // Derived plan-wait card: raise() injects recommendedDefault: true ("Need help from an agent").
+    // Space's derived plan-wait card: raise() recommends nothing on it (30/11, plan clipboard:_PGpeausc0_y), so nothing is predicted.
     const planCard = (await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: null, source: "NOUS", kind: "NEEDS_YOU", severity: "ATTENTION",
       title: "Space Link", body: "Pair the phone", link: { roomId: room.id }, dedupeKey: "nous:plan:clipboard:spaceLink1", telegram: null,
-      payload: { planId: "clipboard:spaceLink1", derived: true, what: "Pair the phone",
-        ask: { question: "This plan waits on you: Pair the phone", options: ["Done", "Need help from an agent", "Not now"], answer: { kind: "NOUS" } } } }));
-    expect(planCard.payload).toMatchObject({ recommendedDefault: true, ask: { recommended: "Need help from an agent" } });
+      payload: { planId: "clipboard:spaceLink1", derived: true, what: "Pair the phone", ask: { question: "Pair the phone", options: ["Done"], answer: { kind: "NOUS" } } } }));
+    expect(planCard.payload.recommendedDefault).toBeUndefined();
     expect((await f.answer(planCard.id, { option: "Done" })).statusCode).toBe(200);
     expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: null, answer: "Done", match: null, ref: planCard.id }));
 

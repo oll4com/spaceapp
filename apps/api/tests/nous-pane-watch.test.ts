@@ -125,6 +125,12 @@ describe("Nous's pane watch", () => {
     for (const text of ["hz proof waits on the owner's 6-scope grant (card 1e51466c)", "Full access still needs the owner’s 6-scope step-up", "Step 7 waits on operator decision fbe31df2"])
       expect(waitsOnOperatorClaim(text)).toBe(text);
     for (const text of ["Kept with him, the owner, because he wrote it", "The fix needs the owner field", "Nothing waits on the owner's grant now"]) expect(waitsOnOperatorClaim(text)).toBeNull();
+    // Score 30/11 (6 Dones >6 h): the operator's phone/APK test is their wait; a phone test that ran is not.
+    for (const text of ["APK 1.4.2 built and open until the phone test", "Waiting for the phone test of the new APK", "Stays open: pending your test of the APK on the phone",
+      "Phone test still pending", "Κρατάω το αίτημα ανοιχτό μέχρι τη δοκιμή στο κινητό", "Περιμένει τη δοκιμή σου στο κινητό", "Η δοκιμή στο κινητό εκκρεμεί"])
+      expect(waitsOnOperatorClaim(text)).toBe(text);
+    for (const text of ["Phone test passed on the Pixel", "Η δοκιμή στο κινητό πέρασε", "Nothing waits for the phone test now", "Ran the emulator test on a phone image"])
+      expect(waitsOnOperatorClaim(text)).toBeNull();
     // Eva/Andy 16/11 08:41 BKK: a done report quoting the screen label ΣΕ ΠΕΡΙΜΕΝΟΥΝ unquoted was refused; labels in capitals or `code` are no claim.
     for (const text of ["Done: η ομάδα ΣΕ ΠΕΡΙΜΕΝΟΥΝ του Inbox δείχνει πλέον 0 κάρτες.", "The WAITING FOR YOU group is gone from the board.", "Renamed `waits for you` to Inbox."])
       expect(waitsOnOperatorClaim(text)).toBeNull();
@@ -168,5 +174,25 @@ describe("Nous's pane watch", () => {
     expect(await repository.list(owner)).toEqual([]);
     expect((await check("Andy", "KEEP_OPEN", "Runs its own nightly import at 02:00")).ok).toBe(true);
     expect((await check("Mia", "KEEP_OPEN", "Pending the reply from the client")).ok).toBe(true);
+  });
+
+  it("counts only a working report as a check: a finished, waiting or asking pane stays due until Nous reads it (operator 30/11 nous_msg:34afa01f)", async () => {
+    const repository = new InMemoryNousPaneChecksRepository();
+    let at = now - 40 * 60_000;
+    const watch = createNousPaneWatch({ repository, now: () => at });
+    await watch.read(owner, bruno.id, andy.id);
+    await watch.checked(owner, bruno, bob, { room: "Bruno", pane: "Bob", verdict: "OK_WORKING" });
+    at = now - 5 * 60_000;
+    await watch.reported(owner, bruno.id, andy.id, "WAITING");
+    await watch.reported(owner, bruno.id, bob.id, "DONE");
+    await watch.reported(owner, bruno.id, cody.id, "TURN_END");
+    await watch.reported(owner, bruno.id, dana.id, "PROGRESS");
+    const due = () => repository.list(owner).then((checks) => paneWatchEntries([{ room: bruno, sample: sample([andy, bob, cody, dana], { "pane:bob00001": "idle" }) }], checks, now)
+      .filter((entry) => entry.overdue).map((entry) => entry.pane.paneName));
+    expect(await due()).toEqual(["Andy", "Bob", "Cody"]);
+    expect((await repository.list(owner)).find((check) => check.paneId === bob.id)).toMatchObject({ verdict: null, checkedAt: new Date(now - 40 * 60_000).toISOString() });
+    at = now;
+    await watch.read(owner, bruno.id, andy.id);
+    expect(await due()).toEqual(["Bob", "Cody"]);
   });
 });

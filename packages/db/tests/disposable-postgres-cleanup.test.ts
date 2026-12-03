@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanupActiveContainersSync,
+  dockerCreatedAtMs,
   isSweepableTestContainer,
   sweepDeadTestContainers,
   trackDisposableContainer
@@ -42,6 +43,13 @@ describe("disposable test container cleanup", () => {
     expect(isSweepableTestContainer({ state: "created", ageMs: 61_000, restartable: true, maxAgeMs })).toBe(true);
     expect(isSweepableTestContainer({ state: "running", ageMs: 5_000, restartable: false, maxAgeMs })).toBe(false);
     expect(isSweepableTestContainer({ state: "running", ageMs: maxAgeMs + 1, restartable: true, maxAgeMs })).toBe(true);
+  });
+
+  it("reads docker's CreatedAt with a zone name on any host time zone", () => {
+    const utc = Date.parse("2026-11-30T07:18:40Z");
+    expect(dockerCreatedAtMs("2026-11-30 09:18:40 +0200 EET")).toBe(utc);
+    expect(dockerCreatedAtMs("2026-11-30 14:18:40 +0700 +07")).toBe(utc);
+    expect(dockerCreatedAtMs("2026-11-30 07:18:40 +0000 UTC")).toBe(utc);
   });
 
   it("sweepDeadTestContainers safely executes sweep without error", () => {

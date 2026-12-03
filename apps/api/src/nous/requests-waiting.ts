@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { durationText } from "./digest.js";
 import { openRequestsOf, type NousOpenRequest } from "./request-done.js";
 import type { NousTurnItem } from "./turn-items.js";
@@ -11,7 +12,7 @@ import type { NousTurnItem } from "./turn-items.js";
 export type WaitingRequest = Pick<NousOpenRequest, "key" | "messageId" | "summary" | "pane" | "openedAt">;
 export interface WaitingPane { label: string; status: string; since: string | null }
 /** The oldest text waiting for a pane, and every after-turn schedule holding a text for it (its id, prompt text and source request). */
-export interface QueuedText { at: string; schedules?: QueuedSchedule[] }
+export interface QueuedText { at: string; schedules?: QueuedSchedule[]; held?: true }
 /** `text`: the prompt and its source request id (what requestScheduleOf matches); `prompt`: the prompt alone (what a move sends). */
 export interface QueuedSchedule { id: string; text: string; prompt: string }
 export interface RequestWaits { words(messageId: string): string | null; pane(paneId: string): WaitingPane | null; queued(paneId: string): QueuedText | null }
@@ -38,7 +39,7 @@ export function queuedTexts(records: Array<{ kind: string; actorId: string; key:
       sourceRequestId?: string; command?: { actions?: Array<{ kind?: string; operation?: string; text?: string; target?: { paneIds?: string[] } }> } };
     // A held model or configure change (13/11 nous_held:aqAaIJEF5B8q, Felix/Iris's model) is never a request's queued text.
     const heldText = value.items?.find((item) => !item.model && !item.configure);
-    if (record.kind === "nous_held" && value.status === "HELD" && heldText?.heldAt) keep(record.key, heldText.heldAt);
+    if (record.kind === "nous_held" && value.status === "HELD" && heldText?.heldAt) keep(record.key, heldText.heldAt).held = true;
     if (record.kind !== "schedule" || value.status !== "SCHEDULED" || value.condition !== "AFTER_TURN" || !value.createdAt) continue;
     for (const action of value.command?.actions ?? []) {
       if (action.kind !== "pane" || action.operation !== "prompt") continue;
@@ -63,9 +64,16 @@ export function promptsComing(records: Array<{ kind: string; actorId: string; ke
 }
 
 /** A text for the request's pane has waited 3 minutes while that pane works on (or waits at) something else. */
-export function waitsBehindBusyPane(pane: WaitingPane | null, queued: QueuedText | null, now: number): boolean {
-  return Boolean(pane && queued && (pane.status === "working" || pane.status === "waiting") && now - Date.parse(queued.at) >= NOUS_OPERATOR_WAIT_MS);
+export function waitsBehindBusyPane(pane: WaitingPane | null, queued: QueuedText | null, now: number, request?: Pick<WaitingRequest, "messageId">): boolean {
+  return Boolean(pane && queued && (pane.status === "working" || pane.status === "waiting") && now - Date.parse(queued.at) >= NOUS_OPERATOR_WAIT_MS)
+    && !(request && queuedForOthers(request, queued));
 }
+
+// 30/11 Nous Upgrades/Andy: worked on nous_msg:2c74116f sent straight to it, its queued brief named three other requests, and Nous opened Emma for it too.
+const queuedForOthers = (request: Pick<WaitingRequest, "messageId">, queued: QueuedText | null): boolean => {
+  const texts = queued?.schedules?.map((schedule) => schedule.text) ?? [];
+  return Boolean(!queued?.held && texts.length && !requestQueuedOf(request, queued) && texts.every((text) => /nous_msg:[0-9a-f]{8}/.test(text)));
+};
 
 // A quote beside the message id, every request listed; space_open_requests reads each one whole.
 const wordsOf = (request: WaitingRequest, waits: RequestWaits) => quote((request.messageId && waits.words(request.messageId)) || request.summary);
@@ -105,7 +113,7 @@ export function renderRequestsWaiting(requests: WaitingRequest[], waits: Request
     if (!pane) return `${head} · ${request.pane} is closed or gone`;
     const queued = waits.queued(request.pane);
     return `${head} · ${pane.label} ${pane.status}${pane.since ? ` since ${pane.since.slice(11, 16)} UTC` : ""}`
-      + `${waitsBehindBusyPane(pane, queued, now) ? " · waits 3+ min behind a busy pane: open a new pane for it now" : ""}`;
+      + `${waitsBehindBusyPane(pane, queued, now, request) ? " · waits 3+ min behind a busy pane: open a new pane for it now" : ""}`;
   };
   return ["## Operator requests waiting (reported PENDING and still open, oldest first: move each one on now; never let one wait for a busy pane more than 3 minutes)",
     ...requests.map(line), ...(notDone ? [`Not done in the Requests tab: ${notDone} (space_open_requests notDone)`] : [])].join("\n");
@@ -136,7 +144,7 @@ export function createRequestWaitAlerts(deps: {
     for (const request of waits?.requests.filter((entry) => entry.pane) ?? []) {
       const queued = waits!.queued(request.pane!);
       const key = `${request.key}|${queued?.at}`;
-      if (alerted.has(key) || !waitsBehindBusyPane(waits!.pane(request.pane!), queued, waits!.now)) continue;
+      if (alerted.has(key) || !waitsBehindBusyPane(waits!.pane(request.pane!), queued, waits!.now, request)) continue;
       alerted.add(key);
       // Hold A (plan clipboard:ZWJJdBgHm64Z): the turn that carries this line moves the request before it may answer NOTHING_NEW.
       const schedule = requestQueuedOf(request, queued);
@@ -148,3 +156,6 @@ export function createRequestWaitAlerts(deps: {
     }
   };
 }
+
+/** The meta key a requests sweep's inbox line carries for its state, so an API restart does not sweep the same requests again (standing-orders.ts). */
+export const sweepSeenKey = (state: string) => `requestsSweep:${createHash("sha256").update(state).digest("hex").slice(0, 16)}`;

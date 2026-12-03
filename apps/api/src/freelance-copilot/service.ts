@@ -66,6 +66,10 @@ interface EventInput { paneId?: string | null; runId?: string | null; leadId?: s
  * Whatever the operator approved goes out. When a client wants to go ahead the lead becomes CLIENT_READY and the
  * operator takes over.
  */
+/** A needs-you ask: the operator's one question or act, with its choices when it has them. */
+type FreelanceAsk = { ask?: string; options?: string[]; recommended?: string };
+const askPayload = ({ ask, options, recommended }: FreelanceAsk) => ({ ...(ask ? { ask } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
+
 export function createFreelanceCopilotService(options: FreelanceCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
@@ -209,8 +213,11 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       if (hunts.some((hunt) => hunt.status === "PENDING" || hunt.status === "TAKEN") || (hunts[0] && Date.parse(now()) - Date.parse(hunts[0].createdAt) < HUNT_EVERY_MS)) return null;
       // A standing block (no Connects, a site refusing): the last two hunts closed without a job ("skipped" or "needs_user").
       const notes = hunts.length >= 2 ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE", "NEEDS_USER"] }) : [];
+      const jobs = hunts.length >= 2 ? await repository.listEvents(owner, { types: ["LEAD_ADDED", "LEAD_UPDATED", "MESSAGE_DRAFTED", "SENT"] }) : [];
       const closed = (hunt: FreelanceEvent) => notes.find((note) => note.payload.itemId === hunt.id);
-      const failed = (hunt: FreelanceEvent) => ["skipped", "needs_user"].includes(String(closed(hunt)?.payload.outcome));
+      // 1/12: 51 of 55 hunts in a day closed "done" with 0 proposals (Upwork Connects 0), so the block never held them: a hunt that found, drafted or sent nothing found no job either.
+      const failed = (hunt: FreelanceEvent) => { const end = closed(hunt);
+        return ["skipped", "needs_user"].includes(String(end?.payload.outcome)) || (end?.payload.outcome === "done" && !jobs.some((job) => job.createdAt >= hunt.createdAt && job.createdAt <= end.createdAt)); };
       if (hunts.length >= 2 && failed(hunts[0]!) && failed(hunts[1]!)
         && !(await repository.listEvents(owner, { paneId: pane.id, types: ["MAIL"] })).some((mail) => mail.createdAt > hunts[0]!.createdAt)) {
         const since = hunts[hunts.findIndex((hunt) => !failed(hunt)) - 1] ?? hunts[hunts.length - 1]!;
@@ -435,9 +442,10 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     async updateAccount(owner: string, pane: Pane | null, input: FreelanceAccountUpdate, by: "AGENT" | "USER") {
       const { channel, ...patch } = input;
       const account = await repository.upsertAccount(owner, channel, { ...patch, ...(patch.email === undefined && !(await repository.listAccounts(owner)).some((entry) => entry.channel === channel) ? { email: freelanceChannelAlias(channel, freelanceSite().aliasDomain) } : {}) });
-      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED",
-        message: `${FREELANCE_CHANNEL_LABELS[channel]} account: ${account.status.toLowerCase().replace("_", " ")}${account.notes ? ` (${account.notes})` : ""}${by === "USER" ? " (you)" : ""}`.slice(0, 1000),
-        payload: { channel, status: account.status } });
+      const message = `${FREELANCE_CHANNEL_LABELS[channel]} account: ${account.status.toLowerCase().replace("_", " ")}${account.notes ? ` (${account.notes})` : ""}${by === "USER" ? " (you)" : ""}`;
+      // The account's own line is the operator's act: its card asks it (no separate report).
+      await record(owner, { paneId: pane?.id ?? null, type: account.status === "NEEDS_OPERATOR" ? "NEEDS_USER" : "ACCOUNT_UPDATED", message: message.slice(0, 1000),
+        payload: { channel, status: account.status, ...(account.status === "NEEDS_OPERATOR" ? { ask: message.slice(0, 300) } : {}) } });
       return account;
     },
     // ---- mailbox ------------------------------------------------------------------------------
@@ -696,17 +704,17 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       }
     },
     /** The agent closes a brief or mail: what it did, for the timeline. */
-    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "done" | "needs_user" | "skipped"; summary: string; memoryIds?: string[] }) {
+    async reportItem(owner: string, pane: Pane, input: { eventId: string; outcome: "done" | "needs_user" | "skipped"; summary: string; memoryIds?: string[] } & FreelanceAsk) {
       const item = (await repository.listEvents(owner, { types: ["BRIEF", "MAIL"], status: ["TAKEN", "PENDING"] })).find((event) => event.id === input.eventId);
       if (!item) throw new SpaceNotFoundError(`Work item ${input.eventId} is not open.`);
       await repository.setEventStatus(owner, item.id, "DONE");
       if (input.memoryIds?.length) await repository.touchMemories(owner, input.memoryIds);
       const runId = input.outcome === "needs_user" ? await bumpRun(owner, pane.id, "needsUser") : (await repository.getActiveRun(pane.id))?.id ?? null;
-      return record(owner, { paneId: pane.id, runId, leadId: item.leadId, type: input.outcome === "needs_user" ? "NEEDS_USER" : "NOTE", message: input.summary, payload: { itemId: item.id, outcome: input.outcome } });
+      return record(owner, { paneId: pane.id, runId, leadId: item.leadId, type: input.outcome === "needs_user" ? "NEEDS_USER" : "NOTE", message: input.summary, payload: { itemId: item.id, outcome: input.outcome, ...(input.outcome === "needs_user" ? askPayload(input) : {}) } });
     },
     /** A line in the pane's Activity from the agent; NEEDS_USER when it cannot go on alone. */
-    note: (owner: string, pane: Pane, input: { message: string; leadId?: string; needsUser?: boolean }) =>
-      record(owner, { paneId: pane.id, leadId: input.leadId ?? null, type: input.needsUser ? "NEEDS_USER" : "NOTE", message: input.message }),
+    note: (owner: string, pane: Pane, input: { message: string; leadId?: string; needsUser?: boolean } & FreelanceAsk) =>
+      record(owner, { paneId: pane.id, leadId: input.leadId ?? null, type: input.needsUser ? "NEEDS_USER" : "NOTE", message: input.message, ...(input.needsUser ? { payload: askPayload(input) } : {}) }),
     // ---- funnel and digest ---------------------------------------------------------------------
     async funnel(owner: string): Promise<FreelanceFunnel> {
       const [leads, sent] = await Promise.all([repository.listLeads(owner, {}), repository.listMessages(owner, { status: ["SENT"] })]);
@@ -736,7 +744,8 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
       const stop = total.won === 0 && Date.parse(now()) - Date.parse(funnel.firstSentAt) >= STOP_RULE_MS;
       const digest = await record(owner, { paneId: pane.id, type: "DIGEST", message: `This week: ${total.sent} sent in total, ${total.talking} conversations, ${total.won} won ($${funnel.revenue}); ${funnel.connectsMonth} Connects in 30 days.`,
         payload: { digest: true, funnel } });
-      if (stop) await record(owner, { paneId: pane.id, type: "NEEDS_USER", message: "Six weeks without a contract: change the niche or the channel (stop rule).", payload: { stopRule: true } });
+      if (stop) await record(owner, { paneId: pane.id, type: "NEEDS_USER", message: "Six weeks without a contract: change the niche or the channel (stop rule).",
+        payload: { stopRule: true, ask: "Six weeks without a freelance contract: change the niche or the channel?", options: ["Change the niche", "Change the channel", "Keep both for now"] } });
       return digest;
     },
     now

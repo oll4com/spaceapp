@@ -69,7 +69,7 @@ export function registerCliRuntimeRoutes(app: FastifyInstance, options: {
       store.listCliRuntimeSettings(),
       cliRuntimeRegistryCache.readStaleWhileRefreshing()
     ]);
-    const [vpn, harness] = await Promise.all([readCliVpnApplications(settings), readDeepSeekHarnessMaintenanceStatus()]);
+    const [vpn, harness] = await Promise.all([readCliVpnApplications(settings, { lastSettled: true }), readDeepSeekHarnessMaintenanceStatus()]);
     return cliRuntimeSettingsResponseSchema.parse({
       settings,
       runtimes: registry.data.filter((runtime) => settings.some((setting) => setting.runtimeId === runtime.id)),

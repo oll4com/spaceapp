@@ -27,6 +27,16 @@ describe('site sign-in account: which Google account a tab uses', () => {
     expect(signinTarget(null)).toEqual({ site: null, hintEmail: null, destination: null });
   });
 
+  // SEC-019 (CodeQL 1273): the hint check is linear; the 2,000-character address cap kept the old one to about 2 ms.
+  it('reads a hint account, never a dotted run or a domain starting with a dot', () => {
+    const hint = (value: string) => signinTarget(`https://accounts.google.com/?login_hint=${encodeURIComponent(value)}`).hintEmail;
+    expect(hint('A.b@mail.co.example')).toBe('a.b@mail.co.example');
+    expect(hint('a@x.io.')).toBe('a@x.io.');
+    expect(hint(`a@${'x.'.repeat(900)}@`)).toBeNull();
+    expect(hint('a@.x.io')).toBeNull();
+    expect(hint('a@xio')).toBeNull();
+  });
+
   it('picks the recipe account, the signed-in profile first, and never the primary account by default', () => {
     const choices = [
       { profileId: 'google_account:primary', email: 'operator@example.invalid', browserStatus: 'CONNECTED' },
@@ -215,7 +225,8 @@ describe('site sign-in account through the CLI bridge', () => {
     const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'LOGIN', reason: 'Google password needed', triedStored: true });
     expect(asked.statusCode, asked.body).toBe(200);
     const reason: string = asked.json().handoff.reason;
-    expect(reason).toMatch(/^LOGIN: \[site:himalayas\.app\] Google account nth@gemini\.example\.test \(site sign-in recipe for himalayas\.app\), NOT signed in; this tab moved into its browser/);
+    // Operator 30/11 00:06: the agent's words first; the account goes on Space's context line, which the card leaves out (the tab itself is in that account).
+    expect(reason).toMatch(/^LOGIN: \[site:himalayas\.app\] Google password needed\nSpace: Google account nth@gemini\.example\.test \(site sign-in recipe for himalayas\.app\), NOT signed in; this tab moved into its browser/);
     expect(reason).toContain('Stored method GOOGLE');
     // The operator signs in to exactly that account, in that account's browser.
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ sharedProfileKey: nthKey,

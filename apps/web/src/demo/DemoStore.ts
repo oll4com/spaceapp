@@ -1186,7 +1186,7 @@ export class DemoStore {
       case "saveGatewayAnthropicAdminKey": return Promise.resolve({ configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] });
       case "removeGatewayAnthropicAdminKey": return Promise.resolve({ removed: false });
       case "gatewayAnthropicBilling": return Promise.resolve({ status: { configured: false, keyHint: null, savedAt: null, lastSyncAt: null, lastError: null, upstream: [] }, days: [] });
-      case "nousCloud": return Promise.resolve({ at: DEMO_FIXED_AT, days: args[0], installs: [] });
+      case "nousCloud": return Promise.resolve({ at: DEMO_FIXED_AT, days: args[0], installs: [], rollout: null });
       case "gatewaySettings": return Promise.resolve(structuredClone(this.demoGatewaySettings));
       case "updateGatewaySettings":
         this.demoGatewaySettings = { ...this.demoGatewaySettings, ...(args[0] as object), updatedAt: DEMO_FIXED_AT };
@@ -2609,7 +2609,8 @@ export class DemoStore {
     compressionTimeBudgetMs: 250, compressionProviders: {}, requestLogRetentionDays: 30, displayTimeFormat: "24H" as const, displayAccountWindows: "BOTH" as const,
     displayBurnProjection: true, upstreamStreamTransport: "DEFAULT" as const, promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false,
     warmupWindows: "BOTH" as const, warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null,
-    lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], updatedAt: DEMO_FIXED_AT
+    lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], disabledLiveProviders: [] as string[],
+    nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], updatedAt: DEMO_FIXED_AT
   };
 
   private demoHeadroomSession() {

@@ -186,6 +186,16 @@ describe("Nous's gates", () => {
     expect((await decide("A bare-metal server for the alpha cells; legal drafts are artifact:abcDEF123.")).ok).toBe(true);
   });
 
+  it("Nous turn 1/12 04:10 BKK: a pane answer whose body names Agent Files in passing sends no file and is not held for one", async () => {
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:pa", status: "OPEN", title: input.title }));
+    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
+    const result = await tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Answer Andy's tab menu with 1?",
+      body: "Andy's menu mentions Agent Files; option 1 (no change, report only) publishes nothing.", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
+      action: { type: "PANE_TEXT", mode: "ANSWER", roomId: "room:gates1", paneId: "pane:andy", text: "1" }, checked: ["Andy's screen: the Tab fix menu"] },
+      { owner: "user:operator", turnId: "nous_turn:pa", callId: "toolu_pa", traceId: "trace:pa" });
+    expect(result.display).not.toBe("Attach the files it names");
+  });
+
   it("refuses a decision whose files Space cannot read, so the operator never approves a text the card cannot show (R10-15)", async () => {
     // 28/10 21:31 BKK: decision 65ad0767's "what it sends" read "is private to the agent that wrote it": Kate wrote the mail 0600.
     const root = await mkdtemp(join(tmpdir(), "nous-r10-15-"));
@@ -782,15 +792,15 @@ describe("Nous's gates", () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:rel0001", status: "OPEN", title: input.title }));
     const emma = { id: "pane:emma0001", roomId: "room:gates1", paneName: "Emma", title: "Emma", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false };
     let trains = [{ product: "run-spaceapp", version: "1.1.10", status: "OPEN", sourceSha: "25bcec3e77aa11", approvedSha: "25bcec3e77aa11", captain: { paneId: "pane:emma0001", name: "Emma" } }];
-    const approved = { id: "nous_decision:e755da44", ownerUserId: "user:operator", category: "RELEASE", title: "Approve c8", body: "", options: [], recommendation: null, refs: {},
-      action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, status: "APPROVED", answer: "approve", outcome: "Approved.", createdAt: "2026-10-27T03:20:00.000Z", answeredAt: "2026-10-27T03:26:00.000Z" };
+    const approved = { id: "nous_decision:e755da44", ownerUserId: "user:operator", category: "RELEASE", title: "Publish run-spaceapp 1.1.10 to npm", body: "", options: [], recommendation: null, refs: {},
+      action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, status: "APPROVED", answer: "approve", outcome: "Approved.", createdAt: "2026-11-29T06:20:00.000Z", answeredAt: "2026-11-29T06:26:00.000Z" };
     const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [emma], decisions: async () => [approved], liveTrains: async () => trains } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:c1", callId: "toolu_c", traceId: "trace:c" };
     const release = (action: Record<string, unknown>, title = "Release step") => tools.execute("space_ask_operator", { category: "RELEASE", title, body: "Next step.",
       recommendation: "Yes. Πρόβλεψη: ναι (90%)", action, checked: ["The release train: candidate recorded"] }, ctx);
     const pane = (text: string) => ({ type: "PANE_TEXT", mode: "PROMPT", roomId: "room:gates1", paneId: "pane:emma0001", text });
     expect(await release({ type: "RELEASE_APPROVE", product: "run-spaceapp" })).toMatchObject({ ok: false,
-      result: expect.stringContaining("run-spaceapp 1.1.10: the operator approved this version (decision nous_decision:e755da44, 2026-10-27 03:26 UTC), candidate 25bcec3e77: its publication steps") });
+      result: expect.stringContaining("run-spaceapp 1.1.10: the operator approved this version (decision nous_decision:e755da44, 2026-11-29 06:26 UTC), candidate 25bcec3e77: its publication steps") });
     expect((await release(pane("Re-run the failed test job of commit 25bcec3e77 (gh run rerun 1234 --failed)."), "Re-run tests")).ok).toBe(false);
     expect((await release(pane("Approve the GitHub npm environment gate for run-spaceapp 1.1.10."), "Approve the gate")).ok).toBe(false);
     expect(ask).not.toHaveBeenCalled();
@@ -801,8 +811,17 @@ describe("Nous's gates", () => {
     trains = [{ ...trains[0]!, sourceSha: "9f1e2d3c4b5a69" }];
     expect((await release({ type: "RELEASE_APPROVE", product: "run-spaceapp" }, "Approve c9")).ok).toBe(true);
     expect((await release(pane("Re-run the workflow of 9f1e2d3c4b."), "Re-run c9")).ok).toBe(false);
-    trains = [{ ...trains[0]!, version: "1.1.11", approvedSha: null as never }];
-    expect((await release({ type: "RELEASE_APPROVE", product: "run-spaceapp" }, "Approve 1.1.11")).ok).toBe(true);
+    trains = [{ ...trains[0]!, version: "1.2.0", approvedSha: null as never }];
+    expect((await release({ type: "RELEASE_APPROVE", product: "run-spaceapp" }, "Approve 1.2.0")).ok).toBe(true);
+    // Daily Nous errors 01/12 (31193c8e): "product version" is asked as the train's product; a version or product with no live train is held.
+    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } }), expect.anything());
+    expect((await release({ type: "RELEASE_APPROVE", product: "run-spaceapp 1.2.0" }, "Approve 1.2.0 again")).ok).toBe(true);
+    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } }), expect.anything());
+    const calls = ask.mock.calls.length;
+    expect(await release({ type: "RELEASE_APPROVE", product: "nous-cloud 0.1.22" }, "Approve Nous Cloud")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringMatching(/^No nous-cloud release train is live .*Nothing asked\.$/) });
+    expect(await release({ type: "RELEASE_APPROVE", product: "run-spaceapp 1.2.1" }, "Approve 1.2.1")).toMatchObject({ ok: false, refused: true });
+    expect(ask).toHaveBeenCalledTimes(calls);
   });
 
   it("approves a newer candidate of a version the operator approved on that yes, with no card (R13-15b, operator 29/10 14:14 BKK)", async () => {
@@ -815,7 +834,7 @@ describe("Nous's gates", () => {
     const service = createNousService({ repository, runner: async () => ({ text: "ok", isError: false }), world: async () => ({ text: "world", overview: {} }),
       settings: async () => ({ enabled: false, maxTurnsPerHour: 20 }), notifications: { raise, resolve: vi.fn(async () => 0) }, executeAction: vi.fn(),
       mayPublish: { facts: async () => ({ train, securityOpen: null, unmerged: null }), approve, audit } } as unknown as NousServiceDeps);
-    const first = await repository.createDecision({ ownerUserId: "user:operator", category: "RELEASE", title: "Approve 1.1.9 c8", body: "", options: [], recommendation: null, refs: {},
+    const first = await repository.createDecision({ ownerUserId: "user:operator", category: "RELEASE", title: "Publish run-spaceapp 1.1.9 to npm", body: "", options: [], recommendation: null, refs: {},
       action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } });
     await repository.answerDecision("user:operator", first.id, { status: "APPROVED", answer: null });
     const ask = () => service.ask({ ownerUserId: "user:operator", category: "RELEASE", title: "Approve 1.1.9 c9", body: "The fix for the failed test.", options: [],
@@ -829,7 +848,7 @@ describe("Nous's gates", () => {
     expect(raise).not.toHaveBeenCalled();
     expect((await repository.listLedger("user:operator", "2000-01-01T00:00:00.000Z"))[0]).toMatchObject({ source: "ALLOWANCE", kind: "release-ok:run-spaceapp", match: null });
     // A new version (no approval on its train yet) is one ask: a card.
-    train = { ...train, version: "1.1.10", approvedSha: null as never };
+    train = { ...train, version: "1.2.0", approvedSha: null as never };
     expect((await ask()).status).toBe("OPEN");
     expect(raise).toHaveBeenCalledTimes(1);
     await service.idle("user:operator");
@@ -875,10 +894,10 @@ describe("Nous's gates", () => {
     trains = [{ ...trains[0]!, approvedSha: "1a2d8e72aa11" }];
     expect(await release()).toMatchObject({ ok: false, display: "nous_decision:9f8a7fba already approved this" });
     expect(ask).toHaveBeenCalledTimes(1);
-    // 14/11 (run-spaceapp 1.2.2 opened with 2f43b41031 and no approval yet, 1.2.1's yes c4bc1e39 under 24 h old): a new train is asked.
+    // The 29/11 fast-channel order supersedes the older rule for a new patch: no npm ask on another version's approval.
     trains = [{ ...trains[0]!, version: "1.2.2", sourceSha: "2f43b41031aa", approvedSha: null as unknown as string }];
-    expect((await release()).ok).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(2);
+    expect(await release()).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("fast bundle") });
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 
   it("asks for a hotfix approval only once its ticket waits on the stable queue (R10 hotfix-grant: ticket first, one decision)", async () => {
@@ -1084,7 +1103,10 @@ describe("Nous's gates", () => {
     expect((await tools.execute("space_focus_pane", { ...dac7, reason: "Upload the INTRATRADE ID for Temu DAC7: other EU TINs or a Permanent Establishment?",
       question: "Upload the ID for Temu DAC7: does it hold other EU TINs or a Permanent Establishment in an EU state?" }, ctx)).ok).toBe(true);
     // ruleDiffers lets the item through and the card says how it differs.
-    expect((await card({ ...hetzner, ruleDiffers: "A dunning notice now names suspension on 6/11" })).ok).toBe(true);
+    // 2/12 (nous_msg:48a2da9a): past the rule, whether the operator paid is Nous's to read, not a hands card.
+    expect(await card({ ...hetzner, ruleDiffers: "A dunning notice now names suspension on 6/11" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
+    expect(await card({ ...hetzner, text: "Hetzner: sign in to robot.hetzner.com, invoice 085001365346 (129,50 €)",
+      ruleDiffers: "A dunning notice now names suspension on 6/11" })).toMatchObject({ ok: true });
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.objectContaining({ id: "pane:dana0001" }),
       expect.objectContaining({ items: [expect.objectContaining({ ruleDiffers: "A dunning notice now names suspension on 6/11" })] }));
     expect((await tools.execute("space_focus_pane", { ...dac7, ruleDiffers: "The memory is TOP IMPORTS's form, not INTRATRADE's" }, ctx)).ok).toBe(true);
@@ -1126,6 +1148,38 @@ describe("Nous's gates", () => {
       expect(notify).toHaveBeenCalledTimes(3);
     });
 
+    it.each([
+      "Test Browser + Teleport on your real box, from your phone",
+      "Τεστ Browser + Teleport στο πραγματικό σου box, από το κινητό",
+      "Does Teleport respond to touch on your mobile?"
+    ])("does not answer a handset verification request with a stored phone number: %s", async (text) => {
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      expect(await card("Max", { text, question: text })).toMatchObject({ ok: true });
+      expect(notify).toHaveBeenCalledOnce();
+    });
+
+    it("plan wqXAmJh1htYM (30/11): a test on the operator's phone is never answered by a memory note sharing its words", async () => {
+      const memory = [entry("space_memory:tele0001", "Teleport test: the box Nous opens a page in a pane", "Go now opens the page full screen; ask the box Nous to open it.")];
+      const { card, notify } = setup({ cardMemory: async () => memory });
+      const asked = "Will you run the Teleport test (ask the box Nous to open a page in a pane, tap «Go now», check it opens full screen)?";
+      expect(await card("Max", { text: "Teleport test", question: asked })).toMatchObject({ refused: true, display: "Space already holds this" });
+      for (const where of ["on your phone", "in the Nous Cloud app (https://oll4.com/cloud)"]) {
+        expect(await card("Max", { text: `Teleport test ${where}`, question: asked.replace("Teleport test", `Teleport test ${where}`) })).toMatchObject({ ok: true });
+      }
+      expect(notify).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      "What is your phone number?",
+      "Which phone should I enter on the application form?",
+      "Ποιο τηλέφωνο γράφω ως αιτών στο Form A;",
+      "Ποιος είναι ο αριθμός του κινητού σου;"
+    ])("still uses stored numbers for an actual number request: %s", async (question) => {
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      expect(await card("Max", { text: "Applicant contact details", question })).toMatchObject({ ok: false, refused: true, display: "Space already holds this" });
+      expect(notify).not.toHaveBeenCalled();
+    });
+
     it("(1b) refuses a hands card to run a command on a host Space Memory holds access to, unless triedStored says it failed (10/11 B2 root-on-pve)", async () => {
       const memory = [entry("memory_ref:3f9a0dbc", "Proxmox Host Access & Root Access (canonical)", "Agents reach pve as root over ssh (example.invalid); pve-az the same way."),
         entry("space_memory:pkg00001", "Release notes", "package.json version bump as root of the repo")];
@@ -1136,9 +1190,9 @@ describe("Nous's gates", () => {
       expect(await card("Max", { text: "Τρέξε την εντολή στο pve-az για το B2" })).toMatchObject({ refused: true, display: "An agent has access to this host" });
       // A host no memory holds access to, a file name, or a stored access that failed: the card goes.
       expect((await card("Max", { text: "Run the installer on hetzner-box.example.net" })).ok).toBe(true);
-      expect((await card("Max", { text: "Run npm install after editing package.json" })).ok).toBe(true);
+      expect(await card("Max", { text: "Run npm install after editing package.json" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
       expect((await card("Max", { ...b2, triedStored: "ssh root@pve: Permission denied (publickey) at 10:02 UTC" })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(3);
+      expect(notify).toHaveBeenCalledTimes(2);
     });
 
     it("(2) refuses a sign-in item for a site with a Vault login or a sign-in record unless triedStored says the stored method failed (4/11 X @oll4com)", async () => {
@@ -1159,7 +1213,7 @@ describe("Nous's gates", () => {
       expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.objectContaining({ id: "pane:dana0001" }),
         expect.objectContaining({ items: [expect.objectContaining({ triedStored: "Vault fill: X asked for the phone, no hint shown" })] }));
       // A link («σύνδεσμος») or a site Space holds nothing for is no stored sign-in; ruleDiffers still overrides.
-      expect((await card("Dana", { text: "Άνοιξε τον σύνδεσμο του X για το post", steps: ["Open the post's link in the Main room", "Read the post"] })).ok).toBe(true);
+      expect(await card("Dana", { text: "Άνοιξε τον σύνδεσμο του X για το post", steps: ["Open the post's link in the Main room", "Read the post"] })).toMatchObject({ refused: true, display: "Nous answers this itself" });
       expect((await card("Dana", { text: "Sign in to skroutz.gr for the return", steps: ["Open https://www.skroutz.gr/login", "Sign in"] })).ok).toBe(true);
       expect((await card("Dana", { text: x.text, ruleDiffers: "This is the second X account, not the Vault's", steps: ["Open the X app", "Sign in as @oll4news"] })).ok).toBe(true);
       // 13/11: an account's name («login Mach 301») in an office ERP card for example.org's orders asks no sign-in; asking to enter the password does.
@@ -1203,8 +1257,8 @@ describe("Nous's gates", () => {
         .toMatchObject({ refused: true, display: "Space's records answer this" });
       // Installing is hands work, not a question the records answer; with no version recorded nothing is held.
       expect((await card("Max", { text: "Install the 0.2.14 APK on your phone", steps: ["Open http://127.0.0.1:4911/apps", "Install 0.2.14"] })).ok).toBe(true);
-      expect((await setup({ appDevices: async () => [{ platform: "ANDROID", appVersion: null, lastSeenAt: "2026-11-04T13:55:12.000Z" }] })
-        .card("Max", { text: "Nous app version?", question: "Which version of the Nous app do you see?" })).ok).toBe(true);
+      expect(await setup({ appDevices: async () => [{ platform: "ANDROID", appVersion: null, lastSeenAt: "2026-11-04T13:55:12.000Z" }] })
+        .card("Max", { text: "Nous app version?", question: "Which version of the Nous app do you see?" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
       expect(notify).toHaveBeenCalledTimes(1);
     });
 
@@ -1252,6 +1306,51 @@ describe("Nous's gates", () => {
         checked: ["Disk: 2 GB of Toggl backups"] }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("keep over delete") });
     });
 
+    it("1/12 c596bec3: checks the executable deletion hidden behind an affirmative option before asking", async () => {
+      const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:lab", status: "OPEN", title: input.title }));
+      const operatorRules = async () => [{ id: "space_memory:1734fb8c", title: "Operator: keep files", body: "Δεν σβήνεται τίποτα." }];
+      const deps = { ask, operatorRules, listPanes: async () => [{ ...dana, terminalRuntimeId: "cli:codex" }] } as unknown as Partial<NousToolDeps>;
+      const yes = "Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)";
+      const no = "Όχι, άφησέ το μερικό";
+      const action = { type: "PANE_TEXT", mode: "ANSWER", roomId: dana.roomId, paneId: dana.id,
+        text: "Operator approved option A: test published 1.2.5 on ONE temporary Azure Win11, then destroy the VM and every disk/IP it created and report VM id, cost and destroy proof." };
+      const input = { category: "EXTERNAL", title: "Run a temporary Azure Win11 lab for the sandbox?", body: "Test 1.2.5 on credits, then destroy the lab.",
+        recommendation: "Yes: test on credits.", options: [yes, no], prediction: { answer: yes, confidence: 55 }, action, checked: ["Finn: the old lab is gone"] };
+      const { tools } = setup(deps);
+      expect(await tools.execute("space_ask_operator", input, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("keep over delete") });
+      expect(ask).not.toHaveBeenCalled();
+      expect((await tools.execute("space_ask_operator", input, ctx)).ok).toBe(true);
+      expect(ask).toHaveBeenCalledOnce();
+      for (const change of [
+        { prediction: { answer: no, confidence: 55 } },
+        { action: { ...action, text: "Run the tests, shut down the VM; do not destroy it. Keep all disks." } },
+        { action: { ...action, text: "Report only. The alternative is described in the card body." } },
+        { action: { ...action, text: "Send the email, then delete any temporary secret right after." } },
+        { action: { ...action, text: "Delete nothing else. Keep the VM." } },
+        { ruleDiffers: "These are newly created disposable guests, explicitly approved for deletion." }
+      ]) {
+        expect((await setup(deps).tools.execute("space_ask_operator", { ...input, ...change }, ctx)).ok).toBe(true);
+      }
+    });
+
+    it("(4d') Daily Nous errors 30/11: a lesson and a principle rule on the same card or ask are one hold, so the retry passes", async () => {
+      const operatorRules = async () => [{ id: "space_memory:keep0001", title: "Records", body: "Keep old entries over deleting them." }];
+      const recall = vi.fn(async () => [{ key: "lessons-vault-keep", text: "Check the Vault entry is unused first.", updatedAt: "", similarity: 0.8, shared: [] }]);
+      const { card, notify, tools } = setup({ operatorRules, lessons: { recall } } as unknown as Partial<NousToolDeps>);
+      const item = { text: "Old Vault login for the closed Toggl account", question: "What should happen to it?", options: ["Keep", "Delete it"], recommended: "Delete it" };
+      const held = await card("Dana", item);
+      expect(held).toMatchObject({ refused: true, result: expect.stringContaining("Check the Vault entry is unused first.") });
+      expect(held.result).toContain("goes against \"keep over delete\"");
+      expect((await card("Dana", item)).ok).toBe(true);
+      expect(notify).toHaveBeenCalledTimes(1);
+      const ask = { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes. Prediction: yes (70%)", checked: ["Disk: 2 GB of Toggl backups"] };
+      const next = { ...ctx, turnId: "nous_turn:next" };
+      const askHeld = await tools.execute("space_ask_operator", ask, next);
+      expect(askHeld.result).toContain("Check the Vault entry is unused first.");
+      expect(askHeld.result).toContain("keep over delete");
+      expect(await tools.execute("space_ask_operator", ask, next)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
+    });
+
     it("(4e) 1155: a card asking a step the operator already said cannot work is held once with the rule (18/11 REVIEW: Azure account cards)", async () => {
       const operatorRules = async () => [{ id: "space_memory:az01", title: "Operator: Azure account", body: "Το Azure account δεν γίνεται με την κάρτα." }];
       const { card, notify } = setup({ operatorRules } as Partial<NousToolDeps>);
@@ -1276,7 +1375,7 @@ describe("Nous's gates", () => {
     it("(4c) a plan's card meets the same hold: Space's plan card the operator answered asked it (14/11 nous_msg:f8a4d2df); its own open card is no twin", async () => {
       const plan = { id: "clipboard:plan0001abcd", roomId: "room:alex0001", source: "PLAN", title: "run-spaceapp 1.2.2" };
       const plans = { get: async (_owner: string, id: string) => id === plan.id ? plan : null, list: async () => [plan] };
-      const ask = "Pick the logo variant for the run-spaceapp 1.2.2 release notes";
+      const ask = "Approve the npm 2FA link for the run-spaceapp 1.2.2 publish";
       const own = { id: "notification:plan0002", paneId: null, source: "NOUS", dedupeKey: `nous:plan:${plan.id}`, title: plan.title, status: "OPEN", updatedAt: "2026-11-14T10:40:00.000Z",
         payload: { planId: plan.id, items: [{ text: ask }] } };
       const answered = { ...own, id: "notification:plan0001", status: "ACKED", ackedAt: "2026-11-14T10:41:00.000Z",
@@ -1312,9 +1411,9 @@ describe("Nous's gates", () => {
       cards.push({ id: "notification:mail0001", paneId: "pane:cody0001", title: "Cody needs you", payload: { items: [{ text: "Reply to the landlord", target: "thread:me:18c9f2" }] } });
       expect(await card("Dana", { text: "Answer about the deposit", target: "thread:me:18c9f2" })).toMatchObject({ refused: true, result: expect.stringContaining("(the same target thread:me:18c9f2)") });
       // A bare "browser" target, another site, or ruleDiffers is no duplicate.
-      expect((await card("Dana", { text: "Choose the plan for the pane browser", target: "browser", question: "Which plan?", options: ["Pro", "Free"], recommended: "Pro" })).ok).toBe(true);
-      expect((await card("Dana", { text: "Approve the payout details", steps: ["Open https://wise.com/payouts", "Approve"], target: "url:https://wise.com/payouts" })).ok).toBe(true);
-      expect((await card("Dana", { text: "Approve the payout details", target: "url:https://meridial.com/payouts", ruleDiffers: "A second Meridial account, for the lab",
+      expect((await card("Dana", { text: "Sign in for the pane browser", target: "browser", question: "Ready?", options: ["Go now", "Later"], recommended: "Go now" })).ok).toBe(true);
+      expect((await card("Dana", { text: "Approve the payout in the Wise app", steps: ["Open https://wise.com/payouts", "Approve"], target: "url:https://wise.com/payouts" })).ok).toBe(true);
+      expect((await card("Dana", { text: "Approve the payout in the Meridial app", target: "url:https://meridial.com/payouts", ruleDiffers: "A second Meridial account, for the lab",
         steps: ["Open https://meridial.com/payouts", "Approve"] })).ok).toBe(true);
       // 13/11: a site's bare home page names its host, not a subject (a QR pairing card and a root install card both on Space's own page).
       expect((await card("Dana", { text: "Pair the phone app: scan the QR", target: "url:http://127.0.0.1:4911", steps: ["Open the pairing page", "Scan"] })).ok).toBe(true);
@@ -1336,8 +1435,8 @@ describe("Nous's gates", () => {
       expect((await on.card("Max", { text: "Solve the CAPTCHA, then send the draft" })).ok).toBe(true);
       expect((await on.card("Max", { text: "Send the signed W-8BEN scan", steps: ["Open https://app.meridial.com/tax", "Upload it"] })).ok).toBe(true);
       // maySend OFF (or Nous off): the same card reaches the operator.
-      expect((await setup({ coversApproval: async () => false }).card("Max", draft)).ok).toBe(true);
-      expect((await setup().card("Max", draft)).ok).toBe(true);
+      expect(await setup({ coversApproval: async () => false }).card("Max", draft)).toMatchObject({ refused: true, display: "Nous answers this itself" });
+      expect(await setup().card("Max", draft)).toMatchObject({ refused: true, display: "Nous answers this itself" });
       expect(on.notify).toHaveBeenCalledTimes(3);
     });
 
@@ -1375,15 +1474,16 @@ describe("Nous's gates", () => {
       expect((await card("Max", { text: "Alignerr identity check: Persona ID + selfie", target: "url:https://app.alignerr.com/persona-reverification",
         steps: ["Open https://app.alignerr.com/persona-reverification", "Scan the ID: its country becomes the payout country (χώρα πληρωμής)", "Take the selfie"] })).ok).toBe(true);
       // Dino/Jack 17:49Z: the Mail review card of thread "Arize AX startup pricing".
-      expect((await card("Dana", { text: "Review card: the reply to Arize AX startup pricing waits in Mail Copilot", target: "review:mailrev:oLB398mFW7pu",
-        ref: "notification:ac6a5788ff164b1d9a141764" })).ok).toBe(true);
+      // 2/12 (nous_msg:48a2da9a): a reply's review is a send, so space_ask_operator, never a hands card.
+      expect(await card("Dana", { text: "Review card: the reply to Arize AX startup pricing waits in Mail Copilot", target: "review:mailrev:oLB398mFW7pu",
+        ref: "notification:ac6a5788ff164b1d9a141764" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
       // Bruno/Dana ~23:40 BKK: Upwork's Google 2FA card.
       expect((await card("Max", { text: "Upwork Google 2FA card: approve the sign-in prompt on your phone", steps: ["Open the Google prompt on your phone", "Tap Yes"] })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(3);
+      expect(notify).toHaveBeenCalledTimes(2);
       // The real case (operator rule 7/11) still waits for the final card form and the verified amount.
       expect(await card("Dana", { text: "Namecheap: renew spaceapp.dev", steps: ["Open https://www.namecheap.com/cart/checkout", "Add payment method", "Enter the card number"] }))
         .toMatchObject({ ok: false, refused: true, display: "Premature checkout card", result: expect.stringContaining("final card-input form") });
-      expect(notify).toHaveBeenCalledTimes(3);
+      expect(notify).toHaveBeenCalledTimes(2);
     });
 
     it("(10) the 13/11 Cartesia card: a card entry as steps is refused, a 3-D Secure approval passes (operator rule 7/11 nous_msg:866da6d6)", async () => {
@@ -1452,7 +1552,8 @@ describe("Nous's gates", () => {
       result: expect.stringContaining("Not asked: a connected Google account exists (ntheogr@gmail.com): use it instead of a new one.") });
     expect(notify).not.toHaveBeenCalled();
     // What Nous tried, in checked, passes; the card carries no facts.
-    expect((await card("Create a Google Workspace account for the shop", ["Connected Google accounts: the operator wants a separate one for the shop"])).ok).toBe(true);
+    expect((await card("Create a Google Workspace account for the shop", ["Connected Google accounts: the operator wants a separate one for the shop",
+      "The operator's own ask: operator order nous_msg:shop0001"])).ok).toBe(true);
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.objectContaining({ id: "pane:andy0001" }), expect.anything());
     expect(await tools.execute("space_focus_pane", { room: "Main", pane: "Andy", reason: "Sign in to upwork.com for the proposal", checked: ["Andy: the page asks to log in"] }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("an agent can do this (rule 4d47dcab): the Vault has a login for upwork.com; have a pane do it (space_vault_fill") });
@@ -1465,9 +1566,9 @@ describe("Nous's gates", () => {
     expect(ask.mock.calls.at(-1)).toEqual([expect.objectContaining({ title: "Keep your Gmail for the shop?", body: "Its mail goes to your Gmail and info@example.invalid.",
       options: ["Keep your Gmail", "Use a new one"], recommendation: expect.stringContaining("Keep your Gmail (70 %)"),
       refs: expect.objectContaining({ prediction: expect.objectContaining({ answer: "Keep your Gmail" }) }) }), expect.objectContaining({ checked: ["your Gmail: the shop's mails"] })]);
-    await card("Check the shop mail in ntheogr@gmail.com and shop.owner@example.net", ["the inbox of ntheogr@gmail.com"]);
+    await card("Check the shop mail in ntheogr@gmail.com and shop.owner@example.net", ["the inbox of ntheogr@gmail.com", "operator order nous_msg:shop0002"]);
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.anything(), expect.objectContaining({ room: "Main", pane: "Andy",
-      items: [{ text: "Check the shop mail in your Gmail and your example.net mailbox" }], checked: ["the inbox of your Gmail"] }));
+      items: [{ text: "Check the shop mail in your Gmail and your example.net mailbox" }], checked: ["the inbox of your Gmail", "operator order nous_msg:shop0002"] }));
     // No card or decision the operator reads carries his addresses or Space's sign-in records.
     const sent = JSON.stringify([...notify.mock.calls, ...ask.mock.calls]);
     expect([sent.includes("ntheogr@gmail.com"), sent.includes("Sign-ins for"), sent.includes("Connected Google accounts: n")]).toEqual([false, false, false]);

@@ -269,6 +269,8 @@ export const vaultAgentResultSchema = z.object({ status: z.enum(VAULT_AGENT_STAT
   fields: vaultFillFieldsSchema.optional(),
   /** FIELD_NOT_FOUND_AFTER_RELOAD: the CDP method that made the page dirty (Runtime.callFunctionOn = browser_evaluate), never page text. */
   dirtiedBy: vaultDirtiedBySchema.optional(),
+  /** OPENER_TAB_SCRIPTED: the CDP target ids (space_browser pageIds) of the other live tabs of the group to close before filling again. */
+  closeTabs: z.array(z.string().min(1).max(128)).optional(),
   /** R20-7: a fill typed into a fresh document after a reload; the page's other fields and steps are gone and need redoing. */
   reloaded: z.literal(true).optional(),
   /** SIGNIN_WORKS: Space's own sentence (the stored sign-in's last SUCCESS and method), never page text. */

@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { needsYouCardTexts, type SpaceNotification } from "@space/contracts";
 import { NousNeedsYou } from "../src/features/nous/NousNeedsYou.js";
 import { UiLanguageSettingsCard } from "../src/features/ui-language/UiLanguageSettingsCard.js";
@@ -129,6 +131,8 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
       // …nor look the same: Approve filled with a tick, Decline outlined with a cross; the note field comes before them.
       expect(buttons.map((button) => [button.classList.contains("is-approve"), button.classList.contains("is-decline"), Boolean(button.querySelector("svg"))]))
         .toEqual([[true, false, true], [false, true, true]]);
+      // Stable 30/11: the room theme's ".space-shell[data-room-theme] button" (0,2,1) painted both as the same dark box; it skips .ny-opt.
+      expect(readFileSync(resolve(__dirname, "../src/styles.css"), "utf8")).toContain(".space-shell[data-room-theme] button:where(:not(.side-surface-room-panel *, .jc-pane :not(.jc-panel-terminal *), .jc-launch *, .ny-opt))");
       expect(screen.getByRole("textbox", { name: uiText(language, "Your answer") }).compareDocumentPosition(buttons[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: approve }));
       await waitFor(() => expect(calls.find((call) => call.url.endsWith("/answer"))?.body).toEqual({ option: "Approve" }));

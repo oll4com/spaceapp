@@ -30,9 +30,9 @@ export function createCliEgressStatus(options: {
 
   // Status displays share a short-lived egress inspection; isolation gates
   // (assertDeepSeekHarnessIsolated) always read the broker directly.
-  function inspectCliVpnStatus(runtimes: Parameters<CliVpnBroker["inspectRuntimes"]>[0]) {
+  function inspectCliVpnStatus(runtimes: Parameters<CliVpnBroker["inspectRuntimes"]>[0], options?: { lastSettled?: boolean }) {
     return cliVpnBroker.inspectRuntimesCached
-      ? cliVpnBroker.inspectRuntimesCached(runtimes)
+      ? cliVpnBroker.inspectRuntimesCached(runtimes, options)
       : cliVpnBroker.inspectRuntimes(runtimes);
   }
 

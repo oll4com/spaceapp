@@ -9,6 +9,7 @@ import { createNousService, NOUS_PROVIDER_FAILURE } from "../src/nous/service.js
 import { computeNousTokens } from "../src/nous/tokens.js";
 import { NOUS_CLOUD_BUSY, NOUS_CONNECT_CLAUDE, NOUS_FREE_MODEL_NOTE, NOUS_UPDATE_CLI, nousFilesRoots, nousTurnBackend } from "../src/nous/wiring.js";
 import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
+import { afterRunningInstall } from "../src/nous/nous-cloud-turn.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
 import { NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, nousLowSpendSettingsSchema, nousSettingsSchema, withNousPublicDefaults } from "@space/contracts";
 
@@ -96,12 +97,15 @@ describe("where Nous's turns run (plan clipboard:1NF6u6gcCwtj, operator decision
     }
   });
 
-  it("a Nous Cloud box runs on Auto: its Space Gateway key, then the free model, and no provider text reaches the chat (plan clipboard:yw_pvUb_616N step 4)", async () => {
+  it("a Nous Cloud box runs on Auto: its Space Gateway key on Claude, then on Gemini, then on Auto, never OpenCode or a free model, and no provider text reaches the chat (operator 28/11, 29/11)", async () => {
     const root = await mkdtemp("/tmp/space-cloud-nous-");
     await writeFile(join(root, "gateway.key"), "sk-sgw-synthetic-test-key\n"); // synthetic test key; gitleaks:allow
     let gatewayFails = false;
-    let freeFails = false;
+    let claudeFails = false;
+    let geminiFails = false;
     let gatewayHangs = false;
+    let ignoresGateway = false;
+    let claudeReady = false;
     // The Gateway's own entry only answers the reachability probe here; the turns go to the CLI container's socket.
     const entry = createHttpServer((_request, response) => response.end("{}"));
     await new Promise<void>((resolve) => entry.listen(0, "127.0.0.1", resolve));
@@ -115,18 +119,24 @@ describe("where Nous's turns run (plan clipboard:1NF6u6gcCwtj, operator decision
         body += chunk;
         if (!body.includes("\n")) return;
         const request = JSON.parse(body.split("\n")[0]!) as Record<string, unknown>;
-        if (request.action === "credential-status") { socket.end(`${JSON.stringify({ exitCode: 1, stdout: "NOT_READY\n" })}\n`); return; }
+        if (request.action === "credential-status") { socket.end(`${JSON.stringify({ exitCode: claudeReady ? 0 : 1, stdout: claudeReady ? "READY\n" : "NOT_READY\n" })}\n`); return; }
         const input = JSON.parse(String(request.input)) as Record<string, unknown>;
         inputs.push(input);
         if (input.gateway && gatewayHangs) return;
-        if (input.gateway) socket.end(answer(!gatewayFails, gatewayFails ? "Claude via OpenCode: Space Gateway answered 429 (quota exhausted); provider unavailable." : "Via the Gateway.", "space/gpt-6-mini"));
-        else socket.end(answer(!freeFails, freeFails ? "Free usage limit reached" : "Via the free model.", "opencode/big-pickle"));
+        if (ignoresGateway) { socket.end(answer(true, "Via the free model.", "opencode/big-pickle")); return; }
+        const route = (input.gateway as { route?: string } | undefined)?.route;
+        if (route === "gemini" && !gatewayFails && !geminiFails) socket.end(answer(true, "Via Gemini.", "space/gemini-3.8-flash-high"));
+        else if (route === "gemini") socket.end(answer(false, "Gemini via OpenCode: Space Gateway answered 404 (Requested entity was not found.).", "space/gemini-3.8-flash-high"));
+        else if (route === "auto" && !gatewayFails) socket.end(answer(true, "Via Auto.", "space/auto"));
+        else if (input.gateway) socket.end(answer(!gatewayFails && !claudeFails, gatewayFails || claudeFails ? "Claude via OpenCode: Space Gateway answered 429 (quota exhausted); provider unavailable." : "Via the Gateway.", "space/auto"));
+        else socket.end(answer(true, "Via the free model.", "opencode/big-pickle"));
       });
     });
     await new Promise<void>((resolve) => agent.listen(join(root, "credentials.sock"), resolve));
     try {
+      const logged: Array<Record<string, unknown>> = [];
       const backend = nousTurnBackend({ config: config({ publicDistribution: true, cliHostSocketPath: join(root, "host.sock"),
-        nousCloudGatewayUrl: gw, nousCloudGatewayKeyFile: join(root, "gateway.key") }) });
+        nousCloudGatewayUrl: gw, nousCloudGatewayKeyFile: join(root, "gateway.key") }), log: (details) => logged.push(details) });
       // A provider other than Claude in the settings is no refusal on a box: Auto decides.
       const turn = { provider: "codex" as const, model: "gpt-6", effort: "medium", system: "s", prompt: "p", maxTurns: 80, timeoutMs: 60_000, caller: "nous-operator",
         mcpUrl: "http://spaceapp-core:4911/api/cli/nous/mcp", mcpToken: "tok_0123456789abcdefghij" }; // synthetic MCP test token; gitleaks:allow
@@ -134,39 +144,96 @@ describe("where Nous's turns run (plan clipboard:1NF6u6gcCwtj, operator decision
       const labels: string[] = [];
       const drafts: Array<{ start?: boolean }> = [];
       // The box's key first, with no suggestion to connect Claude Code.
-      expect(await backend.run!(turn, new AbortController().signal, undefined, (model) => labels.push(model))).toMatchObject({ text: "Via the Gateway.", isError: false, model: "space/gpt-6-mini" });
-      expect(inputs.at(-1)).toMatchObject({ gateway: { baseUrl: gw, apiKey: "sk-sgw-synthetic-test-key" } });
-      expect(labels).toEqual(["auto"]);
-      // The Gateway refuses: the free model answers the same turn, its draft starts over, and nothing of the refusal shows.
+      expect(await backend.run!(turn, new AbortController().signal, undefined, (model) => labels.push(model))).toMatchObject({ text: "Via the Gateway.", isError: false, model: "space/auto" });
+      expect(inputs.at(-1)).toMatchObject({ gateway: { baseUrl: gw, apiKey: "sk-sgw-synthetic-test-key", route: "claude" } });
+      expect(labels).toEqual(["claude"]);
+      expect(logged).toEqual([]);
+      // Each step names its own model to the turn (operator 29/11: «ποιο μοντέλο είναι αυτό»).
+      expect(inputs.at(-1)!.system).toBe("s\n\nThis answer runs on Claude. When asked which model you are, say Claude; never name a version or the exact model.");
+      // Claude refuses: Gemini 3.8 Flash answers the same turn, and the log says why Claude gave way (never the key).
+      claudeFails = true;
+      expect(await backend.run!(turn, new AbortController().signal, undefined, (model) => labels.push(model))).toMatchObject({ text: "Via Gemini.", model: "space/gemini-3.8-flash-high" });
+      expect(inputs.slice(-2).map((input) => (input.gateway as { route?: string }).route)).toEqual(["claude", "gemini"]);
+      expect(inputs.at(-1)!.system).toContain("This answer runs on Gemini. When asked which model you are, say Gemini;");
+      expect(labels.slice(1)).toEqual(["claude", "gemini"]);
+      expect(logged).toEqual([{ step: "claude", error: expect.stringContaining("429") }]);
+      expect(JSON.stringify(logged)).not.toContain("sk-sgw");
+      // Operator 1/12 (nous_msg:6cc5e8a5): Claude has no room left and Gemini answers 404: the key's Auto (Codex) answers the same turn, never the busy line.
+      geminiFails = true;
+      let tried = inputs.length;
+      expect(await backend.run!(turn, new AbortController().signal, undefined, (model) => labels.push(model))).toMatchObject({ text: "Via Auto.", isError: false, model: "space/codex-auto" });
+      expect(inputs.slice(tried).map((input) => (input.gateway as { route?: string }).route)).toEqual(["claude", "gemini", "auto"]);
+      expect(inputs.at(-1)!.system).toContain("This answer runs on Codex. When asked which model you are, say Codex;");
+      expect(labels.slice(3)).toEqual(["claude", "gemini", "auto"]);
+      // A background turn stays on Gemini alone: Gemini refusing is its busy line, never Claude or Auto (28/11).
+      tried = inputs.length;
+      await expect(backend.run!({ ...turn, caller: "nous" }, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      expect(inputs.slice(tried).map((input) => (input.gateway as { route?: string }).route)).toEqual(["gemini"]);
+      geminiFails = false;
+      claudeFails = false;
+      logged.splice(0);
+      // A background turn never takes Claude: the key's daily budget stays for the operator's turns (28/11, operator 27/11).
+      expect(await backend.run!({ ...turn, caller: "nous" }, new AbortController().signal)).toMatchObject({ text: "Via Gemini." });
+      expect((inputs.at(-1)!.gateway as { route?: string }).route).toBe("gemini");
+      labels.splice(1);
+      // Claude and Antigravity both refuse: one neutral line the service retries (no quota hold, no pause, no provider wording), never the free model (operator 29/11 nous_msg:7600fd2e).
       gatewayFails = true;
-      expect(await backend.run!(turn, new AbortController().signal, (event) => drafts.push(event), (model) => labels.push(model))).toMatchObject({ text: "Via the free model.", isError: false, model: "opencode/big-pickle" });
-      expect(inputs.at(-1)).not.toHaveProperty("gateway");
-      expect(labels.slice(1)).toEqual(["auto", "opencode"]);
-      expect(drafts).toContainEqual({ start: true });
-      // Every backend refuses: one neutral line the service retries (no quota hold, no pause, no provider wording).
-      freeFails = true;
-      await expect(backend.run!(turn, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      tried = inputs.length;
+      await expect(backend.run!(turn, new AbortController().signal, (event) => drafts.push(event), (model) => labels.push(model))).rejects.toThrow(NOUS_CLOUD_BUSY);
+      expect(inputs.slice(tried).map((input) => (input.gateway as { route?: string } | undefined)?.route)).toEqual(["claude", "gemini", "auto"]);
+      expect(labels.slice(1)).toEqual(["claude", "gemini", "auto"]);
       for (const pattern of [NOUS_PROVIDER_FAILURE, NOUS_QUOTA_EXHAUSTED, NOUS_GATEWAY_UNREACHABLE]) expect(NOUS_CLOUD_BUSY).not.toMatch(pattern);
-      // No key file yet (the provisioner has not written it): straight to the free model.
-      freeFails = false;
+      gatewayFails = false;
+      // A CLI container that ignores `gateway` (run-spaceapp 1.2.4) answers on the free model: that answer is refused too.
+      ignoresGateway = true;
+      await expect(backend.run!(turn, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      ignoresGateway = false;
+      // No key file yet (the provisioner has not written it): no step at all, never the free model.
       const keyless = nousTurnBackend({ config: config({ publicDistribution: true, cliHostSocketPath: join(root, "host.sock"),
         nousCloudGatewayUrl: gw, nousCloudGatewayKeyFile: join(root, "missing.key") }) });
-      const before = inputs.length;
-      expect((await keyless.run!(turn, new AbortController().signal)).text).toBe("Via the free model.");
-      expect(inputs.length - before).toBe(1);
-      // The Gateway step hangs: it stops on its own time and the free model still answers within the turn's.
+      tried = inputs.length;
+      await expect(keyless.run!(turn, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      expect(inputs.length).toBe(tried);
+      // The Gateway steps hang: each stops on its own time within the turn's.
       gatewayHangs = true;
-      expect((await backend.run!({ ...turn, timeoutMs: 1_000 }, new AbortController().signal)).text).toBe("Via the free model.");
+      await expect(backend.run!({ ...turn, timeoutMs: 1_000 }, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      // REV1128-007: a step that timed out after a tool call ends the turn; the next step would repeat its sends and cards.
+      tried = inputs.length;
+      await expect(backend.run!({ ...turn, timeoutMs: 1_000, acted: () => true }, new AbortController().signal)).rejects.not.toThrow(NOUS_CLOUD_BUSY);
+      expect(inputs.slice(tried).map((input) => Boolean(input.gateway))).toEqual([true]);
       gatewayHangs = false;
-      // The Gateway is unreachable: the probe skips its step, and the free model answers at once.
+      // The Gateway is unreachable: the probe skips its steps and the turn fails at once.
       await new Promise<void>((resolve) => entry.close(() => resolve()));
-      const counted = inputs.length;
-      expect((await backend.run!(turn, new AbortController().signal)).text).toBe("Via the free model.");
-      expect(inputs.slice(counted).map((input) => Boolean(input.gateway))).toEqual([false]);
+      tried = inputs.length;
+      await expect(backend.run!(turn, new AbortController().signal)).rejects.toThrow(NOUS_CLOUD_BUSY);
+      expect(inputs.length).toBe(tried);
+      // Not one box turn asked the CLI container for OpenCode's free model (a turn with neither a Gateway route nor a Claude model).
+      expect(inputs.filter((input) => !input.gateway && !input.model)).toEqual([]);
+      // Claude Code signed in (Max through the box key, 29/11): its step names only the family, Claude (operator 29/11).
+      claudeReady = true;
+      const signedIn = nousTurnBackend({ config: config({ publicDistribution: true, cliHostSocketPath: join(root, "host.sock"),
+        nousCloudGatewayUrl: gw, nousCloudGatewayKeyFile: join(root, "gateway.key") }) });
+      await signedIn.run!({ ...turn, model: "claude-sonnet-5-5" }, new AbortController().signal);
+      expect(inputs.at(-1)).toMatchObject({ model: "claude-sonnet-5-5", system: expect.stringContaining("This answer runs on Claude. When asked which model you are, say Claude;") });
     } finally {
       agent.close();
       entry.close();
     }
+  });
+
+  it("a box's Claude Code step waits out an install another turn started, not the slower Gateway steps (30/11 lab: «Τι ώρα είναι;» 29 s)", async () => {
+    const running = new Error("claude installation is already running. Retry after it completes.");
+    let calls = 0;
+    const answered = await afterRunningInstall(async () => {
+      calls += 1;
+      if (calls === 1) throw running;
+      if (calls === 2) return { text: running.message, isError: true };
+      return { text: "Είναι 09:48.", isError: false };
+    }, new AbortController().signal, 1);
+    expect([answered.text, calls]).toEqual(["Είναι 09:48.", 3]);
+    // Any other failure gives way at once, and the step's own time bounds the wait.
+    await expect(afterRunningInstall(async () => { throw new Error("Not logged in"); }, new AbortController().signal, 1)).rejects.toThrow("Not logged in");
+    await expect(afterRunningInstall(async () => { throw running; }, AbortSignal.timeout(20), 1)).rejects.toThrow();
   });
 
   it("while no turn can run, the dock says why and no turn of Nous's own starts", async () => {
@@ -204,11 +271,13 @@ describe("where Nous's turns run (plan clipboard:1NF6u6gcCwtj, operator decision
   it("hides what a self-hosted install has no service for, and its Low-spend mode reads unknown, never CRITICAL", async () => {
     const names = (publicInstall: boolean) => nousToolDefinitions({ copilots: true, publicInstall }).map((tool) => tool.name);
     // Web search needs Space Gateway's key; the Research Council's members need Space Gateway or stable's worker (export check 28/10).
+    // The Vault (kept keys too) needs the vault broker to enroll; a self-hosted install runs none (lab 1.2.5, 30/11), so every Vault tool would answer NOT_ENROLLED.
     const hidden = ["space_git", "space_queue_status", "space_release", "space_ops_gateway", "space_vault_fill", "space_vault_list", "space_vault_save",
+      "space_vault_key_list", "space_vault_key_save",
       "space_web_search", "space_council_models", "space_council_start", "space_council_runs", "space_council_run", "space_council_answer", "space_council_approve", "space_council_clipboard_plan"];
     expect(names(false)).toEqual(expect.arrayContaining(hidden));
     expect(names(true).filter((name) => hidden.includes(name))).toEqual([]);
-    expect(names(true)).toEqual(expect.arrayContaining(["space_world", "space_goals", "space_vault_key_list", "space_db_query"]));
+    expect(names(true)).toEqual(expect.arrayContaining(["space_world", "space_goals", "space_db_query"]));
     // A call that names one anyway is refused before it reaches its service.
     const ctx = { owner, turnId: "turn:1", callId: "c1", traceId: "t1" };
     expect(await createNousTools({ publicInstall: true } as never).execute("space_git", { op: "log", repo: "stable" }, ctx))

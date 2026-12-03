@@ -13,7 +13,7 @@ import { compressionDetail, compressionRows, compressionSignalRows } from "../..
 import { costUsd } from "../../pricing/pricing.js";
 import { StickyStore } from "../../accounts/sticky-store.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
-import { detectClient, requestOrigin } from "../../client-detect.js";
+import { requestOrigin } from "../../client-detect.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
 import { PACE_CAP, selectAccount, USAGE_LIMIT_REACHED, permanentFailureCodes, type UpstreamError } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
@@ -156,7 +156,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       detail: GatewayRequestLogInsert["compressionDetail"] } = { outgoing: body, saved: null, measured: null, detail: null };
     const effective = effectiveCompression(settings, "CODEX");
     const compressionMode = requestCompressionMode(effective, key.compressionOverride, header(request, "x-space-gateway-compression"));
-    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key, clientName: detectClient(request.headers),
+    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key, ...requestOrigin(request),
       headerValue: header(request, "x-space-gateway-output-policy") });
     if (compressionMode !== "OFF" && options.compression) await compressInto(result, body, compressionMode, effective, startedAt, sessionKey);
     const policyText = outputPolicyText(outputPolicy);

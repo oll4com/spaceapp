@@ -5,6 +5,7 @@ import { planWaitsOnKindSchema } from "./plan-map.js";
 import { nousGoalsSettingsSchema } from "./nous-goals.js";
 import { groupPatchSchema, patchSchema } from "./partial-update.js";
 import { orderedRange } from "./range-rules.js";
+import { mailComposeInputSchema } from "./mail-copilot.js";
 import type { GatewayProviderRoute } from "./gateway.js";
 
 /** Nous reads the owner's saved provider, model and effort for every turn (operator request 2026-10-29). */
@@ -247,6 +248,8 @@ export const nousStandingOrdersSettingsSchema = z.object({
   /** The daily self-review turn (operator decision 2026-10-24, replacing the scheduled task in a pane): once a day at this hour in the operator's zone. */
   dailyReview: z.boolean().default(true),
   dailyReviewHour: z.number().int().min(0).max(23).default(3),
+  /** Plan clipboard:CCIzkVBIbPpG step 12 (operator 28/11: «να γινεται αυτοματα»): the self-improvement loop acts by itself (weekly prompt search, re-opened fixes); off, it only measures. */
+  rsi: z.boolean().default(true),
   /** R13-9 (goal ab5f85bd): the times of day (operator's zone) Space brings Nous the list of what waits for the operator; empty = off. */
   pendingsHours: z.array(z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)).max(12).default(["09:50", "12:50", "15:50", "18:50", "21:50"])
 }).strict();
@@ -278,6 +281,13 @@ export const nousMessageSchema = z.object({
   updatedAt: isoDateTime
 }).strict();
 export type NousMessage = z.infer<typeof nousMessageSchema>;
+
+/** Messenger-style reactions on a Nous answer (operator nous_msg:b1e70172): stored as meta.reaction {emoji, at}, read by Nous's next turn, never start one. */
+export const NOUS_REACTIONS = ["👍", "❤️", "😆", "😮", "😢", "😡"] as const;
+export const nousReactionInputSchema = z.object({ emoji: z.enum(NOUS_REACTIONS).nullable() }).strict();
+export type NousReaction = { emoji: (typeof NOUS_REACTIONS)[number]; at: string };
+/** Reply to a message (same request): the operator message's meta.quote, the quoted message as it was when they replied. */
+export type NousQuote = { id: string; kind: NousMessageKind; text: string };
 
 /**
  * How one of the operator's requests ended, as Nous reports it (space_nous_outcome): SELF with its own tools, HELPER when a
@@ -320,6 +330,8 @@ export interface NousOperatorRequest {
   repliedAt?: string;
   /** Of the time to its Done, how long it waited on the operator alone (their own test or answer): the Score leaves it out. */
   operatorWaitMs?: number;
+  /** A follow-up written in an earlier request's Inbox Thread (plan g4ym6_9tFv5J): that request's message id; the follow-up joins its Thread. */
+  followUpOf?: string;
 }
 
 /**
@@ -472,7 +484,9 @@ export const nousDecisionActionSchema = z.discriminatedUnion("type", [
   /** A Space Control batch (space_execute) in one of the owner's rooms that Nous may not run itself: deletes, publishing, settings. */
   z.object({ type: z.literal("SPACE_CONTROL"), roomId: refId, actions: z.array(z.record(z.string(), z.unknown())).min(1).max(20) }).strict(),
   /** Rebuilds the Vault broker from stable's committed code and restarts it, as root (scripts/space-vault-broker-reinstall.mjs). */
-  z.object({ type: z.literal("VAULT_BROKER_REINSTALL") }).strict()
+  z.object({ type: z.literal("VAULT_BROKER_REINSTALL") }).strict(),
+  /** One mail Nous wrote, sent as shown on the card from a connected Gmail account (plan pmNfryW0N_6D: Nous Cloud sends mail only on the operator's yes). */
+  z.object({ type: z.literal("MAIL_SEND"), mail: mailComposeInputSchema.omit({ track: true }).extend({ text: z.string().max(20_000) }) }).strict()
 ]);
 export type NousDecisionAction = z.infer<typeof nousDecisionActionSchema>;
 
@@ -599,11 +613,16 @@ export const nousStandingApprovalSchema = z.object({ key: z.string().min(1).max(
 export type NousStandingApproval = z.infer<typeof nousStandingApprovalSchema>;
 
 /** Saved in the owner's user settings (`nous`); off until the operator turns it on. */
+const nousCharacterModeSchema = z.enum(["default", "friendly", "professional", "companion"]);
+/** Plan clipboard:lIJvTm_bz0ck step Ε13: what Nous does by itself in turns the person did not start, lowest first; unset is "small" (Nous as before). */
+export const NOUS_AUTONOMY_LEVELS = ["observe", "propose", "small", "category"] as const;
+export type NousAutonomy = typeof NOUS_AUTONOMY_LEVELS[number];
+export const nousAutonomyRank = (level: NousAutonomy | undefined) => NOUS_AUTONOMY_LEVELS.indexOf(level ?? "small");
 export const nousSettingsSchema = z.object({
   /** Missing tabs stay on. Conversation is always visible and cannot be switched off. */
   dockTabs: z.object({
     needs: z.boolean().optional(), done: z.boolean().optional(), updates: z.boolean().optional(), decisions: z.boolean().optional(), overview: z.boolean().optional(),
-    panes: z.boolean().optional(), plans: z.boolean().optional(), goals: z.boolean().optional(), startup: z.boolean().optional(), affiliate: z.boolean().optional(), funding: z.boolean().optional(), jobs: z.boolean().optional(), crypto: z.boolean().optional(), marketing: z.boolean().optional(), quotas: z.boolean().optional(), shared: z.boolean().optional(), requests: z.boolean().optional(),
+    panes: z.boolean().optional(), plans: z.boolean().optional(), goals: z.boolean().optional(), startup: z.boolean().optional(), investors: z.boolean().optional(), contacts: z.boolean().optional(), affiliate: z.boolean().optional(), funding: z.boolean().optional(), jobs: z.boolean().optional(), crypto: z.boolean().optional(), marketing: z.boolean().optional(), quotas: z.boolean().optional(), shared: z.boolean().optional(), requests: z.boolean().optional(),
     load: z.boolean().optional(), score: z.boolean().optional(), taskRuns: z.boolean().optional(),
     // The Nous app's own tabs (nous_msg:b4fb69589b394a6aa4679dc2, app 0.2.34): its Settings › Tabs saves them here; the web dock has neither tab.
     appointments: z.boolean().optional(), signature: z.boolean().optional()
@@ -615,6 +634,12 @@ export const nousSettingsSchema = z.object({
   mediaPresets: z.array(z.object({ label: z.string().trim().min(1).max(80), url: z.url({ protocol: /^https?$/ }).max(2_000) }).strict()).optional(),
   /** Nous Live's voice provider, model, voice and language (nous_msg:7f739948); unset is the phone's own voice. */
   liveVoice: nousLiveVoiceChoiceSchema.optional(),
+  /** Nous Cloud's view (operator 29/11): simple (also unset) is only the dialogue in plain words, advanced shows the steps, models and rooms; read only on a box. */
+  cloudMode: z.enum(["simple", "advanced"]).optional(),
+  /** Nous's character with the operator (operator 30/11 nous_msg:84b23c2a): default (also unset or unknown) is today's Nous unchanged; the others add a tone block. */
+  characterMode: nousCharacterModeSchema.optional().catch(undefined),
+  /** Observe tells only, propose asks before any change, small (unset) is today's Nous, category also turns on maySend; raised by a person only. */
+  autonomy: z.enum(NOUS_AUTONOMY_LEVELS).optional().catch(undefined),
   enabled: z.boolean().default(false),
   maxTurnsPerHour: z.number().int().min(1).max(120).default(20),
   /** Deprecated JSON field from the first dev slice; lowSpend.mode now controls the policy. */
@@ -711,7 +736,7 @@ export const NOUS_PUBLIC_DEFAULTS = {
   maxTurnsPerHour: 6,
   shell: false,
   paneBoard: { enabled: false, language: "en" },
-  standingOrders: { closeFinishedPanes: false, dailyReview: false },
+  standingOrders: { closeFinishedPanes: false, dailyReview: false, rsi: false },
   goals: { gapSeconds: 900 },
   models: { operator: sonnet("medium"), decision: sonnet("medium"), inbox: sonnet("low"), standing: sonnet("low"), helper: sonnet("low"), goal: sonnet("low") },
   // The maintainer's own business pages (operator 5/11, plan clipboard:NtXOwLkXVN1x): off until the owner turns them on in Dock tabs.
@@ -817,7 +842,9 @@ export const nousSendInputSchema = z.object({
   // Any number of files a message (until 31/10 at most 10); each file's size stays bounded by its kind.
   attachmentIds: z.array(nousAttachmentIdSchema).optional(),
   // The Nous app's outbox id (nous_msg:acccb43f): a retry of a message SpaceApp already stored answers that message, never a second one.
-  clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional()
+  clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  // Reply (nous_msg:b1e70172): the message this one answers; SpaceApp stores its text as meta.quote.
+  quoteId: nousMessageIdSchema.optional()
 }).strict().refine((input) => input.content.length > 0 || Boolean(input.attachmentIds?.length), { message: "Write a message or attach a file." });
 
 /**
@@ -829,7 +856,9 @@ export const nousSettingsInputSchema = patchSchema(nousSettingsSchema).extend({
   paneBoard: groupPatchSchema(nousPaneBoardSettingsSchema).optional(),
   standingOrders: groupPatchSchema(nousStandingOrdersSettingsSchema).optional(),
   models: groupPatchSchema(nousModelsSettingsSchema).optional(),
-  goals: groupPatchSchema(nousGoalsSettingsSchema).optional()
+  goals: groupPatchSchema(nousGoalsSettingsSchema).optional(),
+  // A saved unknown value reads as Default; a PATCH with one is refused.
+  characterMode: nousCharacterModeSchema.optional()
 }).strict();
 export type NousSettingsInput = z.infer<typeof nousSettingsInputSchema>;
 /** What a superior Nous sets here over Space Link (ADR-014 v2 step 9d): start and stop, turns an hour, the goal loop, the spend mode; never a grant or allowance. */

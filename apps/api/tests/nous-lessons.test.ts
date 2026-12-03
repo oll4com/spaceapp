@@ -217,7 +217,12 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     notification.status = "RESOLVED";
     expect(await tools.execute("space_resolve_notification", { notification: notification.id }, ctx("turn:g9"))).toMatchObject({ ok: true, display: "Already closed" });
     expect(resolve).toHaveBeenCalledTimes(1);
+    // 30/11: a notice that asks the operator nothing (an INFO mail) closes without the lessons hold, whatever its words match.
+    Object.assign(notification, { id: "notification:gate0002", title: "Mail received: the AWS code card arrived", source: "MAIL_COPILOT", kind: "MAIL_RECEIVED", payload: {} });
     delete notification.status;
+    expect(await tools.execute("space_resolve_notification", { notification: notification.id, reason: "Info only" }, ctx("turn:g8"))).toMatchObject({ ok: true, display: "Closed a notification" });
+    expect(resolve).toHaveBeenCalledTimes(2);
+    Object.assign(notification, { id: "notification:gate0001", title: "Bob needs you: the AWS code card", source: "NOUS", kind: "NEEDS_YOU" });
     const send = await tools.execute("space_send_to_pane", { room: room.id, panes: [pane.id], text: "Type the code from the card." }, ctx("turn:g2"));
     expect(send.display).not.toMatch(/^Held once/);
     expect(send.result).toContain(match.text);
@@ -273,7 +278,7 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
 
   it("shows an inbox batch closing a request the lessons about it, so its space_request_done passes the first time (R30-2)", async () => {
     const repository = await seeded();
-    const run = vi.fn(async () => ({ ok: true, display: "Recorded the completed request in Done", result: "ok" }));
+    const run = vi.fn(async () => ({ ok: true, display: "Recorded the completed request in Done", result: "Notification notification:r30rec. The operator can acknowledge it with Got it." }));
     const lessons = createNousLessons({ notes: (who) => repository.listNotes(who) });
     const tools = createNousTools({ lessons, requestDone: { run } } as unknown as NousToolDeps);
     // R41: the request's id names the batch's item, so the turn's NOTHING_NEW stands (the item was held again once the 5 s floor went).
@@ -295,9 +300,14 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     expect(prompts[0]).toContain(`[lessons-1027-postal-code] ${OLD_LESSON}`);
     expect(outcomes[0]).toMatchObject({ ok: true, display: "Recorded the completed request in Done" });
     expect(run).toHaveBeenCalledTimes(1);
-    // The hold stays the backstop: a turn whose prompt did not show the lesson is still held once.
+    // Response time 30/11 (20 of 132 held Done calls never made again): a turn whose prompt did not show the lesson records the Done and reads the lesson in its result.
     const unseen = { owner, turnId: "turn:r30-other", callId: "call:r30b", traceId: "trace:r30b", turn: { reason: "INBOX", operatorMessage: null } } as never;
-    expect(await tools.execute("space_request_done", done, unseen)).toMatchObject({ ok: false, refused: true, display: "Held once: a lesson is about this" });
+    const second = await tools.execute("space_request_done", done, unseen);
+    expect(second).toMatchObject({ ok: true, display: "Recorded the completed request in Done" });
+    // 30/11 08:43Z: the reopen it asks for names the Done record, so the reads-Done check lets it through the first time.
+    expect(second.result).toContain("A lesson this turn had not seen is about this Done. If one says it is not done, reopen it now (space_open_requests reopen with a note naming notification:r30rec and what it missed).");
+    expect(second.result).toContain("[lessons-1027-postal-code]");
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it("holds no space_request_done whose request is already in Done (Daily Nous errors 22/11: 6 of 22 lesson holds)", async () => {
@@ -307,12 +317,14 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const tools = createNousTools({ lessons: createNousLessons({ notes: (who) => repository.listNotes(who) }), requestDone: { run, recorded } } as unknown as NousToolDeps);
     const done = { id: "nous_msg:dd22", request: "Βάλε τον ταχυδρομικό κώδικα στο Upwork", summary: "The Upwork profile now has the postal code of the residence address from the memory.", where: "no code" };
     const ctx = (turnId: string) => ({ owner, turnId, callId: `call:${turnId}`, traceId: `trace:${turnId}`, turn: { reason: "INBOX", operatorMessage: null } }) as never;
-    expect(await tools.execute("space_request_done", done, ctx("turn:dd22a"))).toMatchObject({ ok: true, display: "This request is already in Done" });
+    const first = await tools.execute("space_request_done", done, ctx("turn:dd22a"));
+    expect(first).toMatchObject({ ok: true, display: "This request is already in Done" });
+    expect(first.result).not.toContain("[lessons-1027-postal-code]");
     expect(recorded).toHaveBeenCalledWith(owner, expect.objectContaining({ id: "nous_msg:dd22" }), "turn:dd22a");
-    // Not yet recorded: the lesson hold stands.
+    // Not yet recorded: the Done goes and carries the lesson; an already-recorded one carried none.
     recorded.mockResolvedValue(false);
-    expect(await tools.execute("space_request_done", done, ctx("turn:dd22b"))).toMatchObject({ ok: false, refused: true, display: "Held once: a lesson is about this" });
-    expect(run).toHaveBeenCalledTimes(1);
+    expect((await tools.execute("space_request_done", done, ctx("turn:dd22b"))).result).toContain("[lessons-1027-postal-code]");
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it("shows any inbox batch the lessons about its lines, so a lesson-gated call passes the first time (queue: ~200 'Held once: N lessons' in 21 h)", async () => {

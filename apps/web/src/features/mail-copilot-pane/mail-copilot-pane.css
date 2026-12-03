@@ -421,7 +421,28 @@
 .mc-camp-full .mc-camp-paper { flex: 1 1 auto; height: auto; min-height: 0; border-radius: 0 0 14px 14px; }
 .mc-camp-full .mc-camp-paper-text { overflow: auto; }
 /* A notification's mail read in place (MailThreadDialog): the campaign full view's frame, the thread's messages scrolling inside. */
-.mc-mail-view-body { display: grid; flex: 1 1 auto; align-content: start; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
+.mc-mail-view-body { display: grid; flex: 1 1 auto; align-content: start; grid-auto-rows: max-content; gap: 10px; min-height: 0; padding: 12px; overflow: auto; }
+/* Its toolbar (star, archive, send to agent, maximize, close), the whole-window size it keeps, its notice and the Undo after an archive. */
+/* Closed while "Conversation archived · Undo" shows: .jc-launch's display: flex would keep a closed dialog on screen. */
+.mc-mail-view:not([open]) { display: none; }
+.mc-mail-view-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.mc-mail-view-actions .jc-button { gap: 6px; }
+.mc-mail-view .mc-star-button.on { color: #f2c14e; }
+/* Like the Mail pane's star: yellow, without the rail's red pressed frame. */
+.space-shell .mc-mail-view .mc-star-button[aria-pressed="true"],
+.space-shell .mc-mail-view .mc-star-button[aria-pressed="true"]:hover:not(:disabled) { border-color: transparent; background: transparent; box-shadow: none; color: #f2c14e; }
+.mc-camp-full.mc-mail-view.maximized { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; inset: 0; border: 0; border-radius: 0; }
+.mc-mail-view.maximized .mc-message-html { height: calc(100dvh - 220px); }
+.mc-mail-view-notice { position: absolute; left: 50%; bottom: 16px; z-index: 4; display: flex; align-items: center; gap: 8px; translate: -50% 0; max-width: calc(100% - 32px); margin: 0; padding: 10px 16px; border: 1px solid var(--jc-border);
+  border-radius: 10px; background: var(--jc-raised); color: var(--jc-text); font-size: 13.5px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); animation: mc-rise 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+.mc-mail-view-notice.error { padding-right: 6px; border-color: color-mix(in srgb, var(--jc-bad) 60%, transparent); color: var(--jc-bad); }
+.mc-mail-view-sheet-error { margin: 0; color: var(--jc-bad); font-size: 13px; }
+.mc-mail-view-notice .jc-icon-button { flex: 0 0 auto; width: 28px; height: 28px; min-height: 0; color: inherit; }
+.mc-snackbar.mc-mail-view-snackbar { position: fixed; left: 50%; bottom: 24px; z-index: 2147483000; translate: -50% 0;
+  background: color-mix(in srgb, var(--room-text, #e8e6e0) 88%, var(--room-surface, #121619)); color: var(--room-surface, #121619); }
+.mc-mail-view-snackbar button { min-height: 0; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  color: color-mix(in srgb, var(--room-accent, #6db7aa) 70%, #0b3d36); font: inherit; font-weight: 700; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .mc-mail-view-notice { animation: none; } }
 
 /* Lists: a health bar per list. */
 .mc-camp-health { display: grid; gap: 6px; min-width: 0; font-size: 12px; }

@@ -15,6 +15,14 @@ export const MAIL_UNSUBSCRIBE_ROUTE = "/api/public/mail/unsubscribe";
 export const MAIL_WEB_ROUTE = "/api/public/mail/web";
 const isSiteSender = (sender: { address: string }) => sender.address.toLowerCase().endsWith(`@${MAIL_SITE_FEED_SITE}`);
 const SITE_LIST_NAME = /^(example.invalid customers|unboxexpert)\b/i;
+export const UNSUBSCRIBE_REASONS = ["too_often", "not_relevant", "never_signed_up", "spam", "other"] as const;
+const COMMENT_MAX = 1000; // the page's textarea maxlength
+/** The /u/ page's optional reason and comment as one line for the suppression note and the feed; anything else in the body is ignored. */
+export function unsubscribeFeedback(body: { reason?: unknown; comment?: unknown } | null | undefined): string {
+  const reason = (UNSUBSCRIBE_REASONS as readonly unknown[]).includes(body?.reason) ? `reason: ${body!.reason as string}` : "";
+  const comment = typeof body?.comment === "string" ? body.comment.replace(/[\p{Cc}\s]+/gu, " ").trim().slice(0, COMMENT_MAX) : "";
+  return [reason, comment && `comment: "${comment}"`].filter(Boolean).join(" · ");
+}
 const MEMBERS_PAGE = 200; // members come in pages of 200; the admin's pager asks for the next offset
 
 /** The site's key, derived from the unsubscribe secret so there is nothing new to store (public-host keeps it in private/admin.env). */
@@ -28,9 +36,10 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
   // proves itself (HMAC). 400 when this instance did not sign it, so the page tries the other instance; a repeat answers ok again.
   app.post(MAIL_UNSUBSCRIBE_ROUTE, { config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (request.ip !== MAIL_TRACKING_RELAY_IP && request.ip !== `::ffff:${MAIL_TRACKING_RELAY_IP}`) return reply.code(403).send({ error: "Only the site's server passes unsubscribes on." });
-    const token = (request.body as { token?: unknown } | null | undefined)?.token;
+    const body = request.body as { token?: unknown; reason?: unknown; comment?: unknown } | null | undefined;
+    const token = body?.token;
     if (typeof token !== "string" || token.length < 10 || token.length > 600) return reply.code(400).send({ error: "Not an unsubscribe token." });
-    const result = await service.unsubscribe([token], "one-click page");
+    const result = await service.unsubscribe([token], "one-click page", unsubscribeFeedback(body));
     return result.invalid ? reply.code(400).send({ error: "Not an unsubscribe token of this Space." }) : { ok: true };
   });
   // "View in browser" (plan clipboard:2wiBJQwRzN8X step 4): the relay's `&v=<token>` page asks for the mail that recipient was sent. public-host only; the

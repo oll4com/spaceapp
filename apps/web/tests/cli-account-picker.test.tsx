@@ -600,6 +600,25 @@ describe("CliAccountPicker", () => {
     expect(tab("Gemini 4 Argon").getAttribute("aria-checked")).toBe("true");
   });
 
+  it("marks an account Space Gateway keeps out with its status and icon (operator 30/11)", async () => {
+    const group = { displayName: "Models", fiveHourRemainingPercent: null, fiveHourResetAt: null, weeklyRemainingPercent: 100, weeklyResetAt: at(3 * 24 * 60) };
+    const account = (id: string) => ({ id, label: id, email: null, tier: "Google AI Pro", status: "CONNECTED" as const, gemini: group, claude: group, sampledAt });
+    mocks.agy.mockResolvedValue({ ...page([account("live")], "agy"),
+      outOfRotation: [{ ...account("pir"), gatewayStatus: "PAUSED" as const }, { ...account("nth"), gatewayStatus: "DEACTIVATED" as const }] });
+    render(
+      <CliAccountPicker runtimeId="cli:gemini" providerLabel="Google" icon={<span />} paneTitle="Gemini pane"
+        profiles={[profile("live"), profile("pir"), profile("nth")]} selectedProfileId="live" onSelect={vi.fn()} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Google account for Gemini pane" }));
+    const menu = await screen.findByRole("menu");
+    await waitFor(() => expect(menu.querySelectorAll(".cli-account-gateway-status")).toHaveLength(2));
+    const [live, pir, nth] = within(menu).getAllByRole("menuitemradio").filter((item) => item.classList.contains("cli-account-menu-item"));
+    expect(live!.querySelector(".cli-account-gateway-status")).toBeNull();
+    expect(pir!.querySelector(".cli-account-gateway-status")!.textContent).toBe("Paused");
+    expect(pir!.querySelector(".cli-account-gateway-status svg")).toBeTruthy();
+    expect(nth!.querySelector(".cli-account-gateway-status")!.textContent).toBe("Deactivated");
+  });
+
   it("stays hidden and reads no quota once Settings → CLI pane controls switches the account picker off", () => {
     mocks.voiceInput.mockReturnValue({ settings: { terminalAccountPicker: false } });
     const { container } = render(

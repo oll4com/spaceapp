@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MemoryEntry, ListMemoryQuery } from '@space/contracts';
 import { CanonicalMemorySearch, canonicalEmbeddingHash } from '../src/canonical-memory-search.js';
-import { createMemoryEmbeddings } from '../src/memory-embedding-smoke.js';
+import { createMemoryEmbeddings, memoryEmbeddingOutcome } from '../src/memory-embedding-smoke.js';
 import { getApiConfig } from '../src/config.js';
 import { searchMemoryDocuments } from '@space/memory-graph';
 import { createCanonicalSpaceMemoryBridge } from '@space/runtime';
@@ -93,6 +93,14 @@ describe('embedding batch transport',()=>{
  it('maps indexed provider responses back to the right canonical inputs',async()=>{
   const vectors=await createMemoryEmbeddings(config,['first','second'],{readFileImpl:async()=> 'fake-key',fetchImpl:async()=>({ok:true,status:200,json:async()=>({data:[{index:1,embedding:Array(1536).fill(2)},{index:0,embedding:Array(1536).fill(1)}]})})});
   expect(vectors[0]?.[0]).toBe(1);expect(vectors[1]?.[0]).toBe(2);
+ });
+ it('says why the gateway refused and keeps the outcome for the health check (bge-m3 missing on stable 11-30/11)',async()=>{
+  const refused=async()=>({ok:false,status:503,json:async()=>({error:{message:'The local embedding model bge-m3 is not available on this server. sk-live-abc123'}})});
+  await expect(createMemoryEmbeddings(config,['first'],{readFileImpl:async()=> 'fake-key',fetchImpl:refused})).rejects.toThrow('HTTP 503. The local embedding model bge-m3 is not available on this server. [key]');
+  expect(memoryEmbeddingOutcome()?.error).toContain('bge-m3 is not available');
+  await expect(createMemoryEmbeddings(config,['first'],{readFileImpl:async()=> 'fake-key',fetchImpl:async()=>({ok:false,status:502,json:async()=>{throw new Error('html');}})})).rejects.toThrow(/HTTP 502\.$/);
+  await createMemoryEmbeddings(config,['first'],{readFileImpl:async()=> 'fake-key',fetchImpl:async()=>({ok:true,status:200,json:async()=>({data:[{index:0,embedding:Array(1536).fill(1)}]})})});
+  expect(memoryEmbeddingOutcome()?.error).toBeNull();
  });
  it('rejects duplicate indexes and nonfinite vectors',async()=>{
   await expect(createMemoryEmbeddings(config,['first','second'],{readFileImpl:async()=> 'fake-key',fetchImpl:async()=>({ok:true,status:200,json:async()=>({data:[{index:0,embedding:Array(1536).fill(1)},{index:0,embedding:Array(1536).fill(2)}]})})})).rejects.toThrow('ordering');

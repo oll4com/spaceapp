@@ -139,14 +139,17 @@ export function outputPolicyText(policy: GatewayOutputPolicy): string | null {
 export const OUTPUT_POLICY_CLIENTS: ReadonlySet<string> = new Set(["Claude Code", "Claude Code (VS Code)", "Codex CLI", "Antigravity"]);
 /** The key Space's own jobs use (worker turns, room agents): never given a policy. */
 export const INTERNAL_KEY_NAME = "space-gateway-internal";
+// Those jobs also run as headless Claude Code on the panes' key, told apart only by the wrapper's project tag (deploy/claude-vscode-parity). 30/11: Nous's
+// turns and helpers got the lean block (179 requests in 30 min): 34 of 86 answers ended with the "risk" line it asks for, which Nous's own check sends back.
+const OWN_JOB = /^(?:nous(?:-helper|-operator)?|agent-chat)$/;
 
 /**
- * The policy for one request: `x-space-gateway-output-policy: off` and the internal key turn it off, a key's override
+ * The policy for one request: `x-space-gateway-output-policy: off`, the internal key and Space's own jobs turn it off, a key's override
  * replaces the provider's policy, and only the measured clients get one.
  */
 export function requestOutputPolicy(input: { policy: GatewayOutputPolicy; key: { name: string; outputPolicyOverride?: GatewayOutputPolicy | null } | null;
-  clientName: string | null; headerValue: string | null | undefined }): GatewayOutputPolicy {
-  if (input.headerValue?.toLowerCase() === "off" || input.key?.name === INTERNAL_KEY_NAME) return "OFF";
+  clientName: string | null; project: string | null; headerValue: string | null | undefined }): GatewayOutputPolicy {
+  if (input.headerValue?.toLowerCase() === "off" || input.key?.name === INTERNAL_KEY_NAME || OWN_JOB.test(input.project ?? "")) return "OFF";
   if (!input.clientName || !OUTPUT_POLICY_CLIENTS.has(input.clientName)) return "OFF";
   return input.key?.outputPolicyOverride ?? input.policy;
 }

@@ -8,8 +8,26 @@ const ticketLine = (ticket: DeployQueueTicket) => `- ${ticket.id} ${ticket.statu
   + `${ticket.submitter?.paneTitle ? ` · ${ticket.submitter.paneTitle}${ticket.submitter.roomName ? ` (${ticket.submitter.roomName})` : ""}` : ""} · "${ticket.summary}"`
   + `${ticket.note && ticket.status !== "DEPLOYED" ? `\n  note: ${ticket.note.replace(/\s+/g, " ")}` : ""}`;
 
+/** At most one promote an hour (scripts/space-queue.mjs PROMOTE_GAP_MS; operator 14/11 15:13Z). */
+const PROMOTE_GAP_MS = 60 * 60_000;
+const promotes = (ticket: DeployQueueTicket) => /^Promote dev /.test(ticket.summary);
+const hhmm = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
+/**
+ * Step log 30/11 06:22-06:30Z: with the hour over, Nous put the promote off three times behind dev tickets and told the operator "a promote
+ * now would be refused", which no rule says (space-queue.mjs promotableDevHead, operator 21/10). The stable queue's own line says when one may run.
+ */
+function promoteLine(stable: DeployQueueReport, now: number): string {
+  const flying = stable.active.find(promotes);
+  if (flying) return `Promote: ${flying.id} is in flight (${flying.status}); the next one waits one hour from when it is DEPLOYED.`;
+  if (stable.paused) return "Promote: held while this queue is PAUSED.";
+  const last = stable.recent.filter((ticket) => ticket.status === "DEPLOYED" && promotes(ticket)).map((ticket) => Date.parse(ticket.statusSince ?? ticket.updatedAt)).filter(Number.isFinite).sort((a, b) => b - a)[0];
+  if (last !== undefined && last + PROMOTE_GAP_MS > now) return `Promote: the next may run from ${hhmm(last + PROMOTE_GAP_MS)} (one an hour; the last went live ${hhmm(last)}).`;
+  return `Promote: may run now${last === undefined ? "" : ` (the last went live ${hhmm(last)}, over an hour ago)`}. A dev batch still verifying or deploying never blocks it or gets it refused: `
+    + "the promote ships the newest verified dev commit, so do not wait for a dev ticket to end.";
+}
+
 /** space_queue_status: each merge queue's state with its active and recent tickets, or one ticket in full. */
-export function nousQueueText(queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string): string {
+export function nousQueueText(queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now()): string {
   if (ticketId) {
     for (const { name, report } of queues) {
       const ticket = [...report?.active ?? [], ...report?.recent ?? []].find((entry) => entry.id === ticketId);
@@ -29,7 +47,7 @@ export function nousQueueText(queues: Array<{ name: string; report: DeployQueueR
     if (!report?.available) return `${name} queue: not readable here.`;
     const batch = report.current ? `; batch ${report.current.batchId} ${report.current.phase} (${report.current.ticketIds.join(", ")})` : "";
     return [`${name} queue: daemon ${report.daemonRunning ? "running" : "NOT running"}${report.paused ? `, PAUSED since ${report.paused.at} (${report.paused.reason})` : ""}${batch}.`,
-      `Active (${report.active.length}):`, ...report.active.map(ticketLine), `Recent:`, ...report.recent.map(ticketLine)].join("\n");
+      ...(name === "stable" && queues.some((queue) => queue.name === "dev") ? [promoteLine(report, now)] : []), `Active (${report.active.length}):`, ...report.active.map(ticketLine), `Recent:`, ...report.recent.map(ticketLine)].join("\n");
   }).join("\n\n");
 }
 
@@ -51,4 +69,19 @@ export function nousDecisionsText(decisions: NousDecision[], options: { status?:
     ...listed.map((decision) => `- ${decisionActionFailed(decision) ? "ACTION FAILED · " : ""}${decision.id} · ${decision.status} · ${decision.category} · ${decision.createdAt.slice(0, 16)} · ${decision.title}`
       + `${decision.action ? ` · action ${decision.action.type}` : ""}${decision.answer ? `\n  answer: ${decision.answer.replace(/\s+/g, " ")}` : ""}`
       + `${decision.outcome ? `\n  outcome: ${decision.outcome.replace(/\s+/g, " ")}` : ""}`)].join("\n");
+}
+
+/**
+ * Plan clipboard:ctLH0WLP19Wf B3 (step log 30/11: 133 space_queue_status calls repeated within 10 min, 122 of them by a later turn, 62 with the
+ * same answer): an answer the same as the last one says since when nothing moved, and the same turn's repeat gets only that. Per owner and ticket.
+ */
+const lastQueueRead = new Map<string, { text: string; since: number; turnId: string }>();
+export function queueReadText(owner: string, turnId: string, queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now()): string {
+  const text = nousQueueText(queues, ticketId, now);
+  const key = `${owner}\u0000${ticketId ?? ""}`;
+  const last = lastQueueRead.get(key);
+  lastQueueRead.set(key, { text, since: last?.text === text ? last.since : now, turnId });
+  // The same turn's repeat stays word for word, so repeat-read.ts answers it "Unchanged".
+  if (last?.text !== text || last.turnId === turnId) return text;
+  return `${text}\n(Unchanged since ${hhmm(last.since)}: read them again after a submit, a promote or a move of the ticket you follow.)`;
 }

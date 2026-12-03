@@ -31,7 +31,7 @@ it("reports unexpected API errors with isolated W3C ids, excludes request conten
 it("keeps a 500's cause for the in-process caller only, first line and redacted (Daily Nous errors 14/11, copilot_control)", async () => {
   const app = Fastify();
   registerApiErrorHandler(app);
-  app.post("/session", async () => { throw new TypeError("host said token=abcd1234efgh\nstack line"); });
+  app.post("/session", async () => { throw new TypeError("host said token=abcd1234efgh\nstack line"); }); // gitleaks:allow
   try {
     const response = await app.inject({ method: "POST", url: "/session" });
     expect(response.json().error.message).toBe("The request could not be completed.");

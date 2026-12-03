@@ -189,6 +189,9 @@ function NousStandingOrdersRows({ settings, onChange, className }: { settings: N
       <SpaceToggle className={className} label="Daily self-review" ariaLabel="Nous reviews its own day"
         help="Once a day Space brings Nous its own turns, failures and corrections of the last 24 hours in a turn of its own; Nous turns the repeated causes into lessons and saves the review to Space Memory."
         checked={orders.dailyReview} disabled={!settings} onChange={(dailyReview) => save({ dailyReview })} />
+      <SpaceToggle className={className} label="Self-improvement loop" ariaLabel="Nous improves itself from measured results"
+        help="Space measures every fix, lesson and prompt text of Nous a week before and after it. On: once a week an idle pane searches for a better prompt text (shipped to dev only when Space's own test on your past answers accepts it), and a fix measured worse goes back to the queue by itself. Off: it only measures."
+        checked={orders.rsi} disabled={!settings} onChange={(rsi) => save({ rsi })} />
       <PaneBoardNumber label="Self-review at (hour)" help="The hour of the day, in your time zone, the daily self-review starts (0-23)." value={orders.dailyReviewHour} min={0} max={23}
         onSave={(dailyReviewHour) => save({ dailyReviewHour })} />
     </>
@@ -346,7 +349,6 @@ function NousLowSpendRows({ settings, providers, loading, pending, onChange }: {
       <SpaceToggle className="settings-flat-row" label="Cheaper model in low-spend mode" ariaLabel="Cheaper model in low-spend mode"
         help="Automatic turns use the models below on the same provider; your messages and decisions keep their model, with effort at most high. Normal models return after recovery."
         checked={low.cheaperModel} disabled={!settings} onChange={(cheaperModel) => save({ cheaperModel })} />
-      <PaneBoardNumber label="Accounts needed for normal spending" help="Auto conserves when fewer accounts of the selected provider have quota available." value={low.minMaxAccountsWithRoom} min={1} max={100} onSave={(minMaxAccountsWithRoom) => save({ minMaxAccountsWithRoom })} />
       <PaneBoardNumber label="Quota left to count as room (%)" help="An account needs at least this percentage left in its reported quota windows. No account with room means CRITICAL. Providers without quota windows stay in normal mode on Auto." value={low.roomRemainingPercent} min={1} max={100} onSave={(roomRemainingPercent) => save({ roomRemainingPercent })} />
       <PaneBoardNumber label="Inbox turns per hour while conserving" help="An upper limit in LOW and CRITICAL only (your accounts' quota); normal mode has none." value={low.maxTurnsPerHour} min={1} max={120} onSave={(maxTurnsPerHour) => save({ maxTurnsPerHour })} />
       {NOUS_LOW_SPEND_KINDS.map((kind) => (
@@ -369,6 +371,20 @@ function NousLowSpendRows({ settings, providers, loading, pending, onChange }: {
           value={low.loadTargets[mode]} min={0} max={100} onSave={(percent) => save({ loadTargets: { ...low.loadTargets, [mode]: percent } })} />
       ))}
     </>
+  );
+}
+
+/** Nous's character with you (operator 30/11 nous_msg:84b23c2a); unset is Default, today's Nous unchanged. */
+const NOUS_CHARACTERS = [["default", "Default (as today)"], ["friendly", "Friendly"], ["professional", "Professional"], ["companion", "Companion"]] as const;
+function NousCharacterRow({ settings, onChange }: { settings: NousSettings | null; onChange(patch: Partial<NousSettings>): void }) {
+  const t = useUiText();
+  return (
+    <label className="settings-flat-row">
+      <SettingsLabel label="Character" help="How Nous talks with you. Default is Nous as it is today, unchanged; the others change only the tone, never its rules or the facts it reports." />
+      <select aria-label="Nous character" value={settings?.characterMode ?? "default"} disabled={!settings} onChange={(event) => onChange({ characterMode: event.target.value as NonNullable<NousSettings["characterMode"]> })}>
+        {NOUS_CHARACTERS.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -417,13 +433,14 @@ export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAd
 
   return (
     <section className="agent-settings-card settings-flat-card" aria-label="Nous settings" aria-busy={!settings && !error}>
+      <NousCharacterRow settings={settings} onChange={save} />
       <NousModelsRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} className="settings-flat-row" />
       <NousLowSpendRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} />
       <NousSettingsToggles settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />
       <div role="group" aria-label="Dock tabs">
         <div className="settings-flat-subheading"><SettingsLabel label="Dock tabs" help="Choose which tabs appear in Nous on every device. Conversation always stays on." /></div>
         {([["shared", "Shared"], ["overview", "Overview"],
-          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
+          ["panes", "Panes"], ["plans", "Plans"], ["goals", "Goals"], ["startup", "Startup programs"], ["investors", "Investors"], ["contacts", "Contacts"], ["affiliate", "Affiliate"], ["jobs", "Job applications"], ["crypto", "Crypto"], ["marketing", "Marketing"], ["quotas", "Quotas"], ["load", "Load"], ["score", "Score"],
           ["taskRuns", "Task runs"]] as const).map(([id, label]) => (
           <SpaceToggle key={id} className="settings-flat-row settings-flat-toggle-row" label={label} ariaLabel={`Show ${label} tab`} help="Shows this tab in the Nous dock on every device."
             checked={settings?.dockTabs?.[id] !== false} disabled={!settings || pending}

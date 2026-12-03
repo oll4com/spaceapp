@@ -60,13 +60,18 @@ one-time code or seed: Space types them into the page and tells you only the res
 
 Answers carry `status` `FILLED`, `SUBMITTED`, `SAVED`, `LISTED`, `BLOCKED`, `EXPIRED`, `REVOKED`, `ORIGIN_MISMATCH` or
 `RATE_LIMITED`, an `auditId`, and for fills a `reason` code. `FIELD_NOT_FOUND_AFTER_RELOAD` means Space reloaded the page
-before filling (your session had run code in that page) and the field was gone: redo the steps that showed it using only
-`space_browser_navigate`, clicks, typing and `space_browser_press` (no evaluate), then fill again; that fill needs no reload. The answer
-names the command that dirtied the page in `dirtiedBy` (`Runtime.callFunctionOn` or `Runtime.evaluate`: `browser_evaluate`).
+before filling (your session had run code in that page) and the field was gone: redo the steps that showed it using only the
+`space_browser` tools (`space_browser_navigate`, `space_browser_page_forms` or `space_browser_masked_screenshot` to read,
+`space_browser_click`, `space_browser_type`, `space_browser_press`), then fill again; that fill needs no reload. Every Playwright
+`browser_*` call, `browser_snapshot` and `browser_click` included, runs code in the page and makes it dirty (1/12). The answer
+names the command that dirtied the page in `dirtiedBy` (`Runtime.callFunctionOn` or `Runtime.evaluate`: a Playwright call).
 A fill that worked after such a reload says `reloaded: true` (with `dirtiedBy`): every other field of the form is empty again, so
 fill them again before you submit; screenshots through `space_browser_capture_start` dirty the page too, so take
 `space_browser_masked_screenshot` instead while you sign up. `RELOAD_WOULD_RESUBMIT`: your session ran code in a page a form post
 made, and reloading it would post the form again: open the step from its first page and redo it without evaluate, then fill.
+`OPENER_TAB_SCRIPTED` (`dirtiedBy` names the command): your session ran code in another tab that opened this one, or that this one
+opened, and that tab can read this page whatever the reload: close each pageId in `closeTabs` with `space_browser_tab_close` (it works
+while the browser is fenced; or open the sign-in in a tab of its own), then fill.
 
 ## How a sign-in goes
 

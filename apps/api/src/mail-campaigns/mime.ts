@@ -42,6 +42,8 @@ const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g,
 
 /** The mailto unsubscribe of a sender (replies with this subject are read as opt-outs). */
 export const mailtoUnsubscribe = (from: string) => `mailto:${from}?subject=unsubscribe`;
+/** A no-reply From takes no mail (operator 29/11): no "reply No" line and no mailto unsubscribe while the https page exists. */
+export const isNoReply = (from: string) => /^no-?reply@/i.test(from);
 
 /** A plain-text mail's HTML part: the same words, escaped, line for line (links stay text; clients link them). */
 export const textAsHtml = (text: string) => `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;white-space:pre-wrap">${escapeHtml(text)}</div>`;
@@ -53,7 +55,7 @@ export function htmlWithFooter(message: Pick<CampaignMessage, "language" | "preh
   const preheader = (message.preheader ? `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escapeHtml(message.preheader)}</div>` : "") + web;
   const optOut = message.unsubscribeUrl ? `<a href="${escapeHtml(message.unsubscribeUrl)}" style="color:#666">${words.link}</a>` : `<a href="${escapeHtml(mailtoUnsubscribe(message.from))}" style="color:#666">${words.link}</a>`;
   const footer = `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ddd;font-size:12px;color:#666;font-family:Arial,sans-serif">`
-    + `${words.line} ${escapeHtml(message.fromName)} &lt;${escapeHtml(message.from)}&gt;. ${escapeHtml(message.footerAddress)}<br>${optOut} ${words.reply}</div>${message.openPixel ?? ""}`;
+    + `${words.line} ${escapeHtml(message.fromName)} &lt;${escapeHtml(message.from)}&gt;. ${escapeHtml(message.footerAddress)}<br>${optOut}${isNoReply(message.from) && message.unsubscribeUrl ? "" : ` ${words.reply}`}</div>${message.openPixel ?? ""}`;
   const html = message.html.trim() ? message.html : textAsHtml(message.text);
   const bodyOpen = /<body[^>]*>/i.exec(html);
   const withPreheader = bodyOpen ? html.replace(bodyOpen[0], `${bodyOpen[0]}${preheader}`) : `${preheader}${html}`;
@@ -61,7 +63,7 @@ export function htmlWithFooter(message: Pick<CampaignMessage, "language" | "preh
 }
 export function textWithFooter(message: Pick<CampaignMessage, "language" | "unsubscribeUrl" | "from" | "fromName" | "footerAddress" | "text" | "webVersionUrl">): string {
   const words = OPT_OUT[message.language];
-  return `${message.webVersionUrl ? `${words.web}: ${message.webVersionUrl}\n\n` : ""}${message.text.trimEnd()}\n\n--\n${words.line} ${message.fromName} <${message.from}>. ${message.footerAddress}\n${words.link}: ${message.unsubscribeUrl ?? mailtoUnsubscribe(message.from)} ${words.reply}\n`;
+  return `${message.webVersionUrl ? `${words.web}: ${message.webVersionUrl}\n\n` : ""}${message.text.trimEnd()}\n\n--\n${words.line} ${message.fromName} <${message.from}>. ${message.footerAddress}\n${words.link}: ${message.unsubscribeUrl ?? mailtoUnsubscribe(message.from)}${isNoReply(message.from) && message.unsubscribeUrl ? "" : ` ${words.reply}`}\n`;
 }
 
 /** The complete message; `messageId` is what the send log keeps (DSNs and replies quote it). */
@@ -73,7 +75,7 @@ export function buildCampaignMime(message: CampaignMessage): { raw: Buffer; mess
   const boundary = `mc-${unique}`;
   const words = OPT_OUT[message.language];
   const subject = `${message.test ? words.test : ""}${message.subject}`;
-  const unsubscribe = [message.unsubscribeUrl ? `<${message.unsubscribeUrl}>` : null, `<${mailtoUnsubscribe(message.from)}>`].filter(Boolean).join(", ");
+  const unsubscribe = [message.unsubscribeUrl ? `<${message.unsubscribeUrl}>` : null, isNoReply(message.from) && message.unsubscribeUrl ? null : `<${mailtoUnsubscribe(message.from)}>`].filter(Boolean).join(", ");
   const lines = [
     `From: ${mailbox(message.fromName, message.from)}`, `To: ${message.to}`, ...(message.replyTo ? [`Reply-To: ${message.replyTo}`] : []),
     `Subject: ${encodeHeader(subject)}`, `Date: ${(message.date ?? new Date()).toUTCString().replace("GMT", "+0000")}`, `Message-ID: ${messageId}`,

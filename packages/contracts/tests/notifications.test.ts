@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
-  NOTIFICATION_BODY_MORE,
-  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
+  NEEDS_YOU_KINDS, NOTIFICATION_BODY_MORE, PANE_STATE_NOTICE_KINDS, waitsOnOperator,
+  defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
   resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
 } from "../src/index.js";
 
 describe("Space notifications contracts", () => {
+  it("operator 30/11 (nous_msg:81dbd065): fields are boxes of a typed ask only, answered as {label: value}", () => {
+    const fields = [{ label: "Weight", type: "number" as const }, { label: "Age", type: "number" as const }];
+    expect(needsYouAskSchema.safeParse({ question: "Weight, age", answerKind: "text", fields, answer: { kind: "NOUS" } }).success).toBe(true);
+    expect(needsYouAskSchema.safeParse({ question: "Weight, age", fields, answer: { kind: "NOUS" } }).success).toBe(false);
+    expect(planWaitAskSchema.safeParse({ question: "Weight, age", answer: "TEXT", fields }).success).toBe(true);
+    expect(planWaitAskSchema.safeParse({ question: "Weight, age", answer: "APPROVE", fields }).success).toBe(false);
+    expect(needsYouFieldsAnswer(fields, [" 92 ", ""])).toBe('{"Weight":"92"}');
+  });
+
   it("keeps a long card body's start and says the rest is in its source, instead of a silent cut (1/11, plan xCBrZwhCTzmC step 4)", () => {
     const raise = (body?: string) => notificationRaiseInputSchema.parse({ ownerUserId: "user:a", source: "MAIL_COPILOT", kind: "NEEDS_USER", title: "t", ...(body === undefined ? {} : { body }) });
     const long = raise("y".repeat(3000)).body;
@@ -23,7 +32,7 @@ describe("Space notifications contracts", () => {
       needsYou({ source, kind, severity, paneId: pane, roomId: pane ? "room:1" : null });
     const yes: Array<[NotificationSource, string]> = [["AGENT", "NEEDS_YOU"], ["NOUS", "NEEDS_HANDS"], ["BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED"], ["JOB_COPILOT", "HANDOFF_REQUESTED"],
       ["JOB_COPILOT", "QUESTION"], ["JOB_COPILOT", "REVIEW_REQUESTED"], ["MAIL_COPILOT", "NEEDS_USER"], ["MARKETING_COPILOT", "RULE_PROPOSED"], ["MARKETING_COPILOT", "CAMPAIGN_PROPOSED"],
-      ["FREELANCE_COPILOT", "CLIENT_READY"], ["MAIL_COPILOT", "CAMPAIGN_REVIEW"], ["ROOM_AGENT", "WAITING"], ["ROOM_AGENT", "QUESTION"], ["ROOM_AGENT", "SIGN_IN"], ["ROOM_AGENT", "USAGE_LIMIT"], ["ROOM_AGENT", "STUCK"],
+      ["FREELANCE_COPILOT", "CLIENT_READY"], ["MAIL_COPILOT", "CAMPAIGN_REVIEW"], ["ROOM_AGENT", "WAITING"], ["ROOM_AGENT", "QUESTION"], ["ROOM_AGENT", "SIGN_IN"], ["ROOM_AGENT", "STUCK"],
       ["ROOM_AGENT", "OVERLAP"], ["DESIGN", "DESIGN_APPROVAL"], ["VIDEO", "VIDEO_QUESTION"], ["APP_STUDIO", "APP_STUDIO_QUESTION"], ["SECURITY_COPILOT", "SECURITY_REVIEW"],
       ["MONITORING_COPILOT", "MONITORING_QUESTION"], ["MONITORING_COPILOT", "MONITORING_REVIEW"]];
     for (const [source, kind] of yes) expect(at(source, kind), `${source} ${kind}`).toBe(true);
@@ -36,6 +45,23 @@ describe("Space notifications contracts", () => {
     expect(at("SECURITY_COPILOT", "SECURITY_REVIEW", "URGENT")).toBe(true);
     // A CLI's explicit needs-you is a hand request: at once in the app, held only for the operator's night.
     expect(needsOperatorHands("AGENT", "NEEDS_YOU")).toBe(true);
+  });
+
+  it("operator 3/12 (nous_msg:9fd4c3ed): a pane's usage limit, quota or rate-limit wait is a toast, never a Needs you card; hands items stay", () => {
+    const card = (source: NotificationSource, kind: string, severity: "INFO" | "ATTENTION" | "URGENT" = "ATTENTION") =>
+      ({ source, kind, severity, paneId: "pane:1", roomId: "room:1", status: "OPEN" });
+    for (const kind of ["USAGE_LIMIT", "QUOTA_WAIT", "WAITING_QUOTA", "RATE_LIMIT"]) {
+      expect(PANE_STATE_NOTICE_KINDS.test(kind), kind).toBe(true);
+      expect(NEEDS_YOU_KINDS.test(kind), kind).toBe(false);
+      for (const severity of ["ATTENTION", "URGENT"] as const) expect(needsYou(card("ROOM_AGENT", kind, severity)), `${kind} ${severity}`).toBe(false);
+      // Unread it still waits in the bell and Updates (the toast's record), but read it waits on no one: nothing to close one by one.
+      expect(waitsOnOperator({ ...card("ROOM_AGENT", kind), status: "READ" })).toBe(false);
+    }
+    for (const [source, kind] of [["ROOM_AGENT", "SIGN_IN"], ["ROOM_AGENT", "QUESTION"], ["AGENT", "NEEDS_YOU"], ["NOUS", "NEEDS_HANDS"], ["BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED"],
+      ["MAIL_COPILOT", "CAMPAIGN_REVIEW"]] as Array<[NotificationSource, string]>) {
+      expect(PANE_STATE_NOTICE_KINDS.test(kind), kind).toBe(false);
+      expect(needsYou(card(source, kind)), `${source} ${kind}`).toBe(true);
+    }
   });
 
   it("parses a notification record, a raise input with defaults, and the ids-only stream payload", () => {

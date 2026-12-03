@@ -146,7 +146,8 @@ export function buildMarketingReport(input: MarketingReportInput): NousMarketing
     return { channel, ...count(list), ...sum(list), visits: visitsOf(channel), score: mean(today.scored.filter((row) => row.channel === channel).map((row) => row.score!)) };
   }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.posts - a.posts);
   // A post still waiting for its first read (the copilot reads it a day after publishing) is not "no result" yet.
-  const daysWithoutResult = Array.from({ length: 7 }, (_, index) => dayOf(now - index * DAY_MS))
+  // No posts at all is no marketing, not 7 failed days (30/11: every owner without a Marketing Copilot lost 7 Score points in every snapshot).
+  const daysWithoutResult = !rows.length ? 0 : Array.from({ length: 7 }, (_, index) => dayOf(now - index * DAY_MS))
     .filter((day) => !rows.some((row) => row.status === "PUBLISHED" && row.at.slice(0, 10) === day
       && ((row.score ?? 0) > 0 || (row.score === null && now - Date.parse(row.at) < 2 * DAY_MS)))).length;
   const published = rows.filter((row) => row.status === "PUBLISHED" && row.kind !== "REPLY");

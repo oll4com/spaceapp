@@ -75,6 +75,7 @@ export interface SpaceApiConfig {
   /** A Nous Cloud box: its SpaceApp's Nous Cloud Gateway entry and this account's key file (separate from SPACE_GATEWAY_*, which other features use). */
   nousCloudGatewayUrl: string | null;
   nousCloudGatewayKeyFile: string | null;
+  nousCloudClaudeMax: boolean;
   codexAppServerEnabled: boolean;
   codexAppServerCommand: string;
   codexAppServerTransport: string;
@@ -442,6 +443,7 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     gatewayUrl: parseGatewayUrl(env.SPACE_GATEWAY_URL),
     nousCloudGatewayUrl: env.SPACE_NOUS_CLOUD_GATEWAY_URL || null,
     nousCloudGatewayKeyFile: env.SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE || null,
+    nousCloudClaudeMax: env.SPACE_NOUS_CLOUD_CLAUDE_MAX !== "false",
     codexAppServerEnabled: env.SPACE_CODEX_APP_SERVER_ENABLED === "true",
     codexAppServerCommand: env.SPACE_CODEX_APP_SERVER_COMMAND || `${SPACE_INSTALL_ROOT}/bin/codex-vscode-parity`,
     codexAppServerTransport: env.SPACE_CODEX_APP_SERVER_TRANSPORT || "stdio",

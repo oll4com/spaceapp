@@ -147,7 +147,9 @@ export function useSpaceControlClient(roomId:string|null,enabled:boolean,activat
    }
    return false;
   };
-  const release=()=>{void controlRequest("client/release",{clientId:id.current}).catch(()=>{});};
+  // 30/11 capture: an unfocused tab released every 2.5 s; the server drops a client unseen for 2.5 s, so once is enough.
+  let registered=false;
+  const release=()=>{if(!registered)return;registered=false;void controlRequest("client/release",{clientId:id.current}).catch(()=>{});};
   const poll=async()=>{
    if(disposed||running)return;
    if(document.visibilityState!=="visible"||!document.hasFocus()){release();return;}
@@ -156,6 +158,7 @@ export function useSpaceControlClient(roomId:string|null,enabled:boolean,activat
     if (!await waitForControlPaint(pollAbort.signal) || disposed) return;
     if (document.visibilityState !== "visible" || !document.hasFocus()) { release(); return; }
     const geometry=paneElements(roomId).slice(0,64).map(e=>{const b=e.getBoundingClientRect();return {paneId:e.dataset.spacePaneId!,x:b.x,y:b.y,width:b.width,height:b.height};});
+    registered=true;
     const {commands,layout}=await controlRequest<{commands:Array<{id:string;roomId:string;expiresAt:number;action:ControlAction}>;layout:ControlLayout|null}>("client",{roomId,clientId:id.current,targets:inspectPlaybackTargets(roomId),geometry,...(retainedTerminalRender(roomId).length?{terminalRender:retainedTerminalRender(roomId)}:{})});
     if(disposed)return;
     setLayouts(old=>JSON.stringify(old[roomId])===JSON.stringify(layout)?old:{...old,[roomId]:layout});

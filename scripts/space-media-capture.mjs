@@ -29,7 +29,7 @@ export const OUTPUT_ROOT = "/var/lib/spaceapp-user/agent-workspace/active";
 
 export const INSTANCES = {
   stable: { origin: "http://127.0.0.1:4911", cookieName: "space_session" },
-  dev: { origin: "http://127.0.0.1:4911:4940", cookieName: "space_session_dev" },
+  dev: { origin: "http://127.0.0.1:4940", cookieName: "space_session_dev" },
   mock: { origin: "https://spaceapp.dev", path: "/spaceappmock/" }
 };
 
@@ -72,7 +72,7 @@ export const DOCKS = {
   // Nous on its Needs you tab (plan clipboard:32etNsBgtbI- step 4: the cards in the operator's language), the same way.
   "nous-needs-you": "nous",
   // Nous on its Startup programs tab (plan clipboard:17yLAnH5ZpyF), the same way; nous-funding is its alias since the funding tab went (7/11).
-  "nous-startup": "nous", "nous-funding": "nous",
+  "nous-startup": "nous", "nous-funding": "nous", "nous-investors": "nous",
   // Nous on its Job applications and Crypto tabs (operator 3/11 22:33 BKK), the same way.
   "nous-jobs": "nous", "nous-crypto": "nous", "nous-marketing": "nous",
   // Nous on its Score tab (plan clipboard:1NF6u6gcCwtj), the same way.
@@ -83,11 +83,11 @@ export const DOCKS = {
   "nous-affiliate": "nous", "nous-affiliate-fullscreen": "nous"
 };
 // The Nous tab each of those docks opens on (the dock's `space.nous.ui.tab`).
-const NOUS_TABS = { "nous-load": "load", "nous-quotas": "quotas", "nous-task-runs": "taskRuns", "nous-goals": "goals", "nous-needs-you": "needs", "nous-startup": "startup", "nous-funding": "startup", "nous-jobs": "jobs", "nous-crypto": "crypto", "nous-marketing": "marketing", "nous-score": "score", "nous-plans": "plans", "nous-requests": "requests", "nous-affiliate": "affiliate", "nous-affiliate-fullscreen": "affiliate" };
+const NOUS_TABS = { "nous-load": "load", "nous-quotas": "quotas", "nous-task-runs": "taskRuns", "nous-goals": "goals", "nous-needs-you": "needs", "nous-startup": "startup", "nous-funding": "startup", "nous-jobs": "jobs", "nous-crypto": "crypto", "nous-marketing": "marketing", "nous-score": "score", "nous-plans": "plans", "nous-requests": "requests", "nous-affiliate": "affiliate", "nous-investors": "investors", "nous-affiliate-fullscreen": "affiliate" };
 // The Startup programs and Affiliate pages share the programs view: its status chips and a program's details.
 // The Inbox's tabs in the order NousInbox.tsx renders their chips.
 const INBOX_TABS = ["needs", "done", "updates", "requests"];
-const PROGRAM_DOCKS = ["nous-startup", "nous-funding", "nous-affiliate", "nous-affiliate-fullscreen"];
+const PROGRAM_DOCKS = ["nous-startup", "nous-funding", "nous-affiliate", "nous-affiliate-fullscreen", "nous-investors"];
 // A copilot pane's rail tab (--rail, with --pane), seeded as the rail preference copilot-kit/rail-preference.ts reads: [storage kind, tab].
 export const RAIL_TABS = { "monitoring-charts": ["monitoring-copilot", "charts"], "marketing-memory": ["marketing-copilot", "memory"], "app-studio-setup": ["app-studio", "setup"] };
 

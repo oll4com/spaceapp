@@ -30,6 +30,7 @@ export interface CellHostPort {
   syncClock(cell: CellRef, epochMs: number): Promise<void>;
   /** One Nous turn: the CLI runs in the guest, its MCP and model calls come back through the cell's relay (cell-relay.ts). */
   turn: NonNullable<CellDriver["turn"]>;
+  cdp: NonNullable<CellDriver["cdp"]>;
   upload: CellDriver["upload"];
   download: CellDriver["download"];
   exportUserData: CellDriver["exportUserData"];
@@ -83,6 +84,7 @@ export function createFirecrackerCellDriver(options: { host: CellHostPort; vcpus
     },
     syncClock: (cell, epochMs) => host.syncClock(cell, epochMs),
     turn: (cell, request, signal) => host.turn(cell, request, signal),
+    cdp: (tenantId) => host.cdp(tenantId),
     waitReady: (cell) => host.waitReady(cell),
     upload: (cell) => host.upload(cell),
     download: (cell, objectKey) => host.download(cell, objectKey),

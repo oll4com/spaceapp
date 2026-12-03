@@ -127,10 +127,10 @@ describe("Nous's cards to the operator", () => {
     expect(f.repository.telegram).toHaveLength(1);
 
     await f.notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Upwork needs you",
-      items: [{ text: "Pass the Cloudflare check" }, { text: "Enter the 2FA code", ref: "notification:abc123", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (ntheogr@gmail.com)"] }] });
+      items: [{ text: "Pass the Cloudflare check" }, { text: "Finish the Upwork sign-in", ref: "notification:abc123", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (ntheogr@gmail.com)"] }] });
     const cards = await f.service.list(owner, { status: "ALL", limit: 50 });
     expect(cards).toHaveLength(1);
-    expect(cards[0]).toMatchObject({ id: card!.id, status: "OPEN", body: "• Pass the Cloudflare check\n• Enter the 2FA code\n  1. Open https://www.upwork.com/ab/account-security/login in Andy's browser"
+    expect(cards[0]).toMatchObject({ id: card!.id, status: "OPEN", body: "• Pass the Cloudflare check\n• Finish the Upwork sign-in\n  1. Open https://www.upwork.com/ab/account-security/login in Andy's browser"
       + "\n  2. Enter the 6-digit code from Google Authenticator (ntheogr@gmail.com)" });
     expect(f.repository.telegram).toHaveLength(2);
 
@@ -209,6 +209,19 @@ describe("Nous's cards to the operator", () => {
       { id: "space_memory:772378fb", title: "Releases", body: "Never ask again about the 1.1.9 publication: it is done." }];
     expect(ruleRecommendation({ question: "Did you finish the Braintrust ID check? Answer when it is done.", options: ["Done", "Not yet"] }, misfires)).toBeNull();
     expect(ruleRecommendation({ question: "Never asked before: is the Contra profile done?", options: ["Done", "Need help"] }, misfires)).toBeNull();
+    // Operator 30/11 00:06: memory 7db4ec41 (Nous conversation paging) answered an ERP credit-notes card with «Όχι», 10d2c807 (a design spec) an AWS
+    // sign-in card with "Go now": a rule about another subject, or one naming only a status or Space's own option, answers nothing.
+    const paging = { id: "space_memory:7db4ec41", title: "Nous conversation: paging past 200 rows, Up walks every question, Clear never touches the database",
+      body: "Clear moves a cleared-at mark and deletes no row or order documents; the notes series stays: keep them. Όχι στη διαγραφή." };
+    const erp = "example.invalid ERP: issue 6 credit notes (series 1770, total €82.29) and cancel 18 order documents (series 0381)?";
+    expect(ruleRecommendation({ question: erp, options: ["Ναι", "Όχι"] }, [paging])).toBeNull();
+    // 4 of its 11 words in passing are not its subject.
+    expect(ruleRecommendation({ question: erp, options: ["Keep them", "Cancel them"] }, [paging])).toBeNull();
+    const design = { id: "space_memory:10d2c807", title: "Needs you / Nous focus redesign: design spec + mockups", body: "Go now opens the browser page of the sign-in card." };
+    expect(ruleRecommendation({ question: "The AWS sign-in page in this browser asks for the MFA code", options: ["Go now", "Failed"] }, [design])).toBeNull();
+    // The same rule on its own subject still answers.
+    expect(ruleRecommendation({ question: "Clear the conversation rows from the database?", options: ["Clear the window only", "Delete the rows"] },
+      [{ ...paging, body: "Clear the window only: the database rows stay." }])).toMatchObject({ option: "Clear the window only" });
     // A rule that agrees with Nous's own recommendation adds nothing to the card.
     await notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Bob asks again", checked,
       items: [{ text: "Another optional video.", question: "Record the optional video for the application?", about: ABOUT, options: ["Record", "Skip"], recommended: "Skip" }] });
@@ -317,6 +330,16 @@ describe("Nous's cards to the operator", () => {
     }
     // A sign-in, a payment or a send stays the operator's.
     for (const text of ["Sign in and press Continue", "Press Pay on the checkout page", "Πάτα Αποστολή για να στείλεις το email"]) expect((await card(text)).ok, text).toBe(true);
+    // Plan wqXAmJh1htYM (30/11): a tap on the operator's own phone or app is theirs; it still opens its page.
+    const phone = (text: string, item: Record<string, unknown> = {}) => notices.notify(owner, room, null, { room: "Freelance", plan: "clipboard:plan0001abcd", title: "Needs you",
+      checked: ["Teleport phone test: fast.9 runs on the box"], items: [{ text, ...item }] });
+    for (const text of ["Teleport live-box test in the Nous Cloud app (https://oll4.com/cloud): ask the box Nous to open a page in a pane, tap «Go now», check it opens full screen",
+      "Τεστ Browser + Teleport στο box σου, από το κινητό (https://oll4.com/cloud): πάτα «Πάω τώρα» και δες ότι ανοίγει η σελίδα",
+      "Phone test: tap Go now on your phone at https://oll4.com/cloud"]) {
+      expect(await phone(text, { question: "Did the page open full screen?", options: ["Done", "Failed"], recommended: "Done",
+        about: "The last step of the Browser/Focus plan: only your phone can run it" }), text).toMatchObject({ ok: true });
+    }
+    expect(await phone("Teleport live-box test on your phone: tap Go now and check the page opens in the pane")).toMatchObject({ refused: true, display: "A card needs its link" });
   });
 
   it("R27-2: a hands item without options asks Go now (recommended) and on a browser pane opens its page; R27-3: a code item asks for the code", async () => {
@@ -342,6 +365,11 @@ describe("Nous's cards to the operator", () => {
     expect(await card(null, [code])).toMatchObject({ ok: false, refused: true, display: "A code item goes to its pane" });
     expect(await card(andy, [code, { ...code, question: "And the mail code" }])).toMatchObject({ ok: false, refused: true });
     expect(await card(andy, [{ ...code, options: ["A", "B"], recommended: "A" }])).toMatchObject({ ok: false, refused: true });
+    // 30/11 REVIEW: a hands card telling them to type a one-time code got the code in its words field, so it reached Nous's chat.
+    const aws = { text: "AWS root sign-in: type the 6-digit code from your phone's authenticator app on the open AWS page", target: "url:https://signin.aws.amazon.com",
+      question: "The AWS page asks for the MFA code. Open the page and type it?", options: ["Done", "Not now"], recommended: "Not now" };
+    expect(await card(browser, [aws])).toMatchObject({ ok: false, refused: true, display: "A one-time code goes through a code card" });
+    expect(await card(browser, [{ text: "Enable MFA on the AWS root account", target: "url:https://signin.aws.amazon.com" }])).toMatchObject({ ok: true });
   });
 
   it("16/11 REVIEW (nous_msg:33444df3): a code card goes only while its page is open and its pane reported in the last 15 minutes", async () => {
@@ -513,7 +541,7 @@ describe("Nous's cards to the operator", () => {
       paneNotices: { notify } } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "nous_turn:noroom", callId: "toolu_noroom", traceId: "trace:noroom" };
     const card = (ref: string) => tools.execute("space_notify_operator", { pane: ref, title: "Needs you", checked: ["Andy's report: the proposal waits for approval"],
-      items: [{ text: "Approve the Upwork proposal at https://www.upwork.com/nx/proposals" }] }, ctx);
+      items: [{ text: "Solve the CAPTCHA at https://www.upwork.com/nx/proposals" }] }, ctx);
     expect(await card(andy.id)).toMatchObject({ ok: true });
     expect(notify).toHaveBeenCalledWith(owner, expect.objectContaining({ id: room.id }), expect.objectContaining({ id: andy.id }), expect.anything());
     expect(await card("pane:P0SdxtiCR4wU")).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^No room of yours holds pane:P0SdxtiCR4wU: /) });
@@ -727,15 +755,15 @@ describe("Nous's cards to the operator", () => {
     const ctx = { owner, turnId: "nous_turn:n1", callId: "toolu_n", traceId: "trace:n" };
     const checked = ["Vault: no Upwork login", "pane reports: Andy waits on a CAPTCHA since 10:02"];
     // Ask last (goal ee5a573e): a card without what Nous checked first is refused with the rule.
-    const unchecked = await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the check" }] }, ctx);
+    const unchecked = await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }] }, ctx);
     expect(unchecked).toMatchObject({ ok: false, result: expect.stringContaining("checked: Ask last (operator goal ee5a573e") });
-    expect(await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the check" }], checked }, ctx))
+    expect(await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }], checked }, ctx))
       .toMatchObject({ ok: true, result: expect.stringMatching(/^Notification notification:/) });
     const card = (await f.service.list(owner, { status: "OPEN", limit: 10 }))[0]!;
-    expect(card.body).toBe("• Pass the check\n\nChecked first:\n• Vault: no Upwork login\n• pane reports: Andy waits on a CAPTCHA since 10:02");
+    expect(card.body).toBe("• Pass the CAPTCHA at https://www.upwork.com/login\n\nChecked first:\n• Vault: no Upwork login\n• pane reports: Andy waits on a CAPTCHA since 10:02");
     expect(card.payload.checked).toEqual(checked);
     // Other wording of what was checked is no new list: no second alert.
-    expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Upwork needs you", items: [{ text: "Pass the check" }], checked: ["Vault: nothing"] }, ctx)).result).toContain("Unchanged");
+    expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }], checked: ["Vault: nothing"] }, ctx)).result).toContain("Unchanged");
     expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Zed", title: "x", items: [{ text: "y" }] }, ctx)).ok).toBe(false);
     // Queue item 36: a card without a pane (nous:general) never reached Needs you or a banner; it is refused, with the tool that fits.
     const general = await tools.execute("space_notify_operator", { room: "Freelance", title: "Send the invoice PDF", items: [{ text: "Download it" }], checked }, ctx);
@@ -971,6 +999,14 @@ describe("1155: a card whose step the operator already said cannot work (18/11 R
     // 25/11 Gshopper mail-review approve: Space's own nouns ("Mail Copilot") name no third party, so a Mail Copilot rule never holds it.
     const mailRule = rule("space_memory:mc01", "Operator: Mail Copilot", "Το Mail Copilot δεν γίνεται να στέλνει χωρίς έλεγχο.");
     expect(cannotWorkRules("Έγκριση απάντησης Mail Copilot προς Gshopper (κουπόνια UnboxExpert)", [mailRule])).toEqual([]);
+    // Daily Nous errors 30/11 (30 asks held in 24 h, 29 of 29 cards matched): the name and the "cannot" share one sentence of the rule;
+    // Greek words opening a clause, words the card also writes in lower case, and time zones are no names.
+    const long = rule("space_memory:ld01", "Operator 2/11 15:01 BKK", "Bob deploys the box on Monday. The upload δεν μπορεί να περάσει.");
+    expect(cannotWorkRules("Approve the box from Bob today?", [long])).toEqual([]);
+    expect(cannotWorkRules("Ναι: ανεβάζουμε το όριο — Για το Azure key", [rule("space_memory:gr01", "Operator", "για αυτό δεν μπορεί να γίνει")])).toEqual([]);
+    expect(cannotWorkRules("Publish it now: before noon? • Before is fine", [rule("space_memory:bf01", "Rule", "before asking, verify you cannot do it")])).toEqual([]);
+    expect(cannotWorkRules("Post at 13:40 UTC: the X tip", [rule("space_memory:tz01", "Rule", "UTC times cannot be shown")])).toEqual([]);
+    expect(cannotWorkRules("Retry: open the Azure account?", [rule("space_memory:az03", "Operator", "Long text first. Το Azure account δεν γίνεται με την κάρτα.")])).toHaveLength(1);
   });
 });
 
@@ -982,6 +1018,30 @@ describe("1056: a recommendation against a saved principle rule (13/11 REVIEW: V
     expect(principleConflicts("Keep", "Old Vault login", rules)).toEqual([]);
     expect(principleConflicts("Keep it, never delete", "Old Vault login", rules)).toEqual([]);
     expect(principleConflicts("Delete it", "Old Vault login", [rule("space_memory:x", "Mail", "Archive what is done.")])).toEqual([]);
+  });
+  it("1/12 c596bec3: an approved pane instruction participates only in the keep-over-delete check", () => {
+    const rules = [rule("space_memory:keep0001", "Records", "Keep old entries over deleting them.")];
+    const pick = "Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)";
+    expect(principleConflicts(pick, "Test the Windows sandbox", rules, "Run the tests, then destroy the VM and every disk/IP it created."))
+      .toMatchObject([{ principle: "keep over delete" }]);
+    expect(principleConflicts(pick, "The alternative would destroy the VM", rules)).toEqual([]);
+    expect(principleConflicts(pick, "Test the Windows sandbox", rules, "Shut down the VM; do not destroy it. Keep all disks.")).toEqual([]);
+    expect(principleConflicts(pick, "Test the Windows sandbox", rules, "Do not delete its disks.")).toEqual([]);
+    expect(principleConflicts(pick, "Test the Windows sandbox", [], "Destroy the VM.")).toEqual([]);
+    expect(principleConflicts(pick, "Civo support email", rules, "Send the email, then delete any temporary secret right after.")).toEqual([]);
+    expect(principleConflicts(pick, "Test the Windows sandbox", rules, "Delete nothing else. Keep the VM.")).toEqual([]);
+    expect(principleConflicts(pick, "A free alternative exists", [rule("space_memory:free0001", "Tools", "A free option first.")], "Buy a paid VM.")).toEqual([]);
+  });
+  it("Daily Nous errors 01/12 (c596bec3): a new VM in another cloud goes against the order to move VMs to Civo; stopping or moving one does not", () => {
+    const order = [rule("space_memory:e3e46567", "Infra & credits plan v2 30/11", "Operator 30/11: keep Azure but cut its use now; move VMs to Civo; spread the install over all free servers.")];
+    const hit = [{ principle: "VMs on our own Proxmox, not a new cloud VM", rule: { id: "space_memory:e3e46567", title: "Infra & credits plan v2 30/11" } }];
+    const context = "Ο Finn προτείνει μία προσωρινή Azure Win11 D4s_v5 με τα Azure credits.";
+    expect(principleConflicts("Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)", context, order)).toEqual(hit);
+    expect(principleConflicts("Yes: a temporary AWS EC2 instance", "", order)).toEqual(hit);
+    expect(principleConflicts("Όχι, άφησέ το μερικό", context, order)).toEqual([]);
+    expect(principleConflicts("Win11 lab on civo-hz2 Proxmox", context, order)).toEqual([]);
+    expect(principleConflicts("Deallocate the Azure VM win121", "", order)).toEqual([]);
+    expect(principleConflicts("Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)", context, [rule("space_memory:x", "Mail", "Archive what is done.")])).toEqual([]);
   });
   it("slice 28 (3ca0aa75): keep over delete reads the operator's Greek rules and a Greek free-up pick, accents or not", () => {
     const disk = [rule("space_memory:1734fb8c", "Operator: Ο δίσκος μεγαλώνει κατά 512 GiB", "Δεν σβήνεται τίποτα.")];
@@ -1007,6 +1067,12 @@ describe("1056: a recommendation against a saved principle rule (13/11 REVIEW: V
     expect(principleConflicts("No", card, rules)).toEqual([]);
     expect(principleConflicts("Accept the 2 orders", "Skroutz: 2 new orders for Friday", rules)).toEqual([]);
     expect(principleConflicts("Hetzner AX102", card, [rule("space_memory:x", "Tools", "Prefer Hetzner.")])).toEqual([]);
+    // 29/11 decision 06723efb: raising the API limit and the Gateway budget is paying more; a pane cap or rate limit raise is not.
+    const limit = "Claude στα κουτιά: ανεβάζουμε το όριο της Anthropic (Console) και το budget του Gateway ($557 → $700);";
+    expect(principleConflicts(`Ναι: ανέβασε το όριο στο Anthropic Console και το budget στα $700.\n${limit}`, limit, rules)).toMatchObject([{ principle: expect.stringMatching(/^what we already own/) }]);
+    expect(principleConflicts("Yes, raise the monthly spend limit to $700", "Anthropic API quota exceeded", rules)).toMatchObject([{ principle: expect.stringMatching(/^what we already own/) }]);
+    expect(principleConflicts("Yes, raise the room's pane limit to 12", "Room Bruno is at its pane cap", rules)).toEqual([]);
+    expect(principleConflicts("Ναι, ανέβασε το όριο στο Gateway", "Use the Max accounts we already have", rules)).toEqual([]);
   });
   it("the operator reads funding mail before it is sent: sending a funding mail unread is flagged, showing the draft is not", () => {
     const rules = [rule("space_memory:fund0001", "Funding outreach", "The operator reads every funding mail before it is sent.")];
@@ -1037,6 +1103,11 @@ describe("1056: a recommendation against a saved principle rule (13/11 REVIEW: V
     expect(principleConflicts("Never send it manually: the agent sends it", context, greek)).toEqual([]);
     expect(principleConflicts("I'll do it myself", "Rename the Vault folder", greek)).toEqual([]);
     expect(principleConflicts("I'll send it myself", context, [rule("space_memory:x", "Mail", "Archive what is done.")])).toEqual([]);
+    // 30/11: a pick that is only "I sent it" asks the operator to send (Upwork card dff08bfc answered «Στείλε το και επιβεβαίωσε μου οτι το έκανες»).
+    for (const pick of ["Sent", "Το έστειλα", "Την υπέβαλα", "Submitted"]) expect(principleConflicts(pick, "Michael L. Upwork reply ready: is it sent?", greek), pick).toMatchObject([{ principle: "the agent sends what the operator said to send" }]);
+    expect(principleConflicts("Έστειλα το log", "Send the latency log", greek)).toEqual([]);
+    expect(principleConflicts("Sent", "Is the parcel shipped?", greek)).toEqual([]);
+    expect(principleConflicts("Sent", context, [rule("space_memory:x", "Mail", "Archive what is done.")])).toEqual([]);
   });
 });
 
@@ -1047,4 +1118,24 @@ it("tells Nous to predict from the operator's own words and Space Memory facts w
     expect(text).toContain("a value, scope or combination they wrote on this subject (chat or a card answer) is the answer");
     expect(text).toContain("a personal or company fact is read from Space Memory");
   }
+});
+
+describe("2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an act of the operator's recommends their earlier words", () => {
+  it("refuses a guessed fact and a slot of Nous's own inside the hours given; the operator's own words go", async () => {
+    const notices = createNousPaneNotices({ notifications: fixture().service });
+    const ask = (item: Record<string, unknown>, checked = ["Gmail thread read now: our reply is sent"]) => notices.notify(owner, room, andy,
+      { room: "Freelance", pane: "Andy", title: "Andy needs you", checked, items: [{ about: "A customer of the e-shop asked for a refund of order 160236.", ...item }] as never });
+    const refund = { text: "Order 160236: confirm the 14.12 EUR transfer is credited", question: "Was the 14.12 EUR transfer credited, and do we refund it?",
+      options: ["Credited, refund it", "Not credited, no refund", "An agent checks the bank first"] };
+    expect(await ask({ ...refund, recommended: "Credited, refund it" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("guesses a fact only a check shows") });
+    expect(await ask({ text: "Η απάντηση στο Upwork", question: "Στάλθηκε η απάντηση;", options: ["Στάλθηκε", "Όχι ακόμα"], recommended: "Στάλθηκε" })).toMatchObject({ refused: true });
+    const luca = { text: "Luca proposes a phone call instead of coffee; the reply is a draft you see first.", question: "Do we offer Luca a phone call?",
+      options: ["Yes, Thu 3/12 at 14:00 Bangkok", "Yes, your hours 11:00-20:00 Bangkok", "No, thank him"] };
+    const hours = ["Thread read: one mail from Luca", "Our 26/11 reply: available 11:00-20:00 Bangkok"];
+    expect(await ask({ ...luca, recommended: "Yes, Thu 3/12 at 14:00 Bangkok" }, hours)).toMatchObject({ refused: true, result: expect.stringContaining("proposes a slot of yours") });
+    // Carrying out their words goes: an agent checks, their hours as given; a slot with no hours of theirs on the card is no new proposal over them.
+    expect(await ask({ ...refund, recommended: "An agent checks the bank first" })).toMatchObject({ ok: true });
+    expect(await ask({ ...luca, recommended: "Yes, your hours 11:00-20:00 Bangkok" }, hours)).toMatchObject({ ok: true });
+    expect(await ask({ ...luca, recommended: "Yes, Thu 3/12 at 14:00 Bangkok" })).toMatchObject({ ok: true });
+  });
 });

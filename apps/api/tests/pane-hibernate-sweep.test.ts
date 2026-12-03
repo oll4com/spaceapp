@@ -2,7 +2,7 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { agentRuntimeRegistrySchema, agentRuntimeSchema, isHibernatedSession, PANE_HIBERNATED_REASON, paneHibernateMinutes, userSettingsSchema } from "@space/contracts";
+import { agentRuntimeRegistrySchema, agentRuntimeSchema, hibernatedIdleSince, hibernatedReason, isHibernatedSession, PANE_HIBERNATED_REASON, paneHibernateMinutes, userSettingsSchema } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 import { CliTerminalManager } from "../src/cli-terminal.js";
@@ -89,10 +89,14 @@ describe("Idle CLI panes hibernate (plan clipboard:YqhRIXfLAnfK step 2β, operat
     const interrupt = vi.fn(async () => true);
     const slept = await sweepHibernatePanes({ ...deps, interrupt, makeTraceId: () => "trace:hibernate", onError: () => undefined });
     expect(slept).toEqual([idle.paneId, done.paneId]);
-    expect(interrupt).toHaveBeenCalledWith(idle.sessionId, { content: PANE_HIBERNATED_REASON, traceId: "trace:hibernate" });
+    // 29/11: the stop reason carries the idle start, so the sleeping pane still says since when it is idle (closeout read it as "unknown").
+    const since = ago(45);
+    expect(interrupt).toHaveBeenCalledWith(idle.sessionId, { content: PANE_HIBERNATED_REASON, traceId: "trace:hibernate" }, hibernatedReason(since));
     const stored = await store.getPaneCliSession(idle.sessionId);
     expect(stored).toMatchObject({ status: "EXITED", isActive: false });
     expect(isHibernatedSession(stored)).toBe(true);
+    expect(hibernatedIdleSince(stored)).toBe(since);
+    expect(hibernatedIdleSince({ statusReason: PANE_HIBERNATED_REASON })).toBeNull();
     expect(isHibernatedSession({ status: "EXITED", statusReason: "CLI session restarted by operator request." })).toBe(false);
   });
 

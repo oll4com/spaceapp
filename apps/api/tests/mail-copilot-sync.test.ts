@@ -8,8 +8,9 @@ import type { ConnectorCapability } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
-import { createMailCopilotService, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
-import { createMailCopilotSync } from "../src/mail-copilot/sync.js";
+import { createMailCopilotService, mustSurfaceSignal, type MailCopilotGoogleAccess } from "../src/mail-copilot/service.js";
+import { createMailCopilotSync, syncPaneAccounts } from "../src/mail-copilot/sync.js";
+import { EMPTY_PROMPT_WHY } from "../src/copilot-brief-watch.js";
 import { classifyThreadChange } from "../src/mail-copilot/history.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -27,6 +28,7 @@ function fakeGmail(token: string) {
   const history: Array<{ id: number; entry: Record<string, unknown> }> = [];
   let historyId = 100;
   let expired = false;
+  let draftsDown = false;
   const full = (message: FakeMessage) => ({ id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: String(message.date ? Date.parse(message.date) : Date.now()), snippet: message.plain.slice(0, 80),
     payload: { mimeType: "text/plain", headers: [{ name: "From", value: message.from }, { name: "To", value: "Me <me@gmail.com>" }, { name: "Subject", value: message.subject }, { name: "Message-ID", value: `<${message.id}@x>` }], body: { data: b64(message.plain) } } });
   /** Drafts Gmail still holds; any other id answers 404 (sent or discarded). */
@@ -53,6 +55,7 @@ function fakeGmail(token: string) {
     // An expired history's gap (DATA-001): the inbox's threads, read by date, with every message the fake holds.
     if (path === "/threads" && /\bafter:\d+/.test(url.searchParams.get("q") ?? "")) return Response.json({ threads: [...new Set([...messages.values()].filter((message) => message.labelIds.includes("INBOX")).map((message) => message.threadId))].map((id) => ({ id })) });
     // Drafts and Spam (26/11): a DRAFT message `<draftId>-msg` is that draft's current version.
+    if (path === "/drafts" && draftsDown) return Response.json({ error: { message: "Backend Error" } }, { status: 500 });
     if (path === "/drafts") return Response.json({ drafts: [...messages.values()].filter((message) => message.labelIds.includes("DRAFT")).map((message) => ({ id: message.id.replace(/-msg$/, ""), message: { id: message.id, threadId: message.threadId } })) });
     if (path === "/threads" && url.searchParams.getAll("labelIds").includes("SPAM")) return Response.json({ threads: [...new Set([...messages.values()].filter((message) => message.labelIds.includes("SPAM")).map((message) => message.threadId))].map((id) => ({ id })) });
     if (path === "/threads") return Response.json({ threads: url.searchParams.get("q")?.includes("newer_than:30d") ? [...new Set([...messages.values()].map((message) => message.threadId))].map((id) => ({ id })) : [] });
@@ -76,6 +79,7 @@ function fakeGmail(token: string) {
     /** Something done to mail in Gmail itself (web, phone): one history record of label changes or deletions. */
     change(entry: Record<string, unknown>) { historyId += 1; history.push({ id: historyId, entry }); },
     expireHistory() { expired = true; },
+    breakDrafts(down: boolean) { draftsDown = down; },
     calls: () => fetchImpl.mock.calls.map((call) => new URL(String(call[0] instanceof URL ? call[0].href : call[0])).pathname.replace("/gmail/v1/users/me", ""))
   };
 }
@@ -141,6 +145,50 @@ describe("mail copilot sync poller", () => {
     expect(await sync.tick()).toEqual({ accounts: 3, created: 2 });
     expect(calls).toEqual(["u1:pane:a:me@gmail.com", "start u1:pane:a", "daily u1:pane:a:Asia/Bangkok", "daily u1:pane:b:Asia/Bangkok",
       "u2:pane:e:me@gmail.com", "start u2:pane:e", "daily u2:pane:e:UTC"]);
+  });
+
+  it("2/12: a failing mailbox never stops the others in the same round", async () => {
+    const synced: string[] = [];
+    const service = {
+      accounts: async () => ["fails@gmail.com", "operator@example.invalid", "info@example.invalid"].map((email) => ({ email, access: "full", inPane: true })),
+      syncState: async (_owner: string, email: string) => { if (email === "info@example.invalid") throw new Error("database busy"); return null; },
+      syncAccount: async (_owner: string, _pane: unknown, email: string) => { if (email === "fails@gmail.com") throw new Error("invalid_grant"); synced.push(email); return { created: 1, reset: false }; }
+    };
+    expect(await syncPaneAccounts(service as never, "u1", { id: "pane:a" } as never, { warn: () => undefined })).toEqual({ accounts: 3, created: 1 });
+    expect(synced).toEqual(["operator@example.invalid"]);
+  });
+
+  it("30/11: the Mail Copilot always runs: an owner's newest closed pane reopens; with none left (room deleted) Nous hears it once, only an owner with a mailbox", async () => {
+    let at = Date.parse("2026-11-30T05:00:00.000Z");
+    const reopened: string[] = [], lines: string[] = [];
+    let u1Open = false;
+    const service = {
+      async accounts(owner: string) { return owner === "u2" ? [{ email: "me@gmail.com", access: "full", inPane: true }] : []; },
+      async syncState() { return null; },
+      async syncAccount() { return { created: 0, reset: false }; }
+    };
+    const store = {
+      // u1: two closed Mail panes, the newer one reopens. u2 and u3: no Mail pane at all; only u2 has a connected mailbox.
+      listRooms: async () => [{ id: "room:1", name: "Bruno", ownerUserId: "u1", archivedAt: null }, { id: "room:2", name: "Cleo", ownerUserId: "u2", archivedAt: null }, { id: "room:3", name: "Dana", ownerUserId: "u3", archivedAt: null }],
+      listPanes: async (roomId: string, includeClosed?: boolean) => roomId !== "room:1" ? [] : [{ id: "pane:old", title: "Mail Copilot 53", mode: "MAIL_COPILOT", isClosed: true, updatedAt: "2026-11-28T12:30:00.000Z" },
+        { id: "pane:new", title: "Mail Copilot 77", mode: "MAIL_COPILOT", isClosed: !u1Open, updatedAt: "2026-11-29T15:58:00.000Z" }].filter((pane) => includeClosed || !pane.isClosed)
+    };
+    const sync = createMailCopilotSync({ service: service as never, store: store as never, log: { warn: () => undefined },
+      reopen: { reopen: async (owner, pane) => { reopened.push(`${owner}:${pane.id}`); }, notice: (owner, key, line) => { lines.push(`${owner} ${key} ${line}`); }, now: () => at } });
+    await sync.tick();
+    expect(reopened).toEqual(["u1:pane:new"]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^u1 copilot-reopen:pane:new Space reopened Mail Copilot 77 in room Bruno/);
+    expect(lines[1]).toMatch(/^u2 copilot-no-pane:Mail Copilot Mail Copilot has no open pane: none exists/);
+    // Next minute: no second reopen inside 10 minutes, no repeated line.
+    at += 60_000;
+    await sync.tick();
+    expect(reopened).toHaveLength(1);
+    expect(lines).toHaveLength(2);
+    u1Open = true;
+    at += 20 * 60_000;
+    await sync.tick();
+    expect(reopened).toHaveLength(1);
   });
 });
 
@@ -462,6 +510,13 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(unsent[0]!.line).toContain("Mail Copilot draft NOT sent: Re: WIM Reporting Analyst → them@example.com (me@gmail.com, thread t-wim, draft d-wim) has sat unsent since 07:06 UTC");
     expect(unsent[0]!.line).toContain("never say it was answered");
 
+    // Across an API restart (fresh service, same repository), the already-noticed draft does not re-fire.
+    const afterRestart: string[] = [];
+    const restarted = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => "2026-10-31T07:50:00.000Z",
+      notice: (_owner, key) => { afterRestart.push(key); }, kickoff: { ready: async () => true, send: async () => undefined } });
+    await restarted.keepAlive(owner, pane, "Cleo");
+    expect(afterRestart.filter((key) => key.startsWith("mail-draft-unsent:"))).toEqual([]);
+
     // A review a rule blocks: one line naming the rule at once, and its draft is named with the block without waiting 15 minutes.
     await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: "telnyx rejection", text: "Telnyx rejection thank-you: no draft, no review request, no question. Archive it.",
       contactEmail: null, domain: "telnyx.com", accountEmail: null, tags: [], source: "USER", confidence: 1, pinned: false });
@@ -490,7 +545,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.seed({ ...mail("s-junk", "Shop <offers@shop.example>", "Win", "Click"), labelIds: ["SPAM"] });
     await repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: "t-s-junk", messageId: null, action: "SPAM", labelIds: [], fromAddress: "offers@shop.example",
       fromDomain: "shop.example", subject: "Win", subjectKey: null, actor: "OPERATOR", source: "GMAIL", ruleId: null, occurredAt: "2026-10-30T09:00:00.000Z" });
-    await service.syncAccount(owner, pane, "me@gmail.com"); // the first look only sets the cursor
+    // 2/12: the first look (a restart) checks the folders too, not only the history delta.
     expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(2);
     const items = () => repository.listEvents(owner, { types: ["TRIAGE"], status: ["PENDING"] });
     expect((await items()).map((item) => [item.payload.folder, item.threadId]).sort()).toEqual([["DRAFT", "t-old"], ["SPAM", "t-s-real"]]);
@@ -509,7 +564,65 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect((await repository.listActions(owner, { threadId: "t-s-real", actions: ["NOT_SPAM"] })).map((action) => action.actor)).toEqual(["AGENT"]);
   });
 
-  it("starts a stopped CLI within a minute and tells Nous; kicks a stalled run again and, after two kicks that brought nothing, sends ONE urgent line", async () => {
+  it("operator 2/12: folders on every sync path, a failed scan shown once, the copilot's own drafts not offered back, Spam looked at again", async () => {
+    const { repository, gmail, service, pane, tick } = setup();
+    const notes = async () => (await repository.listEvents(owner, { types: ["NOTE"] })).filter((event) => event.payload.folderScanError);
+    const items = async () => repository.listEvents(owner, { types: ["TRIAGE"], status: ["PENDING"] });
+    const draft = (id: string, threadId: string) => gmail.seed({ id: `${id}-msg`, threadId, from: "Me <me@gmail.com>", subject: `Draft ${id}`, labelIds: ["DRAFT"], plain: "Hello", date: "2026-10-31T05:00:00.000Z" });
+    // A failing scan is a visible NOTE once per error, not swallowed; the restart path runs it too.
+    gmail.breakDrafts(true);
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    expect((await notes()).map((note) => note.message)).toEqual([expect.stringContaining("me@gmail.com: the Drafts and Spam check failed:")]);
+    gmail.breakDrafts(false);
+    // The copilot's own draft (its DRAFTED event names it) is not a forgotten draft while watchDrafts follows it; the operator's is.
+    draft("d-own", "t-own");
+    draft("d-mine", "t-mine");
+    draft("d-asked", "t-asked");
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: null, messageId: null, type: "DRAFTED", status: null,
+      message: "The copilot drafted: Z.ai follow-up → z@z.ai", payload: { draftId: "d-own", draftMessageId: "d-own-msg" } });
+    // The operator was already asked about this thread after the draft was saved.
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-asked", messageId: null, type: "NEEDS_USER", status: null, message: "asked", payload: {} });
+    // The 404 reset path scans the folders too.
+    gmail.expireHistory();
+    expect(await service.syncAccount(owner, pane, "me@gmail.com")).toMatchObject({ reset: true, created: 1 });
+    expect((await items()).map((item) => item.threadId)).toEqual(["t-mine"]);
+    // Spam: offered once; new mail comes again only in a thread we wrote in or from a known correspondent, never junk.
+    gmail.seed({ id: "s-ours-1", threadId: "t-s-ours", from: "Me <me@gmail.com>", subject: "Quote", labelIds: ["SENT"], plain: "Our quote" });
+    gmail.seed({ id: "s-ours-2", threadId: "t-s-ours", from: "Bob <bob@client.example>", subject: "Re: Quote", labelIds: ["SPAM"], plain: "Accepted" });
+    gmail.seed({ id: "s-known-1", threadId: "t-s-known", from: "Anna <anna@law.example>", subject: "Contract", labelIds: ["SPAM"], plain: "Draft attached" });
+    gmail.seed({ id: "s-junk-1", threadId: "t-s-junk", from: "Shop <offers@shop.example>", subject: "Win", labelIds: ["SPAM"], plain: "Click" });
+    await repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: "t-law", messageId: null, action: "REPLY", labelIds: [], fromAddress: "anna@law.example",
+      fromDomain: "law.example", subject: "Contract", subjectKey: null, actor: "OPERATOR", source: "GMAIL", ruleId: null, occurredAt: "2026-10-30T09:00:00.000Z" });
+    expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(3);
+    expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(0);
+    gmail.seed({ id: "s-ours-3", threadId: "t-s-ours", from: "Bob <bob@client.example>", subject: "Re: Quote", labelIds: ["SPAM"], plain: "When do you start?" });
+    gmail.seed({ id: "s-known-2", threadId: "t-s-known", from: "Anna <anna@law.example>", subject: "Re: Contract", labelIds: ["SPAM"], plain: "Signed" });
+    gmail.seed({ id: "s-junk-2", threadId: "t-s-junk", from: "Shop <offers@shop.example>", subject: "Win again", labelIds: ["SPAM"], plain: "Click now" });
+    expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(2);
+    const again = (await items()).filter((item) => item.payload.again);
+    expect(again.map((item) => [item.threadId, item.messageId, item.payload.again]).sort()).toEqual([
+      ["t-s-known", "s-known-2", "the operator wrote to anna@law.example on 2026-10-30"], ["t-s-ours", "s-ours-3", "we wrote in this thread"]]);
+    expect(again[0]!.message).toContain("New mail in a Spam conversation offered before");
+    expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(0);
+    expect((await notes()).length).toBe(1);
+    // 48 hours on, a copilot draft never sent and never asked about is a forgotten one after all.
+    tick("2026-11-02T08:00:00.000Z");
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    expect((await items()).some((item) => item.threadId === "t-own")).toBe(true);
+    expect((await items()).some((item) => item.threadId === "t-asked")).toBe(false);
+  });
+
+  it("rule 12/11: the copilot never drafts a credits or startup-program mail from a shared address; the operator's own draft is theirs", async () => {
+    const { service, pane } = setup();
+    const program = { account: "me@gmail.com", to: ["wanying.zeng@z.ai"], subject: "Re: Z.ai Startup Program | Following Up on Your Application", text: "Following up on our application." };
+    await expect(service.draft(owner, pane, program, [], "agent")).rejects.toThrow("Operator rule 12/11");
+    await expect(service.draft(owner, pane, { ...program, subject: "Bria", text: "About the $100 Bria API credits for Fibo" }, [], "agent")).rejects.toThrow("Nothing was saved");
+    await expect(service.draft(owner, pane, { ...program, subject: "Lunch", text: "See you at noon." }, [], "agent")).resolves.toBeTruthy();
+    await expect(service.draft(owner, pane, program)).resolves.toBeTruthy();
+  });
+
+  it("starts a stopped CLI within a minute and tells Nous; kicks a stalled run and, after one kick that brought nothing (Nous 2/12), sends ONE urgent line", async () => {
     let cliUp = false;
     let stuck: string | null = null;
     const starts: string[] = [];
@@ -537,17 +650,15 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     tick("2026-10-31T07:30:00.000Z");
     await service.keepAlive(owner, pane, "Cleo");
     expect(kicks).toHaveLength(1); // the kick gets its 10 minutes
-    tick("2026-10-31T07:35:00.000Z");
-    await service.keepAlive(owner, pane, "Cleo");
-    expect(kicks).toHaveLength(2);
     expect(lines).toHaveLength(1);
-    tick("2026-10-31T07:45:00.000Z");
+    tick("2026-10-31T07:35:00.000Z");
     stuck = "its CLI is at a usage limit";
     await service.keepAlive(owner, pane, "Cleo");
+    expect(kicks).toHaveLength(2);
     const urgent = lines.filter((entry) => entry.key === `mail-copilot-stalled:${pane.id}`);
     expect(urgent).toHaveLength(1);
     expect(urgent[0]!.urgent).toBe(true);
-    expect(urgent[0]!.line).toMatch(/URGENT: Mail Copilot .* 2 kicks brought nothing \(its CLI is at a usage limit\); its run mailrun:\S+ is RUNNING but its last activity was 07:35 UTC and it took 0 items\..*sotfilop@gmail\.com "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ"/);
+    expect(urgent[0]!.line).toMatch(/URGENT: Mail Copilot .* 1 kick brought nothing \(its CLI is at a usage limit\); its run mailrun:\S+ is RUNNING but its last activity was 07:25 UTC and it took 0 items\..*sotfilop@gmail\.com "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ"/);
     tick("2026-10-31T07:56:00.000Z");
     await service.keepAlive(owner, pane, "Cleo");
     expect(lines.filter((entry) => entry.key === `mail-copilot-stalled:${pane.id}`)).toHaveLength(1); // once per stall
@@ -560,7 +671,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(kicks).toHaveLength(before);
   });
 
-  it("counts a kick refused at a prompt Space cannot type into as failed (a busy CLI is not), and tells Nous two refusals in", async () => {
+  it("counts a kick refused at a prompt Space cannot type into as failed (a busy CLI is not), and tells Nous one refusal in", async () => {
     let stuck: string | null = null;
     const { repository, lines, service, pane, tick } = setup({ ready: async () => false, cliRunning: async () => true, startCli: async () => true, stuck: async () => stuck });
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: "PENDING",
@@ -571,6 +682,60 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     for (const at of ["2026-10-31T07:25:00.000Z", "2026-10-31T07:26:00.000Z", "2026-10-31T07:27:00.000Z"]) { tick(at); await service.keepAlive(owner, pane, "Cleo"); }
     expect(lines.map((entry) => entry.key)).toEqual([`mail-copilot-stalled:${pane.id}`]);
     expect(lines[0]!.line).toContain("it has no run");
+  });
+
+  it("2/12: a stall at an empty prompt restarts the CLI once and says so; a draft in the prompt is never restarted", async () => {
+    let stuck: string | null = null;
+    const restarts: string[] = [];
+    const { repository, lines, service, pane, tick } = setup({ ready: async () => false, cliRunning: async () => true, startCli: async () => true, stuck: async () => stuck,
+      restartCli: async (target) => { restarts.push(target.id); } });
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: "PENDING",
+      message: "New mail", payload: { from: { name: "", address: "payments-noreply@google.com" }, subject: "Payment failure" } });
+    stuck = "its prompt holds text Space reads as a draft, so the kickoff waits";
+    for (const at of ["2026-10-31T07:25:00.000Z", "2026-10-31T07:26:00.000Z", "2026-10-31T07:27:00.000Z"]) { tick(at); await service.keepAlive(owner, pane, "Cleo"); }
+    expect(restarts).toEqual([]);
+    expect(lines[0]!.line).toContain("get it going (space_restart_pane)");
+    // The operator cleared the draft; the next stall sits at an empty prompt that kicks do not start.
+    await repository.setItemStatus(owner, (await repository.listEvents(owner, { status: ["PENDING"] }))[0]!.id, "DONE");
+    await service.keepAlive(owner, pane, "Cleo");
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t2", messageId: "m2", type: "MAIL_RECEIVED", status: "PENDING",
+      message: "New mail", payload: { from: { name: "", address: "seller@orders.temu.com" }, subject: "New order" } });
+    stuck = EMPTY_PROMPT_WHY;
+    for (const at of ["2026-10-31T07:43:00.000Z", "2026-10-31T07:44:00.000Z", "2026-10-31T07:45:00.000Z", "2026-10-31T07:46:00.000Z"]) { tick(at); await service.keepAlive(owner, pane, "Cleo"); }
+    expect(restarts).toEqual([pane.id]);
+    expect(lines.at(-1)!.line).toContain("Space restarted its CLI");
+  });
+
+  it("2/12 (nous_msg:453d1250): payment failures, a suspension, a backup failure, a marketplace order and a tax notice are, from any sender, an item, one needs-you per thread and a Nous line at once", async () => {
+    const { repository, gmail, lines, service, pane } = setup();
+    await service.syncAccount(owner, pane, "me@gmail.com"); // the first look only sets the cursor
+    gmail.receive(mail("pay", "The Google Workspace Team <workspace-noreply@google.com>", "Payment failure: Google Workspace Business Starter for me@gmail.com", "We could not charge your card"));
+    gmail.receive({ ...mail("pay2", "The Google Workspace Team <workspace-noreply@google.com>", "Payment failure: Google Workspace Business Starter for me@gmail.com", "We could not charge your card"), threadId: "t-pay" });
+    gmail.receive(mail("gcp", "Google Cloud <cloudplatform-noreply@google.com>", "Action required: your billing account 01DB67 is past due or has invalid payment information.", ""));
+    gmail.receive(mail("plus", "ChatGPT <noreply@tm.openai.com>", "Η πρόσβασή σου στο πρόγραμμα Plus θα λήξει σύντομα", "Ενημέρωσε τον τρόπο πληρωμής"));
+    gmail.receive(mail("temu", "Temu Seller <seller@orders.temu.com>", "Έχετε μια νέα παραγγελία. Αποστολή τώρα", "PO-079"));
+    gmail.receive(mail("aade", "no-reply@aade.gr", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet", "Αγαπητέ κύριε"));
+    gmail.receive(mail("vzd", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed: interrupted by signal", "207 codex-dev err"));
+    // Look-alikes stay ordinary mail.
+    gmail.receive(mail("ads", "ADS Solutions <newsletter@ads-solutions.gr>", "Σας προτείνει το ChatGPT στους πελάτες σας;", "Newsletter"));
+    gmail.receive(mail("promo", "Nadia <nadia.li@temu.com>", "TEMU × Η επιχείρησή σας: Προλάβετε την περίοδο της Black Friday", ""));
+    gmail.receive(mail("ok", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup successful", "207 codex-dev ok --notification-mode"));
+    for (let pass = 0; pass < 8; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
+    const surfaced = ["pay", "pay2", "gcp", "plus", "temu", "aade", "vzd"];
+    const items = await repository.listEvents(owner, { types: ["MAIL_RECEIVED"], status: ["PENDING"] });
+    expect(items.map((item) => item.messageId).filter((id) => surfaced.includes(id!)).sort()).toEqual([...surfaced].sort());
+    expect((await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] })).find((item) => item.messageId === "ads")!.status).toBeNull();
+    const cards = await repository.listEvents(owner, { types: ["NEEDS_USER"] });
+    expect(cards.map((card) => card.threadId).sort()).toEqual(["t-aade", "t-gcp", "t-pay", "t-plus", "t-temu", "t-vzd"]);
+    expect(cards.find((card) => card.threadId === "t-temu")!.payload).toMatchObject({ mustSurface: "a marketplace order", ask: expect.stringContaining("Will you handle it") });
+    expect(lines.map((entry) => entry.key.split(":").at(-1)).sort()).toEqual([...surfaced].sort());
+    expect(lines.every((entry) => entry.urgent)).toBe(true);
+    expect(lines.find((entry) => entry.key.endsWith(":pay"))!.line).toContain("(a payment or billing failure)");
+    expect(lines.find((entry) => entry.key.endsWith(":vzd"))!.line).toContain("(system mail reporting a failure)");
+    expect(mustSurfaceSignal("payments-noreply@google.com", "Google Workspace: Payment was declined for example.invalid", "")).toBe("a payment or billing failure");
+    expect(mustSurfaceSignal("no-reply@starlink.com", "Starlink Payment Failed", "")).toBe("a payment or billing failure");
+    expect(mustSurfaceSignal("billing@host.example", "Your account has been suspended", "")).toBe("a service suspension or expiry");
+    expect(mustSurfaceSignal("orders@skroutz.gr", "Νέα παραγγελία για το κατάστημά σας!", "")).toBe("a marketplace order");
   });
 
   it("Nous 03:20 BKK: a RUNNING run idle since 07:06 with counters 0 and 20 mails waiting is dead; a restarted CLI gets the kickoff at its first empty prompt", async () => {

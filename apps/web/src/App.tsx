@@ -251,6 +251,7 @@ import { MemoryWorkspaceErrorBoundary } from "./features/memory-workspace/Memory
 import { useManageController } from "./features/server-actions/useManageController.js";
 import { CliLauncherMenu } from "./features/cli-launcher/CliLauncherMenu.js";
 import { PaneLayoutMenu } from "./features/pane-layout/PaneLayoutMenu.js";
+import { dropRoomPaneAnchors, syncRoomPaneAnchors, type RoomPaneAnchors } from "./features/pane-grid/room-pane-anchors.js";
 import { useRootRemSize } from "./features/pane-layout/use-root-rem-size.js";
 import {
   createTerminalBootstrapBarrier,
@@ -1224,6 +1225,7 @@ export function App() {
   const pendingPaneHeaderFocusIdRef = useRef<string | null>(null);
   const paneColumnAnchorStartsRef = useRef<PaneColumnAnchorMap>(new Map());
   const previousPaneGridColumnCountRef = useRef<number | null>(null);
+  const paneAnchorRoomsRef = useRef<RoomPaneAnchors>({ roomId: null, byRoom: new Map() });
   const loadRoomRuntimeRef = useRef<(
     roomId: string,
     onPanesLoaded?: () => void,
@@ -1411,6 +1413,17 @@ export function App() {
     };
   }
 
+  // A reply for a room the user has since left goes to that room's warm snapshot, never to the shown room.
+  function applyRoomPanes(roomId: string, nextPanes: Pane[]): boolean {
+    if (selectedRoomIdRef.current === roomId) {
+      setPanes(nextPanes);
+      return true;
+    }
+    const existing = roomRuntimesRef.current[roomId];
+    if (existing) replaceRoomRuntime({ ...existing, panes: nextPanes });
+    return false;
+  }
+
   function applyRoomRuntime(snapshot: RoomRuntimeSnapshot) {
     panesRef.current = snapshot.panes;
     turnsRef.current = snapshot.turns;
@@ -1439,10 +1452,13 @@ export function App() {
 
   function visibleTerminalPaneIds(snapshot: RoomRuntimeSnapshot): string[] {
     const fullscreenLayout = rooms.find((room) => room.id === snapshot.roomId)?.paneLayoutColumns === 0;
+    // Filtered-out panes are never rendered, so the reveal barrier must not wait for them.
+    const filter = readStoredCategoryFilter(snapshot.roomId);
+    const renderPanes = filter ? snapshot.panes.filter((pane) => pane.categoryColor === filter) : snapshot.panes;
     const shellVisibleIds = new Set(
-      shellVisiblePaneIds(snapshot.panes, snapshot.selectedPaneId, shellMode, fullscreenLayout)
+      shellVisiblePaneIds(renderPanes, snapshot.selectedPaneId, shellMode, fullscreenLayout)
     );
-    return snapshot.panes
+    return renderPanes
       .filter((pane) => pane.mode === "TERMINAL" && shellVisibleIds.has(pane.id))
       .map((pane) => pane.id);
   }
@@ -1810,7 +1826,8 @@ export function App() {
       const currentSelectedPaneId = selectedRoomIdRef.current === roomId
         ? selectedPaneIdRef.current
         : existing?.selectedPaneId ?? null;
-      const nextSelectedPaneId = visiblePanes.some((pane) => pane.id === currentSelectedPaneId)
+      // Mobile shows desktop-minimized panes too, so a pane selected there stays selected.
+      const nextSelectedPaneId = (shellMode === "mobile" ? nextPanes : visiblePanes).some((pane) => pane.id === currentSelectedPaneId)
         ? currentSelectedPaneId
         : visiblePanes[0]?.id ?? null;
       const paneIds = new Set(nextPanes.map((pane) => pane.id));
@@ -4272,6 +4289,7 @@ export function App() {
     source.addEventListener("replay-start", handleReplayStart);
     source.addEventListener("replay-complete", handleReplayComplete);
     source.addEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
+    source.addEventListener("ROOM_DELETED", refreshRoomCatalog);
     source.addEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
     // Copilot activity (copilot-kit/copilot-stream.ts) and the Nous pane board's updates (nous-focus) reach the page as window events.
     // A browser handoff reaches the operator as its notification: the needs-you flow (nous-focus) brings them to the pane and takes control.
@@ -4289,6 +4307,7 @@ export function App() {
       source.removeEventListener("replay-start", handleReplayStart);
       source.removeEventListener("replay-complete", handleReplayComplete);
       source.removeEventListener("ROOM_CREATED", handleRoomCreated as EventListener);
+      source.removeEventListener("ROOM_DELETED", refreshRoomCatalog);
       source.removeEventListener("CAPABILITY_STATUS_CHANGED", handleCapabilityStatusChanged as EventListener);
       for (const stop of stopWindowStreams) stop();
       source.removeEventListener("NOTIFICATION_CREATED", handleNotification as EventListener);
@@ -4393,12 +4412,13 @@ export function App() {
         shellMode,
         paneDensity,
         containerWidth: paneGridWidth,
+        containerHeight: paneGridHeight,
         rootRemSize,
         paneLayoutColumns: null,
         visiblePaneCount: effectiveVisiblePaneCountForAuto,
         forceTabletTwoColumns: uiTheme !== "classic"
       }),
-    [paneDensity, paneGridWidth, rootRemSize, shellMode, uiTheme, effectiveVisiblePaneCountForAuto]
+    [paneDensity, paneGridHeight, paneGridWidth, rootRemSize, shellMode, uiTheme, effectiveVisiblePaneCountForAuto]
   );
   const paneGridColumnCount = useMemo(
     () =>
@@ -4406,24 +4426,15 @@ export function App() {
         shellMode,
         paneDensity,
         containerWidth: paneGridWidth,
+        containerHeight: paneGridHeight,
         rootRemSize,
         paneLayoutColumns: activeRoom?.paneLayoutColumns ?? null,
         visiblePaneCount: effectiveVisiblePaneCountForAuto,
         forceTabletTwoColumns: uiTheme !== "classic"
       }),
-    [activeRoom?.paneLayoutColumns, paneDensity, paneGridWidth, rootRemSize, shellMode, uiTheme, effectiveVisiblePaneCountForAuto]
+    [activeRoom?.paneLayoutColumns, paneDensity, paneGridHeight, paneGridWidth, rootRemSize, shellMode, uiTheme, effectiveVisiblePaneCountForAuto]
   );
-  if (previousPaneGridColumnCountRef.current !== paneGridColumnCount) {
-    previousPaneGridColumnCountRef.current = paneGridColumnCount;
-    paneColumnAnchorStartsRef.current = new Map();
-  } else {
-    const paneIds = new Set(visiblePanes.map((pane) => pane.id));
-    for (const paneId of Array.from(paneColumnAnchorStartsRef.current.keys())) {
-      if (!paneIds.has(paneId)) {
-        paneColumnAnchorStartsRef.current.delete(paneId);
-      }
-    }
-  }
+  syncRoomPaneAnchors(paneAnchorRoomsRef.current, paneColumnAnchorStartsRef, previousPaneGridColumnCountRef, selectedRoomId, panes, visiblePanes, paneGridColumnCount);
   const paneGridPlacements = useMemo(
     () => resolvePaneGridPlacements(visiblePanes, paneGridColumnCount, paneColumnAnchorStartsRef.current),
     [paneGridColumnCount, visiblePanes]
@@ -4474,12 +4485,13 @@ export function App() {
         shellMode,
         paneDensity: paneDensityFor(shellMode, effectiveLayoutPaneCount),
         containerWidth: paneGridWidth,
+        containerHeight: paneGridHeight,
         rootRemSize,
         paneLayoutColumns: null,
         visiblePaneCount: effectiveLayoutPaneCount,
         forceTabletTwoColumns: uiTheme !== "classic"
       }),
-    [effectiveLayoutPaneCount, paneGridWidth, rootRemSize, shellMode, uiTheme]
+    [effectiveLayoutPaneCount, paneGridHeight, paneGridWidth, rootRemSize, shellMode, uiTheme]
   );
   const agentNumberByPaneId = useMemo(() => new Map(panes.map((pane, index) => [pane.id, index + 1])), [panes]);
   const liveRail = useLiveRail(panes);
@@ -4539,7 +4551,7 @@ export function App() {
         if (selectedRoomId) {
           try {
             const reconciled = await api.panes(selectedRoomId);
-            setPanes([...reconciled.data]);
+            applyRoomPanes(selectedRoomId, [...reconciled.data]);
           } catch {}
         }
       }
@@ -4773,12 +4785,11 @@ export function App() {
       }
       const result = await api.updateRoomPaneLayout(activeRoom.id, payload);
       if (sequence !== paneLayoutSequenceRef.current) return;
-      paneColumnAnchorStartsRef.current = new Map();
       setRooms((current) =>
         sortRoomsByOrder(current.map((room) => (room.id === result.room.id ? result.room : room)))
       );
-      setPanes([...result.panes]);
-      setSelectedPaneId((current) =>
+      dropRoomPaneAnchors(paneAnchorRoomsRef.current, paneColumnAnchorStartsRef, previousRoom.id);
+      if (applyRoomPanes(previousRoom.id, [...result.panes])) setSelectedPaneId((current) =>
         result.panes.some((pane) => pane.id === current)
           ? current
           : result.panes.find((pane) => !pane.isMinimized)?.id ?? null
@@ -4848,7 +4859,7 @@ export function App() {
       void refreshRoomEvents(activeRoom.id).catch(() => {});
     } catch (spanError) {
       if (sequence !== paneSpanSequenceRef.current) return;
-      setPanes(previousPanes);
+      applyRoomPanes(activeRoom.id, previousPanes);
       setPaneSpanAllError(spanError instanceof Error ? spanError.message : "Pane width update failed");
     } finally {
       if (sequence === paneSpanSequenceRef.current) {
@@ -5740,6 +5751,7 @@ export function App() {
     }
     const movingPaneId = draggedPaneId;
     const previousPanes = panes;
+    const reorderRoomId = activeRoom?.id ?? previousPanes[0]?.roomId ?? "";
     const nextPanes = targetPaneId && targetPaneId !== movingPaneId
       ? reorderPanesByTarget(previousPanes, movingPaneId, targetPaneId, position)
       : previousPanes;
@@ -5756,10 +5768,10 @@ export function App() {
     setPaneReorderPending(true);
     setError(null);
     try {
-      const reorderedPanes = await api.reorderPanes(activeRoom?.id ?? nextPanes[0]?.roomId ?? "", nextPanes.map((pane) => pane.id));
-      setPanes(reorderedPanes);
+      const reorderedPanes = await api.reorderPanes(reorderRoomId, nextPanes.map((pane) => pane.id));
+      applyRoomPanes(reorderRoomId, reorderedPanes);
     } catch (err) {
-      setPanes(previousPanes);
+      applyRoomPanes(reorderRoomId, previousPanes);
       setError(err instanceof Error ? err.message : "Pane reorder failed");
     } finally {
       setPaneReorderPending(false);
@@ -5911,7 +5923,7 @@ export function App() {
     ) : surface === "source-control" ? (
       <LazySourceControlDock userId={auth?.user?.id || ""} currentProjectPath={activeRoom?.projectPath}
         projects={[...projectPresets, ...rooms.filter(room => room.projectPath).map(room => ({ label: room.name, path: room.projectPath! }))]}
-        isAdmin={auth?.user?.role === "ADMIN" || auth?.user?.role === "OPERATOR"} canViewDeploys={auth?.user?.role === "ADMIN"} onProjectOpened={userPreferences.addOpenedProjectPreset} />
+        isAdmin={auth?.user?.role === "ADMIN" || auth?.user?.role === "OPERATOR"} canViewDeploys={auth?.user?.role === "ADMIN"} onProjectOpened={userPreferences.addOpenedProjectPreset} notePanes={panes} sendToPane={api.sendPanePrompt} />
     ) : surface === "cli" ? (
       cliDockContent
     ) : surface === "agent-sessions" ? (
@@ -6264,7 +6276,7 @@ export function App() {
       ? savedControlLayout : null;
     const layerFullscreenLayout = layerRoom?.paneLayoutColumns === 0;
     const layerShellVisiblePaneIds = new Set(
-      shellVisiblePaneIds(layerPanes, layerSelectedPaneId, shellMode, layerFullscreenLayout)
+      shellVisiblePaneIds(layerRenderPanes, layerSelectedPaneId, shellMode, layerFullscreenLayout)
     );
     const layerShellVisiblePanes = layerVisiblePanes.filter((pane) =>
       layerShellVisiblePaneIds.has(pane.id)
@@ -6284,6 +6296,7 @@ export function App() {
           shellMode,
           paneDensity: layerDensity,
           containerWidth: paneGridWidth,
+          containerHeight: paneGridHeight,
           rootRemSize,
           paneLayoutColumns: layerRoom?.paneLayoutColumns ?? null,
           visiblePaneCount: layerVisiblePanes.length,

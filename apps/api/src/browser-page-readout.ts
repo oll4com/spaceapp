@@ -43,11 +43,11 @@ export function maskReadoutPath(path: string): string {
 }
 const decodeURIComponentSafe = (value: string) => { try { return decodeURIComponent(value); } catch { return value; } };
 
-type TabOptions = { config: Pick<SpaceApiConfig, "browserSessionsProfileRoot">; pane: Pane; session: PaneBrowserSession };
+export type TabOptions = { config: Pick<SpaceApiConfig, "browserSessionsProfileRoot">; pane: Pane; session: PaneBrowserSession };
 type Connect = (endpoint: string, timeoutMs: number) => Promise<Pick<CdpClient, "send" | "close">>;
 
 /** A fixed script's value in the active tab's top document, in an isolated world over the API's own connection. */
-async function evaluateActiveTab<T>({ config, pane, session }: TabOptions, expression: string, connect: Connect): Promise<T> {
+export async function evaluateActiveTab<T>({ config, pane, session }: TabOptions, expression: string, connect: Connect = CdpClient.connect): Promise<T> {
   const targetId = session.activePageId;
   if (!targetId || !session.pages.some((page) => page.pageId === targetId)) throw new SpaceConflictError("The browser's active tab is unavailable.");
   const endpoint = await readChromeAutomationEndpoint(await activeTabProfilePath(config.browserSessionsProfileRoot, pane, session));
@@ -100,8 +100,10 @@ export function pageChallenge(options: TabOptions, connect: Connect = CdpClient.
 }
 
 // Accent-folded, lower case (Greek pages write «Κωδικός επαλήθευσης» with and without accents).
-const CODE_WORDS = /verification code|security code|confirmation code|one[- ]time (?:code|password|passcode)|\botp\b|enter (?:the|your|a|this) (?:\d[- ]digit )?code|code (?:we |was |has been )?sent|sent (?:you )?a (?:\d[- ]digit )?code|check your (?:e-?mail|inbox)|κωδικ\S* (?:επαληθευσης|επιβεβαιωσης|μιας χρησης)|(?:εισαγετε|πληκτρολογηστε) (?:τον )?κωδικ|ελεγξτε (?:το |τα |την )?(?:e-?mail|εισερχομενα|αλληλογραφια)/;
-const PHONE_WORDS = /\bsms\b|text message|phone|mobile|authenticator|authentication app|whatsapp|κινητ|τηλεφων|γραπτ\S* μηνυμα/;
+const CODE_WORDS = /verification code|security code|confirmation code|authentication code|\bmfa code|one[- ]time (?:code|password|passcode)|\botp\b|enter (?:the|your|a|this) (?:\d[- ]digit )?code|code (?:we |was |has been )?sent|sent (?:you )?a (?:\d[- ]digit )?code|check your (?:e-?mail|inbox)|κωδικ\S* (?:επαληθευσης|επιβεβαιωσης|μιας χρησης)|(?:εισαγετε|πληκτρολογηστε) (?:τον )?κωδικ|ελεγξτε (?:το |τα |την )?(?:e-?mail|εισερχομενα|αλληλογραφια)/;
+// 29/11 AWS sign-in («Enter the code from your MFA device»): a device's code (an authenticator app, an MFA device or a security key) is no mailbox's either.
+const DEVICE_WORDS = /authenticator|authentication app|\bmfa\b|multi-factor|security key|totp/;
+const PHONE_WORDS = new RegExp(`\\bsms\\b|text message|phone|mobile|whatsapp|κινητ|τηλεφων|γραπτ\\S* μηνυμα|${DEVICE_WORDS.source}`);
 // A code sent to or read from the mailbox, not a mail word anywhere (19/11 Braintrust: the sign-in form's "Email" label under an authenticator dialog).
 const MAIL_ROUTE = /\b(?:sent|send|sending|emailed|mailed)\b[^.\n]{0,40}(?:e-?mail|inbox|mailbox)|check your (?:e-?mail|inbox)|e-?mail (?:me )?(?:a |the )?(?:code|link)|(?:code|link) (?:by|via|to your) e-?mail|σταλ\S*[^.\n]{0,40}(?:e-?mail|ηλεκτρονικ\S* ταχυδρομ|εισερχομενα)|ελεγξτε (?:το |τα |την )?(?:e-?mail|εισερχομενα|αλληλογραφια)/;
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -110,10 +112,10 @@ export function mailCodeAsk(text: string): boolean {
   const folded = fold(text);
   return CODE_WORDS.test(folded) && (!PHONE_WORDS.test(folded) || MAIL_ROUTE.test(folded));
 }
-/** A page asking for the code of an authenticator app with no mail route: the card says so plainly (19/11 Braintrust). */
+/** A page asking for the code of an authenticator app or MFA device with no mail route: the card says so plainly (19/11 Braintrust, 29/11 AWS). */
 export function authenticatorCodeAsk(text: string): boolean {
   const folded = fold(text);
-  return CODE_WORDS.test(folded) && /authenticator|authentication app/.test(folded) && !MAIL_ROUTE.test(folded);
+  return CODE_WORDS.test(folded) && DEVICE_WORDS.test(folded) && !MAIL_ROUTE.test(folded);
 }
 /** The agent says it read the mailbox already (the way past the mail-code gate when no code came). */
 const MAIL_READ = /\bspace_mail_(?:search|read)\b|\b(?:read|searched|checked)\b[^.\n]{0,20}\b(?:mail(?:box)?|inbox|e-?mails?|gmail)\b|διαβασα[^.\n]{0,20}(?:mail|αλληλογραφ)/;

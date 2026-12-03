@@ -67,9 +67,21 @@ export function optionPredictionMatched(predicted: string, decision: Pick<NousDe
     const saidLead = status === "ANSWERED" ? answerLead(status, answer) : null;
     const led = saidLead ? (decision.options ?? []).filter((option) => lead(option) === saidLead) : [];
     const chosen = led.length === 1 ? led[0]!.toLowerCase().trim() : null;
-    return chosen !== null && (chosen.includes(a.trim()) || a.includes(chosen));
+    if (chosen !== null && (chosen.includes(a.trim()) || a.includes(chosen))) return true;
+    return status === "ANSWERED" && writeInGiven(predicted, decision.options ?? [], answer ?? "");
   }
   return want.size === got.size && [...want].every((mark) => got.has(mark));
+}
+
+// Daily Nous errors 30/11 (9437fba8 «βαλε την διευθυνση του Moonstone δωματιο 614» on «ΟΚ και στα δύο (γράψε και τη διεύθυνσή σου)» scored MISS):
+// an answer that gives what only the predicted option's "(write …)" asks for, with no no or question, chose that option.
+const WRITE_IN = /\(\s*(?:γράψε|γραψε|δώσε|δωσε|write|give)\s+([^)]*)\)/iu;
+function writeInGiven(predicted: string, options: readonly string[], answer: string): boolean {
+  const asks = (option: string) => stems(WRITE_IN.exec(option)?.[1] ?? "");
+  const said = stems(answer);
+  const gives = (option: string) => [...asks(option)].some((word) => said.has(word));
+  if (!gives(predicted) || options.some((option) => option !== predicted && gives(option))) return false;
+  return answerLead("ANSWERED", answer) !== "DECLINE" && !NOT_AFFIRMATIVE.test(answer) && !/[?;]\s*$/u.test(answer.trim());
 }
 
 const YES_NO = new Set(["yes", "ναι", "οχι"]);
@@ -117,6 +129,8 @@ export function yesNoPredictionMatched(predicted: "APPROVE" | "DECLINE", status:
   return got === predicted;
 }
 
+/** An answer Space gave for the operator (a standing "Always approve", an away grant, an allowance): not their own, never scored. */
+export const AUTO_APPROVED = /^Approved by (?:your "Always approve"|away grant|allowance )/;
 export interface PredictionScore { matched: number; total: number }
 
 /** Decisions answered since `since` by the operator (not an "Always approve" or away grant) and Nous's cards answered since then. */
@@ -124,7 +138,7 @@ export function predictionAccuracy(decisions: NousDecision[], cards: SpaceNotifi
   const scored = { decisions: { matched: 0, total: 0 }, cards: { matched: 0, total: 0 } };
   for (const decision of decisions) {
     if ((decision.answeredAt ?? "") < since || !["APPROVED", "DECLINED", "ANSWERED"].includes(decision.status)) continue;
-    if (/^Approved by (?:your "Always approve"|away grant|allowance )/.test(decision.answer ?? "")) continue;
+    if (AUTO_APPROVED.test(decision.answer ?? "")) continue;
     const predicted = decisionPrediction(decision);
     if (!predicted) {
       // R11-3: an option prediction counts too.
@@ -170,12 +184,14 @@ export function cardWordsConfirm(recommended: string | null | undefined, words: 
 
 export function cardAnswerMatched(card: SpaceNotification, since: string): boolean | null {
   const recommended = (card.payload.ask as { recommended?: unknown } | undefined)?.recommended;
-  const answer = card.payload.answer as { text?: unknown; at?: unknown; by?: unknown } | undefined;
+  const answer = card.payload.answer as { text?: unknown; at?: unknown; by?: unknown; routed?: unknown } | undefined;
   // Space's own answers, on "Always answer like this" (7365014c-d) or the standing timing answer (R16-3), are not the operator's.
   // Goal 7365014c: raise()'s fallback recommendedDefault is no producer or base-rate prediction, so it is never scored.
   if (card.payload.recommendedDefault === true || typeof recommended !== "string" || typeof answer?.text !== "string" || String(answer.at ?? card.updatedAt) < since || answer.by === "ALWAYS" || answer.by === "TIMING") return null;
   // R38: a "Go now" visit (R27-2) only takes the operator to the work; while the card still waits its outcome is unknown, so it is not scored yet.
   if (answer.text === NEEDS_YOU_GO_NOW && (card.status === "OPEN" || card.status === "READ")) return null;
+  // Daily Nous errors 1/12 (Fiverr verification card 31d13a2a): the page watch closes the card because the operator acted in the page, i.e. went now.
+  if (answer.routed === "PAGE" && recommended === NEEDS_YOU_GO_NOW) return true;
   return cardTextMatched(card.payload.ask as { recommended?: unknown; options?: unknown }, answer.text);
 }
 

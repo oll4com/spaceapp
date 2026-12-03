@@ -9,7 +9,7 @@ import { recordAudit } from "../src/request-audit.js";
 
 const apps: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.close())); });
-function fixture() {
+function fixture(onDeleted?: (owner: string) => void) {
   const store = new InMemorySpaceStore();
   store.upsertUser({ id: "user:canonical", email: "owner@example.test", role: "OPERATOR" });
   const app = Fastify();
@@ -27,7 +27,7 @@ function fixture() {
     reply.status(status).send({ error: { code: status } });
   });
   const options = { store, routeOptions: {}, recordAudit: (request: Parameters<typeof recordAudit>[1], input: Parameters<typeof recordAudit>[2]) => recordAudit(store, request, input) };
-  registerClipboardRoutes(app, options);
+  registerClipboardRoutes(app, { ...options, onDeleted });
   registerTaskItemRoutes(app, options);
   registerUserLinkRoutes(app, options);
   return { app, store };
@@ -44,6 +44,16 @@ it("canonicalizes private clipboard ownership and never deletes another owner's 
   expect((await app.inject({ method: "PATCH", url: `/api/clipboard-items/${encodeURIComponent(id)}`, payload: { completed: true } })).statusCode).toBe(200);
   expect((await app.inject("/api/clipboard-items?includeCompleted=false")).json().data).toEqual([]);
   expect((await app.inject({ method: "DELETE", url: "/api/clipboard-items" })).json()).toEqual({ deletedCount: 1 });
+});
+
+it("tells Nous the owner's plans changed after a delete, so the Plans tab drops it (operator nous_msg:fc0a97db)", async () => {
+  const deletedFor: string[] = [];
+  const { app } = fixture((owner) => deletedFor.push(owner));
+  const id = (await app.inject({ method: "POST", url: "/api/clipboard-items", payload: { text: "plan fixture", source: "COPY" } })).json().id;
+  expect((await app.inject({ method: "DELETE", url: `/api/clipboard-items/${encodeURIComponent(id)}`, headers: { "x-fixture-other": "1" } })).statusCode).toBe(404);
+  expect(deletedFor).toEqual([]);
+  expect((await app.inject({ method: "DELETE", url: `/api/clipboard-items/${encodeURIComponent(id)}` })).statusCode).toBe(200);
+  expect(deletedFor).toEqual(["user:canonical"]);
 });
 
 it("validates task input, enforces owner isolation and correlates audit without objective text", async () => {

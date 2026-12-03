@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GitFileDiff } from "./source-control.js";
 
 export type WorktreeStatus = "ACTIVE" | "MERGED" | "DISCARDED" | "DIRTY";
 
@@ -42,4 +43,13 @@ export interface WorktreeOperationResult {
   commitSha?: string | null;
   error?: string | null;
   alreadyMerged?: boolean;
+}
+
+/** What merging the worktree would carry: commits since the merge-base plus uncommitted and untracked files. */
+export interface WorktreeReview {
+  branch: string;
+  baseBranch: string;
+  /** The merge-base commit the diff starts from. */
+  base: string;
+  files: Array<GitFileDiff & { status: "A" | "M" | "D" }>;
 }

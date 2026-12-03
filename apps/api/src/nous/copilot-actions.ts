@@ -24,6 +24,10 @@ export function copilotDecisionFor(copilot: string, item: string, decision: stri
   return mapped.length === 1 ? mapped[0]! : null;
 }
 
+/** Daily Nous errors 30/11 (nous_decision:0c1db0d5 failed): a Mail review named bare ("ELY_zNOIMqgH", as pane reports write it) is "mailrev:ELY_zNOIMqgH". */
+export const copilotItemIdFor = (copilot: string, item: string, itemId: string) =>
+  copilot === "MAIL" && item === "REVIEW" && /^[A-Za-z0-9_-]{6,80}$/.test(itemId) ? `mailrev:${itemId}` : itemId;
+
 /**
  * Why a COPILOT action would fail on the operator's yes, checked when the decision is asked (queue item 25, 27/10: a Mail review
  * decided "decline" failed after the operator approved, and they had to approve twice). Null when it would run.

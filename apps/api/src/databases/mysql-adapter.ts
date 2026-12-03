@@ -25,8 +25,8 @@ function escapeIdentifier(identifier: string): string {
 function escapeLiteral(literal: unknown): string {
   if (literal === null || literal === undefined) return "NULL";
   if (typeof literal === "number" || typeof literal === "boolean") return String(literal);
-  if (typeof literal === "object") return `'${JSON.stringify(literal).replace(/'/g, "\\'")}'`;
-  return `'${String(literal).replace(/'/g, "\\'")}'`;
+  // mysql.escape also escapes backslashes; a bare `'` -> `\'` let a stored `\'` close the string in exports.
+  return mysql.escape(typeof literal === "object" ? JSON.stringify(literal) : String(literal));
 }
 
 export interface MySqlConnectionConfig {
@@ -478,6 +478,9 @@ export class MySqlAdapter implements DatabaseAdapter {
       if (conn.threadId) {
         this.activeQueries.set(sessionId, { threadId: conn.threadId });
       }
+
+      // Session mode also blocks DDL (a READ ONLY transaction would end at DDL's implicit commit).
+      if (this.isReadOnly) await conn.query("SET SESSION TRANSACTION READ ONLY");
 
       if (options.database) {
         await conn.query(`USE ${escapeIdentifier(options.database)}`);

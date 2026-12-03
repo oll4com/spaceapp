@@ -35,7 +35,13 @@ export interface TaskScheduleRunnerDeps {
   /** The owner's provider pools and their room now (Nous's provider advice): a pane whose pool has none hands its run over. */
   providerRooms?(ownerUserId: string): Promise<NousProviderRoom[]>;
   /** One line to Nous's inbox when an occurrence stays untyped on an idle pane (TASK_RETRY_MS), with the cause. */
-  notice?(ownerUserId: string, key: string, line: string): Promise<void>;
+  notice?(ownerUserId: string, key: string, line: string, onDone?: () => Promise<void>): Promise<void>;
+  /** A Nous Cloud box (plan clipboard:lIJvTm_bz0ck step Ε9): a due task with no pane is a routine Nous runs in a turn (notice), not a reminder or a new CLI pane. */
+  routines?: boolean;
+  /** Ε10: the turn that ran a routine ended; the phone is woken to read its answer (a summary is not read when it is not pushed). */
+  routineDone?(ownerUserId: string, title: string, key: string): Promise<void>;
+  /** The Claude pane's last request input from its transcript: Claude Code's idle hint shows only after 75 idle minutes (30/11, goal 5acd171d). */
+  contextTokens?(pane: Pane): Promise<number | null>;
   now?: () => number;
 }
 
@@ -135,6 +141,14 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     const unread = (what: string, error: unknown) => waitOrSkip(`Space could not read its ${what} (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"})`, "FAILED");
     let pane: Pane | null;
     try { pane = task.paneId ? await read(() => deps.store.getPane(task.paneId!)) : null; } catch (error) { return unread("pane", error); }
+    // The phone person has only Nous, and a CLI pane per routine is too heavy for a light box.
+    if (!pane && !task.paneId && deps.routines && deps.notice) {
+      if (!await advance(`Given to Nous at ${dueAt}.`, "REMINDER")) return "LOST";
+      const key = `routine:${task.id}:${dueAt}`;
+      await deps.notice(task.ownerUserId, key, `Routine due: ${scheduledTaskPrompt(task)} Do it now as the operator asked, `
+        + "and tell them the result in your answer.", async () => { await deps.routineDone?.(task.ownerUserId, task.title, key).catch(() => undefined); }).catch(() => undefined);
+      return "REMINDED";
+    }
     // R44-3 (3/11: TOP IMPORTS watch, 5 weekly Monday tasks, the Reddit task and the Nous daily upgrade round had no pane, and each run was a silent
     // reminder): a recurring agent task whose pane is gone, or that has none, gets a new CLI pane in its room (or the room it last ran in), bound to it.
     if (!pane && task.source === "AGENT" && recurrence.kind !== "ONCE" && deps.openPane && deps.store.bindTaskItem) {
@@ -369,7 +383,8 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       return notTyped(observed?.state === "IDLE" ? "its prompt reads as holding a draft Space did not type (the operator's, or typed before an API restart)"
         : "the CLI was busy or had a draft at its prompt");
     }
-    if ((claudeClearHintTokens(observed.text ?? "") ?? 0) >= TASK_CLEAR_CONTEXT_TOKENS && !cleared.has(occurrence)) {
+    if (!cleared.has(occurrence) && Math.max(claudeClearHintTokens(observed.text ?? "") ?? 0,
+      (await deps.contextTokens?.(pane).catch(() => null)) ?? 0) >= TASK_CLEAR_CONTEXT_TOKENS) {
       if (cleared.size > 1_000) cleared.clear();
       cleared.add(occurrence);
       // The task is typed on the next tick, at the cleared prompt; a /clear that could not be typed leaves the task to go now.

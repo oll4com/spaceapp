@@ -13,7 +13,8 @@ const emptyPrompt = { state: "IDLE", sessionId: "cli_session:1", promptFingerpri
 
 function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reopen?: boolean; openPane?: boolean; notice?: (owner: string, key: string, line: string) => Promise<void>;
   brief?: (pane: Pane, owner: string, text: string) => Promise<unknown>; caps?: Record<string, number>; prompt?: (pane: Pane, owner: string, text: string) => Promise<unknown>;
-  providerRooms?: () => Promise<NousProviderRoom[]> } = {}) {
+  providerRooms?: () => Promise<NousProviderRoom[]>; contextTokens?: (pane: Pane) => Promise<number | null>; routines?: boolean;
+  routineDone?: (owner: string, title: string, key: string) => Promise<void> } = {}) {
   const store = new InMemorySpaceStore();
   const answer = vi.fn(async () => ({}));
   const inspect = vi.fn(async () => screen as never);
@@ -41,8 +42,9 @@ function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reope
       listPanes: async (roomId) => Object.values(panes).filter((pane) => pane.roomId === roomId && !pane.isClosed),
       listRooms: async () => Object.keys(caps).map(room)
     },
-    inspect, answer, now: () => Date.now(), ...(options.reopen ? { reopen } : {}), ...(options.openPane ? { openPane } : {}), ...(options.notice ? { notice: options.notice } : {}),
-    ...(options.brief ? { brief: options.brief } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), ...(options.providerRooms ? { providerRooms: options.providerRooms } : {})
+    inspect, answer, now: () => Date.now(), ...(options.reopen ? { reopen } : {}), ...(options.openPane ? { openPane } : {}), ...(options.notice ? { notice: options.notice } : {}), ...(options.routines ? { routines: true } : {}), ...(options.routineDone ? { routineDone: options.routineDone } : {}),
+    ...(options.brief ? { brief: options.brief } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), ...(options.providerRooms ? { providerRooms: options.providerRooms } : {}),
+    ...(options.contextTokens ? { contextTokens: options.contextTokens } : {})
   });
   const add = (objective: string, schedule: Parameters<InMemorySpaceStore["upsertTaskItem"]>[0]["schedule"], paneId: string | null = cliPane.id) =>
     store.upsertTaskItem({ ownerUserId: owner, title: "Hetzner watch", objective, status: "OPEN", source: "AGENT", paneId, schedule });
@@ -156,6 +158,25 @@ describe("scheduled tasks", () => {
     expect(answer).toHaveBeenCalledTimes(3);
     expect(claudeClearHintTokens("❯ new task? /clear to save 1.1M tokens")).toBe(1_100_000);
     expect(claudeClearHintTokens("❯ ")).toBeNull();
+  });
+
+  it("sends /clear first when the pane's transcript says 150k+ tokens though Claude Code shows no idle hint yet (30/11: hourly tasks idle < 75 min never cleared)", async () => {
+    const contextTokens = vi.fn(async () => 187_000 as number | null);
+    const { runner, answer, add } = fixture(emptyPrompt, { contextTokens });
+    add("Read the mail signals.", every2h);
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 0, WAITING: 1 });
+    expect(answer).toHaveBeenLastCalledWith(cliPane, expect.objectContaining({ answer: "/clear", submit: true }));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledTimes(2);
+    // Under 150k, or the transcript unreadable: the task goes at once.
+    contextTokens.mockResolvedValue(120_000);
+    vi.setSystemTime(Date.parse("2026-10-15T12:00:20.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    contextTokens.mockRejectedValue(new Error("no launcher"));
+    vi.setSystemTime(Date.parse("2026-10-15T14:00:30.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledTimes(4);
   });
 
   it("types tasks due together a minute apart (plan clipboard:ctqx7SPqkWR2 step 4: the 09:00 burst)", async () => {
@@ -389,6 +410,26 @@ describe("scheduled tasks", () => {
     expect(get(reminder.id).schedule).toMatchObject({ nextRunAt: "2026-10-15T12:00:00.000Z", lastOutcome: "Reminder due at 2026-10-15T10:00:00.000Z." });
     expect(get(chat.id).schedule!.lastOutcome).toMatch(/not a CLI/);
     expect(get(foreign.id).schedule!.lastOutcome).toMatch(/not in one of your rooms/);
+  });
+
+  it("on a Nous Cloud box gives a due task with no pane to Nous as a routine, opens no CLI pane, and leaves a bound pane's task alone (plan lIJvTm_bz0ck Ε9)", async () => {
+    const notice = vi.fn<(owner: string, key: string, line: string, onDone?: () => Promise<void>) => Promise<void>>(async () => {});
+    const routineDone = vi.fn(async () => {});
+    const { store, runner, openPane, get } = fixture(emptyPrompt, { openPane: true, notice, routines: true, routineDone });
+    const routine = store.upsertTaskItem({ ownerUserId: owner, title: "Morning mail", objective: "Summarize my new mail.", status: "OPEN", source: "AGENT", roomId: "room:mine", paneId: null, schedule: every2h });
+    const gone = store.upsertTaskItem({ ownerUserId: owner, title: "Watch", objective: "Watch TOP IMPORTS.", status: "OPEN", source: "MANUAL", roomId: null, paneId: "pane:gone", schedule: every2h });
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:00.000Z"));
+    await runner.tick();
+    expect(openPane).not.toHaveBeenCalled();
+    expect(get(routine.id).schedule).toMatchObject({ nextRunAt: "2026-10-15T12:00:00.000Z", lastOutcome: "Given to Nous at 2026-10-15T10:00:00.000Z." });
+    const line = notice.mock.calls.find(([, key]) => key.startsWith("routine:"))!;
+    expect(line.slice(0, 2)).toEqual([owner, `routine:${routine.id}:2026-10-15T10:00:00.000Z`]);
+    expect(line[2]).toMatch(/^Routine due: Scheduled task “Morning mail”.*Summarize my new mail\./);
+    // Ε10: the turn that ran it ended, and the phone is woken for its answer.
+    expect(routineDone).not.toHaveBeenCalled();
+    await line[3]!();
+    expect(routineDone).toHaveBeenCalledWith(owner, "Morning mail", `routine:${routine.id}:2026-10-15T10:00:00.000Z`);
+    expect(get(gone.id).schedule!.lastOutcome).toMatch(/pane no longer exists/);
   });
 
   it("opens a CLI pane in its room for a recurring agent task whose pane is gone, binds and types it there; with no room Nous hears it once (R44-3)", async () => {

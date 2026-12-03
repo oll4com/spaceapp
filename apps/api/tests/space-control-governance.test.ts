@@ -225,7 +225,7 @@ describe("Space Control Governance & Security", () => {
     expect(c.integration).toHaveBeenCalledTimes(1);
     expect(c.integration).toHaveBeenCalledWith(actor, c.room.id, expect.objectContaining({
       operation: "settings.tools", input: { policies: [] }
-    }));
+    }), "settings-alias-once");
     expect(await c.repository.list("operation", actor.id, c.room.id)).toHaveLength(1);
     const audit = await c.service.inspect(actor, { section: "AUDIT", offset: 0, limit: 25 });
     expect(audit.entries[0]).toMatchObject({ requestId: "settings-alias-once", operation: "settings.update" });

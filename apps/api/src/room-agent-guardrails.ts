@@ -42,10 +42,34 @@ const destructiveRules: Array<[string, RegExp]> = [
   ["room or pane deletion", /delete (?:this |the )?(?:room|pane)s?\b|close all panes|archive (?:the )?room/i]
 ];
 
-export function classifyPaneApproval(screen: string): RoomAgentApprovalVerdict {
+const MENU_OPTION = /^[\s│|]*(?:[❯›>▶]\s*)?(\d{1,2}|[a-z])[.)]\s+(.*)$/i;
+// An option that says yes approves what the screen above it shows; any other option is its own act.
+const YES_OPTION = /^(?:yes|y|ok|okay|proceed|continue|approve|allow|accept|confirm|go ahead|run it|do it)\b/i;
+
+/**
+ * The menu option an answer picks (its line and the description lines under it), when it names its own act rather than a yes.
+ * shortcut: a number or letter answer only; an answer typed as the option's words checks the whole screen.
+ */
+function chosenOptionText(lines: string[], answer: string): string | null {
+  const pick = answer.trim().toLowerCase();
+  if (!/^(?:\d{1,2}|[a-z])$/.test(pick)) return null;
+  const start = lines.findLastIndex((line) => MENU_OPTION.exec(line)?.[1]?.toLowerCase() === pick);
+  if (start < 0 || YES_OPTION.test(MENU_OPTION.exec(lines[start]!)![2]!.trim())) return null;
+  const end = lines.findIndex((line, index) => index > start && (!line.trim() || MENU_OPTION.test(line)));
+  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+}
+
+/**
+ * `answer`, when given, is the reply about to be sent. Nous turn 1/12 04:10 BKK (pane Andy): a "Tab fix" menu whose context named
+ * Agent Files was held for answer "1" ("No change, report only"), which publishes nothing; Agent Files is checked on the chosen option then.
+ */
+export function classifyPaneApproval(screen: string, answer = ""): RoomAgentApprovalVerdict {
   // The prompt and the action it asks about sit at the bottom of the screen.
-  const recent = screen.split("\n").slice(-40).join("\n");
-  const match = (rules: Array<[string, RegExp]>) => rules.filter(([, pattern]) => pattern.test(recent)).map(([reason]) => reason);
+  const lines = screen.split("\n").slice(-40);
+  const recent = lines.join("\n");
+  const option = chosenOptionText(lines, answer);
+  const match = (rules: Array<[string, RegExp]>) => rules
+    .filter(([reason, pattern]) => pattern.test(reason === "Agent Files publishing" && option !== null ? option : recent)).map(([reason]) => reason);
   const protectedReasons = match(protectedRules);
   if (protectedReasons.length) return { level: "PROTECTED", reasons: protectedReasons };
   const destructiveReasons = match(destructiveRules);

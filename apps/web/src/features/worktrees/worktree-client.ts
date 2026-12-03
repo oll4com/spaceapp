@@ -2,7 +2,8 @@ import type {
   CreateWorktreeInput,
   MergeWorktreeInput,
   SpaceWorktree,
-  WorktreeOperationResult
+  WorktreeOperationResult,
+  WorktreeReview
 } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -54,6 +55,15 @@ export async function createWorktree(input: CreateWorktreeInput): Promise<SpaceW
   }
   const json = await res.json();
   return json.data;
+}
+
+export async function reviewWorktree(path: string): Promise<WorktreeReview> {
+  const res = await fetch(`/api/worktrees/review?path=${encodeURIComponent(path)}`, { credentials: "same-origin" });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new Error(json.error?.message || "Failed to load the worktree's changes");
+  }
+  return (await res.json()).data;
 }
 
 export async function mergeWorktree(

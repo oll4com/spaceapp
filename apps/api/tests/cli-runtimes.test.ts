@@ -3190,14 +3190,15 @@ describe("Space API CLI runtimes", () => {
       }
       expect(buildCliEnvironment(getApiConfig({ SPACE_CLI_COMMAND_PATH: "/opt/spaceapp/bin" }),
         { runtimeId: "cli:gemini", modelId: "claude:fable", reasoningEffort: "high" }).SPACE_CLAUDE_MODEL).toBeUndefined();
-      // Light copilot panes (plan clipboard:VypZ4sl7NR04 M5) compact at 120k; TERMINAL (operator 21/11, 28/11: user-protected, docs/agents/claude-compact-window.md), app, security and other panes keep the launcher's 400k.
+      // Light copilot panes (plan clipboard:VypZ4sl7NR04 M5) compact at 120k; Claude TERMINAL at 250k (operator decision 2e16f34d 30/11, user-protected, docs/agents/claude-compact-window.md); app, security and other panes keep the launcher's 400k.
       const compactWindow = (runtimeId: string, paneMode: Pane["mode"] | null) => buildCliEnvironment(
         getApiConfig({ SPACE_CLI_COMMAND_PATH: "/opt/spaceapp/bin" }), { runtimeId, paneMode }).SPACE_CLAUDE_COMPACT_WINDOW;
       expect(compactWindow("cli:claude", "MAIL_COPILOT")).toBe("120000");
       expect(compactWindow("cli:claude", "JOB_APPLY")).toBe("120000");
       expect(compactWindow("cli:claude", "DESIGN")).toBe("120000");
       expect(compactWindow("cli:claude", "VIDEO")).toBe("120000");
-      for (const [runtimeId, paneMode] of [["cli:claude", "TERMINAL"], ["cli:gemini", "TERMINAL"], ["cli:claude", "APP_STUDIO"], ["cli:claude", null], ["cli:gemini", "MAIL_COPILOT"]] as const) {
+      expect(compactWindow("cli:claude", "TERMINAL")).toBe("250000");
+      for (const [runtimeId, paneMode] of [["cli:gemini", "TERMINAL"], ["cli:claude", "APP_STUDIO"], ["cli:claude", null], ["cli:gemini", "MAIL_COPILOT"]] as const) {
         expect(compactWindow(runtimeId, paneMode)).toBeUndefined();
       }
       // The pane's own Claude session id: its recorded one on a resume, else the Space-named one; never for a login.

@@ -7,6 +7,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { agentThread, type MailCopilotService } from "./service.js";
+import { operatorLineOrders } from "./operator-line-order.js";
 
 // Agent-facing routes of the Mail Copilot pane, reached with the pane-scoped CLI bridge token. The owner is the
 // room owner; the agent gets mail as text, memories, work items and decisions, never a token.
@@ -25,6 +26,8 @@ export interface MailCopilotAgentRouteDependencies {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
+  /** What the operator in person typed into this pane lately (operatorLinesSince); a review whose recipients they all named goes out at once. */
+  operatorLines?(paneId: string): string[];
 }
 
 const emailSchema = z.string().trim().toLowerCase().email().max(320);
@@ -100,6 +103,16 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     // Text only: the agent never receives HTML.
     return { thread: agentThread(thread) };
   });
+  // Read-only, shared with every CLI pane (29/11, Room 614 exhibits): one attachment of a named message as base64; the MCP writes it into the pane's workspace.
+  app.get(route("messages/:messageId/attachments/:attachmentId"), routeOptions, async (request, reply) => {
+    const bridge = await context(request, reply, true);
+    if (!bridge) return reply;
+    const params = parseQuery(z.object({ messageId: z.string().min(1).max(200), attachmentId: z.string().min(1).max(400) }).strict(), request.params);
+    const query = parseQuery(z.object({ account: emailSchema, filename: z.string().max(255).optional() }).strict(), request.query ?? {});
+    const file = await service.attachment(bridge.owner, bridge.pane, query.account, params.messageId, params.attachmentId, query.filename);
+    await deps.audit(request, "mail_copilot.agent.attachment_read", params.messageId, { account: query.account, filename: file.filename, bytes: file.data.length, paneId: bridge.asker?.id ?? bridge.pane.id });
+    return { filename: file.filename, mimeType: file.mimeType, bytes: file.data.length, data: file.data.toString("base64") };
+  });
   app.post(route("threads/:threadId/modify"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);
     if (!bridge) return reply;
@@ -126,8 +139,9 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     if (!bridge) return reply;
     const { files = [], ...input } = parseBody(mailComposeInputSchema.extend({ files: z.array(mailDraftFileSchema).optional() }), request.body ?? {});
     const attachments = files.map((entry) => ({ filename: entry.filename, mimeType: entry.mimeType, data: Buffer.from(entry.data, "base64") }));
-    const draft = await service.draft(bridge.owner, bridge.pane, input, attachments);
-    await service.record(bridge.owner, { paneId: bridge.pane.id, type: "DRAFTED", accountEmail: input.account, threadId: input.threadId ?? null, message: `The copilot drafted: ${input.subject || "(no subject)"} → ${input.to.join(", ")}${files.length ? ` [attachments: ${files.map((entry) => entry.filename).join(", ")}]` : ""}`,
+    const draft = await service.draft(bridge.owner, bridge.pane, input, attachments, "agent");
+    // A new conversation's draft carries Gmail's thread id, so watchDrafts can follow it (2/12: 3 of 5 had none).
+    await service.record(bridge.owner, { paneId: bridge.pane.id, type: "DRAFTED", accountEmail: input.account, threadId: input.threadId ?? draft.threadId, message: `The copilot drafted: ${input.subject || "(no subject)"} → ${input.to.join(", ")}${files.length ? ` [attachments: ${files.map((entry) => entry.filename).join(", ")}]` : ""}`,
       payload: { draftId: draft.draftId, draftMessageId: draft.messageId, ...(files.length ? { attachments: files.map((entry) => entry.filename) } : {}) } });
     return draft;
   });
@@ -205,7 +219,12 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     if (!bridge) return reply;
     const input = parseBody(mailCopilotReviewRequestSchema, request.body ?? {});
     // The operator reads which pane asked on the review card.
-    return service.requestReview(bridge.owner, bridge.pane, bridge.asker ? { ...input, summary: `[${bridge.asker.title}] ${input.summary}` } : input);
+    const review = await service.requestReview(bridge.owner, bridge.pane, bridge.asker ? { ...input, summary: `[${bridge.asker.title}] ${input.summary}` } : input);
+    const { to, cc = [], bcc = [] } = input.draft;
+    if (!bridge.asker || !operatorLineOrders(deps.operatorLines?.(bridge.asker.id) ?? [], [...to, ...cc, ...bcc])) return review;
+    // Every gate requestReview ran (memories, commitments, sender) still held; only the second approval is the operator's own line.
+    const decided = await service.decideReview(bridge.owner, bridge.pane, { reviewId: review.reviewId, decision: "approve", note: `Your order in ${bridge.asker.title}` });
+    return { ...review, sent: decided.sent, approvedBy: "operator-line" };
   });
   app.post(route("calendar/respond"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);

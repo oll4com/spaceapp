@@ -14,6 +14,8 @@ const NAMES: Record<UiLanguage, string> = { en: "English", el: "Greek" };
 /** Technical bound: the translations kept in memory (about 2 MB); a text dropped from them is only asked again. */
 const CACHED = 5_000;
 
+// Free pools before Codex: stable 29-30/11, all 139 failed card translations were Gemini, groq and Codex out of room.
+const INCEPTION = { path: "/pools/inception/v1", model: "mercury-3" };
 /**
  * Operator 1/11 23:09 BKK «needs you να ειναι στην γλώσσα που εχω ορισει … και επεξηγηματικα»: agents, copilots and Space write cards in English,
  * so a card's text is translated once when it is raised through Space Gateway (the API's own key): the free pools first, then the cheapest Codex
@@ -36,7 +38,7 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
         + "Keep ids (pane:…, qm:207, mailrev:…, clipboard:…), URLs, e-mail addresses, file paths, commands, code, numbers, hashes, product and people's names, "
         + "and a mail's subject or a list's name in quotes exactly as they are. Translate labels such as \"Template:\" or \"Sender:\". "
         + "Keep line breaks, bullets and numbering. Answer with only a JSON object with the same keys.";
-      const { content } = await askGateway({ root, headers, pools: [...FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
+      const { content } = await askGateway({ root, headers, pools: [...FREE_POOLS, INCEPTION, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
         body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] } });
       const text = typeof content === "string" ? content.replace(/^```(?:json)?\s*|\s*```$/g, "") : "";
       // A reply with words around its object is still that object.
@@ -58,7 +60,9 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
     const asked = Object.fromEntries(places.map((place, key) => [String(key), texts[place]!]));
     const answer = await ask(asked);
     // A number or yes/no kept as written is its text; a key the model left out is asked once more alone, so one value never throws the card away.
-    const value = (key: string) => typeof answer[key] === "string" ? answer[key] : typeof answer[key] === "number" || typeof answer[key] === "boolean" ? String(answer[key]) : null;
+    // Into Greek, a value still in English prose is left out too, never cached (stable 23/11, card 0cbcf2e5: body and checks came back English).
+    const value = (key: string) => typeof answer[key] === "string" ? (language === "el" && readsEnglish(answer[key]) ? null : answer[key])
+      : typeof answer[key] === "number" || typeof answer[key] === "boolean" ? String(answer[key]) : null;
     const missing = Object.keys(asked).filter((key) => value(key) === null);
     if (missing.length) Object.assign(answer, await ask(Object.fromEntries(missing.map((key) => [key, asked[key]!]))));
     const still = missing.filter((key) => value(key) === null);
@@ -91,6 +95,19 @@ export function foreignLanguage(text: string): boolean {
   if (latin <= greek) return false;
   const words = plain.toLowerCase().match(/\p{Script=Latin}+/gu) ?? [];
   return words.length >= 3 && words.filter((word) => ENGLISH_WORDS.has(word)).length < words.length * 0.1;
+}
+
+/**
+ * Whether a text still reads as English prose: more Latin than Greek letters and 3+ common English words, at least 1 in 5 of its Latin words
+ * (English prose runs about 1 in 3). Quoted text (a subject, a list's name) is kept as written, so it counts for nothing.
+ * shortcut: a word list, not a language detector; upgrade to the model's own verdict if real cards are misjudged.
+ */
+export function readsEnglish(text: string): boolean {
+  const plain = text.replace(/https?:\/\/\S+|\S+@\S+|\b[a-z_]+:[\w-]{4,}|"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`/gi, " ");
+  if ((plain.match(/\p{Script=Latin}/gu)?.length ?? 0) <= (plain.match(/\p{Script=Greek}/gu)?.length ?? 0)) return false;
+  const words = plain.toLowerCase().match(/\p{Script=Latin}+/gu) ?? [];
+  const common = words.filter((word) => ENGLISH_WORDS.has(word)).length;
+  return common >= 3 && common >= words.length * 0.2;
 }
 
 /** Into Greek, a card with any Latin word (Nous writes Greek already); into English, one with a text in a third language. */

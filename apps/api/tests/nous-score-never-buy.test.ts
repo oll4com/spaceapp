@@ -18,3 +18,14 @@ describe("a decision declined by the Never-buy rule", () => {
     expect(declined(ask("nous_decision:op000001", "Olla: να στείλω τις λίστες CSV στον αγοραστή;", "Ναι", "Όχι"))).toBe(1);
   });
 });
+
+// 29/11 17:07Z (e32de309): the inline "Not now" button sent DECLINE while the operator meant «για αύριο»; that stored row is no decline.
+it("leaves out the stored 'Not now' click of 29/11, keeps any other decline", () => {
+  const at = { createdAt: "2026-11-29T17:06:00.000Z", answeredAt: "2026-11-29T17:07:00.000Z" };
+  const ask = (id: string) => nousDecisionSchema.parse({ id, ownerUserId: "user:operator", category: "DESTRUCTIVE", title: "Πιστωτικά ERP;", body: "", options: [],
+    recommendation: "Ναι", refs: {}, action: null, status: "DECLINED", answer: null, outcome: null, ...at });
+  const declined = (id: string) => nousScoreErrors({ now: Date.parse("2026-11-29T18:00:00.000Z"), timeZone: "UTC", facts: [], decisions: [ask(id)], lessons: [] })
+    .reduce((sum, day) => sum + day.declined + day.predictionMisses, 0);
+  expect(declined("nous_decision:e32de309ebb34f88851de5e3")).toBe(0);
+  expect(declined("nous_decision:e32de309ffffffffffffffff")).toBe(1);
+});

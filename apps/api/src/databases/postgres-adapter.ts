@@ -31,8 +31,8 @@ function escapeIdentifier(identifier: string): string {
 function escapeLiteral(literal: unknown): string {
   if (literal === null || literal === undefined) return "NULL";
   if (typeof literal === "number" || typeof literal === "boolean") return String(literal);
-  if (typeof literal === "object") return `'${JSON.stringify(literal).replace(/'/g, "''")}'`;
-  return `'${String(literal).replace(/'/g, "''")}'`;
+  // pg.escapeLiteral switches to E'' with doubled backslashes, safe when standard_conforming_strings is off.
+  return pg.escapeLiteral(typeof literal === "object" ? JSON.stringify(literal) : String(literal));
 }
 
 export interface PostgresConnectionConfig {
@@ -619,10 +619,8 @@ export class PostgresAdapter implements DatabaseAdapter {
         this.activeQueries.set(sessionId, { client, pid });
       }
 
-      // If read-only connection, enforce transaction read only
-      if (this.isReadOnly) {
-        await client.query("SET TRANSACTION READ ONLY");
-      }
+      // SET TRANSACTION outside BEGIN is a no-op; the session default holds for every autocommit statement.
+      if (this.isReadOnly) await client.query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
 
       // Set statement timeout (30 seconds)
       await client.query("SET statement_timeout = 30000");

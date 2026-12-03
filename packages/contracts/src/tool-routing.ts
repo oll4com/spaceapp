@@ -53,6 +53,7 @@ export const spaceToolPolicies: readonly ToolRoutingPolicyV1[] = [
   { toolId: "mcp:devtools", category: "NATIVE_PREFERRED", capability: "browser" },
   { toolId: "mcp:playwright", category: "NATIVE_PREFERRED", capability: "browser" },
   { toolId: "mcp:scrapling", category: "NATIVE_PREFERRED", capability: "web" },
+  { toolId: "mcp:sharp-search", category: "NATIVE_PREFERRED", capability: "web" },
   { toolId: "mcp:space_summary_tools", category: "OPERATOR_OPT_IN", capability: "summary" },
   { toolId: "mcp:space_capturelab", category: "NATIVE_PREFERRED", capability: "capture" },
   { toolId: "mcp:context7", category: "EXTERNAL_SERVICE" },

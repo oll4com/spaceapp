@@ -4,7 +4,7 @@ import { InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@s
 import { SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import { createNousRequests, deriveNousRequests } from "../src/nous/requests.js";
-import { checkableEvidence, createNousRequestDone, createReleaseShipped, uiProofMissing, unfinishedLine, requestDoneReceiptKey, dispatchedAnswerOnly, priorityPanesOf, quietRequestsOf } from "../src/nous/request-done.js";
+import { boxImageProofMissing, reportedTickets, checkableEvidence, createNousRequestDone, createReleaseShipped, uiProofMissing, unfinishedLine, requestDoneReceiptKey, dispatchedAnswerOnly, priorityPanesOf, quietRequestsOf } from "../src/nous/request-done.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 import { nousSubagentTools } from "../src/nous/subagents.js";
 import { itemActed } from "../src/nous/turn-items.js";
@@ -23,7 +23,7 @@ const ctx = { owner, turnId: "turn:operator001", callId: "call:done0001", traceI
 const args = { plan: "clipboard:done0001", request: "Πρόσθεσε Done στο Nous", summary: "Προστέθηκε η καρτέλα Done με επιβεβαίωση.", where: "dev" as const, verified: "Read the Done tab /nous/done on dev: the record shows", tickets: ["q-20261029-060000-abcd"] };
 
 const PROMOTE_TICKET = "q-20261030-203351-eb04";
-function fixture(quiet = false, evidence: { pane?: (since: string) => string | null; ticket?: (id: string) => boolean; statuses?: Record<string, NousRequestStatus>; open?: (paneId: string) => boolean | null; derived?: boolean; sessions?: Record<string, string>; reports?: Record<string, { at: string; status: string }> } = {}) {
+function fixture(quiet = false, evidence: { pane?: (since: string) => string | null; ticket?: (id: string) => boolean; statuses?: Record<string, NousRequestStatus>; open?: (paneId: string) => boolean | null; derived?: boolean; sessions?: Record<string, string>; reports?: Record<string, { at: string; status: string }>; paneTickets?: Record<string, Array<{ at: string; ticket: string }>> } = {}) {
   const notes = new InMemoryNousRepository();
   const repository = new InMemorySpaceNotificationsRepository(() => "2026-10-29T12:00:00.000Z", true);
   const push = { send: vi.fn(async () => "SENT" as const) };
@@ -41,6 +41,7 @@ function fixture(quiet = false, evidence: { pane?: (since: string) => string | n
     ticketSummary: async (id) => id === PROMOTE_TICKET ? "Promote dev a6a234ec0d to stable" : "Nous: a Done tab beside Needs you",
     paneFinished: async (_who, _pane, since) => evidence.pane?.(since) ?? null, paneOpen: async (paneId) => evidence.open?.(paneId) ?? true,
     paneLastReport: async (_who, paneId) => evidence.reports?.[paneId] ?? null,
+    ...(evidence.paneTickets ? { paneTickets: async (_who: string, paneId: string, since: string) => (evidence.paneTickets![paneId] ?? []).filter((report) => report.at >= since).map((report) => report.ticket) } : {}),
     sessionPane: async (paneId) => evidence.sessions?.[paneId.replace(/^pane:/, "cli_session:")] ?? null, ticketOnStable: async (id) => evidence.ticket?.(id) ?? false, releaseShipped: createReleaseShipped(notes),
     requestStatus: async (who, ids) => requests ? requests.statuses(who, ids) : new Map(ids.flatMap((id) => evidence.statuses?.[id] ? [[id, evidence.statuses[id]!] as const] : [])) });
   const tools = createNousTools({ requestDone: done, requests, clipboard: { save: async () => plan },
@@ -111,10 +112,14 @@ describe("Nous Done", () => {
     const other = { ...ctx, turnId: "turn:operator002", turn: { ...ctx.turn, operatorMessage: { ...ctx.turn.operatorMessage, id: "nous_msg:operator002" } } };
     const again = await f.tools.execute("space_request_done", noPlan, other);
     expect(again).toMatchObject({ ok: false, refused: true, display: "Already in Done", result: expect.stringContaining(first!.id) });
+    // Open requests 30/11 (81dbd065): the twin's message gets a receipt, so it reads Done instead of Not done forever; a retry says already in Done.
+    expect((await f.notes.listNotes(owner)).find((note) => note.key === requestDoneReceiptKey("nous_msg:operator002"))?.text).toMatch(/^closed \S+ with no alert: /);
+    expect(await f.tools.execute("space_request_done", noPlan, other)).toMatchObject({ ok: true, display: "This request is already in Done" });
+    const fresh = (id: string) => ({ ...ctx, turnId: `turn:${id}`, turn: { ...ctx.turn, operatorMessage: { ...ctx.turn.operatorMessage, id: `nous_msg:${id}` } } });
     const { tickets: _tickets, ...noTicket } = noPlan;
-    expect(await f.tools.execute("space_request_done", { ...noTicket, request: "Done tab", summary: "Η καρτέλα Done προστέθηκε με επιβεβαίωση στο Nous." }, other)).toMatchObject({ refused: true });
-    expect(await f.tools.execute("space_request_done", { ...noTicket, summary: "Something else entirely", tickets: args.tickets }, other)).toMatchObject({ refused: true });
-    expect(await f.tools.execute("space_request_done", { ...noTicket, summary: "Something else entirely" }, other)).toMatchObject({ ok: true, display: "Recorded the completed request in Done" });
+    expect(await f.tools.execute("space_request_done", { ...noTicket, request: "Done tab", summary: "Η καρτέλα Done προστέθηκε με επιβεβαίωση στο Nous." }, fresh("operator013"))).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_request_done", { ...noTicket, summary: "Something else entirely", tickets: args.tickets }, fresh("operator014"))).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_request_done", { ...noTicket, summary: "Something else entirely" }, fresh("operator015"))).toMatchObject({ ok: true, display: "Recorded the completed request in Done" });
     // An inbox turn completing a no-code request can carry the original request id across retries in later turns.
     await f.tools.execute("space_request_done", { ...noPlan, id: "nous_msg:operator001" }, { ...ctx, turnId: "turn:inbox", turn: { reason: "INBOX", operatorMessage: null } });
     expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toHaveLength(2);
@@ -250,6 +255,16 @@ describe("Nous Done", () => {
       expect(await f.done.openList(owner)).toEqual([]);
     });
 
+    // 1/12 (stable, 3× "Cannot read properties of undefined (reading 'has')"): service.ts names the model's raw requests before validation.
+    it("leaves a raw request with no summary unnamed instead of throwing, and still names the others", async () => {
+      const f = fixture();
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator", outcome: "PENDING" }] }, turnCtx);
+      const raw = [{ outcome: "PENDING" }, { summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING" }] as Array<{ summary: string; id?: string }>;
+      const named = await f.done.named(owner, raw, [m1]);
+      expect(named[0]).toBe(raw[0]);
+      expect(named[1]).toMatchObject({ id: m1 });
+    });
+
     // 20/11 sixth pass (16/11 1a3e96a0 → 66ac312a): a second complaint while the first correction's work runs names it in repeats.
     it("marks a request a correction opened, and holds a later correction without repeats once while it is open", async () => {
       const f = fixture();
@@ -295,15 +310,64 @@ describe("Nous Done", () => {
         expect.stringMatching(/^Request "Ship the plan for the dock" \(nous_msg:open00000001\) looks finished: plan clipboard:done0001 is 100% \(completed\); record it with space_request_done/)]);
       await f.done.tick(owner);
       expect(lines(f)).toHaveLength(3);
-      // Six quiet hours later: one line for all four, once that day, again the next day.
+      // Seven quiet hours later the three finished ones, still without Done, come back as finished; the fourth gets the day's one quiet line.
       f.clock.now += 7 * 3_600_000;
       await f.done.tick(owner);
       await f.done.tick(owner);
-      expect(lines(f).slice(3)).toEqual([["request-open:daily", expect.stringMatching(/^4 open requests of the operator's had nothing new for 6 hours .+space_open_requests/)]]);
+      expect(lines(f).slice(3).map(([key, line]) => key === "request-open:daily" ? line : "finished again")).toEqual(["finished again", "finished again", "finished again",
+        expect.stringMatching(/^1 open request of the operator's had nothing new for 6 hours .+space_open_requests/)]);
       f.clock.now += 24 * 3_600_000;
       await f.done.tick(owner);
-      expect(lines(f)).toHaveLength(5);
+      expect(lines(f)).toHaveLength(11);
       expect((await f.tools.execute("space_open_requests", {}, turnCtx)).result).toContain("Answer the accountant");
+    });
+
+    it("Response time 30/11 (nous_msg:912d62ca, ticket on stable 19:05Z, Done 03:09Z): a handled looks-finished line comes back hourly until a Done, act or report", async () => {
+      const f = fixture(false, { ticket: () => true });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep by its pane", outcome: "PENDING", id: m2, tickets: ["q-20261129-185506-011f"] }] }, turnCtx);
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(1);
+      f.clock.now += 59 * 60_000;
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(1);
+      f.clock.now += 60_000;
+      await f.done.tick(owner);
+      expect(lines(f)[1]?.[1]).toMatch(/looks finished: ticket q-20261129-185506-011f is live on stable; still open with no Done, step or report since you handled this at 12:30 UTC; record it/);
+      // Kept PENDING with what it waits on: that report is Nous's answer, so the line stays spent.
+      f.clock.now += 60_000;
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep by its pane: the operator checks the list", outcome: "PENDING", id: m2, pane: "pane:bob0000001" }] }, turnCtx);
+      f.clock.now += 2 * 3_600_000;
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(2);
+    });
+
+    it("1/12 (Teleport 0bfce178 pushed hourly): a PENDING report in the turn that carried the line keeps it spent, though the line ends after it", async () => {
+      const f = fixture(false, { ticket: () => true });
+      const ends: Array<() => Promise<void>> = [];
+      f.notice.mockImplementation(async (_owner: string, _key: string, _line: string, onDone?: () => Promise<void>) => { if (onDone) ends.push(onDone); });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep by its pane", outcome: "PENDING", id: m2, tickets: ["q-20261129-185506-011f"] }] }, turnCtx);
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(1);
+      f.clock.now += 20 * 60_000;
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep: waits on the operator's phone test", outcome: "PENDING", id: m2, pane: "pane:bob0000001" }] }, turnCtx);
+      f.clock.now += 10_000;
+      for (const end of ends.splice(0)) await end();
+      f.clock.now += 2 * 3_600_000;
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(1);
+    });
+
+    it("30/11: a line handled before evidenceAt existed comes back an hour after the request's report", async () => {
+      const f = fixture(false, { ticket: () => true });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Simple mode on the boxes", outcome: "PENDING", id: m2, tickets: ["q-20261129-054001-ed06"] }] }, turnCtx);
+      await f.done.tick(owner);
+      const note = (await f.notes.listNotes(owner)).find((item) => item.key.startsWith("request-done:open:"))!;
+      const { evidenceAt, ...legacy } = JSON.parse(note.text);
+      expect(evidenceAt).toBeDefined();
+      await f.notes.setNote(owner, note.key, JSON.stringify(legacy));
+      f.clock.now += 3_600_000;
+      await f.done.tick(owner);
+      expect(lines(f)[1]?.[1]).toMatch(/still open with no Done, step or report since 12:30 UTC; record it/);
     });
 
     it("15/11 (plan OH_RK32of0w4, slow Dones): a pane's done on dev comes back when its ticket, bound or named in the report, reaches stable", async () => {
@@ -324,6 +388,29 @@ describe("Nous Done", () => {
       expect(await evidence("Ship the plan for the dock")).toMatch(/^pane:bob0000001 reported done/);
     });
 
+    it("Response time 30/11: a ticket the pane reported since the send is bound, so its first stable promote says the request looks finished", async () => {
+      const live = new Set<string>();
+      const f = fixture(false, { ticket: (id) => live.has(id), paneTickets: { "pane:bob0000001": [
+        { at: "2026-10-29T12:10:00.000Z", ticket: "q-20261029-110000-0001" }, { at: "2026-10-29T12:40:00.000Z", ticket: "q-20261029-122000-beef" }] } });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Bob fixes the pane board", outcome: "PENDING", pane: "pane:bob0000001", id: m2 },
+        { summary: "Ship the plan for the board", outcome: "PENDING", pane: "pane:bob0000001", plan: args.plan }] }, turnCtx);
+      await f.done.tick(owner);
+      const bound = await f.done.openList(owner);
+      // Only the ticket reported after the request reached the pane, and never on a plan's request.
+      expect(bound.find((entry) => entry.summary === "Bob fixes the pane board")?.tickets).toEqual(["q-20261029-122000-beef"]);
+      expect(bound.find((entry) => entry.summary === "Ship the plan for the board")?.tickets).toBeUndefined();
+      expect(lines(f)).toHaveLength(0);
+      live.add("q-20261029-122000-beef");
+      f.clock.now += 60_000;
+      await f.done.tick(owner);
+      expect(lines(f)).toHaveLength(1);
+      expect(lines(f)[0]?.[1]).toMatch(/looks finished: ticket q-20261029-122000-beef is live on stable/);
+      // The pane's --ticket and the q-… its text names, only from reports since the send.
+      expect(reportedTickets([{ at: "2026-10-29T12:40:00.000Z", ticket: "q-20261029-124000-aaaa", summary: "submitted", body: "also q-20261029-124100-bbbb" },
+        { at: "2026-10-29T12:41:00.000Z", ticket: null, summary: "fix on dev q-20261029-124200-cccc" }, { at: "2026-10-29T11:00:00.000Z", ticket: "q-20261029-110000-dddd", summary: "old" }], "2026-10-29T12:30:00.000Z"))
+        .toEqual(["q-20261029-124000-aaaa", "q-20261029-124100-bbbb", "q-20261029-124200-cccc"]);
+    });
+
     it("W47 step 2: a request waiting on an app release looks finished once the operator writes from that release or newer", async () => {
       const f = fixture();
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "The tablet gets the Nous app 0.5.0", outcome: "PENDING", id: m2, release: "NOUS_ANDROID 0.5.0" }] }, turnCtx);
@@ -340,6 +427,15 @@ describe("Nous Done", () => {
       await f.done.tick(owner);
       expect(lines(f).map(([, line]) => line)).toEqual([expect.stringContaining(`"The tablet gets the Nous app 0.5.0" (${m2}) looks finished: ${said}`)]);
       expect((await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Nous on the tablet", outcome: "PENDING", id: m2, release: "NOUS 0.5" }] }, turnCtx)).ok).toBe(false);
+      // B2 (plan clipboard:ctLH0WLP19Wf, 30/11 4e9fee56 pushed 3 times): after an API restart the check finds a newer message from the same
+      // release; that is the evidence Nous handled, not a new line. A newer release is new.
+      const later = (version: string) => createNousRequestDone({ notes: f.notes, notifications: f.notifications, plan: async () => null, notice: f.notice, now: () => f.clock.now,
+        requestStatus: async () => new Map(), releaseShipped: async () => `the operator wrote from NOUS_ANDROID ${version} at 2026-10-29 13:05 UTC (nous_msg:later000000000000000001)` });
+      f.clock.now += 10 * 60_000;
+      await later("0.5.1").tick(owner);
+      expect(lines(f)).toHaveLength(1);
+      await later("0.5.2").tick(owner);
+      expect(lines(f)).toHaveLength(2);
     });
 
     it("20/11: an outcome with a release, a pane and tickets is kept in the turn's strict facts (34 turn rows lost 16-19/11)", () => {
@@ -422,6 +518,20 @@ describe("Nous Done", () => {
       expect(itemActed(item, [followup])).toBe(false);
       expect(itemActed({ ...item, finished: undefined }, [followup])).toBe(true);
       expect(itemActed(item, [{ name: "space_request_done", ok: true, subjects: [], args: { id: m2 } }])).toBe(true);
+    });
+
+    it("29/11 (nous_msg:16412ee3, alarms kept PENDING for \"a new APK\" with no pane for 3 h): a finished request's PENDING moves it only naming its pane or tickets", () => {
+      const item = { key: "k", kind: "REQUEST" as const, line: "", messageId: m2, plan: "clipboard:oqnxOPjB5ppG", finished: true };
+      const outcome = (...requests: Array<Record<string, unknown>>) => ({ name: "space_nous_outcome", ok: true, subjects: [], args: { requests } });
+      const apk = { plan: "clipboard:oqnxOPjB5ppG", outcome: "PENDING", summary: "Needs the stable promote and a new Nous Cloud APK" };
+      expect(itemActed(item, [outcome(apk)])).toBe(false);
+      expect(itemActed({ ...item, finished: undefined }, [outcome(apk)])).toBe(true);
+      expect(itemActed(item, [outcome({ ...apk, pane: "pane:cody0000001" })])).toBe(true);
+      expect(itemActed(item, [outcome({ ...apk, tickets: ["q-20261129-062757-bc28"] })])).toBe(true);
+      expect(itemActed(item, [outcome({ ...apk, outcome: "DROPPED" })])).toBe(true);
+      // Another request's PENDING beside this one's Done does not hold it; a dispatch naming it moves it.
+      expect(itemActed(item, [outcome({ id: m2, outcome: "SELF", summary: "Done" }, { id: "nous_msg:other0000001", outcome: "PENDING", summary: "x" })])).toBe(true);
+      expect(itemActed(item, [outcome(apk), { name: "space_send_to_pane", ok: true, subjects: [], args: { text: `Build the Nous Cloud APK for ${m2}` } }])).toBe(true);
     });
 
     it("15/11 (nous_msg:fd6f134c bound to pane:3Ql8m-8SktBT, Andy's session): a session id given as a pane binds its real pane, and an old such binding moves there without \"lost its pane\"", async () => {
@@ -764,6 +874,61 @@ describe("Nous Done", () => {
       expect((await call({ close: [{ messageId: a.id, outcome: "SELF", note: "Το Vault ανοίγει.", done: true, where: "stable", verified: "Opened http://127.0.0.1:4911/vault and read an item" }] })).result).toMatch(/^Closed 1, 1 recorded in Done\./);
       expect(await status(a.id)).toBe("DONE");
     });
+
+    it("reopen of a message that reads Done quotes its Done record and reopens only with a note naming it (Daily Nous errors 28/11 nous_msg:e1cf06a2, 230fce7c)", async () => {
+      const f = fixture(false, { derived: true });
+      await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
+      await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
+      const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Κάνε ένα συνολικό πλάνο για Civo, E2B και Azure" });
+      const at = new Date(Date.now() + 1_000).toISOString();
+      await f.notes.addMessage({ ownerUserId: owner, turnId: "nous_turn:plan0001", kind: "ANSWER", status: "DONE", content: "ok", meta: { reason: "OPERATOR", startedAt: asked.createdAt, replyTo: [asked.id] } });
+      await f.notes.addTurnFacts({ turnId: "nous_turn:plan0001", ownerUserId: owner, reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, startedAt: at, endedAt: at,
+        outcomes: [{ summary: "Infra plan", outcome: "PENDING", messageIds: [asked.id] }], model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
+      const requests = createNousRequests({ repository: f.notes, notifications: f.notifications, plan: async () => null });
+      const status = async () => (await requests.page(owner, { limit: 50 })).requests.find((row) => row.messageId === asked.id)?.status;
+      const call = (args: Record<string, unknown>) => f.tools.execute("space_open_requests", args, ctx);
+      await f.done.run(owner, { request: "Συνολικό πλάνο Civo, E2B, Azure", summary: "Γράφτηκε το συνολικό πλάνο.", where: "no code", id: asked.id,
+        verified: "Agent File artifact:GkyfzmToG6lw read back, 9 KB" });
+      expect(await status()).toBe("DONE");
+      const [record] = await f.notifications.list(owner, notificationListQuerySchema.parse({ status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }));
+      f.clock.now += 60_000;
+      const refused = await call({ reopen: { messageId: asked.id, note: "Το πλάνο δεν παραδόθηκε ποτέ" } });
+      // Daily Nous errors 30/11 08:43Z: a gate, so a free hold (refused), not a failed tool.
+      expect(refused).toMatchObject({ ok: false, refused: true, display: "Not reopened: it reads Done" });
+      expect(refused.result).toContain(`${asked.id} reads Done: ${record!.id}`);
+      expect(refused.result).toContain("artifact:GkyfzmToG6lw");
+      expect(await status()).toBe("DONE");
+      expect(await call({ reopen: { messageId: asked.id, note: `${record!.id} missed the B2 disk and the German server` } })).toMatchObject({ ok: true });
+      expect(["IN_PROGRESS", "NOT_DONE"]).toContain(await status());
+    });
+
+    it("plan g4ym6_9tFv5J: the operator's Inbox follow-up reopens a Done request without the hold, and its next Done is a new record", async () => {
+      const f = fixture(false, { derived: true });
+      await f.notes.setNote(owner, "request-done:open-backfill", "2026-10-28T00:00:00.000Z");
+      await f.notes.setNote(owner, "request-done:open-cleanup", "2026-10-28T00:00:00.000Z");
+      const asked = await f.notes.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Φτιάξε το Inbox thread" });
+      const at = new Date(Date.now() + 1_000).toISOString();
+      await f.notes.addMessage({ ownerUserId: owner, turnId: "nous_turn:fu000001", kind: "ANSWER", status: "DONE", content: "ok", meta: { reason: "OPERATOR", startedAt: asked.createdAt, replyTo: [asked.id] } });
+      await f.notes.addTurnFacts({ turnId: "nous_turn:fu000001", ownerUserId: owner, reason: "OPERATOR", status: "DONE", tools: {}, planPoints: 0, startedAt: at, endedAt: at,
+        outcomes: [{ summary: "Inbox thread", outcome: "PENDING", messageIds: [asked.id] }], model: null, effort: null, costUsd: null, tokens: null, goalId: null, error: null });
+      const done = { request: "Inbox thread", summary: "Το Inbox thread δείχνει το Done.", where: "dev" as const, id: asked.id, verified: "Read /nous/inbox on dev: the thread shows the Done" };
+      await f.done.run(owner, done);
+      const [record] = await f.notifications.list(owner, notificationListQuerySchema.parse({ status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }));
+      f.clock.now += 60_000;
+
+      expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: and the phone too")).toMatchObject({ ok: false, held: true });
+      expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: and the phone too", { operator: true })).toMatchObject({ ok: true });
+      expect(await f.done.reopen(owner, asked.id, "Operator follow-up in the Inbox: again", { operator: true })).toMatchObject({ ok: false, line: expect.stringContaining("already open") });
+      // The Inbox route acknowledges the Done he wrote under; the request's next Done is raised as a new record, never "already in Done".
+      await f.notifications.setStatus(owner, record!.id, "ACKED", undefined, "followed up in the inbox");
+      f.clock.now += 60_000;
+      const again = await f.done.run(owner, { ...done, summary: "Το Inbox thread και το κινητό δείχνουν το follow-up." });
+      expect(again).toMatchObject({ ok: true });
+      expect(again.display).not.toBe("This request is already in Done");
+      const records = await f.notifications.list(owner, notificationListQuerySchema.parse({ status: "ALL", source: "NOUS", kind: "REQUEST_DONE" }));
+      expect(records).toHaveLength(2);
+      expect(records.find((item) => item.id !== record!.id)).toMatchObject({ status: "OPEN", dedupeKey: `nous:done:${asked.id}` });
+    });
   });
 });
 
@@ -784,8 +949,10 @@ describe("Done never carries what waits on the operator (operator 13/11 14:39 BK
     summary: "Ολοκληρώθηκε η μελέτη. Οι αποφάσεις Α–ΣΤ που είναι δικές σου βρίσκονται στην §7 του αρχείου." };
   it("refuses the Done record, keeps the plan open waiting on the operator and has Nous ask them on a card instead", async () => {
     const { notifications } = fixture();
-    let plan = { id: bob.plan, source: "PLAN", title: "Light CLI types", text: "Light CLI types", progressPercentage: 100, executionStatus: "COMPLETED", isCompleted: true,
-      steps: [], waitsOn: null, roomId: "room:bob00001", paneId: null } as unknown as ClipboardItem;
+    // The plan's text says what it is about: since 30/11 (8da0264c40, 1a1c4fa22c) Space raises its own card only when it can say why the plan waits.
+    let plan = { id: bob.plan, source: "PLAN", title: "Light CLI types", text: "Light CLI types\nStudy which CLI types can run light; §7 of the report lists the decisions.", progressPercentage: 100, executionStatus: "COMPLETED", isCompleted: true,
+      steps: [{ id: "step-1", order: 1, title: "Study the CLI types", status: "IN_PROGRESS", notes: "§7 lists the decisions" }], waitsOn: null, roomId: "room:bob00001",
+      paneId: "pane:bob00001" } as unknown as ClipboardItem;
     const planNeedsYou = createPlanNeedsYou({ notifications, plans: async () => [plan], decisions: async () => [] });
     const done = createNousRequestDone({ notes: new InMemoryNousRepository(), notifications, plan: async (_who, id) => id === plan.id ? plan : null, notice: async () => undefined,
       // The wiring's hold, in memory: open under 100 % with the wait, then the plan's Needs you sync.
@@ -835,6 +1002,27 @@ describe("close proof guard", () => {
     expect(await f.done.openList(owner)).toHaveLength(2);
     expect((await f.tools.execute("space_open_requests", { close: [{ key: "1".repeat(24), outcome: "DROPPED", note: drop }] }, ctx)).result).toMatch(/^Closed 1\./);
     expect(await f.done.openList(owner)).toHaveLength(1);
+  });
+});
+
+describe("A Nous Cloud feature with server routes needs the live box image (Daily Nous errors 30/11)", () => {
+  it("knows box work and its proof", () => {
+    expect(boxImageProofMissing("Character save on Nous Cloud: new /api/characters route", "q-20261130-120000-abcd live on stable, emulator saves")).toBe(true);
+    expect(boxImageProofMissing("APK photo edit needs the server endpoint", "Proved on the APK emulator against stable")).toBe(true);
+    expect(boxImageProofMissing("Character save on Nous Cloud: new /api/characters route", "rollout.line: target fast.12, 3/3 boxes on it; POST /api/characters 200")).toBe(false);
+    expect(boxImageProofMissing("Box photo edit route", "The operator's box sandbox.version 71522a99ee carries the route; edit returns 200")).toBe(false);
+    // No server route, or not box work: the guard says nothing.
+    expect(boxImageProofMissing("Nous Cloud APK: alarm rings when the app is closed", "emulator: the alarm rang offline")).toBe(false);
+    expect(boxImageProofMissing("New /api/requests route for the Requests tab", "q-20261130-120000-abcd live on stable")).toBe(false);
+  });
+
+  it("refuses the Done and records nothing; the same Done with box proof is recorded", async () => {
+    const f = fixture();
+    const box = { ...args, plan: undefined, id: "nous_msg:box000000001", where: "stable" as const, request: "Character save fails on the operator's Nous Cloud box",
+      summary: "Added the /api/characters server route and the save works.", verified: "q-20261130-120000-abcd live on stable; the APK emulator saved a character" };
+    expect(await f.done.run(owner, box)).toMatchObject({ ok: false, refused: true, display: "Done needs the box image", result: expect.stringContaining("rollout.line") });
+    expect(await f.notifications.list(owner, { status: "ALL", limit: 50 })).toEqual([]);
+    expect(await f.done.run(owner, { ...box, verified: "rollout.line: 3/3 boxes on fast.12 (q-20261130-120000-abcd); the box saved a character" })).toMatchObject({ ok: true });
   });
 });
 

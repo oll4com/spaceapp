@@ -263,13 +263,21 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
     const released = await releasableBrowsers(rows, { store: deps.store, usedAt: deps.usedAt, scheduled: await scheduledPanes(deps.store), release: deps.release, driver: driverPaneId });
     for (const browser of released) await close(browser, BROWSER_RELEASED_ACTION, { stop: true, pane: true });
   };
+  /** A copilot's run ended at `since`: its own browser stops (the pane stays) when neither its agent nor the operator used it since, nothing keeps it and no form holds typed text. */
+  const releaseOwn = async (paneId: string, since: number, why: string) => {
+    if (!deps.release) return;
+    const row = (await deps.census()).sessions.find((entry) => entry.paneId === paneId && entry.paneClosed === false);
+    if (!row || browserKeptFor({ ...row, agent: null }, await scheduledPanes(deps.store))) return;
+    if (Math.max(at(row.agent?.drivenAt), deps.usedAt(paneId) ?? 0) >= since || await deps.release.typedForm(paneId).catch(() => true)) return;
+    await close({ paneId, roomId: row.roomId, title: nameOf(row), idleSince: new Date(since).toISOString(), why }, BROWSER_RELEASED_ACTION, { stop: true, pane: false });
+  };
   // One pass at a time: a slow Browser Host never stacks passes.
   let trimming: Promise<void> | null = null;
   const trimTimer = setInterval(() => { trimming ??= trim().catch((error: unknown) => deps.warn(error)).finally(() => { trimming = null; }); }, BROWSER_TAB_TRIM_MS);
   trimTimer.unref();
   const timer = setInterval(() => void sweep().catch((error: unknown) => deps.warn(error)), BROWSER_REAP_MS);
   timer.unref();
-  return { sweep, trim, releaseFor, stop: () => { clearInterval(timer); clearInterval(trimTimer); } };
+  return { sweep, trim, releaseFor, releaseOwn, stop: () => { clearInterval(timer); clearInterval(trimTimer); } };
 }
 
 /** Manager calls that are the operator using the pane (input, navigation, tabs, control, a start); resizes and reads are not. */

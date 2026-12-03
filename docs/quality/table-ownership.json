@@ -68,7 +68,7 @@
     },
     {
       "domain": "workspace",
-      "pattern": "^(rooms$|panes$|room_|pane_|clipboard_items$|task_items$|task_runs$|appointments$|owner_signatures$|saved_signatures$|signature_requests$|task_title_|events$|activity_log|outbox_events$|event_relay|artifacts$)"
+      "pattern": "^(rooms$|panes$|room_|pane_|clipboard_items$|task_items$|task_runs$|appointments$|alarms$|owner_signatures$|saved_signatures$|signature_requests$|task_title_|events$|activity_log|outbox_events$|event_relay|artifacts$)"
     },
     {
       "domain": "operations",

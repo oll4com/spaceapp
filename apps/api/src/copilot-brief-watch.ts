@@ -41,8 +41,9 @@ export const briefsWaitingText = (waiting: Pick<BriefsWaiting, "count" | "since"
   `${waiting.count} brief${waiting.count === 1 ? "" : "s"} waiting since ${waiting.since.slice(11, 16)} UTC${waiting.held ? ` (${waiting.held})` : ""}`;
 
 /** Idle at its prompt: the CLI's own turn is over (an empty prompt, one Space reads as a draft, or a usage limit). */
+export const EMPTY_PROMPT_WHY = "its prompt is empty, yet the kickoff did not start the work";
 export function idleWhy(observed: RoomPaneObservation): string | null {
-  if (atEmptyPrompt(observed)) return "its prompt is empty, yet the kickoff did not start the work";
+  if (atEmptyPrompt(observed)) return EMPTY_PROMPT_WHY;
   if (observed.state !== "IDLE") return null;
   return observed.usageLimited ? "its CLI is at a usage limit" : "its prompt holds text Space reads as a draft, so the kickoff waits";
 }

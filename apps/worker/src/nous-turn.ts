@@ -51,8 +51,15 @@ export const NOUS_ANSWERED_EXIT_MS = 15_000;
  * Daily Nous errors 23/11 (07:29-07:49Z TIMEOUT, nous_turn:2ea87f2c, 0 tools, no tokens): CLI requests stopped reaching Space Gateway
  * and the turn waited 20 minutes for its first reply. A streamed Claude turn with no reply started (message_start) by then fails as
  * unavailable, which the route failover takes to the next route. Tool runs come after the first reply, so they never meet it.
+ * 2 min, not 5 (28/11): Nous's slowest first token in 14 days of Gateway logs was 18 s (54,723 requests), and each stop cost 5 minutes.
  */
-export const NOUS_FIRST_REPLY_MS = 5 * 60_000;
+export const NOUS_FIRST_REPLY_MS = 2 * 60_000;
+/**
+ * Daily Nous errors 28/11 (01:56-02:16Z and 02:00-02:20Z TIMEOUTs, nous_turn:f1b2e3e2 / 11ea7767): after Claude's silence stop the turn failed over
+ * to cli:codex, whose one request sat 14 min unanswered with no stop of its own. The key-pool runners (scripts/space-chat-, -gemini-, -opencode-nous-turn.mjs)
+ * send message_start only after a whole non-streamed answer: the slowest in 14 days of Gateway logs was 175 s (Antigravity), none over 5 min (47,745 requests).
+ */
+export const NOUS_FIRST_ANSWER_MS = 5 * 60_000;
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/;
 const EFFORT_PATTERN = /^(?:none|minimal|low|medium|high|xhigh|max)$/;
 const CLAUDE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -104,10 +111,12 @@ export async function runNousTurn(input: NousTurnInput, signal: AbortSignal, onE
         ...((!input.provider || input.provider === "claude") && input.claudeProfile && input.claudeProfile !== "main" ? { SPACE_CLAUDE_ACCOUNT_PROFILE: input.claudeProfile } : {})
       }
     });
-    const firstReply = input.stream && (input.provider ?? "claude") === "claude" ? setTimeout(() => {
+    const claude = (input.provider ?? "claude") === "claude";
+    const silentMs = claude ? NOUS_FIRST_REPLY_MS : NOUS_FIRST_ANSWER_MS;
+    const firstReply = input.stream ? setTimeout(() => {
       stop();
-      finish(new Error(`Claude sent no reply within ${NOUS_FIRST_REPLY_MS / 60_000} minutes of the start: the route was unavailable.`));
-    }, NOUS_FIRST_REPLY_MS) : undefined;
+      finish(new Error(`${claude ? "Claude" : input.provider} sent no reply within ${silentMs / 60_000} minutes of the start: the route was unavailable.`));
+    }, silentMs) : undefined;
     const reader = createNousTurnReader(input.stream, (event) => { clearTimeout(firstReply); onEvent?.(event); });
     let stderr = "";
     let settled = false;

@@ -18,6 +18,10 @@ import { accountColorStyle, CliAccountAvatar, CliAccountColorLegend, CliAccountM
 import { useCliAccountBalance } from "./cli-account-balance.js";
 import { useCliAccountSignals } from "./use-cli-account-signals.js";
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
+import { KeyRound, Pause, ShieldAlert } from "../ui-theme/app-icons.js";
+import { accountStatusLabel } from "../space-gateway/space-gateway-model.js";
+
+const gatewayStatusIcons = { PAUSED: Pause, DEACTIVATED: ShieldAlert, REAUTH_REQUIRED: KeyRound };
 
 interface CliAccountPickerProps {
   runtimeId: CliAccountMenuRuntimeId;
@@ -95,6 +99,8 @@ function AccountPickerMenu({
       email: identity?.email ?? null,
       login: identity?.login ?? null,
       plan: cliAccountPlan(runtimeId, profile.profileId, quota, balance),
+      // Space Gateway keeps this Google account out (operator 30/11: paused accounts showed full quota with no sign).
+      gatewayStatus: runtimeId === "cli:gemini" ? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profile.profileId)?.gatewayStatus ?? null : null,
       availability: cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, balance }),
     };
   }), [balance, clock, identities, modelGroup, profiles, quota, runtimeId]);
@@ -353,6 +359,7 @@ function AccountPickerMenu({
                     <span className="cli-account-menu-item-name">
                       <strong>{breakableName(row.profile.displayName)}</strong>
                       {row.plan ? <span className="cli-account-plan-badge" title={`Plan: ${row.plan}`}>{row.plan}</span> : null}
+                      {row.gatewayStatus ? <GatewayStatusBadge status={row.gatewayStatus} /> : null}
                       {isActive ? <span className="cli-account-active-pill">Active</span> : null}
                       {inUse ? <span className="cli-account-active-pill">In use</span> : null}
                     </span>
@@ -399,5 +406,16 @@ function AccountPickerMenu({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function GatewayStatusBadge({ status }: { status: keyof typeof gatewayStatusIcons }) {
+  const Icon = gatewayStatusIcons[status];
+  const label = accountStatusLabel(status);
+  return (
+    <span className="cli-account-gateway-status" data-status={status} title={`Space Gateway: ${label}`}>
+      <Icon aria-hidden="true" />
+      {label}
+    </span>
   );
 }

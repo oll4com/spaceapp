@@ -198,8 +198,8 @@ export interface AntigravityUsageProviderOptions {
   fetchTimeoutMs?: number;
   now?: () => Date;
   profileLabels?: () => Promise<Map<string, string>>;
-  /** Emails Space Gateway keeps out of rotation (paused, deactivated, signed out): their profiles are left out. */
-  hiddenEmails?: () => Promise<Set<string>>;
+  /** Emails Space Gateway keeps out of rotation (paused, deactivated, signed out) with their gateway status: their profiles are left out. */
+  hiddenEmails?: () => Promise<Map<string, string>>;
 }
 
 export function createAntigravityUsageAccountProvider(
@@ -512,12 +512,12 @@ export function createAntigravityUsageAccountProvider(
   // Applied on every read, not cached: pausing an account in Space Gateway hides it at once.
   return async () => {
     const list = await current();
-    const hidden = options.hiddenEmails ? await options.hiddenEmails().catch(() => new Set<string>()) : new Set<string>();
+    const hidden = options.hiddenEmails ? await options.hiddenEmails().catch(() => new Map<string, string>()) : new Map<string, string>();
     if (hidden.size === 0) return list;
     const isHidden = (account: AntigravityUsageAccount) => Boolean(account.email && hidden.has(account.email.trim().toLowerCase()));
     const data = list.data.filter((account) => !isHidden(account));
     if (data.length === list.data.length) return list;
-    const outOfRotation = list.data.filter(isHidden);
+    const outOfRotation = list.data.filter(isHidden).map((account) => ({ ...account, gatewayStatus: hidden.get(account.email!.trim().toLowerCase()) }));
     return antigravityUsageAccountListSchema.parse({
       ...list, data, outOfRotation, pagination: { ...list.pagination, totalItems: data.length, totalPages: data.length ? 1 : 0 }
     });

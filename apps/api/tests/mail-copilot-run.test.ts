@@ -45,7 +45,7 @@ function fakeGmail(token: string, inbox: FakeMessage[], aliases: string[] = []) 
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
     if (init?.method === "POST") writes.push({ path, body });
     if (path === "/profile") return Response.json({ emailAddress: "me@gmail.com", historyId: "1" });
-    if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Invoices", type: "user" }, { id: "Label_2", name: "Friends", type: "user" }] });
+    if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Invoices", type: "user" }, { id: "Label_2", name: "Friends", type: "user" }, { id: "Label_3", name: "Job Applications/Interviews", type: "user" }] });
     if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 1 });
     if (path === "/threads") return Response.json({ threads: [...new Set(inbox.filter((message) => message.labelIds.includes(url.searchParams.get("labelIds") ?? "INBOX")).sort((a, b) => a.minutesAgo - b.minutesAgo).map((message) => message.threadId))].map((id) => ({ id })) });
     const thread = /^\/threads\/([^/]+)$/.exec(path);
@@ -57,7 +57,7 @@ function fakeGmail(token: string, inbox: FakeMessage[], aliases: string[] = []) 
     if (part) { const file = inbox.find((entry) => entry.id === part[1])?.files?.find((entry) => entry.id === part[2]); return file ? Response.json({ data: b64(file.data) }) : Response.json({ error: { message: "nope" } }, { status: 404 }); }
     const message = /^\/messages\/([^/]+)$/.exec(path);
     if (message) { const row = inbox.find((entry) => entry.id === message[1]); return row ? Response.json(full(row)) : Response.json({ error: { message: "nope" } }, { status: 404 }); }
-    if (path === "/drafts") return Response.json({ id: "draft-1", message: { id: "draft-msg-1" } });
+    if (path === "/drafts") return Response.json({ id: "draft-1", message: { id: "draft-msg-1", threadId: "t-draft-1" } });
     const draft = /^\/drafts\/([^/]+)$/.exec(path)?.[1];
     if (/^\/messages\/[^/]+\/trash$/.test(path)) return Response.json({ id: path.split("/")[2] });
     if (draft && init?.method === "DELETE") { deletedDrafts.push(draft); return new Response(null, { status: 204 }); }
@@ -148,7 +148,7 @@ describe("mail copilot run loop", () => {
       const pdf = Buffer.from("%PDF-1.4 exhibit");
       expect((await app.inject({ method: "POST", url: `${cli}/draft`, headers: agent, payload: { ...draft, files: [{ filename: "../x.pdf", mimeType: "application/pdf", data: pdf.toString("base64") }] } })).statusCode).toBe(422);
       const saved = await app.inject({ method: "POST", url: `${cli}/draft`, headers: agent, payload: { ...draft, files: [{ filename: "Exhibit 1.pdf", mimeType: "application/pdf", data: pdf.toString("base64") }] } });
-      expect(saved.json()).toEqual({ draftId: "draft-1", messageId: "draft-msg-1" });
+      expect(saved.json()).toEqual({ draftId: "draft-1", messageId: "draft-msg-1", threadId: "t-draft-1" });
       const writes = gmail.writes.filter((write) => write.path === "/drafts");
       expect(writes).toHaveLength(1);
       const mime = Buffer.from(String((writes[0]!.body!.message as { raw: string }).raw), "base64url").toString("utf8");
@@ -855,12 +855,38 @@ describe("mail copilot run loop", () => {
     try {
       await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
       const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json().item;
-      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Only you can sign this form." } });
+      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Only you can sign this form.", ask: "Sign Anna's form?" } });
       const [asked] = await open();
       // "I handled it" is a completion, never the default recommendation (70a0523a19, operator 16/11).
-      expect(asked!.payload.ask).toEqual({ question: "What should Mail Copilot do with this mail?", options: ["I handled it", "Ignore it"], recommended: "Ignore it", answer: { kind: "MAIL_FIX", account: "me@gmail.com", threadId: "t1" } });
+      expect(asked!.payload.ask).toEqual({ question: "Sign Anna's form?", options: ["I handled it", "Ignore it"], recommended: "Ignore it", answer: { kind: "MAIL_FIX", account: "me@gmail.com", threadId: "t1" } });
       expect((await app.inject({ method: "POST", url: "/api/mail-copilot/threads/t1/modify", headers, payload: { account: "me@gmail.com", action: "archive", paneId: pane.id } })).statusCode).toBe(200);
       expect(await open()).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("raises no card for a job test or interview invite left to the operator (operator rule 28/11, card 4016c8f8), but still for a plain meeting ask", async () => {
+    const { app, headers, agent, paneUrl } = await fixture([
+      { id: "m1", threadId: "t1", from: "micro1 <talent@micro1.ai>", subject: "Your AI interview link was extended", minutesAgo: 30, labelIds: ["INBOX", "Label_3"],
+        plain: "We have invited you to an AI interview for Sr. Full-Stack Engineer. The link is extended by 24 hours." },
+      { id: "m2", threadId: "t2", from: "Anna Client <anna@acme.com>", subject: "Quick call", minutesAgo: 20, labelIds: ["INBOX"], plain: "Please book a time for a call next week." },
+      // REV1130-005: an invite in a thread Job Copilot never filed, and a filed one whose "test" is in another sentence, keep their cards.
+      { id: "m3", threadId: "t3", from: "Bob <bob@acme.com>", subject: "Interview", minutesAgo: 15, labelIds: ["INBOX"], plain: "We have invited you to an interview next week." },
+      { id: "m4", threadId: "t4", from: "Cleo <cleo@acme.com>", subject: "Staging", minutesAgo: 10, labelIds: ["INBOX", "Label_3"], plain: "Could you pick a time for a call this week? The load tests on staging passed." }]);
+    const open = async () => ((await app.inject({ method: "GET", url: "/api/notifications?status=OPEN", headers })).json().notifications as Array<{ kind: string; link: { target: string } }>)
+      .filter((entry) => entry.kind === "NEEDS_USER");
+    try {
+      await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
+      const seen = new Set<string>();
+      for (let i = 0; i < 4; i += 1) {
+        const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json().item;
+        await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Left in the inbox for you.", ask: "Reply to this mail?" } });
+        // The pane's one needs-you card is refreshed by each raise, so its thread is read after every report.
+        await vi.waitFor(async () => { if (item.threadId !== "t1") expect((await open()).map((card) => card.link.target)).toContain(`thread:me@gmail.com:${item.threadId}`); });
+        for (const card of await open()) seen.add(card.link.target);
+      }
+      expect([...seen].sort()).toEqual(["thread:me@gmail.com:t2", "thread:me@gmail.com:t3", "thread:me@gmail.com:t4"]);
     } finally {
       await app.close();
     }
@@ -874,7 +900,7 @@ describe("mail copilot run loop", () => {
     try {
       await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
       const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json().item;
-      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Anna wants the invoice again." } });
+      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Anna wants the invoice again.", ask: "Resend Anna's invoice?" } });
       expect(await open()).toHaveLength(1);
       const draft = { account: "me@gmail.com", to: ["anna@acme.com"], subject: "Re: Invoice question", text: "Attached again.", threadId: "t1" };
       const { reviewId } = (await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { draft, summary: "Resend the invoice" } })).json();
@@ -892,21 +918,24 @@ describe("mail copilot run loop", () => {
         recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
         nous: { held: async () => false, raised: () => {}, holdsCopilotQuestions: async () => holds } });
       const pane = { id: "pane:mail0001", title: "Mail", mailCopilotMetadata: defaultMailCopilotPaneMetadata() } as Pane;
-      const event = { id: "mailevt:sign00001", type: "NEEDS_USER", accountEmail: "me@gmail.com", threadId: "t1", message: "Only you can sign this form.", payload: {} } as unknown as MailCopilotEvent;
+      const event = { id: "mailevt:sign00001", type: "NEEDS_USER", accountEmail: "me@gmail.com", threadId: "t1", message: "Only you can sign this form.", payload: { ask: "Sign the form?" } } as unknown as MailCopilotEvent;
       await notifyMailCopilotEvent(event, { roomId: "room:mail0001", pane, owner: "user:operator", notifications });
-      const [card] = await notifications.list("user:operator", { status: "ALL", limit: 10 });
+      const card = (await notifications.list("user:operator", { status: "ALL", limit: 10 })).find((entry) => entry.kind === "NEEDS_USER");
       expect(Boolean(card!.payload.heldForNous)).toBe(holds);
       // goal ee5a573e: the card says what the copilot read, so the daily REVIEW does not count it as bare.
-      expect(card!.body).toBe("Only you can sign this form.\n\nChecked first:\n• Thread: me@gmail.com t1, read by Mail\n• Labels and rules: none of Mail's rules settles this mail alone");
+      expect(card!.body).toBe("Sign the form?\n\nChecked first:\n• Thread: me@gmail.com t1, read by Mail\n• Labels and rules: none of Mail's rules settles this mail alone");
     }
   });
 
   it("deletes only a draft the copilot saved itself and nobody changed since", async () => {
-    const { app, agent, gmail } = await fixture([]);
+    const { app, agent, gmail, repository, store, pane } = await fixture([]);
     try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
       const remove = (draftId: string) => app.inject({ method: "POST", url: `${cli}/draft/delete`, headers: agent, payload: { account: "me@gmail.com", draftId } });
       expect((await app.inject({ method: "POST", url: `${cli}/draft`, headers: agent, payload: { account: "me@gmail.com", to: ["anna@acme.com"], subject: "Test", text: "Test draft" } })).json())
-        .toEqual({ draftId: "draft-1", messageId: "draft-msg-1" });
+        .toEqual({ draftId: "draft-1", messageId: "draft-msg-1", threadId: "t-draft-1" });
+      // 2/12: a new conversation's DRAFTED event carries Gmail's thread id, so watchDrafts follows it.
+      expect((await repository.listEvents(owner, { types: ["DRAFTED"] }))[0]).toMatchObject({ threadId: "t-draft-1" });
       expect((await remove("draft-op")).json().error.message).toMatch(/did not save that draft/);
       gmail.draftMessages.set("draft-1", "draft-msg-edited");
       expect((await remove("draft-1")).json().error.message).toMatch(/changed after the copilot saved it/);

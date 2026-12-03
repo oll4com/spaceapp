@@ -272,6 +272,12 @@ import type {
   NousGoalHistoryKind,
   NousProgram,
   NousProgramPage,
+  NousContactAddress,
+  NousContactCategory,
+  NousContactCompany,
+  NousContactCompanyView,
+  NousContactMessagesPage,
+  NousContactsListing,
   NousJobReport,
   NousCryptoReport,
   NousMarketingReport,
@@ -713,6 +719,8 @@ export interface AppVersionStatus {
   checkedAt: string | null;
   /** Present only on public installations (run-spaceapp). */
   updateCommand?: string | null;
+  /** A Nous Cloud box: its provisioner upgrades it, so no update is ever offered. */
+  managed?: boolean;
 }
 
 export interface ServiceRestartResponse {
@@ -1399,7 +1407,8 @@ function createDeduplicatedFlight<T>(fetcher: () => Promise<T>, ttlMs = 15_000) 
   };
 }
 
-let installActivityReported = false;
+// UTC day of the last active report; the API sends at most one active event per UTC day anyway.
+let installActivityDay = "";
 
 function createKeyedDeduplicatedFlight<T>(fetcher: (key: string) => Promise<T>, ttlMs = 15_000) {
   const caches = new Map<string, { value: T; expiresAt: number }>();
@@ -1469,10 +1478,14 @@ export const api = {
   reportClientError: (report: ClientErrorReport) =>
     request<null>("/api/client-errors", { method: "POST", body: JSON.stringify(report) }),
   // The API forwards this only in public installations whose owner turned telemetry on, at most once a day.
-  // shortcut: sent once per page load, so a tab left open for days counts only on the day it loaded; add a daily timer if that matters.
-  reportInstallActivity: () => {
-    if (installActivityReported) return Promise.resolve(null);
-    installActivityReported = true;
+  // A tab left open overnight reports again when the owner comes back to it on a new UTC day (Day-2 retention).
+  reportInstallActivity: (): Promise<null> => {
+    const day = new Date().toISOString().slice(0, 10);
+    if (installActivityDay === day) return Promise.resolve(null);
+    if (!installActivityDay) document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void api.reportInstallActivity();
+    });
+    installActivityDay = day;
     return request<null>("/api/telemetry/active", { method: "POST", body: JSON.stringify({
       screen: `${window.screen.width}x${window.screen.height}`,
       dpr: String(Math.round(window.devicePixelRatio * 100) / 100),
@@ -1909,6 +1922,25 @@ export const api = {
   nousSharedFiles: () => request<NousSharedFile[]>("/api/nous/shared-files"),
   /** Startup programs (plan clipboard:17yLAnH5ZpyF): the page's programs. */
   nousPrograms: (page: NousProgramPage) => request<{ programs: NousProgram[] }>(`/api/nous/programs?page=${page}`),
+  /** Contacts (plan clipboard:D-VJNPQKyV41): companies, one company's addresses and one address's mail, read from the connected Gmail; edits are a person's. */
+  nousContacts: (query: { q?: string; category?: NousContactCategory } = {}) =>
+    request<NousContactsListing>(`/api/nous/contacts?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])))}`, { cache: "no-store" }),
+  nousContactCompany: (id: string) => request<NousContactCompanyView>(`/api/nous/contacts/companies/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  nousContactMessages: (address: string, before?: string) =>
+    request<NousContactMessagesPage>(`/api/nous/contacts/messages?${new URLSearchParams({ address, ...(before ? { before } : {}) })}`, { cache: "no-store" }),
+  syncNousContacts: () => request<{ sync: NousContactsListing["sync"] }>("/api/nous/contacts/sync", { method: "POST", body: "{}" }),
+  createNousContactCompany: (input: { name: string; domains: string[]; category: NousContactCategory; note?: string | null }) =>
+    request<{ company: NousContactCompany }>("/api/nous/contacts/companies", { method: "POST", body: JSON.stringify(input) }),
+  patchNousContactCompany: (id: string, patch: { name?: string; category?: NousContactCategory; pinned?: boolean; note?: string | null }) =>
+    request<{ company: NousContactCompany }>(`/api/nous/contacts/companies/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  addNousContactDomain: (id: string, domain: string) =>
+    request<{ company: NousContactCompany }>(`/api/nous/contacts/companies/${encodeURIComponent(id)}/domains`, { method: "POST", body: JSON.stringify({ domain }) }),
+  mergeNousContactCompany: (id: string, from: string) =>
+    request<{ company: NousContactCompany }>(`/api/nous/contacts/companies/${encodeURIComponent(id)}/merge`, { method: "POST", body: JSON.stringify({ from }) }),
+  addNousContactAddress: (input: { address: string; name?: string | null; role?: string | null; companyId?: string | null; note?: string | null }) =>
+    request<{ address: NousContactAddress }>("/api/nous/contacts/addresses", { method: "POST", body: JSON.stringify(input) }),
+  patchNousContactAddress: (input: { address: string; name?: string | null; role?: string | null; note?: string | null }) =>
+    request<{ address: NousContactAddress }>("/api/nous/contacts/addresses", { method: "PATCH", body: JSON.stringify(input) }),
   /** Job applications and Crypto (operator 3/11 22:33 BKK): every application with its company's mails; the crypto team's final table. */
   nousJobReport: () => request<{ report: NousJobReport }>("/api/nous/job-report", { cache: "no-store" }),
   nousCryptoReport: () => request<{ report: NousCryptoReport }>("/api/nous/crypto-report", { cache: "no-store" }),
@@ -2035,6 +2067,10 @@ export const api = {
   deleteRoom: (roomId: string, force = false) =>
     request<{ ok: true; roomId: string }>(`/api/rooms/${encodeURIComponent(roomId)}${force ? "?force=true" : ""}`, {
       method: "DELETE"
+    }).catch((error: unknown) => {
+      // 30/11 03:25: seven test rooms an agent had already removed answered 404 and came back into the list, twice.
+      if (error instanceof SpaceApiError && error.status === 404) return { ok: true as const, roomId };
+      throw error;
     }),
   roomAgentHistory: (roomId: string) =>
     request<Paginated<AgentPaneHistoryItem>>(`/api/rooms/${encodeURIComponent(roomId)}/agent-history`),
@@ -3145,6 +3181,9 @@ export const api = {
       method: "POST",
       headers: cliTerminalControlHeaders(paneId)
     }),
+  /** Types a prompt into another pane's agent through Space Control's send (ADMIN/OPERATOR); a busy CLI refuses it. */
+  sendPanePrompt: (paneId: string, text: string) =>
+    request<{ submitted?: boolean; status?: string; detail?: string }>(`/api/panes/${encodeURIComponent(paneId)}/cli/prompt`, { method: "POST", body: JSON.stringify({ text }) }),
   submitLocalCliDraft: (paneId: string, input: { submissionId: string; expectedSessionId: string; text: string; imagePaths?: string[]; imageOffsets?: number[] }) =>
     request<{ submissionId: string; sessionId: string; status: "SENT" | "UNCERTAIN" | "REJECTED"; reason?: string }>(`/api/panes/${encodeURIComponent(paneId)}/cli/local-composer/submissions`, {
       method: "POST", headers: cliTerminalControlHeaders(paneId), body: JSON.stringify(input)
@@ -4560,6 +4599,7 @@ export const api = {
   mailCampaignLists: () => request<{ lists: Array<MailList & { health: MailListHealth }> }>("/api/mail-campaigns/lists", { cache: "no-store" }),
   mailCampaignListContacts: (id: string, query: { q?: string; health?: string; offset?: number } = {}) =>
     request<{ contacts: MailContact[] }>(`/api/mail-campaigns/lists/${encodeURIComponent(id)}/contacts?${new URLSearchParams(Object.fromEntries(Object.entries({ limit: "100", ...query }).filter(([, value]) => value !== undefined && value !== "").map(([key, value]) => [key, String(value)])))}`, { cache: "no-store" }),
+  setMailListConsent: (id: string, consentBasis: MailList["consentBasis"]) => request<{ list: MailList }>(`/api/mail-campaigns/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ consentBasis }) }),
   mailCampaignSuppressions: (q?: string) => request<{ suppressions: MailSuppression[] }>(`/api/mail-campaigns/suppressions${q ? `?${new URLSearchParams({ q })}` : ""}`, { cache: "no-store" }),
   mailCampaignSenders: () => request<{ senders: MailSender[] }>("/api/mail-campaigns/senders", { cache: "no-store" }),
   mailOpens: () => request<{ messages: MailTrackedMessage[]; campaigns: Array<{ id: string; name: string; status: MailCampaign["status"]; stats: MailCampaignStats }> }>("/api/mail-campaigns/opens", { cache: "no-store" }),

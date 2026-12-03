@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { chmodSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemorySpaceStore } from "@space/runtime";
@@ -282,7 +282,7 @@ describe("agent-tools routes", () => {
     const codexResult = body.results.find((r: { runtimeId: string }) => r.runtimeId === "cli:codex");
     expect(codexResult.files.length).toBeGreaterThan(0);
     expect(codexResult.files.some((f: { path: string }) => f.path.endsWith("config.toml"))).toBe(true);
-    const toml = require("node:fs").readFileSync(join(root, ".codex", "config.toml"), "utf8");
+    const toml = readFileSync(join(root, ".codex", "config.toml"), "utf8");
     expect(toml).toContain("space-agent-tools-managed");
     expect(toml).toContain("space_ops");
 
@@ -303,7 +303,7 @@ describe("agent-tools routes", () => {
       }
     });
     expect(res.statusCode).toBe(200);
-    const toml = require("node:fs").readFileSync(join(root, ".codex", "config.toml"), "utf8");
+    const toml = readFileSync(join(root, ".codex", "config.toml"), "utf8");
     expect(toml).not.toContain("[mcp_servers.space_ops]");
   });
 
@@ -342,7 +342,7 @@ describe("agent-tools routes", () => {
       expect(runtime.files.some((f: { path: string; changed: boolean }) => f.changed)).toBe(true);
     }
 
-    const codexToml = require("node:fs").readFileSync(join(root, ".codex", "config.toml"), "utf8");
+    const codexToml = readFileSync(join(root, ".codex", "config.toml"), "utf8");
     expect(codexToml).toContain("[mcp_servers.space_ops]");
 
     const off = await app.inject({
@@ -359,7 +359,7 @@ describe("agent-tools routes", () => {
       }
     });
     expect(off.statusCode).toBe(200);
-    const codexTomlAfter = require("node:fs").readFileSync(join(root, ".codex", "config.toml"), "utf8");
+    const codexTomlAfter = readFileSync(join(root, ".codex", "config.toml"), "utf8");
     expect(codexTomlAfter).not.toContain("[mcp_servers.space_ops]");
   });
 

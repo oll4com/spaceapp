@@ -95,6 +95,10 @@ button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #
 .ny-checked summary { cursor: pointer; color: var(--modern-muted, #aaaaaa); font-size: 12px; font-weight: 600; }
 .ny-field { display: flex; gap: 8px; align-items: center; grid-column: 2 / -1; }
 .ny-field:has(textarea) { align-items: flex-end; }
+.ny-field.ny-boxes { flex-direction: column; align-items: stretch; }
+.ny-boxes label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ny-boxes input { width: 100%; }
+.ny-boxes .dock-kit-button { align-self: flex-end; }
 .ny-field .dock-kit-button { flex: 0 0 auto; }
 .ny-details .ny-field { grid-column: auto; }
 .ny-actions > .ny-field { flex: 1 1 100%; }
@@ -189,6 +193,8 @@ button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #
 .ny-folded section { display: grid; gap: 4px; }
 .ny-others { display: flex; flex-wrap: wrap; gap: 8px; }
 .ny-history .inbox-thread-timeline { padding: 0; }
+/* A thread with nothing but this card has no history to show. */
+.ny-history:not(:has(.inbox-thread-timeline)) { display: none; }
 /* The menu opens from the card's right corner so it stays inside a narrow dock. */
 .ny-menu { position: static; }
 .ny-menu-list { position: absolute; right: 0; top: 36px; z-index: 3; display: grid; min-width: 200px; padding: 6px; border: 1px solid var(--modern-border-strong, #4a4a4a); border-radius: 12px;

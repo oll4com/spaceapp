@@ -55,6 +55,18 @@ describe("tenant AI key (K5)", () => {
     expect(() => createAiKeySeal("short")).toThrow();
   });
 
+  it("seals new keys under the KMS root as v2 and still opens v1 rows while the seal file is given (K6 §2.4)", () => {
+    const root = Buffer.alloc(32, 7), v1 = createAiKeySeal("m".repeat(40)).seal("tenant:a", KEY);
+    const both = createAiKeySeal("m".repeat(40), root), v2 = both.seal("tenant:a", KEY);
+    expect(v2.startsWith("v2.")).toBe(true);
+    expect(both.open("tenant:a", v1)).toBe(KEY);
+    expect(createAiKeySeal(undefined, root).open("tenant:a", v2)).toBe(KEY);
+    expect(() => createAiKeySeal(undefined, root).open("tenant:a", v1)).toThrow("Unknown AI key seal");
+    expect(() => createAiKeySeal("m".repeat(40)).open("tenant:a", v2)).toThrow("Unknown AI key seal");
+    expect(() => createAiKeySeal(undefined, Buffer.alloc(31))).toThrow("32 bytes");
+    expect(() => createAiKeySeal(undefined)).toThrow();
+  });
+
   it("keeps a key only after Anthropic accepts it, and gives it to the cell turns' upstream", async () => {
     const { pool, rows } = fakePool();
     const seal = createAiKeySeal("m".repeat(40));

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { NousSpendMode } from "@space/contracts";
 import type { NousSelectedModel } from "./model-choice.js";
+import { activeStepLog } from "./step-log.js";
 
 /**
  * Nous's helpers (operator request 2026-10-20, plan clipboard:BeaSM1Sle5du): space_subagents runs independent tasks at once
@@ -36,7 +37,7 @@ export const NOUS_SUBAGENT_EXCLUDED: ReadonlySet<string> = new Set([
   "space_files_write", "space_agent_files_add", "space_nous_share_file", "space_operator_update", "space_cli_update", "space_transfer",
   // Structure and spending: rooms, opening, stopping or restarting panes, Space Control, models, copilot runs, Council runs, design work.
   "space_create_room", "space_rename_room", "space_open_panes", "space_stop_pane", "space_restart_pane", "space_close_pane", "space_execute",
-  "space_set_pane_model", "space_copilot_control", "space_council_start", "space_council_clipboard_plan", "space_design_request", "space_video_request", "space_mail_campaign_draft", "space_mail_campaign_lab", "space_mail_campaign_submit", "space_mail_sender", "space_mail_campaign_approve", "space_mail_campaign_resume",
+  "space_set_pane_model", "space_copilot_control", "space_council_start", "space_council_clipboard_plan", "space_design_request", "space_video_request", "space_mail_campaign_draft", "space_mail_campaign_lab", "space_mail_campaign_submit", "space_mail_sender", "space_mail_campaign_approve", "space_mail_campaign_resume", "space_mail_suppression_lift",
   // The goals: Nous alone records its work on them (helpers read them with space_goals).
   "space_goal_update",
   // No nested helpers.
@@ -129,6 +130,9 @@ export function createNousSubagents(deps: NousSubagentDeps) {
       answer = error instanceof Error ? error.message : String(error);
     }
     const toolCalls = live.get(subagentId)?.toolCalls ?? 0;
+    // Plan clipboard:ctLH0WLP19Wf A3: each helper's end (sizes, never its answer); the reader weighs helper use against the items piling up.
+    activeStepLog(owner, "helper.end", { turnId: parentTurnId, subagentId, title: task.title, status, model: live.get(subagentId)?.modelChoice?.model ?? null,
+      calls: toolCalls, ms: now() - started, answerChars: answer.length });
     live.delete(subagentId);
     return { title: task.title, subagentId, status, // Whole (until 31/10 cut at 6,000): space_subagents answers through execute, which pages a long answer (space_tool_result).
     answer: answer || (status === "DONE" ? "Done." : "No answer."), toolCalls, durationMs: now() - started };
@@ -176,6 +180,7 @@ export function createNousSubagents(deps: NousSubagentDeps) {
       run.done = Promise.all(tasks.slice(0, room).map((task, index) => runOne(owner, parentTurnId, task, ids[index]!, timeoutMs, parent.signal)
         .then((result) => { entries[index]!.result = result; }))).then(() => { run.finishedAt = now(); });
       runs.set(runId, run);
+      activeStepLog(owner, "helpers.start", { turnId: parentTurnId, runId, tasks: tasks.map((task) => task.title), started: Math.min(room, tasks.length), helpers: ids.slice(0, room) });
       return (await wait(owner, runId))!;
     }
   };

@@ -47,7 +47,7 @@ describe("sensitive data mask helpers", () => {
 
   it("step 14: flags secrets and one-time codes, and only their own characters", () => {
     // Split literals: the public export audit refuses a file holding a whole token or key header, even a fake one.
-    for (const secret of ["sk-ant-abcdef123456", "gh" + "p_abcdefghijklmnopqrstuvwxyz012345", "AK" + "IAABCDEFGHIJKLMNOP", "glpat-abcdefghijklmnopqrstu",
+    for (const secret of ["sk-ant-abcdef123456", "gh" + "p_abcdefghijklmnopqrstuvwxyz012345", "AK" + "IAABCDEFGHIJKLMNOP", "glpat-abcdefghijklmnopqrstu", // gitleaks:allow
       "spacecontrol.v1.abc.def", "eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl", "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "SPACEAPP-PAIR:1:abc"]) {
       expect(hasSensitiveText(secret), secret).toBe(true);
     }

@@ -176,10 +176,10 @@ describe("Daily Nous errors 20/11", () => {
     const update = vi.fn(async () => plan);
     const run = (args: object) => tools({ plans: { get: async () => plan, list: async () => [plan], update } } as never).execute("space_plan_update", { plan: plan.id, ...args }, ctx);
     const condition = (what: string) => ({ park: { reason: "Waits on the operator", conditions: [{ who: "OPERATOR", what, check: { kind: "MANUAL" } }] } });
-    expect(await run({ waitsOn: { kind: "OPERATOR", what: "Answer the 5 settings decisions in plan part 4" } })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("space_ask_operator") });
+    expect(await run({ waitsOn: { kind: "OPERATOR", what: "Answer the 5 settings decisions in plan part 4", ask: { question: "Answer the 5 settings decisions", answer: "APPROVE" } } })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("space_ask_operator") });
     expect(await run(condition("Απάντησε στις 5 αποφάσεις ρυθμίσεων"))).toMatchObject({ ok: false, refused: true });
     expect(update).not.toHaveBeenCalled();
-    expect((await run({ waitsOn: { kind: "OPERATOR", what: `Answer the 2 decisions ${decision} and nous_decision:48fe31d325f24f05937b7b40` } })).refused).toBeFalsy();
+    expect((await run({ waitsOn: { kind: "OPERATOR", what: `Answer the 2 decisions ${decision} and nous_decision:48fe31d325f24f05937b7b40`, ask: { question: "Answer the 2 decisions", answer: "APPROVE" } } })).refused).toBeFalsy();
     expect((await run(condition("Sign the lease at the notary"))).refused).toBeFalsy();
     expect(update).toHaveBeenCalledTimes(2);
   });
@@ -190,11 +190,25 @@ describe("Daily Nous errors 20/11", () => {
     const update = vi.fn(async () => plan);
     const decisions = vi.fn(async () => [{ id: decision, status: "OPEN" }]);
     const run = (what: string) => tools({ plans: { get: async () => plan, list: async () => [plan], update }, decisions } as never)
-      .execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what } }, ctx);
+      .execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what, ask: { question: "Answer it", answer: "APPROVE" } } }, ctx);
     expect(await run("Answer decision nous_decision:3c4a83465d7944dba6775258")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("None of nous_decision:3c4a8346") });
     expect(update).not.toHaveBeenCalled();
     expect((await run(`Answer ${decision.slice(0, 22)} and nous_decision:3c4a83465d7944dba6775258`)).refused).toBeFalsy();
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  // Operator 30/11 (plan clipboard:_PGpeausc0_y «δεν καταλαβαινω τι θελεις να κανω»): an OPERATOR wait says what he does, how he answers and which step waits.
+  it("holds an OPERATOR wait with no ask, and passes a structured one", async () => {
+    const plan = { id: "clipboard:abcdefgh", kind: "PLAN", title: "Shop", text: "", steps: [{ id: "s72", order: 72, title: "Applications", status: "IN_PROGRESS" }], parked: null, waitsOn: null, dependsOn: [] };
+    const update = vi.fn(async () => plan);
+    const run = (waitsOn: object) => tools({ plans: { get: async () => plan, list: async () => [plan], update } } as never).execute("space_plan_update", { plan: plan.id, waitsOn }, ctx);
+    const what = "Operator's order to open 8 GoAffPro accounts";
+    expect(await run({ kind: "OPERATOR", what })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("An OPERATOR wait is the operator's card") });
+    expect(update).not.toHaveBeenCalled();
+    // Addendum 30/11 (b): a hands ask names its exact page and its numbered steps.
+    expect(await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE" } })).toMatchObject({ ok: false, refused: true });
+    expect(update).not.toHaveBeenCalled();
+    expect((await run({ kind: "OPERATOR", what, ask: { question: "May Bob open 8 GoAffPro accounts?", answer: "APPROVE", step: 72 } })).refused).toBeFalsy();
   });
 
 });

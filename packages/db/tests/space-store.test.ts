@@ -471,6 +471,9 @@ class FakePgClient implements PgClientLike {
       });
       return { rows: [], rowCount: this.roomRows.length };
     }
+    if (sql.startsWith("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE room_id = $1")) {
+      return { rows: [], rowCount: 0 };
+    }
     if (sql === "UPDATE rooms SET room_order = -room_order - 1") {
       this.roomRows = this.roomRows.map((row) => {
         const current = row as { order: number };

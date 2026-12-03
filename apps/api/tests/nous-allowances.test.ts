@@ -157,6 +157,15 @@ describe("May send in the decision flow", () => {
     expect((await unread.service.ask({ ...ask({}, "Approve the Linkwise reply?"), refs, action: review })).status).toBe("APPROVED");
   });
 
+  it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
+    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.dev, which spaceappdv@gmail.com cannot send as; …");
+    const send = { type: "MAIL_SEND" as const, mail: { account: "spaceappdv@gmail.com", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
+    const held = fixture(true, null, async () => null, undefined, unsendable);
+    await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
+    expect(unsendable).toHaveBeenCalledWith(owner, send);
+    expect(held.raise).not.toHaveBeenCalled();
+  });
+
   it("lessons-mail-review-preempt: nothing runs under May send on a review an open decision already asks the operator about", async () => {
     const f = fixture(false, null, async () => null);
     const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:70yml4x5icYO", paneId: null, decision: "approve" };
@@ -424,7 +433,7 @@ describe("R27-1: May delete what Nous created covers test VMs/CTs and snapshots 
 
 describe("May publish after a green lab proof (brief C)", () => {
   const sha = "b5e2d1c0aa";
-  const lab = { acceptanceSha256: "a".repeat(64), allCasesPass: true, freshInstall: true, ciGreen: true, versionVerified: true, warm: "NONE" as const, previousVersion: "1.1.9",
+  const lab = { acceptanceSha256: "a".repeat(64), allCasesPass: true, freshInstall: true, ciGreen: true, versionVerified: true, rollbackKeepsData: true, warm: "NONE" as const, previousVersion: "1.1.9",
     sourceSha: sha, recordedAt: "2026-10-28T05:00:00.000Z", by: "Jack" };
   const train = (extra: Record<string, unknown> = {}) => ({ product: "run-spaceapp", status: "OPEN" as const, sourceSha: sha, approvedSha: null, lab, ...extra });
   const facts = (extra: Partial<PublishFacts> = {}): PublishFacts => ({ train: train(), ...extra });
@@ -446,6 +455,7 @@ describe("May publish after a green lab proof (brief C)", () => {
     expect(reason({ facts: facts({ train: train({ lab: { ...lab, allCasesPass: false, freshInstall: false } }) }) })).toMatch(/not green: not every case PASS, no fresh install/);
     expect(reason({ facts: facts({ train: train({ lab: { ...lab, ciGreen: false } }) }) })).toMatch(/CI not green/);
     expect(reason({ facts: facts({ train: train({ lab: { ...lab, versionVerified: false } }) }) })).toMatch(/space-version verify not passed/);
+    expect(reason({ facts: facts({ train: train({ lab: { ...lab, rollbackKeepsData: false } }) }) })).toMatch(/rollback to the previous version not proven to keep data/);
     expect(reason({ facts: facts({ train: train({ lab: { ...lab, warm: "UNAPPROVED" } }) }) })).toMatch(/unapproved Warm change/);
   });
 
@@ -635,6 +645,18 @@ describe("Never buy (audit §4 item 4, operator rule «Ποτέ αγορά, πά
       "If the team does not pay the $49 invoice, the account closes.", "Unless we really do not pay the $49 invoice, it closes.",
       "Αν η ομάδα δεν πληρώσει $49, κλείνει ο λογαριασμός.", "Why not buy the $20 Pro plan?", "Whether or not to renew the $99 subscription?"]) expect(purchaseAsk(ask), ask).toBe(true);
     expect(purchaseAsk("Free credits: we do not pay anything, no payment required.")).toBe(false);
+  });
+
+  it("is no purchase for an ask of free, startup-program or grant credits at no cost; real buying next to free words still is (2/12 STACKIT)", () => {
+    for (const ask of ["STACKIT: να δεχτούμε την κλήση συνεργασίας (ISV) ζητώντας δωρεάν credits;\nΝαι. Αν δεχτούν, δεν πληρώνουμε τίποτα: δωρεάν credits για το SpaceApp.",
+      "STACKIT ISV call: ask for free credits instead of buying any; no payment or card, not a purchase.",
+      "Apply to the startup program for $5,000 in credits? No card, no invoice, nothing to pay.",
+      "Να ζητήσουμε επιχορήγηση credits αντί να αγοράσουμε; Χωρίς καμία πληρωμή.",
+      "Grant credits (€0 cost) for the pilot: if accepted, we don't pay anything.",
+      "Free of charge: 100 credits for open source, no subscription."]) expect(purchaseAsk(ask), ask).toBe(false);
+    for (const ask of ["Free trial ends today: subscribe to the Pro plan for $20?", "Buy 100 credits now that the free credits ran out?",
+      "Startup credits are used up; pay the $49 invoice by card?", "Τα δωρεάν credits τελείωσαν: να πληρώσουμε με κάρτα 50 credits;",
+      "Free credits run out; top up 500 credits for $10?"]) expect(purchaseAsk(ask), ask).toBe(true);
   });
 
   it("declines a purchase question at once with the switch on, before May send could approve it (ledger ALLOWANCE, no card); off, it is a card", async () => {

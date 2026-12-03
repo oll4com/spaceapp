@@ -9,7 +9,7 @@ import { resetNousReviewing } from "../src/features/copilot-kit/nous-reviewing.j
 const apiMock = vi.hoisted(() => ({
   mailCampaigns: vi.fn(), mailCampaign: vi.fn(), mailCampaignChecks: vi.fn(), mailCampaignPreview: vi.fn(), mailCampaignPreviewMail: vi.fn(), decideMailCampaign: vi.fn(),
   mailCampaignControl: vi.fn(), mailCampaignLists: vi.fn(), mailCampaignListContacts: vi.fn(), mailCampaignSuppressions: vi.fn(), mailCampaignTemplates: vi.fn(),
-  mailCampaignTemplate: vi.fn(), mailCampaignSenders: vi.fn(), setMailSenderWarmup: vi.fn(), setMailSenderBulk: vi.fn(), mailOpens: vi.fn(),
+  mailCampaignTemplate: vi.fn(), mailCampaignSenders: vi.fn(), setMailSenderWarmup: vi.fn(), setMailSenderBulk: vi.fn(), mailOpens: vi.fn(), setMailListConsent: vi.fn(),
   nousApprovals: vi.fn(async () => ({ nousReviewing: false }))
 }));
 vi.mock("../src/api.js", () => ({ api: apiMock }));
@@ -40,6 +40,32 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("Campaigns tab", () => {
+  it("filters campaigns by a search that ignores case and Greek accents (operator 29/11)", async () => {
+    apiMock.mailCampaigns.mockResolvedValue({ campaigns: [campaign, { ...campaign, id: "mcamp:bbbbbbbb", name: "UnboxExpert δοκιμή 100", status: "DRAFT", goal: "" }] });
+    render(<CampaignsTab isVisible />);
+    await screen.findByText("oll4 support");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search campaigns" }), { target: { value: "ΔΟΚΙΜΗ" } });
+    expect(screen.queryByText("oll4 support")).toBeNull();
+    expect(screen.getByText("UnboxExpert δοκιμή 100")).toBeTruthy();
+  });
+
+  it("marks an opened list CONSENT with one button and hides the button after (operator 29/11)", async () => {
+    const list = { id: "mlist:abcdefgh", ownerUserId: "user:o", name: "UnboxExpert", description: "", source: "CS_CART", consentBasis: "NO_CONSENT", archivedAt: null,
+      createdAt: "2026-11-29T03:20:43.565Z", updatedAt: "2026-11-29T03:20:43.565Z", health: { listId: "mlist:abcdefgh", members: 2, byHealth: { VALID: 2 }, suppressed: 0, sendable: 2 } };
+    apiMock.mailCampaignLists.mockResolvedValue({ lists: [list] });
+    apiMock.mailCampaignListContacts.mockResolvedValue({ contacts: [] });
+    apiMock.mailCampaignSuppressions.mockResolvedValue({ suppressions: [] });
+    const { health: _health, ...plain } = list;
+    apiMock.setMailListConsent.mockResolvedValue({ list: { ...plain, consentBasis: "CONSENT" } });
+    render(<CampaignsTab isVisible />);
+    fireEvent.click(screen.getByRole("tab", { name: "Lists" }));
+    fireEvent.click(await screen.findByText("UnboxExpert"));
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as CONSENT" }));
+    await waitFor(() => expect(apiMock.setMailListConsent).toHaveBeenCalledWith("mlist:abcdefgh", "CONSENT"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Mark as CONSENT" })).toBeNull());
+    expect(screen.getByText("CONSENT")).toBeTruthy();
+  });
+
   it("shows every mail with next and previous, and approves with the fingerprint of what was read", async () => {
     render(<CampaignsTab isVisible target={{ id: campaign.id, at: 1 }} />);
     expect(await screen.findByText("Mail 1 of 2")).toBeTruthy();

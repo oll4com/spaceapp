@@ -598,6 +598,18 @@ describe("CliPlansMenu", () => {
     expect(await screen.findByText("2 of 4 stages completed (estimated from overall progress)")).toBeDefined();
   });
 
+  it("never counts a parked markdown plan's stages as done", async () => {
+    const pane = { id: "pane:parked", title: "Parked" };
+    vi.mocked(api.clipboardItems).mockResolvedValue({
+      data: [{ ...mockPlans[0]!, id: "clipboard:old", title: "Replaced plan", paneId: "pane:parked", steps: [], isCompleted: true,
+        text: "## One\n## Two\n## Three\n## Four", executionStatus: "COMPLETED", progressPercentage: 0 }],
+      pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 }
+    });
+    render(<CliPlansMenu pane={pane} active={true} disabled={false} onSelectPlan={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Parked plan: Replaced plan/i }));
+    expect(await screen.findByText("0 of 4 stages completed")).toBeDefined();
+  });
+
   it("keeps plan cards as buttons inside list items and opens stage details from the keyboard", async () => {
     const pane = { id: "pane:keys", title: "Keys" };
     vi.mocked(api.clipboardItems).mockResolvedValue({

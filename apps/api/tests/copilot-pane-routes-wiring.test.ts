@@ -7,6 +7,7 @@ const { captured, rec } = vi.hoisted(() => {
   return { captured, rec };
 });
 vi.mock("../src/notifications/browser-handoff.js", async (orig) => ({ ...await orig<object>(), startBrowserHandoffNotifications: rec("handoffNotices", () => { captured.order.push("handoffNoticesStop"); }) }));
+vi.mock("../src/alarms.js", async (orig) => ({ ...await orig<object>(), registerAlarms: rec("alarms") }));
 vi.mock("../src/appointments.js", async (orig) => ({ ...await orig<object>(), registerAppointments: rec("appointments") }));
 vi.mock("../src/signatures.js", async (orig) => ({ ...await orig<object>(), registerSignatures: rec("signatures") }));
 vi.mock("../src/job-apply-wiring.js", async (orig) => ({ ...await orig<object>(), registerJobApply: rec("jobApply", { jobApplyRepository: "job-repo", jobApplyService: "job-service" }) }));
@@ -83,7 +84,7 @@ const request = (user: unknown, cookie?: string) => ({ user, cookies: cookie ? {
 describe("copilot pane routes wiring (ARCH-001 step 77)", () => {
   it("registers in app.ts's order and returns the services app.ts reads afterwards", () => {
     const { result } = wire();
-    expect(captured.order).toEqual(["handoffNotices", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch",
+    expect(captured.order).toEqual(["handoffNotices", "alarms", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch",
       "gatewayWatch", "memoryWatch", "mailRoutes", "marketing", "freelance", "design", "appStudio", "security", "monitoring", "mailCampaigns", "video", "makeApp"]);
     expect(result).toMatchObject({ jobApplyRepository: "job-repo", jobApplyService: "job-service", freelanceCopilotService: "freelance-service",
       designService: "design-service", appStudioService: "app-studio-service", securityCopilotService: "security-service",
@@ -99,7 +100,7 @@ describe("copilot pane routes wiring (ARCH-001 step 77)", () => {
 
   it("skips every optional pane module that is off", () => {
     const { result } = wire({ modules: [] });
-    expect(captured.order).toEqual(["handoffNotices", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch", "gatewayWatch", "memoryWatch", "makeApp"]);
+    expect(captured.order).toEqual(["handoffNotices", "alarms", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch", "gatewayWatch", "memoryWatch", "makeApp"]);
     expect([result.marketingCopilotService, result.freelanceCopilotService, result.designService, result.appStudioService, result.securityCopilotService,
       result.monitoringCopilotService, result.mailCampaignsService, result.videoService]).toEqual(Array(8).fill(undefined));
   });

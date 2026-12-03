@@ -7,7 +7,8 @@ import { SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceStore } from "
 import { operatorBrowserActor } from "./browser-actors.js";
 import { countsAsOperatorInput, type BrowserControlActivity } from "./browser-control-activity.js";
 import { uploadBrowserFiles } from "./browser-file-upload.js";
-import { pageFocusEditable } from "./browser-page-readout.js";
+import { evaluateActiveTab, pageFocusEditable } from "./browser-page-readout.js";
+import { createBrowserTeach, registerBrowserTeachRoutes, teachTargetScript, type TeachTarget } from "./browser-teach.js";
 import type { BrowserSessionManager } from "./browser-sessions.js";
 import type { SpaceApiConfig } from "./config.js";
 import { sendApiError } from "./http-errors.js";
@@ -69,12 +70,17 @@ export function registerPaneBrowserTeleportRoutes(app: FastifyInstance, options:
   routeOptions: Pick<RouteShorthandOptions, "config">;
   /** Whether the pane's focused element takes typing (null: unknown); tests replace it. */
   focusEditable?: (pane: Pane) => Promise<boolean | null>;
+  /** What a tap at a viewport point hits (Δ8 teach); tests replace it. */
+  teachTarget?: (pane: Pane, x: number, y: number) => Promise<TeachTarget | { none: true }>;
 }) {
   const { config, store, browserSessionManager: browsers, controlActivity, routeOptions } = options;
   const focusEditable = options.focusEditable ?? (async (pane: Pane) => pageFocusEditable({ config, pane, session: await getActiveBrowserSessionForPane(store, pane) }));
   // shortcut: teleports live in this API process; a restart mid-teleport leaves the pane a phone until the next teleport closes. Upgrade when the API runs more than one process.
   const hubs = new Map<string, Hub>();
   const replays = new Map<string, Replay>();
+  const teach = createBrowserTeach(options.teachTarget ?? (async (pane, x, y) =>
+    evaluateActiveTab({ config, pane, session: await getActiveBrowserSessionForPane(store, pane) }, teachTargetScript(x, y))));
+  registerBrowserTeachRoutes(app, teach, { routeOptions, teleported: (paneId) => hubs.has(paneId) });
   // A viewer's lanes all ask after its last shown frame, so a frame one lane took is not given to its other lanes too (Captcha mode, operator 14/11
   // nous_msg:6345d547: half a fast page's answers were twins the phone decrypted for nothing). after=0 is a viewer starting over.
   const floor = (hub: Hub, viewer: string, after: number) => (after === 0 ? 0 : Math.max(after, hub.served.get(viewer) ?? 0));
@@ -227,6 +233,7 @@ export function registerPaneBrowserTeleportRoutes(app: FastifyInstance, options:
       // In order, as the dock's socket sends them: a touch's move never overtakes its start.
       for (const [index, item] of input.inputs.entries()) {
         note(item);
+        await teach.before(pane, item);
         await dispatchInput(pane, item, `${request.requestIdForSpace}:${index}`, actor);
       }
       // A tap that ends here says whether it left a text field focused, so the phone opens or closes its keyboard like a phone browser
@@ -264,6 +271,7 @@ export function registerPaneBrowserTeleportRoutes(app: FastifyInstance, options:
         const wait = Math.min(stamp + timeline.offset - now, TELEPORT_IDLE_MS);
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         if (replays.get(pane.id) !== timeline) return;
+        await teach.before(pane, item);
         // Chrome answers a touch once the page handled it, about one per frame it renders (45 ms measured 14/11): a finger faster than
         // that plays slower, every move still in order (dispatches overlapped could reorder, each first reads its session and lease).
         await dispatchInput(pane, item, traceId, actor).catch((error: unknown) => { timeline.failure = error; });

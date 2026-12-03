@@ -4,7 +4,7 @@ import {
   CASCADE_LIVE_PROVIDERS,
   getAllLiveAudioProviders,
   getModelsForProvider,
-  getVoicesForProvider,
+  getVoicesForModel,
   getDefaultModelForProvider,
   getDefaultVoiceForProvider,
   inferProviderFromModel
@@ -173,6 +173,9 @@ function createMicLevelStore() {
 }
 
 type MicLevelStore = ReturnType<typeof createMicLevelStore>;
+type ModelKind = "conversation" | "transcription";
+const kindModels = (providerId: LiveAudioProviderId, kind: ModelKind) =>
+  getModelsForProvider(providerId).filter((m) => m.capabilities.speechToSpeech === (kind === "conversation"));
 
 function LiveMicLevelMeter({ store }: { store: MicLevelStore }) {
   const language = useUiLanguage();
@@ -224,6 +227,9 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
   const [voiceModel, setVoiceModel] = useState(
     cfg.voiceModel ?? getDefaultModelForProvider(initialProvider)
   );
+  // Conversation models answer by voice; transcription models only write what they hear.
+  const [modelKind, setModelKind] = useState<ModelKind>(() =>
+    getModelsForProvider(initialProvider).find((m) => m.id === voiceModel)?.capabilities.speechToSpeech === false ? "transcription" : "conversation");
   const [voice, setVoice] = useState(
     cfg.voice ?? getDefaultVoiceForProvider(initialProvider)
   );
@@ -263,16 +269,23 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
   const [delegatedModelCollapsed, setDelegatedModelCollapsed] = useState(false);
   const [newMemoryCategory, setNewMemoryCategory] = useState<"core" | "profile" | "preference" | "fact" | "instruction" | "note">("profile");
 
-  const availableModels = getModelsForProvider(provider);
-  const availableVoices = getVoicesForProvider(provider);
+  const availableModels = kindModels(provider, modelKind);
+  const availableVoices = getVoicesForModel(provider, voiceModel);
 
-  const handleProviderChange = (newProvider: LiveAudioProviderId) => {
+  const handleProviderChange = (newProvider: LiveAudioProviderId, kind = modelKind) => {
     setProvider(newProvider);
-    const newModel = getDefaultModelForProvider(newProvider);
-    setVoiceModel(newModel);
-    const models = getModelsForProvider(newProvider);
-    const modelDef = models.find((m) => m.id === newModel);
+    const models = kindModels(newProvider, kind);
+    const modelDef = models.find((m) => m.id === getDefaultModelForProvider(newProvider)) ?? models[0];
+    setVoiceModel(modelDef?.id ?? getDefaultModelForProvider(newProvider));
     setVoice(modelDef?.defaultVoice ?? getDefaultVoiceForProvider(newProvider));
+  };
+
+  const handleKindChange = (kind: ModelKind) => {
+    setModelKind(kind);
+    if (kindModels(provider, kind).length) { handleProviderChange(provider, kind); return; }
+    const next = getAllLiveAudioProviders().find((p) => providerStatus[p.id]?.configured !== false && kindModels(p.id, kind).length)
+      ?? getAllLiveAudioProviders().find((p) => kindModels(p.id, kind).length);
+    if (next) handleProviderChange(next.id, kind);
   };
 
   const handleModelChange = (newModelId: string) => {
@@ -759,6 +772,12 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
       active = false;
     };
   }, []);
+  // A saved provider that is off (no keys, or turned off in Space Gateway) moves to the first one that works, so Start never fails on it.
+  useEffect(() => {
+    if (providerStatus[provider]?.configured !== false || status !== "idle") return;
+    const next = getAllLiveAudioProviders().find((p) => providerStatus[p.id]?.configured === true && kindModels(p.id, modelKind).length);
+    if (next) handleProviderChange(next.id);
+  }, [providerStatus]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the status arrives
 
   useEffect(() => {
     if (!modelPickerOpen) return;
@@ -1512,6 +1531,22 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
             {!voiceModelCollapsed && (
               <>
                 <div className="live-form-group">
+                  <label className="live-form-label" htmlFor="live-voice-kind-select">
+                    {t("Type")}
+                  </label>
+                  <select
+                    id="live-voice-kind-select"
+                    className="live-select"
+                    value={modelKind}
+                    onChange={(e) => handleKindChange(e.target.value as ModelKind)}
+                    disabled={isLive}
+                  >
+                    <option value="conversation">{t("Conversation (talks back)")}</option>
+                    <option value="transcription">{t("Transcription only (no reply)")}</option>
+                  </select>
+                </div>
+
+                <div className="live-form-group">
                   <label className="live-form-label" htmlFor="live-voice-provider-select">
                     {t("Provider")}
                   </label>
@@ -1522,7 +1557,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
                     onChange={(e) => handleProviderChange(e.target.value as LiveAudioProviderId)}
                     disabled={isLive}
                   >
-                    {getAllLiveAudioProviders().filter((p) => !streamingMode || p.id === "openai" || p.id === "google" || p.id === "vercel").map((p) => {
+                    {getAllLiveAudioProviders().filter((p) => !streamingMode || p.id === "openai" || p.id === "google" || p.id === "vercel").filter((p) => kindModels(p.id, modelKind).length > 0).map((p) => {
                       const off = providerStatus[p.id]?.configured === false;
                       return (
                         <option key={p.id} value={p.id} disabled={off}>
@@ -1552,7 +1587,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
                   </select>
                 </div>
 
-                <div className="live-form-group">
+                {availableVoices.length > 0 && <div className="live-form-group">
                   <label className="live-form-label" htmlFor="live-voice-select">
                     {t("Voice")}
                   </label>
@@ -1569,7 +1604,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
                       </option>
                     ))}
                   </select>
-                </div>
+                </div>}
 
                 <div className="live-form-group">
                   <label className="live-form-label" htmlFor="live-language-select">

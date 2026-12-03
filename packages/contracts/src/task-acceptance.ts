@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jsonFitsWithin } from "./record-rules.js";
+import { noRepeatedBy } from "./array-rules.js";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 function boundedJson(value: unknown): value is JsonValue {
@@ -33,10 +34,10 @@ export const taskAcceptanceCheckSchema = z.discriminatedUnion("kind", [
 ]);
 
 /** Operator-declared checks, never inferred from model output. No executable code. */
+const [uniqueCheckIds, uniqueCheckIdsMessage] = noRepeatedBy((check: { id: string }) => check.id, "Acceptance check IDs must be unique.");
 export const taskAcceptanceSchema = z.object({
   version: z.literal(1), checks: z.array(taskAcceptanceCheckSchema).min(1).max(16)
-}).strict().refine(value => new Set(value.checks.map(check => check.id)).size === value.checks.length,
-  "Acceptance check IDs must be unique.").refine(...jsonFitsWithin(8000, "Acceptance checks exceed the 8000-character limit."));
+}).strict().refine((value) => uniqueCheckIds(value.checks), uniqueCheckIdsMessage).refine(...jsonFitsWithin(8000, "Acceptance checks exceed the 8000-character limit."));
 
 export const taskValidationEvidenceSchema = z.object({
   scope: z.literal("DECLARED_CHECKS_ONLY"),

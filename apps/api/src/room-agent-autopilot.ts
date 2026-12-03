@@ -78,6 +78,10 @@ export const autopilotSystemPrompt = [
   "Numbered menus: answer the digit with submit false. y/n prompts: answer y or n with submit true. Free-text questions: a short answer in the language of the question with submit true."
 ].join("\n");
 
+/** What an event the Room Agent does not answer asks of the operator (also the card's line before the autopilot decides). */
+export const roomEventNeed = (kind: string) => kind === "SIGN_IN" ? "Sign in to this CLI." : kind === "USAGE_LIMIT" ? "Switch the model or account, or wait for the limit to reset."
+  : kind === "ERROR" ? "Look at the pane and restart it if needed." : kind === "QUESTION" ? "Answer its question in the pane." : "Look at the pane.";
+
 /** The question as the pane shows it: its last non-blank lines (screen text is already redacted). */
 export function promptExcerpt(screen: string): string {
   // A menu with described options runs ~16 lines, so 8 lines cut the question off; 1900 stays under the 2000-char detail column.
@@ -174,9 +178,7 @@ export function createRoomAgentAutopilot(options: RoomAgentAutopilotOptions) {
     }
     if (event.kind === "STUCK") return continueStuck(event);
     if (!AUTOPILOT_KINDS.has(event.kind)) {
-      const need = event.kind === "SIGN_IN" ? "Sign in to this CLI." : event.kind === "USAGE_LIMIT" ? "Switch the model or account, or wait for the limit to reset."
-        : event.kind === "ERROR" ? "Look at the pane and restart it if needed." : event.kind === "QUESTION" ? "Answer its question in the pane." : "Look at the pane.";
-      return settle(event, "ESCALATED", `Needs you: ${need}`);
+      return settle(event, "ESCALATED", `Needs you: ${roomEventNeed(event.kind)}`);
     }
     if (!event.paneId) return settle(event, "ESCALATED", "Needs you: the pane is gone.");
     if (!await options.repository.autopilotEnabled(event.roomId)) return settle(event, "ESCALATED", "Needs you: auto-answer is off in this room.");

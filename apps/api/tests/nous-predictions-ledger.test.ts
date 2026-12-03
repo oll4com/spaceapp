@@ -47,6 +47,13 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     // Two options leading with yes: the yes alone does not tell which.
     const twoYes = { recommendation: null, options: ["Ναι, τώρα αμέσως", "Ναι, αλλά αύριο το πρωί"] };
     expect(optionPredictionMatched(twoYes.options[0]!, twoYes, "ANSWERED", "ναι βέβαια")).toBe(false);
+    // Daily Nous errors 30/11 (9437fba8): giving what the predicted option's "(γράψε …)" asks for chose it; a no, a question or a change did not.
+    const ocpb = { recommendation: null, options: ["ΟΚ και στα δύο (γράψε και τη διεύθυνσή σου)", "Θέλω αλλαγές (γράψε ποιες)"] };
+    expect(optionPredictionMatched(ocpb.options[0]!, ocpb, "ANSWERED", "βαλε την διευθυνση του Moonstone δωματιο 614")).toBe(true);
+    expect(optionPredictionMatched(ocpb.options[0]!, ocpb, "ANSWERED", "όχι, άλλαξε τη διεύθυνση")).toBe(false);
+    expect(optionPredictionMatched(ocpb.options[0]!, ocpb, "ANSWERED", "ποια διεύθυνση;")).toBe(false);
+    expect(optionPredictionMatched(ocpb.options[0]!, ocpb, "ANSWERED", "άλλαξε την πρώτη παράγραφο")).toBe(false);
+    expect(optionPredictionMatched(ocpb.options[1]!, ocpb, "ANSWERED", "βαλε την διευθυνση του Moonstone δωματιο 614")).toBe(false);
     const scored = predictionAccuracy([
       decision({ recommendation: "Πρόβλεψη: επιλογή 1 (70%)", status: "ANSWERED", answer: "2", answeredAt: "2026-10-28T11:00:00.000Z" }),
       decision({ recommendation: "Πρόβλεψη: (α)+(β)+(γ) (80%)", status: "APPROVED", answer: null, answeredAt: "2026-10-28T11:00:00.000Z" }),
@@ -175,6 +182,11 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     expect(cardAnswerMatched(card("RESOLVED", "Go now") as never, since)).toBe(true);
     expect(cardAnswerMatched(card("ACKED", "Failed") as never, since)).toBe(false);
     expect(cardAnswerMatched(card("ACKED", "Need links/steps") as never, since)).toBe(false);
+    // Daily Nous errors 1/12 (31d13a2a): the page watch's "Answered in the page" is the operator acting there, so Go now matched.
+    const inPage = card("ACKED", 'Answered in the page: https://www.fiverr.com/verification/user ("It needs a human touch")');
+    expect(cardAnswerMatched(inPage as never, since)).toBe(false);
+    (inPage.payload.answer as Record<string, unknown>).routed = "PAGE";
+    expect(cardAnswerMatched(inPage as never, since)).toBe(true);
   });
 
   it("writes an option prediction and its match into the ledger when the operator answers", async () => {

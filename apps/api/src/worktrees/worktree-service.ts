@@ -120,6 +120,12 @@ export function execGit(root: string, args: string[], timeoutMs = 25000): Promis
   });
 }
 
+// A merge goes into the repository's checked-out branch; detached repositories use the recorded base.
+export async function worktreeMergeTarget(repoPath: string, fallbackBaseBranch = "main"): Promise<string> {
+  const target = (await execGit(repoPath, ["branch", "--show-current"])).stdout.trim();
+  return target || fallbackBaseBranch;
+}
+
 function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 }
@@ -588,18 +594,8 @@ export class WorktreeService {
       }
 
       const blocks = listResult.stdout.split("\n\n").filter(Boolean);
-      // Every branch's ahead/behind main in one git run: one `git rev-list` per worktree made the Source Control dock's
-      // list ~600 sequential git spawns on the API's loop (stable 4/11, 299 worktrees: 51-68 s, loop 98 % busy).
-      const aheadBehind = new Map<string, [number, number]>();
-      const refs = await execGit(repoRoot, ["for-each-ref", "--format=%(refname:lstrip=2)%00%(ahead-behind:main)", "refs/heads/"]);
-      if (refs.code === 0) {
-        for (const line of refs.stdout.split("\n")) {
-          const [name, counts = ""] = line.split("\0");
-          const [ahead = 0, behind = 0] = counts.split(" ").map((count) => Number.parseInt(count, 10) || 0);
-          if (name) aheadBehind.set(name, [ahead, behind]);
-        }
-      }
-      const entries: Array<{ wtPath: string; headSha: string; branch: string }> = [];
+      const [target, registry] = await Promise.all([worktreeMergeTarget(repoRoot, ""), this.readRegistryShared()]);
+      const entries: Array<{ wtPath: string; headSha: string; branch: string; baseBranch: string; recordedBaseBranch?: string }> = [];
 
       for (const block of blocks) {
         const lines = block.split("\n");
@@ -621,10 +617,27 @@ export class WorktreeService {
 
         if (!wtPath) continue;
         if (!existsSync(wtPath)) continue;
-        entries.push({ wtPath, headSha, branch });
+        const recorded = registry.worktrees[resolve(wtPath)] || registry.worktrees[basename(wtPath)];
+        entries.push({ wtPath, headSha, branch, baseBranch: target || recorded?.baseBranch || "main", recordedBaseBranch: recorded?.baseBranch });
       }
 
-      const describe = async ({ wtPath, headSha, branch }: { wtPath: string; headSha: string; branch: string }): Promise<SpaceWorktree> => {
+      // Every branch's ahead/behind per target in one git run: one `git rev-list` per worktree made the Source Control dock's
+      // list ~600 sequential git spawns on the API's loop (stable 4/11, 299 worktrees: 51-68 s, loop 98 % busy).
+      const aheadBehind = new Map<string, Map<string, [number, number]>>();
+      for (const baseBranch of new Set(entries.map(entry => entry.baseBranch))) {
+        const countsByBranch = new Map<string, [number, number]>();
+        const refs = await execGit(repoRoot, ["for-each-ref", `--format=%(refname:lstrip=2)%00%(ahead-behind:${baseBranch})`, "refs/heads/"]);
+        if (refs.code === 0) {
+          for (const line of refs.stdout.split("\n")) {
+            const [name, counts = ""] = line.split("\0");
+            const [ahead = 0, behind = 0] = counts.split(" ").map((count) => Number.parseInt(count, 10) || 0);
+            if (name) countsByBranch.set(name, [ahead, behind]);
+          }
+        }
+        aheadBehind.set(baseBranch, countsByBranch);
+      }
+
+      const describe = async ({ wtPath, headSha, branch, baseBranch, recordedBaseBranch }: typeof entries[number]): Promise<SpaceWorktree> => {
         // Skip the main repository itself from the worktrees list if desired, or mark it as root
         const isRoot = wtPath === repoRoot;
         const id = isRoot ? "wt:root" : `wt:${basename(wtPath)}`;
@@ -632,7 +645,7 @@ export class WorktreeService {
         // Check dirty status and ahead/behind
         let isDirty = false;
         let status: WorktreeStatus = "ACTIVE";
-        const [aheadCount, behindCount] = branch && !branch.startsWith("detached") ? aheadBehind.get(branch) ?? [0, 0] : [0, 0];
+        const [aheadCount, behindCount] = branch && !branch.startsWith("detached") ? aheadBehind.get(baseBranch)?.get(branch) ?? [0, 0] : [0, 0];
 
         try {
           const statusResult = await execGit(wtPath, ["status", "--porcelain"], 5000);
@@ -646,7 +659,7 @@ export class WorktreeService {
             worktreePath: wtPath,
             repoPath: repoRoot,
             branch,
-            baseBranch: "main",
+            baseBranch: recordedBaseBranch || baseBranch,
             baseCommit: headSha,
             status
           });
@@ -657,7 +670,7 @@ export class WorktreeService {
           repoPath: repoRoot,
           worktreePath: wtPath,
           branch,
-          baseBranch: "main",
+          baseBranch,
           baseCommit: headSha,
           roomId: "",
           paneId: null,
@@ -704,8 +717,7 @@ export class WorktreeService {
     }
 
     try {
-      // Badges load this every 20 s per worktree: 2 git runs instead of 6 (stable 2026-10-24: ~11,000 git an hour); the checkout's
-      // own .git answers whether this is a checkout's top and its repository (CPU plan 4.2).
+      // Badges poll every 20 s: status headers avoid separate branch/HEAD runs, and .git identifies the repository (CPU plan 4.2).
       const repoPath = await checkoutRepoPath(realPath);
       if (repoPath) {
         const statusResult = await execGit(realPath, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind"]);
@@ -720,13 +732,15 @@ export class WorktreeService {
           ? (await execGit(realPath, ["rev-parse", "HEAD"])).stdout.trim()
           : oidHeader === "(initial)" ? "" : oidHeader;
         const isDirty = statusLines.some((line) => line.length > 0 && !line.startsWith("#"));
+        const recorded = await this.getRecordedWorktree(realPath);
+        const baseBranch = await worktreeMergeTarget(repoPath, recorded?.baseBranch || "main");
 
         let aheadCount = 0;
         let behindCount = 0;
         let status: WorktreeStatus = isDirty ? "DIRTY" : "ACTIVE";
 
         if (branch && !branch.startsWith("detached")) {
-          const abResult = await execGit(realPath, ["rev-list", "--left-right", "--count", `main...${branch}`], 5000);
+          const abResult = await execGit(realPath, ["rev-list", "--left-right", "--count", `${baseBranch}...${branch}`], 5000);
           if (abResult.code === 0) {
             const parts = abResult.stdout.trim().split(/\s+/);
             const p0 = parts[0];
@@ -736,7 +750,6 @@ export class WorktreeService {
           }
         }
 
-        const recorded = await this.getRecordedWorktree(realPath);
         if (recorded?.status === "MERGED" && aheadCount === 0 && !isDirty) {
           status = "MERGED";
         }
@@ -746,7 +759,7 @@ export class WorktreeService {
           worktreePath: realPath,
           repoPath,
           branch,
-          baseBranch: "main",
+          baseBranch: recorded?.baseBranch || baseBranch,
           baseCommit: head,
           status
         });
@@ -756,7 +769,7 @@ export class WorktreeService {
           repoPath,
           worktreePath: realPath,
           branch,
-          baseBranch: "main",
+          baseBranch,
           baseCommit: head,
           roomId: "",
           status,

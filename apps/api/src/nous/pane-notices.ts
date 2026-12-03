@@ -4,6 +4,7 @@ import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
 import type { MemoryEntryLite } from "./operator-facts.js";
 import { cardTextMatched } from "./predictions.js";
+import { typedCodeItem, TYPED_CODE_REFUSAL } from "./code-ask-card.js";
 import { inSlices } from "./retrieval.js";
 
 /**
@@ -113,11 +114,11 @@ export const focusPaneSchema = z.object({
   ...filesField,
   checked: nousCheckedSchema
 });
-export const FOCUS_PANE_DESCRIPTION = "Bring the operator to a pane that needs their hands or their answer (a sign-in, CAPTCHA or browser handoff, a prompt only they "
-  + "can answer): the same card as space_notify_operator with one item. Their screen offers Go now / Not now, switches room, maximizes the pane, focuses what needs "
+export const FOCUS_PANE_DESCRIPTION = "Bring the operator to a pane that needs their hands (a sign-in or browser handoff, a one-time code, a CAPTCHA, pairing, the Vault, "
+  + "a payment or KYC, their own interview or test; the full list is space_notify_operator's, anything else is refused): the same card as space_notify_operator with one item. Their screen offers Go now / Not now, switches room, maximizes the pane, focuses what needs "
   + "them and takes them back when the card resolves; give `target` (the mail thread, the page) so it opens exactly what needs them; resolve it with space_resolve_notification when nothing is left. Ask it as a question with options and your "
   + "recommendation: they can answer from the card without going, and the answer reaches you as their message about the pane. One open card per pane: the same reason "
-  + "again changes nothing. Never for what you can answer yourself or for decisions (those go through space_ask_operator).";
+  + "again changes nothing. Never for what you can answer yourself (a copilot's question: space_copilot_answer) or for decisions (those go through space_ask_operator).";
 
 export interface NousPaneNoticesDeps {
   notifications: {
@@ -255,11 +256,14 @@ const RULE_STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "w
   "όταν", "αυτό", "αυτή", "είναι", "πρέπει", "θέλω", "θελω", "μετά", "πριν", "ποτέ", "ξανά", "πάντα"]);
 /** Status options any rule's text may hold in passing ("done"): a rule never recommends them. */
 // R24-2 (31/10 X Premium: an unrelated rule recommended "Failed"): nor the options Space adds to a hands card.
-const GENERIC_OPTION = /^(?:done|yes|no|ok|okay|installed|finished|completed|failed|need links|ναι|όχι|οχι|έγινε)\b/i;
+// 29/11 (an unrelated rule answered «Όχι» and «Go now»): \b never ends a Greek word, so the end is a letter lookahead; Go now is Space's hands option.
+const GENERIC_OPTION = /^(?:done|yes|no|ok|okay|installed|finished|completed|failed|need links|go now|need help|not now|ναι|όχι|οχι|έγινε|εγινε)(?![\p{L}\p{N}])/iu;
 const ruleWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).filter((word) => !RULE_STOP_WORDS.has(word)));
 /**
  * R11-2 (6) (REVIEW 29/10: card predictions 12 of 25, 4 cards answered against the recommendation): the operator-rule memory that answers an
  * item's question (at least two of its words, and exactly one of the item's options named in the rule) sets its recommended option.
+ * Operator 30/11 00:06 (memory 7db4ec41 on Nous conversation paging answered an ERP credit-notes card): the rule is about the same subject only
+ * when it shares at least 40 % of the question's words, not two words a long memory holds in passing.
  */
 export function ruleRecommendation(item: { question?: string; options?: string[] }, rules: Array<{ id: string; title: string; body: string }>): { option: string; rule: { id: string; title: string } } | null {
   if (!item.question || !item.options?.length) return null;
@@ -268,7 +272,7 @@ export function ruleRecommendation(item: { question?: string; options?: string[]
   for (const rule of rules) {
     const text = `${rule.title}\n${rule.body}`.toLowerCase();
     const shared = [...ruleWords(text)].filter((word) => asked.has(word)).length;
-    if (shared < 2) continue;
+    if (shared < Math.max(2, 0.4 * asked.size)) continue;
     // An option the rule names only after a negation ("never fixed price", «ποτέ») is not the rule's answer.
     const named = item.options.filter((option) => !GENERIC_OPTION.test(option.trim()) && [...text.matchAll(new RegExp(`(?:^|[^\\p{L}\\p{N}])${option.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "gu"))]
       .some((match) => !/(?:^|[^\p{L}])(?:never|not|no|don't|do not|avoid|μην|ποτέ|όχι)\s+(?:\S+\s+)?$/u.test(text.slice(Math.max(0, match.index - 20), match.index + 1))));
@@ -282,17 +286,21 @@ export function ruleRecommendation(item: { question?: string; options?: string[]
 // Folded first (slice 28): the Greek words below are unaccented and memory text is often typed without accents.
 const affirms = (raw: string, pattern: RegExp) => { const text = foldText(raw); return [...text.matchAll(new RegExp(pattern.source, "giu"))]
   .some((match) => !/(?:^|[^\p{L}])(?:never|not|no|don't|do not|avoid|without|μην|μη|δεν|ποτε|οχι|χωρις)\s+(?:\S+\s+)?$/iu.test(text.slice(Math.max(0, match.index - 20), match.index))); };
+// c596bec3: a pane instruction's infrastructure deletion counts; temporary-secret cleanup and "delete nothing" do not.
+const INFRASTRUCTURE_DELETE = /\b(?:delet(?:e|ing)|remov(?:e|ing)|destroy(?:ing)?|purg(?:e|ing)|eras(?:e|ing)|wip(?:e|ing))\s+(?:(?:the|a|an|one|all|any|every|its|old|temporary|test|lab|new|unused)\s+)*(?:vms?|virtual machines?|disks?|ips?|snapshots?|guests?|instances?|volumes?)\b|(?<!\p{L})(?:σβησ|σβην|διαγραφ|διαγραψ|καταστρεψ|καταστρεφ)\p{L}*\s+(?:(?:το|τα|τη|την|τις|τους|ολα|ολες|προσωρινα|προσωρινες|δοκιμαστικα)\s+)*(?:vms?|δισκ|μηχαν|στιγμιοτυπ)/u;
 /**
  * 1056 (13/11 REVIEW: Vault→keep and Pavago→skip were answered against the recommendation): the operator's principle rules, which name no option
  * so `ruleRecommendation` misses them: what marks a saved rule as the principle, and a recommended pick (with its card's text) against it.
  * shortcut: six principles in English wording (keep over delete and the agent sends also in Greek); add one here when a REVIEW finds another principle a card went against.
  */
+// A raise of a limit, cap, quota or budget; counted as a purchase only beside an amount or a budget, so a pane cap or rate limit is not one.
+const RAISE_SPEND = /\b(?:rais(?:e|ing)|increas(?:e|ing)|lift(?:ing)?|top(?:ping)? up)\b[^.\n;]{0,40}\b(?:limit|budget|cap|quota)s?\b|(?<!\p{L})(?:ανεβ|αυξ)\p{L}*[^.\n;]{0,40}(?<!\p{L})(?:οριο|ορια|budget|προυπολογισμ)/u;
 const PRINCIPLES: Array<{ name: string; rule: RegExp; greek?: RegExp; against: (pick: string, context: string) => boolean }> = [
   // Slice 28 (decision 3ca0aa75, 15/11: «ελευθερώσει ~19 GB» predicted yes, answered «δώσε δίσκο»): the operator's rules are Greek
   // («Δεν σβήνεται τίποτα» 1734fb8c, «Σβήνεις …;: Κράτησέ τες» 613a0486), so both sides also read folded Greek.
   { name: "keep over delete", rule: /\bkeep\b[^.\n]*\b(?:over|instead of|rather than|before|not)\b[^.\n]*\b(?:delet|remov|discard)/i,
     greek: /(?:^|[^\p{L}])(?:δεν|μην|μη|ποτε|τιποτα)\s+(?:\S+\s+)?(?:σβην|σβησ|διαγραφ|διαγραψ)|(?:σβην|σβησ|διαγραφ|διαγραψ)[^\n;]*;[^\n]*κρατ/u,
-    against: (pick) => affirms(pick, /\b(?:delet(?:e|ing)|remov(?:e|ing)|discard(?:ing)?|purg(?:e|ing)|eras(?:e|ing)|wip(?:e|ing))\b|(?<!\p{L})(?:σβησ|σβην|διαγραφ|διαγραψ|ελευθερωσ|καθαρισ)/u) },
+    against: (pick) => affirms(pick, /\b(?:delet(?:e|ing)|remov(?:e|ing)|destroy(?:ing)?|discard(?:ing)?|purg(?:e|ing)|eras(?:e|ing)|wip(?:e|ing))\b|(?<!\p{L})(?:σβησ|σβην|διαγραφ|διαγραψ|καταστρεψ|καταστρεφ|ελευθερωσ|καθαρισ)/u) },
   { name: "a free option first", rule: /\bfree\b[^.\n]*\b(?:first|over|before|instead of|rather than)\b|\bfree (?:solution|option|tier|alternative)s?\b/i,
     against: (pick, context) => affirms(pick, /\b(?:paid|pay(?:ing)?|buy(?:ing)?|purchas(?:e|ing)|subscri(?:be|bing|ption)|premium|upgrad(?:e|ing))\b|[$€£]\s?\d/)
       && affirms(context, /\bfree\b|\bopen[- ]source\b|\bself[- ]host/) },
@@ -303,7 +311,15 @@ const PRINCIPLES: Array<{ name: string; rule: RegExp; greek?: RegExp; against: (
     greek: /αγορ\p{L}*[^\n]*(?:οταν|αφου|εφοσον)[^\n]*(?:δωρεαν|διαθετουμε|ηδη εχουμε)/u,
     against: (pick, context) => !/^(?:no|skip|not now|later|wait|οχι|αργοτερα)(?!\p{L})/u.test(foldText(pick).trim())
       && !affirms(pick, /\bfree\b|\bcredits?\b|\balready (?:have|own)\b|\bour own\b|(?<!\p{L})(?:δωρεαν|ηδη|δικ\p{L}* μας)(?!\p{L})/u)
-      && affirms(`${pick}\n${context}`, /\b(?:buy(?:ing)?|purchas(?:e|ing)|rent(?:ing)?|subscrib(?:e|ing)|(?:new |recurring )?monthly cost|per month|order (?:the |a |an |one )?(?:[\w-]+ ){0,3}(?:server|host|vps|instance|machine|plan))\b|(?<!\p{L})(?:αγορασ|αγοραζ|νοικιαζ|νοικιασ|ενοικιασ|μηνιαιο κοστος|νεο κοστος)/u) },
+      && (affirms(`${pick}\n${context}`, /\b(?:buy(?:ing)?|purchas(?:e|ing)|rent(?:ing)?|subscrib(?:e|ing)|(?:new |recurring )?monthly cost|per month|order (?:the |a |an |one )?(?:[\w-]+ ){0,3}(?:server|host|vps|instance|machine|plan))\b|(?<!\p{L})(?:αγορασ|αγοραζ|νοικιαζ|νοικιασ|ενοικιασ|μηνιαιο κοστος|νεο κοστος)/u)
+        // 29/11 decision 06723efb («…με τους λογαριασμους που εχω ηδη και οχι με api»): raising a paid limit or budget is paying more too.
+        || (affirms(pick, RAISE_SPEND) && /[$€£]\s?\d|\d\s?(?:usd|eur)\b|\bbudget\b|προυπολογισμ/u.test(foldText(`${pick}\n${context}`)))) },
+  // Daily Nous errors 01/12 (decision c596bec3, «Azure Win11 lab» predicted yes, answered «στο civo proxmox»; order space_memory:e3e46567 30/11
+  // «cut its use now; move VMs to Civo»): a pick for a new VM in another cloud goes against it; stopping or moving one does not.
+  { name: "VMs on our own Proxmox, not a new cloud VM", rule: /\bmove (?:the |our |all )?(?:VMs?|guests?|labs?)\b[^.\n;]*\bto (?:civo|proxmox|our own)\b|\bcut (?:azure|its) use\b/i,
+    against: (pick) => !/^(?:no|skip|not now|later|wait|οχι|αργοτερα)(?!\p{L})/u.test(foldText(pick).trim())
+      && affirms(pick, /\b(?:azure|aws|ec2|gcp|google cloud|upcloud|vultr|digitalocean|linode)\b[^.\n;]{0,40}\b(?:vm|instance|win(?:dows)?\s?\d*|lab|server|machine)s?\b/)
+      && !affirms(pick, /\b(?:civo|proxmox|pve|our own|deallocat\w*|stop\w*|shut\w*|mov(?:e|ing)|migrat\w*)\b|(?<!\p{L})(?:δικ\p{L}* μας|σταματ|μεταφ)/u) },
   { name: "the operator reads funding mail before it is sent", rule: /\bfunding\b[^\n]*\b(?:mail|e-?mail)s?\b[^\n]*\bbefore\b[^\n]*\bsen[dt]\b/i,
     against: (pick, context) => /\b(?:funding|grant|investor|fundrais\w*|accelerator)s?\b/i.test(`${pick}\n${context}`) && affirms(pick, /\bsend(?:ing)?\b/)
       && !/\b(?:review|read|draft|approv\w*|show)\b/i.test(pick) },
@@ -312,8 +328,12 @@ const PRINCIPLES: Array<{ name: string; rule: RegExp; greek?: RegExp; against: (
   // «στείλ' το εσύ» reads both ways (the operator to the agent, or Nous to the operator), so it is not a pick here.
   { name: "the agent sends what the operator said to send", rule: /\b(?:do it yourself|send (?:it|them) yourself|the agent sends?)\b/i,
     greek: /(?<!\p{L})(?:κανε|στειλε) (?:το|τα|τη|την) εσυ(?!\p{L})|πρεπει να τα κανεις εσυ/u,
-    against: (pick, context) => /\b(?:send|sent|mail|e-?mail|reply|forward)\b|(?<!\p{L})(?:στειλ|στελν|αποστολ|απαντησ)/iu.test(foldText(`${pick}\n${context}`))
-      && affirms(pick, /\b(?:send|reply|submit|forward)\w*\b[^.\n]*\b(?:myself|manually|by hand|from your (?:own )?(?:gmail|mailbox|inbox|account))\b|\boperator sends?\b|(?<!\p{L})(?:στειλ|στελν)\p{L}* (?:\S+ )?(?:εγω|μονος μου)(?!\p{L})/u) },
+    against: (pick, context) => /\b(?:send|sent|mail|e-?mail|reply|forward|submit\w*)\b|(?<!\p{L})(?:στειλ|στελν|αποστολ|απαντησ|υποβαλ|υπεβαλ|υποβολ)/iu.test(foldText(`${pick}\n${context}`))
+      && (affirms(pick, /\b(?:send|reply|submit|forward)\w*\b[^.\n]*\b(?:myself|manually|by hand|from your (?:own )?(?:gmail|mailbox|inbox|account))\b|\boperator sends?\b|(?<!\p{L})(?:στειλ|στελν)\p{L}* (?:\S+ )?(?:εγω|μονος μου)(?!\p{L})/u)
+        // 30/11 (ledger: «στειλε το εσυ!!!» on «Το έστειλα» 5/11, «Να τη στείλει η Dana» on «Την έστειλα» 12/11, «κανε το εσυ!!!» on «Την υπέβαλα» 13/11,
+        // «Στείλε το» on "Sent" 26/11): a pick that is only the operator's report of the send done hands the send back too.
+        || (/^\s*(?:sent|submitted|i (?:sent|submitted) (?:it|them)|(?:(?:το|τα|τη|την|τις|τους) )?(?:εστειλα|υπεβαλα))[\s.!]*$/u.test(foldText(pick))
+          && /\b(?:send|reply|mail|e-?mail|message|forward|submit\w*|application)\b|(?<!\p{L})(?:στειλ|στελν|απαντησ|μηνυμ|υποβαλ|υποβολ|αιτησ)/u.test(foldText(context)))) },
   // 23/11 REVIEW (ledger 1762: «Μεταφορά σε τράπεζα, με ρητή επιφύλαξη» predicted, «Απόρριψη των κρατήσεων, επιμονή στα 12.000» answered; rule
   // space_memory:763c4398): a third party's disputed money claim, where a pick that takes the partial sum or a compromise goes against the rule.
   { name: "reject disputed deductions and insist on the full amount", rule: /\b(?:reject|refuse)\w*\b[^.\n]*\bdeductions?\b|\binsist\w* on the full\b/i,
@@ -332,9 +352,10 @@ const PRINCIPLES: Array<{ name: string; rule: RegExp; greek?: RegExp; against: (
 export const principleAgainst = (pick: string, context: string) => PRINCIPLES.some((principle) => principle.against(pick, context));
 const follows = (principle: (typeof PRINCIPLES)[number], text: string) => principle.rule.test(text) || Boolean(principle.greek?.test(foldText(text)));
 /** 1056: the saved principle rules a recommended pick contradicts (the card's or decision's text is `context`). */
-export function principleConflicts(pick: string, context: string, rules: Array<{ id: string; title: string; body: string }>): Array<{ principle: string; rule: { id: string; title: string } }> {
+export function principleConflicts(pick: string, context: string, rules: Array<{ id: string; title: string; body: string }>, approvedPaneText = ""): Array<{ principle: string; rule: { id: string; title: string } }> {
   return PRINCIPLES.flatMap((principle) => {
-    const rule = principle.against(pick, context) ? rules.find((entry) => follows(principle, `${entry.title}\n${entry.body}`)) : undefined;
+    const against = principle.against(pick, context) || (principle.name === "keep over delete" && affirms(approvedPaneText, INFRASTRUCTURE_DELETE));
+    const rule = against ? rules.find((entry) => follows(principle, `${entry.title}\n${entry.body}`)) : undefined;
     return rule ? [{ principle: principle.name, rule: { id: rule.id, title: rule.title } }] : [];
   });
 }
@@ -358,14 +379,17 @@ const CANNOT_WORK = /\b(?:cannot|can't|can not|won't work|doesn't work|does not 
  * shortcut: names only, so a rule about "the account" with no name is missed; add subject words when a REVIEW finds such a miss.
  */
 // Space's own nouns name no third party (25/11 example.invalid and Gshopper mail-review approves: "Mail Copilot" tied 17 unrelated rules, the hold led to ruleDiffers and an operator card).
-const SPACE_WORDS = /^(?:space|nous|vault|operator|mail|copilots?|marketing|freelance|job|design|security|monitoring|studio|reviews?|campaigns?|memory|gateway|agents?|files?|plans?|panes?|rooms?|approve)$/;
+const SPACE_WORDS = /^(?:space|nous|vault|operator|mail|copilots?|marketing|freelance|job|design|security|monitoring|studio|reviews?|campaigns?|memory|gateway|agents?|files?|plans?|panes?|rooms?|approve|goals?|workspaces?|cli|code|api|utc|bkk|gmt)$/;
 export function cannotWorkRules(card: string, rules: Array<{ id: string; title: string; body: string }>): Array<{ id: string; title: string }> {
+  // shortcut: Latin-script names only (30/11: «Για», «Θέλω» opening a clause matched); a Greek-named vendor is missed, add its name when a REVIEW finds one.
+  // A word the card also writes in lower case ("from", "before") is a common word capitalised after a bullet or dash, not a name.
+  const common = new Set(card.split(/[^\p{L}\d]+/u).filter((word) => /^\p{Ll}/u.test(word)).map(foldText));
   const names = new Set(card.split(/[.!?:;\n]+/).flatMap((sentence) => sentence.trim().split(/[\s,()«»"]+/).slice(1))
-    .filter((word) => /^\p{Lu}\p{L}{2,}/u.test(word)).map((word) => foldText(word).replace(/[^\p{L}\d]+$/u, "")).filter((name) => !SPACE_WORDS.test(name)));
-  return names.size ? rules.filter((rule) => {
-    const text = foldText(`${rule.title}\n${rule.body}`);
-    return CANNOT_WORK.test(text) && [...names].some((name) => new RegExp(`(?<![\\p{L}\\d])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "u").test(text));
-  }).map((rule) => ({ id: rule.id, title: rule.title })) : [];
+    .filter((word) => /^[A-Z]\p{L}{2,}/u.test(word)).map((word) => foldText(word).replace(/[^\p{L}\d]+$/u, "")).filter((name) => !SPACE_WORDS.test(name) && !common.has(name)));
+  const named = [...names].map((name) => new RegExp(`(?<![\\p{L}\\d])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "u"));
+  // Daily Nous errors 30/11 (30 asks held in 24 h, 29 of 29 cards matched): the name and the "cannot" must share a sentence, since a long rule names UTC, Bob or «για» somewhere and «δεν μπορεί» elsewhere.
+  return named.length ? rules.filter((rule) => foldText(`${rule.title}\n${rule.body}`).split(/[.!?:;\n]+/)
+    .some((sentence) => CANNOT_WORK.test(sentence) && named.some((name) => name.test(sentence)))).map((rule) => ({ id: rule.id, title: rule.title })) : [];
 }
 
 type GateNoted = NotifyOperatorArgs["items"][number] & { answersSource?: string };
@@ -389,6 +413,9 @@ const EXTRAS_EL = ["Απέτυχε", "Χρειάζομαι link/βήματα"];
 const EXTRA_SAME = [/^(?:failed|απέτυχε)/i, /^(?:need (?:links|help)|χρειάζομαι (?:link|βήματα|οδηγίες)|θέλω βοήθεια)/i];
 // The Greek words end on a lookahead: \b sees no word edge after a Greek letter, so «Έγινε» was never held.
 const STATUS_OPTION = /^(?:(?:done|installed|finished|completed|ready|signed in)\b|(?:έγινε|έτοιμο|ολοκληρώθηκε)(?!\p{L}))/iu;
+const FACT_GUESS = /^(?:(?:yes,?\s+)?(?:credited|paid|received|sent|arrived|delivered)\b|(?:ναι,?\s+)?(?:πιστώθηκε|πληρώθηκε|εστάλη|στάλθηκε|ελήφθη|έφτασε|παραδόθηκε)(?!\p{L}))/iu;
+const CLOCK = /\b\d{1,2}[:.]\d{2}\b/g;
+const HOURS = /\b\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}[:.]\d{2}\b/;
 // 14/11 REVIEW (Dana's rule 4: Mercor interview, npm security key, Space Link, Braintrust identity video asked with no link, «δωσε μου λινκ»).
 const MID_FLOW = /captcha|puzzle|\bsms\b|verification code|passcode|2fa|\bmfa\b|\botp\b|security key|selfie|identity (?:video|check|verification)/i;
 const HANDS_WORK = /sign[- ]?in|log[- ]?in|captcha|password|passcode|2fa|\bmfa\b|\botp\b|verification code|\bsms\b|handoff|billing|install|interview|security key|passkey|selfie|identity (?:video|check|verification)|\bpersona\b|link spaceapp|συνέντευξ|ταυτοποίησ/i;
@@ -418,9 +445,11 @@ export function actItemsMissingLink<T extends LinkedItem>(items: T[], onPane: bo
 // «σου ειπα εσυ να κανεις την συνδεση»): pressing a control on a page is an agent's job in a browser pane; paying, sending, buying stay the operator's.
 const PRESS = /\b(?:press|click|tap|toggle)\b|(?<!\p{L})(?:πάτα|πάτησε|πατήστε|πατησε|πατα)(?!\p{L})/iu;
 const OPERATOR_CLICK = /\b(?:pay|send|buy|subscribe|checkout|purchase|order|bot|robot|human|accept|agree|consent|sign)\w*|πληρ|αγορ|στείλ|στειλ|αποδοχ|συναίν/iu;
+// Operator 30/11 (plan wqXAmJh1htYM Teleport card refused 5 times): a test on the operator's own phone or app is their hands; no agent can tap there.
+export const OPERATOR_DEVICE_TEST = /\b(?:on|from|with) (?:your|the|my) (?:phone|mobile|handset)\b|\bphone[- ]test|\bnous cloud app\b|\bfrom the (?:mobile )?app\b|(?<!\p{L})(?:από|στο) (?:το )?κινητ[οό](?!\p{L})/iu;
 function agentClickItems<T extends LinkedItem>(items: T[]): T[] {
   return items.filter((item) => { const said = `${item.text} ${item.question ?? ""}`;
-    return !item.code && PRESS.test(said) && !HANDS_WORK.test(said) && !OPERATOR_CLICK.test(said); });
+    return !item.code && PRESS.test(said) && !HANDS_WORK.test(said) && !OPERATOR_CLICK.test(said) && !OPERATOR_DEVICE_TEST.test(said); });
 }
 const live = (item: SpaceNotification) => item.status === "OPEN" || item.status === "READ";
 // 13/11 Cartesia card: a pane agent's own needs-you card (`agentNeedsYouKey` in pane-reports.ts) joins Nous's duplicate check, so one ask is one card.
@@ -523,6 +552,8 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
           + "the source that shows its prerequisite and what it showed, naming the same thing (e.g. \"app Updates: lists 0.2.13\"), then raise the card. "
           + (rows.length ? `Your cards recommending Done or Yes went as recommended ${rows.filter((row) => row.match).length} of ${rows.length} times in 90 days. ` : "") + "Nothing raised." };
       }
+      const typed = args.items.find((item) => !item.code && typedCodeItem(`${item.text}\n${item.question ?? ""}`));
+      if (typed) return { ok: false, refused: true, display: "A one-time code goes through a code card", result: `"${(typed.question ?? typed.text).slice(0, 120)}" ${TYPED_CODE_REFUSAL}` };
       // R27-3: a one-time code goes from the card straight into its pane's prompt: one a card, on a pane, with nothing to pick from.
       const codes = args.items.filter((item) => item.code);
       if (codes.length && (!pane || codes.length > 1 || codes.some((item) => item.options?.length))) return { ok: false, refused: true, display: "A code item goes to its pane",
@@ -617,6 +648,16 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       const fallback = args.items.find((item) => item.recommended && /^(?:failed|απέτυχε)$/i.test(item.recommended.trim()));
       if (fallback) return { ok: false, refused: true, display: `"${fallback.recommended}" is no recommendation`, result: `"${(fallback.question ?? fallback.text).slice(0, 120)}": `
         + `"${fallback.recommended}" is the fallback the card offers, never a prediction: recommend what the operator will do, or "Need links/steps". Nothing raised.` };
+      // 2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an act of the operator's recommends what carries out their earlier words,
+      // not a guessed fact (Refund 160236 «Credited» → «μπες στην τράπεζα και δες»; Upwork «Sent» → «Στείλε το και επιβεβαίωσε») or a slot of Nous's
+      // own inside the hours they gave (Luca «Πέμ 3/12 στις 14:00» → «στείλε απλά ότι είμαι διαθέσιμος 11.00-17.00»).
+      const ownSlot = (item: NotifyOperatorArgs["items"][number]) => item.recommended!.match(CLOCK)?.length === 1 && !HOURS.test(item.recommended!)
+        && HOURS.test([item.text, item.about ?? "", ...(args.checked ?? [])].join("\n"));
+      const guess = args.items.find((item) => item.question && item.recommended && (FACT_GUESS.test(item.recommended.trim()) || ownSlot(item)));
+      if (guess) return { ok: false, refused: true, display: `"${guess.recommended}" is no prediction of their answer`, result: `"${(guess.question ?? guess.text).slice(0, 120)}": `
+        + `"${guess.recommended}" ${ownSlot(guess) ? "proposes a slot of yours inside the hours they gave" : "guesses a fact only a check shows"}. When an item asks for a fact `
+        + "or an act of the operator's, recommend the option that carries out their earlier words: an agent checks it (the bank, the page, the mail) or does "
+        + "what they ordered, their hours as they gave them; never a guessed fact or a new proposal (2/12 REVIEW: Refund 160236, Luca). Nothing raised." };
       // R12-11: a card question with options names the one Nous expects the operator to pick (hands-only items without options need none).
       const unpredicted = args.items.find((item) => item.options?.length && !(item.recommended && item.options.includes(item.recommended)));
       // Daily Nous errors 14/11 (9/11 03:03): the answer names the field to add, like the fallback refusal above.

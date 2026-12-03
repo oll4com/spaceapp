@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
-import { acceptUserInviteInputSchema, appWebViewIdSchema, appWebViewOf, appWebViewReturnUrl, type AppWebViewId, type AuthUser, loginInputSchema, missingGoogleCapabilities } from "@space/contracts";
+import { acceptUserInviteInputSchema, appWebViewIdSchema, appWebViewOf, appWebViewReturnUrl, type AppWebViewId, type AuthUser, loginInputSchema } from "@space/contracts";
 import { type GoogleAccount, nowIso, SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import {
   type AuthConfig, authenticateLogin, buildGoogleAuthUrl, cookieName, defaultSessionRevocationStore,
@@ -1076,9 +1076,8 @@ setTimeout(function() { window.location.href = "${callbackUrl}"; }, 500);
 </html>`);
       }
 
-      // One tap after a Google sign-in (27/11): the workspace offers to grant what Space uses on this account (Gmail, Calendar, YouTube) until it has it all.
-      const granted = await connectorServiceRef.current?.googleCapabilities(user.id, googleInfo.email).catch(() => null);
-      return reply.redirect(granted && missingGoogleCapabilities(granted).length ? `/?googleGrant=${encodeURIComponent(googleInfo.email)}` : "/");
+      // Missing Google access is offered only in Settings → Connected accounts (operator 01/12: no workspace banner).
+      return reply.redirect("/");
     } catch (err) {
       request.log.warn({ event: "GOOGLE_OAUTH_FAILED" }, "Google OAuth callback failed");
       const clientMessage = err instanceof SpaceConflictError || (err instanceof Error && err.message.includes("not linked"))

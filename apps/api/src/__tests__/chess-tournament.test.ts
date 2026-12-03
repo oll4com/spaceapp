@@ -660,7 +660,7 @@ describe("chess CLI providers", () => {
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: '{"move":"d2d4"}' }));
       });
     });
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socketPath, resolve));
     try {
       const run = createWorkerCliMoveRunner(socketPath);
       const input = { runtimeId: "cli:claude", model: "sonnet", effort: "low", claudeProfile: "crew", prompt: "move", signal: new AbortController().signal };

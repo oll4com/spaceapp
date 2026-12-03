@@ -7,12 +7,13 @@ import { formatReviewNotes } from "../src/features/source-control/SourceControlD
 import { DockActiveContext } from "../src/features/docks/dock-active-context.js";
 import type { SourceControlClient } from "../src/features/source-control/client.js";
 import { SOURCE_CONTROL_CONNECTION_EVENT, SourceControlRequestError } from "../src/features/source-control/client.js";
-import { repositoryProviderRegistry, type PersonalGitConnection, type RepositoryProviderId, type SpaceWorktree } from "@space/contracts";
+import { repositoryProviderRegistry, type PersonalGitConnection, type RepositoryProviderId, type SpaceWorktree, type WorktreeReview } from "@space/contracts";
 
 const worktreeApi = vi.hoisted(() => ({
   listWorktrees: vi.fn(async (): Promise<SpaceWorktree[]> => []),
   mergeWorktree: vi.fn(async () => ({ ok: true })),
-  removeWorktree: vi.fn(async () => undefined)
+  removeWorktree: vi.fn(async () => undefined),
+  reviewWorktree: vi.fn(async (): Promise<WorktreeReview> => ({ branch: "feature/login", baseBranch: "develop", base: "abc", files: [] }))
 }));
 vi.mock("../src/features/worktrees/worktree-client.js", () => worktreeApi);
 const clipboardApi = vi.hoisted(() => ({ writeClipboardText: vi.fn<(text: string) => Promise<"live">>(async () => "live") }));
@@ -47,6 +48,7 @@ function client() {
     bind: vi.fn(async () => ({ id: "binding:1", ownerUserId: "user:a", projectPath: "/proof", provider: "github", serverUrl: "https://github.com", repository: null })),
     defaults: vi.fn(async () => ({ projectPath: "/proof", defaults: { github: { fullName: null, repository: null, isDefault: false, active: true }, gitea: { fullName: null, repository: null, isDefault: false, active: false } } })),
     setDefault: vi.fn(async () => ({ ok: true, isDefault: true, repository: null })),
+    pullRequest: vi.fn(async () => ({ pullRequest: null })),
     status: vi.fn(async () => ({ version: "1", initialized: true, branch: "main", head: "abc", upstream: null, ahead: 1, behind: 0, changes: [{ path: "file.txt", status: "M", originalPath: null }], staged: [], conflicts: [], outgoing: [{ id: "abc", message: "Earlier local commit" }], remoteUrl: null })),
     diff: vi.fn(async () => ({ path: "file.txt", staged: false, binary: false, version: "1", text: "", hunks: [{ id: "hunk:1", header: "@@ -1 +1 @@", lines: ["-old", "+new"] }] })),
     operate: vi.fn()
@@ -71,16 +73,53 @@ describe("Source Control dock", () => {
     await waitFor(() => expect(api.operate).toHaveBeenCalledWith("fetch", expect.objectContaining({ bindingId: "binding:1" })));
   });
 
-  it("formats review notes for the agent by line, with removed lines named as removed", () => {
-    expect(formatReviewNotes("src/a.ts", [
-      { removed: false, line: 12, code: "  const x = 1;", note: "Rename x\nto count" },
-      { removed: true, line: 3, code: "old()", note: "Why removed?" },
-      { removed: false, line: 3, code: "", note: " Keep " }
+  it("links a pushed feature branch to GitHub's new pull request page, and hides the link on the default branch", async () => {
+    const api = client();
+    const pushed = { ...await api.status("binding:1"), branch: "feat/x", upstream: "origin/feat/x", ahead: 0, outgoing: [], headMessage: "Add x" };
+    vi.mocked(api.status).mockResolvedValue(pushed);
+    const binding = await api.bind("/proof", "github");
+    vi.mocked(api.bind).mockResolvedValue({ ...binding, repository: { id: "1", fullName: "proof/repo", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } } });
+    vi.mocked(api.operate).mockResolvedValue({ ok: true, committed: false, pushed: false, message: "fetched", snapshot: pushed });
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} client={api} />);
+    const link = await screen.findByRole("link", { name: "Open pull request" }, { timeout: 5000 });
+    expect(link.getAttribute("href")).toBe("https://github.com/proof/repo/compare/main...feat/x?expand=1&title=Add+x");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    cleanup();
+    vi.mocked(api.status).mockResolvedValue({ ...pushed, branch: "main", upstream: "origin/main" });
+    vi.mocked(api.operate).mockResolvedValue({ ok: true, committed: false, pushed: false, message: "fetched", snapshot: { ...pushed, branch: "main", upstream: "origin/main" } });
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} client={api} />);
+    await screen.findByText("main", undefined, { timeout: 5000 });
+    expect(screen.queryByRole("link", { name: "Open pull request" })).toBeNull();
+  });
+
+  it("shows the pushed branch's pull request with its failing checks, linked to the failing run", async () => {
+    const api = client();
+    const pushed = { ...await api.status("binding:1"), branch: "feat/x", upstream: "origin/feat/x", ahead: 0, outgoing: [], headMessage: "Add x" };
+    vi.mocked(api.status).mockResolvedValue(pushed);
+    const binding = await api.bind("/proof", "github");
+    vi.mocked(api.bind).mockResolvedValue({ ...binding, repository: { id: "1", fullName: "proof/repo", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } } });
+    vi.mocked(api.operate).mockResolvedValue({ ok: true, committed: false, pushed: false, message: "fetched", snapshot: pushed });
+    vi.mocked(api.pullRequest).mockResolvedValue({ pullRequest: { number: 7, title: "Add x", state: "open", draft: false, url: "https://github.com/proof/repo/pull/7", checks: { passed: 3, failed: 2, pending: 0, failedUrl: "https://github.com/proof/repo/runs/9" } } });
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} client={api} />);
+    const badge = await screen.findByRole("link", { name: "PR #7 open · 2 checks failing" }, { timeout: 5000 });
+    expect(badge.getAttribute("href")).toBe("https://github.com/proof/repo/runs/9");
+    expect(api.pullRequest).toHaveBeenCalledWith("binding:1", "feat/x", expect.anything());
+    // An open pull request replaces the "Open pull request" draft link.
+    expect(screen.queryByRole("link", { name: "Open pull request" })).toBeNull();
+  });
+
+  it("formats review notes for the agent by file and line, with removed lines named as removed", () => {
+    expect(formatReviewNotes([
+      { path: "src/b.ts", removed: false, line: 1, code: "", note: "Later file" },
+      { path: "src/a.ts", removed: false, line: 12, code: "  const x = 1;", note: "Rename x\nto count" },
+      { path: "src/a.ts", removed: true, line: 3, code: "old()", note: "Why removed?" },
+      { path: "src/a.ts", removed: false, line: 3, code: "", note: " Keep " }
     ])).toBe([
-      "Review notes on src/a.ts. Please address each one:",
+      "Review notes on src/a.ts, src/b.ts. Please address each one:",
       "- src/a.ts, removed line 3 (`old()`): Why removed?",
       "- src/a.ts:3: Keep",
-      "- src/a.ts:12 (`const x = 1;`): Rename x\n  to count"
+      "- src/a.ts:12 (`const x = 1;`): Rename x\n  to count",
+      "- src/b.ts:1: Later file"
     ].join("\n"));
   });
 
@@ -793,6 +832,73 @@ describe("Source Control dock", () => {
       fireEvent.click(screen.getByRole("button", { name: "Discard worktree feature/login" }));
       fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Discard worktree feature/login?" })).getByRole("button", { name: "Discard" }));
       await waitFor(() => expect(worktreeApi.removeWorktree).toHaveBeenCalledWith("/proof/.worktrees/login", true));
+    });
+
+    it("reviews a worktree's changes before merging it, squashed with a message", async () => {
+      const api = client();
+      vi.mocked(api.connections).mockResolvedValue([]);
+      worktreeApi.listWorktrees.mockResolvedValue([worktree()]);
+      worktreeApi.reviewWorktree.mockResolvedValueOnce({ branch: "feature/login", baseBranch: "develop", base: "abc", files: [
+        { path: "src/login.ts", status: "M", staged: false, binary: false, version: "abc", text: "",
+          hunks: [{ id: "src/login.ts:0", header: "@@ -1 +1 @@", lines: ["-old()", "+login()"] }] }
+      ] });
+      render(dock(api));
+      fireEvent.click(await screen.findByRole("button", { name: /^Worktrees/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+      expect(worktreeApi.reviewWorktree).toHaveBeenCalledWith("/proof/.worktrees/login");
+      const panel = await screen.findByRole("region", { name: "Changes in feature/login" });
+      fireEvent.click(await within(panel).findByRole("button", { name: "Open the feature/login diff for src/login.ts" }));
+      const modal = await screen.findByRole("dialog", { name: "Review · src/login.ts" });
+      expect(within(modal).getByText("develop → feature/login (with uncommitted changes)")).toBeTruthy();
+      // Read only: nothing to stage, unstage or discard in a review.
+      expect(within(modal).queryByRole("button", { name: /stage|discard/i })).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review · src/login.ts" })).toBeNull());
+
+      fireEvent.click(within(panel).getByRole("switch", { name: "Squash into one commit" }));
+      fireEvent.change(within(panel).getByRole("textbox", { name: "Merge commit message" }), { target: { value: " feat: login " } });
+      fireEvent.click(within(panel).getByRole("button", { name: "Squash into develop" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Merge feature/login into develop?" })).getByRole("button", { name: "Merge" }));
+      await waitFor(() => expect(worktreeApi.mergeWorktree).toHaveBeenCalledWith("/proof/.worktrees/login", { strategy: "squash", commitMessage: "feat: login", deleteBranchAfter: true }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Changes in feature/login" })).toBeNull());
+    });
+
+    it("keeps review notes across files and sends them all to the chosen agent pane", async () => {
+      const api = client();
+      vi.mocked(api.connections).mockResolvedValue([]);
+      worktreeApi.listWorktrees.mockResolvedValue([worktree()]);
+      const file = (path: string) => ({ path, status: "M" as const, staged: false, binary: false, version: "abc", text: "",
+        hunks: [{ id: `${path}:0`, header: "@@ -1 +1 @@", lines: ["-old()", "+login()"] }] });
+      worktreeApi.reviewWorktree.mockResolvedValueOnce({ branch: "feature/login", baseBranch: "develop", base: "abc", files: [file("src/a.ts"), file("src/b.ts")] });
+      const sendToPane = vi.fn<(paneId: string, text: string) => Promise<unknown>>().mockRejectedValueOnce(new Error("CLI already has an active turn.")).mockResolvedValue({ submitted: true });
+      render(<DockActiveContext.Provider value><SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} currentProjectPath="/proof" client={api}
+        isAdmin notePanes={[{ id: "pane:a", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:claude", paneName: "Andy", title: "Claude" }, { id: "pane:s", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:root", paneName: null, title: "Shell" }]} sendToPane={sendToPane} /></DockActiveContext.Provider>);
+      fireEvent.click(await screen.findByRole("button", { name: /^Worktrees/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+      const panel = await screen.findByRole("region", { name: "Changes in feature/login" });
+      const note = async (path: string, text: string) => {
+        fireEvent.click(await within(panel).findByRole("button", { name: `Open the feature/login diff for ${path}` }));
+        fireEvent.click(await screen.findByRole("button", { name: "Add a note on line 1" }));
+        fireEvent.change(screen.getByLabelText("Note on line 1"), { target: { value: text } });
+        fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+      };
+      await note("src/a.ts", "First");
+      await note("src/b.ts", "Second");
+      expect(screen.getByText("1 more note on other files")).toBeTruthy();
+      const send = screen.getByRole("button", { name: "Send 2 notes" }) as HTMLButtonElement;
+      expect(send.disabled).toBe(true);
+      // A root shell is never offered: it would run the notes as commands.
+      expect(within(screen.getByRole("combobox", { name: "Agent pane" })).queryByRole("option", { name: "Shell" })).toBeNull();
+      fireEvent.change(screen.getByRole("combobox", { name: "Agent pane" }), { target: { value: "pane:a" } });
+      const prompt = "Review notes on src/a.ts, src/b.ts. Please address each one:\n- src/a.ts:1 (`login()`): First\n- src/b.ts:1 (`login()`): Second";
+      // A refused send keeps the notes and shows why.
+      fireEvent.click(send);
+      expect(await screen.findByText("CLI already has an active turn.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send 2 notes" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Send 2 notes" }));
+      expect(await screen.findByText("Sent to Andy.")).toBeTruthy();
+      expect(sendToPane).toHaveBeenLastCalledWith("pane:a", prompt);
+      expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
     });
 
     it("keeps worktrees folded until the user opens them, then filters them by branch and state", async () => {

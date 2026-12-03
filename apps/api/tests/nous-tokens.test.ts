@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { NOUS_TURN_KINDS, gatewayWeekPace, type ApiProviderAccount, nousLowSpendSettingsSchema, nousSettingsSchema, type ClaudeUsageAccountList, type GatewayAccount, type NousSpendMode } from "@space/contracts";
 import { createClaudeUsageAccountProvider } from "../src/claude-usage-services.js";
 import { createApiProviderAccountProvider } from "../src/api-provider-balance-services.js";
-import { computeNousTokens, createNousTokenMonitor, NOUS_MODE_HOLD_MS, type NousHeldMode, nousProviderAdvice, nousProviderRooms, nousProviderRoomText, nousTokenModel, readNousTokens, renderNousTokens, renderNousTokenSummary } from "../src/nous/tokens.js";
+import { computeNousTokens, createNousTokenMonitor, NOUS_MODE_HOLD_MS, type NousHeldMode, nousProviderAdvice, nousProviderRooms, nousProviderRoomText, poolLocked, nousTokenModel, readNousTokens, renderNousTokens, renderNousTokenSummary } from "../src/nous/tokens.js";
+import { CODE_MODEL_RULE } from "../src/nous/model-routing.js";
 import { createNousSubagents } from "../src/nous/subagents.js";
 
 const claudeSettings = (value: Record<string, unknown> = {}) => nousSettingsSchema.parse({ provider: "claude",
@@ -58,11 +59,17 @@ describe("Nous automatic low-spend policy", () => {
     expect(compute([account("main", 90), account("other", 90)]).mode).toBe("NORMAL");
     // Operator 13/11 23:03 BKK: other's 5-hour window is full but 90% of its week is left: a wait, not a hold.
     expect(compute([account("main", 90, spentWeek), account("other", 90.01)]).mode).toBe("NORMAL");
-    // Both weeks spent (88% with 25 hours left): one account with room is LOW; the pool's week runs out before its reset, so it stays LOW
-    // through the 5-hour reset until the weeks reset (operator 19/11 14:46 BKK: the advice's 0% at the reset outranks a week resetting within 24 h).
+    // Operator 29/11 23:30 BKK: LOW only when every account is under 3% left. Both weeks spent (88%) and one account with room is NORMAL now
+    // (it was LOW by the count and by the pace, 19/11 14:46 BKK); so is the operator's image (crew spent, dev 17% left, ops 68% left).
     const accounts = [account("main", 90, spentWeek), account("other", 90.01, spentWeek)];
-    expect(compute(accounts)).toMatchObject({ mode: "LOW", max: { withRoom: 1, total: 2 }, servingAccountId: "main", resetAt: weeklyReset });
-    expect(compute(accounts, { now: Date.parse(reset) })).toMatchObject({ mode: "LOW" });
+    expect(compute(accounts)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 2 }, servingAccountId: "main", resetAt: null });
+    expect(compute(accounts, { now: Date.parse(reset) })).toMatchObject({ mode: "NORMAL" });
+    const left = (percent: number) => ({ secondaryWindow: { usedPercent: 100 - percent, resetAt: weeklyReset, windowMinutes: 10080 } });
+    expect(compute([account("crew", 0, left(0)), account("dev", 0, left(17)), account("ops", 0, left(68))]).mode).toBe("NORMAL");
+    // Every account under 3% left, still serving (no reserve kept): LOW. One account at 3% is NORMAL.
+    const spending = { ...config, roomRemainingPercent: 0 };
+    expect(compute([account("a", 98), account("b", 97.5)], { settings: spending }).mode).toBe("LOW");
+    expect(compute([account("a", 98), account("b", 97)], { settings: spending }).mode).toBe("NORMAL");
     expect(compute([account("a", 100), account("b", 100)], { settings: { ...config, mode: "OFF" }, budget: budget(99) }).mode).toBe("NORMAL");
     expect(compute([account("a"), account("b")], { settings: { ...config, mode: "ON" } })).toMatchObject({ mode: "LOW", resetAt: null });
   });
@@ -73,8 +80,8 @@ describe("Nous automatic low-spend policy", () => {
     expect(compute(full, { budget: budget(99) }).mode).toBe("NORMAL");
     // At the 5-hour reset a has room and a week it would not use up: NORMAL again then (operator 5/11).
     expect(compute([account("a", 100)], { budget: budget(0) })).toMatchObject({ mode: "CRITICAL", resetAt: reset });
-    // With a week it runs out, it is LOW until that week resets (operator 19/11 14:46 BKK), not NORMAL at the 5-hour reset.
-    expect(compute([account("a", 100, spentWeek)], { budget: budget(0) })).toMatchObject({ mode: "CRITICAL", resetAt: weeklyReset });
+    // A week at 88% is 12% left: NORMAL at the 5-hour reset too (operator 29/11: the pace no longer makes LOW).
+    expect(compute([account("a", 100, spentWeek)], { budget: budget(0) })).toMatchObject({ mode: "CRITICAL", resetAt: reset });
     expect(compute([account("a", 100)]).mode).toBe("CRITICAL");
     const recover = compute([account("a", 100), account("b", 100)], { budget: budget(20) });
     expect(recover).toMatchObject({ mode: "CRITICAL", resetAt: reset });
@@ -88,28 +95,30 @@ describe("Nous automatic low-spend policy", () => {
 
   // Operator 19/11 14:46 BKK (nous_msg:e5325de1): four weeks spent (dev and lab reset within 24 h), ntheo 16% used 3% into its week; the advice said
   // 0% at the reset, yet ntheo's week room and dev/lab's spent weeks resetting soon kept the pool NORMAL. A weekly reset credit is a fresh week.
-  it("is LOW when the Claude pool's week runs out before its reset, whatever an account's week room", () => {
+  // Operator 29/11 23:30 BKK: that pace no longer makes LOW; ntheo's 84% left keeps the pool NORMAL.
+  it("stays NORMAL when the Claude pool's week runs out before its reset while an account has 3% left", () => {
     const week = (usedPercent: number, hours: number) => ({ secondaryWindow: { usedPercent, resetAt: new Date(now + hours * 3_600_000).toISOString(), windowMinutes: 10080 } });
     const accounts = [account("crew", 0, week(100, 72)), account("dev", 0, week(100, 12)), account("lab", 0, week(100, 20)), account("ops", 0, week(100, 96)),
       account("ntheo", 10, week(16, 163))];
     expect(nousProviderRooms(accounts, null, now).find((room) => room.key === "claude")?.atReset?.percent).toBe(0);
-    expect(compute(accounts)).toMatchObject({ mode: "LOW", max: { withRoom: 1, total: 5 } });
-    expect(compute(accounts.map((entry) => entry.id === "crew" ? { ...entry, resetCreditGrants: [{ kind: "weekly", left: 1 }] } as GatewayAccount : entry)).mode).toBe("NORMAL");
-    expect(compute(accounts.map((entry) => entry.id === "crew" ? { ...entry, resetCreditGrants: [{ kind: "fable", left: 1 }] } as GatewayAccount : entry)).mode).toBe("LOW");
+    expect(compute(accounts)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
+    // Operator 28/11 (nous_msg:0ee535e0): a reset credit, weekly or Fable, is no room until the operator spends it.
+    for (const kind of ["weekly", "fable"] as const)
+      expect(compute(accounts.map((entry) => entry.id === "crew" ? { ...entry, resetCreditGrants: [{ kind, left: 1 }] } as GatewayAccount : entry)).mode).toBe("NORMAL");
   });
 
   it.each([
     { withRoom: 5, spentUsd: 365, mode: "NORMAL", resetAt: null },
-    { withRoom: 1, spentUsd: 365, mode: "LOW", resetAt: weeklyReset },
-    { withRoom: 0, spentUsd: 100, mode: "CRITICAL", resetAt: weeklyReset }
+    { withRoom: 1, spentUsd: 365, mode: "NORMAL", resetAt: null },
+    { withRoom: 0, spentUsd: 100, mode: "CRITICAL", resetAt: reset }
   ])("returns $mode with $withRoom/5 Max accounts with room and $spentUsd/$500 spent", ({ withRoom, spentUsd, mode, resetAt }) => {
     // The accounts with room run their weeks out by the reset (88% with 25 hours left), so their count decides; with all five the weeks have room.
     // (Every week spent: an account with 20% of its week left would hold the pool NORMAL by itself, operator 13/11 23:03 BKK.)
     const accounts = Array.from({ length: 5 }, (_, index) => account(String(index), index < withRoom ? 5 : 100, withRoom < 5 ? spentWeek : {}));
     const state = compute(accounts, { budget: { budgetUsd: 500, spentUsd } });
     expect(state).toMatchObject({ mode, max: { withRoom, total: 5 }, resetAt });
-    // Spent weeks run out before their reset: LOW past the 5-hour reset (operator 19/11 14:46 BKK).
-    expect(compute(accounts, { now: Date.parse(reset), budget: { budgetUsd: 500, spentUsd } })).toMatchObject({ mode: withRoom === 5 ? "NORMAL" : "LOW" });
+    // Past the 5-hour reset every account has its week's 12% left: NORMAL (operator 29/11: LOW needs every account under 3%).
+    expect(compute(accounts, { now: Date.parse(reset), budget: { budgetUsd: 500, spentUsd } })).toMatchObject({ mode: "NORMAL" });
   });
 
   it("estimates recovery at the Max reset that restores enough room, even beyond the month boundary", () => {
@@ -332,10 +341,11 @@ describe("Nous automatic low-spend policy", () => {
   // 23:40" while crew, lab and ops had their 5-hour windows open. One rule (modeAt) on every sample: room back ⇒ NORMAL on the next read.
   it("leaves LOW on the next sample once an account of the pool has room, not at the shown 'normal again' time", async () => {
     let at = now;
-    // Two accounts, both weeks spent (no week room); one 5-hour window full: fewer than 2 with room while the week runs short ⇒ LOW.
-    const accounts = [account("crew", 100, spentWeek), account("lab", 50, spentWeek)];
+    // Two accounts, each under 3% of its week left and still serving (no reserve kept) ⇒ LOW (operator 29/11).
+    const nearlySpent = { secondaryWindow: { usedPercent: 98, resetAt: weeklyReset, windowMinutes: 10080 } };
+    const accounts = [account("crew", 10, nearlySpent), account("lab", 10, nearlySpent)];
     const transition = vi.fn(async () => {});
-    const monitor = createNousTokenMonitor({ read: async () => compute(accounts, { now: at }), transition });
+    const monitor = createNousTokenMonitor({ read: async () => compute(accounts, { now: at, settings: { ...config, roomRemainingPercent: 0 } }), transition });
     await monitor.read("owner");
     at += NOUS_MODE_HOLD_MS;
     expect((await monitor.read("owner")).mode).toBe("LOW");
@@ -384,27 +394,26 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     computeNousTokens({ accounts, profiles, settings: config, now: at, provider, spaceProviders: ["claude", "codex", "gemini"] });
   const background = ["INBOX", "STANDING", "HELPER"] as const;
 
-  it("is LOW while Claude Max runs out before its reset, though Gemini has all its room, and background turns take the LOW models", () => {
+  // Operator 29/11 23:30 BKK: that pace no longer makes LOW (crew 15% and ops 18% of their weeks left).
+  it("stays NORMAL while Claude Max runs out before its reset with accounts over 3% left; background turns take the LOW models in LOW", () => {
     // The 4/11 sample with every week resetting with crew's: no account gets a fresh week before the pool's last reset.
     // Operator 13/11 23:03 BKK: no account with 20% of its week left (crew 15%, ops 18%), so the pace may hold the pool.
     const accounts = sample({ crew: 85, ops: 82 }).map((entry) => entry.provider === "CLAUDE" ? { ...entry, secondaryWindow: { ...entry.secondaryWindow, resetAt: "2026-11-08T19:00:00Z" } } : entry);
     const rooms = nousProviderRooms(accounts, null, at);
     expect(rooms.find((room) => room.key === "claude")).toMatchObject({ nowLeft: 15, bestAccount: "crew", atReset: { percent: 0 }, pace: "AHEAD" });
-    // Crew's 40% of the week no longer holds it NORMAL while the pace runs the pool out before its reset (operator 19/11 14:46 BKK).
-    expect(tokens(sample().map((entry) => entry.provider === "CLAUDE" ? { ...entry, secondaryWindow: { ...entry.secondaryWindow, resetAt: "2026-11-08T19:00:00Z" } } : entry), "claude").mode).toBe("LOW");
+    expect(tokens(sample().map((entry) => entry.provider === "CLAUDE" ? { ...entry, secondaryWindow: { ...entry.secondaryWindow, resetAt: "2026-11-08T19:00:00Z" } } : entry), "claude").mode).toBe("NORMAL");
     expect(rooms.find((room) => room.key === "gemini")).toMatchObject({ nowLeft: 100, atReset: null });
     expect(nousProviderAdvice(rooms).avoid.map(({ room, why }) => [room.key, why])).toContainEqual(["claude", "runs out before its reset"]);
-    // Two Max accounts still have 5-hour and weekly room (crew, ops): room alone said NORMAL.
-    expect(tokens(accounts, "claude")).toMatchObject({ mode: "LOW", max: { withRoom: 2, total: 5 } });
-    // Claude serves first in the Gateway order, so its mode is the Space provider's, not Gemini's NORMAL.
-    const state = tokens(accounts, "space");
-    expect(state.mode).toBe("LOW");
-    for (const reason of background) expect(nousTokenModel(space, reason, state.mode)).toEqual({ model: "auto-balanced", effort: "medium" });
-    expect(nousTokenModel(space, "OPERATOR", state.mode)).toEqual({ model: "auto", effort: "high" });
-    expect(nousTokenModel(space, "DECISION", state.mode)).toEqual({ model: "auto", effort: "high" });
+    // Two Max accounts still have 5-hour and weekly room (crew, ops).
+    expect(tokens(accounts, "claude")).toMatchObject({ mode: "NORMAL", max: { withRoom: 2, total: 5 } });
+    // Claude serves first in the Gateway order, so its mode is the Space provider's.
+    expect(tokens(accounts, "space").mode).toBe("NORMAL");
+    for (const reason of background) expect(nousTokenModel(space, reason, "LOW")).toEqual({ model: "auto-balanced", effort: "medium" });
+    expect(nousTokenModel(space, "OPERATOR", "LOW")).toEqual({ model: "auto", effort: "high" });
+    expect(nousTokenModel(space, "DECISION", "LOW")).toEqual({ model: "auto", effort: "high" });
     // Stable's order names all four routes; Claude via OpenCode has no quota mode of its own (5/11: the world had hidden it).
     expect(computeNousTokens({ accounts, profiles, settings: config, now: at, provider: "space", spaceProviders: ["claude", "codex", "opencode", "gemini"] }).serving)
-      .toBe("Space Gateway routes in the provider order (claude LOW, codex CRITICAL, Claude via OpenCode (API key, paid per token), gemini NORMAL); each pool's routing picks the account");
+      .toBe("Space Gateway routes in the provider order (claude NORMAL, codex CRITICAL, Claude via OpenCode (API key, paid per token), gemini NORMAL); each pool's routing picks the account");
     // A route with no room is passed over: Claude with every 5-hour window full leaves the turn to Gemini (Codex has no account).
     const full = accounts.map((entry) => entry.provider === "CLAUDE" ? { ...entry, primaryWindow: { ...entry.primaryWindow, usedPercent: 100 } } : entry);
     expect(tokens(full, "claude").mode).toBe("CRITICAL");
@@ -457,16 +466,17 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     const full = accounts.map((entry) => entry.id === "dev" ? { ...entry, primaryWindow: { ...entry.primaryWindow, usedPercent: 100 } } : entry);
     expect(state(full, "claude").mode).toBe("CRITICAL");
     expect(state(full, "space")).toMatchObject({ mode: "NORMAL", provider: "space" });
-    // The same pools with no week room anywhere (under 20% left, no reset within 24 h, no credit): Low-spend holds them.
+    // The same pools with 10% of each week left and no credit: still NORMAL (operator 29/11: LOW needs every account under 3% left).
     const spent = accounts.map((entry) => ({ ...entry, resetCreditsAvailable: null, secondaryWindow: { ...entry.secondaryWindow, usedPercent: 90 } }));
-    expect(state(spent, "claude").mode).toBe("LOW");
+    expect(state(spent, "claude").mode).toBe("NORMAL");
   });
 
   // Daily token check 6/11: LOW 6/11 01:30-04:30 BKK on "1 of 5 with room" while ntheo had 52% of its week left and lab's fresh week came
   // at 04:00. Operator 5/11 (nous_msg:3723fc28): fewer accounts with room hold LOW only while the pool's room runs short before a reset.
   // 7/11 (nous_msg:e768734b): the 4 spent accounts' pace moves to ntheo and the fresh weeks, so this pool's week runs out before 12/11
   // (0% at reset, as 7/11 bore out: 3 of 5 spent): LOW by the Provider advice's figure (goal d844e0cc), whatever the count says.
-  it("is LOW when the pool's whole pace runs out before its last reset, even with fresh weeks coming", () => {
+  // Operator 29/11 23:30 BKK: the pace no longer makes LOW; ntheo's 48% left keeps this pool NORMAL.
+  it("stays NORMAL when the pool's whole pace runs out before its last reset while an account has 3% left", () => {
     const at5 = Date.parse("2026-11-05T18:30:00Z");
     const accounts = [
       { ...max("crew", 100, "2026-11-05T19:59:00Z", 100, "2026-11-08T19:00:00Z"), status: "RATE_LIMITED" as const },
@@ -477,13 +487,12 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     ];
     const mode = (pool: GatewayAccount[]) => computeNousTokens({ accounts: pool, profiles, settings: config, now: at5, provider: "claude" });
     expect(nousProviderRooms(accounts, null, at5).find((room) => room.key === "claude")!.atReset!.percent).toBe(0);
-    // Operator 19/11 14:46 BKK: ntheo's 52% of its week and dev's and lab's spent weeks resetting within 24 h no longer hold it NORMAL at 0% at the reset.
-    expect(mode(accounts)).toMatchObject({ mode: "LOW", max: { withRoom: 1, total: 5 } });
+    expect(mode(accounts)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
     const hot = accounts.map((entry) => entry.id === "ntheo" ? { ...entry, primaryWindow: { ...entry.primaryWindow, usedPercent: 90 } } : entry);
-    expect(mode(hot)).toMatchObject({ mode: "LOW", max: { withRoom: 1, total: 5 } });
-    // Only with no week room anywhere (ntheo 85% used, no other week resetting within 24 h) does the pace hold it LOW.
+    expect(mode(hot)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
+    // ntheo at 85% of its week used has 15% left: still NORMAL.
     const spent = accounts.map((entry) => ({ ...entry, secondaryWindow: { ...entry.secondaryWindow, usedPercent: Math.max(85, entry.secondaryWindow.usedPercent ?? 0), resetAt: "2026-11-12T02:00:00Z" } }));
-    expect(mode(spent).mode).toBe("LOW");
+    expect(mode(spent).mode).toBe("NORMAL");
   });
 
   it("stays NORMAL while the Claude Max pool is on pace", () => {
@@ -566,6 +575,19 @@ describe("Nous provider room and advice", () => {
     expect(nousProviderAdvice([{ ...pooled, atReset: null }]).avoid[0]).toMatchObject({ why: "ahead of pace" });
   });
 
+  // Operator 29/11 14:23 BKK (nous_msg:eb2fb2bb): locked only when every account is under 3%, or the only one at 3% or more is under 8%.
+  it("locks a pool only when every account is under 3%, or the one account at 3% or more is under 8%", () => {
+    const max = (lefts: number[]) => lefts.map((left, index) => account(`m${index}`, 100 - left, { status: left ? "ACTIVE" : "QUOTA_EXCEEDED" }));
+    const locked = (lefts: number[]) => nousProviderAdvice(nousProviderRooms(max(lefts), null, now)).avoid.some(({ why }) => why === "no room now");
+    expect([[9, 7, 4], [9], [4, 3]].map(locked)).toEqual([false, false, false]);
+    expect([[2, 1], [7], [7, 0, 0]].map(locked)).toEqual([true, true, true]);
+    expect(poolLocked({ nowLeft: null, lefts: [8] })).toBe(false);
+    // The kept reserve (10% while the 5-hour windows run short) never makes Claude CRITICAL where the pool is open.
+    expect(compute(max([9, 7, 4]))).toMatchObject({ max: { withRoom: 0, total: 3 } });
+    expect(compute(max([9, 7, 4])).mode).not.toBe("CRITICAL");
+    expect(compute(max([7, 0, 0])).mode).toBe("CRITICAL");
+  });
+
   it("puts the rooms and the advice in the world's Tokens lines and space_token_state from the API keys' last sample only", async () => {
     const tokens = compute(pools, { api: sample });
     const summary = renderNousTokenSummary(tokens, "UTC", now);
@@ -573,7 +595,9 @@ describe("Nous provider room and advice", () => {
     expect(summary).toContain("OpenRouter $12.30 left (41%)");
     expect(summary).toContain("Provider advice: use now Claude · GPT on Antigravity (100% would reset unused 25 Oct, 10:00), Codex (77% would reset unused 25 Oct, 10:00), Gemini (Antigravity) (41%");
     expect(summary).toContain("avoid DeepSeek (no balance left). Ahead of its week pace (a guide only: its accounts still run and take panes, helpers and background work): Claude Max (runs out before its reset). Non-code work (research, reading, mail drafts, checks, summaries) goes by default "
-      + "to a Gemini (Antigravity) pane (pane type gemini, a Claude or GPT model there for the Claude · GPT pool), not to Claude Max. Code changes in any app: Claude Opus, Antigravity Gemini 4 Neon (gemini-4-neon) when Claude models are unavailable, or GPT-6 Astra only; never a Sol model.");
+      + "to a Gemini (Antigravity) pane (pane type gemini, a Claude or GPT model there for the Claude · GPT pool), not to Claude Max. Model per task (live quota; first with room): code change → GPT-6 Astra (gpt-6-astra), Claude Opus 5.5 (claude-opus-5-5); ");
+    // B4: Claude Max runs out before its reset, so Codex leads code; operator 30/11: never Flash 3.8 or Antigravity for code.
+    expect(summary).toContain(CODE_MODEL_RULE);
     const detail = renderNousTokens(tokens, "UTC", now);
     expect(detail).toContain("- ANTIGRAVITY agy · ACTIVE: gemini models: 5-hour: 10% used");
     expect(detail).toContain("- API OpenRouter · CONNECTED: balance $12.30; 41% left");

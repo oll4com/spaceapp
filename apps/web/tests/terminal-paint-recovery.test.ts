@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Terminal } from "@xterm/xterm";
 import { terminalPaintIsStale, watchTerminalPaint } from "../src/features/terminal-pane/terminal-paint-recovery.js";
 
+const diagnostics = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../src/app-diagnostics/app-diagnostics-bootstrap.js", () => ({
+  getAppDiagnosticsClientState: () => ({ status: { isEnabled: diagnostics.enabled }, collector: {}, lastErrorCode: null })
+}));
+
 function fixture() {
   const host = document.createElement("div");
   host.innerHTML = '<div class="xterm-rows"><div>history</div><div>Working</div></div>';
@@ -32,6 +37,18 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe("terminal paint recovery", () => {
+  it.each([false, true])("scans for edge leaks only while App Debug is on (Debug %s)", (enabled) => {
+    vi.useFakeTimers();
+    diagnostics.enabled = enabled;
+    const f = fixture();
+    const watcher = watchTerminalPaint(f.terminal, f.host, () => true);
+    f.events.render();
+    vi.advanceTimersByTime(250);
+    expect(f.host.dataset.terminalEdgeLeakFragRows !== undefined).toBe(enabled);
+    watcher.dispose();
+    diagnostics.enabled = false;
+  });
+
   it("detects missing history even while the working row and grid remain intact", () => {
     const f = fixture();
     expect(terminalPaintIsStale(f.terminal, f.host)).toBe(false);

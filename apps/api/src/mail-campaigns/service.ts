@@ -203,6 +203,10 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
     options.changed?.(owner, row);
     return row;
   }
+  async function contactOwner(contactId: string) {
+    for (const owner of await repository.contactOwners()) if (await repository.getContact(owner, contactId)) return owner;
+    return null;
+  }
   async function template(owner: string, id: string) {
     const found = await repository.getTemplate(owner, id);
     if (!found) throw new SpaceNotFoundError(`Mail template ${id} was not found.`);
@@ -265,7 +269,9 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         // Technical: each pass probes at most 300 addresses (DNS and SMTP of other people's servers); the rest are due on the next pass.
         const due = await repository.contactsDueForCheck(owner, monthAgo, 300);
         if (due.length) await checkHealth(owner, due);
+        const smtpPaths = new Set<string>();
         for (const sender of await repository.listSenders(owner)) {
+          if (sender.config.route === "SMTP" && options.transports?.returnPath) smtpPaths.add(options.transports.returnPath(sender).toLowerCase());
           const gmail = await options.transports?.gmailFor(owner, sender)?.catch(() => null);
           if (!gmail) continue;
           // The first pass of each sender after a start reads every bounce the mailbox ever got (the backfill of 6/11: bounces were
@@ -278,27 +284,44 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
           threadsGmail.set(sender.id, known);
           seenGmail.set(sender.id, await readMailbox(owner, sender.address, gmail, "newer_than:3d -in:sent -in:drafts", seenGmail.get(sender.id) ?? new Set(), known));
         }
+        // SMTP senders (operator 29/11): the relay (public-host Exim -> Hetzner postfix-out; SMTP2GO retired 3/12) sends bounce notices to the Return-Path, whose domain forwards to a connected Gmail.
+        // Read what reached those addresses there; signals apply only to our sends and contacts, so another account's mail changes nothing.
+        if (smtpPaths.size) for (const { address, gmail } of await options.transports?.connectedGmails?.(owner).catch(() => []) ?? []) {
+          const key = `connected:${owner}:${address}`;
+          const q = `in:anywhere -in:sent -in:drafts {${[...smtpPaths].map((path) => `to:${path}`).join(" ")}}`;
+          // first pass after a start reads every notice ever forwarded (like the Gmail senders' backfill), then a 3-day window
+          const window = bouncesRead.has(key) ? `${q} newer_than:3d` : q;
+          bouncesRead.add(key);
+          seenGmail.set(key, await readMailbox(owner, address, gmail, window, seenGmail.get(key) ?? new Set()));
+        }
       }
     },
     /**
      * Unsubscribe tokens collected by the public one-click endpoint (or read from a List-Unsubscribe click): each valid one suppresses its
      * address everywhere, marks the contact UNSUBSCRIBED and the send. A forged or unknown token does nothing.
      */
-    async unsubscribe(tokens: string[], source: string) {
+    async unsubscribe(tokens: string[], source: string, feedback = "") {
       let done = 0;
       let invalid = 0;
       for (const token of tokens) {
         const parsed = readUnsubscribeToken(options.campaigns?.unsubscribeKey ?? Buffer.alloc(32), token);
         if (!parsed) invalid++;
-        const owner = parsed ? await repository.campaignOwner(parsed.campaignId) : null;
+        const campaignOwner = parsed ? await repository.campaignOwner(parsed.campaignId) : null;
+        // A deleted campaign's delivered links still unsubscribe (REV1130-001): the signed token names the contact, whose owner is found through it.
+        const owner = campaignOwner ?? (parsed ? await contactOwner(parsed.contactId) : null);
         const contact = owner && parsed ? await repository.getContact(owner, parsed.contactId) : null;
         if (!owner || !parsed || !contact) continue;
+        const campaignId = campaignOwner ? parsed.campaignId : null; // events reference the campaign; a deleted one would fail the insert
         // The same click twice (or a page and a mail client's one-click) changes nothing more.
-        if (contact.health === "UNSUBSCRIBED" && (await repository.suppressedAmong(owner, [contact.address])).size) { done++; continue; }
-        await repository.addSuppressions(owner, [{ pattern: contact.address, reason: "UNSUBSCRIBE", source, note: `campaign ${parsed.campaignId}` }]);
+        if (contact.health === "UNSUBSCRIBED" && (await repository.suppressedAmong(owner, [contact.address])).size) {
+          // the page's reason can follow a mail client's one-click: keep it in the feed
+          if (feedback) await event(owner, "SUPPRESSION", `${contact.address} said why they left (${source}): ${feedback}`, { contactId: contact.id }, campaignId);
+          done++; continue;
+        }
+        await repository.addSuppressions(owner, [{ pattern: contact.address, reason: "UNSUBSCRIBE", source, note: `campaign ${parsed.campaignId}${feedback ? ` · ${feedback}` : ""}` }]);
         await repository.updateContactHealth(owner, contact.id, { health: "UNSUBSCRIBED", reasons: [`unsubscribed from ${parsed.campaignId}`] });
         await repository.updateSend(owner, parsed.campaignId, contact.id, { unsubscribedAt: now() });
-        await event(owner, "SUPPRESSION", `${contact.address} unsubscribed (${source}).`, { contactId: contact.id }, parsed.campaignId);
+        await event(owner, "SUPPRESSION", `${contact.address} unsubscribed (${source}).${feedback ? ` ${feedback}` : ""}`, { contactId: contact.id }, campaignId);
         done++;
       }
       // invalid: not signed by this instance's key (forged, changed, or the other instance's: dev and stable keys differ).
@@ -412,10 +435,15 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       if (added) await event(owner, "SUPPRESSION", `${added} address${added === 1 ? "" : "es"} or domain${added === 1 ? "" : "s"} suppressed (${[...new Set(inputs.map((input) => input.reason))].join(", ")}).`, { added });
       return { added, alreadySuppressed: inputs.length - added };
     },
-    /** Only the operator lifts a suppression (the route checks a person's session). */
-    async removeSuppression(owner: string, pattern: string) {
+    /** The operator lifts any suppression (the route checks a person's session); Nous (operator 29/11) only a HARD_BOUNCE, never a recipient's own opt-out or complaint. */
+    async removeSuppression(owner: string, pattern: string, by = "the operator", onlyReason?: MailSuppressionInput["reason"]) {
+      if (onlyReason) {
+        const row = (await repository.listSuppressions(owner, { q: pattern })).find((item) => item.pattern === pattern);
+        if (!row) return { removed: false };
+        if (row.reason !== onlyReason) throw new SpaceConflictError(`${pattern} is suppressed as ${row.reason}: only the operator lifts that, in Mail Copilot → Campaigns.`);
+      }
       const removed = await repository.deleteSuppression(owner, pattern);
-      if (removed) await event(owner, "SUPPRESSION", `Suppression of ${pattern} lifted by the operator.`, { pattern });
+      if (removed) await event(owner, "SUPPRESSION", `Suppression of ${pattern} lifted by ${by}.`, { pattern });
       return { removed };
     },
     events: (owner: string, filter: { campaignId?: string; limit?: number }) => repository.listEvents(owner, filter),

@@ -6,6 +6,7 @@ import {
   type MailCopilotRun, type Pane
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
+import { classifyAttachment, readBufferText } from "../attachment-readers.js";
 import type { MailCopilotService } from "./service.js";
 import { syncPaneAccounts } from "./sync.js";
 
@@ -21,6 +22,8 @@ export interface MailCopilotRouteDependencies {
   /** Sends the run's kickoff prompt into the pane's CLI (the existing pane CLI input path). */
   kickoff?(pane: Pane, run: MailCopilotRun): Promise<void>;
   now?(): string;
+  /** The document reader behind an attachment's `?text=1` (tests give their own: the reader's worker is built JavaScript). */
+  readText?: typeof readBufferText;
 }
 
 const paneParamsSchema = z.object({ id: z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/) }).strict();
@@ -276,9 +279,14 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
 
   app.get("/api/mail-copilot/messages/:messageId/attachments/:attachmentId", routeOptions, async (request, reply) => {
     const params = parseQuery(attachmentParamsSchema, request.params);
-    const query = parseQuery(paneQuery.extend({ account: emailSchema, inline: z.enum(["0", "1"]).default("0") }).strict(), request.query ?? {});
+    const query = parseQuery(paneQuery.extend({ account: emailSchema, inline: z.enum(["0", "1"]).default("0"), text: z.enum(["0", "1"]).default("0") }).strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
     const file = await service.attachment(owner, pane, query.account, params.messageId, params.attachmentId);
+    // Plan pmNfryW0N_6D step 2: the Nous app draws no Office page, so `?text=1` gives a Word, Excel or PowerPoint attachment's text to read in the app.
+    if (query.text === "1" && ["DOCX", "XLSX", "PPTX"].includes(classifyAttachment(file.mimeType, file.filename))) {
+      const read = await (deps.readText ?? readBufferText)(file.data, file.filename, file.mimeType, { maxChars: 200_000 });
+      return reply.type("text/plain; charset=utf-8").header("X-Content-Type-Options", "nosniff").send(read.text);
+    }
     const safeName = file.filename.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 200) || "attachment";
     // Inline only for images; everything else downloads, and nothing from a mailbox ever runs as a page.
     const inlineImage = query.inline === "1" && /^image\//i.test(file.mimeType);

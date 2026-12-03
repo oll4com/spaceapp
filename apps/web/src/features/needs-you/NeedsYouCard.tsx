@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouCompletedAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -199,6 +199,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const about = useAbout(item, open);
   const ask = needsYouAsk(item);
   const [text, setText] = useState("");
+  const [values, setValues] = useState<string[]>([]);
   const [allSteps, setAllSteps] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
@@ -247,6 +248,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     try {
       setSent((await api.answerNotification(item.id, input)).display);
       setText("");
+      setValues([]);
       onAnswered?.();
       await refreshNotifications();
       return true;
@@ -430,7 +432,18 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       {decision ? null : typed || text.trim() ? <DockButton type="submit" tone={typed ? "primary" : "default"} icon={Send} disabled={busy || !text.trim()}>{say("Send")}</DockButton> : null}
     </form>
   );
-  const field = ask.code ? codeForm : typed ? wordsForm : null;
+  // Operator 30/11 (nous_msg:81dbd065): a typed ask of 2+ values is one box each, sent as {label: value}.
+  const boxes = typed && ask.fields ? ask.fields : null;
+  const fieldsForm = boxes ? (
+    <form className="ny-field ny-boxes" onSubmit={(event) => { event.preventDefault(); if (values.some((value) => value?.trim())) void answer({ text: needsYouFieldsAnswer(boxes, values) }); }}>
+      {boxes.map((box, index) => (
+        <label key={`${index}:${box.label}`}><span>{box.label}</span>
+          <input type={box.type} value={values[index] ?? ""} maxLength={500} onChange={(event) => setValues((now) => Object.assign([...now], { [index]: event.target.value }))} /></label>
+      ))}
+      <DockButton type="submit" tone="primary" icon={Send} disabled={busy || !values.some((value) => value?.trim())}>{say("Send")}</DockButton>
+    </form>
+  ) : null;
+  const field = ask.code ? codeForm : fieldsForm ?? (typed ? wordsForm : null);
   // Closed, the one answer is the recommended one (a tile's too), without its badge (mockup sheet b).
   const lead = !hands && recommended && tiled.has(recommended) && answers.includes(recommended)
     ? { ...optionAnswer(recommended), label: choices.find((choice) => choice.option === recommended)?.caption || optionLabel(recommended) } : numberedAnswers[0];
@@ -504,7 +517,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
           {decision ? wordsForm : null}
           {ask.code ? codeForm : null}
           {numberedAnswers.length ? <div className="ny-answers ny-opts">{numberedAnswers.map(answerButton)}</div> : null}
-          {!ask.code && !decision ? wordsForm : null}
+          {!ask.code && !decision ? fieldsForm ?? wordsForm : null}
           {/* The window's More and Less share one footer row (operator 27/11: two stacked toggles at its bottom). */}
           {variant === "peek" ? <div className="ny-footer">{moreButton}<button type="button" className="ny-link" onClick={() => setOpen(false)}>{t("Less")}<ChevronUp aria-hidden="true" /></button></div> : moreButton}
           {folded && more ? (

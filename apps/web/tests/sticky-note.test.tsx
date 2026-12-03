@@ -15,6 +15,7 @@ import {
   StickyNoteWindow,
   StickyNoteLayer
 } from "../src/features/clipboard-dock/StickyNoteWindow.js";
+import { useStickyNoteWindows } from "../src/features/clipboard-dock/sticky-note-windows.js";
 import {
   calculateRailDodgeShift,
   dispatchRailMenuChange
@@ -260,5 +261,28 @@ describe("StickyNoteWindow", () => {
         document.body.removeChild(menuEl);
       }
     }
+  });
+});
+
+describe("useStickyNoteWindows", () => {
+  it("saves typed text on every key without re-rendering the owner, and hands it over once typing pauses", () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    let renders = 0;
+    let hook!: ReturnType<typeof useStickyNoteWindows>;
+    function Owner() { renders += 1; hook = useStickyNoteWindows(); return null; }
+    render(<Owner />);
+    act(() => hook.openNew());
+    const id = hook.windows[0]!.id;
+    const before = renders;
+    act(() => { for (const text of ["a", "ab", "abc"]) hook.updateWindow(id, { text }); });
+    expect(renders).toBe(before);
+    expect(JSON.parse(localStorage.getItem("space.sticky-notes.windows.v1")!)[0].text).toBe("abc");
+    act(() => hook.updateWindow(id, { x: 5, y: 6 }));
+    expect(hook.windows[0]).toMatchObject({ text: "abc", x: 5, y: 6 });
+    act(() => hook.updateWindow(id, { text: "abcd" }));
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(hook.windows[0]!.text).toBe("abcd");
+    vi.useRealTimers();
   });
 });

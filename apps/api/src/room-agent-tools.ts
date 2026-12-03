@@ -172,7 +172,9 @@ function closedPanes(panes: Pane[], verb: string): RoomAgentToolOutcome | null {
   const closed = panes.filter((pane) => pane.isClosed);
   if (!closed.length) return null;
   const which = `${names(closed)} ${closed.length === 1 ? "is" : "are"} closed`;
-  return { ok: false, display: which, result: `${which}: reopen ${closed.length === 1 ? "it" : "them"} first, then ${verb} again.` };
+  // 30/11 11:52Z (Nous "Iris is closed" counted as a failed space_send_to_pane): a closed pane is its state, a refusal.
+  const result = `${which}: reopen ${closed.length === 1 ? "it" : "them"} first, then ${verb} again.`;
+  return { ok: false, display: which, result, refused: result };
 }
 
 function errorText(error: unknown): string {
@@ -366,7 +368,7 @@ export function createRoomAgentTools(deps: RoomAgentToolDeps) {
       } catch (error) {
         // 15/11 01:40 (Bob closed itself after "save and close" between the check above and the send): name the pane that closed, a refusal.
         const now = /No panes match this selection/.test(errorText(error)) ? closedPanes((await deps.listPanes(ctx.roomId)).filter((pane) => panes.some((entry) => entry.id === pane.id)), "send the text") : null;
-        if (now) return { ...now, refused: now.result };
+        if (now) return now;
         throw error;
       }
       // A text delivered to a pane that waited on a question or a stop answers that wait.

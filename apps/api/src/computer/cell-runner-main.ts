@@ -15,6 +15,8 @@ interface RunnerConfig {
   exportDir: string;
   readyTimeoutMs?: number;
   egressBytesPerSecond?: number;
+  egressMaxConnections?: number;
+  egressNewHostsPerHour?: number;
 }
 const config = JSON.parse(readFileSync(process.argv[2] ?? "/etc/space-cell-runner/config.json", "utf8")) as RunnerConfig;
 const credentials = process.env.CREDENTIALS_DIRECTORY;

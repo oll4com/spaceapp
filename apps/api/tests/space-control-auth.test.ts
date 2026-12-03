@@ -168,6 +168,24 @@ describe("Space control authorization",()=>{
   expect(store.getControlActor("user:ADMIN")?.role).toBe("OPERATOR");
  });
 
+ // ARCH-001: the grant route moved from app.ts to space-control-routes.ts; it must answer exactly as before.
+ it("answers the control grant route for the operator only, with strict input and a known room",async()=>{
+  const {app,store,room}=await fixture();store.upsertUser({id:"user:USER",role:"USER",email:"member@space.local"});
+  const grant=(payload:unknown,h:Record<string,string>=headers())=>app.inject({method:"POST",url:"/api/control/v1/grant",headers:h,payload:payload as object});
+  const ok=await grant({roomId:room.id,enabled:true});expect(ok.statusCode).toBe(200);expect(ok.json()).toEqual({roomId:room.id,enabled:true});
+  expect((await grant({roomId:room.id,enabled:false})).json()).toEqual({roomId:room.id,enabled:false});
+  expect((await grant({roomId:room.id,enabled:true},{})).statusCode).toBe(401);
+  const session=signSession({id:"user:USER",role:"USER",email:"member@space.local"},secret);
+  // A USER never reaches the handler: the owned-resource guard answers 404 for routes outside its allowlist.
+  expect((await grant({roomId:room.id,enabled:true},{cookie:`space_session=${session}`,"x-space-csrf-token":createCsrfToken(session,secret)!})).statusCode).toBe(404);
+  store.upsertUser({id:"user:OPERATOR",role:"OPERATOR",email:"operator@space.local"});
+  const operator=await grant({roomId:room.id,enabled:true},headers("OPERATOR"));
+  expect(operator.statusCode).toBe(409);expect(operator.json().error.message).toBe("Only the operator may grant control access.");
+  expect((await grant({roomId:room.id,enabled:true,extra:1})).statusCode).toBe(422);
+  expect((await grant({roomId:room.id})).statusCode).toBe(422);
+  expect((await grant({roomId:"room:missing",enabled:true})).statusCode).toBe(404);
+ });
+
  it("allows an active Codex grant only in its room and applies revocation immediately",async()=>{
   const {app,store,room}=await fixture();
   const pane=store.createPane({roomId:room.id,title:"Codex",mode:"TERMINAL",terminalRuntimeId:"cli:codex",cwd:"/etc"});

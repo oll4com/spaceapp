@@ -234,7 +234,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     const internal = header(request, "x-space-internal-token");
     const keyOnly = header(request, "x-space-gateway-route") === "CLAUDE_API_KEY" && isLoopback(request.socket.remoteAddress)
       && sameToken(internal, options.internalToken ?? null);
-    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key, clientName: origin.clientName,
+    const outputPolicy = requestOutputPolicy({ policy: effective.outputPolicy, key, ...origin,
       headerValue: header(request, "x-space-gateway-output-policy") });
     let compressionSaved: number | null = null;
     let compressionMeasured: { before: number; after: number } | null = null;
@@ -541,7 +541,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     }
     // The count must match what /v1/messages sends, so Claude Code's context accounting includes the output policy.
     const policyText = outputPolicyText(requestOutputPolicy({ policy: effectiveCompression(await options.settings(), "CLAUDE").outputPolicy, key,
-      clientName: requestOrigin(request).clientName, headerValue: header(request, "x-space-gateway-output-policy") }));
+      ...requestOrigin(request), headerValue: header(request, "x-space-gateway-output-policy") }));
     body = (policyText ? withAnthropicOutputPolicy(body, policyText) : null) ?? body;
     for (const account of accounts.slice(0, 2)) {
       try {

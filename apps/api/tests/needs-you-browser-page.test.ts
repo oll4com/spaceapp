@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
 import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts";
-import { createCodePageOpen, createNeedsYouBrowserPages, createNeedsYouPlaces, pickBrowserPage, type LiveBrowser } from "../src/needs-you-browser-page.js";
+import { registerVaultFenceHooks } from "../src/vault/fence-hooks.js";
+import { createCodePageOpen, createHeldTab, createNeedsYouBrowserPages, createNeedsYouPlaces, needsYouPageOnly, pickBrowserPage, type LiveBrowser } from "../src/needs-you-browser-page.js";
 
 // Operator 2/11 13:15 BKK: Go to pane on the Patreon card opened the CLI Crypto/Max; the filled-in page was in Crypto/Cody's browser.
 const CRYPTO = "room:Rlpskijugcs0";
@@ -86,6 +87,24 @@ describe("a needs-you card raised on a CLI opens the browser holding its page", 
     expect(await open("user:operator", max, "tab:gone", "Patreon code")).toBe(false);
     // Another owner's browser in another room never counts.
     expect(await open("user:operator", { id: "pane:x", roomId: "room:none" }, undefined, "Patreon code")).toBe(false);
+
+    // Operator 30/11 00:06 (the AWS MFA tab in Cleo/Dana was Vault-fenced, its address hidden): a fenced tab, or the page of an open handoff, is open.
+    const aws = await store.createPane({ roomId: room.id, title: "AWS", paneName: "Dana", mode: "BROWSER" } as never);
+    store.createPaneBrowserSession({ sessionId: "browser_session:aws", paneId: aws.id, roomId: room.id, ownerAgentId: "agent:1", agentNumber: 1, profileId: "profile:x",
+      profilePath: "/tmp/aws", viewport: "desktop", targetUrl: null, currentUrl: null, title: null, status: "READY", isActive: true } as never);
+    store.updatePaneBrowserSession("browser_session:aws", { pages: [{ pageId: "aws1", kind: "PAGE", url: null, title: null, isActive: true, openerPageId: null,
+      canGoBack: false, canGoForward: false }] } as never);
+    const text = "AWS: the code from your MFA device";
+    expect(await open("user:operator", max, undefined, text)).toBe(false);
+    registerVaultFenceHooks(store, { fenceHandoff: async () => undefined, fencedTargets: async (paneId) => paneId === aws.id ? ["aws1"] : [] });
+    expect(await open("user:operator", max, undefined, text)).toBe(true);
+    expect(await open("user:operator", max, "tab:aws1", text)).toBe(true);
+    expect(await createHeldTab({ store })("user:operator", max)).toEqual({ roomId: room.id, paneId: aws.id, target: "tab:aws1" });
+    registerVaultFenceHooks(store, { fenceHandoff: async () => undefined, fencedTargets: async () => [] });
+    expect(await open("user:operator", max, undefined, text)).toBe(false);
+    store.createBrowserHandoffRequest({ sessionId: "browser_session:aws", paneId: aws.id, roomId: room.id, requestedByType: "AGENT", requestedById: "cli:cli_session:dana",
+      reason: "MFA: AWS code", ttlSeconds: 900 });
+    expect(await open("user:operator", max, undefined, text)).toBe(true);
   });
 });
 
@@ -194,5 +213,21 @@ describe("Go now finds the card's page again at the click", () => {
     const raised = await createNeedsYouBrowserPages({ store })({ ownerUserId: "user:operator", roomId: room.id, paneId: cli.id, source: "NOUS", kind: "NEEDS_HANDS",
       severity: "ATTENTION", title: "fal.ai", body: "robot box", link: { roomId: room.id, paneId: cli.id, target: "tab:119A" }, dedupeKey: null, payload: {}, telegram: null });
     expect(raised.payload).toMatchObject({ pageUrl: "https://fal.ai/startup-program", browserPage: { roomId: room.id, paneId: web.id, target: "tab:119A" } });
+  });
+});
+
+describe("goal 7365014c: only a card that exists to send the operator to a page closes when the page is gone", () => {
+  const card = (source: string, kind: string, ask: Record<string, unknown>) => ({ source, kind, title: "t", body: "", payload: { ask: { answer: { kind: "PANE" }, ...ask } } }) as never;
+  it("Bob's GoAffPro ask (c154350b, default Go now options), a yes/no card and a typed-answer card stay open", () => {
+    expect(needsYouPageOnly(card("AGENT", "NEEDS_YOU", { question: "Options: (A, recommended) reply 'yes, open the GoAffPro accounts'…", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now" }))).toBe(false);
+    expect(needsYouPageOnly(card("AGENT", "NEEDS_YOU", { question: "Send the reply?", options: ["Yes", "No"] }))).toBe(false);
+    expect(needsYouPageOnly(card("NOUS", "NEEDS_HANDS", { question: "A phone number for the form?", answerKind: "text" }))).toBe(false);
+  });
+  it("a Start now? page card, a browser handoff, a sign-in, a code and a Go now-only card close", () => {
+    expect(needsYouPageOnly(card("AGENT", "NEEDS_YOU", { question: "Start now?", options: ["Go now", "Later today"] }))).toBe(true);
+    expect(needsYouPageOnly(card("BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED", { question: "Sign in to google.com", options: ["Go now"] }))).toBe(true);
+    expect(needsYouPageOnly(card("NOUS", "SIGN_IN", { question: "Sign in to npm" }))).toBe(true);
+    expect(needsYouPageOnly(card("NOUS", "NEEDS_HANDS", { question: "The code?", code: true }))).toBe(true);
+    expect(needsYouPageOnly(card("AGENT", "NEEDS_YOU", { question: "Press Begin and solve the puzzle", options: ["Go now"], recommended: "Go now" }))).toBe(true);
   });
 });

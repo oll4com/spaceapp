@@ -52,6 +52,8 @@ export interface ClaudeNativeTurns {
   /** The newest /model pick after the last answer (`model` is the family, e.g. "haiku"; `effort` null when unknown); null once an
    * answer follows it; absent from readers older than 2026-10-21. */
   modelPick?: ClaudeModelPick | null;
+  /** The newest answer's whole request input (fresh + cache read + cache write), null after a compaction; absent from readers older than 2026-11-30. */
+  contextTokens?: number | null;
 }
 
 /** Space Gateway's pace hold answer (429 PACE_CAP) and the pace day's opening it names. */
@@ -106,6 +108,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   let paceHold: ClaudeNativeTurns["paceHold"] = null;
   let lastAnswer: string | null = null;
   let lastAnswerId: string | null = null;
+  let contextTokens: number | null = null;
   const results: (ClaudeTurnResult & { answerId: string | null })[] = [];
   const close = (status: "COMPLETED" | "INTERRUPTED", completedAt: string | null, durationMs?: number, ended = true) => {
     if (!open) return;
@@ -136,6 +139,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
       if (at) lastActivityAt = at;
       continue;
     }
+    if (entry.type === "system" && entry.subtype === "compact_boundary") { contextTokens = null; continue; }
     if (entry.type === "assistant") {
       if (at) lastActivityAt = at;
       // Only server errors are worth a retry; rate, session, sign-in and billing limits are not.
@@ -145,6 +149,9 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
         ? { at, resetsAt: typeof resetsAt === "number" && Number.isFinite(resetsAt) ? new Date(resetsAt * 1000).toISOString() : null } : null;
       // One answer may span several records of the same message id (text, tool use, more text).
       const message = record(entry.message);
+      const usage = record(message.usage);
+      const input = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens].reduce<number>((sum, value) => sum + (typeof value === "number" ? value : 0), 0);
+      if (input > 0) contextTokens = input;
       const content = message.content;
       const said = typeof content === "string" ? content : Array.isArray(content)
         ? content.map((block) => record(block)).filter((block) => block.type === "text").map((block) => text(block.text) ?? "").join("\n") : "";
@@ -231,7 +238,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   if (open && !busy) close("INTERRUPTED", lastActivityAt, undefined, false);
   for (const task of tasks) task.timing.observedAt = observedAt;
   const turnResults = results.slice(-CLAUDE_TURN_RESULTS).map(turn => { const result: ClaudeTurnResult & { answerId?: string | null } = { ...turn }; delete result.answerId; return result; });
-  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, paceHold, lastAnswer, turnResults, modelPick };
+  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, paceHold, lastAnswer, turnResults, modelPick, contextTokens };
 }
 
 /**

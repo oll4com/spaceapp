@@ -7,6 +7,7 @@ import {
   CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE, TEXT_CAPTCHA_HELPER_RULE, SLIDER_CAPTCHA_HELPER_RULE, AUDIO_CAPTCHA_HELPER_RULE,
   OPERATOR_HANDS_RULE,
   OPERATOR_ORDERS_RULE,
+  PLAYWRIGHT_PANE_HINT, PLAYWRIGHT_PANE_RULES,
   operatorLanguageRule,
   TEST_ROOMS_RULE,
   VAULT_PASSWORDS_RULE,
@@ -124,6 +125,23 @@ describe("Space agent bootstrap", () => {
     expect(skill).toContain("`BLOCKED POLICY_NEEDS_HOST_RESTART`");
   });
 
+  it("points CLI panes at space_playwright_pane and gives the browser copilots the fewest-rounds rules (plan 2fZTjnnsN-b9 step 4)", () => {
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(PLAYWRIGHT_PANE_HINT);
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "WEB_CHAT" })).not.toContain(PLAYWRIGHT_PANE_HINT);
+    for (const paneMode of ["JOB_APPLY", "MARKETING_COPILOT", "FREELANCE_COPILOT"] as const) {
+      expect(buildCliAgentBootstrapMarkdown({ paneMode }), paneMode).toContain(PLAYWRIGHT_PANE_RULES);
+    }
+    for (const rule of ["browser_fill_form", "{submit: true}", "{textGone}", "never browser_evaluate", "never page.evaluate", "Vault fill"]) {
+      expect(PLAYWRIGHT_PANE_RULES).toContain(rule);
+    }
+    for (const skill of ["space-job-applications", "space-freelance-copilot", "space-marketing-copilot"]) {
+      const text = readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+      // The pane bootstrap carries the rules; the skill points at them instead of repeating them (token audit 21/11).
+      expect(text, skill).toContain("Fewest-rounds rules: the `space_playwright_pane` line of your pane bootstrap");
+      expect(text, skill).not.toContain("browser_evaluate`. It refuses");
+    }
+  });
+
   it("gives all copilots the compact browser-challenge trigger on demand while full manuals stay on space_browser tools (token audit 21/11)", () => {
     expect(RECAPTCHA_HELPER_RULE).toContain("INVISIBLE_IDLE");
     expect(RECAPTCHA_HELPER_RULE).toContain("never execute before submission is authorized");
@@ -171,7 +189,7 @@ describe("Space agent bootstrap", () => {
 
   it("tells a CLI pane that loads no MCP servers where its Space tools are (12/11: panes read the empty MCP list as no site sign-in)", () => {
     expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain("this pane may load no MCP servers by design; the Space tools (space_browser incl. site sign-in");
-    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(`space-capability info space_browser lists its tools (add a tool name for its input schema), and echo '{"serverId":"space_browser","toolName":"space_browser_context","arguments":{}}' | space-capability call runs one.`);
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).toContain(`space-capability info space_browser lists its tools (add a tool name for its input schema), and echo '{"serverId":"space_browser","toolName":"space_browser_context","arguments":{}}' | space-capability call --compact runs one.`);
   });
 
   it("tells every CLI pane, copilots included, how to have graphics made with the Studio's options", () => {

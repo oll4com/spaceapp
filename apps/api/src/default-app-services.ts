@@ -12,6 +12,7 @@ import {
 import { InMemorySpaceStore, type SpaceStore } from "@space/runtime";
 import { ActivityLogService } from "./activity-log.js";
 import { AppDiagnosticsService } from "./app-diagnostics.js";
+import { managedBox } from "./app-version.js";
 import type { SpaceApiConfig } from "./config.js";
 import { DemoCredentialStore } from "./demo-projects/credentials.js";
 import { DemoProjectsService } from "./demo-projects/service.js";
@@ -56,7 +57,8 @@ export function createDefaultStore(config: SpaceApiConfig): SpaceStore {
       codexLbConfigured: config.codexLbConfigured,
       codexLbBaseUrl: config.codexLbBaseUrl,
       mcpServerConfigs: config.mcpServerConfigs ?? [],
-      mcpConfigError: config.mcpConfigError ?? null
+      mcpConfigError: config.mcpConfigError ?? null,
+      managedBox: managedBox(config)
     }, {
       idleTimeoutMillis: config.databasePoolIdleTimeoutMs,
       connectionTimeoutMillis: config.databasePoolConnectionTimeoutMs
@@ -67,7 +69,8 @@ export function createDefaultStore(config: SpaceApiConfig): SpaceStore {
     codexLbConfigured: config.codexLbConfigured,
     codexLbBaseUrl: config.codexLbBaseUrl,
     mcpServerConfigs: config.mcpServerConfigs ?? [],
-    mcpConfigError: config.mcpConfigError ?? null
+    mcpConfigError: config.mcpConfigError ?? null,
+    managedBox: managedBox(config)
   });
 }
 

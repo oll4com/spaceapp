@@ -183,6 +183,11 @@ describe("space-vault-broker", () => {
     expect((await again.client.delegate(next.request)).certificate).toBeTruthy();
   });
 
+  it("refuses a body whose ids are objects instead of crashing the broker", async () => {
+    const vault = await start();
+    expect((await post(vault.core, "/v1/unlock", { ownerUserId: { toString: 0 }, vaultId: { toString: 0 } })).status).toBe(400);
+  });
+
   it("audits ids and results in a hash chain, never a value or the ARK", async () => {
     const vault = await enrolled();
     const { handle, fillEnvelopes, request } = await delegation(vault);

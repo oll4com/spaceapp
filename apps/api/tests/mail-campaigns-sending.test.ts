@@ -57,6 +57,13 @@ describe("campaign messages", () => {
     expect(plain).not.toContain("multipart/mixed");
     expect(plain).toMatch(/MIME-Version: 1\.0\r\nContent-Type: multipart\/alternative;/);
   });
+  it("a no-reply From with the https page: no mailto, no 'reply No' line (operator 29/11)", () => {
+    const { raw } = buildCampaignMime({ ...base, from: "noreply@brand.example", unsubscribeUrl: "https://oll4.com/u/tok" });
+    expect(decode(raw)).toContain("List-Unsubscribe: <https://oll4.com/u/tok>\r\n");
+    expect(part(raw, "text/html")).not.toMatch(/reply "No"|mailto/);
+    expect(part(raw, "text/plain")).not.toMatch(/reply "No"|mailto/);
+    expect(part(raw, "text/plain")).toContain("Unsubscribe: https://oll4.com/u/tok\n");
+  });
   it("without a public endpoint offers mailto only and no one-click POST", () => {
     const text = decode(buildCampaignMime({ ...base, unsubscribeUrl: null, test: true }).raw);
     expect(text).not.toContain("List-Unsubscribe-Post");
@@ -292,6 +299,24 @@ describe("the campaign gate and the sender job", () => {
     const own = trackLinks(`<a href="https://shop.example/p/1/">x</a><a href="https://brand.example/m/v/W">w</a>`, "https://brand.example/m/?i=stable", "T", true, "https://brand.example/m/v/W");
     expect(own).toEqual({ html: `<a href="https://brand.example/m/c/T/0">x</a><a href="https://brand.example/m/v/W">w</a>`, links: ["https://shop.example/p/1/"] });
   });
+  it("a test copy links the sender's own unsubscribe page in its test mode, never a mailto (operator 29/11); other domains keep mailto", async () => {
+    const own = await fixture({ unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" } });
+    await own.service.testCampaign(own.owner, own.campaign.id);
+    expect(own.sent[0]!.raw).toContain("https://brand.example/u/?t=test");
+    const other = await fixture();
+    await other.service.testCampaign(other.owner, other.campaign.id);
+    expect(other.sent[0]!.raw).not.toContain("/u/?t=test");
+  });
+  it("a tracked campaign's test copy carries its own pixel and wrapped links, a single mail outside the campaign's counts (operator 29/11)", async () => {
+    const { service, repository, owner, campaign, sent } = await fixture({ trackingRelays: { "brand.example": "https://brand.example/m/?i=dev" },
+      unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" }, templateHtml: `<p>Γεια <a href="https://shop.example/p/1/">p</a></p>` });
+    await service.updateCampaign(owner, campaign.id, { track: true });
+    await service.testCampaign(owner, campaign.id);
+    const html = part(Buffer.from(sent[0]!.raw), "text/html");
+    const token = /<img src="https:\/\/brand\.example\/m\/\?i=dev&o=([A-Za-z0-9_-]+)"/.exec(html)![1]!;
+    expect(html).toContain(`https://brand.example/m/c/${token}/0?i=dev`);
+    expect(await repository.recordOpen(token, { at: "2026-10-27T08:01:00.000Z", ip: "192.0.2.9", userAgent: "t", link: 0 })).toMatchObject({ url: "https://shop.example/p/1/" });
+  });
   it("links a sender domain with its own endpoint there, header and footer, never to the default (23/11 unboxexpert.com)", async () => {
     const { service, owner, campaign, sent, tick } = await fixture({ unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" } });
     await service.submit(owner, campaign.id);
@@ -500,6 +525,25 @@ describe("the campaign gate and the sender job", () => {
     expect(sent).toHaveLength(2);
   });
 
+  // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume).
+  it.each([[1, 35, undefined, false], [3, 40, undefined, true], [3, 30, 12, false], [13, 30, 12, true]])("%i hard bounces in %i sent with maxHardBounces %s pause: %s (one bounce alone never re-pauses a resume)", async (hard, total, maxHardBounces, pauses) => {
+    const { service, repository, owner, campaign, sender, tick } = await fixture();
+    if (maxHardBounces !== undefined) await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 2, perDay: 300, maxHardBounces } });
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    const sends = await repository.listSends(owner, campaign.id, { limit: 10 });
+    for (const send of sends) await repository.updateSend(owner, campaign.id, send.contactId, { status: "SENT", sentAt: "2026-10-27T07:00:00.000Z" });
+    const extra = await repository.upsertContacts(owner, Array.from({ length: total - sends.length }, (_, index) => ({ address: `x${index}@shop.gr`, name: "", attributes: {} })));
+    await repository.freezeAudience(owner, campaign.id, [...sends.map((send) => ({ contactId: send.contactId, address: send.address })), ...extra.map((row) => ({ contactId: row.id, address: row.address }))]);
+    for (const row of extra) { await repository.takeNextSend(owner, campaign.id); await repository.updateSend(owner, campaign.id, row.id, { status: "SENT", sentAt: "2026-10-27T07:00:00.000Z" }); }
+    for (const row of extra.slice(0, hard)) await repository.updateSend(owner, campaign.id, row.id, { bounce: { at: "2026-10-27T07:30:00.000Z", kind: "HARD", code: "5.1.1" } });
+    expect((await repository.campaignStats(owner, campaign.id)).byStatus.SENT).toBe(total);
+    await repository.updateSender(owner, sender.id, { warmup: { stage: 2, since: "2026-10-27T00:00:00.000Z" } });
+    await tick(0);
+    expect((await service.campaign(owner, campaign.id)).status === "PAUSED").toBe(pauses);
+    expect((await service.senders(owner))[0]!.warmup.stage).toBe(pauses ? 1 : 2);
+  });
+
   it("pauses on hard bounces with a card and a lower warm-up stage, and an approval that never started goes stale", async () => {
     const { service, repository, owner, campaign, sender, cards, setClock, tick } = await fixture();
     await service.submit(owner, campaign.id);
@@ -538,5 +582,14 @@ describe("the campaign gate and the sender job", () => {
     expect(await service.unsubscribe([unsubscribeToken(key, campaign.id, alice.id), "forged.token.value", unsubscribeToken(Buffer.alloc(32, 1), campaign.id, alice.id)], "oll4.com/u"))
       .toEqual({ unsubscribed: 1, ignored: 2, invalid: 2 });
     expect(await service.contact(owner, "alice@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "UNSUBSCRIBED" } });
+  });
+
+  it("a deleted campaign's delivered unsubscribe link still suppresses the address (REV1130-001)", async () => {
+    const { service, owner, campaign } = await fixture();
+    const bob = (await service.contact(owner, "bob@shop.gr")).contact;
+    await service.remove(owner, campaign.id, "test");
+    expect(await service.unsubscribe([unsubscribeToken(key, campaign.id, bob.id)], "oll4.com/u")).toEqual({ unsubscribed: 1, ignored: 0, invalid: 0 });
+    expect(await service.contact(owner, "bob@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "UNSUBSCRIBED" } });
+    expect((await service.events(owner, {})).find((event) => event.type === "SUPPRESSION")).toMatchObject({ campaignId: null });
   });
 });

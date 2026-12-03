@@ -37,11 +37,11 @@ const plan = (id: string, paneId: string | null, percent: number, lastProgressAt
 const report = (paneId: string, at: string, summary: string, body: string | null = null): PaneReport =>
   ({ id: `report:${at}`, roomId: room.id, paneId, at, source: "AUTO", status: "TURN_END", summary, body, planId: null, step: null, percent: null, ticket: null, next: null, needs: null });
 
-type PaneState = { pane: Pane; state: string; since: string | null };
+type PaneState = { pane: Pane; state: string; since: string | null; reason?: string };
 const sample = (panes: PaneState[]): DashboardAgentsSample => ({
   data: panes.map((entry) => entry.pane), sampledAt: iso(T0),
   activity: Object.fromEntries(panes.map((entry) => [entry.pane.id, entry.state])) as never,
-  details: Object.fromEntries(panes.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native" }])) as never
+  details: Object.fromEntries(panes.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native", ...(entry.reason ? { reason: entry.reason } : {}) }])) as never
 });
 const input = (pane: Pane, state: string, extra: Partial<BoardPaneInput> = {}): BoardPaneInput =>
   ({ room, pane, state, model: null, report: null, plan: null, check: null, notifications: [], decisions: [], copilotItems: [], ...extra });
@@ -93,6 +93,11 @@ describe("finished panes (close-out candidates)", () => {
     expect(closeoutSkipReason(input(andy, "waiting"), base)).toBe("busy");
     expect(closeoutSkipReason(input(andy, "done"), { ...base, since: () => iso(T0 - 10 * MIN) })).toBe("fresh");
     expect(closeoutSkipReason(input(andy, "done"), { ...base, since: () => null })).toBe("unknown");
+    // Operator 30/11 (W49 step 2b): a CLI pane that never reported counts from its last update when the dashboard has no since; one with a report stays unknown.
+    const quiet = { ...andy, updatedAt: iso(T0 - 31 * MIN) } as Pane;
+    expect(closeoutSkipReason(input(quiet, "idle"), { ...base, since: () => null })).toBeNull();
+    expect(closeoutSkipReason(input({ ...andy, updatedAt: iso(T0 - 10 * MIN) } as Pane, "idle"), { ...base, since: () => null })).toBe("fresh");
+    expect(closeoutSkipReason(input(quiet, "idle", { report: report(andy.id, iso(T0 - 40 * MIN), "Done") }), { ...base, since: () => null })).toBe("unknown");
     // Every pane type is a candidate (operator 27/10 «όλα του τύπου Panes»): a browser and a plain shell unused 30 minutes too.
     expect(closeoutSkipReason(input(cli("pane:web00001", "Web", { mode: "BROWSER" } as Partial<Pane>), "idle"), base)).toBeNull();
     expect(closeoutSkipReason(input(cli("pane:sh000001", "Shell", { terminalRuntimeId: "shell" } as Partial<Pane>), "idle"), base)).toBeNull();
@@ -121,6 +126,10 @@ describe("finished panes (close-out candidates)", () => {
     // ...unless it still owns an approved post scheduled, or that could not be read (operator rule 9/11).
     expect(closeoutSkipReason(input(cli("pane:mkt00001", "Kate", { mode: "MARKETING_COPILOT" } as Partial<Pane>), "idle"), { ...base, scheduled: new Set(["pane:mkt00001"]) })).toBe("scheduled");
     expect(closeoutSkipReason(input(cli("pane:mkt00001", "Kate", { mode: "MARKETING_COPILOT" } as Partial<Pane>), "idle"), { ...base, scheduled: null })).toBe("scheduled");
+    // 29/11: Nous closed Job Copilot 68 as finished with 89 applications queued; a Job Copilot pane with a queue is not finished either.
+    const job = cli("pane:job00001", "Hugo", { mode: "JOB_APPLY" } as Partial<Pane>);
+    expect(closeoutSkipReason(input(job, "idle"), { ...base, scheduled: new Set([job.id]) })).toBe("scheduled");
+    expect(closeoutSkipReason(input(job, "idle"), { ...base, scheduled: new Set() })).toBeNull();
     // The Mail Copilot always runs: never a finished pane, however long it idles (operator 2026-10-27).
     expect(closeoutSkipReason(input(cli("pane:mail0001", "Emma", { mode: "MAIL_COPILOT" } as Partial<Pane>), "idle"), { ...base, since: () => iso(T0 - 3 * 24 * 60 * MIN) })).toBe("always-on");
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, null), task("pane:other001")] })).toBeNull();
@@ -204,7 +213,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   browsers?: Map<string, CloseoutBrowser> | null; utilizationLow?: StandingOrdersDeps["utilizationLow"]; reviewLoad?: (owner: string) => Promise<string | null>;
   spend?: Awaited<ReturnType<NonNullable<StandingOrdersDeps["spend"]>>>; requests?: StandingOrdersDeps["requests"]; executions?: Array<{ planId: string; paneId: string }>;
   closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; saveMemory?: StandingOrdersDeps["saveMemory"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
-  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"] } = {}) {
+  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string> } = {}) {
   let clock = T0;
   const closeouts = new InMemoryNousPaneCloseoutsRepository();
   const marks = new InMemoryNousPlanMarksRepository();
@@ -216,7 +225,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   let tickFrom = 0; // the notices of the newest tick (collect runs once per tick)
   const collect = vi.fn<StandingOrdersDeps["collect"]>(async () => (tickFrom = notice.mock.calls.length, { rooms: [{ room, sample: state.unread ? null : sample(state.panes) }], reports: state.reports.filter((entry, index, all) => all.findIndex((other) => other.paneId === entry.paneId) === index),
     notifications: state.notifications, decisions: [], copilotItems: [], plans: state.plans, checks: state.checks, tasks: state.tasks, executions: (options.executions ?? []) as never, summaries: state.summaries,
-    ...(state.browsers !== undefined ? { browsers: state.browsers } : {}), ...(options.prompts !== undefined ? { prompts: options.prompts } : {}) }));
+    ...(state.browsers !== undefined ? { browsers: state.browsers } : {}), ...(options.prompts !== undefined ? { prompts: options.prompts } : {}), ...(options.elsewhere ? { elsewhere: options.elsewhere } : {}) }));
   const orders = createStandingOrders({
     closeouts, marks, settings: async () => state.settings, owners: async () => [owner],
     collect,
@@ -345,6 +354,12 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
       /Its "save to memory" is refused now: Andy is kept open \(plan-open: .*\(space_plan_update\)\).* Once that is cleared, send it exactly "save to memory" and close it once the save shows/);
     state = "RUNNING";
     expect((await tools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx)).ok).toBe(true);
+    // 1/12 Zoe (opened with no prompt, checked "ok working"): no report and idle 2 min after opening is no work; RUNNING, or just opened, passes.
+    const unused = (age: number, now: string) => createNousTools({ rooms: async () => [room], listPanes: async () => [{ ...andy, createdAt: new Date(Date.now() - age).toISOString() }],
+      paneWatch: watch, inspectPane: async () => ({ state: now }), paneLastReport: async () => null } as never).execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx);
+    expect(await unused(5 * MIN, "IDLE")).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^Andy has no report and sits idle at its prompt since it opened: it has no work\./) });
+    expect((await unused(5 * MIN, "RUNNING")).ok).toBe(true);
+    expect((await unused(MIN, "IDLE")).ok).toBe(true);
     // R21-appstudio-kick (c): a brief-taking pane idle with briefs waiting is not working either.
     let briefState = "IDLE";
     const briefTools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], paneWatch: watch, inspectPane: async () => ({ state: briefState }),
@@ -590,6 +605,35 @@ describe("the daily self-review (operator decision 2026-10-24)", () => {
     expect(roomy.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low")?.[2]).not.toContain("pool has no room");
   });
 
+  it("28/11 08:01 UTC (operator stopped Dino/Cody, Space sent it 'Continue plan' 51 s later): an interrupted pane gets no step and no hand-out until a new prompt", async () => {
+    const low = vi.fn(async () => "Utilization stayed under the 90% target for 15 min.");
+    const ready = plan("clipboard:c", andy.id, 40, iso(T0 - 4 * 60 * MIN));
+    const run = async (reason?: string) => {
+      const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+      const f = fixture({ panes: [{ pane: andy, state: "idle", since: iso(T0 - MIN), ...(reason ? { reason } : {}) }], plans: [ready], utilizationLow: low, dispatch });
+      f.state.settings = nousSettingsSchema.parse({ enabled: true });
+      await f.orders.tickOwner(owner);
+      return { dispatch, text: String(f.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low")?.[2] ?? "") };
+    };
+    const stopped = await run("Interrupted");
+    expect(stopped.dispatch.mock.calls.filter((call) => call[2] === andy.id)).toEqual([]);
+    expect(stopped.text).not.toContain("clipboard:c");
+    // The same pane, not interrupted, gets its next step from Space.
+    expect((await run()).dispatch.mock.calls.find((call) => call[2] === andy.id)?.[3]).toContain("Continue plan clipboard:c");
+  });
+
+  it("28/11 08:02 UTC (operator ran clipboard:CCIzkVBIbPpG in their Nous-off room; Nous dispatched it again): a plan a hidden-room pane works on is never 'open a pane'", async () => {
+    const low = vi.fn(async () => "Utilization stayed under the 90% target for 15 min.");
+    const run = async (elsewhere?: Set<string>) => {
+      const f = fixture({ panes: [{ pane: andy, state: "working", since: iso(T0 - MIN) }], plans: [plan("clipboard:x", null, 0, iso(T0 - 20 * MIN))], utilizationLow: low, ...(elsewhere ? { elsewhere } : {}) });
+      f.state.settings = nousSettingsSchema.parse({ enabled: true });
+      await f.orders.tickOwner(owner);
+      return String(f.notice.mock.calls.find((call) => (call as unknown[])[1] === "utilization-low")?.[2] ?? "");
+    };
+    expect(await run()).toContain("Plan [clipboard:x]");
+    expect(await run(new Set(["clipboard:x"]))).not.toContain("clipboard:x");
+  });
+
   it("28/11 (112 push turns with no free-pane section while 20 of 23 requests were no item): a pane whose request's wait is recorded is a free pane; a fresh request still holds it", async () => {
     const low = vi.fn(async () => "Utilization stayed under the 90% target for 15 min.");
     const request: SweepRequest = { key: "req:a", messageId: "nous_msg:a1", words: "Fix Y", pane: andy.id, paneName: "Main/Andy", paneState: "done", paneSince: iso(T0 - 10 * MIN), openedAt: iso(T0 - 90 * MIN) };
@@ -801,6 +845,40 @@ describe("the standing orders tick", () => {
     expect(f.finished()).toContain("save not asked yet");
   });
 
+  it("goal 5acd171d 1/12: Space sends the save itself to a TERMINAL pane that reported done or failed, no Nous line; a failed send, an open report or a copilot pane still asks Nous", async () => {
+    const reported = (status: string) => async () => ({ status, at: iso(T0 - 40 * MIN), summary: "Fixed the export." });
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const sent = fixture({ dispatch, lastWorkReport: reported("DONE") });
+    expect(await sent.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, turn: null });
+    expect(dispatch).toHaveBeenCalledWith(owner, room.id, andy.id, NOUS_SAVE_TEXT);
+    expect(sent.finished()).toBe("");
+    const failed = fixture({ dispatch: vi.fn(async () => false), lastWorkReport: reported("FAILED") });
+    await failed.orders.tickOwner(owner);
+    expect(failed.finished()).toContain(`save not asked yet → send it exactly "${NOUS_SAVE_TEXT}"`);
+    const quiet = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    for (const f of [fixture({ dispatch: quiet, lastWorkReport: async () => ({ status: "PROGRESS", at: iso(T0 - 120 * MIN), summary: "halfway" }), reports: [report(andy.id, iso(T0 - 31 * MIN), "ran clean")] }), fixture({ dispatch: quiet }),
+      fixture({ dispatch: quiet, lastWorkReport: reported("DONE"), panes: [{ pane: cli("pane:sec00001", "Sam", { mode: "SECURITY_COPILOT" }), state: "done", since: iso(T0 - 31 * MIN) }] })]) {
+      await f.orders.tickOwner(owner);
+      expect(f.finished()).toContain("save not asked yet");
+    }
+    expect(quiet).not.toHaveBeenCalledWith(owner, room.id, expect.anything(), NOUS_SAVE_TEXT);
+  });
+
+  it("goal 5acd171d 1/12 (30/11: 194 of 313 saves refused): a save the guard refused (turn still runs, operator pane, needs you, saved already) gets no line; the next tick sends it once the guard passes", async () => {
+    let verdict: boolean | null = null;
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => verdict);
+    const f = fixture({ dispatch, lastWorkReport: async () => ({ status: "DONE", at: iso(T0 - 40 * MIN), summary: "Fixed the export." }) });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, turn: null });
+    expect(dispatch).toHaveBeenCalledWith(owner, room.id, andy.id, NOUS_SAVE_TEXT);
+    expect(f.finished()).toBe("");
+    // Its turn ended, its report came: the guard passes and Space sends it, still with no line for Nous.
+    verdict = true;
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(f.finished()).toBe("");
+  });
+
   it("asks Nous to send the save, verifies it from the pane's reports, asks for the close, and stops once Nous closed the pane", async () => {
     const f = fixture();
     expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 1, stalledPlans: 0, turn: null });
@@ -913,6 +991,19 @@ describe("the standing orders tick", () => {
     };
     expect(await tick(29)).toContain("its work is open");
     expect(await tick(31)).toContain(`save not asked yet → send it exactly "${NOUS_SAVE_TEXT}"`);
+
+    // 2/12 Phase C (Bruno/Kate, Iris, Bob, Emma): a settled progress pane that just finished its "save to memory" turn (< SETTLE_MS, SAVE_REQUESTED) must not reopen as "its work is open".
+    const closePane = vi.fn<NonNullable<StandingOrdersDeps["closePane"]>>(async () => true);
+    const saving = fixture({ closePane, lastWorkReport: async () => last, panes: [{ pane: andy, state: "done", since: ago(31) }], reports: [report(andy.id, ago(31), "ran clean")] });
+    await saving.orders.saveRequested(owner, room.id, [andy.id]);
+    saving.advance(MIN);
+    saving.state.panes = [{ pane: andy, state: "done", since: iso(T0 + 45_000) }];
+    saving.state.reports = [report(andy.id, iso(T0 + 45_000), "Saved to Space Memory: space_memory:ab12cd34ef56.")];
+    expect(await saving.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(saving.finished()).toBe("");
+    saving.advance(2 * MIN);
+    await saving.orders.tickOwner(owner);
+    expect(closePane).toHaveBeenCalledWith(owner, room.id, andy.id);
   });
 
   it("2026-11-26 REVIEW (19 idle panes, Gemini panes refuse prompts): a finished pane on a pool with no room is saved by Space and closed, never asked a save it cannot run", async () => {
@@ -1251,6 +1342,24 @@ describe("the standing orders tick", () => {
     expect(f.text()).toContain("Main/Cody idle");
   });
 
+  it("1/12 stable (9 API restarts, a STANDING turn each for the same requests): an unchanged sweep is not swept again after a restart", async () => {
+    const idle: SweepRequest = { key: "idle", messageId: "nous_msg:idle", words: "request idle", openedAt: iso(T0 - 60 * MIN), pane: "pane:cody0001", paneName: "Main/Cody",
+      paneState: "idle", paneSince: iso(T0 - 40 * MIN), report: null, evidence: null };
+    const lines = new Map<string, string>();
+    const requests = (open: SweepRequest[]) => ({ zone: async () => "Asia/Bangkok", open: async () => open, progress: async () => {}, seenAt: async (_owner: string, key: string) => lines.get(key) ?? null });
+    const standing: StandingOrdersDeps["standing"] = async (_owner, _reason, _text, options) => { for (const key of Object.keys(options?.meta ?? {})) lines.set(key, iso(T0)); return "STARTED"; };
+    const before = fixture({ panes: [], standing, requests: requests([idle]) });
+    await before.orders.tickOwner(owner);
+    expect(before.text()).toContain("Main/Cody idle");
+    const after = fixture({ panes: [], standing, requests: requests([idle]) });
+    await after.orders.tickOwner(owner);
+    expect(after.standing).not.toHaveBeenCalled();
+    // A changed request is swept at once after the restart.
+    const changed = fixture({ panes: [], standing, requests: requests([{ ...idle, report: "05:00 UTC done: shipped" }]) });
+    await changed.orders.tickOwner(owner);
+    expect(changed.text()).toContain("newest report 05:00 UTC done: shipped");
+  });
+
   it("the requests sweep never lists a request whose closed pane request-done already told (paneGone): no turn for it every 8 hours (21/11 REVIEW)", async () => {
     const gone: SweepRequest = { key: "gone", messageId: "nous_msg:gone", words: "request gone", openedAt: iso(T0 - 3 * 60 * MIN), pane: "pane:gone0001", goneTold: true };
     const f = fixture({ panes: [], requests: { zone: async () => "Asia/Bangkok", open: async () => [gone], progress: async () => {} } });
@@ -1474,7 +1583,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     state = "IDLE";
     const bare = () => tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "THIRD_PARTY", what: "IONOS reply" } }, ctx);
     expect(await bare()).toMatchObject({ ok: false, result: expect.stringContaining('still open: step 2 "Measure"') });
-    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what: "Your answer" } }, ctx)).ok).toBe(true);
+    expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what: "Your answer", ask: { question: "Your answer?", answer: "TEXT" } } }, ctx)).ok).toBe(true);
     state = "RUNNING";
     expect((await bare()).ok).toBe(true);
   });
@@ -1526,7 +1635,7 @@ describe("R43-1: roomCloseouts lists a room's finished panes, oldest finished fi
     const bob = cli("pane:bob00001", "Bob"); const cody = cli("pane:cody0001", "Cody"); const dana = cli("pane:dana0001", "Dana");
     const emma = cli("pane:mail0001", "Emma", { mode: "MAIL_COPILOT" } as Partial<Pane>);
     const fay = cli("pane:fay00001", "Fay"); const gil = cli("pane:gil00001", "Gil"); const hal = cli("pane:hal00001", "Hal");
-    const question = (paneId: string): PaneReport => ({ ...report(paneId, iso(T0 - 46 * MIN), "Merge it to dev?"), status: "QUESTION", id: `report:q${paneId.slice(5, 8)}` });
+    const question = (paneId: string): PaneReport => ({ ...report(paneId, iso(T0 - 46 * MIN), "Merge it to dev?"), id: `report:q${paneId.slice(5, 8)}` }); // a prose question ending its turn: an AUTO QUESTION on a done pane is a gone screen prompt (30/11)
     const f = fixture({
       panes: [{ pane: andy, state: "done", since: iso(T0 - 40 * MIN) }, { pane: bob, state: "done", since: iso(T0 - 50 * MIN) },
         { pane: cody, state: "done", since: iso(T0 - 60 * MIN) }, { pane: dana, state: "done", since: iso(T0 - 70 * MIN) },
@@ -1648,7 +1757,7 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
 
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const paneStates = [taskPane, planPane, reqPane, dirtyPane, cleanSweep].map((pane) => ({ pane, state: "idle", since: iso(T0 - 20 * MIN) }));
-    const details = Object.fromEntries(paneStates.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native", modelId: "gemini-4-neon-high" }]));
+    const details = Object.fromEntries(paneStates.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native", modelId: "gpt-6-astra" }]));
     const orders = createStandingOrders({
       closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
       settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }),

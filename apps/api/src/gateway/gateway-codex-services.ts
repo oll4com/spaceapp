@@ -133,7 +133,8 @@ export function createCodexQuotaResetWatch(input: {
         ownerUserId, roomId: null, paneId: null, source: "SYSTEM", kind: "CODEX_QUOTA_RESET", severity: "ATTENTION",
         title: `Codex account available again: ${account.label ?? account.id}`,
         body: `${account.label ?? "The account"} has quota again (5h ${percent(account.fiveHourRemainingPercent)}, week ${percent(account.weeklyRemainingPercent)}).`,
-        link: {}, dedupeKey: null, payload: { accountId: account.id }, telegram: null
+        // One card per account: a reset refreshes the unhandled card instead of stacking (stable 30/11: 49 OPEN copies per admin).
+        link: {}, dedupeKey: `codex-quota-reset:${account.id}`, payload: { accountId: account.id }, telegram: null
       });
     }
   }
@@ -154,10 +155,10 @@ export function createCodexQuotaResetWatch(input: {
 /** Starts the watch on the instance that runs the `codex-quota-reset-notify` job; every ADMIN is told. */
 export function registerCodexQuotaResetWatch(app: FastifyInstance, input: {
   enabled: boolean; usage: () => Promise<CodexUsageAccountList>; store: Pick<SpaceStore, "listUsersWithRoomCounts">;
-  notifications: { raise(notification: NotificationRaiseInput): Promise<unknown> };
+  notifications: { raise(notification: NotificationRaiseInput, options?: { realert?: boolean }): Promise<unknown> };
 }): void {
   const watch = createCodexQuotaResetWatch({
-    usage: input.usage, raise: (notification) => input.notifications.raise(notification), log: app.log,
+    usage: input.usage, raise: (notification) => input.notifications.raise(notification, { realert: true }), log: app.log,
     admins: async () => ((await input.store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN").map((user) => user.id)
   });
   app.addHook("onReady", async () => { if (input.enabled) watch.start(); });

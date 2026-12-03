@@ -339,14 +339,18 @@ describe("memoizeTerminalWidthMeasurements", () => {
     });
   });
 
-  it("uses native measurements for non-ASCII and combined glyphs", () => {
+  it("batches visible non-ASCII, box-drawing, combined and wide glyphs in one native miss", () => {
     return withMeasuredTerminal(({ cache, nativeMeasure }) => {
       expect(cache._measure("λ", 0)).toBe(7);
+      expect(cache._measure("─", 0)).toBe(7);
       expect(cache._measure("e\u0301", 0)).toBe(14);
       expect(cache._measure("😀", 0)).toBe(14);
-      expect(nativeMeasure).toHaveBeenCalledTimes(3);
+      expect(cache._measure("W", 0)).toBe(9);
+      expect(nativeMeasure).toHaveBeenCalledTimes(1);
+      expect(cache._measure("Ω", 0)).toBe(7);
+      expect(nativeMeasure).toHaveBeenCalledTimes(2);
       expect(cache._container.children).toHaveLength(4);
-    });
+    }, "λ─e\u0301😀\r\nWI");
   });
 
   it("does not prime fallback font widths while fonts are loading", () => {

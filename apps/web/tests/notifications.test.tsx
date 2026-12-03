@@ -163,7 +163,7 @@ describe("Space notifications (web)", () => {
     expect(chimeMock.playChime).toHaveBeenCalledWith("notification");
     // A mail's toast shows that mail where the operator is, not the Mail pane (operator 19/11 nous_msg:8c3a737937b14ac089e5a7e6).
     const message = { messageId: "m2", threadId: "t1", account: "me@gmail.com", from: { name: "Me", address: "me@gmail.com" }, to: [{ name: "", address: "anna@example.com" }], cc: [],
-      subject: "Re: Invoice #4521", receivedAt: now, text: "Thanks Anna, paid today.", html: null, unread: false, blockedImages: false, attachments: [] };
+      subject: "Re: Invoice #4521", receivedAt: now, text: "Thanks Anna, paid today.", html: null, unread: false, starred: false, labelIds: ["INBOX"], blockedImages: false, attachments: [] };
     apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Re: Invoice #4521", messages: [message] } });
     fireEvent.click(screen.getByText("Anna Papadopoulou"));
     expect(navigate).not.toHaveBeenCalled();

@@ -61,6 +61,17 @@ describe("Nous's follow-ups", () => {
       row("Request nous_msg:closed01 waits on the operator", "2026-10-18T00:00:00.000Z", "FIRED"),
       row("Request nous_msg:vague001 after Cody resumes", "2026-10-18T00:00:00.000Z")], at)].sort())
       .toEqual(["clipboard:pZwo1234", "nous_msg:f46457b8", "utilization"]);
+    // Step log 30/11: a request handed to a pane (or waiting on a ticket) is held while that follow-up is open, named whole or by short id; a fired one holds nothing, and never utilization.
+    const event = (note: string, trigger: object, status = "OPEN") => ({ ...row(note, "2026-10-18T00:00:00.000Z", status) as object, trigger }) as never;
+    expect([...datedHolds([
+      event("Max's live stable proof (dee27dc5, e2466f64 greeting) ended. Read his report; utilization was 40%.", { kind: "PANE", paneId: "pane:max00001", paneLabel: "Bruno/Max" }),
+      event("Promote q-20261130-075007-e10c ended (dev cb11cdd5ce): continue plan clipboard:_PGpeausc0_y, request nous_msg:1117b6c0976e4ced956b4192.", { kind: "TICKET", ticketId: "q-20261130-075007-e10c" }),
+      event("Dana's proof ended: requests 0f0f0f0f.", { kind: "PANE", paneId: "pane:dana0001", paneLabel: "Bruno/Dana" }, "FIRED"),
+      // A time with a pane (stored as TIME "about"): held until it is due; once due, or without the pane suffix, the 22/11 rule applies.
+      row("Read Andy's stable proof: cards e2466f64, greeting b8a59809. (about Nous Upgrades/Andy, pane:39OanS68REhX)", "2026-10-17T13:45:00.000Z"),
+      row("Read Andy's proof of a0a0a0a0. (about Nous Upgrades/Andy, pane:39OanS68REhX)", "2026-10-17T12:45:00.000Z"),
+      row("Read Andy's proof of b1b1b1b1.", "2026-10-17T13:45:00.000Z")], at)].sort())
+      .toEqual(["clipboard:_PGpeaus", "nous_msg:1117b6c0", "nous_msg:b8a59809", "nous_msg:dee27dc5", "nous_msg:e2466f64"]);
   });
 
   it("takes exactly one trigger, a future time (any distance since 31/10), and a note", async () => {
@@ -260,6 +271,26 @@ describe("Nous's follow-ups", () => {
     expect((await repository.list(owner, 10)).every((item) => item.status === "FIRED")).toBe(true);
   });
 
+  it("30/11 (request 7561fe8b: 24 follow-ups in 2 h, Cody ×3 open at once): one follow-up per pane, one per request in any id form, and replaces always retires the old one", async () => {
+    const f = fixture();
+    const cody = { paneId: "pane:cody0001", paneLabel: "Cody" };
+    const first = await f.followups.run(owner, { op: "add", note: "Cody finished the cap change: send exactly \"save to memory\"", pane: "Cody" }, cody);
+    const joined = await f.followups.run(owner, { op: "add", note: "Then read Bob's report", pane: "Cody" }, cody);
+    expect(joined).toMatchObject({ ok: true, display: "Added to the follow-up on Cody", result: expect.stringContaining("this note joined it") });
+    expect((await f.followups.run(owner, { op: "add", note: "Then read Bob's report", pane: "Cody" }, cody)).result).toContain("it already holds this note");
+    const open = () => f.repository.list(owner, 0).then((items) => items.filter((item) => item.status === "OPEN"));
+    expect((await open()).map((item) => item.note)).toEqual(["Cody finished the cap change: send exactly \"save to memory\"\nThen read Bob's report"]);
+    // "request <8 hex>", the short and the full nous_msg id are one request.
+    await f.followups.run(owner, { op: "add", note: "Request 7561fe8b (Claude on boxes): read Emma's ticket", inMinutes: 30 }, null);
+    expect(await f.followups.run(owner, { op: "add", note: "Check nous_msg:7561fe8b4f3d2c1b0a998877 rows", inMinutes: 45 }, null))
+      .toMatchObject({ refused: true, display: expect.stringMatching(/already follows nous_msg:7561fe8b$/) });
+    // A reworded replacement naming no shared id still cancels the one it replaces.
+    const firstId = /^\[(nous_followup:[^\]]+)\]/.exec(first.result)![1]!;
+    expect((await f.followups.run(owner, { op: "add", note: "Read Cody's proof", pane: "Cody", replaces: firstId } as never, cody)).display).toBe("Set a follow-up when Cody finishes");
+    expect((await f.repository.get(owner, firstId))!.status).toBe("CANCELLED");
+    expect(await open()).toHaveLength(2);
+  });
+
   it("folds every follow-up whose pane closed into ONE inbox line, closed by the turn that saw it (queue item 40, 28/10 10:48: 17 lines)", async () => {
     const repository = new InMemoryNousFollowupsRepository();
     const notice = vi.fn<(owner: string, key: string, line: string, onDone?: () => Promise<void>) => Promise<void>>(async () => {});
@@ -267,11 +298,12 @@ describe("Nous's follow-ups", () => {
     for (const [paneId, paneLabel, note] of [["pane:andy0001", "Andy", "Check the merge"], ["pane:andy0001", "Andy", "Read the report"], ["pane:kate0001", "Kate", "Ask for the PDF"], ["pane:open0001", "Bob", "Still open"]]) {
       await followups.run(owner, { op: "add", note: note!, pane: paneLabel }, { paneId: paneId!, paneLabel: paneLabel! });
     }
-    expect(await followups.tick()).toBe(3);
+    // Andy's second note joined its first (30/11: one follow-up per pane).
+    expect(await followups.tick()).toBe(2);
     expect(notice).toHaveBeenCalledTimes(1);
-    expect(notice.mock.calls[0]![2]).toBe("3 follow-ups cancelled, their panes closed before they finished: Andy: Check the merge; Andy: Read the report; Kate: Ask for the PDF");
+    expect(notice.mock.calls[0]![2]).toBe("2 follow-ups cancelled, their panes closed before they finished: Andy: Check the merge Read the report; Kate: Ask for the PDF");
     await notice.mock.calls[0]![3]!();
-    expect((await repository.list(owner, 10)).map((item) => item.status).sort()).toEqual(["CANCELLED", "CANCELLED", "CANCELLED", "OPEN"]);
+    expect((await repository.list(owner, 10)).map((item) => item.status).sort()).toEqual(["CANCELLED", "CANCELLED", "OPEN"]);
     // Nothing left to say on the next minute.
     expect(await followups.tick()).toBe(0);
     expect(notice).toHaveBeenCalledTimes(1);

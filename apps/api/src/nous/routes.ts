@@ -1,17 +1,21 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { registerUserSkillRoutes } from "./user-skills.js";
 import { z } from "zod";
-import { nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
+import { nousAwayInputSchema, nousDecisionAnswerInputSchema, nousMessageIdSchema, nousDecisionFeedbackInputSchema, nousDecisionIdSchema, nousGoalCreateInputSchema, nousGoalEditInputSchema, nousGoalHistoryQuerySchema, nousGoalIdSchema, nousGoalsReorderInputSchema, nousRequestStatusSchema, nousReactionInputSchema, nousSendInputSchema, nousSettingsInputSchema, type NousProviderOption, type NousStandingApproval, type NousMessage, type NousDecision } from "@space/contracts";
 import type { NousAwayControl } from "./away.js";
 import type { NousAttachments } from "./attachments.js";
 import type { NousScorecard } from "./progress.js";
 import type { NousRequests } from "./requests.js";
 import type { NousGoalHistory } from "./goal-history.js";
-import { operatorMessagesToAnswer, type NousService } from "./service.js";
+import type { NousService } from "./service.js";
 import { requestNousClient } from "../request-helpers.js";
-import { LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
+import { registerNousSelftest, type NousSelftestDeps } from "./selftest.js";
+import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
 
 export interface NousRouteDependencies {
   routeOptions: Record<string, unknown>;
+  /** `run-spaceapp selftest`: a token-signed Nous answer that writes nothing to the conversation. */
+  selftest?: NousSelftestDeps;
   providers?(): Promise<NousProviderOption[]>;
   validateModels?(owner: string, patch: z.infer<typeof nousSettingsInputSchema>): Promise<void>;
   /** The signed-in ADMIN or OPERATOR's user id. */
@@ -20,6 +24,8 @@ export interface NousRouteDependencies {
   coversApproval?(owner: string): Promise<boolean>;
   /** A person at the dock, never a proof or automation session: only they answer Nous's critical decisions. */
   assertPerson(request: FastifyRequest): void;
+  /** Δ6: the phone deletes a skill note. */
+  setNote(owner: string, key: string, text: null): Promise<void>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   /** Nous's scorecard against its 2026-10-17 baseline (read only). */
@@ -64,6 +70,8 @@ const vaultBrokerReinstallSchema = z.object({ reason: z.string().trim().min(1).m
 /** The Nous dock: state, conversation, settings, decisions and the overview. */
 export function registerNousRoutes(app: FastifyInstance, service: NousService, deps: NousRouteDependencies): void {
   const { routeOptions, parseBody, parseQuery } = deps;
+  if (deps.selftest) registerNousSelftest(app, { routeOptions, ...deps.selftest });
+  registerUserSkillRoutes(app, { routeOptions, owner: deps.owner, setNote: deps.setNote });
 
   app.get("/api/nous", routeOptions, async (request) => ({ state: await service.state(await deps.owner(request)) }));
   // The copilot panes' one read of the predicate: reviews and campaigns it covers show as "Nous reviewing", with no badge or Approve.
@@ -86,19 +94,19 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const latest = before === undefined && cleared === undefined;
     const cursor = new Date().toISOString();
     // The latest page starts at the last Clear conversation; `cleared` and `before` read past it (the rows are never deleted).
-    const { messages, hasMore, clearedAt, readUpTo } = await service.messagePage(owner, limit, before ? { before } : { sinceClear: latest });
+    const { messages, hasMore, waiting, clearedAt, readUpTo } = await service.messagePage(owner, limit, before ? { before } : { sinceClear: latest }, acceptLanguages(request.headers["accept-language"]), Boolean(since && latest));
     const page = deps.stepTranslations ? await deps.stepTranslations(owner, messages, request.requestIdForSpace) : messages;
     // `since` (latest page, the dock's last `cursor`): only the rows written or translated since then; the dock holds the rest (2 MB a poll before, 10/11).
     const cut = latest && since ? Date.parse(since) - SINCE_OVERLAP_MS : null;
     const sent = cut === null ? page : page.filter((message) => Date.parse(message.updatedAt) >= cut
       || Date.parse(String((message.meta.translation as { at?: unknown } | undefined)?.at)) >= cut);
-    const operatorIds = sent.filter((message) => message.kind === "OPERATOR").map((message) => message.id);
+    const attachableIds = sent.filter((message) => message.kind === "OPERATOR" || message.kind === "ANSWER").map((message) => message.id);
     // `waiting`: the operator's messages still in Nous's queue (no answer yet); the dock marks them queued or being answered. Only the latest page knows.
     // `clearedAt` (latest page only): the dock leaves the decisions asked before the last Clear out of the conversation (operator 2/11).
     // `readUpTo` (latest page only): the last-read mark every client's Conversation shows (nous_msg:443bb5d5).
     return { messages: sent, hasMore, ...(latest ? { clearedAt: clearedAt ?? null, readUpTo: readUpTo ?? null, cursor } : {}),
-      waiting: latest ? operatorMessagesToAnswer(messages).map((message) => message.id) : [],
-      attachments: deps.attachments ? await deps.attachments.forMessages(owner, operatorIds) : {} };
+      waiting: latest ? waiting : [],
+      attachments: deps.attachments ? await deps.attachments.forMessages(owner, attachableIds) : {} };
   });
 
   // Every operator message, oldest first: "Go to my last message" walks them past the loaded page (31/10).
@@ -145,7 +153,8 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
     const repeat = await service.repeatOf(owner, content);
     if (repeat) return answered(owner, repeat);
     const message = await service.send(owner, content, { person, client: requestNousClient(request),
-      ...(request.mobileDevice ? { mobile: { device: request.mobileDevice.id, scopes: request.mobileDevice.scopes } } : {}), ...(input.clientId ? { clientId: input.clientId } : {}) });
+      ...(request.mobileDevice ? { mobile: { device: request.mobileDevice.id, scopes: request.mobileDevice.scopes } } : {}), ...(input.clientId ? { clientId: input.clientId } : {}),
+      ...(input.quoteId ? { quoteId: input.quoteId } : {}) });
     if (prepared) await deps.attachments!.link(owner, message.id, prepared.attachments.map((attachment) => attachment.id));
     return { message, attachments: prepared?.attachments ?? [] };
   }
@@ -230,6 +239,14 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   app.put("/api/nous/read-mark", routeOptions, async (request) => {
     const { at } = parseBody(z.object({ at: z.string().datetime({ offset: true }) }).strict(), request.body);
     return { readUpTo: await service.markRead(await deps.owner(request), at) };
+  });
+
+  // Messenger-style reaction (nous_msg:b1e70172): `emoji` null removes it; it reaches Nous's next turn and starts none.
+  app.put("/api/nous/messages/:id/reaction", routeOptions, async (request, reply) => {
+    const { id } = parseQuery(z.object({ id: nousMessageIdSchema }).strict(), request.params);
+    const { emoji } = parseBody(nousReactionInputSchema, request.body);
+    const message = await service.react(await deps.owner(request), id, emoji);
+    return message ? { message } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "Only a finished Nous answer takes a reaction." } });
   });
 
   app.post("/api/nous/stop", routeOptions, async (request) => ({ stopped: service.stop(await deps.owner(request)) }));

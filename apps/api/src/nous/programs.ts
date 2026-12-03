@@ -18,7 +18,7 @@ import { emitMakeEvent } from "../make-webhooks.js";
  * changed since its last revision lands; a value the registry replaced since, or a field the operator locked, is kept, and Nous and the
  * operator are told. Every change is appended to a journal next to the file (stable), which brings the replaced values back after a restart.
  */
-export const NOUS_PROGRAM_FILES: Record<NousProgramPage, string> = { startup: "startup-programs.json", affiliate: "affiliate-programs.json" };
+export const NOUS_PROGRAM_FILES: Record<NousProgramPage, string> = { startup: "startup-programs.json", affiliate: "affiliate-programs.json", investors: "investors.json" };
 /** Where the data panes write them (brief nous/briefs/20261103-programs-pages.md). */
 export const NOUS_PROGRAMS_IMPORT_DIR = `${SPACE_AGENT_HOME}/agent-workspace/active/20261103-programs`;
 /** The grants usage report (plan clipboard:MUFqsrKfQtAt, measured daily by its pane): used/remaining on the approved programs' benefit lines. */
@@ -30,7 +30,7 @@ export const programsToolArgsSchema = z.object({
   action: z.enum(["list", "read", "upsert", "add_mail", "delete"]).describe("list: one line per program (filters below); read: one program whole with its mails; "
     + "upsert: create or change one program (entry); add_mail: add one mail to a program (id, mail); delete: remove one program (id) that is no "
     + "program we take part in or has no source (a Gmail thread read, a Space Memory id or a file showing it)."),
-  page: nousProgramPageSchema.optional().describe("list: startup (every startup program, oll4.com projects' ones included) or affiliate (every affiliate application and approval)."),
+  page: nousProgramPageSchema.optional().describe("list: startup (every startup program, oll4.com projects' ones included), affiliate (every affiliate application and approval) or investors (VC funds, accelerators, angels, pre-seed funds)."),
   status: z.enum(NOUS_PROGRAM_STATUSES).optional().describe("list: only this status."),
   reapply: z.boolean().optional().describe("list: only the programs flagged to apply again."),
   company: z.string().trim().min(1).optional().describe("list: only the programs this company applied to (e.g. INTRATRADE, TOP IMPORTS, EXAMPLECO)."),
@@ -46,7 +46,9 @@ export const programsToolArgsSchema = z.object({
     + "whatItIs (what the service or program is, one line) and howWeUse (how SpaceApp/oll4 uses it and what that needs: a card, a paid plan, setup such as a DSN, "
     + "a deadline), both in the operator's language: write them with every approval (an approval without them is still saved as APPROVED and counted, the answer warns and his report waits for them). affiliate (page affiliate): what the approval gives, {network (Awin, CJ, Impact, Admitad, direct...), "
     + "publisherId, commission, cookieDays (number), trackingLink (the link or deep-link format with our id), couponFeed, payout (threshold and method), signIn (a Vault "
-    + "handle vault_item:..., never a password)}, replaced whole when given; its terms and restrictions go in commitments, the approval mail in mails. "
+    + "handle vault_item:..., never a password)}, replaced whole when given; its terms and restrictions go in commitments, the approval mail in mails. investor (page investors: a VC fund, accelerator that invests, angel, angel network or pre-seed fund; "
+    + "a prospect we have not approached is NOT_APPLIED with the source it was found in): {kind VC|ACCELERATOR|ANGEL|ANGEL_NETWORK|INCUBATOR|CORPORATE_VC|STUDIO|PUBLIC_FUND, stages [pre-seed, seed...], checkSize, geography, focus, "
+    + "partnerOf [startup program ids its backing unlocks, e.g. vercel-for-startups], fit HIGH|MEDIUM|LOW}, replaced whole when given. "
     + "usage {state USED|UNUSED, evidence (one line: the server, bucket, live key or gateway call read, or what proves nothing uses it), checkedAt}: the verified usage, only "
     + "from evidence read now (never a guess; with no proof either way leave it out or null, the page shows usage unknown); it wins over the usage the page derives from benefit lines. A new program needs parent, program and status, and is refused "
     + "when the same parent, program and project is already recorded (the answer names that id: update it). A field "
@@ -186,7 +188,7 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
     const base: NousProgram = kept ?? { id: fields.id, page: fields.page, parent: fields.parent!, program: fields.program!, project: null, url: null,
       status: fields.status!, statusReason: null, appliedAt: null, decidedAt: null, expectedReplyBy: null, validUntil: null, amount: null, commitments: null,
       account: null, contacts: [], mails: [], nextAction: null, reapply: null, sources: [], notes: null, givesMoney: null, tags: [], whatItIs: null, howWeUse: null, benefits: [], tiers: [],
-      locked: [], affiliate: null, company: null, usage: null, createdAt: at, updatedAt: at };
+      locked: [], affiliate: null, investor: null, company: null, usage: null, createdAt: at, updatedAt: at };
     const program: NousProgram = { ...base, ...definedOnly({ ...fields, sources }), mails: mergeMails(base.mails, fields.mails ?? []),
       benefits: fields.benefits ? keepUsage(base.benefits, fields.benefits) : base.benefits, createdAt: base.createdAt, updatedAt: at };
     // An affiliate program never sits on the Startup programs page (operator 18/11, nous_msg:38500dff).
@@ -384,6 +386,8 @@ export function programText(program: NousProgram): string {
     ...row("Applied", program.appliedAt), ...row("Reply expected by", program.expectedReplyBy), ...row("Decided", program.decidedAt), ...row("Valid until", program.validUntil),
     ...row("Amount", program.amount ? `${program.amount.text}${program.amount.value !== null ? ` (${program.amount.value} ${program.amount.currency ?? ""})`.trimEnd() : ""}` : null),
     ...row("Gives money", program.givesMoney === null ? null : program.givesMoney ? "yes" : "no"), ...row("Tags", program.tags.join(", ")),
+    ...row("Investor", program.investor ? [program.investor.kind, program.investor.stages.join("/"), program.investor.checkSize, program.investor.geography, program.investor.focus,
+      program.investor.fit && `fit ${program.investor.fit}`, program.investor.partnerOf.length && `unlocks ${program.investor.partnerOf.join(", ")}`].filter(Boolean).join(" · ") : null),
     ...row("Commitments", program.commitments), ...row("Account", program.account), ...row("Contacts", program.contacts.join(", ")),
     ...row("Next", program.nextAction), ...row("Usage", program.usage ? `${program.usage.state} (checked ${day(program.usage.checkedAt)}): ${program.usage.evidence}` : null),
     ...row("Re-apply", program.reapply?.needed ? `yes${program.reapply.why ? `: ${program.reapply.why}` : ""}${program.reapply.when ? ` (from ${program.reapply.when})` : ""}` : null),

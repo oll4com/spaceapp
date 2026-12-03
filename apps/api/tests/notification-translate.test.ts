@@ -56,7 +56,7 @@ describe("needs-you cards in the operator's language", () => {
   });
 
   it("translates a card raised before the operator chose Greek when Needs you is read, once however often it is read", async () => {
-    let language: UiLanguage | undefined;
+    let language: UiLanguage | undefined = undefined;
     const repository = new InMemorySpaceNotificationsRepository();
     const translate = vi.fn(async (texts: string[]) => { await new Promise((resolve) => setTimeout(resolve, 10)); return texts.map((text) => GREEK[text] ?? `EL:${text}`); });
     const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), translate,
@@ -86,6 +86,17 @@ describe("needs-you cards in the operator's language", () => {
     expect(translate).toHaveBeenCalledTimes(1);
   });
 
+  it("makes a current translation that still reads English again on read (stable 23/11: card 0cbcf2e5, «Kate needs you», body left English)", async () => {
+    const { service, translate } = setup("el");
+    const base = card();
+    const english = { language: "el", from: needsYouCardTexts(base as never).from, title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
+      body: "Χειριστής: open the backup and check that it is on the disk before you delete it, then answer here.", question: "Έγκριση διαγραφής δεδομένων στο qm:207;", options: ["Έγκριση", "Απόρριψη"] };
+    const raised = await service.raise({ ...base, payload: { ...base.payload, translated: english } });
+    await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
+    await vi.waitFor(async () => expect(needsYouTranslation((await service.get("user:1", raised.id))!, "el")?.body).toMatch(/^Το αντίγραφο/));
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+
   it("logs why an older translation could not be made again and waits 10 minutes before the next try, the old text showing meanwhile", async () => {
     const repository = new InMemorySpaceNotificationsRepository();
     let at = Date.parse("2026-11-01T22:51:53.000Z");
@@ -106,6 +117,25 @@ describe("needs-you cards in the operator's language", () => {
     expect(translate).toHaveBeenCalledTimes(1);
     expect(needsYouTranslation((await service.get("user:1", raised.id))!, "el")?.title).toBe("Monitoring Copilot σε χρειάζεται");
     at += 8 * 60_000;
+    await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
+    await vi.waitFor(() => expect(translate).toHaveBeenCalledTimes(2));
+  });
+
+  it("logs a translator that gives nothing for a card whose Greek still reads English, and tries again after 10 minutes (stable 30/11: 0cbcf2e5)", async () => {
+    const repository = new InMemorySpaceNotificationsRepository();
+    let at = Date.parse("2026-11-30T13:48:00.000Z");
+    const translate = vi.fn(async () => null);
+    const warn = vi.fn();
+    const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), translate, now: () => new Date(at).toISOString(), log: { warn } as never,
+      userSettings: async () => ({ notifications: null, uiLanguage: "el" }) as never,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
+    const base = card();
+    const english = { language: "el", from: needsYouCardTexts(base as never).from, title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
+      body: "Χειριστής: open the backup and check that it is on the disk before you delete it, then answer here.", question: "Έγκριση διαγραφής δεδομένων στο qm:207;", options: ["Έγκριση", "Απόρριψη"] };
+    const raised = await service.raise({ ...base, payload: { ...base.payload, translated: english } });
+    await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.objectContaining({ notificationId: raised.id, err: expect.objectContaining({ message: expect.stringContaining("not set up") }) }), "Notification translation failed."));
+    at += 11 * 60_000;
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
     await vi.waitFor(() => expect(translate).toHaveBeenCalledTimes(2));
   });
@@ -155,13 +185,21 @@ describe("needs-you cards in the operator's language", () => {
     expect(JSON.parse(JSON.parse(String(fetchImpl.mock.calls[1]![1]!.body)).messages[1].content)).toEqual({ 1: "Skip" });
     fetchImpl.mockImplementationOnce(reply("{\"0\": \"one\"}")).mockImplementationOnce(reply("{}"));
     await expect(translate(["Pause", "Resume"], "el")).rejects.toThrow("left out texts 1 of 2, twice");
+    // Into Greek, a value still in English prose counts as left out and is never kept in memory (stable 23/11: card 0cbcf2e5 stored its body English).
+    const prose = "Open the invite mail on your phone and pass the SMS code, then I finish the rest of it.";
+    fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: `Χειριστής: ${prose}` }))).mockImplementationOnce(reply(JSON.stringify({ 0: "Άνοιξε το mail στο κινητό." })));
+    expect(await translate([prose], "el")).toEqual(["Άνοιξε το mail στο κινητό."]);
+    fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: prose }))).mockImplementationOnce(reply(JSON.stringify({ 0: prose })));
+    await expect(translate(["Pass the code on the phone and tell me when it is done."], "el")).rejects.toThrow("left out texts 0 of 1, twice");
+    fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: "Πέρασε τον κωδικό στο τηλέφωνο και πες μου όταν γίνει." })));
+    expect(await translate(["Pass the code on the phone and tell me when it is done."], "el")).toEqual(["Πέρασε τον κωδικό στο τηλέφωνο και πες μου όταν γίνει."]);
     // A number kept as written, and words around the object, are still the answer.
     fetchImpl.mockImplementationOnce(reply("Here it is: {\"0\": 7, \"1\": \"Όχι\"} Done."));
     expect(await translate(["7", "No"], "el")).toEqual(["7", "Όχι"]);
     fetchImpl.mockImplementationOnce(reply("Sorry, here: ["));
     await expect(translate(["Open", "Close"], "el")).rejects.toThrow("not a JSON object");
-    for (const status of [503, 429, 503, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
-    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, gpt-5.6-luna 503");
+    for (const status of [503, 429, 503, 429, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
+    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, mercury-3 429, gpt-5.6-luna 503");
     // Texts translated before come from memory: a card made only of them asks nothing, a mixed one asks only its new text.
     fetchImpl.mockClear();
     expect(await translate(["Approve", "", "Decline"], "el")).toEqual(["EL Approve", "", "EL Decline"]);
@@ -174,7 +212,7 @@ describe("needs-you cards in the operator's language", () => {
     expect(await createCardTranslator({ baseUrl: null, keyFile, fetchImpl: fetchImpl as never })(["Approve"], "el")).toBeNull();
   });
 
-  it("asks the free pools first and Codex last; a Codex 429 rests Codex 30 minutes for every caller (plan clipboard:nsWKwUFhUFWA slice 7)", async () => {
+  it("asks the free pools first (Inception mercury-3 after groq, 30/11) and Codex last; a Codex 429 rests Codex 30 minutes for every caller (plan clipboard:nsWKwUFhUFWA slice 7)", async () => {
     const answer = (texts: Record<string, string>) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, `EL ${text}`]))) } }] }));
     const asked = (init?: RequestInit) => JSON.parse(JSON.parse(String(init?.body)).messages[1].content) as Record<string, string>;
     // The pools are spent (429), and Codex answers until it refuses with 429 too.
@@ -187,8 +225,8 @@ describe("needs-you cards in the operator's language", () => {
     const steps = createCardTranslator({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: fetchImpl as never });
     expect(await cards(["Approve", "Decline"], "el", "notification:0123456789abcdef01234567")).toEqual(["EL Approve", "EL Decline"]);
     expect(fetchImpl.mock.calls.map(([called]) => String(called).replace("http://127.0.0.1:4920", ""))).toEqual(["/pools/gemini/v1/chat/completions",
-      "/pools/gemini/v1/chat/completions", "/pools/groq/v1/chat/completions", "/v1/chat/completions"]);
-    const init = fetchImpl.mock.calls[3]![1]!;
+      "/pools/gemini/v1/chat/completions", "/pools/groq/v1/chat/completions", "/pools/inception/v1/chat/completions", "/v1/chat/completions"]);
+    const init = fetchImpl.mock.calls[4]![1]!;
     expect(JSON.parse(String(init.body))).toMatchObject({ model: "gpt-5.6-luna", store: false });
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body)).store).toBeUndefined();
     expect((init.headers as Record<string, string>)["x-request-id"]).toBe("notification:0123456789abcdef01234567");
@@ -196,7 +234,7 @@ describe("needs-you cards in the operator's language", () => {
     codex = 429;
     await expect(cards(["Pause"], "el")).rejects.toThrow("gpt-5.6-luna 429");
     fetchImpl.mockClear();
-    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429.");
+    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429, mercury-3 429.");
     expect(fetchImpl.mock.calls.some(([called]) => !String(called).includes("/pools/"))).toBe(false);
     codex = 200;
     const now = Date.now();

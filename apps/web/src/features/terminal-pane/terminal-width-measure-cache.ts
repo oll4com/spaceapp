@@ -36,7 +36,7 @@ interface TerminalMeasurementState {
   cache: XtermWidthCache;
   terminal: Pick<Terminal, "buffer" | "cols" | "rows">;
   measurements: Map<string, number>;
-  rejectedAsciiVariants: Set<number>;
+  rejectedVariants: Set<number>;
   originalMeasure: (content: string, variant: number) => number;
   ownerDocument: Document;
   renderer: object;
@@ -53,8 +53,6 @@ const MAX_TERMINAL_MEASUREMENTS = 4096;
 // Matches the installed xterm DOM WidthCache; each batch is also calibrated
 // against its native measurement before any sibling result is reused.
 const XTERM_GLYPH_REPEAT = 32;
-const ASCII_FIRST = 32;
-const ASCII_LAST = 126;
 const MAX_GLYPH_SCAN_CELLS = 65_536;
 
 function isFontWeight(value: unknown): value is string | number {
@@ -116,7 +114,7 @@ function storeMeasurement(measurements: Map<string, number>, key: string, width:
 
 // Read only the current viewport, using xterm's public buffer API. This does
 // not advance the parser, alter scrollback, write content, or retain a transcript.
-function visibleAsciiCandidates(
+function visibleGlyphCandidates(
   state: TerminalMeasurementState,
   content: string,
   variant: number
@@ -141,9 +139,9 @@ function visibleAsciiCandidates(
       const cellVariant = (cell.isBold() ? 1 : 0) | (cell.isItalic() ? 2 : 0);
       if (cellVariant !== variant) continue;
       const glyph = cell.getChars();
+      // Every uncached glyph, not only ASCII: each native miss forced its own layout (803 ms of an 822 ms render, real rooms 30/11).
       if (
-        glyph.length === 1 && glyph.charCodeAt(0) >= ASCII_FIRST &&
-        glyph.charCodeAt(0) <= ASCII_LAST &&
+        glyph.length > 0 && glyph.length <= MAX_MEMOIZED_GLYPH_LENGTH &&
         !state.measurements.has(JSON.stringify([variant, glyph]))
       ) candidates.add(glyph);
     }
@@ -153,7 +151,7 @@ function visibleAsciiCandidates(
 
 // Keep all writes before reads, in this terminal's existing font context.
 // No measurement is shared across terminals or renderer generations.
-function primeVisibleAscii(
+function primeVisibleGlyphs(
   state: TerminalMeasurementState,
   receiver: XtermWidthCache,
   content: string,
@@ -161,9 +159,7 @@ function primeVisibleAscii(
   nativeWidth: number
 ): void {
   if (
-    receiver !== state.cache || content.length !== 1 ||
-    content.charCodeAt(0) < ASCII_FIRST || content.charCodeAt(0) > ASCII_LAST ||
-    variant < 0 || variant > 3 || state.rejectedAsciiVariants.has(variant)
+    receiver !== state.cache || variant < 0 || variant > 3 || state.rejectedVariants.has(variant)
   ) return;
 
   const elements = receiver._measureElements;
@@ -179,7 +175,7 @@ function primeVisibleAscii(
 
   const probes: HTMLElement[] = [];
   try {
-    const glyphs = visibleAsciiCandidates(state, content, variant);
+    const glyphs = visibleGlyphCandidates(state, content, variant);
     if (glyphs.length < 2) return;
     const fragment = state.ownerDocument.createDocumentFragment();
     for (const glyph of glyphs) {
@@ -193,17 +189,18 @@ function primeVisibleAscii(
     const widths = probes.map(probe => probe.offsetWidth / XTERM_GLYPH_REPEAT);
     if (
       widths[0] !== nativeWidth ||
-      widths.some(width => !Number.isFinite(width) || width <= 0)
+      widths.some(width => !Number.isFinite(width))
     ) {
-      state.rejectedAsciiVariants.add(variant);
+      state.rejectedVariants.add(variant);
       return;
     }
     for (let index = 0; index < glyphs.length; index += 1) {
-      storeMeasurement(state.measurements, JSON.stringify([variant, glyphs[index]]), widths[index]!);
+      // A zero-width glyph keeps its native measurement, as in measureWithTerminalMemo.
+      if (widths[index]! > 0) storeMeasurement(state.measurements, JSON.stringify([variant, glyphs[index]]), widths[index]!);
     }
   } catch {
     // A failed calibration or unavailable buffer keeps native measurements.
-    state.rejectedAsciiVariants.add(variant);
+    state.rejectedVariants.add(variant);
   } finally {
     for (const probe of probes) probe.remove();
   }
@@ -221,7 +218,7 @@ function measureWithTerminalMemo(
   const signature = terminalMeasurementSignature(state);
   if (signature !== state.signature) {
     state.measurements.clear();
-    state.rejectedAsciiVariants.clear();
+    state.rejectedVariants.clear();
     state.signature = signature;
   }
   if (
@@ -243,7 +240,7 @@ function measureWithTerminalMemo(
   }
   if (Number.isFinite(measuredWidth) && measuredWidth > 0) {
     storeMeasurement(state.measurements, key, measuredWidth);
-    primeVisibleAscii(state, receiver, content, variant, measuredWidth);
+    primeVisibleGlyphs(state, receiver, content, variant, measuredWidth);
   }
   return measuredWidth;
 }
@@ -253,7 +250,7 @@ export function invalidateTerminalWidthMeasurements(terminal: unknown): void {
   const state = terminalMeasurementStates.get(terminal);
   if (!state) return;
   state.measurements.clear();
-  state.rejectedAsciiVariants.clear();
+  state.rejectedVariants.clear();
   state.signature = null;
 }
 
@@ -278,7 +275,7 @@ export function memoizeTerminalWidthMeasurements(terminal: unknown, ownerDocumen
   state.cache = widthCache;
   state.terminal = terminal as Pick<Terminal, "buffer" | "cols" | "rows">;
   state.measurements = new Map();
-  state.rejectedAsciiVariants = new Set();
+  state.rejectedVariants = new Set();
   state.originalMeasure = originalMeasure;
   state.ownerDocument = cacheOwnerDocument(widthCache, ownerDocument);
   state.renderer = rendererIdentity;

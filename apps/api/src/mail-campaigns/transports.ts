@@ -61,6 +61,12 @@ export function createDelegatedTokens(fetchImpl: typeof fetch = fetch, now: () =
   };
 }
 
+/** An SMTP sender's Return-Path: the signed-in mailbox of its own domain (read for signals), else its address. */
+export function mailReturnPath(sender: MailSender): string {
+  const config = sender.config;
+  return config.route === "SMTP" && config.username.includes("@") && mailAddressDomain(config.username) === sender.domain ? config.username : sender.address;
+}
+
 export function createMailTransports(deps: MailTransportDeps) {
   const delegated = createDelegatedTokens(deps.fetchImpl);
   const smtp = deps.smtp ?? { check: smtpCheck, submit: smtpSubmit };
@@ -87,13 +93,26 @@ export function createMailTransports(deps: MailTransportDeps) {
   return {
     /** The sender's own Gmail mailbox (read for bounces and replies); null for SMTP senders. */
     gmailFor: (owner: string, sender: MailSender) => sender.config.route === "SMTP" ? null : gmail(owner, sender),
+    returnPath: mailReturnPath,
+    /** The owner's connected Gmail accounts that can be read: the relay's bounce notices to an SMTP sender's Return-Path are forwarded there. */
+    async connectedGmails(owner: string) {
+      const google = deps.google();
+      if (!google?.googleConfigured) return [];
+      const accounts = await google.googleAccounts(owner).catch(() => []);
+      return (await Promise.all(accounts.filter((account) => account.capabilities.includes("MAIL_READ")).map(async (account) => {
+        const token = await google.googleAccessToken(owner, account.email, "MAIL_READ").catch(() => null);
+        return token ? [{ address: account.email, gmail: createGmailClient({ accessToken: token, fetchImpl: deps.fetchImpl }) }] : [];
+      }))).flat();
+    },
     for(owner: string, sender: MailSender): MailTransport {
       const config = sender.config;
       if (config.route === "SMTP") {
         if (!mailSite().smtpHosts.has(config.host)) throw new SpaceConflictError(`${config.host} is not our own mail server; another relay or provider needs the operator's EXTERNAL decision.`);
         const options = async () => ({ host: config.host, port: config.port, username: config.username, password: await secret(owner, config.vaultKeyId, "SMTP password"), heloName: deps.heloName });
+        // bounces go to the signed-in mailbox of the same domain (read for signals), so a no-reply From that takes no mail loses none
+        const from = mailReturnPath(sender);
         return {
-          send: async (raw, envelope) => smtp.submit(await options(), envelope, config.dkim
+          send: async (raw, envelope) => smtp.submit(await options(), { ...envelope, from }, config.dkim
             ? dkimSign(raw, { domain: sender.domain, selector: config.dkim.selector, privateKey: await secret(owner, config.dkim.vaultKeyId, "DKIM key") }) : raw),
           check: async () => smtp.check(await options())
         };

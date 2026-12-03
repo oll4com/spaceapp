@@ -5,7 +5,8 @@ import { GATEWAY_PROGRAM_PROVIDERS } from "./gateway.js";
 // every program applied to, one row each under its parent (NVIDIA › Inception), with its status, amounts, dates, every mail and whether
 // to apply again. The second page, "oll4-funding", is gone (operator 7/11, nous_msg:e9c06cd838de45f4bccda467); its rows were moved to startup.
 // Affiliate (operator 14/11 00:07 BKK, nous_msg:de448bc711204fdb832cf926): every affiliate application and what each approval gives.
-export const NOUS_PROGRAM_PAGES = ["startup", "affiliate"] as const;
+// Investors (operator 1/12, Vercel for Startups needs a partner investor): VC funds, accelerators, angels and pre-seed funds, linked to the programs they unlock.
+export const NOUS_PROGRAM_PAGES = ["startup", "affiliate", "investors"] as const;
 export const NOUS_PROGRAM_STATUSES = ["APPROVED", "REJECTED", "IN_PROGRESS", "APPLIED", "DRAFT", "NOT_APPLIED", "EXPIRED", "CANCELLED"] as const;
 export type NousProgramPage = (typeof NOUS_PROGRAM_PAGES)[number];
 export type NousProgramStatus = (typeof NOUS_PROGRAM_STATUSES)[number];
@@ -64,12 +65,15 @@ const webUrl = z.preprocess(blankToNull, z.string().trim().url().refine((value) 
 const texts = z.preprocess(list, z.array(z.string().trim().min(1)));
 // The applying company (operator 16/11 12:39 BKK, nous_msg:52aab2695d1e421ca1c71928): its short name, so the page's company chips group
 // ("INTRATRADE SINGLE MEMBER P.C." is INTRATRADE): the legal form at the end is dropped, the rest upper-cased.
-const LEGAL_FORM = /[\s,]+(?:single[- ]member\s+)?(?:p\.?\s?c\.?|i\.?\s?k\.?\s?e\.?|ltd\.?|llc|inc\.?|gmbh|s\.?a\.?|(?:μονοπρόσωπη\s+)?ι\.?\s?κ\.?\s?ε\.?|α\.?\s?ε\.?|ο\.?\s?ε\.?)$/iu;
+// The lookbehind starts a match only at a run's first space or comma (CodeQL js/polynomial-redos: a long run of tabs was quadratic).
+const LEGAL_FORM = /(?<![\s,])[\s,]+(?:single[- ]member\s+)?(?:p\.?\s?c\.?|i\.?\s?k\.?\s?e\.?|ltd\.?|llc|inc\.?|gmbh|s\.?a\.?|(?:μονοπρόσωπη\s+)?ι\.?\s?κ\.?\s?ε\.?|α\.?\s?ε\.?|ο\.?\s?ε\.?)$/iu;
 export const nousProgramCompanyName = (value: string) => value.trim().replace(LEGAL_FORM, "").trim().toLocaleUpperCase("el");
 /** The "Εταιρεία αίτησης: …" (or "Applicant company: …") line a program's notes carry, as a company name; null without one. */
 export function nousProgramCompanyFromNotes(notes: string | null | undefined): string | null {
   // The name ends at the line's end, a comma, a semicolon, a bracket or a sentence's full stop ("P.C. (SpaceApp)", "EXAMPLECO. Applied 16/11").
-  const name = /(?:εταιρεία αίτησης|εταιρεια αιτησης|applicant company)\s*:\s*([^\n;,(]+?)\.?(?=\s*(?:[\n;,(]|\.\s|$))/iu.exec(notes ?? "")?.[1];
+  // Cut in code, not with a lazy group and lookahead: that regex took seconds on a long note's run of spaces (CodeQL js/polynomial-redos).
+  const line = /(?:εταιρεία αίτησης|εταιρεια αιτησης|applicant company)\s*:\s*([^\n;,(]+)/iu.exec(notes ?? "")?.[1];
+  const name = line?.split(/\.(?:\s|$)/)[0]!.trimEnd().replace(/\.$/, "");
   return name ? nousProgramCompanyName(name) || null : null;
 }
 
@@ -160,6 +164,19 @@ export const nousProgramAffiliateSchema = z.object({
 });
 export type NousProgramAffiliate = z.output<typeof nousProgramAffiliateSchema>;
 
+// What an investor is (the Investors page); partnerOf names the startup programs its backing unlocks (vercel-for-startups). Replaced whole when given.
+export const NOUS_INVESTOR_KINDS = ["VC", "ACCELERATOR", "ANGEL", "ANGEL_NETWORK", "INCUBATOR", "CORPORATE_VC", "STUDIO", "PUBLIC_FUND"] as const;
+export const nousProgramInvestorSchema = z.object({
+  kind: z.preprocess(upper, z.enum(NOUS_INVESTOR_KINDS)),
+  stages: texts.optional().default([]),
+  checkSize: text.optional().default(null),
+  geography: text.optional().default(null),
+  focus: text.optional().default(null),
+  partnerOf: texts.optional().default([]),
+  fit: z.preprocess(upper, z.enum(["HIGH", "MEDIUM", "LOW"]).nullable()).optional().default(null)
+});
+export type NousProgramInvestor = z.output<typeof nousProgramInvestorSchema>;
+
 export const nousProgramReapplySchema = z.object({
   needed: z.boolean(),
   why: text.optional().default(null),
@@ -213,6 +230,7 @@ export const nousProgramInputSchema = z.object({
   benefits: z.preprocess((value) => value ?? [], z.array(nousProgramBenefitSchema)).optional(),
   tiers: z.preprocess((value) => value ?? [], z.array(nousProgramTierSchema)).optional(),
   affiliate: nousProgramAffiliateSchema.nullable().optional(),
+  investor: nousProgramInvestorSchema.nullable().optional(),
   // Fields the operator locked (9/11 20:59 BKK: UpCloud's €5,000 went back to €1,000 with a file rewrite): a data file never changes them,
   // space_programs only with a new source in sources. Replaced whole when given; set by space_programs only.
   locked: texts.optional()
@@ -227,7 +245,7 @@ export interface NousProgram {
   amount: { text: string; value: number | null; currency: string | null } | null;
   commitments: string | null; account: string | null; contacts: string[]; mails: NousProgramMail[]; nextAction: string | null;
   reapply: { needed: boolean; why: string | null; when: string | null } | null;
-  sources: string[]; notes: string | null; givesMoney: boolean | null; tags: string[]; whatItIs: string | null; howWeUse: string | null; benefits: NousProgramBenefit[]; tiers: NousProgramTier[]; affiliate?: NousProgramAffiliate | null; company?: string | null; locked?: string[]; awaitingCompletion?: boolean; usage?: NousProgramUsage | null; createdAt: string; updatedAt: string;
+  sources: string[]; notes: string | null; givesMoney: boolean | null; tags: string[]; whatItIs: string | null; howWeUse: string | null; benefits: NousProgramBenefit[]; tiers: NousProgramTier[]; affiliate?: NousProgramAffiliate | null; investor?: NousProgramInvestor | null; company?: string | null; locked?: string[]; awaitingCompletion?: boolean; usage?: NousProgramUsage | null; createdAt: string; updatedAt: string;
 }
 
 /** The usage report's file (plan clipboard:MUFqsrKfQtAt): `{ generatedAt, entries: [{ id, benefits }] }`, merged into the stored lines. */
@@ -245,3 +263,51 @@ export const nousProgramMailKey = (mail: Pick<NousProgramMail, "direction" | "da
 /** The Gmail link of a mail's thread, when the mail names both its account and its thread. */
 export const nousProgramGmailUrl = (mail: Pick<NousProgramMail, "gmailAccount" | "threadId">): string | null =>
   mail.gmailAccount && mail.threadId ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mail.gmailAccount)}#all/${mail.threadId}` : null;
+
+// Investor tags (operator 3/12, nous_msg:afe845ab): the ticket an investor starts at, the stages it backs and whether it replied or met us,
+// read at display time from what each entry already holds (investor.checkSize, investor.stages, kind, status, mails) and never written back.
+export const NOUS_INVESTOR_TICKETS = ["under-100k", "100k-250k", "250k-500k", "500k-1m", "1m-5m", "5m-plus", "unpublished"] as const;
+export type NousInvestorTicket = (typeof NOUS_INVESTOR_TICKETS)[number];
+export const NOUS_INVESTOR_STAGES = ["idea", "angel", "pre-seed", "seed", "series-a", "series-b-plus", "growth"] as const;
+export type NousInvestorStage = (typeof NOUS_INVESTOR_STAGES)[number];
+export const NOUS_INVESTOR_CONTACTS = ["meeting", "replied", "no-reply", "not-contacted"] as const;
+export type NousInvestorContact = (typeof NOUS_INVESTOR_CONTACTS)[number];
+
+const MULTIPLIER: Record<string, number> = { k: 1e3, m: 1e6, mm: 1e6, b: 1e9 };
+/** The smallest first cheque the check size names, in its own currency (€, £ and $ are taken as one scale); null when it names none. */
+export function nousInvestorTicketFrom(checkSize: string | null | undefined): number | null {
+  if (!checkSize || /\bno(ne)? investment\b|^none\b/i.test(checkSize)) return null;
+  const text = checkSize.replace(/,(?=\d{3}\b)/g, "");
+  // "$1-5M", "€0.5m-€5m", "250-500K": a number whose unit only follows the range's end takes that unit.
+  const match = /(?:[$€£]|\b(?:usd|eur|gbp)\s*)?(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b(?:\s*(?:-|–|to)\s*[$€£]?\s*(\d+(?:\.\d+)?)\s*(k|mm|m|b)?\b)?/i.exec(text.replace(/\b(fund|cohort|batch|w|s)\s*\d+\b/gi, ""));
+  if (!match) return null;
+  const unit = (match[2] ?? match[4] ?? "").toLowerCase();
+  const value = Number(match[1]) * (MULTIPLIER[unit] ?? 1);
+  // "0-€100k" starts at nothing; a bare small number is no amount (a count, a percent).
+  return value >= 1000 || (value === 0 && match[3]) ? value : null;
+}
+export function nousInvestorTicket(checkSize: string | null | undefined): NousInvestorTicket {
+  const from = nousInvestorTicketFrom(checkSize);
+  if (from === null) return "unpublished";
+  return from < 100e3 ? "under-100k" : from < 250e3 ? "100k-250k" : from < 500e3 ? "250k-500k" : from < 1e6 ? "500k-1m" : from < 5e6 ? "1m-5m" : "5m-plus";
+}
+const STAGE_WORDS: Array<[NousInvestorStage, RegExp]> = [
+  ["idea", /\b(idea|inception|pre-?incubation|pre-?idea)\b/i], ["angel", /\bangels?\b/i], ["pre-seed", /\bpre-?seed\b/i],
+  ["seed", /(?<!pre-?)\bseed\b|\bearly(?:[- ]stage)?$/i], ["series-a", /\b(pre-)?series[- ]?a\b/i],
+  ["series-b-plus", /\bseries[- ]?[b-z]\+?|\blater?[- ]stage\b|\bipo\b/i], ["growth", /\bgrowth\b/i]
+];
+/** The stages an investor backs, one canonical tag each in NOUS_INVESTOR_STAGES order; an angel or angel network backs angel rounds. */
+export function nousInvestorStages(investor: Pick<NousProgramInvestor, "stages" | "kind"> | null | undefined): NousInvestorStage[] {
+  if (!investor) return [];
+  const found = new Set<NousInvestorStage>(investor.kind === "ANGEL" || investor.kind === "ANGEL_NETWORK" ? ["angel"] : []);
+  for (const stage of investor.stages) for (const [tag, words] of STAGE_WORDS) if (words.test(stage.trim())) found.add(tag);
+  return NOUS_INVESTOR_STAGES.filter((tag) => found.has(tag));
+}
+const MEETING = /^invitation:|\b(meeting|zoom|google meet|calendly|cal\.com|intro call|catch(?:ing)? up)\b|\bcall\b.*@|ραντεβού/i;
+/** Meeting: a calendar invitation or meeting mail with them; replied: a mail from them or a decision; no reply: we applied or wrote; else not contacted. */
+export function nousInvestorContact(program: Pick<NousProgram, "status" | "mails">): NousInvestorContact {
+  if (program.mails.some((mail) => MEETING.test(mail.subject))) return "meeting";
+  if (program.mails.some((mail) => mail.direction === "RECEIVED") || ["APPROVED", "REJECTED", "IN_PROGRESS"].includes(program.status)) return "replied";
+  if (program.mails.some((mail) => mail.direction === "SENT") || program.status === "APPLIED") return "no-reply";
+  return "not-contacted";
+}

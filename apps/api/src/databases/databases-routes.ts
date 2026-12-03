@@ -13,7 +13,8 @@ function getRequestMode(request: FastifyRequest): "user" | "admin" {
   return (query?.mode === "admin" || headers?.["x-space-mode"] === "admin") ? "admin" : "user";
 }
 
-export function registerDatabasesRoutes(app: FastifyInstance) {
+export function registerDatabasesRoutes(app: FastifyInstance, options: { projectsRoot: string }) {
+  databasesService.projectsRoot = options.projectsRoot;
   // 1. List connections
   app.get("/api/databases/connections", async (request: FastifyRequest, reply: FastifyReply) => {
     try {
@@ -31,7 +32,7 @@ export function registerDatabasesRoutes(app: FastifyInstance) {
   app.post("/api/databases/connections/test", async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const body = createDatabaseConnectionSchema.parse(request.body);
-      const res = await databasesService.testNewConnection(body);
+      const res = await databasesService.testNewConnection(body, request.user);
       return reply.send(res);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -111,7 +112,7 @@ export function registerDatabasesRoutes(app: FastifyInstance) {
         return reply.send({ ok: true, discovered: [] });
       }
 
-      const discovered = await databasesService.discoverDatabases(projectPath);
+      const discovered = await databasesService.discoverDatabases(projectPath, request.user);
       return reply.send({ ok: true, discovered });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

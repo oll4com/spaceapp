@@ -68,6 +68,9 @@ function campaignBrief(campaign: MarketingCampaign): string {
   return `${template ? `${template.brief} ` : "Plan and draft the posts of the campaign. "}Campaign "${campaign.name}"${campaign.goal ? `: ${campaign.goal}` : ""}.${version}`.slice(0, 2000);
 }
 
+type MarketingAsk = { ask?: string; options?: string[]; recommended?: string };
+const askPayload = ({ ask, options, recommended }: MarketingAsk) => ({ ...(ask ? { ask } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
+
 export function createMarketingCopilotService(options: MarketingCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
@@ -672,16 +675,16 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       return record(owner, { paneId: pane.id, type: "METRICS", message: `This week: ${parts.join(", ")}`, payload: { digest: true } });
     },
     /** A line in the pane's Activity from the agent (what it saw, decided and why); NEEDS_USER when it cannot go on alone. */
-    note: (owner: string, pane: Pane, input: { message: string; postId?: string; needsUser?: boolean }) =>
-      record(owner, { paneId: pane.id, postId: input.postId ?? null, type: input.needsUser ? "NEEDS_USER" : "NOTE", message: input.message }),
+    note: (owner: string, pane: Pane, input: { message: string; postId?: string; needsUser?: boolean } & MarketingAsk) =>
+      record(owner, { paneId: pane.id, postId: input.postId ?? null, type: input.needsUser ? "NEEDS_USER" : "NOTE", message: input.message, ...(input.needsUser ? { payload: askPayload(input) } : {}) }),
     /** The agent closes a brief: what it did (drafted posts, asked, skipped) for the timeline. */
-    async reportBrief(owner: string, pane: Pane, input: { eventId: string; outcome: "drafted" | "needs_user" | "skipped" | "done"; summary: string; memoryIds?: string[] }) {
+    async reportBrief(owner: string, pane: Pane, input: { eventId: string; outcome: "drafted" | "needs_user" | "skipped" | "done"; summary: string; memoryIds?: string[] } & MarketingAsk) {
       const brief = (await repository.listEvents(owner, { types: ["BRIEF"], status: ["TAKEN", "PENDING"] })).find((event) => event.id === input.eventId);
       if (!brief) throw new SpaceNotFoundError(`Brief ${input.eventId} is not open.`);
       await repository.setEventStatus(owner, brief.id, "DONE");
       if (input.memoryIds?.length) await repository.touchMemories(owner, input.memoryIds);
       const runId = input.outcome === "needs_user" ? await bumpRun(owner, pane.id, "needsUser") : (await repository.getActiveRun(pane.id))?.id ?? null;
-      return record(owner, { paneId: pane.id, runId, postId: brief.postId, campaignId: brief.campaignId, type: input.outcome === "needs_user" ? "NEEDS_USER" : "NOTE", message: input.summary, payload: { briefId: brief.id, outcome: input.outcome } });
+      return record(owner, { paneId: pane.id, runId, postId: brief.postId, campaignId: brief.campaignId, type: input.outcome === "needs_user" ? "NEEDS_USER" : "NOTE", message: input.summary, payload: { briefId: brief.id, outcome: input.outcome, ...(input.outcome === "needs_user" ? askPayload(input) : {}) } });
     },
     now
   };

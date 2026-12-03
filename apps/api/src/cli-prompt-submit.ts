@@ -8,6 +8,12 @@ import { roomAnswerInput, roomComposerEmpty, roomComposerHolds, roomComposerNotR
 type PromptTerminal = Pick<CliTerminalManager, "sendInput" | "observeRoomScreenUndimmed"> & Partial<Pick<CliTerminalManager, "claudeTurnStartedSince">>;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Space prompted this pane (operatorPaneReason reads it); every Space prompt path calls it, typed or a Codex/OpenCode server turn (28/11 Bruno Cody/Hugo/Iris). */
+export function noteSpaceWorkPrompt(paneId: string, text: string): void {
+  // A text that only asks for a memory save is no work prompt: held and typed after its ask was recorded, it must not read as new work since the ask.
+  if (!nousMemoryOnly(text)) noteSpacePrompt(paneId);
+}
+
 /**
  * Types a prompt into a CLI pane and submits it: a bracketed paste (like the local composer), Enter, then Enter again,
  * at most twice, while the composer still holds the text. Live Claude Code panes kept prompts as unsent drafts after
@@ -31,8 +37,7 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
   const asked = options.requestId ?? traceId;
   const requestId = /^[\x21-\x7e]{1,120}$/.test(asked) ? asked : undefined;
   rememberSpaceTyped(sessionId, text, Date.now(), requestId);
-  // A text that only asks for a memory save is no work prompt: held and typed after its ask was recorded, it must not read as new work since the ask.
-  if (options.paneId && !nousMemoryOnly(text)) noteSpacePrompt(options.paneId);
+  if (options.paneId) noteSpaceWorkPrompt(options.paneId, text);
   const sinceMs = Date.now();
   await terminal.sendInput(sessionId, roomAnswerInput(text, true), traceId, null, `${key}:prompt`, options.waitForComposer ?? true, options.signal);
   // Logged once the text reached the CLI: before, a composer wait that failed still read as typed (7/11 Bruno/Kate).

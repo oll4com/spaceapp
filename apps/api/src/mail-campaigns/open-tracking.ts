@@ -85,6 +85,7 @@ export function mailProxy(userAgent: string | null, rdns: string | null, isp: st
   // Apple Mail Privacy Protection fetches as a bare "Mozilla/5.0" from Apple's (or its relay partners') network.
   if (ua === "Mozilla/5.0" || /\bApple\b/i.test(isp ?? "")) return "Apple Mail Privacy";
   if (/outlook\.com$/i.test(rdns ?? "") || /\bMicrosoft\b/i.test(isp ?? "")) return "Outlook proxy";
+  if (/\bAS(15169|396982)\b/.test(isp ?? "")) return "Google link check";   // Gmail/Chrome checking a link: not counted as a click
   return null;
 }
 

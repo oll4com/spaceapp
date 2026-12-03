@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { needsYouFieldSchema } from "./notifications.js";
 
 /**
  * Plan map (operator request 2026-10-25): what a plan waits on, the plans it depends on and the date it must keep, so the
@@ -7,11 +8,29 @@ import { z } from "zod";
  */
 export const planWaitsOnKindSchema = z.enum(["OPERATOR", "DATE", "PROMOTE", "THIRD_PARTY", "PLAN", "NOUS", "SERVER"]);
 export type PlanWaitsOnKind = z.infer<typeof planWaitsOnKindSchema>;
+/**
+ * An OPERATOR wait's ask (operator 30/11, plan clipboard:_PGpeausc0_y «δεν καταλαβαινω τι θελεις να κανω»): the one thing he does or
+ * answers, in his language; how he answers (DONE his hands at `url` with `steps`, APPROVE yes/no, TEXT he types it, CODE a one-time code);
+ * the plan step that waits on it.
+ * Space's plan card shows exactly this (plan-needs-you.ts).
+ */
+export const planWaitAskSchema = z.object({
+  question: z.string().trim().min(1).max(300),
+  answer: z.enum(["DONE", "APPROVE", "TEXT", "CODE"]),
+  step: z.number().int().positive().optional(),
+  // DONE (his hands): the exact page and the numbered steps there (lessons-1101-hands-card-recommend: he answered "open the exact page first").
+  url: z.string().trim().url().startsWith("https://").optional(),
+  steps: z.array(z.string().trim().min(1).max(200)).max(8).optional(),
+  // TEXT with 2+ values (weight, age…): one box each (operator 30/11 nous_msg:81dbd065).
+  fields: z.array(needsYouFieldSchema).min(1).optional()
+}).strict().refine((ask) => !ask.fields || ask.answer === "TEXT", { message: "fields only with answer TEXT", path: ["fields"] });
+export type PlanWaitAsk = z.infer<typeof planWaitAskSchema>;
 export const planWaitsOnSchema = z.object({
   kind: planWaitsOnKindSchema,
   // Whole since 31/10 (was 200): what a plan or goal waits on is stored as JSON, with no column bound.
   what: z.string().trim().min(1),
-  until: z.string().datetime({ offset: true }).nullable().default(null)
+  until: z.string().datetime({ offset: true }).nullable().default(null),
+  ask: planWaitAskSchema.optional()
 }).strict();
 export type PlanWaitsOn = z.infer<typeof planWaitsOnSchema>;
 /** The progress-update keys that change only the plan map and the model it needs: allowed on a managed plan too (its execution owns the rest). */

@@ -1,0 +1,45 @@
+import { promisify } from "node:util";
+import type { DeployQueueReport } from "@space/contracts";
+import { readDeployQueue } from "../deploy-queue.js";
+import { execFile } from "../safe-child-process.js";
+
+/**
+ * Operator 30/11 («ναι σε όλα»): a hygiene sweep goes only where a signal says there is something to fix, never as filler for idle
+ * capacity (30/11: 15 sweeps of whole areas, none found anything; 24/11: 91 % "nothing to fix"). The signals: a merge-queue ticket that
+ * FAILED and that its branch never sent again, and an open GitHub issue without a label. A rise in lint warnings fails its own batch
+ * (the --max-warnings ceiling), so it arrives as a FAILED ticket.
+ */
+export interface SweepSignal { key: string; text: string }
+
+/** The submitter's own time to fix and resend a failed ticket before a sweep pane takes it. */
+export const FAILED_TICKET_GRACE_MS = 60 * 60_000;
+
+const RULES = "Work in your own worktree from dev, with a test where behaviour changes; submit to the dev merge queue and report the ticket with space-progress done. "
+  + "Never touch Warm, terminal resize or other operator-protected code (AGENTS.md); nothing to fix → report that in one line with space-progress done.";
+
+/** The sweep pieces the queue and the issues call for now; texts start "Hygiene sweep of " (utilization.ts sweepHandout). */
+export function sweepSignals(queue: Pick<DeployQueueReport, "active" | "recent">, issues: Array<{ number: number; title: string }>, now: number): SweepSignal[] {
+  const tickets = [...queue.active, ...queue.recent];
+  const failed = queue.recent.filter((ticket) => ticket.status === "FAILED" && now - Date.parse(ticket.statusSince ?? ticket.updatedAt) >= FAILED_TICKET_GRACE_MS
+    && !tickets.some((other) => other.branch === ticket.branch && other.submittedAt > ticket.submittedAt));
+  return [...failed.map((ticket) => ({ key: `sweep:failed:${ticket.id}`, text: `Hygiene sweep of failed merge-queue ticket ${ticket.id} (this pane is Space's own sweep pane: it takes only sweeps). `
+      + `Branch ${ticket.branch} («${ticket.summary}») FAILED and was never sent again: ${ticket.note ?? "no note"}. Read why (space-queue status ${ticket.id}). `
+      + "If a test or check fails or flakes on dev itself, fix that; if the change itself is wrong, fix it only when it is small and its intent is clear, else report what is wrong. " + RULES })),
+    ...issues.map((issue) => ({ key: `sweep:issue:${issue.number}`, text: `Hygiene sweep of GitHub issue #${issue.number} «${issue.title}» (open, no label; this pane is Space's own sweep pane: it takes only sweeps). `
+      + "Fix it, or label it with what it waits on (gh issue edit --add-label). " + RULES }))];
+}
+
+const run = promisify(execFile);
+/** Technical: the queue directory and GitHub are read at most this often; the next read after it sees every newer signal. */
+const SIGNALS_READ_MS = 10 * 60_000;
+let cached: { at: number; signals: SweepSignal[] } | null = null;
+
+/** The live signals (the merge queue's report window and `gh issue list`); a source that cannot be read gives none. */
+export async function readSweepSignals(cwd = process.cwd(), now = Date.now()): Promise<SweepSignal[]> {
+  if (cached && now - cached.at < SIGNALS_READ_MS) return cached.signals;
+  const [queue, issues] = await Promise.all([readDeployQueue().catch(() => ({ active: [], recent: [] })),
+    run("gh", ["issue", "list", "--state", "open", "--search", "no:label", "--json", "number,title"], { cwd, timeout: 30_000 })
+      .then(({ stdout }) => JSON.parse(stdout) as Array<{ number: number; title: string }>).catch(() => [])]);
+  cached = { at: now, signals: sweepSignals(queue, issues, now) };
+  return cached.signals;
+}

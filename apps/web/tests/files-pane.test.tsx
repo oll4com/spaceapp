@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
+import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { FilesPane } from "../src/features/files-pane/FilesPane.js";
 
@@ -99,13 +99,14 @@ describe("FilesPane Component", () => {
     vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue({ currentPath: "/opt/spaceapp/big", parentPath: null, canGoUp: false, workspaceRoot: "/opt/spaceapp", entries } as never);
     const { container } = render(<FilesPane pane={{ id: "pane:big", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
     const rows = () => container.querySelectorAll("tr[data-file-entry-path]").length;
-    await waitFor(() => expect(rows()).toBe(500));
+    await waitFor(() => expect(rows()).toBe(500), { timeout: 20_000 });
     const more = () => container.querySelector("tbody td[colspan] button") as HTMLButtonElement;
     expect(more().textContent).toBe("Show 500 more (700 hidden, search to filter)");
     act(() => more().click());
-    await waitFor(() => expect(rows()).toBe(1000));
+    // 500 more jsdom table rows took over the 5 s default on a loaded hz run (30/11).
+    await waitFor(() => expect(rows()).toBe(1000), { timeout: 20_000 });
     expect(more().textContent).toBe("Show 200 more (200 hidden, search to filter)");
-  });
+  }, 60_000);
 
   it("handles empty entries safely", async () => {
     vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
@@ -235,5 +236,66 @@ describe("FilesPane Component", () => {
     expect(cssContent).toContain(".fm-sidebar.is-compact .fm-sidebar-disk-section");
     expect(cssContent).toContain("@media (max-width: 767px), (max-height: 600px)");
     expect(cssContent).toContain("@container filespane (max-width: 768px)");
+  });
+  describe("FS-004 Admin mode indicator", () => {
+    const listing = (currentPath: string) => ({ currentPath, parentPath: null, canGoUp: false, workspaceRoot: "/opt/spaceapp", entries: [] });
+    const modeSwitch = () => screen.getByRole("button", { name: /^(User|Admin) mode$/ });
+    const writeButtons = () => screen.queryAllByText(/^(\+ File|\+ Folder|Upload)$/);
+
+    it("defaults to User mode with write buttons hidden", async () => {
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+      vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue(listing("/opt/spaceapp") as never);
+      render(<FilesPane pane={{ id: "pane:fs1", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+      await waitFor(() => expect(modeSwitch().getAttribute("aria-label")).toBe("User mode"));
+      expect(modeSwitch().getAttribute("aria-pressed")).toBe("false");
+      expect(writeButtons()).toHaveLength(0);
+    });
+
+    it("never escalates a USER to Admin mode on toggle, navigate or a failed listing", async () => {
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:2", role: "USER" } } as never);
+      const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
+      const list = vi.spyOn(liveRuntime.api, "filesList").mockImplementation(async (input) => {
+        if (input?.path?.startsWith("/opt/spaceapp")) return listing("/opt/spaceapp") as never;
+        throw new SpaceApiError("Path outside workspace", { status: 403 });
+      });
+      render(<FilesPane pane={{ id: "pane:fs2", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+      await waitFor(() => expect(list).toHaveBeenCalled());
+      await act(async () => { await Promise.resolve(); });
+      act(() => modeSwitch().click());
+      expect(alertSpy).toHaveBeenCalled();
+      act(() => { window.dispatchEvent(new CustomEvent("space:files:navigate", { detail: { path: "/etc" } })); });
+      await waitFor(() => expect(list.mock.calls.some(([input]) => input?.path === "/etc")).toBe(true));
+      await waitFor(() => expect(list.mock.calls.at(-1)?.[0]?.path).toBe("/opt/spaceapp"));
+      expect(list.mock.calls.every(([input]) => input?.mode !== "admin")).toBe(true);
+      expect(modeSwitch().getAttribute("aria-pressed")).toBe("false");
+      expect(writeButtons()).toHaveLength(0);
+    });
+
+    it("shows Admin mode and write buttons when an ADMIN opts in", async () => {
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+      vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue(listing("/opt/spaceapp") as never);
+      render(<FilesPane pane={{ id: "pane:fs3", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+      await waitFor(() => expect(modeSwitch().getAttribute("title")).toContain("Click to unlock Admin mode"));
+      act(() => modeSwitch().click());
+      await waitFor(() => expect(modeSwitch().getAttribute("aria-label")).toBe("Admin mode"));
+      expect(modeSwitch().getAttribute("aria-pressed")).toBe("true");
+      expect(writeButtons()).toHaveLength(3);
+    });
+
+    it("reverts to User mode and shows the notice when the server answers HOST_MODE_DISABLED", async () => {
+      localStorage.setItem("space.fileManager.mode", "admin");
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+      const disabled = "Admin Mode filesystem access is disabled on this server.";
+      vi.spyOn(liveRuntime.api, "filesList").mockImplementation(async (input) => {
+        if (input?.mode === "admin") throw new SpaceApiError(disabled, { code: "HOST_MODE_DISABLED", status: 403 });
+        return listing("/opt/spaceapp") as never;
+      });
+      render(<FilesPane pane={{ id: "pane:fs4", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+      expect(await screen.findByRole("status")).toHaveProperty("textContent", disabled);
+      await waitFor(() => expect(modeSwitch().getAttribute("aria-pressed")).toBe("false"));
+      expect(writeButtons()).toHaveLength(0);
+      expect(localStorage.getItem("space.fileManager.mode")).toBe("user");
+      expect(modeSwitch().getAttribute("title")).toBe("User mode: View-only access.");
+    });
   });
 });

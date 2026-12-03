@@ -92,4 +92,37 @@ describe("filesystem HTTP security", () => {
     expect(await readFile(path.join(dir, "upload.txt"), "utf8")).toBe("complete");
     expect(await readdir(dir)).toEqual(["upload.txt"]);
   });
+
+  it("rejects every Admin Mode route for an ADMIN with HOST_MODE_DISABLED and keeps User Mode listing (FS-004)", async () => {
+    const { registerFilesRoutes } = await import("../src/files-routes.js");
+    const { configureFilesHostMode } = await import("../src/files-service.js");
+    const disabled = Fastify();
+    disabled.addHook("onRequest", async (request) => {
+      request.user = { id: "operator", email: "operator@example.test", role: "ADMIN" };
+    });
+    registerFilesRoutes(disabled, { hostModeEnabled: false });
+    try {
+      await disabled.ready();
+      const target = path.join(root, "kept.txt");
+      await writeFile(target, "kept");
+      const requests = [
+        { method: "GET" as const, url: `/api/files/list?path=${encodeURIComponent("/etc")}&mode=admin` },
+        { method: "PUT" as const, url: "/api/files/write", payload: { path: target, content: "x", mode: "admin" } },
+        { method: "POST" as const, url: "/api/files/create", payload: { path: path.join(root, "new.txt"), type: "file", mode: "admin" } },
+        { method: "DELETE" as const, url: "/api/files/delete", payload: { path: target, mode: "admin" } }
+      ];
+      for (const request of requests) {
+        const reply = await disabled.inject(request);
+        expect(reply.statusCode, request.url).toBe(403);
+        expect(reply.json().error.code, request.url).toBe("HOST_MODE_DISABLED");
+      }
+      expect(await readFile(target, "utf8")).toBe("kept");
+      const list = await disabled.inject(`/api/files/list?path=${encodeURIComponent(root)}&mode=user`);
+      expect(list.statusCode).toBe(200);
+      expect(list.json().entries.map((entry: { name: string }) => entry.name)).toContain("kept.txt");
+    } finally {
+      await disabled.close();
+      configureFilesHostMode(true);
+    }
+  });
 });

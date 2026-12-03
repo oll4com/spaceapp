@@ -390,7 +390,9 @@ import {
   assertMemoryConsolidationRunTransition,
   assertMemoryRollbackTarget,
   SpaceNotFoundError,
+  boxCliRuntimeSetting,
   createStaticCatalog,
+  starterPaneFor,
   defaultUserLinks,
   defaultPaneTitles,
   hashPrompt,
@@ -4314,12 +4316,14 @@ export class PostgresSpaceStore implements SpaceStore {
   private skills: Skill[];
 
   private readonly tolerantPaneRows: boolean;
+  private readonly managedBox: boolean;
 
   constructor(
     private readonly pool: PgPoolLike,
     options: StaticCatalogOptions & PostgresSpaceStoreOptions = {}
   ) {
     this.tolerantPaneRows = options.tolerantPaneRows === true;
+    this.managedBox = options.managedBox === true;
     this.planExecutions = new PostgresPlanExecutionRepository(pool);
     const catalog = createStaticCatalog(options);
     this.providers = catalog.providers;
@@ -4537,20 +4541,21 @@ export class PostgresSpaceStore implements SpaceStore {
             owner_user_id = $1,
             claimed_at = $2,
             onboarding_version = $3,
-            onboarding_completed_at = NULL,
+            onboarding_completed_at = $5,
             starter_room_id = $4,
             updated_at = $2
           WHERE singleton = true
         `,
-        [owner.id, input.now, currentSetupOnboardingVersion, starterRoom.id]
+        // A box's first setup is built on OpenCode's free model, which a box never runs: the provisioner's claim completes it.
+        [owner.id, input.now, currentSetupOnboardingVersion, starterRoom.id, this.managedBox ? input.now : null]
       );
       await client.query("COMMIT");
       return {
         user: owner,
         onboarding: {
           onboardingVersion: currentSetupOnboardingVersion,
-          isComplete: false,
-          completedAt: null,
+          isComplete: this.managedBox,
+          completedAt: this.managedBox ? input.now : null,
           starterRoomId: starterRoom.id
         }
       };
@@ -4586,7 +4591,8 @@ export class PostgresSpaceStore implements SpaceStore {
     }
     return {
       onboardingVersion: Number.parseInt(String(row.onboardingVersion), 10),
-      isComplete: row.onboardingCompletedAt !== null,
+      // A box claimed before 29/11 still had the OpenCode wizard open; it can no longer finish there, so a box is set up.
+      isComplete: row.onboardingCompletedAt !== null || this.managedBox,
       completedAt: row.onboardingCompletedAt === null ? null : toIso(row.onboardingCompletedAt),
       starterRoomId: row.starterRoomId
     };
@@ -6314,25 +6320,25 @@ export class PostgresSpaceStore implements SpaceStore {
   async listCliRuntimeSettings(): Promise<CliRuntimeSetting[]> {
     const result = await this.pool.query<CliRuntimeSettingRow>(`${cliRuntimeSettingsSelect} ORDER BY runtime_id ASC`);
     const stored = new Map(result.rows.map((row) => [row.runtimeId, mapCliRuntimeSetting(row)]));
-    return cliToggleRuntimeIds.map((runtimeId) => stored.get(runtimeId) ?? cliRuntimeSettingSchema.parse({
+    return cliToggleRuntimeIds.map((runtimeId) => boxCliRuntimeSetting(this.managedBox, stored.get(runtimeId) ?? cliRuntimeSettingSchema.parse({
       runtimeId,
       enabled: true,
       vpnEnabled: false,
       updatedAt: "1970-01-01T00:00:00.000Z",
       updatedBy: null
-    }));
+    })));
   }
 
   async getCliRuntimeSetting(runtimeId: CliToggleRuntimeId): Promise<CliRuntimeSetting> {
     const parsedRuntimeId = cliToggleRuntimeIdSchema.parse(runtimeId);
     const result = await this.pool.query<CliRuntimeSettingRow>(`${cliRuntimeSettingsSelect} WHERE runtime_id = $1`, [parsedRuntimeId]);
-    return result.rows[0] ? mapCliRuntimeSetting(result.rows[0]) : cliRuntimeSettingSchema.parse({
+    return boxCliRuntimeSetting(this.managedBox, result.rows[0] ? mapCliRuntimeSetting(result.rows[0]) : cliRuntimeSettingSchema.parse({
       runtimeId: parsedRuntimeId,
       enabled: true,
       vpnEnabled: false,
       updatedAt: "1970-01-01T00:00:00.000Z",
       updatedBy: null
-    });
+    }));
   }
 
   async updateCliRuntimeSetting(
@@ -7230,6 +7236,11 @@ export class PostgresSpaceStore implements SpaceStore {
     return this.withTransaction(async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('rooms_order_lock'))");
       const room = await this.getRoomForUpdate(client, roomId);
+      // The FK leaves the room's files with room_id NULL, reachable by no user (12.5 GB on 1/12); the expiry sweep removes them after a 7-day grace, pinned ones stay.
+      await client.query(
+        "UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE room_id = $1 AND expires_at IS NULL AND pinned_at IS NULL AND deleted_at IS NULL",
+        [roomId]
+      );
       await client.query("DELETE FROM rooms WHERE id = $1", [roomId]);
       await client.query(
         `
@@ -16637,16 +16648,15 @@ export class PostgresSpaceStore implements SpaceStore {
       message: `Room ${room.name} created.`,
       payload: { initialPaneCount: 1 }
     });
-    // The starter room opens with the OpenCode CLI pane already in place so the
-    // owner's first visit lands on a working agent immediately (no default
-    // model; the CLI uses its own configured model).
+    // The starter room opens with its CLI pane already in place so the owner's first visit lands on a working agent
+    // immediately (no default model; the CLI uses its own configured model).
+    const starter = starterPaneFor(this.managedBox);
     const starterPane = await this.insertPane(
       client,
       {
         roomId: room.id,
-        title: "OpenCode CLI",
+        ...starter,
         mode: "TERMINAL",
-        terminalRuntimeId: "cli:opencode",
         cwd: "/etc"
       },
       0,
@@ -16659,7 +16669,7 @@ export class PostgresSpaceStore implements SpaceStore {
       turnId: null,
       traceId,
       type: "PANE_CREATED",
-      message: "Pane OpenCode CLI created.",
+      message: `Pane ${starter.title} created.`,
       payload: { mode: "TERMINAL" }
     });
     return room;

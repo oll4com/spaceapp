@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { questionWordMatch } from "@space/db";
+import { newestOnTopicFirst } from "@space/memory-graph/recency"; // not the index: the graph stays out of startup (tests/memory-graph-startup.test.ts)
 import { fitWhole, indexWords, inSlices, rankByWords, rankIndexed, warmFolds, type WordIndex } from "./retrieval.js";
 
 /**
@@ -54,7 +55,8 @@ function parseBlock(block: string): ParsedBlock {
 
 /** R11-2 (6): the operator-rule entries (tag operator-rule), with their text, newest first. */
 export function operatorRules(text: string): Array<{ id: string; title: string; body: string }> {
-  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => /^operator-rules?$/i.test(tag)))
+  // An operator order (tag operator-order, e.g. 30/11 «move VMs to Civo») binds as a rule (Daily Nous errors 01/12, decision c596bec3).
+  return memoryEntries(text).filter((entry) => entry.tags.some((tag) => /^operator-(?:rules?|orders?)$/i.test(tag)))
     .map((entry) => ({ id: entry.id, title: entry.title, body: entry.body }));
 }
 
@@ -65,11 +67,11 @@ export function operatorFacts(text: string): OperatorFact[] {
 }
 
 /**
- * Every entry that matches the text by its words (titles count twice), best first, ties newest first; no count (operator 31/10:
+ * Every entry that matches the text by its words (titles count twice), the topic's newest observation first (29/11), then best first; no count (operator 31/10:
  * no "top 3"). Lexical on purpose: the full reader is 14 s cold, a model call is slower.
  */
 export function recallEntries(text: string, query: string): Array<{ id: string; title: string; body: string; createdAt: string }> {
-  return rankIndexed(() => recallIndexOf(text), query).map(({ doc: entry }) => ({ id: entry.id, title: entry.title, body: entry.body, createdAt: entry.createdAt }));
+  return newestOnTopicFirst(rankIndexed(() => recallIndexOf(text), query)).map((entry) => ({ id: entry.id, title: entry.title, body: entry.body, createdAt: entry.createdAt }));
 }
 // The last memory text's entries with their folded words: parsing and folding it each recall held the API's main thread 2.7 s (stable 4/11, 12 MB, 3,000 entries).
 let recallIndex: { text: string; index: WordIndex<ReturnType<typeof memoryEntries>[number]> } | null = null;

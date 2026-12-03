@@ -141,6 +141,8 @@ describe("freelance copilot run loop", () => {
       expect((await app.inject({ method: "POST", url: `${cli}/send/begin`, headers: agent, payload: { messageId } })).json().message.status).toBe("SENDING");
       expect((await app.inject({ method: "POST", url: `${cli}/send/done`, headers: agent, payload: { messageId, url: "https://example.com/proposal" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "POST", url: `${cli}/send/done`, headers: agent, payload: { messageId, url: "https://www.upwork.com/nx/proposals/1931" } })).json().message.status).toBe("SENT");
+      // Stable 30/11 card c3e253b4: a needs_user report without ask is refused (its card led with the run summary).
+      expect((await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: brief.item.id, outcome: "needs_user", summary: "0 applied" } })).statusCode).toBe(422);
       await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: brief.item.id, outcome: "done", summary: "One proposal sent" } });
 
       await app.inject({ method: "POST", url: `${cli}/messages/incoming`, headers: agent, payload: { leadId, body: "Great proposal. Can we start Monday? I will send the offer." } });

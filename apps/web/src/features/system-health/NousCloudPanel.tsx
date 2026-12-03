@@ -18,6 +18,7 @@ function Install({ install }: { install: NousCloudInstall }) {
     ["Status", install.status === "revoked" ? `Revoked ${when(install.revokedAt)}` : install.status === "running" ? "Running" : "Asleep"],
     ["Last seen", when(install.lastSeen)],
     ["App", [app.version, app.build != null ? `build ${app.build}` : null, app.device].filter(Boolean).join(" · ") || "—"],
+    ["Upgrade", install.upgrade ? `${install.upgrade.result} to ${install.upgrade.version} ${when(install.upgrade.at)}${install.upgrade.why ? `: ${install.upgrade.why}` : ""}` : "—"],
     ["Sandbox", sandbox ? `SpaceApp ${sandbox.version ?? "?"} · up ${sandbox.uptimeSeconds != null ? hours(sandbox.uptimeSeconds) : "—"} · ${usd(sandbox.usdPerHour)}/h` : "No snapshot yet"],
     ["Storage", sandbox ? [sandbox.dbBytes != null ? `DB ${mb(sandbox.dbBytes)}` : null, sandbox.disk && `disk ${gb(sandbox.disk.used)} of ${gb(sandbox.disk.size)}`, sandbox.memory && `RAM ${gb(sandbox.memory.used)} of ${gb(sandbox.memory.total)}`].filter(Boolean).join(" · ") : "—"],
     ["Sign-ins", install.logins == null ? "—" : `${install.logins}, last ${when(install.lastLogin)}`],
@@ -82,6 +83,9 @@ export function NousCloudPanel() {
         </div>
       </header>
       {error && <div className="health-error" role="status">{error}</div>}
+      {report?.rollout && <p className={report.rollout.halted || report.rollout.mode === "rollback" ? "health-error" : undefined} role="status" data-nous-cloud-rollout>
+        {report.rollout.line} <span>As of {when(report.rollout.at)}.</span>
+      </p>}
       {!report && !error && <p role="status">Loading…</p>}
       {report?.installs.length === 0 && <p>No Nous Cloud installs yet.</p>}
       {report?.installs.map((install) => <Install key={install.person} install={install} />)}

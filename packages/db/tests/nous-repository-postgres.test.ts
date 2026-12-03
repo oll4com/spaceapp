@@ -238,6 +238,18 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     expect(await repository.clearMessages(owner)).toBe(5);
   });
 
+  it("sets and removes only meta.reaction on a DONE answer (nous_msg:b1e70172)", async () => {
+    const answer = await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "ANSWER", status: "DONE", content: "Done.", meta: { replyTo: ["nous_msg:x"] } });
+    const asked = await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "Go" });
+    const at = new Date().toISOString();
+    expect((await repository.setReaction(owner, answer.id, { emoji: "❤️", at }))?.meta).toEqual({ replyTo: ["nous_msg:x"], reaction: { emoji: "❤️", at } });
+    expect(await repository.setReaction(owner, asked.id, { emoji: "👍", at })).toBeNull();
+    expect(await repository.setReaction("user:someone-else", answer.id, { emoji: "👍", at })).toBeNull();
+    expect((await repository.setReaction(owner, answer.id, null))?.meta).toEqual({ replyTo: ["nous_msg:x"] });
+    expect((await repository.getMessage(owner, asked.id))?.content).toBe("Go");
+    expect(await repository.getMessage("user:someone-else", asked.id)).toBeNull();
+  });
+
   it("keeps the dialogue however many tool steps follow it", async () => {
     await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", ["user:nous-window", "nous-window@space.local"]);
     await expectDialogueWindow(repository, "user:nous-window");
@@ -270,6 +282,31 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
     await pool.query("UPDATE nous_attachments SET created_at = now() - interval '400 days'");
     expect((await files.removeUnsent(new Date(Date.now() - 86_400_000).toISOString())).map((row) => row.id)).toEqual([unsent.id]);
     expect(await files.get(owner, sent.id)).not.toBeNull();
+  });
+
+  it("lists the Media library: sent and answer photos by message kind, kept agent/editor photos, no copies, paged newest first", async () => {
+    const { PostgresNousAttachmentRepository } = await import("../src/nous-attachment-repository.js");
+    const files = new PostgresNousAttachmentRepository(pool);
+    await pool.query("DELETE FROM nous_attachments");
+    const image = async (meta: Record<string, string>, at: string) => {
+      const row = await files.add({ id: files.newId(), ownerUserId: owner, kind: "IMAGE", filename: "p.png", mimeType: "image/png", byteSize: 3, sha256: "a".repeat(64), storagePath: "/tmp/p", meta });
+      await pool.query("UPDATE nous_attachments SET created_at = $2 WHERE id = $1", [row.id, at]);
+      return row.id;
+    };
+    const sent = await image({}, "2026-11-01T00:00:00Z");
+    const answered = await image({}, "2026-11-02T00:00:00Z");
+    const agent = await image({ origin: "AGENT", parentId: sent }, "2026-11-03T00:00:00Z");
+    await image({ sourceId: sent }, "2026-11-04T00:00:00Z");
+    await image({}, "2026-11-05T00:00:00Z");
+    await files.link(owner, (await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE", content: "photo" })).id, [sent]);
+    await files.link(owner, (await repository.addMessage({ ownerUserId: owner, turnId: null, kind: "ANSWER", status: "DONE", content: "edited" })).id, [answered]);
+    const page = await files.listMedia(owner, { limit: 2 });
+    expect(page.map((row) => [row.id, row.messageKind])).toEqual([[agent, null], [answered, "ANSWER"]]);
+    expect((await files.listMedia(owner, { limit: 2, before: answered })).map((row) => row.id)).toEqual([sent]);
+    expect((await files.listMedia(owner, { limit: 9, origin: "AGENT" })).map((row) => row.id)).toEqual([agent, answered]);
+    expect((await files.listMedia(owner, { limit: 9, origin: "SENT" })).map((row) => row.id)).toEqual([sent]);
+    expect((await files.listMedia(owner, { limit: 9, parentId: sent })).map((row) => row.id)).toEqual([agent]);
+    expect((await files.removeUnsent("2027-01-01T00:00:00Z")).length).toBe(2);
   });
 
   it("answers a decision once and keeps its action and outcome", async () => {

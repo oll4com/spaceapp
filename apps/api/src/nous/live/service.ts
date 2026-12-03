@@ -98,7 +98,7 @@ const fitRanked = (lines: string[], max: number) => {
 };
 
 const TOOLS: Array<{ type: "function"; function: { name: NousLiveTool; description: string; parameters: Record<string, unknown> } }> = [
-  { type: "function", function: { name: "time_now", description: "The current time and date in Bangkok and Athens. Call it for any question about time or dates; never compute them.", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: { name: "time_now", description: "The current time and date in the operator's own time zone (first line), then Bangkok and Athens. Call it for any question about time or dates; never compute them.", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "nous_now", description: "Every open pane and what it does, and the decisions and needs-you cards waiting.", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "inbox_summary", description: "The inbox badge and its open threads' titles.", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "memory_recall", description: "Search Space Memory.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } } },
@@ -127,7 +127,7 @@ export function createNousLive(deps: NousLiveDeps) {
     const at = new Date(now());
     const format = (timeZone: string) => new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
     const own = await deps.timeZone(owner).catch(() => "Asia/Bangkok");
-    return [`Bangkok: ${format("Asia/Bangkok")}`, `Athens: ${format("Europe/Athens")}`, ...(own !== "Asia/Bangkok" && own !== "Europe/Athens" ? [`${own}: ${format(own)}`] : [])].join("\n");
+    return [`Local time (${own}): ${format(own)}`, ...["Asia/Bangkok", "Europe/Athens"].filter((zone) => zone !== own).map((zone) => `${zone.split("/")[1]}: ${format(zone)}`)].join("\n");
   }
   async function nowText(owner: string, max: number) {
     const [board, decisions, needs, inbox] = await Promise.all([deps.board(owner).catch(() => "Pane board unavailable."), deps.openDecisions(owner).catch(() => []),

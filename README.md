@@ -77,13 +77,26 @@ npx --yes run-spaceapp@latest install
 
 > **Windows:** use Command Prompt (`cmd.exe`). If PowerShell blocks scripts, run `npx.cmd --yes run-spaceapp@latest install`.
 
+> **Hardware & VPS:** the `small` profile needs 4 CPUs, 7 GiB RAM and 6.5 GiB disk (browser panes need `large`: 8 CPUs, 15 GiB RAM).
+> For agents that keep working after you close the laptop, install on an always-on Linux server or VPS of that size.
+> SpaceApp listens on `127.0.0.1:4911` only; from your laptop run `ssh -N -L 4911:127.0.0.1:4911 you@your-server` and open `http://127.0.0.1:4911` ([other ways in](https://github.com/oll4com/spaceapp/blob/main/docs/operations.md#exposure-and-reverse-proxies)).
+
 Copilots and studios are optional modules: turn one on with `optionalModules` in the launcher's `config.json`, then run `repair`. What a self-hosted install cannot do yet is in the [Known Limitations](docs/quality/KNOWN_LIMITATIONS.md).
+
+## 🌅 First 5 minutes → Day 2
+
+1. **One task on the free model.** In the Getting Started room, give OpenCode a small task on its free starter model, e.g. `Explain how this project is laid out`. No paid account or API key needed.
+2. **One real repository.** Register a repo you work on, then open a Claude Code, Codex or OpenCode pane on it:
+   ```bash
+   npx --yes run-spaceapp@latest workspace add /path/to/your/repo
+   ```
+3. **One reason to come back tomorrow.** Switch on **Work on my behalf** in the Nous dock and give it an overnight goal, e.g. `/goal Make the test suite of my-repo pass, then push the fix to a new branch`. Nous works on it in turns of its own and asks you before the push; in the morning the Goals tab shows what it did and what waits for you.
 
 ## 🧠 Nous
 
 Nous is SpaceApp's own agent. It reads every pane's progress, sends the next steps and works on your goals (`/goal <what you want>` in its composer) in turns of its own until they are done. It asks you before releases, deletes, anything to third parties or money, and changes of direction; the allowances that let it do more alone are off until you turn them on.
 
-From `run-spaceapp` 1.2.0 Nous runs on a self-hosted install too: each turn is a headless Claude Code run in `spaceapp-cli` on **your own Claude Code login**, with lean defaults. Connect Claude Code, then switch on **Work on my behalf** in the Nous dock. Goals, allowances, tools, the install path, a goal from start to finish and the limits of a self-hosted install: [Nous guide](docs/nous.md).
+From `run-spaceapp` 1.2.0 Nous runs on a self-hosted install too: each turn is a headless Claude Code run in `spaceapp-cli` on **your own Claude Code login** (without one, on the free OpenCode Zen model), with lean defaults. Connect Claude Code for the best results, then switch on **Work on my behalf** in the Nous dock. Goals, allowances, tools, the install path, a goal from start to finish and the limits of a self-hosted install: [Nous guide](docs/nous.md).
 
 ## 🏗️ Under the hood
 

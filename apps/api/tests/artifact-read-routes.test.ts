@@ -21,7 +21,8 @@ beforeEach(async () => {
     if (error instanceof FilesystemError) return reply.status(error.statusCode).send({ code: error.code });
     return reply.send(error);
   });
-  registerArtifactReadRoutes(app, { store, artifactRoot: root, routeOptions: {} });
+  registerArtifactReadRoutes(app, { store, artifactRoot: root, routeOptions: {},
+    readText: async (data, filename) => ({ status: "FULL", reason: null, text: `${filename}: ${data.length} bytes read` }) });
 });
 afterEach(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
 
@@ -113,6 +114,19 @@ it("preserves plain text preview and forced Agent File download", async () => {
   expect(download.headers["content-disposition"]).toContain('attachment; filename="note.txt";');
   expect(download.headers["content-disposition"]).toContain("filename*=UTF-8''note.txt");
   expect(download.body).toBe("content");
+});
+
+it("gives an Office Agent File's text with ?text=1 for the Nous app's preview (plan pmNfryW0N_6D), and nothing else's", async () => {
+  const directory = join(root, "agent-files", "room_fixture", "pane_fixture", "session_fixture", "2026-10-03");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "prices.xlsx"), "xlsx-bytes");
+  await writeFile(join(directory, "note.txt"), "content");
+  const sheet = artifact("prices.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", true);
+  const text = await app.inject(`/api/artifacts/${encodeURIComponent(sheet.id)}/preview?text=1`);
+  expect(text.statusCode).toBe(200);
+  expect(text.headers["content-type"]).toContain("text/plain");
+  expect(text.body).toBe("prices.xlsx: 10 bytes read");
+  expect((await app.inject(`/api/artifacts/${encodeURIComponent(artifact("note.txt", "text/plain", true).id)}/preview?text=1`)).body).toBe("content");
 });
 
 it("serves an Agent Files HTML file whole as a sandboxed page on request, its text otherwise (operator nous_msg:709c40fa)", async () => {

@@ -46,4 +46,18 @@ describe("dock header desktop titlebar integration", () => {
   it("ensures side-surface-inline has overflow: hidden so dock header cannot scroll offscreen", () => {
     expect(desktopNavCss).toMatch(/\.space-shell\.shell-desktop\s+\.side-surface-inline\s*\{[^}]*overflow:\s*hidden;/);
   });
+
+  // Operator 2026-11-30: the DEBUG ON badge hid under the desktop title bar outside fullscreen; it sits top-left below the bar, above every layer.
+  it("keeps the DEBUG ON badge top-left, below the title bar and above every dock", () => {
+    const diagCss = readFileSync(resolve(__dirname, "../src/features/app-diagnostics/app-diagnostics-settings.css"), "utf8");
+    const rule = diagCss.match(/\.app-diagnostics-indicators \{([^}]*)\}/)![1]!;
+    expect(rule).toMatch(/top:\s*calc\(var\(--desktop-titlebar-height, 0px\)/);
+    expect(rule).toMatch(/left:/);
+    expect(rule).not.toMatch(/right:/);
+    expect(Number(rule.match(/z-index:\s*(\d+)/)![1])).toBeGreaterThan(100000);
+  });
+
+  it("gives the desktop dock card the board's top and bottom gutter", () => {
+    expect(desktopNavCss).toMatch(/\.space-shell\.shell-desktop \.side-surface-inline \{ margin-block: var\(--workspace-board-padding, 0\.375rem\); \}/);
+  });
 });

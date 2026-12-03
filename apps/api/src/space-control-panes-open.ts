@@ -49,7 +49,7 @@ type SpaceControlPanesOpenDeps = {
 export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts, antigravityUsageProvider, roomPaneCommands,
     youtubePlaybackStore, controlSend } = deps;
-  async function openControlPanes(actor: ControlActor, roomId: string, action: ResourceAction) {
+  async function openControlPanes(actor: ControlActor, roomId: string, action: ResourceAction, requestId?: string) {
     const recordDebugIncident = async (incident: Record<string, unknown>) => {
       try {
         const dir = `${SPACE_INSTALL_ROOT}/var/live-voice-logs`;
@@ -237,7 +237,7 @@ export function createSpaceControlPanesOpen(deps: SpaceControlPanesOpenDeps) {
 
     let batchResult: Awaited<ReturnType<typeof roomPaneCommands.execute>>;
     try {
-      batchResult = await roomPaneCommands.execute(roomId,actor.id,{requestId:makeSpaceId("control_open"),catalogVersion:PANE_CATALOG_VERSION,action:{type:"OPEN_PANES",counts}},makeSpaceId("trace"));
+      batchResult = await roomPaneCommands.execute(roomId,actor.id,{requestId:`${requestId?.startsWith("nous:")?"nous:":""}${makeSpaceId("control_open")}`,catalogVersion:PANE_CATALOG_VERSION,action:{type:"OPEN_PANES",counts}},makeSpaceId("trace"));
     } catch (err) {
       const errDetail = (err as Error)?.message || String(err);
       const incidentId = `dbg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

@@ -7,7 +7,7 @@ import type { AccountPool } from "../../accounts/account-pool.js";
 import { StickyStore } from "../../accounts/sticky-store.js";
 import { requestOrigin } from "../../client-detect.js";
 import { gatewayError, gatewayErrors, type GatewayErrorEnvelope } from "../../errors.js";
-import { checkKeyLimits, PolicyRejection } from "../../policy.js";
+import { checkKeyLimits, IMAGE_MODELS, type ImageModel, PolicyRejection } from "../../policy.js";
 import { costUsd, geminiCostUsd, imageCostUsd, type ImageTokenUsage } from "../../pricing/pricing.js";
 import { clientRequestId, readBounded } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
@@ -30,9 +30,7 @@ import { CODEX_UPSTREAM_BASE_URL } from "../codex/usage.js";
  * `POST /gemini/v1/generate` (YouTube summary, 2026-10-20) is Gemini text on the same Antigravity pool, the same way: a prompt
  * and optionally a public YouTube video the model watches, plain text back.
  */
-/** `gpt-image` is the Design pane's id for GPT Image (DESIGN_ENGINE_MODELS); `gpt-image-2` names the model the tool runs. */
-export const IMAGE_MODELS = { "gemini-3.1-flash-image": "ANTIGRAVITY", "gemini-3-pro-image": "ANTIGRAVITY", "gpt-image": "CODEX", "gpt-image-2": "CODEX" } as const;
-export type ImageModel = keyof typeof IMAGE_MODELS;
+export { IMAGE_MODELS, type ImageModel };
 /**
  * The upstream names tried, in order, for a public model when Code Assist answers 404 NOT_FOUND (Google renames image models:
  * `gemini-3-pro-image` answered 404 on 2026-10-19). The first that works is remembered per gateway worker; keys, limits,

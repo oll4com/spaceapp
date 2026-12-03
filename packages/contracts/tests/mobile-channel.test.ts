@@ -239,7 +239,8 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("settingsEnabledAndTabs", { dockTabs: { done: false } })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { mediaPresets: [{ label: "Jazz", url: "https://youtu.be/4xDzrJKXOOY" }] })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { liveVoice: { provider: "google", model: "gemini-3.1-flash-live-preview", voice: "Kore" } })).toBeNull();
-    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets and liveVoice/);
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { autonomy: "observe" })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice and autonomy/);
     expect(mobileBodyProblem("awayNoGrant", { until: "2026-11-01T00:00:00Z" })).toBeNull();
     expect(mobileBodyProblem("awayNoGrant", { grant: ["PROMOTE"] })).toMatch(/computer/);
     expect(mobileBodyProblem("noAlways", { option: "Approve" })).toBeNull();

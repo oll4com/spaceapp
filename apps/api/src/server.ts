@@ -19,7 +19,7 @@ initNodeSentry("api");
 const config = getApiConfig(process.env);
 const setup = await loadOwnerSetupBootstrap(process.env);
 // Nous Computer (plan clipboard:ZGz1LnD51ELH step 7): cells and the account lifecycle exist only headless, with SPACE_CELLS_* set.
-const computer = config.headless && config.databaseUrl ? nousComputerFromEnv(process.env, createSpacePgPool(config.databaseUrl)) : null;
+const computer = config.headless && config.databaseUrl ? await nousComputerFromEnv(process.env, createSpacePgPool(config.databaseUrl)) : null;
 const app = await createApp({
   config,
   setup,

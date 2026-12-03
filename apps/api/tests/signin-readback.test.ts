@@ -54,6 +54,14 @@ describe("vaultSigninHold and the account the ask names", () => {
     // Agent access off (not known): passes, as before.
     expect(await vaultSigninHold(owner, "google.com", null, async () => null, ask("as info@olla.example"))).toBeNull();
   });
+
+  it("reads named addresses in linear time on a long run of address characters (CodeQL js/polynomial-redos 1310)", () => {
+    expect(namedAccounts("to a.b+c@x.example, (d%e@y.co.example)")).toEqual(["a.b+c@x.example", "d%e@y.co.example"]);
+    const started = performance.now();
+    expect(namedAccounts("%".repeat(50_000))).toEqual([]);
+    expect(namedAccounts(`a@${"a-".repeat(25_000)}`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500); // the old regex took 3 s on the first
+  });
 });
 
 // nous_msg:fe72e061203043b6af2039e9 (Reddit 2/11, Oracle 7/11, Upwork 7/11): no reset while the stored sign-in works.

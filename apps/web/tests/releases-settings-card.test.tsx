@@ -13,7 +13,7 @@ function report(overrides: Partial<ReleasesReport> = {}): ReleasesReport {
     managedHere: true,
     defaultTarget: "dev",
     stable: { commit: "1".repeat(40), url: "http://127.0.0.1:4911" },
-    dev: { commit: "2".repeat(40), verifiedCommit: "2".repeat(40), url: "http://127.0.0.1:4911:4940" },
+    dev: { commit: "2".repeat(40), verifiedCommit: "2".repeat(40), url: "http://127.0.0.1:4940" },
     pending: [
       { commit: "3".repeat(40), ticketId: "q-20261012-100000-aaaa", summary: "Feature A", committedAt: "2026-10-12T10:00:00Z" },
       { commit: "4".repeat(40), ticketId: null, summary: "Feature B", committedAt: "2026-10-12T10:05:00Z" }
@@ -45,7 +45,7 @@ describe("ReleasesSettingsCard", () => {
     render(<ReleasesSettingsCard client={fake} />);
     expect(await screen.findByText("Feature A")).toBeTruthy();
     expect(screen.getByText("On dev, not yet on stable (2)")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open dev" }).getAttribute("href")).toBe("http://127.0.0.1:4911:4940");
+    expect(screen.getByRole("link", { name: "Open dev" }).getAttribute("href")).toBe("http://127.0.0.1:4940");
     fireEvent.click(screen.getByRole("button", { name: "Promote dev to stable" }));
     expect(fake.promoteRelease).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "Confirm promotion" }).textContent).toMatch(/Promote 2 changes now\?/);

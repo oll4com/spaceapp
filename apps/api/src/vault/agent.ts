@@ -77,6 +77,8 @@ export function createVaultAgent(deps: {
   documentDirty?(paneId: string, targetId: string, document: string | null): boolean | Promise<boolean>;
   /** The CDP method that made it dirty, named in a FIELD_NOT_FOUND_AFTER_RELOAD answer (28/10: Job Copilot sign-ups after browser_evaluate). */
   documentDirtiedBy?(paneId: string, targetId: string, document: string | null): string | null | Promise<string | null>;
+  /** Plan clipboard:OdYpBa584LNU step 1: the marking method of another tab that can script this one (window.opener / open), else null. */
+  openerDirtiedBy?(pane: Pane, targetId: string, closeTabs?: string[]): Promise<string | null>;
   /** Opens the API keys the operator handed to agents (sealed by the operator route with the same key). */
   crypto: ConnectorCrypto;
 }) {
@@ -149,11 +151,23 @@ export function createVaultAgent(deps: {
     // The browser is fenced before any value exists; a fill that typed nothing leaves it as it was. One that typed anything keeps
     // the fence, whatever happened after (Vault review 2026-10-22): a failed fill's scrub is best effort.
     const wasProtected = await deps.protection.ownerOf(pane.id) === owner;
-    const guarded = async (target: { targetId: string; origin: string; document: string | null; freshDocument: boolean }, fresh: { freshDocument?: boolean },
-      run: () => Promise<Outcome>): Promise<Outcome> => {
+    const guarded = async (target: { targetId: string; origin: string; document: string | null; freshDocument: boolean },
+      run: (fresh: { freshDocument?: boolean }) => Promise<Outcome>): Promise<Outcome> => {
       if (!await deps.protection.protect(owner, pane.id, { targetId: target.targetId, origin: target.origin, document: target.document }, call.viewer)) return blocked("PANE_PROTECTED_ELSEWHERE");
+      // A reload cannot help here (the other tab re-hooks the new document): the agent closes that tab first. Any doubt refuses.
+      const closeTabs: string[] = [];
+      const opener = deps.openerDirtiedBy ? await deps.openerDirtiedBy(pane, target.targetId, closeTabs).catch(() => "UNKNOWN") : null;
+      if (opener) {
+        if (!wasProtected) await deps.protection.unprotect(owner, pane.id);
+        return { ...blocked("OPENER_TAB_SCRIPTED"), extra: {
+          ...(vaultDirtiedBySchema.safeParse(opener).success ? { dirtiedBy: opener } : {}),
+          ...(closeTabs.length ? { closeTabs, next: "Close each pageId in closeTabs with space_browser_tab_close, then retry the Vault fill. Closing tabs works while the browser is fenced." } : {})
+        } };
+      }
       holdFlow(pane, call, target.targetId);
-      const outcome = await run().catch((): Outcome => blocked("FILL_FAILED"));
+      // Plan clipboard:OdYpBa584LNU step B: asked after the fence closed the pane's CDP sockets, so no agent command lands between check and fill.
+      const fresh = await freshness(target).catch(() => ({ freshDocument: true }));
+      const outcome = await run(fresh).catch((): Outcome => blocked("FILL_FAILED"));
       if (outcome.status === "SUBMITTED" && path !== "totp-fill" && siteSigninKeySchema.safeParse({site: target.origin}).success) {
         await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: "main", outcome: "PENDING", method: "VAULT_LOGIN",
           username: outcome.itemId ? (await repository.getItem(owner, outcome.itemId))?.metadata.label ?? (typeof body.label === "string" ? body.label : null) : null,
@@ -163,7 +177,7 @@ export function createVaultAgent(deps: {
       // 7/11 Oracle: a set password is a reset the next one waits for; a filled login is tried and waits for its read-back.
       if (entered && path === "fill") markSignin(owner, target.origin, "tried");
       if (entered && path === "generate-fill" && siteSigninKeySchema.safeParse({site: target.origin}).success) {
-        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: "main", outcome: "CHANGED", vaultHandle: outcome.itemId ?? undefined, reason: VAULT_RESET_REASON}, `${pane.mode}:${pane.id}`).catch(() => undefined);
+        await deps.siteSignins?.record(owner, {site: target.origin, accountLabel: signinLabel, outcome: "CHANGED", vaultHandle: outcome.itemId ?? undefined, reason: VAULT_RESET_REASON}, `${pane.mode}:${pane.id}`).catch(() => undefined);
       }
       const kept = entered || outcome.typed === true;
       // The host reloaded the page before typing (a fresh document, with no script an agent left in it): the fence follows that document.
@@ -183,9 +197,23 @@ export function createVaultAgent(deps: {
     // 7/11 Oracle (reset after reset, each never tried): another password reset waits RESET_WAIT_MS and until the last one was filled and read back.
     // nous_msg:fe72e061 (Reddit, Oracle, Upwork): no reset while the stored sign-in works, unless the operator's order (nous_msg id) is passed.
     let operatorOrder: string | null = null;
+    let signinLabel = "main";
+    // Unknown login (deleted, a key): null, so the domain's record keeps guarding.
+    const loginOrigins = async (handle: string): Promise<string[] | null> => {
+      const item = await repository.getItem(owner, handle);
+      if (item) return item.metadata.origins;
+      const saved = (await repository.listPending(owner)).filter((entry) => entry.handle === handle || entry.id === handle);
+      return saved.length ? saved.map((entry) => entry.origin) : null;
+    };
     const resetRefused = async (origin: string, retryOf?: { createdAt: string }): Promise<Outcome | null> => {
       if (path !== "generate-fill" || !deps.siteSignins || !siteSigninKeySchema.safeParse({site: origin}).success) return null;
-      const signin = await deps.siteSignins.get(owner, origin);
+      let signin = await deps.siteSignins.get(owner, origin);
+      // 30/11 GoAffPro (one store per subdomain): a sign-up on a host the domain's stored login never had is another account, checked and recorded under that host.
+      const stored = body.purpose === "NEW_ACCOUNT" && signin?.vaultHandle ? await loginOrigins(signin.vaultHandle) : null;
+      if (stored && !stored.includes(origin)) {
+        signinLabel = new URL(origin).host;
+        signin = await deps.siteSignins.get(owner, origin, signinLabel);
+      }
       const works = resetRefusal(signin, typeof body.operatorOrder === "string" ? body.operatorOrder : null);
       if (works.refusal) return { status: "BLOCKED", reason: "SIGNIN_WORKS", extra: { message: works.refusal } };
       // 13/11 DCM: retrying a sign-up the site never accepted (no SUCCESS since it) is no reset to wait for.
@@ -193,7 +221,7 @@ export function createVaultAgent(deps: {
       if (hold) return blocked(hold);
       if (works.override) {
         operatorOrder = works.override;
-        await deps.siteSignins.record(owner, {site: origin, accountLabel: "main", outcome: "CHANGED", reason: `Password reset on the operator's order ${works.override}`}, `${pane.mode}:${pane.id}`).catch(() => undefined);
+        await deps.siteSignins.record(owner, {site: origin, accountLabel: signinLabel, outcome: "CHANGED", reason: `Password reset on the operator's order ${works.override}`}, `${pane.mode}:${pane.id}`).catch(() => undefined);
       }
       return null;
     };
@@ -215,10 +243,9 @@ export function createVaultAgent(deps: {
       if (!delegation && !(await repository.listSignupGrants(owner)).some((grant) => grant.sites.includes(target.origin))) return blocked("NO_SIGNUP_GRANT");
       const autoGrant = delegation ? () => deps.broker.signupAutoGrant({ ownerUserId: owner, vaultId: delegation.certificate.claims.vaultId,
         certificate: delegation.certificate, origin: target.origin }) : undefined;
-      const fresh = await freshness(target);
       const rules = withPolicy(target);
       if (!rules) return blocked("POLICY_NEEDS_HOST_RESTART");
-      const created = await guarded(target, fresh, () => runVaultSignup({ repository, fill: (request) => vaultFill(pane, { mode: "SIGNUP", ...request, ...fresh, ...rules }, traceId), autoGrant },
+      const created = await guarded(target, (fresh) => runVaultSignup({ repository, fill: (request) => vaultFill(pane, { mode: "SIGNUP", ...request, ...fresh, ...rules }, traceId), autoGrant },
         { owner, paneId: pane.id, target, label, handle: retryOf?.handle, username: typeof body.username === "string" ? body.username : null,
           roles: Array.isArray(body.roles) && body.roles.length ? body.roles as Array<"NEW_PASSWORD" | "CONFIRM_PASSWORD"> : ["NEW_PASSWORD"], submit: body.submit === true }));
       if (created.itemId) await handOverPending(repository, owner, created.itemId);
@@ -260,10 +287,9 @@ export function createVaultAgent(deps: {
     const { capability } = await deps.broker.issueUse({ ownerUserId: owner, vaultId: delegation.certificate.claims.vaultId, certificate: delegation.certificate, epoch,
       handle, fields, submit, paneId: pane.id, targetId: target.targetId, pageId: target.targetId, frameId: target.frameId, origin: target.origin,
       ...(inbox ? { generate: { roles, inboxPublicKey: inbox.publicKey } } : {}) });
-    const fresh = await freshness(target);
     const rules = withPolicy(target);
     if (!rules) return blocked("POLICY_NEEDS_HOST_RESTART");
-    const done = ordered(await guarded(target, fresh, async () => {
+    const done = ordered(await guarded(target, async (fresh) => {
       const result = await vaultFill(pane, { mode: path === "totp-fill" ? "TOTP" : path === "generate-fill" ? "GENERATE" : card ? "CARD" : "FILL", capability,
         keyEnvelope: delegation.keyEnvelope, fieldEnvelopes: delegation.fillEnvelopes[handle] ?? {}, ...fresh, ...rules }, traceId);
       if (result.sealedGenerated && (result.status === "FILLED" || result.status === "SUBMITTED")) {

@@ -21,7 +21,8 @@ const proxyPaths = new Set(["/plugins/events", "/logout"]);
 const retryableProxyMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 // Speed audit 21/11: dedicated keep-alive pool for loopback API proxying and bounded RAM cache for immutable hashed /assets/*.
 // No maxSockets cap: event streams hold their socket for hours, and a capped pool queued every later /api request forever (21–22/11 outages).
-const apiAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30_000, maxFreeSockets: 32 });
+// timeout: idle pooled sockets close after 5 s, well before the API's 72 s keep-alive close; reusing one the API was closing gave POSTs a 502 (Space Control poll, 01/12). Active streams only get a 'timeout' notice, never closed.
+const apiAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30_000, maxFreeSockets: 32, timeout: 5_000 });
 const IMMUTABLE_ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const IMMUTABLE_ASSET_INLINE_MAX_BYTES = 2 * 1024 * 1024;
 const immutableAssetCache = new Map();
@@ -618,8 +619,36 @@ function serveFile(request, response, filePath) {
   pipeFile(variant.path, response);
 }
 
+// Scanner paths like `//%5coast.me` make URL throw; an uncaught throw here exits the process (29/11 stable 502 outage).
+function parseRequestUrl(request) {
+  try {
+    return new URL(request.url ?? "/", "http://space.local");
+  } catch {
+    return null;
+  }
+}
+
+function logRequestError(request, error) {
+  console.error(JSON.stringify({ service: "space-web", event: "request_error", method: request.method, url: request.url, error: String(error?.stack ?? error) }));
+}
+
 const server = http.createServer((request, response) => {
-  const requestUrl = new URL(request.url ?? "/", "http://space.local");
+  const requestUrl = parseRequestUrl(request);
+  if (!requestUrl) {
+    response.writeHead(400, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+    response.end("Bad Request");
+    return;
+  }
+  try {
+    handleRequest(request, response, requestUrl);
+  } catch (error) {
+    logRequestError(request, error);
+    if (!response.headersSent) response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+    response.end();
+  }
+});
+
+function handleRequest(request, response, requestUrl) {
   if (
     (requestUrl.pathname === "/app" || requestUrl.pathname === "/app/") &&
     (request.method === "GET" || request.method === "HEAD")
@@ -702,7 +731,7 @@ const server = http.createServer((request, response) => {
   }
 
   serveFile(request, response, filePath);
-});
+}
 
 server.listen(port, host, () => {
   console.log(
@@ -717,10 +746,19 @@ server.listen(port, host, () => {
 });
 
 server.on("upgrade", (request, socket, head) => {
-  const requestUrl = new URL(request.url ?? "/", "http://space.local");
+  const requestUrl = parseRequestUrl(request);
+  if (!requestUrl) {
+    rejectUpgrade(socket, 400, "Bad Request");
+    return;
+  }
   if (!shouldProxy(requestUrl.pathname)) {
     rejectUpgrade(socket, 404, "Not Found");
     return;
   }
-  proxyUpgrade(request, socket, head, requestUrl);
+  try {
+    proxyUpgrade(request, socket, head, requestUrl);
+  } catch (error) {
+    logRequestError(request, error);
+    socket.destroy();
+  }
 });

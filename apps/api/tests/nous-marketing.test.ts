@@ -85,6 +85,11 @@ describe("marketing scoring", () => {
     expect(report.daysWithoutResult).toBe(6);
     expect(report.outcomesScore).toBe(Math.round(100 * Math.log10(71) / Math.log10(201)));
   });
+  it("charges no day without a result to an owner who has no marketing posts", () => {
+    // 30/11 Score: four owners without a Marketing Copilot read "7 of the last 7 days without a post" (−7) in every snapshot.
+    const report = buildMarketingReport({ posts: [], metrics: [], mail: null, ga4Configured: false, trafficConfigured: false, now: NOW });
+    expect(report).toMatchObject({ score: null, daysWithoutResult: 0, daysBelowTarget: 0 });
+  });
   // Plan clipboard:UoygRDurSshE steps 1.1, 1.5, 1.6: personal posts are no marketing, replies are conversations, stars are the real ones of 30 days.
   it("leaves personal posts out, keeps replies outside the posts score, and counts real stars by starred_at", () => {
     n = 0;

@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { captured, rec } = vi.hoisted(() => {
@@ -35,7 +37,7 @@ function wire(modules: string[] = ["job-copilot", "mail-copilot"]) {
   const accountsSelected: unknown[] = [];
   const app = { log: { warn: (...args: unknown[]) => { warnings.push(args); }, info: () => {} }, addHook: () => {}, post: () => {}, get: () => {} };
   const deps = {
-    config: { optionalModules: new Set(modules) }, auth: { sessionSecret: "s".repeat(32) }, eventBus: { bus: true },
+    config: { optionalModules: new Set(modules), browserSessionsProfileRoot: join(tmpdir(), `space-wiring-${process.pid}`, "browser-profiles") }, auth: { sessionSecret: "s".repeat(32) }, eventBus: { bus: true, subscribe: () => () => undefined },
     store: { upsertUser: async (user: { id: string }) => ({ id: `${user.id}:stored` }), recordAuditEvent: async (event: unknown) => { audits.push(event); } },
     options: { vault: { overrides: true }, videoEngine: "video-engine" }, browserSessionManager: { browsers: true },
     cliRuntimeVisibility: { assertEnabled: (runtimeId: string) => { noted.push(`enabled:${runtimeId}`); } },

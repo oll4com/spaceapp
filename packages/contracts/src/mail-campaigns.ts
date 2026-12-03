@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { keyCountWithin } from "./record-rules.js";
 import { orderedRange } from "./range-rules.js";
+import { noRepeatedBy } from "./array-rules.js";
 
 // Mail Campaigns (operator request 2026-10-29, plan clipboard:IJ2ovfLg1Lbw): bulk mail (newsletters, offers, outreach) beside the
 // Mail Copilot. Senders, versioned templates, lists, contacts with one health per address, global suppressions, campaigns and their
@@ -169,7 +170,7 @@ export type MailTemplateAttachment = z.infer<typeof mailTemplateAttachmentSchema
 const mailTemplateAttachmentsSchema = z.array(mailTemplateAttachmentSchema)
   .refine((files) => files.reduce((sum, file) => sum + mailAttachmentBytes(file.contentBase64), 0) <= MAIL_TEMPLATE_ATTACHMENTS_MAX_BYTES,
     `Attachments over ${MAIL_TEMPLATE_ATTACHMENTS_MAX_BYTES} bytes in all (compress the PDF).`)
-  .refine((files) => new Set(files.map((file) => file.filename.toLowerCase())).size === files.length, "Two attachments share a file name.");
+  .refine(...noRepeatedBy((file: MailTemplateAttachment) => file.filename.toLowerCase(), "Two attachments share a file name."));
 /** What a reader is shown of an attachment (the bytes stay on the server). */
 export interface MailAttachmentInfo { filename: string; contentType: string; bytes: number }
 export const mailAttachmentInfo = (file: MailTemplateAttachment): MailAttachmentInfo => ({ filename: file.filename, contentType: mailAttachmentType(file.filename), bytes: mailAttachmentBytes(file.contentBase64) });

@@ -40,6 +40,16 @@ describe("voice proxy authenticated routes", () => {
     }
     expect(createVoiceRealtimeCall).not.toHaveBeenCalled();
   });
+  it("shows a provider turned off in Space Gateway as unavailable and refuses its sessions", async () => {
+    const { app } = await fixture();
+    const saved = await app.inject({ method: "PATCH", url: "/api/admin/gateway/settings", headers: headers(), payload: { disabledLiveProviders: ["google"] } });
+    expect(saved.statusCode).toBe(200);
+    const providers = (await app.inject({ method: "GET", url: "/api/voice/providers", headers: headers() })).json() as { providers: { id: string; configured: boolean; missingReason?: string }[] };
+    expect(providers.providers.find((p) => p.id === "google")).toMatchObject({ configured: false, missingReason: expect.stringMatching(/Space Gateway/) });
+    const call = await app.inject({ method: "POST", url: "/api/voice/realtime/calls", headers: headers(), payload: { provider: "google", model: "test" } });
+    expect(call.statusCode).toBe(409);
+    expect(createVoiceRealtimeCall).not.toHaveBeenCalled();
+  });
   it("accepts the configured public origin when the API sees an internal proxy hop", async () => {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 }); servers.push(server);
     await once(server, "listening");

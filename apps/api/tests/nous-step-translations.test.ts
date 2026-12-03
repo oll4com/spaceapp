@@ -38,7 +38,7 @@ describe("Nous conversation steps in the agents' language", () => {
         await vi.waitFor(() => expect(calls).toHaveLength(traceId ? 2 : 1));
         expect(calls.at(-1)!.get("x-request-id")).toBeNull();
       }
-      registerNousRoutes(app, { messagePage: async () => ({ messages: page, hasMore: false }) } as unknown as NousService, {
+      registerNousRoutes(app, { messagePage: async () => ({ messages: page, hasMore: false, waiting: [] }) } as unknown as NousService, {
         routeOptions: {}, owner: async () => "user:operator", parseQuery: (schema, query) => schema.parse(query), stepTranslations: makeSteps()
       } as Parameters<typeof registerNousRoutes>[2]);
       expect((await app.inject({ url: "/api/nous/messages", headers: { "x-request-id": "untrusted" } })).statusCode).toBe(200);
@@ -70,7 +70,7 @@ describe("Nous conversation steps in the agents' language", () => {
     const translate = vi.fn(async (texts: string[]) => texts.map((text) => `el:${text}`));
     const forMessages = vi.fn(async (_owner: string, ids: string[]) => Object.fromEntries(ids.map((id) => [id, []])));
     const app = Fastify();
-    registerNousRoutes(app, { messagePage: async () => ({ messages: rows, hasMore: false }) } as unknown as NousService, {
+    registerNousRoutes(app, { messagePage: async () => ({ messages: rows, hasMore: false, waiting: ["m1", "m3"] }) } as unknown as NousService, {
       routeOptions: {}, owner: async () => "user:operator", parseQuery: (schema, query) => schema.parse(query), attachments: { forMessages },
       stepTranslations: createStepTranslations({ translate, language: async () => "el", warn: vi.fn(), now: () => now })
     } as unknown as Parameters<typeof registerNousRoutes>[2]);

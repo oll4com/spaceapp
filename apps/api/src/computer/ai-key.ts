@@ -5,7 +5,8 @@ import type { CellModelUpstream } from "./cell-driver.js";
 // K5 "connect AI" (plan clipboard:ZGz1LnD51ELH step 7, Nous decision 27387eef (2)): the tenant's own Anthropic key, checked with a real
 // call before it is kept, sealed on its tenants row (migration 0422), and put on its cell turns' model calls by the cells host's relay
 // (cell-relay.ts), never inside the cell.
-// shortcut: the seal key is one hub file (SPACE_CELLS_AI_KEY_SEAL_FILE) standing in for a KMS; wrap per-tenant data keys with a KMS before P2.
+// K6 §2.4 (Nous decision D2): `v2` seals under a 32-byte root unwrapped by Google Cloud KMS at hub start; `v1` (the hub seal file) still opens.
+// shortcut: v1 rows are not rewrapped on read; keep SPACE_CELLS_AI_KEY_SEAL_FILE until no `ai_key_sealed LIKE 'v1.%'` row is left.
 
 export const ANTHROPIC_API_URL = "https://api.anthropic.com";
 const KEY_SHAPE = /^sk-ant-[A-Za-z0-9_-]{20,400}$/;
@@ -17,20 +18,26 @@ export class AiKeyError extends Error {
 }
 
 /** AES-256-GCM under a purpose-bound key; the tenant id is the AAD, so a sealed key copied to another tenant's row does not open. */
-export function createAiKeySeal(master: string) {
-  if (master.length < 32) throw new Error("The AI key seal needs at least 32 characters of secret.");
-  const key = Buffer.from(hkdfSync("sha256", master, "", "nous-computer:ai-key:v1", 32));
+export function createAiKeySeal(master: string | undefined, kmsRoot?: Buffer) {
+  if (master !== undefined && master.length < 32) throw new Error("The AI key seal needs at least 32 characters of secret.");
+  if (kmsRoot !== undefined && kmsRoot.length !== 32) throw new Error("The KMS-unwrapped AI key root must be 32 bytes.");
+  const keys = new Map<string, Buffer>();
+  if (master !== undefined) keys.set("v1", Buffer.from(hkdfSync("sha256", master, "", "nous-computer:ai-key:v1", 32)));
+  if (kmsRoot !== undefined) keys.set("v2", Buffer.from(hkdfSync("sha256", kmsRoot, "", "nous-computer:ai-key:v2", 32)));
+  const current = keys.has("v2") ? "v2" : "v1", key = keys.get(current);
+  if (!key) throw new Error("The AI key seal needs the seal file or the KMS root.");
   return {
     seal(tenantId: string, apiKey: string): string {
       const iv = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, iv).setAAD(Buffer.from(tenantId));
       const body = Buffer.concat([cipher.update(apiKey, "utf8"), cipher.final()]);
-      return ["v1", iv, body, cipher.getAuthTag()].map((part) => (typeof part === "string" ? part : part.toString("base64url"))).join(".");
+      return [current, iv, body, cipher.getAuthTag()].map((part) => (typeof part === "string" ? part : part.toString("base64url"))).join(".");
     },
     open(tenantId: string, sealed: string): string {
       const [version, iv, body, tag] = sealed.split(".");
-      if (version !== "v1" || !iv || !body || !tag) throw new Error("Unknown AI key seal.");
-      const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), { authTagLength: 16 }).setAAD(Buffer.from(tenantId));
+      const versionKey = version ? keys.get(version) : undefined;
+      if (!versionKey || !iv || !body || !tag) throw new Error("Unknown AI key seal.");
+      const decipher = createDecipheriv("aes-256-gcm", versionKey, Buffer.from(iv, "base64url"), { authTagLength: 16 }).setAAD(Buffer.from(tenantId));
       decipher.setAuthTag(Buffer.from(tag, "base64url"));
       return Buffer.concat([decipher.update(Buffer.from(body, "base64url")), decipher.final()]).toString("utf8");
     }

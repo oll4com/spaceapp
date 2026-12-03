@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidTimeZone } from "./dot-schedules.js";
 
 /**
  * Where the operator writes to Nous from (operator 31/10 16:22 BKK, plan clipboard:4TXfIZzj8ITW): stored on every operator message as
@@ -17,15 +18,17 @@ export const nousClientContextSchema = z.object({
   os: z.enum(NOUS_CLIENT_OSES).optional(),
   version: token.optional(),
   view: token.optional(),
-  viewport: z.string().regex(/^\d{2,5}x\d{2,5}$/).optional()
+  viewport: z.string().regex(/^\d{2,5}x\d{2,5}$/).optional(),
+  /** The device's IANA zone (Nous app `tz=`), so Nous reads the message's local time (operator 1/12: «Καλησπέρα» at midnight). */
+  timeZone: z.string().regex(/^[A-Za-z0-9_+/-]{1,64}$/).refine(isValidTimeZone).optional()
 }).strict();
 export type NousClientContext = z.infer<typeof nousClientContextSchema>;
 export type NousClientApp = NousClientContext["app"];
 
-/** `app=NOUS_ANDROID; v=0.2.10; os=ANDROID; form=PHONE; view=requests; vp=412x915`: bad keys and values are dropped, never an error. */
+/** `app=NOUS_ANDROID; v=0.2.10; os=ANDROID; form=PHONE; view=requests; vp=412x915; tz=Asia/Bangkok`: bad keys and values are dropped, never an error. */
 export function parseNousClientHeader(header: string | null | undefined): Partial<NousClientContext> {
   if (!header || header.length > 300) return {};
-  const keys: Record<string, keyof NousClientContext> = { app: "app", v: "version", os: "os", form: "form", view: "view", vp: "viewport" };
+  const keys: Record<string, keyof NousClientContext> = { app: "app", v: "version", os: "os", form: "form", view: "view", vp: "viewport", tz: "timeZone" };
   const out: Partial<NousClientContext> = {};
   for (const part of header.split(";")) {
     const [rawKey, ...rest] = part.split("=");
@@ -39,7 +42,7 @@ export function parseNousClientHeader(header: string | null | undefined): Partia
 
 /** The header a client sends for `context` (the web app, and the patch note for the Android apps). */
 export function formatNousClientHeader(context: Partial<NousClientContext>): string {
-  const pairs: Array<[string, string | undefined]> = [["app", context.app], ["v", context.version], ["os", context.os], ["form", context.form], ["view", context.view], ["vp", context.viewport]];
+  const pairs: Array<[string, string | undefined]> = [["app", context.app], ["v", context.version], ["os", context.os], ["form", context.form], ["view", context.view], ["vp", context.viewport], ["tz", context.timeZone]];
   return pairs.filter(([, value]) => value).map(([key, value]) => `${key}=${value}`).join("; ");
 }
 
@@ -77,7 +80,7 @@ export function nousClientContext(input: { via?: "TELEGRAM" | "LIVE"; appClaim?:
   const os = seen.os ?? header.os ?? (app === "NOUS_ANDROID" || app === "SPACEAPP_ANDROID" ? "ANDROID" : app.startsWith("DESKTOP_") ? DESKTOP_APP_OS[app] : undefined);
   const form = header.form ?? seen.form ?? (app.startsWith("DESKTOP_") ? "DESKTOP" : undefined);
   return { app, ...(form ? { form } : {}), ...(os ? { os } : {}),
-    ...(header.version ? { version: header.version } : {}), ...(header.view ? { view: header.view } : {}), ...(header.viewport ? { viewport: header.viewport } : {}) };
+    ...(header.version ? { version: header.version } : {}), ...(header.view ? { view: header.view } : {}), ...(header.viewport ? { viewport: header.viewport } : {}), ...(header.timeZone ? { timeZone: header.timeZone } : {}) };
 }
 
 const APP_NAMES: Record<NousClientApp, string> = {

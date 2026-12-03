@@ -1,7 +1,7 @@
 import { execFile } from "../safe-child-process.js";
 import { createHash, randomBytes } from "node:crypto";
-import { access, chown, link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { access, chown, copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { CellRef, CellTurnRequest } from "./cell-driver.js";
@@ -13,9 +13,10 @@ import { CELL_NET, cellId, cellJailerArgs, type CellHostPort } from "./firecrack
 // filesystem so a hard link shares one inode). Snapshots go cold to a plain directory (pve-az vmcold); no bucket is bought.
 // Step 7 network: a cell's netns holds only tap0 (CELL_NET) and the listening socket of its own space-cell-proxy; nothing routes. The
 // proxy connects out from the host's netns as the cell's uid, where cellEgressRuleset() is the only way out (runner start applies it).
-// shortcut: no per-cell connection or new-domain limits yet (plan §6.4); add them before the beta opens.
 
 export const AGENT_VSOCK_PORT = 5252;
+/** A browser cell's Chrome DevTools: space-vm-agent --forward 5254=127.0.0.1:9222 (K6 §2.2). */
+export const CDP_VSOCK_PORT = 5254;
 const exec = promisify(execFile);
 export type Run = (cmd: string, args: string[]) => Promise<void>;
 export const defaultRun: Run = async (cmd, args) => void (await exec(cmd, args, { env: childProcessEnv() }));
@@ -72,6 +73,9 @@ export interface CellHostOptions {
   hubSubnets?: string[];
   /** The cell's egress rate in bytes a second, both directions together (space-cell-proxy --rate); unset = no limit. */
   egressBytesPerSecond?: number;
+  /** Open connections per cell and distinct hosts per rolling hour (space-cell-proxy --max-conns, --new-hosts-per-hour); unset = no limit. */
+  egressMaxConnections?: number;
+  egressNewHostsPerHour?: number;
   run?: Run;
   readyTimeoutMs?: number;
   /** cell-runner.ts cellProof with the runner's token: the hub takes a turn's MCP calls only with the proof of the turn's cell. */
@@ -142,30 +146,47 @@ export function createCellHost(options: CellHostOptions): CellHostPort {
 
   const relays = createCellRelays({ proof: options.proof ?? (() => { throw new Error("This cell host has no runner proof for turns."); }) });
 
-  async function agent<T = object>(cell: CellRef, request: object, signal?: AbortSignal): Promise<{ ok: boolean; error?: string } & Partial<T>> {
+  /** A stream to a guest vsock port through Firecracker's vsock proxy (CONNECT <port>, then OK); it comes back paused, with bytes past the OK line unshifted. */
+  function vsock(tenantId: string, port: number, signal?: AbortSignal): Promise<Socket> {
     signal?.throwIfAborted();
-    const socket = connect(join(jailRoot(cellId(cell.tenantId)), "v.sock"));
+    const socket = connect(join(jailRoot(cellId(tenantId)), "v.sock"));
+    return new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => (socket.destroy(), reject(signal.reason)), { once: true });
+      let buffer = "";
+      const fail = (error: Error) => (socket.destroy(), reject(error));
+      socket.on("error", fail);
+      socket.on("close", () => reject(new Error("vsock closed without an answer"))); // the proxy hangs up while the guest side is not listening yet
+      const onData = (chunk: Buffer) => {
+        buffer += chunk.toString("latin1");
+        const end = buffer.indexOf("\n");
+        if (end < 0) return;
+        socket.off("data", onData).pause();
+        if (!buffer.startsWith("OK")) return fail(new Error(`vsock connect refused: ${buffer.slice(0, end)}`));
+        if (end + 1 < buffer.length) socket.unshift(Buffer.from(buffer.slice(end + 1), "latin1"));
+        socket.removeAllListeners("close").removeAllListeners("error");
+        resolve(socket);
+      };
+      socket.on("data", onData);
+      socket.on("connect", () => socket.write(`CONNECT ${port}\n`));
+    });
+  }
+
+  async function agent<T = object>(cell: CellRef, request: object, signal?: AbortSignal): Promise<{ ok: boolean; error?: string } & Partial<T>> {
+    const socket = await vsock(cell.tenantId, AGENT_VSOCK_PORT, signal);
     return new Promise((resolve, reject) => {
       // Closing the vsock stream is the cancel: the guest agent kills the exec's process group when its caller hangs up.
       signal?.addEventListener("abort", () => (socket.destroy(), reject(signal.reason)), { once: true });
-      let buffer = "", connected = false;
+      let buffer = "";
       socket.on("error", reject);
-      socket.on("close", () => reject(new Error("vsock closed without an answer"))); // the proxy hangs up while the guest agent is not listening yet
+      socket.on("close", () => reject(new Error("vsock closed without an answer")));
       socket.on("data", (chunk) => {
         buffer += chunk;
         const end = buffer.indexOf("\n");
         if (end < 0) return;
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
-        if (!connected) {
-          if (!line.startsWith("OK")) return reject(new Error(`vsock connect refused: ${line}`));
-          connected = true;
-          return void socket.write(`${JSON.stringify(request)}\n`);
-        }
         socket.end();
-        resolve(JSON.parse(line));
+        resolve(JSON.parse(buffer.slice(0, end)));
       });
-      socket.on("connect", () => socket.write(`CONNECT ${AGENT_VSOCK_PORT}\n`));
+      socket.resume().write(`${JSON.stringify(request)}\n`);
     });
   }
 
@@ -212,7 +233,9 @@ export function createCellHost(options: CellHostOptions): CellHostPort {
       // Binds in the cell's netns, then returns after forking the proxy, which runs as the cell's uid.
       await run("python3", ["-I", proxyPath, "--netns", netns(id), "--listen", `${CELL_NET.hostIp}:${CELL_NET.proxyPort}`, "--uid", String(uid),
         "--pidfile", join(jailBase(id), "proxy.pid"), "--log", join(dir, "egress.log"), ...(options.hubSubnets ?? []).flatMap((net) => ["--deny", net]),
-        ...(options.egressBytesPerSecond ? ["--rate", String(Math.floor(options.egressBytesPerSecond))] : [])]);
+        ...(options.egressBytesPerSecond ? ["--rate", String(Math.floor(options.egressBytesPerSecond))] : []),
+        ...(options.egressMaxConnections ? ["--max-conns", String(Math.floor(options.egressMaxConnections))] : []),
+        ...(options.egressNewHostsPerHour ? ["--new-hosts-per-hour", String(Math.floor(options.egressNewHostsPerHour))] : [])]);
       await run(jailerPath, cellJailerArgs(cell, { uid, netnsPath: `/var/run/netns/${netns(id)}`, chrootBaseDir: options.chrootBase, firecrackerPath }));
       const socket = join(root, "run", "firecracker.socket");
       for (let i = 0; ; i++) {
@@ -244,6 +267,8 @@ export function createCellHost(options: CellHostOptions): CellHostPort {
       if (!reply.ok) throw new Error(`set-time failed: ${reply.error}`);
     },
 
+    cdp: (tenantId) => vsock(tenantId, CDP_VSOCK_PORT),
+
     async turn(cell, request, signal) {
       if (!options.proof) throw new Error("This cell host has no runner proof for turns.");
       const id = cellId(cell.tenantId), handle = `relay-${randomBytes(24).toString("base64url")}`;
@@ -263,6 +288,8 @@ export function createCellHost(options: CellHostOptions): CellHostPort {
       const id = cellId(cell.tenantId), dir = cellDir(id), cold = join(options.coldDir, id);
       await mkdir(cold, { recursive: true });
       for (const file of ["snap.mem", "snap.vmstate", "user.ext4"]) await sparseCopy(join(dir, file), join(cold, file));
+      // The egress record (the user's own, threat model A3) travels with the cell instead of going with the host's copy.
+      for (const file of (await readdir(dir)).filter((name) => name.startsWith("egress.log"))) await copyFile(join(dir, file), join(cold, file));
       // REV1128-009: a cold cell may wake on another host and destroy reaches only that one, so this host keeps nothing of it (uid, egress logs).
       await rm(dir, { recursive: true, force: true });
       await freeUid(id);
@@ -274,6 +301,7 @@ export function createCellHost(options: CellHostOptions): CellHostPort {
       const dir = cellDir(cellId(cell.tenantId)), cold = join(options.coldDir, objectKey);
       await mkdir(dir, { recursive: true });
       for (const file of ["snap.mem", "snap.vmstate", "user.ext4"]) await sparseCopy(join(cold, file), join(dir, file));
+      for (const file of (await readdir(cold)).filter((name) => name.startsWith("egress.log"))) await copyFile(join(cold, file), join(dir, file));
       await rm(cold, { recursive: true, force: true });
     },
 

@@ -94,6 +94,8 @@ export interface CliVpnInspectionResult {
   removedProfiles: CliVpnProfileId[];
   profiles: Record<CliVpnProfileId, CliVpnConnection>;
   runtimes: CliVpnRuntimeInspection[];
+  /** When the broker answered (inspectRuntimes sets it): a cached or last settled answer keeps its own time. */
+  checkedAt?: string;
 }
 
 export interface CliVpnGlobalRouteResult {
@@ -125,7 +127,10 @@ export interface CliVpnBroker {
   ): Promise<CliVpnGlobalRouteResult>;
   inspectRuntimes(runtimes: Array<{ runtimeId: CliVpnManagedRuntimeId; pids: number[] }>): Promise<CliVpnInspectionResult>;
   /** Short-lived shared inspection for status displays only (never for isolation gates). */
-  inspectRuntimesCached?(runtimes: Array<{ runtimeId: CliVpnManagedRuntimeId; pids: number[] }>): Promise<CliVpnInspectionResult>;
+  inspectRuntimesCached?(
+    runtimes: Array<{ runtimeId: CliVpnManagedRuntimeId; pids: number[] }>,
+    options?: { lastSettled?: boolean }
+  ): Promise<CliVpnInspectionResult>;
   setRuntime(runtimeId: CliVpnManagedRuntimeId, enabled: boolean, pids: number[]): Promise<CliVpnRouteResult>;
   /** Re-measures this server's and every configured VPN's exit IP and reconnects a VPN that stopped answering (app.ts schedules it). */
   refreshEgress?(): Promise<void>;
@@ -218,13 +223,18 @@ export const CLI_VPN_INSPECTION_CACHE_MS = 15_000;
  * broker lock, up to 30 s behind a CLI launch (34 of 892 calls took 87% of the broker time, 2026-11-21). Older than this, callers wait.
  */
 export const CLI_VPN_INSPECTION_STALE_MS = 60_000;
+/** A `lastSettled` read waits this long for the broker before it answers from the last settled inspection; the web gives up at 8 s. */
+export const CLI_VPN_STATUS_WAIT_MS = 2_000;
 
 export class CliVpnBrokerClient {
   private readonly inspections: StaleWhileRevalidateCache<CliVpnInspectionResult>;
+  // Last broker answer per runtime set whatever its pids, since the last mutation: a session start or stop changes the pid key.
+  private readonly settled = new Map<string, { result: CliVpnInspectionResult; atMs: number }>();
+  private generation = 0;
 
   constructor(
     private readonly execute: CliVpnBrokerExecutor = executeBroker,
-    now: () => number = Date.now
+    private readonly now: () => number = Date.now
   ) {
     // 64 keys: one per polled runtime/pid set; an evicted set is inspected again on its next read.
     this.inspections = createStaleWhileRevalidateCache({
@@ -233,7 +243,8 @@ export class CliVpnBrokerClient {
   }
 
   private async run(action: string, args: string[] = [], stdin = ""): Promise<unknown> {
-    if (!readOnlyBrokerActions.has(action)) this.invalidateInspections();
+    // refresh-egress changes no route and holds the broker for minutes (30/11 12:45: a status read waited 10 s): displays keep the last settled answer.
+    if (!readOnlyBrokerActions.has(action)) this.invalidateInspections(action !== "refresh-egress");
     const output = await this.execute(brokerCommand, ["-n", brokerExecutable, action, ...args], stdin);
     const parsed = safeJson(output);
     if (parsed === null) throw new CliVpnError("BROKER_FAILED", "The CLI VPN broker returned invalid output.", 502);
@@ -290,11 +301,12 @@ export class CliVpnBrokerClient {
       runtimeId: cliVpnManagedRuntimeIdSchema.parse(runtime.runtimeId),
       pids: runtime.pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0).slice(0, 10_000)
     }));
-    return brokerInspectionResultSchema.parse(await this.run(
+    const inspection = brokerInspectionResultSchema.parse(await this.run(
       "egress-status",
       [],
       JSON.stringify({ runtimes: payload })
     ));
+    return { ...inspection, checkedAt: new Date(this.now()).toISOString() };
   }
 
   /**
@@ -303,16 +315,45 @@ export class CliVpnBrokerClient {
    * while one refresh runs. Only for status displays: isolation checks that
    * gate a launch must call inspectRuntimes directly. Every mutating broker
    * action drops the cache, also before it runs; failures are never kept.
+   * `lastSettled` (GET status routes only): when the broker has not answered within CLI_VPN_STATUS_WAIT_MS or failed, answer
+   * from the last settled inspection of the same runtimes, also for other pids, if younger than CLI_VPN_INSPECTION_STALE_MS.
    */
   inspectRuntimesCached(
-    runtimes: Array<{ runtimeId: CliVpnManagedRuntimeId; pids: number[] }>
+    runtimes: Array<{ runtimeId: CliVpnManagedRuntimeId; pids: number[] }>,
+    options: { lastSettled?: boolean } = {}
   ): Promise<CliVpnInspectionResult> {
     const key = JSON.stringify(runtimes.map((runtime) => [runtime.runtimeId, [...runtime.pids].sort((a, b) => a - b)]));
-    return this.inspections.get(key, () => this.inspectRuntimes(runtimes));
+    const runtimesKey = JSON.stringify(runtimes.map((runtime) => runtime.runtimeId));
+    const loading = this.inspections.get(key, async () => {
+      const generation = this.generation;
+      const result = await this.inspectRuntimes(runtimes);
+      if (generation === this.generation) this.settled.set(runtimesKey, { result, atMs: this.now() });
+      return result;
+    });
+    if (!options.lastSettled) return loading;
+    // 30/11 08:37: a pane closed while refresh-egress held the broker lock; the new pid set had no cached answer and
+    // routing-status waited 30 s, then 18 s.
+    const lastSettled = () => {
+      const last = this.settled.get(runtimesKey);
+      return last && this.now() - last.atMs < CLI_VPN_INSPECTION_STALE_MS ? last.result : undefined;
+    };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const last = lastSettled();
+        if (last) resolve(last);
+      }, CLI_VPN_STATUS_WAIT_MS);
+      void loading.then(resolve, (error: unknown) => {
+        const last = lastSettled();
+        if (last) resolve(last);
+        else reject(error);
+      }).finally(() => clearTimeout(timer));
+    });
   }
 
-  invalidateInspections(): void {
+  invalidateInspections(dropSettled = true): void {
     // Also detaches a refresh in flight: a result read before the mutation is never stored.
+    this.generation += 1;
+    if (dropSettled) this.settled.clear();
     this.inspections.invalidate();
   }
 

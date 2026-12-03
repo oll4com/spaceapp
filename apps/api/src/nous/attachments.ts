@@ -1,11 +1,13 @@
-import { chmod, copyFile, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { NOUS_ATTACHMENTS_MARKER, type NousAttachment, type NousAttachmentKind } from "@space/contracts";
-import type { NousAttachmentMeta, NousAttachmentRecord, NousAttachmentRepository } from "@space/db";
+import type { NousAttachmentMeta, NousAttachmentRecord, NousAttachmentRepository, NousMediaQuery, NousMediaRecord } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
 import { safeCliFilename, safeStorageSegment } from "../artifact-storage.js";
 import { classifyAttachment, readAttachment } from "../attachment-readers.js";
+import { imageDimensions } from "../design/images.js";
 import { FilesystemError } from "../filesystem-error.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { execFile } from "../safe-child-process.js";
@@ -62,9 +64,24 @@ export const NOUS_ATTACHMENT_TOOLS: NousToolDefinition[] = [
   }
 ];
 
+/** A photo in the Media library (plan clipboard:JES79C3K6kk7): sent by the operator, made by an agent, or saved from the app's editor. */
+export type NousMediaItem = NousAttachment & { origin: "SENT" | "AGENT" | "EDITED"; parentId: string | null };
+/** One page of the Media grid; the next page comes with `before=<next>`. */
+export const NOUS_MEDIA_PAGE = 60;
+
 export interface NousAttachments {
-  /** Stores staged uploads for the owner; rejects the whole batch when one file is not acceptable. */
-  store(owner: string, uploads: StagedFile[]): Promise<NousAttachment[]>;
+  /** Stores staged uploads for the owner; rejects the whole batch when one file is not acceptable. `media.parentId` keeps one image as an editor version of that photo. */
+  store(owner: string, uploads: StagedFile[], media?: { parentId: string }): Promise<NousAttachment[]>;
+  /** Stores a generated/edited image buffer for the owner (kept in Media, made from `parentId`) and returns its record plus a JPEG preview for Nous. */
+  storeImage(owner: string, input: { filename: string; mimeType: "image/png" | "image/jpeg" | "image/webp"; bytes: Buffer; parentId?: string }): Promise<{ attachment: NousAttachment; preview: NousAttachmentImage }>;
+  /** The owner's Media library, newest first. */
+  media(owner: string, query: Omit<NousMediaQuery, "limit" | "id">): Promise<{ items: NousMediaItem[]; next: string | null }>;
+  /** One library photo and the photo it was made from. */
+  mediaItem(owner: string, id: string): Promise<{ item: NousMediaItem; parent: NousMediaItem | null }>;
+  /** A new unsent copy of a library photo, to send it to an agent again (a file belongs to one message). */
+  copy(owner: string, id: string): Promise<NousAttachment>;
+  /** Deletes a library photo and its file, also from the message it was sent with. */
+  remove(owner: string, id: string): Promise<void>;
   /** The owner's unsent files, checked, and the block the operator's message carries for the turn. */
   prepare(owner: string, ids: string[]): Promise<{ attachments: NousAttachment[]; block: string }>;
   link(owner: string, messageId: string, ids: string[]): Promise<void>;
@@ -98,7 +115,7 @@ export function createNousAttachments(deps: {
   const ffmpeg = deps.ffmpegPath ?? "/usr/bin/ffmpeg";
   const ownerDir = (owner: string) => join(deps.root, "nous-uploads", safeStorageSegment(owner));
   const viewPath = (record: NousAttachmentRecord) => join(ownerDir(record.ownerUserId), ".views", `${safeStorageSegment(record.id)}.jpg`);
-  const hidden = new Set(["ownerUserId", "sha256", "storagePath", "meta"]);
+  const hidden = new Set(["ownerUserId", "sha256", "storagePath", "meta", "messageKind"]);
   const shown = (record: NousAttachmentRecord) => Object.fromEntries(Object.entries(record).filter(([key]) => !hidden.has(key))) as NousAttachment;
 
   async function probe(path: string): Promise<{ width: number | null; height: number | null; durationSeconds: number | null } | null> {
@@ -132,6 +149,14 @@ export function createNousAttachments(deps: {
     return { kind: "FILE", mimeType: declared || "application/octet-stream" };
   }
 
+  const itemOf = (record: NousMediaRecord): NousMediaItem => ({ ...shown(record),
+    origin: record.meta.origin ?? (record.messageKind === "OPERATOR" ? "SENT" : "AGENT"), parentId: record.meta.parentId ?? null });
+  /** The owner's image, or not found. */
+  async function image(owner: string, id: string) {
+    const record = await deps.repository.get(owner, id);
+    if (!record || record.kind !== "IMAGE") throw new SpaceNotFoundError(`Photo ${id} was not found.`);
+    return record;
+  }
   async function removeFiles(records: NousAttachmentRecord[]) {
     for (const record of records) {
       await rm(record.storagePath, { force: true }).catch(() => undefined);
@@ -148,8 +173,28 @@ export function createNousAttachments(deps: {
     // A video's still is taken at one second (or halfway through a shorter one); an image's longer edge is scaled to at most 1,568 px.
     const at = String(Math.min(1, (record.durationSeconds ?? 0) / 2));
     const input = record.kind === "VIDEO" ? ["-ss", at, "-i", record.storagePath, "-frames:v", "1"] : ["-i", record.storagePath, "-frames:v", "1"];
-    await execFileAsync(ffmpeg, ["-v", "error", "-nostdin", "-y", ...input, "-vf", scale, "-q:v", "3", target], { timeout: 30_000 });
+    try {
+      await execFileAsync(ffmpeg, ["-v", "error", "-nostdin", "-y", ...input, "-vf", scale, "-q:v", "3", target], { timeout: 30_000 });
+    } catch (error) {
+      // A Nous Cloud box's core has no ffmpeg (29/11: photos showed grey and box Nous could not see them), so an image is scaled with Skia.
+      if (record.kind !== "IMAGE") throw error;
+      await writeFile(target, await skiaView(record.storagePath).catch(() => { throw error; }));
+    }
     return target;
+  }
+
+  /** An image's view without ffmpeg: longer edge at most 1,568 px, on white (a PNG's transparency), as JPEG. */
+  async function skiaView(source: string): Promise<Buffer> {
+    // shortcut: @napi-rs/canvas comes as pdfjs-dist's optional dependency; declare it in apps/api if pdfjs-dist ever drops it.
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const image = await loadImage(await readFile(source));
+    const scale = Math.min(1, VIEW_EDGE / Math.max(image.width, image.height));
+    const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.encode("jpeg", 85);
   }
 
   function line(record: NousAttachmentRecord, index: number): string {
@@ -208,9 +253,11 @@ export function createNousAttachments(deps: {
     tools,
     handles: (tool) => tools.some((definition) => definition.name === tool),
 
-    async store(owner, uploads) {
+    async store(owner, uploads, media) {
+      const parentId = media ? (await image(owner, media.parentId)).meta.sourceId ?? media.parentId : null;
       const planned = uploads.map((upload) => {
         const { kind, mimeType } = classify(upload);
+        if (media && (kind !== "IMAGE" || uploads.length !== 1)) throw new FilesystemError("Save one photo (PNG, JPEG or WebP) as a version.", 422, "UNSUPPORTED_MEDIA_TYPE");
         if (upload.byteSize > NOUS_ATTACHMENT_LIMITS[kind]) {
           throw new FilesystemError(`${upload.filename} is ${(upload.byteSize / MB).toFixed(1)} MB; ${kind.toLowerCase()} files can be at most ${NOUS_ATTACHMENT_LIMITS[kind] / MB} MB.`, 413, "UPLOAD_TOO_LARGE");
         }
@@ -224,12 +271,14 @@ export function createNousAttachments(deps: {
         const path = join(ownerDir(owner), day, `${safeStorageSegment(id)}-${filename}`);
         await mkdir(dirname(path), { recursive: true, mode: 0o750 });
         await withPersistedUpload(deps.root, upload, path, async () => undefined, 0o640);
-        const meta: NousAttachmentMeta = {};
+        const meta: NousAttachmentMeta = parentId ? { origin: "EDITED", parentId } : {};
         try {
           if (kind === "IMAGE" || kind === "VIDEO") {
             const probed = await probe(path);
             if (kind === "VIDEO" && !probed) throw new FilesystemError(`${upload.filename} is not a video Nous can open (MP4, MOV or WebM).`, 422, "UNSUPPORTED_MEDIA_TYPE");
-            Object.assign(meta, probed ?? {});
+            // Boxes have no ffprobe; read PNG/JPEG/WebP header dimensions directly so image orientation is preserved.
+            const dims = probed ?? (kind === "IMAGE" ? imageDimensions(await readFile(path)) : null);
+            Object.assign(meta, dims ?? {});
           }
           if (kind === "DOCUMENT") {
             const read = await readAttachment({ artifactId: id, sourcePath: path, filename: upload.filename, mimeType, byteSize: upload.byteSize, sha256: upload.sha256 },
@@ -246,6 +295,32 @@ export function createNousAttachments(deps: {
         }
       }
       return stored;
+    },
+
+    async storeImage(owner, input) {
+      if (input.bytes.length > NOUS_ATTACHMENT_LIMITS.IMAGE) {
+        throw new FilesystemError(`${input.filename} exceeds the ${NOUS_ATTACHMENT_LIMITS.IMAGE / MB} MB image limit.`, 413, "UPLOAD_TOO_LARGE");
+      }
+      const id = deps.repository.newId();
+      const day = new Date(now()).toISOString().slice(0, 10);
+      const filename = safeCliFilename(input.filename).slice(0, 160) || "edited.png";
+      const path = join(ownerDir(owner), day, `${safeStorageSegment(id)}-${filename}`);
+      await mkdir(dirname(path), { recursive: true, mode: 0o750 });
+      await writeFile(path, input.bytes, { mode: 0o640 });
+      try {
+        const dims = imageDimensions(input.bytes) ?? await probe(path);
+        const parent = input.parentId ? await deps.repository.get(owner, input.parentId) : null;
+        const meta: NousAttachmentMeta = { ...(dims ? { width: dims.width, height: dims.height } : {}), origin: "AGENT",
+          ...(parent ? { parentId: parent.meta.sourceId ?? parent.id } : {}) };
+        const sha256 = createHash("sha256").update(input.bytes).digest("hex");
+        const record = await deps.repository.add({ id, ownerUserId: owner, kind: "IMAGE", filename: input.filename.slice(0, 200),
+          mimeType: input.mimeType, byteSize: input.bytes.length, sha256, storagePath: path, meta });
+        const previewPath = await viewImage(record);
+        return { attachment: shown(record), preview: { data: (await readFile(previewPath)).toString("base64"), mimeType: "image/jpeg" } };
+      } catch (error) {
+        await rm(path, { force: true }).catch(() => undefined);
+        throw error;
+      }
     },
 
     async prepare(owner, ids) {
@@ -289,6 +364,41 @@ export function createNousAttachments(deps: {
       const text = record.kind === "DOCUMENT" ? await textOf(record) : null;
       if (text === null) throw new FilesystemError(`${record.filename} has no text to preview; download it instead.`, 415, "PREVIEW_UNAVAILABLE");
       return { attachment: shown(record), text: text.slice(0, PREVIEW_CHARS), truncated: text.length > PREVIEW_CHARS };
+    },
+
+    async media(owner, query) {
+      const records = await deps.repository.listMedia(owner, { ...query, limit: NOUS_MEDIA_PAGE });
+      return { items: records.map(itemOf), next: records.length === NOUS_MEDIA_PAGE ? records.at(-1)!.id : null };
+    },
+
+    async mediaItem(owner, id) {
+      const [record] = await deps.repository.listMedia(owner, { id, limit: 1 });
+      if (!record) throw new SpaceNotFoundError(`Photo ${id} was not found.`);
+      const [parent] = record.meta.parentId ? await deps.repository.listMedia(owner, { id: record.meta.parentId, limit: 1 }) : [];
+      return { item: itemOf(record), parent: parent ? itemOf(parent) : null };
+    },
+
+    async copy(owner, id) {
+      const record = await image(owner, id);
+      const copyId = deps.repository.newId();
+      const path = join(ownerDir(owner), new Date(now()).toISOString().slice(0, 10), `${safeStorageSegment(copyId)}-${safeCliFilename(record.filename).slice(0, 160) || "photo"}`);
+      await mkdir(dirname(path), { recursive: true, mode: 0o750 });
+      await copyFile(record.storagePath, path);
+      try {
+        const copied = await deps.repository.add({ id: copyId, ownerUserId: owner, kind: "IMAGE", filename: record.filename, mimeType: record.mimeType,
+          byteSize: record.byteSize, sha256: record.sha256, storagePath: path,
+          meta: { width: record.width, height: record.height, sourceId: record.meta.sourceId ?? record.id } });
+        return shown(copied);
+      } catch (error) {
+        await rm(path, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    },
+
+    async remove(owner, id) {
+      await image(owner, id);
+      const removed = await deps.repository.remove(owner, id);
+      if (removed) await removeFiles([removed]);
     },
 
     async removeUnsent(owner, id) {

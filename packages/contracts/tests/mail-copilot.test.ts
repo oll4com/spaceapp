@@ -45,8 +45,9 @@ describe("Mail Copilot contracts", () => {
     expect(userSettingsSchema.parse({ mailCopilot: { runtimeId: "cli:codex" } }).mailCopilot).toEqual({ runtimeId: "cli:codex", accountProfileId: null, askOnLaunch: false });
   });
 
-  it("treats gmail.modify as reading and organizing mail; composing stays its own grant", () => {
-    expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.modify"])).toEqual(["MAIL_READ", "MAIL_ORGANIZE"]);
+  it("treats gmail.modify as reading, composing and organizing mail; Microsoft's Mail.ReadWrite does not send", () => {
+    expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.modify"])).toEqual(["MAIL_READ", "MAIL_COMPOSE", "MAIL_ORGANIZE"]);
+    expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.compose"])).toEqual(["MAIL_COMPOSE"]);
     expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.compose"])).toEqual(["MAIL_READ", "MAIL_COMPOSE", "MAIL_ORGANIZE"]);
     expect(connectorCapabilities("GOOGLE", ["https://www.googleapis.com/auth/gmail.readonly"])).toEqual(["MAIL_READ"]);
     expect(connectorCapabilities("MICROSOFT", ["Mail.ReadWrite"])).toEqual(["MAIL_READ", "MAIL_ORGANIZE"]);
@@ -97,5 +98,18 @@ describe("mail copilot rules and sync contracts", () => {
     expect(mailRuleProposalSchema.parse({ name: "Archive invoices", condition: { domain: "acme.com" }, action: { type: "ARCHIVE" } })).toMatchObject({ confidence: 0.7, evidence: [], condition: { domain: "acme.com" } });
     expect(() => mailRuleProposalSchema.parse({ name: "Empty", condition: {}, action: { type: "ARCHIVE" } })).toThrow(/at least one condition/);
     expect(instanceBackgroundJobs).toContain("mail-copilot-sync");
+  });
+});
+
+// Code scanning 737/801/802: a remote From or Subject header of tabs or "<" stays linear.
+describe("Mail headers with long runs stay fast (ReDoS)", () => {
+  it("reads sender and reply prefix in linear time", async () => {
+    const { mailSubjectKey } = await import("../src/index.js");
+    const started = performance.now();
+    expect(mailRuleMatches({ fromAddress: "a@b.c" }, { from: "<".repeat(100_000), subject: "", snippet: "", labels: [] } as never)).toBe(false);
+    mailSubjectKey(`re${"\t".repeat(100_000)}x`);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(mailRuleMatches({ fromAddress: "a@b.c" }, { from: "Ann <A@b.c>", subject: "", snippet: "", labels: [] } as never)).toBe(true);
+    expect(mailSubjectKey("RE [2]: Fwd: hello")).toBe(mailSubjectKey("hello"));
   });
 });

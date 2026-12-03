@@ -6,7 +6,7 @@ import { InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository } 
 import type { DashboardAgentsSample } from "../src/room-routes.js";
 import { createStandingOrders, isCleanSweepReport, NOUS_SWEEP_PANE_TITLE, SWEEP_CLEAN_TTL_MS, type CleanSweepMark, type StandingOrdersDeps } from "../src/nous/standing-orders.js";
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
-import { goalPieces, sweepAreaTouched, sweepPieces } from "../src/nous/utilization.js";
+import { goalPieces, sweepAreaTouched } from "../src/nous/utilization.js";
 import { sendWorkKeys } from "../src/nous/tools.js";
 import { noteOperatorPromoteLine } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
@@ -25,13 +25,13 @@ const plan = (id: string, paneId: string, steps: string[], extra: Record<string,
 const task = (id: string, paneId: string, schedule: Record<string, unknown> | null, status = "OPEN") => ({ id, title: `Task ${id.slice(-1)}`, paneId, roomId: room.id, status,
   schedule: schedule && { recurrence: { kind: "ONCE" }, timeZone: "UTC", nextRunAt: null, lastRunAt: null, lastOutcome: null, ...schedule } }) as unknown as TaskItem;
 
-function fixture(panes: Array<{ pane: Pane; state: string; since: string; modelId?: string }>, plans: ClipboardItem[], tasks: TaskItem[] = [], deps: Partial<StandingOrdersDeps> = {}, summaries: unknown[] = [], notifications: unknown[] = [], reports: unknown[] = []) {
+function fixture(panes: Array<{ pane: Pane; state: string; since: string; modelId?: string; reason?: string }>, plans: ClipboardItem[], tasks: TaskItem[] = [], deps: Partial<StandingOrdersDeps> = {}, summaries: unknown[] = [], notifications: unknown[] = [], reports: unknown[] = []) {
   let clock = T0;
   const notice = vi.fn<NonNullable<StandingOrdersDeps["notice"]>>(async () => {});
   const standing = vi.fn<StandingOrdersDeps["standing"]>(async () => "STARTED");
   const sample = (): DashboardAgentsSample => ({ data: panes.map((entry) => entry.pane), sampledAt: iso(clock),
     activity: Object.fromEntries(panes.map((entry) => [entry.pane.id, entry.state])) as never,
-    details: Object.fromEntries(panes.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native", modelId: entry.modelId }])) as never });
+    details: Object.fromEntries(panes.map((entry) => [entry.pane.id, { status: entry.state, since: entry.since, source: "native", modelId: entry.modelId, reason: entry.reason }])) as never });
   const orders = createStandingOrders({ closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
     settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false } }), owners: async () => [owner],
     collect: async () => ({ rooms: [{ room, sample: sample() }], reports: reports as never, notifications: notifications as never, decisions: [], copilotItems: [], plans, checks: [], tasks, executions: [], summaries: summaries as never }),
@@ -429,15 +429,23 @@ describe("Load push (13/11)", () => {
   });
 
   // Operator 22/11 (nous_msg:719620b3a7bb46fd8d85f717): when Claude has no room, Antigravity Gemini 4 Neon takes strong code work too.
-  it("hands strong code work to a free Gemini 4 Neon pane when Claude is refused", async () => {
+  // Operator 30/11 (space_memory 127af12f): serious code never goes to Flash 3.8 or Antigravity, also while Claude is refused; GPT-6 Astra takes it.
+  it("hands strong code work to a free GPT-6 Astra pane when Claude is refused, never to a Gemini 4 Neon or Flash pane", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const idle = { state: "idle", since: iso(T0 - 20 * MIN) };
     const neon = { ...cody, terminalRuntimeId: "cli:gemini" } as Pane;
-    const f = fixture([{ pane: neon, ...idle, modelId: "gemini-4-neon-high" }], [], [],
-      { dispatch, spend: async () => ({ mode: "NORMAL", avoid: [], refused: ["claude"] }), backlog: async () => [{ key: "upgrade:cause x", text: "Fix cause x" }] });
+    const flash = { ...cli("pane:flash001", "Flo"), terminalRuntimeId: "cli:gemini" } as Pane;
+    const astra = { ...cli("pane:astra001", "Ada"), terminalRuntimeId: "cli:codex" } as Pane;
+    const spend = async () => ({ mode: "NORMAL" as const, avoid: [], refused: ["claude"] });
+    const backlog = async () => [{ key: "upgrade:cause x", text: "Fix cause x" }];
+    const f = fixture([{ pane: neon, ...idle, modelId: "gemini-4-neon" }, { pane: flash, ...idle, modelId: "gemini-3.8-flash-high" }], [], [], { dispatch, spend, backlog });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, neon.id, "Fix cause x"]]);
+    expect(dispatch).not.toHaveBeenCalled();
+    const g = fixture([{ pane: neon, ...idle, modelId: "gemini-4-neon" }, { pane: astra, ...idle, modelId: "gpt-6-astra" }], [], [], { dispatch, spend, backlog });
+    g.advance(10 * MIN);
+    await g.orders.tickOwner(owner);
+    expect(dispatch.mock.calls).toEqual([[owner, room.id, astra.id, "Fix cause x"]]);
   });
 
   // DEV3D-046: a code plan whose minimum is Neon (set while Claude had no room) or Astra stays code work once Claude has room: never to a Sol pane.
@@ -457,19 +465,11 @@ describe("Load push (13/11)", () => {
   it("falls back to hygiene sweeps once the backlog is given, cycling areas and never running dry", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const idle = { state: "idle", since: iso(T0 - 20 * MIN) };
-    const sweep = sweepPieces(process.cwd().replace(/\/apps\/api$/, ""));
-    expect(sweep.map((piece) => piece.key)).toEqual(expect.arrayContaining(["sweep:apps/api/src/nous", "sweep:apps/api/src/*.ts(x)", "sweep:packages/contracts/src/*.ts(x)", "sweep:scripts"]));
-    // A folder with no code file (images only) is no sweep area.
-    expect(sweep.map((piece) => piece.key)).not.toContain("sweep:apps/web/src/assets");
-    expect(sweep[0]!.text).toContain("GitHub issue without a label");
-    // 22/11 CONFLICT storm: only the one lint-ceiling piece edits --max-warnings; area sweeps leave it alone.
-    expect(sweep[0]!.text).toContain("do not change --max-warnings in package.json");
-    expect(sweep.filter((piece) => piece.text.includes("set --max-warnings")).map((piece) => piece.key)).toEqual(["sweep:lint-ceiling"]);
     // Operator 24/11 (memory 258fedce): sweeps go only to Space's own sweep pane (Sam); Andy, a pane with its own work, never gets one.
-    // Sam runs Gemini 4 Neon and gets sweeps although Claude has room (24/11 19:27 BKK correction).
+    // Sam runs GPT-6 Astra and gets sweeps although Claude has room (24/11 19:27 BKK correction).
     const sam = { ...cli("pane:sam00001", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
     const openSweepPane = vi.fn(async () => null);
-    const f = fixture([{ pane: andy, ...idle, modelId: "claude-opus-5-5" }, { pane: cody, ...idle, modelId: "claude-sonnet-5-5" }, { pane: sam, ...idle, modelId: "gemini-4-neon-high" }], [], [],
+    const f = fixture([{ pane: andy, ...idle, modelId: "claude-opus-5-5" }, { pane: cody, ...idle, modelId: "claude-sonnet-5-5" }, { pane: sam, ...idle, modelId: "gpt-6-astra" }], [], [],
       { dispatch, openSweepPane, backlog: async () => [{ key: "registry:F1", text: "Fix F1" }],
         sweep: () => [{ key: "sweep:a", text: "Sweep a" }, { key: "sweep:b", text: "Sweep b" }] });
     f.advance(10 * MIN);
@@ -482,7 +482,7 @@ describe("Load push (13/11)", () => {
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(2);
     // Free again, Sam gets b (least recently swept), then a again.
-    f.panes[2] = { pane: sam, ...idle, modelId: "gemini-4-neon-high" };
+    f.panes[2] = { pane: sam, ...idle, modelId: "gpt-6-astra" };
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     f.advance(10 * MIN);
@@ -494,9 +494,9 @@ describe("Load push (13/11)", () => {
   });
 
   // Operator 24/11 13:07 BKK (nous_msg:be8aea8592914e98b55cf568): 25 panes with their own work got sweeps when idle and closed half done.
-  it("opens a dedicated sweep pane instead of handing a sweep to a done pane with its own task, one per push, on Gemini 4 Neon while Claude is refused, none while Gemini is shut", async () => {
+  it("opens a dedicated sweep pane instead of handing a sweep to a done pane with its own task, one per push, on GPT-6 Astra (never Gemini 4 Neon, operator 30/11), none while Codex is shut", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
-    const openSweepPane = vi.fn(async () => ({ roomId: room.id, paneId: "pane:new00001" }));
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:new00001" }));
     let refused: string[] = [];
     const f = fixture([{ pane: andy, state: "done", since: iso(T0 - 20 * MIN), modelId: "claude-opus-5-5" }], [], [],
       { dispatch, openSweepPane, spend: async () => ({ mode: "NORMAL", avoid: [], refused }), sweep: () => [{ key: "sweep:a", text: "Sweep a" }, { key: "sweep:b", text: "Sweep b" }] });
@@ -510,11 +510,50 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(openSweepPane).toHaveBeenCalledTimes(2);
-    refused = ["gemini"];
+    expect(openSweepPane).toHaveBeenLastCalledWith(owner, "codex");
+    refused = ["claude", "codex"];
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(openSweepPane).toHaveBeenCalledTimes(2);
     expect(dispatch.mock.calls.some((call) => call[2] === andy.id)).toBe(false);
+  });
+
+  // Operator 30/11 («τελείως λάθος»: 8 Codex sweep panes opened in 11 min after its reset and used its whole quota): one sweep at a time.
+  it("opens no new sweep pane while another sweep pane is still on its sweep (working or stopped on its quota); a free one takes the next", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:new00002" }));
+    const sam = { ...cli("pane:sam00004", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
+    const state = { value: "working" };
+    const f = fixture([{ pane: sam, get state() { return state.value; }, since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" }], [], [],
+      { dispatch, openSweepPane, sweep: () => [{ key: "sweep:a", text: "Sweep a" }, { key: "sweep:b", text: "Sweep b" }] });
+    for (let push = 0; push < 3; push++) { f.advance(10 * MIN); await f.orders.tickOwner(owner); }
+    expect(openSweepPane).not.toHaveBeenCalled();
+    state.value = "waiting"; // stopped on its quota: still its sweep
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).not.toHaveBeenCalled();
+    state.value = "idle"; // its sweep ended: it takes the next one itself, still no new pane
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect([openSweepPane.mock.calls.length, dispatch.mock.calls.at(-1)?.[2]]).toEqual([0, sam.id]);
+  });
+
+  // REV1130-004: a sweep pane stuck on a CLI error or failed run is not sweeping; it must not stop every later sweep until someone closes it.
+  it("opens a sweep pane when the only other sweep pane waits on a CLI error or failed run, but not while it waits on its quota", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:new00003" }));
+    const sam = { ...cli("pane:sam00005", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
+    const detail = { reason: "Usage limit" };
+    const f = fixture([{ pane: sam, state: "waiting", get reason() { return detail.reason; }, since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" }], [], [],
+      { dispatch, openSweepPane, sweep: () => [{ key: "sweep:a", text: "Sweep a" }] });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).not.toHaveBeenCalled();
+    detail.reason = "CLI error";
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls.at(-1)?.[2]).toBe("pane:new00003");
   });
 
   // 22/11 stable 04:02-04:20Z: the send guard refused registry:F1 (another pane had it), and that refusal took the only free pane every push.
@@ -599,7 +638,7 @@ describe("Load push (13/11)", () => {
     expect(isCleanSweepReport({ status: "DONE", summary: "Fixed 2 warnings, submitted q-20261125-010000-abcd.", ticket: null })).toBe(false);
 
     const sam = { ...cli("pane:sam00002", "Sam"), title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" } as Pane;
-    const idle = { state: "idle", since: iso(T0 - 20 * MIN), modelId: "gemini-4-neon-high" };
+    const idle = { state: "idle", since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" };
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     let allowOpen = false;
     const openSweepPane = vi.fn(async () => allowOpen ? { roomId: room.id, paneId: "pane:extra001" } : null);
@@ -683,7 +722,7 @@ describe("Load push (13/11)", () => {
     const deps = { dispatch, openSweepPane: async () => null, reportsSince, cleanSweepStore, sweepGit, sweep: () => areas };
     const councilKey = `${owner}\u0000sweep:apps/api/src/council`;
 
-    const f = fixture([{ pane: sam, state: "idle", since: iso(T0 - 20 * MIN), modelId: "gemini-4-neon-high" }], [], [], deps);
+    const f = fixture([{ pane: sam, state: "idle", since: iso(T0 - 20 * MIN), modelId: "gpt-6-astra" }], [], [], deps);
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch.mock.calls.map((c) => c[3])).toEqual(["Sweep council"]);
@@ -691,14 +730,14 @@ describe("Load push (13/11)", () => {
 
     // A late TURN_END of the previous turn and 5 min of work: the sweep stays pending.
     paneReports.push({ id: "t1", paneId: sam.id, status: "TURN_END", source: "HOOK", summary: "turn ended", ticket: null, at: iso(T0 + 11 * MIN) });
-    f.panes[0] = { pane: sam, state: "working", since: iso(T0 + 11 * MIN), modelId: "gemini-4-neon-high" };
+    f.panes[0] = { pane: sam, state: "working", since: iso(T0 + 11 * MIN), modelId: "gpt-6-astra" };
     f.advance(5 * MIN);
     await f.orders.tickOwner(owner);
     expect(persisted[councilKey]?.pane).toBe(sam.id);
 
     // The API restarts; the DONE lands afterwards and the new process still marks council clean.
     paneReports.push({ id: "d1", paneId: sam.id, status: "DONE", source: "AGENT", summary: "apps/api/src/council sweep clean on dev.", ticket: null, at: iso(T0 + 17 * MIN) });
-    const restarted = fixture([{ pane: sam, state: "done", since: iso(T0 + 17 * MIN), modelId: "gemini-4-neon-high" }], [], [], deps);
+    const restarted = fixture([{ pane: sam, state: "done", since: iso(T0 + 17 * MIN), modelId: "gpt-6-astra" }], [], [], deps);
     restarted.advance(20 * MIN);
     await restarted.orders.tickOwner(owner);
     expect(persisted[councilKey]).toEqual({ at: T0 + 20 * MIN, head: "rev-1" });

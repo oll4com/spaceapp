@@ -6,11 +6,14 @@ import { applyFileResponsePolicy } from "../file-response-policy.js";
 import { withStagedUploads } from "../multipart-upload.js";
 import { openWorkspacePath } from "../workspace-filesystem.js";
 import { createNousAttachments, NOUS_ATTACHMENT_LIMITS, type NousAttachments } from "./attachments.js";
+export type { NousAttachments };
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 const idParams = z.object({ id: nousAttachmentIdSchema }).strict();
 const fileQuery = z.object({ download: z.enum(["1"]).optional(), preview: z.enum(["1"]).optional(), text: z.enum(["1"]).optional() }).strict();
 const SWEEP_MS = 3_600_000;
+const mediaQuery = z.object({ origin: z.enum(["SENT", "AGENT", "EDITED"]).optional(), parentId: nousAttachmentIdSchema.optional(), before: nousAttachmentIdSchema.optional() }).strict();
+const versionQuery = z.object({ parentId: nousAttachmentIdSchema }).strict();
 
 /**
  * The dock's file routes for Nous (plan clipboard:hQg9iKGYDqx7): upload, serve (with ranges, so a video can seek; `text=1` a document's text for its preview),
@@ -77,6 +80,25 @@ export function registerNousAttachments(app: FastifyInstance, deps: {
     const owner = await deps.owner(request);
     const { id } = parseQuery(idParams, request.params);
     await attachments.removeUnsent(owner, id);
+    return { removed: true };
+  });
+
+  // The Media library (plan clipboard:JES79C3K6kk7): every photo sent to or made by an agent, editor versions, and a copy to send one again.
+  app.get("/api/nous/media", routeOptions, async (request) => attachments.media(await deps.owner(request), parseQuery(mediaQuery, request.query)));
+  app.get("/api/nous/media/:id", routeOptions, async (request) => attachments.mediaItem(await deps.owner(request), parseQuery(idParams, request.params).id));
+  app.post("/api/nous/media", routeOptions, async (request, reply) => {
+    const owner = await deps.owner(request);
+    const { parentId } = parseQuery(versionQuery, request.query);
+    const [stored] = await withStagedUploads(request, root, { maxFiles: 1, fileBytes: NOUS_ATTACHMENT_LIMITS.IMAGE },
+      (uploads) => attachments.store(owner, uploads, { parentId }));
+    return reply.code(201).send(await attachments.mediaItem(owner, stored!.id));
+  });
+  app.post("/api/nous/media/:id/copy", routeOptions, async (request, reply) => {
+    const owner = await deps.owner(request);
+    return reply.code(201).send({ attachment: await attachments.copy(owner, parseQuery(idParams, request.params).id) });
+  });
+  app.delete("/api/nous/media/:id", routeOptions, async (request) => {
+    await attachments.remove(await deps.owner(request), parseQuery(idParams, request.params).id);
     return { removed: true };
   });
 

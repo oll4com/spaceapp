@@ -1,3 +1,4 @@
+import { managedBox } from "./app-version.js";
 import { siteSigninFor } from "./site-signins.js";
 import { eventSchema, type AuthUser, type MailCopilotRun, type Pane } from "@space/contracts";
 import { InMemoryMailCopilotRepository, PostgresMailCopilotRepository, type MailCopilotRepository, type SpaceNotificationsRepository } from "@space/db";
@@ -13,6 +14,7 @@ import { registerDesign, type DesignWiring } from "./design/wiring.js";
 import { readConnectorKey, type ConnectorCrypto } from "./dot-connectors.js";
 import { registerFreelanceCopilot, type FreelanceCopilotWiring } from "./freelance-copilot/wiring.js";
 import { registerCodexQuotaResetWatch } from "./gateway/gateway-codex-services.js";
+import { registerNousCloudRolloutWatch } from "./nous-cloud-rollout-watch.js";
 import { registerGatewayDownWatch } from "./gateway/gateway-down-watch.js";
 import { createImapMailboxFactory } from "./job-apply/mailbox.js";
 import { completeAppointment } from "./job-apply/interview-tasks.js";
@@ -32,6 +34,7 @@ import { ownerQuietNow } from "./owner-clock.js";
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationService } from "./notifications/service.js";
 import { startPaneCli } from "./nous/copilot-control.js";
+import { createMailTriggers } from "./nous/mail-triggers.js";
 import type { NousWiring } from "./nous/wiring.js";
 import type { PaneBrowserAccountControl } from "./pane-browser-routes.js";
 import { recordAudit } from "./request-audit.js";
@@ -45,6 +48,7 @@ import type { VaultModule } from "./vault/wiring.js";
 import { registerVideo, type VideoWiring } from "./video/wiring.js";
 import { pinnedMemoryFor } from "./nous/operator-facts.js";
 import { registerAppointments } from "./appointments.js";
+import { registerAlarms } from "./alarms.js";
 import { submitCliPrompt } from "./cli-prompt-submit.js";
 import { registerSignatures } from "./signatures.js";
 import { trackingRelay, trackingRelays, type MailTracker } from "./mail-campaigns/open-tracking.js";
@@ -98,6 +102,9 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
       // Only into a free prompt; a working CLI is told at a later pass. No CLI left: nobody to tell.
       if (session) await submitCliPrompt(cliTerminalManager, session.sessionId, text, `trace:night-handoff:${session.paneId}`, `night-handoff:${session.paneId}:${Date.now()}`, { onlyWhenReady: true, paneId: session.paneId });
     } } }));
+  // Alarms the Nous app rings on the phone (operator 29/11, plan clipboard:oqnxOPjB5ppG); like the reminders, a dev copy of the database never rings.
+  registerAlarms(app, { store, databaseUrl: config.databaseUrl, notifications: notificationService, routeOptions: defaultRouteRateLimitOptions,
+    ring: config.instanceJobs["appointment-reminders"], log: app.log });
   // The operator's appointments and their reminders (operator 2/11 15:22 BKK); the store finds them for Nous, the CLI bridge and the Job Copilot.
   registerAppointments(app, { store, databaseUrl: config.databaseUrl, notifications: notificationService, routeOptions: defaultRouteRateLimitOptions,
     reminders: config.instanceJobs["appointment-reminders"], log: app.log,
@@ -130,7 +137,10 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   app.addHook("onClose", () => mailCopilotRepository.dispose());
   const mailCopilotPaneRooms = new Map<string, string>();
   const mailCopilotKickoff = createMailCopilotKickoff({ store, terminal: cliTerminalManager, send: options.mailCopilotKickoff, inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }), hostRunning: railCli.hostRunning,
-    start: async (pane) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, (await roomOwner(pane.roomId)) ?? "", pane) });
+    start: async (pane) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, (await roomOwner(pane.roomId)) ?? "", pane),
+    // The same restart as the pane's own CLI switch (web restartPaneCli), on the account its session runs.
+    restart: async (pane) => { const account = (await store.getActivePaneCliSession(pane.id))?.accountProfileId;
+      return controlInvoke((await roomOwner(pane.roomId)) ?? "", "POST", `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, { runtimeId: pane.terminalRuntimeId, forceRestart: true, includeTranscript: false, ...(account ? { accountProfileId: account } : {}) }); } });
   // nous_msg:8f84e7e6: a copilot review naming the operator's order to Nous is checked against these.
   const operatorMessages = async (owner: string) => (await nousRef.current?.service.operatorMessageRefs(owner)) ?? [];
   // Open tracking: Mail Campaigns (registered below) owns the repository; a tracked Mail Copilot mail reaches it through this ref.
@@ -183,16 +193,26 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
     parseQuery
   });
   // New mail: Gmail history polling for every open Mail Copilot pane (stable only, like Job Copilot's mail triage).
-  const mailCopilotSync = createMailCopilotSync({ service: mailCopilotService, store, log: app.log });
+  const mailCopilotSync = createMailCopilotSync({ service: mailCopilotService, store, log: app.log, reopen: { reopen: (owner, pane) => reopenClosedPane(pane, owner), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line) } });
   app.addHook("onReady", async () => {
     if (config.instanceJobs["mail-copilot-sync"] && options.mailCopilotSync !== false && config.optionalModules.has("mail-copilot")) mailCopilotSync.start();
   });
   app.addHook("onClose", async () => mailCopilotSync.stop());
+  // Plan clipboard:lIJvTm_bz0ck step Ε11: on a Nous Cloud box, new inbox mail meets the person's mail rules (nous/mail-triggers.ts).
+  const mailTriggers = createMailTriggers({ rooms: () => store.listRooms(), notes: async (owner) => await nousRef.current?.notes(owner) ?? [],
+    threads: (owner, query) => mailCopilotService.threads(owner, null, query), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line) });
+  let mailTriggerTimer: ReturnType<typeof setInterval> | null = null;
+  app.addHook("onReady", async () => {
+    if (managedBox(config)) (mailTriggerTimer = setInterval(() => void mailTriggers().catch((error) => app.log.warn({ err: error }, "Nous mail triggers failed.")), 2 * 60_000)).unref?.();
+  });
+  app.addHook("onClose", async () => { if (mailTriggerTimer) clearInterval(mailTriggerTimer); });
   registerCodexQuotaResetWatch(app, { enabled: config.instanceJobs["codex-quota-reset-notify"], usage: toolbarUsageProvider, store, notifications: notificationService });
   registerGatewayDownWatch(app, { enabled: config.instanceJobs["gateway-down-notify"], publicDistribution: config.publicDistribution, gatewayUrl: config.gatewayUrl, store, notifications: notificationService });
+  registerNousCloudRolloutWatch(app, { enabled: config.instanceJobs["nous-cloud-rollout-notify"] && !config.publicDistribution, store, notifications: notificationService });
   registerMemoryMaintenanceFailureWatch(app, { enabled: config.instanceJobs["memory-maintenance-notify"] && config.memoryGraphEnabled && config.memoryMaintenanceEnabled,
     address: config.temporalAddress, namespace: config.temporalNamespace, store, notifications: notificationService });
-  if (config.optionalModules.has("mail-copilot")) registerMailCopilotRoutes(app, mailCopilotService, {
+  // Plan pmNfryW0N_6D: a Nous Cloud box (no optional modules) serves the mailbox routes its Nous app reads and writes.
+  if (config.optionalModules.has("mail-copilot") || managedBox(config)) registerMailCopilotRoutes(app, mailCopilotService, {
     store,
     routeOptions: defaultRouteRateLimitOptions,
     kickoff: mailCopilotKickoff.send,

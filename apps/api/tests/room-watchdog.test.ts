@@ -474,7 +474,7 @@ describe("Room Watchdog and Anti-Freeze Protection", () => {
 });
 
 describe("Delivery truth (12/11)", () => {
-  it("tells the caller when a queued prompt ends BLOCKED because its pane closed before the turn ended", async () => {
+  it("tells the caller when a queued prompt ends CANCELLED because its pane closed before the turn ended", async () => {
     const c = lockFixture([]);
     const idle = c.controller.inspect.getMockImplementation()!;
     c.controller.inspect.mockImplementation(async (pane) => ({ ...(await idle(pane)), state: "RUNNING" as const }));
@@ -485,7 +485,7 @@ describe("Delivery truth (12/11)", () => {
     await c.service.tick();
     expect(c.send).not.toHaveBeenCalled();
     expect(c.late).toEqual([{ kind: "schedule", id: scheduleId, actorId: "operator:one", roomId: c.room.id, sourceRequestId: "nous:turn:call",
-      status: "BLOCKED", reason: "Scheduled pane moved or was closed.", paneIds: [c.blocked.id] }]);
+      status: "CANCELLED", reason: `Target pane ${c.blocked.id} was closed or deleted; the scheduled control stopped.`, paneIds: [c.blocked.id] }]);
   });
 
   it("puts a late failure of Nous's own call in its inbox at once, under one key per call; others' calls stay out", async () => {

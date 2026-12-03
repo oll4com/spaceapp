@@ -6,7 +6,7 @@ import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { withoutNegatedRelease } from "./nous/guardrails.js";
 import type { Pane } from "@space/contracts";
 import { isCliPane } from "./pane-guards.js";
-import { lastSpacePromptAt, onSpacePrompt, spacePromptAt } from "./space-prompts.js";
+import { lastSpacePromptAt, nousOpened, onSpacePrompt, spacePromptAt } from "./space-prompts.js";
 
 /**
  * Grants for the merge queue's operator-only commands (hardening plan clipboard:sFj1wGEY473i step 5): `space-queue
@@ -136,7 +136,7 @@ const promoteLines = new Map<string, PromoteLine>();
  * no negation holds the promote grant for that pane, so the pane may run `space-queue promote` once within 30 minutes.
  */
 export function noteOperatorPromoteLine(paneId: string, line: string, source: OperatorLineSource, nowMs = Date.now()): void {
-  if (line.trim()) noteOperatorLine(paneId, nowMs);
+  if (line.trim()) noteOperatorLine(paneId, nowMs, line);
   const verdict = promoteLineVerdict(line);
   if (!verdict) return;
   promoteLines.delete(paneId);
@@ -159,17 +159,29 @@ const operatorFirst = new Set<string>();
 // shortcut: a deleted pane's marks stay (about 60 bytes each; 522 pane rows on 28/11), drop them on pane delete if the file passes a megabyte.
 type PromptMarks = { space: [string, number][]; operator: [string, number][]; first: string[] };
 const operatorLineListeners = new Set<() => void>();
-function noteOperatorLine(paneId: string, nowMs: number): void {
+/** How long a line the operator typed into a pane counts as their order there (operatorLinesSince; mail-copilot/operator-line-order.ts). */
+export const OPERATOR_ORDER_MS = 2 * 3_600_000;
+// The operator's own lines per pane in the last OPERATOR_ORDER_MS, lowercased, in memory only (never logged or saved; a restart forgets them).
+const operatorLines = new Map<string, Array<{ at: number; text: string }>>();
+function noteOperatorLine(paneId: string, nowMs: number, text: string): void {
   // Only a pane's first line in a minute pushes the list again (each Enter would otherwise).
   const fresh = nowMs - (operatorLineAt.get(paneId) ?? -Infinity) >= 60_000;
   if (lastSpacePromptAt(paneId) === -Infinity) operatorFirst.add(paneId);
   operatorLineAt.set(paneId, nowMs);
+  for (const [id, lines] of operatorLines) {
+    const kept = lines.filter((line) => nowMs - line.at < OPERATOR_ORDER_MS);
+    if (kept.length) operatorLines.set(id, kept); else operatorLines.delete(id);
+  }
+  operatorLines.set(paneId, [...(operatorLines.get(paneId) ?? []), { at: nowMs, text: text.toLowerCase() }]);
   saveState(nowMs);
   if (fresh) for (const listener of operatorLineListeners) listener();
 }
 // Operator 8/11 20:08 BKK: who prompted each pane last (Space's prompts: space-prompts.ts).
 /** Whether the operator in person sent this pane its newest prompt (the pane works or answered for them). */
 export const operatorPromptedLast = (paneId: string): boolean => (operatorLineAt.get(paneId) ?? -Infinity) > lastSpacePromptAt(paneId);
+/** What the operator in person typed into this pane in the last OPERATOR_ORDER_MS, while they (not Space) prompted it last; [] otherwise. */
+export const operatorLinesSince = (paneId: string, nowMs = Date.now()): string[] => !operatorPromptedLast(paneId) ? []
+  : (operatorLines.get(paneId) ?? []).filter((line) => nowMs - line.at < OPERATOR_ORDER_MS).map((line) => line.text);
 /** The panes the operator in person sent a line to within OPERATOR_TURN_GRACE_MS: no Space Link acts on them (mobile/channel.ts dispatch). */
 export const operatorHeldPanes = (nowMs = Date.now()): string[] => [...operatorLineAt].filter(([, at]) => nowMs - at < OPERATOR_TURN_GRACE_MS).map(([paneId]) => paneId);
 /** When this pane last got a prompt from anyone (the operator in person or Space), -Infinity when it never got one. */
@@ -199,7 +211,7 @@ export function operatorPaneReason(pane: Pick<Pane, "id" | "mode" | "createdAt">
   const prompted = afterOperatorGrace ? null : operatorPromptReason(pane.id);
   if (prompted) return prompted;
   const age = nowMs - Date.parse(pane.createdAt);
-  if (isCliPane(pane) && lastSpacePromptAt(pane.id) === -Infinity && age < OPERATOR_FRESH_PANE_MS) return `opened ${Math.max(0, Math.round(age / 60_000))} min ago and Space never prompted it`;
+  if (isCliPane(pane) && !nousOpened.has(pane.id) && lastSpacePromptAt(pane.id) === -Infinity && age < OPERATOR_FRESH_PANE_MS) return `opened ${Math.max(0, Math.round(age / 60_000))} min ago and Space never prompted it`;
   return null;
 }
 /** Called when a pane gets the operator's first line in a minute (Nous pushes the priority panes at once); returns the unsubscribe. */

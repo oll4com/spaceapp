@@ -66,6 +66,7 @@ import {
 import { NousCloudPanel } from "./NousCloudPanel.js";
 import { formatAppTime } from "../date-time-settings/date-time-settings.js";
 import { useAppVersion } from "../app-version/use-app-version.js";
+import { useUiText } from "../ui-language/ui-language.js";
 import { getAgentsIndicatorBorder, type AgentDashboardSummary } from "../agents-dashboard/dashboard-model.js";
 import { HealthChart } from "./HealthChart.js";
 const LazyHealthProcessTable = lazy(() => import("./HealthTables.js").then(module => ({ default: module.HealthProcessTable })));
@@ -456,6 +457,7 @@ function ThresholdEditor({
 
 function HealthVersionCard() {
   const version = useAppVersion();
+  const t = useUiText();
   return (
     <article className="health-service-card">
       <header>
@@ -479,7 +481,9 @@ function HealthVersionCard() {
         </div>
       </dl>
       <small>
-        {version?.updateAvailable
+        {version?.managed
+          ? t("Updates automatically")
+          : version?.updateAvailable
           ? `Update available: ${version.githubLatest}`
           : version?.checkedAt
             ? "Up to date"

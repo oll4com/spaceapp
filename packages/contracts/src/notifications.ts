@@ -26,8 +26,11 @@ export const NOTIFICATION_SOURCE_LABELS: Record<NotificationSource, string> = {
  * Needs you (operator request 2026-10-24): a notification on a pane whose kind needs the operator there (hands, a question, a review or
  * approval, a CLI prompt waiting for them, a CLI's explicit needs-you, Nous's card). The web brings them to the pane for it instead of
  * showing a toast, and takes them back when it resolves. Never INFO; failures, "posts due" and finished work stay toasts.
+ * Operator 3/12 (nous_msg:9fd4c3ed «Notification κατω δεξια … και οχι εγγραφες στο Need you»): a pane's own state (usage limit, quota or rate
+ * limit wait: PANE_STATE_NOTICE_KINDS) needs no hands and is only a toast, never a Needs you card.
  */
-export const NEEDS_YOU_KINDS = /^(NEEDS_HANDS|NEEDS_YOU|NEEDS_USER|QUESTION|REVIEW_REQUESTED|RULE_PROPOSED|CAMPAIGN_PROPOSED|CAMPAIGN_REVIEW|CLIENT_READY|HANDOFF_REQUESTED|BROWSER_HANDOFF_REQUESTED|WAITING|SIGN_IN|STUCK|USAGE_LIMIT|OVERLAP|(?:DESIGN|VIDEO)_(?:APPROVAL|QUESTION)|APP_STUDIO_QUESTION|SECURITY_(?:QUESTION|REVIEW)|MONITORING_(?:QUESTION|REVIEW))$/;
+export const PANE_STATE_NOTICE_KINDS = /^(?:USAGE_LIMIT|QUOTA_WAIT|WAITING_QUOTA|RATE_LIMIT)$/;
+export const NEEDS_YOU_KINDS = /^(NEEDS_HANDS|NEEDS_YOU|NEEDS_USER|QUESTION|REVIEW_REQUESTED|RULE_PROPOSED|CAMPAIGN_PROPOSED|CAMPAIGN_REVIEW|CLIENT_READY|HANDOFF_REQUESTED|BROWSER_HANDOFF_REQUESTED|WAITING|SIGN_IN|STUCK|OVERLAP|(?:DESIGN|VIDEO)_(?:APPROVAL|QUESTION)|APP_STUDIO_QUESTION|SECURITY_(?:QUESTION|REVIEW)|MONITORING_(?:QUESTION|REVIEW))$/;
 // A plan's own card (`nous:plan:<id>`, the API's plan-needs-you.ts) needs no pane: it outlives the panes that worked on the plan. So does a closed
 // pane's room item (`nous:closed-pane:<id>`, its asks no plan carries, operator 15/11 nous_msg:9f70dbbe).
 export const needsYou = (notification: { source: NotificationSource; kind: string; severity: NotificationSeverity; paneId: string | null; roomId: string | null; dedupeKey?: string | null }) =>
@@ -210,6 +213,12 @@ export const needsYouAnswerKindSchema = z.enum(["PANE", "COPILOT_QUESTION", "COP
 /** What answering an ask may set off (Nous Pro security review P1-2): a phone answers a NONE ask with act, any other with its signed decide. */
 export const needsYouRiskSchema = z.enum(["NONE", "EXTERNAL", "DESTRUCTIVE", "RELEASE", "PAYMENT"]);
 export type NeedsYouRisk = z.infer<typeof needsYouRiskSchema>;
+/** Operator 30/11 (nous_msg:81dbd065 «κουτάκια με τις ερωτήσεις… βάρος ηλικία»): one box per value a typed ask needs. */
+export const needsYouFieldSchema = z.object({ label: z.string().trim().min(1).max(80), type: z.enum(["text", "number", "date"]) }).strict();
+export type NeedsYouField = z.infer<typeof needsYouFieldSchema>;
+/** The boxes' answer as one text, {label: value} JSON (the filled boxes only), so every answer path (card, Inbox, phone) sends the same. */
+export const needsYouFieldsAnswer = (fields: readonly NeedsYouField[], values: readonly string[]): string =>
+  JSON.stringify(Object.fromEntries(fields.flatMap((field, index) => values[index]?.trim() ? [[field.label, values[index]!.trim()]] : [])));
 export const needsYouAskSchema = z.object({
   question: z.string().trim().min(1).max(300),
   risk: needsYouRiskSchema.optional(),
@@ -222,6 +231,8 @@ export const needsYouAskSchema = z.object({
    * problem): the answer is a value the operator types (a phone, a name, an amount); the card leads with a text field and Send.
    */
   answerKind: z.literal("text").optional(),
+  /** With answerKind "text": one box per value; the answer is `needsYouFieldsAnswer`. Without it the card keeps its one text field. */
+  fields: z.array(needsYouFieldSchema).min(1).optional(),
   answer: z.object({
     kind: needsYouAnswerKindSchema,
     copilot: z.string().min(1).max(40).optional(),
@@ -231,7 +242,8 @@ export const needsYouAskSchema = z.object({
     account: z.string().min(1).max(320).optional(),
     threadId: z.string().min(1).max(200).optional()
   }).strict()
-}).strict().refine((ask) => !ask.recommended || (ask.options ?? []).includes(ask.recommended), { message: "recommended must be one of the options", path: ["recommended"] });
+}).strict().refine((ask) => !ask.recommended || (ask.options ?? []).includes(ask.recommended), { message: "recommended must be one of the options", path: ["recommended"] })
+  .refine((ask) => !ask.fields || ask.answerKind === "text", { message: "fields need answerKind \"text\"", path: ["fields"] });
 export type NeedsYouAsk = z.infer<typeof needsYouAskSchema>;
 
 /** An ask from a producer's own words, clipped to the schema's bounds (at most 6 options; a recommendation that is not an option is dropped). */
@@ -351,7 +363,8 @@ export function needsYouMailTranslation(record: Pick<SpaceNotification, "payload
 export function needsYouAnswerKind(record: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload">): { key: string; label: string } | null {
   const ask = needsYouAsk(record);
   // R37-2: "Go now" is the operator going to the pane; no standing answer can go for them. Nor on a "Start now?" page (its "Check again" too).
-  if (!ask.recommended || record.payload.recommendedDefault || ask.recommended === NEEDS_YOU_GO_NOW || ask.question === NEEDS_YOU_START_NOW || NEEDS_YOU_COMPLETION_OPTION.test(ask.recommended) || record.source === "BROWSER_HANDOFF" || /SIGN_IN|LOGIN|CAPTCHA|HANDOFF|NEEDS_USER|NEEDS_HANDS/i.test(record.kind)) return null;
+  // Space's plan card (`derived`) is never answered for him (30/11, plan clipboard:_PGpeausc0_y): only he says a wait is done or handed on.
+  if (!ask.recommended || record.payload.recommendedDefault || record.payload.derived === true || ask.recommended === NEEDS_YOU_GO_NOW || ask.question === NEEDS_YOU_START_NOW || NEEDS_YOU_COMPLETION_OPTION.test(ask.recommended) || record.source === "BROWSER_HANDOFF" || /SIGN_IN|LOGIN|CAPTCHA|HANDOFF|NEEDS_USER|NEEDS_HANDS/i.test(record.kind)) return null;
   // R15-2: a copilot review recommends only when vouched (R12-4), so its kind is the rail and the decision, never the review's own words.
   if (ask.answer.kind === "COPILOT_DECISION" && ask.answer.item === "REVIEW") {
     return { key: `needs-you:${record.source}:REVIEW:${ask.recommended}`, label: `answer "${ask.recommended}" on every vouched ${NOTIFICATION_SOURCE_LABELS[record.source]} review` };

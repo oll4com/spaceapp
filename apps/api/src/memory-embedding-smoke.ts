@@ -414,9 +414,7 @@ export async function createMemoryEmbedding(
       }),
       signal: abort.signal
     });
-    if (!response.ok) {
-      throw new Error(`${embeddingProviderName(embeddingProvider)} embedding request failed with HTTP ${response.status}.`);
-    }
+    if (!response.ok) throw await embeddingHttpError(embeddingProviderName(embeddingProvider), response);
     const embedding = parseEmbeddingVector(await response.json());
     if (!embedding) {
       throw new Error(`${embeddingProviderName(embeddingProvider)} embedding response shape was invalid.`);
@@ -424,10 +422,28 @@ export async function createMemoryEmbedding(
     if (embedding.length !== config.memoryEmbeddingDimensions) {
       throw new Error(`${embeddingProviderName(embeddingProvider)} embedding dimensions did not match configured pgvector dimensions.`);
     }
+    noteEmbeddingOutcome(null);
     return embedding;
+  } catch (error) {
+    noteEmbeddingOutcome(error);
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** The last embedding call's outcome, read by the "Memory embeddings" health check (stable 11-30/11: bge-m3 was missing and only warn logs said so). */
+let lastEmbeddingOutcome: { at: string; error: string | null } | null = null;
+export const memoryEmbeddingOutcome = () => lastEmbeddingOutcome;
+function noteEmbeddingOutcome(error: unknown) {
+  lastEmbeddingOutcome = { at: new Date().toISOString(), error: error === null ? null : error instanceof Error ? error.message : String(error) };
+}
+/** The provider's own reason (Space Gateway: "The local embedding model bge-m3 is not available on this server.") beside the status. */
+async function embeddingHttpError(provider: string, response: { status: number; json: () => Promise<unknown> }) {
+  const body = await Promise.resolve().then(() => response.json()).catch(() => null) as { error?: { message?: unknown } } | null;
+  // An upstream 401 may quote a masked key: no key-shaped word reaches the log or the health page.
+  const reason = typeof body?.error?.message === "string" ? ` ${body.error.message.slice(0, 300).replace(/\bsk-\S+/g, "[key]")}` : "";
+  return new Error(`${provider} embedding request failed with HTTP ${response.status}.${reason}`);
 }
 
 export async function createMemoryEmbeddings(
@@ -473,19 +489,22 @@ export async function createMemoryEmbeddings(
       }),
       signal: abort.signal
     });
-    if (!response.ok) {
-      throw new Error(`${embeddingProviderName(embeddingProvider)} embedding request failed with HTTP ${response.status}.`);
-    }
+    if (!response.ok) throw await embeddingHttpError(embeddingProviderName(embeddingProvider), response);
     const payload = await response.json() as { data?: Array<{ index?: number; embedding?: number[] }> };
     if (!Array.isArray(payload.data) || payload.data.length !== input.length) throw new Error("Embedding batch response count was invalid.");
     const ordered = [...payload.data].sort((a, b) => (a.index ?? -1) - (b.index ?? -1));
-    return ordered.map((row, index) => {
+    const vectors = ordered.map((row, index) => {
       if (row.index !== index || !Array.isArray(row.embedding) || row.embedding.length !== config.memoryEmbeddingDimensions ||
           !row.embedding.every(value => typeof value === "number" && Number.isFinite(value))) {
         throw new Error("Embedding batch response dimensions or ordering were invalid.");
       }
       return row.embedding;
     });
+    noteEmbeddingOutcome(null);
+    return vectors;
+  } catch (error) {
+    noteEmbeddingOutcome(error);
+    throw error;
   } finally {
     clearTimeout(timeout);
   }

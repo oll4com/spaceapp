@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { NousOverview, Pane, Room } from "@space/contracts";
-import { NOUS_PANE_VERDICTS, type NousPaneCheck, type NousPaneChecksRepository, type NousPaneVerdict } from "@space/db";
+import { NOUS_PANE_VERDICTS, type NousPaneCheck, type NousPaneChecksRepository, type NousPaneVerdict, type PaneReportStatus } from "@space/db";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { paneLabel } from "./digest.js";
 
@@ -15,6 +15,7 @@ export const KEEP_OPEN_DEFAULT_MINUTES = 30;
 export const WAITING_DATE_DEFAULT_MINUTES = 60;
 export const PANE_DUE_IDLE_MS = 30 * MINUTE;
 export const PANE_DUE_WORKING_MS = 60 * MINUTE;
+const WORKING_REPORTS = new Set<PaneReportStatus>(["STARTED", "PROGRESS", "TODO", "HEARTBEAT"]);
 
 /**
  * Operator 8/11 20:04 BKK (nous_msg:67c4b21b: "the Cloud Identity plan waits for your actions", with no Needs you card behind it): the first
@@ -22,8 +23,9 @@ export const PANE_DUE_WORKING_MS = 60 * MINUTE;
  * Here, not in service.ts, because tools.ts uses it too (service.ts imports tools.ts).
  */
 // Score 15/11 (nous_msg:549e67fc, 5 outcomes 03:37-06:53 UTC): "waits on the owner's 6-scope grant" and "waits on operator decision" are the same wait.
+// Score 30/11 (6 Dones >6 h): a wait for the operator's phone/APK test («μέχρι τη δοκιμή στο κινητό») is their wait too; "phone test passed" is not.
 // Operator 13/11 14:39 BKK: decisions or answers left to the operator ("Οι αποφάσεις Α–ΣΤ που είναι δικές σου") wait on them too.
-const WAITS_ON_OPERATOR = /(?<!\p{L})(?:περιμεν(?:ει|ουν|ω) (?:εσενα|δικες σου|τα χερια σου|απο ε?σενα|τον (?:operator|χειριστη))|σε περιμεν(?:ει|ουν)|αποφασ(?:η|εις)[^.;!?\n]{0,60}δικες σου|δικες σου αποφασεις|(?:περιμενω|χρειαζ(?:ομαι|εται|ονται)) (?:την |τις )?(?:αποφαση|αποφασεις|απαντηση|απαντησεις) σου)(?!\p{L})|\bwait(?:s|ing)? (?:for|on) (?:your?|(?:the )?operator|(?:the )?owner's)\b|\bneeds? (?:your (?:hands|actions?|answers?|decisions?)|the operator|the owner's)\b|\b(?:pending|outstanding) operator decisions?\b|\boperator decisions? (?:pending|needed|required|left)\b|\bdecisions? (?:for|left to|up to) (?:you|the operator)\b|\bawaiting your (?:answers?|decisions?)\b/gu;
+const WAITS_ON_OPERATOR = /(?<!\p{L})(?:περιμεν(?:ει|ουν|ω) (?:εσενα|δικες σου|τα χερια σου|απο ε?σενα|τον (?:operator|χειριστη))|σε περιμεν(?:ει|ουν)|αποφασ(?:η|εις)[^.;!?\n]{0,60}δικες σου|δικες σου αποφασεις|(?:περιμενω|χρειαζ(?:ομαι|εται|ονται)) (?:την |τις )?(?:αποφαση|αποφασεις|απαντηση|απαντησεις) σου)(?!\p{L})|\bwait(?:s|ing)? (?:for|on) (?:your?|(?:the )?operator|(?:the )?owner's)\b|\bneeds? (?:your (?:hands|actions?|answers?|decisions?)|the operator|the owner's)\b|\b(?:pending|outstanding) operator decisions?\b|\boperator decisions? (?:pending|needed|required|left)\b|\bdecisions? (?:for|left to|up to) (?:you|the operator)\b|\bawaiting your (?:answers?|decisions?)\b|(?<!\p{L})(?:wait\p{L}*|await\p{L}*|pending|until|till|περιμεν\p{L}*|αναμεν\p{L}*|αναμονη|μεχρι)(?:\s+\S+){0,4}?\s+(?:(?:your |the |an? )?(?:phone|mobile)[- ]tests?\b|test(?:s|ing)? (?:\S+ ){0,3}on (?:your |the |a )?(?:phone|mobile)\b|δοκιμ\p{L}* (?:\S+ )?(?:στο|σε) κινητο(?!\p{L}))|\b(?:phone|mobile)[- ]tests? (?:is |still )*(?:pending|outstanding)\b|(?<!\p{L})δοκιμ\p{L}* (?:\S+ )?στο κινητο (?:εκκρεμ\p{L}*|μενει|δεν εχει γινει)/gu;
 // Daily Nous errors 13/11 (corrections 188, 190; «Η κάρτα για τον κωδικό είναι ήδη στο Needs you» 4 times 11:45-11:49 UTC while Space held it for Nous):
 // a card said to be in Needs you, or visible to the operator, is a claim the operator's Needs you list must back too.
 const IN_NEEDS_YOU = /(?<!\p{L})(?:ειναι|μπηκ\p{L}*|ανεβηκ\p{L}*|βρισκ\p{L}*|εμφανιζ\p{L}*)(?: (?!δεν |οχι )\S+){0,6}? (?:στ(?:ο|α|ις)|σε) needs you\b|(?<!\p{L})(?:ειναι|εγιν\p{L}*) (?:\S+ )?ορατ\p{L}* (?:σε σενα|σου|στον χειριστη)|\b(?:is|are|'s|'re|sits?|shows?|showing)(?: (?!not\b|never\b|no\b)\S+){0,4}? (?:in|on) (?:your |the )?needs you\b|\bvisible to (?:you|the operator)\b/gu;
@@ -129,8 +131,16 @@ export function createNousPaneWatch(deps: { repository: NousPaneChecksRepository
     async clearWorking(owner: string, roomId: string, paneId: string): Promise<boolean> {
       const check = (await deps.repository.list(owner)).find((entry) => entry.paneId === paneId);
       if (check?.verdict !== "OK_WORKING") return false;
-      await deps.repository.record(owner, { paneId, roomId, at: new Date(now()).toISOString(), verdict: { verdict: null, note: null, nextCheckAt: null } });
+      // Keeps Nous's last check time: the pane's report is not a check by Nous.
+      await deps.repository.record(owner, { paneId, roomId, at: check.checkedAt, verdict: { verdict: null, note: null, nextCheckAt: null } });
       return true;
+    },
+    /** A pane's own report: only a working one counts as a check; a finished, waiting, blocked or asking pane stays due until Nous reads it. */
+    async reported(owner: string, roomId: string, paneId: string, status: PaneReportStatus): Promise<void> {
+      // Operator 30/11 nous_msg:34afa01f «γιατι δεν εχεις ελενξει ολα τα room panes να δεις ποια εχουν ολοκληρωθει και ποια θελουν απο εσενα βοηθεια!!»:
+      // every report reset the 30-minute clock, so finished and waiting panes never reached "Panes not checked" or the pane round.
+      if (WORKING_REPORTS.has(status)) { await this.read(owner, roomId, paneId); return; }
+      if (status === "DONE" || status === "FAILED") await this.clearWorking(owner, roomId, paneId);
     },
     /** Any read of a pane by Nous. */
     read: (owner: string, roomId: string, paneId: string) => deps.repository.record(owner, { paneId, roomId, at: new Date(now()).toISOString() }),

@@ -152,7 +152,7 @@ function userTools(input: { gatewayAdminService?: unknown; taskSchedules?: boole
     controlUser: async (id: string) => ({ id, role: "ADMIN" }),
     defaultRouteRateLimitOptions: { config: { rateLimit: 1 } }, defaultWebsocketRateLimitOptions: { config: { rateLimit: 2 } }
   };
-  const result = registerUserToolRoutes({} as never, deps as never);
+  const result = registerUserToolRoutes({ addHook: vi.fn() } as never, deps as never);
   return { result, deps, executed, commands, notices };
 }
 
@@ -196,7 +196,7 @@ describe("user tool routes wiring", () => {
     await (schedules.answer as (pane: unknown, input: unknown) => Promise<unknown>)(pane, { answer: "go", submit: true });
     expect(commands[0]?.[1]).toEqual({ type: "cli_command", paneId: "pane:term0001", answer: "go", submit: true, when: "NOW" });
     await (schedules.notice as (owner: string, key: string, line: string) => Promise<void>)("user:owner01", "task:k", "line");
-    expect(notices).toEqual([["user:owner01", "task:k", "line"]]);
+    expect(notices).toEqual([["user:owner01", "task:k", "line", undefined]]);
     // Briefs go to the copilot services app.ts sets once they exist; before that a brief fails instead of being lost.
     const brief = schedules.brief as (pane: unknown, owner: string, text: string) => Promise<unknown>;
     await expect(brief(pane, "user:owner01", "Post the weekly update.")).rejects.toThrow(/not available/);

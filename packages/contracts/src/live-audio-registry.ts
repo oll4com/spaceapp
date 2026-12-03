@@ -12,6 +12,8 @@ export interface LiveAudioModel {
   providerId: LiveAudioProviderId;
   defaultVoice: string;
   nativeAudio: boolean;
+  /** The provider voices this model speaks; absent means all of them, empty means it never speaks. */
+  voiceIds?: string[];
   /** Short tag shown next to the model in pickers, e.g. "Offline". */
   badge?: string;
   capabilities: {
@@ -51,6 +53,8 @@ export interface LiveAudioProviderDescriptor {
   credentialKeyFiles: string[];
 }
 
+// The Realtime models reject the GPT-Live-only voices gleam, bossa and tempo (REALTIME_VOICES in apps/api/src/live-openai-model-fallback.ts).
+const OPENAI_REALTIME_VOICE_IDS = ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "marin", "cedar"];
 // Voices checked against the live APIs on 2026-11-08 (Sonic voices are Cartesia ids; their names are not published here).
 const SONIC_VOICES: Omit<LiveAudioVoice, "providerId">[] = [
   { id: "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", label: "Sonic voice 1", gender: "female", description: "Cartesia Sonic 3" },
@@ -58,6 +62,8 @@ const SONIC_VOICES: Omit<LiveAudioVoice, "providerId">[] = [
   { id: "a167e0f3-df7e-4d52-a9c3-f949145efdab", label: "Sonic voice 3", gender: "male", description: "Cartesia Sonic 3" },
   { id: "f786b574-daa5-4673-aa0c-cbe3e8534c02", label: "Sonic voice 4", gender: "male", description: "Cartesia Sonic 3" }
 ];
+const RIME_VOICES = [["celeste", "female"], ["luna", "female"], ["astra", "female"], ["orion", "male"]] as const;
+const INWORLD_VOICES = [["Ashley", "female"], ["Olivia", "female"], ["Dennis", "male"], ["Alex", "male"]] as const;
 const MURF_VOICES: Omit<LiveAudioVoice, "providerId">[] = [
   { id: "en-US-natalie", label: "Natalie", gender: "female", description: "Murf Falcon, EN-US" },
   { id: "el-GR-stavros", label: "Stavros", gender: "male", description: "Murf Falcon, Greek" }
@@ -65,13 +71,13 @@ const MURF_VOICES: Omit<LiveAudioVoice, "providerId">[] = [
 
 /** A grant cascade provider: speech to text, Space's voice delegate (tools), the grant's streaming voice. */
 function grantProvider(id: LiveAudioProviderId, displayName: string, description: string, credentialKeyFiles: string[], credentialEnvVars: string[],
-  models: [id: string, label: string, description: string, defaultVoice: string][], voices: LiveAudioVoice[]): LiveAudioProviderDescriptor {
+  models: [id: string, label: string, description: string, defaultVoice: string, voiceIds?: string[]][], voices: LiveAudioVoice[]): LiveAudioProviderDescriptor {
   return {
     id, displayName, description, transport: "websocket", defaultModel: models[0]![0], defaultVoice: models[0]![3],
     supportsWebRtc: false, supportsWebSocket: true, supportsVision: false, supportsTools: true, supportsInterruption: true,
     credentialEnvVars, credentialKeyFiles, voices,
-    models: models.map(([modelId, label, modelDescription, defaultVoice]) => ({
-      id: modelId, label, description: modelDescription, providerId: id, defaultVoice, nativeAudio: false,
+    models: models.map(([modelId, label, modelDescription, defaultVoice, voiceIds]) => ({
+      id: modelId, label, description: modelDescription, providerId: id, defaultVoice, nativeAudio: false, ...(voiceIds ? { voiceIds } : {}),
       capabilities: { bidirectionalAudio: true, speechToSpeech: true, interruption: true, tools: true, vision: false }
     }))
   };
@@ -114,6 +120,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "OpenAI multimodal realtime preview",
         providerId: "openai",
         defaultVoice: "alloy",
+        voiceIds: OPENAI_REALTIME_VOICE_IDS,
         nativeAudio: true,
         capabilities: {
           bidirectionalAudio: true,
@@ -129,6 +136,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "Next-generation OpenAI Realtime speech model",
         providerId: "openai",
         defaultVoice: "alloy",
+        voiceIds: OPENAI_REALTIME_VOICE_IDS,
         nativeAudio: true,
         capabilities: {
           bidirectionalAudio: true,
@@ -144,10 +152,12 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "Real-time speech-to-text transcription only",
         providerId: "openai",
         defaultVoice: "alloy",
+        voiceIds: [],
         nativeAudio: false,
         capabilities: {
           bidirectionalAudio: false,
           speechToSpeech: false,
+          speechToText: true,
           interruption: false,
           tools: false,
           vision: false
@@ -387,6 +397,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "Offline speech-to-text on this server (sherpa-onnx); English, Chinese, Japanese, Korean, Cantonese; no Greek",
         providerId: "local",
         defaultVoice: "default",
+        voiceIds: [],
         nativeAudio: true,
         badge: "Offline",
         capabilities: { bidirectionalAudio: false, speechToSpeech: false, speechToText: true, interruption: false, tools: false, vision: false }
@@ -438,15 +449,15 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
   // (apps/api/src/grant-voice-bridge.ts): the grant's speech to text, Space's voice delegate with tools, the grant's voice.
   livekit: grantProvider("livekit", "LiveKit Inference", "LiveKit Inference speech to text (Deepgram Nova 3), Space's voice delegate with tools, and LiveKit Inference voices",
     [`${SPACE_INSTALL_ROOT}/secrets/space-livekit.env`], ["SPACE_LIVEKIT_ENV_FILE"], [
-      ["livekit/cartesia-sonic-3", "Sonic 3 (LiveKit)", "Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id],
-      ["livekit/rime-arcana", "Rime Arcana (LiveKit)", "Rime Arcana through LiveKit Inference", "celeste"],
-      ["livekit/inworld-tts-1", "Inworld TTS 1 (LiveKit)", "Inworld TTS 1 through LiveKit Inference", "Ashley"]
+      ["livekit/cartesia-sonic-3", "Sonic 3 (LiveKit)", "Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)],
+      ["livekit/rime-arcana", "Rime Arcana (LiveKit)", "Rime Arcana through LiveKit Inference", "celeste", RIME_VOICES.map(([id]) => id)],
+      ["livekit/inworld-tts-1", "Inworld TTS 1 (LiveKit)", "Inworld TTS 1 through LiveKit Inference", "Ashley", INWORLD_VOICES.map(([id]) => id)]
     ], [
       ...SONIC_VOICES.map((voice) => ({ ...voice, providerId: "livekit" as const })),
-      ...[["celeste", "female"], ["luna", "female"], ["astra", "female"], ["orion", "male"]].map(([id, gender]) =>
-        ({ id: id!, label: `Rime ${id![0]!.toUpperCase()}${id!.slice(1)}`, providerId: "livekit" as const, gender: gender as "female" | "male", description: "Rime Arcana" })),
-      ...[["Ashley", "female"], ["Olivia", "female"], ["Dennis", "male"], ["Alex", "male"]].map(([id, gender]) =>
-        ({ id: id!, label: `Inworld ${id}`, providerId: "livekit" as const, gender: gender as "female" | "male", description: "Inworld TTS 1" }))
+      ...RIME_VOICES.map(([id, gender]) =>
+        ({ id, label: `Rime ${id[0]!.toUpperCase()}${id.slice(1)}`, providerId: "livekit" as const, gender, description: "Rime Arcana" })),
+      ...INWORLD_VOICES.map(([id, gender]) =>
+        ({ id, label: `Inworld ${id}`, providerId: "livekit" as const, gender, description: "Inworld TTS 1" }))
     ]),
   cartesia: grantProvider("cartesia", "Cartesia (Ink + Sonic 3)", "Cartesia Ink speech to text, Space's voice delegate with tools, and Cartesia Sonic 3",
     [`${SPACE_INSTALL_ROOT}/secrets/space-cartesia.key`], ["SPACE_CARTESIA_KEY_FILE", "CARTESIA_API_KEY"], [
@@ -458,8 +469,8 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
     ], MURF_VOICES.map((voice) => ({ ...voice, providerId: "murf" as const }))),
   assemblyai: grantProvider("assemblyai", "AssemblyAI Universal-Streaming", "AssemblyAI Universal-Streaming speech to text, Space's voice delegate with tools, and a Murf or Sonic 3 voice",
     [`${SPACE_INSTALL_ROOT}/secrets/space-assemblyai.key`], ["SPACE_ASSEMBLYAI_KEY_FILE", "ASSEMBLYAI_API_KEY"], [
-      ["assemblyai/universal-streaming-murf", "Universal-Streaming + Murf Falcon", "AssemblyAI speech to text with a Murf Falcon voice", MURF_VOICES[0]!.id],
-      ["assemblyai/universal-streaming-sonic", "Universal-Streaming + Sonic 3", "AssemblyAI speech to text with Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id]
+      ["assemblyai/universal-streaming-murf", "Universal-Streaming + Murf Falcon", "AssemblyAI speech to text with a Murf Falcon voice", MURF_VOICES[0]!.id, MURF_VOICES.map((voice) => voice.id)],
+      ["assemblyai/universal-streaming-sonic", "Universal-Streaming + Sonic 3", "AssemblyAI speech to text with Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)]
     ], [...MURF_VOICES, ...SONIC_VOICES].map((voice) => ({ ...voice, providerId: "assemblyai" as const }))),
   vercel: {
     id: "vercel",
@@ -505,6 +516,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "Next-generation OpenAI Realtime speech model routed via Vercel AI Gateway",
         providerId: "vercel",
         defaultVoice: "alloy",
+        voiceIds: OPENAI_REALTIME_VOICE_IDS,
         nativeAudio: true,
         capabilities: {
           bidirectionalAudio: true,
@@ -520,6 +532,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         description: "Fast lightweight OpenAI Realtime model routed via Vercel AI Gateway",
         providerId: "vercel",
         defaultVoice: "alloy",
+        voiceIds: OPENAI_REALTIME_VOICE_IDS,
         nativeAudio: true,
         capabilities: {
           bidirectionalAudio: true,
@@ -568,6 +581,13 @@ export function getModelsForProvider(providerId?: string | null): LiveAudioModel
 
 export function getVoicesForProvider(providerId?: string | null): LiveAudioVoice[] {
   return getLiveAudioProvider(providerId).voices;
+}
+
+/** The voices one model speaks: a voice of another model would be replaced by the model's default (grant-voice-bridge `grantVoice`). */
+export function getVoicesForModel(providerId: string | null | undefined, modelId: string | null | undefined): LiveAudioVoice[] {
+  const provider = getLiveAudioProvider(providerId);
+  const only = provider.models.find((model) => model.id === modelId)?.voiceIds;
+  return only ? provider.voices.filter((voice) => only.includes(voice.id)) : provider.voices;
 }
 
 export function getDefaultModelForProvider(providerId?: string | null): string {

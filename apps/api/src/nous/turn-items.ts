@@ -9,7 +9,7 @@ import { NOUS_SAVE_REQUEST } from "./save-request.js";
 export interface NousTurnItem {
   /** Stable across turns: the same item held again keeps its key. */
   key: string;
-  kind: "REQUEST" | "PLAN" | "UTILIZATION" | "STUCK" | "QUESTION" | "REVIEW";
+  kind: "REQUEST" | "PLAN" | "UTILIZATION" | "STUCK" | "QUESTION" | "REVIEW" | "WAIT";
   /** The item's own line: what it is and what to do (the hold repeats it). */
   line: string;
   messageId?: string;
@@ -55,9 +55,22 @@ function counts(act: NousTurnAct): boolean {
     // Round 2 (1/11 10:42-10:58 UTC: nine held turns whose act was a follow-up naming the request): a follow-up is the wait recorded.
     case "space_nous_followup": return act.args.op === "add";
     case "space_open_requests": return Array.isArray(act.args.close) && act.args.close.length > 0;
+    case "space_programs": return act.args.action === "upsert" || act.args.action === "add_mail";
     case "space_pane_checked": return /^WAITING_/.test(String(act.args.verdict ?? ""));
     default: return dispatches(act);
   }
+}
+/**
+ * An id as Nous writes it: whole, or short as Space itself shows ids (short-id.ts: 8+ characters after the colon), so "plan wqXAmJh1htYM" and
+ * "request e2466f64" name clipboard:wqXAmJh1htYM and nous_msg:e2466f6412434b8692338f7d. Step log 30/11 05:13-05:21Z: one plan was held in four
+ * turns in a row while each turn's follow-up named it short. An id inside a longer one does not count.
+ */
+function namesRef(text: string, ref: string): boolean {
+  const bare = ref.slice(ref.lastIndexOf(":") + 1);
+  const short = /^[0-9a-f]{24,}$/.test(bare) ? bare.slice(0, 8) : bare;
+  if (short.length < 8) return text.includes(ref);
+  for (let at = text.indexOf(short); at >= 0; at = text.indexOf(short, at + 1)) if (at === 0 || !/[a-z0-9_-]/.test(text[at - 1]!)) return true;
+  return false;
 }
 /** The act names the item: its message id, plan, open request or pane (by id, or by name as toolSubjects keys it). */
 function names(act: NousTurnAct, item: NousTurnItem): boolean {
@@ -67,7 +80,7 @@ function names(act: NousTurnAct, item: NousTurnItem): boolean {
   // A call's own {room, pane} too (space_pane_checked is no toolSubjects tool), keyed the way toolSubjects keys a pane.
   const pane = typeof act.args.pane === "string" ? act.args.pane.trim().toLowerCase() : "";
   const own = pane ? `pane ${/pane:[a-z0-9_-]+/.exec(pane)?.[0] ?? `${String(act.args.room ?? "").trim().toLowerCase()}/${pane}`}` : null;
-  return refs.some((ref) => text.includes(ref)) || [...act.subjects, ...(own ? [own] : [])].some((subject) => panes.includes(subject));
+  return refs.some((ref) => namesRef(text, ref)) || [...act.subjects, ...(own ? [own] : [])].some((subject) => panes.includes(subject));
 }
 /** R35-1: a stuck pane moves only by a control act on it (a text sent to it waits like the ones before). */
 const unsticks = (act: NousTurnAct) => act.ok && (["space_restart_pane", "space_stop_pane", "space_close_pane"].includes(act.name)
@@ -80,11 +93,21 @@ const unsticks = (act: NousTurnAct) => act.ok && (["space_restart_pane", "space_
 const QUESTION_ACTS = new Set(["space_copilot_answer", "space_ask_operator", "space_notify_operator", "space_focus_pane", "space_resolve_notification",
   "space_copilot_brief", "space_nous_outcome", "space_send_to_pane", "space_answer_pane"]);
 const settles = (act: NousTurnAct) => act.ok && (QUESTION_ACTS.has(act.name) || (act.name === "space_nous_followup" && act.args.op === "add"));
+const WAIT_ACTS = new Set(["space_answer_pane", "space_ask_operator", "space_notify_operator", "space_close_pane", "space_restart_pane"]);
 /** R37-1: a held review moves only by Nous's decision on it (approve, edit, revise, reject), a card that asks it, or its card resolved. */
 const REVIEW_ACTS = new Set(["space_ask_operator", "space_notify_operator", "space_focus_pane", "space_resolve_notification", "space_mail_campaign_approve",
   "space_mail_campaign_resume"]);
 const decides = (act: NousTurnAct, item: NousTurnItem) => act.ok && REVIEW_ACTS.has(act.name)
   && [item.review, item.notification].some((ref) => ref && JSON.stringify(act.args).includes(ref));
+/**
+ * Daily Nous errors 29/11 (nous_msg:16412ee3 «Έπρεπε να το έχεις βάλει ώρες πριν»): alarms "looked finished" and were kept PENDING for "a new APK"
+ * naming no pane or ticket; nothing brought it back and no pane built it for 3 h. A finished request's PENDING moves it only with its pane or tickets.
+ */
+function ownerlessPending(act: NousTurnAct, item: NousTurnItem): boolean {
+  if (act.name !== "space_nous_outcome" || !Array.isArray(act.args.requests)) return false;
+  const own = (act.args.requests as Array<Record<string, unknown>>).filter((request) => request && names({ ...act, args: request, subjects: [] }, item));
+  return own.length > 0 && own.every((request) => request.outcome === "PENDING" && !request.pane && !(Array.isArray(request.tickets) && request.tickets.length));
+}
 export const itemActed = (item: NousTurnItem, acts: readonly NousTurnAct[]): boolean =>
   item.kind === "REVIEW" ? acts.some((act) => decides(act, item))
     : item.kind === "QUESTION" ? acts.some((act) => settles(act) && names(act, item))
@@ -93,8 +116,10 @@ export const itemActed = (item: NousTurnItem, acts: readonly NousTurnAct[]): boo
     : item.kind === "UTILIZATION" ? acts.some((act) => act.ok && (act.name === "space_subagents" || (act.name === "space_nous_followup" && act.args.op === "add" && UTILIZATION_NOTE.test(String(act.args.note ?? "")))))
       || acts.filter((act) => act.ok && dispatches(act) && !NOUS_SAVE_REQUEST.test(String(act.args.text ?? ""))).reduce((sum, act) => sum + (Array.isArray(act.args.panes) ? Math.max(1, act.args.panes.length) : 1), 0) >= (item.need ?? 1)
     : item.kind === "STUCK" ? acts.some((act) => unsticks(act) && names(act, item))
-    // A Done record needs no pane and no tokens, so no wait (low mode included) holds a finished request: its Done, a dispatch or a PENDING outcome moves it.
-    : acts.some((act) => counts(act) && !(item.finished && act.name === "space_nous_followup") && names(act, item));
+    // unanswered-waits.ts: a pane asking for help moves by a text or answer to it, a card for the operator, its wait recorded, or its close.
+    : item.kind === "WAIT" ? acts.some((act) => (counts(act) || (act.ok && WAIT_ACTS.has(act.name))) && names(act, item))
+    // A Done record needs no pane and no tokens, so no wait (low mode included) holds a finished request: its Done, a dispatch or a PENDING outcome naming what brings it back moves it.
+    : acts.some((act) => counts(act) && !(item.finished && (act.name === "space_nous_followup" || ownerlessPending(act, item))) && names(act, item));
 export const unhandledItems = (items: readonly NousTurnItem[], acts: readonly NousTurnAct[]): NousTurnItem[] => items.filter((item) => !itemActed(item, acts));
 
 /** What moves a held copilot question (the hold line and the pinned section say it the same way). */

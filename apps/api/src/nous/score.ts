@@ -16,6 +16,7 @@ import { classifySpaceFailure } from "./space-provider.js";
 import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
 import { CLOSE_PARKED, scorePushItems, type PanelessPlan, type UnworkedScoreVariable } from "./score-push.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
+import { byShortId } from "./short-id.js";
 
 /**
  * Score (operator 3/11 23:11 BKK «θα σε βαθμολογεί αρνητικά όσο πλάνα και request μένουν ανοιχτά», plan clipboard:1NF6u6gcCwtj): Nous's
@@ -160,6 +161,8 @@ const endedInHostShutdown = (endedAt: string) => { const at = Date.parse(endedAt
  * 22/11 corrections ×37 (second read): db5f61ca (17/11 03:37, «Reset password … μόνο το εμαιλ») is the third ask in 90 min for 89efda83's reset, while Dana built it.
  */
 const NOT_CORRECTIONS = new Set(["nous_msg:66ac312a9c12453db20081ad", "nous_msg:ccf452a2bf474536b8d4e685", "nous_msg:74a2b4338ca74e0e92394df9", "nous_msg:db5f61cafe3847b1ad5f59f6"]);
+/** 29/11 17:07Z: e32de309 was the inline "Not now" button, which sent DECLINE; the operator wrote «για αύριο… σε Needs you» that minute. The button says Decline since. */
+const NOT_DECLINES = new Set(["nous_decision:e32de309ebb34f88851de5e3"]);
 
 export function nousScoreErrors(input: { now: number; timeZone: string; facts: NousTurnFacts[]; decisions: NousDecision[];
   lessons: Array<{ key: string; text?: string; updatedAt: string; createdAt?: string | null }>; resetAt?: number; windowDays?: number;
@@ -193,6 +196,9 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     const times = chargedByText.get(one.text);
     return Boolean(times?.some((at) => Math.abs(at - one.at) <= DOUBLE_SEND_MS));
   };
+  // Daily Nous errors 28/11 (nous_msg:bb0df550 charged twice): an outcome naming a message by its short id is that message.
+  const messageRefs = [...sent.keys()].map((id) => ({ id }));
+  const fullId = (id: string) => sent.has(id) ? id : byShortId(messageRefs, id)?.id ?? id;
   for (const fact of [...input.facts].sort((a, b) => a.endedAt.localeCompare(b.endedAt))) {
     const day = on(fact.endedAt);
     if (!day) continue;
@@ -207,11 +213,11 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
       if (cause) day.causes = { ...day.causes, [name]: cause.split("\n")[0]!.slice(0, 120) };
     }
     for (const outcome of fact.outcomes) {
-      const ids = outcome.messageIds ?? [];
+      const ids = (outcome.messageIds ?? []).map(fullId);
       if (!outcome.correction || (ids.length && ids.every((id) => chargedMessages.has(id) || cardAnswers.has(id) || doubleSend(id) || NOT_CORRECTIONS.has(id)))) continue;
       // 14/11 (intratrade ×2, Nous provider ×3, load ×5, appointment links ×4 in 7 days): a complaint again about a mistake already charged is that one correction.
       // shortcut: "not yet reported fixed" is Nous's word; compare with the Done record's time if repeats get misused.
-      const repeat = !!outcome.repeats && chargedMessages.has(outcome.repeats);
+      const repeat = !!outcome.repeats && chargedMessages.has(fullId(outcome.repeats));
       ids.forEach((id) => {
         if (chargedMessages.has(id)) return;
         chargedMessages.add(id);
@@ -256,7 +262,8 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     if (answered) {
       const at = decision.answeredAt!;
       // 20/11 (363fd74a, Olla CSVs to a buyer, −5): a Never-buy decline the purchase check no longer matches was the rule misfiring, not Nous asking to buy.
-      const ruleMisfire = decision.answer === NEVER_BUY_ANSWER && !purchaseAsk(`${decision.title}\n${decision.recommendation ?? ""}`, decision.refs.sendKind);
+      const ruleMisfire = decision.answer === NEVER_BUY_ANSWER && !purchaseAsk(`${decision.title}\n${decision.recommendation ?? ""}`, decision.refs.sendKind)
+        || NOT_DECLINES.has(decision.id);
       if (decision.status === "DECLINED" && !ruleMisfire) { answered.declined += 1; seen(answered, "declined", at); }
       // 22/11 (21/11 11:05Z ×2): a yes after a Marketing post's time went stale is held since 7337f27e7c ("Held: MARKETING_STALE…"), its ask since 1c782add38.
       if (decision.outcome?.startsWith("Failed") && !decision.outcome.startsWith("Failed: MARKETING_STALE: ")) { answered.decisionsFailed += 1; seen(answered, "decisionsFailed", at); }
@@ -623,7 +630,8 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     const name = entries[0]!.page === "affiliate" ? "Affiliate programs" : "Startup programs";
     return [project({ name, succeeded: answered.filter((program) => program.status === "APPROVED").length, tried: answered.length, what: "answered applications approved",
       since: firstOf(sent.map((program) => program.appliedAt)) ?? firstOf(entries.map((program) => program.createdAt)) },
-    entries.filter((program) => OPEN_PROGRAMS.has(program.status)).map((program): NousScoreItem =>
+    // Investors (1/12) count with Startup programs, as before their page; a NOT_APPLIED row there is a research prospect, not an owed application.
+    entries.filter((program) => OPEN_PROGRAMS.has(program.status) && !(program.page === "investors" && program.status === "NOT_APPLIED")).map((program): NousScoreItem =>
       ({ id: program.id, label: `${program.parent} › ${program.program}`, points: program.status === "DRAFT" ? w.programOpen : w.programNotApplied, detail: `${name} · ${program.status.toLowerCase().replace(/_/g, " ")}` })))];
   }), ...input.projects.map((entry) => project(entry))];
   const projects = projectRows.flatMap((row) => row.items);
@@ -713,7 +721,9 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   // shortcut: a TURN_END naming the words counts even if its pane failed; read DONE rows only if a failed pane's review hides a cause.
   const reviewedAt = reviewed("Response time");
   const variableMoves: Partial<Record<NousScoreTile["key"], string>> = {
-    dailyErrors: errorCauses ? `open or brief a code-fix pane with these causes and counts: ${errorCauses}; each cause it fixes stops its count` : undefined,
+    // 30/11 (token audit: 5 passes a day each re-grouped all 48 corrections, "all already fixed"): the counts are the window's; a pass reads only what came after the last.
+    dailyErrors: errorCauses ? `open or brief a code-fix pane with these causes and counts: ${errorCauses}; each cause it fixes stops its count`
+      + (errorsReviewedAt ? `; a pane reviewed every case up to ${utc(errorsReviewedAt)}: read and fix only the cases after it` : "") : undefined,
     // Past days' misses are sunk (their causes were briefed and fixed, passes 1-12): only today's can still be cut, like dailyTasks' recovered runs.
     response: todayResponse && todayResponse.points < 0 && lateAt.get(todayResponse.label)! > reviewedAt
       ? `brief a code-fix pane on what made today's first answers or Dones slow (${todayResponse.detail})` : undefined,

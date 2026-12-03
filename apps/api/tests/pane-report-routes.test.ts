@@ -115,3 +115,33 @@ describe("R27-1: a pane records a test VM, CT or snapshot it created", () => {
     }
   });
 });
+
+describe("a pane's started, progress or done report binds the open plan it names to that pane (operator 1/12)", () => {
+  it("rebinds an open plan from another pane, skips asks, closed and already bound plans", async () => {
+    const app = Fastify();
+    const plans: Record<string, { id: string; source: string; isCompleted: boolean; executionStatus: string; paneId: string | null }> = {
+      "clipboard:openPlan01": { id: "clipboard:openPlan01", source: "PLAN", isCompleted: false, executionStatus: "IN_PROGRESS", paneId: "pane:dana" },
+      "clipboard:closedPlan1": { id: "clipboard:closedPlan1", source: "PLAN", isCompleted: true, executionStatus: "COMPLETED", paneId: "pane:dana" }
+    };
+    const updates: unknown[][] = [];
+    const store = { getRoom: async () => ({ id: "room:a", ownerUserId: "user:o" }), getPane: async () => ({ id: "pane:jack", roomId: "room:a", paneName: "Jack", title: "t" }),
+      getClipboardItem: async (_owner: string, id: string) => plans[id] ?? null,
+      updateClipboardItemProgress: async (owner: string, id: string, input: { paneId: string }) => { updates.push([owner, id, input]); plans[id]!.paneId = input.paneId; return plans[id]; } };
+    registerPaneReportRoutes(app, { store: store as never, routeOptions: {},
+      requireBridge: async () => ({ claims: { roomId: "room:a", paneId: "pane:jack", cliSessionId: "cli_session:j" } }) as never, parseBody: (schema, body) => schema.parse(body),
+      reports: () => ({ report: async (_room: unknown, _pane: unknown, input: { status: string }) => ({ id: "r", at: "now", status: input.status, summary: "s" }) }) as never });
+    try {
+      const post = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/cli/progress", payload });
+      await post({ status: "needs-decision", summary: "s", plan: "clipboard:openPlan01", needs: "A or B; I recommend A" });
+      await post({ status: "progress", summary: "s", plan: "clipboard:closedPlan1", step: 2 });
+      await vi.waitFor(() => expect(updates).toEqual([]));
+      await post({ status: "started", summary: "s", plan: "clipboard:openPlan01", step: 11 });
+      await vi.waitFor(() => expect(updates).toEqual([["user:o", "clipboard:openPlan01", { paneId: "pane:jack", roomId: "room:a", paneTitle: "Jack" }]]));
+      await post({ status: "progress", summary: "s", plan: "clipboard:openPlan01", step: 11, percent: 80 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(updates).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+});

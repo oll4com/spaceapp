@@ -4,6 +4,7 @@ import { allNotifications, NOUS_PANE_NOTICE_PREFIX } from "../nous/pane-notices.
 import { PaneCloseRefusedError } from "../pane-guards.js";
 import { createPlanNeedsYou } from "../nous/plan-needs-you.js";
 import { agentNeedsYouKey } from "../pane-reports.js";
+import { needsYouPageOnly } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
 
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
@@ -15,8 +16,15 @@ export const browserHandoffNotificationKey = (paneId: string) => `browser-handof
 /** The agent's reason ("CAPTCHA: Upwork: Cloudflare check, tick the box") names the site and what to click: its first line, without the kind. */
 export function browserHandoffTitle(reason: string | null | undefined): string {
   // Notification titles hold 200 characters; a longer first line made the whole alert fail (2026-10-22).
-  return reason?.replace(/^(CAPTCHA|LOGIN|MFA|OTHER):\s*/, "").split("\n")[0]?.trim().slice(0, 200).trim() || "The browser needs you";
+  return handoffCardText(reason ?? "").replace(/^(CAPTCHA|LOGIN|MFA|OTHER):\s*/, "").split("\n")[0]?.trim().slice(0, 200).trim() || "The browser needs you";
 }
+/** The line Space adds under the agent's words in a handoff reason (the tab's Google account, the stored sign-in): for the agent and the record. */
+export const HANDOFF_CONTEXT_MARK = "\nSpace: ";
+/**
+ * Operator 30/11 00:06 (the AWS MFA card read «[site:amazon.com] Google account …@gmail.com …» and lost the pane's steps): the card shows the agent's
+ * words, without the sign-in recipe's site tag or Space's context line with its account addresses.
+ */
+export const handoffCardText = (reason: string) => reason.replace(/\[site:[^\]]*\]\s*/, "").replace(/\nSpace: [^\n]*/, "").trim();
 const hostOf = (url: string) => URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : null;
 /**
  * Where Go now lands (operator nous_msg:4b36b80e, 6/11: a sign-in card arrived as a list of steps while the pane showed another site): the
@@ -45,10 +53,14 @@ export function browserHandoffQuestion(reason: string | null | undefined, site: 
  * A hands card's focus from the agent's text: the site it names, Go now's target, the steps as the body (behind Details) and the one
  * short question. Every sign-in, code or CAPTCHA card uses it, the browser handoff's and the Job Copilot's own (never a plain notice).
  */
-export function browserHandoffFocus(session: Pick<PaneBrowserSession, "currentUrl" | "pages"> | null | undefined, text: string) {
-  // R20-asks-1: the site is the first host the text names (repeat cards on it go quiet).
-  const site = /(?:[a-z0-9-]+\.)+[a-z]{2,24}/i.exec(text)?.[0]?.toLowerCase() ?? null;
-  return { site, target: browserHandoffTarget(session, text, site),
+export function browserHandoffFocus(session: Pick<PaneBrowserSession, "currentUrl" | "pages"> | null | undefined, reason: string) {
+  const text = handoffCardText(reason);
+  // R20-asks-1: the site is the first host the text names (repeat cards on it go quiet); the tab's own host once Go now's tab is known (30/11: signin.aws.amazon.com).
+  const named = /(?:[a-z0-9-]+\.)+[a-z]{2,24}/i.exec(text)?.[0]?.toLowerCase() ?? null;
+  const target = browserHandoffTarget(session, text, named);
+  const tabUrl = target?.startsWith("tab:") ? session?.pages?.find((page) => page.pageId === target.slice(4))?.url : null;
+  const site = (tabUrl ? hostOf(tabUrl) : null) ?? named;
+  return { site, target,
     // Steps the agent wrote inline ("1) … 2) …") go on their own lines, so Details lists them.
     body: /\s1\)\s[\s\S]*\s2\)\s/.test(text) ? text.replace(/\s+(?=\d{1,2}\)\s)/g, "\n") : text,
     ask: makeNeedsYouAsk(browserHandoffQuestion(text, site ?? hostOf(session?.currentUrl ?? "")), { kind: "PANE" }, [NEEDS_YOU_GO_NOW], NEEDS_YOU_GO_NOW) };
@@ -139,7 +151,7 @@ export const operatorWaitCloseGuard = (deps: { store: HandoffStore; roomOwner(ro
  * Returns the stop, for the app's onClose.
  */
 export function startBrowserHandoffNotifications(deps: SettleDeps & {
-  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise"> & Partial<Pick<NotificationService, "list">>; eventBus: Pick<SpaceEventBus, "subscribe">;
+  notifications: Pick<NotificationService, "unresolvedBySource" | "resolve" | "raise" | "addPayload"> & Partial<Pick<NotificationService, "list">>; eventBus: Pick<SpaceEventBus, "subscribe">;
   roomOwner(roomId: string): Promise<string | null>; log: { warn(meta: Record<string, unknown>, message: string): void };
   /** The morning wake of night handoffs: `tell` resolves once the asking CLI was told or has no pane left, throws to try again. */
   wake?: { quiet(owner: string): Promise<boolean>; tell(cliSessionId: string, text: string): Promise<void> };
@@ -169,14 +181,16 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
       await deps.notifications.resolve(owner, key, "its pane was closed").catch((error: unknown) => deps.log.warn({ err: error, paneId }, "A closed pane's needs-you card could not be resolved."));
     }
   };
-  // Correction 19/11 74a2b433 & Goal 7365014c 22/11 (stale "Go now" cards ef567c5d, 99bc2421): any open Needs you card of another pane
-  // whose page was in the closed browser has no page left to act on; resolve it (its CLI asks again with a new page).
+  // Correction 19/11 74a2b433 & Goal 7365014c 22/11 (stale "Go now" cards ef567c5d, 99bc2421): an open Needs you card of another pane whose page
+  // was in the closed browser resolves when it exists for that page (its CLI asks again with a new page); 30/11 (Bob's GoAffPro yes/no card lost):
+  // any other ask stays open and only loses its page, so its Go leaves.
   const closedBrowserBoundCards = async (roomId: string | null, paneId: string) => {
     const owner = roomId ? await deps.roomOwner(roomId) : null;
     if (!owner || !list) return;
     for (const card of await allNotifications(list, owner, { status: "NEEDS_YOU" })) {
       if (card.paneId === paneId || !card.dedupeKey || needsYouBrowserPage(card)?.paneId !== paneId) continue;
-      await deps.notifications.resolve(owner, card.dedupeKey, "the browser holding its page was closed");
+      if (needsYouPageOnly(card)) await deps.notifications.resolve(owner, card.dedupeKey, "the browser holding its page was closed");
+      else await deps.notifications.addPayload(owner, card.id, { browserPage: null });
     }
   };
   // A night handoff's agent stopped; once the operator's quiet hours end it learns whether they did it (a kept browser: once done or run out).

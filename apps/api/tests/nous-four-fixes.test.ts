@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
+import { SPACE_DEFECT_NOTE, spaceDefectNote } from "../src/nous/lessons.js";
 import { createNousTools, isClosedPane, sendWorkKeys, type NousToolDeps } from "../src/nous/tools.js";
 import type { Pane, Room } from "@space/contracts";
 
@@ -197,6 +198,19 @@ describe("Four SpaceApp fixes", () => {
       expect(res.display).toMatch(/not ready to close/i);
     });
 
+    it("30/11 nous_msg:36ccec87: a close guard's refusal tells Nous to brief its fix (not a HELPER turn, not an operator gate)", async () => {
+      const closeouts = { roomCloseouts: async () => [{ pane: targetPane, state: "idle", since: new Date().toISOString(), idleMinutes: 2, save: "save not asked", closable: false, skip: "pending-deliverables" }] };
+      const tools = makeTools({ listPanes: async () => [targetPane], inspectPane: async () => ({ state: "IDLE", sessionId: "sess:1" } as never), closeouts });
+      const args = { room: "room:dev", panes: ["Worker"], text: "save to memory" };
+      const res = await tools.execute("space_send_to_pane", args, context as never);
+      expect(res.refused).toBe(true);
+      expect(res.result).toContain(SPACE_DEFECT_NOTE);
+      expect((await tools.execute("space_send_to_pane", args, { ...context, turn: { reason: "HELPER" } } as never)).result).not.toContain(SPACE_DEFECT_NOTE);
+      expect(spaceDefectNote({ ok: false, display: "Held", result: 'Nothing raised. Next call: space_ask_operator {"category":"RELEASE","title":"x"}' })).toBe("");
+      expect(spaceDefectNote({ ok: false, display: "Vault fill: BLOCKED", result: '{"status":"BLOCKED","reason":"FIELD_NOT_FOUND"}' })).toContain(SPACE_DEFECT_NOTE);
+      expect(spaceDefectNote({ ok: false, display: "No such room", result: "No linked SpaceApp is nope." })).toBe("");
+    });
+
     it.each([["board-check", true], ["fresh", true], ["keep-open", true], ["pending-deliverables", false]])("27/11, 28/11 (Nous's own keep-open mark passes): save to memory with closeout skip %s passes: %s", async (skip, passes) => {
       const roomTool = vi.fn(async () => ({ ok: true, result: "sent" }));
       const tools = makeTools({
@@ -209,6 +223,25 @@ describe("Four SpaceApp fixes", () => {
       expect(res.ok).toBe(passes);
       if (!passes) expect(res.result).toMatch(/kept open \(pending-deliverables: .*have the pane commit and deliver them \(space_send_to_pane\)\)/);
       expect(roomTool.mock.calls.length > 0).toBe(passes);
+    });
+
+    it("Daily Nous errors 30/11: a save to two panes, one kept open, goes to the ready one and names the other", async () => {
+      const other = { ...targetPane, id: "pane:cli2", title: "Theirs" } as Pane;
+      const roomTool = vi.fn(async () => ({ ok: true, result: "sent" }));
+      const entry = (pane: Pane, skip: string | null) => ({ pane, state: "done", since: new Date().toISOString(), idleMinutes: 40, save: "save not asked", closable: false, skip });
+      const tools = makeTools({
+        listPanes: async () => [targetPane, other],
+        closeouts: { roomCloseouts: async () => [entry(targetPane, null), entry(other, "operator-pane")] } as never,
+        roomTool: roomTool as never
+      });
+      const res = await tools.execute("space_send_to_pane", { room: "room:dev", panes: ["Worker", "Theirs"], text: "save to memory" }, context as never);
+      expect(res.ok).toBe(true);
+      expect(JSON.stringify(roomTool.mock.calls)).toContain("pane:cli1");
+      expect(JSON.stringify(roomTool.mock.calls)).not.toContain("pane:cli2");
+      expect(res.result).toMatch(/^Not sent to Theirs, the rest got it[\s\S]*Theirs is kept open \(operator-pane: /);
+      const none = await tools.execute("space_send_to_pane", { room: "room:dev", panes: ["Theirs"], text: "save to memory" }, context as never);
+      expect(none.refused).toBe(true);
+      expect(roomTool.mock.calls.length).toBe(1);
     });
 
     it("allows save to memory when target pane is finished and ready to close", async () => {

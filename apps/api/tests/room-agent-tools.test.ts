@@ -132,9 +132,9 @@ describe("Room Agent tools", () => {
     const listed = await c.deps.listPanes(c.room.id);
     (c.deps as { listPanes: typeof c.deps.listPanes }).listPanes = async () => listed.map((pane) => pane.id === c.bob.id ? { ...pane, isClosed: true } : pane);
     expect(await c.tools.execute("set_pane_model", { pane: c.bob.id, modelId: "gpt-5.5", when: "after_turn" }, c.ctx))
-      .toEqual({ ok: false, display: "Bob is closed", result: "Bob is closed: reopen it first, then set the model again." });
+      .toEqual({ ok: false, display: "Bob is closed", result: "Bob is closed: reopen it first, then set the model again.", refused: "Bob is closed: reopen it first, then set the model again." });
     expect(await c.tools.execute("send_to_pane", { panes: [c.bob.id, "Dana"], text: "Step 2." }, c.ctx))
-      .toMatchObject({ ok: false, result: "Bob is closed: reopen it first, then send the text again." });
+      .toMatchObject({ ok: false, result: "Bob is closed: reopen it first, then send the text again.", refused: "Bob is closed: reopen it first, then send the text again." });
     expect(c.deps.controlExecute).not.toHaveBeenCalled();
     expect(await c.tools.execute("send_to_pane", { panes: ["Dana"], text: "Step 2." }, c.ctx)).toMatchObject({ ok: true });
   });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { atLeastOneField } from "./update-rules.js";
+import { noRepeatedBy } from "./array-rules.js";
 
 /**
  * Space Gateway: the native TypeScript account load balancer (codex-lb rewrite) with built-in context
@@ -151,7 +152,7 @@ export const CLOUD_CREDIT_ROUTES: ReadonlySet<GatewayProviderRoute> = new Set(["
 export const GATEWAY_DEFAULT_PROVIDER_ORDER: Array<{ route: GatewayProviderRoute; enabled: boolean }> = GATEWAY_PROVIDER_ROUTES
   .map((route) => ({ route, enabled: !CLOUD_CREDIT_ROUTES.has(route) }));
 export const gatewayProviderOrderSchema = z.array(z.object({ route: gatewayProviderRouteSchema, enabled: z.boolean() }).strict())
-  .length(GATEWAY_PROVIDER_ROUTES.length).refine((order) => new Set(order.map((entry) => entry.route)).size === order.length, "Each provider route once.");
+  .length(GATEWAY_PROVIDER_ROUTES.length).refine(...noRepeatedBy((entry: { route: GatewayProviderRoute }) => entry.route, "Each provider route once."));
 /**
  * A stored order read whole: unknown routes dropped, missing subscription ones appended on, cloud credit routes off.
  */
@@ -172,7 +173,8 @@ export function gatewayProviderOrderOf(value: unknown): Array<{ route: GatewayPr
   const missingOthers = missing.filter((route) => !SUBSCRIPTION_ROUTES.has(route) && !CLOUD_CREDIT_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
   return [...kept.slice(0, after), ...missingSubs, ...missingCredits, ...kept.slice(after), ...missingOthers];
 }
-export const gatewayLimitTypeSchema = z.enum(["TOTAL_TOKENS", "INPUT_TOKENS", "OUTPUT_TOKENS", "COST_USD"]);
+/** REQUESTS counts settled requests (one each) in the window. */
+export const gatewayLimitTypeSchema = z.enum(["TOTAL_TOKENS", "INPUT_TOKENS", "OUTPUT_TOKENS", "COST_USD", "REQUESTS"]);
 export const gatewayLimitWindowSchema = z.enum(["DAILY", "WEEKLY", "MONTHLY"]);
 export const gatewayReasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
@@ -287,7 +289,7 @@ export const gatewayApiKeyCreateRequestSchema = z.object({
   expiresAt: isoSchema.nullable().default(null)
 }).strict();
 
-const gatewayApiKeyLimitInputSchema = z.object({
+export const gatewayApiKeyLimitInputSchema = z.object({
   limitType: gatewayLimitTypeSchema,
   limitWindow: gatewayLimitWindowSchema,
   /** COST_USD limits are micro-dollars. */
@@ -396,6 +398,10 @@ export const gatewaySettingsSchema = z.object({
   lanHost: z.string().trim().min(7).max(45).nullable(),
   lanPort: z.number().int().min(1024).max(65535).nullable(),
   lanAllowedSources: z.array(z.string().trim().min(7).max(49)).max(20),
+  /** Live voice providers turned off here (LIVE_AUDIO_PROVIDERS ids): the Live pane shows them disabled and the API refuses their sessions. */
+  disabledLiveProviders: z.array(z.string().trim().min(1).max(40)).max(40),
+  /** The limits a new Nous Cloud account key starts with (nousapp.dev admin › Limits); existing keys keep theirs. */
+  nousCloudNewKeyLimits: z.array(gatewayApiKeyLimitInputSchema).max(20),
   updatedAt: isoSchema
 }).strict();
 

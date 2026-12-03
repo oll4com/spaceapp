@@ -396,6 +396,7 @@
 
 .nous-files.is-pending { padding: 0 0.5rem; }
 .nous-message.is-operator .nous-files { margin-top: 0.35rem; justify-content: flex-end; }
+.nous-message.is-answer .nous-files { margin-top: 0.4rem; }
 
 .nous-file-chip {
   min-width: 0;
@@ -1100,6 +1101,10 @@
 
 /* Diagram: fixed-size boxes over an SVG of the arrows; it scrolls instead of shrinking. Desktop widths only. */
 .nous-plan-diagram-wrap { display: grid; gap: 0.75rem; min-width: 0; }
+.nous-plan-graph { display: grid; grid-template-rows: 28rem auto; gap: 0.5rem; min-width: 0; }
+.nous-plan-graph .react-flow { border: 1px solid var(--dock-border); border-radius: 10px; }
+.nous-graph-node { box-sizing: border-box; width: 240px; min-height: 84px; display: grid; align-content: start; gap: 0.3rem; padding: 0.55rem 0.7rem; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-raised); color: inherit; cursor: grab; }
+.nous-graph-node.is-overdue { border-color: color-mix(in srgb, var(--dock-danger) 60%, transparent); }
 .nous-plan-diagram-scroll { max-height: 70vh; overflow: auto; padding: 0.25rem; }
 .nous-plan-diagram { position: relative; }
 .nous-plan-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
@@ -1114,14 +1119,14 @@
 .nous-diagram-node.is-blocker .nous-diagram-text { font-weight: 500; }
 .nous-diagram-meta { overflow: hidden; color: var(--dock-muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 
-.nous-plans[data-view="diagram"] > .nous-plans-list { display: none; }
+.nous-plans[data-view="diagram"] > .nous-plans-list, .nous-plans[data-view="graph"] > .nous-plans-list { display: none; }
 /* The diagram is for a desktop: a narrow dock or a phone keeps the list only. */
 @container (max-width: 40rem) {
-  .nous-plan-map-toggle, .nous-plans > .nous-plan-diagram-wrap { display: none; }
-  .nous-plans[data-view="diagram"] > .nous-plans-list { display: grid; }
+  .nous-plan-map-toggle, .nous-plans > .nous-plan-diagram-wrap, .nous-plans > .nous-plan-graph { display: none; }
+  .nous-plans[data-view="diagram"] > .nous-plans-list, .nous-plans[data-view="graph"] > .nous-plans-list { display: grid; }
 }
 /* Maximized, the diagram leaves the 76ch reading column and takes the stage's width; the list keeps the column. */
-.dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="diagram"]) { padding-inline: 1.25rem; }
+.dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="diagram"]), .dock-panel.nous-dock.is-fullscreen .nous-overview:has(> .nous-plans[data-view="graph"]) { padding-inline: 1.25rem; }
 /* A narrow dock: the tag sits above its blocker, a date's title under its time. */
 @container (max-width: 30rem) {
   .nous-unblock-item { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1266,6 +1271,9 @@
 .nous-program-tag.is-choose { border-color: var(--dock-accent); color: var(--dock-accent); }
 .nous-program-tag.is-company { color: var(--dock-text); font-weight: 600; }
 .nous-program-tag.is-usage-used { border-color: var(--dock-success); color: var(--dock-success); }
+.nous-program-tag.is-contact-meeting { border-color: var(--dock-success); color: var(--dock-success); font-weight: 600; }
+.nous-program-tag.is-contact-replied { border-color: var(--dock-accent); color: var(--dock-accent); }
+.nous-program-tag.is-ticket { color: var(--dock-text); }
 .nous-program-next { color: var(--dock-muted); white-space: nowrap; }
 .nous-program-next.is-overdue { color: var(--dock-warning); }
 .nous-program-reapply { display: inline-flex; align-items: center; gap: 0.2rem; color: var(--dock-warning); font-weight: 600; white-space: nowrap; }
@@ -1277,6 +1285,33 @@
 .nous-program-mails li.is-sent { border-left-color: var(--dock-accent); }
 .nous-program-mail-when, .nous-program-mail-who { color: var(--dock-muted); font-size: 0.66rem; overflow-wrap: anywhere; }
 .nous-program-mail-subject { color: var(--dock-text); font-weight: 600; overflow-wrap: anywhere; }
+/* Contacts (plan clipboard:D-VJNPQKyV41): companies, then a company's people (automatic senders folded), then one address's mail, phone first. */
+.nous-contacts-sync { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.nous-contacts-sync .nous-programs-total { flex: 1 1 12rem; }
+.nous-contacts-sync-error { color: var(--dock-warning); overflow-wrap: anywhere; }
+.nous-contacts-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
+.nous-contacts-list .nous-program-head.nous-program-head { min-height: 2.75rem; }
+.nous-contacts-pin { width: 0.8rem; height: 0.8rem; margin-right: 0.3rem; color: var(--dock-accent); vertical-align: -0.1rem; }
+.nous-contacts-counts { color: var(--dock-muted); font-size: 0.66rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nous-contacts-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.nous-contacts-head h3 { flex: 1 1 10rem; min-width: 0; margin: 0; color: var(--dock-text); font-size: 0.9rem; overflow-wrap: anywhere; }
+.nous-contacts-section h4 { margin: 0.2rem 0; color: var(--dock-muted); font-size: 0.68rem; font-weight: 700; }
+.nous-contacts-section h4 span { font-weight: 500; }
+.nous-contacts-automatic .nous-contacts-list { margin-top: 0.3rem; }
+.nous-contacts-form { display: grid; gap: 0.45rem; padding-top: 0.3rem; font-size: 0.72rem; }
+.nous-contacts-form label { display: grid; gap: 0.15rem; color: var(--dock-muted); }
+.nous-contacts-form input, .nous-contacts-form textarea { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; }
+.nous-contacts-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem; }
+.nous-contacts-inline label { flex: 1 1 10rem; }
+.nous-contacts-error { margin: 0; color: var(--dock-danger); font-size: 0.72rem; }
+.nous-contacts-mails li { padding: 0; }
+/* Three classes: the room theme paints every button as a raised box. */
+.nous-contacts-mails .nous-contacts-mail.nous-contacts-mail {
+  display: grid; gap: 0.1rem; width: 100%; min-height: 2.75rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.6rem; border: 0; border-radius: 0;
+  background: none; box-shadow: none; color: inherit; font: inherit; font-size: 0.74rem; text-align: left; cursor: pointer;
+}
+.nous-contacts-mails .nous-contacts-mail.nous-contacts-mail:hover { background: var(--dock-soft); }
+.nous-contacts-mails .nous-contacts-mail.nous-contacts-mail:focus-visible { outline: 2px solid var(--dock-accent); outline-offset: -2px; }
 .nous-program-benefit-count { color: var(--dock-accent); font-size: 0.66rem; font-weight: 600; white-space: nowrap; }
 .nous-program-body h4 em { margin-left: 0.5rem; color: var(--dock-success); font-style: normal; }
 .nous-program-benefits ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; }

@@ -1,6 +1,7 @@
 import { NOUS_TURN_FAILED_NO_ERROR, nousDecisionRunsWhen, nousFailureCause, type NousDecision, type NousTurnFacts, type RoomAgentEvent } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import { predictionText } from "./predictions.js";
+import { classifySpaceFailure } from "./space-provider.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
 export { toolErrorSamples };
 
@@ -100,7 +101,9 @@ export function failureCauses(facts: Array<Pick<NousTurnFacts, "status" | "error
   const causes: NousFailureCauses = { gateway: 0, quota: 0, system_prompt: 0, timeout: 0, other: 0 };
   const outage = outageSignature(facts);
   for (const turn of facts) {
-    const cause = outage.has(turn) ? "gateway" : nousFailureCause(turn);
+    // 30/11 (scorecard "other 33" in 7 d: Gemini HTTP 503 ×24, sign-in ×5, OpenCode not started ×2, CLI VPN broker, empty answer): a route fault score.ts excuses is an outage here too.
+    const route = turn.status === "FAILED" && turn.error ? classifySpaceFailure(turn.error.replace(/ \(earlier: [\s\S]*$/, "")) : null;
+    const cause = outage.has(turn) || route === "unavailable" || route === "throttle" ? "gateway" : route === "quota" ? "quota" : nousFailureCause(turn);
     if (cause) causes[cause] += 1;
     const at = cause === "system_prompt" ? turn.endedAt ?? turn.startedAt : undefined;
     if (at && (!causes.systemPromptLast || at > causes.systemPromptLast)) causes.systemPromptLast = at;

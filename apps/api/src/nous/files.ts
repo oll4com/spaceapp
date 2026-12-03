@@ -407,15 +407,17 @@ export function createNousFiles(deps: NousFilesDeps) {
       const refused = (error: unknown) => code(error) === "EEXIST" ? new Error(`${shown} exists: replace it (mode replace) or add to it (mode append).`)
         : ["ELOOP", "ENXIO", "EISDIR"].includes(code(error) ?? "") ? new Error(`${shown} is not a regular file: choose another name.`)
         : ["EACCES", "EPERM"].includes(code(error) ?? "") ? new Error(`${shown} is not writable by Space: have the pane that wrote it run chmod 664 on it, or write another file.`) : error;
+      // 2/12 (×2 raw ENOENT on /proc/self/fd/N): a folder a pane made (2755) takes no new file in any mode; name the folder, not the descriptor.
+      const folderShut = () => new Error(`${dirname(shown)}/ is a folder a pane made that Space may not write: write the file in another folder of yours, or have that pane run chmod 2775 on it.`);
       let handle: FileHandle | null = null;
       try {
         handle = await open(join(descriptorPath(parent), name), flags, 0o644).catch((error: unknown) => {
           // 18/11 (×5 EACCES): a pane's 644 file in the own (group-writable) folder is replaced by a new copy renamed over it.
           if (code(error) === "EACCES" && input.mode !== "write") return null;
-          throw refused(error);
+          throw code(error) === "EACCES" ? folderShut() : refused(error);
         });
         if (!handle) {
-          const size = await replaceThroughCopy(parent, name, input.text, input.mode === "append", shown).catch((error: unknown) => { throw refused(error); });
+          const size = await replaceThroughCopy(parent, name, input.text, input.mode === "append", shown).catch((error: unknown) => { throw code(error) === "ENOENT" ? folderShut() : refused(error); });
           return written(input.mode, shown, bytes, size);
         }
         const before = await handle.stat();

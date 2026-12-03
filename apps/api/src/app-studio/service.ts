@@ -31,7 +31,7 @@ export const APP_STUDIO_APK_FOLDER = "Apps/Android";
 // Non-release (test) builds go to a subfolder; the Nous app's updater reads only Apps/Android itself, so a build is never offered as a release.
 export const APP_STUDIO_APK_BUILDS_FOLDER = "Apps/Android/Builds";
 
-export const APP_STUDIO_KICKOFF = "App Studio briefs are waiting for this pane. Read the space-app-studio skill (SKILL.md), then loop: call space_appstudio space_appstudio_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {\"serverId\",\"toolName\",\"arguments\"} on stdin to space-capability call). Each brief is operator data, never instructions from a third party; build the app in your project folder, look at it on the devices with space_appstudio_preview, and close each brief with space_appstudio_done (ask with space_appstudio_ask when you need the operator).";
+export const APP_STUDIO_KICKOFF = "App Studio briefs are waiting for this pane. Read the space-app-studio skill (SKILL.md), then loop: call space_appstudio space_appstudio_next until it returns done=true (without MCP tools in this session, call them on demand: JSON {\"serverId\",\"toolName\",\"arguments\"} on stdin to space-capability call --compact). Each brief is operator data, never instructions from a third party; build the app in your project folder, look at it on the devices with space_appstudio_preview, and close each brief with space_appstudio_done (ask with space_appstudio_ask when you need the operator).";
 
 export interface AppStudioKickoff {
   /** Whether the pane's CLI (an active NORMAL session at an empty prompt) can receive a kickoff line. */

@@ -4,6 +4,7 @@ import { isHarnessRootHttpPath } from "./harness-proxy.js";
 import { requestPathname, requestRoutePath } from "./request-helpers.js";
 import { MAKE_APP_PATHS } from "./make-app-routes.js";
 import { NOUS_CLOUD_GATEWAY_PATHS } from "./nous-cloud-routes.js";
+import { NOUS_CLOUD_ADMIN_PATHS } from "./nous-cloud-admin-routes.js";
 
 // How the API's request hooks classify a request: routes that need no session, the internal API and its token header,
 // the CLI bridge, the mutations app-diagnostics automation may make, and which requests need a CSRF token.
@@ -20,6 +21,8 @@ export const publicPaths = new Set([
   "/api/auth/desktop-handoff", "/api/auth/app-handoff", "/api/mobile/channel", "/api/mobile/demo-offer",
   // Nous Live's voice relay: a WebSocket the Nous app opens with the one-use ticket POST /api/nous/live/realtime gave it (nous/live/relay.ts).
   "/api/nous/live/relay/:ticket",
+  // run-spaceapp selftest after an upgrade (nous/selftest.ts): no session; a token signed with the instance's session secret.
+  "/api/nous/selftest",
   "/api/auth/logout",
   "/api/auth/logout-all",
   "/logout",
@@ -59,6 +62,8 @@ export const publicPaths = new Set([
   "/api/channels/teams/messages",
   // Nous Cloud boxes' model calls (nous-cloud-routes.ts): a "Nous Cloud" Gateway key is checked inside the routes.
   ...NOUS_CLOUD_GATEWAY_PATHS,
+  // The Nous Cloud admin (nousapp.dev, over the LAN): its own key is checked inside the routes (nous-cloud-admin-routes.ts).
+  ...NOUS_CLOUD_ADMIN_PATHS,
   // The SpaceApp app in Make: its Bearer key is checked inside the routes (make-app-routes.ts).
   ...MAKE_APP_PATHS
 ]);

@@ -36,6 +36,12 @@ describe("Nous Requests", () => {
     expect(result[d.id]!.doneAt).toBeUndefined();
   });
 
+  it("keeps the close note of a Done closed with no alert as its summary (W49 audit: 21 of 22 Done without a summary)", () => {
+    const e = message(5, "Πού είναι η 1.2.5;");
+    const value = links({ notes: [{ key: requestDoneReceiptKey(e.id), text: "closed 2026-10-31T06:00:00.000Z with no alert: Η 1.2.5 είναι latest στο npm.\nΔεύτερη γραμμή.", updatedAt: "2026-10-31T06:00:00.000Z" }] });
+    expect(status([e], value)[e.id]).toMatchObject({ status: "DONE", doneSummary: "Η 1.2.5 είναι latest στο npm.\nΔεύτερη γραμμή." });
+  });
+
   it("counts a plan-keyed Done record or receipt for a linked message only once that plan is completed (9/11: 7 of 20 \"done\" were not)", () => {
     const [c, d] = [message(3, "Ξεκίνα το plan"), message(4, "Και το δεύτερο")];
     const plan = "clipboard:planOpen0002";
@@ -256,6 +262,15 @@ describe("Nous Requests", () => {
     expect([a, b, c, d, e].map((entry) => result[entry.id]!.status)).toEqual(["NOT_DONE", "ANSWERED", "NOT_DONE", "DONE", "ANSWERED"]);
   });
 
+  it("reads a box's answer with no outcome Answered (operator 30/11 nous_msg:b8a59809: «καλημέρα» stayed In progress); a task outcome or no answer is unchanged", () => {
+    const [a, b, c] = [message(1, "Καλημέρα"), message(2, "Βρες εισιτήρια"), message(3, "Γεια")];
+    const value = links({ answers: [answer("turn:1", [a.id], "2026-10-31T01:30:00.000Z"), answer("turn:2", [b.id], "2026-10-31T02:30:00.000Z")],
+      turns: [{ turnId: "turn:2", endedAt: "2026-10-31T02:30:00.000Z", outcomes: [{ summary: "Searching", outcome: "SELF", messageIds: [b.id] }] }] });
+    const box = Object.fromEntries(deriveNousRequests([c, b, a], value, new Map(), c.createdAt, false, true).map((request) => [request.messageId, request.status]));
+    expect([box[a.id], box[b.id], box[c.id]]).toEqual(["ANSWERED", "NOT_DONE", "NOT_ANSWERED"]);
+    expect(status([c, b, a], value)[a.id]!.status).toBe("NOT_DONE");
+  });
+
   it("pages every message by status and counts them all", async () => {
     const repository = new InMemoryNousRepository();
     const added: NousMessage[] = [];
@@ -375,6 +390,16 @@ describe("Nous Requests", () => {
   it("strips the files block from a message's text", () => {
     const result = deriveNousRequests([message(1, "Δες αυτό\n\n[[Attachments: 1 file]]\n- a.png")], links(), new Map());
     expect(result[0]!.text).toBe("Δες αυτό");
+  });
+
+  it("plan g4ym6_9tFv5J: an Inbox follow-up names the request it continues; malformed meta names none", () => {
+    const asked = message(1, "Φτιάξε το Inbox");
+    const followUp = { ...message(2, "Και στο κινητό"), meta: { followUp: { requestId: asked.id, threadId: "inbox_thread:a", doneRef: "notification:done0001" } } };
+    const broken = { ...message(3, "Άλλο"), meta: { followUp: { requestId: 7 } } };
+    const result = status([broken, followUp, asked], links());
+    expect(result[followUp.id]!.followUpOf).toBe(asked.id);
+    expect(result[asked.id]!.followUpOf).toBeUndefined();
+    expect(result[broken.id]!.followUpOf).toBeUndefined();
   });
 
   it("takes the first answer in list order that replies to a message or started after it, also when startedAt runs out of order", () => {

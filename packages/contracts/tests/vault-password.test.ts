@@ -140,4 +140,11 @@ describe("Vault password generator: no modulo bias", () => {
     // 61 degrees of freedom: p < 1e-6 lies above ~125, so a fair source essentially never fails this.
     expect(chiSquare).toBeLessThan(125);
   });
+
+  // Code scanning 765: a page's passwordrules attribute with many unclosed "[" stays linear.
+  it("parses a hostile passwordrules attribute in linear time", () => {
+    const started = performance.now();
+    vaultPasswordPolicyForField({ passwordRules: `required: ${"[,".repeat(50_000)}` });
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

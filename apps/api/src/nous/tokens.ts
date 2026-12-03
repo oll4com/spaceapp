@@ -4,6 +4,7 @@ import { pickClaudeProfile } from "../chess/chess-players.js";
 import { anthropicMonthSpendUsd } from "../claude-usage-services.js";
 import type { GatewayAdminService } from "../gateway/gateway-service.js";
 import { lostAtResetText, type NousLostRow } from "./lost-tokens.js";
+import { CODE_MODEL_RULE, renderTaskModels } from "./model-routing.js";
 
 type Window = GatewayAccount["primaryWindow"];
 export interface NousTokens {
@@ -113,13 +114,13 @@ export function computeNousTokens(input: NousTokenInput): NousTokens {
     .flatMap(windows).filter((other) => other.windowMinutes === minutes)
     .map((other) => ({ used: other.usedPercent, resetAt: other.resetAt ? Date.parse(other.resetAt) : null, length: (other.windowMinutes ?? 0) * 60_000 }));
   const kept = (window: Window, at: number) => neededReservePercent(lengthWindows(window.windowMinutes, at), config.roomRemainingPercent, at);
-  const runsShort = (at: number) => [...new Set(pool.flatMap(windows).map((window) => window.windowMinutes))]
-    .some((minutes) => neededReservePercent(lengthWindows(minutes, at), 100, at) > 0);
   const roomAt = (account: GatewayAccount, at: number) => provider === "claude" ? hasRoom(account, at, (window) => kept(window, at))
     : account.status !== "QUOTA_EXCEEDED" && windows(account).every((window) => {
       const used = nousWindowUsed(window, at);
       return used === null || (used < 100 && 100 - used >= kept(window, at));
     });
+  const leftAt = (account: GatewayAccount, at: number) => account.status === "QUOTA_EXCEEDED" || (provider === "claude" && nousWindowUsed(account.primaryWindow, at) === null) ? 0
+    : 100 - Math.max(0, ...windows(account).map((window) => nousWindowUsed(window, at) ?? 0));
   const profiles = input.profiles?.data ?? [];
   const profileId = pickClaudeProfile(profiles) ?? "main";
   const profile = profiles.find((entry) => entry.id === profileId);
@@ -130,24 +131,12 @@ export function computeNousTokens(input: NousTokenInput): NousTokens {
     if (nousKeyPoolProvider(provider)) return config.mode === "ON" ? "LOW" : "NORMAL";
     const room = input.accounts === null ? null : pool.filter((account) => roomAt(account, at)).length;
     // Operator rule 2026-10-27: the API key never serves Claude Code, so its budget no longer counts for Nous's mode.
-    if (room === 0) return "CRITICAL";
+    // Operator 29/11 (nous_msg:eb2fb2bb): the kept reserve never locks a pool poolLocked leaves open; each account read as roomAt reads it.
+    if (room === 0 && poolLocked({ nowLeft: null, lefts: pool.map((account) => leftAt(account, at)) })) return "CRITICAL";
     if (config.mode === "ON") return "LOW";
-    // Goal d844e0cc (4/11): a Claude pool whose week runs out before its reset at this pace is LOW, by the Provider advice's own figure.
-    // Checked before the week-room returns (operator 19/11 14:46 BKK: NORMAL while the advice said 0% at the reset). A weekly reset credit or a week
-    // whose reset has passed (unsampled, which the advice leaves out) is a fresh week.
-    const outOfWeek = provider === "claude"
-      && !pool.some((account) => gatewayWeekResetCredits(account) > 0 || Date.parse(windowOf(account, 10_080)?.resetAt ?? "") <= at)
-      && (nousProviderRooms(input.accounts, null, at).find((entry) => entry.key === "claude")?.atReset?.percent ?? 1) < 1;
-    if (outOfWeek) return "LOW";
-    // Operator 13/11 23:03 BKK: full 5-hour windows are a wait (or another pool), never a hold; 21:30-22:59 BKK LOW came from lab, ntheo and dev's
-    // 5-hour windows while dev had 52% and lab 60% of their weeks. The pool is held only when no account has week room (service.ts prompt rule).
-    if (pool.some((account) => weekRoom(account, at))) return "NORMAL";
-    // Operator 5/11 («μην χάνετε ούτε ένα token»): while an account with room now still has room left at its own reset at its pace, that room
-    // would reset unused: the pool is not LOW (5/11 05:19-10:05 BKK: LOW with ntheo's whole week free, 27 panes idle all night).
-    if (pool.some((account) => roomAt(account, at) && losesRoomAtReset(account, at))) return "NORMAL";
-    // The same rule for the count (6/11 01:30-04:30 BKK: LOW on 1 of 5 with room while ntheo had 52% of its week and lab's fresh week came
-    // at 04:00): fewer accounts with room than minMaxAccountsWithRoom is LOW only while a window's room runs short before its next reset.
-    return room !== null && room < config.minMaxAccountsWithRoom && runsShort(at) ? "LOW" : "NORMAL";
+    // Operator 29/11 23:30 BKK (image: LOW with dev at 17% and ops at 68% left, Nous held to 6 INBOX turns an hour): LOW only when every account
+    // of the pool is under 3% left. The pace rule (4/11, 19/11) and the accounts-with-room count (minMaxAccountsWithRoom) no longer make LOW.
+    return pool.length > 0 && pool.every((account) => leftAt(account, at) < 3) ? "LOW" : "NORMAL";
   };
   const mode = modeAt(input.now);
   const resets = [...new Set(pool.flatMap((account) => windows(account).map((window) => Date.parse(window.resetAt ?? ""))))]
@@ -174,6 +163,8 @@ export interface NousProviderRoom {
   provider: NousProvider | null;
   accounts: number;
   nowLeft: number | null;
+  /** Each subscription account's left (QUOTA_EXCEEDED is 0), unrounded; poolLocked reads them. */
+  lefts?: number[];
   /** The account nowLeft is read from (alias, else label); queue 982/989: a refused reset wait names it. */
   bestAccount?: string | null;
   /** That account's gateway status (RATE_LIMITED: a pace-cap emergency does not pass it, nous_msg:a0e6a7a4). */
@@ -183,26 +174,11 @@ export interface NousProviderRoom {
   points: number | null;
   /** API keys only. */
   api?: { balance: string | null; percent: number | null; exhausted: boolean; pool?: string } | null;
-  /** Codex and Claude reset credits: each one more fresh week (operator 2/11 15:38 BKK), so a pool holding them is never out of room. */
+  /** Codex and Claude week reset credits, shown as text only: no room until the operator spends one (nousProviderAdvice). */
   resetCredits?: QuotaResetCredits | null;
 }
 
 const WEEK_MS = 10_080 * 60_000;
-/** Week room (operator 13/11 23:03 BKK): 20% of the week left, a week not used up that resets within 24 h (19/11: a spent one has none now), or a reset credit that gives a fresh week (Codex, Claude). Unknown weeks give none. */
-function weekRoom(account: GatewayAccount, at: number): boolean {
-  if (gatewayWeekResetCredits(account) > 0) return true;
-  const week = windowOf(account, 10_080);
-  const used = week ? nousWindowUsed(week, at) : null;
-  if (used === null) return false;
-  const resetAt = Date.parse(week!.resetAt ?? "");
-  return 100 - used >= 20 || (used < 100 && Number.isFinite(resetAt) && resetAt - at <= 24 * 3_600_000);
-}
-/** The account's week still has at least 1% free at its own reset at its pace since the week began (quotaLeftAtReset over one account). */
-function losesRoomAtReset(account: GatewayAccount, at: number): boolean {
-  const week = windowOf(account, 10_080);
-  const used = week ? nousWindowUsed(week, at) : null;
-  return used !== null && (quotaLeftAtReset([{ remaining: 100 - used, resetAt: week!.resetAt, periodMs: WEEK_MS }], at)?.percent ?? 0) >= 1;
-}
 const POOLS: Array<{ key: string; name: string; provider: NousProvider | null; gateway: string; group?: string; serves: (account: GatewayAccount) => boolean }> = [
   { key: "claude", name: "Claude Max", provider: "claude", gateway: "CLAUDE", serves: (account) => eligible(account) && isMax(account) },
   { key: "codex", name: "Codex", provider: "codex", gateway: "CODEX", serves: () => true },
@@ -235,7 +211,7 @@ export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiPro
     const atReset = quotaLeftAtReset(weeks.map((week) => ({ remaining: week?.usedPercent == null ? null : 100 - week.usedPercent, resetAt: week?.resetAt, periodMs: WEEK_MS })), now);
     const paces = members.map((member) => gatewayWeekPace(member, now)?.points).filter((value) => value != null);
     const points = paces.length ? Math.round(paces.reduce((sum, value) => sum + value, 0) / paces.length) : null;
-    return { key: pool.key, name: pool.name, provider: pool.provider, accounts: members.length, nowLeft: best ? Math.round(best.left) : null, bestAccount: best?.name ?? null,
+    return { key: pool.key, name: pool.name, provider: pool.provider, accounts: members.length, nowLeft: best ? Math.round(best.left) : null, lefts: left.map((entry) => entry.left), bestAccount: best?.name ?? null,
       bestStatus: best?.status ?? null, atReset: atReset && { percent: Math.round(atReset.percent), resetAt: atReset.resetAt }, points, resetCredits: quotaResetCredits(members),
       pace: points === null ? null : points > GATEWAY_PACE_BAND ? "AHEAD" as const : points < -GATEWAY_PACE_BAND ? "UNDER" as const : "ON" as const };
   });
@@ -250,16 +226,24 @@ export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiPro
     nowLeft: null, atReset: null, pace: null, points: null, api: { balance: null, percent: null, exhausted: row.status === "EXHAUSTED", pool: row.detail ?? "Space Gateway key pool" } }))];
 }
 
+/** The pool lock rule in words, for refusals. */
+export const POOL_LOCK_RULE = "every account under 3% of a window left, or only one account at 3% or more and it under 8%";
+/** Operator 29/11 14:23 BKK (nous_msg:eb2fb2bb): a pool is locked only when no account has 3% left, or the one account that has is under 8%. */
+export function poolLocked(room: Pick<NousProviderRoom, "nowLeft" | "lefts">): boolean {
+  const open = (room.lefts ?? (room.nowLeft === null ? [] : [room.nowLeft])).filter((left) => left >= 3);
+  return !open.length || (open.length === 1 && open[0]! < 8);
+}
+
 /**
  * Space's provider advice: use now the pools with room whose weekly quota would otherwise reset unused (the most first, then the earliest
- * reset); avoid the ones with no room now, that run out before their reset or run AHEAD of pace with no known room at the reset, and API keys with no balance. A pool
- * holding Codex or Claude reset credits is never avoided: each credit is a fresh week its account gets at once (operator 2/11 15:38 BKK).
+ * reset); avoid the ones with no room now, that run out before their reset or run AHEAD of pace with no known room at the reset, and API keys with no balance.
+ * Reset credits are no room (operator 28/11, nous_msg:0ee535e0): only the operator spends one, so Codex at 0% with "+1 reset" took 3 panes into 429s.
  */
-export function nousProviderAdvice(rooms: NousProviderRoom[], minimum = 10): { use: NousProviderRoom[]; avoid: Array<{ room: NousProviderRoom; why: string }> } {
+export function nousProviderAdvice(rooms: NousProviderRoom[]): { use: NousProviderRoom[]; avoid: Array<{ room: NousProviderRoom; why: string }> } {
   const avoid = rooms.flatMap((room) => {
     const why = room.api ? (room.api.exhausted || room.api.percent === 0 ? "no balance left" : null)
       : room.accounts && (room.key === "gemini" || room.key.startsWith("antigravity-")) && room.nowLeft === null ? "quota unknown"
-      : !room.accounts || room.resetCredits ? null : room.nowLeft !== null && room.nowLeft < minimum ? "no room now"
+      : !room.accounts ? null : room.nowLeft !== null && poolLocked(room) ? "no room now"
         // Operator 5/11 12:32 BKK: never "avoid" a pool whose week would reset with room left (AHEAD of pace with room at the reset is still room to use).
         : room.atReset && room.atReset.percent < 1 ? "runs out before its reset" : room.pace === "AHEAD" && !room.atReset ? "ahead of pace" : null;
     return why ? [{ room, why }] : [];
@@ -287,9 +271,7 @@ export function nousProviderRoomText(room: NousProviderRoom | undefined, time?: 
 
 /** The world's provider lines: each pool's room, Space's advice and the operator's code-model rule. */
 export function renderNousProviderAdvice(rooms: NousProviderRoom[] | null, time: (value: string) => string, zone: string): string {
-  // Operator 22/11 (nous_msg:719620b3a7bb46fd8d85f717): use Antigravity Gemini 4 Neon in place of Claude models when Claude is unavailable.
-  const rule = "Code changes in any app: Claude Opus, Antigravity Gemini 4 Neon (gemini-4-neon) when Claude models are unavailable, or GPT-6 Astra only; never a Sol model.";
-  if (!rooms) return `Providers: unknown (no Space Gateway account sample). ${rule}`;
+  if (!rooms) return `Providers: unknown (no Space Gateway account sample). ${CODE_MODEL_RULE}`;
   const { use, avoid } = nousProviderAdvice(rooms);
   const [hard, pace] = [avoid.filter(({ why }) => why === "no room now" || why === "quota unknown" || why === "no balance left"), avoid.filter(({ why }) => why !== "no room now" && why !== "quota unknown" && why !== "no balance left")];
   const unused = (room: NousProviderRoom) => `${room.name} (${room.atReset!.percent}% would reset unused ${time(room.atReset!.resetAt)})`;
@@ -303,7 +285,7 @@ export function renderNousProviderAdvice(rooms: NousProviderRoom[] | null, time:
       ? ", a Claude or GPT model there for the Claude · GPT pool" : ""}), not to Claude Max. ` : "")
     // The free and granted pools (nous_msg:d9b67550): their lines above say granted, used and left; they serve the Space provider after the subscriptions.
     + (rooms.some((room) => room.key.startsWith("gateway-") && room.accounts) ? "Free and granted Space Gateway pools take non-code and background work after the subscriptions (Space provider auto); never code. " : "")
-    + rule;
+    + `${renderTaskModels(rooms, avoid)} ${CODE_MODEL_RULE}`;
 }
 
 /**

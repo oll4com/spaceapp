@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as providers from "../src/source-control/providers.js";
 import type { RepositoryProviderId, RepositoryProviderAdapter } from "@space/contracts";
+import { GitControlError } from "../src/source-control/errors.js";
 
 const policy = new providers.ProviderUrlPolicy();
 type Reply = { data: unknown; headers?: Record<string, string> };
@@ -26,6 +27,29 @@ describe("repository adapter contract", () => {
     expect((await a.lookup("42")).id).toBe("42");
     expect(calls).toHaveLength(3);
     await expect(a.list({ provider, cursor: first.nextCursor!, query: "different" })).rejects.toMatchObject({ code: "INVALID_CURSOR" });
+  });
+  it("github reads a branch's newest pull request and counts its check runs; checks it may not read leave the PR", async () => {
+    let checksStatus = 200; const calls: string[] = [];
+    const a = adapter("github", "https://github.com", url => {
+      calls.push(url.pathname + url.search);
+      if (url.pathname === "/repos/team/repo/pulls") return { data: [{ number: 12, title: "Add x", state: "closed", merged_at: "2026-12-01T00:00:00Z", draft: false, html_url: "https://github.com/team/repo/pull/12", head: { sha: "abc123" } }] };
+      if (url.pathname === "/repos/team/repo/commits/abc123/check-runs") {
+        if (checksStatus === 403) throw new GitControlError("PROVIDER_FORBIDDEN", "No access.", 403);
+        return { data: { total_count: 4, check_runs: [
+          { status: "completed", conclusion: "success", html_url: "https://github.com/team/repo/runs/1" },
+          { status: "completed", conclusion: "skipped", html_url: "https://github.com/team/repo/runs/2" },
+          { status: "completed", conclusion: "failure", html_url: "https://github.com/team/repo/runs/3" },
+          { status: "in_progress", conclusion: null, html_url: "https://github.com/team/repo/runs/4" }] } };
+      }
+      return { data: [] };
+    });
+    expect(await a.pullRequest!("team/repo", "feat/x")).toEqual({ number: 12, title: "Add x", state: "merged", draft: false, url: "https://github.com/team/repo/pull/12",
+      checks: { passed: 2, failed: 1, pending: 1, failedUrl: "https://github.com/team/repo/runs/3" } });
+    expect(calls[0]).toBe("/repos/team/repo/pulls?head=team%3Afeat%2Fx&state=all&per_page=1");
+    checksStatus = 403;
+    expect((await a.pullRequest!("team/repo", "feat/x"))?.checks).toBeNull();
+    expect(await a.pullRequest!("team/other", "feat/x")).toBeNull();
+    expect(adapter("gitea", "https://forge.example.test", () => ({ data: [] })).pullRequest).toBeUndefined();
   });
   it("rejects foreign or cross-endpoint pagination before transferring credentials", async () => {
     const a = adapter("github", "https://github.com", () => ({ data: [forgeRepo("github.com")], headers: { link: '<https://evil.invalid/user/repos?page=2>; rel="next"' } }));

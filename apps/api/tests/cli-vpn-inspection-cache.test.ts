@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { CLI_VPN_INSPECTION_CACHE_MS, CLI_VPN_INSPECTION_STALE_MS, CliVpnBrokerClient, type CliVpnInspectionResult } from "../src/cli-vpn.js";
+import {
+  CLI_VPN_INSPECTION_CACHE_MS, CLI_VPN_INSPECTION_STALE_MS, CLI_VPN_STATUS_WAIT_MS, CliVpnBrokerClient, type CliVpnInspectionResult
+} from "../src/cli-vpn.js";
 
 const result = { selectedRoute: "direct", runtimes: [] } as unknown as CliVpnInspectionResult;
 const harness = (pids: number[]) => [{ runtimeId: "cli:harness" as const, pids }];
@@ -98,5 +100,67 @@ describe("CLI VPN status inspection cache", () => {
     const after = { ...result } as CliVpnInspectionResult;
     inspect.mockResolvedValueOnce(after);
     await expect(client.inspectRuntimesCached(harness([1]))).resolves.toBe(after);
+  });
+
+  it("answers a status display from the last settled inspection of other pids while the broker is busy; a write still waits", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, inspect, advance } = fixture();
+      const settled = { ...result, checkedAt: "2026-11-30T08:37:24.000Z" } as CliVpnInspectionResult;
+      inspect.mockResolvedValueOnce(settled);
+      await client.inspectRuntimesCached(harness([1, 2]));
+      let release!: (value: CliVpnInspectionResult) => void;
+      inspect.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+      advance(20_000);
+      // 30/11 08:37: a pane closed (pid 2 left) while refresh-egress held the broker lock; the new pid set has no cached answer.
+      const display = client.inspectRuntimesCached(harness([1]), { lastSettled: true });
+      const secondDisplay = client.inspectRuntimesCached(harness([1]), { lastSettled: true });
+      let writeAnswered = false;
+      const write = client.inspectRuntimesCached(harness([1])).then((value) => { writeAnswered = true; return value; });
+      await vi.advanceTimersByTimeAsync(CLI_VPN_STATUS_WAIT_MS);
+      await expect(display).resolves.toBe(settled); // keeps its own checkedAt
+      await expect(secondDisplay).resolves.toBe(settled);
+      expect(writeAnswered).toBe(false);
+      expect(inspect).toHaveBeenCalledTimes(2); // one shared broker call for the new pid set
+
+      const fresh = { ...result, checkedAt: "2026-11-30T08:38:33.000Z" } as CliVpnInspectionResult;
+      release(fresh);
+      await expect(write).resolves.toBe(fresh);
+      await expect(client.inspectRuntimesCached(harness([1]), { lastSettled: true })).resolves.toBe(fresh);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers a failed status read from the last settled inspection only inside the stale window and never across a mutation", async () => {
+    const { client, inspect, advance } = fixture();
+    await client.inspectRuntimesCached(harness([1, 2]));
+    inspect.mockRejectedValueOnce(new Error("lock timeout"));
+    await expect(client.inspectRuntimesCached(harness([1]), { lastSettled: true })).resolves.toBe(result);
+
+    advance(CLI_VPN_INSPECTION_STALE_MS);
+    inspect.mockRejectedValueOnce(new Error("lock timeout"));
+    await expect(client.inspectRuntimesCached(harness([1]), { lastSettled: true })).rejects.toThrow("lock timeout");
+
+    await client.inspectRuntimesCached(harness([3]));
+    await client.removeProfile("mullvad").catch(() => undefined);
+    inspect.mockRejectedValueOnce(new Error("lock timeout"));
+    await expect(client.inspectRuntimesCached(harness([1]), { lastSettled: true })).rejects.toThrow("lock timeout");
+  });
+
+  it("keeps answering status displays from the last settled inspection while refresh-egress holds the broker (30/11 12:45: 10 s wait)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, inspect, execute } = fixture();
+      await client.inspectRuntimesCached(harness([1]));
+      execute.mockImplementationOnce(() => new Promise(() => undefined));
+      void client.refreshEgress();
+      inspect.mockImplementation(() => new Promise(() => undefined));
+      const display = client.inspectRuntimesCached(harness([1]), { lastSettled: true });
+      await vi.advanceTimersByTimeAsync(CLI_VPN_STATUS_WAIT_MS);
+      await expect(display).resolves.toBe(result);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

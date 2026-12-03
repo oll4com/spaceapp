@@ -8,6 +8,7 @@ import type { CliAuthCapture } from "@space/runtime";
 import { parseCredentialStatus, type CliCredentialCommandExecutor, type CliCredentialStatusReader } from "./cli-runtimes.js";
 import type { SpaceApiConfig } from "./config.js";
 import { openCodeRunAnswer } from "./room-agent-model-resolver.js";
+import { managedBox } from "./app-version.js";
 
 const execFileAsync = promisify(execFile);
 const maxFileBytes = 64 * 1024;
@@ -23,6 +24,7 @@ const openCodeWrapper = "opencode-vscode-parity";
 // Nor Claude Code: Nous's turns run the CLI container's, on the owner's own login (operator decision 2026-10-27, B+C3).
 export const CLAUDE_CLI_WRAPPER = "claude-vscode-parity";
 const NOUS_AGENT_TURN_MS = 21 * 60_000;
+export const BOX_NO_FREE_MODEL = "A Nous Cloud box never runs OpenCode's free model.";
 // How long a credential-status probe asks again while the CLI container's agent answers 'busy' (its credential pool is full).
 const CREDENTIAL_STATUS_BUSY_WAIT_MS = 20_000;
 
@@ -38,8 +40,8 @@ export interface NousAgentRequest {
   shell: boolean;
   stream: boolean;
   fallbackModel?: string | null;
-  /** Nous Cloud: the box's Space Gateway entry and key for opencode-nous (plan clipboard:yw_pvUb_616N); absent, its free model. */
-  gateway?: { baseUrl: string; apiKey: string };
+  /** Nous Cloud: the box's Space Gateway entry and key for opencode-nous (plan clipboard:yw_pvUb_616N) and its route (claude: Messages, gemini: Gemini API; auto or absent: Chat Completions auto); absent, its free model. */
+  gateway?: { baseUrl: string; apiKey: string; route?: "claude" | "gemini" | "auto" };
 }
 
 /** Runs a wrapper's fixed credential action where the CLIs and their logins live. */
@@ -141,8 +143,11 @@ function credentialAgentStream(socketPath: string, body: Record<string, string>,
  * persistent pane host must not serve credential checks). The public CLI container runs a credential agent
  * next to its pane host socket (deploy/docker/credential-agent.mjs in the public repository).
  */
-export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicDistribution" | "cliEnabled" | "cliHostSocketPath">): CredentialHost | null {
+export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicDistribution" | "cliEnabled" | "cliHostSocketPath">
+  & Partial<Pick<SpaceApiConfig, "nousCloudGatewayUrl" | "nousCloudGatewayKeyFile">>): CredentialHost | null {
   if (!config.publicDistribution || !config.cliEnabled) return null;
+  // A Nous Cloud box never runs OpenCode's free model (operator 29/11): no Room Agent/setup text, no Nous turn without the box's Gateway.
+  const box = managedBox(config);
   const socketPath = join(dirname(config.cliHostSocketPath), "credentials.sock");
   const run = (commandPath: string, action: CredentialAction, input?: string, options?: CredentialRequestOptions) =>
     credentialAgentRequest(socketPath, { command: basename(commandPath), action, ...(input === undefined ? {} : { input }),
@@ -183,10 +188,13 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       return { stdout: answer.stdout.slice(0, options.maxBuffer) };
     },
     openCodeText: async (modelId, prompt, timeoutMs, signal) => {
+      if (box) return null;
       const answer = await run(openCodeWrapper, "opencode-text", JSON.stringify({ modelId, prompt, timeoutMs }), { timeoutMs: timeoutMs + 10_000, signal }).catch(() => null);
       return answer ? openCodeRunAnswer(answer.stdout) : null;
     },
     openCodeModels: async (provider) => {
+      // The model bench refresh ran OpenCode 10 s after every core start on a box (fast.6, 29/11): an empty catalog there.
+      if (box) return "";
       const answer = await run(openCodeWrapper, "opencode-models", JSON.stringify({ provider }));
       if (answer.exitCode !== 0) throw new Error("The CLI container could not list OpenCode models.");
       return answer.stdout;
@@ -195,7 +203,10 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       const { fallbackModel, ...rest } = request;
       return agentTurn(CLAUDE_CLI_WRAPPER, "agent-tools", { ...rest, ...(fallbackModel ? { fallbackModel } : {}) }, signal, onEvent);
     },
-    openCodeAgentTools: async (request, signal, onEvent) => agentTurn(openCodeWrapper, "opencode-nous", request, signal, onEvent),
+    openCodeAgentTools: async (request, signal, onEvent) => {
+      if (box && !request.gateway) throw new Error(BOX_NO_FREE_MODEL);
+      return agentTurn(openCodeWrapper, "opencode-nous", request, signal, onEvent);
+    },
     claudeAgentChat: async (input, signal) => {
       const answer = await run(CLAUDE_CLI_WRAPPER, "agent-chat", JSON.stringify(input), { timeoutMs: 620_000, signal });
       if (answer.exitCode !== 0 || !answer.stdout.trim()) throw new Error("Claude Code in the CLI container gave no answer.");

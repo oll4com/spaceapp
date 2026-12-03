@@ -24,10 +24,10 @@ publication gate live behind the Space API.
 |---|---|
 | `space_marketingcopilot` | `space_marketing_state`, `space_marketing_facts`; bookmarks `space_marketing_bookmarks_list`, `space_marketing_bookmark_save`, `space_marketing_bookmark_open`, `space_marketing_bookmark_delete`; loop `space_marketing_next`, `space_marketing_report`; posts `space_marketing_posts_list`, `space_marketing_post_read`, `space_marketing_post_create`, `space_marketing_post_update`; operator `space_marketing_review_request`, `space_marketing_review_wait`, `space_marketing_review_supersede`, `space_marketing_question_ask`, `space_marketing_question_wait`; publishing `space_marketing_publish_begin`, `space_marketing_publish_done`, `space_marketing_publish_failed`, `space_marketing_publish_defer`; `space_marketing_memory_recall`, `space_marketing_memory_remember`; `space_marketing_metrics_record`; `space_marketing_campaigns_list`, `space_marketing_campaign_propose`; `space_marketing_rules_list`, `space_marketing_rule_propose`; `space_marketing_note`. |
 | `space_browser` | `space_browser_start` (this pane), `space_browser_navigate`, `space_browser_tabs`, `space_browser_screenshot` (evidence), `space_browser_request_handoff` (kind `LOGIN`, `MFA`, `CAPTCHA`), `space_browser_handoff_status`. |
-| `space_playwright_pane` | Element-level work on the same pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`. It refuses while the operator holds control. |
+| `space_playwright_pane` | Element-level work on the same pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`, `browser_find`. Fewest-rounds rules: the `space_playwright_pane` line of your pane bootstrap. It refuses while the operator holds control. |
 
 Sessions without these MCP tools (Claude panes run native tools only) call them on demand:
-`echo '{"serverId":"space_marketingcopilot","toolName":"space_marketing_next","arguments":{"waitMs":60000}}' | space-capability call`
+`echo '{"serverId":"space_marketingcopilot","toolName":"space_marketing_next","arguments":{"waitMs":60000}}' | space-capability call --compact`
 (the same for `space_browser`).
 
 Graphics: ask the Design pane with `space_design_request` (server `space_design`) and pass
@@ -50,6 +50,9 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
      close it with `space_marketing_report {eventId, outcome: drafted | needs_user | skipped | done, summary}`.
      A question for Nous (a link it holds, a choice it can make) is a `space-progress needs-decision` report, never
      `needs_user` or a `needsUser` note: those reach the operator, who cannot answer what was meant for Nous (R10-13, 28/10).
+     A `needs_user` report or `needsUser` note gives `ask`: the one question the operator answers or acts on (`Unlock the LinkedIn
+     page today?`), with `options`/`recommended` when they fit; the ask alone is the question card, the summary an INFO report.
+     With no `ask` (a review card already asks) only the report goes out (operator 30/11, nous_msg:0e4208da).
    - **PUBLISH**: an approved post whose time has come. Publish it (below); the gate decides, not you.
    - **MEASURE**: a post published a day (or a week) ago. Open its URL in the pane browser, read the public
      counters (likes, reposts, comments, views, upvotes, points) and record them with

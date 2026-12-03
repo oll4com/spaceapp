@@ -1,9 +1,10 @@
 import type {} from "./request-context.js";
 import { terminalRenderBatchSchema } from "@space/contracts";
 import { z } from "zod";
-import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply, RouteShorthandOptions } from "fastify";
 import { controlToolSchemas,controlToolDescriptions,controlExecuteSchema,controlInspectSchema } from "@space/contracts";
-import { SpaceConflictError } from "@space/runtime";
+import { SpaceConflictError, type SpaceStore } from "@space/runtime";
+import type { ControlRepository } from "@space/db";
 import type { createSpaceControl,ControlActor } from "./space-control.js";
 /** Normalizes loose agent shapes into strict Control actions (shared with the Dot gateway). */
 export function sanitizeControlExecute(raw:unknown):unknown{
@@ -120,6 +121,18 @@ export function cliRoomArguments(name:string,raw:unknown,cliRoom:string):unknown
  if(args.roomId===undefined)return {...args,roomId:cliRoom};
  if(args.roomId!==cliRoom)throw new SpaceConflictError("CLI control grant is restricted to its own room.");
  return args;
+}
+/** The operator grants or revokes CLI control in a room (moved verbatim from app.ts, ARCH-001). */
+export function registerControlGrantRoute(app:FastifyInstance,deps:{store:Pick<SpaceStore,"getRoom">;controlRepository:Pick<ControlRepository,"get"|"write">;controlUser(id:string,verifiedEmail?:string):Promise<ControlActor>;routeOptions:RouteShorthandOptions}){
+ const {store,controlRepository,controlUser}=deps;
+ app.post("/api/control/v1/grant",deps.routeOptions,async request=>{
+  if(!request.user||request.user.role!=="ADMIN"||request.user.automationScope)throw new SpaceConflictError("Only the operator may grant control access.");
+  const input=z.object({roomId:z.string().min(1),enabled:z.boolean()}).strict().parse(request.body);
+  await store.getRoom(input.roomId);const actor=await controlUser(request.user.id,request.user.email);
+  const previous=await controlRepository.get("grant","shared",input.roomId);
+  if(!await controlRepository.write({kind:"grant",actorId:"shared",key:input.roomId,roomId:input.roomId,version:(previous?.version??0)+1,value:{actorId:input.enabled?actor.id:null}},previous?.version??0))throw new SpaceConflictError("Control grant changed.");
+  return {roomId:input.roomId,enabled:input.enabled};
+ });
 }
 export function registerSpaceControlRoutes(app:FastifyInstance,control:ReturnType<typeof createSpaceControl>, options?:{cliRoom(request:FastifyRequest):string|null;resolveActor?(id:string,verifiedEmail?:string):Promise<ControlActor>}){
  const actor=async(request:FastifyRequest):Promise<ControlActor>=>{

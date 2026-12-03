@@ -54,6 +54,9 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
   const [workspaceRoot, setWorkspaceRoot] = useState<string>(DEFAULT_WORKSPACE);
   const [, setIsLoading] = useState<boolean>(true);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  // FS-004: the server's HOST_MODE_DISABLED message; while set no role gets Admin mode.
+  const [hostModeNotice, setHostModeNotice] = useState<string | null>(null);
+  const canAdmin = isAdminCapable && !hostModeNotice;
 
   // Modals & Panels
   const [editorFilePath, setEditorFilePath] = useState<string | null>(null);
@@ -81,20 +84,20 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
   }, [mobile]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const latestRef = useRef({ mode, showHidden, currentPath, loadDirectory });
-  latestRef.current = { mode, showHidden, currentPath, loadDirectory };
+  const latestRef = useRef({ mode, showHidden, currentPath, loadDirectory, canAdmin });
+  latestRef.current = { mode, showHidden, currentPath, loadDirectory, canAdmin };
 
   // Check admin privileges on mount
   useEffect(() => {
-    const { mode: currentMode, showHidden: currentShowHidden, loadDirectory: load } = latestRef.current;
     api.me()
       .then((res) => {
         const role = res.user?.role;
         const isAdmin = role === "ADMIN" || role === "OPERATOR";
         setIsAdminCapable(isAdmin);
-        if (!isAdmin && currentMode === "admin") {
+        const { showHidden: currentShowHidden, loadDirectory: load, canAdmin: hostAllows } = latestRef.current;
+        if (!isAdmin) {
           setMode("user");
-        } else if (isAdmin && effectiveProjectPath && !effectiveProjectPath.startsWith(DEFAULT_WORKSPACE)) {
+        } else if (hostAllows && effectiveProjectPath && !effectiveProjectPath.startsWith(DEFAULT_WORKSPACE)) {
           setMode("admin");
           void load(effectiveProjectPath, "admin", currentShowHidden);
         }
@@ -113,7 +116,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
     setIsLoading(true);
     setErrorNotice(null);
     let effectiveMode = targetMode;
-    if (effectiveMode === "user" && !targetPath.startsWith(DEFAULT_WORKSPACE)) {
+    if (effectiveMode === "user" && canAdmin && !targetPath.startsWith(DEFAULT_WORKSPACE)) {
       effectiveMode = "admin";
       setMode("admin");
     }
@@ -131,7 +134,13 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
       localStorage.setItem(STORAGE_PATH_KEY, res.currentPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("Failed to load directory");
-      if (effectiveMode === "user") {
+      if ((err as { code?: string } | null)?.code === "HOST_MODE_DISABLED") {
+        setHostModeNotice(msg);
+        setMode("user");
+        localStorage.setItem(STORAGE_MODE_KEY, "user");
+        return;
+      }
+      if (effectiveMode === "user" && canAdmin) {
         try {
           const res = await api.filesList({
             path: targetPath,
@@ -163,7 +172,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
   useEffect(() => {
     if (effectiveProjectPath) {
       const { mode: currentMode, showHidden: currentShowHidden, loadDirectory: load } = latestRef.current;
-      const needsAdmin = !effectiveProjectPath.startsWith(DEFAULT_WORKSPACE);
+      const needsAdmin = latestRef.current.canAdmin && !effectiveProjectPath.startsWith(DEFAULT_WORKSPACE);
       if (needsAdmin && currentMode !== "admin") {
         setMode("admin");
       }
@@ -181,7 +190,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
       const customEvent = event as CustomEvent<{ path: string }>;
       if (customEvent.detail?.path) {
         const target = customEvent.detail.path.trim();
-        const needsAdmin = !target.startsWith(DEFAULT_WORKSPACE);
+        const needsAdmin = canAdmin && !target.startsWith(DEFAULT_WORKSPACE);
         if (needsAdmin && mode !== "admin") {
           setMode("admin");
         }
@@ -190,7 +199,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
     }
     window.addEventListener("space:files:navigate", handleExternalNavigate);
     return () => window.removeEventListener("space:files:navigate", handleExternalNavigate);
-  }, [mode, showHidden]);
+  }, [mode, showHidden, canAdmin]);
 
   function handleNavigate(newPath: string) {
     void loadDirectory(newPath, mode, showHidden);
@@ -204,8 +213,8 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
 
   function handleModeToggle() {
     if (mode === "user") {
-      if (!isAdminCapable) {
-        alert(t("Admin Mode requires Administrator or Operator privileges."));
+      if (!canAdmin) {
+        alert(hostModeNotice ?? t("Admin Mode requires Administrator or Operator privileges."));
         return;
       }
       setMode("admin");
@@ -332,7 +341,7 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
         currentPath={currentPath}
         workspaceRoot={workspaceRoot}
         mode={mode}
-        isAdminCapable={isAdminCapable}
+        isAdminCapable={canAdmin}
         onModeToggle={handleModeToggle}
         onNavigate={handleNavigate}
         onRefresh={() => void loadDirectory(currentPath)}
@@ -353,6 +362,11 @@ export function FilesPane({ pane, mobile = false, projectPath }: FilesPaneProps)
         }}
       />
 
+      {hostModeNotice && (
+        <div role="status" style={{ padding: "6px 14px", background: "var(--modern-danger-soft)", color: "var(--modern-danger)", fontSize: "0.82rem" }}>
+          {hostModeNotice}
+        </div>
+      )}
       {errorNotice && (
         <div style={{ padding: "6px 14px", background: "var(--modern-danger-soft)", color: "var(--modern-danger)", fontSize: "0.82rem" }}>
           {errorNotice}

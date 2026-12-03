@@ -174,6 +174,7 @@ export const artifactKindSchema = z.enum([
 export const eventTypeSchema = z.enum([
   "PLAN_EXECUTION_UPDATED",
   "ROOM_CREATED",
+  "ROOM_DELETED",
   "PANE_CREATED",
   "PANE_UPDATED",
   "PANE_CLOSED",
@@ -4927,6 +4928,8 @@ export const antigravityUsageAccountSchema = z
     // Every quota group Google reports for a connected account, in Google's order ("gemini", "claude", then Google's own bucket id,
     // e.g. "gemini-argon-wtu" for Gemini 4 Argon). Absent for an account Google did not answer for; a group Google drops is not listed.
     groups: z.array(antigravityUsageGroupSchema.extend({ id: z.string().min(1).max(120) })).optional(),
+    // Why Space Gateway keeps an `outOfRotation` account out (operator 30/11: show it next to the account).
+    gatewayStatus: z.enum(["PAUSED", "DEACTIVATED", "REAUTH_REQUIRED"]).optional(),
     sampledAt: isoDateTimeSchema.nullable()
   })
   .strict();
@@ -7274,7 +7277,7 @@ export const memoryGraphIssueSchema = z.object({
 });
 
 export const memoryGraphSummarySchema = z.object({
-  sourceCount: z.number().int().min(0).max(24),
+  sourceCount: z.number().int().min(0),
   recordCount: z.number().int().min(0),
   nodeCount: z.number().int().min(0),
   edgeCount: z.number().int().min(0),
@@ -7289,10 +7292,11 @@ export const memoryGraphSnapshotSchema = z
     revisionHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     generatedAt: isoDateTimeSchema,
     sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
-    records: z.array(memoryGraphRecordSchema).max(10_000),
-    nodes: z.array(memoryGraphNodeSchema).max(50_000),
-    edges: z.array(memoryGraphEdgeSchema).max(200_000),
-    issues: z.array(memoryGraphIssueSchema).max(20_000),
+    // No count caps (No Arbitrary Limits): 10,580 records passed the old 10,000 and failed the nightly all-months refresh since 12/11.
+    records: z.array(memoryGraphRecordSchema),
+    nodes: z.array(memoryGraphNodeSchema),
+    edges: z.array(memoryGraphEdgeSchema),
+    issues: z.array(memoryGraphIssueSchema),
     summary: memoryGraphSummarySchema
   })
   .strict()
@@ -8765,6 +8769,8 @@ export type DateFormat = z.infer<typeof dateFormatSchema>;
 
 export const dateTimeSettingsSchema = z.object({
   timeZone: z.string().trim().min(1).max(100).default("Asia/Bangkok"),
+  // ISO 3166 code where the phone is, by its public address on every Nous Cloud open (operator 29/11 18:36 BKK); Nous's clock line names it.
+  country: z.string().trim().regex(/^[A-Z]{2}$/).optional(),
   timeFormat: z.enum(["24h", "12h"]).default("24h"),
   dateFormat: dateFormatSchema
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PluginAuthField } from "./plugins.js";
-import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding } from "./source-control.js";
+import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding, PullRequestStatus } from "./source-control.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 
 /** Personal providers are deliberately independent of ADMIN deployment providers. */
@@ -96,6 +96,8 @@ export interface RepositoryProviderAdapter extends Pick<LegacyRepositoryProvider
   targets(input: RepositoryTargetListInput): Promise<RepositoryPage<RepositoryTarget>>;
   createRepository(input: CreateRemoteRepositoryInput): Promise<GitRemoteRepository>;
   validateCloneUrl(url: string): Promise<string>;
+  /** Present only on providers that can read a branch's pull request and checks. */
+  pullRequest?(fullName: string, branch: string): Promise<PullRequestStatus | null>;
 }
 const projectPath = z.string().min(1).max(4096).refine(path => !path.includes("\0"), "Invalid path.");
 const cloneUrl = z.string().url().max(4096).refine(input => {

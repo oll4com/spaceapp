@@ -8,6 +8,7 @@ import { openWorkspacePath, descriptorPath } from "./workspace-filesystem.js";
 import { applyFileResponsePolicy } from "./file-response-policy.js";
 import { agentFilePreviewKind, readAgentFileTextPreview, renderAgentFileDocxPreview } from "./cli-agent-files.js";
 import { sendApiError } from "./http-errors.js";
+import { classifyAttachment, readBufferText } from "./attachment-readers.js";
 import { imageDimensions, readPngText } from "./design/images.js";
 
 const idParamSchema = z.object({ id: idSchema });
@@ -41,6 +42,8 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
   store: Pick<SpaceStore, "listArtifactsPage" | "getArtifact" | "listRooms">;
   artifactRoot: string;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  /** The document reader behind `?text=1` (tests give their own: the reader's worker is built JavaScript). */
+  readText?: typeof readBufferText;
 }) {
   const { store, artifactRoot, routeOptions } = options;
   app.get("/api/artifacts", routeOptions, async (request) => {
@@ -143,6 +146,12 @@ export function registerArtifactReadRoutes(app: FastifyInstance, options: {
       // An HTML file runs as a page (operator nous_msg:709c40fa: a rating form showed as source), whole, under its own CSP sandbox: an
       // opaque origin that never reaches Space's origin, cookies or API, even opened outside the viewer's sandboxed frame. Its own
       // response, not srcdoc: a srcdoc page inherits the app's CSP (`script-src 'self'`), which blocks the page's inline scripts.
+      // Plan pmNfryW0N_6D step 2: the Nous app draws no Office page, so `?text=1` gives a Word, Excel or PowerPoint file's text to read in the app.
+      const filename = artifactFilename(artifact);
+      if ((request.query as { text?: unknown }).text === "1" && ["DOCX", "XLSX", "PPTX"].includes(classifyAttachment(artifact.mimeType, filename))) {
+        const read = await (options.readText ?? readBufferText)(await handle.readFile(), filename, artifact.mimeType, { maxChars: 200_000 });
+        return reply.type("text/plain; charset=utf-8").send(read.text);
+      }
       if (previewKind === "TEXT" && (request.query as { view?: unknown }).view === "page" && /\.html?$/i.test(artifactFilename(artifact))) {
         reply
           .type("text/html; charset=utf-8")

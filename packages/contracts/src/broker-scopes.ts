@@ -32,6 +32,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "gateway-account-test": ["POST /api/admin/gateway/accounts/:account/test"],
   "gateway-settings": ["PATCH /api/admin/gateway/settings"],
   "gateway-key-models": ["PATCH /api/admin/gateway/keys/:key"],
+  "gateway-key-providers": ["PATCH /api/admin/gateway/keys/:key"],
   "memory-embedding-smoke": ["POST /api/admin/memory/embedding-smoke"],
   "memory-embedding-status": ["GET /api/admin/memory/embedding-status"],
   "memory-search": ["GET /api/memory"],
@@ -109,9 +110,14 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "nous-failures": ["GET /api/nous/progress"],
   // Read only: one SELECT through Nous's space_db_query (operator 22/11: every agent reads the database, no credentials).
   "db-query": ["POST /api/nous/db/query"],
+  // Nous RSI (plan clipboard:CCIzkVBIbPpG step 4): a candidate text replayed or judged by the API, the only reader of the labels.
+  "rsi-replay": ["POST /api/nous/rsi/replay"],
+  "rsi-gate": ["POST /api/nous/rsi/gate"],
+  "rsi-pass": ["GET /api/nous/rsi/pass/:hash"],
   "nous-decision-settle": ["POST /api/nous/decisions/:id/settle"],
   "nous-attachment-check": ["POST /api/nous/attachments", "GET /api/nous/attachments/:attachment", "DELETE /api/nous/attachments/:attachment"],
   "nous-ask": ["POST /api/nous/messages"],
+  "nous-character": ["PATCH /api/nous/settings"],
   "streaming-bot-key-update": ["PATCH /api/admin/gateway/keys/:key"],
   "claude-api-cli-key": ["GET /api/admin/gateway/claude-api-key", "POST /api/admin/gateway/keys"],
   "summary-tools-key": ["GET /api/admin/gateway/accounts", ...gatewayKeyRotation],

@@ -89,6 +89,12 @@ function request(port: number, method = "GET", pathname = "/api/recovery") {
 }
 
 describe("Space web API recovery proxy", () => {
+  it("answers 400 to an unparseable scanner path and keeps serving (29/11 crash loop)", async () => {
+    const webPort = await startWeb(await reservePort(), 1_000);
+    expect((await request(webPort, "GET", "//%5coast.me")).status).toBe(400);
+    expect((await request(webPort, "GET", "/")).status).toBe(200);
+  });
+
   it("proxies the Harness root event stream instead of serving the Space SPA", async () => {
     const apiPort = await reservePort();
     let seenPath: string | undefined;
@@ -248,5 +254,30 @@ describe("Space web API recovery proxy", () => {
     for (const stream of streams) stream.destroy();
     for (const response of held) response.end();
     streamAgent.destroy();
+  }, 15_000);
+
+  it("closes an idle pooled API socket before the API's 72 s keep-alive close, while a stream idle longer stays open (01/12 POST 502s)", async () => {
+    const apiPort = await reservePort();
+    let closedSockets = 0;
+    const api = await startApi(apiPort, (incoming, response) => {
+      if (incoming.url === "/api/stream") {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write("data: a\n\n");
+        setTimeout(() => response.end("data: b\n\n"), 6_500);
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("{}");
+    });
+    api.keepAliveTimeout = 72_000;
+    api.on("connection", (socket) => socket.on("close", () => { closedSockets += 1; }));
+    const webPort = await startWeb(apiPort, 1_000);
+
+    const stream = request(webPort, "GET", "/api/stream");
+    expect((await request(webPort, "POST", "/api/control/v1/client")).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+
+    expect(closedSockets).toBe(1);
+    expect((await stream).body).toContain("data: b");
   }, 15_000);
 });

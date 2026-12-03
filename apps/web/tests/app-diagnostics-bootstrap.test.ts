@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppDiagnosticsStatus } from "@space/contracts";
 import {
   APP_DIAGNOSTICS_HINT_STORAGE_KEY,
+  APP_DIAGNOSTICS_STATE_EVENT,
   appDiagnosticsSessionIsAuthenticated,
   createAppDiagnosticsBootstrap
 } from "../src/app-diagnostics/app-diagnostics-bootstrap.js";
@@ -89,7 +90,11 @@ describe("app diagnostics bootstrap", () => {
       flushNow: vi.fn(async () => undefined),
       stats: () => ({ isCollecting: true, bufferedEvents: 1, bufferedBytes: 100, droppedEvents: 0, lastSequence: 1 })
     };
-    const loadCollector = vi.fn(async () => collector);
+    let onStats!: (stats: ReturnType<typeof collector.stats>) => void;
+    const loadCollector = vi.fn(async (input: { onStats: typeof onStats }) => {
+      onStats = input.onStats;
+      return collector;
+    });
     const bootstrap = createAppDiagnosticsBootstrap({
       now: () => new Date("2026-07-24T10:01:00.000Z"),
       fetchStatus: async () => enabledStatus,
@@ -106,6 +111,17 @@ describe("app diagnostics bootstrap", () => {
     expect(bootstrap.getState()).toMatchObject({
       collector: { isCollecting: true }
     });
+
+    // 30/11 capture: one state event per recorded event re-rendered App ~18 times a second while Debug was ON.
+    const emitted = vi.fn();
+    window.addEventListener(APP_DIAGNOSTICS_STATE_EVENT, emitted);
+    // A full buffer (offline, API restart) drops one event per recorded event, so the dropped count must not emit either.
+    onStats({ isCollecting: true, bufferedEvents: 7, bufferedBytes: 900, droppedEvents: 3, lastSequence: 8 });
+    expect(emitted).not.toHaveBeenCalled();
+    expect(bootstrap.getState().collector).toMatchObject({ droppedEvents: 3, lastSequence: 8 });
+    await bootstrap.refresh();
+    expect(emitted).toHaveBeenCalled();
+    window.removeEventListener(APP_DIAGNOSTICS_STATE_EVENT, emitted);
     bootstrap.stop();
   });
 

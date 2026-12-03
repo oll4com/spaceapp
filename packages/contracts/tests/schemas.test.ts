@@ -4049,6 +4049,10 @@ describe("Space contracts", () => {
       summary: { sourceCount: 1, recordCount: 1, nodeCount: 1, edgeCount: 0, issueCount: 0 }
     });
     expect(snapshot.layoutVersion).toBe(1);
+    // 30/11: the all-months memory graph (10,580 records over 11 monthly files) failed every nightly refresh on a 10,000 cap.
+    const many = [detail.record, ...Array.from({ length: 10_580 }, (_, index) => ({ ...detail.record, id: `memory:test-${index}` }))];
+    expect(memoryGraphSnapshotSchema.parse({ ...snapshot, records: many,
+      summary: { ...snapshot.summary, sourceCount: 25, recordCount: many.length } }).records).toHaveLength(10_581);
     expect(() => memoryGraphSnapshotSchema.parse({
       ...snapshot,
       summary: { ...snapshot.summary, nodeCount: 2 }

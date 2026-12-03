@@ -14,7 +14,8 @@ export function mergeMessages(current: NousMessage[] | null, incoming: NousMessa
   if (current && !incoming.length) return current;
   const fresh = new Set(incoming.map((message) => message.id));
   const kept = (current ?? []).filter((message) => !fresh.has(message.id));
-  return (older ? [...incoming, ...kept] : [...kept, ...incoming]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // A box's since poll sends a dismissed busy row only to evict the copy shown.
+  return (older ? [...incoming, ...kept] : [...kept, ...incoming]).filter((message) => message.meta?.dismissed !== true).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /** The mark only moves forward: a page read before this client's last write never takes it back. */

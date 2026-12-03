@@ -889,12 +889,32 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
   options.ownerDocument.fonts?.addEventListener("loadingdone", handleFontChange);
   options.ownerDocument.fonts?.addEventListener("loadingerror", handleFontChange);
 
+  let repairTimer: number | null = null;
+  const repairIfBroken = (): boolean => {
+    const terminal = options.getTerminal();
+    const fitAddon = options.getFitAddon();
+    if (!isEligible() || !terminal || !fitAddon || !geometryIsBroken(terminal, fitAddon, options.host)) {
+      return false;
+    }
+    const sample = hostLayoutSample(options.host);
+    if (sample && lastStableGeometry && !stableSamples(lastStableGeometry.sample, sample)) {
+      // Output can arrive before the dock's scheduled fit. Let that fit
+      // distinguish a normal layout change from a persistent geometry fault.
+      requestRefit({ delayedPass: false });
+      return true;
+    }
+    requestRefit({ delayedPass: true, repair: true });
+    return true;
+  };
+
   return {
     dispose() {
       if (disposed) return;
       disposed = true;
       resizePresentation.dispose();
       cancelScheduledWork();
+      if (repairTimer !== null) ownerWindow.clearTimeout(repairTimer);
+      repairTimer = null;
       ownerWindow.removeEventListener("resize", handleViewportChange);
       ownerWindow.visualViewport?.removeEventListener("resize", handleViewportChange);
       options.ownerDocument.fonts?.removeEventListener("loadingdone", handleFontChange);
@@ -924,21 +944,11 @@ export function createTerminalGeometryCoordinator(options: TerminalGeometryCoord
       options.onTrace?.("RESIZE_SENT", "RECONCILE");
       options.sendResize({ cols, rows, leaseId: identity.leaseId, force: forceFirstSocketFrame(identity, force) });
     },
-    repairIfBroken(): boolean {
-      const terminal = options.getTerminal();
-      const fitAddon = options.getFitAddon();
-      if (!isEligible() || !terminal || !fitAddon || !geometryIsBroken(terminal, fitAddon, options.host)) {
-        return false;
-      }
-      const sample = hostLayoutSample(options.host);
-      if (sample && lastStableGeometry && !stableSamples(lastStableGeometry.sample, sample)) {
-        // Output can arrive before the dock's scheduled fit. Let that fit
-        // distinguish a normal layout change from a persistent geometry fault.
-        requestRefit({ delayedPass: false });
-        return true;
-      }
-      requestRefit({ delayedPass: true, repair: true });
-      return true;
+    repairIfBroken,
+    // Output checks geometry at most once per 250 ms: each check forces layout, and a burst of socket messages froze the page (real rooms 30/11, operator-approved).
+    repairSoon() {
+      if (disposed || repairTimer !== null) return;
+      repairTimer = ownerWindow.setTimeout(() => { repairTimer = null; repairIfBroken(); }, 250);
     },
     requestRefit,
     syncVisibility,

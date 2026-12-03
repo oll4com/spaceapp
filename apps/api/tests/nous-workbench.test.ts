@@ -14,9 +14,10 @@ import { isPublicAddress } from "../src/public-url-fetch.js";
 import { createNousFiles } from "../src/nous/files.js";
 import { createNousGit } from "../src/nous/git.js";
 import { createNousWeb } from "../src/nous/web.js";
+import { readThroughSharpSearch } from "../src/nous/sharp-search-read.js";
 import { poolSearchFindings } from "../src/council/web-search.js";
 import { poolBackAt } from "../src/nous/tokens.js";
-import { decisionActionFailed } from "../src/nous/workbench.js";
+import { decisionActionFailed, nousQueueText } from "../src/nous/workbench.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 
@@ -197,6 +198,7 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       if (request.url === "/escape") { response.writeHead(302, { location: "http://private.example/" }); response.end(); return; }
       if (request.url === "/doc.pdf") { response.writeHead(200, { "content-type": "application/pdf" }); response.end(Buffer.from("%PDF-1.4\n%\u00e2\u00e3\n", "latin1")); return; }
       if (request.url === "/packages") { response.writeHead(200, { "content-type": "application/octet-stream" }); response.end("Package: nginx\nVersion: 1.27\n"); return; }
+      if (request.url === "/guarded") { response.writeHead(403, { "content-type": "text/html" }); response.end("<html><body>Just a moment...</body></html>"); return; }
       if (request.url === "/image") { response.writeHead(200, { "content-type": "image/png" }); response.end(Buffer.from([137, 80, 78, 71, 0, 0])); return; }
       response.writeHead(404, { "content-type": "text/plain" });
       response.end("missing");
@@ -230,6 +232,31 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     expect(waits).toEqual([5_000]);
     expect(await nous.execute("space_web_read", { url: `http://site.example:${port}/stuck` }, ctx))
       .toMatchObject({ ok: false, result: expect.stringContaining("did not answer within 0.3 s, twice 5 s apart") });
+  });
+
+  it("reads a page its site refused (403) again through sharp-search, and keeps the refusal when that fails too (operator 2/12)", async () => {
+    const asked: string[] = [];
+    const read = web({ readBlocked: async (url) => { asked.push(url); return { url, title: "Guarded", text: "The real page." }; } });
+    const nous = tools({ web: read });
+    const got = (await nous.execute("space_web_read", { url: `http://site.example:${port}/guarded` }, ctx)).result;
+    expect(got).toContain(`http://site.example:${port}/guarded · read by sharp-search after HTTP 403 · text/markdown · "Guarded"`);
+    expect(got).toContain("The real page.");
+    expect((await nous.execute("space_web_read", { url: `http://site.example:${port}/page` }, ctx)).result).toContain("HTTP 200");
+    expect(asked).toEqual([`http://site.example:${port}/guarded`]);
+    const failed = tools({ web: web({ readBlocked: async () => { throw new Error("blocked: HTTP 403"); } }) });
+    expect((await failed.execute("space_web_read", { url: `http://site.example:${port}/guarded` }, ctx)).result).toMatch(/HTTP 403 · text\/html[\s\S]*Just a moment/);
+  });
+
+  it("runs sharp-search's fetch.py from its runtime and reads the page it prints", async () => {
+    const runtime = mkdtempSync(join(tmpdir(), "sharp-search-"));
+    try {
+      mkdirSync(join(runtime, ".venv/bin"), { recursive: true });
+      symlinkSync("/usr/bin/python3", join(runtime, ".venv/bin/python"));
+      writeFileSync(join(runtime, "fetch.py"), 'import json, sys\njson.dump({"url": sys.argv[1], "title": "T", "text": "x"}, sys.stdout)\n');
+      expect(await readThroughSharpSearch("https://example.com/", runtime)).toEqual({ url: "https://example.com/", title: "T", text: "x" });
+      writeFileSync(join(runtime, "fetch.py"), 'import sys\nsys.exit("could not load the page: HTTP 403")\n');
+      await expect(readThroughSharpSearch("https://example.com/", runtime)).rejects.toThrow(/HTTP 403/);
+    } finally { rmSync(runtime, { recursive: true, force: true }); }
   });
 
   it("refuses private and local hosts, after DNS and on a redirect, and binary pages", async () => {
@@ -594,6 +621,19 @@ describe("Nous's Space reads and limits", () => {
     expect(one.result).toContain("Submitter: Bob in Cleo (cli:claude)");
   });
 
+  it("step log 30/11 (promote put off three times behind dev tickets): the stable queue's line says when a promote may run and that a dev batch never blocks it", () => {
+    const promote = (status: string, since: string) => ({ ...ticket("q-20261130-050547-b56c", status), summary: "Promote dev 1b0c317d7e to stable", statusSince: since });
+    const dev = { name: "dev", report: report([ticket("q-20261130-062113-0fdb", "VERIFYING")], []) };
+    const text = (stable: DeployQueueReport, at: string) => nousQueueText([{ name: "stable", report: stable }, dev], undefined, Date.parse(at));
+    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:22:00Z"))
+      .toContain("Promote: may run now (the last went live 05:20 UTC, over an hour ago). A dev batch still verifying or deploying never blocks it");
+    expect(text(report([], [promote("DEPLOYED", "2026-11-30T05:20:10Z")]), "2026-11-30T06:00:00Z")).toContain("Promote: the next may run from 06:20 UTC (one an hour; the last went live 05:20 UTC).");
+    expect(text(report([promote("VERIFYING", "2026-11-30T06:22:10Z")], []), "2026-11-30T06:23:00Z")).toContain("Promote: q-20261130-050547-b56c is in flight (VERIFYING)");
+    expect(text({ ...report([], []), paused: { at: "2026-11-30T05:50:00Z", reason: "disk-guard" } } as unknown as DeployQueueReport, "2026-11-30T06:23:00Z")).toContain("Promote: held while this queue is PAUSED.");
+    // An instance with one queue has nothing to promote.
+    expect(nousQueueText([{ name: "stable", report: report([], []) }])).not.toContain("Promote:");
+  });
+
   it("lists its decisions with their outcome, approved actions that failed first", async () => {
     const decision = (id: string, status: NousDecision["status"], outcome: string | null, createdAt: string) => ({ id, ownerUserId: owner, category: "DESTRUCTIVE", title: `Decision ${id}`,
       body: "", options: [], recommendation: null, refs: {}, action: { type: "PANE_TEXT", roomId: "room:y", paneId: "pane:x", text: "go", mode: "PROMPT" }, status, answer: null, outcome,
@@ -635,7 +675,8 @@ describe("Nous clears its own stuck draft (space_clear_pane_draft)", () => {
   };
 
   it("clears text it sent that stayed in an idle composer, and only once", async () => {
-    const { nous, pressKeys } = setup(["Done.\n❯ Run plan step 3 and report with space-progress\n", "Done.\n❯ \n"]);
+    // The first screen is the busy-pane guard's read before the send.
+    const { nous, pressKeys } = setup(["Done.\n❯ \n", "Done.\n❯ Run plan step 3 and report with space-progress\n", "Done.\n❯ \n"]);
     expect((await nous.execute("space_send_to_pane", { room: "Alpha", panes: ["Bob"], text: "Run plan step 3 and report with space-progress" }, ctx)).ok).toBe(true);
     const cleared = await nous.execute("space_clear_pane_draft", { room: "Alpha", pane: "Bob" }, ctx);
     expect(cleared).toMatchObject({ ok: true });
@@ -666,13 +707,14 @@ describe("Nous clears its own stuck draft (space_clear_pane_draft)", () => {
     const text = "Run plan step 3\nand report with space-progress";
     const send = async (fixture: ReturnType<typeof setup>) => expect((await fixture.nous.execute("space_send_to_pane", { room: "Alpha", panes: ["Bob"], text }, ctx)).ok).toBe(true);
     // OpenCode 2.2.5 shows a pasted multi-line text as "[Pasted ~2 lines]" (real PTY 2/11).
-    const opencode = setup(["┃\n┃  [Pasted ~2 lines]\n┃\n┃  Build · Big Pickle OpenCode\n", "┃\n┃  Ask anything… \"Fix broken tests\"\n┃\n┃  Build · Big Pickle OpenCode\n"], "IDLE", "cli:opencode");
+    // Each fixture's first screen is the busy-pane guard's read before the send.
+    const opencode = setup(["┃\n┃  Ask anything… \"Fix broken tests\"\n┃\n┃  Build · Big Pickle OpenCode\n", "┃\n┃  [Pasted ~2 lines]\n┃\n┃  Build · Big Pickle OpenCode\n", "┃\n┃  Ask anything… \"Fix broken tests\"\n┃\n┃  Build · Big Pickle OpenCode\n"], "IDLE", "cli:opencode");
     await send(opencode);
     expect(await opencode.nous.execute("space_clear_pane_draft", { room: "Alpha", pane: "Bob" }, ctx)).toMatchObject({ ok: true });
     expect(opencode.pressKeys).toHaveBeenCalledWith("cli:s1", "\u0003", "trace:1");
     // Antigravity 1.4.12: Ctrl+C keeps the draft and arms its exit; Ctrl+U empties a line and Backspace joins the one above.
     const rule = "─".repeat(40);
-    const agy = setup([`${rule}\n> Run plan step 3\n  and report with space-progress\n${rule}\n? for shortcuts\n`, `${rule}\n> \n${rule}\n? for shortcuts\n`], "IDLE", "cli:gemini");
+    const agy = setup([`${rule}\n> \n${rule}\n? for shortcuts\n`, `${rule}\n> Run plan step 3\n  and report with space-progress\n${rule}\n? for shortcuts\n`, `${rule}\n> \n${rule}\n? for shortcuts\n`], "IDLE", "cli:gemini");
     await send(agy);
     expect(await agy.nous.execute("space_clear_pane_draft", { room: "Alpha", pane: "Bob" }, ctx)).toMatchObject({ ok: true });
     expect(agy.pressKeys).toHaveBeenCalledWith("cli:s1", "\u0015\u007f\u0015\u007f\u0015", "trace:1");
@@ -751,8 +793,8 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect((await nousFor({ files: { read } as never }).execute("space_files_read", {}, ctx)).ok).toBe(false);
     const notify = vi.fn(async () => ({ ok: true, display: "Card", result: "Card" }));
     expect((await nousFor({ paneNotices: { notify } as never }).execute("space_notify_operator", { room: "Cleo", pane: "Andy", title: "Sign in",
-      items: [{ text: "x".repeat(260) }, { text: "Solve the CAPTCHA" }], checked: ["Vault: no login for this site"] }, ctx)).ok).toBe(true);
-    expect((notify.mock.calls[0] as unknown[])[3]).toMatchObject({ items: [{ text: `${"x".repeat(199)}…` }, { text: "Solve the CAPTCHA" }] });
+      items: [{ text: `Sign in: ${"x".repeat(251)}` }, { text: "Solve the CAPTCHA" }], checked: ["Vault: no login for this site"] }, ctx)).ok).toBe(true);
+    expect((notify.mock.calls[0] as unknown[])[3]).toMatchObject({ items: [{ text: `Sign in: ${"x".repeat(190)}…` }, { text: "Solve the CAPTCHA" }] });
     const roomTool = vi.fn(async () => ({ ok: false, display: "Could not change Andy's model",
       result: JSON.stringify({ status: "FAILED", results: [{ paneId: andy.id, status: "FAILED", detail: "Send or clear the current CLI draft before changing model settings." }] }) }));
     expect((await nousFor({ roomTool: roomTool as never }).execute("space_set_pane_model", { room: "Cleo", pane: "Andy", modelId: "claude-opus-5-5" }, ctx)).result).toContain("space_clear_pane_draft");

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NOUS_ANSWERED_EXIT_MS, NOUS_FIRST_REPLY_MS, runNousTurn, type NousTurnInput } from "../src/nous-turn.js";
+import { NOUS_ANSWERED_EXIT_MS, NOUS_FIRST_ANSWER_MS, NOUS_FIRST_REPLY_MS, runNousTurn, type NousTurnInput } from "../src/nous-turn.js";
 
 // Daily Nous errors 15/11 02:23Z: the turn answered at 02:10Z, its CLI stayed open and the turn ended at the 20-minute stop as a TIMEOUT.
 const spawn = vi.hoisted(() => vi.fn());
@@ -10,7 +10,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({ ...await importOriginal
 
 const input: NousTurnInput = {
   provider: "claude", model: "claude-opus-5-5", effort: "xhigh", claudeProfile: "crew", system: "You are Nous.", prompt: "What waits?",
-  mcpUrl: "http://127.0.0.1:4911/api/cli/nous/mcp", mcpToken: "nous.abcdefghijklmnopqrstuvwxyz0123456789", maxTurns: 40, timeoutMs: 1_200_000,
+  mcpUrl: "http://127.0.0.1:4911/api/cli/nous/mcp", mcpToken: "nous.abcdefghijklmnopqrstuvwxyz0123456789", maxTurns: 40, timeoutMs: 1_200_000, // gitleaks:allow
   shell: false, fallbackModel: null, stream: true, caller: "nous"
 };
 const result = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "All clear.", num_turns: 2 });
@@ -59,7 +59,7 @@ describe("a streamed Claude turn whose first reply never starts", () => {
     vi.useFakeTimers();
     const proc = child();
     const turn = runNousTurn(input, new AbortController().signal);
-    const failed = expect(turn).rejects.toThrow(/no reply within 5 minutes.*unavailable/);
+    const failed = expect(turn).rejects.toThrow(/no reply within 2 minutes.*unavailable/);
     await vi.advanceTimersByTimeAsync(NOUS_FIRST_REPLY_MS - 1);
     expect(proc.kill).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -80,11 +80,26 @@ describe("a streamed Claude turn whose first reply never starts", () => {
     await expect(turn).resolves.toMatchObject({ text: "All clear." });
   });
 
-  it("leaves other providers' turns to the deadline (their streams carry no message_start)", async () => {
+  // Daily Nous errors 28/11 01:56-02:16Z: cli:codex sat 14 min on one request after Claude's stop; key-pool runners say message_start after a whole answer.
+  it("stops another provider's silent route at the first-answer stop, past the slowest real answer", async () => {
     vi.useFakeTimers();
     const proc = child();
     const turn = runNousTurn({ ...input, provider: "codex" }, new AbortController().signal);
-    await vi.advanceTimersByTimeAsync(NOUS_FIRST_REPLY_MS * 2);
+    const failed = expect(turn).rejects.toThrow(/^codex sent no reply within 5 minutes.*unavailable/);
+    await vi.advanceTimersByTimeAsync(NOUS_FIRST_ANSWER_MS - 1);
+    expect(proc.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(proc.kill).toHaveBeenCalledWith("SIGTERM");
+    await failed;
+  });
+
+  it("keeps another provider's turn that answered before the stop", async () => {
+    vi.useFakeTimers();
+    const proc = child();
+    const turn = runNousTurn({ ...input, provider: "gemini" }, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(175_000);
+    proc.stdout.write(started);
+    await vi.advanceTimersByTimeAsync(NOUS_FIRST_ANSWER_MS * 2);
     expect(proc.kill).not.toHaveBeenCalled();
     proc.stdout.write(`${result}\n`);
     proc.emit("close", 0, null);

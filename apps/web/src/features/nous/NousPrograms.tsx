@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { GATEWAY_PROGRAM_PROVIDERS, NOUS_PROGRAM_TAGS, nousProgramCategories, nousProgramGmailUrl, type GatewayPoolModels, type NousProgram, type NousProgramAffiliate, type NousProgramBenefit, type NousProgramPage, type NousProgramStatus, type NousProgramTag,
+import { GATEWAY_PROGRAM_PROVIDERS, NOUS_INVESTOR_CONTACTS, NOUS_INVESTOR_STAGES, NOUS_INVESTOR_TICKETS, NOUS_PROGRAM_TAGS, nousInvestorContact, nousInvestorStages, nousInvestorTicket,
+  type NousInvestorContact, type NousInvestorStage, type NousInvestorTicket, nousProgramCategories, nousProgramGmailUrl, type GatewayPoolModels, type NousProgram, type NousProgramAffiliate, type NousProgramInvestor, type NousProgramBenefit, type NousProgramPage, type NousProgramStatus, type NousProgramTag,
   type NousProgramTier } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatAppDate, formatAppDateTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockChips, DockSearch, DockState } from "../dock-kit/DockKit.js";
 import { PoolModels } from "../space-gateway/PoolModels.js";
-import { ChevronDown, ChevronRight, ExternalLink, Handshake, Rocket, RotateCcw } from "../ui-theme/app-icons.js";
+import { ChevronDown, ChevronRight, ExternalLink, Handshake, Rocket, RotateCcw, Users } from "../ui-theme/app-icons.js";
 import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 
 /**
@@ -29,6 +30,15 @@ const FILTERS: Array<[Filter, string, (program: NousProgram) => boolean]> = [
 // only, each program's categories by nousProgramCategories.
 const TAG_LABELS: Record<NousProgramTag, string> = { "cash-grants": "Cash", "ai-tokens": "AI tokens", "server-access": "Servers/Cloud", "dev-tools": "Dev tools", perks: "Perks", choose: "Choose" };
 export const programTags = nousProgramCategories;
+// Investor tags (operator 3/12, nous_msg:afe845ab): the ticket it starts at, the stages it backs, whether it replied or met us.
+const TICKET_LABELS: Record<NousInvestorTicket, string> = { "under-100k": "Under 100K", "100k-250k": "100K–250K", "250k-500k": "250K–500K", "500k-1m": "500K–1M",
+  "1m-5m": "1M–5M", "5m-plus": "5M+", unpublished: "Ticket not published" };
+const STAGE_LABELS: Record<NousInvestorStage, string> = { idea: "Idea", angel: "Angel", "pre-seed": "Pre-seed", seed: "Seed", "series-a": "Series A", "series-b-plus": "Series B+", growth: "Growth" };
+const CONTACT_LABELS: Record<NousInvestorContact, string> = { meeting: "Meeting held", replied: "Replied", "no-reply": "No reply yet", "not-contacted": "Not contacted" };
+export const investorTicket = (program: NousProgram) => nousInvestorTicket(program.investor?.checkSize);
+export const investorStages = (program: NousProgram) => nousInvestorStages(program.investor);
+export const investorContact = nousInvestorContact;
+const toggled = <T,>(set: ReadonlySet<T>, id: T) => { const next = new Set(set); if (next.has(id)) next.delete(id); else next.add(id); return next; };
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 const day = (value: string | null | undefined) => value ? formatAppDate(value) : null;
 const money = (value: number, currency: string, cents = 0) => {
@@ -135,7 +145,11 @@ export function nextDate(program: NousProgram, now = Date.now()): { label: strin
   return program.status === "APPLIED" && program.expectedReplyBy ? { label: "Reply overdue since", at: program.expectedReplyBy, overdue: true } : null;
 }
 
-export function NousPrograms({ page, active }: { page: NousProgramPage; active: boolean }) {
+/** A program another page links to (Vercel for Startups ⇄ its partner investors); `at` reopens the same one. */
+export type NousProgramFocus = { id: string; at: number };
+
+export function NousPrograms({ page, active, focus = null, onOpenLinked }: { page: NousProgramPage; active: boolean; focus?: NousProgramFocus | null;
+  onOpenLinked?(page: NousProgramPage, id: string): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [programs, setPrograms] = useState<NousProgram[] | null>(null);
@@ -145,13 +159,19 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
   const [company, setCompany] = useState<string | null>(null);
   const [usage, setUsage] = useState<ProgramUsage | null>(null);
   const [ranges, setRanges] = useState<ReadonlySet<AmountRange>>(new Set());
+  const [tickets, setTickets] = useState<ReadonlySet<NousInvestorTicket>>(new Set());
+  const [stages, setStages] = useState<ReadonlySet<NousInvestorStage>>(new Set());
+  const [contact, setContact] = useState<NousInvestorContact | null>(null);
   const [query, setQuery] = useState("");
   const [groupBy, setGroupBy] = useState<"parent" | "project">("parent");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [pools, setPools] = useState<GatewayPoolModels | null>(null);
+  // The other side of the investor links: startup programs read the investors that unlock them, investors the programs they unlock.
+  const [linked, setLinked] = useState<NousProgram[]>([]);
   const load = useCallback(async () => {
     // The gateway pools' supported models for the AI-token rows (cached by the API; ADMIN only, so anyone else sees none).
     if (page === "startup") void api.gatewayPoolModels().then(setPools).catch(() => undefined);
+    if (page !== "affiliate") void api.nousPrograms(page === "startup" ? "investors" : "startup").then((answer) => setLinked(answer.programs)).catch(() => undefined);
     try { setPrograms((await api.nousPrograms(page)).programs); setError(null); } catch (failure) { setError(messageOf(failure, "The programs could not be loaded.")); }
   }, [page]);
   useEffect(() => {
@@ -160,16 +180,33 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
     const timer = window.setInterval(() => void load(), POLL_MS);
     return () => window.clearInterval(timer);
   }, [active, load]);
+  useEffect(() => {
+    if (!focus) return;
+    setFilter("all"); setQuery(""); setTag(null); setCompany(null); setUsage(null); setRanges(new Set()); setTickets(new Set()); setStages(new Set()); setContact(null);
+    setOpen((current) => new Set(current).add(focus.id));
+  }, [focus]);
+  const loaded = programs !== null;
+  useEffect(() => { if (focus && loaded) document.getElementById(`nous-program-row-${focus.id}`)?.scrollIntoView?.({ block: "center" }); }, [focus, loaded]);
+  const linksOf = (program: NousProgram) => program.page === "investors"
+    ? linked.filter((other) => program.investor?.partnerOf.includes(other.id))
+    : linked.filter((other) => other.investor?.partnerOf.includes(program.id));
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matching = (programs ?? []).filter((program) => words.every((word) => [program.parent, program.program, program.project, program.account,
-    program.company, program.statusReason, program.notes, program.nextAction, program.whatItIs, program.howWeUse, program.affiliate?.network, program.affiliate?.publisherId, ...program.contacts].some((field) => field?.toLowerCase().includes(word))));
+    program.company, program.statusReason, program.notes, program.nextAction, program.whatItIs, program.howWeUse, program.affiliate?.network, program.affiliate?.publisherId,
+    program.investor?.kind, program.investor?.focus, program.investor?.geography, ...program.contacts].some((field) => field?.toLowerCase().includes(word))));
   // A type chip (6/11) and a status chip combine; the status counts follow the type, the type counts the status (operator 7/11, nous_msg:e7255379).
   // Usage (one chip) and amount ranges (any OR-ed) join them with AND (operator 26/11, nous_msg:36bdf34f); each row's counts follow the other filters.
   const byTag = (program: NousProgram) => !tag || programTags(program).includes(tag);
   const byCompany = (program: NousProgram) => !company || program.company === company;
   const byUsage = (program: NousProgram) => !usage || programUsage(program) === usage;
   const byRange = (program: NousProgram) => { const range = amountRange(program); return ranges.size === 0 || (range !== null && ranges.has(range)); };
-  const tagged = (list: NousProgram[]) => list.filter((program) => byTag(program) && byCompany(program) && byUsage(program) && byRange(program));
+  // Investor tickets and stages OR within their row (any chosen), the reply state is one chip; all join the rest with AND.
+  const byTicket = (program: NousProgram) => tickets.size === 0 || tickets.has(investorTicket(program));
+  const byStage = (program: NousProgram) => stages.size === 0 || investorStages(program).some((id) => stages.has(id));
+  const byContact = (program: NousProgram) => !contact || investorContact(program) === contact;
+  const byInvestor = (program: NousProgram) => byTicket(program) && byStage(program) && byContact(program);
+  const tagged = (list: NousProgram[]) => list.filter((program) => byTag(program) && byCompany(program) && byUsage(program) && byRange(program) && byInvestor(program));
+  const others = (program: NousProgram) => byTag(program) && byCompany(program) && byUsage(program) && byRange(program);
   // The applying company (operator 16/11, nous_msg:52aab269) filters like a type chip; only the companies some program names are offered.
   const companies = [...new Set((programs ?? []).flatMap((program) => program.company ? [program.company] : []))].sort();
   const inScope = tagged(matching);
@@ -184,7 +221,7 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
   // Used stays on the credits line: cash is not spent through a provider.
   const used = totals ? approvedUsed(totals.creditPrograms) : null;
   const toggle = (id: string) => setOpen((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const Icon = page === "startup" ? Rocket : Handshake;
+  const Icon = page === "startup" ? Rocket : page === "investors" ? Users : Handshake;
 
   return (
     <div className="nous-decisions nous-programs">
@@ -227,9 +264,40 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
             );
           })}
         </div> : null}
+        {page === "investors" ? <div className="dock-kit-chips nous-programs-tags" role="group" aria-label={t("Investor tickets")}>
+          {NOUS_INVESTOR_TICKETS.map((id) => {
+            const count = inStatus.filter((program) => investorTicket(program) === id && others(program) && byStage(program) && byContact(program)).length;
+            return (
+              <button key={id} type="button" className="dock-kit-chip" aria-pressed={tickets.has(id)} disabled={count === 0 && !tickets.has(id)}
+                title={t("The first cheque the investor starts at")} onClick={() => setTickets((on) => toggled(on, id))}>
+                {t(TICKET_LABELS[id])}<span className="dock-kit-chip-count">{count}</span>
+              </button>
+            );
+          })}
+        </div> : null}
+        {page === "investors" ? <div className="dock-kit-chips nous-programs-tags" role="group" aria-label={t("Investor stages")}>
+          {NOUS_INVESTOR_STAGES.map((id) => {
+            const count = inStatus.filter((program) => investorStages(program).includes(id) && others(program) && byTicket(program) && byContact(program)).length;
+            return (
+              <button key={id} type="button" className="dock-kit-chip" aria-pressed={stages.has(id)} disabled={count === 0 && !stages.has(id)} onClick={() => setStages((on) => toggled(on, id))}>
+                {t(STAGE_LABELS[id])}<span className="dock-kit-chip-count">{count}</span>
+              </button>
+            );
+          })}
+        </div> : null}
+        {page === "investors" ? <div className="dock-kit-chips nous-programs-tags" role="group" aria-label={t("Investor replies")}>
+          {NOUS_INVESTOR_CONTACTS.map((id) => {
+            const count = inStatus.filter((program) => investorContact(program) === id && others(program) && byTicket(program) && byStage(program)).length;
+            return (
+              <button key={id} type="button" className="dock-kit-chip" aria-pressed={contact === id} disabled={count === 0 && contact !== id} onClick={() => setContact((on) => on === id ? null : id)}>
+                {t(CONTACT_LABELS[id])}<span className="dock-kit-chip-count">{count}</span>
+              </button>
+            );
+          })}
+        </div> : null}
         {companies.length ? <div className="dock-kit-chips nous-programs-tags" role="group" aria-label={t("Applying companies")}>
           {companies.map((id) => {
-            const count = inStatus.filter((program) => program.company === id && byTag(program) && byUsage(program) && byRange(program)).length;
+            const count = inStatus.filter((program) => program.company === id && byTag(program) && byUsage(program) && byRange(program) && byInvestor(program)).length;
             return (
               <button key={id} type="button" className="dock-kit-chip" aria-pressed={company === id} disabled={count === 0 && company !== id} onClick={() => setCompany((on) => on === id ? null : id)}>
                 {id}<span className="dock-kit-chip-count">{count}</span>
@@ -253,6 +321,7 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
             <ul>
               {rows.map((program) => <ProgramRow key={program.id} program={program} other={groupBy === "parent" ? program.project : program.parent}
                 pool={pools?.data.find((entry) => entry.provider === GATEWAY_PROGRAM_PROVIDERS[program.id])}
+                links={linksOf(program)} onOpenLinked={onOpenLinked}
                 expanded={open.has(program.id)} onToggle={() => toggle(program.id)} t={t} />)}
             </ul>
           </section>
@@ -261,6 +330,21 @@ export function NousPrograms({ page, active }: { page: NousProgramPage; active: 
     </div>
   );
 }
+
+const INVESTOR_KINDS: Record<NousProgramInvestor["kind"], string> = { VC: "VC fund", ACCELERATOR: "Accelerator", ANGEL: "Angel", ANGEL_NETWORK: "Angel network",
+  INCUBATOR: "Incubator", CORPORATE_VC: "Corporate VC", STUDIO: "Venture studio", PUBLIC_FUND: "Public fund" };
+
+/** What an investor is (operator 1/12): kind, stages, ticket, where and what it backs, and how well SpaceApp fits. */
+function Investor({ investor, t }: { investor: NousProgramInvestor; t(text: string): string }) {
+  const fact = (label: string, value: string | null) => value ? <><dt>{t(label)}</dt><dd>{value}</dd></> : null;
+  return (
+    <dl className="nous-goal-facts nous-program-use" aria-label={t("Investor")}>
+      {fact("Kind", t(INVESTOR_KINDS[investor.kind]))}{fact("Stages", investor.stages.join(", "))}{fact("Ticket", investor.checkSize)}
+      {fact("Geography", investor.geography)}{fact("Focus", investor.focus)}{fact("Fit for SpaceApp", investor.fit && t(FIT_LABELS[investor.fit]))}
+    </dl>
+  );
+}
+const FIT_LABELS = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" } as const;
 
 /** What an affiliate approval gives (operator 14/11, nous_msg:de448bc711204fdb832cf926); the sign-in is a Vault handle only. */
 function Affiliate({ affiliate, t }: { affiliate: NousProgramAffiliate; t(text: string): string }) {
@@ -273,8 +357,8 @@ function Affiliate({ affiliate, t }: { affiliate: NousProgramAffiliate; t(text: 
   );
 }
 
-function ProgramRow({ program, other, pool, expanded, onToggle, t }: { program: NousProgram; other: string | null;
-  pool: GatewayPoolModels["data"][number] | undefined; expanded: boolean; onToggle(): void;
+function ProgramRow({ program, other, pool, links, onOpenLinked, expanded, onToggle, t }: { program: NousProgram; other: string | null;
+  pool: GatewayPoolModels["data"][number] | undefined; links: NousProgram[]; onOpenLinked?(page: NousProgramPage, id: string): void; expanded: boolean; onToggle(): void;
   t(text: string, vars?: Record<string, string | number>): string }) {
   const next = nextDate(program);
   // Operator 7/11 16:19 BKK (nous_msg:8cb6b284): every approved entry shows what the whole grant is worth, the same worth() as the totals.
@@ -282,13 +366,21 @@ function ProgramRow({ program, other, pool, expanded, onToggle, t }: { program: 
   const bodyId = `nous-program-${program.id}`;
   const fact = (label: string, value: string | null | undefined) => value ? <><dt>{t(label)}</dt><dd>{value}</dd></> : null;
   return (
-    <li className={`nous-program is-${program.status.toLowerCase()}${expanded ? " is-open" : ""}`}>
+    <li id={`nous-program-row-${program.id}`} className={`nous-program is-${program.status.toLowerCase()}${expanded ? " is-open" : ""}`}>
       <button type="button" className="nous-program-head" aria-expanded={expanded} aria-controls={bodyId} onClick={onToggle}>
         <span className="nous-program-chevron" aria-hidden="true">{expanded ? <ChevronDown /> : <ChevronRight />}</span>
         <span className="nous-program-name">{program.program}{other ? <small>{other}</small> : null}</span>
         {program.page === "startup" ? programTags(program).map((id) => <span key={id} className={`nous-program-tag is-${id}`}>{TAG_LABELS[id as NousProgramTag] ? t(TAG_LABELS[id as NousProgramTag]) : id}</span>) : null}
         {program.page === "startup" ? <span className={`nous-program-tag is-usage-${programUsage(program)}`} title={program.usage?.evidence}>{t(USAGE_LABELS[programUsage(program)])}</span> : null}
         {program.company ? <span className="nous-program-tag is-company" title={t("Company that applied")}>{program.company}</span> : null}
+        {program.investor ? <span className="nous-program-tag is-company">{t(INVESTOR_KINDS[program.investor.kind])}</span> : null}
+        {program.page === "investors" ? <>
+          <span className={`nous-program-tag is-contact-${investorContact(program)}`}>{t(CONTACT_LABELS[investorContact(program)])}</span>
+          {investorTicket(program) !== "unpublished" ? <span className="nous-program-tag is-ticket" title={program.investor?.checkSize ?? undefined}>{t("From {ticket}", { ticket: t(TICKET_LABELS[investorTicket(program)]) })}</span> : null}
+          {investorStages(program).map((id) => <span key={id} className="nous-program-tag is-stage">{t(STAGE_LABELS[id])}</span>)}
+        </> : null}
+        {program.page === "investors" ? links.map((link) => <span key={link.id} className="nous-program-tag is-ai-tokens" title={link.program}>{t("{name} partner", { name: link.parent })}</span>) : null}
+        {program.page === "startup" && links.length ? <span className="nous-program-tag is-company">{t(links.length === 1 ? "1 partner investor" : "{count} partner investors", { count: links.length })}</span> : null}
         {program.affiliate?.network || program.affiliate?.commission ? <span className="nous-program-amount">{[program.affiliate.network, program.affiliate.commission].filter(Boolean).join(" · ")}</span> : null}
         <span className={`nous-program-status is-${program.status.toLowerCase()}`}>{t(awaitingCompletion(program) ? "Approved · waiting for completion" : STATUS_LABELS[program.status])}</span>
         {program.amount ? <span className="nous-program-amount">{program.amount.text}</span> : null}
@@ -304,6 +396,11 @@ function ProgramRow({ program, other, pool, expanded, onToggle, t }: { program: 
           {/* R73 (operator 4/11 15:09 BKK): what it is and how we use it, first. */}
           {program.whatItIs || program.howWeUse ? <dl className="nous-goal-facts nous-program-use">{fact("What it is", program.whatItIs)}{fact("How we use it", program.howWeUse)}</dl> : null}
           {program.affiliate ? <Affiliate affiliate={program.affiliate} t={t} /> : null}
+          {program.investor ? <Investor investor={program.investor} t={t} /> : null}
+          {links.length ? <div className="nous-program-links" role="group" aria-label={t(program.page === "investors" ? "Its backing unlocks" : "Backing by one of these investors unlocks it")}>
+            <h4>{t(program.page === "investors" ? "Its backing unlocks" : "Backing by one of these investors unlocks it")} <span>{links.length}</span></h4>
+            {links.map((link) => <DockButton key={link.id} onClick={() => onOpenLinked?.(link.page, link.id)}>{link.parent} › {link.program}</DockButton>)}
+          </div> : null}
           <PoolModels entry={pool} />
           {program.tiers.length || program.nextAction ? <Tiers tiers={program.tiers} nextAction={program.nextAction} t={t} /> : null}
           {program.benefits.length ? <Benefits benefits={program.benefits} t={t} /> : null}

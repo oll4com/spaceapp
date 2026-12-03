@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { PANE_HIBERNATED_REASON, paneHibernateMinutes, type Pane, type PaneCliSession } from "@space/contracts";
+import { hibernatedReason, PANE_HIBERNATED_REASON, paneHibernateMinutes, type Pane, type PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { DashboardActivityDetail } from "./agents-dashboard.js";
 import { spaceTypedTexts } from "./cli-prompt-submit.js";
@@ -12,7 +12,7 @@ const LATE_CHILD_S = 60;
 const CLOCK_TICKS = 100;
 const SHELLS = new Set(["bash", "sh", "dash", "zsh"]);
 
-export interface HibernatablePane { pane: Pane; session: PaneCliSession; ownerUserId: string }
+export interface HibernatablePane { pane: Pane; session: PaneCliSession; ownerUserId: string; since: string }
 
 /**
  * Plan clipboard:YqhRIXfLAnfK step 2β (operator 13/11 14:47 BKK, decision Α): open CLI panes idle or done for longer than their
@@ -49,7 +49,7 @@ export async function hibernatablePanes(deps: {
       const lastTyped = spaceTypedTexts(session.sessionId, now).at(-1)?.at ?? 0;
       if (now - Math.max(Date.parse(session.startedAt), lastTyped) < minutes * 60_000) continue;
       // 15/11 Cleo/Andy: a pane that asked the operator for a sign-in reads native "idle"; asleep, it showed "Not running" and was restarted.
-      if (!await deps.waitsOnOperator(ownerUserId, pane.id)) candidates.push({ pane, session, ownerUserId });
+      if (!await deps.waitsOnOperator(ownerUserId, pane.id)) candidates.push({ pane, session, ownerUserId, since: detail.since });
     }
   }
   if (candidates.length === 0) return [];
@@ -99,17 +99,17 @@ export async function runsBackgroundJob(rootPid: number, read: (pid: number) => 
 /** Stops each pane the selector returns, marked so its next message resumes it; one pane's failure never stops the others. */
 export async function sweepHibernatePanes(deps: Parameters<typeof hibernatablePanes>[0] & {
   store: Pick<SpaceStore, "updatePaneCliSession" | "recordAuditEvent">;
-  interrupt: (sessionId: string, transcript: { content: string; traceId: string }) => Promise<boolean>;
+  interrupt: (sessionId: string, transcript: { content: string; traceId: string }, stopReason: string) => Promise<boolean>;
   makeTraceId: () => string;
   onError: (error: unknown, paneId: string) => void;
 }): Promise<string[]> {
   const slept: string[] = [];
-  for (const { pane, session, ownerUserId } of await hibernatablePanes(deps)) {
-    const traceId = deps.makeTraceId();
+  for (const { pane, session, ownerUserId, since } of await hibernatablePanes(deps)) {
+    const traceId = deps.makeTraceId(), reason = hibernatedReason(since);
     try {
-      await deps.interrupt(session.sessionId, { content: PANE_HIBERNATED_REASON, traceId });
+      await deps.interrupt(session.sessionId, { content: PANE_HIBERNATED_REASON, traceId }, reason);
       await deps.store.updatePaneCliSession(session.sessionId,
-        { status: "EXITED", statusReason: PANE_HIBERNATED_REASON, exitCode: null, isActive: false, endedAt: new Date().toISOString() }, traceId);
+        { status: "EXITED", statusReason: reason, exitCode: null, isActive: false, endedAt: new Date().toISOString() }, traceId);
       await deps.store.recordAuditEvent({ actorUserId: null, traceId, action: "pane.hibernate", targetType: "pane", targetId: pane.id,
         metadata: { sessionId: session.sessionId, roomId: pane.roomId, ownerUserId } });
       slept.push(pane.id);

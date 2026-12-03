@@ -3,13 +3,13 @@ import type { NousMessage, FreelanceEgressRoute } from "@space/contracts";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
 import type { SiteSigninsRepository } from "@space/db";
 import type { ListPages } from "../site-signin-account.js";
-import type { AppointmentsService } from "../appointments.js";
 import type { NousReportedOutcome, NousRequestDone } from "./request-done.js";
 import type { NousRequests } from "./requests.js";
 import type { createPaceCapEmergency } from "./pace-cap-emergency.js";
 import type { NousLessons } from "./lessons.js";
 import type { NousSharedFiles } from "./shared-files.js";
 import type { NousPrograms } from "./programs.js";
+import type { NousContacts } from "./contacts.js";
 import type { OperatorUpdates } from "./operator-updates.js";
 import type { NousCliUpdate } from "./cli-update.js";
 import type { TransferService } from "../transfer-service.js";
@@ -42,7 +42,7 @@ import type { VaultModule } from "../vault/wiring.js";
 import type { CouncilService } from "../council/service.js";
 import type { DesignService } from "../design/service.js";
 import type { VideoService } from "../video/service.js";
-import type { MailThread, MailThreadsPage, NousMarketingReport, TokenUsageBreakdown, TokenUsagePeriod } from "@space/contracts";
+import type { MailComposeInput, MailThread, MailThreadAction, MailThreadsPage, NousMarketingReport, TokenUsageBreakdown, TokenUsagePeriod } from "@space/contracts";
 import type { NousFiles } from "./files.js";
 import type { NousWeb } from "./web.js";
 import type { NousGit } from "./git.js";
@@ -50,6 +50,8 @@ import type { NousDb } from "./db.js";
 import type { DeployQueueReport } from "@space/contracts";
 import type { NousSubagents } from "./subagents.js";
 import type { SharedMemory } from "./shared-memory.js";
+import type { NousImageEditService } from "./image-edit.js";
+import type { ShowImage } from "./look-show.js";
 
 export interface NousToolContext {
   owner: string; turnId: string; callId: string; traceId: string;
@@ -61,8 +63,12 @@ export interface NousToolContext {
 }
 export interface NousToolOutcome {
   ok: boolean; display: string; result: string;
-  /** Images the tool answers with (space_look): image blocks in the MCP answer, never stored (operator decision 2026-10-24). */
+  /** Images the tool answers with (space_look, space_nous_image_edit): image blocks in the MCP answer. */
   images?: Array<{ data: string; mimeType: string }>;
+  /** Chat attachments created by this tool (space_nous_image_edit) to auto-link onto the turn's ANSWER message. */
+  attachmentIds?: string[];
+  /** space_media_play: the video the Nous app starts in its Media tab when the turn's ANSWER (meta.play) arrives. */
+  play?: { url: string; title: string };
   /** A gate held the call back for the operator: a refusal, not a mistake (Nous's scorecard). */
   refused?: boolean;
   /** Plan progress points this call recorded (increases only). */
@@ -96,8 +102,10 @@ export interface NousToolDeps {
   /** Codex weekly reset credits: list them, spend one on an account at its quota (operator 2/11 15:38 BKK). */
   resetCredits?: NousResetCredits;
   siteSignins?: SiteSigninsRepository;
-  /** The operator's appointments (read when the tool runs: the module registers after Nous's wiring). */
-  appointments?: () => AppointmentsService | undefined;
+  /** The store the appointments and alarms modules registered on (read when a tool runs: they register after Nous's wiring). */
+  calendarStore?: object;
+  /** An access token of the owner's Google account with the YOUTUBE grant, or null (space_youtube_search then reads YouTube's public results page). */
+  youtubeToken?(owner: string): Promise<string | null>;
   /** The SpaceApps this one manages (Space Link, ADR-014; read when the tool runs: the sign-in routes register them). */
   instanceLinks?: () => InstanceLinks | undefined;
   /** A self-hosted install (plan clipboard:1NF6u6gcCwtj): NOUS_PUBLIC_HIDDEN are refused. */
@@ -179,7 +187,8 @@ export interface NousToolDeps {
   pressKeys?(sessionId: string, keys: string, traceId: string): Promise<unknown>;
   /** Types an answer into a pane's prompt bound to its fingerprint, for prompts the operator's allowances let Nous answer. */
   answerPrompt(pane: Pane, input: { sessionId: string; answer: string; fingerprint?: string }, traceId: string): Promise<unknown>;
-  ask(input: NewNousDecision, options?: { urgent?: boolean; checked?: string[]; sites?: string[]; phone?: boolean; replaces?: string }): Promise<NousDecision>;
+  /** operatorMessageId comes only from the current human turn, never tool arguments. */
+  ask(input: NewNousDecision, options?: { urgent?: boolean; checked?: string[]; sites?: string[]; phone?: boolean; replaces?: string; operatorMessageId?: string }): Promise<NousDecision>;
   /** Cancels one of Nous's open decisions; false when it is not open any more. */
   /** "IN_CHAT": recorded as answered in the chat (an operator message came after the ask). */
   withdraw(owner: string, id: string, reason: string, answeredInChat?: boolean, replacedBy?: string): Promise<boolean | "IN_CHAT">;
@@ -187,6 +196,11 @@ export interface NousToolDeps {
   decision?(owner: string, id: string): Promise<NousDecision | null>;
   /** space_settle_decision (goal 84ba917a): writes the outcome and audits it only when the decision is APPROVED; answers the decision as it was. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
+  /**
+   * Operator nous_msg:1d430271 (approved-pane-delivery.ts): the same text for the same pane (and question) the operator approved within 24 h,
+   * which never reached it, is carried out on that approval instead of a new ask or hold; null when there is no such approval.
+   */
+  approvedRerun?(owner: string, want: { roomId: string; paneId: string; text: string; fingerprint?: string }, traceId: string, failNote?: string): Promise<NousToolOutcome | null>;
   /** space_reply_now: an answer that reaches the operator's chat while the turn runs (service.replyNow). */
   replyNow?(owner: string, turnId: string, text: string): Promise<"SENT" | "NOT_RUNNING" | "AWAY" | "BESIDE">;
   copilots?: NousCopilotDeps;
@@ -209,6 +223,8 @@ export interface NousToolDeps {
   sharedFiles?: NousSharedFiles;
   /** Startup programs (plan clipboard:17yLAnH5ZpyF). */
   programs?: NousPrograms;
+  /** Nous › Contacts (plan clipboard:D-VJNPQKyV41): space_contacts reads it. */
+  contacts?: NousContacts;
   /** The Marketing page's data (operator 5/11 10:42 BKK, plan clipboard:netzt-nNvtBL): space_marketing_stats. */
   marketing?: { report(owner: string): Promise<NousMarketingReport> };
   /** Nous › Updates (R73): space_operator_update's entries. */
@@ -216,7 +232,7 @@ export interface NousToolDeps {
   /** When Nous last checked each pane (plan clipboard:MAongwnxq9Ro). */
   paneWatch?: NousPaneWatch;
   /** A pane's newest report (status, source, time), for refusing OK_WORKING on a pane idle after its done report (operator 28/10). */
-  paneLastReport?(owner: string, paneId: string): Promise<{ status: string; source: string; at: string; summary: string; body?: string | null } | null>;
+  paneLastReport?(owner: string, paneId: string): Promise<{ status: string; source: string; at: string; summary: string; body?: string | null; planId?: string | null } | null>;
   /** One report by id, of the given pane (else of the given plan); space_resolve_notification's proof that an operator ask is done (15/11). */
   findReport?(owner: string, reportId: string, where: { paneId: string | null; planId: string | null }): Promise<{ id: string; status: string; at: string; summary: string; body?: string | null } | null>;
   /** A browser handoff of the pane is still requested or held (browser-handoff.ts `handoffActive`). */
@@ -224,7 +240,9 @@ export interface NousToolDeps {
   /** A tab of a code card's site is open near its pane (needs-you-browser-page.ts `createCodePageOpen`): a closed one ends the code ask (19/11). */
   codePageOpen?(owner: string, pane: { id: string; roomId: string }, target: string | undefined, text: string): Promise<boolean>;
   /** 2026-11-15 REVIEW: a pane's newest report of its own (AGENT, no TURN_END/TODO/HEARTBEAT), for refusing to close a pane whose work is open. */
-  paneLastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string } | null>;
+  /** Prompts Space Control holds for after each pane's turn in the room (busy-pane-guard.ts `queuedAfterTurn`). */
+  queuedPrompts?(owner: string, roomId: string): Promise<Map<string, number>>;
+  paneLastWorkReport?(owner: string, paneId: string): Promise<{ status: string; at: string; summary: string; planId?: string | null } | null>;
   /** Each pane's worktree with uncommitted or unmerged work (standing-orders.ts `panePendingWorktreePaths`): the note of a close that leaves one names it. */
   pendingWorktreePaths?(panes: Pane[]): Promise<Map<string, string>>;
   /** When the dashboard last saw the pane's state change: the tick's clock for a settled report (save-request.ts `reportSettled`), null when unread. */
@@ -268,7 +286,7 @@ export interface NousToolDeps {
   /** Text files of the agent workspace and the owner's Agent Files / Media artifacts, read only, and Nous's own folder (files.ts). */
   files?: NousFiles;
   /** A file of Nous's own folder as a new Agent File of a room (persistAgentFile, audited like space-publish-file). */
-  agentFiles?: { add(owner: string, input: { roomId: string; sourceRoot: string; sourcePath: string; filename: string; folder: string; copiedFrom?: string | null }): Promise<{ id: string; byteSize: number }> };
+  agentFiles?: { add(owner: string, input: { roomId: string; sourceRoot?: string; sourcePath?: string; buffer?: Buffer; filename: string; folder: string; copiedFrom?: string | null }): Promise<{ id: string; byteSize: number }> };
   /** Public pages, web search and network checks, read only (web.ts). */
   web?: NousWeb;
   /** git read only on stable, dev and the Space worktrees (git.ts). */
@@ -294,7 +312,7 @@ export interface NousToolDeps {
   tokenUsage?(owner: string, period: TokenUsagePeriod): Promise<TokenUsageBreakdown>;
   /** Design requests with Nous as the requester (a Design pane opens in the room when none is open). */
   design?: Pick<DesignService, "createRequest" | "request">;
-  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "results" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume">;
+  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "campaign" | "results" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume" | "removeSuppression">;
   /** Video requests with Nous as the requester (a Video pane opens in the room when none is open). */
   video?: Pick<VideoService, "createRequest" | "request">;
   /** The operator's Live voice dialogue, read only. */
@@ -332,6 +350,10 @@ export interface NousToolDeps {
   wait?(ms: number): Promise<void>;
   /** The owner's copilot memories and Live personal memory holding the query's words (space_memory_recall after Space Memory). */
   copilotMemory?(owner: string, query: string): Promise<Array<{ source: string; id: string; key: string | null; text: string; updatedAt: string }>>;
+  /** Direct photo editing and image generation (plan clipboard:GtELBRIS29fa). */
+  imageEdit?: NousImageEditService;
+  /** space_look {show}: stores a picture as a chat image and gives its id (look-show.ts). */
+  showImage?: ShowImage;
   mail?: {
     search(owner: string, input: { account: string; q?: string; labelId: string; max: number; pageToken?: string }): Promise<MailThreadsPage>;
     read(owner: string, account: string, threadId: string): Promise<MailThread>;
@@ -339,6 +361,10 @@ export interface NousToolDeps {
     accounts?(owner: string): Promise<string[]>;
     /** One attachment's text (PDF, text, Word, Excel, PowerPoint), read in the document reader process (read only). */
     attachmentText?(owner: string, account: string, messageId: string, attachmentId: string, filename?: string): Promise<{ status: string; reason: string | null; text: string }>;
+    /** Nous's mail writes (plan pmNfryW0N_6D): a Gmail draft, a thread's labels, one attachment's bytes (sending goes through a MAIL_SEND decision). */
+    draft?(owner: string, input: MailComposeInput): Promise<{ draftId: string; messageId: string }>;
+    modify?(owner: string, threadId: string, input: MailThreadAction): Promise<unknown>;
+    attachment?(owner: string, account: string, messageId: string, attachmentId: string, filename?: string): Promise<{ data: Buffer; filename: string; mimeType: string }>;
   };
 }
 export interface BrowserTabsRow {
@@ -351,4 +377,4 @@ export interface BrowserTabsRow {
   tabs: Array<{ fenced: true; isActive: boolean } | { pageId: string; title: string | null; url: string | null; isActive: boolean }>;
 }
 /** A room's finished pane as the standing orders see it (`roomCloseouts`); declared here so the tool modules import no standing-orders module (cycle). */
-export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; closable: boolean; skip: CloseoutSkip | null }
+export interface RoomCloseout { pane: Pane; state: string; since: string | null; idleMinutes: number | null; save: string; savedAsk?: number; closable: boolean; skip: CloseoutSkip | null }

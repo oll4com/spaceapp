@@ -35,6 +35,7 @@ Use `space_logs` with exactly one source mode:
   `ANOMALY`, `NETWORK`, `INTERACTION`, `ERROR`.
 - Optional filters: `captureId`, `clientId`, `correlationId`, `roomId`,
   `paneId`.
+- Paging: a non-null `nextBefore` means older events remain; send it unchanged as `before` (APP_DEBUG only) for the next older page, until `nextBefore` is `null`.
 - Valid correlations start with `correlation:`, `req:`, `request:`, or
   `trace:`.
 - Use `{service, minutes, lines}` for journal mode. Never send `service` with

@@ -35,7 +35,7 @@ export const defaultReleasesOptions: ReleasesOptions = {
   queueScript: `${SPACE_INSTALL_ROOT}/scripts/space-queue.mjs`,
   nodeBin: process.execPath,
   stableUrl: "http://127.0.0.1:4911",
-  devUrl: "http://127.0.0.1:4911:4940",
+  devUrl: "http://127.0.0.1:4940",
   managedHere: true
 };
 
