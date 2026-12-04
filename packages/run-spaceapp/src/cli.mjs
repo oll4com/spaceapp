@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { PromptController } from "./prompt-controller.mjs";
@@ -23,6 +23,8 @@ import {
   applyConfigRepairs,
   commitInstallation,
   composeCommand,
+  ensureLocalModel,
+  localModelOf,
   composeProjectName,
   credentialProviders,
   initializeInstallation,
@@ -454,7 +456,7 @@ export async function run(argv, {
 
   if (["up", "down", "status", "logs"].includes(command)) {
     assertNoArgs(args, command);
-    return runtimeExecute(composeCommand(command, root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
+    return runtimeExecute(composeCommand(command, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), { stdin, stdout, stderr });
   }
   if (command === "open") {
     assertNoArgs(args, "open");
@@ -544,14 +546,14 @@ export async function run(argv, {
     await writeRuntimeFiles(root, rollback);
     const pullCode = await withHeadlessDockerConfig(
       platform,
-      composeCommand("pull", root, { profile: rollback.profile, companionsEnabled: rollback.companionsEnabled }),
+      composeCommand("pull", root, { profile: rollback.profile, companionsEnabled: rollback.companionsEnabled, localModel: rollback.localModel }),
       (pullSpec) => runtimeExecute(pullSpec, { stdin, stdout, stderr })
     );
     if (pullCode !== 0) {
       await writeRuntimeFiles(root, config);
       return pullCode;
     }
-    const upCode = await runtimeExecute(composeCommand("up", root, { profile: rollback.profile, companionsEnabled: rollback.companionsEnabled }), { stdin, stdout, stderr });
+    const upCode = await runtimeExecute(composeCommand("up", root, { profile: rollback.profile, companionsEnabled: rollback.companionsEnabled, localModel: rollback.localModel }), { stdin, stdout, stderr });
     if (upCode !== 0) {
       await writeRuntimeFiles(root, config);
       return upCode;
@@ -583,7 +585,7 @@ export async function run(argv, {
     const backupId = await selectLatestBackupId(root);
     const backupCode = await backupWithWritersPaused(runtimeExecute, root, config, { stdin, stdout, stderr });
     if (backupCode !== 0) return backupCode;
-    const stopCode = await runtimeExecute(composeCommand("stopForPortableRestore", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
+    const stopCode = await runtimeExecute(composeCommand("stopForPortableRestore", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), { stdin, stdout, stderr });
     if (stopCode !== 0) return stopCode;
     // The backup just made holds the data from before the restore.
     const safetyBackupId = await selectLatestBackupId(root).catch(() => "the newest backup");
@@ -594,7 +596,7 @@ export async function run(argv, {
     if (restoreCode !== 0) {
       // Exit 3: the restore changed nothing or put every database and file back, so SpaceApp starts again as it was (1.1.8).
       if (restoreCode === RESTORE_UNCHANGED_EXIT) {
-        const againCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
+        const againCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), { stdin, stdout, stderr });
         stderr.write(againCode === 0
           ? `The restore of ${backupId} did not happen; SpaceApp runs again with its data from before the restore (also kept in the backup ${safetyBackupId}).\n`
           : `The restore of ${backupId} did not happen and SpaceApp could not be started again; run "${UNIVERSAL_COMMAND} up". Its data from before the restore is kept in the backup ${safetyBackupId}.\n`);
@@ -603,7 +605,7 @@ export async function run(argv, {
       stderr.write(`The restore of ${backupId} failed and SpaceApp stays stopped: the messages above say what is left at the backup's state. To start SpaceApp anyway, run "${UNIVERSAL_COMMAND} up"; to try again, run "${UNIVERSAL_COMMAND} restore". The data from before the restore is kept in the backup ${safetyBackupId}.\n`);
       return restoreCode;
     }
-    const upCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), { stdin, stdout, stderr });
+    const upCode = await runtimeExecute(composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), { stdin, stdout, stderr });
     if (upCode !== 0) return upCode;
     await restoreBackupExtras({ root, config, backupId, stdin, stdout, stderr, execute: runtimeExecute })
       .catch((error) => stderr.write(`The data was restored; the CLI settings of the backup were not: ${error.message}\n`));
@@ -621,7 +623,7 @@ export async function run(argv, {
       }
       stdout.write("Stopping and removing SpaceApp containers and network...\n");
       const code = await runtimeExecute(
-        composeCommand("down", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+        composeCommand("down", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
         { stdin, stdout, stderr }
       );
       if (code === 0) {
@@ -643,7 +645,7 @@ export async function run(argv, {
       }
       stdout.write("Removing SpaceApp containers, network, and Docker volumes...\n");
       const purgeSpec = config
-        ? composeCommand("purge", root, { profile: config.profile, companionsEnabled: config.companionsEnabled })
+        ? composeCommand("purge", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel })
         // No compose files to read: Compose finds the project's containers, network and volumes by its project label.
         : { command: "docker", args: ["compose", "--project-name", composeProjectName(root), "--project-directory", root, "down", "--volumes", "--remove-orphans"] };
       // A failed first `compose up` returns while Docker still creates a container (~10 s, 1.2.1 lab); `down` then skips the volumes it
@@ -716,6 +718,7 @@ async function installCommand(args, {
     requestedAccessMode,
     noOpen,
     companionsEnabled,
+    localModel,
     telemetryEnabled,
     installId,
     ref
@@ -746,7 +749,8 @@ async function installCommand(args, {
     version: runtimeVersion,
     profile,
     accessMode,
-    ...(companionsEnabled ? { companionsEnabled } : {})
+    ...(companionsEnabled ? { companionsEnabled } : {}),
+    localModel
   });
   // The stored choice also drives the app's first_answer event after later updates, so an explicit
   // SPACEAPP_TELEMETRY at install time is stored like the answer it overrides (as for the install ping).
@@ -881,6 +885,7 @@ async function installCommand(args, {
         existingConfig,
         attemptedProfile: profile,
         companionsEnabled,
+        localModel: result.config.localModel,
         platform,
         stdin,
         stdout,
@@ -892,6 +897,11 @@ async function installCommand(args, {
     return code;
   };
   try {
+    stage = "model";
+    if (localModelOf(result.config)) {
+      stdout.write(`Fetching SpaceApp Model ${localModelOf(result.config)} (pinned, checked by SHA-256)...\n`);
+      await ensureLocalModel(root, result.config);
+    }
     stage = "pull";
     await commitInstallation(stagedStateRoot, result.config, { projectRoot: root });
     const stagedComposeCommand = (action, options = {}) =>
@@ -899,6 +909,7 @@ async function installCommand(args, {
         profile,
         stateRoot: stagedStateRoot,
         companionsEnabled,
+        localModel: result.config.localModel,
         ...options
       });
     const pullCode = await withHeadlessDockerConfig(
@@ -1085,12 +1096,14 @@ async function installCommand(args, {
 
 async function removeInactiveProfileServices({root, config, stateRoot = root, execute, stdin, stdout, stderr}) {
   const settings = profileRuntimeSettings(config.profile);
-  for (const [enabled, action, profile] of [
-    [settings.browserEnabled, "removeBrowser", "standard"],
-    [settings.temporalEnabled, "removeTemporal", "medium"]
+  for (const [enabled, action, options] of [
+    [settings.browserEnabled, "removeBrowser", {profile: "standard"}],
+    [settings.temporalEnabled, "removeTemporal", {profile: "medium"}],
+    // SpaceApp Model turned off (or a profile without one): its container goes, the downloaded weights stay; never downloaded, never ran.
+    [Boolean(localModelOf(config)) || !existsSync(join(root, "models")), "removeLocalModel", {profile: "medium", localModel: true}]
   ]) {
     if (enabled) continue;
-    const code = await execute(composeCommand(action, root, {profile, stateRoot}), {stdin, stdout, stderr});
+    const code = await execute(composeCommand(action, root, {...options, stateRoot}), {stdin, stdout, stderr});
     if (code !== 0) {
       stderr.write("Inactive service cleanup failed. Data volumes were preserved. Run doctor --fix.\n");
       return code;
@@ -1143,6 +1156,7 @@ async function planInteractiveSetup({
       requestedAccessMode: actions.accessMode,
       noOpen: actions.noOpen !== false,
       companionsEnabled: actions.companionsEnabled ?? false,
+      localModel: actions.localModel,
       telemetryEnabled: actions.telemetry ?? false,
       installId: actions.installId,
       ref: normalizeInstallRef(actions.ref)
@@ -1201,6 +1215,7 @@ async function planInteractiveSetup({
         profile: profileChoice,
         accessMode: accessChoice,
         companionsEnabled: companionsChoice,
+        localModel: parsed.localModel,
         telemetry: telemetryChoice,
         installId,
         ref: parsed.ref,
@@ -1212,6 +1227,7 @@ async function planInteractiveSetup({
       requestedAccessMode: accessChoice,
       noOpen: !openBrowserChoice,
       companionsEnabled: companionsChoice,
+      localModel: parsed.localModel,
       telemetryEnabled: telemetryChoice,
       installId,
       ref: parsed.ref
@@ -1282,6 +1298,7 @@ async function planInteractiveSetup({
       profile: parsed.requestedProfile,
       accessMode: parsed.requestedAccessMode,
       companionsEnabled: parsed.companionsEnabled,
+      localModel: parsed.localModel,
       noOpen: parsed.noOpen
     });
   }
@@ -1290,6 +1307,7 @@ async function planInteractiveSetup({
     requestedAccessMode: parsed.requestedAccessMode,
     noOpen: parsed.noOpen,
     companionsEnabled: parsed.companionsEnabled,
+    localModel: parsed.localModel,
     telemetryEnabled: false
   };
 }
@@ -1305,6 +1323,9 @@ function hasRequestedConfigChange(rawExisting, parsed) {
     return true;
   }
   if (parsed.companionsEnabled && rawExisting.companionsEnabled !== true) {
+    return true;
+  }
+  if (parsed.localModel !== undefined && (rawExisting.localModel === true) !== parsed.localModel) {
     return true;
   }
   if (parsed.requestedProfile !== "auto" && rawExisting.profile !== parsed.requestedProfile) {
@@ -1369,7 +1390,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
   await writeRuntimeFiles(root, config);
   const pullCode = await withHeadlessDockerConfig(
     platform,
-    composeCommand("pull", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+    composeCommand("pull", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
     (pullSpec) => execute(pullSpec, { stdin, stdout, stderr })
   );
   if (pullCode !== 0) {
@@ -1378,7 +1399,7 @@ async function repairRuntime({ root, config, platform, stdin, stdout, stderr, ex
   }
   if (await verifyStorage({ root, config, existingConfig: config, operation: "repair", inspectResources, execute, stdout, stderr }) !== 0) return 1;
   const upCode = await execute(
-    composeCommand("repair", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+    composeCommand("repair", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
     { stdin, stdout, stderr }
   );
   if (upCode !== 0) {
@@ -1443,7 +1464,7 @@ async function performUpdate({
     checkpoint = await createQuiescedCheckpoint(root, config, {stdin, stdout, stderr, execute, platform});
     await commitInstallation(root, updated, { persistConfig: false });
     const upCode = await execute(
-      composeCommand("up", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled }),
+      composeCommand("up", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled, localModel: updated.localModel }),
       { stdin, stdout, stderr }
     );
     if (upCode !== 0) {
@@ -1521,7 +1542,7 @@ async function collectFiles(directory, logicalDirectory) {
 // the database, files, memory and Temporal histories are one moment and CLI sessions survive (external review
 // 2026-10-16). Compose skips services that are not running.
 async function backupWithWritersPaused(execute, root, config, io) {
-  const options = { profile: config.profile, companionsEnabled: config.companionsEnabled };
+  const options = { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel };
   io.stdout.write("Pausing SpaceApp writers for the backup; the app and CLI sessions resume afterwards...\n");
   const pauseCode = await execute(composeCommand("pauseWriters", root, options), io);
   if (pauseCode !== 0) return pauseCode;
@@ -1584,7 +1605,7 @@ async function createCheckpoint(root, config, { stdin, stdout, stderr, execute, 
   let dumpCode;
   try {
     dumpCode = await execute(
-      composeCommand("checkpointDump", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+      composeCommand("checkpointDump", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
       { stdin: null, stdout: dumpStream, stderr }
     );
   } finally {
@@ -1704,6 +1725,7 @@ async function restoreRuntimeAfterFailedInstall({
   existingConfig,
   attemptedProfile,
   companionsEnabled,
+  localModel,
   platform,
   stdin,
   stdout,
@@ -1722,7 +1744,8 @@ async function restoreRuntimeAfterFailedInstall({
       const restoreCode = await runtimeExecute(
         composeCommand("up", root, {
           profile: existingConfig.profile,
-          companionsEnabled: existingConfig.companionsEnabled
+          companionsEnabled: existingConfig.companionsEnabled,
+          localModel: existingConfig.localModel
         })
       );
       if (restoreCode === 0) {
@@ -1741,7 +1764,8 @@ async function restoreRuntimeAfterFailedInstall({
       composeCommand("down", root, {
         profile: existingConfig?.profile ?? attemptedProfile,
         stateRoot: existingConfig ? root : stagedStateRoot,
-        companionsEnabled: existingConfig?.companionsEnabled ?? companionsEnabled
+        companionsEnabled: existingConfig?.companionsEnabled ?? companionsEnabled,
+        localModel: existingConfig ? existingConfig.localModel : localModel
       })
     );
     if (stopCode !== 0) {
@@ -1761,6 +1785,8 @@ function parseInstallArgs(args) {
   let requestedAccessMode;
   let noOpen = false;
   let companionsEnabled = false;
+  // SpaceApp Model: undefined keeps the installation's choice; new installs start without it.
+  let localModel;
   let ref;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
@@ -1782,6 +1808,10 @@ function parseInstallArgs(args) {
       companionsEnabled = true;
       continue;
     }
+    if ((argument === "--with-local-model" || argument === "--without-local-model") && localModel === undefined) {
+      localModel = argument === "--with-local-model";
+      continue;
+    }
     if (argument === "--profile" && index + 1 < args.length) {
       requestedProfile = args[index + 1];
       index += 1;
@@ -1801,7 +1831,7 @@ function parseInstallArgs(args) {
       continue;
     }
     throw new Error(
-      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]`
+      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--with-local-model|--without-local-model] [--no-open] [--ref <channel>]`
     );
   }
   const PROFILES = ["auto", "small", "medium", "large", "light", "standard"];
@@ -1812,7 +1842,7 @@ function parseInstallArgs(args) {
   if (requestedAccessMode !== undefined && !ACCESS_MODES.includes(requestedAccessMode)) {
     throw new Error(`Unknown access mode "${requestedAccessMode}". Use ${ACCESS_MODES.join(" or ")}.`);
   }
-  return { requestedProfile, requestedAccessMode, noOpen, companionsEnabled, ref };
+  return { requestedProfile, requestedAccessMode, noOpen, companionsEnabled, localModel, ref };
 }
 
 async function loadExistingInstallation(root) {
@@ -1847,7 +1877,7 @@ async function workspaceCommand(rawArgs, { root, config, platform, stdin, stdout
   const [action, identity, ...rest] = args;
   const applyWorkspaces = async (updated) => {
     // A user's mounts belong to their own container; "up" recreates only the services whose mounts changed.
-    const code = await execute(composeCommand(userId ? "up" : "syncWorkspaces", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled }), { stdin, stdout, stderr });
+    const code = await execute(composeCommand(userId ? "up" : "syncWorkspaces", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled, localModel: updated.localModel }), { stdin, stdout, stderr });
     if (code !== 0) stderr.write(`The change is saved, but the running services could not pick it up. Run "${UNIVERSAL_COMMAND} up".\n`);
     return code;
   };
@@ -1903,7 +1933,7 @@ async function exportArchive(archive, action, { root, config, service, stdin, st
   const out = createWriteStream(archive, { mode: 0o600 });
   await once(out, "open");
   const code = await execute(
-    composeCommand(action, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, service }),
+    composeCommand(action, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel, service }),
     { stdin, stdout: out, stderr }
   ).catch(() => 1);
   out.end();
@@ -1943,7 +1973,7 @@ async function restoreUserState({ root, config, directory, userId, stdin, stdout
     const input = await readFile(userArchive(directory, userId, kind)).catch(() => null);
     if (!input) continue;
     const code = await execute(
-      composeCommand(action, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, service }),
+      composeCommand(action, root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel, service }),
       { stdin, stdout, stderr, input }
     ).catch(() => 1);
     if (code === 0) restored.push(label);
@@ -1959,7 +1989,7 @@ async function restoreBackupExtras({ root, config, backupId, stdin, stdout, stde
   const archive = await readFile(join(directory, "cli-config.tar.gz")).catch(() => null);
   if (archive) {
     const code = await execute(
-      composeCommand("importCliSettings", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+      composeCommand("importCliSettings", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
       { stdin, stdout, stderr, input: archive }
     ).catch(() => 1);
     stdout.write(code === 0 ? "CLI settings (MCP servers, base URLs) restored.\n" : "The CLI settings in this backup could not be restored.\n");
@@ -2006,7 +2036,7 @@ async function credentialsCommand(rawArgs, { root, config, stdin, stdout, stderr
     const value = await readSecret(stdin, stdout, `Enter ${provider} credential: `);
     await writeCredential(root, provider, value, { userId });
     const syncCode = await execute(
-      composeCommand("syncCredentials", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, service }),
+      composeCommand("syncCredentials", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel, service }),
       { stdin, stdout, stderr }
     );
     if (syncCode !== 0) {
@@ -2022,7 +2052,7 @@ async function credentialsCommand(rawArgs, { root, config, stdin, stdout, stderr
     }
     const removed = await removeCredential(root, provider, { userId });
     const syncCode = await execute(
-      composeCommand("syncCredentials", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, service }),
+      composeCommand("syncCredentials", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel, service }),
       { stdin, stdout, stderr }
     );
     if (syncCode !== 0) {
@@ -2048,7 +2078,7 @@ async function waitForUserCli({ root, config, userId, stdin, stdout, stderr, exe
   const service = `spaceapp-cli-${userSlug(userId)}`;
   for (let attempt = 0; attempt < USER_CLI_READY_ATTEMPTS; attempt++) {
     const code = await execute(
-      composeCommand("cliHostReady", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, service }),
+      composeCommand("cliHostReady", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel, service }),
       { stdin, stdout: null, stderr: null }
     ).catch(() => 1);
     if (code === 0) {
@@ -2067,7 +2097,7 @@ async function userCommand(args, { root, config, stdin, stdout, stderr, execute,
     await saveConfig(root, updated);
     await writeRuntimeFiles(root, updated);
     stdout.write(message);
-    const code = await execute(composeCommand("up", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled }), { stdin, stdout, stderr });
+    const code = await execute(composeCommand("up", root, { profile: updated.profile, companionsEnabled: updated.companionsEnabled, localModel: updated.localModel }), { stdin, stdout, stderr });
     if (code !== 0) stderr.write(`The change is saved, but the running services could not pick it up. Run "${UNIVERSAL_COMMAND} up".\n`);
     return code;
   };
@@ -2127,7 +2157,7 @@ async function providerCommand(rawArgs, { root, config, stdin, stdout, stderr, e
 async function ownerCommand(args, { root, config, stdin, stdout, stderr, execute }) {
   if (args.length === 1 && args[0] === "rotate-setup-token") {
     const token = randomBytes(32).toString("base64url");
-    const code = await execute(composeCommand("rotateOwnerSetupToken", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), {
+    const code = await execute(composeCommand("rotateOwnerSetupToken", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), {
       stdin,
       stdout,
       stderr,
@@ -2148,7 +2178,7 @@ async function ownerCommand(args, { root, config, stdin, stdout, stderr, execute
   if (password.length < 6) {
     throw new Error("Owner password must be at least 6 characters.");
   }
-  return execute(composeCommand("resetOwnerPassword", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }), {
+  return execute(composeCommand("resetOwnerPassword", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }), {
     stdin,
     stdout,
     stderr,
@@ -2176,7 +2206,7 @@ async function reinstallCommand({
     return 0;
   }
   const downCode = await execute(
-    composeCommand("down", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+    composeCommand("down", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
     { stdin, stdout, stderr }
   );
   if (downCode !== 0) {
@@ -2184,7 +2214,7 @@ async function reinstallCommand({
   }
   await writeRuntimeFiles(root, config);
   const upCode = await execute(
-    composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+    composeCommand("up", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
     { stdin, stdout, stderr }
   );
   if (upCode !== 0) {
@@ -2316,7 +2346,7 @@ async function factoryResetCommand({
   }
 
   const purgeCode = await execute(
-    composeCommand("purge", root, { profile: config.profile, companionsEnabled: config.companionsEnabled }),
+    composeCommand("purge", root, { profile: config.profile, companionsEnabled: config.companionsEnabled, localModel: config.localModel }),
     { stdin, stdout, stderr }
   );
   if (purgeCode !== 0) {
@@ -2833,7 +2863,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
        spaceapp <command>             Optional global launcher
 
   init                              Create a local SpaceApp installation
-  install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]
+  install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--with-local-model|--without-local-model] [--no-open] [--ref <channel>]
                                     Install prerequisites, initialize, and start
   reinstall [--keep-data] [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open]
                                     Clean reinstallation preserving data and credentials

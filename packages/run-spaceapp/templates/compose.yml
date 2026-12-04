@@ -56,6 +56,9 @@ services:
       SPACE_BROWSER_HOST_TRANSPORT: unix
       SPACE_BROWSER_HOST_SOCKET: /run/spaceapp-browser/browser-host.sock
       SPACE_BROWSER_SESSIONS_DEFAULT_URL: about:blank
+      # SpaceApp Model (install --with-local-model): empty unless on; task titles use it only once that setting is on.
+      SPACE_LOCAL_MODEL_URL: "${SPACEAPP_LOCAL_MODEL_URL:-}"
+      SPACE_LOCAL_MODEL: "${SPACEAPP_LOCAL_MODEL:-}"
     ports:
       - "${SPACEAPP_BIND_HOST}:${SPACEAPP_PORT}:4911"
     volumes:
@@ -199,6 +202,24 @@ services:
         condition: service_healthy
       browser-data-init:
         condition: service_completed_successfully
+    networks:
+      - spaceapp
+
+  # SpaceApp Model: llama.cpp's server on the CPU, reachable only on the compose network; weights fetched by the launcher at their
+  # pinned SHA-256 into ./models (read-only here). No secrets, no host port.
+  spaceapp-model:
+    image: ghcr.io/ggml-org/llama.cpp:server-b12949@sha256:df64ba4823d816624f4e14e6e79da6d1f876925905a7a4fb72a1ec868d5b5959
+    profiles: ["model"]
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "${SPACEAPP_LOCAL_MODEL_MEMORY_LIMIT:-1536m}"
+    cpus: "2.0"
+    command: ["-m", "/models/${SPACEAPP_LOCAL_MODEL_FILE:-none}", "--alias", "${SPACEAPP_LOCAL_MODEL:-none}", "--jinja",
+      "--host", "0.0.0.0", "--port", "8080", "-c", "16384", "-t", "2"]
+    volumes:
+      - ./models:/models:ro
     networks:
       - spaceapp
 
