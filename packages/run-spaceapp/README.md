@@ -55,6 +55,12 @@ Use `install --profile small|medium|large|light` to choose explicitly. Existing
 profile unless you explicitly choose another one. Companions and additional AI
 CLIs remain optional and can be installed when needed.
 
+`install --with-local-model` adds an optional local model that runs on the CPU
+(llama.cpp, no GPU, no host port). It is off by default and depends on the profile:
+small 0.8B (1.5 GiB limit), medium 2B (3 GiB), large 4B (4 GiB); light and
+`standard` carry none. The weights are downloaded from Hugging Face at a pinned
+revision and SHA-256, and the download fails if the file does not match.
+
 An upgrade checks **additional** space: missing image layers, the database
 checkpoint and 0.5 GiB headroom. Cached target images require no extra image space.
 Shared layers are excluded when public registry metadata is available; otherwise
