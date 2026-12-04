@@ -23,7 +23,7 @@ test("the entrypoint copies only space-make-* files, 0400 for spaceapp, and drop
   assert.ok(copy > 0);
   assert.ok(entrypoint.indexOf("rm -f /opt/spaceapp/secrets/space-make-*") < copy);
   assert.match(entrypoint.slice(copy), /^\s*if \[ -f "\$file" \]; then install -o spaceapp -g spaceapp -m 0400 "\$file" \/opt\/spaceapp\/secrets\/; fi/m);
-  assert.ok(copy < entrypoint.indexOf("exec gosu spaceapp"));
+  assert.ok(copy < entrypoint.indexOf("exec node deploy/docker/core-supervisor.mjs"));
 });
 
 test("a staged fresh install makes the Make folder in the compose project, not only in the staging folder (1.2.3 lab)", async () => {

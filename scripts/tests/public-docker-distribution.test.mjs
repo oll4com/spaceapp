@@ -212,6 +212,7 @@ test("container entrypoints load secrets and keep CLI root only for explicit hos
   assert.match(core, /gosu spaceapp/);
   // SEC-014: the 0644 container secrets sit in a folder only root and the spaceapp group enter; the supervisor drops users.
   assert.match(core, /install -d -o root -g spaceapp -m 0750 \/run\/secrets\n/);
+  assert.match(core, /install -d -o root -g spaceapp -m 0750 \/run\/spaceapp-secrets\n/);
   assert.match(core, /\nexec node deploy\/docker\/core-supervisor\.mjs\n/);
   assert.match(
     cli,
