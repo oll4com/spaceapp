@@ -23,7 +23,7 @@ test("the entrypoint drops the old key, copies it 0400 only when both files exis
   assert.ok(drop > 0 && drop < copy);
   assert.match(entrypoint, /if \[ -f \/run\/spaceapp-secrets\/nous-cloud\/gateway-url \] && \[ -f \/run\/spaceapp-secrets\/nous-cloud\/gateway\.key \]; then/);
   const exported = entrypoint.indexOf("export SPACE_NOUS_CLOUD_GATEWAY_URL SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE");
-  assert.ok(copy < exported && exported < entrypoint.indexOf("exec gosu spaceapp"));
+  assert.ok(copy < exported && exported < entrypoint.indexOf("exec node deploy/docker/core-supervisor.mjs"));
   assert.doesNotMatch(entrypoint, /SPACE_NOUS_CLOUD_GATEWAY_KEY=/, "the key value never goes into the environment");
 });
 
