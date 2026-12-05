@@ -11,9 +11,12 @@ import {
   stat,
   writeFile
 } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { availableParallelism, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import {
   normalizeWorkspaceName,
@@ -94,6 +97,61 @@ export const PROFILE_REQUIREMENTS = Object.freeze({
   standard: { cpuCount: 4, memoryBytes: 7 * 1024 ** 3, freshDiskBytes: 11 * 1024 ** 3 }
 });
 
+/**
+ * SpaceApp Model (plan 20261203-spaceapp-model step 9): the local CPU model a profile carries once its owner turns it on
+ * (`install --with-local-model`; off by default): small 0.8B, medium 2B, large 4B; light and standard carry none. llama.cpp's
+ * server runs it in its own container on the compose network only, and the core uses it for task titles once that setting is on.
+ * The weights are pinned by revision and SHA-256 as in the Space repo's local-chat-models.json; swapping a model is changing its entry.
+ */
+export const PROFILE_LOCAL_MODEL = Object.freeze({ small: "spaceapp-0.8b", medium: "spaceapp-2b", large: "spaceapp-4b", light: null, standard: null });
+export const LOCAL_MODELS = Object.freeze({
+  "spaceapp-0.8b": Object.freeze({ repo: "unsloth/Qwen3.5-0.8B-GGUF", revision: "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+    path: "Qwen3.5-0.8B-Q4_K_M.gguf", sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517", bytes: 532517120, memoryLimit: "1536m" }),
+  "spaceapp-2b": Object.freeze({ repo: "unsloth/Qwen3.5-2B-GGUF", revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    path: "Qwen3.5-2B-Q4_K_M.gguf", sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", bytes: 1280835840, memoryLimit: "3g" }),
+  "spaceapp-4b": Object.freeze({ repo: "unsloth/Qwen3.5-4B-GGUF", revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
+    path: "Qwen3.5-4B-Q4_K_M.gguf", sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", bytes: 2740937888,
+    // 3g: a 16,018-token request peaked at 2.51 GiB under --memory 3g (b12949, -t 2, --cache-ram 0); large + model caps stay at 15 GiB.
+    memoryLimit: "3g" })
+});
+export const LOCAL_MODEL_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-b12949@sha256:df64ba4823d816624f4e14e6e79da6d1f876925905a7a4fb72a1ec868d5b5959";
+/** The model this installation runs, or null (off, or a profile that carries none). */
+export const localModelOf = (config) => (config.localModel === true ? PROFILE_LOCAL_MODEL[config.profile] ?? null : null);
+const localModelFile = (id) => `${id}/${LOCAL_MODELS[id].revision}/${LOCAL_MODELS[id].path}`;
+const limitBytes = (limit) => Number.parseFloat(limit) * 1024 ** (limit.endsWith("g") ? 3 : 2);
+/** What the installation's model adds to the preflight: its container's memory cap, and its download unless it is already on disk. */
+export function localModelNeeds(root, config) {
+  const id = localModelOf(config);
+  if (!id) return null;
+  return { id, memoryBytes: limitBytes(LOCAL_MODELS[id].memoryLimit),
+    downloadBytes: existsSync(join(root, "models", localModelFile(id))) ? 0 : LOCAL_MODELS[id].bytes };
+}
+
+/** Fetches the installation's model into <root>/models at its pinned SHA-256 (a `.partial` file first); a file already at it is kept. */
+export async function ensureLocalModel(root, config, { fetchImpl = fetch } = {}) {
+  const id = localModelOf(config);
+  if (!id) return null;
+  const spec = LOCAL_MODELS[id];
+  const target = join(root, "models", localModelFile(id));
+  const digest = (path) => new Promise((done, fail) => {
+    const hash = createHash("sha256");
+    createReadStream(path).on("data", (chunk) => hash.update(chunk)).on("end", () => done(hash.digest("hex"))).on("error", fail);
+  });
+  if (existsSync(target) && await digest(target) === spec.sha256) return id;
+  await mkdir(dirname(target), { recursive: true });
+  const response = await fetchImpl(`https://huggingface.co/${spec.repo}/resolve/${spec.revision}/${spec.path}`);
+  if (!response.ok || !response.body) throw new Error(`${id}: HTTP ${response.status} from Hugging Face.`);
+  const partial = `${target}.partial`;
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(partial));
+  const actual = await digest(partial);
+  if (actual !== spec.sha256) {
+    await rm(partial, { force: true });
+    throw new Error(`${id}: SHA-256 ${actual} is not the pinned ${spec.sha256}.`);
+  }
+  await rename(partial, target);
+  return id;
+}
+
 export function profileRuntimeSettings(profile) {
   const settings = PROFILE_RUNTIME_SETTINGS[profile];
   if (!settings) throw new Error("Install profile must be small, medium, large, light, or standard.");
@@ -134,6 +192,7 @@ const CONFIG_KEYS = new Set([
   "accessMode",
   "workspaces",
   "companionsEnabled",
+  "localModel",
   "optionalModules",
   "installId",
   "users"
@@ -278,7 +337,7 @@ export async function inspectSystemResources(root) {
   };
 }
 
-export function installResourceChecks(resources, profile = "small", { requiredDiskBytes, operation = "fresh" } = {}) {
+export function installResourceChecks(resources, profile = "small", { requiredDiskBytes, operation = "fresh", localModel = null } = {}) {
   const cpuCount = Number(resources?.cpuCount);
   const totalMemoryBytes = Number(resources?.totalMemoryBytes);
   const freeDiskBytes = Number(resources?.freeDiskBytes);
@@ -287,8 +346,9 @@ export function installResourceChecks(resources, profile = "small", { requiredDi
   }
   const requirements = PROFILE_REQUIREMENTS[profile];
   if (!requirements) throw new Error("Unknown installation profile.");
-  const minFreeDisk = requiredDiskBytes ?? (operation === "fresh" ? requirements.freshDiskBytes : 512 * 1024 ** 2);
-  const engineMemoryBytes = { small: 3, medium: 5, large: 7, light: 1.7, standard: 3 }[profile] * 1024 ** 3;
+  const minFreeDisk = (requiredDiskBytes ?? (operation === "fresh" ? requirements.freshDiskBytes : 512 * 1024 ** 2)) + (localModel?.downloadBytes ?? 0);
+  const engineMemoryBytes = { small: 3, medium: 5, large: 7, light: 1.7, standard: 3 }[profile] * 1024 ** 3 + (localModel?.memoryBytes ?? 0);
+  const withModel = localModel ? ` with SpaceApp Model ${localModel.id}` : "";
   return [
     {
       name: "CPU",
@@ -303,10 +363,10 @@ export function installResourceChecks(resources, profile = "small", { requiredDi
     {
       name: "Free disk",
       ok: freeDiskBytes >= minFreeDisk,
-      detail: `${formatGibibytes(freeDiskBytes)} GiB available; ${formatGibibytes(minFreeDisk)} GiB required${operation === "fresh" ? "" : " additionally for " + operation}`
+      detail: `${formatGibibytes(freeDiskBytes)} GiB available; ${formatGibibytes(minFreeDisk)} GiB required${operation === "fresh" ? "" : " additionally for " + operation}${localModel?.downloadBytes ? withModel : ""}`
     },
     ...(resources.engineMemoryBytes > 0 ? [{ name: "Docker memory", ok: resources.engineMemoryBytes >= engineMemoryBytes,
-      detail: `${formatGibibytes(resources.engineMemoryBytes)} GiB allocated; ${formatGibibytes(engineMemoryBytes)} GiB required for ${profile}` }] : []),
+      detail: `${formatGibibytes(resources.engineMemoryBytes)} GiB allocated; ${formatGibibytes(engineMemoryBytes)} GiB required for ${profile}${withModel}` }] : []),
     ...(resources.engineCpuCount > 0 ? [{ name: "Docker CPU", ok: resources.engineCpuCount >= 4,
       detail: `${resources.engineCpuCount} allocated; 4 required` }] : [])
   ];
@@ -374,6 +434,9 @@ export function validateConfig(config) {
   }
   if (typeof config.companionsEnabled !== "boolean") {
     throw new Error("companionsEnabled must be boolean.");
+  }
+  if (config.localModel !== undefined && typeof config.localModel !== "boolean") {
+    throw new Error("localModel must be boolean.");
   }
   if (config.optionalModules !== undefined && !OPTIONAL_MODULES_PATTERN.test(config.optionalModules)) {
     throw new Error("optionalModules must be all, none or a comma-separated list of module names.");
@@ -668,6 +731,7 @@ export async function dockerMemoryBytes(
 export function renderRuntimeEnv(config, imageLock = PACKAGE_IMAGE_LOCK, recordedDigests = {}, memoryBytes = totalmem()) {
   validateConfig(config);
   const settings = PROFILE_RUNTIME_SETTINGS[config.profile];
+  const localModel = localModelOf(config);
   return [
     `SPACEAPP_IMAGE_TAG=${safeEnv(config.version)}`,
     ...imageDigestEnv(config.version, imageLock, recordedDigests),
@@ -690,6 +754,10 @@ export function renderRuntimeEnv(config, imageLock = PACKAGE_IMAGE_LOCK, recorde
     `SPACEAPP_TEMPORAL_CPU_LIMIT=${settings.temporalCpuLimit}`,
     `SPACEAPP_COMPANIONS_ENABLED=${config.companionsEnabled ? "true" : "false"}`,
     `SPACEAPP_OPTIONAL_MODULES=${config.optionalModules ?? "all"}`,
+    `SPACEAPP_LOCAL_MODEL=${localModel ?? ""}`,
+    `SPACEAPP_LOCAL_MODEL_FILE=${localModel ? localModelFile(localModel) : ""}`,
+    `SPACEAPP_LOCAL_MODEL_MEMORY_LIMIT=${localModel ? LOCAL_MODELS[localModel].memoryLimit : "1536m"}`,
+    `SPACEAPP_LOCAL_MODEL_URL=${localModel ? "http://spaceapp-model:8080/v1" : ""}`,
     ""
   ].join("\n");
 }
@@ -850,7 +918,8 @@ export function composeCommand(action, root, options = {}) {
     "-f", join(stateRoot, "compose.host-access.yml"),
     ...(settings.browserEnabled ? ["--profile", "standard"] : []),
     ...(settings.temporalEnabled ? ["--profile", "workflows"] : []),
-    ...(options.companionsEnabled ? ["--profile", "companions"] : [])
+    ...(options.companionsEnabled ? ["--profile", "companions"] : []),
+    ...(options.localModel && PROFILE_LOCAL_MODEL[profile] ? ["--profile", "model"] : [])
   ];
   const actions = {
     up: ["up", "-d", "--remove-orphans"],
@@ -918,6 +987,7 @@ export function composeCommand(action, root, options = {}) {
     ],
     removeBrowser: ["rm", "--stop", "--force", "spaceapp-browser"],
     removeTemporal: ["rm", "--stop", "--force", "temporal"],
+    removeLocalModel: ["rm", "--stop", "--force", "spaceapp-model"],
     enableTemporal: ["up", "-d", "--force-recreate", "temporal"],
     databaseSize: ["exec", "-T", "postgres", "psql", "-U", "spaceapp", "-d", "spaceapp", "-Atc", "SELECT pg_database_size(current_database())"],
     storageFree: ["exec", "-T", "spaceapp-core", "node", "-e", "const fs=require('node:fs');const s=fs.statfsSync('/var/lib/spaceapp');console.log(Number(s.bavail)*Number(s.bsize))"],
@@ -1053,7 +1123,8 @@ export async function prepareInstallation(root, {
   version,
   profile,
   accessMode,
-  companionsEnabled
+  companionsEnabled,
+  localModel
 }) {
   validateHome(root);
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -1095,6 +1166,9 @@ export async function prepareInstallation(root, {
   }
   if (companionsEnabled !== undefined && config.companionsEnabled !== companionsEnabled) {
     config = { ...config, companionsEnabled };
+  }
+  if (localModel !== undefined && (config.localModel === true) !== localModel) {
+    config = { ...config, localModel };
   }
   validateConfig(config);
 

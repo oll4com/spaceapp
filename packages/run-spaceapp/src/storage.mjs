@@ -1,7 +1,7 @@
 import { Writable } from "node:stream";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { composeCommand, profileRuntimeSettings, PROFILE_REQUIREMENTS } from "./index.mjs";
+import { composeCommand, LOCAL_MODEL_IMAGE, localModelOf, profileRuntimeSettings, PROFILE_REQUIREMENTS } from "./index.mjs";
 import { localImageRefs } from "./image-lock.mjs";
 
 const GiB = 1024 ** 3;
@@ -116,6 +116,7 @@ export async function inspectStoragePlan({ root, config, existingConfig, resourc
     ["postgres", "pgvector/pgvector:0.8.7-pg17-trixie@sha256:01215e09bd4bd582d20230e025b6c971deeeffee49ceef1aae167e839cb62a7e"],
     ...(settings.browserEnabled ? [["browser", `ghcr.io/oll4com/spaceapp-browser:${config.version}`]] : []),
     ...(settings.temporalEnabled ? [["temporal", "temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f"]] : []),
+    ...(localModelOf(config) ? [["model", LOCAL_MODEL_IMAGE]] : []),
     ...(config.companionsEnabled ? [["companion", "ghcr.io/soju06/codex-lb:1.22.0@sha256:3010b3c5567522fbb6e7225bdbe963fa1038c2584641fcec69094875e40e36e5"], ["companion", "ghcr.io/oll4com/headroom-codex-lb:code-5b15319@sha256:491c856a8bd8205d45e980370c3ffe7ffe438b6444216c36ac7c60ad24308aa2"]] : [])
   ];
   let missingImageBytes = 0;
