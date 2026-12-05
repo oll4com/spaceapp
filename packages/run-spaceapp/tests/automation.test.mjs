@@ -151,3 +151,13 @@ test('failed upgrade retains writes made after cutover and preserves its checkpo
   const dump=f.calls.findIndex(x=>x.args?.includes('pg_dump'));
   assert.ok(stop>=0 && dump>stop);
 });
+test('a trailing --log-file or --answers gives a specific error, not a usage error', async(t)=>{
+  const f=await fixture(t);
+  await assert.rejects(run(['up','--log-file'],f.options), /--log-file needs a file path/);
+  await assert.rejects(run(['up','--answers'],f.options), /--answers needs a file path/);
+  await assert.rejects(run(['--log-file'],f.options), /--log-file needs a file path/);
+});
+test('the --flag=value forms keep working', async(t)=>{
+  const f=await fixture(t);
+  assert.equal(await run(['install','--non-interactive','--answers='+JSON.stringify({confirm:true,profile:'light',access:'isolated',companions:false,telemetry:false,open:false})],f.options),0);
+});
