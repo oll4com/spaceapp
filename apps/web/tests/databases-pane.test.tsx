@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
@@ -731,6 +731,103 @@ describe("DatabasesPane Component", () => {
     expect(formatCellDisplay("\x1b[200~Some Greek text: καλημέρα\x1b[201~")).toBe("Some Greek text: καλημέρα");
     expect(formatCellDisplay("\x1b[?2026h\x1b[32mClean Result\x1b[0m\r\n")).toBe("Clean Result\n");
     expect(formatCellDisplay("\x1b]0;terminal-title\x07Actual payload")).toBe("Actual payload");
+  });
+
+  it("exposes Databases modals as labelled dialogs with accessible Close buttons", async () => {
+    const writableConnection: DatabaseConnection = {
+      ...mockConnection,
+      id: "conn-writable",
+      name: "Writable DB",
+      isReadOnly: false,
+      isInternal: false
+    };
+
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+    vi.spyOn(liveRuntime.api, "databasesListConnections").mockResolvedValue({
+      ok: true,
+      connections: [writableConnection]
+    });
+    vi.spyOn(liveRuntime.api, "databasesGetCatalog").mockResolvedValue({
+      ok: true,
+      catalog: mockCatalog
+    });
+    vi.spyOn(liveRuntime.api, "databasesGetTableData").mockResolvedValue({
+      ok: true,
+      ...mockTableData
+    });
+    vi.spyOn(liveRuntime.api, "databasesDiscover").mockResolvedValue({
+      ok: true,
+      discovered: []
+    });
+
+    render(
+      <DatabasesPane
+        pane={{
+          id: "pane:db-modals-a11y",
+          roomId: "room:test",
+          title: "Databases 1",
+          mode: "DATABASES"
+        } as never}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("rooms").length).toBeGreaterThan(0);
+      expect(screen.getByRole("button", { name: "Add Row" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "New Table" })).toBeTruthy();
+    });
+
+    const assertDialogAndClose = (title: string, closeAllIndex = 0) => {
+      const dialog = screen.getByRole("dialog", { name: title });
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      const closeButtons = within(dialog).getAllByRole("button", { name: "Close" });
+      const headerCloseBtn = closeButtons[closeAllIndex]!;
+      expect(headerCloseBtn.getAttribute("type")).toBe("button");
+      fireEvent.click(headerCloseBtn);
+      expect(screen.queryByRole("dialog", { name: title })).toBeNull();
+    };
+
+    // 1. ConnectionModal (New Connection)
+    fireEvent.click(screen.getByRole("button", { name: "New Connection" }));
+    assertDialogAndClose("New Database Connection");
+
+    // 2. ConnectionModal (Edit Connection)
+    fireEvent.click(screen.getByTitle("Edit Connection"));
+    assertDialogAndClose("Edit Connection");
+
+    // 3. DiscoverModal (header close button + footer Close button)
+    fireEvent.click(screen.getByRole("button", { name: "Discover" }));
+    const discoverDialog = screen.getByRole("dialog", { name: "Discover Project Databases" });
+    expect(discoverDialog.getAttribute("aria-modal")).toBe("true");
+    await waitFor(() => {
+      expect(within(discoverDialog).getByText(/No database configurations/i)).toBeTruthy();
+    });
+    expect(within(discoverDialog).getAllByRole("button", { name: "Close" })).toHaveLength(2);
+    assertDialogAndClose("Discover Project Databases", 0);
+
+    // 4. CreateTableModal
+    fireEvent.click(screen.getByRole("button", { name: "New Table" }));
+    assertDialogAndClose("Create New Table");
+
+    // 5. ImportModal
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    assertDialogAndClose("Import Data / Script");
+
+    // 6. ExportModal
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    assertDialogAndClose("Export Database / Table");
+
+    // 7. DataTab Add Row Modal
+    fireEvent.click(screen.getByRole("button", { name: "Add Row" }));
+    assertDialogAndClose("Insert New Row");
+
+    // 8 & 9. StructureTab Add Column & Add Index Modals
+    fireEvent.click(screen.getByRole("tab", { name: "Structure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Column" }));
+    assertDialogAndClose("Add Column to rooms");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Index" }));
+    assertDialogAndClose("Create Index on rooms");
   });
 });
 
