@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useId } from "react";
 import { Plus, Trash2, Key, Link as LinkIcon, Layers, X } from "../ui-theme/app-icons.js";
 import type { DatabaseTableMeta } from "@space/contracts";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
@@ -23,6 +23,8 @@ export function StructureTab({
 }: StructureTabProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const addColTitleId = useId();
+  const addIdxTitleId = useId();
   const [showAddColModal, setShowAddColModal] = useState(false);
   const [colName, setColName] = useState("");
   const [colType, setColType] = useState("text");
@@ -227,10 +229,10 @@ export function StructureTab({
       {/* Add Column Modal */}
       {showAddColModal && (
         <div className="db-modal-overlay">
-          <div className="db-modal">
+          <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addColTitleId}>
             <div className="db-modal-header">
-              <span>{t("Add Column to {name}", { name: tableMeta.name })}</span>
-              <button className="db-crumb-btn" onClick={() => setShowAddColModal(false)}>
+              <span id={addColTitleId}>{t("Add Column to {name}", { name: tableMeta.name })}</span>
+              <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={() => setShowAddColModal(false)}>
                 <X size={15} />
               </button>
             </div>
@@ -307,10 +309,10 @@ export function StructureTab({
       {/* Add Index Modal */}
       {showAddIdxModal && (
         <div className="db-modal-overlay">
-          <div className="db-modal">
+          <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addIdxTitleId}>
             <div className="db-modal-header">
-              <span>{t("Create Index on {name}", { name: tableMeta.name })}</span>
-              <button className="db-crumb-btn" onClick={() => setShowAddIdxModal(false)}>
+              <span id={addIdxTitleId}>{t("Create Index on {name}", { name: tableMeta.name })}</span>
+              <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={() => setShowAddIdxModal(false)}>
                 <X size={15} />
               </button>
             </div>

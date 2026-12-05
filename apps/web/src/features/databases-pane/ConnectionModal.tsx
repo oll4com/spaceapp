@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { X, Check, CircleAlert, RefreshCw } from "../ui-theme/app-icons.js";
 import type { CreateDatabaseConnectionInput, DatabaseConnection, DatabaseEngine } from "@space/contracts";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
@@ -20,6 +20,7 @@ export function ConnectionModal({
   onSubmit,
   onTest
 }: ConnectionModalProps) {
+  const titleId = useId();
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [engine, setEngine] = useState<DatabaseEngine>(initialConnection?.engine || "POSTGRES");
@@ -100,10 +101,10 @@ export function ConnectionModal({
 
   return (
     <div className="db-modal-overlay">
-      <div className="db-modal">
+      <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="db-modal-header">
-          <span>{initialConnection ? t("Edit Connection") : t("New Database Connection")}</span>
-          <button className="db-crumb-btn" onClick={onClose}>
+          <span id={titleId}>{initialConnection ? t("Edit Connection") : t("New Database Connection")}</span>
+          <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>

@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback, useId } from "react";
 import {
   type ColumnDef,
   flexRender,
@@ -103,6 +103,7 @@ export function DataTab({
   const [searchVal, setSearchVal] = useState(initialSearchQuery || "");
 
   // Add row modal
+  const addRowTitleId = useId();
   const [showAddRowModal, setShowAddRowModal] = useState(false);
   const [newRowValues, setNewRowValues] = useState<Record<string, string>>({});
 
@@ -607,10 +608,10 @@ export function DataTab({
       {/* Add Row Modal */}
       {showAddRowModal && (
         <div className="db-modal-overlay">
-          <div className="db-modal">
+          <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={addRowTitleId}>
             <div className="db-modal-header">
-              <span>{t("Insert New Row")}</span>
-              <button className="db-crumb-btn" onClick={() => setShowAddRowModal(false)}>
+              <span id={addRowTitleId}>{t("Insert New Row")}</span>
+              <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={() => setShowAddRowModal(false)}>
                 <X size={15} />
               </button>
             </div>

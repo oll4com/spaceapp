@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useId } from "react";
 import { Plus, Trash2, X, Table as TableIcon } from "../ui-theme/app-icons.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -26,6 +26,7 @@ export function CreateTableModal({
   onClose,
   onSubmit
 }: CreateTableModalProps) {
+  const titleId = useId();
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [tableName, setTableName] = useState("");
@@ -86,13 +87,13 @@ export function CreateTableModal({
 
   return (
     <div className="db-modal-overlay">
-      <div className="db-modal" style={{ maxWidth: 640 }}>
+      <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: 640 }}>
         <div className="db-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <TableIcon size={16} style={{ color: "var(--modern-accent)" }} />
-            <span>{t("Create New Table")}</span>
+            <span id={titleId}>{t("Create New Table")}</span>
           </div>
-          <button className="db-crumb-btn" onClick={onClose}>
+          <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>
