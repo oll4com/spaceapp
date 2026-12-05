@@ -385,6 +385,32 @@ test("install names the invalid profile or access value instead of printing usag
   );
 });
 
+test("commands that need config.json explain how to install when it is missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-command-contract-empty-"));
+  const stdout = capture();
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdin: ttyStdin("DELETE"),
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    inspectResources: async () => ({ cpuCount: 4, totalMemoryBytes: 8 * 1024 ** 3, freeDiskBytes: 15 * 1024 ** 3 }),
+    prepareDockerPath: async () => null,
+    request: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    sleep: async () => {},
+    execute: async () => 0
+  };
+  for (const [command, ...rest] of [["up"], ["status"], ["open"], ["workspace", "list"]]) {
+    await assert.rejects(
+      () => run([command, ...rest], options),
+      /SpaceApp is not installed at .+\. Run "npx --yes run-spaceapp@latest install" first\./
+    );
+  }
+  // Purge still works without config.json.
+  assert.equal(await run(["uninstall", "--purge-data"], options), 0);
+});
+
 test("invalid and cancelled command paths fail closed with actionable usage", async () => {
   const { options } = await installation();
   const invalid = [
