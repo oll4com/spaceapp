@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Compass, X, RefreshCw } from "../ui-theme/app-icons.js";
 import type { DatabaseDiscoveryItem } from "@space/contracts";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -17,6 +18,7 @@ export function DiscoverModal({
   onRefresh,
   onConnectDiscovered
 }: DiscoverModalProps) {
+  const titleId = useId();
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const getBadgeClass = (engine: string) => {
@@ -28,13 +30,13 @@ export function DiscoverModal({
 
   return (
     <div className="db-modal-overlay">
-      <div className="db-modal">
+      <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="db-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Compass size={16} style={{ color: "var(--modern-accent)" }} />
-            <span>{t("Discover Project Databases")}</span>
+            <span id={titleId}>{t("Discover Project Databases")}</span>
           </div>
-          <button className="db-crumb-btn" onClick={onClose}>
+          <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useId } from "react";
 import { FileUp, FileDown, X } from "../ui-theme/app-icons.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -10,6 +10,7 @@ export interface ImportModalProps {
 }
 
 export function ImportModal({ currentTable, onClose, onImport }: ImportModalProps) {
+  const titleId = useId();
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [format, setFormat] = useState<"SQL" | "CSV">(currentTable ? "CSV" : "SQL");
@@ -51,13 +52,13 @@ export function ImportModal({ currentTable, onClose, onImport }: ImportModalProp
 
   return (
     <div className="db-modal-overlay">
-      <div className="db-modal">
+      <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="db-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <FileUp size={16} style={{ color: "var(--modern-accent)" }} />
-            <span>{t("Import Data / Script")}</span>
+            <span id={titleId}>{t("Import Data / Script")}</span>
           </div>
-          <button className="db-crumb-btn" onClick={onClose}>
+          <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>
@@ -154,6 +155,7 @@ export interface ExportModalProps {
 }
 
 export function ExportModal({ currentTable, tables, onClose, onExport }: ExportModalProps) {
+  const titleId = useId();
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [format, setFormat] = useState<"SQL" | "CSV">("SQL");
@@ -192,13 +194,13 @@ export function ExportModal({ currentTable, tables, onClose, onExport }: ExportM
 
   return (
     <div className="db-modal-overlay">
-      <div className="db-modal">
+      <div className="db-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="db-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <FileDown size={16} style={{ color: "var(--modern-accent)" }} />
-            <span>{t("Export Database / Table")}</span>
+            <span id={titleId}>{t("Export Database / Table")}</span>
           </div>
-          <button className="db-crumb-btn" onClick={onClose}>
+          <button type="button" className="db-crumb-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>
