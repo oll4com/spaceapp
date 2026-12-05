@@ -439,7 +439,15 @@ export async function run(argv, {
   }
   // A first install that failed and rolled back leaves volumes and a container but no config.json (1.2.1 Windows lab): purge still clears them.
   const purge = command === "uninstall" && args[0] === "--purge-data";
-  let config = await loadConfig(root).catch((error) => { if (purge && error.code === "ENOENT") return null; throw error; });
+  let config = await loadConfig(root).catch((error) => {
+    // A command that needs config.json ran before install: name the missing
+    // step instead of surfacing the raw ENOENT (doctor already explains this case).
+    if (error.code === "ENOENT" && !purge) {
+      throw new Error(`SpaceApp is not installed at ${root}. Run "${UNIVERSAL_COMMAND} install" first.`);
+    }
+    if (purge && error.code === "ENOENT") return null;
+    throw error;
+  });
   if (config && commandNeedsRuntimeFiles(command, args)) {
     const withId = withTelemetryInstallId(config);
     if (withId !== config) await saveConfig(root, config = withId);
