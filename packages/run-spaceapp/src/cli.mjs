@@ -434,7 +434,7 @@ export async function run(argv, {
     return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources, request });
   }
   if (command === "repair" || command === "doctor" && args.includes("--fix")) {
-    if (args.some((arg) => !["--dry-run", "--fix"].includes(arg))) throw new Error("Usage: repair [--dry-run] or doctor --fix");
+    if (args.some((arg) => !["--dry-run", "--fix"].includes(arg))) throw new Error(`Usage: ${UNIVERSAL_COMMAND} repair [--dry-run] or doctor --fix`);
     return repairRuntime({ root, config: null, platform, stdin, stdout, stderr, execute, request, sleep, ensureDocker, env, arch, inspectResources, dryRun: args.includes("--dry-run") });
   }
   // A first install that failed and rolled back leaves volumes and a container but no config.json (1.2.1 Windows lab): purge still clears them.
@@ -2864,12 +2864,13 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   uninstall [--purge-data]          Remove containers; keep data by default
 
 Options:
-  --plan                            Dry-run mode: print actions without executing
+  --plan                            Print the command that would run and exit without changes
   --json                            Output structured JSON where supported
   --log-file <file>                 Append all execution logs to specified file
-  --local-images               Use preloaded images only (offline/lab; missing images fail)
+  --local-images                    Use preloaded images only (offline/lab; missing images fail)
   --non-interactive                 Run non-interactively, failing on missing input
   --answers <json|path>             Pre-seed answers; automation requires confirm:true
+  --version, -v                     Print the launcher version and exit
 
 Profiles (auto uses CPU, RAM and free disk, then checks Docker resources):
   small:  4 CPUs, 7 GiB usable RAM, 6.5 GiB fresh space; SpaceApp + OpenCode.
