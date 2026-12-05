@@ -320,11 +320,13 @@ export async function run(argv, {
       globalFlags.plan = true;
     } else if (arg === "--non-interactive") {
       globalFlags.nonInteractive = true;
-    } else if (arg === "--log-file" && i + 1 < argv.length) {
+    } else if (arg === "--log-file") {
+      if (i + 1 >= argv.length) throw new Error("--log-file needs a file path");
       globalFlags.logFile = argv[++i];
     } else if (arg.startsWith("--log-file=")) {
       globalFlags.logFile = arg.slice("--log-file=".length);
-    } else if (arg === "--answers" && i + 1 < argv.length) {
+    } else if (arg === "--answers") {
+      if (i + 1 >= argv.length) throw new Error("--answers needs a file path");
       globalFlags.answersFile = argv[++i];
     } else if (arg.startsWith("--answers=")) {
       globalFlags.answersFile = arg.slice("--answers=".length);
