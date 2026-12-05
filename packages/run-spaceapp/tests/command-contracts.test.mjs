@@ -364,6 +364,27 @@ test("doctor is read-only for installation configuration and generated runtime f
   }
 });
 
+test("install names the invalid profile or access value instead of printing usage", async () => {
+  const { options } = await installation();
+  await assert.rejects(
+    () => run(["install", "--profile", "huge"], options),
+    /Unknown profile "huge"\. Use one of: auto, small, medium, large, light, standard\./
+  );
+  await assert.rejects(
+    () => run(["install", "--access", "root"], options),
+    /Unknown access mode "root"\. Use isolated or host-root\./
+  );
+  await assert.rejects(
+    () => run(["install", "--profile=medium", "--access=root"], options),
+    /Unknown access mode "root"\. Use isolated or host-root\./
+  );
+  // An unknown flag still gets the usage error, not a value message.
+  await assert.rejects(
+    () => run(["install", "--unknown"], options),
+    /Usage: npx --yes run-spaceapp@latest install/
+  );
+});
+
 test("invalid and cancelled command paths fail closed with actionable usage", async () => {
   const { options } = await installation();
   const invalid = [

@@ -1802,16 +1802,13 @@ function parseInstallArgs(args) {
       `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]`
     );
   }
-  if (
-    !["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile) ||
-    (
-      requestedAccessMode !== undefined &&
-      !["isolated", "host-root"].includes(requestedAccessMode)
-    )
-  ) {
-    throw new Error(
-      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]`
-    );
+  const PROFILES = ["auto", "small", "medium", "large", "light", "standard"];
+  const ACCESS_MODES = ["isolated", "host-root"];
+  if (!PROFILES.includes(requestedProfile)) {
+    throw new Error(`Unknown profile "${requestedProfile}". Use one of: ${PROFILES.join(", ")}.`);
+  }
+  if (requestedAccessMode !== undefined && !ACCESS_MODES.includes(requestedAccessMode)) {
+    throw new Error(`Unknown access mode "${requestedAccessMode}". Use ${ACCESS_MODES.join(" or ")}.`);
   }
   return { requestedProfile, requestedAccessMode, noOpen, companionsEnabled, ref };
 }
