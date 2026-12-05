@@ -106,16 +106,26 @@ export const PROFILE_REQUIREMENTS = Object.freeze({
 export const PROFILE_LOCAL_MODEL = Object.freeze({ small: "spaceapp-0.8b", medium: "spaceapp-2b", large: "spaceapp-4b", light: null, standard: null });
 export const LOCAL_MODELS = Object.freeze({
   "spaceapp-0.8b": Object.freeze({ repo: "unsloth/Qwen3.5-0.8B-GGUF", revision: "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
-    path: "Qwen3.5-0.8B-Q4_K_M.gguf", sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517", memoryLimit: "1536m" }),
+    path: "Qwen3.5-0.8B-Q4_K_M.gguf", sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517", bytes: 532517120, memoryLimit: "1536m" }),
   "spaceapp-2b": Object.freeze({ repo: "unsloth/Qwen3.5-2B-GGUF", revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
-    path: "Qwen3.5-2B-Q4_K_M.gguf", sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", memoryLimit: "3g" }),
+    path: "Qwen3.5-2B-Q4_K_M.gguf", sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", bytes: 1280835840, memoryLimit: "3g" }),
   "spaceapp-4b": Object.freeze({ repo: "unsloth/Qwen3.5-4B-GGUF", revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
-    path: "Qwen3.5-4B-Q4_K_M.gguf", sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", memoryLimit: "4g" })
+    path: "Qwen3.5-4B-Q4_K_M.gguf", sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", bytes: 2740937888,
+    // 3g: a 16,018-token request peaked at 2.51 GiB under --memory 3g (b12949, -t 2, --cache-ram 0); large + model caps stay at 15 GiB.
+    memoryLimit: "3g" })
 });
 export const LOCAL_MODEL_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-b12949@sha256:df64ba4823d816624f4e14e6e79da6d1f876925905a7a4fb72a1ec868d5b5959";
 /** The model this installation runs, or null (off, or a profile that carries none). */
 export const localModelOf = (config) => (config.localModel === true ? PROFILE_LOCAL_MODEL[config.profile] ?? null : null);
 const localModelFile = (id) => `${id}/${LOCAL_MODELS[id].revision}/${LOCAL_MODELS[id].path}`;
+const limitBytes = (limit) => Number.parseFloat(limit) * 1024 ** (limit.endsWith("g") ? 3 : 2);
+/** What the installation's model adds to the preflight: its container's memory cap, and its download unless it is already on disk. */
+export function localModelNeeds(root, config) {
+  const id = localModelOf(config);
+  if (!id) return null;
+  return { id, memoryBytes: limitBytes(LOCAL_MODELS[id].memoryLimit),
+    downloadBytes: existsSync(join(root, "models", localModelFile(id))) ? 0 : LOCAL_MODELS[id].bytes };
+}
 
 /** Fetches the installation's model into <root>/models at its pinned SHA-256 (a `.partial` file first); a file already at it is kept. */
 export async function ensureLocalModel(root, config, { fetchImpl = fetch } = {}) {
@@ -327,7 +337,7 @@ export async function inspectSystemResources(root) {
   };
 }
 
-export function installResourceChecks(resources, profile = "small", { requiredDiskBytes, operation = "fresh" } = {}) {
+export function installResourceChecks(resources, profile = "small", { requiredDiskBytes, operation = "fresh", localModel = null } = {}) {
   const cpuCount = Number(resources?.cpuCount);
   const totalMemoryBytes = Number(resources?.totalMemoryBytes);
   const freeDiskBytes = Number(resources?.freeDiskBytes);
@@ -336,8 +346,9 @@ export function installResourceChecks(resources, profile = "small", { requiredDi
   }
   const requirements = PROFILE_REQUIREMENTS[profile];
   if (!requirements) throw new Error("Unknown installation profile.");
-  const minFreeDisk = requiredDiskBytes ?? (operation === "fresh" ? requirements.freshDiskBytes : 512 * 1024 ** 2);
-  const engineMemoryBytes = { small: 3, medium: 5, large: 7, light: 1.7, standard: 3 }[profile] * 1024 ** 3;
+  const minFreeDisk = (requiredDiskBytes ?? (operation === "fresh" ? requirements.freshDiskBytes : 512 * 1024 ** 2)) + (localModel?.downloadBytes ?? 0);
+  const engineMemoryBytes = { small: 3, medium: 5, large: 7, light: 1.7, standard: 3 }[profile] * 1024 ** 3 + (localModel?.memoryBytes ?? 0);
+  const withModel = localModel ? ` with SpaceApp Model ${localModel.id}` : "";
   return [
     {
       name: "CPU",
@@ -352,10 +363,10 @@ export function installResourceChecks(resources, profile = "small", { requiredDi
     {
       name: "Free disk",
       ok: freeDiskBytes >= minFreeDisk,
-      detail: `${formatGibibytes(freeDiskBytes)} GiB available; ${formatGibibytes(minFreeDisk)} GiB required${operation === "fresh" ? "" : " additionally for " + operation}`
+      detail: `${formatGibibytes(freeDiskBytes)} GiB available; ${formatGibibytes(minFreeDisk)} GiB required${operation === "fresh" ? "" : " additionally for " + operation}${localModel?.downloadBytes ? withModel : ""}`
     },
     ...(resources.engineMemoryBytes > 0 ? [{ name: "Docker memory", ok: resources.engineMemoryBytes >= engineMemoryBytes,
-      detail: `${formatGibibytes(resources.engineMemoryBytes)} GiB allocated; ${formatGibibytes(engineMemoryBytes)} GiB required for ${profile}` }] : []),
+      detail: `${formatGibibytes(resources.engineMemoryBytes)} GiB allocated; ${formatGibibytes(engineMemoryBytes)} GiB required for ${profile}${withModel}` }] : []),
     ...(resources.engineCpuCount > 0 ? [{ name: "Docker CPU", ok: resources.engineCpuCount >= 4,
       detail: `${resources.engineCpuCount} allocated; 4 required` }] : [])
   ];

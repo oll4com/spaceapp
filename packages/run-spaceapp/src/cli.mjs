@@ -24,6 +24,7 @@ import {
   commitInstallation,
   composeCommand,
   ensureLocalModel,
+  localModelNeeds,
   localModelOf,
   composeProjectName,
   credentialProviders,
@@ -788,7 +789,8 @@ async function installCommand(args, {
   );
   stdout.write(`SpaceApp installation root: ${root}\n`);
   const operation = existingConfig ? (existingConfig.version === runtimeVersion ? "repair" : "upgrade") : "fresh";
-  if (installResourceChecks(resources, profile, { operation }).some((check) => !check.ok)) {
+  const localModelNeed = localModelNeeds(root, result.config);
+  if (installResourceChecks(resources, profile, { operation, localModel: localModelNeed }).some((check) => !check.ok)) {
     const doctorCode = await doctor({
       root,
       platform,
@@ -798,7 +800,7 @@ async function installCommand(args, {
       stdin,
       inspectResources,
       resources,
-      profile, operation
+      profile, operation, localModel: localModelNeed
     });
     stderr.write(
       `Installation stopped before downloading images. Fix the failed checks and run "${UNIVERSAL_COMMAND} install" again.\n`
@@ -2490,7 +2492,8 @@ async function doctor({
   operation,
   storagePlan,
   dockerReady = false,
-  request
+  request,
+  localModel = null
 }) {
   const configuration = profile ? { ok: true, detail: "Prepared installation configuration" } : await loadConfig(root).then(() => ({ ok: true, detail: root })).catch((error) => ({ ok: false, detail: `${error.message}. Run install for a new setup, or doctor --fix for an existing setup.` }));
   const detectedResources = resources ?? await inspectResources(root);
@@ -2507,7 +2510,7 @@ async function doctor({
   }
   operation ??= await loadConfig(root).then(() => "maintenance").catch(() => "fresh");
   const resourceChecks = installResourceChecks(storagePlan?.resources ?? detectedResources, resolvedProfile, {
-    operation, ...(storagePlan ? { requiredDiskBytes: storagePlan.requiredDiskBytes } : {})
+    operation, localModel, ...(storagePlan ? { requiredDiskBytes: storagePlan.requiredDiskBytes } : {})
   });
   const checks = [
     { name: "Node.js", ok: Number(process.versions.node.split(".")[0]) >= 20, detail: process.version },

@@ -217,7 +217,7 @@ services:
     mem_limit: "${SPACEAPP_LOCAL_MODEL_MEMORY_LIMIT:-1536m}"
     cpus: "2.0"
     command: ["-m", "/models/${SPACEAPP_LOCAL_MODEL_FILE:-none}", "--alias", "${SPACEAPP_LOCAL_MODEL:-none}", "--jinja",
-      "--host", "0.0.0.0", "--port", "8080", "-c", "16384", "-t", "2"]
+      "--host", "0.0.0.0", "--port", "8080", "-c", "16384", "-t", "2", "--cache-ram", "0"]
     volumes:
       - ./models:/models:ro
     networks:

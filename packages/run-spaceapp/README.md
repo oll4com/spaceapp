@@ -57,9 +57,11 @@ CLIs remain optional and can be installed when needed.
 
 `install --with-local-model` adds an optional local model that runs on the CPU
 (llama.cpp, no GPU, no host port). It is off by default and depends on the profile:
-small 0.8B (1.5 GiB limit), medium 2B (3 GiB), large 4B (4 GiB); light and
+small 0.8B (1.5 GiB limit), medium 2B (3 GiB), large 4B (3 GiB); light and
 `standard` carry none. The weights are downloaded from Hugging Face at a pinned
-revision and SHA-256, and the download fails if the file does not match.
+revision and SHA-256, and the download fails if the file does not match. The
+preflight adds the download (0.5, 1.3 or 2.7 GB) to the free disk it needs and the
+model's limit to the memory Docker must have.
 
 An upgrade checks **additional** space: missing image layers, the database
 checkpoint and 0.5 GiB headroom. Cached target images require no extra image space.

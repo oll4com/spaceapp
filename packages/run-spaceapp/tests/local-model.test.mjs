@@ -8,10 +8,14 @@ import {
   composeCommand,
   createDefaultConfig,
   ensureLocalModel,
+  installResourceChecks,
   LOCAL_MODELS,
+  localModelNeeds,
   localModelOf,
   prepareInstallation,
   PROFILE_LOCAL_MODEL,
+  PROFILE_REQUIREMENTS,
+  profileRuntimeSettings,
   renderRuntimeEnv
 } from "../src/index.mjs";
 
@@ -72,5 +76,36 @@ test("the compose service is pinned by digest, reads its weights read-only and p
   assert.match(service, /image: ghcr\.io\/ggml-org\/llama\.cpp:server-b\d+@sha256:[0-9a-f]{64}/);
   assert.match(service, /profiles: \["model"\]/);
   assert.match(service, /- \.\/models:\/models:ro/);
+  assert.match(service, /"--cache-ram", "0"/); // llama-server's default 8 GiB prompt cache would outgrow the container's cap
   assert.doesNotMatch(service, /ports:/);
+});
+
+const GiB = 1024 ** 3;
+const bytesOf = (limit) => Number.parseFloat(limit) * 1024 ** (limit.endsWith("g") ? 3 : 2);
+
+test("each profile's service caps plus its model fit the memory the profile requires", () => {
+  for (const [profile, id] of Object.entries(PROFILE_LOCAL_MODEL)) {
+    if (!id) continue;
+    const s = profileRuntimeSettings(profile);
+    const caps = [s.coreMemoryLimit, s.cliMemoryLimit, s.postgresMemoryLimit, LOCAL_MODELS[id].memoryLimit,
+      ...(s.temporalEnabled ? [s.temporalMemoryLimit] : []), ...(s.browserEnabled ? [s.browserMemoryLimit] : [])];
+    const total = caps.reduce((sum, limit) => sum + bytesOf(limit), 0);
+    assert.ok(total <= PROFILE_REQUIREMENTS[profile].memoryBytes, `${profile}: ${total / GiB} GiB of caps > ${PROFILE_REQUIREMENTS[profile].memoryBytes / GiB}`);
+  }
+});
+
+test("preflight counts the model's download until it is on disk, and its cap in Docker's memory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-local-model-preflight-"));
+  assert.equal(localModelNeeds(root, config("large", false)), null);
+  const need = localModelNeeds(root, config("large", true));
+  assert.deepEqual(need, { id: "spaceapp-4b", memoryBytes: 3 * GiB, downloadBytes: LOCAL_MODELS["spaceapp-4b"].bytes });
+  const { freshDiskBytes, memoryBytes, cpuCount } = PROFILE_REQUIREMENTS.large;
+  const resources = { cpuCount, totalMemoryBytes: memoryBytes, freeDiskBytes: freshDiskBytes + 1 * GiB, engineMemoryBytes: 9 * GiB };
+  const check = (name, localModel) => installResourceChecks(resources, "large", { localModel }).find((c) => c.name === name);
+  assert.equal(check("Free disk", null).ok, true);
+  assert.equal(check("Free disk", need).ok, false); // 1 GiB spare < the 2.6 GiB download
+  assert.match(check("Free disk", need).detail, /with SpaceApp Model spaceapp-4b/);
+  assert.equal(check("Free disk", { ...need, downloadBytes: 0 }).ok, true);
+  assert.equal(check("Docker memory", null).ok, true); // 7 GiB for large
+  assert.equal(check("Docker memory", need).ok, false); // 7 + 3 GiB > 9 GiB allocated
 });
