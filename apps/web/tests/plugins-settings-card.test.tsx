@@ -214,6 +214,9 @@ describe("PluginsSettingsCard", () => {
     fireEvent.click(connectedBadge);
 
     await waitFor(() => {
+      const dialog = screen.getByRole("dialog", { name: "Superpowers Settings" });
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
       expect(screen.getByText("Superpowers Settings")).toBeTruthy();
       // Overview text should be rendered
       expect(screen.getByText(/Core agent engineering toolkit by Jesse Vincent/i)).toBeTruthy();
@@ -235,6 +238,9 @@ describe("PluginsSettingsCard", () => {
     await waitFor(() => {
       expect(screen.getByText("Superpowers: 15 skills installed from /opt/spaceapp/agent-skills/space-superpowers, upstream f5f6953.")).toBeTruthy();
     });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("handles Disconnect with CSRF token and updates plugins list", async () => {
