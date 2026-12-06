@@ -417,6 +417,7 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
   const invalid = [
     [["unknown"], /Unknown command/],
     [["up", "extra"], /Usage: npx --yes run-spaceapp@latest up/],
+    [["reinstall", "--profile", "large"], /Usage: npx --yes run-spaceapp@latest reinstall/],
     [["workspace"], /workspace <add\|remove\|list>/],
     [["workspace", "add"], /workspace add/],
     [["credentials"], /credentials <set\|remove\|list>/],
