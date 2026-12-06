@@ -1561,6 +1561,58 @@ test("install does not misreport a failed Docker group re-entry as a pre-downloa
   assert.doesNotMatch(stderr.value(), /stopped before downloading images/i);
 });
 
+test("Linux Docker group re-entry ends the parent's started install under the same id without asking the wizard again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-reentry-telemetry-"));
+  const pings = [];
+  const request = async (url, init) => {
+    if (url.includes("install-ping")) { pings.push(JSON.parse(init.body)); return jsonResponse({}); }
+    return readyUnclaimedRequest(url);
+  };
+  const execute = async (spec, io) => {
+    if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+    return 0;
+  };
+  let reentry = null;
+  // The parent: telemetry "y", Docker reachable only after the docker group is granted.
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root, USER: "spaceuser", PATH: "/usr/bin:/bin" },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: capture().stream,
+    stdin: ttyStdin("", "", "", "y", "", "y"),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    ensureDocker: (options) => ensureDockerAvailable({ ...options, sleep: async () => {} }),
+    request,
+    sleep: async () => {},
+    execute: async (spec, io) => {
+      if (spec.command === "sg") { reentry = spec.args[2]; return 0; }
+      if (spec.command === "docker" && spec.args.includes("info")) return 1;
+      return execute(spec, io);
+    }
+  }), 0);
+  const tokens = [...reentry.matchAll(/'((?:[^']|'\\'')*)'/g)].map((match) => match[1].replaceAll("'\\''", "'"));
+  const childEnv = Object.fromEntries(tokens.filter((token) => /^[A-Z_]+=/.test(token)).map((token) => token.split("=")));
+  const installId = pings[0].install_id;
+  assert.equal(childEnv.SPACEAPP_REENTRY_INSTALL_ID, installId);
+  // The child: no typed answers at all, so any wizard prompt would fail the install.
+  assert.equal(await run(tokens.slice(tokens.indexOf("install")), {
+    env: { SPACEAPP_HOME: root, ...childEnv },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    ensureDocker: async () => ({ code: 0, reexecuted: false }),
+    request,
+    sleep: async () => {},
+    execute
+  }), 0);
+  assert.deepEqual(pings.map((ping) => [ping.event, ping.install_id]),
+    [["install_started", installId], ["install_started", installId], ["install_completed", installId]]);
+});
+
 test("install stops before image pulls below the 2 GB class", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-small-"));
   const stdout = capture();

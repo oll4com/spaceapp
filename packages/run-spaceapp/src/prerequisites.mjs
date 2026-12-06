@@ -938,6 +938,8 @@ async function readLinuxOsRelease() {
   return values;
 }
 
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function linuxReentryCommand({
   requestedProfile = "auto",
   requestedAccessMode,
@@ -947,15 +949,20 @@ function linuxReentryCommand({
   ref = null,
   localImages = false,
   logFile = null,
-  json = false
+  json = false,
+  presetAnswers = null,
+  installId = null
 } = {}) {
   if (!["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile)) {
     throw new Error("Invalid SpaceApp profile for Docker group re-entry.");
   }
+  if (installId && !UUID_PATTERN.test(installId)) throw new Error("Invalid install id for Docker group re-entry.");
   const entrypoint = fileURLToPath(new URL("../bin/spaceapp.mjs", import.meta.url));
   return [
     "/usr/bin/env",
     "SPACEAPP_PREREQUISITES_BOOTSTRAPPED=1",
+    // The parent already sent install_started for this id; the re-entered run ends the same install.
+    ...(installId ? [`SPACEAPP_REENTRY_INSTALL_ID=${installId}`] : []),
     process.execPath,
     entrypoint,
     "install",
@@ -969,7 +976,9 @@ function linuxReentryCommand({
     ...(localImages ? ["--local-images"] : []),
     ...(logFile ? ["--log-file", logFile] : []),
     ...(json ? ["--json"] : []),
-    ...(answers ? ["--non-interactive", "--answers", JSON.stringify(answers)] : [])
+    ...(answers ? ["--non-interactive", "--answers", JSON.stringify(answers)]
+      // An interactive fresh install keeps the plan its owner approved, else the wizard asks everything again.
+      : presetAnswers ? ["--answers", JSON.stringify(presetAnswers)] : [])
   ].map(shellQuote).join(" ");
 }
 
