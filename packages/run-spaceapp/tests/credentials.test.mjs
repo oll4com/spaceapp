@@ -12,7 +12,7 @@ import {
 test("credential providers distinguish bundled, owner-installed and experimental CLIs", () => {
   assert.deepEqual(credentialProviders(), {
     bundled: ["opencode"],
-    ownerInstalled: ["codex", "gemini", "qwen", "kimi", "grok", "autohand", "cursor", "copilot", "claude"],
+    ownerInstalled: ["codex", "gemini", "qwen", "kimi", "grok", "cursor", "copilot", "claude"],
     experimental: ["deepseek"]
   });
 });
