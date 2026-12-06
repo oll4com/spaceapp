@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
 import { ensureDockerAvailable } from "../src/prerequisites.mjs";
 import {
@@ -1561,7 +1561,7 @@ test("install does not misreport a failed Docker group re-entry as a pre-downloa
   assert.doesNotMatch(stderr.value(), /stopped before downloading images/i);
 });
 
-test("Linux Docker group re-entry ends the parent's started install under the same id without asking the wizard again", async () => {
+test("Linux Docker group re-entry ends the parent's started install under the same id, once, without asking the wizard again", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-reentry-telemetry-"));
   const pings = [];
   const request = async (url, init) => {
@@ -1610,7 +1610,38 @@ test("Linux Docker group re-entry ends the parent's started install under the sa
     execute
   }), 0);
   assert.deepEqual(pings.map((ping) => [ping.event, ping.install_id]),
-    [["install_started", installId], ["install_started", installId], ["install_completed", installId]]);
+    [["install_started", installId], ["install_completed", installId]]);
+});
+
+test("Ctrl+C during the image pull reports install_failed at that stage before exiting 130", { timeout: 5_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-sigint-"));
+  const pings = [];
+  let exitCode;
+  const exited = new Promise((resolve) => {
+    mock.method(process, "exit", (code) => { exitCode = code; resolve(); });
+  });
+  try {
+    void run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform: "linux",
+      stdout: capture().stream,
+      stderr: capture().stream,
+      stdin: ttyStdin("", "", "", "y", "", "y"),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      prepareDockerPath: async () => null,
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      request: async (url, init) => { pings.push(JSON.parse(init.body)); return jsonResponse({}); },
+      execute: async (spec) => {
+        if (spec.args?.includes("pull")) { process.emit("SIGINT", "SIGINT"); return new Promise(() => {}); }
+        return 0;
+      }
+    });
+    await exited;
+  } finally {
+    mock.restoreAll();
+  }
+  assert.equal(exitCode, 130);
+  assert.deepEqual(pings.map((ping) => [ping.event, ping.stage]), [["install_started", undefined], ["install_failed", "pull"]]);
 });
 
 test("install stops before image pulls below the 2 GB class", async () => {
