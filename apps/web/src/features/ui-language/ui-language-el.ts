@@ -5368,4 +5368,8 @@ export const EL: Record<string, string> = {
   "Loading… (Gmail asks for a short wait)": "Φόρτωση… (το Gmail ζητά λίγη αναμονή)", "Gmail is busy right now. Try again in a minute.": "Το Gmail είναι απασχολημένο αυτή τη στιγμή. Δοκίμασε ξανά σε ένα λεπτό.",
   "The images could not be loaded.": "Οι εικόνες δεν φορτώθηκαν.",
   "The mail could not be loaded. Gmail may be busy; try again in a minute.": "Το email δεν φορτώθηκε. Το Gmail ίσως είναι απασχολημένο· δοκίμασε ξανά σε ένα λεπτό.",
+  // Mail client leftover strings (MailClient.tsx).
+  "{count} selected": "{count} επιλεγμένα",
+  "Select all": "Επιλογή όλων",
+  "Its messages open here.": "Τα μηνύματά της ανοίγουν εδώ.",
 };
