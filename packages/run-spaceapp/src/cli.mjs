@@ -685,7 +685,18 @@ export async function run(argv, {
   throw new Error(`Unknown command "${command}". Run "${UNIVERSAL_COMMAND} help".`);
 }
 
-async function installCommand(args, {
+async function installCommand(args, options) {
+  const funnel = { report: null, stage: "resources", ended: false };
+  try {
+    return await installSteps(args, options, funnel);
+  } catch (error) {
+    // A throw outside the steps' own handling (Docker path, resources, storage plan, doctor) still ends a started install.
+    if (!funnel.ended) await funnel.report?.("install_failed", { stage: funnel.stage });
+    throw error;
+  }
+}
+
+async function installSteps(args, {
   root,
   launcherVersion,
   runtimeVersion,
@@ -704,7 +715,7 @@ async function installCommand(args, {
   sleep,
   persistSetupToken,
   globalFlags = {}
-}) {
+}, funnel) {
   const wizard = await planInteractiveSetup({
     args,
     root,
@@ -767,10 +778,14 @@ async function installCommand(args, {
     installId: result.config.installId, platform, arch, launcherVersion, runtimeVersion, request,
     facts: installFunnelFacts({ platform, resources, profile, accessMode, ref })
   });
-  void reportFunnel?.("install_started");
-  let stage = "resources";
+  funnel.report = reportFunnel;
+  // Awaited so install_started always reaches spaceapp.dev before a failure or completion of the same install.
+  await reportFunnel?.("install_started");
   const failInstall = async (code) => {
-    if (code !== 0) await reportFunnel?.("install_failed", { stage });
+    if (code !== 0 && !funnel.ended) {
+      funnel.ended = true;
+      await reportFunnel?.("install_failed", { stage: funnel.stage });
+    }
     return code;
   };
 
@@ -810,7 +825,7 @@ async function installCommand(args, {
     return failInstall(doctorCode);
   }
 
-  stage = "docker";
+  funnel.stage = "docker";
   const prerequisiteResult = await ensureDocker({
     platform,
     arch,
@@ -834,7 +849,7 @@ async function installCommand(args, {
     return failInstall(prerequisiteResult.code);
   }
 
-  stage = "doctor";
+  funnel.stage = "doctor";
 
   let storagePlan = await inspectStoragePlan({ root, config: result.config, existingConfig, resources, execute, operation });
   if (requestedProfile === "auto" && !existingConfig) {
@@ -900,7 +915,7 @@ async function installCommand(args, {
     return code;
   };
   try {
-    stage = "pull";
+    funnel.stage = "pull";
     await commitInstallation(stagedStateRoot, result.config, { projectRoot: root });
     const stagedComposeCommand = (action, options = {}) =>
       composeCommand(action, root, {
@@ -920,10 +935,10 @@ async function installCommand(args, {
       )
     );
     if (pullCode !== 0) return failInstall(pullCode);
-    stage = "storage";
+    funnel.stage = "storage";
     if (await verifyStorage({ root, config: result.config, existingConfig, operation,
       inspectResources, execute, stdout, stderr }) !== 0) return failInstall(1);
-    stage = "start";
+    funnel.stage = "start";
     if(existingConfig && existingConfig.version !== result.config.version) {
       upgradeCheckpoint = await createQuiescedCheckpoint(root, existingConfig, {stdin,stdout,stderr,execute,platform});
     }
@@ -943,7 +958,7 @@ async function installCommand(args, {
     if (upCode !== 0) return await failAfterRuntimeMutation(upCode);
 
     const url = `http://${result.config.bindHost}:${result.config.port}`;
-    stage = "ready";
+    funnel.stage = "ready";
     stdout.write(
       `Waiting up to ${APPLICATION_READY_WAIT_MINUTES} minutes for SpaceApp services to become ready...\n`
     );
@@ -1003,7 +1018,7 @@ async function installCommand(args, {
       return await failAfterRuntimeMutation(1);
     }
 
-    stage = "owner_setup";
+    funnel.stage = "owner_setup";
     let setupStatus;
     try {
       setupStatus = await requestSetupStatus({ url, request });
@@ -1050,7 +1065,7 @@ async function installCommand(args, {
       }
     }
 
-    stage = "cleanup";
+    funnel.stage = "cleanup";
     const cleanupCode = await removeInactiveProfileServices({root, config: result.config,
       stateRoot: stagedStateRoot, execute, stdin, stdout, stderr});
     if (cleanupCode !== 0) return await failAfterRuntimeMutation(cleanupCode);
@@ -1058,6 +1073,7 @@ async function installCommand(args, {
     await commitInstallation(root, result.config);
     if(upgradeCheckpoint) await markCheckpointVerified(upgradeCheckpoint);
     runtimeMutationAttempted = false;
+    funnel.ended = true;
     await reportFunnel?.("install_completed", { profile });
     stdout.write(`SpaceApp is ready at ${url}\n`);
     if (setupToken) {
