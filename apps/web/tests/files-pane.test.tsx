@@ -1,8 +1,11 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { FilesPane } from "../src/features/files-pane/FilesPane.js";
+import { CreateModal, DeleteModal, RenameModal } from "../src/features/files-pane/FileOperationsModals.js";
+import { FilePermissionsModal } from "../src/features/files-pane/FilePermissionsModal.js";
 
 installSpaceRuntime(liveRuntime);
 
@@ -297,5 +300,36 @@ describe("FilesPane Component", () => {
       expect(localStorage.getItem("space.fileManager.mode")).toBe("user");
       expect(modeSwitch().getAttribute("title")).toBe("User mode: View-only access.");
     });
+  });
+});
+
+describe("Files modals accessibility", () => {
+  const file = {
+    name: "notes.txt",
+    path: "/opt/spaceapp/notes.txt",
+    isDirectory: false,
+    octalPermissions: "644"
+  } as never;
+  const noop = () => {};
+
+  // Each row: the title the dialog should be named by, and how to render that modal.
+  const modals: Array<[string, (onClose: () => void) => ReactElement]> = [
+    ["Create New Folder", (onClose) => <CreateModal type="directory" currentPath="/opt/spaceapp" onClose={onClose} onSubmit={noop} />],
+    ["Rename File", (onClose) => <RenameModal entry={file} onClose={onClose} onSubmit={noop} />],
+    ["Confirm Deletion", (onClose) => <DeleteModal entry={file} onClose={onClose} onConfirm={noop} />],
+    ["File Permissions (chmod)", (onClose) => <FilePermissionsModal entry={file} mode="admin" onClose={onClose} onSuccess={noop} />]
+  ];
+
+  it.each(modals)("%s is a named modal dialog with a Close button", (title, renderModal) => {
+    const onClose = vi.fn();
+    render(renderModal(onClose));
+
+    const dialog = screen.getByRole("dialog", { name: title });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+
+    const closeButton = within(dialog).getByRole("button", { name: "Close" });
+    expect(closeButton.getAttribute("type")).toBe("button");
+    fireEvent.click(closeButton);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
