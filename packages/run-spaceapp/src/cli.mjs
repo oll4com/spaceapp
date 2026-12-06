@@ -2907,7 +2907,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   user remove <user-id> | user list
   provider install <provider> [--user <id>]  Install an optional CLI in its persistent volume (or a user's)
                                     codex, gemini, qwen, kimi, grok, claude, deepseek,
-                                    autohand, cursor, copilot (also installed on first use)
+                                    cursor, copilot (also installed on first use)
   owner reset-password              Read the new password from masked stdin
   owner rotate-setup-token          Replace an expired unclaimed setup token
   uninstall [--purge-data]          Remove containers; keep data by default
