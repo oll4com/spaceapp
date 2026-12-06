@@ -463,7 +463,19 @@ export function FileListView({
       ) : (
         <div ref={gridRef} className="fm-grid">
           {canGoUp && (
-            <div className="fm-grid-card" onClick={onNavigateUp}>
+            <div
+              className="fm-grid-card"
+              role="button"
+              tabIndex={0}
+              aria-label={t("Parent folder")}
+              onClick={onNavigateUp}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onNavigateUp();
+                }
+              }}
+            >
               <CornerLeftUp size={32} color="var(--modern-accent)" />
               <div className="fm-grid-name">..</div>
               <div className="fm-grid-meta">{t("Parent")}</div>

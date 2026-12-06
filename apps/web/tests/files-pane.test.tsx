@@ -4,6 +4,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { FilesPane } from "../src/features/files-pane/FilesPane.js";
+import { FileListView } from "../src/features/files-pane/FileListView.js";
 import { CreateModal, DeleteModal, RenameModal } from "../src/features/files-pane/FileOperationsModals.js";
 import { FilePermissionsModal } from "../src/features/files-pane/FilePermissionsModal.js";
 
@@ -331,5 +332,38 @@ describe("Files modals accessibility", () => {
     expect(closeButton.getAttribute("type")).toBe("button");
     fireEvent.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows keyboard activation of the grid parent folder card", () => {
+    const onNavigateUp = vi.fn();
+    render(
+      <FileListView
+        entries={[]}
+        currentPath="/opt/spaceapp/sub"
+        canGoUp={true}
+        viewMode="grid"
+        mode="user"
+        onOpenEntry={noop}
+        onEditEntry={noop}
+        onPreviewEntry={noop}
+        onRenameEntry={noop}
+        onChmodEntry={noop}
+        onDeleteEntry={noop}
+        onDownloadEntry={noop}
+        onFilesDropped={noop}
+        onNavigateUp={onNavigateUp}
+      />
+    );
+
+    const parentCard = screen.getByRole("button", { name: "Parent folder" });
+    expect(parentCard.getAttribute("tabindex")).toBe("0");
+    parentCard.focus();
+    expect(document.activeElement).toBe(parentCard);
+
+    fireEvent.keyDown(parentCard, { key: "Enter" });
+    expect(onNavigateUp).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(parentCard, { key: " " });
+    expect(onNavigateUp).toHaveBeenCalledTimes(2);
   });
 });
