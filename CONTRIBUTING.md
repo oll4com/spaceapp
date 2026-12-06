@@ -8,9 +8,10 @@ operator instance or reuse its credentials, browser profiles, sockets or data.
 ## Development prerequisites
 
 The monorepo requires Node **>=26.13 <27**, as declared in the root
-`package.json`, and npm. Linux is the reference development environment;
-Windows contributors can use WSL. Building `node-pty` may require Python 3,
-Make and a C++ compiler if a compatible prebuilt binary is unavailable.
+`package.json` and pinned in `.nvmrc` (`nvm use`), and npm. Linux is the
+reference development environment; Windows contributors can use WSL. Building
+`node-pty` may require Python 3, Make and a C++ compiler if a compatible prebuilt
+binary is unavailable.
 
 The `run-spaceapp` installer is a separate package with its own host Node
 requirement. Installing the application and developing this monorepo have
@@ -76,20 +77,35 @@ offline smoke is not a substitute for them.
 After `npm ci`, these commands work in this order, also on a fresh clone:
 
 ```sh
+npm run lint
 npm run check
 npm test
 npm run build
 npm run hygiene:preflight
 ```
 
+`npm run lint` installs ESLint tooling into `scripts/lint-tools` (with
+`--ignore-scripts`) and runs ESLint across `apps`, `packages` and `scripts`.
 `npm run check` runs the dependency boundary check, builds the internal
 `@space/*` packages in dependency order and then type-checks the apps, so it
-does not need an earlier `npm run build`. `npm test` builds the internal
-packages and runs the test suites in this checkout. `npm run build` also builds
-the API, worker and web app. Run `npm run hygiene:preflight` before every
-commit: it fails on untracked files and on staged runtime, secret, dependency,
-generated or report paths. Commit from your branch; older releases of this
-check also refuse to run on `main`.
+does not need an earlier `npm run build`. `npm test` (`npm run test:public`)
+builds the internal packages and runs the test suites in this checkout.
+`npm run build` also builds the API, worker and web app. CI also checks
+`npm run pack:dry-run -w run-spaceapp` for the launcher package. Run
+`npm run hygiene:preflight` before every commit: it fails on untracked files
+and on staged runtime, secret, dependency, generated or report paths. Commit
+from your branch; older releases of this check also refuse to run on `main`.
+
+### Test prerequisites
+
+Some tests in `npm test` invoke external binaries or containers:
+
+- `ripgrep` (`rg`) and `ffmpeg` on `PATH` (file-search tests run the real `rg`
+  binary, and attachment tests create sample media with `ffmpeg`).
+- Optional `pgvector/pgvector` Docker image (the `*-postgres` suites run the
+  pinned image from `packages/run-spaceapp/templates/compose.yml` with
+  `--pull=never` and skip when it is not present locally).
+- `.nvmrc` pins Node `26.13.0` (`nvm use`).
 
 Opt-in database and authenticated provider proofs require separate isolated
 fixtures; skipped proofs are not passing evidence.
