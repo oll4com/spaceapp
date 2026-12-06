@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { installSpaceRuntime, SpaceApiError } from "../src/runtime/SpaceRuntime.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
@@ -280,6 +280,21 @@ describe("FilesPane Component", () => {
       await waitFor(() => expect(modeSwitch().getAttribute("aria-label")).toBe("Admin mode"));
       expect(modeSwitch().getAttribute("aria-pressed")).toBe("true");
       expect(writeButtons()).toHaveLength(3);
+    });
+
+    it("opens the named Create New File dialog and dismisses it with its Close button", async () => {
+      localStorage.setItem("space.fileManager.mode", "admin");
+      vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "ADMIN" } } as never);
+      vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue(listing("/opt/spaceapp") as never);
+      render(<FilesPane pane={{ id: "pane:files-create", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "+ File" }));
+      const dialog = screen.getByRole("dialog", { name: "Create New File" });
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      const closeButton = within(dialog).getByRole("button", { name: "Close" });
+      expect(closeButton.getAttribute("type")).toBe("button");
+      fireEvent.click(closeButton);
+      expect(screen.queryByRole("dialog", { name: "Create New File" })).toBeNull();
     });
 
     it("reverts to User mode and shows the notice when the server answers HOST_MODE_DISABLED", async () => {
