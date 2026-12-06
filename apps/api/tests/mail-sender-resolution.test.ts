@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import type { NousProgram } from "@space/contracts";
+import type { GmailClient } from "../src/mail-copilot/gmail-client.js";
+import { counterparts, historyEvidence, programEvidence, resolveSender, type SenderEvidence } from "../src/mail-copilot/sender-resolution.js";
+
+const row = (address: string, kind: SenderEvidence["kind"], at: string): SenderEvidence => ({ address, kind, source: `${kind} source`, at });
+
+describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
+  it("keeps the address we applied with over later correspondence, takes a newer registration as the change, and never guesses a tie", () => {
+    expect(resolveSender([row("ntheo@spaceapp.dev", "CORRESPONDENCE", "2026-12-01T00:00:00Z"), row("partners@unboxexpert.com", "APPLICATION", "2026-11-14T00:43:00Z")]))
+      .toMatchObject({ from: "partners@unboxexpert.com", reason: expect.stringContaining("application: APPLICATION source (2026-11-14)") });
+    expect(resolveSender([row("old@a.dev", "APPLICATION", "2026-01-01"), row("new@a.dev", "REGISTRATION", "2026-06-01")]))
+      .toMatchObject({ from: "new@a.dev", candidates: ["new@a.dev", "old@a.dev"], reason: expect.stringContaining("older: old@a.dev") });
+    expect(resolveSender([row("x@a.dev", "APPLICATION", "2026-01-01"), row("y@a.dev", "APPLICATION", "2026-01-01")])).toMatchObject({ from: null, candidates: ["x@a.dev", "y@a.dev"] });
+    expect(resolveSender([])).toMatchObject({ from: null, candidates: [] });
+  });
+
+  // 3/12: the Pharos program's account named the Gmail mailbox, which outranked our corporate correspondence and sent from Gmail.
+  it("never resolves to a free-mail address, whatever its kind", () => {
+    expect(resolveSender([row("spaceappdv@gmail.com", "APPLICATION", "2026-10-29T17:17:01Z"), row("ntheo@spaceapp.dev", "CORRESPONDENCE", "2026-11-23T03:56:33Z")]))
+      .toMatchObject({ from: "ntheo@spaceapp.dev" });
+    expect(resolveSender([row("ntheogr@gmail.com", "REGISTRATION", "2026-11-01")])).toMatchObject({ from: null, candidates: [] });
+  });
+
+  it("matches a counterpart by registrable domain, or the whole address at a free-mail provider", () => {
+    expect(counterparts(["Jo <jo@mail.joybuy.com>", "x@gmail.com", "JO@joybuy.com"])).toEqual(["joybuy.com", "x@gmail.com"]);
+  });
+
+  it("reads the applied address from a program's free-text account when its contacts, page or thread match", () => {
+    const program = (id: string, fields: Partial<NousProgram>) => ({ id, program: id, account: null, appliedAt: null, createdAt: "2026-10-01T00:00:00Z", contacts: [], mails: [], url: null, ...fields }) as unknown as NousProgram;
+    const programs = [program("impact-joybuy", { account: "partners@unboxexpert.com (account 8208473)", appliedAt: "2026-11-14T00:43:00Z", contacts: ["Affiliates <affiliates@joybuy.com>"] }),
+      program("by-thread", { account: "crew@spaceapp.dev", mails: [{ threadId: "t-9" }] as NousProgram["mails"] }),
+      program("by-page", { account: "lab@example.invalid", url: "https://www.other.example/startups" }), program("no-account", { contacts: ["a@joybuy.com"] })];
+    expect(programEvidence(programs, ["joybuy.com"]).map((entry) => [entry.address, entry.at])).toEqual([["partners@unboxexpert.com", "2026-11-14T00:43:00Z"]]);
+    expect(programEvidence(programs, ["nobody.example"], "t-9").map((entry) => entry.address)).toEqual(["crew@spaceapp.dev"]);
+    expect(programEvidence(programs, ["other.example"]).map((entry) => entry.address)).toEqual(["lab@example.invalid"]);
+  });
+
+  it("counts our corporate sends and their registration mail to us, the thread's own mail as inbound, and never a past free-mail send", async () => {
+    const message = (from: string, to: string, subject: string, internalDate: string) => ({ internalDate, payload: { headers: [{ name: "From", value: from }, { name: "To", value: to }, { name: "Subject", value: subject }] } });
+    const threads: Record<string, unknown[]> = {
+      sent: [message("Ntheo <ntheo@spaceapp.dev>", "ops@vendor.example", "Hello", "1000"), message("me <spaceappdv@gmail.com>", "ops@vendor.example", "Hi", "2000"),
+        message("ntheo@spaceapp.dev", "someone@elsewhere.example", "Unrelated", "3000")],
+      reg: [message("noreply@vendor.example", "crew@spaceapp.dev", "Please verify your email", "4000"), message("noreply@vendor.example", "crew@spaceapp.dev", "Weekly digest", "5000")],
+      current: [message("ops@vendor.example", "Lab <lab@example.invalid>, stranger@x.example", "Question", "6000")]
+    };
+    const queries: string[] = [];
+    const client = { async listThreads({ q }: { q: string }) { queries.push(q); return { ids: q.startsWith("{to:") ? ["sent"] : ["reg"], nextPageToken: null }; },
+      async thread(id: string) { return { messages: threads[id] }; } } as unknown as GmailClient;
+    const ours = new Set(["ntheo@spaceapp.dev", "spaceappdv@gmail.com", "crew@spaceapp.dev", "lab@example.invalid"]);
+    const evidence = await historyEvidence(client, "spaceappdv@gmail.com", ours, ["vendor.example"], "current");
+    expect(evidence.map((entry) => [entry.kind, entry.address])).toEqual([["INBOUND", "lab@example.invalid"], ["CORRESPONDENCE", "ntheo@spaceapp.dev"], ["REGISTRATION", "crew@spaceapp.dev"]]);
+    expect(queries).toEqual(["{to:vendor.example cc:vendor.example bcc:vendor.example}",
+      "{from:vendor.example} subject:(application OR applying OR verify OR confirm OR registration OR created OR activated)"]);
+    expect(resolveSender(evidence).from).toBe("crew@spaceapp.dev");
+  });
+});

@@ -1,0 +1,323 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CLI_PANE_TYPES, type Pane, type Room } from "@space/contracts";
+import type { ControlRepository } from "@space/db";
+import { quotaGroupForModel } from "@space/gateway";
+import { longQuotaWait, waitsForQuota } from "../agents-dashboard.js";
+import type { DashboardAgentsSample } from "../room-routes.js";
+import { lastPromptAt, operatorWorkHold } from "../queue-operator-grants.js";
+import { paneLabel } from "./digest.js";
+import { nousProviderAdvice, poolLocked, type NousProviderRoom } from "./tokens.js";
+
+/**
+ * Operator 14/11 19:56 BKK (nous_msg:f0d48b42f0594abea09e2bca): «Codex tokens are exhausted, so the Codex tasks should go to Claude …
+ * Close the Codex panes and give the tasks to other providers! Always work this way.» A CLI pane stopped on its provider's quota while
+ * that pool has no room hands its task to a pool with room (code: Claude Opus 5.5, else GPT-6 Astra while Codex has room, never Flash 3.8 or
+ * Antigravity — operator 30/11, model-routing.ts CODE_MODEL_RULE; other work: Gemini; a pool ahead of its week pace goes last, operator 28/11),
+ * then closes. Nous's tools refuse to put work onto a pool the provider advice marks "avoid (no room now)".
+ */
+
+/** space_send_to_pane's text maximum (its schema): the one bound on the handover text. */
+const SEND_MAX = 20_000;
+export const HANDOVER_TURN = "quota-handover";
+
+/** The quota pool (tokens.ts POOLS) a CLI's work draws on; null for runtimes Space reads no quota for. Antigravity serves Claude and GPT from its own pool. */
+export function quotaPool(runtimeId: string | null | undefined, modelId?: string | null): string | null {
+  if (runtimeId === "cli:codex") return "codex";
+  if (runtimeId === "cli:claude") return "claude";
+  if (runtimeId === "cli:gemini") {
+    const group = quotaGroupForModel(modelId);
+    return group === "gemini" ? group : `antigravity-${group}`;
+  }
+  // nous_msg:35d3e36f8d414784bde8e43f: a space-gateway-claude model on OpenCode and other non-Claude-Code CLIs bills the Claude API key.
+  if (/^space-gateway-claude[/:]/i.test(modelId ?? "")) return "anthropic";
+  return null;
+}
+
+/** A pane type id or alias (space_open_panes, Space Control's panes.open counts) as its CLI runtime; Codex light runs Codex. */
+export function runtimeOfType(type: string): string | null {
+  const key = type.trim().toLowerCase();
+  if (key === "codex-light") return "cli:codex";
+  return CLI_PANE_TYPES.find((entry) => entry.typeId === key || (entry.aliases as readonly string[]).includes(key))?.id ?? null;
+}
+
+/** Whether a text names this pane's CLI type as a word ("codex", "claude code", "antigravity"), any case. */
+export function namesPaneType(text: string, pane: Pick<Pane, "terminalRuntimeId">): boolean {
+  const type = CLI_PANE_TYPES.find((entry) => entry.id === pane.terminalRuntimeId);
+  return Boolean(type) && [type!.typeId, ...type!.aliases as readonly string[]].some((word) => new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "iu").test(text));
+}
+
+/** The pools Space's provider advice marks "avoid (no room now)"; reset credits do not lift a pool out (only the operator spends them). */
+export const noRoomPools = (rooms: NousProviderRoom[]): NousProviderRoom[] =>
+  nousProviderAdvice(rooms).avoid.filter((entry) => entry.why === "no room now" || entry.why === "quota unknown").map((entry) => entry.room);
+
+/**
+ * Operator 17/11 (nous_msg:a0e6a7a4da2944d0af75ce09, nous_msg:35d3e36f8d414784bde8e43f; 11:20 BKK set_pane_model said "Max has room" while
+ * noRoomGuard said "no room now"): the one "Claude Max has no room" test both guards use. True when no Max account is usable or the advice
+ * marks Claude Max "avoid (no room now)": then the Claude API key serves code panes; otherwise Max goes first.
+ */
+export function claudeMaxHasNoRoom(rooms: NousProviderRoom[]): boolean {
+  const max = rooms.find((room) => room.key === "claude");
+  return !max?.accounts || noRoomPools(rooms).includes(max);
+}
+
+/**
+ * Operator 2/12 (09:23:25Z send refused Claude Max "no room now", 09:23:40Z set_pane_model refused the API key "Max still has room"): each guard
+ * reads a fresh sample, and Max at its 8% edge flipped between them. A Max refusal this recent keeps Max "no room" for the API-key gate, so one route stays open.
+ * shortcut: per process (the API runs one); 15 minutes is a few Gateway samples, lengthen it if the edge flaps longer.
+ */
+export function createMaxRefusals(now = Date.now, holdMs = 15 * 60_000) {
+  const at = new Map<string, number>();
+  return {
+    /** Passes the pools a guard refuses through, remembering a Claude Max refusal. */
+    note<T extends { key: string }>(owner: string, refused: T[]): T[] { if (refused.some((room) => room.key === "claude")) at.set(owner, now()); return refused; },
+    recent: (owner: string) => now() - (at.get(owner) ?? -Infinity) <= holdMs
+  };
+}
+
+/** The API pools the advice marks "avoid (no balance left)": the Claude API key out of budget takes no pane's work. */
+export const noBalancePools = (rooms: NousProviderRoom[]): NousProviderRoom[] =>
+  nousProviderAdvice(rooms).avoid.filter((entry) => entry.why === "no balance left").map((entry) => entry.room);
+
+export interface HandoverTarget { pool: string; type: string; modelId: string | null; name: string; runtimeId: string }
+const ROUTES: Record<"code" | "other", HandoverTarget[]> = {
+  code: [{ pool: "claude", type: "claude", modelId: "claude-opus-5-5", name: "Claude Opus 5.5", runtimeId: "cli:claude" },
+    { pool: "codex", type: "codex", modelId: "gpt-6-astra", name: "GPT-6 Astra", runtimeId: "cli:codex" }],
+  other: [{ pool: "gemini", type: "gemini", modelId: null, name: "Gemini", runtimeId: "cli:gemini" },
+    { pool: "claude", type: "claude", modelId: "claude-opus-5-5", name: "Claude Opus 5.5", runtimeId: "cli:claude" },
+    { pool: "codex", type: "codex", modelId: "gpt-6-astra", name: "GPT-6 Astra", runtimeId: "cli:codex" }]
+};
+const hasRoom = (room: NousProviderRoom | undefined): boolean => Boolean(room?.accounts && room.nowLeft !== null && !poolLocked(room));
+
+/**
+ * The first route whose pool has room now (poolLocked says open), or null when none has. Operator 28/11 (Cody,
+ * room Bruno): a pool whose week runs AHEAD of its pace serves only when no other route has room, so Codex or Gemini take the work first.
+ */
+export function handoverTarget(rooms: NousProviderRoom[], code: boolean, skipRuntime?: string | null): HandoverTarget | null {
+  const withRoom = ROUTES[code ? "code" : "other"].filter((route) => route.runtimeId !== skipRuntime).map((route) => ({ route, room: rooms.find((room) => room.key === route.pool) })).filter(({ room }) => hasRoom(room));
+  return (withRoom.find(({ room }) => room?.pace !== "AHEAD") ?? withRoom[0])?.route ?? null;
+}
+
+/** Where work goes instead, for a refusal: the code and the other route with room, or that none has. */
+export function withRoomText(rooms: NousProviderRoom[]): string {
+  const code = handoverTarget(rooms, true);
+  const other = handoverTarget(rooms, false);
+  if (!code && !other) return "No provider Space routes work to has room now either: the work waits for a reset.";
+  const route = (target: HandoverTarget) => `${target.name} (pane type ${target.type}${target.modelId ? `, model ${target.modelId}` : ""})`;
+  return `Give the work to a provider with room: ${[code && `code → ${route(code)}`, other && `other work → ${route(other)}`].filter(Boolean).join("; ")}`
+    + " (code: Claude Opus or GPT-6 Astra only, never Flash 3.8 or Antigravity).";
+}
+
+/** Code work: the pane works inside a git checkout (a worktree's .git is a file). */
+export function insideGit(cwd: string | null | undefined): boolean {
+  for (let dir = cwd?.trim() || ""; dir && dir !== "."; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return true;
+    if (dirname(dir) === dir) return false;
+  }
+  return false;
+}
+
+export function handoverText(from: Pane, roomName: string, pool: string, target: HandoverTarget, reports: string, code: boolean): string {
+  const task = from.taskMetadata;
+  const head = [`Handover from ${paneLabel(from)} in room "${roomName}": its ${pool} quota is used up (Space's provider advice: no room now), so its task is yours now `
+    + `on ${target.name}. Continue it from where it stopped; do not start over, and report with space-progress as it did.`,
+  `Task: ${from.title}${task?.description ? `\n${task.description}` : ""}`,
+  ...(task?.steps.length ? [`Steps: ${task.steps.map((step, index) => `${index + 1}. ${step}`).join(" ")}`] : []),
+  ...(task?.planId ? [`Plan: ${task.planId}`] : []),
+  ...(from.cwd ? [code ? `Working directory: ${from.cwd}. Its uncommitted work is there: read \`git -C ${from.cwd} status --short\` and \`git -C ${from.cwd} diff\` first, and keep working in that checkout.`
+    : `Working directory: ${from.cwd}.`] : []),
+  ""].join("\n");
+  const cut = `\n… (cut at the ${SEND_MAX}-character limit of one prompt; the rest of ${paneLabel(from)}'s reports stays in its pane reports in Space)`;
+  return head + (head.length + reports.length > SEND_MAX ? reports.slice(0, SEND_MAX - head.length - cut.length) + cut : reports);
+}
+
+/** A copilot's switch keeps `from` (its first runtime) and `until` (its reset) to switch back to once that pool has room again. */
+export interface QuotaHandoverRecord { status: "HANDING_OVER" | "HANDED_OVER" | "NO_ROOM" | "RETURNED"; since: string | null; at: string; to?: string; from?: string; until?: string | null }
+export interface QuotaHandoverOutcome { ok: boolean; result: string }
+export interface QuotaHandoverDeps {
+  /** Owners whose Nous works on their behalf. */
+  owners(): Promise<string[]>;
+  /** The owner's live rooms, agents' test rooms left out. */
+  rooms(owner: string): Promise<Room[]>;
+  readActivity(roomId: string): Promise<DashboardAgentsSample>;
+  providerRooms(owner: string): Promise<NousProviderRoom[]>;
+  listPanes(roomId: string): Promise<Pane[]>;
+  /** A Nous tool run as Space (turn HANDOVER_TURN): open, set model, send and close go through the tools' own guards and held queue. */
+  execute(owner: string, tool: string, args: Record<string, unknown>): Promise<QuotaHandoverOutcome>;
+  /** The pane's progress reports as text, newest first. */
+  reports(owner: string, pane: Pane): Promise<string>;
+  record: { get(paneId: string): Promise<{ version: number; value: QuotaHandoverRecord } | null>; write(pane: Pane, value: QuotaHandoverRecord, expectedVersion: number): Promise<boolean> };
+  notice(owner: string, key: string, text: string): Promise<void>;
+  /** Restarts an always-on copilot pane's CLI on another runtime, in place (its rail, run and memory stay). */
+  switchRuntime?(owner: string, pane: Pane, runtimeId: string): Promise<void>;
+  /** space_send_to_pane's busy-pane guard holds this pane against this text (its own task is unfinished). */
+  busy?(owner: string, roomId: string, pane: Pane, text: string): Promise<boolean>;
+  isCode?(cwd: string | null): boolean;
+  now?(): number;
+}
+
+/** The handover records in Space Control's pane_state, as claude-limit-move.ts keeps its pace holds. */
+export function controlQuotaHandovers(records: Pick<ControlRepository, "get" | "write">): QuotaHandoverDeps["record"] {
+  const key = (paneId: string) => `quota-handover:${paneId}`;
+  return {
+    async get(paneId) {
+      const record = await records.get("pane_state", "space", key(paneId));
+      return record ? { version: record.version, value: record.value as QuotaHandoverRecord } : null;
+    },
+    write: (pane, value, expectedVersion) => records.write({ kind: "pane_state", actorId: "space", key: key(pane.id), roomId: pane.roomId, version: expectedVersion + 1, value }, expectedVersion)
+  };
+}
+
+/** A claim older than this is a handover a restart cut off: it runs again. */
+const CLAIM_STALE_MS = 30 * 60_000;
+
+/** True when `record` still covers this quota wait: matching `since`, or no new prompt reached the pane since the handover (1/12: monitor re-checks shifted `since` and duplicated handovers). */
+export const handoverCovers = (record: QuotaHandoverRecord | null | undefined, paneId: string, since: string | null): boolean =>
+  Boolean(record && (record.since === since || ((record.status === "HANDED_OVER" || record.status === "HANDING_OVER") && lastPromptAt(paneId) <= Date.parse(record.at))));
+
+export function createQuotaHandover(deps: QuotaHandoverDeps) {
+  const isCode = deps.isCode ?? insideGit;
+  const now = () => deps.now?.() ?? Date.now();
+  let running = false;
+
+  async function handOver(owner: string, room: Room, sample: DashboardAgentsSample, pane: Pane, rooms: NousProviderRoom[], pool: NousProviderRoom, taken: Set<string>): Promise<void> {
+    const since = sample.details[pane.id]?.since ?? null;
+    const record = await deps.record.get(pane.id);
+    const copilot = pane.mode !== "TERMINAL";
+    // A copilot's switched CLI that hits its new pool's limit is a new wait (a new `since`), handed on again.
+    const same = (copilot ? record?.value.since === since : handoverCovers(record?.value, pane.id, since)) ? record!.value : null;
+    if (same?.status === "HANDED_OVER" || (same?.status === "HANDING_OVER" && now() - Date.parse(same.at) < CLAIM_STALE_MS)) return;
+    const code = !copilot && isCode(pane.cwd);
+    const target = handoverTarget(rooms, code, copilot ? pane.terminalRuntimeId : null);
+    const at = new Date(now()).toISOString();
+    if (!target) {
+      if (same?.status === "NO_ROOM") return;
+      if (await deps.record.write(pane, { status: "NO_ROOM", since, at }, record?.version ?? 0)) {
+        await deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}" pane ${paneLabel(pane)} stopped on its ${pool.name} quota and no provider with room can take its `
+          + `${code ? "code " : ""}task now (${withRoomText(rooms)}). It waits for its reset; Space hands it over once a provider has room.`);
+      }
+      return;
+    }
+    if (!await deps.record.write(pane, { status: "HANDING_OVER", since, at }, record?.version ?? 0)) return;
+    let version = (record?.version ?? 0) + 1;
+    /** The quota pane closed first, its slot given to its successor in a room at its pane cap. */
+    let freed = false;
+    const fail = async (why: string) => {
+      await deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}" pane ${paneLabel(pane)} stopped on its ${pool.name} quota; Space could not hand its task to ${target.name}: ${why}. `
+        + (freed ? `It was closed to make room for its successor: reopen it with its history (space_execute {kind: "pane", operation: "reopen"}).` : "It stays open and waits for its reset."));
+    };
+    // The record is what lets the quota guard pass the close (wiring quotaWaits' handedOver).
+    const handed = async (status: QuotaHandoverRecord["status"], to?: string) => {
+      if (await deps.record.write(pane, { status, since, at: new Date(now()).toISOString(), ...(to ? { to } : {}) }, version)) version += 1;
+    };
+    if (copilot) {
+      // 2/12 Dino/Bob: the Mail Copilot sat 14 h at the Claude pool's limit with payment failures waiting; it keeps its pane and moves its CLI.
+      const back = record?.value.status === "HANDED_OVER" && record.value.to === pane.terminalRuntimeId ? record.value : null;
+      const from = back?.from ?? pane.terminalRuntimeId ?? undefined;
+      try { await deps.switchRuntime!(owner, pane, target.runtimeId); } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+      if (await deps.record.write(pane, { status: "HANDED_OVER", since, at: new Date(now()).toISOString(), to: target.runtimeId, from,
+        until: back?.until ?? sample.details[pane.id]?.resetsAt ?? null }, version)) version += 1;
+      return deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}": ${paneLabel(pane)} stopped on its ${pool.name} quota (no room now), so Space restarted its CLI on `
+        + `${target.name} (${target.runtimeId}); its run's kickoff follows at the new prompt.`);
+    }
+    // Pass `moved` so space_close_pane saves the pane's newest report and closes it past closeReadyGuard's `waiting`/`busy` hold (1/12: 7/7 handover closes refused without it).
+    const close = (moved: string) => deps.execute(owner, "space_close_pane", { room: room.id, panes: [pane.id], moved });
+    // Reuse a pane of the target's CLI at its prompt with no task (not one this pass already gave a task); else open one in the same room.
+    const idle = sample.data.find((entry) => !entry.isClosed && !taken.has(entry.id) && entry.mode === "TERMINAL" && entry.terminalRuntimeId === target.runtimeId
+      && sample.details[entry.id]?.status === "idle" && !sample.details[entry.id]?.reason
+      // Decision A (plan clipboard:CTVaL1V3kAFM): the send refuses the operator's pane inside their turn's grace, so the task goes to another or a new pane.
+      && !operatorWorkHold(entry.id, false, sample.details[entry.id]?.since ?? null, now()));
+    /** A new pane of the target's CLI in this room, or why there is none. */
+    const openFresh = async (): Promise<Pane | string> => {
+      const open = async () => {
+        const before = new Set((await deps.listPanes(room.id)).map((entry) => entry.id));
+        const opened = await deps.execute(owner, "space_open_panes", { room: room.id, panes: [{ type: target.type, count: 1 }] });
+        return { opened, to: opened.ok ? (await deps.listPanes(room.id)).find((entry) => !before.has(entry.id) && !entry.isClosed) ?? null : null };
+      };
+      let { opened, to: fresh } = await open();
+      // Cleo 14/11 (16 of 16 panes): the open was refused at the room's pane cap and Dana and Finn stayed open on Codex 0%; the quota pane's own slot takes its successor.
+      if (!opened.ok && /is capped at \d+ active panes/.test(opened.result)) {
+        await handed("HANDED_OVER");
+        const closed = await close(`handover to ${target.name} in ${room.name}`);
+        if (!closed.ok) {
+          await handed("HANDING_OVER");
+          return `the room is at its pane cap and ${paneLabel(pane)} could not close to make room: ${closed.result}`;
+        }
+        freed = true;
+        ({ opened, to: fresh } = await open());
+      }
+      return fresh ?? (opened.ok ? "the opened pane was not found" : opened.result);
+    };
+    const text = handoverText(pane, room.name, pool.name, target, await deps.reports(owner, pane).catch(() => ""), code);
+    // REV1128-017: ask the busy-pane guard before reusing, so a busy pane's model is not switched for a handover it then refuses.
+    const reuse = idle && !await deps.busy?.(owner, room.id, idle, text).catch(() => false) ? idle : null;
+    const handTo = async (to: Pane) => {
+      taken.add(to.id);
+      const model = target.modelId ? await deps.execute(owner, "space_set_pane_model", { room: room.id, pane: to.id, modelId: target.modelId, when: "after_turn" }) : null;
+      if (model && !model.ok) return model;
+      return deps.execute(owner, "space_send_to_pane", { room: room.id, panes: [to.id], text, when: "after_turn" });
+    };
+    let to = reuse ?? await openFresh();
+    if (typeof to === "string") return fail(to);
+    let sent = await handTo(to);
+    // Busy-pane guard (operator 28/11): a reused pane whose own task is unfinished refuses the handover, which then goes to a new pane.
+    if (!sent.ok && to === reuse && /Busy-pane guard/.test(sent.result)) {
+      to = await openFresh();
+      if (typeof to === "string") return fail(to);
+      sent = await handTo(to);
+    }
+    if (!sent.ok) return fail(sent.result);
+    await handed("HANDED_OVER", to.id);
+    const closed = freed ? { ok: true, result: "" } : await close(`${paneLabel(to)} (${to.id}) on ${target.name}`);
+    await deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}": ${paneLabel(pane)} stopped on its ${pool.name} quota (no room now), so Space handed its `
+      + `${code ? "code " : ""}task to ${paneLabel(to)} on ${target.name}${to === reuse ? "" : " (opened for it)"}`
+      + ", "
+      + (closed.ok ? `and closed ${paneLabel(pane)}${freed ? " first to make room (the room was at its pane cap)" : ""} (reopenable with its history).` : `and left ${paneLabel(pane)} open: ${closed.result}`));
+  }
+
+  /** Nous 2/12 (nous_msg:453d1250): a switched copilot at its prompt goes back to its first runtime once that pool has room, its reset passed and it runs no ahead of its week pace. */
+  async function switchBack(owner: string, room: Room, sample: DashboardAgentsSample, pane: Pane, rooms: NousProviderRoom[]): Promise<void> {
+    const detail = sample.details[pane.id];
+    if (detail?.status !== "idle" || detail.reason) return;
+    const record = await deps.record.get(pane.id);
+    const value = record?.value;
+    if (value?.status !== "HANDED_OVER" || !value.from || value.to !== pane.terminalRuntimeId || (value.until && Date.parse(value.until) > now())) return;
+    const home = rooms.find((entry) => entry.key === quotaPool(value.from));
+    if (!home || !hasRoom(home) || home.pace === "AHEAD") return;
+    const at = new Date(now()).toISOString();
+    try { await deps.switchRuntime!(owner, pane, value.from); } catch (error) {
+      // A refused switch is tried again in CLAIM_STALE_MS, not every minute.
+      await deps.record.write(pane, { ...value, until: new Date(now() + CLAIM_STALE_MS).toISOString() }, record!.version);
+      return deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}": ${paneLabel(pane)}'s ${home.name} quota has room again, but Space could not switch its CLI back to ${value.from}: `
+        + `${error instanceof Error ? error.message : String(error)}. It stays on ${pane.terminalRuntimeId}; Space tries again in 30 minutes.`);
+    }
+    await deps.record.write(pane, { status: "RETURNED", since: null, at, to: value.from }, record!.version);
+    await deps.notice(owner, `quota-handover:${pane.id}`, `Room "${room.name}": ${paneLabel(pane)}'s ${home.name} quota has room again, so Space restarted its CLI back on ${value.from}; its run's kickoff follows at the new prompt.`);
+  }
+
+  return {
+    /** One pass over every room of every owner whose Nous works on their behalf; a pass still running skips this one. */
+    async tick(): Promise<void> {
+      if (running) return;
+      running = true;
+      try {
+        const taken = new Set<string>();
+        for (const owner of await deps.owners()) {
+          const rooms = await deps.providerRooms(owner).catch(() => [] as NousProviderRoom[]);
+          for (const room of await deps.rooms(owner)) {
+            const sample = await deps.readActivity(room.id).catch(() => null);
+            // Plain CLI terminals hand their task over; a CLI copilot (Mail, Marketing, Design …; Nous 2/12) switches its own CLI and later back.
+            const copilot = (entry: Pane) => entry.mode !== "TERMINAL" && entry.mode !== "CHAT" && Boolean(entry.terminalRuntimeId && deps.switchRuntime);
+            for (const pane of sample?.data.filter((entry) => !entry.isClosed && (entry.mode === "TERMINAL" || copilot(entry))) ?? []) {
+              if (!waitsForQuota(sample!.details[pane.id])) { if (copilot(pane)) await switchBack(owner, room, sample!, pane, rooms).catch(() => undefined); continue; }
+              const key = quotaPool(pane.terminalRuntimeId, sample!.details[pane.id]?.modelId ?? pane.modelId);
+              const pool = rooms.find((entry) => entry.key === key);
+              // 22/11 (~25 panes at "resets in 64-70h"): a pane whose own reset is over an hour away is out until then, whatever its pool reads.
+              if (pool && (!hasRoom(pool) || longQuotaWait(sample!.details[pane.id]?.resetsAt, now()))) await handOver(owner, room, sample!, pane, rooms, pool, taken);
+            }
+          }
+        }
+      } finally { running = false; }
+    }
+  };
+}

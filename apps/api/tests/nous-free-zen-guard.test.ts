@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Pane, Room } from "@space/contracts";
+import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { freeZenPane, openCodeLimitStranded } from "../src/nous/free-zen-guard.js";
+import { isFreeZenModel } from "../src/opencode-free-model.js";
+import { findCliRuntimeDescriptor } from "../src/cli-runtime-descriptors.js";
+
+/** Operator 3/12 14:58 BKK (nous_msg:711db3e3): «never use big pickle»: Bruno/Bob, Cody, Dana, Emma ran goal pieces on opencode/big-pickle until "Free usage limit reached". */
+
+const owner = "user:operator";
+const ctx = { owner, turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
+const bruno = { id: "room:bruno001", name: "Bruno", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null } as unknown as Room;
+const pane = (id: string, paneName: string, runtime: string, modelId: string | null) =>
+  ({ id, roomId: bruno.id, paneName, title: paneName, mode: "TERMINAL", terminalRuntimeId: runtime, modelId, isClosed: false, createdAt: new Date(Date.now() - 3_600_000).toISOString() } as unknown as Pane);
+const bob = pane("pane:bob00001", "Bob", "cli:opencode", "opencode/big-pickle");
+const finn = pane("pane:finn0001", "Finn", "cli:opencode", "space-gateway-claude/claude-opus-5-5");
+const andy = pane("pane:andy0001", "Andy", "cli:claude", "claude-opus-5-5");
+
+function tools(panes: Pane[], overrides: Partial<NousToolDeps> = {}) {
+  const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
+  const deps: NousToolDeps = {
+    world: async () => "world", rooms: async () => [bruno], listPanes: async () => panes,
+    inspectPane: async () => ({ text: "", state: "IDLE", sessionId: "session:1", tasks: [] } as never),
+    roomTool,
+    plans: { list: async () => [], get: async () => null, update: vi.fn() as never },
+    tasks: { list: async () => [], add: vi.fn() as never, update: vi.fn() as never, rebind: vi.fn() as never },
+    clipboard: { list: async () => [], save: vi.fn() as never, complete: vi.fn() as never, remove: vi.fn(async () => {}) },
+    memory: null, notifications: { list: async () => [], resolve: async () => true }, releaseTrain: vi.fn(async () => ""), setNote: vi.fn(async () => {}),
+    ask: vi.fn() as never, withdraw: vi.fn(async () => false), allowances: async () => ({ promote: false, warm: false }), answerPrompt: vi.fn(async () => ({})),
+    paneNotices: {} as never, quotaWaits: async () => [],
+    ...overrides
+  };
+  return { tools: createNousTools(deps), roomTool };
+}
+
+describe("free Zen models (never big-pickle)", () => {
+  it("knows the free Zen models, and the OpenCode descriptor gives no pane big-pickle", () => {
+    for (const id of ["big-pickle", "opencode/big-pickle", "opencode/deepseek-v4-flash-free", "minimax-m3-free"]) expect(isFreeZenModel(id)).toBe(true);
+    for (const id of ["space-gateway-claude/claude-opus-5-5", "space-gateway-free/x-free", "opencode/claude-opus-5-5", "claude-opus-5-5", null, ""]) expect(isFreeZenModel(id)).toBe(false);
+    expect(freeZenPane(bob)).toBe(true);
+    expect(freeZenPane({ terminalRuntimeId: "cli:opencode", modelId: null })).toBe(true);
+    expect(freeZenPane(finn)).toBe(false);
+    expect(freeZenPane(andy)).toBe(false);
+    expect(findCliRuntimeDescriptor("cli:opencode")?.defaultModelId).toBeNull();
+  });
+
+  it("opens no OpenCode pane (space_open_panes and Space Control panes.open), and Claude Code or Antigravity panes as before", async () => {
+    const f = tools([]);
+    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 4 }, { type: "claude", count: 1 }] }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/OpenCode.*big-pickle.*type claude.*type gemini.*Nothing was opened/) });
+    expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 } } }] }, ctx))
+      .toMatchObject({ refused: true, result: expect.stringContaining("A new OpenCode pane starts") });
+    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "claude", count: 1 }, { type: "gemini", count: 1 }] }, ctx)).toMatchObject({ ok: true });
+  });
+
+  it("hands no work to an OpenCode pane on a free Zen model; the rest of the send goes, and its save request still goes", async () => {
+    const f = tools([bob, finn, andy]);
+    const goal = "Work on the operator's ACTIVE Nous goal nous_goal:401b115b: «improve SpaceApp»";
+    expect(await f.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Bob"], text: goal }, ctx))
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Not sent to Bob (OpenCode on opencode/big-pickle)") });
+    expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: [bob.id] }, text: goal }] }, ctx))
+      .toMatchObject({ refused: true, result: expect.stringContaining("free Zen") });
+    expect(f.roomTool).not.toHaveBeenCalled();
+    const mixed = await f.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Bob", "Finn", "Andy"], text: goal }, ctx);
+    expect(mixed.result).toContain("Not sent to Bob");
+    expect(JSON.stringify(f.roomTool.mock.calls)).not.toContain(bob.id);
+    expect(JSON.stringify(f.roomTool.mock.calls)).toContain(finn.id);
+  });
+
+  it("counts an OpenCode pane stopped on its provider limit as stranded: close with moved saves its newest report and closes it", async () => {
+    const failed = { status: "BLOCKED", source: "AUTO", at: "2026-12-03T07:40:00.000Z", summary: "Run failed 30 min ago: Free usage limit reached; switch its model or restart it." };
+    expect(openCodeLimitStranded(bob, null, failed)).toBe(true);
+    expect(openCodeLimitStranded(bob, { usageLimited: true }, null)).toBe(true);
+    expect(openCodeLimitStranded(bob, null, { summary: "Run failed 30 min ago: tool call failed; restart it." })).toBe(false);
+    expect(openCodeLimitStranded(andy, null, failed)).toBe(false);
+    const save = vi.fn(async () => ({ id: "memory:1" }));
+    const closeouts = { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
+      roomCloseouts: async () => [{ pane: bob, state: "waiting", since: failed.at, idleMinutes: 20, save: "save not asked", closable: false, skip: "busy" }] };
+    const f = tools([bob], { closeouts: closeouts as never, memory: { recall: async () => [], save } as never,
+      paneLastReport: async () => failed as never, paneLastWorkReport: async () => ({ status: "PROGRESS", at: failed.at, summary: "Goal piece half done" }) as never });
+    // Without moved the busy hold stays; with it the pane closes on its saved newest report.
+    expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"] }, ctx)).toMatchObject({ refused: true });
+    expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"], moved: "Andy (pane:andy0001) on Claude Opus 5.5" }, ctx)).toMatchObject({ ok: true });
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Goal piece half done") }), expect.any(String));
+    expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: [bob.id] }, expect.anything());
+  });
+});
