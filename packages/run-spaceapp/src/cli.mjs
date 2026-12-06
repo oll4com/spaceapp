@@ -694,12 +694,24 @@ export async function run(argv, {
 
 async function installCommand(args, options) {
   const funnel = { report: null, stage: "resources", ended: false };
+  // Ctrl+C or a kill during the install still reports the stage it stopped at, then exits as the signal would.
+  const onSignal = (signal) => {
+    const report = funnel.ended ? null : funnel.report;
+    funnel.ended = true;
+    void Promise.resolve(report?.("install_failed", { stage: funnel.stage }))
+      .finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
     return await installSteps(args, options, funnel);
   } catch (error) {
     // A throw outside the steps' own handling (Docker path, resources, storage plan, doctor) still ends a started install.
     if (!funnel.ended) await funnel.report?.("install_failed", { stage: funnel.stage });
     throw error;
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
 }
 
@@ -787,7 +799,8 @@ async function installSteps(args, {
   });
   funnel.report = reportFunnel;
   // Awaited so install_started always reaches spaceapp.dev before a failure or completion of the same install.
-  await reportFunnel?.("install_started");
+  // A Docker-group re-entry continues the parent's install, which already sent install_started.
+  if (result.config.installId !== reentryInstallId(env)) await reportFunnel?.("install_started");
   const failInstall = async (code) => {
     if (code !== 0 && !funnel.ended) {
       funnel.ended = true;
