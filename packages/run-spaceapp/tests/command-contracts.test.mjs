@@ -163,6 +163,8 @@ test("help and version aliases expose the complete stable command surface", asyn
     assert.match(stdout.value(), /\[--access isolated\|host-root\]/);
     assert.match(stdout.value(), /\[--with-companions\]/);
     assert.match(stdout.value(), /spaceapp <command>\s+Optional global launcher/);
+    // Autohand was removed by operator order 2026-12-05.
+    assert.doesNotMatch(stdout.value(), /autohand/i);
   }
 
   for (const alias of ["--version", "-v"]) {
@@ -287,9 +289,10 @@ test("workspace and credential list contracts persist only the requested local s
     ...options,
     stdout: credentials.stream
   }), 0);
-  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "autohand", "cursor", "copilot"]) {
+  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "cursor", "copilot"]) {
     assert.match(credentials.value(), new RegExp(`"${provider}"`));
   }
+  assert.doesNotMatch(credentials.value(), /autohand/i);
 });
 
 test("update and rollback persist version state only after both Docker operations succeed", async () => {
