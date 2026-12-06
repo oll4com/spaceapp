@@ -48,7 +48,7 @@ outside this registry. Full cross-service configuration coverage remains open.
 Expo previews), `video` (video clipping, captions, and editing studio),
 `security-copilot` (host inventory, vulnerability triage, and patch remediation),
 `monitoring-copilot` (collector alerts, probes, and fleet diagnostics),
-`mail-campaigns` (bulk mail templates, lists, and approved campaigns),
+`mail-campaigns` (bulk mail templates, lists, and approved campaigns; the Campaigns tab is inside the Mail Copilot pane and requires `mail-copilot` to open in the web app),
 `channels` (Slack and Teams), `telegram`, `waitlist` and
 `desktop-updates` (desktop client release and update routes). Use `all`, `none`
 or a comma-separated list. Without it, a public install
