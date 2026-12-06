@@ -130,6 +130,7 @@ export function FileManagerToolbar({
           ref={inputRef}
           className="fm-path-input"
           type="text"
+          aria-label={t("Path")}
           value={pathInput}
           onChange={(e) => setPathInput(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -188,6 +189,7 @@ export function FileManagerToolbar({
           <input
             className="fm-search-input"
             type="text"
+            aria-label={t("Filter files")}
             placeholder={t("Filter files...")}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}

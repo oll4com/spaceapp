@@ -49,6 +49,7 @@ export function CreateModal({ type, currentPath, onClose, onSubmit }: CreateModa
           <input
             autoFocus
             className="fm-path-input"
+            aria-label={t("Name")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -111,6 +112,7 @@ export function RenameModal({ entry, onClose, onSubmit }: RenameModalProps) {
           <input
             autoFocus
             className="fm-path-input"
+            aria-label={t("New name")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={handleKeyDown}
