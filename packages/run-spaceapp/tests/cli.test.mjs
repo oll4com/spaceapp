@@ -132,6 +132,8 @@ function ttyStdin(...answers) {
 
 const FRESH_APPROVALS = ["", "", "", "", "", "y"];
 const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "", "y", ""];
+// Stops a test from reaching the live install-ping endpoint (2026-12-01 leaks), whatever its telemetry answer.
+const offlineRequest = async (url) => { throw new Error(`offline test: no request to ${url}`); };
 
 const eightGigabyteClassLinuxGuest = Object.freeze({
   cpuCount: 4,
@@ -1499,6 +1501,7 @@ test("macOS authorization failure stops the install before SpaceApp image pulls"
     arch: "x64",
     stdout: stdout.stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin("", "", "", "", "", "y", "yes"),
     inspectResources: async () => eightGigabyteClassLinuxGuest,
     prepareDockerPath: async () => null,
@@ -1543,6 +1546,7 @@ test("install does not misreport a failed Docker group re-entry as a pre-downloa
     platform: "linux",
     stdout: capture().stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin(...FRESH_APPROVALS),
     inspectResources: async () => eightGigabyteClassLinuxGuest,
     ensureDocker: async () => {
@@ -1568,6 +1572,7 @@ test("install stops before image pulls below the 2 GB class", async () => {
     platform: "linux",
     stdout: stdout.stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin(...FRESH_APPROVALS),
     inspectResources: async () => ({
       cpuCount: 4,
