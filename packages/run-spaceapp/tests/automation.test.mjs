@@ -72,6 +72,15 @@ test('a failed first install with telemetry on reports the step it stopped at', 
   assert.notEqual(await run(['install','--non-interactive','--answers',JSON.stringify({confirm:true,profile:'light',access:'isolated',companions:false,telemetry:true,open:false})],f.options),0);
   assert.deepEqual(f.pings.map(p=>[p.event,p.stage]),[['install_started',undefined],['install_failed','pull']]);
 });
+test('install_started reaches spaceapp.dev first, and a throw before the pull still ends the started install', async(t)=>{
+  const f=await fixture(t); delete f.options.env.SPACEAPP_TELEMETRY;
+  const request=f.options.request;
+  // A slow install_started must still be recorded before the failure (it was fire-and-forget).
+  f.options.request=async(url,init)=>{ if(url.includes('install-ping')&&JSON.parse(init.body).event==='install_started') await new Promise(r=>setTimeout(r,20)); return request(url,init); };
+  f.options.ensureDocker=async()=>{ throw new Error('docker probe crashed'); };
+  await assert.rejects(run(['install','--non-interactive','--answers',JSON.stringify({confirm:true,profile:'light',access:'isolated',companions:false,telemetry:true,open:false})],f.options),/docker probe crashed/);
+  assert.deepEqual(f.pings.map(p=>[p.event,p.stage]),[['install_started',undefined],['install_failed','docker']]);
+});
 test('an explicit SPACEAPP_TELEMETRY at install is stored, so later updates keep the first_answer choice', async(t)=>{
   const answers=(telemetry)=>['install','--non-interactive','--answers',JSON.stringify({confirm:true,profile:'light',access:'isolated',companions:false,telemetry,open:false})];
   const stored=async(f)=>({config:JSON.parse(await readFile(join(f.root,'config.json'),'utf8')).telemetry,env:(await readFile(join(f.root,'runtime.env'),'utf8')).match(/^SPACEAPP_TELEMETRY=(.*)$/m)?.[1]});
