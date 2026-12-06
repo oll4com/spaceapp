@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { X, Lock, Check } from "../ui-theme/app-icons.js";
 import { api } from "../../api.js";
 import type { FileItem } from "@space/contracts";
@@ -15,6 +15,7 @@ export interface FilePermissionsModalProps {
 export function FilePermissionsModal({ entry, onClose, onSuccess }: FilePermissionsModalProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const titleId = useId();
   // Parse initial mode bits (e.g. 0755)
   const initialOctal = entry.octalPermissions.slice(-3);
   const initialMode = parseInt(initialOctal, 8);
@@ -75,13 +76,13 @@ export function FilePermissionsModal({ entry, onClose, onSuccess }: FilePermissi
 
   return (
     <div className="fm-modal-backdrop" onClick={onClose}>
-      <div className="fm-modal-card" style={{ maxWidth: "460px" }} onClick={(e) => e.stopPropagation()}>
+      <div className="fm-modal-card" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: "460px" }} onClick={(e) => e.stopPropagation()}>
         <div className="fm-modal-header">
           <div className="fm-modal-title">
             <Lock size={16} color="var(--modern-warning)" />
-            <span>{t("File Permissions (chmod)")}</span>
+            <span id={titleId}>{t("File Permissions (chmod)")}</span>
           </div>
-          <button className="fm-action-btn" onClick={onClose}>
+          <button type="button" className="fm-action-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
