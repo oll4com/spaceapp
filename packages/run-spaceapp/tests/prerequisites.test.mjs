@@ -759,6 +759,15 @@ test("Linux Docker group re-entry keeps an approved unattended install unattende
     `'--no-open' '--with-companions' '--ref' 'hn' '--local-images' '--log-file' '/tmp/it'\\''s.log' '--json' '--non-interactive' '--answers' '${JSON.stringify(answers)}'`
   ));
   assert.doesNotMatch(await reentry(null), /--local-images|--log-file|--ref|--json|--with-companions/);
+  // An interactive run forwards its approved plan and install id; an unattended run's own answers win.
+  const installId = "0b7f6c1e-3d4a-4b5c-8d9e-0f1a2b3c4d5e";
+  const preset = { profile: "small", access: "isolated", companions: false, telemetry: true, open: false, confirm: true };
+  const interactive = await reentry(null, { presetAnswers: preset, installId });
+  assert.match(interactive, new RegExp(`'SPACEAPP_REENTRY_INSTALL_ID=${installId}'`));
+  assert.ok(interactive.endsWith(`'--no-open' '--answers' '${JSON.stringify(preset)}'`));
+  assert.ok((await reentry({ nonInteractive: true, answers }, { presetAnswers: preset })).endsWith(
+    `'--non-interactive' '--answers' '${JSON.stringify(answers)}'`));
+  await assert.rejects(reentry(null, { installId: "x; rm -rf ~" }), /Invalid install id/);
 });
 
 test("Linux starts an installed inactive Docker Engine, grants group access, and continues in one command", async () => {

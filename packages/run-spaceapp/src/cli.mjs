@@ -54,8 +54,15 @@ import { captureProbe, inspectStoragePlan, storageChecks } from "./storage.mjs";
 import {
   ensureDockerAvailable,
   prepareDockerCliPath,
+  UUID_PATTERN,
   windowsPowerShellArgs
 } from "./prerequisites.mjs";
+
+/** The install id a Linux docker-group re-entry inherits from its parent run, so both halves report one install. */
+function reentryInstallId(env) {
+  const id = env?.SPACEAPP_PREREQUISITES_BOOTSTRAPPED === "1" ? String(env.SPACEAPP_REENTRY_INSTALL_ID ?? "") : "";
+  return UUID_PATTERN.test(id) ? id : undefined;
+}
 import {
   HOST_ROOT_RUNTIME_COMPATIBLE,
   PACKAGE_VERSION,
@@ -770,7 +777,7 @@ async function installSteps(args, {
   // The stored choice also drives the app's first_answer event after later updates, so an explicit
   // SPACEAPP_TELEMETRY at install time is stored like the answer it overrides (as for the install ping).
   if (!existingConfig && isInstallPingAllowed({ consent: telemetryEnabled, env })) {
-    result.config = { ...result.config, telemetry: true, installId: installId ?? randomUUID() };
+    result.config = { ...result.config, telemetry: true, installId: installId ?? reentryInstallId(env) ?? randomUUID() };
   }
   // The funnel reports the step a fresh install with telemetry on stopped at; an install that never
   // reports completed or failed (interrupted, or an error outside these steps) stays "started".
@@ -836,7 +843,12 @@ async function installSteps(args, {
     execute,
     installArgs: {
       root, requestedProfile, requestedAccessMode, noOpen, autoConfirm: true, companionsEnabled, ref,
-      localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json
+      localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json,
+      installId: reportFunnel ? result.config.installId : null,
+      presetAnswers: existingConfig ? null : {
+        profile: requestedProfile, access: accessMode, companions: Boolean(companionsEnabled),
+        telemetry: Boolean(telemetryEnabled), open: !noOpen, confirm: true
+      }
     }
   });
   if (prerequisiteResult.reexecuted) {
@@ -1195,7 +1207,7 @@ async function planInteractiveSetup({
     );
     const telemetryChoice = await promptYesNo(stdin, stdout, "Enable anonymous usage telemetry?", { defaultYes: false, answerKey: "telemetry" });
     // Created at consent so a Windows continuation after the Docker install keeps the same install id.
-    const installId = telemetryChoice ? randomUUID() : undefined;
+    const installId = telemetryChoice ? reentryInstallId(env) ?? randomUUID() : undefined;
     let dockerChoice = true;
     if (platform === "win32") {
       const dockerProbe = await detectDockerAvailable({ execute });
