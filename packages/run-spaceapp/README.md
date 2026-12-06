@@ -15,8 +15,7 @@ separately:
 npm install -g run-spaceapp
 ```
 
-The smallest profile requires Node.js 20.11 or newer, 4 CPUs, 8 GB-class RAM
-(7 GiB usable), and 6.5 GiB free for a fresh installation. Keep `@latest` in the command so npm resolves the current release instead
+The smallest profile (`light`, for 2 GB-class machines) requires Node.js 20.11 or newer, 4 CPUs, 1.7 GiB usable RAM, and 8 GiB free for a fresh installation (`small` uses 7 GiB usable RAM and 6.5 GiB free). Keep `@latest` in the command so npm resolves the current release instead
 of matching an existing local launcher. If Docker is missing, the universal
 install command automatically installs it from official Docker sources on
 Windows, macOS, Ubuntu, Debian, Fedora, RHEL, and CentOS, or with native
