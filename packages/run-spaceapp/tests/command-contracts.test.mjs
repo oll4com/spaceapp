@@ -375,6 +375,7 @@ test("invalid and cancelled command paths fail closed with actionable usage", as
     [["credentials", "set", "gemini", "argv-secret"], /read from stdin/],
     [["provider", "install", "unknown"], /provider/i],
     [["owner", "unknown"], /owner <reset-password\|rotate-setup-token>/],
+    [["reinstall", "--profile", "large"], /Usage: npx --yes run-spaceapp@latest reinstall/],
     [["update", "0.1.6", "extra"], /Usage: npx --yes run-spaceapp@latest update/],
     [["uninstall", "--unknown"], /Usage: npx --yes run-spaceapp@latest uninstall/]
   ];

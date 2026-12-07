@@ -480,8 +480,8 @@ export async function run(argv, {
     return repairRuntime({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, dryRun });
   }
   if (command === "reinstall") {
-    const keepData = !args.includes("--purge-data");
-    return reinstallCommand({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep, keepData });
+    assertNoArgs(args, "reinstall");
+    return reinstallCommand({ root, config, platform, stdin, stdout, stderr, execute: runtimeExecute, request, sleep });
   }
   if (command === "factory-reset") {
     assertNoArgs(args, "factory-reset");
@@ -2836,7 +2836,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   init                              Create a local SpaceApp installation
   install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]
                                     Install prerequisites, initialize, and start
-  reinstall [--keep-data] [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open]
+  reinstall
                                     Clean reinstallation preserving data and credentials
   repair [--dry-run]                Verify and repair configuration and runtime files
   up | down | status | logs         Manage the Docker application
