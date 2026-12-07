@@ -139,16 +139,20 @@ export function vaultFieldScript(role: Role, action: FieldAction, expectLength =
     el = ((action === "check" || action === "clear") && matches.includes(active) ? active : null) || matches.find((candidate) => !candidate.value) || matches[0] || null;
   }
   // Card fields: the autocomplete token payment forms and frames (Stripe, Adyen, Braintree, Checkout.com) set, else the box's name.
-  const card = (token, pattern, not) => pick('input[autocomplete~="' + token + '"]')[0] || pick('input:not([type]),input[type="text"],input[type="tel"],input[type="number"],input[type="password"]')
-    .find((candidate) => named(candidate, pattern) && !(not && named(candidate, not))) || null;
+  const card = (token, pattern, not) => { const boxes = pick('input:not([type]),input[type="text"],input[type="tel"],input[type="number"],input[type="password"]');
+    // Else its label, placeholder or aria name: a payment frame's React inputs carry no telling name or id (AWS billing step 3, 5/12);
+    // a "MM/YY" hint is no month or year box.
+    const told = (candidate) => described(candidate).replace(/\\bmm\\s*\\/\\s*y{2,4}\\b/gi, " ");
+    return pick('input[autocomplete~="' + token + '"]')[0] || boxes.find((candidate) => named(candidate, pattern) && !(not && named(candidate, not)))
+      || boxes.find((candidate) => pattern.test(described(candidate)) && !(not && not.test(told(candidate)))) || null; };
   // An expiry in native <select> boxes (Azure sign-up step 3, FIELD_NOT_FOUND 18/11): its token, else its label or placeholder option.
   const cardSelect = (token, pattern) => pick('select[autocomplete~="' + token + '"]')[0]
     || pick("select").find((candidate) => { const text = described(candidate) + " " + (candidate.options[0]?.text || ""); return pattern.test(text) && !/birth|\\bdob\\b/i.test(text); }) || null;
   if (role === "CARD_NUMBER") el = card("cc-number", /card.?(number|num\\b|no\\b)|cc.?(number|num\\b)/i);
-  else if (role === "CARD_EXPIRY") el = card("cc-exp", /expir|exp.?date|cc.?exp/i, /month|year|\\bmm\\b|\\byy/i);
+  else if (role === "CARD_EXPIRY") el = card("cc-exp", /expir|exp.?date|cc.?exp|\\bmm\\s*\\/\\s*yy/i, /month|year|\\bmm\\b|\\byy/i);
   else if (role === "CARD_EXPIRY_MONTH") el = card("cc-exp-month", /exp.*(month|\\bmm\\b)/i) || cardSelect("cc-exp-month", /month|\\bmm\\b/i);
   else if (role === "CARD_EXPIRY_YEAR") el = card("cc-exp-year", /exp.*(year|\\byy)/i) || cardSelect("cc-exp-year", /year|\\byy/i);
-  else if (role === "CARD_CVC") el = card("cc-csc", /cvc|cvv|csc|security.?code|card.?code/i);
+  else if (role === "CARD_CVC") el = card("cc-csc", /cvc|cvv|csc|security.?code|card.?code|verification.?(number|value)/i);
   else if (role === "CARDHOLDER_NAME") el = card("cc-name", /card.?holder|holder.?name|name.?on.?card|cc.?name/i);
   if (!el) return { found: false };
   const isSelect = el.tagName === "SELECT";
@@ -211,7 +215,7 @@ export async function readVaultTarget(page: SealedFillPage): Promise<VaultHostTa
   return { eligible: true, reason: null, targetId: page.targetId, frameId: frame.id, origin, document: typeof frame.loaderId === "string" ? frame.loaderId.slice(0, 128) : null, freshDocument: true, generatePolicy: true, cards: true, otpQr: true };
 }
 
-interface FrameNode { frame: { id: string; url?: string }; childFrames?: FrameNode[] }
+interface FrameNode { frame: { id: string; url?: string; securityOrigin?: string }; childFrames?: FrameNode[] }
 export interface VaultFrame { sessionId: string; frameId: string; url: string }
 /**
  * Every frame of the page, top frame first: its own, and each cross-site one (an OOPIF: Stripe's js.stripe.com, Adyen,
@@ -224,7 +228,9 @@ export async function vaultPageFrames(cdp: SealedFillCdp, sessionId: string, att
     .filter((target) => target.type === "iframe");
   const frames: VaultFrame[] = [];
   const visit = async (node: FrameNode, session: string): Promise<void> => {
-    frames.push({ sessionId: session, frameId: node.frame.id, url: node.frame.url ?? "" });
+    // An about:blank or srcdoc frame a payment script writes its form into has its creator's origin; a sandboxed one has none ("null").
+    const url = node.frame.url ?? "";
+    frames.push({ sessionId: session, frameId: node.frame.id, url: url.startsWith("about:") && node.frame.securityOrigin ? node.frame.securityOrigin : url });
     for (const child of node.childFrames ?? []) if (!remote.some((target) => target.targetId === child.frame.id)) await visit(child, session);
     for (const target of remote.filter((target) => target.parentFrameId === node.frame.id)) {
       const child = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId: target.targetId, flatten: true }).catch(() => null);

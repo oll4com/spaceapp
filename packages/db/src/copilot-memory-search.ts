@@ -70,11 +70,13 @@ export async function searchCopilotMemories(client: PgClientLike, owner: string,
 /** R12-5: the memories worth checking before a copilot raises a review or a question (websearch syntax: any of the words). */
 export const COPILOT_NEVER_QUERY = "never or no or not or don't or ποτέ or ποτε or όχι or οχι or μην or δεν or καμία or καμια or κανένα or κανενα or κανείς or κανεις or ουδέποτε or ουδεποτε";
 // Nous 1/11 (flmem:Gs0w0eSD8Cuy "no reply yet" refused Cleo/Dana's Upwork review): a status ("yet", "so far", "received") is no rule.
-const NEVER_RAISE = /\b(?:never|no|not|don'?t|do not)\s+(?:(?:a|an|any|send|write|raise|ask|make)\s+){0,2}(?:reply|replies|draft|drafts|review|reviews|question|questions|notification|notifications|thank-you|card|cards)\b(?!\s+(?:yet|so\s+far|received)\b)/iu;
+const NEVER_RAISE = /\b(?:never|no|not|don'?t|do not)\s+(?:(?:a|an|any|send|write|raise|ask|make|for)\s+){0,2}(?:reply|replies|draft|drafts|review|reviews|question|questions|notification|notifications|thank-you|card|cards)\b(?!\s+(?:yet|so\s+far|received)\b)/iu;
 /** R13-5: Greek negations and acts, read case- and accent-folded («Καμία απάντηση», «μην ρωτάς», «δεν θέλω ειδοποίηση»). */
 // 30/11 (mailmem:hmD40AGHt6IY refused the GARVEE reply): «όσα δεν θέλουν/χρειάζονται απάντηση», «δεν αφορά απαντήσεις» describe mail, they ban nothing;
 // 3/12 (mailmem:OHw49_5nTfJw refused the Pharos reply): so does the singular «ό,τι δεν θέλει απάντηση» («δεν θέλω ειδοποίηση» still bans).
-const GREEK_RAISE = /(?:^|[^\p{L}])(?:ποτε|οχι|μην|δεν|καμια|κανενα|κανεις|ουδεποτε)\s+(?!(?:θελει|θελουν|χρειαζ|απαιτ|αφορ)\p{L}*)(?:\p{L}+\s+){0,2}?(?:απαντ|προχειρ|ελεγχ|ερωτ|ρωτ|ειδοποι)/u;
+const greekBan = (acts: string) => new RegExp(`(?:^|[^\\p{L}])(?:ποτε|οχι|μην|δεν|καμια|κανενα|κανεις|ουδεποτε)\\s+(?!(?:θελει|θελουν|χρειαζ|απαιτ|αφορ)\\p{L}*)(?:\\p{L}+\\s+){0,2}?(?:${acts})`, "u");
+const GREEK_RAISE = greekBan("απαντ|προχειρ|ελεγχ|ειδοποι");
+const GREEK_ASK = greekBan("ερωτ|ρωτ");
 const BAN_WORDS = new Set(("never not don reply replies draft drafts review reviews request requests question questions notification notifications raise ask card cards send write "
   + "ποτε οχι μην δεν καμια κανενα κανεις ουδεποτε απαντηση απαντας απαντα προχειρο ελεγχος ερωτηση ρωτας ειδοποιηση και για που την τον της του στο στη απο αυτο").split(" "));
 /** R16-10 (29/10 19:33 BKK: «ζητά» and «τις» alone matched): Greek and English function words never count as shared words (folded). */
@@ -98,9 +100,13 @@ function namedScope(text: string): { ids: Set<string>; addresses: Set<string> } 
   }
   return { ids, addresses: new Set((text.match(/(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((address) => address.toLowerCase())) };
 }
-/** Step 3 (jobmem:S60Ur8lh8uZK "never ask the operator for … grades or GPA"): "never ask" forbids a question whatever it asks about. */
+/**
+ * Step 3 (jobmem:S60Ur8lh8uZK "never ask the operator for … grades or GPA"): "never ask" forbids a question whatever it asks about.
+ * 7/12 (mktmem:mpdL8xch379j "Slot questions: never ask …" refused LinkedIn review mktpost:6e2-uA0OpsAm): it never forbids a review.
+ */
 const NEVER_ASK = /\b(?:never|don'?t|do not)\s+ask\b/iu;
-const forbids = (text: string) => NEVER_RAISE.test(text) || NEVER_ASK.test(text) || GREEK_RAISE.test(fold(text));
+const forbids = (text: string, review: boolean) => NEVER_RAISE.test(text) || GREEK_RAISE.test(fold(text))
+  || (!review && (NEVER_ASK.test(text) || GREEK_ASK.test(fold(text))));
 /** The item's words with their usual variants (QUESTION_VARIANTS), so "GPA" meets a memory about grades. */
 const withVariants = (words: Set<string>) => new Set([...words].flatMap((word) => [word, ...(QUESTION_VARIANTS[word] ?? [])]));
 /** Step 3: how many of a copilot question's own words a text holds (a variant counts for its word), and their share of the question's words. */
@@ -176,7 +182,7 @@ const REVIEW_EDIT_DRAFT = ". Copilot draft:\n";
 export const reviewEditMemoryText = (change: string, draft: string, version: string) => `${change}${REVIEW_EDIT_DRAFT}${draft}\n\nOperator's version:\n${version}`;
 export const isReviewEditMemory = (text: string) => text.includes(REVIEW_EDIT_DRAFT);
 
-type RuleMemory = { id: string; kind?: string; key?: string | null; text: string; updatedAt?: string };
+type RuleMemory = { id: string; kind?: string; key?: string | null; channel?: string | null; text: string; updatedAt?: string };
 const memoryText = (memory: RuleMemory) => `${memory.key ?? ""} ${memory.text}`;
 const ruleKind = (memory: RuleMemory) => (memory.kind === undefined || RULE_MEMORY_KINDS.has(memory.kind)) && !isReviewEditMemory(memory.text);
 const itemScope = (item: string, about: readonly string[]) => namedScope(`${about.join(" ")} ${item}`);
@@ -191,6 +197,22 @@ function appliesTo(item: string, about: readonly string[]): (memory: RuleMemory)
   const own = itemScope(item, about);
   const threads = gmailIds(`${about.join(" ")} ${item}`);
   return (memory) => ruleKind(memory) && !scopedElsewhere(memoryText(memory), own) && !elsewhere(gmailIds(memoryText(memory)), threads);
+}
+
+/**
+ * 7/12 (operator lifted the 14/11 LinkedIn stop, mktmem:ByOIv58T3qhg; the stop mktmem:rIrKx54SJX6y still refused): a newer memory saying a
+ * rule was lifted, cancelled or revoked supersedes an older ban it names by id or key, or whose key words (else two of its words) it
+ * holds on the same channel. Read folded; the 'simple' text search needs both Greek spellings.
+ */
+const LIFT_QUERY = "lifted or lift or lifts or cancelled or canceled or revoked or withdrawn or superseded or άρση or αρση or ακυρώθηκε or ακυρωθηκε or ακύρωσε or ακυρωσε";
+const LIFT = /(?<![\p{L}])(?:lift(?:ed|s)?|cancel+(?:ed|s)?|revoked|withdrawn|superseded|αρση|ακυρ\p{L}*)(?![\p{L}])/u;
+function lifts(lift: RuleMemory, ban: RuleMemory): boolean {
+  if (lift.id === ban.id || !lift.updatedAt || !ban.updatedAt || lift.updatedAt < ban.updatedAt || !LIFT.test(fold(memoryText(lift)))) return false;
+  if (lift.text.includes(ban.id) || (ban.key && lift.key === ban.key)) return true;
+  if (ban.channel && lift.channel && ban.channel !== lift.channel) return false;
+  const words = contentWords(memoryText(lift));
+  const keyWords = [...contentWords(ban.key ?? "")];
+  return keyWords.length ? keyWords.every((word) => words.has(word)) : [...contentWords(memoryText(ban))].filter((word) => words.has(word)).length >= 2;
 }
 
 /**
@@ -211,13 +233,17 @@ export async function reviewRequiringMemories<T extends RuleMemory>(list: (query
  * `about` holds the item's own ids and addresses (its id, the mail account and correspondent). Only a rule kind (`RULE_MEMORY_KINDS`) may
  * forbid: a FACT, CLIENT or other record says what happened, never what to do. For a `review`, a memory never forbids what it itself, or a
  * rule memory updated since, requires a review for (`requiresReview`, Arize 13/11); a question stays forbidden. A rule about claimed attachments
- * (`ATTACHMENT_RULE`) forbids only a `draft` (else the item's text) that claims an attachment and carries no file (15/11).
+ * (`ATTACHMENT_RULE`) forbids only a `draft` (else the item's text) that claims an attachment and carries no file (15/11). A ban a newer
+ * memory lifts (`lifts`, 7/12) forbids nothing; "never ask" forbids only a question.
  */
 export async function forbiddingMemory<T extends RuleMemory>(list: (query: string) => Promise<T[]>,
   item: string, scoped: (memory: T) => boolean = () => false, about: readonly string[] = [], review = false, draft?: ForbiddingDraft): Promise<T | null> {
   const words = withVariants(contentWords(item));
   const applies = appliesTo(item, about);
-  const bans = (await list(COPILOT_NEVER_QUERY)).filter((memory) => applies(memory) && forbids(memoryText(memory))
+  const own = itemScope(item, about);
+  const found = await list(COPILOT_NEVER_QUERY);
+  const liftMemories = [...found, ...await list(LIFT_QUERY)].filter((memory) => !scopedElsewhere(memoryText(memory), own));
+  const bans = found.filter((memory) => applies(memory) && forbids(memoryText(memory), review) && !liftMemories.some((lift) => lifts(lift, memory))
     && (!ATTACHMENT_RULE.test(fold(memoryText(memory))) || claimsMissingAttachment(item, draft))
     && [...contentWords(memoryText(memory))].filter((word) => words.has(word)).length >= (scoped(memory) ? 1 : 2));
   if (!review || !bans.length) return bans[0] ?? null;

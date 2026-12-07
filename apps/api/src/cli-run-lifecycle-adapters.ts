@@ -17,7 +17,6 @@ const completionStrategyByRuntimeKey: Record<CliRuntimeKey, CliRunCompletionStra
   opencode: "OPENCODE_NATIVE_STATUS",
   claude: "UNAVAILABLE_FAIL_CLOSED",
   gemini: "UNAVAILABLE_FAIL_CLOSED",
-  autohand: "UNAVAILABLE_FAIL_CLOSED",
   qwen: "UNAVAILABLE_FAIL_CLOSED",
   kimi: "UNAVAILABLE_FAIL_CLOSED",
   grok: "UNAVAILABLE_FAIL_CLOSED",

@@ -410,7 +410,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     const by = (priority: string) => findings.filter((finding) => finding.priority === priority).length;
     return {
       openFindings: { P0: by("P0"), P1: by("P1"), P2: by("P2"), P3: by("P3") }, top: findings.slice(0, 8).map(findingView),
-      hosts: { total: hosts.length, active: hosts.filter((host) => host.status === "ACTIVE").length, inventoried: hosts.filter((host) => host.inventoryAt).length,
+      hosts: { total: hosts.length, active: hosts.filter((host) => host.status === "ACTIVE").length, inventoried: hosts.filter((host) => host.status === "ACTIVE" && host.inventoryAt).length,
         rebootRequired: hosts.filter((host) => host.inventory?.rebootRequired).map((host) => host.label) },
       recentActions: actions.map((action) => ({ id: action.id, kind: action.kind, summary: action.summary, gate: action.gate, status: action.status, startedAt: action.startedAt })),
       feeds: options.feeds?.state() ?? {}
@@ -829,10 +829,14 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
         newFindings += fresh.length;
         await announce(owner, fresh);
         const day = iso().slice(0, 10);
-        if (lastDigest.get(owner) !== day) {
+        // With every Security pane closed the digest goes on the newest closed one (events need a pane), so it never goes stale (audit 2026-12-06 §3).
+        const open = panes.filter((entry) => entry.owner === owner).map((entry) => entry.pane);
+        const digestPanes = open.length ? open : everyPane.filter((entry) => entry.owner === owner).map((entry) => entry.pane)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 1);
+        if (lastDigest.get(owner) !== day && digestPanes.length) {
           lastDigest.set(owner, day);
           const digest = await summary(owner);
-          for (const { pane } of panes.filter((entry) => entry.owner === owner)) {
+          for (const pane of digestPanes) {
             await record(owner, pane, { type: "DIGEST", message: `Open findings: ${digest.openFindings.P0} P0, ${digest.openFindings.P1} P1, ${digest.openFindings.P2} P2, ${digest.openFindings.P3} P3; ${digest.hosts.inventoried}/${digest.hosts.active} active hosts inventoried${digest.hosts.rebootRequired.length ? `; reboot pending on ${digest.hosts.rebootRequired.join(", ")}` : ""}${intel.webScanWarning ? `; web scan: ${intel.webScanWarning}` : ""}`,
               payload: { openFindings: digest.openFindings } });
           }

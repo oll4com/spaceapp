@@ -126,8 +126,9 @@ describe("Space provider route 3 on a real gateway (plan clipboard:52W5YTibb65k 
     expect(response.headers.get("x-space-model")).toBe("opencode-claude:claude-opus-5-5");
     // The first request finds the pool spent upstream: full samples never refuse on their own, so each Max account is asked once and
     // answers its usage limit. The route passes Anthropic's own error type on, which the pool reads as a provider throttle (not quota).
+    // Since brief 3 the Claude route forwards the accounts' reset as retry-after, so the throttle names when it ends.
     expect(JSON.parse(response.headers.get("x-space-fallback") ?? "null")).toEqual([
-      { route: "CLAUDE", model: "claude:claude-opus-5-5", kind: "throttle", scope: "provider_rate", code: "rate_limit_error", resets_at: null }]);
+      { route: "CLAUDE", model: "claude:claude-opus-5-5", kind: "throttle", scope: "provider_rate", code: "rate_limit_error", resets_at: expect.any(String) }]);
     expect(gateway.upstream.filter((call) => call.provider === "CLAUDE" && call.path === "/v1/messages").map((call) => call.credential))
       .toEqual(["token-claude-a", "token-claude-b", "api-key"]);
     // From then on the Max accounts are marked limited: the Claude route refuses at once with the pool's quota, and route 3 serves again.

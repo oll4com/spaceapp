@@ -26,6 +26,21 @@ describe("LiveKit Inference meter", () => {
     expect(await createLiveKitMeter(join(tmpdir(), "livekit-none.jsonl"), () => at).open()).toBe(false);
   });
 
+  it("sums each Nous Cloud account's seconds, characters and cost since a time; lines without an account stay out", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "livekit-meter-")), "ledger.jsonl");
+    let at = Date.parse("2026-12-04T23:00:00Z");
+    const meter = createLiveKitMeter(path, () => at);
+    await meter.record({ source: "live", kind: "stt", model: "deepgram/nova-3", seconds: 60, account: "abcd1234" });
+    at = Date.parse("2026-12-05T01:00:00Z");
+    await meter.record({ source: "live", kind: "stt", model: "deepgram/nova-3", seconds: 120, account: "abcd1234" });
+    await meter.record({ source: "live", kind: "tts", model: "cartesia/sonic-3", characters: 1000, account: "abcd1234" });
+    await meter.record({ source: "live", kind: "tts", model: "cartesia/sonic-3", characters: 1000 });
+    const today = await meter.byAccount(Date.parse("2026-12-05T00:00:00Z"));
+    expect([...today.keys()]).toEqual(["abcd1234"]);
+    expect(today.get("abcd1234")).toEqual({ seconds: 120, characters: 1000, usd: expect.closeTo(0.0116 + 0.05, 6) });
+    expect((await meter.byAccount(0)).get("abcd1234")?.seconds).toBe(180);
+  });
+
   it("closes LiveKit when the ledger cannot be read", async () => {
     const dir = await mkdtemp(join(tmpdir(), "livekit-meter-"));
     await mkdir(join(dir, "ledger.jsonl"));

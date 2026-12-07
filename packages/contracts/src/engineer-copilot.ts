@@ -1,0 +1,200 @@
+import { z } from "zod";
+
+// SpaceApp Engineer Copilot (plan clipboard:Gi_zzOto4H1X, design docs/plans/2026-12-05-engineer-copilot.md; operator 5/12
+// nous_msg:8d9515827e4b4fe4b6fcbd66 and nous_msg:b777c8107d0f42d98c5c3748 «πολλά projects ταυτόχρονα όχι ενα»): Nous hands it every
+// SpaceApp upgrade, automation, improvement, fix and check as a project; many projects run at once, each on its own worker pane.
+// The Browser Host parses every pane row with the contracts it loaded at start, so the metadata is declared whole up front.
+export const ENGINEER_COPILOT_PANE_MODE = "ENGINEER_COPILOT" as const;
+
+const idOf = (prefix: string) => z.string().regex(new RegExp(`^${prefix}:[A-Za-z0-9_-]{6,80}$`));
+const isoDateTime = z.string().datetime({ offset: true });
+const text = (max: number) => z.string().trim().min(1).max(max);
+export const engineerProjectIdSchema = idOf("engproj");
+export const engineerMemoryIdSchema = idOf("engmem");
+export const engineerEventIdSchema = idOf("engevt");
+const paneIdSchema = idOf("pane");
+
+// ---- pane metadata ------------------------------------------------------------------------------
+/** The operator's 10 parallel upgrade projects (nous_msg:b777c810): the default; any higher number is the operator's (no cap). */
+export const ENGINEER_DEFAULT_PARALLEL_LIMIT = 10;
+export const engineerCopilotPaneSettingsSchema = z.object({
+  /** No new worker opens while paused; running projects go on. */
+  paused: z.boolean().default(false),
+  parallelLimit: z.number().int().min(1).default(ENGINEER_DEFAULT_PARALLEL_LIMIT),
+  /** Small items whose source already names their areas skip the lead's triage. */
+  autoTriageSmall: z.boolean().default(true)
+}).strict();
+export type EngineerCopilotPaneSettings = z.infer<typeof engineerCopilotPaneSettingsSchema>;
+
+/** LEAD: the copilot pane (triage, review, settings). WORKER: a CLI pane running exactly one project. */
+export const engineerPaneRoleSchema = z.enum(["LEAD", "WORKER"]);
+export type EngineerPaneRole = z.infer<typeof engineerPaneRoleSchema>;
+export const engineerCopilotPaneMetadataSchema = z.object({
+  version: z.literal(1),
+  role: engineerPaneRoleSchema.default("LEAD"),
+  projectId: engineerProjectIdSchema.nullable().default(null),
+  settings: engineerCopilotPaneSettingsSchema.default({ paused: false, parallelLimit: ENGINEER_DEFAULT_PARALLEL_LIMIT, autoTriageSmall: true })
+}).strict().refine((metadata) => metadata.role === "LEAD" ? metadata.projectId === null : metadata.projectId !== null,
+  "A worker pane names its project; the lead pane names none.");
+export type EngineerCopilotPaneMetadata = z.infer<typeof engineerCopilotPaneMetadataSchema>;
+export const defaultEngineerCopilotPaneMetadata = (): EngineerCopilotPaneMetadata => engineerCopilotPaneMetadataSchema.parse({ version: 1 });
+/** Panes never configured read as a lead with the defaults. */
+export const resolveEngineerCopilotPaneMetadata = (metadata: EngineerCopilotPaneMetadata | null | undefined): EngineerCopilotPaneMetadata =>
+  metadata ? engineerCopilotPaneMetadataSchema.parse(metadata) : defaultEngineerCopilotPaneMetadata();
+
+// ---- projects -----------------------------------------------------------------------------------
+export const ENGINEER_PROJECT_KINDS = ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] as const;
+export const engineerProjectKindSchema = z.enum(ENGINEER_PROJECT_KINDS);
+export const ENGINEER_PROJECT_SOURCES = ["NOUS", "GOAL", "REVIEW", "MONITORING", "SECURITY", "QUEUE", "GITHUB", "OPERATOR", "LEAD"] as const;
+export const engineerProjectSourceSchema = z.enum(ENGINEER_PROJECT_SOURCES);
+export const ENGINEER_PROJECT_STATUSES = ["QUEUED", "READY", "LEASED", "RUNNING", "WAITING_QUEUE", "BLOCKED", "NEEDS_DECISION", "DONE", "FAILED", "CANCELLED"] as const;
+export const engineerProjectStatusSchema = z.enum(ENGINEER_PROJECT_STATUSES);
+export type EngineerProjectStatus = z.infer<typeof engineerProjectStatusSchema>;
+/** Holding a worker and its file areas: these count against the parallel limit. */
+export const ENGINEER_ACTIVE_STATUSES: readonly EngineerProjectStatus[] = ["LEASED", "RUNNING", "WAITING_QUEUE"];
+/** Finished: no longer counts for the duplicate guard. */
+export const ENGINEER_CLOSED_STATUSES: readonly EngineerProjectStatus[] = ["DONE", "FAILED", "CANCELLED"];
+/** Status moves the repository accepts; anything else is refused (null). LEASED→READY is the lease expiry, not a report; RUNNING and WAITING_QUEUE may stay (a report or another ticket); BLOCKED→RUNNING is its own worker resuming once its areas are free. */
+export const ENGINEER_STATUS_MOVES: Readonly<Record<EngineerProjectStatus, readonly EngineerProjectStatus[]>> = {
+  QUEUED: ["READY", "NEEDS_DECISION", "CANCELLED"],
+  READY: ["QUEUED", "NEEDS_DECISION", "CANCELLED"],
+  LEASED: ["RUNNING", "READY", "BLOCKED", "NEEDS_DECISION", "FAILED", "CANCELLED"],
+  RUNNING: ["RUNNING", "WAITING_QUEUE", "BLOCKED", "NEEDS_DECISION", "DONE", "FAILED", "CANCELLED", "READY"],
+  WAITING_QUEUE: ["WAITING_QUEUE", "RUNNING", "BLOCKED", "DONE", "FAILED", "CANCELLED", "READY"],
+  BLOCKED: ["RUNNING", "READY", "CANCELLED", "FAILED"],
+  NEEDS_DECISION: ["READY", "CANCELLED"],
+  DONE: [], FAILED: [], CANCELLED: []
+};
+/** 0 urgent (failed stable, live regression), 1 operator order, 2 goal/review/alert, 3 improvement. */
+export const engineerPrioritySchema = z.number().int().min(0).max(3);
+/** Leases run out after this without a heartbeat or report; a worker heartbeats every 10 minutes. */
+export const ENGINEER_LEASE_MS = 30 * 60_000;
+/** Lease expiries before a project is BLOCKED and goes to Nous. */
+export const ENGINEER_MAX_ATTEMPTS = 3;
+
+/** A repo-relative path or glob (`apps/api/src/nous/**`): no absolute paths, no `..`. */
+export const engineerAreaSchema = z.string().trim().min(1).max(300)
+  .regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._\-/*{},@+]+$/, "Use a repo-relative path or glob, such as apps/api/src/nous/**.");
+export const engineerProjectSchema = z.object({
+  id: engineerProjectIdSchema,
+  ownerUserId: z.string().min(1),
+  kind: engineerProjectKindSchema,
+  title: text(200),
+  brief: text(20_000),
+  source: engineerProjectSourceSchema,
+  sourceRef: z.string().max(500).nullable(),
+  dedupeKey: text(500),
+  priority: engineerPrioritySchema,
+  status: engineerProjectStatusSchema,
+  planId: z.string().max(80).nullable(),
+  areas: z.array(engineerAreaSchema),
+  paneId: paneIdSchema.nullable(),
+  worktree: z.string().max(500).nullable(),
+  branch: z.string().max(200).nullable(),
+  tickets: z.array(z.string().max(80)),
+  model: z.string().max(120).nullable(),
+  leaseUntil: isoDateTime.nullable(),
+  attempts: z.number().int().min(0),
+  blockedReason: z.string().max(2000).nullable(),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime,
+  finishedAt: isoDateTime.nullable()
+});
+export type EngineerProject = z.infer<typeof engineerProjectSchema>;
+
+/** What Nous (space_copilot_brief, copilot ENGINEER) and every intake hook send. */
+export const engineerProjectSubmitSchema = z.object({
+  kind: engineerProjectKindSchema,
+  title: text(200),
+  brief: text(20_000),
+  source: engineerProjectSourceSchema,
+  sourceRef: z.string().trim().min(1).max(500).nullable().default(null),
+  dedupeKey: z.string().trim().min(1).max(500).nullable().default(null),
+  priority: engineerPrioritySchema.default(2),
+  areas: z.array(engineerAreaSchema).default([]),
+  planId: z.string().trim().min(1).max(80).nullable().default(null)
+}).strict();
+export type EngineerProjectSubmit = z.infer<typeof engineerProjectSubmitSchema>;
+/** S8: a Monitoring or Security agent's flag on its report that a card needs a SpaceApp code change; the report hands it to the Engineer Copilot. */
+export const engineerFlagSchema = z.object({
+  kind: engineerProjectKindSchema.default("FIX"), title: text(200), brief: text(20_000), areas: z.array(engineerAreaSchema).default([])
+}).strict();
+export type EngineerFlag = z.infer<typeof engineerFlagSchema>;
+
+/** The duplicate guard's key: the caller's, else source + reference, else the normalized title. */
+export function engineerDedupeKey(input: Pick<EngineerProjectSubmit, "dedupeKey" | "source" | "sourceRef" | "title">): string {
+  if (input.dedupeKey) return input.dedupeKey;
+  if (input.sourceRef) return `${input.source.toLowerCase()}:${input.sourceRef}`;
+  return `title:${input.title.toLowerCase().replace(/\s+/g, " ").trim()}`.slice(0, 500);
+}
+
+/** The literal part of an area before its first wildcard; a plain path is all literal. */
+const literalPrefix = (area: string) => area.split(/[*{]/, 1)[0]!;
+/**
+ * Whether two areas may touch the same file.
+ * shortcut: compares only the literal prefix before the first wildcard, so `*.md` overlaps every area and sibling globs with one
+ * shared prefix collide; over-locking only delays a project, never lets two edit one file. Upgrade to real glob matching when
+ * the Backlog tab shows projects waiting on false conflicts.
+ */
+export function engineerAreasOverlap(left: string, right: string): boolean {
+  const a = literalPrefix(left);
+  const b = literalPrefix(right);
+  const under = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+  if (a === left && b === right) return under(a, b) || under(b, a);
+  if (a !== left && b !== right) return a.startsWith(b) || b.startsWith(a);
+  const [glob, plain] = a !== left ? [a, b] : [b, a];
+  return plain.startsWith(glob) || under(glob, plain);
+}
+/** The first held area one of `wanted` overlaps, or null. A project with no areas yet conflicts with nothing. */
+export function engineerAreaConflict(wanted: readonly string[], held: readonly { projectId: string; areas: readonly string[] }[]): { projectId: string; area: string } | null {
+  for (const project of held) for (const area of project.areas) if (wanted.some((own) => engineerAreasOverlap(own, area))) return { projectId: project.projectId, area };
+  return null;
+}
+type Leasable = Pick<EngineerProject, "id" | "status" | "priority" | "areas" | "createdAt">;
+/**
+ * The next READY project to lease: highest priority, then oldest, skipping any whose areas overlap an active project's, so a blocked
+ * project never holds the others back.
+ */
+export function engineerPickNext<T extends Leasable>(projects: readonly T[]): T | null {
+  const held = projects.filter((project) => ENGINEER_ACTIVE_STATUSES.includes(project.status)).map((project) => ({ projectId: project.id, areas: project.areas }));
+  const ready = projects.filter((project) => project.status === "READY")
+    .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return ready.find((project) => !engineerAreaConflict(project.areas, held)) ?? null;
+}
+
+// ---- memory and events --------------------------------------------------------------------------
+export const ENGINEER_MEMORY_KINDS = ["LESSON", "RULE", "AREA_OWNER", "PLAYBOOK", "FACT"] as const;
+export const engineerMemoryKindSchema = z.enum(ENGINEER_MEMORY_KINDS);
+export const engineerMemorySchema = z.object({
+  id: engineerMemoryIdSchema,
+  ownerUserId: z.string().min(1),
+  kind: engineerMemoryKindSchema,
+  key: z.string().min(1).max(300).nullable(),
+  text: text(4000),
+  area: z.string().max(300).nullable(),
+  tags: z.array(z.string().min(1).max(60)).max(20),
+  source: z.enum(["USER", "AGENT"]),
+  projectId: engineerProjectIdSchema.nullable(),
+  pinned: z.boolean(),
+  uses: z.number().int().min(0),
+  lastUsedAt: isoDateTime.nullable(),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime
+});
+export type EngineerMemory = z.infer<typeof engineerMemorySchema>;
+
+export const ENGINEER_EVENT_TYPES = ["SUBMITTED", "DUPLICATE", "TRIAGED", "LEASED", "STARTED", "HEARTBEAT", "REPORT", "QUESTION", "ANSWER", "TICKET",
+  "STATUS", "LEASE_EXPIRED", "NOTE", "SETTINGS_CHANGED"] as const;
+export const engineerEventTypeSchema = z.enum(ENGINEER_EVENT_TYPES);
+export type EngineerEventType = z.infer<typeof engineerEventTypeSchema>;
+export const engineerEventSchema = z.object({
+  id: engineerEventIdSchema,
+  ownerUserId: z.string().min(1),
+  projectId: engineerProjectIdSchema.nullable(),
+  paneId: paneIdSchema.nullable(),
+  type: engineerEventTypeSchema,
+  message: text(2000),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: isoDateTime
+});
+export type EngineerEvent = z.infer<typeof engineerEventSchema>;

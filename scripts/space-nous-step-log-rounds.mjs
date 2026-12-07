@@ -28,7 +28,9 @@ export function roundChecks(events, dutyLines = []) {
   // B5: own calls per turn by provider.
   const ends = of("turn.end");
   const provider = new Map(ends.map((end) => [end.turnId, String(end.model ?? "unknown").split(":")[0]]));
-  const own = of("tool").filter((event) => !event.helper).reduce((by, event) => by.set(event.turnId, (by.get(event.turnId) ?? 0) + 1), new Map());
+  // A failover turn's earlier attempts ran on other routes: only calls from its last route start are the ended model's (3/12: 39 Codex + 43 Gemini calls counted as Gemini's).
+  const lastRoute = of("turn.route").reduce((by, route) => by.set(route.turnId, route.at), new Map());
+  const own = of("tool").filter((event) => !event.helper && !(event.at < (lastRoute.get(event.turnId) ?? ""))).reduce((by, event) => by.set(event.turnId, (by.get(event.turnId) ?? 0) + 1), new Map());
   const perTurn = [...ends.reduce((by, end) => { const name = provider.get(end.turnId); const entry = by.get(name) ?? { turns: 0, calls: 0 };
     entry.turns += 1; entry.calls += own.get(end.turnId) ?? 0; return by.set(name, entry); }, new Map())].map(([name, entry]) => ({ name, ...entry, mean: entry.calls / entry.turns }));
   const claude = perTurn.find((entry) => entry.name === "claude");
@@ -66,12 +68,15 @@ export function roundChecks(events, dutyLines = []) {
 
   // B10: the newest tick's worst score parts, each beside its checks: GREEN when one of them is RED (the cause shows), RED when none shows it.
   const all = [...dutyLines, ...lines];
-  for (const part of of("tick").filter((tick) => tick.score?.worst).at(-1)?.score.worst ?? []) {
+  const scored = of("tick").filter((tick) => tick.score?.worst).at(-1)?.score;
+  for (const part of scored?.worst ?? []) {
     const name = String(part).replace(/\s+[-+]?\d+$/, "");
+    // The score's window (7 d) counts more than one day's acts: name what it counts beside the verdict (queue 3/12 REVIEW).
+    const counts = scored.why?.[name] ? ` · the score counts: ${scored.why[name]}` : "";
     const named = (SCORE_CHECKS[name] ?? []).flatMap((prefix) => all.filter((line) => line.slice(8).startsWith(prefix)));
     const red = named.filter((line) => line.startsWith("  RED"));
     lines.push(check(red.length === 0, `score ${part}`, !SCORE_CHECKS[name] ? "no step-log check shows this part: read it in space_nous_score"
-      : red.length ? `shown by ${red.length} red check${red.length === 1 ? "" : "s"} (${red.map((line) => line.slice(8, line.indexOf(":"))).join(", ")})` : `its checks are green (${named.length}): the score and the step log disagree`));
+      : red.length ? `shown by ${red.length} red check${red.length === 1 ? "" : "s"} (${red.map((line) => line.slice(8, line.indexOf(":"))).join(", ")})` : `its checks are green (${named.length}): the score and the step log disagree`) + counts);
   }
   return lines;
 }

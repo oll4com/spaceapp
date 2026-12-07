@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { geminiCostUsd, hashGatewayApiKey } from "@space/gateway";
-import { NOUS_CLOUD_GEMINI_FALLBACK, nousCloudGeminiModels, nousCloudView, readNousCloud, registerNousCloudRoutes, type NousCloudGateway } from "../src/nous-cloud-routes.js";
+import { hashGatewayApiKey } from "@space/gateway";
+import { nousCloudView, readNousCloud, registerNousCloudRoutes, type NousCloudGateway } from "../src/nous-cloud-routes.js";
 import { nousOpsNousCloudText } from "../src/nous/ops-views.js";
 import { createNousCloudRolloutWatch } from "../src/nous-cloud-rollout-watch.js";
 
@@ -182,8 +182,7 @@ describe("Nous Cloud telemetry", () => {
     it("relays every Gateway refusal as 403, which the box's OpenCode does not retry (28/11 and 29/11 12:48Z: ~110 s of retries per step)", async () => {
       const spent = JSON.stringify({ error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "API key cost_usd daily limit exceeded" } });
       const down = JSON.stringify({ error: { code: 503, status: "UNAVAILABLE" } });
-      // The Gemini call is asked of each Antigravity model in turn (nousCloudGeminiModels): two answers.
-      const answers: Array<[string, number]> = [[spent, 429], [down, 503], [down, 503], [JSON.stringify({ error: { message: "Too many requests" } }), 429]];
+      const answers: Array<[string, number]> = [[spent, 429], [down, 503], [JSON.stringify({ error: { message: "Too many requests" } }), 429]];
       const fetchImpl = (async () => { const [body, status] = answers.shift()!; return new Response(body, { status, headers: { "content-type": "application/json", "retry-after": "60" } }); }) as unknown as typeof fetch;
       const app = Fastify();
       registerNousCloudRoutes(app, { routeOptions: {}, fetchImpl, gateway: { url: "http://127.0.0.1:4920/", keyByHash: async (hash) => keys.get(hash) ?? null } });
@@ -197,40 +196,25 @@ describe("Nous Cloud telemetry", () => {
       await app.close();
     });
 
-    it("asks a box's Gemini call of the next Antigravity model at once when one cannot serve it (operator 1/12 nous_msg:6cc5e8a5: gemini-3.8-flash-high 404 for 3 days)", async () => {
-      expect(nousCloudGeminiModels("gemini-3.8-flash-high")).toEqual(["gemini-3.8-flash-high", ...NOUS_CLOUD_GEMINI_FALLBACK.filter((model) => geminiCostUsd({ promptTokens: 0, cachedTokens: 0, outputTokens: 0, thoughtsTokens: 0 }, model) !== null)]);
-      // Neon waits for its Space Gateway price (the key's COST_USD cap counts nothing unpriced); Flash-Lite is priced and cheap.
-      expect(nousCloudGeminiModels("gemini-3.8-flash-high")).toContain("gemini-3.5-flash-lite");
-      expect(nousCloudGeminiModels("gemini-3.5-flash-lite")).toEqual(["gemini-3.5-flash-lite"]);
-      const notFound = JSON.stringify({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } });
-      const unpriced = JSON.stringify({ error: { code: 400, message: "This API key can call only models Space Gateway has a price for.", status: "INVALID_ARGUMENT" } });
-      let script: Array<[string, number]> = [];
+    it("asks a box's Gemini call of the model it named only; a refusal reaches the box (operator rule 4/12, space_memory:88f3f39e)", async () => {
+      let script: Array<[number, string]> = [];
       const asked: string[] = [];
       const fetchImpl = (async (_url: string, init: RequestInit) => {
         asked.push((JSON.parse(String(init.body)) as { model: string }).model);
-        const [body, status] = script.shift() ?? [JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } }), 200];
+        const [status, body] = script.shift() ?? [200, JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: "ok" }] } }] } })];
         return new Response(body, { status, headers: { "content-type": "application/json" } });
       }) as unknown as typeof fetch;
       const app = Fastify();
       registerNousCloudRoutes(app, { routeOptions: {}, fetchImpl, gateway: { url: "http://127.0.0.1:4920/", keyByHash: async (hash) => keys.get(hash) ?? null } });
-      const call = () => app.inject({ method: "POST", url: "/api/nous-cloud/gateway/v1beta/models/gemini-3.8-flash-high:generateContent", payload: { contents: [] }, headers: { "x-goog-api-key": BOX_KEY } });
-      const models = nousCloudGeminiModels("gemini-3.8-flash-high");
-      // 404 (the 1/12 case), no account (503), rate (429) and an unpriced model (400) each go on to the next model before the box sees a byte.
-      for (const refusal of [[notFound, 404], [JSON.stringify({ error: { code: 503 } }), 503], [JSON.stringify({ error: { code: 429 } }), 429], [unpriced, 400]] as Array<[string, number]>) {
-        script = models.slice(0, -1).map(() => refusal);
+      const call = () => app.inject({ method: "POST", url: "/api/nous-cloud/gateway/v1beta/models/gemini-3.5-flash-lite:generateContent", payload: { contents: [] }, headers: { "x-goog-api-key": BOX_KEY } });
+      expect([(await call()).json(), asked]).toEqual([{ candidates: [{ content: { parts: [{ text: "ok" }] } }] }, ["gemini-3.5-flash-lite"]]);
+      // 404 passes as is; 503 and 429 reach the box as 403 (relayRefusal); no other model is asked.
+      for (const [status, seen] of [[404, 404], [503, 403], [429, 403]]) {
+        script = [[status, JSON.stringify({ error: { code: status } })]];
         asked.length = 0;
-        const answer = await call();
-        expect([answer.statusCode, answer.json()], refusal[0]).toEqual([200, { candidates: [{ content: { parts: [{ text: "ok" }] } }] }]);
-        expect(asked).toEqual(models);
+        expect((await call()).statusCode).toBe(seen);
+        expect(asked).toEqual(["gemini-3.5-flash-lite"]);
       }
-      // A bad request is the box's own: no other model is asked to get around it.
-      script = [[JSON.stringify({ error: { code: 400, message: "Invalid JSON payload." } }), 400]];
-      asked.length = 0;
-      expect((await call()).statusCode).toBe(400);
-      expect(asked).toEqual(["gemini-3.8-flash-high"]);
-      // Every model refused: the last refusal reaches the box as 403, so its turn's next step runs at once.
-      script = models.map(() => [JSON.stringify({ error: { code: 503 } }), 503]);
-      expect((await call()).statusCode).toBe(403);
       await app.close();
     });
 

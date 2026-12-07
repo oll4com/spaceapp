@@ -1,4 +1,3 @@
-import { autohandNativeSessionIdPattern } from "./autohand-native-session.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { hermesNativeSessionIdPattern, qwenNativeSessionIdPattern, type NativeTaskTitles } from "./task-title-native.js";
 import { ompNativeSessionIdPattern } from "./omp-native-model.js";
@@ -29,6 +28,7 @@ import {
 } from "./task-title-images.js";
 import {
   redactMemoryText,
+  SpaceConflictError,
   SpaceNotFoundError,
   type SpaceStore,
   type SpaceEventBus,
@@ -570,7 +570,7 @@ export class TaskTitleService {
             // `hermes --resume <id>`, `kimi --session <id>`).
             const exact = runtimeId === "cli:qwen" ? qwenNativeSessionIdPattern : runtimeId === "cli:omp" ? ompNativeSessionIdPattern
               : runtimeId === "cli:muse" ? museNativeSessionIdPattern : runtimeId === "cli:hermes" ? hermesNativeSessionIdPattern
-              : runtimeId === "cli:kimi" ? kimiNativeSessionIdPattern : runtimeId === "cli:autohand" ? autohandNativeSessionIdPattern
+              : runtimeId === "cli:kimi" ? kimiNativeSessionIdPattern
               : runtimeId === "cli:droid" ? droidNativeSessionIdPattern : null;
             if (
               exact &&
@@ -930,7 +930,7 @@ export class TaskTitleService {
         pane.isClosed ||
         !/^[A-Za-z0-9][A-Za-z0-9:_-]{0,199}$/.test(sessionId)
       )
-        throw Error("Invalid Harness task binding.");
+        throw new SpaceConflictError("Invalid Harness task binding.");
       if (
         (pane.taskMetadata?.harnessSessionId ??
           `space-pane-${pane.id.slice(5)}`) === sessionId
@@ -938,10 +938,10 @@ export class TaskTitleService {
         return pane;
       const native = await this.options.harness?.read(paneId, sessionId);
       if (native?.sessionId !== sessionId)
-        throw Error("Harness task is unavailable.");
+        throw new SpaceConflictError("Harness task is unavailable.");
       const currentPane = await this.options.store.getPane(paneId);
       if (this.stopped || currentPane.isClosed || currentPane.mode !== "HARNESS")
-        throw Error("Harness pane is unavailable.");
+        throw new SpaceConflictError("Harness pane is unavailable.");
       const metadata = taskMetadataSchema.parse({
         taskKey: `harness:${paneId}:${sessionId}`,
         version: 0,

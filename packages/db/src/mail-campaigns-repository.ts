@@ -6,6 +6,7 @@ import { healthSendable, mailAddressDomain, mailSuppressed, type MailCampaign, t
   type MailTemplateVersion, type MailMadeBy, type MailOpenHit, type MailTrackedMessage } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 import { rollbackKeepingError } from "./rollback.js";
+import { judgeHits, type JudgedHit } from "./mail-hit-verdict.js";
 
 // Mail Campaigns storage (migration 0265, plan clipboard:IJ2ovfLg1Lbw): senders, versioned templates, lists, one contact per owner and
 // address with its health, global suppressions, campaigns, the per-recipient send log (its primary key is "never twice per campaign"),
@@ -117,6 +118,8 @@ export interface MailCampaignsRepository {
   getSend(owner: string, campaignId: string, contactId: string): Promise<MailCampaignSend | null>;
   listSends(owner: string, campaignId: string, filter: { status?: MailCampaignSend["status"][]; limit?: number }): Promise<MailCampaignSend[]>;
   campaignStats(owner: string, campaignId: string): Promise<MailCampaignStats>;
+  /** Members of the list that a campaign using the list has mailed (SENT), each contact once. */
+  listSent(owner: string, listId: string): Promise<number>;
   /** Mail a sender sent since a time, across campaigns (its daily cap). */
   sentBySenderSince(owner: string, senderId: string, since: string): Promise<number>;
   /** Mail a campaign sent since a time (its daily pacing). */
@@ -149,21 +152,18 @@ export interface MailCampaignsRepository {
 }
 
 export interface MailTrackRecord { token: string; ownerUserId: string; recipient: string; recipientName: string; subject: string; links: string[]; campaignId?: string | null; contactId?: string | null }
-export interface MailHitRecord { kind: MailOpenHit["kind"]; at: string; ip: string | null; userAgent: string | null; link?: number }
+export interface MailHitRecord { kind: MailOpenHit["kind"]; at: string; ip: string | null; userAgent: string | null; link?: number; method?: string | null }
 export type MailHitDetails = Pick<MailOpenHit, "client" | "device" | "proxy" | "rdns" | "isp" | "geo">;
 // Gmail's image proxy fetches the pixel 2-3 times within a second for one open (seen 22/11); fetches this close count as that one open.
 const SAME_OPEN_MS = 5_000;
-// Google's network without the image proxy's user agent (rate-limited-proxy, a 2015 Chrome UA, 3 s after sending) is Gmail scanning the mail on delivery, not a reader.
-const gmailScan = (hit: MailOpenHit) => /(^|\.)google(usercontent)?\.com$/i.test(hit.rdns ?? "") && !/GoogleImageProxy|ggpht\.com/i.test(hit.userAgent ?? "");
-// A click from Google's own network (AS15169/AS396982, no reverse name) seconds after the reader's is Gmail/Chrome checking the link (operator 29/11:
-// each of 6 clicks came twice); stored, never counted. Google Fiber is AS16591, so a reader on it still counts.
-const linkScan = (hit: MailOpenHit) => /\bAS(15169|396982)\b/.test(hit.isp ?? "");
-/** The opens a reader made, oldest first: every hit stays stored; a delivery scan and the repeat fetches of one open are left out. */
-const readerOpens = (hits: MailOpenHit[]) => hits.filter((hit) => hit.kind === "OPEN" && !gmailScan(hit))
+/** The opens a reader made, oldest first: every hit stays stored; a machine's (judgeHits) and the repeat fetches of one open are left out. */
+const readerOpens = (hits: JudgedHit[]) => hits.filter((hit) => hit.kind === "OPEN" && !hit.scanner)
   .filter((hit, index, all) => index === 0 || Date.parse(hit.at) - Date.parse(all[index - 1]!.at) >= SAME_OPEN_MS);
-const tracked = (message: Omit<MailTrackedMessage, "count" | "firstOpenedAt" | "lastOpenedAt" | "opens" | "clicks">, hits: MailOpenHit[]): MailTrackedMessage => {
-  const opens = readerOpens(hits);
-  return { ...message, count: opens.length, firstOpenedAt: opens[0]?.at ?? null, lastOpenedAt: opens.at(-1)?.at ?? null, opens, clicks: hits.filter((hit) => hit.kind === "CLICK" && !linkScan(hit)) };
+const tracked = (message: Omit<MailTrackedMessage, "count" | "firstOpenedAt" | "lastOpenedAt" | "opens" | "clicks" | "scanned">, hits: MailOpenHit[]): MailTrackedMessage => {
+  const judged = judgeHits(hits, message.createdAt);
+  const opens = readerOpens(judged);
+  return { ...message, count: opens.length, firstOpenedAt: opens[0]?.at ?? null, lastOpenedAt: opens.at(-1)?.at ?? null, opens,
+    clicks: judged.filter((hit) => hit.kind === "CLICK" && !hit.scanner), scanned: judged.filter((hit) => hit.scanner) };
 };
 
 const emptyStats = (): MailCampaignStats => ({ byStatus: {}, bounced: { hard: 0, soft: 0 }, complained: 0, replied: 0, unsubscribed: 0 });
@@ -422,6 +422,11 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
     }
     return stats;
   }
+  async listSent(owner: string, listId: string) {
+    const contacts = new Set([...this.sends.values()].filter((row) => row.ownerUserId === owner && row.status === "SENT" && this.members.has(`${listId}|${row.contactId}`)
+      && this.campaigns.get(row.campaignId)?.listIds.includes(listId)).map((row) => row.contactId));
+    return contacts.size;
+  }
   async sentBySenderSince(owner: string, senderId: string, since: string) {
     const campaigns = new Set([...this.campaigns.values()].filter((row) => row.ownerUserId === owner && row.senderId === senderId).map((row) => row.id));
     return [...this.sends.values()].filter((row) => campaigns.has(row.campaignId) && (row.status === "SENT" || row.status === "SENDING" || row.status === "UNKNOWN") && (row.sentAt ?? row.updatedAt) >= since).length;
@@ -459,7 +464,7 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
     const url = hit.link === undefined ? null : row?.links[hit.link];
     if (!row || url === undefined) return null;
     const id = String(++this.hitIds);
-    row.hits.push({ id, kind: hit.kind, at: hit.at, ip: hit.ip, userAgent: hit.userAgent, url, client: null, device: null, proxy: null, rdns: null, isp: null, geo: null });
+    row.hits.push({ id, kind: hit.kind, at: hit.at, ip: hit.ip, userAgent: hit.userAgent, url, method: hit.method ?? null, client: null, device: null, proxy: null, rdns: null, isp: null, geo: null });
     return { id, url };
   }
   async describeOpen(id: string, details: MailHitDetails) {
@@ -775,6 +780,12 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
     }
     return stats;
   }
+  async listSent(owner: string, listId: string) {
+    const [row] = await this.rows(`SELECT count(DISTINCT s.contact_id)::int AS n FROM mail_campaign_sends s JOIN mail_campaigns c ON c.id=s.campaign_id
+      JOIN mail_campaign_list_members m ON m.list_id=$2 AND m.contact_id=s.contact_id AND m.owner_user_id=$1
+      WHERE s.owner_user_id=$1 AND c.owner_user_id=$1 AND $2 = ANY(c.list_ids) AND s.status='SENT'`, [owner, listId]);
+    return row!.n as number;
+  }
   async sentBySenderSince(owner: string, senderId: string, since: string) {
     const [row] = await this.rows(`SELECT count(*)::int AS n FROM mail_campaign_sends s JOIN mail_campaigns c ON c.id=s.campaign_id WHERE c.owner_user_id=$1 AND c.sender_id=$2
       AND s.status IN ('SENT','SENDING','UNKNOWN') AND COALESCE(s.sent_at, s.updated_at) >= $3`, [owner, senderId, since]);
@@ -814,9 +825,9 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
   }
   async recordOpen(token: string, hit: MailHitRecord) {
     const link = hit.link ?? null;
-    const [row] = await this.rows(`INSERT INTO mail_open_hits(token,kind,opened_at,ip,user_agent,url)
-      SELECT token,$2,$3,$4,$5,links->>($6::int) FROM mail_open_messages WHERE token=$1 AND ($6::int IS NULL OR links->>($6::int) IS NOT NULL) RETURNING id, url`,
-      [token, hit.kind, hit.at, hit.ip, hit.userAgent, link]);
+    const [row] = await this.rows(`INSERT INTO mail_open_hits(token,kind,opened_at,ip,user_agent,url,method)
+      SELECT token,$2,$3,$4,$5,links->>($6::int),$7 FROM mail_open_messages WHERE token=$1 AND ($6::int IS NULL OR links->>($6::int) IS NOT NULL) RETURNING id, url`,
+      [token, hit.kind, hit.at, hit.ip, hit.userAgent, link, hit.method ?? null]);
     return row ? { id: String(row.id), url: (row.url as string | null) ?? null } : null;
   }
   async describeOpen(id: string, details: MailHitDetails) {
@@ -825,7 +836,7 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
   }
   async trackedMessages(owner: string, filter: { campaignId?: string } = {}) {
     const rows = await this.rows(`SELECT m.token, m.recipient, m.recipient_name, m.subject, m.links, m.created_at, m.campaign_id,
-      COALESCE(json_agg(json_build_object('kind', h.kind, 'at', h.opened_at, 'ip', h.ip, 'userAgent', h.user_agent, 'url', h.url, 'client', h.client, 'device', h.device,
+      COALESCE(json_agg(json_build_object('kind', h.kind, 'at', h.opened_at, 'ip', h.ip, 'userAgent', h.user_agent, 'url', h.url, 'method', h.method, 'client', h.client, 'device', h.device,
         'proxy', h.proxy, 'rdns', h.rdns, 'isp', h.isp, 'geo', h.geo) ORDER BY h.opened_at, h.id) FILTER (WHERE h.id IS NOT NULL), '[]') AS hits
       FROM mail_open_messages m LEFT JOIN mail_open_hits h ON h.token=m.token WHERE m.owner_user_id=$1
       AND ($2::text IS NULL OR m.campaign_id=$2) GROUP BY m.token ORDER BY m.created_at DESC, m.token`, [owner, filter.campaignId ?? null]);

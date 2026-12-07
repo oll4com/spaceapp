@@ -7,7 +7,7 @@ import { nousSettingsSchema, type ClipboardItem, type NousDecision, type NousGlo
 import { InMemoryNousFollowupsRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, type NousPaneCheck, type NousPaneSummaryRow, type PaneReport } from "@space/db";
 import type { DashboardAgentsSample } from "../src/room-routes.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
-import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, planWaitsFor, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
+import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, planWaitsFor, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, WORKTREE_CLEAN_TTL_MS, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
 import { createPaneSaves } from "../src/nous/last-answer.js";
 import { nousUtilization } from "../src/nous/utilization.js";
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
@@ -18,6 +18,7 @@ import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { awaitsOperator, reportSettled, workOpen } from "../src/nous/save-request.js";
 import { noteOperatorPaneInput, operatorPromptedLast } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
+import { noteSpaceWorkPrompt } from "../src/cli-prompt-submit.js";
 import { decisionPrediction } from "../src/nous/predictions.js";
 import { buildPlanMap } from "../src/nous/plan-map.js";
 import type { NousTurnFacts, RoomAgentEvent } from "@space/contracts";
@@ -213,7 +214,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
   browsers?: Map<string, CloseoutBrowser> | null; utilizationLow?: StandingOrdersDeps["utilizationLow"]; reviewLoad?: (owner: string) => Promise<string | null>;
   spend?: Awaited<ReturnType<NonNullable<StandingOrdersDeps["spend"]>>>; requests?: StandingOrdersDeps["requests"]; executions?: Array<{ planId: string; paneId: string }>;
   closePane?: StandingOrdersDeps["closePane"]; paneWorking?: StandingOrdersDeps["paneWorking"]; saveMemory?: StandingOrdersDeps["saveMemory"]; lastWorkReport?: StandingOrdersDeps["lastWorkReport"]; saveTurn?: StandingOrdersDeps["saveTurn"]; paneSaves?: StandingOrdersDeps["paneSaves"]; prompts?: ReadonlySet<string> | null; parked?: ClipboardItem[];
-  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string> } = {}) {
+  dispatch?: StandingOrdersDeps["dispatch"]; datedHolds?: StandingOrdersDeps["datedHolds"]; elsewhere?: Set<string>; parkedStore?: StandingOrdersDeps["parkedStore"] } = {}) {
   let clock = T0;
   const closeouts = new InMemoryNousPaneCloseoutsRepository();
   const marks = new InMemoryNousPlanMarksRepository();
@@ -230,7 +231,7 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
     closeouts, marks, settings: async () => state.settings, owners: async () => [owner],
     collect,
     reportsSince: async (_owner, paneId, since) => state.reports.filter((entry) => entry.paneId === paneId && entry.at >= since),
-    ...(options.planMap ? { planMap: options.planMap } : {}), ...(options.parked ? { parked: async () => options.parked! } : {}), ...(options.closePane ? { closePane: options.closePane } : {}),
+    ...(options.planMap ? { planMap: options.planMap } : {}), ...(options.parked ? { parked: async () => options.parked! } : {}), ...(options.parkedStore ? { parkedStore: options.parkedStore } : {}), ...(options.closePane ? { closePane: options.closePane } : {}),
     ...(options.saveMemory ? { saveMemory: options.saveMemory } : {}), ...(options.paneWorking ? { paneWorking: options.paneWorking } : {}),
     ...(options.lastWorkReport ? { lastWorkReport: options.lastWorkReport } : {}), ...(options.saveTurn ? { saveTurn: options.saveTurn } : {}),
     ...(options.paneSaves ? { paneSaves: options.paneSaves } : {}),
@@ -864,6 +865,18 @@ describe("the standing orders tick", () => {
     expect(quiet).not.toHaveBeenCalledWith(owner, room.id, expect.anything(), NOUS_SAVE_TEXT);
   });
 
+  it("4/12 Cody (idle 3 h on a board wait nobody opened): a board-check pane whose own last report is DONE gets Space's save after STALE_WAIT_MS, before it only Nous's line", async () => {
+    const done = async () => ({ status: "DONE", at: iso(T0 - 40 * MIN), summary: "Azure daily check done." });
+    for (const [finished, sends] of [[20, false], [40, true]] as const) {
+      const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+      const f = fixture({ dispatch, lastWorkReport: done, panes: [{ pane: andy, state: "done", since: iso(T0 - finished * MIN) }],
+        reports: [report(andy.id, iso(T0 - finished * MIN), "Azure check done; the deck waits on your PDF approval.")], summaries: [summary("OPERATOR", iso(T0 - 5 * MIN))] });
+      await f.orders.tickOwner(owner);
+      expect(dispatch.mock.calls.some((call) => call[3] === NOUS_SAVE_TEXT), `${finished} min`).toBe(sends);
+      expect(f.finished().includes("the board says it waits on operator"), `${finished} min`).toBe(!sends);
+    }
+  });
+
   it("goal 5acd171d 1/12 (30/11: 194 of 313 saves refused): a save the guard refused (turn still runs, operator pane, needs you, saved already) gets no line; the next tick sends it once the guard passes", async () => {
     let verdict: boolean | null = null;
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => verdict);
@@ -1177,6 +1190,15 @@ describe("the standing orders tick", () => {
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "CLOSED", reason: "closed elsewhere" });
   });
 
+  it("keeps the save ask when space_answer_pane's fallback only typed a menu key (6/12 Eva/Kate: \"0\" to a CLI survey, then a second save 135 s later)", async () => {
+    const f = fixture();
+    const pane = "pane:menukey1";
+    await f.orders.saveRequested(owner, room.id, [pane]);
+    noteSpaceWorkPrompt(pane, "0"); // what sendInstead's space_send_to_pane reaches through submitCliPrompt
+    f.advance(23_000);
+    expect((await f.orders.saveRepeats(owner, [pane])).get(pane)).toMatch(/^asked 10:00 UTC, .*after 20 min/);
+  });
+
   it("refuses a save asked again before its 20 minutes, or a third time; new work typed since frees it (21/11: load 13-19 %, 25 saves against 9 work sends)", async () => {
     const f = fixture();
     const pane = "pane:repeat01"; // its own id: the prompt clock is module-wide
@@ -1275,31 +1297,43 @@ describe("the standing orders tick", () => {
     const condition = (id: string, who: string, state = "OPEN") => ({ id, who, what: `do ${id}`, check: { kind: "MANUAL" }, state, checkedAt: null, metAt: state === "MET" ? iso(T0 - 9 * 3_600_000) : null, evidence: null });
     const parked = (id: string, since: number, conditions: unknown[]) => ({ ...plan(id, null, 60, iso(since)), isCompleted: true,
       parked: { reason: `Closed ${id}`, since: iso(since), conditions, resumedAt: null } }) as unknown as ClipboardItem;
-    const f = fixture({ panes: [], parked: [
+    let stored: Record<string, number> = {};
+    const parkedStore = { read: async () => stored, write: async (entries: Record<string, number>) => { stored = entries; } };
+    const list = [
       parked("clipboard:mine", T0 - 10 * 3_600_000, [condition("c1", "NOUS"), condition("c2", "OPERATOR")]),
       parked("clipboard:theirs", T0 - 10 * 3_600_000, [condition("c1", "THIRD_PARTY")]),
       parked("clipboard:fresh", T0 - 30 * MIN, [condition("c1", "AGENT")]),
       // A condition met 9 h ago is progress: the clock starts there.
-      parked("clipboard:moved", T0 - 20 * 3_600_000, [condition("c1", "MET", "MET"), condition("c2", "AGENT")])] });
+      parked("clipboard:moved", T0 - 20 * 3_600_000, [condition("c1", "MET", "MET"), condition("c2", "AGENT")]),
+      // 4/12: a THIRD_PARTY wait comes back once a day to check for their answer.
+      parked("clipboard:waited", T0 - 30 * 3_600_000, [condition("c1", "THIRD_PARTY"), condition("c2", "OPERATOR")])];
+    const f = fixture({ panes: [], parked: list, parkedStore });
     await f.orders.tickOwner(owner);
     expect(f.text()).toContain("## Parked plans waiting on you");
     expect(f.text()).toContain('- Parked plan [clipboard:mine] "Plan e" closed at 60%, unmoved 10 h · c1 NOUS: do c1: do it now');
     expect(f.text()).toContain("[clipboard:moved]");
+    expect(f.text()).toContain('- Parked plan [clipboard:waited] "Plan d" closed at 60%, unmoved 30 h · c1 THIRD_PARTY: do c1: check for their answer now');
     for (const id of ["clipboard:theirs", "clipboard:fresh"]) expect(f.text()).not.toContain(id);
     const [, , , options] = f.standing.mock.calls.at(-1)!;
-    expect(options?.items?.map((item) => item.key)).toEqual(["parked:clipboard:mine", "parked:clipboard:moved"]);
+    expect(options?.items?.map((item) => item.key)).toEqual(["parked:clipboard:mine", "parked:clipboard:moved", "parked:clipboard:waited"]);
     // Once per window.
     f.advance(30 * MIN);
     const calls = f.standing.mock.calls.length;
     await f.orders.tickOwner(owner);
     expect(f.standing.mock.calls.slice(calls).some((call) => String(call[2]).includes("Parked plans waiting on you"))).toBe(false);
+    // 5/12: an API restart (a new instance on the same store) lists none again before its window (4/12: PW27POretOHM listed after each of 10 restarts).
+    const restarted = fixture({ panes: [], parked: list, parkedStore });
+    await restarted.orders.tickOwner(owner);
+    expect(restarted.standing.mock.calls.some((call) => String(call[2]).includes("Parked plans waiting on you"))).toBe(false);
   });
 
   it("the push: open requests whose pane is done 30+ min come with the plans as items, never one whose pane works, rested less, or is closed or gone (operator 3/11 23:11 BKK)", async () => {
     const low = vi.fn(async () => "Utilization stayed under the 90% target for 15 min.");
     const request = (key: string, extra: Partial<SweepRequest>): SweepRequest => ({ key, messageId: `nous_msg:${key}`, words: `request ${key}`, openedAt: iso(T0 - 3 * 60 * MIN), ...extra });
     const open = [request("gone", { pane: "pane:gone0001" }), request("idle", { pane: andy.id, paneName: "Andy", paneState: "idle", paneSince: iso(T0 - 40 * MIN) }),
-      request("fresh", { pane: andy.id, paneName: "Andy", paneState: "idle", paneSince: iso(T0 - 10 * MIN) }), request("busy", { pane: andy.id, paneName: "Andy", paneState: "working", paneSince: iso(T0 - 90 * MIN) })];
+      request("fresh", { pane: andy.id, paneName: "Andy", paneState: "idle", paneSince: iso(T0 - 10 * MIN) }), request("busy", { pane: andy.id, paneName: "Andy", paneState: "working", paneSince: iso(T0 - 90 * MIN) }),
+      // queue 3/12 REVIEW: one that waits on the operator's open card is no push item until the card is answered.
+      request("carded", { pane: andy.id, paneName: "Andy", paneState: "idle", paneSince: iso(T0 - 40 * MIN), waitsOn: "nous_decision:11a554c2a18e4757bf24f769" })];
     const f = fixture({ panes: [{ pane: andy, state: "idle", since: iso(T0 - 40 * MIN) }], utilizationLow: low,
       requests: { zone: async () => "UTC", open: async () => open, progress: async () => {} } });
     f.state.settings = nousSettingsSchema.parse({ enabled: true });
@@ -1439,7 +1473,10 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
       { key: "request-done:open:a", messageId: "nous_msg:aaaaaaaaaaaaaaaaaaaaaaaa", words: "Quotas tab: share left at reset", plan: "clipboard:quota1", pane: andy.id, paneName: "Main/Andy",
         paneState: "idle", paneSince: iso(T0 - 2 * H), report: "08:00 UTC done: live on dev", evidence: "plan clipboard:quota1 is 100% (completed)", openedAt: iso(T0 - 5 * H) },
       { key: "request-done:open:b", messageId: "nous_msg:bbbbbbbbbbbbbbbbbbbbbbbb", words: "Write the brief", pane: "pane:cody0001", paneName: "Main/Cody", paneState: "working",
-        paneSince: iso(T0 - 10 * MIN), report: null, evidence: null, openedAt: iso(T0 - H) }];
+        paneSince: iso(T0 - 10 * MIN), report: null, evidence: null, openedAt: iso(T0 - H) },
+      // queue 3/12 REVIEW (HeyGen v2 pushed each sweep while its decision card waited): listed with its card, no item, even with "looks finished" evidence.
+      { key: "request-done:open:c", messageId: "nous_msg:cccccccccccccccccccccccc", words: "HeyGen email v2", paneState: null, report: null, evidence: "ticket q-1 is live on stable",
+        openedAt: iso(T0 - 6 * H), waitsOn: "nous_decision:11a554c2a18e4757bf24f769" }];
     let requests = open;
     const progress = vi.fn(async () => {});
     const f = fixture({ panes: [{ pane: andy, state: "working", since: iso(T0 - MIN) }], requests: { zone: async () => "Asia/Bangkok", open: async () => requests, progress } });
@@ -1448,6 +1485,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     expect(f.text()).toContain("## Open requests (requests sweep by day when one changes, unchanged every 8 hours;");
     expect(f.text()).toContain("- [nous_msg:aaaaaaaaaaaaaaaaaaaaaaaa] «Quotas tab: share left at reset» · open 5 h · clipboard:quota1 · Main/Andy idle since 08:00 UTC · newest report 08:00 UTC done: live on dev · looks finished: plan clipboard:quota1 is 100% (completed)");
     expect(f.text()).toContain("«Write the brief» · open 1 h · Main/Cody working since 09:50 UTC · no report");
+    expect(f.text()).toContain("«HeyGen email v2» · open 6 h · no pane · no report · looks finished: ticket q-1 is live on stable · waits on the operator's nous_decision:11a554c2a18e4757bf24f769: no act until it is answered");
     expect((f.standing.mock.calls.at(-1)![3] as { items: Array<{ key: string }> }).items.map((item) => item.key)).toEqual(["request:request-done:open:a"]);
     // At most every 30 minutes, and only on a change (operator 5/11 20:44 BKK): the same requests in the same states wait 8 hours.
     f.advance(10 * MIN);
@@ -1456,7 +1494,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     f.advance(21 * MIN);
     await f.orders.tickOwner(owner);
     expect(f.standing).toHaveBeenCalledTimes(1);
-    requests = [open[0]!, { ...open[1]!, paneState: "idle", report: "10:20 UTC brief written" }];
+    requests = [open[0]!, { ...open[1]!, paneState: "idle", report: "10:20 UTC brief written" }, open[2]!];
     await f.orders.tickOwner(owner);
     expect(f.standing).toHaveBeenCalledTimes(2);
     expect(f.text()).toContain("Main/Cody idle since 09:50 UTC · newest report 10:20 UTC brief written");
@@ -1562,6 +1600,9 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
       { at, kind: "FOLLOWUP", id: "nous_followup:vm105", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once pve-az public-host restic/vzdump backup finishes (~04:15 UTC)" },
       { at, kind: "GOAL", id: "nous_goal:7365014c", until: "2026-11-01T21:45:00.000Z", what: "morning batch" }], "2026-11-01T20:00:00.000Z"))
       .toEqual([expect.stringContaining("→ justified (a running job's ETA)"), expect.stringContaining("→ justified (a running job's ETA)"), "- Could have run today: 0 of 2"]);
+    // 6/12 REVIEW (7 of 71 were inMinutes 60): the row is written ms before `until`, so a 60-minute check is no deferral; 61 minutes is.
+    expect(deferralLines([{ at: "2026-11-01T21:00:00.017Z", kind: "FOLLOWUP", id: "nous_followup:hour01", until: "2026-11-01T22:00:00.040Z", what: "Read Cleo/Andy report" }], "2026-11-01T20:00:00.000Z")).toEqual(["- none", "- Could have run today: 0 of 0"]);
+    expect(deferralLines([{ at, kind: "FOLLOWUP", id: "nous_followup:hour02", until: "2026-11-01T22:01:00.000Z", what: "Read Cleo/Andy report" }], "2026-11-01T20:00:00.000Z").at(-1)).toContain("1 of 1");
     expect(reasoned.map((line) => line.split("→ ")[1] ?? line)).toEqual(["HELD ONLY BY YOUR REASON", "justified (the operator's hands)", "COULD HAVE RUN TODAY",
       "- Could have run today: 1 of 3 (each one is a miss: run it in this turn, or record what really holds it)",
       "- Held only by the reason you gave: 1 (judge each: a reason that holds nothing is a lesson and the work runs now; no code item)"]);
@@ -1689,6 +1730,17 @@ describe("27/11: a board-check pane (board reads a wait, finished past the fresh
 });
 
 describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables from sweep assignment and closeout", () => {
+  it("operator 4/12: names a finished pane held by a one-off task that ran over an hour ago and was never marked done", async () => {
+    const ran = (min: number) => ({ ...task(andy.id, { kind: "ONCE", lastRunAt: iso(T0 - min * MIN), nextRunAt: null }), id: "task:once1", title: "Azure deadline", status: "OPEN" }) as unknown as TaskItem;
+    const fresh = fixture({ tasks: [ran(20)] });
+    await fresh.orders.tickOwner(owner);
+    expect(fresh.finished()).not.toContain("task:once1");
+    const f = fixture({ tasks: [ran(61)] });
+    await f.orders.tickOwner(owner);
+    expect(f.finished()).toContain('held by one-off task "Azure deadline" [task:once1]');
+    expect(f.finished()).toContain("space_task_update status DONE");
+  });
+
   const base = { since: () => iso(T0 - 45 * MIN), tasks: [] as TaskItem[], executions: [] as Array<{ planId: string; paneId: string }>, summaries: [] as NousPaneSummaryRow[], now: T0, finishedAfterMs: 30 * MIN };
 
   it("keeps panes with RUNNING tasks, uncompleted ran tasks, multi-task due soon, or pending worktree deliverables out of closeout and auto-close", async () => {
@@ -1779,7 +1831,7 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
     });
     await orders.tickOwner(owner);
     // Only cleanSweep receives a sweep; none of the bound or dirty panes receives one.
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, cleanSweep.id, "Sweep a"]]);
+    expect(dispatch.mock.calls).toEqual([[owner, room.id, cleanSweep.id, "Sweep a", "sweep:a"]]);
   });
 
   it("hands no work to a task-bound or dirty-worktree pane behind a card (closeoutSkipReason answers card-check before its task check)", async () => {
@@ -1805,7 +1857,36 @@ describe("2026-11-25 REVIEW: protect task-bound panes and pending deliverables f
       reportsSince: async () => [], standing: async () => "STARTED", notice: async () => {}, now: () => T0
     });
     await orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Fix one"]]);
+    expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Fix one", "queue:1"]]);
+  });
+
+  it("submits SpaceApp backlog lines to the Engineer Copilot while a lead exists, and keeps the pane hand-out without one (plan Gi_zzOto4H1X S7)", async () => {
+    const run = async (engineer: StandingOrdersDeps["engineer"]) => {
+      const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+      const details = { [andy.id]: { status: "idle", since: iso(T0 - 50 * MIN), source: "native", modelId: "claude-opus-5-5" } };
+      await createStandingOrders({
+        closeouts: new InMemoryNousPaneCloseoutsRepository(), marks: new InMemoryNousPlanMarksRepository(),
+        settings: async () => nousSettingsSchema.parse({ enabled: true, standingOrders: { dailyReview: false, closeFinishedPanes: false } }),
+        owners: async () => [owner],
+        collect: async () => ({
+          rooms: [{ room, sample: { data: [andy], sampledAt: iso(T0), activity: { [andy.id]: "idle" } as never, details: details as never } }],
+          reports: [], notifications: [], decisions: [], copilotItems: [], plans: [], checks: [], tasks: [], executions: [], summaries: [], pendingWorktrees: new Set<string>()
+        }),
+        requests: { zone: async () => "UTC", open: async () => [], progress: async () => {} },
+        utilizationLow: async () => "Utilization stayed under the 90% target for 15 min.",
+        dispatch, backlog: async () => [{ key: "upgrade:held", text: "Fix held" }, { key: "upgrade:a", text: "Fix a" }, { key: "goal:g1", text: "Goal one" }],
+        engineer, reportsSince: async () => [], standing: async () => "STARTED", notice: async () => {}, now: () => T0
+      }).tickOwner(owner);
+      return dispatch.mock.calls.map((call) => call[4]);
+    };
+    const submit = vi.fn(async () => {});
+    // The lead holds upgrade:held already; upgrade:a becomes a project; the goal piece is not SpaceApp code by its key, so the free pane takes it.
+    expect(await run(async () => ({ holds: (key) => key === "upgrade:held", submit }))).toEqual(["goal:g1"]);
+    expect(submit.mock.calls).toEqual([[{ key: "upgrade:a", text: "Fix a", strong: true, roomId: null, engineer: true, planId: null, title: "upgrade:a" }]]);
+    // No lead pane: the push hands the first piece to the free pane as before.
+    expect(await run(async () => null)).toEqual(["upgrade:held"]);
+    // A failing submit keeps the pane path.
+    expect(await run(async () => ({ holds: () => false, submit: async () => { throw new Error("db down"); } }))).toEqual(["upgrade:held"]);
   });
 
   it("detects dirty files and unmerged commits in managed worktrees via panePendingWorktrees without flagging clean or root-repo panes", async () => {
@@ -2044,5 +2125,31 @@ describe("createPaneSaves: a pane's save by its stamp, or by the id its screen p
     expect(await note(`${nous}Pane Kate in room Alex (Gemini, no quota).`)("pane:kate0001", since, names)).toBeNull();
     expect(await note(`${nous}closing pane:kate00012`)("pane:kate0001", since, names)).toBeNull();
     expect(await note("- Source: x; provenance=operator; Pane Kate in room Work")("pane:kate0001", since, names)).toBeNull();
+  });
+});
+
+describe("worktree pending cache", () => {
+  it("reuses a worktree's git reads across calls: clean is re-read after WORKTREE_CLEAN_TTL_MS (vm208 4/12 git storm)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "space-standing-wt-ttl-"));
+    const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const repo = join(tmp, "repo"), wtRoot = join(tmp, "worktrees"), wt = join(wtRoot, "space", "wt-ttl");
+      git(tmp, ["init", "-b", "dev", repo]);
+      writeFileSync(join(repo, "README.md"), "base\n");
+      git(repo, ["add", "."]);
+      git(repo, ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-m", "init"]);
+      git(repo, ["worktree", "add", "-b", "feat/ttl", wt, "dev"]);
+      const panes = [{ id: "pane:ttl00001", cwd: wt }];
+      const options = { worktreesRoot: wtRoot, registryPath: join(wtRoot, "none.json") };
+      expect([...await panePendingWorktrees(panes, options)]).toEqual([]);
+      writeFileSync(join(wt, "new.txt"), "dirty\n");
+      expect([...await panePendingWorktrees(panes, options)]).toEqual([]);
+      vi.setSystemTime(Date.now() + WORKTREE_CLEAN_TTL_MS + 1);
+      expect([...await panePendingWorktrees(panes, options)]).toEqual(["pane:ttl00001"]);
+    } finally {
+      vi.useRealTimers();
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

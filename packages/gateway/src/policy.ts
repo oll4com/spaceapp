@@ -31,9 +31,8 @@ export interface PolicyResult {
 }
 
 /**
- * Codex models the ChatGPT accounts no longer serve ("not supported when using Codex with a ChatGPT account", checked 2026-10-27)
- * and the current model each runs on: Mission Control kept asking gpt-5.5 (1,540 failed requests in a week). A key's allowlist is
- * checked on the name the client asked for; the log shows the model served.
+ * Codex models the ChatGPT accounts no longer serve ("not supported when using Codex with a ChatGPT account", checked 2026-10-27) and the
+ * current model to ask instead. Operator rule 4/12 (space_memory:88f3f39e): never served by another model; the call fails naming the successor.
  * shortcut: a hand-kept table, extend it when the catalog drops another model a client still names.
  */
 export const RETIRED_CODEX_MODELS: Record<string, string> = { "gpt-5.5": "gpt-5.6-sol", "gpt-5.4": "gpt-5.6-sol", "gpt-5.4-mini": "gpt-5.6-luna" };
@@ -43,8 +42,10 @@ export function applyRequestPolicy(input: Body, key: GatewayApiKeyRecord | null,
   if (key?.enforcedModel) body.model = key.enforcedModel;
   const asked = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
   assertModelAllowed(key, asked);
-  const model = asked && RETIRED_CODEX_MODELS[asked] ? RETIRED_CODEX_MODELS[asked]! : asked;
-  if (model !== asked) body.model = model;
+  const successor = asked ? RETIRED_CODEX_MODELS[asked] : undefined;
+  if (successor) throw new PolicyRejection(400, gatewayError("model_retired",
+    `${asked} is retired on the ChatGPT accounts; ask ${successor} by name. Space Gateway never answers with another model in its place.`, "invalid_request_error"));
+  const model = asked;
 
   let reasoning = reasoningOf(body);
   if (key?.enforcedReasoningEffort) {

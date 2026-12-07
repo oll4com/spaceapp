@@ -18,8 +18,8 @@ describe("userSettingsSchema & updateUserSettingsInputSchema", () => {
   it("keeps Gemini and Claude low-spend choices on their own pools", () => {
     const gemini = nousSettingsWithProvider(nousSettingsSchema.parse({ provider: "gemini", models: { operator: { model: "gemini-4-argon", effort: "high" } } }));
     expect(gemini.models.operator).toEqual({ model: "gemini-4-argon", effort: "none" });
-    expect(gemini.lowSpend.models.inbox).toEqual({ model: "gemini-3.8-flash-medium", effort: "none" });
-    expect(gemini.lowSpend.criticalModels.helper).toEqual({ model: "gemini-3.8-flash-low", effort: "none" });
+    expect(gemini.lowSpend.models.inbox).toEqual({ model: "gemini-4-hydrogen-medium", effort: "none" });
+    expect(gemini.lowSpend.criticalModels.helper).toEqual({ model: "gemini-4-hydrogen-low", effort: "none" });
     const spaceWithGemini = nousSettingsWithProvider(nousSettingsSchema.parse({
       provider: "space",
       models: { operator: { model: "gemini:gemini-4-argon-high", effort: "high" } },

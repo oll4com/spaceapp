@@ -108,4 +108,31 @@ describe("Nous conversation steps in the agents' language", () => {
     await steps("user:operator", page);
     expect(failing).toHaveBeenCalledTimes(2);
   });
+
+  // Stable 5/12 03:58-05:23Z: "left out texts 6, 26 of 40, twice" every 12 min; one step kept English threw the other 39 away, again on each retry.
+  it("keeps a batch's translations when the model leaves one step English twice, and never asks that step again", async () => {
+    const root = await mkdtemp(join(tmpdir(), "step-translation-partial-"));
+    const keyFile = join(root, "gateway.key");
+    const stuck = "Sent to Alex: please check the build and tell me when it is done";
+    const asked: Record<string, string>[] = [];
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const texts = JSON.parse(JSON.parse(String(init?.body)).messages[1].content) as Record<string, string>;
+      asked.push(texts);
+      return Response.json({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, text === stuck ? text : `Ελληνικά ${key}`]))) } }] });
+    });
+    const warn = vi.fn();
+    try {
+      await writeFile(keyFile, "test-gateway-key");
+      const steps = createStepTranslations({ translate: createCardTranslator({ baseUrl: "http://gateway.test/v1", keyFile, fetchImpl }), language: async () => "el", warn });
+      const rows = [row("s1", "TOOL", "Read Zoe's reports"), row("s2", "TOOL", stuck), row("s3", "ANSWER", "Έγινε.")];
+      await steps("user:operator", rows);
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const read = await steps("user:operator", rows);
+      expect(read.find((message) => message.id === "s1")!.meta.translation).toMatchObject({ language: "el", text: expect.stringContaining("Ελληνικά") });
+      expect(read.find((message) => message.id === "s2")!.meta.translation).toMatchObject({ text: stuck });
+      expect(warn).not.toHaveBeenCalled();
+      expect(asked).toHaveLength(2);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
 });

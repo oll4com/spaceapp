@@ -46,7 +46,7 @@ function fakeGmail(token: string, inbox: FakeMessage[], aliases: string[] = []) 
     if (init?.method === "POST") writes.push({ path, body });
     if (path === "/profile") return Response.json({ emailAddress: "me@gmail.com", historyId: "1" });
     if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Invoices", type: "user" }, { id: "Label_2", name: "Friends", type: "user" }, { id: "Label_3", name: "Job Applications/Interviews", type: "user" }] });
-    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 1 });
+    if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 1, threadsTotal: new Set(inbox.filter((message) => message.labelIds.includes("INBOX")).map((message) => message.threadId)).size });
     if (path === "/threads") return Response.json({ threads: [...new Set(inbox.filter((message) => message.labelIds.includes(url.searchParams.get("labelIds") ?? "INBOX")).sort((a, b) => a.minutesAgo - b.minutesAgo).map((message) => message.threadId))].map((id) => ({ id })) });
     const thread = /^\/threads\/([^/]+)$/.exec(path);
     if (thread) return Response.json({ id: thread[1], messages: inbox.filter((message) => message.threadId === thread[1]).map(full) });
@@ -110,7 +110,7 @@ async function fixture(inbox: FakeMessage[], aliases: string[] = []) {
 const cli = "/api/cli/mail-copilot";
 
 describe("mail copilot run loop", () => {
-  it("serves any other CLI pane read and review through the owner's Mail Copilot, never send (nous_msg:5321471cb6334fd6ab52a30f)", async () => {
+  it("serves any other CLI pane read, delete and review through the owner's Mail Copilot, never send (nous_msg:5321471cb6334fd6ab52a30f)", async () => {
     const { app, store, pane, headers, gmail, paneUrl } = await fixture([
       { id: "m1", threadId: "t1", from: "Shop <affiliate@shop.example>", subject: "Affiliate", minutesAgo: 30, labelIds: ["INBOX"], plain: "Your code is 123456" }
     ]);
@@ -124,6 +124,9 @@ describe("mail copilot run loop", () => {
       const draft = { account: "me@gmail.com", to: ["affiliate@shop.example"], subject: "Partnership", text: "Hello" };
       expect((await app.inject({ method: "POST", url: `${cli}/send`, headers: other, payload: draft })).statusCode).toBe(409);
       expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: other, payload: { waitMs: 0 } })).statusCode).toBe(409);
+      // 4/12: a plain pane discards the operator's draft through the Mail pane.
+      expect((await app.inject({ method: "POST", url: `${cli}/delete`, headers: other, payload: { account: "me@gmail.com", draftId: "draft-op" } })).json()).toEqual({ ok: true, discarded: "draft-op" });
+      expect(gmail.deletedDrafts).toEqual(["draft-op"]);
       const review = await app.inject({ method: "POST", url: `${cli}/review`, headers: other, payload: { draft, summary: "Affiliate application" } });
       expect(review.statusCode).toBe(200);
       const reviewId = review.json().reviewId as string;
@@ -154,6 +157,24 @@ describe("mail copilot run loop", () => {
       const mime = Buffer.from(String((writes[0]!.body!.message as { raw: string }).raw), "base64url").toString("utf8");
       expect(mime).toContain('Content-Disposition: attachment; filename="Exhibit 1.pdf"');
       expect(mime).toContain(pdf.toString("base64"));
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("never finishes a run as done over an inbox Gmail counts more threads in than the scan saw (5/12 nous_msg:ef603fae)", async () => {
+    const { app, gmail, paneUrl, headers, agent } = await fixture([{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hi", minutesAgo: 30, labelIds: ["INBOX"], plain: "Hello" }]);
+    try {
+      await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
+      const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
+      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.item.id, outcome: "labeled", summary: "Kept." } });
+      const real = gmail.fetchImpl.getMockImplementation()!;
+      gmail.fetchImpl.mockImplementation(async (input, init) => String(input).includes("/labels/INBOX") ? Response.json({ id: "INBOX", threadsTotal: 5 }) : real(input, init));
+      const finished = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
+      expect(finished).toMatchObject({ done: true, reason: "QUEUE_EMPTY", needsAction: ["me@gmail.com: Gmail counts 5 INBOX threads, the scan listed 1"] });
+      expect(finished.report).toContain("NOT CHECKED: me@gmail.com: Gmail counts 5 INBOX threads, the scan listed 1");
+      // The agent bridge's account list carries Gmail's own count too.
+      expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: agent })).json().inbox).toEqual([{ account: "me@gmail.com", threads: 5, error: null }]);
     } finally {
       await app.close();
     }
@@ -229,12 +250,26 @@ describe("mail copilot run loop", () => {
       const reported = await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: packet.item.id, outcome: "replied", summary: "Replied after your edit.", memoryIds: [lessons.json().memories[0].id] } });
       expect(reported.statusCode).toBe(200);
       expect((await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: packet.item.id, outcome: "replied", summary: "again" } })).statusCode).toBe(409);
+      // 5/12 nous_msg:ef603fae: before it says done the run checks the whole inbox, so the automated and stale ones come too, then it finishes with Gmail's count.
+      for (const threadId of ["t2", "t3"]) {
+        const rest = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
+        expect(rest).toMatchObject({ done: false, item: { threadId } });
+        expect((await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: rest.item.id, outcome: threadId === "t2" ? "labeled" : "needs_user", summary: "Kept." } })).statusCode).toBe(200);
+      }
       const finished = await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } });
-      expect(finished.json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY", run: { status: "STOPPED", counters: { taken: 1, replied: 1 } } });
+      expect(finished.json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY", run: { status: "STOPPED", counters: { taken: 3, replied: 1 } }, inbox: [{ account: "me@gmail.com", threads: 3, listed: 3 }] });
+      expect(finished.json().needsAction).toBeUndefined();
+      expect(finished.json().report).toMatch(/^INBOX now \(Gmail\): me@gmail\.com 3 \(3 in all\); kept in the inbox by an earlier decision: (1 [a-z ]+(, )?){3}\.$/);
+      // nous_msg:66a235d1: a done report whose count differs from Gmail's INBOX reaches Nous as WRONG_REPORT with both numbers.
+      const wrong = await app.inject({ method: "POST", url: "/api/cli/progress", headers: agent, payload: { status: "done", summary: "Inbox: 0 archived, 0 left for you" } });
+      expect(wrong.json()).toMatchObject({ status: "DONE", summary: "WRONG_REPORT: Mail Copilot said 0 left for you; Gmail INBOX holds 3 (me@gmail.com 3)" });
+      const right = await app.inject({ method: "POST", url: "/api/cli/progress", headers: agent, payload: { status: "done", summary: "Inbox: 0 archived, 3 left for you: Anna, the order, last month's mail" } });
+      expect(right.json()).toMatchObject({ summary: "Inbox: 0 archived, 3 left for you: Anna, the order, last month's mail" });
       const events = await app.inject({ method: "GET", url: `/api/mail-copilot/events?paneId=${encodeURIComponent(pane.id)}`, headers });
       const types = events.json().events.map((event: { type: string }) => event.type) as string[];
-      expect(types.slice(0, 2)).toEqual(["RUN_FINISHED", "REPLIED"]);
-      expect([...types].sort()).toEqual(["DRAFTED", "REPLIED", "REVIEW_DECIDED", "REVIEW_REQUESTED", "RUN_FINISHED", "RUN_STARTED", "SENT", "TRIAGE"]);
+      expect(types[0]).toBe("RUN_FINISHED");
+      expect(events.json().events[0].message).toContain("INBOX now (Gmail): me@gmail.com 3");
+      expect([...new Set(types)].sort()).toEqual(["DRAFTED", "LABELED", "NEEDS_USER", "REPLIED", "REVIEW_DECIDED", "REVIEW_REQUESTED", "RUN_FINISHED", "RUN_STARTED", "SENT", "TRIAGE"]);
       expect(roomEvents.every((event) => event.paneId === pane.id && event.type === "MAIL_COPILOT_UPDATED")).toBe(true);
       expect(roomEvents.some((event) => (event.payload as { type: string }).type === "REVIEW_REQUESTED")).toBe(true);
       // The lesson counts a use when recalled and another when the report names it.
@@ -339,9 +374,25 @@ describe("mail copilot run loop", () => {
       expect(await reviews.reviewSenders(owner, olla.json().reviewId)).toContain("info@example.invalid");
       expect(await reviews.reviewSenders(owner, other.json().reviewId)).not.toContain("info@example.invalid");
       expect(await reviews.reviewSenders(owner, "mailrev:unknown00001")).toEqual([]);
+      // 4/12 nous_msg:ce8cce07: a refund reply from another mailbox holds as example.invalid mail does (no allowance, "Always approve" or Away grant).
+      const refund = await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: {
+        draft: { account: "me@gmail.com", to: ["ann@acme.example"], subject: "Re: Invoice", text: "Your refund for order #4411 is on its way.", threadId: "t2", inReplyToMessageId: "m2" }, summary: "Refund reply" } });
+      expect(await reviews.reviewSenders(owner, refund.json().reviewId)).toContain("info@example.invalid");
       const events = await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] });
       const payloadOf = (id: string) => events.find((event) => event.payload.reviewId === id)!.payload;
       expect([payloadOf(olla.json().reviewId).operatorReads, payloadOf(other.json().reviewId).operatorReads]).toEqual(["example.invalid", undefined]);
+      // Operator 5/12 nous_msg:0b844c99: a flagged courtesy reply whose text commits nothing is Nous's under "May send"; an edit naming a price, or a flagged order reply, holds again.
+      const flagged = (text: string) => app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { courtesy: true, summary: "Thank-you",
+        draft: { account: "me@gmail.com", to: ["agkika@gmail.example"], subject: "Re: Παραγγελία #160372", text, threadId: "t1", inReplyToMessageId: "m1" } } });
+      const thanks = (await flagged("Σας ευχαριστούμε πολύ για τις ευχές σας! Υγεία και καλή συνέχεια.")).json().reviewId;
+      const order = (await flagged("Ευχαριστούμε, η παραγγελία σας φεύγει αύριο.")).json().reviewId;
+      const after = await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] });
+      const payloadAfter = (id: string) => after.find((event) => event.payload.reviewId === id)!.payload;
+      expect([payloadAfter(thanks).operatorReads, payloadAfter(thanks).courtesy, payloadAfter(order).operatorReads, payloadAfter(order).courtesy]).toEqual([undefined, true, "example.invalid", undefined]);
+      expect(await reviews.reviewSenders(owner, thanks)).toEqual([]);
+      expect(await reviews.reviewSenders(owner, thanks, "Ευχαριστούμε! Η τιμή είναι 40 €.")).toContain("info@example.invalid");
+      expect(await reviews.reviewSenders(owner, order)).toContain("info@example.invalid");
+      expect(await reviews.reviewRequiredBy(owner, thanks)).toBeNull();
     } finally {
       await app.close();
     }
@@ -581,6 +632,10 @@ describe("mail copilot run loop", () => {
     expect((await service.reviewDraft(owner, String(alias!.payload.reviewId)))!.headers[0]).toEqual(["From", "ntheo@corp.example"]);
     expect((await service.reviewDraft(owner, "mailrev:oldUnrouted01"))!.headers[0]![1]).toMatch(/^me@gmail\.com \(cannot send: This thread was written to ntheo@other\.example/);
     expect(await service.reviewUnsendable(owner, "mailrev:unknown00001")).toBeNull();
+    // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review is named before the ask, so no allowance approves a send that fails.
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-alias", messageId: null, type: "REVIEW_DECIDED", status: null,
+      message: "Replaced", payload: { reviewId: String(alias!.payload.reviewId), decision: "superseded", replacedBy: "mailrev:newerOne0001", sent: null } });
+    expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBe(`${String(alias!.payload.reviewId)} was replaced by mailrev:newerOne0001; nothing was sent.`);
   });
 
   // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή»): decision 4bf6495e sent the #160372 deposit reply under maySend, unseen, no bank check.
@@ -598,7 +653,7 @@ describe("mail copilot run loop", () => {
     const raised = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).find((event) => event.payload.reviewId === reviewId)!;
     expect(raised.payload).toMatchObject({ paymentCheck, operatorReads: "olla-shop", reasoning: expect.stringContaining("Payment check: found €7,50 on 2026-12-02 at Eurobank") });
     // maySend reads this (reviewRequiredBy), so Nous's ask stays the operator's card.
-    expect(await service.reviewRequiredBy(owner, reviewId)).toMatchObject({ id: "olla-shop", text: expect.stringContaining("order, payment, deposit or refund") });
+    expect(await service.reviewRequiredBy(owner, reviewId)).toMatchObject({ id: "olla-shop", text: expect.stringContaining("payment, deposit or refund") });
     // A review raised before this gate has no check: approval is refused, a reject still goes through.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: null, type: "REVIEW_REQUESTED", status: null,
       message: "Review: Deposit received", payload: { reviewId: "mailrev:noPaymentCheck1", draft } });
@@ -606,6 +661,33 @@ describe("mail copilot run loop", () => {
     expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
     expect(await service.decideReview(owner, pane, { reviewId: "mailrev:noPaymentCheck1", decision: "reject" })).toMatchObject({ decision: "reject", sent: null });
     expect(await service.decideReview(owner, pane, { reviewId, decision: "approve" })).toMatchObject({ sent: { threadId: "t1" } });
+    // The payment gate: a NOT_FOUND bank check never rides a reply that confirms the deposit.
+    await expect(service.requestReview(owner, pane, { draft: { ...draft, text: "Λάβαμε την κατάθεσή σας." }, summary: "Deposit", paymentCheck: { status: "NOT_FOUND", source: "Eurobank 4/12" } }))
+      .rejects.toThrow("found no payment");
+  });
+
+  // Operator 4/12 nous_msg:ce8cce07: the copilot never sends payment mail on its own; 5/12 nous_msg:9fcf6cc9: a routine order mail goes under its autonomy,
+  // and a handled thread closes its shop card like any other.
+  it("refuses the copilot's own payment mail under Full autonomy, sends a routine order mail, and closes a shop card when the thread is handled", async () => {
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση." }]);
+    const repository = new InMemoryMailCopilotRepository();
+    const resolved: string[] = [];
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, resolveNotice: async (_owner, key) => { resolved.push(key); } });
+    const store = new InMemorySpaceStore();
+    const created = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const pane = { ...created, mailCopilotMetadata: { version: 1 as const, settings: { ...defaultMailCopilotPaneMetadata().settings, autonomy: "FULL" as const } } };
+    const owner = "user:owner";
+    const reply = { account: "me@gmail.com", to: ["client@example.gr"], cc: [], bcc: [], threadId: "t1", inReplyToMessageId: "m1" };
+    await expect(service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160372", text: "Λάβαμε την κατάθεσή σας." }, "agent")).rejects.toThrow("MAIL_NEEDS_REVIEW");
+    expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
+    await service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160372", text: "Η παραγγελία φεύγει αύριο." }, "agent");
+    expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(1);
+    const shop = await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "NEEDS_USER", status: null,
+      message: "Ο πελάτης της παραγγελίας #160372 του Olla λέει ότι πλήρωσε", payload: {} });
+    const plain = await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "NEEDS_USER", status: null,
+      message: "Contract to sign", payload: {} });
+    await service.modify(owner, pane, "t1", { account: "me@gmail.com", action: "archive" }, "operator");
+    expect(resolved.sort()).toEqual([`mail-copilot:${shop.id}`, `mail-copilot:${plain.id}`].sort());
   });
 
   it("raises the same mail once: an open review is reused, a sent one refuses, a rejected one may be raised again (Pharos 3/12, mailrev:cevy37S4GfiU)", async () => {
@@ -625,6 +707,26 @@ describe("mail copilot run loop", () => {
     const first = await service.requestReview(owner, pane, { draft: other, summary: "Other" });
     await service.decideReview(owner, pane, { reviewId: first.reviewId, decision: "reject" });
     expect((await service.requestReview(owner, pane, { draft: other, summary: "Other" })).reviewId).not.toBe(first.reviewId);
+  });
+
+  it("closes the open review a new one names as replaced, on the same mail only, never as an operator answer (Seedcamp 1/12, mailrev:ZIe-8vT4Fm4S)", async () => {
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Seedcamp <team@seedcamp.example>", subject: "SpaceApp", minutesAgo: 30, labelIds: ["INBOX"], plain: "Thanks." }]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const owner = "user:owner";
+    const draft = { account: "me@gmail.com", to: ["team@seedcamp.example"], cc: [], bcc: [], subject: "Re: SpaceApp", text: "Short December update.", threadId: "t1" };
+    const short = await service.requestReview(owner, pane, { draft, summary: "December update" });
+    const elsewhere = await service.requestReview(owner, pane, { draft: { ...draft, to: ["other@vc.example"], threadId: undefined, text: "Other fund." }, summary: "Other fund" });
+    const full = await service.requestReview(owner, pane, { draft: { ...draft, text: "Full December profile." },
+      summary: `FULL December profile. Replaces ${short.reviewId}. Replaces ${elsewhere.reviewId}.` });
+    const decided = await repository.listEvents(owner, { types: ["REVIEW_DECIDED"] });
+    // The other fund's review is another mail: naming it does not close it.
+    expect(decided.map((event) => event.payload)).toEqual([expect.objectContaining({ reviewId: short.reviewId, decision: "superseded", replacedBy: full.reviewId, sent: null })]);
+    await expect(service.decideReview(owner, pane, { reviewId: short.reviewId, decision: "approve" })).rejects.toThrow(`replaced by ${full.reviewId}`);
+    expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
+    expect(await service.decideReview(owner, pane, { reviewId: full.reviewId, decision: "approve" })).toMatchObject({ sent: { threadId: "t1" } });
   });
 
   it("answers a thread whose newest mail is our own corporate one from that address, never treating its third-party To as us (mailrev:7HMFUwuxnRSJ, NVIDIA 21/11)", async () => {
@@ -697,8 +799,10 @@ describe("mail copilot run loop", () => {
     // A Nous decision on this review shows its own draft under "What it sends" (operator 13/11 21:43 BKK), and an edit the text it sends.
     const action = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: reviewId, paneId: null, decision: "approve" };
     expect(await reviewDraftFile(owner, action, { MAIL: service })).toEqual([{ ref: `${reviewId} (the review's own draft)`, truncated: false, total: expect.any(Number),
-      text: "From: me@gmail.com\nTo: tamara@bloomind.example\nSubject: Re: Your application at BlooMind\nAttachments: Nikolaos-CV.pdf\n\nHi Tamara, my CV is attached." }]);
-    expect((await reviewDraftFile(owner, { ...action, decision: "edit", text: "Hi Tamara, CV attached." }, { MAIL: service }))[0]!.text).toMatch(/\n\nHi Tamara, CV attached\.$/);
+      text: expect.stringMatching(/^From: me@gmail\.com\nTo: tamara@bloomind\.example\nSubject: Re: Your application at BlooMind\nAttachments: Nikolaos-CV\.pdf\n\nHi Tamara, my CV is attached\.\n\n/) }]);
+    // Operator 5/12 nous_msg:0b844c99: and the mail it answers, below the reply.
+    expect((await reviewDraftFile(owner, action, { MAIL: service }))[0]!.text).toMatch(/\n--- The mail it answers ---\nFrom: Tamara <tamara@bloomind\.example>\nDate: \S+\nSubject: Your application at BlooMind\n\nThanks Nikolaos, could you send us your CV\? Please reply with it attached\.$/);
+    expect((await reviewDraftFile(owner, { ...action, decision: "edit", text: "Hi Tamara, CV attached." }, { MAIL: service }))[0]!.text).toMatch(/\n\nHi Tamara, CV attached\.\n\n--- The mail it answers ---\n/);
     expect(await reviewDraftFile(owner, { ...action, itemId: "mailrev:unknown" }, { MAIL: service })).toEqual([expect.objectContaining({ text: null, error: "The copilot has no draft for this review." })]);
     expect(await reviewDraftFile(owner, { ...action, copilot: "SECURITY" }, { MAIL: service })).toEqual([]);
     expect(raised.payload).toMatchObject({ attachmentsFrom: "d1", attachments: [{ filename: "Nikolaos-CV.pdf", mimeType: "application/pdf", size: Buffer.byteLength(pdf) }] });
@@ -787,7 +891,10 @@ describe("mail copilot run loop", () => {
         const event = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"], limit: 50 })).find((item) => item.payload.reviewId === reviewId)!;
         const raise = vi.fn(async () => null);
         await notifyMailCopilotEvent(event, { roomId: pane.roomId, pane, owner, notifications: { raise, resolve: vi.fn(async () => 0) } as never });
-        return (raise.mock.calls[0] as unknown as [{ payload: { ask: { recommended?: string } } }])[0].payload.ask.recommended ?? null;
+        const payload = (raise.mock.calls[0] as unknown as [{ payload: { ask: { recommended?: string }; review?: unknown } }])[0].payload;
+        // Operator 5/12 nous_msg:0b844c99: the card carries the reply Approve sends, for the Nous app that reads no Mail Copilot events.
+        expect(payload.review).toEqual({ text: draft.text, from: "me@gmail.com", to: [to], cc: [], subject: "Re: Invoice question", attachments: [], inReplyTo: null });
+        return payload.ask.recommended ?? null;
       };
       expect(await review("anna@acme.com")).toBeNull();
       await repository.createRule({ ownerUserId: owner, accountEmail: "me@gmail.com", name: "Invoices for acme", condition: { domain: "acme.com", subjectPattern: "^invoice" },
@@ -799,6 +906,27 @@ describe("mail copilot run loop", () => {
     }
   });
 
+  it("C15: the backlog scan makes no triage item for a copy of our own send (a send-as alias), a must-surface one still gets one", async () => {
+    const clock = "2026-12-06T11:21:58.000Z";
+    const repository = new InMemoryMailCopilotRepository(() => clock);
+    vi.spyOn(Date, "now").mockImplementation(() => Date.parse(clock));
+    const gmail = fakeGmail("token-me", [
+      { id: "o1", threadId: "ot1", from: "Office <office@myshop.example>", subject: "Our offer to Acme", minutesAgo: 8, labelIds: ["INBOX"], plain: "Copy of our send" },
+      { id: "o2", threadId: "ot2", from: "Office <office@myshop.example>", subject: "Your payment failed", minutesAgo: 9, labelIds: ["INBOX"], plain: "Your card was declined" },
+      { id: "o3", threadId: "ot3", from: "Anna <anna@acme.com>", subject: "Interview", minutesAgo: 10, labelIds: ["INBOX"], plain: "Tuesday?" }
+    ], ["office@myshop.example"]);
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const owner = "user:owner";
+    // The sync already recorded the copy as no work (status null, ownCopy); the daily pass made a TRIAGE item for it anyway (mailevt:LQO61mqhzSzE).
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "ot1", messageId: "o1", type: "MAIL_RECEIVED", status: null, message: "New mail", payload: { ownCopy: true } });
+    const scan = await service.scanBacklog(owner, pane, null, true, false);
+    const items = await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 });
+    expect(items.map((item) => item.threadId).sort()).toEqual(["ot2", "ot3"]);
+    expect(scan.kept).toMatchObject({ ownCopy: 1 });
+  });
+
   it("starts the daily organize run once a day at the pane's hour in the owner's zone, only unpaused with a CLI, over the whole inbox (operator 2026-10-27), and an hourly pass (operator 26/11)", async () => {
     let clock = "2026-10-27T01:30:00.000Z"; // 08:30 in Bangkok
     const repository = new InMemoryMailCopilotRepository(() => clock);
@@ -807,7 +935,8 @@ describe("mail copilot run loop", () => {
       { id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Interview", minutesAgo: 30, labelIds: ["INBOX"], plain: "Tuesday?" },
       { id: "m2", threadId: "t2", from: "Datadog <no-reply@greenhouse.io>", subject: "Thank you for applying", minutesAgo: 60 * 24 * 5, labelIds: ["INBOX"], plain: "Received" },
       { id: "m3", threadId: "t3", from: "Shop <news@shop.example>", subject: "Sale", minutesAgo: 60 * 24 * 3, labelIds: ["INBOX"], plain: "50% off" },
-      { id: "m4", threadId: "t4", from: "Bob <bob@acme.com>", subject: "Contract", minutesAgo: 60 * 24 * 2, labelIds: ["INBOX"], plain: "Sign it" }
+      { id: "m4", threadId: "t4", from: "Bob <bob@acme.com>", subject: "Contract", minutesAgo: 60 * 24 * 2, labelIds: ["INBOX"], plain: "Sign it" },
+      { id: "m7", threadId: "t7", from: "Carol <carol@acme.com>", subject: "Quote", minutesAgo: 60 * 24 * 4, labelIds: ["INBOX"], plain: "Price?" }
     ];
     const gmail = fakeGmail("token-me", inbox);
     let cliUp = false;
@@ -819,10 +948,11 @@ describe("mail copilot run loop", () => {
     const room = store.createRoom({ name: "Mail", initialPaneCount: 0 });
     const pane = store.createPane({ roomId: room.id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
     const owner = "user:owner";
-    // t3 was skipped (undecided: offered again), t4 decided already (left for the operator).
+    // t3 was skipped, t4 decided already: the hourly pass leaves both, the daily pass checks them again (5/12 nous_msg:b1206293); t7 waits on an open review.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t3", messageId: "m3", type: "TRIAGE", status: "DONE", message: "Triage: Sale", payload: {} });
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t3", messageId: "m3", type: "SKIPPED", status: null, message: "Skipped", payload: {} });
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t4", messageId: "m4", type: "NEEDS_USER", status: null, message: "Contract to sign", payload: {} });
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t7", messageId: "m7", type: "REVIEW_REQUESTED", status: null, message: "Review: quote", payload: { reviewId: "mailrev:t7" } });
     const zone = "Asia/Bangkok";
 
     expect(await service.dailyRun(owner, pane, zone)).toBe(false); // before 09:00: the hourly pass only, its kickoff waits for the CLI
@@ -839,13 +969,18 @@ describe("mail copilot run loop", () => {
 
     expect(await service.dailyRun(owner, pane, zone)).toBe(true);
     expect(kickoffs).toHaveLength(1);
-    // Every inbox conversation not decided yet, automated senders and old mail included, once.
+    // Every inbox conversation, decided before or not, automated senders and old mail included, once; never one whose review still waits.
     const items = await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], status: ["PENDING"], limit: 50 });
-    expect(items.map((item) => item.threadId).sort()).toEqual(["t1", "t2", "t3"]);
+    expect(items.map((item) => item.threadId).sort()).toEqual(["t1", "t2", "t3", "t4"]);
+    const t4Item = items.find((item) => item.threadId === "t4")!;
+    expect(t4Item.payload.previously).toMatchObject({ type: "NEEDS_USER", message: "Contract to sign" });
+    // The copilot checks t4 again and still leaves it for the operator: the hourly passes keep that decision.
+    await repository.setItemStatus(owner, t4Item.id, "DONE");
+    await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t4", messageId: "m4", type: "NEEDS_USER", status: null, message: "Contract still to sign", payload: {} });
     expect(await service.dailyRun(owner, pane, zone)).toBe(false); // once a day
     clock = "2026-10-27T10:00:00.000Z";
     expect(await service.dailyRun(owner, pane, zone)).toBe(false);
-    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(4);
+    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(5);
     // New automated mail the sync makes no item for goes to the copilot within the hour, once.
     inbox.push({ id: "m5", threadId: "t5", from: "Google <sc-noreply@google.com>", subject: "Indexing", minutesAgo: 5, labelIds: ["INBOX"], plain: "Pages" });
     expect(await service.dailyRun(owner, pane, zone)).toBe(false); // the 17:00 pass already ran
@@ -854,7 +989,7 @@ describe("mail copilot run loop", () => {
     expect(await pendingThreads()).toEqual(["t1", "t2", "t3", "t5"]);
     clock = "2026-10-27T12:00:00.000Z";
     await service.dailyRun(owner, pane, zone);
-    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(5);
+    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(6);
     // Our own reply in a decided conversation is no new mail: it stays decided (REV1127-006).
     inbox.push({ id: "m4r", threadId: "t4", from: "Me <me@gmail.com>", subject: "Re: Contract", minutesAgo: 20, labelIds: ["SENT"], plain: "Will do" });
     clock = "2026-10-27T13:00:00.000Z"; // the next hourly pass
@@ -868,7 +1003,8 @@ describe("mail copilot run loop", () => {
 
     clock = "2026-10-28T02:30:00.000Z"; // the next day; waiting items are not made twice; the run idle since yesterday gets its kickoff again
     expect(await service.dailyRun(owner, pane, zone)).toBe(true);
-    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(6);
+    expect((await repository.listEvents(owner, { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).length).toBe(7);
+    expect(await pendingThreads()).not.toContain("t7");
     const kicked = kickoffs.length; // the daily one, the 18:00 pass's when the run sat idle
     expect(kicked).toBeGreaterThanOrEqual(2);
     // New mail with work items starts the run on its own; a run kicked a minute ago is not kicked again; nothing pending starts nothing.
@@ -876,6 +1012,61 @@ describe("mail copilot run loop", () => {
     expect(kickoffs).toHaveLength(kicked);
     expect(await service.startForNewMail("user:nobody", pane)).toBe(false);
     expect((await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE"], limit: 50 })).map((event) => event.payload.dailyRun).sort()).toEqual(["2026-10-27", "2026-10-28"]);
+  });
+
+  it("5/12: an account Gmail refuses is tried again, not counted as read, and one pass serves every Mail pane of the owner", async () => {
+    let clock = "2026-10-27T01:30:00.000Z"; // 08:30 in Bangkok
+    const repository = new InMemoryMailCopilotRepository(() => clock);
+    vi.spyOn(Date, "now").mockImplementation(() => Date.parse(clock));
+    const me = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hello", minutesAgo: 30, labelIds: ["INBOX"], plain: "Hi" }]);
+    const shop = fakeGmail("token-shop", [
+      { id: "s1", threadId: "s1", from: "Skroutz <noreply@skroutz.gr>", subject: "New order", minutesAgo: 20, labelIds: ["INBOX"], plain: "Order 1" },
+      { id: "s2", threadId: "s2", from: "Courier <info@courier.example>", subject: "Pickup", minutesAgo: 60 * 24, labelIds: ["INBOX"], plain: "Tomorrow" }
+    ]);
+    let refused = true;
+    const listings: string[] = [];
+    const gmailFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const token = (init?.headers as Record<string, string>)?.authorization;
+      if (String(input).includes("/threads?")) listings.push(token ?? "");
+      if (token === "Bearer token-shop") return refused && String(input).includes("/threads?") ? Response.json({ error: { message: "Quota exceeded" } }, { status: 400 }) : shop.fetchImpl(input, init);
+      return me.fetchImpl(input, init);
+    }) as typeof fetch;
+    const accounts = { ...google, async googleAccounts() { return [{ email: "me@gmail.com", capabilities: full }, { email: "shop@olla.example", capabilities: full }]; },
+      async googleAccessToken(_owner: string, email: string) { return email === "shop@olla.example" ? "token-shop" : "token-me"; } };
+    const service = createMailCopilotService({ google: () => accounts, gmailFetch, repository, now: () => clock,
+      kickoff: { ready: async () => true, cliRunning: async () => true, startCli: async () => true, send: async () => undefined } });
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Mail", initialPaneCount: 0 });
+    const first = store.createPane({ roomId: room.id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const second = store.createPane({ roomId: room.id, title: "Mail Copilot 2", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const owner = "user:owner";
+    await repository.createEvent({ ownerUserId: owner, paneId: first.id, runId: null, accountEmail: "shop@olla.example", threadId: "s2", messageId: "s2", type: "SKIPPED", status: null, message: "Skipped", payload: {} });
+    const triaged = async () => (await repository.listEvents(owner, { types: ["TRIAGE"], limit: 50 })).map((item) => item.threadId).sort();
+    const zone = "Asia/Bangkok";
+
+    await service.dailyRun(owner, first, zone);
+    expect(await triaged()).toEqual(["t1"]); // the shop's refused page made no item and is owed
+    const read = listings.length;
+    await service.dailyRun(owner, second, zone);
+    expect(listings).toHaveLength(read); // the second pane reads no inbox the first read this hour; the refused one waits its retry
+    refused = false;
+    clock = "2026-10-27T01:32:00.000Z";
+    await service.dailyRun(owner, first, zone);
+    expect(await triaged()).toEqual(["t1"]);
+    clock = "2026-10-27T01:36:00.000Z"; // retried, without the skipped s2 (hourly)
+    await service.dailyRun(owner, second, zone);
+    expect(await triaged()).toEqual(["s1", "t1"]);
+
+    // The daily pass refused for the shop: a NOTE names it and the retry offers its skipped s2 again.
+    refused = true;
+    clock = "2026-10-27T02:30:00.000Z";
+    await service.dailyRun(owner, first, zone);
+    expect((await repository.listEvents(owner, { types: ["NOTE"], limit: 50 })).some((event) => /Daily inbox scan failed for shop@olla\.example/.test(event.message))).toBe(true);
+    expect(await triaged()).toEqual(["s1", "t1"]);
+    refused = false;
+    clock = "2026-10-27T02:36:00.000Z";
+    await service.dailyRun(owner, second, zone);
+    expect(await triaged()).toEqual(["s1", "s2", "t1"]);
   });
 
   it("types a kickoff only into a running CLI at an empty prompt, and starts a stopped CLI at most once in 10 minutes", async () => {

@@ -70,6 +70,10 @@ export interface SpaceApiConfig {
   codexLbBaseUrl: string | null;
   codexLbKeyFile: string | null;
   codexLbKeyName: string | null;
+  /** SpaceApp Model's own OpenAI-compatible `/v1` where no Space Gateway runs (a public install's model container); else the gateway's `/pools/local/v1`. */
+  localModelUrl?: string | null;
+  /** The pinned SpaceApp Model id it serves (local-chat-models.json). */
+  localModel?: string;
   /** Space Gateway base URL (the native account load balancer service). */
   gatewayUrl: string;
   /** A Nous Cloud box: its SpaceApp's Nous Cloud Gateway entry and this account's key file (separate from SPACE_GATEWAY_*, which other features use). */
@@ -371,7 +375,7 @@ function parseMonitoringCollector(rawNetwork: string | undefined, rawHost: strin
 }
 
 export const optionalModuleIds = [
-  "games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates"
+  "games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates"
 ] as const;
 export type OptionalModuleId = (typeof optionalModuleIds)[number];
 
@@ -440,6 +444,8 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     codexLbBaseUrl: env.SPACE_GATEWAY_BASE_URL || env.SPACE_CODEX_LB_BASE_URL || null,
     codexLbKeyFile: env.SPACE_GATEWAY_KEY_FILE || env.SPACE_CODEX_LB_KEY_FILE || null,
     codexLbKeyName: env.SPACE_GATEWAY_KEY_NAME || env.SPACE_CODEX_LB_KEY_NAME || null,
+    localModelUrl: env.SPACE_LOCAL_MODEL_URL || null,
+    localModel: env.SPACE_LOCAL_MODEL || "spaceapp-2b",
     gatewayUrl: parseGatewayUrl(env.SPACE_GATEWAY_URL),
     nousCloudGatewayUrl: env.SPACE_NOUS_CLOUD_GATEWAY_URL || null,
     nousCloudGatewayKeyFile: env.SPACE_NOUS_CLOUD_GATEWAY_KEY_FILE || null,

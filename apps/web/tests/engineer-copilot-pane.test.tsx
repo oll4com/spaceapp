@@ -1,0 +1,95 @@
+// Engineer Copilot lead pane (plan clipboard:Gi_zzOto4H1X S6): the board groups projects by status, Release names a held project's
+// areas before it goes to a worker, Cancel and answers reach the S3 routes, Setup saves any parallel limit (no cap), English by default.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentRuntime, EngineerEvent, EngineerProject, Pane } from "@space/contracts";
+import { defaultEngineerCopilotPaneMetadata } from "@space/contracts";
+import { EngineerCopilotPane, tabsForLayout } from "../src/features/engineer-copilot-pane/EngineerCopilotPane.js";
+import { ENGINEER_COPILOT_KIND, copilotKindForMode } from "../src/features/copilot-kit/copilot-kind.js";
+
+const apiMock = vi.hoisted(() => ({
+  engineerCopilotState: vi.fn(), updateEngineerCopilotSettings: vi.fn(), setEngineerProjectStatus: vi.fn(), answerEngineerQuestion: vi.fn(),
+  engineerCopilotMemory: vi.fn(), deleteEngineerCopilotMemory: vi.fn(),
+  userSettings: vi.fn(), updateUserSettings: vi.fn(), cliRuntimes: vi.fn(), cliRuntimesSnapshot: vi.fn(), listCliAccountProfiles: vi.fn(), activeCliSession: vi.fn()
+}));
+vi.mock("../src/api.js", () => ({ api: apiMock }));
+vi.mock("../src/runtime/SpaceRuntime.js", () => ({ getSpaceRuntime: () => ({ platform: { localStorage: window.localStorage } }) }));
+
+const at = "2026-12-05T08:00:00.000Z";
+const registry = { data: [{ id: "cli:claude", displayName: "Claude Code CLI", status: "ENABLED", statusReason: "Ready", authState: "READY", capabilities: ["CLI"] } as unknown as AgentRuntime], checkedAt: at };
+const pane = { id: "pane:engineer01", roomId: "room:engineer01", title: "Engineer Copilot", titleSource: "auto", mode: "ENGINEER_COPILOT", status: "IDLE",
+  providerId: null, modelId: null, reasoningEffort: "high", cwd: null, order: 0, columnSpan: 1, isMaximized: false, isMinimized: false, isClosed: false,
+  split: { parentId: null, direction: null, size: null }, categoryColor: null, vncTarget: null, terminalRuntimeId: "cli:claude", createdAt: at, updatedAt: at } as unknown as Pane;
+const project = (id: string, title: string, status: EngineerProject["status"], extra: Partial<EngineerProject> = {}): EngineerProject => ({
+  id, ownerUserId: "user:operator", kind: "FIX", title, brief: "b", source: "NOUS", sourceRef: null, dedupeKey: id, priority: 2, status, planId: null, areas: [],
+  paneId: null, worktree: null, branch: null, tickets: [], model: null, leaseUntil: null, attempts: 0, blockedReason: null, createdAt: at, updatedAt: at, finishedAt: null, ...extra });
+const event = (id: string, type: EngineerEvent["type"], message: string, payload: Record<string, unknown> = {}): EngineerEvent =>
+  ({ id, ownerUserId: "user:operator", projectId: "engproj:running01", paneId: null, type, message, payload, createdAt: at });
+
+describe("EngineerCopilotPane", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    apiMock.engineerCopilotState.mockResolvedValue({
+      metadata: defaultEngineerCopilotPaneMetadata(),
+      projects: [
+        project("engproj:held0001", "Room switch tweak", "NEEDS_DECISION", { areas: ["apps/web/src/App.tsx"], blockedReason: "User-Protected Code: Warm" }),
+        project("engproj:running01", "Queue verify bound", "RUNNING", { paneId: "pane:worker001", tickets: ["q-20261205-100000-aaaa"] }),
+        project("engproj:queued01", "Tidy Setup labels", "QUEUED"),
+        project("engproj:done0001", "Old fix", "DONE")
+      ],
+      events: [event("engevt:question1", "QUESTION", "Keep the 3 minute bound?"), event("engevt:asked0002", "QUESTION", "Answered one"), event("engevt:answer002", "ANSWER", "Yes", { questionId: "engevt:asked0002" })]
+    });
+    apiMock.setEngineerProjectStatus.mockResolvedValue({});
+    apiMock.answerEngineerQuestion.mockResolvedValue({});
+    apiMock.engineerCopilotMemory.mockResolvedValue({ memories: [] });
+    apiMock.updateEngineerCopilotSettings.mockImplementation(async (_paneId: string, settings: unknown) => ({ metadata: { ...defaultEngineerCopilotPaneMetadata(), settings } }));
+    apiMock.userSettings.mockResolvedValue({ engineerCopilot: null });
+    apiMock.cliRuntimes.mockResolvedValue(registry);
+    apiMock.cliRuntimesSnapshot.mockReturnValue(registry);
+    apiMock.listCliAccountProfiles.mockResolvedValue({ runtimeId: "cli:claude", profiles: [], gatewayProfile: null, defaultProfileId: null });
+    apiMock.activeCliSession.mockResolvedValue({ session: { runtimeId: "cli:claude", accountProfileId: null } });
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it("is a copilot kind on Claude Code with the projects board as its main surface", () => {
+    expect(copilotKindForMode("ENGINEER_COPILOT")).toBe(ENGINEER_COPILOT_KIND);
+    expect(ENGINEER_COPILOT_KIND).toMatchObject({ label: "Engineer Copilot", preferredRuntimeId: "cli:claude", settingsKey: "engineerCopilot", controlPrefix: "engineer-copilot" });
+    expect(tabsForLayout("split")).toEqual(["activity", "memory", "setup", "terminal"]);
+    expect(tabsForLayout("stacked")[0]).toBe("projects");
+  });
+
+  it("groups the board by status, releases a held project only after naming its areas, and cancels", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    expect(within(needs).getByText("Room switch tweak")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Running" })).getByText(/worker pane:worker001/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Backlog" })).getByText("Tidy Setup labels")).toBeTruthy();
+    expect(screen.getByText("1 running · 1 waiting")).toBeTruthy();
+    expect(screen.getByText("2 need you")).toBeTruthy();
+
+    fireEvent.click(within(needs).getByRole("button", { name: "Release" }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("apps/web/src/App.tsx"));
+    expect(apiMock.setEngineerProjectStatus).not.toHaveBeenCalled();
+    fireEvent.click(within(needs).getByRole("button", { name: "Release" }));
+    await waitFor(() => expect(apiMock.setEngineerProjectStatus).toHaveBeenCalledWith(pane.id, "engproj:held0001", "READY", expect.any(String)));
+    fireEvent.click(within(screen.getByRole("region", { name: "Backlog" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(apiMock.setEngineerProjectStatus).toHaveBeenCalledWith(pane.id, "engproj:queued01", "CANCELLED", expect.any(String)));
+    expect(within(screen.getByRole("region", { name: "Finished" })).queryByRole("button")).toBeNull();
+  });
+
+  it("answers only an open worker question and saves a parallel limit above 10", async () => {
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
+    expect(await screen.findAllByText("Keep the 3 minute bound?")).toHaveLength(2);
+    expect(screen.getAllByRole("textbox", { name: "Your answer" })).toHaveLength(1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), { target: { value: "Keep it." } });
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    await waitFor(() => expect(apiMock.answerEngineerQuestion).toHaveBeenCalledWith(pane.id, "engevt:question1", "Keep it."));
+
+    fireEvent.click(screen.getByRole("tab", { name: /Setup/ }));
+    fireEvent.change(await screen.findByLabelText(/^Parallel projects/), { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenCalledWith(pane.id, { paused: false, parallelLimit: 40, autoTriageSmall: true }));
+  });
+});

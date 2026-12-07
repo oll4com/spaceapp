@@ -248,9 +248,12 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
   // 12/11 04:54 (Plesk 2e8ad90b + e02eaed6, open together, both answered no: one wrong prediction charged twice): a miss on a twin of an ask
   // already charged one (open at the same time, 60% of the smaller title's subject words, as R12-1's twin gate: numbers aside) is not charged again.
   const subjectWords = (title: string) => new Set([...titleWords(title)].filter((word) => !/^\d+$/.test(word)));
-  const missed: Array<{ createdAt: string; answeredAt: string; words: Set<string> }> = [];
+  const missed: Array<{ createdAt: string; answeredAt: string; words: Set<string>; chose: string | null }> = [];
+  // 4/12 (Hackathon SF flight e8fe80ef + hotel dc9eab9f, both «Β) Περίμενε την έγκριση της συμμετοχής»): the same offered option chosen on both is one misjudgment.
+  const choseOption = (decision: NousDecision) => decision.status === "ANSWERED" && decision.options.some((option) => option.trim() === decision.answer?.trim()) ? decision.answer!.trim() : null;
   const twinMiss = (decision: NousDecision, words: Set<string>) => missed.some((earlier) => {
     if (!(earlier.createdAt < decision.answeredAt! && decision.createdAt < earlier.answeredAt)) return false;
+    if (earlier.chose && earlier.chose === choseOption(decision)) return true;
     const min = Math.min(earlier.words.size, words.size);
     if (min < 2) return false;
     let shared = 0;
@@ -274,7 +277,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
         if (!twinMiss(decision, words)) {
           // 22/11 (16/11 miss untraceable a week later): name the decision, as corrections and lessons are named, so the miss can be read.
           answered.predictionMisses += prediction.total - prediction.matched; answered.records = [...answered.records ?? [], `prediction miss ${decision.id}: ${decision.answer ?? decision.status}`]; seen(answered, "predictionMisses", at);
-          missed.push({ createdAt: decision.createdAt, answeredAt: at, words });
+          missed.push({ createdAt: decision.createdAt, answeredAt: at, words, chose: choseOption(decision) });
         }
       }
       if ((decision.status === "DECLINED" && !ruleMisfire) || decision.outcome?.startsWith("Failed") || prediction.total > prediction.matched) chargedDecisions.add(decision.id);

@@ -9,7 +9,7 @@ describe('native CLI mode controls', () => {
   });
   it.each([
     ['codex', '/plan', '/permissions'], ['claude', '/plan', '/permissions'],
-    ['qwen', '/plan', '/approval-mode'], ['autohand', '/plan', '/permissions'],
+    ['qwen', '/plan', '/approval-mode'],
     ['kimi', '/plan', '/permission'], ['grok', '/plan', '/always-approve'],
     ['cursor', '/plan', '/settings']
   ])('%s submits its own native slash controls', (runtime, plan, permissions) => {

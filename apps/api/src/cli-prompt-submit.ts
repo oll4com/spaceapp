@@ -11,8 +11,10 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Space prompted this pane (operatorPaneReason reads it); every Space prompt path calls it, typed or a Codex/OpenCode server turn (28/11 Bruno Cody/Hugo/Iris). */
 export function noteSpaceWorkPrompt(paneId: string, text: string): void {
   // A text that only asks for a memory save is no work prompt: held and typed after its ask was recorded, it must not read as new work since the ask.
-  if (!nousMemoryOnly(text)) noteSpacePrompt(paneId);
+  // Nor a lone menu key: 6/12 Eva/Kate, space_answer_pane's "0" to a CLI survey voided the save ask and let "save to memory" go again 135 s later.
+  if (!nousMemoryOnly(text) && !MENU_KEY.test(text)) noteSpacePrompt(paneId);
 }
+const MENU_KEY = /^\s*(?:\d{1,2}|[yn]|yes|no|skip|cancel)\s*$/i;
 
 /**
  * Types a prompt into a CLI pane and submits it: a bracketed paste (like the local composer), Enter, then Enter again,

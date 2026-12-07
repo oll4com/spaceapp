@@ -1,6 +1,6 @@
 import { requestDoneView, requestPlanView, requestUpdatesView } from "../nous/nous-done-events.js";
 import { useSyncExternalStore } from "react";
-import { needsYou, needsYouMail, type InboxThreadView, type NotificationLink, type NotificationsPending, type NotificationStreamPayload, type SpaceNotification } from "@space/contracts";
+import { needsYou, needsYouBrowserPage, needsYouMail, type InboxThreadView, type NotificationLink, type NotificationsPending, type NotificationStreamPayload, type SpaceNotification } from "@space/contracts";
 import { api } from "../../api.js";
 import { readHiddenDockIds } from "../docks/use-docks-visibility.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
@@ -178,7 +178,8 @@ export function takeSurfaceTarget(prefix: string): string | null {
   surfaceTarget = null;
   return target.slice(prefix.length);
 }
-export function goToNeedsYouPane(notification: SpaceNotification): void {
+/** `float`: Teleport, the page in the floating window over this screen (operator 7/12); only a card with a pane of its own floats. */
+export function goToNeedsYouPane(notification: SpaceNotification, float = false): void {
   // A card about a dock (a signature request: Agent Files' Sign view) opens that dock, not the asking pane.
   if (notification.link.surface && notification.link.target) {
     surfaceTarget = notification.link.target;
@@ -186,10 +187,17 @@ export function goToNeedsYouPane(notification: SpaceNotification): void {
     window.dispatchEvent(new CustomEvent("space:surface-target", { detail: { target: notification.link.target } }));
     return;
   }
+  // Operator 7/12 (awesome-claude-code plan card: Go opened the plan, Teleport did nothing): a card that names its browser page goes to that pane, a plan's too.
+  const page = needsYouBrowserPage(notification);
+  if (page) {
+    requestNousFocus({ roomId: page.roomId, paneId: page.paneId, immediate: true, ...(float ? { float } : {}),
+      notification: { ...notification, roomId: page.roomId, paneId: page.paneId, link: { ...notification.link, roomId: page.roomId, paneId: page.paneId, ...(page.target ? { target: page.target } : {}) } } });
+    return;
+  }
   // A card about a mail opens that mail's review or thread (operator 12/11 23:19 BKK), also one raised without a target; a page target stays.
   const mail = !notification.link.target || /^(?:thread|review):/.test(notification.link.target) ? needsYouMail(notification)?.target : undefined;
   const opened = mail ? { ...notification, link: { ...notification.link, target: mail } } : notification;
-  if (notification.roomId && notification.paneId) requestNousFocus({ roomId: notification.roomId, paneId: notification.paneId, immediate: true, notification: opened });
+  if (notification.roomId && notification.paneId) requestNousFocus({ roomId: notification.roomId, paneId: notification.paneId, immediate: true, notification: opened, ...(float ? { float } : {}) });
   // Operator 13/11 15:37 BKK («παταω go to pane και δεν κανει τιποτα»): a plan's card has no pane of its own: Go takes them to its plan's pane (the
   // link the server stamped; "activity", its default, so a CLI pane counts as a place), else opens the plan. Never a dead click.
   else if (notification.link.roomId && notification.link.paneId) requestNousFocus({ roomId: notification.link.roomId, paneId: notification.link.paneId, immediate: true,

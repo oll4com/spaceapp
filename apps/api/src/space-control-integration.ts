@@ -153,6 +153,8 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       let effectiveId = action.id ?? (idKey ? fromInput(idKey) : undefined);
       if (idKey && route.path.includes(":id")) delete input[idKey];
       if (route.scope === "artifact" && effectiveId && ARTIFACT_IN_PATH.test(effectiveId)) effectiveId = ARTIFACT_IN_PATH.exec(effectiveId)![0];
+      // A bare pane id ("yK0fgbd2SEjQ") is the pane, not a missing one (browser.navigate "Pane … was not found" 30/11).
+      if (route.scope === "pane" && effectiveId && !effectiveId.startsWith("pane:")) effectiveId = `pane:${effectiveId}`;
       if(route.path.includes(":id")&&!effectiveId)throw new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`);
       if(route.scope==="pane"){
         const pane=await store.getPane(effectiveId!);

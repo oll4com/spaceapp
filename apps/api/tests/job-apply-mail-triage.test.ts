@@ -106,6 +106,15 @@ describe("mail triage rules", () => {
     ["a contest participant badge is a receipt, not a test (HackerRank Orchestrate, 3/11)", "HackerRank Team <hackers@hackerrank.com>", "Your Orchestrate December’26 participant badge", "HackerRank Hey Alex, You're all set for HackerRank Orchestrate December 2026! We have attached your participant badge. Feel free to share it on your socials and let everyone know you're in.", 30, "CONFIRMATION"],
     ["a contest sign-up is a receipt, not a test (HackerRank Orchestrate, 30/10)", "HackerRank Team <hackers@hackerrank.com>", "You are in! Next Edition of Orchestrate just went live", "Hey Alex, the next edition of HackerRank Orchestrate is live and we have saved your spot. See you on the leaderboard.", 30, "CONFIRMATION"],
     ["a contest mail that asks to start the test stays a request", "HackerRank Team <hackers@hackerrank.com>", "You're all set for Orchestrate", "You're all set! Please start the challenge before 7 December 23:59 UTC: https://www.hackerrank.com/contests/orchestrate", 30, "ACTION_NEEDED"],
+    // Queue 3/12 REVIEW (STACKIT-style): a rejection that offers a call or a feedback call stays in the inbox for the operator.
+    ["a rejection offering a feedback call is action needed", "talent@acme.com", "Your application", "Unfortunately, we have decided not to move forward with your application. We'd be happy to offer a short feedback call if that helps.", 30, "ACTION_NEEDED"],
+    ["a rejection offering to schedule a call is action needed", "talent@acme.com", "Your application", "We will not be moving forward with your candidacy. Let us know if you would like to schedule a call with the hiring manager.", 30, "ACTION_NEEDED"],
+    ["a rejection asking to keep in touch stays a rejection", "talent@acme.com", "Your application", "We regret to inform you that the position has been filled. Feel free to reach out to us about future roles.", 30, "REJECTION"],
+    ["a rejection offering a call with experts is action needed (STACKIT)", "programs@stackit.cloud", "Your application", "Unfortunately we are not able to move forward with your application at this time. We would like to offer you a call with our ISV experts to discuss other options.", 30, "ACTION_NEEDED"],
+    ["a Greek rejection offering a call is action needed", "hr@acme.gr", "Η αίτησή σας", "Δυστυχώς δεν θα προχωρήσουμε με την αίτησή σας. Θα χαρούμε να κανονίσουμε μια σύντομη κλήση για ανατροφοδότηση.", 30, "ACTION_NEEDED"],
+    ["a Greek feedback-call offer after the position was filled is action needed", "hr@acme.gr", "Θέση Μηχανικού", "Η θέση έχει καλυφθεί. Σας προτείνουμε μια τηλεφωνική συζήτηση την επόμενη εβδομάδα.", 30, "ACTION_NEEDED"],
+    ["a plain Greek rejection is a rejection", "hr@acme.gr", "Η αίτησή σας", "Ευχαριστούμε για το ενδιαφέρον. Δυστυχώς η υποψηφιότητά σας δεν επιλέχθηκε. Σας ευχόμαστε καλή επιτυχία.", 30, "REJECTION"],
+    ["a Greek receipt with a conditional is no rejection", "hr@acme.gr", "Λάβαμε την αίτησή σας", "Λάβαμε την αίτησή σας. Αν δεν επιλεχθείτε, θα κρατήσουμε το βιογραφικό σας.", 30, "NONE"],
     ["a receipt offering help stays a receipt", "no-reply@ashbyhq.com", "Thanks for applying to Acme", "We have received your application for the Engineer role. If you have any questions, please contact us at talent@acme.com.", 30, "CONFIRMATION"]
   ] as const)("%s", (_name, from, subject, text, minutesAgo, expected) => {
     expect(classifyApplicationMail({ from, subject, text, receivedAt: at(minutesAgo) }, now)).toBe(expected);
@@ -114,7 +123,11 @@ describe("mail triage rules", () => {
   it.each([
     ["the WIM/McArthur slot question (2/11)", "Thanks for your interest. Would Wednesday or Thursday at 12:00 noon Bangkok time work for you for a Teams call? Let me know which day suits you best.", true],
     ["Greek availability", "Θα ήθελα να κανονίσουμε μια συνέντευξη. Ποια μέρα σας βολεύει την επόμενη εβδομάδα;", true],
-    ["a rejection offering a call", "Unfortunately we will not move forward with your application. Happy to set up a call for feedback if useful?", false],
+    // Queue 3/12 REVIEW (supersedes 2/11): the reply that takes the offered call up is the answer the mail asks for.
+    ["a rejection offering a call", "Unfortunately we will not move forward with your application. Happy to set up a call for feedback if useful?", true],
+    ["a Greek rejection offering a call", "Δυστυχώς δεν θα προχωρήσουμε με την υποψηφιότητά σας. Θα χαρούμε να σας προτείνουμε μια κλήση για feedback.", true],
+    ["a plain rejection", "We regret to inform you that the position has been filled.", false],
+    ["a plain Greek rejection", "Δυστυχώς δεν θα προχωρήσουμε με την αίτησή σας.", false],
     ["a receipt saying they will reach out to schedule", "Thanks for applying. We will reach out to schedule an interview if your profile matches.", false],
     ["thanks for applying", "Thank you for applying. We have received your application.", false]
   ] as const)("asksToSchedule: %s", (_name, text, expected) => {
@@ -460,6 +473,30 @@ describe("job copilot mail triage", () => {
       expect(gmail.state.get("m-done")!.labelIds).toEqual([label("Old Interview")]);
       const events = (await app.inject({ method: "GET", url: "/api/job-apply/events?limit=50", headers })).json();
       expect(JSON.stringify(events)).toContain("Filed 1 thread under Interview and 2 under Old Interview from me@gmail.com");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("announces a booked interview's mail once: filed under Interview it is ours, so the next pass skips it (operator 4/12, ScaleWiser x12)", async () => {
+    const gmail = fakeGmail([{ id: "m-scalewiser", threadId: "t-scalewiser", from: "ScaleWiser (via Calendly) <notifications@calendly.com>", minutesAgo: 60,
+      subject: "Confirmed: ScaleWiser with ScaleWiser on Monday, December 7, 2026", plain: "A new event has been scheduled. Please join the interview on Monday, December 7, 2026 at 10:00." }],
+    ["Job Applications/Action needed", "Interview"]);
+    const capabilities: ConnectorCapability[] = ["MAIL_READ", "MAIL_ORGANIZE"];
+    const google: JobApplyGoogleAccess = { googleConfigured: true, async googleAccounts() { return [{ email: "me@gmail.com", capabilities }]; },
+      async googleCapabilities() { return capabilities; }, async googleAccessToken() { return "gmail-token"; }, async tool() { return { status: "COMPLETED", result: {} }; } };
+    const { app, store, owner, headers, agent } = await fixture(google, gmail.fetchImpl);
+    try {
+      expect((await app.inject({ method: "PUT", url: "/api/job-apply/google", headers, payload: { email: "me@gmail.com" } })).statusCode).toBe(200);
+      await appointmentsFor(store)!.add(owner, { title: "ScaleWiser interview", startsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), kind: "INTERVIEW",
+        sourceRef: "gmail:me@gmail.com:t-scalewiser", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", location: "https://meet.example/scalewiser", notes: ["WHAT IT IS: an interview.",
+          "HOW TO JOIN: the link, no sign-in.", "WHY IT MATTERS: the next step.", "WHAT YOU NEED: the CV.", "SOURCE: the mail thread."].join("\n") });
+      const announced = async () => JSON.stringify((await app.inject({ method: "GET", url: "/api/job-apply/events?limit=50", headers })).json()).split("Action needed: Confirmed: ScaleWiser").length - 1;
+      expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} })).json()).toMatchObject({ actionNeeded: 1 });
+      expect(gmail.state.get("m-scalewiser")!.labelIds).toEqual(["INBOX", gmail.labels.find((entry) => entry.name === "Interview")!.id]);
+      expect(await announced()).toBe(1);
+      for (let pass = 0; pass < 3; pass += 1) expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/mail/triage", headers: agent, payload: {} })).json()).toMatchObject({ scanned: 0, actionNeeded: 0 });
+      expect(await announced()).toBe(1);
     } finally {
       await app.close();
     }

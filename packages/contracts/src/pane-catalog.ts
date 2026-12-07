@@ -9,7 +9,6 @@ export const CLI_PANE_TYPES = Object.freeze([
   { typeId: "codex", id: "cli:codex", brand: "codex", displayName: "Codex CLI", shortLabel: "Codex", aliases: [] },
   { typeId: "claude", id: "cli:claude", brand: "claude", displayName: "Claude Code CLI", shortLabel: "Claude Code", aliases: ["claude code"] },
   { typeId: "gemini", id: "cli:gemini", brand: "gemini", displayName: "Gemini CLI", shortLabel: "Gemini", aliases: ["antigravity", "agy", "google antigravity", "antigravity cli"] },
-  { typeId: "autohand", id: "cli:autohand", brand: "autohand", displayName: "Autohand Code CLI", shortLabel: "Autohand Code", aliases: ["autohand code"] },
   { typeId: "qwen", id: "cli:qwen", brand: "qwen", displayName: "Qwen Code CLI", shortLabel: "Qwen Code", aliases: ["qwen code"] },
   { typeId: "kimi", id: "cli:kimi", brand: "kimi", displayName: "Kimi Code CLI", shortLabel: "Kimi Code", aliases: ["kimi code"] },
   { typeId: "grok", id: "cli:grok", brand: "grok", displayName: "Grok Build CLI", shortLabel: "Grok Build", aliases: ["grok build"] },
@@ -62,6 +61,7 @@ export const PANE_TYPES = Object.freeze([
   { typeId: "video", label: "Video", aliases: ["video", "clip", "clips", "video editing", "video studio", "shorts", "reel"], mode: "VIDEO", runtimeId: null, adapter: "video", readiness: "TERMINAL_INPUT" },
   { typeId: "security", label: "Security Copilot", aliases: ["security copilot", "security", "vulnerabilities", "cve", "patching", "security updates"], mode: "SECURITY_COPILOT", runtimeId: null, adapter: "securitycopilot", readiness: "TERMINAL_INPUT" },
   { typeId: "monitoring", label: "Monitoring Copilot", aliases: ["monitoring copilot", "monitoring", "alerts", "prometheus", "alertmanager", "uptime", "guardian"], mode: "MONITORING_COPILOT", runtimeId: null, adapter: "monitoringcopilot", readiness: "TERMINAL_INPUT" },
+  { typeId: "engineer", label: "Engineer Copilot", aliases: ["engineer copilot", "engineer", "spaceapp engineer"], mode: "ENGINEER_COPILOT", runtimeId: null, adapter: "engineercopilot", readiness: "TERMINAL_INPUT" },
   { typeId: "appointments", label: "Appointments", aliases: ["appointment", "calendar", "meetings", "calls", "interviews", "agenda"], mode: "APPOINTMENTS", runtimeId: null, adapter: "appointments", readiness: "BROWSER" }
 ] as const);
 export type PaneType = typeof PANE_TYPES[number];

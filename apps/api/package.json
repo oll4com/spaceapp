@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.json && cp src/databases/sqlite-worker.py dist/databases/sqlite-worker.py && chmod +x dist/databases/sqlite-worker.py",
     "check": "tsc -p tsconfig.json --noEmit",
     "config:reference": "tsx src/config-reference.ts",
+    "sender:dry-run": "tsx src/mail-copilot/sender-dry-run.ts",
     "test": "vitest run --maxWorkers=2"
   },
   "dependencies": {

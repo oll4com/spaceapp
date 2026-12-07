@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { MailActionLogEntry, MailCopilotEvent, MailCopilotPendingItem, MailComposeInput, MailFixRequestView, MailOperatorAction } from "@space/contracts";
+import { answeredMail, type MailActionLogEntry, MailCopilotEvent, MailCopilotPendingItem, MailComposeInput, MailFixRequestView, MailOperatorAction } from "@space/contracts";
 import { api } from "../../api.js";
 import { AlertTriangle, Archive, Bot, Check, CheckCircle2, CircleHelp, FileText, Flame, Folder, ListFilter, Mail, Pause, Pencil, Play, RefreshCw, Send, ShieldCheck, Square, Star, Trash2, X } from "../ui-theme/app-icons.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { mailTime } from "./MailClient.js";
+import { MailSection, threadPreview, type MailPreview } from "../needs-you/NeedsYouCard.js";
 
 const EVENT_ICON: Partial<Record<MailCopilotEvent["type"], typeof Check>> = {
   MAIL_RECEIVED: Mail, TRIAGE: Mail, USER_ACTION: Pencil, TRIAGED: Check, DRAFTED: Pencil, REPLIED: Send, SENT: Send, ARCHIVED: Archive, TRASHED: Trash2, LABELED: FileText, STARRED: Star,
@@ -78,6 +79,15 @@ function ReviewCard({ item, paneId, onDone, onShowThread, nousReviewing = false,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rsvp = item.payload.rsvp as { response: keyof typeof RSVP_TEXT; comment?: string } | undefined;
+  // Operator 5/12 nous_msg:0b844c99: the mail the reply answers, above the reply, so it can be judged here.
+  const [answered, setAnswered] = useState<MailPreview | null>(null);
+  useEffect(() => {
+    if (!draft?.threadId) return;
+    let cancelled = false;
+    void api.mailThread(paneId, draft.account, draft.threadId)
+      .then(({ thread }) => { if (!cancelled) setAnswered(threadPreview(thread, answeredMail(thread, draft.inReplyToMessageId ?? null))); }, () => undefined);
+    return () => { cancelled = true; };
+  }, [paneId, draft?.account, draft?.threadId, draft?.inReplyToMessageId]);
   async function decide(decision: "approve" | "edit" | "reject") {
     if (busy) return;
     setBusy(true);
@@ -113,6 +123,7 @@ function ReviewCard({ item, paneId, onDone, onShowThread, nousReviewing = false,
   return (
     <section {...landing} aria-label={t(nousReviewing ? "Nous reviewing" : "Review a reply")}>
       <header><CircleHelp aria-hidden="true" /> <strong>{t(nousReviewing ? "Nous reviewing" : "Review a reply")}</strong><span className="jc-muted">{draft.account} → {draft.to.join(", ")}</span></header>
+      {answered ? <MailSection label={t("Mail")} mail={answered} t={t} /> : null}
       <p className="mc-review-subject"><strong>{draft.subject || t("(no subject)")}</strong></p>
       {typeof item.payload.reasoning === "string" && item.payload.reasoning ? <p className="jc-muted">{item.payload.reasoning}</p> : null}
       {/* A reply Nous decides under "May send" is read only here (operator 2/11 15:08 BKK). */}

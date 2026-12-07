@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SiteSignin } from "@space/contracts";
 import { JSDOM } from "jsdom";
+import { SpaceConflictError } from "@space/runtime";
+import { withCdpConflict } from "../src/browser-cdp-conflict.js";
 import { authenticatorCodeAsk, FORMS_SCRIPT, mailCodeAsk, maskReadoutPath, maskReadoutText, pageReadout } from "../src/browser-page-readout.js";
-import { DEVICE_APPROVAL, markSignin, namedAccounts, otpSwapDoneHold, VAULT_OTP_SWAP_REASON, readBackMissing, RESET_ASK, RESET_URL, RESET_WAIT_MS, resetHold, resetRefusal, VAULT_RESET_REASON, vaultSigninHold, WORKING_SIGNIN_MS } from "../src/signin-readback.js";
+import { DEVICE_APPROVAL, markSignin, namedAccounts, namedSignins, otpSwapDoneHold, VAULT_OTP_SWAP_REASON, readBackMissing, RESET_ASK, RESET_URL, RESET_WAIT_MS, resetHold, resetRefusal, VAULT_RESET_REASON, vaultSigninHold, WORKING_SIGNIN_MS } from "../src/signin-readback.js";
 
 // nous_msg:fcea1c9e1c704703949edd86 (7/11 Oracle): reset after reset, Sign In pressed blind. Synthetic values only.
 const site = "https://signon.oracle.com/";
@@ -136,6 +138,32 @@ describe("masked readout", () => {
     expect(readout).toMatchObject({ host: "signon.oracle.com", path: "/signin/•••", title: "Sign In", messages: ["Invalid username or password."] });
     expect(sent).toContain("Target.detachFromTarget");
   });
+
+  it("answers a closed tab or a reloaded page as a 409 conflict, not a 500 (goal e803 audit)", async () => {
+    const profile = await mkdtemp(join(tmpdir(), "space-readout-"));
+    await writeFile(join(profile, "DevToolsActivePort"), "9222\n/devtools/browser/fake\n");
+    const options = { config: { browserSessionsProfileRoot: profile }, pane: { id: "pane:x", roomId: "room:x" } as never, session: { activePageId: "p1", pages: [{ pageId: "p1" }], profilePath: profile } as never };
+    const failing = (failOn: string, message: string) => async () => ({ close: () => undefined, send: async (method: string) => {
+      if (method === failOn) throw new Error(message);
+      if (method === "Target.attachToTarget") return { sessionId: "s1" };
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "f1" } } };
+      return { executionContextId: 7 };
+    } }) as never;
+    try {
+      await expect(pageReadout(options, failing("Target.attachToTarget", "No target with given id found"))).rejects.toBeInstanceOf(SpaceConflictError);
+      await expect(pageReadout(options, failing("Runtime.evaluate", "Cannot find context with specified id"))).rejects.toBeInstanceOf(SpaceConflictError);
+      await expect(pageReadout(options, failing("Runtime.evaluate", "Some other CDP failure"))).rejects.not.toBeInstanceOf(SpaceConflictError);
+      await expect(pageReadout(options, async () => { throw new Error("Timed out opening Chrome DevTools Protocol socket."); })).rejects.toBeInstanceOf(SpaceConflictError);
+    } finally { await rm(profile, { recursive: true }); }
+  });
+
+  it("maps only transient CDP errors through the browser commands route wrapper", async () => {
+    await expect(withCdpConflict(async () => { throw new Error("Chrome DevTools Protocol socket closed."); })()).rejects.toBeInstanceOf(SpaceConflictError);
+    await expect(withCdpConflict(async () => { throw new Error("Chrome DevTools Protocol Page.getFrameTree timed out after 60000ms."); })()).rejects.toBeInstanceOf(SpaceConflictError);
+    const other = new Error("boom");
+    await expect(withCdpConflict(async () => { throw other; })()).rejects.toBe(other);
+    expect(await withCdpConflict(async (n: number) => n + 1)(1)).toBe(2);
+  });
 });
 
 // Plan clipboard:nsWKwUFhUFWA slice 5: the form controls instead of the whole page; secret-like fields say only whether they are filled.
@@ -190,5 +218,20 @@ describe("DEVICE_APPROVAL", () => {
   it("is a CLI web-auth approval, not any card naming a CLI and a sign-in (DEV3D-037)", () => {
     for (const text of ["Approve the npm CLI web login with your YubiKey", "the CLI web-auth link /login/cli/abc", "Approve the CLI webauth request"]) expect(DEVICE_APPROVAL.test(text)).toBe(true);
     for (const text of ["The CLI pane needs you to sign in to x.com", "The CLI could not sign in with the stored password", "Open the Space CLI pane and authorize the deploy"]) expect(DEVICE_APPROVAL.test(text)).toBe(false);
+  });
+});
+
+// 6/12 stripe.com: the guards read only the "main" record and ignored the account the card named.
+describe("namedSignins", () => {
+  const main = { site: "stripe.com", accountLabel: "main", siteAccountEmail: "main@example.com" } as SiteSignin;
+  const lab = { site: "stripe.com", accountLabel: "lab", vaultHandle: "vault_item:LabItem123" } as SiteSignin;
+  const other = { site: "oracle.com", accountLabel: "lab" } as SiteSignin;
+  const records = [main, lab, other];
+  it("picks the account named by label, Vault handle or e-mail, else every record of the site", () => {
+    expect(namedSignins(records, "stripe.com", "reset the Lab account")).toEqual([lab]);
+    expect(namedSignins(records, "stripe.com", "Vault item LabItem123 rejected")).toEqual([lab]);
+    expect(namedSignins(records, "stripe.com", "sign in as MAIN@example.com")).toEqual([main]);
+    expect(namedSignins(records, "stripe.com", "login rejected; laboratory")).toEqual([main, lab]);
+    expect(namedSignins(records, "example.com", "lab")).toEqual([]);
   });
 });

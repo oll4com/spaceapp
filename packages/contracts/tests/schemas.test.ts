@@ -686,7 +686,7 @@ describe("Space contracts", () => {
         mode: "CHAT",
         terminalRuntimeId: "cli:root"
       })
-    ).toThrow("Terminal runtime selection requires TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT or MONITORING_COPILOT mode");
+    ).toThrow("Terminal runtime selection requires TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT, MONITORING_COPILOT or ENGINEER_COPILOT mode");
     // Codex light pane: only cli:codex on a CHAT pane.
     expect(createPaneInputSchema.parse({ roomId: "room:test-1", title: "Codex", mode: "CHAT", terminalRuntimeId: "cli:codex" })).toMatchObject({ mode: "CHAT", terminalRuntimeId: "cli:codex" });
     expect(isLightCodexPane({ mode: "CHAT", terminalRuntimeId: "cli:codex" })).toBe(true);
@@ -4050,7 +4050,9 @@ describe("Space contracts", () => {
     });
     expect(snapshot.layoutVersion).toBe(1);
     // 30/11: the all-months memory graph (10,580 records over 11 monthly files) failed every nightly refresh on a 10,000 cap.
-    const many = [detail.record, ...Array.from({ length: 10_580 }, (_, index) => ({ ...detail.record, id: `memory:test-${index}` }))];
+    // 5/12: the same refresh then failed on a 16M-character total (the canonical memory is ~24 MB); 10,580 x 2,000 characters passes it.
+    const body = "x".repeat(2_000);
+    const many = [detail.record, ...Array.from({ length: 10_580 }, (_, index) => ({ ...detail.record, id: `memory:test-${index}`, body }))];
     expect(memoryGraphSnapshotSchema.parse({ ...snapshot, records: many,
       summary: { ...snapshot.summary, sourceCount: 25, recordCount: many.length } }).records).toHaveLength(10_581);
     expect(() => memoryGraphSnapshotSchema.parse({

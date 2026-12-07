@@ -6,7 +6,7 @@ import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { ownerQuietNow } from "../owner-clock.js";
-import { ollaShopCard } from "../olla-shop.js";
+import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
@@ -33,6 +33,8 @@ export interface NotificationServiceDeps {
     holdsCopilotQuestions?(owner: string): Promise<boolean>;
     /** Operator 2/11 15:08 BKK: Nous is on with "May send to third parties": the approvals it covers (isNousApproval) are Nous's alone. */
     coversApproval?(owner: string): Promise<boolean>;
+    /** Whether a card needs the operator's own hands (hands-only `heldNeedsHands`, injected: hands-only imports Nous's guards); absent: it does not. */
+    needsHands?(card: { title: string; body: string | null; payload: Record<string, unknown> }): boolean;
     /** Goal 7365014c-d: answers a new needs-you card of a kind the operator always answers the same way; its ACKED record, or null. */
     autoAnswer?(notification: SpaceNotification): Promise<SpaceNotification | null>;
     /** R16-9: the option a needs-you card without a recommended one takes from the operator's base rate of its kind, or null. */
@@ -312,7 +314,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       // Read before the raise: a refresh of the answered record would replace its answer. Before the refresh too, which then drops its hold.
       // Operator 2/12 (nous_msg:48a2da9a): only an agent's pane waits on its next step; a copilot's next question after an answer on its pane is still Nous's first.
+      // Operator 5/12 (nous_msg:d8ba6f30, card 72025: PR text asked 7 min after a 2FA answer reached him as a focus): only a next ask that needs his hands skips Nous.
       const awaited = isNousFirstCard(parsed) && (EXPIRING_CODE.test(`${parsed.title}\n${parsed.body}`) || Boolean(parsed.source === "AGENT" && parsed.paneId
+        && deps.nous?.needsHands?.(parsed)
         && (await everyRecord(parsed.ownerUserId, { status: "ALL", paneId: parsed.paneId }).catch(() => [] as SpaceNotification[])).some((item) => {
           const at = Date.parse(String((item.payload.answer as { at?: unknown } | undefined)?.at ?? ""));
           return Date.parse(now()) - at < OPERATOR_JUST_ANSWERED_MS;
@@ -329,9 +333,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         // (6,275 read Mail Copilot notices for each of its questions).
         const open = await Promise.all([deps.repository.list(parsed.ownerUserId, { status: "WAITING", source: parsed.source, dedupeKey: parsed.dedupeKey, limit: 1 }),
           everyRecord(parsed.ownerUserId, { status: "WAITING", source: parsed.source, kind: parsed.kind })]).then((found) => found.flat()).catch(() => [] as SpaceNotification[]);
-        // Operator 3/12 nous_msg:ce8cce07 (c99efdc4, a Skroutz order card closed through an older thread's merged key): a shop card is never merged by topic, so the newest stays open.
-        prior = open.find((item) => item.dedupeKey === parsed.dedupeKey)
-          ?? (ollaShopCard(`${parsed.title}\n${parsed.body ?? ""}`) ? undefined : open.find((item) => item.dedupeKey && sameNeedsYouTopic(item, parsed)));
+        // A shop card merges only with one naming the same order number (5/12 nous_msg:9fcf6cc9, three cards for 261205-1662852); never by topic
+        // (3/12 c99efdc4: a Skroutz order card closed through an older thread's merged key).
+        const text = `${parsed.title}\n${parsed.body ?? ""}`, orders = ollaShopCard(text) ? shopOrderIds(text) : null;
+        prior = open.find((item) => item.dedupeKey === parsed.dedupeKey) ?? (orders
+          ? open.find((item) => item.dedupeKey && [...shopOrderIds(`${item.title}\n${item.body}`)].some((id) => orders.has(id)))
+          : open.find((item) => item.dedupeKey && !ollaShopCard(`${item.title}\n${item.body}`) && sameNeedsYouTopic(item, parsed)));
         if (prior) {
           const merged = [...new Set([...(Array.isArray(prior.payload.mergedKeys) ? prior.payload.mergedKeys as string[] : []), ...(prior.dedupeKey === parsed.dedupeKey ? [] : [parsed.dedupeKey])])];
           parsed = { ...parsed, dedupeKey: prior.dedupeKey, payload: { ...parsed.payload, ...(merged.length ? { mergedKeys: merged } : {}),
@@ -360,7 +367,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (answered) notification = answered;
       // Ask Last step 7: a new copilot question goes to Nous first (its inbox line below), up to an hour; only a new record is held, so
       // a producer refreshing a released question never holds it again.
-      const forNous = !covered && created && !answered && !handsText && Boolean(notification.dedupeKey) && isNousFirstCard(notification) && parsed.severity !== "URGENT" && !awaited
+      const forNous = !covered && created && !answered && !handsText && !parsed.payload.releasedFromNous && Boolean(notification.dedupeKey) && isNousFirstCard(notification) && parsed.severity !== "URGENT" && !awaited
         && Boolean(await deps.nous?.holdsCopilotQuestions?.(input.ownerUserId).catch(() => false));
       if (forNous) notification = (await deps.repository.raise({ ...input, payload: { ...input.payload,
         heldForNous: { until: new Date(Date.parse(now()) + NOUS_QUESTION_HOLD_MS).toISOString() } } })).notification;
@@ -369,7 +376,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const channels = resolveNotificationSettings(settings?.notifications);
         // What only the operator's hands can do (handoff, CAPTCHA, sign-in, NEEDS_USER) never waits for Nous.
         const hands = input.severity === "URGENT" || needsOperatorHands(input.source, input.kind) || handsText;
-        const forNousNow = forNous || keptHold || (input.severity === "ATTENTION" && input.source !== "NOUS" && !hands && !awaited && Boolean(await deps.nous?.held(input.ownerUserId).catch(() => false)));
+        const forNousNow = forNous || keptHold || (input.severity === "ATTENTION" && input.source !== "NOUS" && !hands && !awaited && !input.payload.releasedFromNous && Boolean(await deps.nous?.held(input.ownerUserId).catch(() => false)));
         const quietHeld = options.held === true || night?.quiet === true;
         const held = quietHeld || forNousNow;
         // N2/R6: a card Nous leaves to the operator (released while Nous is on) reaches NOUS and ALL phones; ALL phones also get what waits
@@ -460,8 +467,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       return updated;
     },
     /** R13-6: what a waiting record learned (an answer that failed), its status unchanged. */
-    async addPayload(owner: string, id: string, payload: Record<string, unknown>): Promise<SpaceNotification | null> {
-      const updated = await deps.repository.addPayload(owner, id, payload);
+    async addPayload(owner: string, id: string, payload: Record<string, unknown>, closed = false): Promise<SpaceNotification | null> {
+      const updated = await deps.repository.addPayload(owner, id, payload, closed);
       if (updated) await publish("NOTIFICATION_UPDATED", updated);
       return updated;
     },

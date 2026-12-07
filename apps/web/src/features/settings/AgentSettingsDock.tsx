@@ -27,6 +27,7 @@ import {
   PenTool,
   TabletSmartphone,
   Radar,
+  Wrench,
   ShieldHalf,
   KeyRound,
   Network,
@@ -43,6 +44,7 @@ import { VoiceSettingsCard } from "../voice-input/VoiceSettingsCard.js";
 import { YouTubeSettingsCard } from "../browser-pane/YouTubeSummarySettingsCard.js";
 import { RoomLimitSettingsCard } from "../rooms-dock/RoomLimitSettingsCard.js";
 import { HistoryPeriodSettingsCard } from "../history-period/HistoryPeriodSettingsCard.js";
+import { TaskTitleSettings } from "../task-titles/TaskTitleSettings.js";
 import { PaneHibernateSettingsCard } from "../pane-hibernate/PaneHibernateSettingsCard.js";
 import { UiLanguageSettingsCard } from "../ui-language/UiLanguageSettingsCard.js";
 import { WireGuardFileSettingsCard, desktopWireGuardBridge } from "./WireGuardFileSettingsCard.js";
@@ -80,6 +82,7 @@ import type { AppStudioSettingsCard } from "../app-studio-pane/AppStudioSettings
 import type { VideoSettingsCard } from "../video-pane/VideoSettingsCard.js";
 import type { SecurityCopilotSettingsCard } from "../security-copilot-pane/SecurityCopilotSettingsCard.js";
 import type { MonitoringCopilotSettingsCard } from "../monitoring-copilot-pane/MonitoringCopilotSettingsCard.js";
+import type { EngineerCopilotSettingsCard } from "../engineer-copilot-pane/EngineerCopilotSettingsCard.js";
 import { NotificationSettingsCard } from "../notifications/NotificationSettingsCard.js";
 import { NousSettingsCard } from "../nous/NousSettingsCard.js";
 import { useSettingsSectionRequest } from "./settings-section-request.js";
@@ -115,6 +118,7 @@ export interface AgentSettingsCards {
   Video: typeof VideoSettingsCard;
   SecurityCopilot: typeof SecurityCopilotSettingsCard;
   MonitoringCopilot: typeof MonitoringCopilotSettingsCard;
+  EngineerCopilot: typeof EngineerCopilotSettingsCard;
 }
 
 
@@ -222,7 +226,8 @@ export function AgentSettingsDock({
     AppStudio: LazyAppStudioSettingsCard,
     Video: LazyVideoSettingsCard,
     SecurityCopilot: LazySecurityCopilotSettingsCard,
-    MonitoringCopilot: LazyMonitoringCopilotSettingsCard
+    MonitoringCopilot: LazyMonitoringCopilotSettingsCard,
+    EngineerCopilot: LazyEngineerCopilotSettingsCard
   } = cards;
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -419,6 +424,12 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsDisclosure>
 
+        {isAdmin ? <SettingsDisclosure sectionKey="task-titles" title="Task titles" description="Automatic pane titles and summaries, and SpaceApp Model on or off." scope="Installation" icon={Sparkles}
+          help="Space names each task and writes a short summary of it. Free models go first; subscription quota you already have is the fallback, never a new charge. SpaceApp Model runs on this machine's CPU: turn it on to name tasks first with it, where it is installed."
+          keywords="task titles summaries pane names spaceapp model local cpu llama offline">
+          <TaskTitleSettings />
+        </SettingsDisclosure> : null}
+
         <SettingsDisclosure sectionKey="job-copilot" title="Job Copilot" description="The agent and account new Job Copilot panes open with." scope="Your account" icon={Bot}
           help="Job Copilot applies for jobs with an AI coding agent. Choose that agent and its account once and every new Job Copilot pane, on every device, opens with it; turn on asking to pick each time."
           keywords="job copilot applications agent claude codex account default ask launch">
@@ -463,6 +474,11 @@ export function AgentSettingsDock({
           help="The Monitoring Copilot explains what the monitoring collector reports (critical alerts, failing probes, AI Guardian messages) with an AI coding agent and answers your and Nous's questions about the fleet. Choose that agent and its account once and every new Monitoring Copilot pane, on every device, opens with it; turn on asking to pick each time."
           keywords="monitoring copilot alerts prometheus alertmanager loki probes uptime guardian servers sites agent claude codex account default ask launch">
           <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyMonitoringCopilotSettingsCard /></RecoverableSurface>
+        </SettingsDisclosure>
+        <SettingsDisclosure sectionKey="engineer-copilot" title="Engineer Copilot" description="The lead engineer and account new Engineer Copilot panes open with." scope="Your account" icon={Wrench}
+          help="The Engineer Copilot takes every SpaceApp upgrade, fix, automation and check Nous hands it as a project and runs many at once, each on its own worker pane on Opus. Choose the lead's agent and its account once and every new Engineer Copilot pane opens with them."
+          keywords="engineer copilot spaceapp projects upgrades fixes automations checks workers worktree merge queue agent claude opus account default ask launch">
+          <RecoverableSurface fallback={settingsCardLoadingFallback}><LazyEngineerCopilotSettingsCard /></RecoverableSurface>
         </SettingsDisclosure>
         <SettingsDisclosure sectionKey="youtube-summary" title="YouTube" description="The AI model that summarizes YouTube videos, and where and at what resolution Download saves them." scope="Your account" icon={Youtube}
           help="In a YouTube pane, Summarize with AI has this Gemini model watch the video you are on and write a short summary with its key points; Full text writes down everything said in it, from the video's captions when it has them. Download saves the video in the Agent Files folder and resolution chosen here, adds it to the Video library and tells you in Notifications when it is done. The YouTube pane's Settings button opens the same settings."

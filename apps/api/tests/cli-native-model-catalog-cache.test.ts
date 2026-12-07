@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   createNativeCliModelCatalog,
@@ -93,5 +96,35 @@ describe("native CLI model catalog cache", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await load(gemini, null)).toBe(first);
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers at once after a restart from the kept catalog and refreshes it in the background", async () => {
+    const keptPath = join(mkdtempSync(join(tmpdir(), "native-catalog-")), "native.json");
+    const before = createNativeCliModelCatalog({ run: async () => ({ stdout: tsv }), keptPath });
+    await before(gemini, "work");
+    await vi.waitFor(() => expect(Object.keys(JSON.parse(readFileSync(keptPath, "utf8")))).toEqual([`${gemini}:work`]));
+
+    const refresh = deferred<{ stdout: string }>();
+    const run = vi.fn<NativeCliModelCatalogRunner>(() => refresh.promise);
+    const after = createNativeCliModelCatalog({ run, keptPath });
+    expect((await after(gemini, "work")).map((model) => model.id)).toEqual(["gemini-3.8-flash"]);
+    expect(run).toHaveBeenCalledOnce();
+
+    refresh.resolve({ stdout: "gemini-4-pro-high\tGemini Pro (High)\n" });
+    await vi.waitFor(async () => expect((await after(gemini, "work")).map((model) => model.id)).toEqual(["gemini-4-pro"]));
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(keptPath, "utf8"))[`${gemini}:work`][0].id).toBe("gemini-4-pro"));
+  });
+
+  it("waits for a load as before when the kept file is malformed", async () => {
+    const keptPath = join(mkdtempSync(join(tmpdir(), "native-catalog-")), "native.json");
+    writeFileSync(keptPath, JSON.stringify({ [`${gemini}:main`]: [{ id: 7 }] }));
+    const refresh = deferred<{ stdout: string }>();
+    const load = createNativeCliModelCatalog({ run: () => refresh.promise, keptPath });
+    let settled = false;
+    const read = load(gemini, "main").then((models) => { settled = true; return models; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    refresh.resolve({ stdout: tsv });
+    expect((await read).map((model) => model.id)).toEqual(["gemini-3.8-flash"]);
   });
 });

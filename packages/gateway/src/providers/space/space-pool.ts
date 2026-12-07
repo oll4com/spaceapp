@@ -29,7 +29,9 @@ export const SPACE_ROUTE_PATHS: Record<GatewayProviderRoute, Partial<Record<Spac
   ANTIGRAVITY_CLAUDE: {},
   // Claude on cloud credits: Messages only, and only while the credit is recorded and under 90% spent (key-pools.ts).
   BEDROCK: { messages: "/pools/bedrock/v1/messages", models: "/pools/bedrock/v1/models" },
-  VERTEX: { messages: "/pools/vertex/v1/messages", models: "/pools/vertex/v1/models" }
+  VERTEX: { messages: "/pools/vertex/v1/messages", models: "/pools/vertex/v1/models" },
+  // SpaceApp Model on this host's CPU: only as `local:<model>` once on in the order, never auto (operator rule 13/11).
+  LOCAL: { chat: "/pools/local/v1/chat/completions", models: "/pools/local/v1/models" }
 };
 /** A free route serves a Messages request through its Chat path, translated (messages-to-chat.ts); a paid route never does, so Claude-format requests never spend it. */
 const isTranslated = (route: GatewayProviderRoute, protocol: SpaceProtocol) => protocol === "messages" && !SPACE_ROUTE_PATHS[route].messages && GATEWAY_FREE_ROUTES.has(route) && Boolean(SPACE_ROUTE_PATHS[route].chat);
@@ -202,7 +204,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
     const asked = (body as { model?: unknown }).model;
     const parsed = typeof asked === "string" ? nousSpaceModel(asked) : null;
     if (!parsed) return reply.code(400).send(spaceError(protocol, 400, "model_not_found",
-      "Name a Space model: <route>:<model> (claude:, codex:, opencode-claude:, openai:, openrouter:, openrouter-free:, deepseek:, groq:, nvidia:, cloudflare:, google:, adaption:, amd:, inception:, agentrouter:, freeai:, azure:, zai:, siliconflow:, ovh:, mistral:, bedrock:, vertex:) or auto, auto-balanced, auto-light. GET /pools/space/v1/models lists them."));
+      "Name a Space model: <route>:<model> (claude:, codex:, opencode-claude:, openai:, openrouter:, openrouter-free:, deepseek:, groq:, nvidia:, cloudflare:, google:, adaption:, amd:, inception:, agentrouter:, freeai:, azure:, zai:, siliconflow:, ovh:, mistral:, bedrock:, vertex:, local:) or auto, auto-balanced, auto-light. GET /pools/space/v1/models lists them."));
     const order = (await options.settings()).providerOrder;
     const controller = new AbortController();
     request.raw.once("close", () => { if (!reply.raw.writableEnded) controller.abort(); });
@@ -251,7 +253,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
 
     const refusals: SpaceRefusal[] = [];
     for (const { route, enabled } of order) {
-      if (!enabled || !pathFor(route, protocol)) continue;
+      if (!enabled || !pathFor(route, protocol) || route === "LOCAL") continue;
       // Plan clipboard:DotwYXVD2N3n step 6: what the pace cap holds is not a shortage, so the paid Claude API key never takes it.
       if (route === "CLAUDE_OPENCODE" && refusals.some((item) => item.code === PACE_CAP)) continue;
       // The cloud credits never serve Claude Code (operator 7/11, nous_msg:21ec89e5); its pool would refuse it with a 403 that ends auto.

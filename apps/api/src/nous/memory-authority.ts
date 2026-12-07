@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 /** An assistant's account of a decision must never become the operator's instruction. */
 export const NOUS_MEMORY_AUTHORITY_RULE = "Your memory has no authority to change the operator's choices. Never save a refusal, a restriction you invented, "
   + "or a decision contrary to their request as their rule, preference or consent. Never replace their instruction with your own decision. "
-  + "Save an operator instruction with operatorMessageId: Space copies their actual message, without your paraphrase. "
+  + "Save an operator instruction with operatorMessageId (or their answer to a decision with operatorDecisionId): Space copies their actual words, without your paraphrase. "
   + "Your observations and technical blockers are facts to report, not standing instructions that bind the operator. "
   + "A limitation does not mean they agreed to an alternative. This applies to Space Memory, notes, lessons, shared memory and files.";
 
@@ -14,17 +14,36 @@ const imposedRestriction = /\b(?:agents?|nous|copilots?|assistants?|we|i) (?:mus
 
 // Only complete non-authority disclaimers are excluded; every surrounding claim still needs its source.
 const disclaimer = /^(?:no operator (?:preference|instruction|rule|choice) is (?:inferred|changed|established)|this observation changes no operator (?:instruction|preference|rule)(?: or choice)?|παρατηρηση nous, οχι κανονας του χειριστη)[.!]?$/u;
-const authorityClaims = (text: string) => fold(text).split(/(?<=[.!?])\s+|\n/u).filter((sentence) => !disclaimer.test(sentence.trim())).join("\n");
+/** Operator message and decision ids a text cites inline; Nous often shortens them to their first 8 characters. */
+export const citedMessageIds = (text: string) => [...new Set(text.match(/nous_(?:msg|decision):[0-9a-f]{8,}/g) ?? [])];
+// 3/12 REVIEW: a sentence citing a verified operator message reports a sourced order, so only uncited claims need operatorMessageId.
+const authorityClaims = (text: string, sourced: readonly string[]) => fold(text).split(/(?<=[.!?])\s+|\n/u)
+  .filter((sentence) => !disclaimer.test(sentence.trim()) && !citesOnly(citedMessageIds(sentence), sourced)).join("\n");
+type AnsweredDecision = { id: string; ownerUserId: string; title: string; status: string; answer: string | null; answeredAt?: string | null };
+// shortcut: only ANSWERED (the operator's own words); APPROVED/DECLINED also come from allowances and away grants, add them once the record says who answered.
+export const operatorAnsweredDecision = (decision: AnsweredDecision | null | undefined, owner: string): decision is AnsweredDecision & { answer: string } =>
+  !!decision && decision.ownerUserId === owner && decision.status === "ANSWERED" && !!decision.answer?.trim();
+/** Cited ids that are the owner's own typed operator messages or their answered decisions: only these source a claim. */
+export async function operatorCitations(text: string, owner: string, conversation?: (owner: string) => Promise<ReadonlyArray<{ id: string; ownerUserId: string; kind: string; meta: { person?: unknown } }>>,
+  decisions?: (owner: string, limit?: number, statuses?: Array<"ANSWERED">) => Promise<ReadonlyArray<AnsweredDecision>>): Promise<string[]> {
+  const cited = citedMessageIds(text);
+  const rows = cited.some((id) => id.startsWith("nous_msg:")) && conversation ? await conversation(owner) : [];
+  const answered = cited.some((id) => id.startsWith("nous_decision:")) && decisions ? await decisions(owner, undefined, ["ANSWERED"]).catch(() => []) : [];
+  return cited.filter((id) => rows.some((row) => row.id.startsWith(id) && row.ownerUserId === owner && row.kind === "OPERATOR" && row.meta.person === true)
+    || answered.some((decision) => decision.id.startsWith(id) && operatorAnsweredDecision(decision, owner)));
+}
+const citesOnly = (ids: string[], sourced: readonly string[]) => ids.length > 0 && ids.every((id) => sourced.includes(id));
 
-export function nousMemoryNeedsSource(title: string, body: string, tags: readonly string[] = [], key = ""): boolean {
+/** `sourced`: ids from citedMessageIds the caller verified as the owner's own operator messages. */
+export function nousMemoryNeedsSource(title: string, body: string, tags: readonly string[] = [], key = "", sourced: readonly string[] = []): boolean {
   return tags.some((tag) => /^operator[-_ ](?:rule|order|preference|decision|request|instruction|fact|source)(?:s|[-_ ].*)?$/i.test(tag))
     || /^operator-(?:preferences|rules|orders|decisions)(?:-|$)/.test(key)
     || /^operator(?::| message nous_msg:)/im.test(`${title}\n${body}`)
-    || authority.test(authorityClaims(`${title}\n${body}`)) || imposedRestriction.test(fold(`${title}\n${body}`));
+    || authority.test(authorityClaims(`${title}\n${body}`, sourced)) || imposedRestriction.test(fold(`${title}\n${body}`));
 }
 
-export const nousProtectedNote = (key: string, text: string) => key.startsWith("operator-message-")
-  || /^Operator message nous_msg:/m.test(text) || nousMemoryNeedsSource("", text, [], key);
+export const nousProtectedNote = (key: string, text: string, sourced: readonly string[] = []) => key.startsWith("operator-message-")
+  || /^Operator message nous_msg:/m.test(text) || nousMemoryNeedsSource("", text, [], key, sourced);
 
 /** A deletion command, not merely a mention such as "do not delete <key>". */
 export function operatorDeletesNote(content: string, key: string): boolean {
@@ -43,4 +62,28 @@ export const nousObservation = (text: string) => text.startsWith(OBSERVATION) ? 
 export function operatorMemoryText(message: { id: string; content: string; createdAt?: string }): { title: string; body: string } {
   return { title: `Operator: ${message.content.replace(/\s+/g, " ").trim()}`.slice(0, 160),
     body: `Operator message ${message.id}${message.createdAt ? ` at ${message.createdAt}` : ""} (verbatim; no assistant interpretation):\n${message.content}` };
+}
+
+/** 4/12 (nous_decision:4b4c10df): the operator's answer to a decision, stored with the question it answered, both verbatim. */
+export function operatorDecisionText(decision: { id: string; title: string; answer: string; answeredAt?: string | null }): { title: string; body: string } {
+  return { title: `Operator answer: ${decision.answer.replace(/\s+/g, " ").trim()}`.slice(0, 160),
+    body: `Operator answer to decision ${decision.id}${decision.answeredAt ? ` at ${decision.answeredAt}` : ""} (verbatim; no assistant interpretation):\n`
+      + `Question: ${decision.title}\nAnswer: ${decision.answer}` };
+}
+
+/** What Space stores for the operator's message or answered decision a save names; null when it is not theirs. */
+export async function operatorSourceText(args: { operatorMessageId?: string; operatorDecisionId?: string }, owner: string,
+  message: (id: string) => Promise<{ id: string; content: string; createdAt?: string } | null>, decision?: (id: string) => Promise<AnsweredDecision | null>) {
+  if (args.operatorMessageId) {
+    const found = await message(args.operatorMessageId);
+    return found ? { id: found.id, provenance: `nous:operator-message:${found.id}`, ...operatorMemoryText(found) } : null;
+  }
+  const found = args.operatorDecisionId && decision ? await decision(args.operatorDecisionId).catch(() => null) : null;
+  return operatorAnsweredDecision(found, owner) ? { id: found.id, provenance: `nous:operator-decision:${found.id}`, ...operatorDecisionText(found) } : null;
+}
+
+/** 3/12 lessons-mail-habit-archive: a factual text sent with its source was dropped; `own` is its save on the unsourced path, null when it needs the source. */
+export function sourcedNoteOutcome<T extends { display: string; result: string }>(sourceKey: string, key: string, own: T | null) {
+  const saved = { ok: true, display: `Saved the operator's message in ${sourceKey}`, result: "Saved verbatim in its own note; existing preferences were not overwritten." };
+  return own ? { ...own, display: `${saved.display}; ${own.display}`, result: `${saved.result} Your text for ${key}: ${own.result}` } : saved;
 }

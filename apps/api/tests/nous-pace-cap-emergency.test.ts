@@ -50,7 +50,8 @@ describe("Space Gateway pace cap emergency (space_pace_cap_emergency)", () => {
     const f = setup();
     expect(await f.nous.execute("space_pace_cap_emergency", { action: "on", panes: "all" }, ctx)).toMatchObject({ ok: false });
     expect(await f.nous.execute("space_pace_cap_emergency", { action: "on", reason: "find a server" }, ctx)).toMatchObject({ ok: false });
-    expect(await f.nous.execute("space_pace_cap_emergency", { action: "on", panes: ["Dino"], reason: "find a server" }, ctx)).toMatchObject({ ok: false });
+    // A bare word now reads as a pane id without its prefix (pane:Dino is a valid shape), so a bad id is one no prefix makes valid.
+    expect(await f.nous.execute("space_pace_cap_emergency", { action: "on", panes: ["Dino the pane"], reason: "find a server" }, ctx)).toMatchObject({ ok: false });
     expect(await f.nous.execute("space_pace_cap_emergency", { action: "on", panes: "all", reason: "find a server", hours: 169 }, ctx)).toMatchObject({ ok: false });
     expect(f.push).not.toHaveBeenCalled();
     expect(await f.emergency.active(owner)).toBeNull();

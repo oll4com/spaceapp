@@ -1,9 +1,7 @@
 import { spawn } from "./safe-child-process.js";
 import { promises as fs } from "node:fs";
-import path from "node:path";
 import { readActiveFreeOpenCodeModel } from "./opencode-free-model.js";
 import { childProcessEnv } from "./child-process-env.js";
-import { SPACE_AGENT_HOME } from "@space/contracts";
 
 export interface AdvancedMissionModelSelection {
   providerId: string | null;
@@ -11,14 +9,13 @@ export interface AdvancedMissionModelSelection {
   reasoningEffort: string | null;
   providerName: string | null;
   modelName: string;
-  tier: "CODEX" | "GEMINI" | "OPENCODE";
+  tier: "CODEX" | "OPENCODE";
 }
 
 export interface ResolveAdvancedMissionModelOptions {
   codexLbBaseUrl?: string | null;
   codexLbKeyFile?: string | null;
   fetchImpl?: typeof fetch;
-  geminiTokenRoot?: string;
   openCodeStateFile?: string;
 }
 
@@ -47,28 +44,6 @@ export async function checkCodexSolAvailability(
   }
 }
 
-export async function checkGeminiAvailability(
-  geminiRoot = `${SPACE_AGENT_HOME}/.codex/space-gemini`
-): Promise<boolean> {
-  const mainToken = path.join(geminiRoot, "home/.gemini/antigravity-cli/antigravity-oauth-token");
-  try {
-    const stats = await fs.stat(mainToken);
-    if (stats.size > 0) return true;
-  } catch { /* no main token: check the profiles */ }
-  try {
-    const profilesDir = path.join(geminiRoot, "profiles");
-    const entries = await fs.readdir(profilesDir);
-    for (const entry of entries) {
-      const pToken = path.join(profilesDir, entry, "home/.gemini/antigravity-cli/antigravity-oauth-token");
-      try {
-        const stats = await fs.stat(pToken);
-        if (stats.size > 0) return true;
-      } catch { /* no token in this profile */ }
-    }
-  } catch { /* no profiles directory */ }
-  return false;
-}
-
 export async function resolveAdvancedMissionModel(
   options: ResolveAdvancedMissionModelOptions = {}
 ): Promise<AdvancedMissionModelSelection> {
@@ -86,20 +61,8 @@ export async function resolveAdvancedMissionModel(
     };
   }
 
-  // Tier 2: Check Gemini Flash access & credentials
-  const hasGemini = await checkGeminiAvailability(options.geminiTokenRoot);
-  if (hasGemini) {
-    return {
-      providerId: "cli:gemini",
-      modelId: "gemini-3.8-flash",
-      reasoningEffort: "high",
-      providerName: "Gemini",
-      modelName: "Gemini 3.8 Flash",
-      tier: "GEMINI"
-    };
-  }
-
-  // Tier 3: Fall back to daily selected free OpenCode model
+  // Operator rule 4/12 (space_memory:88f3f39e): no Gemini tier; it showed "Gemini 3.8 Flash" (retired) while OpenCode answered.
+  // Tier 2: Fall back to daily selected free OpenCode model
   const freeModel = readActiveFreeOpenCodeModel(options.openCodeStateFile);
   return {
     providerId: "cli:opencode",

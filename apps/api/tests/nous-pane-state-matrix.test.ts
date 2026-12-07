@@ -57,6 +57,8 @@ type State = World & {
 const done = (minutes = 31): World["reports"] => [[minutes, "AGENT", "DONE", "Finished the export."]];
 const ASK = 'send it exactly "save to memory" (space_send_to_pane, when now)';
 const NOT_READY = "no: 1 of 1 pane is not ready to close";
+/** 7/12: a close held only for the unasked save asks it; Space closes the pane once the save is verified. */
+const ASKED = "later: Asked Andy to save; Space closes once verified";
 const QUESTION = "no: Not sent: its question is open";
 /** Operator 28/11 (nous_msg:347b005c): a pane with an unfinished task takes no other task (busy-pane-guard.ts). */
 const BUSY = "no: Not sent: busy pane";
@@ -66,14 +68,14 @@ const ordered = { turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:o
 const states: State[] = [
   { name: "1 working, its turn runs", state: "working", since: 10, running: true, reports: [[10, "AGENT", "STARTED", "Started the export."]], open: "work", onceSaved: "no no no",
     answers: [BUSY, "no: Andy still works", "no: Andy still works", NOT_READY, "nothing"], next: { says: /its turn is running/, then: { state: "done", since: 1, running: false, reports: done(1) }, probe: "work" } },
-  { name: "2 finished, no save asked", state: "done", since: 31, reports: done(), open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", NOT_READY, NOT_READY, ASK] },
+  { name: "2 finished, no save asked", state: "done", since: 31, reports: done(), open: "unsaved", onceSaved: "yes yes yes", answers: ["yes", "yes", ASKED, ASKED, ASK] },
   { name: "3 progress report, fresh", state: "idle", since: 5, reports: [[5, "AGENT", "PROGRESS", "Half of the export is written."]], open: "work", onceSaved: "no yes no",
     answers: [BUSY, "no: Andy has open work", "no: Andy has open work", NOT_READY, "nothing"], next: { says: /its last report is progress/, then: { reports: done(1) }, probe: "work" } },
   { name: "4 progress report, its turn ended 30+ min ago", state: "done", since: 40, reports: [[40, "AUTO", "TURN_END", "The export is written."], [45, "AGENT", "PROGRESS", "Half of the export is written."]], open: "unsaved", onceSaved: "yes yes yes",
-    answers: [BUSY, "yes", NOT_READY, NOT_READY, ASK] },
+    answers: [BUSY, "yes", ASKED, ASKED, ASK] },
   { name: "5 waiting report under 30 min", state: "idle", since: 10, reports: [[10, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "question", onceSaved: "no yes no",
     answers: [QUESTION, "no: Andy has open work", "no: Andy has open work", NOT_READY, "nothing"], next: { says: /answer it with space_answer_pane/, probe: "answer" } },
-  { name: "6 waiting report over 30 min", state: "idle", since: 45, reports: [[45, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "unsaved", onceSaved: "yes yes yes", answers: [BUSY, "yes", NOT_READY, NOT_READY, ASK] },
+  { name: "6 waiting report over 30 min", state: "idle", since: 45, reports: [[45, "AGENT", "WAITING", "Waiting for the staging deploy."]], open: "unsaved", onceSaved: "yes yes yes", answers: [BUSY, "yes", ASKED, ASKED, ASK] },
   { name: "7 its turn ended on a question", state: "idle", since: 45, reports: [[45, "AUTO", "TURN_END", "Which of the two layouts do you want?"]], open: "question", onceSaved: "yes yes no",
     answers: [QUESTION, "no: Andy is not ready to close", NOT_READY, NOT_READY, "nothing"], next: { says: /answer it \(space_answer_pane\)/, probe: "answer" } },
   { name: "8 an open Needs you item", state: "idle", since: 45, card: true, reports: [[45, "AGENT", "NEEDS_YOU", "Needs the bank's one-time code."]], open: "card", onceSaved: "no no no",

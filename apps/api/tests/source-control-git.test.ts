@@ -100,6 +100,21 @@ describe("native source control", () => {
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); await rm(fixture, { recursive: true, force: true }); }
   }, 30000); // ~650 git processes; past 5s on a loaded host
 
+  it("lists the commits a branch adds to the default branch, preferring the upstream remote's copy", async () => {
+    await writeFile(join(root, "f.txt"), "0\n"); git("add", "."); git("commit", "-m", "base");
+    git("checkout", "-b", "feat/x");
+    await writeFile(join(root, "f.txt"), "1\n"); git("commit", "-am", "First", "-m", "Why first");
+    await writeFile(join(root, "f.txt"), "2\n"); git("commit", "-am", "Second");
+    expect(await engine.branchCommits(root, "main")).toEqual([{ subject: "Second", body: "" }, { subject: "First", body: "Why first" }]);
+    // The remote's main already has First: only Second is the pull request's.
+    git("remote", "add", "origin", "https://example.invalid/repo.git");
+    git("update-ref", "refs/remotes/origin/main", "HEAD~1");
+    git("update-ref", "refs/remotes/origin/feat/x", "HEAD");
+    git("config", "branch.feat/x.remote", "origin"); git("config", "branch.feat/x.merge", "refs/heads/feat/x");
+    expect(await engine.branchCommits(root, "main")).toEqual([{ subject: "Second", body: "" }]);
+    expect(await engine.branchCommits(root, "missing")).toEqual([]);
+    await expect(engine.branchCommits(root, "bad..name")).rejects.toThrow();
+  });
   it("bounds commands whose hooks or helpers leave child processes holding output open", async () => {
     const started = Date.now();
     await expect(runGit(root, ["-c", "alias.proofwait=!sleep 2", "proofwait"], { timeout: 100 })).rejects.toThrow(/timed out/i);

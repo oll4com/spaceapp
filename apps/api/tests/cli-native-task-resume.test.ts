@@ -36,18 +36,9 @@ function dependencies(overrides: Partial<NativeTaskResumeDependencies> = {}): Na
 describe("native task-history resume registry", () => {
   it("keeps the runtimes that resolved an exact task before the registry, plus OpenCode, Qwen, omp, Muse, Hermes and Kimi", () => {
     expect(cliRuntimeDescriptors.map(item => item.id).filter(hasExactNativeTaskResume).sort())
-      .toEqual(["cli:autohand", "cli:claude", "cli:copilot", "cli:cursor", "cli:deepseek", "cli:droid", "cli:gemini", "cli:grok", "cli:hermes", "cli:kimi", "cli:muse", "cli:omp", "cli:opencode", "cli:qoder", "cli:qwen"]);
+      .toEqual(["cli:claude", "cli:copilot", "cli:cursor", "cli:deepseek", "cli:droid", "cli:gemini", "cli:grok", "cli:hermes", "cli:kimi", "cli:muse", "cli:omp", "cli:opencode", "cli:qoder", "cli:qwen"]);
     // Codex keeps its explicit thread-claim path in the resume handler.
     expect(hasExactNativeTaskResume("cli:codex")).toBe(false);
-  });
-
-  it("uses only Autohand's complete recorded native id, never a prefix, path or newest session", async () => {
-    const id = `${uuid}-1793700000000`;
-    expect(await resolveNativeTaskResume("cli:autohand", context("cli:autohand", id), dependencies()))
-      .toMatchObject({ ref: id, persistAsNativeTaskRef: true });
-    for (const invalid of [null, uuid, "../session", `${id} --continue`]) {
-      expect(await resolveNativeTaskResume("cli:autohand", context("cli:autohand", invalid), dependencies())).toBeNull();
-    }
   });
 
   it("never resolves a task recorded by another runtime", async () => {

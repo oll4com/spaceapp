@@ -23,6 +23,9 @@ import { registerTurnRoutes } from "./turn-routes.js";
 import type { registerUserToolRoutes } from "./user-routes-wiring.js";
 import { registerVoiceAttachmentRoutes, registerVoiceRoutes } from "./voice-routes.js";
 import type { YouTubePlaybackStore } from "./youtube-playback-state.js";
+import type { SourceControlService } from "./source-control/service.js";
+import { startIssueLabelWatch } from "./nous/issue-label-watch.js";
+import { githubIntake, submitIfLead } from "./engineer-copilot/intake.js";
 
 type D<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AgentPane = D<typeof registerAgentPaneRoutes>; type Voice = D<typeof registerVoiceRoutes>; type Live = D<typeof registerLiveRoutes>;
@@ -44,14 +47,14 @@ type ConversationRoutesDeps = Pick<AgentPane, "spaceAgentAdapter" | "codexHistor
     cliUpdateAllRunner: NonNullable<Nous["cliUpdateAllRunner"]>; telegramPersistence: Telegram["persistence"]; telegramSecrets: Telegram["secrets"];
     youtubePlaybackStore: Pick<YouTubePlaybackStore, "getByPaneId">; connectorServiceRef: { current: Pick<ConnectorService, "googleAccounts" | "googleAccessToken"> | null }; notificationService: Council["notifications"] & Nous["notifications"];
     claudeUsageProvider: Council["claudeUsageProvider"] & NonNullable<Nous["claudeUsageProvider"]>; canonicalMemory: Council["canonicalMemory"] & Nous["canonicalMemory"];
-    apiProviderAccountsProvider: NonNullable<Nous["apiProviderAccountsProvider"]>; healthMonitor: SystemHealthMonitor; systemServicesProvider: Ops["services"];
+    apiProviderAccountsProvider: NonNullable<Nous["apiProviderAccountsProvider"]>; checkGeminiQuota: NonNullable<Nous["checkGeminiQuota"]>; healthMonitor: SystemHealthMonitor; systemServicesProvider: Ops["services"];
     systemAnalyticsService: Pick<SystemAnalyticsService, "models">; gatewayAdminService: ReturnType<typeof registerUserToolRoutes>["gatewayAdminService"];
-    mailCopilotService: Copilots["mail"]; marketingCopilotService: Copilots["marketing"]; freelanceCopilotService: Copilots["freelance"]; designService: Copilots["design"];
-    appStudioService: Copilots["appStudio"]; videoService: Copilots["video"]; securityCopilotService: Copilots["security"]; monitoringCopilotService: Copilots["monitoring"];
+    mailCopilotService: Copilots["mail"]; marketingCopilotService: Copilots["marketing"]; socialConnections: Copilots["social"]; freelanceCopilotService: Copilots["freelance"]; designService: Copilots["design"];
+    appStudioService: Copilots["appStudio"]; videoService: Copilots["video"]; securityCopilotService: Copilots["security"]; monitoringCopilotService: Copilots["monitoring"]; engineerCopilotService: Copilots["engineer"];
     mailCampaignsService: Copilots["mailCampaigns"]; jobApplyService: Copilots["job"] & Council["jobApplyService"];
     defaultRouteRateLimitOptions: AgentPane["routeOptions"] & Voice["routeOptions"] & Live["routeOptions"] & Council["routeOptions"] & Nous["routeOptions"]
       & D<typeof registerVoiceAttachmentRoutes>["routeOptions"] & Turns["routeOptions"] & Events["routeOptions"];
-    defaultWebsocketRateLimitOptions: Voice["websocketRouteOptions"];
+    defaultWebsocketRateLimitOptions: Voice["websocketRouteOptions"]; sourceControlService: Pick<SourceControlService, "labeledIssues">;
   };
 
 /** The conversation routes (moved verbatim from app.ts, ARCH-001 step 81): the agent pane, voice, Live, the Research Council, Nous, voice
@@ -61,9 +64,9 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
     assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke, railCli, cliRuntimeRegistryCache,
     vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider, canonicalMemory,
     apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,
-    mailCopilotService, marketingCopilotService, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService,
-    monitoringCopilotService, mailCampaignsService, spaceAgentAdapter, codexHistoryAccessCoordinator, setupOwnerVoiceRuntime, setupVoiceCredentials,
-    decisionsService, turnStarter, codexTurnStarter, roomShares, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions } = deps;
+    mailCopilotService, marketingCopilotService, socialConnections, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService,
+    monitoringCopilotService, engineerCopilotService, mailCampaignsService, spaceAgentAdapter, codexHistoryAccessCoordinator, setupOwnerVoiceRuntime, setupVoiceCredentials,
+    decisionsService, turnStarter, codexTurnStarter, roomShares, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, sourceControlService, checkGeminiQuota } = deps;
   registerAgentPaneRoutes(app, {
     store, spaceAgentAdapter, cliRuntimeVisibility, codexHistoryAccessCoordinator,
     routeOptions: defaultRouteRateLimitOptions
@@ -84,8 +87,17 @@ export function registerConversationRoutes(app: FastifyInstance, deps: Conversat
   },
     roomTools: roomAgentTools, readyCliRuntimes: async () => (await cliRuntimeRegistryCache.read()).data.filter(isAgentRuntimeReady).map((runtime) => runtime.id), inspectPane: (pane) => roomPaneController.inspect(pane, { fresh: true }), releaseTrain: roomCoordination.releaseTrain, notifications: notificationService, runner: options.nousRunner, computer: options.nousComputer, vaultBrokerReinstall: options.vaultBrokerReinstall, monitorEvents: roomAgentMonitorRepository,
     answerCli: (pane, input, traceId) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, expectedSessionId: input.sessionId, answer: input.answer, submit: true, ...(input.fingerprint ? { expectedPromptFingerprint: input.fingerprint } : {}), when: "NOW" }, traceId), pressKeys: (sessionId, keys, traceId) => cliTerminalManager.runSerializedTerminalMutation(sessionId, () => cliTerminalManager.sendInput(sessionId, keys, traceId, null, `${traceId}:keys:${randomUUID()}`)), activeSessionPids: (sessions) => cliTerminalManager.activeSessionPids(sessions), ops: { health: healthMonitor, services: systemServicesProvider, tokenUsage: (range) => systemAnalyticsService.models(range, "all"), gateway: () => gatewayAdminService!.status(), nousCloud: (days) => readNousCloud(days), ...(gatewayAdminService ? { gatewayAdmin: gatewayAdminService } : {}) },
-    copilots: { mail: mailCopilotService, marketing: marketingCopilotService, freelance: freelanceCopilotService, job: jobApplyService, design: designService, appStudio: appStudioService, video: videoService, security: securityCopilotService, monitoring: monitoringCopilotService, mailCampaigns: mailCampaignsService }, invoke: controlInvoke, eventBus, health: healthMonitor, controlRepository, sessionPids: (sessions) => cliTerminalManager.activeSessionPids(sessions), apiBaseUrl: cliAgentFilesApiBaseUrl(config), claudeUsageProvider, apiProviderAccountsProvider, paneBoardJob: config.instanceJobs["nous-pane-board"], priorityPanesJob: config.instanceJobs["gateway-priority-panes"], paneBoardRunner: options.paneBoardRunner, council: councilService, liveHistory,
+    copilots: { mail: mailCopilotService, marketing: marketingCopilotService, freelance: freelanceCopilotService, job: jobApplyService, design: designService, appStudio: appStudioService, video: videoService, security: securityCopilotService, monitoring: monitoringCopilotService, mailCampaigns: mailCampaignsService, engineer: engineerCopilotService, social: socialConnections }, invoke: controlInvoke, eventBus, health: healthMonitor, controlRepository, sessionPids: (sessions) => cliTerminalManager.activeSessionPids(sessions), apiBaseUrl: cliAgentFilesApiBaseUrl(config), claudeUsageProvider, apiProviderAccountsProvider, checkGeminiQuota, paneBoardJob: config.instanceJobs["nous-pane-board"], priorityPanesJob: config.instanceJobs["gateway-priority-panes"], paneBoardRunner: options.paneBoardRunner, council: councilService, liveHistory,
     liveVoice: { runtime: setupOwnerVoiceRuntime, websocketRouteOptions: defaultWebsocketRateLimitOptions } });
+  // Compare gap #5: an issue newly labeled space-agent on a bound GitHub repository becomes a Nous inbox line, where Nous runs.
+  if (config.instanceJobs.nous) {
+    const stop = startIssueLabelWatch({ owners: async () => [...new Set((await store.listRooms()).map((room) => room.ownerUserId ?? "user:operator"))],
+      labeled: (owner, label) => sourceControlService.labeledIssues(owner, label), notice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line),
+      engineer: async (owner, repo, projectPath, issue) => projectPath === config.installRoot && engineerCopilotService
+        ? Boolean(await submitIfLead(engineerCopilotService, store, owner, githubIntake(repo, issue))) : false,
+      log: (error, owner) => app.log.warn({ err: error, owner }, "Issue label watch failed.") });
+    app.addHook("onClose", async () => stop());
+  }
 
   registerVoiceAttachmentRoutes(app, { config, store, routeOptions: defaultRouteRateLimitOptions });
 

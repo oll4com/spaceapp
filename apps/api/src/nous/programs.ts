@@ -297,6 +297,8 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
   }
 
   const seen = new Map<string, number>();
+  // 4/12 (185 warnings in 72 h): each programs-file change re-reads the usage report; the same problems are warned once, again only when they change.
+  const warnedProblems = new Map<string, string>();
   /** After a restart: the replaced values from the journal and each file's last revision (stable). */
   let restored: Promise<void> | null = null;
   const restore = async (owner: string, dir: string) => {
@@ -333,7 +335,9 @@ export function createNousPrograms(deps: { repository: NousProgramsRepository; n
       try { text = await readFile(path, "utf8"); document = JSON.parse(text); } catch (error) { deps.warn?.(error, `Programs file ${path} could not be read.`); continue; }
       // A failed write (the database away) is tried again on the next call.
       const result = await (page === "usage" ? importUsage(owner, document) : importDocument(owner, page, document, new Date(mtime).toISOString())).catch((error: unknown) => { seen.delete(key); throw error; });
-      if (result.problems.length) deps.warn?.(new Error(result.problems.join("\n")), `Programs file ${path}: ${result.problems.length} entries not imported.`);
+      const problems = result.problems.join("\n");
+      if (problems && warnedProblems.get(key) !== problems) deps.warn?.(new Error(problems), `Programs file ${path}: ${result.problems.length} entries not imported.`);
+      warnedProblems.set(key, problems);
       results.push({ page, ...result });
       if (page !== "usage" && deps.journalDir) await writeFile(join(deps.journalDir, nousProgramsRevisionFile(page)), text)
         .catch((error: unknown) => { if (!missing(error)) deps.warn?.(error, `Programs revision of ${path} not written.`); });

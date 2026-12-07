@@ -96,6 +96,7 @@ export function RoomPaneComposer({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("");
   const [collapsed, setCollapsed] = useState(() => {
     if (defaultCollapsed !== undefined) return defaultCollapsed;
     try { return getSpaceRuntime().platform.localStorage.getItem(ROOM_PANE_COMPOSER_COLLAPSED_KEY) !== "false"; }
@@ -263,9 +264,12 @@ export function RoomPaneComposer({
     setApplyError(null);
     setNotice(null);
     try {
-      await onApply(targetRoom.id, { panes });
+      const agents = panes.filter((pane) => pane.mode === "TERMINAL").length;
+      const text = agents > 0 ? prompt.trim() : "";
+      await onApply(targetRoom.id, { panes, ...(text ? { prompt: text } : {}) });
       setCounts(emptyCounts());
-      setNotice(`Added ${panes.length} ${panes.length === 1 ? "pane" : "panes"} to ${targetRoom.name}.`);
+      setPrompt("");
+      setNotice(`Added ${panes.length} ${panes.length === 1 ? "pane" : "panes"} to ${targetRoom.name}.${text ? ` The prompt goes to ${agents === 1 ? "the agent" : `all ${agents} agents`} once ${agents === 1 ? "it is" : "they are"} ready.` : ""}`);
     } catch (error) {
       setApplyError(error instanceof Error ? error.message : "The pane batch could not be added.");
     } finally {
@@ -436,6 +440,16 @@ export function RoomPaneComposer({
                   </button>
                 </div>
               ) : null}
+              <textarea
+                className="room-pane-composer-prompt"
+                aria-label="Prompt for every new agent"
+                placeholder={isWorktreeEnabled ? "Optional: one prompt for every new agent, each in its own worktree" : "Optional: one prompt for every new agent"}
+                rows={2}
+                maxLength={20_000}
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                disabled={applying}
+              />
               <div className="room-pane-composer-actions">
                 <button
                   type="button"

@@ -35,6 +35,8 @@ describe("startup program meters", () => {
       used: { value: 9.99, text: "$9.99" }, remaining: { value: 1490.01 }, validUntil: "2027-02-03" }] });
     const [murfCall, cartesiaCall] = vi.mocked(fetcher).mock.calls;
     expect(murfCall![1]!.headers).toMatchObject({ "api-key": "test-key" });
+    // Murf refuses GEN2 since 12/2026 (HTTP 400 "Possible values: GEN3").
+    expect(JSON.parse(String(murfCall![1]!.body))).toMatchObject({ modelVersion: "GEN3" });
     // 400,000 credits at $299 per 8,000,000.
     expect(cartesia).toMatchObject({ id: "cartesia-startup-grant", benefits: [{ used: { value: 14.95 }, total: { value: 3588 }, validUntil: "2027-11-13" }] });
     expect(cartesia!.benefits[0]!.notes).toContain("from 2026-11-13): 400,000 of 8,000,000 credits (5%)");
@@ -46,10 +48,10 @@ describe("startup program meters", () => {
 
   it("leaves out a meter that failed, warns, and keeps the others; no key, no call", async () => {
     const warn = vi.fn();
-    const failed = await readProgramMeters({ azureDir: await azureDir(), keys: async () => ({ murf: "test-key", cartesiaAdmin: "admin-key" }), fetch: murfAnswer(401, { error: "no" }), now, warn,
+    const failed = await readProgramMeters({ azureDir: await azureDir(), keys: async () => ({ murf: "test-key", cartesiaAdmin: "admin-key" }), fetch: murfAnswer(401, { error_message: "Invalid value Gen2 for ModelVersion." }), now, warn,
       liveKitSpent: async () => { throw new Error("EACCES"); } });
     expect(failed.entries.map((entry) => entry.id)).toEqual(["microsoft-for-startups"]);
-    expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(expect.arrayContaining([expect.stringContaining("Murf"), expect.stringContaining("Cartesia credits not read: HTTP 401")]));
+    expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(expect.arrayContaining([expect.stringContaining("Murf balance not read: HTTP 401. Invalid value Gen2 for ModelVersion."), expect.stringContaining("Cartesia credits not read: HTTP 401")]));
     const malformed = await readProgramMeters({ azureDir: join(tmpdir(), "program-meters-none"), keys: async () => ({ cartesiaAdmin: "admin-key" }), now, warn,
       fetch: routed({ data: [{ start_ts: "2026-11-13T00:00:00Z", credits: "many" }] }), liveKitSpent: async () => 0 });
     expect(malformed.entries.map((entry) => entry.id)).toEqual(["livekit-startup-program"]);

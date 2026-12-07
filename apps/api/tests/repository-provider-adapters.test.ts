@@ -32,6 +32,7 @@ describe("repository adapter contract", () => {
     let checksStatus = 200; const calls: string[] = [];
     const a = adapter("github", "https://github.com", url => {
       calls.push(url.pathname + url.search);
+      if (url.pathname === "/repos/team/repo/pulls/12") return { data: { number: 12, head: { sha: "abc123" } } };
       if (url.pathname === "/repos/team/repo/pulls") return { data: [{ number: 12, title: "Add x", state: "closed", merged_at: "2026-12-01T00:00:00Z", draft: false, html_url: "https://github.com/team/repo/pull/12", head: { sha: "abc123" } }] };
       if (url.pathname === "/repos/team/repo/commits/abc123/check-runs") {
         if (checksStatus === 403) throw new GitControlError("PROVIDER_FORBIDDEN", "No access.", 403);
@@ -50,6 +51,34 @@ describe("repository adapter contract", () => {
     expect((await a.pullRequest!("team/repo", "feat/x"))?.checks).toBeNull();
     expect(await a.pullRequest!("team/other", "feat/x")).toBeNull();
     expect(adapter("gitea", "https://forge.example.test", () => ({ data: [] })).pullRequest).toBeUndefined();
+    checksStatus = 200;
+    expect(await a.pullRequestChecks!("team/repo", 12)).toEqual({ sha: "abc123", checks: { passed: 2, failed: 1, pending: 1, failedUrl: "https://github.com/team/repo/runs/3" } });
+    expect(calls.at(-2)).toBe("/repos/team/repo/pulls/12");
+    expect(adapter("gitea", "https://forge.example.test", () => ({ data: [] })).pullRequestChecks).toBeUndefined();
+  });
+  it("github lists open issues without the pull requests the issues API mixes in", async () => {
+    const calls: string[] = [];
+    const a = adapter("github", "https://github.com", url => {
+      calls.push(url.pathname + url.search);
+      return { data: [{ number: 5, title: "Crash on save", html_url: "https://github.com/team/repo/issues/5", created_at: "2026-12-04T07:00:00Z" },
+        { number: 6, title: "A PR", html_url: "https://github.com/team/repo/pull/6", pull_request: {} }] };
+    });
+    expect(await a.issues!("team/repo")).toEqual([{ number: 5, title: "Crash on save", url: "https://github.com/team/repo/issues/5", createdAt: "2026-12-04T07:00:00Z" }]);
+    expect(calls[0]).toBe("/repos/team/repo/issues?state=open&per_page=100");
+    expect((await a.issues!("team/repo", "space-agent")).map(item => [item.number, item.pullRequest])).toEqual([[5, undefined], [6, true]]);
+    expect(calls[1]).toBe("/repos/team/repo/issues?state=open&per_page=100&labels=space-agent");
+    expect(adapter("gitea", "https://forge.example.test", () => ({ data: [] })).issues).toBeUndefined();
+  });
+  it("github lists open pull requests from its own branches, leaving forks out", async () => {
+    const calls: string[] = [];
+    const a = adapter("github", "https://github.com", url => {
+      calls.push(url.pathname + url.search);
+      return { data: [{ number: 7, title: "Fix", html_url: "https://github.com/team/repo/pull/7", head: { ref: "space/wt-1", repo: { full_name: "team/repo" } } },
+        { number: 8, title: "Fork", html_url: "https://github.com/team/repo/pull/8", head: { ref: "main", repo: { full_name: "someone/repo" } } }] };
+    });
+    expect(await a.openPullRequests!("team/repo")).toEqual([{ number: 7, title: "Fix", url: "https://github.com/team/repo/pull/7", pullRequest: true, branch: "space/wt-1" }]);
+    expect(calls[0]).toBe("/repos/team/repo/pulls?state=open&per_page=100");
+    expect(adapter("gitea", "https://forge.example.test", () => ({ data: [] })).openPullRequests).toBeUndefined();
   });
   it("rejects foreign or cross-endpoint pagination before transferring credentials", async () => {
     const a = adapter("github", "https://github.com", () => ({ data: [forgeRepo("github.com")], headers: { link: '<https://evil.invalid/user/repos?page=2>; rel="next"' } }));

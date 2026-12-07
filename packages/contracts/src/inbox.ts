@@ -30,6 +30,8 @@ export interface InboxAskLive {
   at?: string;
   /** READY under a browser handoff: when that runs out. */
   until?: string;
+  /** READY or EXPIRED: the agent's own later report, info only; it never closes a card whose page waits (nous_msg:2b5890bf). */
+  report?: string;
 }
 
 export interface InboxAsk {
@@ -44,6 +46,8 @@ export interface InboxAsk {
   answerKind?: "text";
   /** With answerKind "text": one box per value (needs-you `fields`). */
   fields?: NeedsYouField[];
+  /** needs-you `deadline`: under 12 h the Thread reads URGENT (`inboxDeadlinePriority`). */
+  deadline?: string;
   action?: string;
   always?: { key: string; label: string };
   files?: string[];
@@ -126,6 +130,21 @@ export function inboxPlainLine(text: string, max = 160): string {
   return `${line.slice(0, space > max * 0.6 ? space : max).trimEnd()}…`;
 }
 
+/** A Thread row's title, or "" when its body already opens with it (whole or cut with "…"), so the row says it once (Nous app 0.6.8 report). */
+export function inboxRowTitle(title: string, body: string): string {
+  const head = title.replace(/\s+/g, " ").trim().replace(/(?:…|\.\.\.)$/, "").trimEnd();
+  const first = (body.split("\n").map((line) => line.trim()).find(Boolean) ?? "").replace(/^(?:#+\s+|\*\*)/, "").replace(/\s+/g, " ");
+  return head && first.startsWith(head) ? "" : title;
+}
+
+// Operator 7/12 (Boostiny card's line read «Checked first:»): a heading line is never the card's one line.
+const HEADER_LINE = /^[^\n]{1,40}:$/;
+/** Operator 7/12: an open operator ask that runs out within 12 h makes its Thread URGENT, read at request time (the stored priority stays its source's). */
+export const INBOX_DEADLINE_URGENT_MS = 12 * 3_600_000;
+export function inboxDeadlinePriority(priority: InboxPriority, asks: readonly Pick<InboxEvent, "ask">[], now = Date.now()): InboxPriority {
+  return asks.some((event) => event.ask?.forOperator && event.ask.deadline && Date.parse(event.ask.deadline) - now < INBOX_DEADLINE_URGENT_MS) ? "URGENT" : priority;
+}
+
 const RANK: Record<InboxPriority, number> = { INFO: 0, ATTENTION: 1, URGENT: 2 };
 /** The operator's Not relevant close: it closes a Thread even over an open request, which his Done never does (operator 16/11 12:41). */
 export const INBOX_NOT_RELEVANT = "Not relevant";
@@ -168,7 +187,7 @@ export function inboxThreadState(events: readonly InboxEvent[], threadTitle?: st
   // A request in progress says where its work stands (its last progress line), seen or not.
   const pick = forOperator.at(-1) ?? unseenItems.at(-1) ?? openAsks.at(-1) ?? (openRequest ? events.findLast((event) => event.type === "PROGRESS") : undefined) ?? last;
   // A record whose title is the Thread's own (a one-record Thread) says what is new in its body, so a card never shows the title twice.
-  const now = inboxPlainLine(!pick ? "" : pick.title !== threadTitle ? pick.title : pick.body.split("\n").map((line) => line.trim()).find((line) => line && line !== threadTitle) ?? "");
+  const now = inboxPlainLine(!pick ? "" : pick.title !== threadTitle ? pick.title : pick.body.split("\n").map((line) => line.trim()).find((line) => line && line !== threadTitle && !HEADER_LINE.test(line)) ?? "");
   const news = INBOX_NEWS.find((type) => unseenItems.some((event) => event.type === type)) ?? null;
   return { waitingFor, unseen, closedAt, closedBy, priority, now, openAsks, openRequest, news };
 }

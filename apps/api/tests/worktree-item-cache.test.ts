@@ -1,4 +1,7 @@
 import Fastify from "fastify";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SpaceWorktree } from "@space/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerWorktreeRoutes, WORKTREE_ITEM_CACHE_TTL_MS } from "../src/worktrees/worktree-routes.js";
@@ -195,5 +198,31 @@ describe("worktree item status cache", () => {
     await app.inject({ method: "GET", url: itemUrl });
     expect(service.getWorktree).toHaveBeenCalledTimes(2);
     await app.close();
+  });
+  it("confines a non-admin read to the managed worktrees root, by real path (CodeQL js/path-injection)", async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "wt-item-root-")));
+    const root = join(base, "worktrees");
+    const inside = join(root, "space", "wt-a");
+    await mkdir(inside, { recursive: true });
+    await symlink(base, join(root, "space", "escape"));
+    const service = fakeService(async (path) => worktree({ worktreePath: path }));
+    let admin = false;
+    const app = Fastify();
+    registerWorktreeRoutes(app, { service: service as unknown as WorktreeService, itemCacheTtlMs: 0, managedWorktreesRoot: root, authorizeDestructive: () => admin });
+    await app.ready();
+    const get = (path: string) => app.inject({ method: "GET", url: `/api/worktrees/item?path=${encodeURIComponent(path)}` });
+    try {
+      for (const outside of ["/etc", `${root}/../`, join(root, "space", "escape"), "relative/path"]) {
+        expect((await get(outside)).statusCode).toBe(404);
+      }
+      expect(service.getWorktree).not.toHaveBeenCalled();
+      expect((await get(inside)).json().data.worktreePath).toBe(inside);
+      admin = true;
+      expect((await get("/etc")).statusCode).toBe(200);
+      expect(service.getWorktree).toHaveBeenLastCalledWith("/etc");
+    } finally {
+      await app.close();
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

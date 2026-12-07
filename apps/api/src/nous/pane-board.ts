@@ -1,7 +1,7 @@
 import { modelUnavailable } from "../model-unavailable.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema,
+  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema,
   type ClipboardItem, type NousDecision, type NousPaneBoard, type NousPaneBoardPane, type NousPaneBoardSettings, type NousPaneSummary, type NousPaneWaitsOn,
   type Pane, type Room, type SpaceNotification, type TaskItem
 } from "@space/contracts";
@@ -64,13 +64,15 @@ export interface PaneBoardDeps {
 const MINUTE = 60_000;
 /** A heartbeat alone re-summarizes a pane only when its line is older than this. */
 export const PANE_BOARD_HEARTBEAT_MS = 30 * MINUTE;
+/** 6/12 stable: with the quota gone a run failed every 5 min (46 in 24 h); after a quota refusal the board waits this long, Refresh still runs. */
+export const PANE_BOARD_QUOTA_HOLD_MS = PANE_BOARD_HEARTBEAT_MS;
 const RETENTION_MS = 14 * 24 * 60 * MINUTE;
 const RUN_TIMEOUT_MS = 180_000;
 /** The worker's agent-chat path takes at most 12,000 characters. */
 const PROMPT_MAX_CHARS = 11_500;
 const HIDDEN_ROOMS = new Set<Room["kind"]>(["AGENT_PROOF", "CLI_RECOVERY"]);
 const COPILOT_MODES: Record<string, string> = {
-  MAIL: "MAIL_COPILOT", MARKETING: "MARKETING_COPILOT", FREELANCE: "FREELANCE_COPILOT", JOB: "JOB_APPLY", DESIGN: "DESIGN", APP_STUDIO: "APP_STUDIO", VIDEO: "VIDEO", SECURITY: "SECURITY_COPILOT", MONITORING: "MONITORING_COPILOT"
+  MAIL: "MAIL_COPILOT", MARKETING: "MARKETING_COPILOT", FREELANCE: "FREELANCE_COPILOT", JOB: "JOB_APPLY", DESIGN: "DESIGN", APP_STUDIO: "APP_STUDIO", VIDEO: "VIDEO", SECURITY: "SECURITY_COPILOT", MONITORING: "MONITORING_COPILOT", ENGINEER: "ENGINEER_COPILOT"
 };
 
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -269,6 +271,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
   /** Model calls that wrote nothing (a failure or a bad answer) still cost: counted toward today's cap, per owner. */
   const failed = new Map<string, { day: string; count: number }>();
   const running = new Set<string>();
+  const quotaUntil = new Map<string, number>();
   let lastPrune = 0;
 
   async function callsToday(owner: string): Promise<number> {
@@ -286,7 +289,8 @@ export function createPaneBoard(deps: PaneBoardDeps) {
     if (!settings.enabled) return "OFF";
     if (!deps.run) return "UNAVAILABLE";
     if (!(await deps.active(owner).catch(() => false))) return "NOUS_OFF";
-    return calls >= settings.dailyCap ? "DAILY_CAP" : null;
+    if (calls >= settings.dailyCap) return "DAILY_CAP";
+    return now() < (quotaUntil.get(owner) ?? 0) ? "UNAVAILABLE" : null;
   }
 
   /** Changed panes get Space's line stored (with their fingerprint) when the model cannot write it. */
@@ -311,8 +315,8 @@ export function createPaneBoard(deps: PaneBoardDeps) {
       const forced = options.force !== undefined;
       const calls = await callsToday(owner);
       let paused = await pausedFor(owner, settings, calls);
-      // The operator's own Refresh runs even while Nous is off; the switch, the worker and the cap still hold.
-      if (paused === "NOUS_OFF" && forced) paused = null;
+      // The operator's own Refresh runs even while Nous is off or a quota refusal holds; the switch, the worker and the cap still hold.
+      if ((paused === "NOUS_OFF" || (paused === "UNAVAILABLE" && deps.run)) && forced) paused = null;
       if (paused === "OFF" || paused === "NOUS_OFF") return { called: false, summarized: 0, paused };
       const at = now();
       if (at - lastPrune > 3_600_000) {
@@ -353,6 +357,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
       } catch (error) {
         miss(owner);
         const message = error instanceof Error ? error.message : String(error);
+        if (NOUS_QUOTA_EXHAUSTED.test(message)) quotaUntil.set(owner, now() + PANE_BOARD_QUOTA_HOLD_MS);
         deps.log?.warn({ owner, traceId, panes: batch.length, err: message }, "Pane board summary run failed; Space's own lines stand in.");
         await storeFallbacks(owner, batch, lastAny);
         return { called: true, summarized: 0, paused: "UNAVAILABLE", error: message };
@@ -379,6 +384,7 @@ export function createPaneBoard(deps: PaneBoardDeps) {
       });
       await deps.repository.add(owner, rows);
       for (const row of rows) deps.publish(owner, row.roomId, row.paneId);
+      quotaUntil.delete(owner);
       return { called: true, summarized: rows.length, paused: null };
     } finally {
       running.delete(owner);

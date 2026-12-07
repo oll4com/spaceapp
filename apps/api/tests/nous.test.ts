@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { reportNoticeKey } from "../src/nous/pane-notices.js";
 import type { FastifyInstance } from "fastify";
 import { needsYouAnswerKind, NOUS_ATTACHMENTS_MARKER, withoutNothingNew, NOUS_SYSTEM_MAX_CHARS, NOUS_TURN_KINDS, nousFailureCause, nousLowSpendSettingsSchema, nousSettingsSchema, nousSettingsInputSchema, type NousDecision, type NousMessage, type NousSettings, type Pane, type Room, type RoomAgentEvent, type SpaceNotification, type TaskItem } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@space/db";
@@ -23,7 +24,7 @@ import { LEFT_ITEMS_TTL_MS } from "../src/nous/left-items.js";
 import { heldReviewItem } from "../src/nous/copilot-questions.js";
 import { createNousTools, nousControlRisk, nousToolDefinitions, paneIdIn, pendingNousBriefOf, timedFocusSentence, timedPromoteSentence, type CopilotBriefEvent, type NousToolDeps, type NousToolOutcome } from "../src/nous/tools.js";
 import { NOUS_SAVE_RETRY_TEXT } from "../src/nous/save-request.js";
-import { SpaceRouteError } from "../src/nous/space-provider.js";
+import { createSpaceRouter, SpaceRouteError, spaceOutOfRoom, type SpaceRoute } from "../src/nous/space-provider.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { createNousMutes } from "../src/nous/mutes.js";
 import { NOUS_PROMPT_BUDGET_CHARS, NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, withoutRepeats } from "../src/nous/retrieval.js";
@@ -202,7 +203,7 @@ describe("Nous's world", () => {
     const long = await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Find leads. ".repeat(200) }, ctx);
     // 31/10: the clip is the copilot's own brief store (2,000; Design and Video hold 4,000), not a tool-wide cap.
     expect(long).toMatchObject({ ok: true, result: expect.stringContaining("(Clipped to fit: text 2000 of 2399 characters for this copilot's brief store.)") });
-    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.stringMatching(/^(Find leads\. )+Find…$/));
+    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.stringMatching(/^(Find leads\. )+Find…$/), undefined);
   });
 
   it("sends a brief for a Mail or Job Copilot as its next prompt (plan ro5ukMcJnIk4 step 7: 3 such briefs failed on 5/11)", async () => {
@@ -227,7 +228,7 @@ describe("Nous's world", () => {
     const followUp = 'Also, with brief flev:brief0001 from 03:20 UTC ("Apply to the Braintrust lead with the short CV."), which still waits: Add the cover letter.';
     expect(await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Add the cover letter." }, ctx)).toMatchObject({ ok: true,
       result: expect.stringContaining("Sent at once as a follow-up to your brief flev:brief0001 still waiting there: both stand (if this one contradicts it, send again with replace: true).") });
-    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), followUp);
+    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), followUp, undefined);
     expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Add the cover letter." }, ctx)).toMatchObject({ ok: true,
       result: expect.stringContaining("Sent at once as a follow-up") });
     expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), followUp);
@@ -236,10 +237,10 @@ describe("Nous's world", () => {
     expect((brief.mock.calls.at(-1) as unknown as string[])[2]).toMatch(/^Also, with brief flev:brief0001 [\s\S]{1,1990}…$/);
     expect((await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Use the long CV.", replace: true }, ctx)).ok).toBe(true);
     expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(),
-      'This brief replaces brief flev:brief0001 ("Apply to the Braintrust lead with the short CV."): follow this one, not that one.\n\nUse the long CV.');
+      'This brief replaces brief flev:brief0001 ("Apply to the Braintrust lead with the short CV."): follow this one, not that one.\n\nUse the long CV.', undefined);
     waiting = null;
     expect((await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Next lead." }, ctx)).ok).toBe(true);
-    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), "Next lead.");
+    expect(brief).toHaveBeenLastCalledWith("user:operator", expect.anything(), "Next lead.", undefined);
     // Only Nous's own PENDING brief of the last 15 minutes counts (Freelance/Marketing mark it `from`, the brief-feed copilots `requester`).
     const at = (minutes: number) => new Date(Date.parse("2026-10-30T03:30:00.000Z") - minutes * 60_000).toISOString();
     const event = (id: string, minutes: number, extra: Partial<CopilotBriefEvent> = {}) => ({ id, type: "BRIEF", status: "PENDING", message: id, payload: { from: "NOUS" }, createdAt: at(minutes), ...extra });
@@ -381,15 +382,50 @@ describe("Nous's world", () => {
       expect(await tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target, text: "Draft the Q4 newsletter.", when: "AFTER_TURN" }] }, ctx))
         .toMatchObject({ ok: false, display: "Not sent: busy pane" });
     }
-    expect(f.roomTool).not.toHaveBeenCalled();
+    // Operator 5/12: other work opens a new pane in the room (here none shows up, so it stays held); nothing reaches the busy pane.
+    expect(f.roomTool).toHaveBeenCalledWith("open_panes", { panes: [{ type: "claude", count: 1 }] }, expect.anything());
+    expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     expect((await send("Plan clipboard:senPLAN00001: add the dividend history.")).ok).toBe(true);
     expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
     f.roomTool.mockClear();
-    // Its own follow-up is now queued: nothing else, its own task included, queues behind it; an answer to its question still goes.
+    // Operator 5/12 (Kate, plan clipboard:DoAIw4vesYt7 step 2): its own plan queues behind a queued prompt; other work does not reach it; an answer still goes.
     queued = new Map([["pane:andy0001", 1]]);
-    expect(await send("Plan clipboard:senPLAN00001: and the payout ratio.")).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
-    expect(f.roomTool).not.toHaveBeenCalled();
+    expect((await send("Plan clipboard:senPLAN00001: and the payout ratio.")).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
+    f.roomTool.mockClear();
+    expect(await send("Draft the Q1 newsletter.", { turnId: "nous_turn:third001" })).toMatchObject({ ok: false, result: expect.stringContaining("1 prompt already queued for after its turn") });
+    expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
     expect((await send("Yes, go ahead.", { answering: true })).ok).toBe(true);
+  });
+
+  it("sends other work for a busy pane to a new pane of its CLI in the same room (operator 5/12: Nous never waits)", async () => {
+    const f = toolFixture();
+    let opened = false;
+    f.roomTool.mockImplementation(async (name: string) => { if (name === "open_panes") opened = true; return { ok: true, display: `ran ${name}`, result: `ran ${name}` }; });
+    f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy"), ...opened ? [pane("pane:bobn0001", roomId, "Bob")] : []];
+    f.deps.inspectPane = async (target) => ({ text: target.id === "pane:andy0001" ? "Working…" : "> ", state: target.id === "pane:andy0001" ? "RUNNING" : "WAITING_FOR_INPUT", sessionId: "session:1", tasks: [] } as never);
+    const tools = createNousTools(f.deps), text = "Plan clipboard:newPLAN0001 step 2: draft the Q4 newsletter.";
+    const sent = await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    expect(sent).toMatchObject({ ok: true, result: expect.stringContaining("Andy busy, so Space opened Bob in Main for this work.") });
+    expect(f.roomTool).toHaveBeenCalledWith("open_panes", { panes: [{ type: "claude", count: 1 }] }, expect.anything());
+    expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:bobn0001"] }), expect.anything());
+    // The same work resent to the busy pane is with Bob now, so no second pane opens for it.
+    expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Not sent: Bob got the same work") });
+  });
+
+  it("holds a coordination, addition or continue for a busy pane instead of opening a new pane for it (6/12: Cleo got Bob, Dana, Hugo, Iris)", async () => {
+    const f = toolFixture();
+    f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy")];
+    f.deps.inspectPane = async () => ({ text: "Working…", state: "RUNNING", sessionId: "session:1", tasks: [] } as never);
+    const tools = createNousTools(f.deps);
+    for (const text of ["Coordination, nous-app 0.6.11 (your own train, you stay captain): the other train submits first.", "Addition to the 0.6.11 captain brief: check the APK previews.",
+      "continue: poll the hz build lock until the release build finishes.", "Συντονισμός: το άλλο τρένο υποβάλλει πρώτο.",
+      "Answer to your needs-decision (report 74878): yes, ship candidate (1) on dev."]) {
+      f.roomTool.mockClear();
+      expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("no new pane opens for it") });
+      expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
+      expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
+    }
   });
 
   // Operator 28/11 14:00 BKK: Dana's micro1 interview card was answered «δεν με ενδιαφέρει» from the pane board, yet every send of that answer was refused.
@@ -426,14 +462,16 @@ describe("Nous's world", () => {
     expect(await send()).toMatchObject({ ok: false, display: "Not sent: busy pane" });
     f.deps.paneNeeds = async () => [{ paneId: "pane:andy0001", id: "notification:4dc6", title: "Andy needs you", source: "AGENT", kind: "NEEDS_YOU", createdAt: before }] as never;
     expect(await send()).toMatchObject({ ok: false, result: expect.stringContaining("its turn is running") });
-    expect(f.roomTool).not.toHaveBeenCalled();
+    expect(f.roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
   });
 
   // Operator 24/11 12:50 BKK: Bob (Mail Copilot) was refused new mail work over an unrelated Mail Copilot review of a Microsoft SR.
   it("gives new work to a pane whose only open item is a copilot review and still holds a CLI pane with its own open question", async () => {
     const f = toolFixture();
     f.deps.listPanes = async (roomId) => roomId === "room:main0001" ? [pane("pane:andy0001", roomId, "Andy"), pane("pane:bob00001", roomId, "Bob")] : [];
+    // 4/12: Nous's own card on Mail Copilot 2 (the #160372 decision) waits in Needs you, not at its prompt, so it holds no work either (as questionOpen).
     f.deps.paneNeeds = async () => [{ paneId: "pane:bob00001", id: "notification:r1", title: "Mail review", source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED" },
+      { paneId: "pane:bob00001", id: "notification:n1", title: "Order #160372: which way?", source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:bob00001" },
       { paneId: "pane:andy0001", id: "notification:a1", title: "Andy needs you", source: "AGENT", kind: "NEEDS_YOU" }] as never;
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const sent = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Redraft the Banggood mails" }, ctx);
@@ -847,6 +885,13 @@ describe("Nous's world", () => {
     f.deps.listPanes = async (roomId) => [pane("pane:andy0001", roomId, "Andy", { terminalRuntimeId: null } as unknown as Partial<Pane>)];
     const plain = await f.tools.execute("space_ask_operator", { ...base, title: "Plain", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" } }, ctx);
     expect(plain).toMatchObject({ ok: false, display: "Space cannot type into Andy" });
+    // Daily Nous errors 5/12 (4f25aa17, aa50cda9): an answer to a pane whose CLI sleeps is refused at ask time; a prompt still goes (it resumes the CLI).
+    f.deps.listPanes = async (roomId) => [pane("pane:andy0001", roomId, "Andy")];
+    f.deps.inspectPane = async () => ({ text: "", state: "EXITED", sessionId: null, tasks: [] } as never);
+    const asleep = await f.tools.execute("space_ask_operator", { ...base, title: "Asleep", action: { type: "PANE_TEXT", mode: "ANSWER", roomId: "room:main0001", paneId: "pane:andy0001", text: "yes" } }, ctx);
+    expect(asleep).toMatchObject({ ok: false, refused: true, display: "Andy has no question to answer" });
+    expect(f.ask).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Asleep" }), expect.anything());
+    expect((await f.tools.execute("space_ask_operator", { ...base, title: "Wake", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:main0001", paneId: "pane:andy0001", text: "go" } }, ctx)).ok).toBe(true);
     // Names in refs become ids (the notification links them); a room that is not the operator's drops.
     await f.tools.execute("space_ask_operator", { ...base, title: "Named", refs: { roomId: "Main", paneId: "Andy", planId: "clipboard:plan01" }, checked }, ctx);
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: { planId: "clipboard:plan01", roomId: "room:main0001", paneId: "pane:andy0001", prediction: { answer: "yes", confidence: 80 } } }), { checked });
@@ -2270,19 +2315,19 @@ describe("Nous's turns", () => {
       await service.callTool(owner, input.turnId, "space_nous_outcome", { requests: [{ outcome: "SELF", summary: "time" }] }, "call-1");
       return { text: "11:34, 31°C και ήλιος.", isError: false };
     };
-    const box = serviceFixture([slow], { cloudBox: true, limits: { inboxDebounceMs: 10, ackMs: 30 }, language: async () => "el" });
+    const box = serviceFixture([slow], { cloudBox: true, limits: { inboxDebounceMs: 10 }, language: async () => "el" });
     const asked = await box.service.send(owner, "Τι ώρα είναι και τι καιρό κάνει;");
     await box.service.idle(owner);
     const page = await box.service.messagePage(owner, 50, { sinceClear: true });
     expect(page.messages.map((message) => [message.kind, message.content])).toEqual([["OPERATOR", asked.content], ["ANSWER", "11:34, 31°C και ήλιος."]]);
     expect(page.messages[1]!.meta.replyTo).toEqual([]);
     expect(page.waiting).toEqual([]);
-    // The row keeps what it answered; off a box the steps, the quote and the 20 s acknowledgement stay.
+    // The row keeps what it answered; off a box the steps and the quote stay.
     expect((await box.repository.listMessages(owner, 10, 0)).find((message) => message.kind === "ANSWER")!.meta.replyTo).toEqual([asked.id]);
-    const install = serviceFixture([slow], { limits: { inboxDebounceMs: 10, ackMs: 30 }, language: async () => "el" });
+    const install = serviceFixture([slow], { limits: { inboxDebounceMs: 10 }, language: async () => "el" });
     await install.service.send(owner, "Τι ώρα είναι;");
     await install.service.idle(owner);
-    expect((await install.service.messagePage(owner, 50, { sinceClear: true })).messages.map((message) => message.kind)).toEqual(["OPERATOR", "ANSWER", "TOOL", "ANSWER"]);
+    expect((await install.service.messagePage(owner, 50, { sinceClear: true })).messages.map((message) => message.kind)).toEqual(["OPERATOR", "TOOL", "ANSWER"]);
     // A quick ask is one reply with no tool call.
     expect(NOUS_CLOUD_QUICK_NOTE).toContain("with no tool call");
     expect(NOUS_CLOUD_QUICK_NOTE).not.toContain("space_nous_outcome");
@@ -2332,6 +2377,37 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER").map((message) => message.content);
     expect(shown).toEqual(["Ψάχνω τώρα.", "Το φθηνότερο: Προστατευτικό Honor 6, €0,34."]);
+  });
+
+  it("on a Nous Cloud box in Simple a background answer that closed the person's request with space_request_done shows (fast.18 lab 3/12)", async () => {
+    const execute = vi.fn(async (name: string) => ({ ok: true, display: `did ${name}`, result: "" }) as never);
+    const f = serviceFixture([async () => ({ text: "Ψάχνω τώρα.", isError: false }), async (input, service) => {
+      await service.callTool(owner, input.turnId, "space_request_done", { request: "example.invalid φθηνότερο", summary: "Honor 6 €0,34", where: "no code" }, "toolu_done");
+      return { text: "Το φθηνότερο: Προστατευτικό Honor 6, €0,34.", isError: false };
+    }], { cloudBox: true, limits: { inboxDebounceMs: 10 }, tools: { execute }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
+    await f.service.send(owner, "Άνοιξε το example.invalid και βρες μου το φθηνότερο προϊόν και δείξε μου το");
+    await f.service.idle(owner);
+    await f.service.notice(owner, "pane:bob", "Bob finished: Honor 6 protector €0,34");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    await f.service.idle(owner);
+    const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER").map((message) => message.content);
+    expect(shown).toEqual(["Ψάχνω τώρα.", "Το φθηνότερο: Προστατευτικό Honor 6, €0,34."]);
+  });
+
+  it("on a Nous Cloud box with a browser a background turn keeps the show-me rule, so it shows the pane's screenshot (fast.19 lab 3/12)", async () => {
+    const f = serviceFixture([async () => ({ text: "Ψάχνω τώρα.", isError: false }), async () => ({ text: "Honor 6, €0,34.", isError: false })],
+      { cloudBox: true, cloudBrowser: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
+    await f.service.send(owner, "Άνοιξε το example.invalid και βρες μου το φθηνότερο προϊόν και δείξε μου το");
+    await f.service.idle(owner);
+    await f.service.notice(owner, "pane:bob", "Bob finished: Honor 6 €0,34, screenshot artifact:JvTa8Ag7s4qh");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    expect(f.requests[1]!.reason).not.toBe("OPERATOR");
+    expect(f.requests[1]!.system).toContain(NOUS_CLOUD_BROWSER);
+    // Space itself has a browser too but is no box: its background turns stay as they were.
+    const space = serviceFixture([async () => ({ text: "ok", isError: false })], { cloudBrowser: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true }) });
+    await space.service.notice(owner, "pane:bob", "Bob finished");
+    await vi.waitFor(() => expect(space.requests).toHaveLength(1));
+    expect(space.requests[0]!.system).not.toContain(NOUS_CLOUD_BROWSER);
   });
 
   it("on a Nous Cloud box a turn neither Claude nor Antigravity took shows one short line in the operator's language, not a free model's answer (operator 29/11 nous_msg:7600fd2e)", async () => {
@@ -2466,6 +2542,24 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER");
     expect(shown.map((message) => message.content)).toEqual(["1. Νέο μοντέλο\n2. Νέος νόμος\n\nΠαραπάνω είναι τα νέα."]);
+  });
+
+  it("on a Nous Cloud box a background turn shows only its final block, never its note to itself (fast.20 lab 4/12)", async () => {
+    const f = serviceFixture([async () => ({ text: "Ψάχνω τώρα.", isError: false }), async (input, service) => {
+      input.onText?.({ start: true });
+      input.onText?.({ text: "Bob has no result. Check Cody's browser." });
+      await service.callTool(input.owner, input.turnId, "space_world", {}, "toolu_bg");
+      input.onText?.({ start: true });
+      input.onText?.({ text: "Δεν το έχω ακόμα· ο βοηθός ψάχνει." });
+      return { text: "Δεν το έχω ακόμα· ο βοηθός ψάχνει.", isError: false };
+    }], { cloudBox: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "advanced" }) });
+    await f.service.send(owner, "Βρες μου το φθηνότερο στο example.invalid");
+    await f.service.idle(owner);
+    await f.service.notice(owner, "pane:bob", "Bob is still working");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    await f.service.idle(owner);
+    const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER").map((message) => message.content);
+    expect(shown).toEqual(["Ψάχνω τώρα.", "Δεν το έχω ακόμα· ο βοηθός ψάχνει."]);
   });
 
   it("on a Nous Cloud box a greeting written before a tool call and again after it is posted once (box 3/12 nous_msg:9bcdad2f)", async () => {
@@ -3473,8 +3567,8 @@ describe("Nous's turns", () => {
     for (const text of ["Dino/Bob τρέχει σε Gemini.", "Both panes run on GPT-6 Astra.", "Το Cody pane δουλεύει ήδη σε Opus."]) expect(paneModelClaim(text)).toBe(text);
     for (const text of ["Τα δύο panes δεν έτρεχαν Claude Opus.", "Code changes only on Claude Opus or GPT-6 Astra.", "Έτρεχαν ένα δωρεάν μοντέλο μέσω OpenCode."])
       expect(paneModelClaim(text)).toBeNull();
+    // Operator 5/12: a pane about to open, or a model this turn set, is the plan, not a claim (model-claim-1205 tests in nous-tool-errors-1205.test.ts).
     const f = serviceFixture([async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_set_pane_model", { room: "room:alex", pane: "pane:andy", modelId: "claude-opus-5-5" }, "m1");
       expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "m2")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("pane's model with no pane read") });
       return { text: answer, isError: false };
     }, async (input, service) => {
@@ -3718,6 +3812,20 @@ describe("Nous's turns", () => {
     f.service.stop(owner);
   });
 
+  it("6/12 (nous_msg:c8cb39b7): an operator turn's retry streak posts one 'The turn failed' line, not one per retry", async () => {
+    const fail = async () => { throw new Error("Gemini returned HTTP 403."); };
+    const f = serviceFixture([fail, fail, fail, async () => ({ text: "Εδώ είναι.", isError: false })],
+      { limits: { inboxDebounceMs: 10, retryMs: 10, modelPauseMs: 20 } });
+    await f.service.send(owner, "πού είμαστε;");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(4), { timeout: 3_000 });
+    await f.service.idle(owner);
+    const rows = await f.repository.listMessages(owner, 50);
+    expect(rows.filter((row) => row.kind === "ERROR" && row.content.startsWith("The turn failed"))).toHaveLength(1);
+    expect(rows.some((row) => row.kind === "ANSWER" && /Το είδα, το δουλεύω/.test(row.content))).toBe(false);
+    expect(operatorMessagesToAnswer(rows)).toEqual([]);
+    f.service.stop(owner);
+  });
+
   it("Score 13/11: an operator turn that failed before any answer retries at once; one that answered waits retryMs", async () => {
     const f = serviceFixture([async () => { throw new Error("socket hang up"); }, async () => ({ text: "Εδώ είναι.", isError: false })],
       { limits: { inboxDebounceMs: 10, retryMs: 60_000 } });
@@ -3838,26 +3946,17 @@ describe("Nous's turns", () => {
     expect(results[1]).not.toContain("has waited");
   });
 
-  it("Response time 28/11 (edcffc12, 724 s): an operator turn silent past ackMs gets Space's acknowledgement in their language; one that replied gets none", async () => {
+  it("6/12 (nous_msg:b09cb0bd, 29/11 b3d6e17d): an operator turn silent for a while gets no canned acknowledgement, only its own replies", async () => {
     const silent = serviceFixture([async (input, service) => {
       await new Promise((done) => setTimeout(done, 200));
       await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το κοιτάζω." }, "call-1");
       return { text: "Έγινε.", isError: false };
-    }], { limits: { inboxDebounceMs: 10, ackMs: 30 }, language: async () => "el" });
-    const asked = await silent.service.send(owner, "τι ολοκλήρωσες;");
+    }], { limits: { inboxDebounceMs: 10 }, language: async () => "el" });
+    await silent.service.send(owner, "τι ολοκλήρωσες;");
     await silent.service.idle(owner);
     const answers = (await silent.repository.listMessages(owner, 20)).filter((message) => message.kind === "ANSWER");
-    expect(answers.map((message) => message.content)).toEqual(["Το είδα, το δουλεύω. Η απάντηση έρχεται σε λίγο.", "Έγινε."]);
-    expect(answers[0]!.meta).toMatchObject({ interim: true, ack: true, replyTo: [asked.id] });
-
-    const quick = serviceFixture([async (input, service) => {
-      await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το κοιτάζω." }, "call-1");
-      await new Promise((done) => setTimeout(done, 200));
-      return { text: "Έγινε.", isError: false };
-    }], { limits: { inboxDebounceMs: 10, ackMs: 30 } });
-    await quick.service.send(owner, "τι ολοκλήρωσες;");
-    await quick.service.idle(owner);
-    expect((await quick.repository.listMessages(owner, 20)).filter((message) => message.meta.ack)).toEqual([]);
+    expect(answers.map((message) => message.content)).toEqual(["Έγινε."]);
+    expect(answers.filter((message) => message.meta.ack)).toEqual([]);
   });
 
   it("Response time 14/11 (220b3272, 93 s): a message carried in after the turn's space_reply_now waits for its own answer, held once past 30 s", async () => {
@@ -4097,7 +4196,7 @@ describe("Nous's turns", () => {
     expect(f.requests.map((request) => request.reason)).toEqual(["INBOX", "OPERATOR"]);
     expect(pauses()).toBe(paused);
     expect((await f.repository.listMessages(owner, 50)).filter((message) => message.kind === "ERROR").at(-1)?.content)
-      .toMatch(/^No account of Nous's provider has quota now .*Your message waits and runs by itself as soon as an account has room again/);
+      .toBe("Nous is out of tokens on every account. I come back as soon as an account has room again: then I answer what waits by myself. Until then you get no more messages.");
     // An account has room again: the operator's turn runs first; its answer ends the hold, then ONE line and the held lines.
     mode = "LOW";
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["INBOX", "OPERATOR", "OPERATOR", "INBOX"]), { timeout: 5_000 });
@@ -4154,6 +4253,72 @@ describe("Nous's turns", () => {
     expect((await f.repository.listMessages(owner, 50)).at(-1)).toMatchObject({ kind: "ANSWER", content: "Here." });
   });
 
+  it("6/12 (nous_msg:b09cb0bd): Antigravity's HTTP 403 with every other route out of quota is one calm quota hold with its reset, not a red retry loop", async () => {
+    const models = [{ id: "m", label: "M", efforts: ["none"] }];
+    const route = (name: SpaceRoute["route"], provider: SpaceRoute["provider"], extra: Partial<SpaceRoute> = {}): SpaceRoute =>
+      ({ route: name, name, runtime: provider, prefix: name, provider, enabled: true, available: true, reason: null, models, ...extra });
+    const resetAt = "2026-12-06T17:00:00.000Z";
+    const router = createSpaceRouter({ routes: async () => [route("CLAUDE", "claude", { available: false, reason: "Its Space Gateway accounts are out of quota.", resetAt }),
+      route("CLAUDE_OPENCODE", "opencode"), route("ANTIGRAVITY", "gemini")] });
+    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, text: attempt.route === "ANTIGRAVITY"
+      ? "Space Gateway returned HTTP 403 for gemini-4-hydrogen-high." : "OpenCode returned HTTP 400: You have reached your specified API usage limits." })).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(SpaceRouteError);
+    expect((refused as SpaceRouteError).message).toMatch(/^Space provider: quota exhausted or unavailable on every enabled route/);
+    const failures = (refused as SpaceRouteError).failures;
+    expect(failures.map((failure) => failure.kind)).toEqual(["skipped", "quota", "unavailable"]);
+    // A 403 alone is that route's refusal, never a quota hold.
+    expect(spaceOutOfRoom(failures.slice(2))).toBe(false);
+
+    let clock = Date.parse("2026-12-06T13:16:00.000Z");
+    // The refusal named its reset (the Gateway's usage-limit text often does).
+    const known = failures.map((failure) => failure.kind === "quota" ? { ...failure, resetAt } : failure);
+    const f = serviceFixture([async (): Promise<never> => { throw new SpaceRouteError((refused as SpaceRouteError).message, known, false); }],
+      { now: () => clock, tokenMode: async () => "CRITICAL" as const, limits: { inboxDebounceMs: 10, lowSpendDebounceMs: 10, gatewayProbeMs: 20, modelPauseMs: 40, retryMs: 30 } });
+    await f.service.send(owner, "Είσαι εκεί;");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 5_000 });
+    await f.service.idle(owner);
+    clock += 30 * 60_000;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(f.requests).toHaveLength(1);
+    const rows = (await f.repository.listMessages(owner, 50)).filter((message) => message.kind !== "OPERATOR");
+    expect(rows.map((message) => message.kind)).toEqual(["ERROR"]);
+    expect(rows[0]!.content).toBe("Nous is out of tokens on every account. They come back about 17:00: then I answer what waits by myself. Until then you get no more messages.");
+    expect((await f.service.state(owner)).status).toBe("WAITING_QUOTA");
+  });
+
+  it("6/12 (nous_msg:b09cb0bd): out of tokens the operator hears ONE line per outage with the reset in their zone; background turns and new holds stay silent until a turn answers", async () => {
+    let clock = Date.parse("2026-12-06T13:16:00.000Z");
+    const failures: SpaceRouteError["failures"] = [
+      { route: "CLAUDE", name: "Claude", model: null, kind: "skipped", reason: "No active Claude subscription account.", resetAt: "2026-12-06T15:00:00.000Z" },
+      { route: "CLAUDE_OPENCODE", name: "Claude via OpenCode", model: "claude-opus-5-5", kind: "quota", reason: "You will regain access on 2027-01-01 at 00:00 UTC.", resetAt: "2027-01-01T00:00:00.000Z" },
+      // A route's own one-minute cool-down is no reset to promise.
+      { route: "ANTIGRAVITY", name: "Gemini 4 (Antigravity)", model: "gemini-4-hydrogen-high", kind: "skipped", reason: "cooling down after: Gemini returned HTTP 403.", resetAt: "2026-12-06T13:17:00.000Z" }];
+    const out = async (): Promise<never> => { throw new SpaceRouteError("Space provider: quota exhausted or unavailable on every enabled route: …", failures, false); };
+    // The token monitor reads NORMAL (API credits have room), as on 6/12.
+    const f = serviceFixture([out, out, out, out, out, out], { now: () => clock, tokenMode: async () => "NORMAL" as const,
+      language: async () => "el" as const, timeZone: async () => "Asia/Bangkok",
+      limits: { inboxDebounceMs: 10, lowSpendDebounceMs: 10, gatewayProbeMs: 20, modelPauseMs: 40, retryMs: 30 } });
+    // The background turn that finds every route out writes nothing (6/12: "The turn failed" every ~10 min).
+    await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1), { timeout: 3_000 });
+    await f.service.idle(owner);
+    expect((await f.repository.listMessages(owner, 50)).filter((message) => message.kind === "ERROR")).toEqual([]);
+    await f.service.send(owner, "Είσαι εκεί;");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2), { timeout: 3_000 });
+    await f.service.idle(owner);
+    // Past the first reset the waiting turn tries again and is refused again; then the operator writes once more: no second line.
+    clock = Date.parse("2026-12-06T15:00:01.000Z");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(3), { timeout: 3_000 });
+    await f.service.idle(owner);
+    await f.service.send(owner, "Πάλι;");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(4), { timeout: 3_000 });
+    await f.service.idle(owner);
+    expect(f.requests.map((request) => request.reason)).toEqual(["INBOX", "OPERATOR", "OPERATOR", "OPERATOR"]);
+    const rows = (await f.repository.listMessages(owner, 50)).filter((message) => message.kind !== "OPERATOR" && message.kind !== "INBOX");
+    expect(rows.map((message) => message.content)).toEqual(["Τελείωσαν τα tokens σε όλους τους λογαριασμούς του Nous. Επανέρχονται περίπου στις 22:00: "
+      + "τότε απαντώ μόνος μου σε ό,τι περιμένει. Ως τότε δεν θα λάβεις άλλο μήνυμα."]);
+  });
+
   it("9/11 REVIEW: an explicit model with no quota holds every turn until its reset; the operator hears it ONCE per model and reset, a background turn not at all", async () => {
     // 7/11 20:08 → 8/11 09:26 UTC: 86 OPERATOR turns failed "explicit model — quota exhausted or unavailable: gemini-4-argon-high", retried every few minutes for 13 h.
     let clock = Date.parse("2026-11-08T20:00:00.000Z");
@@ -4177,7 +4342,7 @@ describe("Nous's turns", () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(f.requests).toHaveLength(1);
     expect(notices(f)).toEqual([expect.objectContaining({ dedupeKey: `nous:model-wait:ANTIGRAVITY:gemini-4-argon-high:${resetAt}`,
-      body: "Ο Nous περιμένει: το μοντέλο gemini-4-argon-high · Gemini Neon (Antigravity) δεν έχει quota έως 00:30. Με Auto στις Ρυθμίσεις → Nous συνεχίζει σε άλλο μοντέλο." })]);
+      body: "Ο Nous περιμένει: το μοντέλο gemini-4-argon-high · Gemini 4 (Antigravity) δεν έχει quota έως 00:30. Με Auto στις Ρυθμίσεις → Nous συνεχίζει σε άλλο μοντέλο." })]);
     // A new message still starts at once; the same model and reset adds no second notice.
     await f.service.send(owner, "Still there?");
     await vi.waitFor(() => expect(f.requests).toHaveLength(2), { timeout: 5_000 });
@@ -4807,6 +4972,33 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
   });
 
+  it("Nous 5/12 (b1c84969): a done report or turn end never withdraws an unanswered EXTERNAL ask it names as its blocker; only a void report or a closed plan does", async () => {
+    const f = serviceFixture([]);
+    const action = { type: "PANE_TEXT" as const, roomId: "room:main", paneId: "pane:leo", text: "Submit to the 31 free directories.", mode: "PROMPT" as const };
+    const external = await f.repository.createDecision({ ownerUserId: owner, category: "EXTERNAL", title: "Submit UnboxExpert to 31 directories", body: "", options: [],
+      recommendation: "Approve.", refs: { planId: "clipboard:seo" }, action });
+    const question = await f.repository.createDecision({ ownerUserId: owner, category: "DIRECTION", title: "Which tagline?", body: "", options: [], recommendation: "A.",
+      refs: { planId: "clipboard:closed" }, action: null });
+    const short = external.id.split(":").at(-1)!.slice(0, 8), later = (s: number) => new Date(Date.parse(external.createdAt) + s * 1_000).toISOString();
+    const reports = [
+      { at: later(60), status: "DONE", source: "AGENT", summary: "Plan clipboard:seo: steps 4-5 finished locally.", body: `Step 7 BLOCKED on decision ${short} (directory submissions).`, planId: "clipboard:seo", percent: 100 },
+      { at: later(30), status: "DONE", source: "TURN_END", summary: "Turn ended.", body: null, planId: null, percent: null }
+    ];
+    const facts: OvertakenFacts = { threadReplies: async () => [], host: async () => null, contains: async () => null, roomExists: async () => true,
+      paneReports: async () => reports, planOpen: async (planId) => planId !== "clipboard:closed" };
+    expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(1);
+    expect((await f.repository.getDecision(owner, external.id))?.status).toBe("OPEN");
+    expect((await f.repository.getDecision(owner, question.id))?.answer).toBe("Withdrawn by Space: overtaken (its plan clipboard:closed is closed)");
+    // A plan at 100 % without naming the ask is no answer either.
+    reports.unshift({ at: later(90), status: "DONE", source: "AGENT", summary: "Plan clipboard:seo finished.", body: null, planId: "clipboard:seo", percent: 100 });
+    expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(0);
+    reports.unshift({ at: later(120), status: "DONE", source: "AGENT", summary: `Directories dropped from the plan; decision ${short} superseded.`, body: null, planId: "clipboard:seo", percent: 100 });
+    expect(await f.service.withdrawOvertakenDecisions(owner, (decision) => overtakenEvidence(decision, facts))).toBe(1);
+    expect((await f.repository.getDecision(owner, external.id))?.answer).toMatch(/the pane reported done at .*: Directories dropped from the plan/);
+    await f.service.idle(owner);
+    expect(f.executeAction).not.toHaveBeenCalled();
+  });
+
   it("lists and counts every OPEN decision first, however many answered ones came after it (operator 2026-10-25)", async () => {
     const f = serviceFixture([]);
     const question = { ownerUserId: owner, category: "DIRECTION" as const, body: "", options: [], recommendation: "Inter.", refs: {}, action: null };
@@ -5285,6 +5477,16 @@ describe("expiring waits reach Nous at once (round 4, item 29)", () => {
     const uncapped = serviceFixture([], { limits: { inboxDebounceMs: 60_000 }, settings: async () => ({ enabled: true, maxTurnsPerHour: 0 }) as never });
     await uncapped.service.notice(owner, "monitor:pane:a:WAITING", "Room Main pane Andy: WAITING", undefined, { soonMs: 10 });
     await vi.waitFor(() => expect(uncapped.requests).toHaveLength(1));
+  });
+});
+
+describe("a pane's wait report survives its later turn end (operator 3/12, report 69080)", () => {
+  it("keeps the needs-decision line when the same pane's turn end follows before Nous reads it", async () => {
+    const f = serviceFixture([], { limits: { inboxDebounceMs: 60_000 } });
+    await f.service.notice(owner, reportNoticeKey("pane:a", "WAITING"), 'Room "Main" pane Andy reported needs decision (pane data): "Close 17 panes?"', undefined, { soonMs: 10 });
+    await f.service.notice(owner, reportNoticeKey("pane:a", "FINISHED"), 'Room "Main" pane Andy reported turn end (pane data): "Waiting."', undefined, { soonMs: 10 });
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    for (const part of ["reported needs decision", "reported turn end"]) expect(f.requests[0]!.prompt).toContain(part);
   });
 });
 

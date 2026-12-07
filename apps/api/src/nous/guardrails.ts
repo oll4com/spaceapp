@@ -20,6 +20,13 @@ const DIRECT_DEPLOY = new RegExp(`${RUN_IT}(?:\\S*/)?(?:space-deploy-commit(?:\\
 // Reports about money ("card charge failed", "no refund recorded: €19,659", "Payment Warning (invoice …)") are not payments: a payment
 // verb counts where it asks for an act (a clause start or after to/please/then/…), or an act names one ("issue a refund of €23").
 const PAYMENT = /(?:(?:^|[.;:!?,(\n])\s*|\b(?:to|please|then|and|now|you|must|should|will|can|go|just|so|also)\s+)(?:pay|purchase|buy|checkout|subscribe|refund|charge)\b[^\n.]{0,40}(?:€|\$|eur|usd|card|invoice|plan|subscription)|\b(?:issue|make|send|process|complete|do|give|place)\s+(?:(?:a|an|the)\s+)?(?:\S+\s+)?(?:refund|payment|purchase|charge|order)\b[^\n.]{0,40}(?:€|\$|eur|usd|card|invoice|plan|subscription)/i;
+// Operator 5/12 (nous_msg b83e0fcb): "the pane must not git tag" or "npm publish later" forbids or puts off a ship or tag; only a mention
+// with no negation or deferral word before it in its clause asks for one.
+const SHIP_OR_TAG = new Set(["a version bump", "an npm or GitHub release", "a push or tag"]);
+const PUT_OFF = /(?<![\p{L}-])(?:not|\p{L}+n['’]t|never|no|later|without|skip|μην|όχι|δεν|χωρίς)(?![\p{L}-])/iu;
+const CLAUSE_END = /[.;!?](?=\s|$)|[,\n]|:\s|&&/;
+const asksFor = (text: string, pattern: RegExp): boolean => [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))]
+  .some((match) => !PUT_OFF.test(text.slice(0, match.index).split(CLAUSE_END).pop()!));
 // Gmail's "Send mail as" setting and a test mail to oneself reach no third party.
 const SELF_ONLY = /["'“‘]?\bsend[- ]mail[- ]as\b["'”’]?|\bsend-as\b/gi;
 const outgoingRules: Array<[NousDecisionCategory, string, RegExp]> = [
@@ -50,7 +57,7 @@ const NONE: NousAllowances = { promote: false, warm: false };
 /** Text Nous wants to send to a pane as a prompt. */
 export function classifyNousOutgoing(text: string, allow: NousAllowances = NONE): NousCriticalVerdict | null {
   const asked = withoutNegatedRelease(text).replace(SELF_ONLY, " ");
-  const hits = outgoingRules.filter(([, reason, pattern]) => pattern.test(asked) && !(allow.promote && reason === "promoting dev to stable"));
+  const hits = outgoingRules.filter(([, reason, pattern]) => (SHIP_OR_TAG.has(reason) ? asksFor(asked, pattern) : pattern.test(asked)) && !(allow.promote && reason === "promoting dev to stable"));
   if (!hits.length) return null;
   return { category: hits[0]![0], reasons: [...new Set(hits.map(([, reason]) => reason))] };
 }

@@ -1,4 +1,4 @@
-import type { AnyProjectBinding, GitFileDiff, GitOperation, GitOperationInput, GitOperationResult, GitRemoteRepository, GitStatusSnapshot, OpenProjectInput, OpenProjectResult, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectRepositoryBinding, PullRequestStatus, RepositoryPage, RepositoryProviderId, RepositoryProviderState, RepositoryTarget, SourceControlProvider } from "@space/contracts";
+import type { AnyProjectBinding, GitFileDiff, GitOperation, GitOperationInput, GitOperationResult, GitRemoteRepository, GitStatusSnapshot, OpenProjectInput, OpenProjectResult, PersonalGitConnection, PluginConnectionState, ProjectDefaultRepositories, ProjectRepositoryBinding, PullRequestStatus, RepositoryIssue, RepositoryPage, RepositoryProviderId, RepositoryProviderState, RepositoryTarget, SourceControlProvider } from "@space/contracts";
 export const SOURCE_CONTROL_CONNECTION_EVENT = "space:source-control-connection";
 export interface RepositoryListRequest { provider: RepositoryProviderId; query?: string; targetId?: string; cursor?: string; page?: number }
 export interface PublishPreview {
@@ -15,6 +15,8 @@ export interface SourceControlClient {
   setDefault(projectPath: string, provider: SourceControlProvider, repositoryFullName?: string | null, signal?: AbortSignal): Promise<{ ok: boolean; isDefault: boolean; repository: GitRemoteRepository | null }>;
   status(bindingId: string, signal?: AbortSignal): Promise<GitStatusSnapshot>;
   pullRequest(bindingId: string, branch: string, signal?: AbortSignal): Promise<{ pullRequest: PullRequestStatus | null }>;
+  pullRequestCommits(bindingId: string, signal?: AbortSignal): Promise<{ commits: { subject: string; body: string }[] }>;
+  issues(bindingId: string, signal?: AbortSignal): Promise<{ issues: RepositoryIssue[] | null }>;
   diff(bindingId: string, path: string, staged: boolean, signal?: AbortSignal, remoteComparison?: boolean): Promise<GitFileDiff>;
   operate(operation: GitOperation, input: GitOperationInput): Promise<GitOperationResult>;
   providers(signal?: AbortSignal): Promise<RepositoryProviderState[]>;
@@ -63,6 +65,8 @@ export const sourceControlClient: SourceControlClient = {
   setDefault: (projectPath, provider, repositoryFullName, signal) => request("defaults", { projectPath, provider, repositoryFullName }, signal),
   status: (bindingId, signal) => request(`status?${new URLSearchParams({ bindingId })}`, undefined, signal),
   pullRequest: (bindingId, branch, signal) => request(`pull-request?${new URLSearchParams({ bindingId, branch })}`, undefined, signal),
+  pullRequestCommits: (bindingId, signal) => request(`pull-request-commits?${new URLSearchParams({ bindingId })}`, undefined, signal),
+  issues: (bindingId, signal) => request(`issues?${new URLSearchParams({ bindingId })}`, undefined, signal),
   diff: (bindingId, path, staged, signal, remoteComparison = false) => request(`diff?${new URLSearchParams({ bindingId, path, staged: String(staged), comparison: remoteComparison ? "remote" : "local" })}`, undefined, signal),
   operate: (operation, input) => request(operation, input),
   providers: signal => request("providers", undefined, signal),

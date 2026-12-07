@@ -45,11 +45,11 @@ function registry(): AgentRuntimeRegistry {
 }
 
 describe("functional setup connections", () => {
-  it("summarizes 15 functional, 4 live verified, and 1 needing setup", async () => {
+  it("summarizes 14 functional, 4 live verified, and 1 needing setup", async () => {
     const store = new InMemorySpaceStore();
     const fingerprints = new Map(
       cliRuntimeDescriptors
-        .filter((descriptor) => descriptor.id !== "cli:autohand")
+        .filter((descriptor) => descriptor.id !== "cli:qwen")
         .map((descriptor, index) => [descriptor.id, (index + 1).toString(16).padStart(64, "0")])
     );
     for (const descriptor of cliRuntimeDescriptors.slice(0, 4)) {
@@ -71,12 +71,12 @@ describe("functional setup connections", () => {
 
     const connections = await service.overview();
     expect(summarizeSetupConnections(connections)).toEqual({
-      total: 16,
-      functional: 15,
+      total: 15,
+      functional: 14,
       liveVerified: 4,
       needsSetup: 1
     });
-    expect(connections.find((connection) => connection.id === "cli:autohand")).toMatchObject({
+    expect(connections.find((connection) => connection.id === "cli:qwen")).toMatchObject({
       state: "NEEDS_SETUP",
       functionalState: "NEEDS_SETUP",
       liveVerificationState: "NOT_CHECKED",

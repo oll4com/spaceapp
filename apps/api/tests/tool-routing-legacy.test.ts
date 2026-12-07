@@ -7,7 +7,7 @@ const storeWith = (assignments: Array<{ toolId: string; scope: "NONE" | "COMMON"
   ({ getToolRoutingState: () => defaultToolRoutingState(), listAgentToolAssignments: () => assignments }) as unknown as SpaceStore;
 
 describe("legacy agent tool assignments in routing", () => {
-  it("treats Autohand's mcpDispatcher like mcp_dispatcher: both select every dispatcher backend", async () => {
+  it("treats the legacy mcpDispatcher like mcp_dispatcher: both select every dispatcher backend", async () => {
     for (const toolId of ["mcp:mcp_dispatcher", "mcp:mcpDispatcher"]) {
       const state = await routingStateWithLegacy(storeWith([{ toolId, scope: "NONE", runtimeIds: [] }]));
       expect(state.overrides).toEqual([{ toolId: "mcp:*", modelId: "*", runtimeId: "*", mode: "DISABLED" }]);

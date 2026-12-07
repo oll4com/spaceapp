@@ -4,6 +4,7 @@ import { isHarnessRootHttpPath } from "./harness-proxy.js";
 import { requestPathname, requestRoutePath } from "./request-helpers.js";
 import { MAKE_APP_PATHS } from "./make-app-routes.js";
 import { NOUS_CLOUD_GATEWAY_PATHS } from "./nous-cloud-routes.js";
+import { NOUS_CLOUD_SOCIAL_PATHS } from "./nous-cloud-social.js";
 import { NOUS_CLOUD_ADMIN_PATHS } from "./nous-cloud-admin-routes.js";
 
 // How the API's request hooks classify a request: routes that need no session, the internal API and its token header,
@@ -39,6 +40,8 @@ export const publicPaths = new Set([
   "/api/public/mail/unsubscribe",
   // A sent mail's "view in browser" page a site's /m/ relay asks for (mail-campaigns/site-feed.ts): public-host only, the token signs itself.
   "/api/public/mail/web",
+  // The UnboxExpert newsletter's double opt-in (mail-campaigns/site-optin.ts): public-host only, with the site key.
+  "/api/public/mail/subscribe", "/api/public/mail/confirm",
   "/api/demo-projects/preview/:runId/:token",
   "/api/demo-projects/preview/:runId/:token/*",
   // Demo connector routes: authenticated via x-demo-run-token header inside the route handler
@@ -62,6 +65,8 @@ export const publicPaths = new Set([
   "/api/channels/teams/messages",
   // Nous Cloud boxes' model calls (nous-cloud-routes.ts): a "Nous Cloud" Gateway key is checked inside the routes.
   ...NOUS_CLOUD_GATEWAY_PATHS,
+  // Nous Cloud Connections (nous-cloud-social.ts): the key is checked inside; the provider's callback carries only a one-use state.
+  ...NOUS_CLOUD_SOCIAL_PATHS,
   // The Nous Cloud admin (nousapp.dev, over the LAN): its own key is checked inside the routes (nous-cloud-admin-routes.ts).
   ...NOUS_CLOUD_ADMIN_PATHS,
   // The SpaceApp app in Make: its Bearer key is checked inside the routes (make-app-routes.ts).

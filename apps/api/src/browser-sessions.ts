@@ -47,6 +47,7 @@ import type { BrowserSelectState, VaultHostFillResult, VaultHostTarget } from "@
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
+import { parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
 import type { SpaceApiConfig } from "./config.js";
 import { challengeFitScript } from "./challenge-fit.js";
@@ -337,6 +338,8 @@ interface BrowserRuntime {
   usedAt: number;
   /** The move off a detached active tab now running (`reactivate`); every use waits for it. */
   reactivating?: Promise<void>;
+  /** Open passkey requests of the pane's pages, by page session, context and the page's request number. */
+  webAuthnPending?: Map<string, WebAuthnPending>;
 }
 
 /** Another Google account's Chrome (shared with the panes that use that account) holding some of a pane's tabs. */
@@ -2539,6 +2542,8 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     ...googleReturnOrigins(config.browserEvidenceTargetOrigin, process.env.SPACE_GOOGLE_REDIRECT_URI || process.env.GOOGLE_REDIRECT_URI)
   ]);
   let capturePumpRunning = false;
+  const webAuthn = webAuthnNames();
+  const webAuthnScript = webAuthnPageScript(webAuthn);
 
   async function captureMetrics(): Promise<BrowserHostCaptureMetrics> {
     if (store.getBrowserCaptureMetrics) return store.getBrowserCaptureMetrics();
@@ -2561,6 +2566,11 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       client.send("Page.enable", {}, cdpSessionId),
       client.send("Runtime.enable", {}, cdpSessionId),
       client.send("Network.enable", {}, cdpSessionId),
+      // A page's passkey request opens Chrome's own dialog, which no frame shows yet takes every click (operator 4/12, ID.me).
+      client.send("WebAuthn.enable", { enableUI: false }, cdpSessionId).catch(() => undefined),
+      // ...and so a passkey request never settles: the page shows a notice with Cancel and the agent is told (browser-webauthn.ts).
+      client.send("Runtime.addBinding", { name: webAuthn.binding }, cdpSessionId).catch(() => undefined),
+      client.send("Page.addScriptToEvaluateOnNewDocument", { source: webAuthnScript, runImmediately: true }, cdpSessionId).catch(() => undefined),
       client.send("Fetch.enable", {
         patterns: [
           { urlPattern: "http://*/*", requestStage: "Request" },
@@ -3348,6 +3358,31 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     }
   }
 
+  /** A pane page's passkey request opened or ended: the notice in the frame that asked, the agent's note, one log line (no credential data). */
+  async function handleWebAuthnReport(runtime: BrowserRuntime, client: CdpClient, event: CdpEvent): Promise<void> {
+    const report = parseWebAuthnReport(event.params?.payload);
+    const contextId = event.params?.executionContextId;
+    if (!report || typeof contextId !== "number" || !event.sessionId) return;
+    const key = `${event.sessionId}:${contextId}:${report.id}`;
+    const pending = runtime.webAuthnPending ??= new Map();
+    let origin = pending.get(key)?.origin;
+    if (report.state !== "start") pending.delete(key);
+    else {
+      origin = await client.send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "location.origin", contextId, returnByValue: true }, event.sessionId)
+        .then((answer) => typeof answer.result?.value === "string" ? answer.result.value.slice(0, 200) : "unknown", () => "unknown");
+      pending.set(key, { origin, kind: report.kind, since: nowIso() });
+      const text = webAuthnText(await operatorSettingsOf(runtime.paneId).catch(() => null));
+      await client.send("Runtime.evaluate", { expression: webAuthnShowExpression(webAuthn.key, text), contextId }, event.sessionId).catch(() => undefined);
+    }
+    process.stderr.write(`${JSON.stringify({ event: "browser_webauthn", paneId: runtime.paneId, origin, kind: report.kind, state: report.state, at: nowIso() })}\n`);
+  }
+
+  async function operatorSettingsOf(paneId: string) {
+    const pane = await store.getPane(paneId);
+    const owner = pane ? (await store.getRoom(pane.roomId)).ownerUserId : null;
+    return owner ? await store.getUserSettings(owner) : null;
+  }
+
   /** Live view frames, console, network and the request guard of a pane's pages in one Chrome (its own or an account tab's). */
   function runtimeEventListener(runtime: BrowserRuntime, client: CdpClient, sessionId: string): (event: CdpEvent) => void {
     return (event) => {
@@ -3355,6 +3390,15 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       if (event.method === "Fetch.requestPaused") {
         void handlePausedRequest(runtime, client, event);
         return;
+      }
+      if (event.method === "Runtime.bindingCalled" && event.params?.name === webAuthn.binding) {
+        void handleWebAuthnReport(runtime, client, event);
+        return;
+      }
+      // A page that navigates or reloads ends its requests without a settle report.
+      if (runtime.webAuthnPending?.size && (event.method === "Runtime.executionContextDestroyed" || event.method === "Runtime.executionContextsCleared")) {
+        const prefix = `${event.sessionId}:${event.method === "Runtime.executionContextDestroyed" ? `${event.params?.executionContextId}:` : ""}`;
+        for (const key of runtime.webAuthnPending.keys()) if (key.startsWith(prefix)) runtime.webAuthnPending.delete(key);
       }
       if (event.sessionId !== runtime.cdpSessionId || client !== runtime.client) return;
       if (event.method === "Page.screencastFrame") {
@@ -4744,6 +4788,9 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
       // A masked screenshot returns no unmasked live frame next to it; a dropdown read after every press needs none.
       const frame = input.type === "masked_screenshot" || input.type === "select_state" ? null : await captureFrame(session.sessionId);
       const fresh = await store.getPaneBrowserSession(session.sessionId);
+      const pages = new Set(runtime.pageSessions.values());
+      const passkey = [...runtime.webAuthnPending ?? []].find(([key]) => pages.has(key.split(":")[0]!))?.[1];
+      if (passkey) text = text ? `${webAuthnAgentNote(passkey)}\n\n${text}` : webAuthnAgentNote(passkey);
       return browserToolActionResultSchema.parse({ session: fresh ?? session, frame, text });
     },
     captureFrame,

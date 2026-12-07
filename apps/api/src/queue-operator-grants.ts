@@ -195,10 +195,21 @@ export const operatorPromptReason = (paneId: string): string | null =>
  * turn runs and OPERATOR_TURN_GRACE_MS after it settled or they last typed there. Then it is free capacity again, as the load hand-out reads it
  * (their rule of 21/11, nous_msg:694ff0a9), so the board lists no pane the send refuses.
  */
-export function operatorWorkHold(paneId: string, working: boolean, since: string | null, nowMs = Date.now()): string | null {
+export function operatorWorkHold(paneId: string, working: boolean, since: string | null, nowMs = Date.now(), graceMs = OPERATOR_TURN_GRACE_MS): string | null {
   const why = operatorPromptReason(paneId);
   const settled = Math.max(Date.parse(since ?? "") || -Infinity, operatorLineAt.get(paneId) ?? -Infinity);
-  return why && (working || nowMs - settled < OPERATOR_TURN_GRACE_MS) ? why : null;
+  return why && (working || nowMs - settled < graceMs) ? why : null;
+}
+/** How long after its turn settled, or they last typed there, a pane the operator prompted stays theirs to close (operatorCloseHold). */
+export const OPERATOR_PANE_IDLE_MS = 60 * 60_000;
+/**
+ * Operator 3/12 23:19 BKK nous_msg:d88f2456 («Κανένα άλλο pane δεν είναι δικό μου … έπρεπε να μπορείς να τα κλείσεις ακόμα και δικά μου»): one line
+ * they typed once kept a Nous pane "the operator's" for good (17 close refusals that day). With "Close your own panes too" on (`closeOwn`), a pane
+ * they prompted is theirs only while its turn runs and OPERATOR_PANE_IDLE_MS after; off, or a fresh pane they opened, as operatorPaneReason.
+ */
+export function operatorCloseHold(pane: Pick<Pane, "id" | "mode" | "createdAt">, closeOwn: boolean, working: boolean, since: string | null, nowMs = Date.now()): string | null {
+  const why = operatorPaneReason(pane, nowMs);
+  return why && closeOwn && operatorPromptReason(pane.id) ? operatorWorkHold(pane.id, working, since, nowMs, OPERATOR_PANE_IDLE_MS) : why;
 }
 /** A CLI pane Space never prompted is the operator's this long after it opened (operatorPaneReason). */
 export const OPERATOR_FRESH_PANE_MS = 30 * 60_000;

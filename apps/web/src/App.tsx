@@ -79,7 +79,7 @@ import {
 import { SensitiveDataMask } from "./features/sensitive-data/SensitiveDataMask.js";
 import { SpaceToggle } from "./features/ui-controls/SpaceToggle.js";
 import { useClipImageInput } from "./features/ui-controls/useClipImageInput.js";
-import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type RefObject } from "react";
 import type {
   Artifact,
   AgentRuntime,
@@ -172,7 +172,7 @@ import {
 } from "./features/browser-pane/events.js";
 import { AppVersionMeta, DemoVersionMeta } from "./features/app-version/AppVersionMeta.js";
 import type { CopilotLaunchChoice } from "./features/copilot-kit/CopilotLaunchDialog.js";
-import { APP_STUDIO_KIND, DESIGN_KIND, FREELANCE_COPILOT_KIND, JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, MONITORING_COPILOT_KIND, SECURITY_COPILOT_KIND, VIDEO_KIND, type CopilotKind } from "./features/copilot-kit/copilot-kind.js";
+import { APP_STUDIO_KIND, DESIGN_KIND, FREELANCE_COPILOT_KIND, JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, MONITORING_COPILOT_KIND, ENGINEER_COPILOT_KIND, SECURITY_COPILOT_KIND, VIDEO_KIND, type CopilotKind } from "./features/copilot-kit/copilot-kind.js";
 import { resolveCopilotLaunch } from "./features/copilot-kit/copilot-runtimes.js";
 import { rememberNewPaneAccount } from "./features/cli-accounts/cli-account-memory.js";
 import { forwardCopilotStreamEvents } from "./features/copilot-kit/copilot-stream.js";
@@ -338,8 +338,24 @@ import { scheduleT3BundlePrefetch } from "./features/t3code-pane/t3code-prefetch
 import { useGatewayCompressionToggle } from "./features/space-gateway/useGatewayCompressionToggle.js";
 import { scheduleSetupOverviewProbe, scheduleStartupBackground } from "./startup-background.js";
 import { leaveNousFullscreen } from "./features/nous/nous-ui-state.js";
+import {
+  LazyMemoryWorkspace, LazySystemAnalyticsWorkspace, LazyAdminOperationsDialog, LazyCopilotLaunchDialog,
+  LazyMaintenanceHub, LazyAdminCodexToolsDialog, LazyUserManagementDialog, LazySpaceGatewayDialog,
+  LazySetupConnectionsWizard, LazyFirstSetupWizard, LazyEmbeddedDashboardDialog, LazySystemServicesDialog, LazyHelpPage,
+  LazyBenchmarkPage, LazyDemoModeOverlay, LazyNotificationCenterDock, LazyRoomAgentDock, LazyMediaDock, LazyStreamingDock,
+  LazyCliDock, LazyAgentsDashboard, LazyAgentSessionsDock, LazyAgentFilesDock, LazySharedChatDock, LazyNousDock,
+  LazyClipboardDock, LazyUiThemeSettingsCard, LazySourceControlPublishingCard, LazySourceControlDock,
+  LazyTelegramIntegrationCard, LazyConfigurationMigrationCard, LazyOnScreenKeyboard, LazyChatLauncherMenu,
+  LazyServerActionsMenu, LazyVibeMusicPlayer, LazySnipToolOverlay, LazyEnvironmentPresetCard,
+  LazyGoogleAccountSettingsCard, LazyDocksSettingsCard, LazyPanesSettingsCard, LazyWidgetsSettingsCard,
+  LazyDateTimeSettingsCard, LazyAppDiagnosticsSettingsCard, LazyReleasesSettingsCard, LazyPluginsSettingsCard,
+  LazyAgentCapabilitiesCard, LazyKeyboardAutocorrectSettingsCard, LazyPromptVariablesSettingsCard, LazyDotsSettingsCard,
+  LazyJobCopilotSettingsCard, LazyMailCopilotSettingsCard, LazyMarketingCopilotSettingsCard,
+  LazyFreelanceCopilotSettingsCard, LazyDesignSettingsCard, LazyAppStudioSettingsCard, LazyVideoSettingsCard,
+  LazySecurityCopilotSettingsCard, LazyMonitoringCopilotSettingsCard, LazyEngineerCopilotSettingsCard
+} from "./lazy-surfaces.js";
 
-const ROOM_PRESENTATION_FAILURE_TIMEOUT_MS = 8_000;
+const ROOM_PRESENTATION_FAILURE_TIMEOUT_MS = 800; // Operator-approved Warm change B (4/12): a cold room shows after 800 ms, not 8 s; slow panes fill in after.
 
 type ActiveRoomEventStreamStatus = "idle" | "connecting" | "connected" | "disconnected" | "unavailable";
 type RoomRefreshCategory = "panes" | "turns" | "swarm" | "events";
@@ -473,210 +489,12 @@ function TerminalBootstrapBoundary({
   return children(barrierByPaneIdRef.current);
 }
 
-const LazyMemoryWorkspace = lazyWithPreload(() =>
-  import("./features/memory-workspace/MemoryWorkspace.js").then((module) => ({ default: module.MemoryWorkspace })),
-  { idle: true }
-);
-const LazySystemAnalyticsWorkspace = lazy(() =>
-  import("./features/system-analytics/SystemAnalyticsWorkspace.js")
-    .then((module) => ({ default: module.SystemAnalyticsWorkspace }))
-);
-const LazyAdminOperationsDialog = lazy(() =>
-  import("./features/admin-operations/AdminOperationsDialog.js")
-    .then((module) => ({ default: module.AdminOperationsDialog }))
-);
-const LazyCopilotLaunchDialog = lazy(() =>
-  import("./features/copilot-kit/CopilotLaunchDialog.js")
-    .then((module) => ({ default: module.CopilotLaunchDialog }))
-);
-const LazyMaintenanceHub = lazy(() =>
-  import("./features/admin-operations/MaintenanceHub.js")
-    .then((module) => ({ default: module.MaintenanceHub }))
-);
-const LazyAdminCodexToolsDialog = lazy(() =>
-  import("./features/admin-codex-tools/AdminCodexToolsDialog.js")
-    .then((module) => ({ default: module.AdminCodexToolsDialog }))
-);
-const LazyUserManagementDialog = lazy(() =>
-  import("./features/user-management/UserManagementDialog.js")
-    .then((module) => ({ default: module.UserManagementDialog }))
-);
-const LazySpaceGatewayDialog = lazy(() =>
-  import("./features/space-gateway/SpaceGatewayDialog.js")
-    .then((module) => ({ default: module.SpaceGatewayDialog }))
-);
-const LazySetupConnectionsWizard = lazy(() =>
-  import("./features/setup-connections/SetupConnectionsWizard.js")
-    .then((module) => ({ default: module.SetupConnectionsWizard }))
-);
-const LazyFirstSetupWizard = lazy(() => import("./features/setup-connections/FirstSetupWizard.js").then((module) => ({ default: module.FirstSetupWizard })));
-const LazyEmbeddedDashboardDialog = lazy(() =>
-  import("./features/embedded-dashboard/EmbeddedDashboardDialog.js")
-    .then((module) => ({ default: module.EmbeddedDashboardDialog }))
-);
-const LazySystemServicesDialog = lazy(() =>
-  import("./features/service-control/SystemServicesDialog.js")
-    .then((module) => ({ default: module.SystemServicesDialog }))
-);
-const LazyHelpPage = lazy(() =>
-  import("./features/help/HelpPage.js").then((module) => ({ default: module.HelpPage }))
-);
-const LazyBenchmarkPage = lazy(() =>
-  import("./features/benchmark/BenchmarkPage.js").then((module) => ({ default: module.BenchmarkPage }))
-);
-const LazyDemoModeOverlay = lazy(() =>
-  import("./features/demo-mode/DemoModeOverlay.js").then((module) => ({ default: module.DemoModeOverlay }))
-);
-const LazyNotificationCenterDock = lazyWithPreload(() =>
-  import("./features/notifications/NotificationCenterDock.js").then((module) => ({ default: module.NotificationCenterDock })),
-  { idle: true }
-);
-const LazyRoomAgentDock = lazyWithPreload(() =>
-  import("./features/room-agent/RoomAgentDock.js").then((module) => ({ default: module.RoomAgentDock })),
-  { idle: true }
-);
-const LazyMediaDock = lazyWithPreload(() =>
-  import("./features/media-dock/MediaDock.js").then((module) => ({ default: module.MediaDock })),
-  { idle: true }
-);
-const LazyStreamingDock = lazyWithPreload(() =>
-  import("./features/streaming/StreamingDock.js").then((module) => ({ default: module.StreamingDock })),
-  { idle: true }
-);
-const LazyCliDock = lazyWithPreload(() =>
-  import("./features/cli-dock/CliDock.js").then((module) => ({ default: module.CliDock })),
-  { idle: true }
-);
-const LazyAgentsDashboard = lazy(() => import("./features/agents-dashboard/AgentsDashboard.js").then(module => ({ default: module.AgentsDashboard })));
-
-const LazyAgentSessionsDock = lazyWithPreload(() =>
-  import("./features/agent-sessions/AgentSessionsDock.js").then((module) => ({ default: module.AgentSessionsDock })),
-  { idle: true }
-);
-const LazyAgentFilesDock = lazyWithPreload(() =>
-  import("./features/agent-files/AgentFilesDock.js").then((module) => ({ default: module.AgentFilesDock })),
-  { idle: true }
-);
-const LazySharedChatDock = lazyWithPreload(() =>
-  import("./features/shared-chat/SharedChatDock.js").then((module) => ({ default: module.SharedChatDock })),
-  { idle: true }
-);
-const LazyNousDock = lazyWithPreload(() =>
-  import("./features/nous/NousDock.js").then((module) => ({ default: module.NousDock })), { idle: true });
-const LazyClipboardDock = lazyWithPreload(() =>
-  import("./features/clipboard-dock/ClipboardDock.js").then((module) => ({ default: module.ClipboardDock })),
-  { idle: true }
-);
-const LazyUiThemeSettingsCard = lazyWithPreload(() =>
-  import("./features/ui-theme/UiThemeSettingsCard.js").then((module) => ({ default: module.UiThemeSettingsCard })),
-  { idle: true }
-);
-const LazySourceControlPublishingCard = lazyWithPreload(() =>
-  import("./features/source-control-publishing/SourceControlPublishingCard.js")
-    .then((module) => ({ default: module.SourceControlPublishingCard })),
-  { idle: true }
-);
-const LazySourceControlDock = lazyWithPreload(() => import("./features/source-control/SourceControlDock.js").then(module => ({ default: module.SourceControlDock })), { idle: true });
-const LazyTelegramIntegrationCard = lazyWithPreload(() =>
-  import("./features/telegram-integration/TelegramIntegrationCard.js")
-    .then((module) => ({ default: module.TelegramIntegrationCard })),
-  { idle: true }
-);
-const LazyConfigurationMigrationCard = lazyWithPreload(() =>
-  import("./features/settings/ConfigurationMigrationCard.js")
-    .then((module) => ({ default: module.ConfigurationMigrationCard })),
-  { idle: true }
-);
-const LazyOnScreenKeyboard = lazy(() =>
-  import("./features/osk-keyboard/OnScreenKeyboard.js").then((module) => ({ default: module.OnScreenKeyboard }))
-);
 const LazyCliLauncherMenu = CliLauncherMenu;
-const LazyChatLauncherMenu = lazyWithPreload(() =>
-  import("./features/chat-launcher/ChatLauncherMenu.js").then((module) => ({ default: module.ChatLauncherMenu })),
-  { idle: true }
-);
-const LazyServerActionsMenu = lazyWithPreload(() =>
-  import("./features/server-actions/ServerActionsMenu.js").then((module) => ({ default: module.ServerActionsMenu })),
-  { idle: true }
-);
 const LazyPaneLayoutMenu = PaneLayoutMenu;
 const LazyPaneSpanAllMenu = lazyWithPreload(() =>
   import("./features/pane-layout/PaneSpanAllMenu.js").then((module) => ({ default: module.PaneSpanAllMenu })),
   { idle: true }
 );
-const LazyVibeMusicPlayer = lazyWithPreload(() =>
-  import("./features/vibe-music/VibeMusicPlayer.js").then((module) => ({ default: module.VibeMusicPlayer })),
-  { idle: true }
-);
-const LazySnipToolOverlay = lazyWithPreload(() =>
-  import("./features/snip-tool/SnipToolOverlay.js").then((module) => ({ default: module.SnipToolOverlay })),
-  { idle: true }
-);
-const LazyEnvironmentPresetCard = lazyWithPreload(() =>
-  import("./features/settings/EnvironmentPresetCard.js").then((module) => ({ default: module.EnvironmentPresetCard })),
-  { idle: true }
-);
-const LazyGoogleAccountSettingsCard = lazyWithPreload(() =>
-  import("./features/auth/GoogleAccountSettingsCard.js").then((module) => ({ default: module.GoogleAccountSettingsCard })),
-  { idle: true }
-);
-const LazyDocksSettingsCard = lazyWithPreload(() =>
-  import("./features/settings/DocksSettingsCard.js").then((module) => ({ default: module.DocksSettingsCard })),
-  { idle: true }
-);
-const LazyPanesSettingsCard = lazyWithPreload(() =>
-  import("./features/settings/PanesSettingsCard.js").then((module) => ({ default: module.PanesSettingsCard })),
-  { idle: true }
-);
-const LazyWidgetsSettingsCard = lazyWithPreload(() =>
-  import("./features/settings/WidgetsSettingsCard.js").then((module) => ({ default: module.WidgetsSettingsCard })),
-  { idle: true }
-);
-const LazyDateTimeSettingsCard = lazyWithPreload(() =>
-  import("./features/date-time-settings/DateTimeSettingsCard.js").then((module) => ({ default: module.DateTimeSettingsCard })),
-  { idle: true }
-);
-const LazyAppDiagnosticsSettingsCard = lazyWithPreload(() =>
-  import("./features/app-diagnostics/AppDiagnosticsSettingsCard.js")
-    .then((module) => ({ default: module.AppDiagnosticsSettingsCard })),
-  { idle: true }
-);
-const LazyReleasesSettingsCard = lazyWithPreload(() =>
-  import("./features/releases/ReleasesSettingsCard.js")
-    .then((module) => ({ default: module.ReleasesSettingsCard })),
-  { idle: true }
-);
-const LazyPluginsSettingsCard = lazyWithPreload(() =>
-  import("./features/plugins/PluginsSettingsCard.js").then((module) => ({ default: module.PluginsSettingsCard })),
-  { idle: true }
-);
-const LazyAgentCapabilitiesCard = lazyWithPreload(() =>
-  import("./features/agent-tools/AgentCapabilitiesCard.js").then((module) => ({ default: module.AgentCapabilitiesCard })),
-  { idle: true }
-);
-const LazyKeyboardAutocorrectSettingsCard = lazyWithPreload(() =>
-  import("./features/keyboard-autocorrect/KeyboardAutocorrectSettingsCard.js")
-    .then((module) => ({ default: module.KeyboardAutocorrectSettingsCard })),
-  { idle: true }
-);
-const LazyPromptVariablesSettingsCard = lazyWithPreload(() =>
-  import("./features/prompt-variables/PromptVariablesSettingsCard.js")
-    .then((module) => ({ default: module.PromptVariablesSettingsCard })),
-  { idle: true }
-);
-const LazyDotsSettingsCard = lazyWithPreload(() =>
-  import("./features/agent-pane/DotsSettingsCard.js").then((module) => ({ default: module.DotsSettingsCard })),
-  { idle: true }
-);
-const LazyJobCopilotSettingsCard = lazyWithPreload(() =>
-  import("./features/job-apply-pane/JobCopilotSettingsCard.js").then((module) => ({ default: module.JobCopilotSettingsCard })),
-  { idle: true }
-);
-const LazyMailCopilotSettingsCard = lazyWithPreload(() => import("./features/mail-copilot-pane/MailCopilotSettingsCard.js").then((module) => ({ default: module.MailCopilotSettingsCard })), { idle: true });
-const LazyMarketingCopilotSettingsCard = lazyWithPreload(() => import("./features/marketing-copilot-pane/MarketingCopilotSettingsCard.js").then((module) => ({ default: module.MarketingCopilotSettingsCard })), { idle: true });
-const LazyFreelanceCopilotSettingsCard = lazyWithPreload(() => import("./features/freelance-copilot-pane/FreelanceCopilotSettingsCard.js").then((module) => ({ default: module.FreelanceCopilotSettingsCard })), { idle: true });
-const LazyDesignSettingsCard = lazyWithPreload(() => import("./features/design-pane/DesignSettingsCard.js").then((module) => ({ default: module.DesignSettingsCard })), { idle: true });
-const LazyAppStudioSettingsCard = lazyWithPreload(() => import("./features/app-studio-pane/AppStudioSettingsCard.js").then((module) => ({ default: module.AppStudioSettingsCard })), { idle: true }); const LazyVideoSettingsCard = lazyWithPreload(() => import("./features/video-pane/VideoSettingsCard.js").then((module) => ({ default: module.VideoSettingsCard })), { idle: true }); const LazySecurityCopilotSettingsCard = lazyWithPreload(() => import("./features/security-copilot-pane/SecurityCopilotSettingsCard.js").then((module) => ({ default: module.SecurityCopilotSettingsCard })), { idle: true }); const LazyMonitoringCopilotSettingsCard = lazyWithPreload(() => import("./features/monitoring-copilot-pane/MonitoringCopilotSettingsCard.js").then((module) => ({ default: module.MonitoringCopilotSettingsCard })), { idle: true });
 const sideSurfaceLoadingFallback = <DockLoading />;
 /** The Settings dock's cards, in the dock's order; their declarations above keep the idle preload order. */
 const agentSettingsCards: AgentSettingsCards = {
@@ -699,7 +517,7 @@ const agentSettingsCards: AgentSettingsCards = {
   Dots: LazyDotsSettingsCard,
   JobCopilot: LazyJobCopilotSettingsCard,
   MailCopilot: LazyMailCopilotSettingsCard,
-  MarketingCopilot: LazyMarketingCopilotSettingsCard, FreelanceCopilot: LazyFreelanceCopilotSettingsCard, Design: LazyDesignSettingsCard, AppStudio: LazyAppStudioSettingsCard, Video: LazyVideoSettingsCard, SecurityCopilot: LazySecurityCopilotSettingsCard, MonitoringCopilot: LazyMonitoringCopilotSettingsCard
+  MarketingCopilot: LazyMarketingCopilotSettingsCard, FreelanceCopilot: LazyFreelanceCopilotSettingsCard, Design: LazyDesignSettingsCard, AppStudio: LazyAppStudioSettingsCard, Video: LazyVideoSettingsCard, SecurityCopilot: LazySecurityCopilotSettingsCard, MonitoringCopilot: LazyMonitoringCopilotSettingsCard, EngineerCopilot: LazyEngineerCopilotSettingsCard
 };
 
 const toolbarMenuLoadingFallback = <span className="sr-only" role="status">Loading menu…</span>;
@@ -4907,7 +4725,7 @@ export function App() {
         },
         create: {
           isCodexEnabled, cliPaneCreationPending, toggleChatLauncher, toggleCliLauncher, addRootAdminPane, addPane, addFilesPane,
-          addDatabasesPane, addAppointmentsPane: async () => { if (selectedRoomId) await addRoomPanes(selectedRoomId, { panes: [{ mode: "APPOINTMENTS" }] }); }, addDemosPane, addT3CodePane, addJobApplyPane, addMailCopilotPane, addMarketingCopilotPane: () => addCopilotPane(MARKETING_COPILOT_KIND), addFreelanceCopilotPane: () => addCopilotPane(FREELANCE_COPILOT_KIND), addDesignPane: () => addCopilotPane(DESIGN_KIND), addAppStudioPane: () => addCopilotPane(APP_STUDIO_KIND), addVideoPane: () => addCopilotPane(VIDEO_KIND), addSecurityCopilotPane: () => addCopilotPane(SECURITY_COPILOT_KIND), addMonitoringCopilotPane: () => addCopilotPane(MONITORING_COPILOT_KIND), addLivePane
+          addDatabasesPane, addAppointmentsPane: async () => { if (selectedRoomId) await addRoomPanes(selectedRoomId, { panes: [{ mode: "APPOINTMENTS" }] }); }, addDemosPane, addT3CodePane, addJobApplyPane, addMailCopilotPane, addMarketingCopilotPane: () => addCopilotPane(MARKETING_COPILOT_KIND), addFreelanceCopilotPane: () => addCopilotPane(FREELANCE_COPILOT_KIND), addDesignPane: () => addCopilotPane(DESIGN_KIND), addAppStudioPane: () => addCopilotPane(APP_STUDIO_KIND), addVideoPane: () => addCopilotPane(VIDEO_KIND), addSecurityCopilotPane: () => addCopilotPane(SECURITY_COPILOT_KIND), addMonitoringCopilotPane: () => addCopilotPane(MONITORING_COPILOT_KIND), addEngineerCopilotPane: () => addCopilotPane(ENGINEER_COPILOT_KIND), addLivePane
         },
         tools: { desktopWidgets, openStickyNote, isBrowserFullscreen, snip: snipTool, captureRoomScreen, reloadRoomWindow, vpn: toolbarVpn },
         workspace: {
@@ -5148,7 +4966,7 @@ export function App() {
       else if (action.id === "add-t3code") void addT3CodePane(count);
       else if (action.id === "add-jobs") void addJobApplyPane(count);
       else if (action.id === "add-mail") void addMailCopilotPane(count);
-      else if (action.id === "add-marketing" || action.id === "add-freelance" || action.id === "add-design" || action.id === "add-app-studio" || action.id === "add-video" || action.id === "add-security" || action.id === "add-monitoring") void addCopilotPane(action.id === "add-marketing" ? MARKETING_COPILOT_KIND : action.id === "add-design" ? DESIGN_KIND : action.id === "add-app-studio" ? APP_STUDIO_KIND : action.id === "add-video" ? VIDEO_KIND : action.id === "add-security" ? SECURITY_COPILOT_KIND : action.id === "add-monitoring" ? MONITORING_COPILOT_KIND : FREELANCE_COPILOT_KIND, count);
+      else if (action.id === "add-marketing" || action.id === "add-freelance" || action.id === "add-design" || action.id === "add-app-studio" || action.id === "add-video" || action.id === "add-security" || action.id === "add-monitoring" || action.id === "add-engineer") void addCopilotPane(action.id === "add-marketing" ? MARKETING_COPILOT_KIND : action.id === "add-design" ? DESIGN_KIND : action.id === "add-app-studio" ? APP_STUDIO_KIND : action.id === "add-video" ? VIDEO_KIND : action.id === "add-security" ? SECURITY_COPILOT_KIND : action.id === "add-monitoring" ? MONITORING_COPILOT_KIND : action.id === "add-engineer" ? ENGINEER_COPILOT_KIND : FREELANCE_COPILOT_KIND, count);
       else if (action.id === "add-harness") void addHarnessPane(count);
       else action.onClick();
     }
@@ -5341,7 +5159,7 @@ export function App() {
       );
     };
 
-    measureToolbar();
+    if (typeof ResizeObserver === "undefined") measureToolbar(); // Warm change C (4/12): the observer's first report measures; reading here forced a 0.3-0.45 s layout in every room-switch click.
     const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureToolbar) : null;
     resizeObserver?.observe(toolbar);
     const titleRow = toolbar.querySelector<HTMLElement>(".board-title-row");
@@ -5923,7 +5741,7 @@ export function App() {
     ) : surface === "source-control" ? (
       <LazySourceControlDock userId={auth?.user?.id || ""} currentProjectPath={activeRoom?.projectPath}
         projects={[...projectPresets, ...rooms.filter(room => room.projectPath).map(room => ({ label: room.name, path: room.projectPath! }))]}
-        isAdmin={auth?.user?.role === "ADMIN" || auth?.user?.role === "OPERATOR"} canViewDeploys={auth?.user?.role === "ADMIN"} onProjectOpened={userPreferences.addOpenedProjectPreset} notePanes={panes} sendToPane={api.sendPanePrompt} />
+        isAdmin={auth?.user?.role === "ADMIN" || auth?.user?.role === "OPERATOR"} canViewDeploys={auth?.user?.role === "ADMIN"} onProjectOpened={userPreferences.addOpenedProjectPreset} notePanes={panes} sendToPane={api.sendPanePrompt} startIssuePane={activeRoom ? input => addRoomPanes(activeRoom.id, input) : undefined} />
     ) : surface === "cli" ? (
       cliDockContent
     ) : surface === "agent-sessions" ? (

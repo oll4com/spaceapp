@@ -55,7 +55,6 @@ interface CanonicalSourceDescriptor {
 const CANONICAL_SOURCES: Record<string, CanonicalSourceDescriptor> = {
   "cli:claude": { fileName: "claude-space-mcp.json", format: "object", keyPath: "mcpServers" },
   "cli:opencode": { fileName: "opencode-space.json", format: "object", keyPath: "mcp" },
-  "cli:autohand": { fileName: "autohand-space-mcp.json", format: "array", keyPath: "servers" },
   "cli:grok": { fileName: "grok-space-config.toml", format: "toml", keyPath: "" },
   "cli:kimi": { fileName: "kimi-space-mcp.json", format: "object", keyPath: "mcpServers" }
 };
@@ -110,10 +109,6 @@ function resolveRuntimeLayout(runtimeId: string, options: AgentToolsOptions): Re
       mcpConfigPath = `${configHome}/opencode.json`;
       mcpFormat = "object";
       skillsFormat = "opencode-permission";
-      break;
-    case "cli:autohand":
-      mcpConfigPath = `${stateRoot}/config.json`;
-      mcpFormat = "array";
       break;
     case "cli:qwen":
       mcpConfigPath = `${stateRoot}/settings.json`;

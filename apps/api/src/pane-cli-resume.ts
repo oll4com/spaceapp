@@ -1,4 +1,5 @@
 import { codexThreadIdSchema, resumePaneCliSessionResponseSchema, type AuthUser, type Pane } from "@space/contracts";
+import { notePaneEndIntent } from "./pane-end-log.js";
 import { makeSpaceId, nowIso, SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import type { FastifyRequest } from "fastify";
 import { claudeCopilotLaunch } from "./cli-native-model-picker.js";
@@ -96,6 +97,7 @@ export function createPaneCliResume(options: {
         if (stoppedSessionIds.has(sessionId)) return;
         stoppedSessionIds.add(sessionId);
         cliTerminalManager.holdExitForReplacement(sessionId);
+        notePaneEndIntent(pane.id, { kind: "RESTART", traceId });
         await cliTerminalManager.interrupt(sessionId, undefined, traceId);
         await store.updatePaneCliSession(sessionId, { status: "EXITED", statusReason, isActive: false, endedAt: nowIso() }, traceId);
       };

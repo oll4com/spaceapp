@@ -51,6 +51,11 @@ export const RELEASE_KEYS = Object.freeze({
   "com.oll4.spaceapp": Object.freeze({
     alias: "spaceapp", keystoreKeyId: "vault_key:CfpjWwpVHMG7xqm6o45ZOg", passwordKeyId: "vault_key:lTd-LoasZrVGQkW71mPbzA",
     certSha256: "3a05ad527f584885b0a20f622c4dbbda912cd5d590a33de28a59c7d250b7192e"
+  }),
+  // Nepsis, Orthodox prayer lock (plan clipboard:7ZnOYezmkbMi #5, operator nous_decision:dce9024f): Play upload key, Play App Signing holds the app key.
+  "com.oll4.nepsis": Object.freeze({
+    alias: "nepsis", keystoreKeyId: "vault_key:FcdFnIllWEjSyzFrW0vcTw", passwordKeyId: "vault_key:6KYhDRqZDe96yOj1I2kXiA", // Vault handles, not secrets; gitleaks:allow
+    certSha256: "336dd4c388aa71fa7248400eeae2dbae86e2f7238cc6a94fd67bb131e9c7f612"
   })
 });
 export const SIGNINGS = ["debug", "release"];

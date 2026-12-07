@@ -22,7 +22,8 @@ export const LOCAL_EMBEDDING_MODELS = new Map(Object.entries(models as Record<st
 
 /** Texts per worker call: a query goes to the front of the queue, so it never waits behind more than one chunk of a long batch. */
 const CHUNK = 2;
-const THREADS = 4;
+// Measured on vm208's 32 Civo cores (4/12): two 512-token texts 358 -> 238 ms at 8 threads, 212 at 12, slower at 16; a short query ~13 ms at all.
+const THREADS = 8;
 
 /** The repository root, from the bundle (packages/gateway/dist) or from the sources (tests). */
 const repoRoot = () => [new URL("../../../", import.meta.url), new URL("../../../../../", import.meta.url)].map((url) => fileURLToPath(url))

@@ -170,6 +170,27 @@ describe("Codex proxy", () => {
     expect((await repository.listAccounts()).find((account) => account.id === accountA)).toMatchObject({ status: "RATE_LIMITED", blockedUntil: new Date(nowMs + 600_000).toISOString() });
   });
 
+  it("tells the caller when to come back once every account is at its limit (Retry-After, process audit 5/12)", async () => {
+    const { post, postV1, repository } = await setup(() => new Response(JSON.stringify({ error: { type: "usage_limit_reached", message: "You've hit your usage limit.", resets_in_seconds: 600 } }), { status: 429 }));
+    for (const id of [accountA, accountB]) await repository.saveUsageWindows(id, [{ window: "PRIMARY", usedPercent: 100, resetAt: new Date(nowMs + 600_000).toISOString(), windowMinutes: 300 }]);
+    await post({ model: "gpt-5.6-sol", stream: true, input: "hi" });
+    for (const send of [post, postV1]) {
+      const refused = await send({ model: "gpt-5.6-sol", stream: true, input: "hi" });
+      expect(refused.statusCode).toBe(429);
+      expect(Number(refused.headers["retry-after"])).toBeGreaterThan(60);
+      expect(Number(refused.headers["retry-after"])).toBeLessThanOrEqual(600);
+      expect(refused.headers["x-should-retry"]).toBe("false");
+    }
+  });
+
+  it("limitRetryHeaders: no header without a future reset, a near reset may be retried by the client", async () => {
+    const { limitRetryHeaders } = await import("../src/providers/codex/codex-proxy.js");
+    expect(limitRetryHeaders(null, 100)).toEqual({});
+    expect(limitRetryHeaders(90, 100)).toEqual({});
+    expect(limitRetryHeaders(130.2, 100)).toEqual({ "retry-after": "31" });
+    expect(limitRetryHeaders(400, 100)).toEqual({ "retry-after": "300", "x-should-retry": "false" });
+  });
+
   it("moves on when the stream fails before output, but not after output", async () => {
     const early = await setup((accountId) => accountId === "chatgpt-a"
       ? streamResponse(sse(["response.created", { response: { id: "x" } }], ["response.failed", { response: { error: { code: "rate_limit_exceeded", message: "Try again in 20s" } } }]))
@@ -237,9 +258,9 @@ describe("Codex proxy", () => {
   });
 
   it("applies key policy and reports empty pools like codex-lb", async () => {
-    const restricted = await setup(() => streamResponse(completed("r")), { allowedModels: ["gpt-5.5"], allowedReasoningEfforts: ["low"] });
+    const restricted = await setup(() => streamResponse(completed("r")), { allowedModels: ["gpt-5.6-sol"], allowedReasoningEfforts: ["low"] });
     expect((await restricted.post({ model: "gpt-6", input: "hi" })).json()).toMatchObject({ error: { code: "model_not_allowed" } });
-    expect((await restricted.post({ model: "gpt-5.5", input: "hi", reasoning: { effort: "high" } })).statusCode).toBe(403);
+    expect((await restricted.post({ model: "gpt-5.6-sol", input: "hi", reasoning: { effort: "high" } })).statusCode).toBe(403);
     const empty = await setup(() => streamResponse(completed("r")));
     await empty.repository.setAccountStatus(accountA, "PAUSED", null);
     await empty.repository.setAccountStatus(accountB, "PAUSED", null);
@@ -261,13 +282,19 @@ describe("Codex proxy", () => {
     expect(log).toMatchObject({ status: "error", accountId: calls[0]!.accountId === "chatgpt-a" ? accountA : accountB });
   });
 
-  it("serves a model the ChatGPT accounts retired on its current successor, after the key's allowlist checked the name asked", async () => {
-    const { post, calls } = await setup(() => streamResponse(completed("resp_1")));
-    expect((await post({ model: "gpt-5.5", input: "hi" })).statusCode).toBe(200);
-    expect((await post({ model: "gpt-5.4-mini", input: "hi" })).statusCode).toBe(200);
-    expect(calls.map((call) => call.body.model)).toEqual(["gpt-5.6-sol", "gpt-5.6-luna"]);
-    expect(applyRequestPolicy({ model: "gpt-5.5" }, { allowedModels: ["gpt-5.5"], enforcedModel: null } as never)).toMatchObject({ model: "gpt-5.6-sol", body: { model: "gpt-5.6-sol" } });
-    expect(() => applyRequestPolicy({ model: "gpt-5.5" }, { allowedModels: ["gpt-5.6-sol"], enforcedModel: null } as never)).toThrow(PolicyRejection);
+  it("never serves a retired model with its successor: the call fails naming the model to ask (operator rule 4/12, space_memory:88f3f39e)", async () => {
+    const { post, calls, repository } = await setup(() => streamResponse(completed("resp_1")));
+    const retired = await post({ model: "gpt-5.5", input: "hi" });
+    expect(retired.statusCode).toBe(400);
+    expect(retired.json()).toMatchObject({ error: { code: "model_retired", message: expect.stringContaining("ask gpt-5.6-sol by name") } });
+    expect((await post({ model: "gpt-5.4-mini", input: "hi" })).json()).toMatchObject({ error: { message: expect.stringContaining("ask gpt-5.6-luna") } });
+    expect(calls).toHaveLength(0);
+    // Each refusal is logged with the model the client asked, so a client still naming it shows in the logs.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await repository.listRequestLogs({ limit: 5 })).map((log) => `${log.model} ${log.status} ${log.errorCode}`).sort())
+      .toEqual(["gpt-5.4-mini error model_retired", "gpt-5.5 error model_retired"]);
+    expect(() => applyRequestPolicy({ model: "gpt-5.5" }, { allowedModels: ["gpt-5.5"], enforcedModel: null } as never)).toThrow(PolicyRejection);
+    expect(applyRequestPolicy({ model: "gpt-5.6-sol" }, { allowedModels: ["gpt-5.6-sol"], enforcedModel: null } as never)).toMatchObject({ model: "gpt-5.6-sol" });
   });
 
   it("counts usage against key limits and rejects once a limit is used up", async () => {
@@ -363,7 +390,7 @@ describe("Codex proxy", () => {
     const { post, calls } = await setup(() => streamResponse(completed("resp_speed")), {}, undefined, undefined, { "gpt-6-astra": "fast" });
     await post({ model: "gpt-6-astra", stream: true, input: "hi" });
     await post({ model: "gpt-6-astra", stream: true, input: "hi", service_tier: "default" });
-    await post({ model: "gpt-5.5", stream: true, input: "hi" });
+    await post({ model: "gpt-5.6-sol", stream: true, input: "hi" });
     expect(calls.map((call) => call.body.service_tier ?? null)).toEqual(["priority", null, null]);
   });
 });

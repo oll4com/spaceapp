@@ -18,7 +18,9 @@ export function tickSnapshot(load: LoadSeen | null, score: NousScore | null, spe
     ...(load ? { load: { overall: Math.round(load.overall), target: load.target, level: load.level, limit: load.limit,
       parts: Object.fromEntries(load.parts.map((entry) => [entry.key, entry.percent === null ? null : Math.round(entry.percent)])),
       quota: part("tokens")?.detail ?? null, panes: part("panes")?.detail ?? null, helpers: part("helpers")?.detail ?? null } } : {}),
-    ...(score ? { score: { points: Math.round(score.score), worst: score.breakdown.filter((row) => row.points < 0).slice(0, 3).map((row) => `${row.label} ${Math.round(row.points)}`) } } : {}),
+    // Queue 3/12 REVIEW (score and step log disagreed on Goals, Daily Nous errors): every negative part with what its window counts, so B10 shows it.
+    ...(score ? { score: { points: Math.round(score.score), worst: score.breakdown.filter((row) => row.points < 0).map((row) => `${row.label} ${Math.round(row.points)}`),
+      why: Object.fromEntries(score.breakdown.filter((row) => row.points < 0).map((row) => [row.label, row.detail])) } } : {}),
     ...(spend ? { spend: { mode: spend.mode, noRoom: spend.noRoom ?? [], budgetUsd: spend.budget?.budgetUsd ?? null, spentUsd: spend.budget?.spentUsd ?? null,
       lastHourUsd: spend.lastHour ? Math.round(spend.lastHour.costUsd * 100) / 100 : null } } : {}),
     // A5: each ACTIVE goal's last GOAL turn, its deadline and what it waits on (kinds and dates only, never the operator's words).

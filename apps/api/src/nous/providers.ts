@@ -128,7 +128,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         return [
           { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["none"] },
           { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", efforts: ["none"] },
-          { id: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)", efforts: ["none"] }
+          { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)", efforts: ["none"] }
         ];
       }
       return models;
@@ -180,7 +180,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     const active = accounts.some((account) => account.provider === provider && quotaState(account).eligible
       && (id !== "claude" || (!keyBlocked && apiKey) || account.planType?.toLowerCase() !== "api"));
     const catalog = async () => (await modelsFor(id as SupportedProvider)).filter((model) => antigravityClaude || id !== "gemini" || model.id.startsWith("gemini-"));
-    // Operator 24/11 (nous_msg:f1fdc79968e2439b81554e03): a provider out of quota still lists its models (unavailable), so Settings offers every model.
+    // A provider out of quota keeps its models here so a saved choice on a Space route still validates; `list` hides them (operator rule 4/12).
     const listed = !active && accounts.some((account) => account.provider === provider) ? await catalog().catch(() => []) : [];
     if (!active) return { ...base, models: listed, reason: id === "claude"
       ? (apiKey && keyBlocked ? "Claude API monthly budget reached." : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
@@ -288,15 +288,16 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     });
   }
 
-  async function spaceOption(state: Awaited<ReturnType<typeof accountState>>): Promise<NousProviderOption> {
+  async function spaceOption(state: Awaited<ReturnType<typeof accountState>>, everyRoute = false): Promise<NousProviderOption> {
     const all = await routes(state);
     const usable = all.filter((route) => route.available || Boolean(options.cooling?.(route.route)));
     const auto = usable.some((route) => route.enabled)
       ? Object.entries(NOUS_SPACE_AUTO).map(([id, entry]) => ({ id, label: entry.label, efforts: ["auto", "low", "medium", "high", "xhigh", "max"] })) : [];
     const seen = new Set<string>();
-    // Every route's models, the ones it cannot serve now marked: a model never disappears while its route has no quota (operator 24/11, f1fdc799).
-    const models = [...auto, ...all.flatMap((route) => route.models.map((model) => ({ id: `${route.prefix}:${model.id}`,
-      label: `${model.label} · ${route.name}${usable.includes(route) ? "" : " (unavailable now)"}`, efforts: model.efforts })))]
+    // Operator rule 4/12 (space_memory:88f3f39e, replaces 24/11 f1fdc799): a route no account can serve lists no model until it has room again;
+    // saving settings still accepts every route's models (`everyRoute`), so a saved choice on a route out of room never blocks a save.
+    const models = [...auto, ...(everyRoute ? all : usable).flatMap((route) => route.models.map((model) => ({ id: `${route.prefix}:${model.id}`,
+      label: `${model.label} · ${route.name}`, efforts: model.efforts })))]
       .filter((model) => {
         if (seen.has(model.id)) return false;
         seen.add(model.id);
@@ -310,13 +311,15 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
 
   async function list(): Promise<NousProviderOption[]> {
     const state = await accountState();
-    return Promise.all(PROVIDERS.map((provider) => provider.id === "space" ? spaceOption(state) : providerOption(provider, state)));
+    // Operator rule 4/12 (space_memory:88f3f39e): a provider no account can serve lists no model; a saved choice shows as "(unavailable)".
+    return Promise.all(PROVIDERS.map(async (provider) => provider.id === "space" ? spaceOption(state)
+      : providerOption(provider, state).then((option) => option.available ? option : { ...option, models: [] })));
   }
 
   async function validate(choice: { provider: string; model: string; effort: string }): Promise<void> {
     // A slow unrelated model catalog must never delay an otherwise valid turn.
     const definition = PROVIDERS.find((item) => item.id === choice.provider);
-    const provider = !definition ? undefined : definition.id === "space" ? await spaceOption(await accountState()) : await providerOption(definition, await accountState());
+    const provider = !definition ? undefined : definition.id === "space" ? await spaceOption(await accountState(), true) : await providerOption(definition, await accountState());
     const reject = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 400 }); };
     if (!provider?.available) reject(provider?.reason ?? "This Nous provider is not available.");
     const model = provider!.models.find((item) => item.id === choice.model);

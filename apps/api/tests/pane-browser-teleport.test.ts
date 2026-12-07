@@ -47,7 +47,7 @@ describe("browser teleport (operator 13/11)", () => {
       const on = await app.inject({ method: "POST", url: "/api/panes/pane:browser1/browser/teleport", payload: { on: true, dimensions: { width: 412, height: 860 } } });
       expect(on.json()).toEqual({ on: true, viewportDimensions: { width: 412, height: 860 } });
       expect(manager.setViewport).toHaveBeenCalledWith(pane, "mobile", "trace:1", expect.objectContaining({ holderType: "OPERATOR" }), { width: 412, height: 860 });
-      expect(activity.view).toHaveBeenCalledWith(pane.id);
+      expect(activity.view).toHaveBeenCalledWith(pane.id, true);
 
       frame(1);
       const first = (await app.inject({ method: "GET", url: "/api/panes/pane:browser1/browser/teleport/frame?after=0" })).json();

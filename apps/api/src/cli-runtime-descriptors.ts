@@ -6,7 +6,6 @@ export type CliRuntimeKey =
   | "claude"
   | "gemini"
   | "opencode"
-  | "autohand"
   | "qwen"
   | "kimi"
   | "grok"
@@ -221,42 +220,8 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     }, completionUnobserved, loginNotInTerminal],
     accountProfileEnv: "SPACE_GEMINI_ACCOUNT_PROFILE",
     paneModelLaunchEnv: false,
-    defaultModelId: "gemini-3.8-flash",
+    defaultModelId: "gemini-4-hydrogen",
     credentialVerifiedReason: "The official Google Antigravity CLI is installed; authentication is handled natively inside the CLI.",
-    loginBootstrapReason: null
-  },
-  {
-    key: "autohand",
-    id: "cli:autohand",
-    providerId: "openrouter",
-    providerName: "OpenRouter",
-    agentName: "Autohand Code CLI",
-    commandName: "autohand-vscode-parity",
-    commandEnv: "SPACE_CLI_AUTOHAND_COMMAND",
-    credentialSmokeEnv: "SPACE_CLI_AUTOHAND_CREDENTIAL_SMOKE",
-    authMode: "API_KEY",
-    missingAuthState: "SETUP_REQUIRED",
-    missingAuthReason: "Autohand account and OpenRouter API key setup are required. Open its protected setup terminal in Space to continue.",
-    loginAction: "login",
-    credentialObservationAction: "credential-observation",
-    credentialSmokeMarker: "SPACE_AUTOHAND_OK",
-    loginBootstrapEnv: null,
-    loginBootstrapRuntimeEnv: null,
-    stateRoot: `${codexHome}/space-autohand`,
-    tempDir: `${codexHome}/space-autohand/tmp`,
-    environment: { AUTOHAND_HOME: `${codexHome}/space-autohand` },
-    nativeResumeArgs: ["--resume"],
-    // Installed 0.9.9 supports a full id, but the authenticated Space CLI proof still needs account sign-in.
-    declaresNativeReference: false,
-    adapterLimitations: [{
-      operation: "nativeResume",
-      code: "REFERENCE_PENDING_LIVE_PROOF",
-      detail: "Space binds the native heartbeat to the pane process and can pass its full session id with --resume. Authenticated CLI resume is unproven. A preflight rejects invalid saved state, but later native resume errors can start fresh. Without a recorded id, --resume opens Autohand's session picker."
-    }, providerSelectionOnly, interactivePicker("a bare `--resume`"), completionUnobserved],
-    accountProfileEnv: null,
-    paneModelLaunchEnv: false,
-    defaultModelId: "openrouter/auto",
-    credentialVerifiedReason: "Autohand Code CLI patched distribution, isolated account and OpenRouter credentials, /etc parity, approved MCP access, and credential smoke are verified.",
     loginBootstrapReason: null
   },
   {

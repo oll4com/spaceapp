@@ -32,6 +32,15 @@ import { handshakeHeaders, openUpstreamWebSocket, responseCreateFrame, UpstreamH
  * account when a failure happens before the client has seen any output.
  */
 const rateLimitCodes = new Set(["rate_limit_exceeded", USAGE_LIMIT_REACHED]);
+/**
+ * The headers of a 429 when every account is limited. Process audit 5/12: 1,765 such refusals in 7 days went out without Retry-After and
+ * callers simply asked again (public-host's agent 1,053 times). Past 60 s, where the OpenAI SDKs stop honouring Retry-After, x-should-retry ends their own retries.
+ */
+export function limitRetryHeaders(resetsAt: number | null | undefined, nowSeconds: number): Record<string, string> {
+  if (!resetsAt || resetsAt <= nowSeconds) return {};
+  const wait = Math.ceil(resetsAt - nowSeconds);
+  return wait > 60 ? { "retry-after": String(wait), "x-should-retry": "false" } : { "retry-after": String(wait) };
+}
 const quotaCodes = new Set(["insufficient_quota", "usage_not_included", "quota_exceeded"]);
 const transientCodes = new Set(["server_error", "upstream_error", "stream_incomplete", "overloaded_error", "server_is_overloaded"]);
 const usageLimitMessage = /usage limit|you've hit your limit|purchase more credits/i;
@@ -236,7 +245,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
    * paceCapApplies) holds at today's share of each account's week; a continuation on its owner or sticky account never does (plan clipboard:DotwYXVD2N3n).
    */
   async function pickAccount(settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>, stickyHash: string | null,
-    ownerAccountId: string | null, model: string | null, paceCap: boolean): Promise<{ account?: GatewayAccountRecord; none?: { errorCode: string | null; errorMessage: string | null } }> {
+    ownerAccountId: string | null, model: string | null, paceCap: boolean): Promise<{ account?: GatewayAccountRecord; none?: { errorCode: string | null; errorMessage: string | null; resetsAt?: number | null } }> {
     const inScope = (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id)) && !tried.has(account.id));
     // A continuation runs on its owner: the pace cap never cuts a turn mid-way (operator 6/11, nous_msg:a0d02e19).
     if (ownerAccountId) return { account: inScope.find((candidate) => candidate.id === ownerAccountId) };
@@ -262,8 +271,18 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       fillFirst: settings.subscriptionRouting === "FILL_FIRST" ? { reserve: null } : null
     });
     for (const state of states) options.pool.absorb(state);
-    if (!result.account) return { none: { errorCode: result.errorCode ?? null, errorMessage: result.errorMessage ?? null } };
+    if (!result.account) return { none: { errorCode: result.errorCode ?? null, errorMessage: result.errorMessage ?? null, resetsAt: result.resetsAt } };
     return { account: accounts.find((candidate) => candidate.id === result.account!.accountId) };
+  }
+
+  /** Operator rule 4/12: a retired-model refusal gets a log row naming the client and the old model it asked; other policy refusals stay unlogged. */
+  function logRetired(error: PolicyRejection, request: FastifyRequest, keyId: string, requestId: string, startedAt: number, asked: unknown) {
+    if (error.envelope.error.code !== "model_retired") return;
+    options.logs.add({ requestId, requestedAt: new Date(startedAt).toISOString(), provider: "CODEX", accountId: null, apiKeyId: keyId,
+      model: typeof asked === "string" ? asked : "unknown", reasoningEffort: null, requestedServiceTier: null, serviceTier: null, transport: "http",
+      upstreamTransport: "http", latencyMs: now() - startedAt, firstTokenMs: null, inputTokens: null, cachedInputTokens: null, outputTokens: null,
+      reasoningTokens: null, costUsd: null, compressionTokensSaved: null, stickyKeySource: null, stickyKind: null, stickyKeyHash: null,
+      ...requestOrigin(request), status: "error", errorCode: "model_retired", errorMessage: error.message });
   }
 
   async function handle(request: FastifyRequest, reply: FastifyReply, dialect: "responses" | "v1-responses" | "chat") {
@@ -289,7 +308,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       policy = applyRequestPolicy(responsesBody, key);
       checkKeyLimits(key, policy.model, new Date(startedAt).toISOString());
     } catch (error) {
-      if (error instanceof PolicyRejection) return reply.code(error.statusCode).send(error.envelope);
+      if (error instanceof PolicyRejection) { logRetired(error, request, key.id, requestId, startedAt, (input as { model?: unknown }).model); return reply.code(error.statusCode).send(error.envelope); }
       if (error instanceof ChatRequestError) return reply.code(400).send(gatewayError("invalid_request", error.message, "invalid_request_error"));
       throw error;
     }
@@ -333,6 +352,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
         if (attempt === 0 && none) {
           const status = none.errorCode === USAGE_LIMIT_REACHED || none.errorCode === PACE_CAP ? 429 : 503;
           options.logs.add({ ...baseLog(), status: "error", errorCode: none.errorCode ?? "no_accounts", errorMessage: none.errorMessage, latencyMs: now() - startedAt });
+          if (status === 429) reply.headers(limitRetryHeaders(none.resetsAt, now() / 1000));
           return reply.code(status).send(gatewayError(none.errorCode ?? "no_accounts", none.errorMessage ?? gatewayErrors.noAccounts().error.message,
             status === 429 ? "rate_limit_error" : "server_error"));
         }
@@ -516,7 +536,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       policy = applyRequestPolicy(await withSpeedDefault(normalizeResponsesRequest(input as Record<string, unknown>, { openAiStyle, compact: true })), key);
       checkKeyLimits(key, policy.model, new Date(startedAt).toISOString());
     } catch (error) {
-      if (error instanceof PolicyRejection) return reply.code(error.statusCode).send(error.envelope);
+      if (error instanceof PolicyRejection) { logRetired(error, request, key.id, requestId, startedAt, (input as { model?: unknown }).model); return reply.code(error.statusCode).send(error.envelope); }
       if (error instanceof ChatRequestError) return reply.code(400).send(gatewayError("invalid_request", error.message, "invalid_request_error"));
       throw error;
     }
@@ -545,6 +565,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
         if (attempt === 0 && none) {
           const status = none.errorCode === USAGE_LIMIT_REACHED || none.errorCode === PACE_CAP ? 429 : 503;
           log({ status: "error", errorCode: none.errorCode ?? "no_accounts", errorMessage: none.errorMessage });
+          if (status === 429) reply.headers(limitRetryHeaders(none.resetsAt, now() / 1000));
           return reply.code(status).send(gatewayError(none.errorCode ?? "no_accounts", none.errorMessage ?? gatewayErrors.noAccounts().error.message,
             status === 429 ? "rate_limit_error" : "server_error"));
         }

@@ -137,17 +137,19 @@ describe("Job Copilot wiring", () => {
     expect(off.raise).not.toHaveBeenCalled();
   });
 
-  it("raises an action-needed mail as needs-you and a finished run as INFO with no dedupe key", async () => {
+  it("raises an action-needed mail as needs-you keyed by its mail, and a finished run as INFO keyed by its pane and kind (operator 4/12: the same update 12 times)", async () => {
     const { onEvent, raise, notify } = wire();
-    onEvent!(event("MAIL", { category: "ACTION_NEEDED" }));
+    onEvent!(event("MAIL", { category: "ACTION_NEEDED", account: "me@gmail.com", messageId: "m-scalewiser", threadId: "t-scalewiser" }));
     onEvent!(event("RUN_FINISHED"));
     onEvent!(event("MAIL", { category: "OTHER" }));
+    onEvent!(event("MAIL", { category: "ACTION_NEEDED" }));
     await flush(); await flush();
     expect(raise.mock.calls.map(([n]) => n)).toEqual([
-      expect.objectContaining({ kind: "MAIL", severity: "ATTENTION", title: "Jobs needs you", dedupeKey: "job-apply:MAIL:jobev:mail", payload: { eventId: "jobev:mail", ask: { question: "q" } }, telegram: false }),
-      expect.objectContaining({ kind: "RUN_FINISHED", severity: "INFO", title: "Jobs: run finished", dedupeKey: null, link: { roomId: "room:aaaa0001", paneId: "pane:job00001", target: "job-apply-event:jobev:run_finished" } })
+      expect.objectContaining({ kind: "MAIL", severity: "ATTENTION", title: "Jobs needs you", dedupeKey: "job-apply:mail:me@gmail.com:m-scalewiser", payload: { eventId: "jobev:mail", ask: { question: "q" } }, telegram: false }),
+      expect.objectContaining({ kind: "RUN_FINISHED", severity: "INFO", title: "Jobs: run finished", dedupeKey: "job-apply:RUN_FINISHED:pane:job00001", link: { roomId: "room:aaaa0001", paneId: "pane:job00001", target: "job-apply-event:jobev:run_finished" } }),
+      expect.objectContaining({ kind: "MAIL", dedupeKey: "job-apply:MAIL:jobev:mail" })
     ]);
-    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenCalledTimes(3);
   });
 
   it("a question's card body is the question alone, not \"Needs you: <question>\" under its own heading (operator 1/11 23:09 BKK)", async () => {
@@ -180,7 +182,7 @@ describe("Job Copilot wiring", () => {
     await flush(); await flush();
     expect(raise.mock.calls[0]?.[0]).toMatchObject({ kind: "HANDOFF_REQUESTED", link: { paneId: "pane:job00001", target: "tab:page:acme0001" },
       body: "Workday sign-in on careers.acme.com needs you:\n1) Open the tab\n2) Sign in with Google",
-      payload: { eventId: "jobev:handoff_requested", ask: { question: "Take over the browser on careers.acme.com", options: ["Go now"] } } });
+      payload: { eventId: "jobev:handoff_requested", ask: { question: "Take over the browser on careers.acme.com", options: ["Go now", "Done", "Failed"] } } });
   });
 
   it("logs a listener failure instead of throwing", async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InMemorySpaceStore, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
+import { InMemorySpaceStore, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { InMemoryTaskTitleRepository } from "@space/db";
 import { taskTitleSettingsSchema } from "@space/contracts";
 import {
@@ -383,7 +383,7 @@ describe("task title coordinator", () => {
       },
     });
     if (change === "close") {
-      await expect(service.bindHarnessSession(pane.id, "selected-task")).rejects.toThrow("unavailable");
+      await expect(service.bindHarnessSession(pane.id, "selected-task")).rejects.toThrow(SpaceConflictError); // 409, not 500 (vm208 4/12 bench)
       expect(store.getPane(pane.id).taskMetadata).toBeUndefined();
     } else {
       expect((await service.bindHarnessSession(pane.id, "selected-task")).title).toBe("Pinned task");

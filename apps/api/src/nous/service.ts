@@ -1,7 +1,7 @@
 import { explicitNpmApproval, fastChannelOnly, npmRequestAnswer, operatorNpmRequest, releaseChannelIssue } from "./release-channel.js";
 import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE } from "../agent-bootstrap.js";
 import { operatorAsksLine } from "./operator-asks.js";
-import { sameReadAnswer } from "./repeat-read.js";
+import { callKey, sameReadAnswer } from "./repeat-read.js";
 import { NOUS_MEMORY_AUTHORITY_RULE } from "./memory-authority.js";
 import { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,8 @@ import {
   NOUS_ATTACHMENTS_MARKER, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, NOUS_SPACE_ROUTES, parseNousGoalCommand,
   type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
-  withoutNothingNew, nousCloudMode, type UiLanguage
+  withoutNothingNew, nousCloudMode, type UiLanguage,
+  NOUS_TEXT_CHANGED_LINE
 } from "@space/contracts";
 import type { NewNousDecision, NousMessagePage, NousRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -20,14 +21,14 @@ import type { NousSelectedModel } from "./model-choice.js";
 import { decisionPredictedOption, decisionPrediction, optionPredictionMatched, yesNoPredictionMatched } from "./predictions.js";
 import { withPromptModules } from "./rsi/prompt-modules.js";
 import { nousControlRisk, nousToolLabel, timedFocusSentence, timedPromoteSentence, type NousToolOutcome, type NousTools } from "./tools.js";
-import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, type SpaceRouteFailure } from "./space-provider.js";
+import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, type SpaceRouteFailure } from "./space-provider.js";
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
 import { GOAL_TURN_ORDERS, type NousGoals } from "./goals.js";
 import { withCheckedBlock } from "./pane-notices.js";
 import { unknownRefsLine } from "./named-refs.js";
 import { claimsDone, renderLessons, type NousLessons } from "./lessons.js";
-import { inNeedsYouClaim, waitsOnOperatorClaim } from "./pane-watch.js";
+import { inNeedsYouClaim, LAB_TEST_RULE, phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import type { NousCard } from "@space/contracts";
 import { nousTurnCard } from "./capabilities.js";
 import { nousAutonomyAllowances, nousAutonomyRefusal } from "./autonomy.js";
@@ -39,6 +40,7 @@ import { followUpNote, type NousFollowUp } from "./request-follow-up.js";
 import { fitPrompt as fitSections, fitWhole, historyLines, NOUS_PROMPT_BUDGET_CHARS, NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, relevantHistory, relevantParts, withoutRepeats, withoutSaid, type PromptPart as WorldPromptPart } from "./retrieval.js";
 import { fitPrompt, worldParts, type PromptPart } from "./prompt-budget.js";
 import { dispatchedAnswerOnly, outcomeMessageIds } from "./request-done.js";
+import { BATCH_SCOPE_CLAIM } from "./batch-scope.js";
 import { NOUS_SAVE_REQUEST } from "./save-request.js";
 import { helperPileText } from "./helper-pile.js";
 import { isLeft, loadLeftItems, saveLeftItems, type LeftItems } from "./left-items.js";
@@ -272,8 +274,13 @@ export const workClaimSentence = (text: string) => firstSentence(text, (plain) =
  */
 const PANE_MODEL = /(?<!\p{L})(?:opus|sonnet|haiku|fable|gpt-?\d|gemini|deepseek|qwen|kimi|glm-?\d|grok)/gu;
 const PANE_RUNS = /\bpanes?\b|\bcli\b|\bagents?\b|τρεχ|δουλευ|\bruns?\b|\brunning\b/u;
+// Operator 5/12: a model for a pane about to open (or to be set) is the plan, not a claim about a running pane.
+const PANE_TO_BE = /(?<!\p{L})(?:will|would|going to|about to|to be opened|θα)(?!\p{L})/u;
 export const paneModelClaim = (text: string) => text.split(/(?<=[.!?;…])\s+|\n+/).map((sentence) => sentence.trim())
-  .find((sentence) => saysUnnegated(claimFold(sentence), PANE_MODEL) && (PANE_RUNS.test(claimFold(sentence)) || /\p{Lu}\p{L}*\/\p{Lu}/u.test(sentence))) ?? null;
+  .find((sentence) => !PANE_TO_BE.test(claimFold(sentence)) && saysUnnegated(claimFold(sentence), PANE_MODEL) && (PANE_RUNS.test(claimFold(sentence)) || /\p{Lu}\p{L}*\/\p{Lu}/u.test(sentence))) ?? null;
+/** A pane read, or a model set this turn (space_set_pane_model, a configure action), backs a model sentence (operator 5/12). */
+export const modelSetOrRead = (_sentence: string, acts: NousTurnAct[]) => acts.some((act) => act.name === "space_read_pane" || act.name === "space_set_pane_model"
+  || (act.name === "space_execute" && ((act.args.actions as Array<Record<string, unknown>> | undefined) ?? []).some((action) => action.kind === "configure")));
 /**
  * Correction 26/11 02:19Z (turn nous_turn:e5d67966, «έκλεισα 19 αδρανή panes» after 11 space_close_pane calls of which 6 were refused) and the 24/11 mass closes:
  * the first sentence saying panes were closed, or null.
@@ -450,10 +457,10 @@ const TURN_CLAIMS = [
     hold: "Count only the closes that answered ok, then call again, and name the panes that stayed open with their reason.",
     check: "Count this turn's ok closes: if they match what you told the operator, answer NOTHING_NEW; if not, tell them plainly how many closed and which stayed open, and why." },
   // shortcut: any ok pane read proves a model claim, not only a read of the pane named; match the pane when a wrong-pane model claim is corrected.
-  { key: "model-claim", find: paneModelClaim, proof: new Set(["space_read_pane"]), says: "which model a pane runs", missing: "read no pane's screen",
-    display: "names a pane's model with no pane read this turn",
+  { key: "model-claim", find: paneModelClaim, proof: new Set(["space_read_pane", "space_set_pane_model", "space_execute"]), enough: modelSetOrRead, says: "which model a pane runs", missing: "read no pane's screen",
+    display: "names a pane's model with no pane read or model set this turn",
     rule: "Seen means runs (lesson pane-model-claim 14/11: Alex/Andy and Alex/Bob, told to run claude-opus-5-5, ran a free OpenCode model): name the model a pane runs "
-      + "only after this turn's space_read_pane shows it; an open or an ok space_set_pane_model (it may be held until the CLI starts) is what you asked, not what runs.",
+      + "only after this turn's space_read_pane shows it or this turn set it (space_set_pane_model, a configure action); a pane about to be opened may be named with the model it will get (operator 5/12).",
     hold: "Read the pane first, then call again, or say which model you asked for, not which it runs.",
     check: "Read the pane now (space_read_pane): if it runs that model, answer NOTHING_NEW; if not, tell the operator plainly which model it runs and set the right one or open the right CLI." },
   // shortcut: any ok page read proves a listing claim, not only a read of the listing named; match the URL if a read-elsewhere listing claim is corrected.
@@ -475,6 +482,7 @@ const TURN_CLAIMS = [
       + "name the asked items it does not carry and where they go (the next version, a pane), or say it carries everything asked.",
     hold: "Add what it leaves out (or that it carries everything asked), then call again.",
     check: "Compare the version with what the operator asked for it: if it carries everything, answer NOTHING_NEW; if not, tell them plainly which asked items are not in it and when they come." },
+  BATCH_SCOPE_CLAIM,
 ];
 // A box has no space_ops_nous_cloud (NOUS_PUBLIC_HIDDEN) and its own phone is the operator's device, so it never checks device claims.
 const BOX_CLAIMS = TURN_CLAIMS.filter((claim) => claim.key !== "device-claim");
@@ -553,6 +561,7 @@ export const NOUS_PERSONA = [
   "Submitting finished work to the dev merge queue is routine (every pane does it when its task is done). Promoting dev to stable is the operator's, unless the world shows \"May promote dev to stable ON\": then promote finished work yourself as soon as it is verified on dev, everything ready in one promote, at most one promote an hour: the next goes once 60 minutes have passed since the last stable promote was DEPLOYED and none is in flight, carrying everything verified on dev; sooner only for an urgent fix or the operator's own ask (operator decision 14/11 15:13Z, memory 74b54dc34b6bd66a35f7f368; never set for any other time of day or after an event), by sending a pane exactly \"space-queue promote\" and nothing else, and never ask the operator for that promote.",
   "Plans: the world lists every open plan with its pane and next step. A plan without a pane gets one: open a CLI pane in the room that fits and send it \"Implement the following plan … Plan ID: <id>\" with the plan's steps, at the plan's minimum model. A plan's minimum model follows its work: Opus for code, security and architecture, Sonnet high for research, writing, applications, sales, marketing, admin and browser work; set it so at space_plan_create, re-set it with space_plan_update minimumModel when a plan's work is lighter or heavier than set, and move a pane up to Opus (space_set_pane_model) the moment its work turns to code or it fails the work. When a pane finishes a step, read its report, record the plan's progress (space_plan_update) and send the next step. When its plan is done, the pane is finished: Space lists it in your inbox (a \"Finished pane\" line beside its FINISHED notice) until you ask it to save to memory and close it. The plan map (world section \"## Plan map\", the operator's Nous dock Plans view shows the same): record every dependency between plans with space_plan_update dependsOn, every date a plan must keep with dueAt, and what a plan waits on (a person, a date, a promote, a third party) with waitsOn, the moment you learn it; before you propose or start any work, read the Plan map and tell the operator what must happen first (the server-wide holds, the unblock-first items), which plans are stuck on it and which dates are at stake. Keep the note \"plan-map\" only for which plans touch the same files; give each shared file one owner pane and tell the other to wait for the owner's merge-queue ticket.",
   "A plan that waits for the operator, a date or a release still moves: give its pane the next steps that need none of them, and keep only the blocked step waiting.",
+  "SpaceApp code work (an upgrade, automation, improvement, fix or check of SpaceApp itself) goes to the Engineer Copilot whenever the operator has its lead pane (mode ENGINEER_COPILOT, open or closed): space_copilot_brief to that pane with project {kind, title, sourceRef: the nous_msg:<id>, clipboard:<id> or q-<id> it came from, priority, areas, planId}; it runs many projects at once, each on its own worker pane, so never open a CLI pane for that work or send it to a pane yourself, and follow it with space_copilot_items. Without that pane the plan rule above applies.",
   // Standing orders (operator orders 2026-10-21, standing-orders.ts): Space repeats them in code; Nous does the judgment per pane.
   "Standing orders run in Space's code: every 10 minutes (within a minute of a pane's done report) Space brings you every finished CLI pane (at once when it reported done or failed, or ended its turn idle at its prompt; else idle 30 minutes; nothing waiting on it; never one whose turn stopped on its provider's usage limit) with its save state, and every other pane nobody used for 30 minutes (a browser, YouTube, a plain shell, any type, operator 27/10), as a \"Finished pane\" line in your inbox beside its FINISHED notice (one turn per finish), and every STALLED plan in a \"Standing orders\" turn. Finished CLI pane: send it exactly \"save to memory\" (space_send_to_pane, when now) only when its \"Finished pane\" line asks for it; Space sends it itself to a TERMINAL pane that reported done or failed, and lists no line while the save guard would refuse it (its turn runs, the operator's pane, it waits on the operator, its save asked or verified already), so never send a save on a FINISHED notice, a report, a free-pane item or a follow-up alone: the guard refuses those (30/11: 194 of 313 saves refused); when Space shows the save verified (a memory id), close it with space_close_pane; a pane without a CLI has nothing to save: close it at once (after the look its line asks for), and when a kept pane's browser has many tabs, have its finished tabs closed; keep it open only with space_pane_checked verdict KEEP_OPEN, nextCheckInMinutes and the reason (it waits on the operator, a date or a promote). Copilot, Design, App Studio and Video panes close the same way once their copilot has nothing scheduled; a Mail Copilot pane always runs and is never closed (operator 2026-10-27). A pane bound to a scheduled task closes too: Space reopens it when the task runs (only one whose task runs within the hour stays open). An OPERATOR_TEST pane is closed the same way once the task it was given is done (operator order 2026-10-24: save to memory first, no need to tell them), unless the operator turned off \"Close your own panes too\" (Settings → Assistants & AI → Nous). A pane waiting on its provider's quota (state waiting, \"Usage limit\": a 429, a rate limit, a provider's quota error) is not finished and not idle (operator 14/11): never save-and-close it; it waits for its reset, then gets \"continue\" (or its work moves to a pane with quota), and space_close_pane refuses it until it reports done. Never re-arm standing orders with follow-ups or notes: Space repeats them itself.",
   "Plan activity: in a Standing orders turn every STALLED plan gets exactly one concrete action from you now: send its pane the next step (space_send_to_pane), open a pane if it has none, answer what blocks it, bring ONE decision to the operator if only they can unblock it, or mark it completed or cancelled if it is actually done; then record it with space_plan_update and space_pane_checked. A plan managed by plan execution keeps its steps: nudge only its pane.",
@@ -607,8 +616,6 @@ export interface NousLimits {
   modelPauseMs: number;
   /** An operator message that came during an operator turn rides on that turn's next tool answer; one still not taken after this starts its own turn beside it. */
   deliverMs: number;
-  /** An operator turn with no reply this long after the operator wrote gets Space's own one-line acknowledgement (NOUS_ACK_TEXT). */
-  ackMs: number;
 }
 // Operator 5/11 20:44 BKK (nous_msg:ffec6f53f5674ba2a86a507b, newer than 31/10's «Τέρμα τα αυθαίρετα όρια»): inbox turns batch events instead of
 // one turn per event, so NORMAL waits 10 minutes from a batch's first line too (it was 5 s: ~360 INBOX turns a day). An urgent line (soonMs) still
@@ -622,12 +629,9 @@ const defaultLimits: NousLimits = { turnMs: 20 * 60_000, inboxDebounceMs: 10 * 6
   // 4/11 (goal 401b115b): a message that came during an operator turn waited for its end, 3-14 min (00:11-01:37 UTC); a tool call answers within
   // seconds (p50 2 s), a stuck one took 200-571 s, so a message no call took in 30 s gets its own turn. Response time 14/11: 25 of 97 such messages
   // waited the whole 30 s (the turn sat in one model step or a long tool), and a beside turn answers ~10 s after it starts, so 10 s.
-  historyMessages: 500, modelPauseMs: 10 * 60_000, deliverMs: 10_000,
-  // Response time 28/11 (nous_msg:edcffc12, 724 s): the Claude route sent nothing for 5 min, then Codex sat 7 min in one model step with no
-  // tool call, so no tool-answer nudge could fire. A timer, not the model, makes sure the operator hears back within 20 s.
-  ackMs: 20_000 };
-/** Space's own acknowledgement when an operator turn has not replied by limits.ackMs; the model's own answer still follows. */
-const NOUS_ACK_TEXT = { en: "Got it, working on it. My answer follows shortly.", el: "Το είδα, το δουλεύω. Η απάντηση έρχεται σε λίγο." } as const;
+  // Operator 6/12 (nous_msg:b09cb0bd, after 29/11 b3d6e17d «Το είδα, το δουλεύω… δεν θέλω να το βλέπω»): no canned acknowledgement in any mode;
+  // a retry's waitingSince lay in the past, so it posted one at 0 ms on every failed retry.
+  historyMessages: 500, modelPauseMs: 10 * 60_000, deliverMs: 10_000 };
 /** Technical bound (model context): the conversation before the turn, beside the world and the retrieved sections. */
 export const NOUS_HISTORY_MAX_CHARS = 60_000;
 /** Brief 14/11 (Response time −68: first answer within 30 s): past this since the operator wrote, an operator turn with no space_reply_now yet reads a reminder with each tool answer. */
@@ -893,6 +897,8 @@ interface OwnerRuntime {
     waiting: Set<"OPERATOR" | "DECISION">; refusedAt: number; refusals: number;
     /** 9/11 REVIEW: an explicit model's refusal holds everything until its reset (`until`); `notice` is the operator's one notice for it. */
     until: number; notice: string | null } | null;
+  /** Operator 6/12 (nous_msg:b09cb0bd): the out-of-tokens line went out; none again until a turn answers. */
+  outOfTokensSaid?: boolean;
   lastError: string | null;
   /** Plan clipboard:VypZ4sl7NR04: the background kinds whose last turn failed or timed out; their next turn's Auto runs the best class (nousTokenModel). */
   /** true after a failed turn of the kind, "push" after one that left the 90 % push unmet. */
@@ -1232,14 +1238,18 @@ export function createNousService(deps: NousServiceDeps) {
     return { until, known: resets.length > 0, model: model ? nousModelLabel(`${NOUS_SPACE_ROUTES[route].prefix}:${model}`) : name,
       key: `nous:model-wait:${route}:${model ?? ""}:${resets.length ? new Date(until).toISOString() : "unknown"}` };
   }
+  /** A time in the operator's zone (HH:MM, with the date when more than 20 hours away). */
+  async function ownerTime(owner: string, at: number) {
+    const zone = await deps.timeZone?.(owner).catch(() => "UTC") ?? "UTC";
+    return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      ...(at - now() > 20 * HOUR_MS ? { day: "numeric", month: "numeric" } : {}) }).format(at);
+  }
   /** ONE notice per model and reset, in the operator's language (a new reset replaces the last one). */
   async function waitNotice(owner: string, hold: NonNullable<OwnerRuntime["hold"]>, wait: ReturnType<typeof explicitWait>) {
     if (hold.notice === wait.key) return;
     if (hold.notice) await deps.notifications.resolve(owner, hold.notice).catch(() => {});
     hold.notice = wait.key;
-    const zone = await deps.timeZone?.(owner).catch(() => "UTC") ?? "UTC";
-    const at = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-      ...(wait.until - now() > 20 * HOUR_MS ? { day: "numeric", month: "numeric" } : {}) }).format(wait.until);
+    const at = await ownerTime(owner, wait.until);
     const greek = (await deps.language?.(owner).catch(() => "en")) === "el";
     const body = greek
       ? `Ο Nous περιμένει: το μοντέλο ${wait.model} ${wait.known ? `δεν έχει quota έως ${at}` : `δεν έχει quota τώρα· ξαναδοκιμάζει στις ${at}`}. Με Auto στις Ρυθμίσεις → Nous συνεχίζει σε άλλο μοντέλο.`
@@ -1441,7 +1451,6 @@ export function createNousService(deps: NousServiceDeps) {
     let retry = false;
     let failure: string | null = null;
     let run: NousRunResult | null = null;
-    let ack: ReturnType<typeof setTimeout> | null = null;
     if (reason === "INBOX") entry.turns.push(now());
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limits.turnMs)]);
     live.signal = signal;
@@ -1472,16 +1481,6 @@ export function createNousService(deps: NousServiceDeps) {
       const alongside = beside || (reason === "OPERATOR" && operatorTurns(entry).some((other) => other !== live && other.replyTo.length > 0));
       // 381fe2d6 (14/11, 159 s): a restart cut the turn at 11 s and the rerun's minute counted from its own start at 73 s.
       if (reason === "OPERATOR") live.waitingSince = [startedAt, ...waiting.map((message) => message.createdAt)].sort()[0];
-      // Never on a box (operator 29/11 «Το είδα, το δουλεύω… δεν θέλω να το βλέπω»): a box answers quick asks itself, so the line was only noise.
-      if (reason === "OPERATOR" && replyIds.length && !deps.cloudBox) {
-        ack = setTimeout(() => void (async () => {
-          if (live.waitingSince === undefined || controller.signal.aborted || !liveTurn(owner, turnId)) return;
-          const text = NOUS_ACK_TEXT[(await deps.language?.(owner).catch(() => "en")) === "el" ? "el" : "en"];
-          if (live.waitingSince === undefined || !liveTurn(owner, turnId)) return;
-          await addMessage(owner, turnId, "ANSWER", "DONE", text, { interim: true, ack: true, reason, startedAt, ...replyTo(live.replyTo) });
-        })().catch((error) => warn({ err: error, owner }, "Nous acknowledgement failed.")), Math.max(0, Date.parse(live.waitingSince!) + limits.ackMs - now()));
-        ack.unref?.();
-      }
       const goalText = extra.goal && deps.goals ? await deps.goals.turnText(owner, extra.goal) : "";
       // What this turn is about: the notes and the operator's facts it matches come whole in the world (operator 31/10: no "newest N").
       const query = reason === "OPERATOR" ? waiting.map((message) => message.content).join("\n")
@@ -1574,9 +1573,9 @@ export function createNousService(deps: NousServiceDeps) {
       deps.tools.lessonsSeen?.(turnId, recalledLessons.filter((match) => prompt.includes(match.text.trim())).map((match) => match.key));
       // The streamed text is the dock's draft (operator request 2026-10-24); each new assistant message starts it over.
       const onText: NousTurnTextListener = (event) => {
-        // A box keeps every text block of the attempt (operator 29/11: a news list written before a tool call vanished, only the closing line stayed).
+        // A box's person turn keeps every text block of the attempt (operator 29/11: a news list written before a tool call vanished, only the closing line stayed).
         if (event.start) {
-          live.draft = deps.cloudBox && !event.attempt && live.draft?.trim() ? `${live.draft.trimEnd()}\n\n` : "";
+          live.draft = quick && !event.attempt && live.draft?.trim() ? `${live.draft.trimEnd()}\n\n` : "";
           live.blockStarts = live.draft ? [...(live.blockStarts ?? [0]), live.draft.length] : [0];
         }
         if (event.text) { live.draft = `${live.draft ?? ""}${event.text}`; if (live.execution) live.execution.phase = "responding"; }
@@ -1590,7 +1589,8 @@ export function createNousService(deps: NousServiceDeps) {
       };
       const onModel = (model: string, effort: string) => { live.execution = { turnId, model, effort, phase: "starting" }; };
       const acted = () => live.calls.some((call) => call.attempt === live.attempt);
-      const persona = quick ? `${NOUS_CLOUD_PERSONA}\n${deps.cloudBrowser ? NOUS_CLOUD_BROWSER : NOUS_CLOUD_NO_BROWSER}` : withPromptModules(NOUS_PERSONA);
+      // fast.19 lab 3/12: a box's background turn answered the person without the show-me rule, so the pane's screenshot stayed unshown.
+      const persona = quick ? `${NOUS_CLOUD_PERSONA}\n${deps.cloudBrowser ? NOUS_CLOUD_BROWSER : NOUS_CLOUD_NO_BROWSER}` : `${withPromptModules(NOUS_PERSONA)}${deps.cloudBox && deps.cloudBrowser ? `\n${NOUS_CLOUD_BROWSER}` : ""}`;
       const system = withCharacter(deps.cloudBox && turnSettings.cloudMode !== "advanced" ? `${persona}\n\n${NOUS_CLOUD_SIMPLE_NOTE}` : persona, turnSettings.characterMode,
         characterSwitched(messages, entry.characterSwitches, turnSettings.characterMode));
       const result = run = await deps.runner({ owner, turnId, reason, modelChoice, system, prompt, onText, onModel, onAttempt, acted }, signal);
@@ -1600,7 +1600,8 @@ export function createNousService(deps: NousServiceDeps) {
       // The NOTHING_NEW token never reaches the operator (stable 2/11: 110 answers began with it); what the answer says besides it does.
       // A turn under OTHER_TURN_NOTE says nothing about the operator's waiting messages: a line naming one (its id) or "your message" stays out.
       // Box 3/12 (nous_msg:9bcdad2f): the greeting written before a tool call and again after it came twice in one answer.
-      const text = deps.cloudBox && live.draft?.trim() ? boxAnswer(live.draft, live.blockStarts) : result.text;
+      // fast.20 lab 4/12: only the person's own turn keeps every block; a background turn's note to itself ("Bob has no result. Check Cody's browser.") reached them.
+      const text = quick && live.draft?.trim() ? boxAnswer(live.draft, live.blockStarts) : result.text;
       const said = withoutNothingNew(reason === "OPERATOR" || !waiting.length ? text : text.split("\n")
         .filter((line) => !ABOUT_YOUR_MESSAGE.test(line) && !waiting.some((message) => line.includes(message.id.slice(0, message.id.indexOf(":") + 9)))).join("\n"));
       const quiet = away && (reason === "INBOX" || reason === "HEARTBEAT" || reason === "STANDING" || reason === "REVIEW")
@@ -1617,7 +1618,8 @@ export function createNousService(deps: NousServiceDeps) {
       const speaking = FAN_OUT(reason) ? operatorTurns(entry).find((other) => !other.controller.signal.aborted) : undefined;
       const turnAttachments = live.attachmentIds.splice(0);
       // A background turn that reported on the operator's own request (its outcomes name their message): Simple shows its answer (fast.16 lab 3/12).
-      const about = reason === "OPERATOR" ? [] : [...new Set(facts.outcomes.flatMap((item) => item.messageIds ?? []))];
+      // fast.18 lab 3/12: a background turn closed the person's request with space_request_done (no outcome ids) and Simple hid the result.
+      const about = reason === "OPERATOR" ? [] : [...new Set([...facts.outcomes.flatMap((item) => item.messageIds ?? []), ...live.acts.filter((act) => act.ok && act.name === "space_request_done").map((act) => String(act.args.id ?? act.args.plan ?? "request-done"))])];
       const meta = { reason, startedAt, characterMode: turnSettings.characterMode ?? "default", ...replyTo(replyIds), ...(about.length ? { about } : {}), ...(alongside ? { beside: true } : {}), ...(turnAttachments.length ? { attachmentIds: turnAttachments } : {}), ...(live.play ? { play: live.play } : {}), ...(live.cards ? { cards: live.cards } : {}) };
       if (!quiet && reason !== "GOAL" && ((!nothingNew(reason, said) && answer) || turnAttachments.length > 0)) {
         const finalAnswer = answer || "Done.";
@@ -1661,9 +1663,12 @@ export function createNousService(deps: NousServiceDeps) {
       if (unproven) await api.notice(owner, `${unproven.key}:${turnId}`, `Your answer told the operator ${unproven.says} ("${clip(unproven.sentence, 200)}"), and that turn ${unproven.missing}. `
         + `${unproven.rule} ${unproven.check}`, undefined, checkSoon)
         .catch((error) => warn({ err: error, owner }, `Nous ${unproven.key} line failed.`));
+      const labClaim = !quiet && reason !== "GOAL" ? phoneTestWaitClaim(kept) : null;
+      if (labClaim) await api.notice(owner, `lab-test:${turnId}`, `Your answer told the operator something waits on a test ("${clip(labClaim, 200)}"). ${LAB_TEST_RULE}`, undefined, checkSoon)
+        .catch((error) => warn({ err: error, owner }, "Nous lab-test line failed."));
       // Operator 8/11 20:04 BKK (nous_msg:67c4b21b): an answer saying something waits for the operator, with no Needs you card or open decision behind it.
       // Daily Nous errors 13/11 (corrections 188, 190): or saying a card is in their Needs you or visible to them, while Space held it for Nous.
-      const waitsClaim = !quiet && reason !== "GOAL" && !nothingNew(reason, result.text) && deps.notifications.list ? waitsOnOperatorClaim(kept) ?? inNeedsYouClaim(kept) : null;
+      const waitsClaim = !labClaim && !quiet && reason !== "GOAL" && !nothingNew(reason, result.text) && deps.notifications.list ? waitsOnOperatorClaim(kept) ?? inNeedsYouClaim(kept) : null;
       if (waitsClaim) await (async () => {
         // Every source the operator's Needs you shows (a copilot's or a browser handoff's card backs a claim too); held-for-Nous cards are left out by the list.
         // shortcut: the list's page is 200 (notificationListQuerySchema); past 200 waiting cards the oldest miss the topic match, page with before if that happens.
@@ -1687,6 +1692,7 @@ export function createNousService(deps: NousServiceDeps) {
       const held = await holdItems(owner, entry, live, extra, nothingNew(reason, result.text));
       for (const [key, line] of extra.lines ?? []) if (!held.has(key)) await line.onDone?.().catch((error) => warn({ err: error, owner }, "Nous inbox line close failed."));
       entry.lastError = null;
+      entry.outOfTokensSaid = false;
       // 21/11 14:00-15:08Z (load 13-19 %, ~140 pushes, Sonnet medium sent saves instead of work): a turn that left the 90 % push unmet runs its kind's next turn at high on the balanced class (tokens.ts).
       const pushes = [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])].filter((item) => item.kind === "UTILIZATION");
       // 22/11 (goal 5acd171d: 45 % of INBOX turns on Opus while Claude Max was spent and panes idled): an escalated turn that still left it unmet
@@ -1704,7 +1710,7 @@ export function createNousService(deps: NousServiceDeps) {
       failure = stopped ? null : signal.aborted ? `Timed out after ${Math.round(limits.turnMs / 60_000)} minutes.` : clip(message, 300);
       if (status === "FAILED" && !(error instanceof NousUnavailableError) && NOUS_GATEWAY_UNREACHABLE.test(primary)) holdFor(owner, entry, "gateway");
       const quota = status === "FAILED" && !(error instanceof NousUnavailableError) && (error instanceof SpaceRouteError
-        ? !/already acted/.test(primary) && error.failures.length > 0 && error.failures.every((item) => item.kind === "quota" || item.kind === "skipped") && NOUS_QUOTA_EXHAUSTED.test(message)
+        ? !/already acted/.test(primary) && spaceOutOfRoom(error.failures) && NOUS_QUOTA_EXHAUSTED.test(message)
         : NOUS_QUOTA_EXHAUSTED.test(primary));
       if (quota) holdFor(owner, entry, "quota");
       // 9/11 REVIEW (7/11 20:08 → 8/11 09:26 UTC: 86 operator turns retried for 13 h on an explicit model with no quota): nothing runs again before
@@ -1715,7 +1721,7 @@ export function createNousService(deps: NousServiceDeps) {
       // 19/11 + 20/11 REVIEW (114 QUOTA turns in 7 days, INBOX and DECISION every ~10 min): with Auto the hold ended after the model pause once any
       // account had room (token monitor off CRITICAL) though Nous's routes had none; when each route's quota names its reset, it lasts to the earliest.
       const resets = quota && !wait && error instanceof SpaceRouteError && entry.hold?.kind === "quota" && error.failures.every((item) => item.kind !== "quota" || item.resetAt)
-        ? error.failures.map((item) => Date.parse(item.resetAt ?? "")).filter((at) => at > now()) : [];
+        ? error.failures.filter((item) => !item.reason.startsWith("cooling down after:")).map((item) => Date.parse(item.resetAt ?? "")).filter((at) => at > now()) : [];
       if (resets.length) entry.hold!.until = Math.max(entry.hold!.until, Math.min(...resets));
       // 2/11 REVIEW (31/10 20:00 → 1/11 08:00 UTC: 26 OPERATOR turns failed on quota, three retries each, then nothing): an operator or decision turn
       // refused for quota waits for an account with room (probeHold), never pauses or gives up; a new message of theirs still starts at once.
@@ -1741,15 +1747,23 @@ export function createNousService(deps: NousServiceDeps) {
         warn({ err: error, owner, reason }, "Nous background turn stopped by Space's restart or database.");
         entry.lastError = clip(message, 1_000);
       } else if (hold) {
-        if (!hold.refusals) await addMessage(owner, turnId, "ERROR", "FAILED", `No account of Nous's provider has quota now (${clip(message, 300)}). `
-          + `${reason === "OPERATOR" ? "Your message waits" : "Nous's turn on your decision waits"} and runs by itself as soon as an account has room again; automatic turns wait behind it.`, routeMeta(error));
+        // Operator 6/12 (nous_msg:b09cb0bd «ένα μήνυμα ότι έχουν εξαντληθεί τα tokens και πως θα επανέλθω»): one line per outage, the raw refusal stays in meta.
+        if (!entry.outOfTokensSaid) {
+          entry.outOfTokensSaid = true;
+          const at = hold.until > now() ? await ownerTime(owner, hold.until) : null;
+          const text = (await deps.language?.(owner).catch(() => "en")) === "el"
+            ? `Τελείωσαν τα tokens σε όλους τους λογαριασμούς του Nous. ${at ? `Επανέρχονται περίπου στις ${at}` : "Επανέρχομαι μόλις κάποιος λογαριασμός έχει ξανά χώρο"}: τότε απαντώ μόνος μου σε ό,τι περιμένει. Ως τότε δεν θα λάβεις άλλο μήνυμα.`
+            : `Nous is out of tokens on every account. ${at ? `They come back about ${at}` : "I come back as soon as an account has room again"}: then I answer what waits by myself. Until then you get no more messages.`;
+          await addMessage(owner, turnId, "ERROR", "FAILED", text, routeMeta(error));
+        }
         hold.waiting.add(reason === "OPERATOR" ? "OPERATOR" : "DECISION");
         hold.refusedAt = now();
         hold.refusals += 1;
         entry.lastError = clip(message, 1_000);
         if (wait) await waitNotice(owner, hold, wait);
-      } else if (wait) {
-        warn({ owner, reason }, "Nous background turn waits for its explicit model's quota.");
+      } else if (wait || (quota && entry.hold?.kind === "quota")) {
+        // The hold's one line speaks for it (operator 6/12 nous_msg:b09cb0bd: every ~10 min a background turn wrote "The turn failed").
+        warn({ owner, reason }, "Nous background turn waits for quota.");
         entry.lastError = clip(message, 1_000);
       } else {
         warn({ err: error, owner }, "Nous turn failed.");
@@ -1761,7 +1775,8 @@ export function createNousService(deps: NousServiceDeps) {
             const language = await deps.welcomeLanguage?.(owner, []) ?? "en";
             await addMessage(owner, turnId, "ERROR", "FAILED", NOUS_CLOUD_NO_MODEL[language], { ...routeMeta(error), cloudBusy: true });
           }
-        } else if (!busy) {
+        } else if (!busy && entry.retries === 0) {
+          // Operator 6/12 (nous_msg:c8cb39b7, 2 h of "The turn failed … HTTP 403" every minute): one red line per retry streak; retries stay silent.
           await addMessage(owner, turnId, "ERROR", "FAILED", error instanceof NousUnavailableError ? message : `The turn failed: ${clip(primary, 500)}`, routeMeta(error));
         }
         // R17-2, without a token monitor to hold on: the operator's first quota failure retries in a minute unpaused (Space Gateway may pick another account).
@@ -1771,7 +1786,6 @@ export function createNousService(deps: NousServiceDeps) {
         else entry.lastError = clip(message, 1_000);
       }
     } finally {
-      if (ack) clearTimeout(ack);
       // Daily Nous errors 15/11 (01:05Z TIMEOUT): two space_read_pane calls past their 55 s MCP answer stayed RUNNING after the turn ended, until the
       // 01:23 deploy's recover() wrote "The API restarted during this turn" on them, and the timeout was read as a restart. A late finish still writes its answer.
       for (const [id, text] of live.openTools) await deps.repository.updateMessage(owner, id, { status: "FAILED", content: `${text}: did not finish before the turn ended (${status})` })
@@ -2199,6 +2213,9 @@ export function createNousService(deps: NousServiceDeps) {
     /** Whether this turn is the owner's running one: Nous's MCP token is good only while its turn runs. */
     turnRunning: (owner: string, turnId: string) => liveTurn(owner, turnId) !== null,
 
+    /** The operator messages the owner's live operator turns answer: another turn never sends their work (tool-kit.ts claimWork, operator 5/12). */
+    operatorTurnMessages: (owner: string): string[] => { const entry = runtimes.get(owner); return entry ? operatorTurns(entry).filter((turn) => !turn.controller.signal.aborted).flatMap((turn) => turn.replyTo) : []; },
+
     /** The step log, for the steps of Nous's loop that run outside the service (the standing orders tick). */
     stepLog: step,
 
@@ -2241,17 +2258,17 @@ export function createNousService(deps: NousServiceDeps) {
           && !named.some((request) => outcomeMessageIds(request.id, running.replyTo).includes(id))) : [];
       if (running && unreported.length && !dispatched.length && !open.length) running.unreportedHeld = true;
       // C (2/11), lessons 6-12/11: what the operator reads now says a mail went out, a pane was told or a card comes only after this turn did it;
-      // a Done summary is often written turns after the send, so it is held only for the mail.
+      // a Done summary is often written turns after the send, so it is held only for the mail and for a batch's "n of m done" (W50).
       const told = name === "space_reply_now" ? args.text : name === "space_request_done" ? args.summary : null;
       // Lesson promise-without-dispatch: an operator turn's outcome calling a request SELF or HELPER while its reply says the work runs now, with nothing dispatched, is held once.
-      const claim = !helper && running && typeof told === "string" ? unprovenClaim(told, running.acts, name === "space_reply_now" ? deps.cloudBox ? BOX_CLAIMS : TURN_CLAIMS : TURN_CLAIMS.slice(0, 1), running.reason)
+      const claim = !helper && running && typeof told === "string" ? unprovenClaim(told, running.acts, name === "space_reply_now" ? deps.cloudBox ? BOX_CLAIMS : TURN_CLAIMS : [TURN_CLAIMS[0]!, BATCH_SCOPE_CLAIM], running.reason)
         : !helper && running?.reason === "OPERATOR" && name === "space_nous_outcome" && !running.workHeld && !open.length && !dispatched.length && !unreported.length
           && Array.isArray(args.requests) && (args.requests as Array<{ outcome?: string }>).some((request) => request.outcome === "SELF" || request.outcome === "HELPER")
           ? unprovenClaim(repliedText(running.acts), running.acts, [WORK_CLAIM_CHECK]) : null;
       if (running && claim?.key === "work-claim") running.workHeld = true;
       if (running && claim) running.proofAsked = new Set([...running.proofAsked ?? [], ...claim.proof]);
       // A later Space attempt repeating an earlier attempt's successful call gets that call's answer: the side effect happened once.
-      const key = `${name} ${JSON.stringify(args)}`;
+      const key = callKey(name, args);
       const repeated = !helper && running && running.attempt > 1 ? running.calls.find((call) => call.attempt < running.attempt && call.key === key && call.outcome.ok) ?? null : null;
       // Score 13/11 (0ff4c64b, 140 s): the reminder below went unheeded through 80 s of acts, so the first call past NOUS_REPLY_NUDGE_MS with no answer is held once.
       const unanswered = !helper && running?.reason === "OPERATOR" && running.waitingSince !== undefined && name !== "space_reply_now"
@@ -2278,7 +2295,7 @@ export function createNousService(deps: NousServiceDeps) {
         : holdForReply ? { ok: false, refused: true, display: "Held once: the operator waits for an answer", result: "Not run: answer the operator first, then call this again." }
         : autonomyHeld ? { ok: false, refused: true, display: "Held: the person's autonomy level", result: autonomyHeld }
         : repeated ? { ...repeated.outcome, display: `${repeated.outcome.display} (done by the earlier attempt; not run again)` }
-        : sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }));
+        : sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args);
       running?.openTools.delete(row.id);
       step(owner, "tool", { turnId, name, ...(helper ? { helper: helper.title } : {}), args, status: outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED", ms: now() - began, display: outcome.display, result: outcome.result });
       if (!helper && running && !repeated && !open.length && !dispatched.length && !unreported.length && !claim && !holdForReply) running.calls.push({ attempt: running.attempt, key, name, args, outcome });
@@ -2299,7 +2316,7 @@ export function createNousService(deps: NousServiceDeps) {
         if (outcome.ok && outcome.attachmentIds?.length) running.attachmentIds.push(...outcome.attachmentIds);
         if (outcome.ok && outcome.play) running.play = outcome.play;
         const card = nousTurnCard(name, args, outcome);
-        if (card) (running.cards ??= []).push(card);
+        if (card && !(card.preview && running.cards?.some((shown) => shown.preview && shown.paneId === card.paneId))) (running.cards ??= []).push(card); // one preview ask per page
         if (!helper && name === "space_reply_now" && outcome.ok) running.waitingSince = undefined;
       }
       // What Nous typed into a pane stays visible in the conversation, so the operator can follow what it told whom.
@@ -2563,12 +2580,17 @@ export function createNousService(deps: NousServiceDeps) {
       const same = open.find((decision) => decision.id !== options.replaces && decision.title.trim().toLowerCase() === input.title.trim().toLowerCase());
       if (same) return served(same);
       // Queue.md 1219 (decisions e9aea0da 23/11, 7763df63 26/11 approved and then failed): a Mail review approve or edit the send would refuse
-      // raises no card; the pane that asked is told the route to add. An unreadable mailbox leaves it to the send's own check.
+      // raises no card; the pane that asked is told the route to add.
       // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from spaceappdv on a thread written to founders@nousapp.dev is checked the same.
       const mailSend = input.action?.type === "MAIL_SEND" || (input.action?.type === "COPILOT" && input.action.copilot === "MAIL" && input.action.item === "REVIEW" && input.action.decision !== "reject") ? input.action : null;
-      const unsendable = mailSend && deps.reviewUnsendable ? await deps.reviewUnsendable(input.ownerUserId, mailSend).catch(() => null) : null;
+      // An unreadable mailbox leaves a review to the send's own check. Operator nous_msg:1d430271: a MAIL_SEND whose From check fails raises nothing
+      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from ntheo@spaceapp.dev, no Gmail account, be raised and then fail).
+      const unsendable = mailSend && deps.reviewUnsendable ? await deps.reviewUnsendable(input.ownerUserId, mailSend).catch((error: unknown) => {
+        if (mailSend.type !== "MAIL_SEND") return null;
+        throw new SpaceConflictError(`Could not check that ${mailSend.mail.account} can send this mail (${error instanceof Error ? error.message : String(error)}). No decision was raised; ask again.`);
+      }) : null;
       if (unsendable) throw new SpaceConflictError(`${unsendable} No decision was raised: ${mailSend!.type === "MAIL_SEND" ? "compose it again (space_mail_compose) from an account that can send as that address"
-        : `tell the Mail Copilot pane${mailSend!.paneId ? ` ${mailSend!.paneId}` : ""} to have that route added`}, then ask again.`);
+        : / was replaced by mailrev:/.test(unsendable) ? "read the newer review and ask about it with its own id instead (the same action, that itemId); do not ask about this one" : `tell the Mail Copilot pane${mailSend!.paneId ? ` ${mailSend!.paneId}` : ""} to have that route added`}, then ask again.`);
       const kind = standingKind(input);
       const stored = await deps.settings(input.ownerUserId);
       // Security review P1-3 (Nous Pro step 7, C7 remainder): an ask from a turn the operator started on a paired phone is never approved
@@ -2884,9 +2906,13 @@ export function createNousService(deps: NousServiceDeps) {
       // R10-18: a yes runs only on the files the operator was shown; a changed one holds the action and the decision stays open.
       const changed = status === "APPROVED" && current.action && current.status === "OPEN" ? await changedFiles(owner, current) : null;
       if (changed) {
-        await this.notice(owner, `decision-files:${id}`, `The operator approved "${current.title}", but ${changed} Nothing ran; the decision stays open. `
-          + `Ask again with the files as they are now and "replaces": "${id}" (Space closes this one as replaced).`);
-        throw new SpaceConflictError(`${changed} Nothing ran: the card now shows the new text, and Nous asks again.`);
+        // 6/12 (nous_decision:3c61b431): every later yes was refused again for 42 min; the card is marked held once and Nous re-asks now.
+        if (current.outcome?.startsWith(NOUS_TEXT_CHANGED_LINE)) return current;
+        await deps.repository.setDecisionOutcome(owner, id, clip(`${NOUS_TEXT_CHANGED_LINE} ${changed} Nothing ran.`, 2_000));
+        await deps.notifications.resolve(owner, `nous:decision:${id}`).catch(() => {});
+        await this.notice(owner, `decision-files:${id}`, `The operator approved "${current.title}", but ${changed} Nothing ran; the card waits for yours. `
+          + `Ask again now with the files as they are now and "replaces": "${id}" (Space closes this one as replaced).`, undefined, { soonMs: 5_000 });
+        throw new SpaceConflictError(`${changed} Nothing ran. A new card with the current text comes shortly.`);
       }
       const answered = await deps.repository.answerDecision(owner, id, { status, answer: input.text ?? (options.via ? `${status.toLowerCase()} via Telegram` : options.superior ? `${status.toLowerCase()} by the superior SpaceApp's person (${options.superior})` : null) });
       if (!answered) throw new SpaceConflictError("This decision was already answered.");
@@ -2903,7 +2929,8 @@ export function createNousService(deps: NousServiceDeps) {
       // unchanged, is marked by the server. shortcut: the switch is read at answer time and a phone ask is not told apart; record the ask-time coverage if that skews the count.
       // Daily Nous errors 20/11 (fcb2c0b9, fbc04556, 61c93f74, c3bd3034): a send the server held on the operator's card (read first, a copilot
       // memory, an open decision; its body opens with MAY_SEND_NOT_COVERED, which Nous cannot write) was never Nous's to decide.
-      const sendCovered = !current.body.startsWith(MAY_SEND_NOT_COVERED) && (maySendKind(current) || (current.category === "EXTERNAL" && current.refs.sendKind && !current.action));
+      // Daily Nous errors 05/12 (nous_decision:58d227c2): refs.operatorReadsFirst holds the send like that line; a send without an action never got the line.
+      const sendCovered = !current.body.startsWith(MAY_SEND_NOT_COVERED) && current.refs.operatorReadsFirst !== true && (maySendKind(current) || (current.category === "EXTERNAL" && current.refs.sendKind && !current.action));
       // 13/11: only an approved send; a declined one (Kevin's mail, the wrong meeting time) needed the ask.
       const marked = status === "APPROVED" && sendCovered && (await deps.settings(owner).catch(() => null))?.maySend && !await changedFiles(owner, current)
         ? await deps.repository.setDecisionFeedback(owner, id, true) : null;
@@ -2923,7 +2950,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (entry.runningOperator || entry.running) entry.pending = true;
       else void runTurn(owner, "DECISION");
       // A goal waiting on the operator is due again once they answered (its back-off ends).
-      if (deps.goals) await deps.goals.wake(owner).then(() => goalTick(owner)).catch((error) => warn({ err: error, owner }, "Nous goal wake failed."));
+      if (deps.goals) await deps.settings(owner).then((settings) => deps.goals!.wake(owner, settings.goals)).then(() => goalTick(owner)).catch((error) => warn({ err: error, owner }, "Nous goal wake failed."));
       return { ...(marked ?? answered), outcome };
     },
 

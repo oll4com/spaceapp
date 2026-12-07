@@ -14,6 +14,7 @@ import { lookupIp, registerMailOpenTracking, trackedMailHtml, type MailTracker }
 import { createMailCampaignsService, type MailCampaignsService, type MailCampaignsServiceOptions } from "./service.js";
 import { mailSite } from "./site.js";
 import { registerMailSiteFeed } from "./site-feed.js";
+import { registerMailSiteOptin } from "./site-optin.js";
 
 export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   databaseUrl: string | null | undefined;
@@ -50,6 +51,7 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
 
 const SENDER_TICK_MS = 15_000;
 const HEALTH_TICK_MS = 10 * 60_000;
+const HEALTH_FIRST_MS = 60_000;
 /**
  * The public one-click endpoint (Nous decision 29/10): it keeps the token only; the signals pass brings it here.
  * SPACE_MAIL_UNSUBSCRIBE_BASE_URL overrides it ("off": mailto only).
@@ -139,6 +141,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   registerMailCampaignsRoutes(app, service, deps);
   registerMailOpenTracking(app, repository, deps);
   registerMailSiteFeed(app, service, repository, deps.unsubscribeSecret);
+  registerMailSiteOptin(app, service, repository, deps.unsubscribeSecret);
   const tracking = deps.mailTracker;
   // A From domain with its own relay gets its pixel there, as campaigns do (operator 23/11: unboxexpert.com mail never names oll4.com).
   if (tracking?.relay) tracking.current = async (owner, { from, ...input }) =>
@@ -155,13 +158,17 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   }
   if (deps.healthJob) {
     let running = false;
-    const timer = setInterval(() => {
+    const pass = () => {
       if (running) return;
       running = true;
       void service.healthTick().catch((error) => deps.log.warn({ err: error }, "Mail campaign health pass failed.")).finally(() => { running = false; });
-    }, HEALTH_TICK_MS);
+    };
+    const timer = setInterval(pass, HEALTH_TICK_MS);
+    // The first pass a minute after a start: stable restarted every 4-20 min on 4/12, so a 10-minute first wait rarely came.
+    const first = setTimeout(pass, HEALTH_FIRST_MS);
     timer.unref?.();
-    app.addHook("onClose", async () => clearInterval(timer));
+    first.unref?.();
+    app.addHook("onClose", async () => { clearInterval(timer); clearTimeout(first); });
   }
   return service;
 }

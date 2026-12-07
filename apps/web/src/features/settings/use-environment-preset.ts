@@ -37,7 +37,6 @@ export type EnvironmentPreset = "custom" | "max";
 export const DEFAULT_CUSTOM_DISABLED_CLIS: readonly string[] = Object.freeze([
   "cli:claude",
   "cli:gemini",
-  "cli:autohand",
   "cli:qwen",
   "cli:kimi",
   "cli:grok",
@@ -56,7 +55,6 @@ export const CANONICAL_CLI_ORDER = Object.freeze([
   "codex",
   "claude",
   "gemini",
-  "autohand",
   "qwen",
   "kimi",
   "grok",
@@ -75,7 +73,6 @@ export const CLI_BRAND_LABELS: Record<string, string> = Object.freeze({
   codex: "Codex",
   claude: "Claude",
   gemini: "Gemini",
-  autohand: "Autohand",
   qwen: "Qwen",
   kimi: "Kimi",
   grok: "Grok",

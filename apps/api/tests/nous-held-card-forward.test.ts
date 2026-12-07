@@ -83,3 +83,20 @@ describe("Nous forwarding a pane agent's card held for it", () => {
       .toMatchObject({ ok: true, display: "Showed the pane's held card to the operator" });
   });
 });
+
+// Operator 5/12 nous_msg:d8ba6f30 «ολα τα Needs you θα περνανε πρωτα απο εσενα»: report 72243 was released for "save it in the Vault".
+describe("5/12: an agent's token or typing card stays Nous's", () => {
+  it("keeps the dev-token card held", async () => {
+    const service = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
+      nous: { held: async () => true, raised: () => undefined, holdsCopilotQuestions: async () => true } });
+    const card = await service.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Bob needs you",
+      body: "Create a read-only API token on dev at http://127.0.0.1:4940 (Settings > Account > API tokens) and save it in the Vault as key 'SpaceApp dev MCP read token'\n\nChecked first:\n• Vault space_vault_key_list: no such key yet",
+      link: { roomId: room.id, paneId: pane.id, target: "url:http://127.0.0.1:4940" }, dedupeKey: `agent:needs-you:${pane.id}`, telegram: false, payload: { ask: { question: "Start now?", options: ["Go now"], answer: { kind: "PANE" } } } });
+    const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: service,
+      paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
+    const forward = { room: "Felix", pane: "Bob", reason: "Φτιάξε στο dev token «mcp dev check» και αποθήκευσέ το στο Vault.", ref: card.id, checked: ["Vault: no such key yet"] };
+    expect(await nous.execute("space_focus_pane", forward, ctx)).toMatchObject({ ok: false, refused: true, display: "The pane's held card stays held" });
+    expect((await service.get(owner, card.id))!.payload.heldForNous).toBeTruthy();
+  });
+});

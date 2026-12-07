@@ -45,7 +45,7 @@ const providerLabels: Record<GatewayProvider, string> = {
   GROQ: "Groq", NVIDIA: "NVIDIA", CLOUDFLARE_AI: "Cloudflare Workers AI", ADAPTION: "Adaption Labs", AMD_TOKEN_LAB: "AMD Token Lab",
   INCEPTION: "Inception Labs", JINA: "Jina AI", MIXEDBREAD: "Mixedbread", AGENTROUTER: "AgentRouter", FREEAI: "Free.ai", AZURE_OPENAI: "Azure OpenAI",
   ZAI: "Z.AI", SILICONFLOW: "SiliconFlow", OVH: "OVHcloud AI Endpoints", MISTRAL: "Mistral",
-  BEDROCK: "Claude on Bedrock", VERTEX: "Claude on Vertex AI", MAKE: "Make AI"
+  BEDROCK: "Claude on Bedrock", VERTEX: "Claude on Vertex AI", MAKE: "Make AI", LOCAL: "SpaceApp Model (local)"
 };
 
 export function providerLabel(provider: string): string {

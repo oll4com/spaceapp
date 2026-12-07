@@ -136,6 +136,8 @@ it("contains style propagation for a prepared hidden room", () => {
   const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
   const preparedRule = css.match(/\.room-runtime-layer\[data-presentation-state=\"hidden\"\]\[data-warm-prepared=\"true\"\]\s*\{([^}]*)\}/)?.[1] ?? "";
   expect(preparedRule).toContain("contain: style;");
+  // Operator-approved change D (2026-12-04): a prepared hidden room stays out of layout (inherits content-visibility: hidden).
+  expect(preparedRule).not.toContain("content-visibility: visible");
   expect(css).toMatch(/\.room-runtime-layer\[data-warm-prepared=\"true\"\]\s*\{[^}]*contain: style;/s);
   expect(css).toContain('.room-runtime-stack[data-has-empty-state="true"]::before');
   expect(css).not.toContain('.room-runtime-stack:has(.empty-state)::before');

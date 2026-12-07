@@ -3,7 +3,7 @@ import type { Pane, Room } from "@space/contracts";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { closeoutSkipReason } from "../src/nous/standing-orders.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
-import { noteOperatorPaneInput, operatorPaneReason, operatorWorkHold } from "../src/queue-operator-grants.js";
+import { noteOperatorPaneInput, operatorCloseHold, operatorPaneReason, operatorWorkHold } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
 
 /** Operator 21/11 23:27 BKK nous_msg:63896af5: Nous never closes nor lists as finished a pane the operator opened or prompted. */
@@ -109,6 +109,30 @@ describe("operator's panes close guard", () => {
     // The load hand-out (nous_msg:694ff0a9) may give work to a prompted pane after the operator's grace; a fresh pane they opened stays theirs.
     expect([operatorPaneReason(bob, Date.now(), true), operatorPaneReason(ada, Date.now(), true)]).toEqual([null, null]);
     expect(operatorPaneReason(pane("pane:new00002", "New", MIN), Date.now(), true)).toContain("Space never prompted it");
+  });
+
+  // Operator 3/12 23:19 BKK nous_msg:d88f2456: one line they typed into a Nous pane hours before kept it "the operator's" (17 close refusals that day).
+  it("with Close your own panes too on, a pane they prompted closes once its turn settled an hour ago; while it runs, recently, or with the setting off it stays theirs", async () => {
+    const now = Date.now();
+    const hugo = pane("pane:hugo0312", "Hugo", 6 * 60 * MIN), leo = pane("pane:leo00312", "Leo", 6 * 60 * MIN), cody = pane("pane:cody0312", "Cody", 6 * 60 * MIN);
+    for (const p of [hugo, leo, cody]) noteSpacePrompt(p.id, now - 5 * 60 * MIN);
+    noteOperatorPaneInput(hugo.id, "ok\r", now - 3 * 60 * MIN);
+    noteOperatorPaneInput(cody.id, "ok\r", now - 3 * 60 * MIN);
+    noteOperatorPaneInput(leo.id, "go on\r", now - 20 * MIN);
+    const since = (minutes: number) => new Date(now - minutes * MIN).toISOString();
+    const settled: Record<string, string> = { [hugo.id]: since(170), [leo.id]: since(10), [cody.id]: since(170) };
+    const deps = (closeOwn: boolean) => ({ closeOperatorPanes: async () => closeOwn, paneSince: async (_room: string, id: string) => settled[id]! });
+    const close = (f: ReturnType<typeof tools>, name: string) => f.tools.execute("space_close_pane", { room: "Dino", panes: [name] }, ctx);
+    const off = tools([hugo], {}, deps(false));
+    expect(await close(off, "Hugo")).toMatchObject({ ...refused, result: expect.stringContaining("Hugo (the operator prompted it last)") });
+    const on = tools([hugo, leo, cody], { [cody.id]: "RUNNING" }, deps(true));
+    expect(await close(on, "Leo")).toMatchObject({ ...refused, result: expect.stringContaining("Leo (the operator prompted it last)") });
+    expect(await close(on, "Cody")).toMatchObject({ ...refused, result: expect.stringContaining("Cody (the operator prompted it last)") });
+    expect(on.roomTool).not.toHaveBeenCalled();
+    expect(await close(on, "Hugo")).toMatchObject({ ok: true });
+    // The standing orders read the same hold; a fresh pane they opened stays theirs either way.
+    expect([operatorCloseHold(hugo, true, false, settled[hugo.id]!, now), operatorCloseHold(hugo, false, false, settled[hugo.id]!, now)]).toEqual([null, "the operator prompted it last"]);
+    expect(operatorCloseHold(pane("pane:new00312", "New", MIN), true, false, null, now)).toContain("Space never prompted it");
   });
 
   it("plan clipboard:CTVaL1V3kAFM decision A: Nous's work stays out of a pane the operator prompted, while its turn runs and 5 min after", async () => {

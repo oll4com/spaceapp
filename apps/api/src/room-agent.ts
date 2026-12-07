@@ -268,8 +268,8 @@ export function createRoomAgentWorkflowCoordinator(options: {
 }
 
 /**
- * One answer from the Room Agent's model tier: the injected command, Space Gateway's Codex pool (CODEX tier) and free pools
- * (`createGatewayFallback`), then OpenCode run. Null when no model answered in time. Used by the autopilot; the conversation streams through
+ * One answer from the Room Agent's selected model: the injected command, else Space Gateway's Codex pool (CODEX tier) or OpenCode run
+ * (OPENCODE tier), never another. Null when that model did not answer in time. Used by the autopilot; the conversation streams through
  * room-agent-chat.ts.
  */
 const askRoomAgentGateway = createGatewayFallback();
@@ -300,13 +300,13 @@ export async function completeRoomAgentPrompt(input: {
   const apiKey = root ? await import("node:fs/promises").then((fs) => fs.readFile(keyFile, "utf8")).then((text) => text.trim() || null, () => null) : null;
   const headers = { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), ...gatewayRequestIdHeader(input.traceId) };
 
-  // Codex for the CODEX tier, then the free pools, then OpenCode: Claude's subscription refuses every call that is not Claude Code (20/11, M6).
-  if (root) {
-    // Each route gets the whole budget: the model often needs 11-39 s, and a 10 s cap ended as "no model could decide this prompt".
-    const message = await askRoomAgentGateway({ root, headers, timeoutMs, codexModel: modelSelection.tier === "CODEX" ? modelSelection.modelId.replace(/^codex\//, "") : null,
+  // Operator rule 4/12 (space_memory:88f3f39e): only the selected model answers; no free pool or OpenCode stands in for Codex, nor Codex for OpenCode.
+  if (modelSelection.tier === "CODEX") {
+    if (!root) return null;
+    // The model often needs 11-39 s, and a 10 s cap ended as "no model could decide this prompt".
+    const message = await askRoomAgentGateway({ root, headers, timeoutMs, codexModel: modelSelection.modelId.replace(/^codex\//, ""), pools: [],
       body: { messages: [{ role: "system", content: systemPrompt }, { role: "user", content }] } }).catch(() => null);
-    const reply = typeof message?.content === "string" ? message.content.trim() : "";
-    if (reply) return reply;
+    return typeof message?.content === "string" ? message.content.trim() || null : null;
   }
 
   const output = await runOpenCode(modelSelection.modelId, prompt, timeoutMs).catch(() => null);

@@ -20,6 +20,7 @@ export type NonCliPaneType =
   | "video"
   | "security"
   | "monitoring"
+  | "engineer"
   | "appointments";
 
 export interface PaneItemConfig {

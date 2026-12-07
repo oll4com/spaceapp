@@ -52,6 +52,9 @@ describe("Nous Cloud policy", () => {
     await app.inject({ method: "PUT", url: "/api/nous-cloud/admin/policy", headers: admin, payload: { policy: { allowedModels: ["claude-sonnet-5-5"] } } });
     expect((await app.inject({ url: "/api/nous-cloud/gateway/v1/policy", headers: { authorization: "Bearer sk-sgw-operatorkeyoperatorkeyoperator01" } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/nous-cloud/gateway/v1/policy", headers: box })).json()).toEqual({ policy: { allowedModels: ["claude-sonnet-5-5"] } });
+    // The Live caps stay on stable: a 1.2.6-fast.28 box parses the policy strictly.
+    await app.inject({ method: "PUT", url: "/api/nous-cloud/admin/policy", headers: admin, payload: { policy: { allowedModels: ["claude-sonnet-5-5"], live: { usdPerDay: { f91d383f650fc052: 2 } } } } });
+    expect((await app.inject({ url: "/api/nous-cloud/gateway/v1/policy", headers: box })).json()).toEqual({ policy: { allowedModels: ["claude-sonnet-5-5"] } });
     const send = (model: string) => app.inject({ method: "POST", url: "/api/nous-cloud/gateway/v1/messages", headers: box, payload: { model, messages: [] } });
     expect((await send("gpt-5.5")).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url: "/api/nous-cloud/gateway/v1beta/models/gemini-3.8-flash-high:generateContent", headers: box, payload: {} })).statusCode).toBe(403);

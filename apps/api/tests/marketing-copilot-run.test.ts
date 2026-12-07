@@ -383,6 +383,8 @@ describe("marketing copilot run loop", () => {
     // The skill the persona names exists with its channel playbooks.
     const skill = await readFile(new URL("../../../agent-skills/space-marketing-copilot/SKILL.md", import.meta.url), "utf8");
     expect(skill).toContain("name: space-marketing-copilot");
+    // A Pending LinkedIn connection defers its DM instead of paging the operator (C13, 33 of 54 failures in 30 days).
+    expect(skill).toMatch(/LinkedIn DM whose recipient still shows our connection request as Pending is a wait, not a failure/);
     await expect(readFile(new URL("../../../agent-skills/space-marketing-copilot/references/channels.md", import.meta.url), "utf8")).resolves.toContain("## Hacker News");
   });
 });

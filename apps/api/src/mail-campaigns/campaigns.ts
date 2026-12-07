@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { consentDailyCap, mailAttachmentInfo, healthSendable, mailAddressDomain, mailCampaignFingerprintInput, MAIL_CAMPAIGN_APPROVED_STATES, MAIL_WARMUP_DAILY, makeNeedsYouAsk,
-  renderMailTemplate, type MailCampaign, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
+  renderMailTemplate, type MailCampaign, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCheck, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
   type MailSender, type NotificationRaiseInput } from "@space/contracts";
 import type { MailCampaignsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -68,7 +68,8 @@ export const FREQUENCY_CAP_MS = 72 * 3_600_000;
 /** An approval that has not started sending within this long goes back to review. */
 export const APPROVAL_FRESH_MS = 7 * 24 * 3_600_000;
 const STALE_SENDING_MS = 10 * 60_000;
-/** Receiving providers that throttle a new sender hardest (plan vxtgxdSGE586 step 8): each gets its own per-minute share of a sender's pace. */
+/** Receiving providers that throttle a new sender hardest (plan vxtgxdSGE586 step 8): each gets its own per-minute share of a sender's pace;
+ * a sender's caps.providerPerMinute overrides these. */
 export const PROVIDER_PER_MINUTE = { gmail: 6, microsoft: 4, yahoo: 3 } as const;
 /** After a transient failure (4xx, a timeout) for a recipient at one of these providers, the sender waits this long before mailing that provider again. */
 export const PROVIDER_HOLD_MS = 15 * 60_000;
@@ -194,9 +195,15 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       return (await repository.updateCampaign(owner, row.id, { status: "DRAFT" }, ["IN_REVIEW"])) ?? updated;
     });
   }
+  /** The newest check of each kind for this fingerprint: a re-run that passes supersedes an earlier FAIL (rows are append-only history). */
+  async function latestChecks(owner: string, id: string, fingerprint: string | null) {
+    const latest = new Map<string, MailCampaignCheck>();
+    for (const check of await repository.listChecks(owner, { campaignId: id })) if (check.fingerprint === fingerprint && !latest.has(check.kind)) latest.set(check.kind, check);
+    return [...latest.values()];
+  }
   async function reviewBody(owner: string, row: MailCampaign, audience: Awaited<ReturnType<MailCampaignsRepository["audience"]>>) {
     const { version, sender, lists } = await parts(owner, row);
-    const checks = (await repository.listChecks(owner, { campaignId: row.id })).filter((check) => check.fingerprint === row.fingerprint);
+    const checks = await latestChecks(owner, row.id, row.fingerprint);
     const flagged = lists.filter((list) => list.consentBasis === "B2B" || list.consentBasis === "IMPORTED");
     const skipped = Object.entries(audience.skipped).map(([reason, count]) => `${count} ${reason}`).join(", ");
     return ["Read every mail and approve in Mail Copilot → Campaigns (Go to pane).", `From: ${sender.displayName} <${sender.address}> (${sender.config.route}, warm-up stage ${sender.warmup.stage})`,
@@ -222,7 +229,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     if (!deps.unsubscribeBase && audience.recipients.length > MAILTO_ONLY_MAX) throw new SpaceConflictError(`${audience.recipients.length} recipients need the public one-click unsubscribe endpoint; without it a campaign reaches at most ${MAILTO_ONLY_MAX}.`);
     // The server's checks run for every fingerprint that goes to review, so the card always shows them.
     if (!(await repository.listChecks(owner, { campaignId: id })).some((check) => check.fingerprint === fingerprint && check.kind === "LINT")) await serverLab(owner, row);
-    const failed = (await repository.listChecks(owner, { campaignId: id })).filter((check) => check.fingerprint === fingerprint && check.status === "FAIL");
+    const failed = (await latestChecks(owner, id, fingerprint)).filter((check) => check.status === "FAIL");
     if (failed.length) throw new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`);
     const updated = (await repository.updateCampaign(owner, id, { status: "IN_REVIEW", fingerprint, approval: null }))!;
     await card(owner, updated, await reviewBody(owner, updated, audience));
@@ -276,7 +283,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
       const status = error instanceof SmtpError ? error.code : Number((error as { status?: number }).status ?? 0);
       // The route itself (sign-in, revoked grant, missing key) stops the campaign; nothing about this recipient is known.
-      if (error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage))) {
+      if (error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage))
+        // Our own host's per-account cap answers 550 at RCPT TO (stable 4/12: Exim "sending too many emails - rate overlimit" made 80 day-6 UnboxExpert contacts INVALID).
+        || /sending too many|rate ?over ?limit|ratelimit|sending (quota|limit)/i.test(message)) {
         await repository.updateSend(owner, row.id, contact.id, { status: "PENDING", error: message }, ["SENDING"]);
         return "ROUTE";
       }
@@ -307,6 +316,18 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     const consent = Math.min(...lists.map((list) => consentDailyCap(list.consentBasis) ?? Infinity));
     return Math.min(senderLeft, row.pacing.perDay - campaignSent, consent - campaignSent);
   }
+  /** Bad signals (plan vxtgxdSGE586 step 8: bounce > 2 %, complaints > 0.1 %): why the campaign must pause, or null. */
+  async function badSignal(owner: string, row: MailCampaign) {
+    const stats = await repository.campaignStats(owner, row.id);
+    const sent = stats.byStatus.SENT ?? 0;
+    // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume); otherwise at least
+    // 2 hard bounces: one alone (1/35) re-paused every resume, since the check runs before any send can dilute the rate.
+    if ((row.pacing.maxHardBounces !== undefined ? stats.bounced.hard > row.pacing.maxHardBounces : (sent >= 30 && stats.bounced.hard >= 2 && stats.bounced.hard / sent > 0.02))
+      || stats.complained >= 2 || (sent >= 1000 && stats.complained / sent > 0.001)) {
+      return `${stats.bounced.hard} hard bounces and ${stats.complained} complaints in ${sent} sent: check the list's health before resuming`;
+    }
+    return null;
+  }
   /** One pass of the sender job for one campaign: at most the minute's pacing. */
   async function work(owner: string, row: MailCampaign) {
     const at = new Date(deps.now());
@@ -318,14 +339,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     if (!inSendWindow(row.schedule, at)) return;
     const { version, sender, lists, template } = await parts(owner, row);
     if (sender.status !== "ACTIVE" || !sender.bulk) { await pause(owner, row, `sender ${sender.address} is ${sender.status}${sender.bulk ? "" : " and not for bulk"}`, true); return; }
-    // Bad signals: hard bounces over 2 % (after 30 sent) or complaints (plan vxtgxdSGE586 step 8: bounce > 2 %, complaints > 0.1 %).
-    const stats = await repository.campaignStats(owner, row.id);
-    const sent = stats.byStatus.SENT ?? 0;
-    // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume); otherwise at least
-    // 2 hard bounces: one alone (1/35) re-paused every resume, since the check runs before any send can dilute the rate.
-    if ((row.pacing.maxHardBounces !== undefined ? stats.bounced.hard > row.pacing.maxHardBounces : (sent >= 30 && stats.bounced.hard >= 2 && stats.bounced.hard / sent > 0.02))
-      || stats.complained >= 2 || (sent >= 1000 && stats.complained / sent > 0.001)) {
-      await pause(owner, row, `${stats.bounced.hard} hard bounces and ${stats.complained} complaints in ${sent} sent: check the list's health before resuming`, true);
+    const signal = await badSignal(owner, row);
+    if (signal) {
+      await pause(owner, row, signal, true);
       await repository.updateSender(owner, sender.id, { warmup: { stage: Math.max(0, sender.warmup.stage - 1), since: at.toISOString() } });
       return;
     }
@@ -352,7 +368,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const key = `${sender.id}|${provider}`;
       const recent = provider ? (providerMinute.get(key) ?? []).filter((time) => at.getTime() - time < 60_000) : [];
       const held = providerHold.get(key) ?? 0;
-      if (provider && (held > at.getTime() || recent.length >= PROVIDER_PER_MINUTE[provider])) {
+      if (provider && (held > at.getTime() || recent.length >= (sender.caps.providerPerMinute?.[provider] ?? PROVIDER_PER_MINUTE[provider]))) {
         await repository.updateSend(owner, row.id, next.contactId, { status: "PENDING", nextAttemptAt: new Date(Math.max(held, at.getTime() + 60_000)).toISOString() }, ["SENDING"]);
         if (putBack-- > 0) budget++;
         continue;
@@ -701,6 +717,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     async resume(owner: string, id: string, by = "the operator") {
       const row = await campaign(owner, id);
       if (row.status !== "PAUSED" || !row.approval) throw new SpaceConflictError(`"${row.name}" is ${row.status}${row.approval ? "" : " and not approved"}.`);
+      // Goal e803a663 (4/12): 14 resumes of one bounce-paused campaign each re-paused at the next pass and cost the sender a warm-up stage.
+      const signal = await badSignal(owner, row);
+      if (signal) throw new SpaceConflictError(`"${row.name}" would pause again at once (${signal}): raise its maxHardBounces (a change goes back to review) or stop it.`);
       await resumeCampaign(owner, row, by);
       return campaign(owner, id);
     },
@@ -723,6 +742,13 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     },
     /** A campaign's counts only (the Nous Marketing page; results() adds every send). */
     stats: (owner: string, id: string) => repository.campaignStats(owner, id),
+    /** A tracked campaign's reader opens and clicks (machine hits apart): stats() has none, so Nous told the operator they were not recorded (4/12 nous_msg:bb5dc060). */
+    async tracking(owner: string, id: string) {
+      const mails = await repository.trackedMessages(owner, { campaignId: id });
+      const sum = (pick: (mail: (typeof mails)[number]) => number) => mails.reduce((total, mail) => total + pick(mail), 0);
+      return { trackedMails: mails.length, openedMails: mails.filter((mail) => mail.count > 0).length, clickedMails: mails.filter((mail) => mail.clicks.length > 0).length,
+        opens: sum((mail) => mail.count), clicks: sum((mail) => mail.clicks.length), machineHits: sum((mail) => mail.scanned.length) };
+    },
     async results(owner: string, id: string) {
       const row = await campaign(owner, id);
       return { campaign: row, stats: await repository.campaignStats(owner, id), recent: await repository.listSends(owner, id, {}) }; // every send (until 1/11 the newest 50)

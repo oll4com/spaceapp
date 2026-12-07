@@ -15,6 +15,7 @@ vi.mock("../src/nous/wiring.js", async (orig) => ({ ...await orig<object>(), reg
 vi.mock("../src/cli-agent-files.js", async (orig) => ({ ...await orig<object>(), cliAgentFilesApiBaseUrl: rec("apiBase", "https://api.space.local") }));
 vi.mock("../src/turn-routes.js", async (orig) => ({ ...await orig<object>(), registerTurnRoutes: rec("turns") }));
 vi.mock("../src/event-routes.js", async (orig) => ({ ...await orig<object>(), registerEventRoutes: rec("events") }));
+vi.mock("../src/nous/issue-label-watch.js", async (orig) => ({ ...await orig<object>(), startIssueLabelWatch: rec("issueLabelWatch", () => undefined) }));
 
 const { registerConversationRoutes } = await import("../src/conversation-routes-wiring.js");
 
@@ -43,7 +44,7 @@ function wire(input: { telegramManager?: boolean; gateway?: boolean; hostHealth?
     roomAgentMonitorRepository: "monitor-repository", controlRepository: "control-repository", controlInvoke: "control-invoke", railCli: "rail-cli", vault: "vault",
     paneBrowserAccounts: "pane-browser-accounts", cliUpdateAllRunner: "update-all", telegramPersistence: "telegram-persistence", telegramSecrets: "telegram-secrets",
     youtubePlaybackStore: { getByPaneId: async (paneId: string) => ({ paneId, updatedAt: 7 }) }, notificationService: "notifications",
-    claudeUsageProvider: "claude-usage", canonicalMemory: "canonical-memory", apiProviderAccountsProvider: "api-providers", healthMonitor: "health-monitor",
+    claudeUsageProvider: "claude-usage", canonicalMemory: "canonical-memory", apiProviderAccountsProvider: "api-providers", checkGeminiQuota: "gemini-quota", healthMonitor: "health-monitor",
     systemServicesProvider: "system-services", systemAnalyticsService: { models: async (...args: unknown[]) => ({ models: args }) },
     gatewayAdminService: input.gateway === false ? undefined : { status: async () => "gateway-status", getSettings: async () => ({ disabledLiveProviders: ["amazon"] }) }, jobApplyRepository: "job-repository",
     ...Object.fromEntries(copilotNames.map((name) => [name, `${name}-value`])),
@@ -51,7 +52,7 @@ function wire(input: { telegramManager?: boolean; gateway?: boolean; hostHealth?
     setupVoiceCredentials: "voice-credentials", decisionsService: "decisions", turnStarter: "turn-starter", codexTurnStarter: "codex-turn-starter",
     roomShares: "room-shares", defaultRouteRateLimitOptions: { config: { rateLimit: 1 } }, defaultWebsocketRateLimitOptions: { config: { rateLimit: 2 } }
   };
-  const result = registerConversationRoutes({ app: true } as never, deps as never);
+  const result = registerConversationRoutes({ app: true, addHook: () => undefined } as never, deps as never);
   return { result, deps, noted, nousRef };
 }
 const arg = (name: string, index = 1) => captured.args[name]![index] as Record<string, never>;
@@ -65,7 +66,7 @@ const nous = () => arg("nous") as unknown as Record<string, unknown> & {
 describe("conversation routes wiring (ARCH-001 step 81)", () => {
   it("registers in app.ts's order and sets Nous on nousRef", () => {
     const { result, nousRef } = wire();
-    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "voiceAttachments", "turns", "events"]);
+    expect(captured.order).toEqual(["agentPane", "voice", "live", "council", "embedder", "apiBase", "nous", "issueLabelWatch", "voiceAttachments", "turns", "events"]);
     expect(result).toBeUndefined();
     expect(nousRef.current).toEqual({ nous: "wiring" });
   });
@@ -104,7 +105,7 @@ describe("conversation routes wiring (ARCH-001 step 81)", () => {
       readActivity: "read-dashboard-agents", railCli: "rail-cli", roomTools: "room-agent-tools", releaseTrain: "release-train", notifications: "notifications",
       runner: "nous-runner", vaultBrokerReinstall: "reinstall", monitorEvents: "monitor-repository", invoke: "control-invoke", eventBus: deps.eventBus,
       health: "health-monitor", controlRepository: "control-repository", apiBaseUrl: "https://api.space.local", claudeUsageProvider: "claude-usage",
-      apiProviderAccountsProvider: "api-providers", paneBoardJob: true, paneBoardRunner: "board-runner",
+      apiProviderAccountsProvider: "api-providers", checkGeminiQuota: "gemini-quota", paneBoardJob: true, paneBoardRunner: "board-runner",
       copilots: { mail: "mailCopilotService-value", marketing: "marketingCopilotService-value", freelance: "freelanceCopilotService-value", job: "jobApplyService-value",
         design: "designService-value", appStudio: "appStudioService-value", video: "videoService-value", security: "securityCopilotService-value",
         monitoring: "monitoringCopilotService-value", mailCampaigns: "mailCampaignsService-value" } });

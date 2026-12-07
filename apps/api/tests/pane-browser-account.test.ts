@@ -4,29 +4,31 @@ import { createPaneBrowserAccounts } from "../src/pane-browser-account.js";
 const primary = { id: "google_account:primary", ownerUserId: "user:a", email: "a@example.com", displayName: "A", isPrimary: true };
 const pane = { id: "pane:one", roomId: "room:one", mode: "BROWSER" } as never;
 
-function fixture(roomKind = "USER", probe = vi.fn(async () => ({ email: null as string | null }))) {
+function fixture(roomKind = "USER", probe = vi.fn(async () => ({ email: null as string | null })), browserSessionManager: object = {}) {
   const selections = new Map<string, string | null>();
   const selectionStore = {
     get: async (_owner: string, paneId: string) => selections.get(paneId) ?? null,
     save: async (_owner: string, paneId: string, profileId: string | null) => { selections.set(paneId, profileId); return profileId; },
     initializeSelection: async (_owner: string, paneId: string, profileId: string | null) => { selections.set(paneId, profileId); return profileId; }
   } as never;
+  const log = { warn: vi.fn() };
   const accounts = createPaneBrowserAccounts({
     store: {
       getRoom: async () => ({ kind: roomKind }),
       listGoogleAccounts: async () => [primary],
-      getCliAccountProfile: async () => null
+      getCliAccountProfile: async () => null,
+      getActivePaneBrowserSession: async () => null
     } as never,
     config: { browserSessionsProfileRoot: "/nonexistent" },
-    log: { warn: vi.fn() },
-    browserSessionManager: {},
+    log,
+    browserSessionManager,
     youtubeAccountStore: selectionStore,
     browserAccountStore: selectionStore,
     youtubeAccountOperations: new Map(),
     readCachedCliAccountIdentity: probe,
     googleAccountBrowserStatuses: async () => new Map()
   });
-  return { accounts, probe };
+  return { accounts, probe, log };
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -39,6 +41,18 @@ describe("pane browser accounts", () => {
     await expect(accounts.resolvePaneBrowserAccount("user:a", pane, "gemini-gone")).rejects.toThrow("Choose another account.");
     await expect(fixture("AGENT_PROOF").accounts.resolvePaneBrowserAccount("user:a", pane, primary.id)).rejects.toThrow("Real Google accounts are unavailable in proof rooms.");
     expect(await fixture("AGENT_PROOF").accounts.resolvePaneBrowserAccount("user:a", pane)).toEqual({ selectedProfileId: null, profileKey: null });
+  });
+
+  it("asks to move a sign-in only for the owning operator; an agent's start opens its own profile without a refusal", async () => {
+    const adoptPaneGoogleProfile = vi.fn(async () => ({ result: "SOURCE_MISSING", accountId: null }));
+    const { accounts, log } = fixture("USER", undefined, { adoptPaneGoogleProfile, getActive: async () => null });
+    const resolved = { selectedProfileId: null, account: primary, profileKey: null };
+    await accounts.adoptPaneSignIn("user:a", pane, resolved, { holderType: "AGENT", holderId: "cli_session:x" } as never);
+    await accounts.adoptPaneSignIn("user:a", pane, resolved, { holderType: "OPERATOR", holderId: "user:b" } as never);
+    expect(adoptPaneGoogleProfile).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
+    await accounts.adoptPaneSignIn("user:a", pane, resolved, { holderType: "OPERATOR", holderId: "user:a" } as never);
+    expect(adoptPaneGoogleProfile).toHaveBeenCalledOnce();
   });
 
   it("keeps a Gemini account's last known email and probes again only once it is stale", async () => {

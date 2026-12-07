@@ -123,7 +123,7 @@ describe('return to native Build', () => {
     await expect(returnCliToBuildMode('cli:codex', control)).rejects.toThrow('did not confirm');
     expect(control.write).toHaveBeenCalledTimes(1);
   });
-  it.each([['cli:autohand', '/plan off'], ['cli:qwen', '/approval-mode default']])('uses the explicit normal-mode command for %s', async (runtime, command) => {
+  it.each([['cli:qwen', '/approval-mode default']])('uses the explicit normal-mode command for %s', async (runtime, command) => {
     const control = target(['']); await returnCliToBuildMode(runtime, control);
     expect(control.submit).toHaveBeenCalledWith(command);
   });

@@ -107,6 +107,18 @@ describe("Nous's held dispatch", () => {
     expect(f.notices.at(-1)).toMatchObject({ key: expect.stringMatching(/^held-failed:/), line: expect.stringContaining("has not confirmed the model change") });
   });
 
+  it("ends a held model on its first try when the started CLI's menu does not list it, with the texts behind it (30/11 09:45 Nous Upgrades/Cody: 3 tries)", async () => {
+    const f = fixture("CALM");
+    await f.held.hold(owner, andy, "Set the model gemini-4-neon", "light", { modelId: "gemini-4-neon" });
+    await f.held.holdPromptBehindModel(owner, andy, "Hygiene sweep of apps/api/src/gateway");
+    f.deliver.mockResolvedValueOnce({ ok: false, result: "\"gemini-4-neon\" is not available in the CLI's current model menu: this CLI offers gemini-4-hydrogen (low/medium/high/xhigh)." });
+    expect(await f.held.tick()).toEqual({ delivered: 0, failed: 1 });
+    expect(f.deliver).toHaveBeenCalledTimes(1);
+    expect(await f.held.summary(owner)).toBeNull();
+    expect(f.notices).toEqual([{ key: expect.stringMatching(/^held-failed:/), line: expect.stringMatching(/\(its CLI: .*do not set it again here.*"Hygiene sweep of apps\/api\/src\/gateway"/) }]);
+    expect(f.notices[0]!.line).not.toContain("Set it again or drop it");
+  });
+
   it("names a model change still waiting on an unknown pane once after 15 minutes and keeps it (30/11 Dino/Finn: 83 silent tries)", async () => {
     const f = fixture("CALM");
     await f.held.hold(owner, andy, "Set the model", "light", { modelId: "claude-opus-5-5" });

@@ -5,9 +5,10 @@ import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { SPACE_INSTALL_ROOT, type NousCloudDay, type NousCloudInstall, type NousCloudModel, type NousCloudReport, type NousCloudRollout } from "@space/contracts";
-import { geminiCostUsd, hashGatewayApiKey, isClaudeCodeRequest, readPresentedApiKey } from "@space/gateway";
+import { hashGatewayApiKey, isClaudeCodeRequest, readPresentedApiKey } from "@space/gateway";
 import { sendApiError } from "./http-errors.js";
 import { chatOnClaude } from "./nous-cloud-chat-claude.js";
+import { searchYouTube } from "./nous/youtube-tools.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
 
 /**
@@ -151,19 +152,9 @@ export async function readNousCloud(days: number, fetchImpl: typeof fetch = fetc
 const GATEWAY_PREFIX = "/api/nous-cloud/gateway/v1";
 const PROVISION_PREFIX = "/api/nous-cloud/accounts";
 const GATEWAY_ROUTES = [["POST", "messages"], ["POST", "chat/completions"], ["POST", "responses"], ["GET", "models"]] as const;
-/** Gemini 3.8 Flash (Antigravity) in the Gemini API's own shape, which OpenCode's google provider speaks (operator 28/11: Claude, then Antigravity). */
+/** The box's Gemini step (Antigravity) in the Gemini API's own shape, which OpenCode's google provider speaks (operator 28/11: Claude, then Antigravity). */
 const GEMINI_PREFIX = "/api/nous-cloud/gateway/v1beta";
 const GEMINI_CALL = /^([a-z0-9][a-z0-9.-]{0,80}):(generateContent|streamGenerateContent)$/;
-/**
- * The Antigravity models a box's Gemini step falls to, in this order after the one it asked, before any byte reaches the box (operator 27/11
- * «να γυρίζει σε φθηνά μοντέλα και να έχει πάντα διαθέσιμα μοντέλα»; 1/12: Antigravity answered 404 to gemini-3.8-flash-high for 3 days while
- * these served). Only models Space Gateway prices: a key's COST_USD cap counts nothing for the rest, so the Gateway refuses them (Neon until priced).
- */
-export const NOUS_CLOUD_GEMINI_FALLBACK = ["gemini-4-neon", "gemini-3.5-flash-lite"] as const;
-const priced = (model: string) => geminiCostUsd({ promptTokens: 0, cachedTokens: 0, outputTokens: 0, thoughtsTokens: 0 }, model) !== null;
-export const nousCloudGeminiModels = (asked: string) => [asked, ...NOUS_CLOUD_GEMINI_FALLBACK.filter((model) => model !== asked && priced(model))];
-/** A model the pool cannot serve now (unknown 404, no account or rate 429/503, down 5xx, unpriced 400): the next model is asked at once. */
-const NEXT_GEMINI_MODEL = (status: number, text: string) => status === 404 || status === 429 || status >= 500 || (status === 400 && /price/i.test(text));
 /** A box's Gmail token requests (its Nous Cloud app's phone accounts): the web client's secret stays on this server. */
 export const NOUS_CLOUD_GOOGLE_TOKEN_PATH = "/api/nous-cloud/gateway/google/token";
 /** A box's direct photo edit & image generation requests (plan clipboard:GtELBRIS29fa). */
@@ -172,9 +163,15 @@ const googleTokenRequest = z.discriminatedUnion("grant_type", [z.object({ grant_
   z.object({ grant_type: z.literal("refresh_token"), refresh_token: z.string().min(10).max(1024) })]);
 /** A box's central policy (nousapp.dev admin, Phase 4): its Gateway step order per turn kind (nous/nous-cloud-policy.ts reads it). */
 export const NOUS_CLOUD_POLICY_PATH = `${GATEWAY_PREFIX}/policy`;
+/** A box's YouTube search (nous/youtube-tools.ts): YouTube answers E2B egress with google.com/sorry, so this SpaceApp reads the results page for it. */
+export const NOUS_CLOUD_YOUTUBE_PATH = `${GATEWAY_PREFIX}/youtube/search`;
+const youtubeSearchRequest = z.object({ query: z.string().trim().min(1).max(200), long: z.boolean().optional() }).strict();
+/** A box's Live voice through this SpaceApp (nous-cloud-live.ts): the session with the box's key, then its one-use voice socket. */
+export const NOUS_CLOUD_LIVE_SESSION_PATH = `${GATEWAY_PREFIX}/live/session`;
+export const NOUS_CLOUD_LIVE_VOICE_PATH = `${GATEWAY_PREFIX}/live/voice/:ticket`;
 // The account-key route checks the provisioner's key itself.
-export const NOUS_CLOUD_GATEWAY_PATHS = [...GATEWAY_ROUTES.map(([, path]) => `${GATEWAY_PREFIX}/${path}`), `${GEMINI_PREFIX}/models/:call`, NOUS_CLOUD_GOOGLE_TOKEN_PATH, NOUS_CLOUD_IMAGES_PATH, NOUS_CLOUD_POLICY_PATH,
-  "/api/nous-cloud/accounts/:account/gateway-key"];
+export const NOUS_CLOUD_GATEWAY_PATHS = [...GATEWAY_ROUTES.map(([, path]) => `${GATEWAY_PREFIX}/${path}`), `${GEMINI_PREFIX}/models/:call`, NOUS_CLOUD_GOOGLE_TOKEN_PATH, NOUS_CLOUD_IMAGES_PATH, NOUS_CLOUD_POLICY_PATH, NOUS_CLOUD_YOUTUBE_PATH,
+  NOUS_CLOUD_LIVE_SESSION_PATH, NOUS_CLOUD_LIVE_VOICE_PATH, "/api/nous-cloud/accounts/:account/gateway-key"];
 const FORWARD_HEADERS = ["content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta", "user-agent"];
 export const NOUS_CLOUD_KEY_PREFIX = "Nous Cloud ";
 export type NousCloudGateway = {
@@ -186,7 +183,7 @@ export type NousCloudGateway = {
 const PROVISION_KEY_FILE = join(SPACE_INSTALL_ROOT, "secrets", "space-nous-cloud-provision.key");
 /**
  * A new account key's defaults; the admin changes each in Space Gateway > Keys. Operator 28/11: Claude (Messages through /pools/space),
- * then Gemini 3.8 Flash (antigravity, the Gemini route); Codex stays for boxes on run-spaceapp 1.2.5, whose turns use the chat API only.
+ * then the Gemini model the box names (antigravity, the Gemini route); Codex stays for boxes on run-spaceapp 1.2.5, whose turns use the chat API only.
  * Never the paid Claude API key. Its limits come from Gateway settings `nousCloudNewKeyLimits` (default US$5 a day; the nousapp.dev admin sets them).
  */
 const NEW_KEY = { trafficClass: "BACKGROUND", allowedProviders: ["claude", "antigravity", "codex"] } as const;
@@ -232,6 +229,12 @@ export const sameSecret = (given: string, expected: string) => {
   return expected.length > 0 && timingSafeEqual(digest(given), digest(expected));
 };
 
+/** The presented key's Gateway record when it is an active "Nous Cloud" key with a provider list, else null. */
+export async function activeNousCloudKey(gateway: NousCloudGateway | undefined, presented: string | null) {
+  const key = presented && gateway ? await gateway.keyByHash(hashGatewayApiKey(presented)) : null;
+  return key?.isActive && !(key.expiresAt && Date.parse(key.expiresAt) <= Date.now()) && key.name.startsWith(NOUS_CLOUD_KEY_PREFIX) && key.allowedProviders?.length ? key : null;
+}
+
 export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOptions: Pick<RouteShorthandOptions, "config">; read?: typeof readNousCloud; gateway?: NousCloudGateway; fetchImpl?: typeof fetch; provisionKeyFile?: string;
   /** SPACE_NOUS_CLOUD_CLAUDE_MAX: a box's Claude Code on the Max accounts (onClaudeMax). */ claudeMax?: boolean;
   /** The sign-in web client: a box's Gmail connector exchanges and refreshes through it (NOUS_CLOUD_GOOGLE_TOKEN_PATH). */ google?: { clientId: string; clientSecret: string } | null }) {
@@ -239,10 +242,7 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
   const gateway = options.gateway;
   const fetchImpl = options.fetchImpl ?? fetch;
   /** The presented key when it is an active "Nous Cloud" key with a provider list, else null. */
-  const nousCloudKey = async (presented: string | null) => {
-    const key = presented && gateway ? await gateway.keyByHash(hashGatewayApiKey(presented)) : null;
-    return key?.isActive && !(key.expiresAt && Date.parse(key.expiresAt) <= Date.now()) && key.name.startsWith(NOUS_CLOUD_KEY_PREFIX) && key.allowedProviders?.length ? presented : null;
-  };
+  const nousCloudKey = async (presented: string | null) => (await activeNousCloudKey(gateway, presented) ? presented : null);
   const notAKey = { type: "error", error: { type: "authentication_error", message: "Not an active Nous Cloud key of this SpaceApp." } };
   /** A model the admin's policy leaves out (allowedModels set); "auto" is the key's own pick. Refused 403 like every Gateway refusal (relayRefusal). */
   const outsidePolicy = async (model: unknown) => {
@@ -294,18 +294,11 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
     const [, asked, verb] = call as unknown as [string, string, string];
     if (await outsidePolicy(asked)) return reply.code(403).send({ error: { code: 403, message: notInPolicy.error.message, status: "PERMISSION_DENIED" } });
     const stream = verb === "streamGenerateContent";
-    const signal = aborter(reply).signal;
-    const models = nousCloudGeminiModels(asked);
-    let answer: Response | null = null;
-    for (const [index, model] of models.entries()) {
-      answer = await fetchImpl(`${gateway.url.replace(/\/$/, "")}/v1internal:${verb}${stream ? "?alt=sse" : ""}`, {
-        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${presented}` }, signal,
-        body: JSON.stringify({ model, project: "", request: request.body ?? {} })
-      }).catch(() => null);
-      if (index === models.length - 1 || signal.aborted || (answer && !NEXT_GEMINI_MODEL(answer.status, answer.status === 400 ? await answer.clone().text().catch(() => "") : ""))) break;
-      request.log.warn({ model, status: answer?.status ?? 502, next: models[index + 1] }, "Nous Cloud: an Antigravity model did not take a box's Gemini call; the next model answers");
-      await answer?.body?.cancel().catch(() => undefined);
-    }
+    // Operator rule 4/12 (space_memory:88f3f39e): only the model the box asked answers; a refusal reaches the box, no other model stands in.
+    const answer = await fetchImpl(`${gateway.url.replace(/\/$/, "")}/v1internal:${verb}${stream ? "?alt=sse" : ""}`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${presented}` }, signal: aborter(reply).signal,
+      body: JSON.stringify({ model: asked, project: "", request: request.body ?? {} })
+    }).catch(() => null);
     if (!answer) return reply.code(502).send({ error: { code: 502, message: "The Space Gateway is not reachable now.", status: "UNAVAILABLE" } });
     for (const name of ["content-type", "retry-after"]) { const value = answer.headers.get(name); if (value) reply.header(name, value); }
     if (answer.status === 429 || answer.status >= 500) return relayRefusal(reply, answer);
@@ -316,7 +309,16 @@ export function registerNousCloudRoutes(app: FastifyInstance, options: { routeOp
   });
   if (gateway?.service) app.get(NOUS_CLOUD_POLICY_PATH, options.routeOptions, async (request, reply) => {
     if (!await nousCloudKey(readPresentedApiKey(request.headers))) return reply.code(401).send(notAKey);
-    return { policy: (await gateway.service!().getSettings()).nousCloudPolicy };
+    // The Live caps stay here (nous-cloud-live.ts enforces them); a 1.2.6-fast.28 box parses the policy strictly and would keep its last read.
+    const { live: _live, ...policy } = (await gateway.service!().getSettings()).nousCloudPolicy;
+    return { policy };
+  });
+  if (gateway) app.post(NOUS_CLOUD_YOUTUBE_PATH, options.routeOptions, async (request, reply) => {
+    if (!await nousCloudKey(readPresentedApiKey(request.headers))) return reply.code(401).send(notAKey);
+    const asked = youtubeSearchRequest.safeParse(request.body);
+    if (!asked.success) return reply.code(400).send({ error: { code: "invalid_request", message: "query (1-200 characters) and an optional long flag." } });
+    const found = await searchYouTube(asked.data.query, asked.data.long ?? false, null, fetchImpl).catch(() => null);
+    return found ? { hits: found.hits } : reply.code(502).send({ error: { code: "upstream_unavailable", message: "YouTube search did not answer." } });
   });
   // Direct image editing/generation for Nous Cloud boxes (plan clipboard:GtELBRIS29fa): checked against the box's active key, forwarded to Gateway /images/v1/generate.
   if (gateway) app.post(NOUS_CLOUD_IMAGES_PATH, { ...options.routeOptions, bodyLimit: 48 * 1024 * 1024 }, async (request, reply) => {

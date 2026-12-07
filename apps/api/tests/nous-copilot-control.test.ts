@@ -75,6 +75,15 @@ describe("space_copilot_control", () => {
       .toEqual({ status: "COMPLETED", detail: "Pane session is already active." });
     expect(await startPaneCli({ invoke: stale.invoke, store: stale.store, start: stale.start, hostRunning: async () => false }, "user:operator", pane("VIDEO")))
       .toEqual({ sessionId: "cli_session:started" });
+    // 4/12 06:56Z Dana: a restart (force) replaces a live CLI through the session route's forceRestart, then starts it.
+    const forced = withStart(session(), true);
+    expect(await startPaneCli({ invoke: forced.invoke, store: forced.store, start: forced.start, hostRunning: async () => true }, "user:operator", pane("VIDEO"), true))
+      .toEqual({ sessionId: "cli_session:started" });
+    expect(forced.invoke).toHaveBeenCalledWith("user:operator", "POST", "/api/panes/pane%3Abob00001/cli/session", expect.objectContaining({ forceRestart: true }));
+    // Nothing running: force starts it plainly, no forceRestart.
+    const idle = withStart(null, false);
+    await startPaneCli({ invoke: idle.invoke, store: idle.store, start: idle.start, hostRunning: async () => false }, "user:operator", pane("VIDEO"), true);
+    expect(idle.invoke).toHaveBeenCalledWith("user:operator", "POST", "/api/panes/pane%3Abob00001/cli/session", { runtimeId: "cli:claude", includeTranscript: false });
   });
 
   it("stops only a running agent", async () => {
@@ -114,6 +123,16 @@ describe("space_copilot_control", () => {
       { view: { tab: "inbox" }, settings: { paused: true, devices: ["iphone-402x874"] } });
     expect(await f.control("user:operator", pane("APP_STUDIO"), "run_start")).toBe("Bob's run is RUNNING; its agent got the kickoff.");
     expect(f.invoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes/pane%3Abob00001/app-studio/run/start", {});
+  });
+
+  it("pauses and resumes the Engineer lead through its state and settings routes and refuses runs (plan Gi_zzOto4H1X S7)", async () => {
+    const settings = { paused: false, parallelLimit: 10, autoTriageSmall: true };
+    const invoke = vi.fn<CopilotInvoke>(async (_owner, method, url) => method === "GET" && url.endsWith("/engineer-copilot/state") ? { metadata: { version: 1, role: "LEAD", projectId: null, settings }, projects: [], events: [] } : {});
+    const control = createCopilotControl({ invoke, store: { getActivePaneCliSession: async () => session(), listPaneCliSessions: async () => [] } as never });
+    expect(await control("user:operator", pane("ENGINEER_COPILOT"), "pause")).toBe("Paused Bob.");
+    expect(invoke).toHaveBeenLastCalledWith("user:operator", "PUT", "/api/panes/pane%3Abob00001/engineer-copilot/settings", { paused: true, parallelLimit: 10, autoTriageSmall: true });
+    expect(await control("user:operator", pane("ENGINEER_COPILOT"), "resume")).toBe("Bob is already on.");
+    await expect(control("user:operator", pane("ENGINEER_COPILOT"), "run_start")).rejects.toThrow("space_copilot_brief");
   });
 
   it("refuses panes that are not copilots", async () => {

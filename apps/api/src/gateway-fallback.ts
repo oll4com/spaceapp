@@ -1,7 +1,7 @@
 /** One route on Space Gateway's chat completions: `/v1` is the Codex pool, `/pools/<provider>/v1` a key pool. */
-export type GatewayRoute = { path: string; model: string };
-/** What the first route with room answered (Groq's search adds `executed_tools`). */
-export type GatewayMessage = { content?: unknown; executed_tools?: unknown };
+export type GatewayRoute = { path: string; model: string; body?: Record<string, unknown> };
+/** What the first route with room answered (Groq's search adds `executed_tools`), with the model and usage its gateway answer reported. */
+export type GatewayMessage = { content?: unknown; executed_tools?: unknown; model?: unknown; usage?: unknown };
 
 /**
  * After Codex, the free pools Nous Live uses (plan clipboard:VypZ4sl7NR04 M6, 20/11). Claude's subscription answers 429 to every request that is not
@@ -25,18 +25,24 @@ export function createGatewayFallback(fetchImpl?: typeof fetch) {
     const routes = [...(input.codexModel ? [{ path: "/v1", model: input.codexModel }] : []), ...(input.pools ?? FREE_POOLS)]
       .filter((route) => route.path !== "/v1" || Date.now() >= codexRestsUntil);
     const refused: string[] = [];
+    // Cut at the token cap (stable 7 days to 6/12: 213 groq gpt-oss answers stopped at 3072, the card translator read half a JSON object): the next route is asked, the cut answer kept only if none answers.
+    let cut: GatewayMessage | undefined;
     for (const route of routes) {
       const isCodex = route.path === "/v1";
       const signal = AbortSignal.timeout(input.timeoutMs);
       const response = await (fetchImpl ?? fetch)(`${input.root}${route.path}/chat/completions`, {
         method: "POST", headers: input.headers, signal: input.signal ? AbortSignal.any([input.signal, signal]) : signal,
-        body: JSON.stringify({ model: route.model, ...(isCodex ? { store: false } : {}), ...input.body })
+        body: JSON.stringify({ model: route.model, ...(isCodex ? { store: false } : {}), ...input.body, ...route.body })
       }).catch((error: unknown) => { if (input.signal?.aborted) throw error; return null; });
-      const message = response?.ok ? ((await response.json().catch(() => null)) as { choices?: Array<{ message?: GatewayMessage }> } | null)?.choices?.[0]?.message : undefined;
-      if (message?.content) return message;
+      const payload = response?.ok ? (await response.json().catch(() => null)) as { model?: unknown; usage?: unknown; choices?: Array<{ message?: GatewayMessage; finish_reason?: string }> } | null : null;
+      const choice = payload?.choices?.[0];
+      const message = choice?.message && { ...choice.message, model: payload?.model ?? route.model, usage: payload?.usage };
+      if (message?.content && choice?.finish_reason !== "length") return message;
+      if (message?.content) { cut ??= message; refused.push(`${route.model} cut`); continue; }
       if (isCodex && response?.status === 429) codexRestsUntil = Date.now() + CODEX_REST_MS;
       refused.push(`${route.model} ${response ? (response.ok ? "empty" : response.status) : "unreachable"}`);
     }
+    if (cut) return cut;
     throw new Error(`Space Gateway found no route with room: ${refused.join(", ")}.`);
   };
 }

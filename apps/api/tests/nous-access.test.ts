@@ -188,6 +188,9 @@ describe("Nous files (space_files_list, space_files_read)", () => {
     expect(listed.result).toContain("artifact:mine0001 · report.txt");
     expect(listed.result).not.toContain("artifact:theirs01");
     expect((await nous.execute("space_files_read", { artifactId: "artifact:mine0001" }, ctx)).result).toContain("Artifact report text");
+    // 2026-12-03 REVIEW (4/12 05:15Z): an artifact id given as the path reads the artifact, not a workspace path.
+    expect((await nous.execute("space_files_read", { path: " artifact:mine0001 " }, ctx)).result).toContain("Artifact report text");
+    expect((await nous.execute("space_files_read", { path: "artifact:theirs01" }, ctx)).result).toContain("Newest: artifact:mine0001 (report.txt)");
     const theirs = await nous.execute("space_files_read", { artifactId: "artifact:theirs01" }, ctx);
     expect(theirs.ok).toBe(false);
     // Queue item 45c: an unknown artifact answers the owner's nearest ones.
@@ -251,7 +254,8 @@ describe("Nous Council and mail tools", () => {
     expect((await nous.execute("space_council_runs", {}, ctx)).result).toContain(`${run.id} · NEEDS_INPUT`);
     await nous.execute("space_council_clipboard_plan", { run: run.id }, ctx);
     expect(council.createClipboardPlan).toHaveBeenCalledWith(owner, run.id);
-    expect((await nous.execute("space_council_run", { run: "not-a-run" }, ctx)).ok).toBe(false);
+    // "x" stays invalid once filledArgs adds the council_run: prefix (a bare valid id is repaired, not refused).
+    expect((await nous.execute("space_council_run", { run: "x" }, ctx)).ok).toBe(false);
   });
 
   it("searches and reads mail read only, redacted, across every connected account", async () => {
@@ -259,12 +263,17 @@ describe("Nous Council and mail tools", () => {
       search: vi.fn(async () => ({ threads: [{ account: "op@example.com", threadId: "t1", messageId: "m1", from: { name: "GitHub", address: "noreply@github.com" }, subject: "Your code",
         snippet: "Code 123456", receivedAt: "2026-10-19T10:00:00.000Z", unread: true, starred: false, hasAttachment: false, messageCount: 1, labelIds: [] }], nextPageToken: null, errors: [] })),
       read: vi.fn(async () => ({ account: "op@example.com", threadId: "t1", subject: "Your code", messages: [{ from: { name: "GitHub", address: "noreply@github.com" },
-        to: [{ name: "", address: "op@example.com" }], receivedAt: "2026-10-19T10:00:00.000Z", text: "Your code is 123456. Authorization: Bearer secret.token.value" }] }))
+        to: [{ name: "", address: "op@example.com" }], receivedAt: "2026-10-19T10:00:00.000Z", text: "Your code is 123456. Authorization: Bearer secret.token.value" }] })),
+      inboxCounts: vi.fn(async () => [{ account: "op@example.com", threads: 104, error: null }, { account: "info@example.com", threads: null, error: "Gmail rate limit reached" }])
     };
     const nous = tools({ mail: mail as unknown as NousToolDeps["mail"] });
     const found = await nous.execute("space_mail_search", { q: "from:github newer_than:1d" }, ctx);
     expect(mail.search).toHaveBeenCalledWith(owner, { account: "all", q: "from:github newer_than:1d", labelId: "ALL", max: 25 });
     expect(found.result).toContain("op@example.com · t1");
+    expect(found.result).not.toContain("INBOX threads now");
+    // 5/12 nous_msg:ef603fae: the inbox listing starts with Gmail's own count per account, whatever the page size.
+    const inbox = await nous.execute("space_mail_search", {}, ctx);
+    expect(inbox.result.split("\n")[0]).toBe("INBOX threads now (Gmail's count, every page): op@example.com 104, info@example.com ? (Gmail rate limit reached) = 104 in all.");
     // Daily Nous errors 14/11 (20:39 crew@spaceapp.dev): an address that is no account of the pane is searched as mail to it in every account.
     mail.search.mockRejectedValueOnce(new Error("crew@example.dev is not a mail account of this pane."));
     const forwarded = await nous.execute("space_mail_search", { account: "crew@example.dev", q: "stripe" }, ctx);
@@ -342,6 +351,11 @@ describe("Nous Council and mail tools", () => {
     expect(await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t9", attachment: "nope" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NO_ATTACHMENT" } });
     expect(mail.read).toHaveBeenCalledTimes(1);
     expect(mail.attachmentText).toHaveBeenCalledTimes(2);
+    // Daily Nous errors 4/12 14:13Z: Gmail's rate limit on an attachment read is a wait with its retry time, never a failure or a 10-minute hold.
+    mail.attachmentText.mockRejectedValueOnce(new Error("op@example.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded); try again in a minute."));
+    expect(await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t9", attachment: "statement.pdf" }, ctx)).toMatchObject({ ok: true, display: "Gmail's rate limit on op@example.com" });
+    expect((await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t9", attachment: "statement.pdf" }, ctx)).result).toContain("do not retry before then");
+    expect(mail.attachmentText).toHaveBeenCalledTimes(3);
   });
 
   it("31/10 REVIEW: reads a thread where it is (another account, an alias's receiving account), retries a stale attachment id once and holds a repeat", async () => {

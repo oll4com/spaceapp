@@ -4,7 +4,9 @@ import { InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, t
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
 import { createStandingOrders, type StandingOrdersDeps } from "../src/nous/standing-orders.js";
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
-import { createUnansweredWaits, WAIT_RELIST_MS } from "../src/nous/unanswered-waits.js";
+import { createUnansweredWaits, raisedWaitEnded, WAIT_RELIST_MS } from "../src/nous/unanswered-waits.js";
+import { handsKind } from "../src/nous/hands-only.js";
+const needsHands = (text: string) => Boolean(handsKind(text));
 
 const MIN = 60_000;
 const owner = "user:operator";
@@ -14,6 +16,7 @@ const T0 = Date.parse(BLOCKED_AT);
 const room = { id: "room:dino0001", name: "Dino", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null, order: 1 } as unknown as Room;
 const emma = { id: "pane:JiZWj8446EBw", roomId: room.id, paneName: "Emma", title: "Security Copilot", mode: "SECURITY_COPILOT", terminalRuntimeId: "cli:claude", isClosed: false } as unknown as Pane;
 const summary = "public-host nc-cells χωρίς διαδρομή inventory: guest agent δεν τρέχει, SSH κλειδί μας απορρίπτεται";
+const handsAsk = "Type the 6-digit SMS code Vodafone sent to your phone into this pane";
 const blocked = { id: "report:1", roomId: room.id, paneId: emma.id, at: BLOCKED_AT, source: "AGENT", status: "BLOCKED", summary } as unknown as PaneReport;
 const input = (extra: Partial<BoardPaneInput> = {}): BoardPaneInput => ({ room, pane: emma, state: "idle", model: null, report: blocked, plan: null, check: null,
   notifications: [], decisions: [], copilotItems: [], waitingWork: 0, ...extra });
@@ -36,6 +39,39 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
     expect(await fresh.due(owner, [input()], T0 + 36 * MIN)).toHaveLength(1);
   });
 
+  it("operator 4/12: an hour after Nous was told with nothing moved, Space raises the operator's Needs you card once and tells Nous", async () => {
+    const raise = vi.fn(async () => ({}));
+    const gate = createUnansweredWaits({ lastWorkReport: async () => blocked, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise });
+    const first = await gate.due(owner, [input()], T0 + 35 * MIN);
+    gate.listed(first, T0 + 35 * MIN);
+    expect(raise).not.toHaveBeenCalled();
+    // A blocked report without a question stays Nous's.
+    expect((await gate.due(owner, [input()], T0 + 35 * MIN + WAIT_RELIST_MS))[0]!.line).not.toContain("Space raised");
+    // Operator 5/12: a decision Nous can take (no hands of the operator's) stays Nous's however long it waits.
+    const nousDecision = { ...blocked, id: "report:4", status: "NEEDS_DECISION" } as unknown as PaneReport;
+    const nous = createUnansweredWaits({ lastWorkReport: async () => nousDecision, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise });
+    expect((await nous.due(owner, [input({ report: nousDecision })], T0 + 200 * MIN))[0]!.line).not.toContain("Space raised");
+    expect(raise).not.toHaveBeenCalled();
+    const decision = { ...blocked, id: "report:3", status: "NEEDS_DECISION", summary: handsAsk } as unknown as PaneReport;
+    const ask = createUnansweredWaits({ lastWorkReport: async () => decision, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise });
+    ask.listed(await ask.due(owner, [input({ report: decision })], T0 + 35 * MIN), T0 + 35 * MIN);
+    const items = await ask.due(owner, [input({ report: decision })], T0 + 35 * MIN + WAIT_RELIST_MS);
+    expect(raise).toHaveBeenCalledOnce();
+    expect(raise).toHaveBeenCalledWith(expect.objectContaining({ source: "AGENT", kind: "NEEDS_YOU", paneId: emma.id, dedupeKey: `agent:needs-you:${emma.id}`,
+      payload: expect.objectContaining({ releasedFromNous: true, ask: { question: handsAsk, answer: { kind: "PANE" } } }) }));
+    expect(items[0]!.line).toContain("Space raised the operator's Needs you card");
+    expect(await ask.due(owner, [input({ report: decision })], T0 + 35 * MIN + 3 * WAIT_RELIST_MS)).toHaveLength(1);
+    expect(raise).toHaveBeenCalledOnce();
+    // Stable restarts on every promote and forgets the listing: an ask 90+ min old is raised at the first tick, once.
+    const restarted = createUnansweredWaits({ lastWorkReport: async () => decision, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise });
+    expect((await restarted.due(owner, [input({ report: decision })], T0 + 200 * MIN))[0]!.line).toContain("Space raised");
+    expect(await restarted.due(owner, [input({ report: decision })], T0 + 215 * MIN)).toEqual([]);
+    expect(raise).toHaveBeenCalledTimes(2);
+    // A card the operator already had for this ask (its raise answers false) is not raised again; Nous still gets the ask.
+    const before = createUnansweredWaits({ lastWorkReport: async () => decision, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise: async () => false });
+    expect((await before.due(owner, [input({ report: decision })], T0 + 200 * MIN))[0]!.line).not.toContain("Space raised");
+  });
+
   it("reads a CLI pane's ask behind the turn end that follows it", async () => {
     const turnEnd = { ...blocked, id: "report:2", at: "2026-11-29T19:07:30.000Z", source: "AUTO", status: "TURN_END" } as unknown as PaneReport;
     expect(await waits().due(owner, [input({ report: turnEnd })], T0 + 31 * MIN)).toHaveLength(1);
@@ -55,12 +91,16 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
   it("leaves a pane that was prompted, is working, has its wait recorded, or holds the operator's card", async () => {
     const at = T0 + 40 * MIN;
     expect(await waits(T0 + 5 * MIN).due(owner, [input()], at)).toEqual([]);
+    // Operator 4/12 (Bruno/Iris): a prompt that brought no newer report in 90 min never moved the pane.
+    expect(await waits(T0 + 5 * MIN).due(owner, [input()], T0 + 96 * MIN)).toHaveLength(1);
     expect(await waits().due(owner, [input({ state: "working" })], at)).toEqual([]);
     const check = (next: number | null): NousPaneCheck => ({ paneId: emma.id, roomId: room.id, checkedAt: new Date(T0 + 10 * MIN).toISOString(), verdict: "WAITING_OPERATOR", note: null,
       nextCheckAt: next === null ? null : new Date(next).toISOString() });
     // Operator 3/12: WAITING_OPERATOR with no card behind it holds nothing (the card check above is what holds); another wait still does.
     expect(await waits().due(owner, [input({ check: check(at + 30 * MIN) })], at)).toHaveLength(1);
     expect(await waits().due(owner, [input({ check: { ...check(at + 30 * MIN), verdict: "WAITING_DATE" } })], at)).toEqual([]);
+    // Operator 4/12 (Dino/Iris): a KEEP_OPEN look never hides the operator's ask either.
+    expect(await waits().due(owner, [input({ check: { ...check(null), verdict: "KEEP_OPEN" } })], at)).toHaveLength(1);
     // Its look came due and nothing moved: listed again.
     expect(await waits().due(owner, [input({ check: check(at - MIN) })], at)).toHaveLength(1);
     expect(await waits().due(owner, [input({ notifications: [{ id: "notification:1", source: "SECURITY_COPILOT" } as SpaceNotification] })], at)).toEqual([]);
@@ -93,5 +133,18 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
     expect(options?.items).toEqual([expect.objectContaining({ kind: "WAIT", pane: emma.id })]);
     await orders.tick();
     expect(standing).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("operator 4/12: a Space-raised ask that ended without the operator's answer settles its pane (Bruno/Iris stayed open)", () => {
+  const card = { roomId: "room:a", paneId: "pane:a", payload: { spaceRaisedWait: "2026-12-02T12:57:25.792Z" } };
+  it("writes DONE while the ask, or a heartbeat after it, is the pane's newest word", async () => {
+    const reports = async () => [{ at: "2026-12-03T10:00:00.000Z", status: "HEARTBEAT" }, { at: card.payload.spaceRaisedWait, status: "TURN_END" }];
+    expect(await raisedWaitEnded(card, "resolved by Nous", reports, "2026-12-04T07:08:00.000Z"))
+      .toEqual(expect.objectContaining({ paneId: "pane:a", source: "AUTO", status: "DONE", at: "2026-12-04T07:08:00.000Z" }));
+  });
+  it("leaves a pane that reported since, and a card Space did not raise", async () => {
+    expect(await raisedWaitEnded(card, "x", async () => [{ at: "2026-12-03T10:00:00.000Z", status: "FAILED" }])).toBeNull();
+    expect(await raisedWaitEnded({ ...card, payload: {} }, "x", async () => [])).toBeNull();
   });
 });

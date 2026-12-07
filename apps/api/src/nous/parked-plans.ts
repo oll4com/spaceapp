@@ -1,4 +1,5 @@
 import { planIsParked, type ClipboardItem, type NousDecision, type PlanParked, type PlanResumeCondition, type PlanWaitsOn, type UpdatePlanProgressRequest } from "@space/contracts";
+import { durationText } from "./digest.js";
 
 /**
  * Parked plans resume by themselves (operator 13/11 nous_msg:4080b166, plan clipboard:7S_jA46vDkU9): every 10 minutes Space checks each
@@ -18,6 +19,36 @@ export interface ParkedPlansDeps {
   decision(owner: string, id: string): Promise<Pick<NousDecision, "status"> | null>;
   notice(owner: string, key: string, line: string): Promise<void>;
   now?: () => number;
+}
+
+/** How often a parked plan's open THIRD_PARTY condition comes back to Nous to check for their answer. */
+export const THIRD_PARTY_CHECK_MS = 24 * 3_600_000;
+
+/** From day 2 (the first day the Score charges) a parked plan none of whose open conditions is Nous's to do or check is ordered once to move or be dropped (W50 audit: 32 plans, -462). */
+export const PARKED_MOVE_MS = 24 * 3_600_000;
+
+/**
+ * The standing orders' hold-A line for a parked plan (nous_msg:4080b166): its open NOUS/AGENT conditions once per stalled window, else its open
+ * THIRD_PARTY ones once a day (4/12 step log: car.gr listings, Lemon.io and offers sat 8-10 days never checked, Parked plans -344), else (only
+ * OPERATOR, DATE, PLAN, TICKET... left) once from day 2: move it or ask the operator to drop it. Null when none is due.
+ */
+export function parkedNudge(plan: ClipboardItem & { parked: PlanParked }, at: number, stalledMs: number, lastAt: number): { plan: ClipboardItem; line: string } | null {
+  const open = (who?: string[]) => plan.parked.conditions.filter((entry) => entry.state === "OPEN" && (!who || who.includes(entry.who)));
+  const mine = open(["NOUS", "AGENT"]);
+  const theirs = mine.length ? [] : open(["THIRD_PARTY"]);
+  const own = mine.length ? mine : theirs.length ? theirs : open();
+  const moved = parkedSince(plan);
+  // shortcut: "once" is once per parked-store entry (pruned after 72 h), so an unmoved plan is ordered again every ~3 days; fine while it keeps costing.
+  const due = mine.length || theirs.length ? at - moved >= (mine.length ? stalledMs : THIRD_PARTY_CHECK_MS) && at - lastAt >= (mine.length ? stalledMs : THIRD_PARTY_CHECK_MS)
+    : at - moved >= PARKED_MOVE_MS && lastAt < moved + PARKED_MOVE_MS;
+  if (!own.length || !due) return null;
+  return { plan, line: `Parked plan [${plan.id}] "${(plan.title ?? plan.text.slice(0, 80)).replace(/\s+/g, " ")}" ${plan.isCompleted ? "closed" : "open"} at ${plan.progressPercentage}%, unmoved ${durationText(at - moved)} · `
+    + `${own.map((entry) => `${entry.id} ${entry.who}: ${entry.what.replace(/\s+/g, " ")}`).join("; ")}: `
+    + (mine.length ? "do it now (a pane for an AGENT one), or record it met with its evidence "
+      : theirs.length ? "check for their answer now (mail, their site) and follow up once if none came; it came: record it met with its evidence "
+      : "it costs Score each day it sits (-2 x days²): move it now, once: meet a condition and record it with its evidence "
+        + "(space_plan_update condition {id, met: true, evidence}), or reopen it with a step a pane can run now; nothing can move it: ask the operator once (space_ask_operator) whether to drop it.")
+    + (mine.length || theirs.length ? "(space_plan_update condition {id, met: true, evidence}); no longer wanted: re-park it with the real conditions or drop its steps." : "") };
 }
 
 const WAIT_WHO: Record<PlanWaitsOn["kind"], PlanResumeCondition["who"]> = { OPERATOR: "OPERATOR", DATE: "DATE", PROMOTE: "PROMOTE", THIRD_PARTY: "THIRD_PARTY", PLAN: "PLAN", NOUS: "NOUS", SERVER: "NOUS" };
@@ -69,7 +100,9 @@ export function createParkedPlans(deps: ParkedPlansDeps) {
       return await deps.ticketStatus(check.ticket).catch(() => null) === "DEPLOYED" ? `${check.ticket} deployed to dev` : null;
     }
     if (check.kind === "DECISION") {
-      const decision = await deps.decision(owner, check.id).catch(() => null);
+      // A bare id (74bb860c… without the prefix) was never found, so NdUqdzgGp_BR sat parked 11 days on an answered decision (W50).
+      const id = check.id.startsWith("nous_decision:") ? check.id : `nous_decision:${check.id}`;
+      const decision = await deps.decision(owner, id).catch(() => null);
       return decision && decision.status !== "OPEN" ? `${check.id} ${decision.status.toLowerCase()}` : null;
     }
     return null;

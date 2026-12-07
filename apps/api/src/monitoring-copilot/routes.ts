@@ -22,11 +22,11 @@ export interface MonitoringCopilotRouteDependencies {
 const paneIdSchema = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/);
 
 /** Proof, automation and agent broker sessions never approve a held change on a host or let the copilot fix on its own: a person only. */
-export function assertMonitoringPerson(request: FastifyRequest): void {
+export function assertMonitoringPerson(request: FastifyRequest, refusal = "Only the operator, signed in to Space, approves a change on a host or turns on Fix on its own."): void {
   const user = request.user;
   const principal = request.sessionPrincipal ?? user?.id ?? "";
   if (!user || user.proofScope || user.automationScope || user.brokerScope || principal.startsWith("user:operator-proof") || principal.startsWith("user:proof")) {
-    throw Object.assign(new Error("Only the operator, signed in to Space, approves a change on a host or turns on Fix on its own."), { statusCode: 403 });
+    throw Object.assign(new Error(refusal), { statusCode: 403 });
   }
 }
 // Not strict: the item routes carry their id next to the pane id.

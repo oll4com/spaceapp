@@ -57,6 +57,7 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     const answer = await lookAtUrl(async () => { throw missing; }, "https://example.invalid", 1_000_000);
     expect(answer).toMatchObject({ ok: false, display: "No page looks here" });
     expect(answer.result).toContain("artifactId");
+    expect(answer.result).toContain("space_send_to_pane an agent pane to open https://example.invalid");
     expect(UI_PROOF_HINT).toMatch(/browser pane that did the work, or the screenshot it took \(artifactId\)/);
   });
 });

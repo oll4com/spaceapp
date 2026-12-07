@@ -1,5 +1,5 @@
 import { t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata, type TaskSchedule } from "@space/contracts";
-import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
+import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import { type PlanExecutionEvent } from "./plan-execution-repository.js";
 import { managedPlanProjection } from "./plan-execution-projection.js";
 import { InMemoryPlanExecutionRepository, type PlanExecutionRepository } from "./plan-execution-repository.js";
@@ -32,6 +32,7 @@ import {
   checkPlanDependencies,
   PLAN_MAP_KEYS,
   keepParkedClock,
+  clampOpenPlanProgress,
   closeOpenPlanSteps,
   planIsParked,
   cliMaintenanceAuthHandoffSchema,
@@ -832,6 +833,23 @@ export interface OwnerCredentials {
   envPasswordSha256?: string | null;
 }
 
+/** An extra phone slot of the owner (Nous Cloud second phone): its id goes into the session, its secret is stored as sha256 hex. */
+export interface OwnerDeviceCredential {
+  slot: number;
+  id: string;
+  secretSha256: string;
+}
+
+/** A personal API token (Settings > Account > API tokens); only the SHA-256 of the token is stored. */
+export interface UserApiToken {
+  id: string;
+  name: string;
+  scopes: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+}
+
 /** A new invite; only the SHA-256 of its one-time token is kept. */
 export interface CreateUserInviteRecord {
   tokenSha256: string;
@@ -966,6 +984,12 @@ export interface SpaceStore {
     limit?: number
   ): MaybePromise<SetupConnectionCheckEvent[]>;
   getOwnerCredentials(): MaybePromise<OwnerCredentials | null>;
+  listOwnerDeviceCredentials?(): MaybePromise<OwnerDeviceCredential[]>;
+  createUserApiToken?(input: Omit<UserApiToken, "createdAt" | "lastUsedAt"> & { userId: string; tokenSha256: string }): MaybePromise<UserApiToken>;
+  listUserApiTokens?(userId: string): MaybePromise<UserApiToken[]>;
+  deleteUserApiToken?(userId: string, id: string): MaybePromise<boolean>;
+  /** The unexpired token with this hash and its owner; marks it used (at most once a minute). */
+  useUserApiToken?(tokenSha256: string): MaybePromise<{ token: UserApiToken; user: AuthUser } | null>;
   updateOwnerPassword(passwordHash: string): MaybePromise<AuthUser>;
   /** Makes userId the owner (if no one else is) with this password; false when another owner or a pending setup holds the row. */
   adoptOwnerPassword(userId: string, passwordHash: string, envPasswordSha256: string): MaybePromise<boolean>;
@@ -1133,6 +1157,7 @@ export interface SpaceStore {
   updateVideoMetadata(paneId: string, metadata: VideoPaneMetadata): MaybePromise<Pane>;
   updateSecurityCopilotMetadata(paneId: string, metadata: SecurityCopilotPaneMetadata): MaybePromise<Pane>;
   updateMonitoringCopilotMetadata(paneId: string, metadata: MonitoringCopilotPaneMetadata): MaybePromise<Pane>;
+  updateEngineerCopilotMetadata(paneId: string, metadata: EngineerCopilotPaneMetadata): MaybePromise<Pane>;
   listPanes(roomId: string, includeClosed?: boolean): MaybePromise<Pane[]>;
   createPane(input: CreatePaneInput, traceId?: string): MaybePromise<Pane>;
   createPanes(inputs: CreatePaneInput[], traceId?: string, claim?: PaneBatchClaim): MaybePromise<Pane[]>;
@@ -3273,6 +3298,39 @@ export class InMemorySpaceStore implements SpaceStore {
     return user && passwordHash ? { user, passwordHash, ...(envPasswordSha256 ? { envPasswordSha256 } : {}) } : null;
   }
 
+  /** Tests put rows here; on a box the provisioner writes them. */
+  ownerDeviceCredentials: OwnerDeviceCredential[] = [];
+
+  listOwnerDeviceCredentials(): OwnerDeviceCredential[] {
+    return [...this.ownerDeviceCredentials];
+  }
+
+  readonly userApiTokens = new Map<string, UserApiToken & { userId: string; tokenSha256: string }>();
+
+  createUserApiToken(input: Omit<UserApiToken, "createdAt" | "lastUsedAt"> & { userId: string; tokenSha256: string }): UserApiToken {
+    const row = { ...input, createdAt: nowIso(), lastUsedAt: null };
+    this.userApiTokens.set(row.id, row);
+    return { id: row.id, name: row.name, scopes: row.scopes, createdAt: row.createdAt, expiresAt: row.expiresAt, lastUsedAt: null };
+  }
+
+  listUserApiTokens(userId: string): UserApiToken[] {
+    return [...this.userApiTokens.values()].filter((row) => row.userId === userId)
+      .map(({ userId: _userId, tokenSha256: _hash, ...token }) => token).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  deleteUserApiToken(userId: string, id: string): boolean {
+    return this.userApiTokens.get(id)?.userId === userId && this.userApiTokens.delete(id);
+  }
+
+  useUserApiToken(tokenSha256: string): { token: UserApiToken; user: AuthUser } | null {
+    const row = [...this.userApiTokens.values()].find((entry) => entry.tokenSha256 === tokenSha256);
+    const user = row && Date.parse(row.expiresAt) > Date.now() ? this.users.get(row.userId) : undefined;
+    if (!row || !user) return null;
+    row.lastUsedAt = nowIso();
+    const { userId: _userId, tokenSha256: _hash, ...token } = row;
+    return { token, user: { id: user.id, email: user.email, role: user.role } };
+  }
+
   private hasUserWithEmail(email: string): boolean {
     return [...this.users.values()].some((user) => user.email.toLowerCase() === email.toLowerCase());
   }
@@ -3747,6 +3805,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
     // A step reopened on a plan already closed stays open; only closing the plan (now, or explicitly) closes its steps.
     if (isCompleted && (!record.item.isCompleted || input.executionStatus === "COMPLETED" || input.progressPercentage === 100) && !planIsParked(map)) steps = closeOpenPlanSteps(steps);
+    const persistedPercentage = clampOpenPlanProgress(finalPercentage, steps);
     const activeAgent = input.activeAgent !== undefined ? input.activeAgent : record.item.activeAgent;
     if (input.text !== undefined) {
       const contentHash = createHash("sha256").update(input.text).digest("hex");
@@ -3764,7 +3823,7 @@ export class InMemorySpaceStore implements SpaceStore {
     record.item = {
       ...record.item,
       executionStatus,
-      progressPercentage: finalPercentage,
+      progressPercentage: persistedPercentage,
       activeAgent,
       steps,
       isCompleted,
@@ -5358,6 +5417,16 @@ export class InMemorySpaceStore implements SpaceStore {
     return structuredClone(updated);
   }
 
+  updateEngineerCopilotMetadata(paneId: string, metadata: EngineerCopilotPaneMetadata): Pane {
+    const current = this.getPane(paneId);
+    const parsed = engineerCopilotPaneMetadataSchema.parse(metadata);
+    // The lead's settings live on the ENGINEER_COPILOT pane; a worker is a TERMINAL pane that names its project.
+    if (current.isClosed || current.mode !== (parsed.role === "LEAD" ? "ENGINEER_COPILOT" : "TERMINAL")) throw new SpaceConflictError("An open Engineer Copilot pane (lead) or terminal pane (worker) is required.");
+    const updated = { ...current, engineerCopilotMetadata: structuredClone(parsed), updatedAt: nowIso() };
+    this.panes.set(paneId, updated);
+    return structuredClone(updated);
+  }
+
   updatePane(paneId: string, input: UpdatePaneInput, traceId = makeSpaceId("trace")): Pane {
     const current = this.panes.get(paneId);
     if (!current) {
@@ -5400,7 +5469,7 @@ export class InMemorySpaceStore implements SpaceStore {
       modelId: input.modelId === undefined ? current.modelId : input.modelId,
       // A Codex light pane keeps its runtime while it stays CHAT; an update never makes a pane light.
       terminalRuntimeId: (input.mode ?? current.mode) === "CHAT" && isLightCodexPane(current) ? current.terminalRuntimeId :
-        ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"].includes(input.mode ?? current.mode)
+        ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"].includes(input.mode ?? current.mode)
           ? input.terminalRuntimeId === undefined
             ? current.terminalRuntimeId
             : input.terminalRuntimeId
@@ -6698,8 +6767,8 @@ export class InMemorySpaceStore implements SpaceStore {
     if (!pane || pane.roomId !== parsed.roomId) {
       throw new SpaceNotFoundError(`Pane ${parsed.paneId} was not found.`);
     }
-    if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT") {
-      throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT or MONITORING_COPILOT panes.`);
+    if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT" && pane.mode !== "ENGINEER_COPILOT") {
+      throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT, MONITORING_COPILOT or ENGINEER_COPILOT panes.`);
     }
     if (pane.isClosed) {
       throw new SpaceConflictError(`Pane ${pane.id} is closed.`);

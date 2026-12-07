@@ -7,6 +7,7 @@ import { cliVideoPathPrefix } from "./video/agent-routes.js";
 import { cliAppStudioPathPrefix } from "./app-studio/agent-routes.js";
 import { cliSecurityCopilotPathPrefix } from "./security-copilot/agent-routes.js";
 import { cliMonitoringCopilotPathPrefix } from "./monitoring-copilot/agent-routes.js";
+import { cliEngineerCopilotPathPrefix } from "./engineer-copilot/agent-routes.js";
 import { cliMailCampaignsPathPrefix } from "./mail-campaigns/routes.js";
 import { cliTaskItemsPathPrefix } from "./task-agent-routes.js";
 import { cliNousPathPrefix } from "./nous/mcp.js";
@@ -32,7 +33,7 @@ const cliBrowserBridgePaths = new Set([
   "/api/cli/browser/cdp/challenge"
 ]);
 // Nous's MCP route checks its own turn token (nous/mcp.ts).
-const cliBridgePathPrefixes = [cliJobApplyPathPrefix, cliMailCopilotPathPrefix, cliMarketingCopilotPathPrefix, cliFreelanceCopilotPathPrefix, cliDesignPathPrefix, cliVideoPathPrefix, cliAppStudioPathPrefix, cliSecurityCopilotPathPrefix, cliMonitoringCopilotPathPrefix, cliMailCampaignsPathPrefix, cliTaskItemsPathPrefix, cliNousPathPrefix, cliVaultPathPrefix, cliProgressPath, cliTestResourcePath, queueOperatorGrantPath];
+const cliBridgePathPrefixes = [cliJobApplyPathPrefix, cliMailCopilotPathPrefix, cliMarketingCopilotPathPrefix, cliFreelanceCopilotPathPrefix, cliDesignPathPrefix, cliVideoPathPrefix, cliAppStudioPathPrefix, cliSecurityCopilotPathPrefix, cliMonitoringCopilotPathPrefix, cliEngineerCopilotPathPrefix, cliMailCampaignsPathPrefix, cliTaskItemsPathPrefix, cliNousPathPrefix, cliVaultPathPrefix, cliProgressPath, cliTestResourcePath, queueOperatorGrantPath];
 
 /** Whether the matched route path is a CLI bridge route (decide on the router's matched path, never the raw URL). */
 export function isCliBridgeRoutePath(routePath: string): boolean {

@@ -48,7 +48,6 @@ projects/
 *.log
 .DS_Store
 .cache/
-.autohand/
 .config/
 .local/
 run-spaceapp-*.tgz

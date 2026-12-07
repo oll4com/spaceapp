@@ -739,7 +739,7 @@ describe("Space control",()=>{
   expect(entry(prompted!.id)).toMatchObject({ hasUserInput: true, isUnused: false });
   expect(entry(fresh!.id)).toMatchObject({ hasUserInput: false, isUnused: true });
  });
- it("pane start starts a rail-tab CLI pane's CLI through startRailCli; restart and non-CLI panes stay as they were (Felix/Jack gap 4)", async () => {
+ it("pane start starts a rail-tab CLI pane's CLI through startRailCli; restart restarts it; non-CLI panes stay as they were (Felix/Jack gap 4)", async () => {
   const c = fixture();
   const startRailCli = vi.fn(async () => ({ sessionId: "cli_session:rail" }));
   const service = createSpaceControl({ ...c.options, startRailCli });
@@ -749,11 +749,24 @@ describe("Space control",()=>{
    actions: [{ kind: "pane", operation, target: { paneIds: [paneId] } }] }));
   const started = await run("start", studio.id, "rail-start");
   expect(started.results[0]).toMatchObject({ status: "COMPLETED", evidence: { result: { sessionId: "cli_session:rail" } } });
-  expect(startRailCli).toHaveBeenCalledWith(actor, expect.objectContaining({ id: studio.id }), expect.any(String));
-  await run("restart", studio.id, "rail-restart");
+  expect(startRailCli).toHaveBeenCalledWith(actor, expect.objectContaining({ id: studio.id }), expect.any(String), false);
+  // 4/12 (Dino/Zoe, Bob): restart stops the CLI and starts it again, never "COMPLETED" with only Chrome relaunched.
+  const restarted = await run("restart", studio.id, "rail-restart");
+  expect(c.controller.interrupt).toHaveBeenCalledWith(expect.objectContaining({ id: studio.id }), expect.any(String));
+  // 4/12 06:56Z Dana: the restart forces out a CLI that is still running.
+  expect(startRailCli).toHaveBeenLastCalledWith(actor, expect.objectContaining({ id: studio.id }), expect.any(String), true);
+  expect(restarted.results[0]).toMatchObject({ status: "COMPLETED", evidence: { result: { sessionId: "cli_session:rail" } } });
   await run("start", browser.id, "browser-start");
-  expect(startRailCli).toHaveBeenCalledTimes(1);
+  expect(startRailCli).toHaveBeenCalledTimes(2);
   expect(c.controller.start).not.toHaveBeenCalled();
+  // A CLI that even a forced restart did not replace is no restart: UNKNOWN, named so Nous refuses with the way out (nous/pane-restart.ts).
+  startRailCli.mockResolvedValueOnce({ status: "COMPLETED", detail: "Pane session is already active." } as never);
+  expect((await run("restart", studio.id, "rail-restart-stuck")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/^The CLI did not restart even when forced: it still runs/) });
+  startRailCli.mockRejectedValueOnce(new Error("Cancel or complete CLI login before starting a normal CLI session in this pane."));
+  expect((await run("restart", studio.id, "rail-restart-throws")).results[0]).toMatchObject({ status: "UNKNOWN", detail: expect.stringMatching(/even when forced: Cancel or complete CLI login/) });
+  // A plain start that fails still fails as before.
+  startRailCli.mockRejectedValueOnce(new Error("start broke"));
+  expect((await run("start", studio.id, "rail-start-throws")).results[0]).toMatchObject({ status: "FAILED" });
  });
  it("inspect STATE reports the CLI session of rail-tab CLI panes like a terminal's (Felix/Iris 2026-10-23)", async () => {
   const c = fixture();

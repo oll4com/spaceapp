@@ -232,7 +232,14 @@ describe("helpers", () => {
     const invalid = await answering("not json")(input).catch((error: unknown) => error);
     expect(invalid).toBeInstanceOf(ProactiveDecisionError);
     expect(invalid).toMatchObject({ message: "The model returned an invalid decision.", usage: { totalTokens: 14 } });
-    expect(await answering("{\"items\":[]}", 503)(input).catch((error: unknown) => error)).toMatchObject({ message: "The model gateway answered 503.", usage: null });
+    expect(await answering("{\"items\":[]}", 503)(input).catch((error: unknown) => error)).toMatchObject({ message: expect.stringMatching(/^Space Gateway found no route with room: gpt-test 503, /), usage: null });
+    // A spent Codex week (429) falls through to the free pools, and the pool's model and usage are what gets recorded.
+    const routes: string[] = [];
+    const spent = createProactiveDecider({ baseUrl: "http://gateway.test/v1", apiKey: async () => "k", model: "gpt-test",
+      fetch: (async (url: string) => { routes.push(url); return url.endsWith("/v1/chat/completions") && !url.includes("/pools/") ? new Response("{}", { status: 429 })
+        : new Response(JSON.stringify({ model: "gemini-x", usage, choices: [{ message: { content: "{\"items\":[{\"index\":0,\"text\":\"Pay the bill\"}]}" } }] })); }) as never });
+    expect(await spent(input)).toEqual({ items: [{ index: 0, text: "Pay the bill" }], usage: expect.objectContaining({ model: "gemini-x", totalTokens: 14 }) });
+    expect(routes).toEqual(["http://gateway.test/v1/chat/completions", "http://gateway.test/pools/gemini/v1/chat/completions"]);
     await expect(createProactiveDecider({ baseUrl: null, apiKey: async () => null, model: "m" })({ dotName: "Orbit", language: null, style: null,
       userSample: null, now: now.toISOString(), timeZone: "UTC", candidates: [] })).rejects.toThrow(/not configured/);
   });

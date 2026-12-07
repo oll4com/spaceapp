@@ -273,6 +273,9 @@ describe('verified account browser profiles', () => {
       const sent = f.commands.filter(c => c.sessionId === 'cdp-popup-mail').map(c => c.method);
       expect(sent.indexOf('Fetch.enable')).toBeGreaterThanOrEqual(0);
       expect(sent.indexOf('Fetch.enable')).toBeLessThan(sent.indexOf('Runtime.runIfWaitingForDebugger'));
+      // ID.me 4/12: Chrome's passkey dialog shows in no frame yet takes every click, so every page runs with it off.
+      expect(f.commands.find(c => c.sessionId === 'cdp-popup-mail' && c.method === 'WebAuthn.enable')?.params).toEqual({ enableUI: false });
+      expect(sent.indexOf('WebAuthn.enable')).toBeLessThan(sent.indexOf('Runtime.runIfWaitingForDebugger'));
     } finally { await f.cleanup(); }
   });
   it('uses distinct writers for different verified accounts', async () => {

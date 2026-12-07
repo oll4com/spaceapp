@@ -215,13 +215,53 @@ describe("NeedsYouCard", () => {
       expect(screen.getByRole("article").dataset.needsYouPlace).toBe("PANE");
       expect(screen.getByText("Sign in to google.com")).toBeTruthy();
       expect(screen.queryByText(/Pick the job account/)).toBeNull();
-      expect(closedButtons()).toEqual(["Details", "Go to the page", "1 more answer"]);
+      // Operator 7/12: a page card's Teleport waits under "more answers" right after Go.
+      expect(closedButtons()).toEqual(["Details", "Go to the page", "2 more answers"]);
       expect(seen).toEqual([]);
       fireEvent.click(screen.getByRole("button", { name: "Go to the page" }));
       expect(seen).toEqual([expect.objectContaining({ roomId: "room:work000001", paneId: "pane:iris0000001", immediate: true })]);
       fireEvent.click(screen.getByRole("button", { name: "Details" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Teleport/ }));
+      expect(seen.at(-1)).toEqual(expect.objectContaining({ roomId: "room:work000001", paneId: "pane:iris0000001", float: true }));
       fireEvent.click(screen.getByRole("button", { name: "More" }));
       expect(screen.getByText(/Pick the job account/)).toBeTruthy();
+    } finally {
+      window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
+    }
+  });
+
+  it("operator 7/12 (Google SMS card: «δεν με μεταφέρει σε pane»): a code card for a page keeps its code field and opens the page, there or floating", () => {
+    const seen: unknown[] = [];
+    const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
+    try {
+      render(<NeedsYouCard variant="row" open item={card({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", roomId: "room:work000001", paneId: "pane:iris0000001",
+        link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "tab:page-google" },
+        payload: { site: "accounts.google.com", codePane: "pane:cli00000001", ask: { question: "Enter the sign-in code on accounts.google.com (ntheogr@gmail.com)", code: true, answer: { kind: "PANE" } } } })} />);
+      expect(screen.getByRole("textbox", { name: "One-time code" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /^Teleport/ }));
+      expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", float: true })]);
+      expect(screen.getByRole("button", { name: /^Go to the page/ })).toBeTruthy();
+    } finally {
+      window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
+    }
+  });
+
+  it("operator 7/12: a Nous plan card that names its browser page goes to that page, and Teleport floats it, never the plan", () => {
+    const seen: unknown[] = [];
+    const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
+    try {
+      render(<NeedsYouCard variant="row" open item={card({ source: "NOUS", kind: "NEEDS_HANDS", title: "Tick the 4 boxes and press Create", roomId: "room:work000001", paneId: null,
+        link: { roomId: "room:work000001" }, dedupeKey: "nous:plan:clipboard:plan000001",
+        payload: { planId: "clipboard:plan000001", paneMode: "TERMINAL", browserPage: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "tab:page-issue" },
+          ask: { question: "Tick the 4 boxes and press Create", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } } } })} />);
+      expect(screen.queryByRole("button", { name: /Open plan/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /^Go to the page/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Teleport/ }));
+      expect(seen).toEqual([expect.objectContaining({ roomId: "room:work000001", paneId: "pane:iris0000001", immediate: true }),
+        expect.objectContaining({ roomId: "room:work000001", paneId: "pane:iris0000001", float: true })]);
+      expect((seen[0] as { float?: boolean }).float).toBeUndefined();
     } finally {
       window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
     }
@@ -236,7 +276,7 @@ describe("NeedsYouCard", () => {
     expect(screen.getByRole("article").dataset.needsYouPlace).toBe("PANE");
     expect(screen.getByText("Sign in to google.com")).toBeTruthy();
     expect(screen.queryByText(/accounts\.google\.com/)).toBeNull();
-    expect(closedButtons()).toEqual(["Details", "Go to the page", "1 more answer"]);
+    expect(closedButtons()).toEqual(["Details", "Go to the page", "2 more answers"]);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     expect(screen.getByText(/Sign in as the job account/)).toBeTruthy();
@@ -469,6 +509,53 @@ describe("NeedsYouCard", () => {
     }
   });
 
+  it("operator 5/12 nous_msg:0b844c99: a Mail review card shows the mail it answers (history folded) and the whole reply Approve sends", async () => {
+    const person = (address: string, name: string | null = null) => ({ name, address });
+    const mail = (messageId: string, from: ReturnType<typeof person>, text: string) => ({ account: "info@example.invalid", messageId, threadId: "1a23da455ff75e6a", from, to: [person("info@example.invalid")], cc: [], replyTo: [],
+      subject: "Re: Τελική παρτίδα", receivedAt: at, rfcMessageId: null, references: null, labelIds: [], unread: true, starred: false, text, html: null, blockedImages: false, attachments: [] });
+    const thanks = mail("m2", person("manolis@example.gr", "Manos Kotsovolos"), "Σας ευχαριστώ για όλα, υγεία και καλή επιτυχία!\n\nOn Fri, 5 Dec 2026, info@example.invalid wrote:\n> Η τελική παρτίδα είναι διαθέσιμη.");
+    const events = vi.spyOn(liveRuntime.api, "mailCopilotEvents");
+    vi.spyOn(liveRuntime.api, "mailThread").mockResolvedValue({ thread: { account: "info@example.invalid", threadId: "1a23da455ff75e6a", subject: "Τελική παρτίδα",
+      messages: [mail("m1", person("info@example.invalid"), "Η τελική παρτίδα είναι διαθέσιμη."), thanks] } } as never);
+    render(<NeedsYouCard variant="row" open item={card({ source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED", title: "Mail Copilot needs you (Mail Copilot 10)", body: "Review: a short thank-you.",
+      link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "thread:info@example.invalid:1a23da455ff75e6a" },
+      payload: { ask: { question: "Review: a short thank-you.", options: ["Approve", "Decline"], recommended: "Approve", answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:wmOY5O8eiytF" } },
+        review: { text: "Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.", from: "info@example.invalid", to: ["manolis@example.gr"], cc: [], subject: "Re: Τελική παρτίδα", attachments: [], inReplyTo: "m2" } } })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "More" }));
+    const incoming = await screen.findByRole("region", { name: "Mail" });
+    expect(within(incoming).getByText("From").nextElementSibling?.textContent).toBe("Manos Kotsovolos <manolis@example.gr>");
+    expect(within(incoming).getByText("Received")).toBeTruthy();
+    expect(incoming.querySelector(".ny-mail-body")?.textContent).toBe("Σας ευχαριστώ για όλα, υγεία και καλή επιτυχία!");
+    fireEvent.click(within(incoming).getByRole("button", { name: "Show more" }));
+    expect(incoming.querySelector(".ny-mail-body")?.textContent).toContain("> Η τελική παρτίδα είναι διαθέσιμη.");
+    const reply = screen.getByRole("region", { name: "Reply" });
+    expect(within(reply).getByText("To").nextElementSibling?.textContent).toBe("manolis@example.gr");
+    expect(reply.querySelector(".ny-mail-body")?.textContent).toBe("Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια.");
+    // The reply rides on the card, so no store read is needed (the Nous app cannot make one).
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it("nous_msg:4eed6a40: an agent's own «do it now» on a page card answers the pane, then goes to the page; its «Skip» stays on the card", async () => {
+    const seen: unknown[] = [];
+    const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
+    const idme = card({ title: "Max needs you", body: "Accept the ID.me agreement and take the selfie.", link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "url:https://api.id.me/en/agreements/new" },
+      payload: { paneMode: "TERMINAL", ask: { question: "Do the ID.me check?", options: ["Go now", "I'll accept and do the ID + selfie now", "Skip this verification"], recommended: "Go now", answer: { kind: "PANE" } } } });
+    try {
+      render(<NeedsYouCard variant="row" item={idme} open />);
+      fireEvent.click(screen.getByRole("button", { name: "Skip this verification" }));
+      await waitFor(() => expect(answers).toEqual([{ option: "Skip this verification" }]));
+      expect(seen).toEqual([]);
+      cleanup();
+      render(<NeedsYouCard variant="row" item={idme} open />);
+      fireEvent.click(screen.getByRole("button", { name: "I'll accept and do the ID + selfie now" }));
+      await waitFor(() => expect(answers.at(-1)).toEqual({ option: "I'll accept and do the ID + selfie now" }));
+      await waitFor(() => expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", immediate: true })]));
+    } finally {
+      window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
+    }
+  });
+
   it("plan clipboard:va__qa_eBMYr §3: a hands card's first answer follows its place now: ran out asks again then goes, a closed page is told, a closed pane or a moved-on agent closes", async () => {
     const seen: unknown[] = [];
     const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
@@ -498,6 +585,29 @@ describe("NeedsYouCard", () => {
         cleanup();
       }
       expect(seen).toHaveLength(1);
+    } finally {
+      window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
+    }
+  });
+
+  it("nous_msg:2b5890bf: a CAPTCHA card on an open page leads with Go to the page, the agent's later report as info; moved on, Go stays first", async () => {
+    const seen: unknown[] = [];
+    const onFocus = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(NOUS_FOCUS_EVENT, onFocus);
+    const saashub = card({ title: "SaaSHub: hCaptcha image puzzle on the Register page (www.saashub.com/register), solve it and click Register.",
+      link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "tab:F4BD6325ED88157D2967069E08A32BB5" },
+      payload: { paneMode: "BROWSER", ask: { question: "Solve the check on saashub.com", options: ["Go now"], recommended: "Go now", answer: { kind: "PANE" } } } });
+    const labels = () => [...screen.getByRole("article").querySelectorAll(".ny-opt strong")].map((node) => node.firstChild?.textContent);
+    try {
+      render(<NeedsYouCard variant="row" open item={saashub} live={{ state: "READY", line: "The page is open and waits for you.", report: "SaaSHub sign-up waits on one hCaptcha" }} />);
+      expect(labels()[0]).toBe("Go to the page");
+      expect(screen.getByText("The agent reported: SaaSHub sign-up waits on one hCaptcha")).toBeTruthy();
+      expect(labels()).not.toContain("It no longer needs me");
+      cleanup();
+      render(<NeedsYouCard variant="row" open item={saashub} live={{ state: "MOVED_ON", line: "SaaSHub sign-up done" }} />);
+      expect(labels().slice(0, 3)).toEqual(["Go to the page", "Teleport", "It no longer needs me"]);
+      fireEvent.click(screen.getByRole("button", { name: /^Go to the page/ }));
+      await waitFor(() => expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", immediate: true })]));
     } finally {
       window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
     }

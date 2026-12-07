@@ -673,6 +673,28 @@ describe("Needs you brings the operator to a pane", () => {
     window.removeEventListener(NOUS_FOCUS_PHASE_EVENT, onPhase);
   });
 
+  it("5/12 nous_msg:d8ba6f30: in Nous fullscreen a card's url: page floats at that page (a new tab when none is open), never the browser's active tab", async () => {
+    // Iris's dev-token card (target url:http://127.0.0.1:4940) floated the browser's GitHub tab.
+    nousFullscreen = true;
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/browser/pages")
+      ? Response.json(init?.method === "POST" ? { sessionId: "s1", activePageId: "page-dev", pages: [] }
+        : { sessionId: "s1", activePageId: "page-github", pages: [{ pageId: "page-github", url: "https://github.com/unocss/unocss/compare", isActive: true }] })
+      : base(input, init));
+    const posts = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(path)).filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init?.body)));
+    render(<Harness />);
+    const record = needsYou("dev", { link: { roomId: "room:work000001", paneId: EMMA, target: "url:http://127.0.0.1:4940" },
+      payload: { browserPage: { roomId: "room:work000001", paneId: CODY, target: "url:http://127.0.0.1:4940" } } });
+    records = [record];
+    await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: EMMA, immediate: true, notification: record }));
+    await advance(0);
+    expect(screen.getByRole("dialog", { name: "Cody" })).toBeTruthy();
+    expect(posts("/browser/pages")).toEqual([{ url: "http://127.0.0.1:4940", activate: true }]);
+    expect(posts("/browser/teleport")[0]).toMatchObject({ on: true, pageId: "page-dev" });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cody" })).getByRole("button", { name: "Close" }));
+    await advance(0);
+  });
+
   it("nous_msg:6345d547: Captcha mode puts more frame polls out and sends every move of a drag with its own time, uncoalesced", async () => {
     nousFullscreen = true;
     const base = vi.mocked(fetch).getMockImplementation()!;

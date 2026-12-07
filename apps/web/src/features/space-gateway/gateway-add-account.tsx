@@ -283,6 +283,8 @@ const apiKeyProviders = {
     note: "Claude on the Google Cloud credit, with a card behind it: the pool sends nothing until Space records the credit and stops at 90% of it. Paste the service account's JSON key (add \"location\" for a region; default global); it forms a key pool at /pools/vertex/v1/messages (and vertex: models of /pools/space/v1). The key is checked with a request that spends nothing and stored encrypted." },
   OVH: { title: "Add OVHcloud AI Endpoints", placeholder: "", keyless: true,
     note: "Free anonymous access, no key and no account: 2 requests a minute per server IP, at /pools/ovh/v1 (and ovh: models of /pools/space/v1)." },
+  LOCAL: { title: "Add SpaceApp Model (local)", placeholder: "", keyless: true,
+    note: "A small model on this server's CPU (llama.cpp), installed with node scripts/space-local-model-setup.mjs. Adding it turns on /pools/local/v1 (and local: models of /pools/space/v1 once on in Routing); it never runs Nous turns and auto never picks it." },
   AGENTROUTER: { title: "Add an AgentRouter API key", placeholder: "sk-…",
     note: "Granted credits. AgentRouter is a third-party relay that sees prompts: its keys form a key pool at /pools/agentrouter/v1 (and agentrouter: models of /pools/space/v1), the last of the free routes. The key is checked with a free request and stored encrypted." },
   FREEAI: { title: "Add a Free.ai API key", placeholder: "Free.ai API key",
@@ -353,7 +355,7 @@ export function AddAccount({ client, onConnected, initialProvider = "CODEX", ini
       <div className="filter-tabs" role="tablist" aria-label="Provider to add">
         {([["CODEX", "ChatGPT (Codex)"], ["CLAUDE", "Claude"], ["ANTIGRAVITY", "Antigravity"], ["OPENAI_API", "OpenAI API"], ["OPENROUTER", "OpenRouter"],
           ["DEEPSEEK", "DeepSeek"], ["NVIDIA", "NVIDIA"], ["GROQ", "Groq"], ["CLOUDFLARE_AI", "Cloudflare Workers AI"],
-          ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["ZAI", "Z.AI"], ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["MISTRAL", "Mistral"], ["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"], ["JINA", "Jina AI"], ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"], ["GOOGLE_AI", "Google AI"]] as const).map(([id, label]) => (
+          ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["ZAI", "Z.AI"], ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["LOCAL", "SpaceApp Model"], ["MISTRAL", "Mistral"], ["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"], ["JINA", "Jina AI"], ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"], ["GOOGLE_AI", "Google AI"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={provider === id} className={`filter-tab${provider === id ? " active" : ""}`}
             onClick={() => setProvider(id)}>{label}</button>
         ))}

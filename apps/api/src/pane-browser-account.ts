@@ -108,6 +108,8 @@ export function createPaneBrowserAccounts(options: {
       if (!prior?.profileId.startsWith("profile:")) return resolved;
       profileKey = paneProfileKeyOf(prior.profileId);
     }
+    // Only the owning operator may move a sign-in (browser-sessions refuses anyone else); an agent's start skips the ask (stable 6/12: 17 refusals a day logged as warn).
+    if (actor.holderType !== "OPERATOR" || actor.holderId !== userId) return ownProfileUnlessShared();
     let adoption: PaneProfileAdoptionResult;
     try {
       // An explicit account choice may only receive that account's sign-in.

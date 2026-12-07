@@ -29,7 +29,11 @@ function setup() {
     listRequestLogs: async (query: unknown) => { asked.push(query); return { data: [log], nextCursor: "c2" }; }
   }) as never;
   const app = Fastify();
-  registerNousCloudAdminRoutes(app, { routeOptions: {}, service, keyFile });
+  // Live through stable (nous-cloud-live.ts): 1 min today and 2 more minutes 3 days ago on this account.
+  const at = Date.parse("2026-12-05T10:00:00Z");
+  const uses = new Map([[at - 10 * 3_600_000, { seconds: 60, characters: 100, usd: 0.0108 }], [0, { seconds: 180, characters: 100, usd: 0.0224 }]]);
+  const meter = { byAccount: async (since: number) => new Map([["f91d383f650fc052", since > at - 86_400_000 ? uses.get(at - 10 * 3_600_000)! : uses.get(0)!]]) };
+  registerNousCloudAdminRoutes(app, { routeOptions: {}, service, keyFile, meter, now: () => at });
   return { app, asked, patched };
 }
 
@@ -48,7 +52,8 @@ describe("Nous Cloud admin routes", () => {
     expect(answer.statusCode).toBe(200);
     const { accounts } = answer.json();
     expect(accounts).toHaveLength(1);
-    expect(accounts[0]).toMatchObject({ account: "f91d383f650fc052", isActive: true, limits: [limit], last7d: { requests: 3 } });
+    expect(accounts[0]).toMatchObject({ account: "f91d383f650fc052", isActive: true, limits: [limit], last7d: { requests: 3 },
+      live: { today: { minutes: 1, characters: 100, usd: 0.0108 }, last7d: { minutes: 3, characters: 100, usd: 0.0224 } } });
     expect(answer.body).not.toContain("sgw_x");
   });
 

@@ -48,7 +48,9 @@ export const PLAN_APPROVAL_OPTIONS = ["Approve", "Decline"] as const;
 export const PLAN_DO_IT_YOURSELF = "Do it yourself";
 // shortcut: words, not meaning (a wait naming a review it is not asking for reads as an approval); Phase 2's structured `waitsOn.ask` replaces it.
 const ASKS_APPROVAL = /\b(?:approv\w*|review\w*|sign-?off|go-ahead|yes on|(?:order|permission) to)\b|(?<!\p{L})(?:έγκρι|εγκρί|ενέκρ|εντολ[ήη]\s+(?:σου\s+|του\s+χειριστή\s+)?(?:να|για)|διαβάζει)/iu;
-export const waitAsksApproval = (what: string): boolean => ASKS_APPROVAL.test(what);
+// Operator 7/12 (W50 card "Operator answers whether Nous may ask…; code only if yes" offered Done / Do it yourself): a yes/no question is answered Approve / Decline.
+const ASKS_YES_NO = /\b(?:whether|if yes|yes\s*\/\s*no)\b|(?<!\p{L})(?:αν ναι|ναι\s*\/\s*όχι)(?!\p{L})/iu;
+export const waitAsksApproval = (what: string): boolean => ASKS_APPROVAL.test(what) || ASKS_YES_NO.test(what);
 /** What a plan waits on the operator for: its waitsOn, else a parked plan's open OPERATOR condition; null when nothing of theirs. */
 /**
  * Stable 30/11 card b262e6ef: a plan parked until the operator asks for it again ("Operator re-asks for the ERP credit notes") is no ask; its
@@ -199,7 +201,7 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         const code = structured?.answer === "CODE";
         const typed = structured ? structured.answer === "TEXT" : waitAsksForInfo(what);
         const options = code ? null : typed ? [PLAN_DO_IT_YOURSELF]
-          : [...(structured ? structured.answer === "APPROVE" : waitAsksApproval(what)) ? PLAN_APPROVAL_OPTIONS : PLAN_CARD_OPTIONS, PLAN_DO_IT_YOURSELF];
+          : [...(structured ? structured.answer === "APPROVE" || (structured.answer === "DONE" && ASKS_YES_NO.test(structured.question)) : waitAsksApproval(what)) ? PLAN_APPROVAL_OPTIONS : PLAN_CARD_OPTIONS, PLAN_DO_IT_YOURSELF];
         const question = structured?.question ?? planWaitQuestion(what);
         const fields = !typed ? undefined : structured ? structured.fields : waitInfoFields(planWaitQuestion(what));
         const currentAsk = current?.payload.ask as { options?: unknown; answerKind?: unknown; question?: unknown; fields?: unknown } | undefined;

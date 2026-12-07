@@ -152,10 +152,10 @@ describe("Space public demo app", () => {
 
     expect(response.vpnSupported).toBe(true);
     expect(response.vpnConnection?.status).toBe("NOT_CONFIGURED");
-    expect(response.settings).toHaveLength(16);
+    expect(response.settings).toHaveLength(15);
     expect(response.settings.map((setting) => setting.runtimeId)).toEqual([...cliToggleRuntimeIds]);
     expect(response.settings.every((setting) => setting.vpnEnabled === false)).toBe(true);
-    expect(response.vpnApplications).toHaveLength(16);
+    expect(response.vpnApplications).toHaveLength(15);
     expect(response.vpnApplications.map((application) => application.runtimeId)).toEqual([...cliToggleRuntimeIds]);
     expect(response.vpnApplications.every((application) => application.effectiveMode === "DIRECT")).toBe(true);
   });

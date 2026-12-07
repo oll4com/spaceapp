@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { InMemoryNousPaneChecksRepository } from "@space/db";
-import { createNousPaneWatch, paneCheckedText, waitsLaterClaim, waitsOnOperatorClaim, waitsWithoutPaneClaim, paneRoundLine, paneWatchEntries, paneWatchOverview, renderPanesNotChecked } from "../src/nous/pane-watch.js";
+import { boundTaskClaim, createNousPaneWatch, paneCheckedText, phoneTestWaitClaim, waitsLaterClaim, waitsOnOperatorClaim, waitsWithoutPaneClaim, paneRoundLine, paneVerdictHint, paneWatchEntries, paneWatchOverview, renderPanesNotChecked } from "../src/nous/pane-watch.js";
+import { benchmarkClaim, quotaClaim } from "../src/nous/pane-later-holds.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { paneProgressSchema } from "../src/pane-reports.js";
@@ -125,12 +126,14 @@ describe("Nous's pane watch", () => {
     for (const text of ["hz proof waits on the owner's 6-scope grant (card 1e51466c)", "Full access still needs the owner’s 6-scope step-up", "Step 7 waits on operator decision fbe31df2"])
       expect(waitsOnOperatorClaim(text)).toBe(text);
     for (const text of ["Kept with him, the owner, because he wrote it", "The fix needs the owner field", "Nothing waits on the owner's grant now"]) expect(waitsOnOperatorClaim(text)).toBeNull();
-    // Score 30/11 (6 Dones >6 h): the operator's phone/APK test is their wait; a phone test that ran is not.
+    // Operator 4/12, 5/12: a phone/APK test is Nous's own on the lab VM, never the operator's wait; a phone test that ran is no wait at all.
     for (const text of ["APK 1.4.2 built and open until the phone test", "Waiting for the phone test of the new APK", "Stays open: pending your test of the APK on the phone",
       "Phone test still pending", "Κρατάω το αίτημα ανοιχτό μέχρι τη δοκιμή στο κινητό", "Περιμένει τη δοκιμή σου στο κινητό", "Η δοκιμή στο κινητό εκκρεμεί"])
-      expect(waitsOnOperatorClaim(text)).toBe(text);
+      expect([waitsOnOperatorClaim(text), phoneTestWaitClaim(text)]).toEqual([null, text]);
+    // Worded as the operator's wait too: callers read the test first (requests.ts, request-done, the pane verdict, the answer line).
+    for (const text of ["Still waiting for the operator's test", "Waits for your Teleport test"]) expect(phoneTestWaitClaim(text)).toBe(text);
     for (const text of ["Phone test passed on the Pixel", "Η δοκιμή στο κινητό πέρασε", "Nothing waits for the phone test now", "Ran the emulator test on a phone image"])
-      expect(waitsOnOperatorClaim(text)).toBeNull();
+      expect(phoneTestWaitClaim(text)).toBeNull();
     // Eva/Andy 16/11 08:41 BKK: a done report quoting the screen label ΣΕ ΠΕΡΙΜΕΝΟΥΝ unquoted was refused; labels in capitals or `code` are no claim.
     for (const text of ["Done: η ομάδα ΣΕ ΠΕΡΙΜΕΝΟΥΝ του Inbox δείχνει πλέον 0 κάρτες.", "The WAITING FOR YOU group is gone from the board.", "Renamed `waits for you` to Inbox."])
       expect(waitsOnOperatorClaim(text)).toBeNull();
@@ -140,8 +143,9 @@ describe("Nous's pane watch", () => {
     const repository = new InMemoryNousPaneChecksRepository();
     let cards: unknown[] = [];
     let decisions: unknown[] = [];
+    let items: unknown[] = [];
     const tools = createNousTools({ paneWatch: createNousPaneWatch({ repository, now: () => now }), rooms: async () => [bruno], listPanes: async () => [andy, bob],
-      paneNeeds: async () => cards, decisions: async (_who: string, _limit?: number, statuses?: string[]) => statuses?.includes("OPEN") ? decisions : [] } as unknown as NousToolDeps);
+      paneNeeds: async () => cards, decisions: async (_who: string, _limit?: number, statuses?: string[]) => statuses?.includes("OPEN") ? decisions : [], copilots: { items: async () => items } } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "nous_turn:w2", callId: "toolu_k", traceId: "trace:k" };
     const keep = (note: string) => tools.execute("space_pane_checked", { room: "Bruno", pane: "Andy", verdict: "KEEP_OPEN", note }, ctx);
     expect(await keep("Iris: το πλάνο Cloud Identity περιμένει δικές σου ενέργειες")).toMatchObject({ ok: false, refused: true,
@@ -162,6 +166,26 @@ describe("Nous's pane watch", () => {
     expect((await waiting()).ok).toBe(true);
     cards = [];
     expect(await waiting()).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Raise the card first (space_notify_operator)") });
+    // Step log 4-5/12 (~20 holds, e.g. 58d227c2): an OPEN decision or card raised with no pane counts when the note names its id.
+    const named = (note: string) => tools.execute("space_pane_checked", { room: "Bruno", pane: "Andy", verdict: "WAITING_OPERATOR", note }, ctx);
+    decisions = [{ id: "nous_decision:58d227c2aa11bb22cc33dd44", status: "OPEN", refs: {} }];
+    expect((await named("Waits on operator yes for nous_decision:58d227c2 (27 directories)")).ok).toBe(true);
+    expect((await named("Waits on the operator's SMS code")).ok).toBe(false);
+    decisions = [];
+    cards = [{ id: "notification:70f491cf0011223344556677", paneId: null }];
+    expect((await named("Waits on notification:70f491cf (legal name)")).ok).toBe(true);
+    // Step log 7/12 03:23Z (Eva/Cody): the refusal names the room's pane-less card, so Nous cites its id rather than raising a twin or changing the verdict.
+    cards = [{ id: "notification:60466c61aa", title: "Meta apps", paneId: null, roomId: bruno.id }, { id: "notification:other", title: "Elsewhere", paneId: null, roomId: "room:x" }];
+    const hinted = await named("Waits on the operator making the apps");
+    expect(hinted).toMatchObject({ ok: false, result: expect.stringContaining('If it waits on notification:60466c61aa ("Meta apps"), name that id in the note.') });
+    expect(hinted.result).not.toContain("notification:other");
+    cards = [];
+    expect((await named("Waits on nous_decision:58d227c2, answered already")).ok).toBe(false);
+    // 6/12 engproj:4zQ8JNqvghIg: an Engineer NEEDS_DECISION project on this pane holds its save as waiting-operator, so WAITING_OPERATOR passes; another pane's does not.
+    items = [{ copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8JNqvghIg", paneId: bob.id }];
+    expect((await waiting()).ok).toBe(false);
+    items = [{ copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8JNqvghIg", paneId: andy.id }];
+    expect((await waiting()).ok).toBe(true);
   });
 
   it("lessons-pane-pileup 27/11: a work pane is not kept open for a promote or a third party's reply; its own work or another pane type still is", async () => {
@@ -187,6 +211,67 @@ describe("Nous's pane watch", () => {
     expect((await check("Mia", "KEEP_OPEN", "Pending the reply from the client")).ok).toBe(true);
   });
 
+  it("4/12 nous_goal:27387eef: a load-benchmark pane that never reported finished work is kept open; one that did still saves and closes", async () => {
+    expect(benchmarkClaim("The operator's 200+ pane load benchmark: nothing to save")).not.toBeNull();
+    expect(benchmarkClaim("Not a benchmark pane")).toBeNull();
+    const repository = new InMemoryNousPaneChecksRepository();
+    let last: { status: string } | null = null;
+    const tools = createNousTools({ paneWatch: createNousPaneWatch({ repository, now: () => now }), rooms: async () => [bruno], listPanes: async () => [andy],
+      paneLastReport: async () => last } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:w5", callId: "toolu_b", traceId: "trace:b" };
+    const keep = (note: string) => tools.execute("space_pane_checked", { room: "Bruno", pane: "Andy", verdict: "KEEP_OPEN", note, nextCheckInMinutes: 1440 }, ctx);
+    expect((await keep("Load benchmark pane, idle until the benchmark ends")).ok).toBe(true);
+    expect(await keep("Runs again tomorrow")).toMatchObject({ ok: false, refused: true });
+    last = { status: "WAITING" };
+    expect((await keep("Load benchmark pane, idle until the benchmark ends")).ok).toBe(true);
+    last = { status: "DONE" };
+    expect(await keep("Load benchmark pane, idle until the benchmark ends")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('"save to memory"') });
+  });
+
+  it("queue 3/12 REVIEW idle-panes: a finished work pane is kept for its bound task only while that task runs within the hour", async () => {
+    expect(boundTaskClaim("Bound to a scheduled task (Vodafone SMS); closes after its turn runs, memory save already verified.")).toBe("Bound to a scheduled task (Vodafone SMS);");
+    expect(boundTaskClaim("Runs its own nightly import at 02:00")).toBeNull();
+    expect(boundTaskClaim("Multitasking is not a word here")).toBeNull();
+    const repository = new InMemoryNousPaneChecksRepository();
+    let tasks: unknown[] = [];
+    const tools = createNousTools({ paneWatch: createNousPaneWatch({ repository, now: () => now }), rooms: async () => [bruno], listPanes: async () => [andy],
+      tasks: { list: async () => tasks } } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:w4", callId: "toolu_t", traceId: "trace:t" };
+    const check = (verdict: string) => tools.execute("space_pane_checked", { room: "Bruno", pane: "Andy", verdict, note: "Bound to a scheduled task (Vodafone SMS); closes after its turn runs", nextCheckInMinutes: 38 }, ctx);
+    // Bruno/Bob 4/12: its recurring task runs tomorrow, so the note keeps nothing open.
+    const task = (nextRunAt: number) => [{ id: "task:mXgIGFENjVTx", title: "My Vodafone", paneId: andy.id, status: "OPEN", schedule: { kind: "ONCE", nextRunAt: new Date(nextRunAt).toISOString(), lastRunAt: null } }];
+    tasks = task(Date.now() + 20 * 3_600_000); // dueTasks reads the real clock
+    for (const verdict of ["WAITING_DATE", "KEEP_OPEN"]) expect(await check(verdict)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("the scheduler reopens a closed pane when its task falls due") });
+    // Bruno/Nik 4/12: its ONCE task fell due 02:30 and never typed; at 06:30 waiting will not run it, so the pane is fixed instead (the pane still is not closed under it, 13/11 MSfS).
+    tasks = task(Date.now() - 4 * 3_600_000);
+    for (const verdict of ["WAITING_DATE", "KEEP_OPEN"]) expect(await check(verdict)).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/still untyped[\s\S]*space_clear_pane_draft[\s\S]*space_restart_pane/) });
+    expect(await repository.list(owner)).toEqual([]);
+    // Its task due in 20 minutes holds it (closing would only reopen it).
+    tasks = [{ ...tasks[0] as object, schedule: { kind: "DAILY", nextRunAt: new Date(Date.now() + 20 * 60_000).toISOString(), lastRunAt: null } }];
+    expect((await check("WAITING_DATE")).ok).toBe(true);
+  });
+
+  it("queue 3/12 REVIEW idle-panes: a finished pane is not kept for a quota it did not stop on, and a verified save closes now", async () => {
+    for (const note of ["Finished. Awaits save-to-memory & close when Claude Max has room", "task done; Claude Max has no room until 3/12 09:00", "Work done; save+close after Claude reset", "Περιμένει την ποσόστωση του Codex"])
+      expect(quotaClaim(note), note).not.toBeNull();
+    for (const note of ["Runs its own build; tests still going", "Waits for the password reset mail", "Not a quota wait: it builds the release"]) expect(quotaClaim(note), note).toBeNull();
+    const repository = new InMemoryNousPaneChecksRepository();
+    let waits: Array<{ paneId: string; handedOver?: boolean }> = [];
+    let saved = new Set<string>();
+    const tools = createNousTools({ paneWatch: createNousPaneWatch({ repository, now: () => now }), rooms: async () => [bruno], listPanes: async () => [andy],
+      tasks: { list: async () => [] }, quotaWaits: async () => waits, closeouts: { savedUnprompted: async () => saved } } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:w4", callId: "toolu_q", traceId: "trace:q" };
+    const check = (verdict: string, note: string) => tools.execute("space_pane_checked", { room: "Bruno", pane: "Andy", verdict, note, nextCheckInMinutes: 30 }, ctx);
+    expect(await check("BLOCKED", "Task done; Claude Max has no room until 09:00")).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/did not stop on a usage limit[\s\S]*send it exactly "save to memory"/) });
+    saved = new Set([andy.id]);
+    expect(await check("KEEP_OPEN", "Finished. Awaits close when Claude Max has room")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("its memory save is verified: close it now") });
+    expect(await check("KEEP_OPEN", "Bound to the ΓΕΜΗ task")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Its memory save is verified: close it now") });
+    expect(await repository.list(owner)).toEqual([]);
+    // A pane stopped on its usage limit waits for its reset; one Space handed over is closed by quota-handover.
+    waits = [{ paneId: andy.id }];
+    expect((await check("BLOCKED", "Stopped on its usage limit until the Claude reset")).ok).toBe(true);
+  });
+
   it("counts only a working report as a check: a finished, waiting or asking pane stays due until Nous reads it (operator 30/11 nous_msg:34afa01f)", async () => {
     const repository = new InMemoryNousPaneChecksRepository();
     let at = now - 40 * 60_000;
@@ -205,5 +290,27 @@ describe("Nous's pane watch", () => {
     at = now;
     await watch.read(owner, bruno.id, andy.id);
     expect(await due()).toEqual(["Bob", "Cody"]);
+  });
+});
+
+describe("paneVerdictHint (queue 5/12 REVIEW: repeated 'is not working' refusals)", () => {
+  const opened = { createdAt: new Date(now - 10 * 60_000).toISOString() };
+  it("names the OK_WORKING space_pane_checked refuses on an idle unused or finished CLI pane", () => {
+    expect(paneVerdictHint(pane("p1", "Max", opened), "idle", undefined, now)).toMatch(/^no work since it opened: OK_WORKING is refused/);
+    expect(paneVerdictHint(pane("p1", "Max", opened), "done", { status: "DONE" }, now)).toMatch(/^finished: OK_WORKING is refused/);
+    expect(paneVerdictHint(pane("p1", "Max", opened), "waiting", { status: "FAILED" }, now)).toMatch(/^finished/);
+  });
+  it("stays silent where the guard lets OK_WORKING through", () => {
+    expect(paneVerdictHint(pane("p1", "Max", opened), "working", { status: "DONE" }, now)).toBeNull();
+    expect(paneVerdictHint(pane("p1", "Max", { createdAt: new Date(now - 60_000).toISOString() }), "idle", undefined, now)).toBeNull();
+    expect(paneVerdictHint(pane("p1", "Max", opened), "idle", { status: "TURN_END" }, now)).toBeNull();
+    expect(paneVerdictHint(pane("p1", "Max", { ...opened, mode: "MAIL_COPILOT" }), "idle", undefined, now)).toBeNull();
+  });
+  it("names the operator's pane the save guard keeps instead of 'save and close it' (4-5/12: 37 operator-pane save refusals)", () => {
+    const why = "the operator prompted it last";
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "done", { status: "DONE" }, now, why)).toBe(`the operator's pane (${why}): "save to memory" and close are refused; only their own close order closes it`);
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "idle", { status: "TURN_END" }, now, why)).toMatch(/^the operator's pane/);
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "working", { status: "DONE" }, now, why)).toBeNull();
+    expect(paneVerdictHint(pane("p1", "Kate", opened), "done", { status: "DONE" }, now, null)).toMatch(/^finished/);
   });
 });

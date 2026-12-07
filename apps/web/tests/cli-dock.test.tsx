@@ -148,7 +148,7 @@ describe("CliDock", () => {
     renderDock();
     fireEvent.click(screen.getByRole("button", { name: "CLI runtimes" }));
     const card = await screen.findByLabelText("CLI runtime visibility settings");
-    expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(17);
+    expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(16);
     expect(document.querySelector(".cli-dock-runtime-list")).toBeNull();
     expect(document.querySelector(".cli-dock-restart-all")).toBeNull();
     expect(screen.getAllByText("OpenCode CLI")).toHaveLength(1);

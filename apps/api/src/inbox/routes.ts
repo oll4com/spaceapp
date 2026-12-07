@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import {
-  inboxActInputSchema, inboxBadge, inboxDoneAllInputSchema, inboxPlainLine, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
+  inboxActInputSchema, inboxBadge, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
   type InboxThread, type InboxThreadView, type NotificationAnswerResult, type NotificationStatus, type NousDecision, type NousDecisionAnswerInput, type SpaceNotification
 } from "@space/contracts";
 import type { InboxRepository } from "@space/db";
@@ -20,7 +20,7 @@ export interface InboxRoutesDeps {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   repository: InboxRepository;
-  inbox: Pick<InboxService, "syncRef" | "closeByOperator" | "seenProgress" | "badge">;
+  inbox: Pick<InboxService, "syncRef" | "closeByOperator" | "seenProgress" | "badge" | "rebuild">;
   notifications: {
     get(owner: string, id: string): Promise<SpaceNotification | null>;
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>, reason?: string): Promise<SpaceNotification | null>;
@@ -89,7 +89,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const tabs = thread.closedAt ? {} : { tab: inboxTabOf(tabbed), ...(state.news ? { news: state.news } : {}), ...(inboxRequestNews(tabbed) && inboxTabOf(tabbed) === "REQUESTS" ? { requestNews: true } : {}),
       // The Done card's text (summary and its Checked line), so no client reads the Thread's events for it.
       ...(state.news === "REPORT" ? { report: events.findLast((event) => event.type === "REPORT")!.body } : {}) };
-    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs }) };
+    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, priority: inboxDeadlinePriority(thread.priority, asks), now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs }) };
   }
   async function load(owner: string, thread: InboxThread) {
     return viewFrom(thread, await repository.events(owner, thread.id));
@@ -241,6 +241,12 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const after = await repository.thread(owner, thread.id);
     return { ...await inbox.badge(owner), thread: after ? await view(owner, after) : null, display: null, messageId: sent.messageId, reopened: sent.reopened };
   }
+
+  /** Operator 7/12: rebuilds every open Needs you card with today's code (after a change to how cards are made); deletes nothing. */
+  app.post("/api/inbox/rebuild", routeOptions, async (request) => {
+    const owner = await deps.owner(request);
+    return { ...await inbox.rebuild(owner), ...await inbox.badge(owner) };
+  });
 
   /** «Όλα Done» on a selection: what still waits for an answer is skipped, not closed. */
   app.post("/api/inbox/done-all", routeOptions, async (request) => {

@@ -1,4 +1,8 @@
-import type { PaneCliModelSettings, PaneCliSession } from "@space/contracts";
+import { readFileSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { paneCliModelSettingsSchema, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
+import { z } from "zod";
 import { parseCliModelsTsv } from "./chat-providers.js";
 import { execFileInProcessGroup } from "./process-group-exec.js";
 import { createStaleWhileRevalidateCache } from "./stale-while-revalidate.js";
@@ -32,14 +36,26 @@ export const CLAUDE_COPILOT_DEFAULTS: Readonly<Record<string, { modelId: string;
   APP_STUDIO: { modelId: "claude:opus", reasoningEffort: "high" },
   SECURITY_COPILOT: { modelId: "claude:opus", reasoningEffort: "high" },
   DESIGN: { modelId: "claude:opus", reasoningEffort: "high" },
-  VIDEO: { modelId: "claude:opus", reasoningEffort: "high" }
+  VIDEO: { modelId: "claude:opus", reasoningEffort: "high" },
+  ENGINEER_COPILOT: { modelId: "claude:opus", reasoningEffort: "high" }
 };
+/** Operator 5/12 (nous_msg:8d9515827e4b4fe4b6fcbd66): the Engineer Copilot's lead and worker panes run Opus or higher, never a lower pick. */
+export const engineerPinnedPane = (pane: { mode: string; engineerCopilotMetadata?: { role: string } | null }) =>
+  pane.mode === "ENGINEER_COPILOT" || pane.engineerCopilotMetadata?.role === "WORKER";
+type CopilotPane = { mode: string; modelId: string | null; reasoningEffort: string; engineerCopilotMetadata?: { role: string } | null };
+const copilotDefaultOf = (pane: Pick<CopilotPane, "mode" | "engineerCopilotMetadata">) => CLAUDE_COPILOT_DEFAULTS[engineerPinnedPane(pane) ? "ENGINEER_COPILOT" : pane.mode];
+/** A pane's own Claude pick stays, except a pick below Opus on an Engineer pane. */
+const copilotPickKept = (pane: Pick<CopilotPane, "mode" | "engineerCopilotMetadata">, modelId: string | null | undefined) =>
+  engineerPinnedPane(pane) ? claudePaneModelFamily(modelId) === "opus" : Boolean(claudePaneModelFamily(modelId));
+/** The copilot default a Claude session starts on when the asked model is not kept (the CLI-session route's form of claudeCopilotLaunch). */
+export const claudeCopilotDefault = (runtimeId: string, pane: Pick<CopilotPane, "mode" | "engineerCopilotMetadata">, modelId: string | null | undefined) =>
+  runtimeId === "cli:claude" && !copilotPickKept(pane, modelId) ? copilotDefaultOf(pane) : undefined;
 /** A Claude copilot pane's launch model on every start and resume path: its own Claude pick, else its type's class; null for other panes.
  * 23/11: Jack (JOB_APPLY, opened by Nous) and Bob (MAIL_COPILOT, resumed on an 18/11 Opus task) ran Opus, ~190M tokens/day. */
-export function claudeCopilotLaunch(runtimeId: string, pane: { mode: string; modelId: string | null; reasoningEffort: string }) {
-  const copilot = runtimeId === "cli:claude" ? CLAUDE_COPILOT_DEFAULTS[pane.mode] : undefined;
+export function claudeCopilotLaunch(runtimeId: string, pane: CopilotPane) {
+  const copilot = runtimeId === "cli:claude" ? copilotDefaultOf(pane) : undefined;
   if (!copilot) return null;
-  return claudePaneModelFamily(pane.modelId) ? { modelId: pane.modelId!, reasoningEffort: pane.reasoningEffort } : copilot;
+  return copilotPickKept(pane, pane.modelId) ? { modelId: pane.modelId!, reasoningEffort: pane.reasoningEffort } : copilot;
 }
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const GEMINI_EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -272,7 +288,10 @@ export function nativeCliCatalogModels(commandPath: string, raw: string): Model[
       });
     }
   }
-  return [...families.values()].map(model => {
+  // agy lists its Orchestrator aliases whatever the account serves: "Orchestrator (Neon)" plans on Neon (plain: Carbon), so it is offered
+  // only while that model is listed (operator 4/12; the Gateway leaves out models no account has room for).
+  const planner = (model: Model) => (/\((neon|carbon|argon)\)/i.exec(model.displayName)?.[1] ?? "carbon").toLowerCase();
+  return [...families.values()].filter(model => !isGemini || !/orchestrator/i.test(model.id) || families.has(`gemini-4-${planner(model)}`)).map(model => {
     const order = ['auto','none','disabled','minimal','low','medium','high','xhigh','max','ultra'];
     model.supportedReasoningEfforts.sort((a,b) => order.indexOf(a) - order.indexOf(b));
     model.reasoningOptions?.sort((a,b) => order.indexOf(a.reasoningEffort) - order.indexOf(b.reasoningEffort));
@@ -522,7 +541,8 @@ export type NativeCliModelCatalogRunner = (
 ) => Promise<{ stdout: string }>;
 
 /** Only model metadata leaves the existing credential-owning CLI wrappers. */
-export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatalogRunner; now?: () => number } = {}) {
+/** `keptPath`: last good catalogs across API restarts, so a pane's first model read after one answers at once (goal e803a663, 6/12). */
+export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatalogRunner; now?: () => number; keptPath?: string } = {}) {
   // Timeouts terminate the wrapper's whole process group, not only the shell.
   const run = options.run ?? execFileInProcessGroup;
   const cache = createStaleWhileRevalidateCache<Model[]>({
@@ -531,7 +551,22 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
     maxEntries: 64,
     now: options.now
   });
-  const load = async (commandPath: string, accountProfileId: string | null): Promise<Model[]> => {
+  const kept = readKeptCatalogs(options.keptPath);
+  for (const [key, models] of kept) cache.seed(key, models);
+  let keeping = Promise.resolve();
+  const keep = (key: string, models: Model[]) => {
+    const { keptPath } = options;
+    if (!keptPath) return;
+    kept.set(key, models);
+    const text = JSON.stringify(Object.fromEntries(kept));
+    // A lost write only costs the next restart one wait, so it never fails the read.
+    keeping = keeping.then(async () => {
+      await mkdir(dirname(keptPath), { recursive: true });
+      await writeFile(`${keptPath}.tmp`, text, { mode: 0o600 });
+      await rename(`${keptPath}.tmp`, keptPath);
+    }).catch(() => undefined);
+  };
+  const load = async (commandPath: string, accountProfileId: string | null, key: string): Promise<Model[]> => {
     try {
       const { stdout } = await run(commandPath, ["models"], {
         timeout: nativeCliModelCatalogTimeoutMs, maxBuffer: nativeCliCatalogBufferBytes,
@@ -544,6 +579,7 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
       // does not establish support for an interactive CLI command.
       const models = nativeCliCatalogModels(commandPath, stdout);
       if (!models.length) throw new Error("empty catalog");
+      keep(key, models);
       return models;
     } catch {
       throw new SpaceFeatureDisabledError("CLI_MODEL_CATALOG_UNAVAILABLE", "The CLI model catalog is unavailable. Try again shortly.");
@@ -555,9 +591,21 @@ export function createNativeCliModelCatalog(options: { run?: NativeCliModelCatal
     loadOptions: { force?: boolean } = {}
   ): Promise<Model[]> => {
     const key = `${commandPath}:${accountProfileId ?? ""}`;
-    return cache.get(key, () => load(commandPath, accountProfileId), loadOptions);
+    return cache.get(key, () => load(commandPath, accountProfileId, key), loadOptions);
   };
 }
+
+/** A missing, unreadable or malformed file keeps nothing: those keys wait for one load, as before. */
+function readKeptCatalogs(path: string | undefined): Map<string, Model[]> {
+  const kept = new Map<string, Model[]>();
+  if (!path) return kept;
+  try {
+    const parsed = keptCatalogsSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    if (parsed.success) for (const [key, models] of Object.entries(parsed.data)) if (models.length) kept.set(key, models);
+  } catch { /* no kept catalogs */ }
+  return kept;
+}
+const keptCatalogsSchema = z.record(z.string(), paneCliModelSettingsSchema.shape.models);
 
 const isVersion = (part: string) => /^\d+(?:\.\d+)*$/.test(part);
 const geminiFamilyOf = (id: string) => id.split("-").filter(part => !isVersion(part)).join("-");

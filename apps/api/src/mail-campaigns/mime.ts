@@ -29,15 +29,15 @@ const OPT_OUT: Record<"el" | "en", { line: string; link: string; reply: string; 
   en: { line: "You receive this message from", link: "Unsubscribe", reply: "or reply \"No\" and we will not write again.", test: "[TEST] ", web: "View in browser" }
 };
 
-function encodeHeader(value: string): string {
+export function encodeHeader(value: string): string {
   const clean = value.replace(/[\r\n]+/g, " ").trim();
   return /^[\x20-\x7e]*$/.test(clean) ? clean : `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
-function mailbox(name: string, address: string): string {
+export function mailbox(name: string, address: string): string {
   const clean = name.replace(/[\r\n"\\]+/g, " ").trim();
   return clean ? `${/^[\x20-\x7e]*$/.test(clean) ? `"${clean}"` : encodeHeader(clean)} <${address}>` : address;
 }
-const wrap = (base64: string) => base64.replace(/.{1,76}/g, "$&\r\n");
+export const wrap = (base64: string) => base64.replace(/.{1,76}/g, "$&\r\n");
 const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** The mailto unsubscribe of a sender (replies with this subject are read as opt-outs). */

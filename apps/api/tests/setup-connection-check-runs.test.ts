@@ -54,7 +54,7 @@ function setupConnection(
   liveVerificationState: SetupConnection["liveVerificationState"] = "NOT_CHECKED"
 ): SetupConnection {
   const descriptor = cliRuntimeDescriptors.find((candidate) => candidate.id === id)!;
-  const needsSetup = id === "cli:autohand";
+  const needsSetup = id === "cli:qwen";
   return {
     id,
     label: descriptor.agentName,
@@ -110,7 +110,7 @@ function fakeSetupService(blockedConnectionId?: string) {
       await emitStage("Detecting CLI");
       if (connectionId === blockedConnectionId) await blocked;
       await emitStage("Checking saved credential");
-      if (connectionId !== "cli:autohand") {
+      if (connectionId !== "cli:qwen") {
         await emitStage("Sending live provider challenge");
         await emitStage("Confirming credential identity");
       }
@@ -170,7 +170,7 @@ describe("SetupConnectionCheckRunManager", () => {
   it("runs all CLIs in parallel, exposes partial replay, and saves the real summary", async () => {
     const store = new InMemorySpaceStore();
     claimOwner(store);
-    const fake = fakeSetupService("cli:autohand");
+    const fake = fakeSetupService("cli:qwen");
     const manager = new SetupConnectionCheckRunManager({
       store,
       setupConnections: fake.service,
@@ -178,20 +178,20 @@ describe("SetupConnectionCheckRunManager", () => {
     });
 
     const admission = await manager.startAll("user:owner");
-    await waitForCompletedCount(store, admission.run.id, 15);
+    await waitForCompletedCount(store, admission.run.id, 14);
     const partial = await manager.replay(admission.run.id, 0);
 
-    expect(partial.run).toMatchObject({ status: "RUNNING", completedCount: 15, totalCount: 16 });
-    expect(partial.events.filter((event) => event.state === "COMPLETED")).toHaveLength(15);
+    expect(partial.run).toMatchObject({ status: "RUNNING", completedCount: 14, totalCount: 15 });
+    expect(partial.events.filter((event) => event.state === "COMPLETED")).toHaveLength(14);
     fake.releaseBlocked();
     await manager.whenSettled(admission.run.id);
 
     const replay = await manager.replay(admission.run.id, 0);
     await manager.replay(admission.run.id, replay.events.at(-1)?.sequence ?? 0);
-    expect(replay.run).toMatchObject({ status: "COMPLETED", completedCount: 16, totalCount: 16 });
+    expect(replay.run).toMatchObject({ status: "COMPLETED", completedCount: 15, totalCount: 15 });
     expect(replay.overview.summary).toEqual({
-      total: 16,
-      functional: 15,
+      total: 15,
+      functional: 14,
       liveVerified: 3,
       needsSetup: 1
     });
@@ -228,7 +228,7 @@ describe("SetupConnectionCheckRunManager", () => {
     expect(first.run.id).toBe(duplicate.run.id);
     expect([first.reused, duplicate.reused].sort()).toEqual([false, true]);
     await manager.whenSettled(first.run.id);
-    expect([...fake.verifyCalls.values()].reduce((sum, count) => sum + count, 0)).toBe(16);
+    expect([...fake.verifyCalls.values()].reduce((sum, count) => sum + count, 0)).toBe(15);
 
     const retry = await manager.startSingle("cli:codex", "user:owner");
     expect(retry.run.id).not.toBe(first.run.id);
@@ -244,16 +244,16 @@ describe("SetupConnectionCheckRunManager", () => {
     const fake = fakeSetupService("cli:claude");
     const before = new SetupConnectionCheckRunManager({ store, setupConnections: fake.service });
     const orphan = await before.startAll("user:owner");
-    await waitForCompletedCount(store, orphan.run.id, 15);
+    await waitForCompletedCount(store, orphan.run.id, 14);
 
     // A new API process on the same database (restart or deploy while cli:claude was still being checked).
     const after = new SetupConnectionCheckRunManager({ store, setupConnections: fake.service });
     const streamed = await after.replay(orphan.run.id, 0);
     expect(after.isStreamTerminal(streamed)).toBe(true);
-    expect(streamed.run).toMatchObject({ status: "COMPLETED", completedCount: 16 });
+    expect(streamed.run).toMatchObject({ status: "COMPLETED", completedCount: 15 });
     expect(streamed.events.filter((event) => event.connectionId === "cli:claude" && event.state === "COMPLETED"))
       .toEqual([expect.objectContaining({ stage: "Provider failed", reasonCode: "CHECK_EXECUTION_FAILED" })]);
-    expect(streamed.events.filter((event) => event.state === "COMPLETED")).toHaveLength(16);
+    expect(streamed.events.filter((event) => event.state === "COMPLETED")).toHaveLength(15);
 
     const single = await after.startSingle("cli:claude", "user:owner");
     expect(single.reused).toBe(false);
@@ -267,18 +267,18 @@ describe("SetupConnectionCheckRunManager", () => {
     const fake = fakeSetupService("cli:claude");
     const before = new SetupConnectionCheckRunManager({ store, setupConnections: fake.service });
     const orphan = await before.startAll("user:owner");
-    await waitForCompletedCount(store, orphan.run.id, 15);
+    await waitForCompletedCount(store, orphan.run.id, 14);
 
     const after = new SetupConnectionCheckRunManager({ store, setupConnections: fake.service });
     const [all, single] = [await after.startAll("user:owner"), await after.startSingle("cli:claude", "user:owner")];
     expect(all.reused).toBe(false);
     expect(all.run.id).not.toBe(orphan.run.id);
     expect(single).toMatchObject({ reused: true, run: { id: all.run.id } });
-    expect(store.getSetupConnectionCheckRun(orphan.run.id)).toMatchObject({ status: "COMPLETED", completedCount: 16 });
+    expect(store.getSetupConnectionCheckRun(orphan.run.id)).toMatchObject({ status: "COMPLETED", completedCount: 15 });
 
     fake.releaseBlocked();
     await Promise.all([after.whenSettled(all.run.id), after.whenSettled(single.run.id), before.whenSettled(orphan.run.id)]);
-    expect(store.getSetupConnectionCheckRun(all.run.id)).toMatchObject({ status: "COMPLETED", completedCount: 16 });
+    expect(store.getSetupConnectionCheckRun(all.run.id)).toMatchObject({ status: "COMPLETED", completedCount: 15 });
   });
 });
 
@@ -286,7 +286,7 @@ describe("setup connection check run API", () => {
   it("enforces ADMIN and strict schemas, then replays and resumes redacted SSE progress", async () => {
     const store = new InMemorySpaceStore();
     claimOwner(store);
-    const fake = fakeSetupService("cli:autohand");
+    const fake = fakeSetupService("cli:qwen");
     const manager = new SetupConnectionCheckRunManager({
       store,
       setupConnections: fake.service
@@ -330,7 +330,7 @@ describe("setup connection check run API", () => {
 
     const duplicate = await app.inject({
       method: "POST",
-      url: "/api/setup/connections/cli:autohand/check-runs",
+      url: "/api/setup/connections/cli:qwen/check-runs",
       headers: authHeaders("ADMIN"),
       payload: {}
     });
@@ -346,9 +346,9 @@ describe("setup connection check run API", () => {
     });
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toMatchObject({
-      run: { id: runId, status: "COMPLETED", completedCount: 16 },
+      run: { id: runId, status: "COMPLETED", completedCount: 15 },
       overview: {
-        summary: { total: 16, functional: 15, liveVerified: 3, needsSetup: 1 }
+        summary: { total: 15, functional: 14, liveVerified: 3, needsSetup: 1 }
       }
     });
     expect(replay.json().events.every((event: { sequence: number }) => event.sequence > 1)).toBe(true);
@@ -382,7 +382,7 @@ describe("setup connection check run API", () => {
   it("keeps all-CLI admission at the existing two-per-15-minute rate limit", async () => {
     const store = new InMemorySpaceStore();
     claimOwner(store);
-    const fake = fakeSetupService("cli:autohand");
+    const fake = fakeSetupService("cli:qwen");
     const manager = new SetupConnectionCheckRunManager({
       store,
       setupConnections: fake.service

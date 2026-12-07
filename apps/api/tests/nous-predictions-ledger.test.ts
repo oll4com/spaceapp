@@ -149,6 +149,9 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     // 21/11 REVIEW: arriving or finishing in other words is the same answer.
     for (const text of ["μπήκα", "έχω μπει", "δείξε μου τη σελίδα", "πάμε", "ξεκίνα", "το έλυσα", "signed in", "logged in"]) expect(cardTextMatched(ask, text), text).toBe(true);
     for (const text of ["δεν μπήκα", "μπήκες;", "not ready"]) expect(cardTextMatched(ask, text), text).toBe(false);
+    // Goal 7365014c (ledger 3/12, 6/12): the expired hand-off card's own first answer (NeedsYouCard "Go and ask for it again") is the visit.
+    expect(cardTextMatched(ask, "I am here now: offer the browser handoff again.")).toBe(true);
+    for (const text of ["I am not here", "are you here?"]) expect(cardTextMatched(ask, text), text).toBe(false);
     // 23/11 (ledger 13:04 BKK "Start now?"): «έχω κάνει» is finishing; not done or a question stays a miss.
     expect(cardTextMatched(ask, "τα εχω κανει ολα!!")).toBe(true);
     for (const text of ["δεν τα έχω κάνει", "τα έχεις κάνει;"]) expect(cardTextMatched(ask, text), text).toBe(false);
@@ -234,6 +237,12 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     // Nous errors 24/11: words that ask back answer nothing yet and are not scored; a yes or no with them still is.
     for (const answer of ["θελω να μου εξηγησεις ναλτυικα τι εχει συμβει γιατι δεν εχφω καταλαβει!!!", "τι θα στείλεις ακριβώς;", "explain first"]) expect(yesNoPredictionMatched("APPROVE", "ANSWERED", answer), answer).toBeNull();
     expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "ναι, κατάλαβα, στείλ' το")).toBe(true);
+    // Daily Nous errors 4/12: sent to check or report first, forbidding nothing, is not scored either; with a «μην»/«δεν» it still is.
+    expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "Θελω να μου αναφέρει σε ρνα MD file όλες τις αλλαγές προσθήκες που έκανες")).toBeNull();
+    expect(yesNoPredictionMatched("APPROVE", "ANSWERED", "δεν ειναι σωστο το εμαιλ … μην στειλεις το εμαιλ -- θελω να μου αναφερεις τι αλλαξες")).toBe(false);
+    const olla = { recommendation: null, options: ["Το δεύτερο δέμα είναι δωρεάν αντικατάσταση, καμία χρέωση", "Επιστροφή χρημάτων", "Θα γράψω εγώ την απάντηση"] };
+    expect(optionPredictionMatched(olla.options[0]!, olla, "ANSWERED", "ελενξε αν η πελατισα εχει κανει λαθος πραγγελια παο την δικη την πλευα ή οχι και ενημερωσε με !!")).toBeNull();
+    expect(optionPredictionMatched(olla.options[0]!, olla, "ANSWERED", "Επιστροφή χρημάτων")).toBe(false);
     expect(predictionAccuracy([decision({ refs: { prediction: { answer: "yes", confidence: 80 } }, status: "ANSWERED", answer: "εξήγησέ μου πρώτα", answeredAt: "2026-11-24T06:43:00.000Z" } as Partial<NousDecision>)], [], "2026-11-24T00:00:00.000Z").decisions).toEqual({ matched: 0, total: 0 });
     expect(yesNoPredictionMatched("APPROVE", "APPROVED", null)).toBe(true);
     expect(yesNoPredictionMatched("APPROVE", "DECLINED", "ναι αλλά όχι έτσι")).toBe(false);
@@ -267,6 +276,10 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
       recommendation: "Prediction: yes (90 %)", refs: { sendKind: "program-followup" }, action: { type: "PANE_TEXT", roomId: "room:r1", paneId: "pane:p1", mode: "PROMPT", text: "send it" } } as never);
     expect([held.status, held.body.startsWith('Not covered by "May send to third parties": operator reads first')]).toEqual(["OPEN", true]);
     expect((await service.answer(owner, held.id, { answer: "APPROVE" })).couldHaveDecided).toBe(false);
+    // Daily Nous errors 05/12 (nous_decision:58d227c2): a read-first send without an action got no hold line and was charged anyway.
+    const readFirst = await service.ask({ ownerUserId: owner, category: "EXTERNAL", title: "Submit to 27 directories", body: "Files ready", options: [],
+      recommendation: "Prediction: yes (75 %)", refs: { sendKind: "directory-submission", operatorReadsFirst: true }, action: null } as never);
+    expect((await service.answer(owner, readFirst.id, { answer: "APPROVE" })).couldHaveDecided).toBe(false);
     // Nous cannot forge that line to keep a covered send off the count.
     const forged = await service.ask({ ownerUserId: owner, category: "DIRECTION", title: "Forged", body: 'Not covered by "May send to third parties": me.', options: [], recommendation: null, refs: {}, action: null } as never);
     expect(forged.body.startsWith("Nous: ")).toBe(true);
@@ -285,6 +298,18 @@ describe("decision ledger: option predictions and the copilot rails (R11-3)", ()
     expect((await repository.listLedger(owner, "2000-01-01T00:00:00.000Z")).map(({ source, kind, answer, ref, match }) => [source, kind, answer, ref, match])).toEqual(expect.arrayContaining([
       ["RAIL:Mail Copilot", "REVIEW_DECIDED", "approve", "Mail Copilot:mailevt:review0001", null], ["RAIL:Job Copilot", "ANSWERED", "answered", "Job Copilot:jobevt:answer0001", null]]));
     expect(answers).toHaveBeenLastCalledWith(owner, new Date(now + 600_000 - 24 * 3_600_000).toISOString());
+  });
+});
+
+describe("Daily Nous errors 4/12: a one-time code typed as the answer of a card that asks for it", () => {
+  it("scores the code as the affirmative option done, only on a code ask", () => {
+    // 270d9406 (29/11): the AWS MFA card «Το έκανα» was answered with the 6 digits and scored MISS.
+    const options = ["Το έκανα", "Not now", "Κάν' το εσύ", "Απέτυχε"];
+    const aws = { question: "The AWS sign-in page asks for the MFA code from your phone's authenticator app. Open the page and type it?", options, recommended: "Το έκανα" };
+    expect(cardTextMatched(aws, "731905")).toBe(true);
+    expect(cardTextMatched({ ...aws, recommended: "Not now" }, "731905")).toBe(false);
+    // Digits on a card that asks for no code (an amount, a year) stay a miss.
+    expect(cardTextMatched({ ...aws, question: "Which amount do we claim?" }, "2400")).toBe(false);
   });
 });
 

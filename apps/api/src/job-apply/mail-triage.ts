@@ -123,14 +123,18 @@ export function isApplicationMail(message: { from: string; subject: string }, co
 const SECURITY_CODE = /\b(security|verification|one[- ]time|confirmation) code\b|\bverify your email\b|\bconfirm your email\b/i;
 // Explicit rejection wording only (move ahead, proceed, continue or progress with the application, other candidates, not a match, no offer). A bare "unfortunately" is not one: receipts say "Unfortunately, we aren't able to
 // respond to every candidate" and safety notes say "Unfortunately, recruiting fraud is increasingly common" (Cohere, Circle 2026-10-14).
-const REJECTION = /\bnot (be )?mov(e|ing) forward\b|\bdecided to (move|proceed) forward with other\b|\bwill not be (moving|proceeding|progressing)\b|\bwon't be (moving|proceeding|progressing)\b|\bposition has (already |now )?been filled\b|\bdecided not to (proceed|progress|move forward)\b|\bnot to move forward\b|\bpursue other candidates\b|\bother candidates whose\b|\bnot (been )?selected\b|\bregret to inform\b|\bunable to offer you\b|\bno longer (under consideration|being considered)\b|\bnot (be )?progress(ing)? (with )?your (application|candidacy)\b|\b(your application|you) (was|were|has been|have been) unsuccessful\b|\bnot (to |be )?(move|moving) ahead\b|\b(unable|not) to (move ahead|move forward|proceed|progress|continue) with your (application|candidacy)\b|\bnot (be )?continuing with your (application|candidacy)\b|\b(move|moving|moved|proceed|proceeding|go|going|continue|continuing|decided to go)( ahead| forward)? with (other|another|a different|different|more (suitable|qualified|experienced)) (candidates?|applicants?|profiles?)\b|\bdecided to go (ahead )?with (another|other|a different|someone else)\b|\bnot (been |be )?(a |the )?(right |good |strong |close )?(match|fit) for (this|the) (role|position|team|opening)\b|\b(will not|won't|cannot|can't) be (extending|making) (you )?an offer\b|\b(will not|won't) be offering\b/i;
+const REJECTION = /\bnot (be )?mov(e|ing) forward\b|\bdecided to (move|proceed) forward with other\b|\bwill not be (moving|proceeding|progressing)\b|\bwon't be (moving|proceeding|progressing)\b|\bposition has (already |now )?been filled\b|\bdecided not to (proceed|progress|move forward)\b|\bnot to move forward\b|\bpursue other candidates\b|\bother candidates whose\b|\bnot (been )?selected\b|\bregret to inform\b|\bunable to offer you\b|\bno longer (under consideration|being considered)\b|\bnot (be )?progress(ing)? (with )?your (application|candidacy)\b|\b(your application|you) (was|were|has been|have been) unsuccessful\b|\bnot (to |be )?(move|moving) ahead\b|\b(unable|not able|not) to (move ahead|move forward|proceed|progress|continue) with your (application|candidacy)\b|\bnot (be )?continuing with your (application|candidacy)\b|\b(move|moving|moved|proceed|proceeding|go|going|continue|continuing|decided to go)( ahead| forward)? with (other|another|a different|different|more (suitable|qualified|experienced)) (candidates?|applicants?|profiles?)\b|\bdecided to go (ahead )?with (another|other|a different|someone else)\b|\bnot (been |be )?(a |the )?(right |good |strong |close )?(match|fit) for (this|the) (role|position|team|opening)\b|\b(will not|won't|cannot|can't) be (extending|making) (you )?an offer\b|\b(will not|won't) be offering\b/i;
+// Greek rejection wording, accents folded (callers fold): we will not proceed with your application, not selected, the position was filled, other candidates.
+const GREEK_REJECTION = /δεν (?:θα )?προχωρ\p{L}* (?:με |στην )?(?:την )?(?:αιτηση|υποψηφιοτητα) σας|να μην προχωρησουμε|δεν (?:εχετε )?επιλεχθη\p{L}*|η θεση (?:εχει )?καλυφθ\p{L}*|(?:προχωρ|συνεχ)\p{L}* με (?:αλλ|διαφορετικ)\p{L}* υποψηφι/iu;
 // Receipts often say "if you are not selected, keep an eye on our jobs page": a rejection phrase inside a
 // conditional sentence is not a rejection.
-const CONDITIONAL = /\b(if|in case|in the event|should you|unless|whether)\b/i;
+const CONDITIONAL = /\b(if|in case|in the event|should you|unless|whether)\b|(?:^|\s)(?:αν|εαν|σε περιπτωση)\s/i;
 export const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
 function assertsRejection(text: string): boolean {
-  return sentences(text).some((sentence) => REJECTION.test(sentence) && !CONDITIONAL.test(sentence));
+  return sentences(text).some((sentence) => (REJECTION.test(sentence) || GREEK_REJECTION.test(sentence)) && !CONDITIONAL.test(sentence));
 }
+// Queue 3/12 REVIEW (STACKIT-style decline with a call offer): a rejection that offers a call or feedback call is work, not a plain rejection.
+const CALL_OFFER = /\b(?:feedback|debrief)\s+(?:call|chat|session|meeting|conversation)\b|\b(?:happy|glad|willing|like|love|offer)\s+to\s+(?:[\w'’-]+\s+){0,5}?(?:call|chat|meeting|talk|speak)\b|\b(?:schedule|book|set up|arrange|hop on|jump on)\s+(?:a\s+)?(?:quick\s+|short\s+|brief\s+)?(?:call|meeting|chat)\b|(?:χαρ|προσφερ|προτειν|κανονισ|προγραμματισ|κλεισ)\p{L}*\s+(?:\p{L}+\s+){0,5}?(?:κληση|συναντηση|συζητηση|ραντεβου|τηλεφωνικ)|κληση\s+(?:\p{L}+\s+){0,2}?(?:ανατροφοδοτ|feedback)/iu;
 // "Action needed" is only a request to take a test or an interview (operator rule 2026-10-27): receipts promising an
 // interview "if" there is a fit (Primer, Lambda, Alloy), surveys (Neo4j), offers and other asks are not.
 const TEST_OR_INTERVIEW = /\binvit(e|es|ed|ing|ation)\b.{0,80}?\b(assessments?|tests?|challenges?|interviews?|exercises?|assignments?|quiz(zes)?)\b|\b(assessment|challenge|interview|test)s?\b.{0,40}?\binvit(e|ation)\b|\bplease (complete|take|start|finish|attempt)\b.{0,40}?\b(assessment|test|challenge|exercise|assignment|quiz)\b|\btake[- ]home\b|\bcoding (challenge|assessment|test|exercise)\b|\bonline assessment\b|\b(answer|complete|fill (in|out)|respond to)\b.{0,30}?\bscreening questions?\b|\b(select|choose|book|pick|schedule|reserve|set up|arrange)\b.{0,20}?\b(time|slot|interview)\b|\byour availability\b/i;
@@ -147,7 +151,8 @@ const MEETING = /\b(?:calls?|chats?|interviews?|meetings?|meet|teams|zoom|catch[
 /** True when the mail asks to schedule or confirm a call, interview, meeting or availability, and is no rejection. */
 export function asksToSchedule(text: string): boolean {
   const plain = text.normalize("NFD").replace(/\p{M}/gu, "");
-  if (assertsRejection(plain)) return false;
+  // Queue 3/12 (supersedes 2/11): a rejection offering a call asks for the answer to that call, so the rejection rule never refuses it.
+  if (assertsRejection(plain)) return CALL_OFFER.test(plain);
   return asksForTestOrInterview(plain) || sentences(plain).some((sentence) => SCHEDULE_ASK.test(sentence) && MEETING.test(sentence)
     && (/[?;]/.test(sentence) || /\b(?:please|let me know|kindly)\b|παρακαλ/i.test(sentence)) && !NOT_A_REQUEST.test(sentence));
 }
@@ -209,7 +214,8 @@ export function classifyApplicationMail(message: { from: string; subject: string
     const received = message.receivedAt ? Date.parse(message.receivedAt) : Number.NaN;
     return Number.isFinite(received) && nowMs - received >= 3_600_000 ? "CONFIRMATION" : null;
   }
-  if (assertsRejection(text)) return "REJECTION";
+  const plain = text.normalize("NFD").replace(/\p{M}/gu, "");
+  if (assertsRejection(plain)) return CALL_OFFER.test(plain) ? "ACTION_NEEDED" : "REJECTION";
   if (asksForTestOrInterview(text) || TEST_SUBJECT.test(message.subject)) return "ACTION_NEEDED";
   // 3/11 (Human Power BG, operator rules 0116010d/5e0df918; no Other label since 3/11): a mail asking the candidate to write, reply or
   // confirm something stays in the inbox, whatever receipt wording it carries ("This is to confirm we have received your application").

@@ -89,6 +89,12 @@ export const mailSenderRouteConfigSchema = z.discriminatedUnion("route", [
 ]);
 export type MailSenderRouteConfig = z.infer<typeof mailSenderRouteConfigSchema>;
 
+const providerRate = z.number().int().min(1).max(60).optional();
+/** perMinute and perDay; providerPerMinute: Gmail's, Microsoft's and Yahoo's own share of the minute (unset: campaigns.ts PROVIDER_PER_MINUTE), never above perMinute. */
+export const mailSenderCapsSchema = z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000),
+  providerPerMinute: z.object({ gmail: providerRate, microsoft: providerRate, yahoo: providerRate }).strict().optional() }).strict()
+  .refine((caps) => Object.values(caps.providerPerMinute ?? {}).every((rate) => rate === undefined || rate <= caps.perMinute), "providerPerMinute may not exceed caps.perMinute.");
+
 export const mailSenderSchema = z.object({
   id: mailSenderIdSchema,
   ownerUserId: z.string().min(1),
@@ -101,7 +107,7 @@ export const mailSenderSchema = z.object({
   footerAddress: z.string().max(300),
   status: mailSenderStatusSchema,
   warmup: z.object({ stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length), since: isoDateTime }).strict(),
-  caps: z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000) }).strict(),
+  caps: mailSenderCapsSchema,
   /** Whether campaigns may use it; consumer @gmail.com senders start off with the reason. */
   bulk: z.boolean(),
   bulkNote: z.string().max(300).nullable(),
@@ -128,7 +134,7 @@ export const mailSenderUpdateSchema = z.object({
   replyTo: mailAddressSchema.nullable().optional(),
   footerAddress: z.string().trim().min(3).max(300).optional(),
   status: mailSenderStatusSchema.optional(),
-  caps: z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000) }).strict().optional(),
+  caps: mailSenderCapsSchema.optional(),
   /** SMTP senders only; null stops Space's own signature. */
   dkim: mailSenderDkimSchema.nullable().optional(),
   /** SMTP and delegated senders: the kept Vault key with the password (or delegation key); agents rebind it themselves (nous_msg:832a500e). */
@@ -577,6 +583,10 @@ export interface MailCampaignPreviewMail {
 /** One fetch of a tracked mail's 1x1 pixel (OPEN) or one click of a tracked link (CLICK, `url` the link's target). */
 export interface MailOpenHit {
   kind: "OPEN" | "CLICK"; at: string; ip: string | null; userAgent: string | null; url: string | null;
+  /** GET or HEAD as the relay saw it; null for hits stored before 4/12. */
+  method: string | null;
+  /** Why a machine made it (mail scanner, prefetch, data centre), null for a person; judged when read (mail-hit-verdict.ts). */
+  scanner?: string | null;
   /** From the user agent: the mail client or browser and the device; null until known. */
   client: string | null; device: string | null;
   /** The mail proxy that fetched instead of the reader (Google Image Proxy, Apple Mail Privacy, Outlook proxy, Yahoo proxy): its IP is not the reader's. */
@@ -590,4 +600,6 @@ export interface MailTrackedMessage {
   /** The campaign that sent it; null for a Mail Copilot mail. */
   campaignId: string | null;
   count: number; firstOpenedAt: string | null; lastOpenedAt: string | null; opens: MailOpenHit[]; clicks: MailOpenHit[];
+  /** Opens and clicks a machine made (each names why), kept apart from the reader's opens and clicks above. */
+  scanned: MailOpenHit[];
 }

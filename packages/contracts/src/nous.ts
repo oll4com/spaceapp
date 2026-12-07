@@ -49,12 +49,14 @@ export const NOUS_SPACE_ROUTES: Record<GatewayProviderRoute, { prefix: string; p
   CLAUDE: { prefix: "claude", provider: "claude", name: "Claude", runtime: "Claude Code" },
   CODEX: { prefix: "codex", provider: "codex", name: "Codex", runtime: "Codex" },
   CLAUDE_OPENCODE: { prefix: "opencode-claude", provider: "opencode", name: "Claude via OpenCode", runtime: "OpenCode" },
-  ANTIGRAVITY: { prefix: "gemini", provider: "gemini", name: "Gemini Neon (Antigravity)", runtime: "Gemini (native)" },
-  ANTIGRAVITY_FLASH: { prefix: "gemini-flash", provider: "gemini", name: "Gemini 3.8 Flash (Antigravity)", runtime: "Gemini (native)" },
+  ANTIGRAVITY: { prefix: "gemini", provider: "gemini", name: "Gemini 4 (Antigravity)", runtime: "Gemini (native)" },
+  ANTIGRAVITY_FLASH: { prefix: "gemini-flash", provider: "gemini", name: "Gemini Flash (Antigravity)", runtime: "Gemini (native)" },
   // The Claude models Antigravity serves (its "Claude · GPT" quota group), run by the same native Gemini runner (operator 8/11).
   ANTIGRAVITY_CLAUDE: { prefix: "antigravity-claude", provider: "gemini", name: "Claude (Antigravity)", runtime: "Gemini (native)" },
   BEDROCK: { prefix: "bedrock", provider: null, name: "Claude on Amazon Bedrock (AWS credits)", runtime: "Space Gateway only" },
-  VERTEX: { prefix: "vertex", provider: null, name: "Claude on Google Vertex AI (Google Cloud credits)", runtime: "Space Gateway only" }
+  VERTEX: { prefix: "vertex", provider: null, name: "Claude on Google Vertex AI (Google Cloud credits)", runtime: "Space Gateway only" },
+  // No Nous turn runs on it (provider null, operator rule 13/11): Space Gateway clients and the approved internal tasks only.
+  LOCAL: { prefix: "local", provider: null, name: "SpaceApp Model (local CPU)", runtime: "Space Gateway only" }
 };
 /**
  * Free-pool routes for Nous (operator 8/11: all free pools and pay-per-token pools removed from Space routes).
@@ -148,7 +150,7 @@ export function nousModelMatchesProvider(model: string, provider: NousProvider):
 export function nousCheaperModel(provider: NousProvider, critical = false): NousModelChoice {
   if (provider === "space") return { model: critical ? "auto-light" : "auto-balanced", effort: "medium" };
   if (provider === "claude") return { model: critical ? "claude-haiku-5-5" : "claude-sonnet-5-5", effort: "medium" };
-  if (provider === "gemini") return { model: critical ? "gemini-3.8-flash-low" : "gemini-3.8-flash-medium", effort: "none" };
+  if (provider === "gemini") return { model: critical ? "gemini-4-hydrogen-low" : "gemini-4-hydrogen-medium", effort: "none" };
   return { model: critical ? "gpt-6-luna" : "gpt-6.1-sol", effort: "medium" };
 }
 export function nousModelLabel(model: string): string {
@@ -458,7 +460,7 @@ export const nousDecisionStatusSchema = z.enum(["OPEN", "APPROVED", "DECLINED", 
 export type NousDecisionStatus = z.infer<typeof nousDecisionStatusSchema>;
 
 const refId = z.string().min(1).max(200);
-export const nousCopilotSchema = z.enum(["MAIL", "MARKETING", "FREELANCE", "JOB", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY", "MONITORING"]);
+export const nousCopilotSchema = z.enum(["MAIL", "MARKETING", "FREELANCE", "JOB", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY", "MONITORING", "ENGINEER"]);
 export type NousCopilot = z.infer<typeof nousCopilotSchema>;
 
 /**
@@ -582,6 +584,8 @@ export function withoutAccountFacts(body: string): string {
 /** The first body line only the server writes on a decision an allowance holds: a send of the old maySend hold, a guarded host restart. */
 export const NOUS_SEND_HOLD_LINE = "Approved by allowance maySend: goes out at";
 export const NOUS_RESTART_HOLD_LINE = "Held for \"May run guarded host restarts\":";
+/** R10-18: the outcome an OPEN decision carries once a yes was held for a changed file; no Approve until Nous's new card replaces it. */
+export const NOUS_TEXT_CHANGED_LINE = "Text changed: wait for the new card.";
 
 /**
  * Operator 31/10 17:00 BKK («You are asking me for approve AGAIN!!!»): a decision an allowance holds runs by itself, so it is no ask: no

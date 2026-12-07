@@ -12,6 +12,7 @@ import { baseRateRecommendation } from "../src/nous/pane-notices.js";
 import { heldForNousNote, heldQuestionItem } from "../src/nous/copilot-questions.js";
 import { itemActed } from "../src/nous/turn-items.js";
 import { needsYouLines } from "../src/nous/daily-review.js";
+import { heldNeedsHands } from "../src/nous/hands-only.js";
 import { parseBody, parseQuery } from "../src/route-parsing.js";
 
 const owner = "user:operator";
@@ -24,7 +25,7 @@ function fixture(ledger: Array<{ source: string; kind: string; answer: string }>
   const late: { answers?: ReturnType<typeof registerNousPaneBoardRoutes> } = {};
   const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
     recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
-    nous: { held: async () => false, raised: (item) => { raised.push(item); }, holdsCopilotQuestions: async () => true,
+    nous: { held: async () => false, raised: (item) => { raised.push(item); }, holdsCopilotQuestions: async () => true, needsHands: heldNeedsHands,
       autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null, recommend: async (card) => baseRateRecommendation(ledger, card) } });
   late.answers = registerNousPaneBoardRoutes(Fastify(), { routeOptions: {}, owner: async () => owner, parseBody, parseQuery, rememberAlways: async () => {}, alwaysKinds: async () => [],
     assertPerson: () => {}, inbox: async (_owner: string, key: string, line: string) => { inbox.push({ key, line }); }, board: { board: vi.fn(), tick: vi.fn() } as never, notifications, pane: async () => ({ room, pane }),
@@ -43,6 +44,16 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
     expect(isNousFirstCard({ source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:x" })).toBe(false);
     expect(isNousFirstCard({ source: "BROWSER_HANDOFF", kind: "HANDOFF_REQUESTED", dedupeKey: "k" })).toBe(false);
     expect(isNousFirstCard({ source: "SECURITY_COPILOT", kind: "SECURITY_REVIEW", dedupeKey: "k" })).toBe(false);
+  });
+
+  it("operator 4/12: a held agent ask Space raises again as released from Nous reaches the operator's Needs you", async () => {
+    const f = fixture();
+    const ask = (extra: Record<string, unknown>) => f.card({ source: "AGENT", kind: "NEEDS_YOU", title: "Emma needs you", body: "Pick A or B", dedupeKey: `agent:needs-you:${pane.id}`,
+      payload: { ask: { question: "Pick A or B", answer: { kind: "PANE" } }, ...extra } });
+    expect((await f.notifications.raise(ask({}), { realert: true })).payload.heldForNous).toBeTruthy();
+    const released = await f.notifications.raise(ask({ releasedFromNous: true }), { realert: true });
+    expect(released.payload.heldForNous).toBeFalsy();
+    expect((await f.waiting()).map((item) => item.id)).toEqual([released.id]);
   });
 
   it("rule 1: an agent's needs-you is held out of Needs you, stays held when the agent asks again, and a text to its pane is an act on it", async () => {
@@ -93,6 +104,25 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
     const refreshed = await f.notifications.raise(ask("Type the 120 s pairing code 482913 now.", "pane:third0001"), { realert: true });
     expect(refreshed.payload.heldForNous).toBeFalsy();
     expect((await f.waiting()).map((item) => item.id)).toContain(refreshed.id);
+  });
+
+  // Operator 5/12 (nous_msg:d8ba6f30): cards 72025/72208 asked him to type a PR text and press Create pull request on a browser pane; 72025 skipped Nous
+  // (7 min after his 2FA answer on that pane), 72208 was released by Nous because its "Checked first" line said "signed in". Both reached him as a focus.
+  it("5/12 72208: an agent's needs-you to type text and click a button on a browser page stays Nous's, right after an answer too", async () => {
+    const f = fixture();
+    const target = "url:https://github.com/unocss/unocss/compare/main...oll4com:unocss:fix/runtime-global-exports";
+    const ask = (body: string) => f.card({ source: "AGENT", kind: "NEEDS_YOU", title: "Kate needs you", body, dedupeKey: `agent:needs-you:${pane.id}`,
+      payload: { ask: { question: "Start now?", options: ["Go now", "Later today"], recommended: "Go now", answer: { kind: "PANE" } },
+        browserPage: { paneId: "pane:browser001", roomId: room.id, target }, checked: ["since the answer: new pane is signed in as oll4com with the PR form open"] } });
+    const twoFa = await f.notifications.raise(ask("Approve the GitHub 2FA for oll4com on your phone (passkey or GitHub Mobile)."), { realert: true });
+    await f.notifications.setStatus(owner, twoFa.id, "ACKED", { answer: { text: "Answered in the page", at: new Date().toISOString(), routed: "PAGE" } });
+    const body = "Type the unocss PR title and description in your own words, then click 'Create pull request', in pane pane:browser001 at "
+      + `${target.slice(4)}\n\nChecked first:\n• since the answer: new pane is signed in as oll4com with the PR form open`;
+    const pr = await f.notifications.raise(ask(body), { realert: true });
+    expect(pr.payload.heldForNous).toBeTruthy();
+    expect((await f.waiting()).map((item) => item.id)).not.toContain(pr.id);
+    // Nous's release (heldAnswer) reads this: the checked evidence is no ask, so a PR text stays Nous's to write.
+    expect(heldNeedsHands(pr)).toBe(false);
   });
 
   // Operator 2/12 (nous_msg:48a2da9a): Mail Copilot's SK885776 stock and price question skipped Nous because the operator had answered that pane minutes before.

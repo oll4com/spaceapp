@@ -1,5 +1,4 @@
 import { CLI_PANE_TYPES, isAgentRuntimeReady, type AgentRuntime } from "@space/contracts";
-import autohandIconUrl from "./assets/autohand-icon.png";
 import claudeLogoUrl from "./assets/claude-logo.svg";
 import codexLogoUrl from "./assets/codex-logo.svg";
 import copilotLogoUrl from "./assets/copilot-logo.svg";
@@ -26,7 +25,7 @@ export interface CliRuntimePresentation {
 
 const cliIcons = {
   opencode: openCodeLogoUrl, codex: codexLogoUrl, claude: claudeLogoUrl, gemini: geminiLogoUrl,
-  autohand: autohandIconUrl, qwen: qwenCodeLogoUrl, kimi: kimiLogoUrl, grok: grokLogoUrl,
+  qwen: qwenCodeLogoUrl, kimi: kimiLogoUrl, grok: grokLogoUrl,
   deepseek: deepseekLogoUrl, cursor: cursorLogoUrl, copilot: copilotLogoUrl, hermes: hermesLogoUrl, omp: ompLogoUrl, qoder: qoderLogoUrl, muse: museLogoUrl, droid: droidLogoUrl
 };
 

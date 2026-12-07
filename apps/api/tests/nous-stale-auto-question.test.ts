@@ -3,7 +3,7 @@ import type { Pane, Room, SpaceNotification } from "@space/contracts";
 import type { PaneReport } from "@space/db";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { closeoutSkipReason, questionOpen } from "../src/nous/standing-orders.js";
-import { staleAutoQuestion } from "../src/nous/save-request.js";
+import { NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, staleAutoQuestion } from "../src/nous/save-request.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
 
 /**
@@ -123,7 +123,7 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
       paneNeeds: async () => []
     }).execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "Unrelated task" }, ctx);
     expect(busy).toMatchObject({ ok: false, refused: true, display: "Not sent: busy pane" });
-    expect(roomTool).not.toHaveBeenCalled();
+    expect(roomTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
   });
 
   it("standing-orders closeoutSkipReason and questionOpen release an idle pane with a stale AUTO QUESTION", () => {
@@ -139,5 +139,36 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     expect(questionOpen(boardInput("idle"), closeCtx)).toBe(false);
     expect(questionOpen(boardInput("waiting"), closeCtx)).toBe(true);
     expect(closeoutSkipReason(boardInput("waiting"), closeCtx)).toBe("busy");
+  });
+});
+
+describe("3/12 Bruno/Iris: an approved answer Space delivered clears the pane's question for new work", () => {
+  const asked: PaneReport = { ...autoQuestion, id: "report:a1", source: "AGENT", status: "TURN_END", at: "2026-12-03T12:57:25.000Z",
+    summary: "Found Greek words in the English UI.", body: "Found Greek words in the English UI.\nΘες να τα διορθώσω στην επόμενη έκδοση;" };
+  const decision = (answeredAt: string, outcome: string | null) => ({ id: "nous_decision:d11a1b90", status: "APPROVED", category: "DESTRUCTIVE", title: "Iris: fix",
+    answeredAt, createdAt: "2026-12-03T16:38:40.000Z", outcome, refs: {},
+    action: { type: "PANE_TEXT", mode: "ANSWER", roomId: room.id, paneId: cody.id, text: "Yes, fix them.", fingerprint: "330446322caab59a" } }) as never;
+  const send = (decisions: unknown[]) => {
+    const roomTool = vi.fn(async () => ({ ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" }));
+    return makeTools({ roomTool, paneLastReport: async () => asked, paneLastWorkReport: async () => null, paneNeeds: async () => [],
+      decisions: async () => decisions as never }).execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "Fix the Greek words now." }, ctx);
+  };
+
+  it("sends once the approval was delivered after the question", async () => {
+    expect((await send([decision("2026-12-03T16:50:32.000Z", "Answered Iris's prompt in Bruno.")])).ok).toBe(true);
+  });
+
+  it("still holds the question when the approval missed the pane, is older than the question, or there is none", async () => {
+    for (const decisions of [[decision("2026-12-03T16:50:32.000Z", "Failed: Iris shows another question")], [decision("2026-12-03T16:50:32.000Z", null)],
+      [decision("2026-12-03T11:00:00.000Z", "Answered Iris's prompt in Bruno.")], []]) {
+      expect(await send(decisions)).toMatchObject({ ok: false, refused: true, display: "Not sent: its question is open" });
+    }
+  });
+});
+
+describe("NOUS_SAVE_REQUEST (4/12: a work brief naming space-memory-save in a step was refused as a save)", () => {
+  it("is the save text or a text that opens by running the script, never a brief that names it among its steps", () => {
+    for (const text of ["save to memory", NOUS_SAVE_RETRY_TEXT, "Run space-memory-save about the code card."]) expect(NOUS_SAVE_REQUEST.test(text)).toBe(true);
+    expect(NOUS_SAVE_REQUEST.test("Operator order: rebuild the lab VM.\n\n2) Record the new VMID in two places:\n   - `space-memory-save`, superseding 6668c468")).toBe(false);
   });
 });

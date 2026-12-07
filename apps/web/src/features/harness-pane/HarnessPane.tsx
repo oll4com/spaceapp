@@ -25,6 +25,8 @@ export function HarnessPane({ pane, workspaceTextSize, isVisible = true }: Harne
     const paneSessionId = `space-pane-${pane.id.slice(5)}`;
     let confirmed = pane.taskMetadata?.harnessSessionId ?? paneSessionId,
       pending: string | null = null,
+      // The API refused this id (409); only a fresh pick from the frame tries it again, not the 15s timer.
+      rejected: string | null = null,
       running = false,
       cancelled = false;
     async function flush() {
@@ -38,7 +40,8 @@ export function HarnessPane({ pane, workspaceTextSize, isVisible = true }: Harne
           try {
             await api.bindHarnessTitleSession(pane.id, selected);
             confirmed = selected;
-          } catch {
+          } catch (error) {
+            if ((error as { status?: number }).status === 409) rejected = selected;
             break;
           }
         }
@@ -46,10 +49,11 @@ export function HarnessPane({ pane, workspaceTextSize, isVisible = true }: Harne
         running = false;
       }
     }
-    function select(sessionId: unknown) {
+    function select(sessionId: unknown, fromFrame = false) {
       if (
         typeof sessionId !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9:_-]{0,199}$/.test(sessionId)
+        !/^[A-Za-z0-9][A-Za-z0-9:_-]{0,199}$/.test(sessionId) ||
+        (!fromFrame && sessionId === rejected)
       )
         return;
       pending = sessionId;
@@ -74,7 +78,7 @@ export function HarnessPane({ pane, workspaceTextSize, isVisible = true }: Harne
         event.data.paneSessionId !== paneSessionId
       )
         return;
-      select(event.data.sessionId);
+      select(event.data.sessionId, true);
     }
     readSelectedSessionRef.current = readSelected;
     window.addEventListener("message", onMessage);

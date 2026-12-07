@@ -6,7 +6,7 @@ import type { UiLanguage } from "./ui-language.js";
  * delivered through the channels the user turned on (in-app badges and toasts, sound, browser desktop
  * notifications, Telegram) and kept in the Notification Center until read or acknowledged.
  */
-export const NOTIFICATION_SOURCES = ["MAIL_COPILOT", "JOB_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ROOM_AGENT", "COUNCIL", "NOUS", "BROWSER_HANDOFF", "ROOM_WATCHDOG", "SYSTEM", "AGENT"] as const;
+export const NOTIFICATION_SOURCES = ["MAIL_COPILOT", "JOB_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT", "ROOM_AGENT", "COUNCIL", "NOUS", "BROWSER_HANDOFF", "ROOM_WATCHDOG", "SYSTEM", "AGENT"] as const;
 export const notificationSourceSchema = z.enum(NOTIFICATION_SOURCES);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 /**
@@ -20,17 +20,18 @@ export const needsOperatorHands = (source: NotificationSource, kind: string) => 
 export const OPERATOR_HANDS_TEXT = /\b(?:id\.me|kyc|identity (?:verification|check)|verify (?:your|my|his|her|their) identity|passport|id document|selfie|liveness check|interview\w*|assessment|exam|(?:coding|skills?|online|technical|take[- ]home|aptitude|personality) (?:test|challenge|quiz))\b|ταυτοποίησ|ταυτότητ|διαβατήρι|συνέντευξ/i;
 export const needsOperatorHandsText = (text: string) => OPERATOR_HANDS_TEXT.test(text);
 export const NOTIFICATION_SOURCE_LABELS: Record<NotificationSource, string> = {
-  MAIL_COPILOT: "Mail Copilot", JOB_COPILOT: "Job Copilot", MARKETING_COPILOT: "Marketing Copilot", FREELANCE_COPILOT: "Freelance Copilot", DESIGN: "Design", APP_STUDIO: "App Studio", VIDEO: "Video", SECURITY_COPILOT: "Security Copilot", MONITORING_COPILOT: "Monitoring Copilot", ROOM_AGENT: "Room Agent", COUNCIL: "Council", NOUS: "Nous", BROWSER_HANDOFF: "Browser", ROOM_WATCHDOG: "Room watchdog", SYSTEM: "Space", AGENT: "Agent"
+  MAIL_COPILOT: "Mail Copilot", JOB_COPILOT: "Job Copilot", MARKETING_COPILOT: "Marketing Copilot", FREELANCE_COPILOT: "Freelance Copilot", DESIGN: "Design", APP_STUDIO: "App Studio", VIDEO: "Video", SECURITY_COPILOT: "Security Copilot", MONITORING_COPILOT: "Monitoring Copilot", ENGINEER_COPILOT: "Engineer Copilot", ROOM_AGENT: "Room Agent", COUNCIL: "Council", NOUS: "Nous", BROWSER_HANDOFF: "Browser", ROOM_WATCHDOG: "Room watchdog", SYSTEM: "Space", AGENT: "Agent"
 };
 /**
  * Needs you (operator request 2026-10-24): a notification on a pane whose kind needs the operator there (hands, a question, a review or
  * approval, a CLI prompt waiting for them, a CLI's explicit needs-you, Nous's card). The web brings them to the pane for it instead of
  * showing a toast, and takes them back when it resolves. Never INFO; failures, "posts due" and finished work stay toasts.
  * Operator 3/12 (nous_msg:9fd4c3ed «Notification κατω δεξια … και οχι εγγραφες στο Need you»): a pane's own state (usage limit, quota or rate
- * limit wait: PANE_STATE_NOTICE_KINDS) needs no hands and is only a toast, never a Needs you card.
+ * limit wait: PANE_STATE_NOTICE_KINDS) needs no hands and is only a toast, never a Needs you card. So are the Room Agent's pane states
+ * (WAITING "needs input", STUCK, OVERLAP): Nous or a pane answers them; a question on the pane's screen is its QUESTION card.
  */
 export const PANE_STATE_NOTICE_KINDS = /^(?:USAGE_LIMIT|QUOTA_WAIT|WAITING_QUOTA|RATE_LIMIT)$/;
-export const NEEDS_YOU_KINDS = /^(NEEDS_HANDS|NEEDS_YOU|NEEDS_USER|QUESTION|REVIEW_REQUESTED|RULE_PROPOSED|CAMPAIGN_PROPOSED|CAMPAIGN_REVIEW|CLIENT_READY|HANDOFF_REQUESTED|BROWSER_HANDOFF_REQUESTED|WAITING|SIGN_IN|STUCK|OVERLAP|(?:DESIGN|VIDEO)_(?:APPROVAL|QUESTION)|APP_STUDIO_QUESTION|SECURITY_(?:QUESTION|REVIEW)|MONITORING_(?:QUESTION|REVIEW))$/;
+export const NEEDS_YOU_KINDS = /^(NEEDS_HANDS|NEEDS_YOU|NEEDS_USER|QUESTION|REVIEW_REQUESTED|RULE_PROPOSED|CAMPAIGN_PROPOSED|CAMPAIGN_REVIEW|CLIENT_READY|HANDOFF_REQUESTED|BROWSER_HANDOFF_REQUESTED|SIGN_IN|(?:DESIGN|VIDEO)_(?:APPROVAL|QUESTION)|APP_STUDIO_QUESTION|SECURITY_(?:QUESTION|REVIEW)|MONITORING_(?:QUESTION|REVIEW))$/;
 // A plan's own card (`nous:plan:<id>`, the API's plan-needs-you.ts) needs no pane: it outlives the panes that worked on the plan. So does a closed
 // pane's room item (`nous:closed-pane:<id>`, its asks no plan carries, operator 15/11 nous_msg:9f70dbbe).
 export const needsYou = (notification: { source: NotificationSource; kind: string; severity: NotificationSeverity; paneId: string | null; roomId: string | null; dedupeKey?: string | null }) =>
@@ -53,7 +54,7 @@ export const NEEDS_YOU_COMPLETION_OPTION = /^\s*(?:all )?(?:done|finished|comple
 
 /** The copilots whose questions go to Nous first and are swept once answered (Ask Last step 7, 2026-10-27). */
 export const COPILOT_QUESTION_SOURCES: readonly NotificationSource[] = ["JOB_COPILOT", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO",
-  "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"];
+  "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"];
 /** A copilot's question to the operator: its source, and a QUESTION kind or a `…:question:<id>` dedupe key. */
 export const isCopilotQuestion = (notification: { source: NotificationSource; kind: string; dedupeKey: string | null }) =>
   COPILOT_QUESTION_SOURCES.includes(notification.source) && (/QUESTION/i.test(notification.kind) || /:question:/i.test(notification.dedupeKey ?? ""));
@@ -80,11 +81,13 @@ export const NEEDS_YOU_TOPIC_KINDS = /^(?:NEEDS_USER|NEEDS_YOU)$/;
 // Mail providers' hosts name no topic (nearly every mail matches one).
 const TOPIC_HOST_SKIP = /^(?:gmail|googlemail|google|outlook|hotmail|live|yahoo|icloud|proton|protonmail)\.[a-z.]+$/;
 function topicOf(card: { title: string; body: string }) {
-  const text = `${card.title}\n${card.body}`.slice(0, 2_000);
+  // 4/12 (a Roku recruiter card overwrote a Skroutz order card): the "Checked first" lines every Mail Copilot card shares name no topic.
+  const body = card.body.split(NEEDS_YOU_CHECKED_HEADER)[0]!;
+  const text = `${card.title}\n${body}`.slice(0, 2_000);
   const ids = (text.match(/\b(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{7,}\b|\b\d{9,}\b/g) ?? []).map((id) => id.toLowerCase());
   const hosts = (text.toLowerCase().match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b/g) ?? []).filter((host) => !TOPIC_HOST_SKIP.test(host.replace(/^www\./, "")));
   // The body's words (a copilot's card titles are all "<Copilot> needs you (<pane>)"), the title's when there is no body.
-  const words = new Set(((card.body || card.title).slice(0, 2_000).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []));
+  const words = new Set(((body || card.title).slice(0, 2_000).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []));
   return { keys: new Set([...ids, ...hosts]), words };
 }
 export function sameNeedsYouTopic(left: { source: NotificationSource; kind: string; paneId: string | null; title: string; body: string; link?: { target?: string | null } },
@@ -233,6 +236,8 @@ export const needsYouAskSchema = z.object({
   answerKind: z.literal("text").optional(),
   /** With answerKind "text": one box per value; the answer is `needsYouFieldsAnswer`. Without it the card keeps its one text field. */
   fields: z.array(needsYouFieldSchema).min(1).optional(),
+  /** Operator 7/12 (needs-you audit, micro1 link expiring the same day showed as ATTENTION): when the ask runs out; under 12 h it reads URGENT. */
+  deadline: isoDateTime.optional(),
   answer: z.object({
     kind: needsYouAnswerKindSchema,
     copilot: z.string().min(1).max(40).optional(),
@@ -266,10 +271,23 @@ export function needsYouAskRisk(notification: Pick<SpaceNotification, "source" |
   return ask.answer.kind === "COPILOT_DECISION" && (notification.source === "SECURITY_COPILOT" || notification.source === "MONITORING_COPILOT") ? "DESTRUCTIVE" : "EXTERNAL";
 }
 
+// Operator 7/12 (needs-you audit): a dismissal is never the predicted answer (Mail flags about refunds recommended "Ignore it"), and "Do it yourself"
+// is not offered where only the operator can act: an approval, or their own identity, voice or sign-in (KYC, AI-twin voice, passkey cards).
+const DISMISSAL = /^(?:ignore it|not relevant)$/i;
+const OPERATOR_ONLY = /\b(?:kyc|identity|passkey|voice|interview|selfie|sms)\b|(?<!\p{L})(?:ταυτότητ|φων[ήη]|συνέντευξ)/iu;
+export const NEEDS_YOU_DO_IT_YOURSELF = "Do it yourself";
+export function honestNeedsYouAsk(ask: NeedsYouAsk, text: string): NeedsYouAsk {
+  const ownOnly = (ask.options ?? []).includes("Approve") || OPERATOR_ONLY.test(`${ask.question}\n${text}`);
+  const options = ownOnly ? ask.options?.filter((option) => option !== NEEDS_YOU_DO_IT_YOURSELF) : ask.options;
+  const { recommended: _recommended, options: _options, ...rest } = ask;
+  return { ...rest, ...(options?.length ? { options } : {}),
+    ...(ask.recommended && !DISMISSAL.test(ask.recommended) && options?.includes(ask.recommended) ? { recommended: ask.recommended } : {}) };
+}
+
 /** A record's ask: its payload.ask, or (older records and producers without one) the body's first line, answered through Nous. */
 export function needsYouAsk(notification: Pick<SpaceNotification, "title" | "body" | "payload">): NeedsYouAsk {
   const parsed = needsYouAskSchema.safeParse(notification.payload.ask);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return honestNeedsYouAsk(parsed.data, `${notification.title}\n${notification.body}`);
   const first = notification.body.split("\n").map((line) => line.trim()).find(Boolean) ?? notification.title;
   return { question: first.length > 300 ? `${first.slice(0, 299)}…` : first, answer: { kind: "NOUS" } };
 }

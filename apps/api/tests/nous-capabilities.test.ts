@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { nousCapabilitiesResponseSchema } from "@space/contracts";
+import { nousCardSchema, nousCapabilitiesResponseSchema } from "@space/contracts";
 import { NOUS_CAPABILITY_APPROVALS, NOUS_CAPABILITY_CARDS, nousCapabilities, nousTurnCard, registerNousCapabilitiesRoute } from "../src/nous/capabilities.js";
 import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "../src/nous/nous-cloud-operator.js";
 import { nousToolDefinitions } from "../src/nous/tool-definitions.js";
@@ -41,5 +41,14 @@ describe("Nous capabilities", () => {
     expect(nousTurnCard("space_mail_read", {}, done)).toBeNull();
     expect(nousTurnCard("space_focus_pane", { pane: "pane:abc" }, done)).toMatchObject({ kind: "live", paneId: "pane:abc" });
     expect(nousTurnCard("space_alarm_add", {}, { ...done, ok: false })).toBeNull();
+  });
+
+  it("offers the live preview of a page a look saw (live box 4/12, nous_msg:26ca27e6)", () => {
+    const look = { ok: true, display: "Looked at Bob", result: "Bob's page as an image", meta: { paneId: "pane:Axfu1mxVSI6F" } };
+    expect(nousTurnCard("space_look", { room: "Getting Started", pane: "Bob" }, look)).toEqual({ kind: "live", tool: "space_look", title: "Looked at Bob", paneId: "pane:Axfu1mxVSI6F", preview: true });
+    expect(nousCardSchema.parse(nousTurnCard("space_look", {}, look))).toMatchObject({ preview: true });
+    // An image artifact, a public URL or a pane's last stored image carries no live pane: no preview ask.
+    expect(nousTurnCard("space_look", { artifactId: "artifact:x" }, { ...look, meta: undefined })).toBeNull();
+    expect(nousTurnCard("space_look", {}, { ...look, ok: false })).toBeNull();
   });
 });

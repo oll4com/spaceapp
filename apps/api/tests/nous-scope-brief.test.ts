@@ -88,6 +88,43 @@ describe("space_send_to_pane: the operator's limit", () => {
     expect(signUpIdentityHold("Sign up to Azure with lab@example.invalid (the company mailbox).")).toBeNull();
     expect(signUpIdentityHold("Δημιούργησε λογαριασμό Azure για την εταιρεία.")).not.toBeNull();
     for (const brief of ["Find why inbox εγγραφές stay stuck and fix it.", "Read the account's credits on Civo.", "Sign in to Upwork with the Vault login."]) expect(signUpIdentityHold(brief)).toBeNull();
+    // 4-7/12 step log: briefs that forbid a sign-up, or open an account page, were held as sign-ups.
+    for (const brief of ["Leave findbusiness.gr parked: no new signup, no landline substitute.", "Research and writing only. No code, no posting, no account creation or sign-up anywhere.",
+      "5. Do NOT create any new Claude or Anthropic account or org.", "Create no new account and change no email.", "Μην δημιουργήσεις νέο λογαριασμό.",
+      "In a browser pane, sign in and open account acct_1UgCwLEBSnmcsc.", "Open the Stripe 'Verify your account' page in a new tab."]) expect(signUpIdentityHold(brief)).toBeNull();
+    // A negation in another clause, or "open a new account", still holds.
+    for (const brief of ["No posting. Create the Huawei Cloud account for EXAMPLECO.", "No code, sign up to Apify.", "Open a new OVH account for EXAMPLECO."]) expect(signUpIdentityHold(brief)).not.toBeNull();
+  });
+
+  it("refuses a busy pane before the brief checks, so a held brief is never resent unchanged to it (queue.md 3/12 REVIEW, 4/12 Andy/Kate)", async () => {
+    const busyTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
+    const busy = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], roomTool: busyTool,
+      inspectPane: async () => ({ text: "", state: "RUNNING", sessionId: "session:1", tasks: [] }), quotaWaits: async () => [],
+      allowances: async () => ({ promote: false, warm: false }) } as unknown as NousToolDeps);
+    const ctx = { ...turn("θελω google partner για το oll4.com", "STANDING"), turnId: "nous_turn:busy-signup" } as never;
+    const held = await busy.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: "Create the Google Partners account for oll4.com." }, ctx) as { ok: boolean; result: string };
+    expect(held).toMatchObject({ ok: false, refused: true });
+    expect(held.result).toContain("Busy-pane guard");
+    expect(held.result).not.toContain("personal Google");
+    expect(busyTool).not.toHaveBeenCalledWith("send_to_pane", expect.anything(), expect.anything());
+  });
+
+  it("holds the operator's act before the hold-once brief checks, which still hold a CLI send and a copilot brief once (3/12 Bruno/Kate, Andy)", async () => {
+    const roomTool = vi.fn(async (name: string) => ({ ok: true, display: `ran ${name}`, result: `ran ${name}` }));
+    const brief = vi.fn(async () => "briefed");
+    const mail = { ...andy, id: "pane:mail0001", paneName: "Mia", title: "Mia", mode: "MARKETING_COPILOT", terminalRuntimeId: "cli:claude" } as unknown as Pane;
+    const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy, mail], roomTool, copilots: { brief },
+      inspectPane: async () => ({ text: "", state: "IDLE", sessionId: "session:1", tasks: [] }), quotaWaits: async () => [],
+      allowances: async () => ({ promote: false, warm: false }) } as unknown as NousToolDeps);
+    const at = (turnId: string) => ({ ...turn("θελω google partner για το oll4.com", "STANDING"), turnId }) as never;
+    const signUp = "Create the Google Partners account for oll4.com.";
+    const held = await tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: `${signUp} Then run npm publish.` }, at("nous_turn:act")) as { result: string };
+    expect(held).toMatchObject({ ok: false, refused: true, display: expect.stringMatching(/^Held back/) });
+    expect(held.result).not.toContain("personal Google");
+    expect(await tools.execute("space_send_to_pane", { room: "Felix", panes: ["Andy"], text: signUp }, at("nous_turn:cli"))).toMatchObject({ refused: true, result: expect.stringContaining("personal Google") });
+    expect(await tools.execute("space_send_to_pane", { room: "Felix", panes: ["Mia"], text: signUp }, at("nous_turn:brief"))).toMatchObject({ refused: true, result: expect.stringContaining("personal Google") });
+    expect(brief).not.toHaveBeenCalled();
+    expect(roomTool).not.toHaveBeenCalled();
   });
 
   it("passes a brief that keeps it, a standing turn and a pane's own message", async () => {

@@ -1,4 +1,4 @@
-import { autohandNativeSessionIdPattern } from "./autohand-native-session.js";
+import { notePaneEndIntent } from "./pane-end-log.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { codexChoosesDefaults } from "./codex-cli-mode-defaults.js";
 import { mayCreateCliSessionDirectory } from "./project-paths.js";
@@ -287,8 +287,6 @@ const cliComposerReadyPatterns: Readonly<Record<string, RegExp>> = {
   "cli:claude": /\? for shortcuts|shift\+tab to cycle|(?:⏵⏵|⏸) [a-z ]+ on\b/,
   "cli:qwen": /type your message/,
   "cli:cursor": /plan, search, build anything|run everything/,
-  // Autohand 0.9.9-space.1 native readInstruction component, PTY at 100/42 columns (2026-11-03); not a signed-in CLI proof.
-  "cli:autohand": /❯ plan, search, build anything/,
   "cli:omp": /π >|⇧⇥ to change thinking/,
   "cli:droid": /\? for help/,
   "cli:hermes": /─ ready │|❯ try "/,
@@ -329,9 +327,7 @@ export function cliComposerReady(runtimeId: string, output: string): boolean | n
   const text = output.replace(codexControlAnsiPattern, "").toLowerCase();
   return pattern.test(text) && !(runtimeId === "cli:deepseek" && reasonixPanelOpen(text))
     // Kimi draws its composer, then the `--session` picker over it, which owns input until a composer row follows its hint.
-    && !(runtimeId === "cli:kimi" && text.lastIndexOf("esc cancel") > text.lastIndexOf("│ >"))
-    // Autohand's captured login modal owns input after its navigation footer, until the composer redraws.
-    && !(runtimeId === "cli:autohand" && text.lastIndexOf("↑↓ navigate") > text.lastIndexOf("❯ plan, search, build anything"));
+    && !(runtimeId === "cli:kimi" && text.lastIndexOf("esc cancel") > text.lastIndexOf("│ >"));
 }
 
 // ADAPTER-001: Reasonix (2.47-2.56) keeps its "· ready ·" status line on screen under its setup panels (connection picker,
@@ -1252,10 +1248,6 @@ export function buildCliSpawnArgs(
     claudeNativeSessionIdPattern.test(session.nativeTaskRef)
   ) {
     // A bare --resume opens Claude's session picker; the recorded native session resumes exactly.
-    return ["--resume", session.nativeTaskRef];
-  }
-  if (session?.launchMode === "RESUME" && runtime.id === "cli:autohand" &&
-      session.nativeTaskRef && autohandNativeSessionIdPattern.test(session.nativeTaskRef)) {
     return ["--resume", session.nativeTaskRef];
   }
   if (session?.launchMode === "RESUME" && runtime.id === "cli:droid" &&
@@ -2230,6 +2222,11 @@ export class CliTerminalManager {
     return this.options.discoverRuntimes();
   }
 
+  /** True while a terminal client (a browser pane) is attached to this session right now. */
+  hasAttachedClient(sessionId: string): boolean {
+    return (this.sessions.get(sessionId)?.sockets.size ?? 0) > 0;
+  }
+
   async activeSessionPids(sessions: readonly PaneCliSession[]): Promise<Map<string, number>> {
     const resolved = await Promise.all(sessions.map(async (session) => {
       try {
@@ -2262,7 +2259,7 @@ export class CliTerminalManager {
     traceId: string,
     selection: { modelId?: string | null; reasoningEffort?: string; accountProfileId?: string | null; launchMode?: "FRESH" | "RESUME" } = {}
   ): Promise<PaneCliSession> {
-    if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT") throw new SpaceConflictError(`Pane ${pane.id} is not a terminal pane.`);
+    if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT" && pane.mode !== "ENGINEER_COPILOT") throw new SpaceConflictError(`Pane ${pane.id} is not a terminal pane.`);
     const runtimeId = pane.terminalRuntimeId ?? "cli:codex";
     const registry = await this.options.discoverRuntimes();
     const runtime = registry.data.find((candidate) => candidate.id === runtimeId);
@@ -4309,6 +4306,7 @@ export class CliTerminalManager {
     }
     const stop = async () => {
       await this.appendTranscript(managed, "system", "Interrupt requested from terminal WebSocket.");
+      notePaneEndIntent(managed.paneId, { actor: "OPERATOR_UI" });
       try {
         await this.terminateManagedHostSession(managed);
       } catch (error) {
@@ -4995,6 +4993,8 @@ export class CliTerminalManager {
   }
 
   private async terminateHostSession(host: CliHostGateway, identity: CliHostIdentity, traceId?: string): Promise<boolean> {
+    // Someone asked for this stop, so its end is not a PROCESS_EXIT (pane-end-log.ts); a caller that noted itself first keeps its actor.
+    notePaneEndIntent(identity.paneId, { traceId: traceId ?? "req:cli-terminate" });
     try {
       return await host.terminate(identity, traceId);
     } catch (error) {

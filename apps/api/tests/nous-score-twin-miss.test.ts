@@ -20,4 +20,13 @@ describe("a prediction miss on a twin ask", () => {
     expect(misses(first, ask("nous_decision:later001", reworded, "2026-11-12T06:00:00.000Z", "2026-11-12T06:30:00.000Z"))).toBe(2);
     expect(misses(first, ask("nous_decision:other001", "Turso: ποιο έτος ίδρυσης γράφουμε στη φόρμα;", "2026-11-12T04:55:00.000Z", "2026-11-12T05:12:00.000Z"))).toBe(2);
   });
+
+  it("is charged once when two open asks offered the same option and both got it (4/12 Hackathon SF flight + hotel)", () => {
+    const wait = "Β) Περίμενε την έγκριση της συμμετοχής";
+    const option = (id: string, title: string, answeredAt: string, answer = wait) => nousDecisionSchema.parse({ ...ask(id, title, "2026-11-12T04:50:00.000Z", answeredAt),
+      body: "Prediction: Α) Κλείσε τώρα (55%)", options: ["Α) Κλείσε τώρα", wait], answer });
+    const flight = option("nous_decision:e8fe80ef", "Hackathon SF: κλείνουμε τώρα επιστρεπτέα πτήση BKK→SFO (7/12, επιστροφή 11-12/12);", "2026-11-12T05:01:01.000Z");
+    expect(misses(flight, option("nous_decision:dc9eab9f", "Hackathon SF: κλείνουμε τώρα ξενοδοχείο SoMa 7–11/12 με δωρεάν ακύρωση;", "2026-11-12T05:01:31.000Z"))).toBe(1);
+    expect(misses(flight, option("nous_decision:golf0001", "Golf Plus: πτώση τιμής;", "2026-11-12T05:02:00.000Z", "Β) Περίμενε κάτι άλλο"))).toBe(2);
+  });
 });

@@ -276,6 +276,24 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42b"))).display).toBe("Held once: a lesson is about this");
   });
 
+  it("refuses a twin ask before showing its lessons, so the unchanged retry meets no second refusal (queue.md 3/12 REVIEW: 13 asks held twice)", async () => {
+    const recall = vi.fn(async () => [{ key: "lessons-1203-twin", text: "lessons-1203-twin says what to do.", updatedAt: "", similarity: 0.8, shared: [] }]); // a note name, not a credential; gitleaks:allow
+    const twin = { id: "nous_decision:twin0001", ownerUserId: owner, category: "DIRECTION", title: "GitHub Sponsors payout account", body: "", options: [], recommendation: null,
+      refs: {}, action: null, status: "OPEN", answer: null, outcome: null, createdAt: new Date().toISOString(), answeredAt: null };
+    let decisions = [twin];
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const tools = createNousTools({ lessons: { recall }, ask, decisions: async () => decisions } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "turn:twin", callId: "call:twin", traceId: "trace:twin", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
+    const call = () => tools.execute("space_ask_operator", { category: "DIRECTION", title: "GitHub Sponsors payout account", body: "Which account gets the payout?",
+      recommendation: "Personal.", options: ["Personal", "Company"], checked: ["The Sponsors page: payout unset"], prediction: { answer: "Personal", confidence: 70 } }, ctx);
+    expect((await call()).display).toBe("nous_decision:twin0001 already asks this");
+    // The twin answered meanwhile: the lessons were never shown, so they hold once now, and the same call then goes.
+    decisions = [];
+    expect((await call()).display).toBe("Held once: a lesson is about this");
+    expect((await call()).ok).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
   it("shows an inbox batch closing a request the lessons about it, so its space_request_done passes the first time (R30-2)", async () => {
     const repository = await seeded();
     const run = vi.fn(async () => ({ ok: true, display: "Recorded the completed request in Done", result: "Notification notification:r30rec. The operator can acknowledge it with Got it." }));

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { GmailMailboxError, retryAfterMs } from "../job-apply/gmail-mailbox.js";
 import { gmailErrorMessage, gmailRefusal } from "../job-apply/gmail-organize.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
@@ -13,6 +14,8 @@ export interface GmailClient {
   profile(): Promise<{ emailAddress: string; historyId: string }>;
   labels(): Promise<Array<{ id: string; name: string; type: string }>>;
   labelUnread(id: string): Promise<number | null>;
+  /** Gmail's own count of the label's threads (exact, no paging); throws when Gmail does not answer. */
+  labelThreads(id: string): Promise<number>;
   /** `historyIds`: each listed thread's historyId, which changes with any change to the thread. */
   listThreads(input: { labelIds?: string[]; q?: string; pageToken?: string; maxResults: number }): Promise<{ ids: string[]; nextPageToken: string | null; historyIds?: Map<string, string> }>;
   /** `headers`: the metadata headers to answer (default From, To, Subject, Date). */
@@ -57,6 +60,13 @@ export async function mapLimited<T, R>(items: T[], limit: number, map: (item: T)
   return results;
 }
 
+/** The request a Gmail call serves (route, accounts it touched so far), for the slow-call log; set per Mail Copilot request in agent-routes.ts. */
+export const gmailCallScope = new AsyncLocalStorage<{ route: string; accounts: Set<string> }>();
+/** A Gmail call slower than this is logged (5/12: Mail Copilot routes took ~3.7 s while Gmail answers in ~0.2 s). */
+export const GMAIL_SLOW_CALL_MS = 1_000;
+/** A background call (no Mail Copilot route) is logged only past this: at 1 s it was 2,490 of ~3,600 stable warnings a day (6/12, median 1.04 s). */
+export const GMAIL_SLOW_BACKGROUND_CALL_MS = 5_000;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // One per-user Gmail quota serves every reader of an account (Contacts, the copilot's runs, syncs): while the operator's own read
@@ -70,21 +80,33 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
   const fetchImpl = input.fetchImpl ?? fetch;
   const retryDelay = input.retryDelayMs ?? 400;
   const key = input.account?.toLowerCase();
-  async function call(path: string, init: { method?: string; body?: unknown } = {}): Promise<GmailJson> {
-    if (!key) return send(path, init);
+  async function call(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean } = {}): Promise<GmailJson> {
+    const scope = gmailCallScope.getStore();
+    if (key) scope?.accounts.add(key);
+    const started = Date.now();
+    const tries = { attempts: 0, status: 0 };
+    try { return await held(path, init, tries); } finally {
+      const ms = Date.now() - started;
+      if (ms > (scope ? GMAIL_SLOW_CALL_MS : GMAIL_SLOW_BACKGROUND_CALL_MS)) console.warn(JSON.stringify({ level: 40, time: Date.now(), event: "mail_gmail.slow_call", route: scope?.route ?? null, accounts: scope?.accounts.size ?? null,
+        kind: `${init.method ?? "GET"} ${path.split("?")[0]!.replace(/\/(threads|messages|labels|drafts|attachments)\/[^/]+/g, "/$1/:id")}`, ms, attempts: tries.attempts, status: tries.status, foreground: Boolean(input.foreground) }));
+    }
+  }
+  type Tries = { attempts: number; status: number };
+  async function held(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean }, tries: Tries): Promise<GmailJson> {
+    if (!key) return send(path, init, tries);
     if (!input.foreground) {
       // Only reads wait (writes are few and may be the operator's own Archive); at most one operator window, so a sync round keeps its budget.
       const until = Date.now() + GMAIL_FOREGROUND_RETRY_MS;
       while ((init.method ?? "GET") === "GET" && (operatorReads.get(key) ?? 0) > 0 && Date.now() < until) await sleep(250);
-      return send(path, init);
+      return send(path, init, tries);
     }
     operatorReads.set(key, (operatorReads.get(key) ?? 0) + 1);
-    try { return await send(path, init); } finally {
+    try { return await send(path, init, tries); } finally {
       const left = (operatorReads.get(key) ?? 1) - 1;
       if (left > 0) operatorReads.set(key, left); else operatorReads.delete(key);
     }
   }
-  async function send(path: string, init: { method?: string; body?: unknown }): Promise<GmailJson> {
+  async function send(path: string, init: { method?: string; body?: unknown; retryRateLimit?: boolean }, tries: Tries): Promise<GmailJson> {
     const deadline = Date.now() + GMAIL_FOREGROUND_RETRY_MS;
     for (let attempt = 0; ; attempt += 1) {
       const response = await fetchImpl(`${gmailApi}${path}`, {
@@ -93,6 +115,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         signal: AbortSignal.timeout(20_000)
       });
+      Object.assign(tries, { attempts: attempt + 1, status: response.status });
       const text = await response.text();
       let parsed: GmailJson = {};
       // A front end may answer an error as HTML (a 502 page): it is still retried and reported by status, not thrown as a JSON SyntaxError.
@@ -103,11 +126,12 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       // Gmail names the time in Retry-After or in its message ("… Retry after 2026-12-03T10:00:00.000Z").
       const retryAfter = refusal !== "RATE_LIMIT" ? null : retryAfterMs(response.headers?.get("retry-after") ?? null, Date.now())
         ?? retryAfterMs(/Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(String((body.error as { message?: unknown } | undefined)?.message ?? ""))?.[1] ?? null, Date.now());
-      if (refusal === "RATE_LIMIT" && input.foreground) {
+      const waits = refusal === "RATE_LIMIT" && init.retryRateLimit !== false;
+      if (waits && input.foreground) {
         // A Retry-After of 0 or already past (clock skew) still backs off: no tight loop on a spent quota.
         const wait = Math.max(retryAfter ?? 0, retryDelay * 2.5 * 2 ** attempt);
         if (Date.now() + wait <= deadline) { await sleep(wait); continue; }
-      } else if ((refusal === "RATE_LIMIT" || response.status >= 500) && attempt < RETRIES) { await sleep(retryDelay * 2 ** attempt); continue; }
+      } else if ((waits || response.status >= 500) && attempt < RETRIES) { await sleep(retryDelay * 2 ** attempt); continue; }
       // Only a scope refusal is a missing grant: Gmail answers its per-user rate limits with 403 too.
       throw new GmailMailboxError(response.status, refusal === "SCOPE" ? "Gmail refused the request: the mailbox needs full Gmail access (Allow full Gmail access in Setup → Accounts)."
         : response.status === 404 ? "Gmail no longer has that message or thread." : gmailErrorMessage(response.status, body), refusal === "RATE_LIMIT", retryAfter);
@@ -124,9 +148,15 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
         .filter((label) => label.id && label.name).map((label) => ({ id: label.id!, name: label.name!, type: label.type ?? "user" }));
     },
     async labelUnread(id) {
-      const body = await call(`/labels/${encodeURIComponent(id)}`).catch(() => null);
+      // An unread badge never waits out a rate limit: the 0.4 + 0.8 + 1.6 s ladder rarely clears Gmail's per-minute quota and held /state ~3.7 s (5/12).
+      const body = await call(`/labels/${encodeURIComponent(id)}`, { retryRateLimit: false }).catch(() => null);
       const unread = Number(body?.threadsUnread ?? body?.messagesUnread);
       return body && Number.isFinite(unread) ? unread : null;
+    },
+    async labelThreads(id) {
+      const total = Number((await call(`/labels/${encodeURIComponent(id)}`)).threadsTotal);
+      if (!Number.isFinite(total)) throw new Error(`Gmail gave no thread count for label ${id}`);
+      return total;
     },
     async listThreads({ labelIds: labels, q, pageToken, maxResults }) {
       const params = new URLSearchParams({ maxResults: String(maxResults) });

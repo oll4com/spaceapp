@@ -6,6 +6,15 @@ import {
 } from "../src/index.js";
 
 describe("Space notifications contracts", () => {
+  it("operator 7/12 (needs-you audit): a dismissal is never recommended, and Do it yourself goes where only the operator can act", () => {
+    const card = (options: string[], recommended: string, body = "") => needsYouAsk({ title: "t", body, payload: { ask: { question: "What now?", options, recommended, answer: { kind: "NOUS" } } } });
+    expect(card(["I handled it", "Ignore it"], "Ignore it")).toMatchObject({ options: ["I handled it", "Ignore it"] });
+    expect(card(["I handled it", "Ignore it"], "Ignore it").recommended).toBeUndefined();
+    expect(card(["Approve", "Decline", "Do it yourself"], "Approve").options).toEqual(["Approve", "Decline"]);
+    expect(card(["Done", "Do it yourself"], "Done", "Operator records Greek voice (30+ min)").options).toEqual(["Done"]);
+    expect(card(["Done", "Do it yourself"], "Do it yourself", "Two identity checks (KYC)")).toMatchObject({ options: ["Done"] });
+    expect(card(["Done", "Do it yourself"], "Do it yourself", "Rename the files")).toMatchObject({ options: ["Done", "Do it yourself"], recommended: "Do it yourself" });
+  });
   it("operator 30/11 (nous_msg:81dbd065): fields are boxes of a typed ask only, answered as {label: value}", () => {
     const fields = [{ label: "Weight", type: "number" as const }, { label: "Age", type: "number" as const }];
     expect(needsYouAskSchema.safeParse({ question: "Weight, age", answerKind: "text", fields, answer: { kind: "NOUS" } }).success).toBe(true);
@@ -32,13 +41,15 @@ describe("Space notifications contracts", () => {
       needsYou({ source, kind, severity, paneId: pane, roomId: pane ? "room:1" : null });
     const yes: Array<[NotificationSource, string]> = [["AGENT", "NEEDS_YOU"], ["NOUS", "NEEDS_HANDS"], ["BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED"], ["JOB_COPILOT", "HANDOFF_REQUESTED"],
       ["JOB_COPILOT", "QUESTION"], ["JOB_COPILOT", "REVIEW_REQUESTED"], ["MAIL_COPILOT", "NEEDS_USER"], ["MARKETING_COPILOT", "RULE_PROPOSED"], ["MARKETING_COPILOT", "CAMPAIGN_PROPOSED"],
-      ["FREELANCE_COPILOT", "CLIENT_READY"], ["MAIL_COPILOT", "CAMPAIGN_REVIEW"], ["ROOM_AGENT", "WAITING"], ["ROOM_AGENT", "QUESTION"], ["ROOM_AGENT", "SIGN_IN"], ["ROOM_AGENT", "STUCK"],
-      ["ROOM_AGENT", "OVERLAP"], ["DESIGN", "DESIGN_APPROVAL"], ["VIDEO", "VIDEO_QUESTION"], ["APP_STUDIO", "APP_STUDIO_QUESTION"], ["SECURITY_COPILOT", "SECURITY_REVIEW"],
+      ["FREELANCE_COPILOT", "CLIENT_READY"], ["MAIL_COPILOT", "CAMPAIGN_REVIEW"], ["ROOM_AGENT", "QUESTION"], ["ROOM_AGENT", "SIGN_IN"],
+      ["DESIGN", "DESIGN_APPROVAL"], ["VIDEO", "VIDEO_QUESTION"], ["APP_STUDIO", "APP_STUDIO_QUESTION"], ["SECURITY_COPILOT", "SECURITY_REVIEW"],
       ["MONITORING_COPILOT", "MONITORING_QUESTION"], ["MONITORING_COPILOT", "MONITORING_REVIEW"]];
     for (const [source, kind] of yes) expect(at(source, kind), `${source} ${kind}`).toBe(true);
     const no: Array<[NotificationSource, string]> = [["MARKETING_COPILOT", "PUBLISH_FAILED"], ["MARKETING_COPILOT", "POSTS_DUE"], ["FREELANCE_COPILOT", "WORK_WAITING"], ["DESIGN", "DESIGN_READY"],
       ["DESIGN", "DESIGN_FAILED"], ["VIDEO", "VIDEO_DOWNLOADED"], ["MAIL_COPILOT", "MAIL_RECEIVED"], ["NOUS", "DECISION_OPEN"], ["ROOM_AGENT", "FINISHED"], ["SECURITY_COPILOT", "SECURITY_FINDING"],
-      ["MONITORING_COPILOT", "MONITORING_ALERT"], ["MONITORING_COPILOT", "MONITORING_GUARDIAN"], ["MONITORING_COPILOT", "COLLECTOR_UNREACHABLE"]];
+      ["MONITORING_COPILOT", "MONITORING_ALERT"], ["MONITORING_COPILOT", "MONITORING_GUARDIAN"], ["MONITORING_COPILOT", "COLLECTOR_UNREACHABLE"],
+      // Operator 3/12 (nous_msg:9fd4c3ed): the Room Agent's pane states (needs input, stuck, overlap) are toasts; its screen question stays a card.
+      ["ROOM_AGENT", "WAITING"], ["ROOM_AGENT", "STUCK"], ["ROOM_AGENT", "OVERLAP"], ["AGENT", "REPORT"]];
     for (const [source, kind] of no) expect(at(source, kind), `${source} ${kind}`).toBe(false);
     expect(at("JOB_COPILOT", "QUESTION", "INFO")).toBe(false);
     expect(at("JOB_COPILOT", "QUESTION", "ATTENTION", null)).toBe(false);

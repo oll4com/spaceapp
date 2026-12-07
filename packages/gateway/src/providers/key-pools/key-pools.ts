@@ -4,7 +4,7 @@ import type { GatewayAccountRecord } from "@space/db";
 import type { AccountPool } from "../../accounts/account-pool.js";
 import { CODE_CLIENTS, detectClient, requestOrigin } from "../../client-detect.js";
 import { gatewayError, gatewayErrors } from "../../errors.js";
-import { claudeCostUsd, costUsd } from "../../pricing/pricing.js";
+import { claudeCostUsd, costUsd, priceForModel, type ModelPrice } from "../../pricing/pricing.js";
 import { ClaudeStreamInspector, claudeResponseUsage, type ClaudeUsageTokens } from "../claude/stream.js";
 import { isClaudeCodeRequest } from "../claude/api-key.js";
 import { checkKeyLimits, PolicyRejection } from "../../policy.js";
@@ -13,6 +13,7 @@ import type { RequestLogWriter } from "../../request-log-writer.js";
 import { selectAccount } from "../../router/balancer.js";
 import { parseRetryAfter } from "../../router/retry.js";
 import { GOOGLE_AI_KEY_PATTERN } from "../google-ai/embeddings.js";
+import { LOCAL_CHAT, LOCAL_CHAT_PORT, localChatServer } from "../local/chat.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import type { ModelChecks } from "./model-checks.js";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
@@ -26,7 +27,7 @@ import { BEDROCK_KEY, bedrockKeyFrom, bedrockMessages, CLOUD_CLAUDE_MODELS, Upst
  * failing before any output. Bodies pass through unchanged: these providers speak the client's own dialect.
  */
 export interface KeyPoolProvider {
-  provider: Extract<GatewayProvider, "OPENAI_API" | "OPENROUTER" | "DEEPSEEK" | "GROQ" | "NVIDIA" | "CLOUDFLARE_AI" | "GOOGLE_AI" | "ADAPTION" | "AMD_TOKEN_LAB" | "INCEPTION" | "JINA" | "MIXEDBREAD" | "AGENTROUTER" | "FREEAI" | "AZURE_OPENAI" | "ZAI" | "SILICONFLOW" | "OVH" | "MISTRAL" | "BEDROCK" | "VERTEX">;
+  provider: Extract<GatewayProvider, "OPENAI_API" | "OPENROUTER" | "DEEPSEEK" | "GROQ" | "NVIDIA" | "CLOUDFLARE_AI" | "GOOGLE_AI" | "ADAPTION" | "AMD_TOKEN_LAB" | "INCEPTION" | "JINA" | "MIXEDBREAD" | "AGENTROUTER" | "FREEAI" | "AZURE_OPENAI" | "ZAI" | "SILICONFLOW" | "OVH" | "MISTRAL" | "BEDROCK" | "VERTEX" | "LOCAL">;
   label: string;
   /** With `{account}` in a URL the key is stored as `<account>:<token>`: the account fills the URL and only the token is sent (Cloudflare). */
   baseUrl: string;
@@ -61,6 +62,13 @@ export interface KeyPoolProvider {
   fixedModels?: readonly string[];
   /** Spends a cloud credit with a card behind it: refused unless GATEWAY_FREE_GRANTS records the credit in dollars, and from 90% of it spent. */
   spendsGrant?: boolean;
+  /** A server on this host started for the request's model (null: any installed one); answers its `/v1` base URL (the local model). */
+  start?: (model: string | null) => Promise<string>;
+  /**
+   * A no-card pool whose granted credit (GATEWAY_FREE_GRANTS) also pays its priced paid models until `until`, within the 90% stop; its free
+   * models never depend on it. Not spendsGrant/creditUntil: those would stop the free models too once the credit ends.
+   */
+  paidOnGrant?: { until: string; prices: Record<string, ModelPrice> };
   /** A granted credit for background, non-code work only (Azure's Microsoft for Startups credit): BACKGROUND keys, never a coding agent. */
   backgroundOnly?: boolean;
 }
@@ -99,7 +107,7 @@ const stringsOf = (list: Record<string, unknown>[] | null, key: string) => list?
  *   lists only its free models (GATEWAY_POOL_FREE_MODELS; SiliconFlow went $0.0001 into overdraft from one paid probe). OVH answers without a
  *   key, 2 requests a minute per IP. None is probed daily (a probe would spend SiliconFlow's paid models and use up OVH's two a minute).
  */
-export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "groq" | "nvidia" | "cloudflare" | "gemini" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex", KeyPoolProvider> = {
+export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "groq" | "nvidia" | "cloudflare" | "gemini" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex" | "local", KeyPoolProvider> = {
   openai: { provider: "OPENAI_API", label: "OpenAI", baseUrl: "https://api.openai.com/v1", keyPattern: /^sk-[A-Za-z0-9_-]{20,300}$/,
     checkUrl: "https://api.openai.com/v1/models" },
   openrouter: { provider: "OPENROUTER", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyPattern: /^sk-or-[A-Za-z0-9_-]{20,300}$/,
@@ -163,7 +171,15 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
     keyFrom: azureKeyFrom },
   // shortcut: Z.AI's key shape (`<id>.<secret>`) is not pinned, so the check decides; pin it once a key is seen.
   zai: { provider: "ZAI", label: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4", keyPattern: /^[A-Za-z0-9_.-]{20,300}$/,
-    checkUrl: "https://api.z.ai/api/paas/v4/models", cooldownSeconds: 60 },
+    checkUrl: "https://api.z.ai/api/paas/v4/models", cooldownSeconds: 60,
+    // Z.ai startup program $300 (6/12/2026-5/1/2027, engproj:L3NF2xO5VGD4): its day may end on Beijing time (UTC+8, unconfirmed), so stop 12:40 UTC.
+    // List prices per 1M (docs.z.ai pricing, 7/12/2026); Z.ai reports no cost, so a paid model without a price here is never sent.
+    paidOnGrant: { until: "2027-01-05T12:40:00Z", prices: Object.fromEntries(([
+      ["glm-5.4", 1.4, 0.26, 4.4], ["glm-5.3", 1.4, 0.26, 4.4], ["glm-5.3-flash", 0.15, 0.03, 0.5], ["glm-5.3-flashx", 0.37, 0.075, 1.25],
+      ["glm-5.2", 1.4, 0.26, 4.4], ["glm-5.1", 1.4, 0.26, 4.4], ["glm-5", 1, 0.2, 3.2], ["glm-4.7", 0.6, 0.11, 2.2], ["glm-4.6", 0.6, 0.11, 2.2],
+      ["glm-4.7-flashx", 0.07, 0.01, 0.4], ["glm-4.5", 0.6, 0.11, 2.2], ["glm-4.5-x", 2.2, 0.45, 8.9], ["glm-4.5-air", 0.2, 0.03, 1.1],
+      ["glm-4.5-airx", 1.1, 0.22, 4.5], ["glm-4.6v", 0.3, 0.05, 0.9], ["glm-4.6v-flashx", 0.04, 0.004, 0.4], ["glm-4.5v", 0.6, 0.11, 1.8]
+    ] as const).map(([id, input, cached, output]) => [id, { input_per_1m: input, cached_input_per_1m: cached, output_per_1m: output }])) } },
   // /v1/user/info answers 410 (code 20092, deprecated) since 11/2026; /v1/models needs the key (401 without) and spends nothing.
   siliconflow: { provider: "SILICONFLOW", label: "SiliconFlow", baseUrl: "https://api.siliconflow.com/v1", keyPattern: /^sk-[A-Za-z0-9]{20,300}$/,
     checkUrl: "https://api.siliconflow.com/v1/models", cooldownSeconds: 60 },
@@ -180,7 +196,10 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
     checkBody: { model: "claude-haiku-5-5", max_tokens: 1, messages: [] }, checkAccepts: [400, 429] },
   vertex: { provider: "VERTEX", label: "Claude on Google Vertex AI", baseUrl: "https://aiplatform.googleapis.com/v1", keyPattern: VERTEX_KEY,
     keyFrom: vertexKeyFrom, messages: vertexMessages, fixedModels: CLOUD_CLAUDE_MODELS, spendsGrant: true, cooldownSeconds: 60,
-    checkBody: { model: "claude-haiku-5-5", max_tokens: 1, messages: [] }, checkAccepts: [400, 429] }
+    checkBody: { model: "claude-haiku-5-5", max_tokens: 1, messages: [] }, checkAccepts: [400, 429] },
+  // SpaceApp Model (plan 20261203-spaceapp-model step 7): llama-server on this host's CPU (local/chat.ts), keyless; adding its account is the switch.
+  local: { provider: "LOCAL", label: "SpaceApp Model (local)", baseUrl: `http://127.0.0.1:${LOCAL_CHAT_PORT}/v1`, keyPattern: new RegExp(`^${GATEWAY_KEYLESS_KEY}$`),
+    keyless: true, fixedModels: Object.keys(LOCAL_CHAT.models), start: (model) => localChatServer.start(model) }
 };
 
 /** Azure's portal shows Endpoint and Key apart: `https://<resource>.openai.azure.com/` (or `.cognitiveservices.`) and its first key-shaped word. */
@@ -235,7 +254,7 @@ export const keyPoolSlugFor = (provider: GatewayProvider): KeyPoolSlug | null =>
 export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: number }> {
   try {
     const built = entry.messages ? await entry.messages({ apiKey, body: entry.checkBody ?? {}, streaming: false, headers: {}, fetchImpl }) : null;
-    const { url, token } = poolUpstream(entry.checkUrl ?? "", apiKey);
+    const { url, token } = poolUpstream(entry.start ? `${await entry.start(null)}/models` : entry.checkUrl ?? "", apiKey);
     const response = await fetchImpl(built?.url ?? url, { signal: AbortSignal.timeout(15_000),
       ...(entry.checkBody ? { method: "POST", body: built?.body ?? JSON.stringify(entry.checkBody) } : {}),
       headers: { ...(built?.headers ?? keyHeaders(entry, token)), accept: "application/json", ...(entry.checkBody ? { "content-type": "application/json" } : {}) } });
@@ -352,6 +371,10 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     return false;
   }
 
+  /** Whether a no-card pool's grant may pay this paid model now (before its cutoff and priced); the credit itself is checked apart. */
+  const paidGrantOpen = (entry: KeyPoolProvider, model: string) =>
+    Boolean(entry.paidOnGrant && now() < Date.parse(entry.paidOnGrant.until) && priceForModel(model, entry.paidOnGrant.prices));
+
   /** Why a credit pool may not spend now (code and message), or null. */
   async function creditRefusal(entry: KeyPoolProvider): Promise<[string, string] | null> {
     const grant = (options.grants ?? GATEWAY_FREE_GRANTS)[entry.provider];
@@ -370,7 +393,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     if (!(await helpers.authenticate(request, reply))) return reply;
     const target = poolFor(request, reply);
     if (!target) return reply;
-    const { entry, pool, baseUrl } = target;
+    const { entry, pool } = target;
+    let baseUrl = target.baseUrl;
     if (Boolean(entry.messages) !== (path === "messages")) {
       return reply.code(404).send(gatewayError("unknown_route", `${entry.label}'s pool does not serve /${path}.`, "invalid_request_error"));
     }
@@ -412,7 +436,10 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
       if (refused) return reply.code(402).send(gatewayError(refused[0], refused[1]));
     }
     const free = GATEWAY_POOL_FREE_MODELS[entry.provider];
-    if (free && !free.includes(model)) {
+    if (free && !free.includes(model) && paidGrantOpen(entry, model)) {
+      const refused = await creditRefusal(entry);
+      if (refused) return reply.code(402).send(gatewayError(refused[0], refused[1]));
+    } else if (free && !free.includes(model)) {
       return reply.code(403).send(gatewayError("model_not_free", `${entry.label} has no card behind it, so Space Gateway sends it only its free models: ${free.join(", ")}.`, "invalid_request_error"));
     }
     try {
@@ -432,7 +459,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: PoolUsage | null,
       firstTokenAt: number | null) => {
       // The provider's own figure first; OpenAI models fall back to the OpenAI list prices. Unknown stays unknown.
-      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : null);
+      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.paidOnGrant ? costUsd(usage, model, null, entry.paidOnGrant.prices) : null);
       options.logs.add({
         requestId, requestedAt: new Date(startedAt).toISOString(), provider: entry.provider, accountId: account?.id ?? null, apiKeyId: key.id, model,
         reasoningEffort: null, serviceTier: null, transport: "http", upstreamTransport: "http", status, errorCode, latencyMs: now() - startedAt,
@@ -455,6 +482,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const account = await nextAccount(pool, settings, scope, tried);
       if (!account) break;
+      // The local model starts only once its account (the switch) exists; an explicit base URL (tests, a server run apart) is used as it is.
+      if (entry.start && !options.baseUrls?.[target.slug]) {
+        try { baseUrl = await entry.start(model); } catch (error) {
+          log(account, "error", "model_unavailable", null, null);
+          return reply.code(503).send(gatewayError("model_unavailable", error instanceof Error ? error.message : `${entry.label} did not start.`));
+        }
+      }
       tried.add(account.id);
       pool.markSelected(account.id, reply.raw);
       let upstream: Response;
@@ -667,7 +701,14 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           signal: AbortSignal.timeout(20_000) });
         const text = await readBounded(upstream, 16 * 1024 * 1024);
         const free = GATEWAY_POOL_FREE_MODELS[target.entry.provider];
-        if (upstream.ok && free) return { object: "list", data: free.map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
+        if (upstream.ok && free) {
+          // While the credit holds, the catalog's priced paid models too.
+          let paid: string[] = [];
+          if (target.entry.paidOnGrant && now() < Date.parse(target.entry.paidOnGrant.until) && !(await creditRefusal(target.entry))) {
+            try { paid = (stringsOf(rows(field(JSON.parse(text), "data")), "id") ?? []).filter((id) => !free.includes(id) && paidGrantOpen(target.entry, id)); } catch { /* not JSON: free only */ }
+          }
+          return { object: "list", data: [...free, ...paid].map((id) => ({ id, object: "model", owned_by: target.entry.label })) };
+        }
         if (upstream.ok && !catalog) {
           let list: { data?: unknown } | null = null;
           if (target.entry.hidesDeadModels) try { list = JSON.parse(text) as { data?: unknown }; } catch { /* passed through as is */ }

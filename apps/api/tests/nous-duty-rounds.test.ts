@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { queueReadText } from "../src/nous/workbench.js";
+import { queueReadText, sinceLastRead } from "../src/nous/workbench.js";
 
 // Plan clipboard:ctLH0WLP19Wf B3 (operator 30/11): a queue read again in a later turn says since when nothing moved (the same turn's repeat: repeat-read.ts).
 describe("Nous's duty rounds", () => {
@@ -11,5 +11,28 @@ describe("Nous's duty rounds", () => {
     expect(queueReadText("user:b3", "nous_turn:a", [report("DEPLOYED")], undefined, at + 60_000)).toBe(first);
     expect(queueReadText("user:b3", "nous_turn:b", [report("DEPLOYED")], undefined, at + 5 * 60_000)).toBe(`${first}\n(Unchanged since 17:00 UTC: read them again after a submit, a promote or a move of the ticket you follow.)`);
     expect(queueReadText("user:b3", "nous_turn:b", [report("FAILED")], undefined, at + 6 * 60_000)).not.toContain("Unchanged");
+  });
+
+  it("queue.md 3/12: a queue that stood while the other moved is unchanged on its own (one line in the same turn, marked in a later one)", () => {
+    const queue = (name: string, status: string) => ({ name, report: { available: true, daemonRunning: true, paused: null, active: [], recent: [{ id: `q-${name}`, status, summary: "fix", branch: "b" }] } }) as never;
+    const at = Date.parse("2026-12-04T05:20:00.000Z");
+    const first = queueReadText("user:q", "nous_turn:a", [queue("stable", "DEPLOYED"), queue("dev", "QUEUED")], undefined, at);
+    const sameTurn = queueReadText("user:q", "nous_turn:a", [queue("stable", "DEPLOYED"), queue("dev", "VERIFYING")], undefined, at + 60_000);
+    expect(sameTurn.startsWith("stable queue: unchanged since 05:20 UTC, as you read it earlier in this turn.\n\ndev queue:")).toBe(true);
+    expect(sameTurn).toContain("q-dev VERIFYING");
+    expect(queueReadText("user:q", "nous_turn:a", [queue("stable", "DEPLOYED"), queue("dev", "VERIFYING")], undefined, at + 90_000)).toBe(first.replace("QUEUED", "VERIFYING"));
+    const later = queueReadText("user:q", "nous_turn:b", [queue("stable", "DEPLOYED"), queue("dev", "DEPLOYED")], undefined, at + 5 * 60_000);
+    expect(later.split("\n\n")[0]).toMatch(/q-stable DEPLOYED.*\n\(Unchanged since 05:20 UTC: /);
+    expect(later.split("\n\n")[1]).not.toContain("Unchanged");
+  });
+
+  it("queue.md 3/12 REVIEW: a pane's reports read again in a later turn say since when none came, per pane; a new report clears it", () => {
+    const at = Date.parse("2026-12-04T06:00:00.000Z");
+    const read = (pane: string, turn: string, text: string, minutes: number) => sinceLastRead(`reports\u0000user:r\u0000${pane}`, turn, text, "after a new report", at + minutes * 60_000);
+    expect(read("p1", "t1", "- 05:50 done", 0)).toBe("- 05:50 done");
+    expect(read("p2", "t2", "- 05:40 started", 1)).toBe("- 05:40 started");
+    expect(read("p1", "t1", "- 05:50 done", 2)).toBe("- 05:50 done");
+    expect(read("p1", "t3", "- 05:50 done", 4)).toBe("- 05:50 done\n(Unchanged since 06:00 UTC: after a new report.)");
+    expect(read("p1", "t4", "- 06:05 blocked\n- 05:50 done", 6)).toBe("- 06:05 blocked\n- 05:50 done");
   });
 });

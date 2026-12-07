@@ -256,6 +256,26 @@ it("lays the daily usage report on the stored benefit lines, and a data file wri
     ["API credits", "$499.60", "2027-10-17T00:00:00.000Z"], ["DLI codes", "14 codes", null]]);
 });
 
+it("warns a file's problems once, again only when they change (4/12: the usage report re-read on every programs-file change, 185 warnings in 72 h)", async () => {
+  const warnings: string[] = [];
+  const programs = createNousPrograms({ repository: new InMemoryNousProgramsRepository(), warn: (_error, message) => warnings.push(message) });
+  const usageFile = join(dir, "usage.json");
+  const touch = (name: string, seconds: number) => utimes(join(dir, name), new Date(), new Date(Date.now() + seconds * 1_000));
+  await write("startup-programs.json", { generatedAt: "2026-12-04T12:00:00Z", entries: [inception] });
+  await write("usage.json", { generatedAt: "2026-12-04T12:00:00Z", entries: [{ id: "algolia-docsearch", benefits: [] }] });
+  await programs.importFiles(owner, dir, usageFile);
+  expect(warnings).toEqual([`Programs file ${usageFile}: 1 entries not imported.`]);
+  // The programs file changes: the usage report is read again with the same problem, and no new warning.
+  await touch("startup-programs.json", 5);
+  expect((await programs.importFiles(owner, dir, usageFile)).map((result) => result.page)).toEqual(["startup", "usage"]);
+  expect(warnings).toHaveLength(1);
+  // A different problem is warned.
+  await write("usage.json", { generatedAt: "2026-12-04T13:00:00Z", entries: [{ id: "algolia-docsearch", benefits: [] }, { id: "azure-sponsorship", benefits: [] }] });
+  await touch("usage.json", 10);
+  await programs.importFiles(owner, dir, usageFile);
+  expect(warnings).toEqual([`Programs file ${usageFile}: 1 entries not imported.`, `Programs file ${usageFile}: 2 entries not imported.`]);
+});
+
 it("accrues a recurring line from its start on every read: a month once it starts, the term as its total, the stored row untouched (operator 7/11)", async () => {
   let at = Date.parse("2026-11-07T07:00:00Z");
   const repository = new InMemoryNousProgramsRepository(), programs = createNousPrograms({ repository, now: () => at });

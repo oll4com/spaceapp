@@ -19,6 +19,13 @@ export const COPILOT_KICK_WAIT_NOTICE_MS = 30 * 60_000;
 /** Why a wanted kick or start was not typed into the pane. */
 export type CopilotKickWait = "NO_CLI" | "MODEL_UNAVAILABLE" | "WAITS_ON_OPERATOR" | "CLI_BUSY";
 
+export const copilotKickWaitReason = (reason: CopilotKickWait): string => ({
+  NO_CLI: "its terminal has no running CLI",
+  MODEL_UNAVAILABLE: "its model is unavailable or at a usage limit",
+  WAITS_ON_OPERATOR: "it waits on you for a side task",
+  CLI_BUSY: "its CLI is busy with other work"
+})[reason];
+
 /**
  * A copilot run stays RUNNING when its agent ends its turn without finishing the loop, and the 5-minute scheduler starts runs
  * only when none is active (27/10: two Freelance briefs stayed PENDING for hours while the CLI idled). Every minute, an
