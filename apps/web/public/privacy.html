@@ -12,7 +12,7 @@
     main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
     article { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 32px clamp(20px, 5vw, 40px); }
     h1 { margin: 0 0 4px; font-size: 1.9rem; line-height: 1.25; }
-    h2 { margin: 28px 0 8px; font-size: 1.15rem; }
+    h2 { margin: 28px 0 8px; font-size: 1.15rem; } h3 { margin: 20px 0 6px; font-size: 1rem; }
     p, li { color: var(--text); } .meta { color: var(--muted); margin: 0 0 20px; }
     ul { padding-left: 1.2rem; } a { color: var(--link); } code { font-size: .92em; }
     footer { margin-top: 20px; color: var(--muted); font-size: .9rem; text-align: center; }
@@ -22,9 +22,9 @@
 <main>
   <article>
     <h1>Privacy Policy</h1>
-    <p class="meta">SpaceApp at <span data-instance-host>this instance</span> · Last updated October 14, 2026</p>
+    <p class="meta">SpaceApp at <span data-instance-host>this instance</span> · Last updated December 7, 2026</p>
 
-    <p>SpaceApp is a private, self-hosted workspace for AI agents. This instance runs at <code data-instance-host>this server</code> and is operated by its owner. Only people with an account created by the owner can sign in. This policy explains what this instance does with information from your Google account.</p>
+    <p>SpaceApp is a private, self-hosted workspace for AI agents. This instance runs at <code data-instance-host>this server</code> and is operated by its owner. Only people with an account created by the owner can sign in. This policy explains what this instance does with information from your Google account and from the Facebook, Instagram and Threads accounts you connect in Nous Cloud.</p>
 
     <h2>Information we access</h2>
     <ul>
@@ -72,6 +72,33 @@
       <li>You can also remove SpaceApp's access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
       <li>You can delete conversations in your workspace, or ask the owner to delete your account and its data.</li>
     </ul>
+
+    <h2 id="meta-connections">Facebook, Instagram and Threads connections (Nous Cloud)</h2>
+    <p>In the Nous Cloud app you can connect your own Facebook account (which also brings the Instagram business accounts linked to your Facebook Pages) and your Threads account, under Connections. Nothing is connected unless you tap Connect and approve it at Meta.</p>
+    <ul>
+    <li><strong>What we ask Meta for:</strong> Facebook <code>public_profile</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code> and <code>instagram_basic</code>; Threads <code>threads_basic</code>. These are read permissions only.</li>
+    <li><strong>What is read, and only when you ask Nous:</strong> your name and account ID; the Facebook Pages you manage, with their names and follower counts; the Instagram business account linked to each Page, with its username, followers and number of posts; and your newest posts on those Pages, on Instagram and on Threads (text, time and link). On Threads, your username and profile text.</li>
+    <li><strong>What is posted:</strong> nothing. Nous Cloud does not post, comment or send messages on Facebook, Instagram or Threads. Posting today works only on X, LinkedIn and Reddit, as text posts you set up in Marketing Copilot.</li>
+    <li><strong>How the sign-in works:</strong> SpaceApp's Nous Cloud relay builds the Meta sign-in link, receives Meta's redirect and exchanges the one-time code for a token with the Nous Cloud app secret, then hands the token straight to this instance. The relay does not keep or log the token.</li>
+    <li><strong>Where tokens are kept:</strong> only on this server, encrypted with AES-256-GCM, separately for each connection. They are never shown to the AI models or to other users, never shared, never sold and never used for advertising or to train AI models.</li>
+    <li><strong>Where the data goes:</strong> what Nous reads for you appears in the conversation where you asked, inside your own workspace, and is sent to the AI model you chose for that conversation only to answer that request.</li>
+    </ul>
+    
+    <h2 id="data-deletion">Data deletion instructions</h2>
+    <p>To delete the data Nous Cloud holds from Facebook, Instagram or Threads:</p>
+    <ol>
+    <li>In the Nous Cloud app open Connections and tap Disconnect on the account. This deletes its stored tokens and account details from this server at once, and Nous can no longer read it.</li>
+    <li>Remove the app at Meta as well: on Facebook, Settings &amp; privacy › Settings › Business integrations (or <a href="https://www.facebook.com/settings?tab=business_tools" rel="noopener noreferrer">facebook.com/settings?tab=business_tools</a>); on Instagram, Settings › Website permissions › Apps and websites; on Threads, Settings › Account › Website permissions.</li>
+    <li>Delete the conversations in which you asked Nous to read your accounts, if you want the posts it read removed too.</li>
+    <li>Or ask <span data-contact>the owner of this SpaceApp instance</span> to delete your Facebook, Instagram and Threads connections and their tokens.</li>
+    </ol>
+    
+    <div lang="el">
+    <h3>Ελληνικά: Συνδέσεις Facebook, Instagram και Threads</h3>
+    <p>Στην εφαρμογή Nous Cloud μπορείτε να συνδέσετε τον δικό σας λογαριασμό Facebook (μαζί με τους επαγγελματικούς λογαριασμούς Instagram των Σελίδων σας) και τον λογαριασμό σας στο Threads. Ζητάμε μόνο δικαιώματα ανάγνωσης: <code>public_profile</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>instagram_basic</code> και <code>threads_basic</code>. Το Nous διαβάζει, μόνο όταν του το ζητήσετε, το όνομά σας, τις Σελίδες σας και τους ακόλουθούς τους, τον συνδεδεμένο λογαριασμό Instagram και τις πιο πρόσφατες αναρτήσεις σας. Δεν δημοσιεύει, δεν σχολιάζει και δεν στέλνει μηνύματα σε Facebook, Instagram ή Threads. Τα tokens φυλάσσονται μόνο σε αυτόν τον διακομιστή, κρυπτογραφημένα με AES-256-GCM, και δεν μοιράζονται με κανέναν.</p>
+    <h3 id="data-deletion-el">Ελληνικά: Οδηγίες διαγραφής δεδομένων</h3>
+    <p>Στο Nous Cloud ανοίξτε Connections και πατήστε Disconnect: τα αποθηκευμένα tokens και τα στοιχεία του λογαριασμού διαγράφονται αμέσως. Αφαιρέστε επίσης την εφαρμογή από τις ρυθμίσεις του Facebook (Business integrations), του Instagram και του Threads. Διαγράψτε τις συνομιλίες όπου ζητήσατε από το Nous να διαβάσει τους λογαριασμούς σας. Ή ζητήστε από τον ιδιοκτήτη αυτού του SpaceApp να διαγράψει τις συνδέσεις και τα tokens τους.</p>
+    </div>
 
     <h2>Contact</h2>
     <p>Questions about this policy or your data: <span data-contact>the owner of this SpaceApp instance</span>.</p>

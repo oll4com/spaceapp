@@ -143,7 +143,6 @@ async function loadCodexModels(traceId?: string): Promise<Array<{ id: string; di
     { id: "codex/gpt-5.6-sol", displayName: "GPT-5.6-Sol", providerId: "codex", status: "VERIFIED" },
     { id: "codex/gpt-5.6-terra", displayName: "GPT-5.6-Terra", providerId: "codex", status: "VERIFIED" },
     { id: "codex/gpt-5.6-luna", displayName: "GPT-5.6-Luna", providerId: "codex", status: "VERIFIED" },
-    { id: "codex/gpt-5.5", displayName: "GPT-5.5", providerId: "codex", status: "VERIFIED" },
   ];
 }
 

@@ -282,8 +282,11 @@ describe("every reason a pane is kept open names its next step", () => {
       const f = tools({ quotaWaits: async () => [], closeouts: { saveRequested: vi.fn(async () => {}), closed: vi.fn(async () => {}),
         roomCloseouts: async () => [{ pane: bob, state: "done", since, idleMinutes: 40, save: "save not asked", closable: false, skip: reason }] } });
       const savePasses = reason === "fresh" || reason === "board-check";
-      expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx), reason).toMatchObject({ refused: true,
-        result: expect.stringContaining(savePasses ? "Bob: save not asked" : `Bob: kept open (${reason}: ${CLOSEOUT_NEXT[reason]})`) });
+      // 7/12: a finished pane whose only hold is the unasked save gets "save to memory" from the close itself; Space closes it once verified.
+      expect(await f.tools.execute("space_close_pane", { room: "Felix", panes: ["Bob"], force: true }, ctx), reason).toMatchObject(savePasses
+        ? { ok: true, result: expect.stringContaining('Asked Bob to "save to memory": Space closes it once its save is verified') }
+        : { refused: true, result: expect.stringContaining(`Bob: kept open (${reason}: ${CLOSEOUT_NEXT[reason]})`) });
+      if (savePasses) expect(f.roomTool, reason).not.toHaveBeenCalledWith("close_pane", expect.anything(), expect.anything());
       const save = await f.tools.execute("space_send_to_pane", { room: "Felix", panes: ["Bob"], text: "save to memory" }, ctx);
       // Nous's own keep-open mark does not hold its later save (operator 28/11).
       if (savePasses || reason === "keep-open") expect(save, reason).toMatchObject({ ok: true });

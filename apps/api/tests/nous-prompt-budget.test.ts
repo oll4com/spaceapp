@@ -70,3 +70,30 @@ describe("Nous turn prompt budget (operator 1/11 14:53 BKK: stable 1/11 09:33-10
     expect(requests[0]!.prompt.length).toBeLessThan(400_000);
   });
 });
+
+describe("Nous prompt keeps the action-critical sections (engineer project bK8s_7x0U6uS, stable 6/12 22:43Z INBOX turns)", async () => {
+  const { renderNousWorldSections } = await import("../src/nous/digest.js");
+  const { fitPrompt: fitSections, relevantParts } = await import("../src/nous/retrieval.js");
+  it("never leaves out Waiting for the operator now or Open plans before Goals, Parked plans, Open tasks or Shared memory", () => {
+    const notification = (index: number) => ({ id: `notification:n${index}`, source: "AGENT", kind: "INFO", severity: "INFO", title: `Backup of vm${index} finished`, body: null, roomId: null, paneId: null });
+    const world = renderNousWorldSections({ rooms: [], notifications: Array.from({ length: 12 }, (_, index) => notification(index)), plans: [], tasks: [], trains: "",
+      decisions: [], notes: [], now: "2026-12-06T22:43:00.000Z", goals: `## Goals\n${"- [nous_goal:g] mail copilot inbox triage zebra\n".repeat(470)}` } as never);
+    const bulky = (name: string, rank: number, size: number) => ({ name, rank, entries: true, text: `## ${name}\n${"- zebra mail inbox triage row\n".repeat(Math.ceil(size / 30))}`.slice(0, size) });
+    const parts = [...world.filter((part) => part.text.trim()), bulky("Parked plans", 6, 11_366), bulky("Open tasks", 5, 30_194), bulky("Shared Nous memory", 3, 55_761),
+      bulky("Operator facts and rules", 9, 21_113), { name: "the conversation's oldest part", rank: 8, text: "x".repeat(20_048) }];
+    const { left, text } = fitSections(relevantParts(parts, "zebra mail inbox triage"), 120_000);
+    const leftNames = left.map((part) => part.name);
+    expect(leftNames).not.toContain("Waiting for the operator now");
+    expect(leftNames).not.toContain("Open plans");
+    expect(text).toContain("## Open plans\n- none");
+    expect(text).toContain("Backup of vm11 finished");
+    expect(leftNames).toEqual(expect.arrayContaining(["Shared Nous memory", "Open tasks"]));
+  });
+  it("keeps the Goals over lessons of about its size (stable 7/12: Goals 22.7k left 38 of 125 INBOX turns, lessons 21.4k stayed)", () => {
+    const world = renderNousWorldSections({ rooms: [], notifications: [], plans: [], tasks: [], trains: "", decisions: [], notes: [], now: "2026-12-07T06:00:00.000Z",
+      goals: `## Goals\n${"### [nous_goal:g] improve spaceapp daily\n".repeat(550)}` } as never).filter((part) => part.text.trim());
+    const parts = [...world, { name: "your lessons about this", rank: 8, text: "l".repeat(21_400) }];
+    const { left } = fitSections(parts, parts.reduce((sum, part) => sum + part.text.length + 2, 0) - 15_000);
+    expect(left.map((part) => part.name)).toEqual(["your lessons about this"]);
+  });
+});

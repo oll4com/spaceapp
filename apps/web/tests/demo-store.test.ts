@@ -117,7 +117,6 @@ describe("Space deterministic demo store", () => {
       "cli:codex",
       "cli:claude",
       "cli:gemini",
-      "cli:autohand",
       "cli:qwen",
       "cli:kimi",
       "cli:grok",
@@ -149,8 +148,8 @@ describe("Space deterministic demo store", () => {
     const store = new DemoStore();
     const snapshot = store.api.cliRuntimeSettingsSnapshot();
 
-    expect(snapshot?.settings).toHaveLength(16);
-    expect(snapshot?.runtimes).toHaveLength(16);
+    expect(snapshot?.settings).toHaveLength(15);
+    expect(snapshot?.runtimes).toHaveLength(15);
     expect(store.api.invalidateCliRuntimeSettings()).toBeUndefined();
     expect(store.api.warmCliRuntimeSettings()).toBeUndefined();
     expect(store.api.resetCliRuntimeSettingsCache()).toBeUndefined();

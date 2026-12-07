@@ -31,10 +31,12 @@ export const gatewayProviderSchema = z.enum([
   // A card is behind both, so their pools refuse until GATEWAY_FREE_GRANTS records the credit, and from 90% of it spent (key-pools.ts).
   "BEDROCK", "VERTEX",
   // Make AI on the Make Startup Program's credits through the space-ai-relay scenario (plan clipboard:F1nJVLcoWdd- step 4): BACKGROUND keys only, off until configured.
-  "MAKE"
+  "MAKE",
+  // SpaceApp Model (plan 20261203-spaceapp-model step 7): llama-server on this host's CPU, keyless, off until the operator adds its account.
+  "LOCAL"
 ]);
 /** The providers whose API keys Space Gateway takes (`POST /api/admin/gateway/api-key/add`). */
-export const GATEWAY_API_KEY_PROVIDERS = ["OPENAI_API", "OPENROUTER", "DEEPSEEK", "NVIDIA", "GROQ", "CLOUDFLARE_AI", "CLAUDE", "GOOGLE_AI", "ADAPTION", "AMD_TOKEN_LAB", "INCEPTION", "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "OVH", "MISTRAL", "BEDROCK", "VERTEX"] as const;
+export const GATEWAY_API_KEY_PROVIDERS = ["OPENAI_API", "OPENROUTER", "DEEPSEEK", "NVIDIA", "GROQ", "CLOUDFLARE_AI", "CLAUDE", "GOOGLE_AI", "ADAPTION", "AMD_TOKEN_LAB", "INCEPTION", "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "OVH", "MISTRAL", "BEDROCK", "VERTEX", "LOCAL"] as const;
 export type GatewayApiKeyProvider = (typeof GATEWAY_API_KEY_PROVIDERS)[number];
 /**
  * Operator 7/11 10:53 BKK (nous_msg:c1272a0c, «σε όσα έχουμε λάβει tokens ... να μπαίνουν απευθείας στο spaceapp gateway χωρίς να σε ρωτήσω»):
@@ -85,7 +87,7 @@ export function antigravityModelRequiresPaidPlan(model: string | null | undefine
   const name = (model ?? "").trim().toLowerCase();
   if (!name) return false;
   if (name.startsWith("gemini-4-argon") || name.startsWith("gemini-4-carbon") || name.startsWith("gemini-4-neon")) return true;
-  if (name.startsWith("gemini-4-hydrogen") && name !== "gemini-4-hydrogen-sonar") return true;
+  // 4/12: free accounts serve Gemini 4 Hydrogen too (Google retired Gemini 3.8 Flash), so Hydrogen is no longer paid-only.
   if (name.startsWith("gemini-pro") || name.startsWith("gemini-3-pro") || name.startsWith("gemini-3.1-pro") || name.startsWith("nano-banana-pro")) return true;
   if (/^claude-(?:opus|sonnet|haiku|fable|mythos)-5\b/.test(name)) return true;
   return false;
@@ -127,7 +129,7 @@ export const gatewayCompressionProvidersSchema = z.object({
  * (operator rule 27/10: the API budget is only for use outside Claude Code). ANTIGRAVITY is Gemini 4 Neon (Argon only as fallback, operator 22/11 c74c7453), ANTIGRAVITY_FLASH Gemini 3.8 Flash and ANTIGRAVITY_CLAUDE the Claude models of Antigravity (8/11).
  * Inside a route the pool's own account routing (fill-first) still picks the account; this order only says which route a turn tries next when one has no room.
  */
-export const GATEWAY_PROVIDER_ROUTES = ["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "BEDROCK", "VERTEX"] as const;
+export const GATEWAY_PROVIDER_ROUTES = ["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "BEDROCK", "VERTEX", "LOCAL"] as const;
 export const gatewayProviderRouteSchema = z.enum(GATEWAY_PROVIDER_ROUTES);
 export type GatewayProviderRoute = z.infer<typeof gatewayProviderRouteSchema>;
 /** The subscription routes. */
@@ -143,18 +145,20 @@ export const GATEWAY_POOL_FREE_MODELS: Partial<Record<GatewayProvider, readonly 
 };
 /** Whether a pool's model is free: its free list, OVH's anonymous access (all free), OpenRouter's `:free` ids; null where nothing says. */
 export const gatewayPoolModelFree = (provider: GatewayProvider, id: string): boolean | null =>
-  provider === "OVH" || provider === "MISTRAL" ? true : GATEWAY_POOL_FREE_MODELS[provider]?.includes(id) ?? (id.endsWith(":free") || null);
+  provider === "OVH" || provider === "MISTRAL" || provider === "LOCAL" ? true : GATEWAY_POOL_FREE_MODELS[provider]?.includes(id) ?? (id.endsWith(":free") || null);
 /** The stored "key" of a pool that needs none (OVH): one account, and no key header is sent. */
 export const GATEWAY_KEYLESS_KEY = "keyless-anonymous-access";
 /** Claude on cloud credits (plan clipboard:qIOxhbvXfHyT step 3): right after the subscriptions, off until a person turns one on, never for Claude Code. */
 export const CLOUD_CREDIT_ROUTES: ReadonlySet<GatewayProviderRoute> = new Set(["BEDROCK", "VERTEX"]);
-/** The default provider order: Claude, Codex, Claude via OpenCode, Gemini Neon, Gemini 3.8 Flash and Claude (Antigravity); cloud credits off. */
+/** Off until a person turns them on: the cloud credits and the local model (operator rule 13/11: no new model without the operator). */
+const OFF_BY_DEFAULT_ROUTES: ReadonlySet<GatewayProviderRoute> = new Set([...CLOUD_CREDIT_ROUTES, "LOCAL"]);
+/** The default provider order: Claude, Codex, Claude via OpenCode, Gemini 4, Gemini Flash and Claude (Antigravity); cloud credits and the local model off. */
 export const GATEWAY_DEFAULT_PROVIDER_ORDER: Array<{ route: GatewayProviderRoute; enabled: boolean }> = GATEWAY_PROVIDER_ROUTES
-  .map((route) => ({ route, enabled: !CLOUD_CREDIT_ROUTES.has(route) }));
+  .map((route) => ({ route, enabled: !OFF_BY_DEFAULT_ROUTES.has(route) }));
 export const gatewayProviderOrderSchema = z.array(z.object({ route: gatewayProviderRouteSchema, enabled: z.boolean() }).strict())
   .length(GATEWAY_PROVIDER_ROUTES.length).refine(...noRepeatedBy((entry: { route: GatewayProviderRoute }) => entry.route, "Each provider route once."));
 /**
- * A stored order read whole: unknown routes dropped, missing subscription ones appended on, cloud credit routes off.
+ * A stored order read whole: unknown routes dropped, missing subscription ones appended on, cloud credit and local routes off.
  */
 export function gatewayProviderOrderOf(value: unknown): Array<{ route: GatewayProviderRoute; enabled: boolean }> {
   const rows = Array.isArray(value) ? value : [];
@@ -169,8 +173,8 @@ export function gatewayProviderOrderOf(value: unknown): Array<{ route: GatewayPr
   const missing = GATEWAY_PROVIDER_ROUTES.filter((route) => !seen.has(route));
   const after = kept.reduce((last, entry, index) => (SUBSCRIPTION_ROUTES.has(entry.route) ? index + 1 : last), 0);
   const missingSubs = missing.filter((route) => SUBSCRIPTION_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
-  const missingCredits = missing.filter((route) => CLOUD_CREDIT_ROUTES.has(route)).map((route) => ({ route, enabled: false }));
-  const missingOthers = missing.filter((route) => !SUBSCRIPTION_ROUTES.has(route) && !CLOUD_CREDIT_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
+  const missingCredits = missing.filter((route) => OFF_BY_DEFAULT_ROUTES.has(route)).map((route) => ({ route, enabled: false }));
+  const missingOthers = missing.filter((route) => !SUBSCRIPTION_ROUTES.has(route) && !OFF_BY_DEFAULT_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
   return [...kept.slice(0, after), ...missingSubs, ...missingCredits, ...kept.slice(after), ...missingOthers];
 }
 /** REQUESTS counts settled requests (one each) in the window. */
@@ -338,7 +342,9 @@ const nousCloudRouteOrderSchema = z.array(z.enum(NOUS_CLOUD_ROUTES)).min(1).max(
 export const nousCloudPolicySchema = z.object({
   turns: z.object({ operator: nousCloudRouteOrderSchema, background: nousCloudRouteOrderSchema }).partial().strict(),
   /** Models a box may name; others are refused 403 by the box Gateway route ("auto" is the key's own pick and always passes). */
-  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100)
+  allowedModels: z.array(z.string().trim().min(1).max(120)).max(100),
+  /** Box Live voice through stable (apps/api/src/nous-cloud-live.ts): a US$ cap per account and UTC day; an account not listed has none (operator 27/11: no unasked limit). */
+  live: z.object({ usdPerDay: z.record(z.string().regex(/^[a-z0-9]{8,64}$/), z.number().positive().max(10_000)) }).partial().strict()
 }).partial().strict();
 export type NousCloudPolicy = z.infer<typeof nousCloudPolicySchema>;
 
@@ -1066,13 +1072,15 @@ export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGra
     pricePerMillion: { input: 0.25, output: 2 } },
   AMD_TOKEN_LAB: { amount: null, unit: "usd", since: "2026-11-06", program: "amd-ventures-startups", note: "granted points (amount not stated)" },
   BEDROCK: { amount: 10_000, unit: "usd", since: "2026-11-18", validUntil: "2028-11-18", program: "nvidia-partner-aws-10k",
-    note: "AWS Activate $10,000 credit (valid 24 months, account 009688440186); stops at 90% so card is never charged" }
+    note: "AWS Activate $10,000 credit (valid 24 months, account 009688440186); stops at 90% so card is never charged" },
+  ZAI: { amount: 300, unit: "usd", since: "2026-12-06", validUntil: "2027-01-05", program: "zai-startup-program",
+    note: "Z.ai startup credit for paid GLM models (stops at 90% or 5 Jan 2027 12:40 UTC); free Flash models stay free" }
 };
 /** The free tiers without a balance: what limits them instead. */
 export const GATEWAY_FREE_TIERS: Partial<Record<GatewayProvider, string>> = {
   GROQ: "free tier: per-model requests and tokens per minute and day", NVIDIA: "free tier: about 40 requests a minute",
   CLOUDFLARE_AI: "free tier: 10,000 neurons a day (00:00 UTC)", GOOGLE_AI: "Gemini API free tier: Flash models, per-model daily caps",
-  OPENROUTER: "only the :free models (no credit spent)", ZAI: "free GLM Flash models only", SILICONFLOW: "free models only (needs a non-negative balance)",
+  OPENROUTER: "only the :free models (no credit spent)", ZAI: "free GLM Flash models; paid GLM on the startup credit", SILICONFLOW: "free models only (needs a non-negative balance)",
   OVH: "anonymous access: 2 requests a minute", MISTRAL: "La Plateforme free tier: every model, rate limited (about 1 request a second)"
 };
 export const gatewayFreeLedgerRowSchema = z.object({

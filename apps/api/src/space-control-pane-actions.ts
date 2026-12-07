@@ -11,7 +11,7 @@ import type { NousWiring } from "./nous/wiring.js";
 import type { createOpenCodeServerControlResolver } from "./opencode-server-control.js";
 import type { createPaneCliModel } from "./pane-cli-model.js";
 import type { createRoomCliControl } from "./room-cli-control.js";
-import { notePanePrompted } from "./room-agent-monitor.js";
+import { notePanePrompted, notePaneReached } from "./room-agent-monitor.js";
 import type { SpaceAgentAdapter } from "./space-agent.js";
 
 type SpaceControlPaneActionDeps = {
@@ -122,10 +122,13 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
     notePanePrompted(pane.roomId);
     // Nous's calls carry request ids "nous:<turn>:<call>" (nous/tools.ts); its title line shows the Nous icon.
     if(sourceRequestId?.startsWith("nous:"))noteNousPrompt(pane.id,text);
+    // Goal e803a663 (c10d0c2c, c3c0561d): a wait Nous's text ends is Nous's answer, not the pane moving on; noted just before the text goes, never on a refused send.
+    const reached=()=>{if(sourceRequestId?.startsWith("nous:"))notePaneReached(pane.id);};
     try {
     if(pane.mode==="CHAT"){
       // Control request IDs can occupy all 128 characters. The native Chat
       // workflow adds room/pane prefixes, so derive a bounded stable trace.
+      reached();
       const chatTraceId=createHash("sha256").update(JSON.stringify([traceId,pane.id])).digest("hex").slice(0,32);
       const result=await spaceAgentAdapter.sendMessage({pane,content:text,traceId:chatTraceId});
       return {sessionId:result.session.binding.sessionId,state:result.session.runStatus,submitted:true};
@@ -138,21 +141,23 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
     const control=isOpenCodeDirectParityRuntime(session.runtimeId)?await resolveOpenCodeServerControl(session).catch(()=>null):null;
     if(control){// 2026-10-30 REVIEW (4 sends failed "Live OpenCode model control is unavailable"): a prompt needs no model control; without its server it is typed below.
       const turnActive=await readOpenCodeSessionTurnActive(control,control.nativeSessionId);if(turnActive!==false)throw new SpaceConflictError(turnActive?"OpenCode already has an active turn.":"OpenCode did not report whether a turn is running; try again.");
-      if(!(await sendOpenCodePrompt(control,control.nativeSessionId,text)))throw new SpaceConflictError("OpenCode rejected prompt injection.");
-      noteSpaceWorkPrompt(pane.id,text);
-      for(let attempt=0;attempt<2;attempt++){
-        await new Promise(r=>setTimeout(r,30));
-        if(await fetchOpenCodeSessionIsTurnActive(control,control.nativeSessionId)){
-          return {sessionId:session.sessionId,nativeTaskRef:control.nativeSessionId,state:"RUNNING",submitted:true};
+      // 3/12 16:00Z Oscar: a native session the server does not hold reads idle and its /prompt is refused; that prompt is typed below like a pane without its server.
+      reached();
+      if(await sendOpenCodePrompt(control,control.nativeSessionId,text)){
+        noteSpaceWorkPrompt(pane.id,text);
+        for(let attempt=0;attempt<2;attempt++){
+          await new Promise(r=>setTimeout(r,30));
+          if(await fetchOpenCodeSessionIsTurnActive(control,control.nativeSessionId))break;
         }
+        return {sessionId:session.sessionId,nativeTaskRef:control.nativeSessionId,state:"RUNNING",submitted:true};
       }
-      return {sessionId:session.sessionId,nativeTaskRef:control.nativeSessionId,state:"RUNNING",submitted:true};
     }
     if(isCodexDirectParityRuntime(session.runtimeId)){
       return cliTerminalManager.runSerializedTerminalMutation(session.sessionId,async()=>{
         const before=await readPaneCliModelSettings(pane,session,traceId).catch(()=>null);
         if(before?.settings?.isTurnActive)throw new SpaceConflictError("Codex already has an active turn.");
         if(before?.settings?.threadId){
+          reached();
           const turn=await before.directControl.startTurn({threadId:before.settings.threadId,prompt:text,
             ...(before.settings.current?{model:before.settings.current.modelId,reasoningEffort:before.settings.current.reasoningEffort}:{}),
             clientUserMessageId:`space-control:${traceId}:${pane.id}`.slice(0,200), ...(sourceRequestId ? { sourceRequestId } : {})});
@@ -161,6 +166,7 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
           return {sessionId:session.sessionId,nativeTaskRef:before.settings.threadId,turnId:turn.turnId,state:turn.status,submitted:true};
         }
         // OBS-006: a typed prompt names its request as the native turn's space_request_id does (an HTTP caller's id wins).
+        reached();
         await typePrompt(pane,session,text,traceId,{requestId:sourceRequestId??traceId});
         return {sessionId:session.sessionId,nativeTaskRef:before?.settings?.threadId??session.sessionId,state:"RUNNING",submitted:true,requestId:sourceRequestId??traceId};
       });
@@ -168,6 +174,7 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
     return cliTerminalManager.runSerializedTerminalMutation(session.sessionId,async()=>{
       const observed=await inspectRoomCli(pane);
       if(observed.state==="RUNNING")throw new SpaceConflictError("CLI already has an active turn.");
+      reached();
       await typePrompt(pane,session,text,traceId,{gapMs:40,requestId:sourceRequestId??traceId});
       return {sessionId:session.sessionId,nativeTaskRef:observed.nativeTaskRef??session.sessionId,state:"RUNNING",submitted:true,requestId:sourceRequestId??traceId};
     });

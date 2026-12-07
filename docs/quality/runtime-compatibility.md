@@ -1,13 +1,10 @@
 # Runtime compatibility and context ownership
 
-## Droid and Autohand sweep, 2026-11-04 (ADAPTER-006)
+## Droid sweep, 2026-11-04 (ADAPTER-006)
 
 Read-only, network-isolated help/version probes confirm native resume-by-id in
-both installed CLIs: Droid `0.244.0` (`--resume [sessionId]`), Autohand
-`0.9.9 (ec2372d5)` in controlled `0.9.9-space.1`
-(`--resume [reference]`). Their ids appear in
-`~/.factory/sessions/<cwd-slug>/<uuid>.jsonl` and
-`~/.codex/space-autohand/sessions/<uuid>-<timestamp>/` respectively.
+the installed Droid `0.244.0` (`--resume [sessionId]`). Its ids appear in
+`~/.factory/sessions/<cwd-slug>/<uuid>.jsonl`.
 Only masked native paths were listed; no native file contents were read.
 
 Droid now has exact-ID source launch/resolution/persistence and anchored launch
@@ -16,65 +13,15 @@ hold one writable session JSONL descriptor; fixtures verify its refusal rules,
 but the installed CLI's descriptor lifetime and reliable capture remain unproven.
 No descriptor yields no id. Exact launches refuse missing, ambiguous or
 symlinked paths; without a valid recorded id, provider selection stays
-`--resume --last`. Autohand's existing full-ID integration stays unchanged.
+`--resume --last`.
 
-Both remain `REFERENCE_PENDING_LIVE_PROOF` with
-`declaresNativeReference=false`: **14/16 declarations; ADAPTER-006 partial**.
-Neither is accepted as an upstream no-resume tradeoff. Activation through the
+It remains `REFERENCE_PENDING_LIVE_PROOF` with
+`declaresNativeReference=false`: **14/15 declarations; ADAPTER-006 partial**.
+It is not accepted as an upstream no-resume tradeoff. Activation through the
 normal release path and authenticated native/process/DB/WebSocket evidence
 remain open; these probes made no login, provider request, host restart,
-Warm change or promote. See the [dated native resume probe](native-resume-matrix.md#read-only-sweep-2026-11-04-droid-and-autohand)
+Warm change or promote. See the [dated native resume probe](native-resume-matrix.md#read-only-sweep-2026-11-04-droid)
 for exact output and evidence paths.
-
-## Autohand resume integration, 2026-11-03 (ADAPTER-006)
-
-Autohand `0.9.9-space.1` now has source wiring for a process-bound native
-`UUID-timestamp` reference, plus the native picker without a reference. Its
-capability remains `REFERENCE_PENDING_LIVE_PROOF`, `declaresNativeReference=false`:
-14 of 16 runtimes declare `REFERENCE`, not 14 authenticated proofs. The isolated
-installed-component fixture proved A versus newer B and rejected native cwd
-collisions across both resolution stages; it did not run an authenticated CLI.
-Preflight rejects invalid saved state, but upstream can create fresh after later
-resume errors. Activation, account sign-in and authenticated process/DB/WebSocket
-proof remain pending. See the [native resume matrix](native-resume-matrix.md#autohand-source-integration-2026-11-03-adapter-006-live-proof-pending)
-for binding, safeguards, native limits and evidence.
-
-The host IPC protocol and runtime descriptors already provide useful boundaries.
-They do not prove that every provider supports the same lifecycle operations.
-No provider version was installed into the managed versions tree or promoted
-during these slices.
-
-For every advertised provider, the final matrix must record these independent
-facts at the same candidate SHA:
-
-| Field | Required evidence |
-| --- | --- |
-| Provider and CLI version | Exact installed executable version, runtime image digest |
-| start/send/interrupt | Actual task input and observed response/interruption |
-| native resume/reconnect | Native task ID before/after, real process and DB/WebSocket evidence |
-| unsupported operation | Explicit structured unsupported result, no generic fallback pretending equivalence |
-| context ownership | Provider-native compaction vs Space-managed retrieval; avoid a second compaction layer |
-| token/cost availability | Measured provider usage, labelled estimate, or unavailable; opaque usage is not zero cost |
-| continuation | Persisted goal/decisions/constraints/evidence references and actual long-session test |
-| limits | Mission/turn/time/cost stopping behavior and safe retry semantics |
-
-Current status (2026-10-11): the **adapter contract suite** covers all 16
-advertised runtimes, every runtime that cannot provide an operation **declares
-a structured limitation**, the **scheduled canary** exists as a script plus
-repository-only systemd units, and the **compatibility matrix** below records
-exact versions from isolated probes. Live evidence is still missing: no real
-session, login or provider request ran, so every "live" cell is unverified.
-
-The registry exposes an optional `cliAdapter` version-1 declaration for all 16
-CLI descriptors. It describes the existing start/send/interrupt/inspect/events/
-reconnect boundary, native resume modes, completion observation and, since this
-slice, an optional `limitations` list. Older registry records without either
-field remain valid; an unknown supplied contract version is rejected.
-
-Declarations are **not authorization or live compatibility evidence**. Existing
-runtime availability, authentication, feature policy and control leases still
-admit operations. A disabled runtime can describe its adapter without being
-launchable. No discovery-time CLI version probe or provider request was added.
 
 ## Adapter contract suite
 
@@ -114,9 +61,9 @@ by this suite, by `cli-resume-launch-admission.test.ts` and by the canary.
 | --- | --- | --- |
 | `START_REQUIRES_RESOLVED_MODEL` | start | Codex |
 | `NATIVE_RESUME_UNSUPPORTED` | nativeResume | none |
-| `PROVIDER_SELECTION_ONLY` | nativeResume | Droid, Autohand (exact-reference proof pending) |
-| `PROVIDER_SELECTION_INTERACTIVE_PICKER` | nativeResume | Claude and Autohand (bare `--resume`), Kimi (`--session`) |
-| `REFERENCE_PENDING_LIVE_PROOF` | nativeResume | Droid, Autohand |
+| `PROVIDER_SELECTION_ONLY` | nativeResume | Droid (exact-reference proof pending) |
+| `PROVIDER_SELECTION_INTERACTIVE_PICKER` | nativeResume | Claude (bare `--resume`), Kimi (`--session`) |
+| `REFERENCE_PENDING_LIVE_PROOF` | nativeResume | Droid |
 | `REFERENCE_STEERED_BY_WRAPPER` | nativeResume | Gemini (`SPACE_GEMINI_CONVERSATION_ID`; the wrapper launches `agy --conversation <id>`), Copilot (`SPACE_COPILOT_SESSION_ID`; the wrapper launches `copilot --session-id <id>`), Grok (`SPACE_GROK_SESSION_ID`; the wrapper launches `grok --session-id <id>` fresh, `grok --resume <id>` once stored), Cursor (`SPACE_CURSOR_SESSION_ID`; the wrapper launches `cursor-agent --resume <id>` fresh and once stored) |
 | `HOST_LOSS_RESTARTS_FRESH` | reconnect | none |
 | `COMPLETION_UNOBSERVED` | completion | all except Codex and OpenCode |
@@ -250,6 +197,14 @@ from and rolls back to. The canary from the change's worktree: `0.26.6-space.1` 
 its three Qwen pins (`qwen_package_json_sha256`, `qwen_package_lock_sha256`, `qwen_patcher_sha256`); that hotfix lands
 before the promote that carries this change.
 
+**Qwen rebased onto 0.29.4 on 2026-12-06** (`engproj:OfWJmEkFgJbV`; the scheduled canary blocked Qwen with `PATCH_REBASE_REQUIRED`):
+0.29.4 keeps `chunks/chunk-HKA2IEQ6.js` byte-identical (pre-image `768e031a…`), so the reviewed 200 ms → 1,500 ms Kitty-window
+patch is unchanged; SRI (equal to the registry's), SHA-256 `bfbfa54a…` and git head `b3a9f5dd83` are re-pinned as `0.29.4-space.1`.
+0.29.4 still pins sharp 0.35.5 (override kept as a floor; npm audit of the new lock: 0 vulnerabilities). `deploy/qwen-task-metadata.mjs`
+accepts 0.29.4 (real-module case of `task-title-native.test.mjs` passes on staged 0.29.4). `0.29.1-space.1` becomes
+`QWEN_PREVIOUS_PATCHED_VERSION`. Canary from the change's worktree: `0.29.4-space.1` `PASS` 19/19. Before promoting dev to stable, a
+pins-only stable hotfix must set `qwen_next_*_sha256` in `scripts/space-deploy-commit.sh` to the 0.29.4-space.1 hashes.
+
 **Qwen rebased onto 0.29.1 on 2026-11-30** (goal `e803a663`; the scheduled canary blocked Qwen with `PATCH_REBASE_REQUIRED`):
 0.29.1 keeps `chunks/chunk-HKA2IEQ6.js` byte-identical (pre-image `768e031a…`), so the reviewed 200 ms → 1,500 ms Kitty-window
 patch is unchanged; SRI (equal to the registry's), SHA-256 `42b8cd29…` and git head `07d45cb769` are re-pinned as
@@ -259,22 +214,6 @@ passes on both 0.26.6 and staged 0.29.1, updated to trigger the concurrent renam
 The baseline stays `0.23.2`; the live `0.26.6-space.1` becomes `QWEN_PREVIOUS_PATCHED_VERSION`. Before promoting dev to
 stable, a pins-only stable hotfix must set `qwen_next_*_sha256` in `scripts/space-deploy-commit.sh` to the 0.29.1-space.1
 hashes.
-
-**Autohand rebased onto 0.9.12 on 2026-11-23** (the guarded update of 23/11 stopped at `PATCH_REBASE_REQUIRED`):
-`chunk-MM4RDHSM.js` is byte-identical, and the workspace-validation chunk is renamed `chunk-IFC7EBK3.js` →
-`chunk-LWBJZMZL.js` (upstream only dropped the auto `git init` of empty folders and made git optional; both patch targets
-are unchanged and unique), so the patch text stays and only the chunk name and its preimage (`05b9e630`) are re-pinned with
-the tarball SRI (equal to the registry's), SHA-256 and git head `b99bedf957` as `0.9.12-space.1`. node-llama-cpp 3.22.1
-still pulls simple-git ^3.36.0, so the 4.0.2 override stays (npm audit: the same 4 moderate findings as 0.9.9's). The canary
-from the change's worktree: `0.9.12-space.1` `PASS` 16/16. CLI maintenance installs it on stable after the promote.
-
-**Autohand rebased onto 0.9.9 on 2026-11-03** (ADAPTER-001; the scheduled canary of 2/11 blocked 0.9.9 with
-`PATCH_REBASE_REQUIRED`): both patched chunks of 0.9.9 (`chunk-MM4RDHSM.js`, `chunk-IFC7EBK3.js`) are byte-identical to
-0.9.8's, so the patch is unchanged; tarball SRI (equal to the registry's), SHA-256 and git head `ec2372d5eb` are re-pinned
-as `0.9.9-space.1`. 0.9.9 still pulls node-llama-cpp 3.22.1 with simple-git ^3.36.0, so the simple-git 4.0.2 override
-stays (npm audit of the new lock: the same 4 moderate findings as 0.9.8's, all inside autohand-cli's own minimatch and
-node-notifier ranges). The canary from the change's worktree: `0.9.9-space.1` `PASS` 12/12. CLI maintenance installs it
-on stable after the promote.
 
 `deploy/space-cli-canary.service` runs `--scheduled` weekly as `spaceapp-user`
 with `Nice=10`, `ProtectSystem=strict`, `ProtectHome=read-only` and only the
@@ -295,9 +234,9 @@ Unprivileged user namespaces must stay enabled; without them every run records
 ## Canary inventory, 2026-11-03
 
 `node scripts/cli-canary.mjs --inventory` from repository commit `9a22289001`
-(`/var/lib/spaceapp-user/agent-workspace/reports/cli-canary/20261103T161839Z-inventory.json`), same isolation as below: all 16
-runtimes PASS. OpenCode 2.2.5 18/18, Codex 0.166.0 23/23, Claude Code 2.1.316 21/21, Gemini 1.4.12 15/15, Autohand 0.9.9
-16/16, Qwen 0.26.6 19/19, Kimi 2.4.1 23/23, Grok 1.0.70 22/22, DeepSeek 2.56.0 21/21, Cursor 2026.10.22-27dcf5f 23/23,
+(`/var/lib/spaceapp-user/agent-workspace/reports/cli-canary/20261103T161839Z-inventory.json`), same isolation as below: every
+runtime PASS. OpenCode 2.2.5 18/18, Codex 0.166.0 23/23, Claude Code 2.1.316 21/21, Gemini 1.4.12 15/15,
+Qwen 0.26.6 19/19, Kimi 2.4.1 23/23, Grok 1.0.70 22/22, DeepSeek 2.56.0 21/21, Cursor 2026.10.22-27dcf5f 23/23,
 Copilot 1.0.105 24/24, Hermes 0.22.5 16/16, OMP 18.14.2 14/14, Qoder 1.1.81 16/16, Muse 1.4.14 15/15, Droid 0.244.0 12/12.
 The run before the fix (`20261103T161534Z-inventory.json`, `541946e42d`) gave 15 PASS and Cursor PASS_WITH_UNVERIFIED.
 Copilot and Hermes, FAIL on 2026-10-29 02:46, pass since that day's fixes (see below).
@@ -322,7 +261,6 @@ started, no provider request. 13 PASS, Cursor PASS_WITH_UNVERIFIED as on 2026-10
 | Codex | 0.165.0 | PASS | 23/23 |  |
 | Claude Code | 2.1.307 | PASS | 21/21 |  |
 | Gemini (Antigravity `agy`) | 1.4.4 | PASS | 15/15 |  |
-| Autohand | 0.9.8 | PASS | 12/12 |  |
 | Qwen Code | 0.26.1 | PASS | 19/19 |  |
 | Kimi Code | 2.3.0 | PASS | 21/21 |  |
 | Grok Build | 1.0.67 | PASS | 21/21 |  |
@@ -359,7 +297,7 @@ asks for `hermes pm repair` `BLOCKED: DATA_ROOT_UNUSABLE`; none of them passes a
 screens captured in tmux from the installed binaries, started as their wrappers start them, nothing typed. Copilot 1.0.105 draws
 `← open sidebar · Interactive · Allow All · / commands · ? help · tab next tab` under its composer and Reasonix 2.47.1 (DeepSeek)
 `YOLO  · ready · Shift+Tab read-only/ask/auto/YOLO/plan · Ctrl+Y YOLO`; `/ commands · ? help` and `· ready · shift+tab` each appear
-once and are their markers now. Autohand (account and OpenRouter key setup), Kimi (Kimi Code OAuth) and Muse 1.4.13 (login
+once and are their markers now. Kimi (Kimi Code OAuth) and Muse 1.4.13 (login
 chooser on screen) start on a login or setup step on this host and keep the startup timeout until they are signed in. 2026-11-03:
 Muse 1.4.14 on its `echo` provider, which needs no sign-in (throwaway HOME, `--yolo` as its wrapper runs it, nothing typed;
 `agent-workspace/reports/20261103-adapter-001-muse`), draws `❯` between two rules and the footer `echo · <directory> · YOLO`
@@ -385,7 +323,6 @@ All 16 inventories passed their flag and launch-gate checks (Cursor:
 | Codex | 0.162.1 | `/usr/local/bin/codex` (legacy fallback, shim to `~/.npm-global/bin/codex`) | 0.152.0, **dangling** |
 | Claude Code | 2.1.296 | `cli-versions/claude/current` | 2.1.296 |
 | Gemini (Antigravity `agy`) | 1.3.3 | `cli-versions/gemini/current/agy` | directory 1.3.1 |
-| Autohand | 0.9.6 (`0.9.6 (3f25e12)`) | `cli-versions/autohand/current` | 0.9.6-space.1 |
 | Qwen Code | 0.23.2 | `cli-versions/qwen/current` | 0.23.2-space.1 |
 | Kimi Code | 2.1.1 | `cli-versions/kimi/current` | 2.1.1 |
 | Grok Build | 1.0.50 (`c58f321264ba`) | `cli-versions/grok/current` | 1.0.50 |
@@ -439,7 +376,7 @@ proof backend, disposable Agent Proof rooms, all deleted afterwards; reports in
   `de2f1ab379`. The first run also overlapped a stable API restart (502s).
 - Claude Code: failed: its `/model` picker was still loading (`models_pending`)
   when the proof compared it with the provider catalog.
-- Qwen Code, Kimi Code, Grok Build, Cursor, GitHub Copilot and Autohand Code:
+- Qwen Code, Kimi Code, Grok Build, Cursor and GitHub Copilot:
   not run, because they are disabled in the operator's CLI runtime settings.
 
 These are start-only (visual/control) proofs: no prompt was sent, so they say
@@ -498,7 +435,7 @@ afterwards):**
   `space-gateway` profile): a new single-pane proof room, a draft with an edit and a paste submitted from the browser, and the
   model's exact uppercase answer on the screen; session, pid and generation the same across a 15 s dwell and a page reload;
   room deleted afterwards. Report `~/agent-workspace/reports/20261102T162836Z-space-auth-proof-929ceb4f-3057-420f-9a47-135362ed7cbd`.
-  The same proof for Copilot, Grok, Cursor, Qwen and Autohand stops before a pane opens: dev's `/api/cli/runtimes` does not list
+  The same proof for Copilot, Grok, Cursor and Qwen stops before a pane opens: dev's `/api/cli/runtimes` does not list
   them (off in the runtime settings; they also need a sign-in only the operator can do).
 - **Codex and Claude Code, 2026-11-03 (EXT-G-6):** through `space-admin-action control` (C) in owned Agent Proof rooms,
   deleted afterwards; evidence `~/agent-workspace/reports/20261103-ext-g-6-interrupt-resume/summary.json`.
@@ -542,8 +479,8 @@ afterwards):**
   - Kimi, DeepSeek and Qwen: no pane opens, because the runtime needs a sign-in or setup first (LOGIN_REQUIRED or SETUP_REQUIRED).
 - **Not proven:** `ADD_CLAUDE_CODE_CLI` and `ADD_GEMINI_CLI` (the proof
   room was not created or did not become ready, twice); host-loss resume end to end for any runtime other than OpenCode (proven
-  2026-11-14, below). Runtimes that need the operator's sign-in first: Droid, Muse, Kimi, DeepSeek, Qwen, Grok, Cursor, Copilot and
-  Autohand; a lab has no account for them, so they stay contract-tested (accepted trade-off in EXT-G-6).
+  2026-11-14, below). Runtimes that need the operator's sign-in first: Droid, Muse, Kimi, DeepSeek, Qwen, Grok, Cursor and Copilot;
+  a lab has no account for them, so they stay contract-tested (accepted trade-off in EXT-G-6).
 - **2026-11-14, host-loss resume end to end (EXT-G-6; `~/agent-workspace/reports/20261114-extg6-hostloss/summary.json`):** a fresh
   public SpaceApp 1.2.2 install (small profile) in a lab CT. An OpenCode pane started through Space Control stored a code word in
   native session `ses_e239…`. The pane host container (`spaceapp-cli`) was killed with SIGKILL and started again; the API kept
@@ -566,7 +503,6 @@ afterwards):**
 | Codex | CT SA UF (resolved model required); LP pass (I) | CT; LP pass (I) | CT; LP pass (C, dev 2026-11-03; failed 2026-10-16 before its fix) | REFERENCE (thread): CT SA UF; resume picker LP pass (R); exact thread resume LP pass (C, dev 2026-11-03, live process) | live host CT; host loss resumes once a thread is bound; browser reattach LP pass (I) |
 | Claude Code | CT SA UF; LP pass (I) | CT; LP pass (I) | CT; LP pass (C, dev 2026-11-03) | REFERENCE + picker fallback: CT SA UF; exact session resume LP pass (C, stable 2026-11-03) | live host CT; host loss resumes; browser reattach LP pass (I) |
 | Gemini | CT SA UF; LP pass (C), (I stable and dev 2026-11-02) | CT; LP pass (C), (I stable and dev 2026-11-02) | CT; LP pass (C) | REFERENCE (conversation id, `agy --conversation <id>` from the wrapper) + provider selection: CT SA (env_keep) UF; wrapper live check 2026-10-30 (see below); id recorded = id agy prints on exit, LP pass (C); resume by id LP pass (C, dev 2026-11-02, after the account and reference fixes) | live host CT; host loss resumes; browser reattach LP pass (I, stable 2026-11-02) |
-| Autohand | CT SA UF; LP U | CT; LP U | CT; LP U | exact reference source integration; component proof only, LP U | native picker without a reference; later native resume errors may start fresh |
 | Qwen | CT SA UF; LP U | CT; LP U | CT; LP U | REFERENCE (the session the TUI's own `chats/<id>.runtime.json` names, `--resume <uuid>`) + `--continue` fallback: CT SA UF; LP tmux 2026-11-03 (0.26.1) | live host CT; host loss resumes; LP U |
 | Kimi | CT SA UF; LP U | CT; LP U | CT; LP U | REFERENCE (the session the pane's process leased for a turn, `--session <id>`) + picker fallback: CT SA UF; LP tmux 2026-11-03 (2.4.1) | live host CT; host loss resumes; LP U |
 | Grok | CT SA UF; LP U | CT; LP U | CT; LP U | REFERENCE (`SPACE_GROK_SESSION_ID`: fresh `--session-id <uuid>`, stored `--resume <uuid>` from the wrapper): CT SA UF; LP wrapper inner mode 2026-11-02 (1.0.70) | live host CT; host loss resumes; LP U |
@@ -588,8 +524,6 @@ Findings from the inventory and the contract suite:
   `PASS`.
 - **Gemini's binary reports 1.3.3** in directory `1.3.1`, and Hermes' link is
   dangling while the wrapper runs `~/.hermes` (both known).
-- **Autohand prints help after about 20 s offline.** The earlier 15 s probe was
-  too short; it is not missing. The canary uses 60 s.
 - **Copilot accepts `--effort`** (the wrapper's model flag) as a hidden alias
   of `--reasoning-effort`; Grok accepts the hidden `--no-auto-update`. Both were
   checked against a parser that rejects unknown flags. Cursor's hidden
@@ -621,7 +555,7 @@ Findings from the inventory and the contract suite:
   active account's store; otherwise it keeps the `--continue` it steers. Gemini
   declares `REFERENCE`, so 5 of 16 runtimes do: Codex, Claude, OpenCode, DeepSeek
   and Gemini. Ten reach only a provider selection (Qwen and Qoder of them pass a
-  recorded reference pending a live proof) and Autohand has no native resume.
+  recorded reference pending a live proof).
   Evidence: a live check through the wrapper's inner mode on public-host, not a Space
   Agent Proof room (conversation A resumed by id while a newer conversation B was
   the workspace's latest), and `scripts/tests/gemini-qwen-runtimes.test.mjs`.
@@ -684,25 +618,3 @@ authenticated account), which is a provider-account limit, not a Space defect.
   provider login compatibility. Configured fallback model names are not a live
   provider inventory.
 
-### Autohand composer readiness, 2026-11-03 (ADAPTER-001)
-
-Autohand `0.9.9-space.1` now has a source readiness marker: its installed native
-`readInstruction` component draws `❯ Plan, search, build anything`. An isolated
-PTY invoked that exported component through the same argument interface used by
-`PromptInstructionReader`, with empty fixture files/status/suggestions, at 100
-and 42 columns. Both runs accepted `fixture-ready` and returned it to the harness.
-The component was unmodified; no provider request or authentication was used.
-
-A separate normal CLI startup, using an isolated `AUTOHAND_HOME`/config, stopped
-at the native login menu (`Sign in to continue.`, followed by `↑↓ Navigate · ↵
-Select · 1-9 Shortcut · ESC Cancel`). Updates, ping and auto-report were disabled
-with the CLI's supported settings and `--no-daemon` was used. The readiness check
-rejects a menu footer newer than the composer marker, including an old composer
-retained in output, until a new composer is drawn. The no-marker classification
-list is now empty.
-
-This is executable native **component** evidence plus a real login negative,
-not a signed-in whole-CLI start/send/reattach/resume proof. Account activation
-and the existing guarded host-loss proofs remain pending. No auth bypass, real
-profile read, runtime enablement, host operation or Warm change was performed.
-Captures and harness: `agent-workspace/reports/20261103-adapter001-autohand-readiness/`.

@@ -1,4 +1,5 @@
 import type { Pane, PaneCliSession } from "@space/contracts";
+import { notePaneEndIntent } from "./pane-end-log.js";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { claudeNativeSessionIdPattern } from "./claude-native-turns.js";
 
@@ -39,6 +40,7 @@ export async function switchClaudePaneAccount(deps: ClaudeAccountSwitchDeps, pan
     return false; // a relaunch never trades the conversation for a fresh session
   } else {
     // No written turn yet: a fresh session on the new account (as the pane's own account picker does).
+    notePaneEndIntent(session.paneId, { kind: "ACCOUNT_SWITCH", actor: "ACCOUNT_SWITCH", traceId });
     await deps.interrupt(session.sessionId, traceId);
     await deps.store.updatePaneCliSession(session.sessionId, { status: "EXITED", isActive: false, endedAt: deps.now(), statusReason: "Account profile switched" }, traceId);
     await deps.ensureReady(pane, traceId, { accountProfileId: target });

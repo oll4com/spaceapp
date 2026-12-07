@@ -92,6 +92,12 @@ describe("Space Control integration", () => {
     expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", expect.stringContaining("pane%3Abrowser"), { url: "https://example.com" });
   });
 
+  it("takes a bare pane id as the pane (30/11: browser.navigate id yK0fgbd2SEjQ failed, pane:yK0fgbd2SEjQ went)", async () => {
+    const { run, controlInvoke } = fixture();
+    await run({ operation: "browser.navigate", id: "browser", input: { url: "https://example.com" } });
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", expect.stringContaining("pane%3Abrowser"), { url: "https://example.com" });
+  });
+
   it("maps protected ops to their tools and refuses Asteroids actions it cannot do", async () => {
     const { run, controlInvoke } = fixture();
     await run({ operation: "ops.status", input: { a: 1 }, approvalReason: "asked" });

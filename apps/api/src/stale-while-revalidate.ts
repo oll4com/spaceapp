@@ -12,6 +12,8 @@
  *   of 0 the next read simply retries.
  * - `invalidate()` drops entries and detaches in-flight loads, so a load that
  *   started before a mutation can never repopulate the cache afterwards.
+ * - `seed()` stores a value kept from an earlier process as already stale: the
+ *   first read answers with it and starts one background refresh.
  */
 export interface StaleWhileRevalidateOptions<V> {
   /** How long a loaded value is served without starting a refresh. */
@@ -30,6 +32,8 @@ export interface StaleWhileRevalidateCache<V> {
   get(key: string, load: () => Promise<V>, options?: { force?: boolean }): Promise<V>;
   /** Drops one key, or every key when called without arguments. */
   invalidate(key?: string): void;
+  /** Stores `value` as stale unless the key already holds an entry or a load. */
+  seed(key: string, value: V): void;
   readonly size: number;
 }
 
@@ -135,6 +139,11 @@ export function createStaleWhileRevalidateCache<V>(
       }
       entries.delete(key);
       flights.delete(key);
+    },
+    seed(key, value) {
+      if (entries.has(key) || flights.has(key)) return;
+      const seededAtMs = now();
+      remember(key, { kind: "value", value, refreshAtMs: seededAtMs, expiresAtMs: seededAtMs + maxAgeMs });
     },
     get size() {
       return entries.size;

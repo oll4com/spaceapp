@@ -224,7 +224,6 @@ describe("Space responsive shell", () => {
     ["cli:claude", "Claude Code CLI"],
     ["cli:gemini", "Gemini CLI"],
     ["cli:opencode", "OpenCode CLI"],
-    ["cli:autohand", "Autohand Code CLI"],
     ["cli:qwen", "Qwen Code CLI"],
     ["cli:kimi", "Kimi Code CLI"],
     ["cli:grok", "Grok Build CLI"]
@@ -663,8 +662,6 @@ describe("Space responsive shell", () => {
     ["cli:gemini", "Gemini CLI", "gemini"],
     ["cli:opencode", "OpenCode CLI", "opencode"],
     ["opencode", "OpenCode CLI", "opencode"],
-    ["cli:autohand", "Autohand Code CLI", "autohand"],
-    ["autohand", "Autohand Code CLI", "autohand"],
     ["cli:kimi", "Kimi Code CLI", "kimi"],
     ["cli:qwen", "Qwen Code CLI", "qwen"],
     ["cli:grok", "Grok Build CLI", "grok"]
@@ -1551,9 +1548,9 @@ describe("Space responsive shell", () => {
     const options = Array.from(selector.querySelectorAll('.cli-launcher-option'));
     expect(options.map(item => item.getAttribute("aria-label"))).toEqual([
       "Add OpenCode CLI", "Add Codex CLI", "Add Claude Code CLI", "Add Gemini CLI",
-      "Add Autohand Code CLI", "Add Qwen Code CLI", "Add Kimi Code CLI", "Add Grok Build CLI"
+      "Add Qwen Code CLI", "Add Kimi Code CLI", "Add Grok Build CLI"
     ]);
-    expect(selector.querySelectorAll('.cli-launcher-option img[data-terminal-runtime-brand]')).toHaveLength(8);
+    expect(selector.querySelectorAll('.cli-launcher-option img[data-terminal-runtime-brand]')).toHaveLength(7);
     expect(within(selector).queryByText("CLI ROOT")).toBeNull();
     fireEvent.keyDown(selector, { key: "Escape" });
     expect(selector.isConnected).toBe(false);
@@ -4787,7 +4784,8 @@ describe("Space responsive shell", () => {
       .toBe("hidden");
   });
 
-  it("keeps preparing a slow existing room beyond the performance budget without cancelling the switch", async () => {
+  // Operator-approved Warm change B (4/12): a slow room is shown after 800 ms instead of holding the previous room up to 8 s.
+  it("shows a slow existing room after 800 ms without cancelling the switch, and its panes fill in after", async () => {
     window.sessionStorage.clear();
     window.localStorage.setItem("space.warmRoom.enabled.v1", "true");
     setViewport(1440, 900);
@@ -4817,9 +4815,7 @@ describe("Space responsive shell", () => {
     });
     expect(container.querySelector(".space-shell")?.getAttribute("data-room-id")).toBe("room:beta");
     expect(container.querySelector<HTMLElement>('[data-room-runtime-id="room:alpha"]')?.dataset.presentationState)
-      .toBe("held");
-    expect(container.querySelector<HTMLElement>('[data-room-runtime-id="room:beta"]')?.dataset.presentationState)
-      .toBe("preparing");
+      .toBe("hidden");
     expect(screen.queryByText("The target room did not become paint-ready. The previous room was preserved; try again."))
       .toBeNull();
 
@@ -5181,7 +5177,7 @@ describe("Space responsive shell", () => {
     const gammaItem = within(roomsDrawer).getByLabelText("Open Gamma").closest(".room-item") as HTMLDivElement | null;
     expect(within(roomsDrawer).queryByRole("button", { name: "Reorder Alpha" })).toBeNull();
     expect(alphaItem?.hasAttribute("draggable")).toBe(false);
-    expect(alphaItem?.getAttribute("title")).toBe("Hold the right mouse button to reorder Alpha");
+    expect(alphaItem?.getAttribute("title")).toBe("Drag to reorder Alpha, or onto the trash to delete it");
     expect(gammaItem).toBeTruthy();
     expect(alphaItem?.querySelector(".room-warm-badge")).toBeNull();
 

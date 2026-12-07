@@ -1,8 +1,9 @@
-import { NEEDS_YOU_GO_NOW, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { OPERATOR_ORDER_ID } from "../signin-readback.js";
 import type { ChallengeAttempt } from "../browser-challenge-attempt.js";
+import { neededSolvers } from "../browser-solver-first.js";
 export { CHALLENGE_ATTEMPT_ACTION, pageAddress, type ChallengeAttempt } from "../browser-challenge-attempt.js";
-import { BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, noQuestionRefusal, ORDER_ITEM, stepsOrTimingRefusal } from "./tools.js";
+import { BOT_CHECK_ASK, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, DATA_ASK, documentAskMissing, FOCUS_REFUSED, handsKind, noQuestionRefusal, ORDER_ITEM, stepsOrTimingRefusal } from "./tools.js";
 
 /**
  * Operator rule 13/11 11:21 BKK (nous_msg:83c0acb8, request nous_msg:40c57252): «μου δινει focus οταν και αν χρειαζεται!! -- που αφορα captcha
@@ -35,6 +36,8 @@ const SOLVERS = "space_browser_cloudflare, space_browser_hcaptcha, space_browser
 const SOLVER_FAILED = /\bsolver failed\b/i;
 const SOURCES: Array<[string, RegExp]> = [["the Vault", /vault|θησαυροφυλάκ/i], ["mail", /\bmail|inbox|gmail|αλληλογραφ/i], ["Space Memory", /memory|μνήμη/i]];
 const ANSWER_CHANGED = /since (?:the|their|that) answer|answer no longer holds/i;
+// Ticking boxes or pressing a form's button ("tick 'I have read…', press Create", «τικάρισμα 4 κουτιών και Create»): clicks any agent makes.
+const FORM_CLICKS = /\b(?:un)?(?:tick|check)(?:s|ed)?\s+(?:the\s+)?(?:\d+\s+)?(?:['"‘“«]|(?:check)?box)|\bcheckbox(?:es)?\b|\b(?:press|click|hit)\s+(?:the\s+)?['"‘“«]?(?:create|submit|send|save|post|publish|confirm)\b|τικάρ|τσεκάρ/iu;
 const BANK_APPROVAL = /3-?d ?secure|\b3ds\b|bank(?:ing)?(?: |')?app|in the \S+ app\b|τράπεζ|τραπεζ/i;
 /** The agent filled the Vault card (or the fill was refused, which it names). */
 const VAULT_CARD_TRIED = /card[- _]?fill|fill\S*[^.\n|]*\bvault|vault[^.\n|]*\bfill|CARD_NEEDS_HOST_RESTART|CARD_NEEDS_HTTPS|NOT_DELEGATED|ORIGIN_MISMATCH/i;
@@ -77,10 +80,20 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
       && (!target?.startsWith("url:") || hostOf(target.slice(4)) === hostOf(attempt.url))
       && (!target?.startsWith("tab:") || target.slice(4) === attempt.pageId);
     if (input.paneId && !samePage) return REFUSED(`no internal solver ran on this page in the last 30 minutes. Run ${SOLVERS} on it first; raise the card only if it cannot pass`);
+    // nous_msg:2b5890bf: the check's own solver (hCaptcha, reCAPTCHA, Cloudflare, Yidun), not any. shortcut: only the newest run is read; a later other solver hides it.
+    const own = neededSolvers([], text);
+    if (input.paneId && own.length && !own.some((solver) => solver.label === attempt?.solver)) return REFUSED(`run ${own[0]!.tool} on this page first; raise the card only if it cannot pass`);
     if (attempt && samePage && SOLVED.has(attempt.status)) return REFUSED(`the solver answered ${attempt.status} on this page. Look at the page and go on`);
     if (attempt && samePage && IN_LOOP.has(attempt.status) && !checked.some((line) => SOLVER_FAILED.test(line))) {
       return REFUSED(`the solver answered ${attempt.status}: its next step is yours (choose the tiles, read the text, inspect again). Finish its loop; if it still cannot pass, say "solver failed: …" in \`checked\``);
     }
+  }
+  // Operator 7/12 (Dana's awesome-claude-code card: tick 4 boxes and press Create): a form's clicks with no hands item are the pane's work.
+  const asks = [...ask.texts, (input.payload?.ask as { question?: unknown } | undefined)?.question].filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.split(NEEDS_YOU_CHECKED_HEADER)[0]!).join("\n");
+  if (FORM_CLICKS.test(asks) && !handsKind(asks)) {
+    return REFUSED("ticking a form's boxes and pressing its button are yours, with no sign-in, code, payment, CAPTCHA or test of the operator's in it. Do them yourself; "
+      + "a send to a third party the allowances do not cover goes to Nous as needs-decision, never as a hands card");
   }
   // (d) An agent's card about what the operator answered on this pane in the last 2 hours (Nous's cards have heldAnswer and R16-2).
   if (input.source === "AGENT" && input.paneId && !checked.some((line) => ANSWER_CHANGED.test(line))) {

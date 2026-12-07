@@ -1,4 +1,5 @@
 import { execFile } from "./safe-child-process.js";
+import { childProcessEnv } from "./child-process-env.js";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -127,14 +128,21 @@ async function readUncached(kind: AttachmentReaderKind, input: AttachmentReadInp
     const args = ["--max-old-space-size=256", worker, kind, input.sourcePath, outputPath, String(options.maxChars ?? 400_000)];
     // A hard data limit also bounds decompressed buffers outside the JavaScript heap (zip and PDF bombs).
     const limit = String(options.memoryLimitBytes ?? 1024 * 1024 * 1024);
+    // The API's UV_THREADPOOL_SIZE=64 would give the worker 64 thread stacks, past the data limit: node aborted at start.
+    const run = { encoding: "utf8" as const, timeout, maxBuffer: 64 * 1024, env: { ...childProcessEnv(), UV_THREADPOOL_SIZE: "4" } };
     const { stdout } = existsSync("/usr/bin/prlimit")
-      ? await execFileAsync("/usr/bin/prlimit", [`--data=${limit}`, "--", process.execPath, ...args], { encoding: "utf8", timeout, maxBuffer: 64 * 1024 })
-      : await execFileAsync(process.execPath, args, { encoding: "utf8", timeout, maxBuffer: 64 * 1024 });
+      ? await execFileAsync("/usr/bin/prlimit", [`--data=${limit}`, "--", process.execPath, ...args], run)
+      : await execFileAsync(process.execPath, args, run);
     const result = coverage(JSON.parse(stdout) as AttachmentCoverage);
     return { coverage: result, outputPath: result.status === "UNAVAILABLE" ? null : outputPath };
   } catch (error) {
-    const timedOut = (error as { killed?: boolean; signal?: string }).killed || (error as { signal?: string }).signal === "SIGTERM";
-    return { coverage: unavailable(kind.toLowerCase(), timedOut ? "Reading the file timed out." : "The file could not be read."), outputPath: null, transient: true };
+    const failure = error as { killed?: boolean; signal?: string | null; code?: number | string; stderr?: string; message?: string };
+    const timedOut = failure.killed || failure.signal === "SIGTERM";
+    const lines = (failure.stderr ?? "").split("\n").map((line) => line.trim()).filter((line) => line && !/^Node\.js v/.test(line));
+    const errorLine = (lines.find((line) => /error/i.test(line)) ?? lines.at(-1))?.slice(0, 200);
+    const cause = [failure.signal ?? (failure.code !== undefined ? `exit ${failure.code}` : null), errorLine ?? (failure.stderr === undefined ? failure.message?.slice(0, 200) : null)]
+      .filter(Boolean).join(": ");
+    return { coverage: unavailable(kind.toLowerCase(), timedOut ? "Reading the file timed out." : `The file could not be read${cause ? ` (reader ${cause})` : ""}.`), outputPath: null, transient: true };
   }
 }
 

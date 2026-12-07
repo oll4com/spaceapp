@@ -157,7 +157,8 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
       + ` · May clean regenerable system files ${state(Boolean(world.allowances.cleanSystem))} (a DESTRUCTIVE pane prompt freeing disk runs at once when refs.cleanup names only /tmp/space-*, /tmp/tmp.* paths, "docker image prune" or "docker builder prune", each written in the text, and the text deletes nothing else).`);
   }
   if (world.operatorFacts) { section("Operator facts and rules", 9, "space_memory_recall {\"query\": …} finds any of them by its words"); sections.push(world.operatorFacts); }
-  if (world.goals) { section("Goals", 8, "space_goals", true); sections.push(world.goals); }
+  // Rank 9, not 8: at 8 the Goals tied with lessons and memory and, being the largest, left first (stable 7/12: 38 of 125 INBOX turns).
+  if (world.goals) { section("Goals", 9, "space_goals", true); sections.push(world.goals); }
   if (world.requestsWaiting) { section("Operator requests waiting", 9, "space_open_requests"); sections.push(world.requestsWaiting); }
 
   section("Rooms and panes", 9);
@@ -168,7 +169,9 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
     ]));
   if (world.panesNotChecked) { section("Panes not checked", 5); sections.push(world.panesNotChecked); }
 
-  section("Waiting for the operator now", 9, "space_notifications", true);
+  // Engineer project bK8s_7x0U6uS (6/12): the action-critical lists are never relevance-trimmed (a turn with no matching line left them out
+  // whole, "Open plans 20" and "Waiting for the operator now 2527", beside 20k Goals); they leave only by rank, after the bulky sections.
+  section("Waiting for the operator now", 9, "space_notifications");
   sections.push("## Waiting for the operator now (open notifications, newest first)",
     ...(world.notifications.length ? world.notifications.map((item) =>
       `- [${item.id}] ${item.source} ${item.kind} (${item.severity}): ${oneLine(item.title, 120)}${item.body ? ` — ${oneLine(item.body, 200)}` : ""}`
@@ -180,7 +183,7 @@ export function renderNousWorldSections(world: NousWorld): PromptPart[] {
       // An allowance-held decision is no ask (31/10 17:00 BKK): never remind or re-ask the operator about it.
       return `- [${decision.id}] ${decision.category}: ${oneLine(decision.title, 120)} (asked ${decision.createdAt.slice(0, 16)})${runsWhen ? ` — not the operator's: runs by itself when this clears: ${oneLine(runsWhen, 200)}` : ""}`; }) : ["- none"]));
 
-  section("Open plans", 7, "space_plans", true);
+  section("Open plans", 9, "space_plans");
   sections.push("## Open plans",
     ...(world.plans.length ? world.plans.map((plan) => {
       const next = nextPlanStep(plan);

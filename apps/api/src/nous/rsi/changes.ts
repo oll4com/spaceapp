@@ -21,19 +21,22 @@ export function lineMetric(line: string): string | null {
 }
 
 /**
- * queue.md's lines that say DONE and name a merge-queue ticket: one change per ticket, the first line that names it.
+ * queue.md's lines that say DONE and name a merge-queue ticket: one change per ticket, the first line that names it, measured by the first metric
+ * any of its lines gives (queue 3/12 idle-panes: q-20261204-065856-81b2's second line held the metric, the row read UNMEASURED).
  * shortcut: the deploy time is the ticket id's submit time (UTC); dev deploys minutes later and stable at the next promote, which puts
  * a few hours of the old code in the "after" week (against the change, never for it). Read the promote's time if verdicts need the hours.
  */
 export function queueChanges(text: string): Array<Pick<NousChange, "ref" | "cause" | "metric" | "deployedAt">> {
-  const seen = new Set<string>();
-  return text.split("\n").flatMap((line) => {
+  const changes = new Map<string, Pick<NousChange, "ref" | "cause" | "metric" | "deployedAt">>();
+  for (const line of text.split("\n")) {
     const ticket = /\bDONE\b/.test(line) ? TICKET.exec(line) : null;
-    if (!ticket || seen.has(ticket[0])) return [];
-    seen.add(ticket[0]);
+    if (!ticket) continue;
     const [ref, year, month, day, hour, minute, second] = ticket;
-    return [{ ref, cause: line.trim(), metric: lineMetric(line), deployedAt: `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z` }];
-  });
+    const known = changes.get(ref);
+    if (known) known.metric ??= lineMetric(line);
+    else changes.set(ref, { ref, cause: line.trim(), metric: lineMetric(line), deployedAt: `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z` });
+  }
+  return [...changes.values()];
 }
 
 /**

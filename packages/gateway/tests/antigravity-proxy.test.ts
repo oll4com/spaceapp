@@ -124,7 +124,7 @@ describe("Antigravity helpers", () => {
     expect(quotaGroupForModel("gemini-4-neon-high")).toBe("gemini");
     expect(quotaGroupForModel("gemini-pro-orchestrator-g1-pro")).toBe("argon");
     expect(antigravityModelRequiresPaidPlan("gemini-4-argon-high")).toBe(true);
-    expect(antigravityModelRequiresPaidPlan("gemini-4-hydrogen-high")).toBe(true);
+    expect(antigravityModelRequiresPaidPlan("gemini-4-hydrogen-high")).toBe(false);
     expect(antigravityModelRequiresPaidPlan("gemini-4-neon-high")).toBe(true);
     expect(antigravityModelRequiresPaidPlan("claude-opus-5-5-high")).toBe(true);
     expect(antigravityModelRequiresPaidPlan("claude-sonnet-5-5-medium")).toBe(true);
@@ -350,6 +350,22 @@ describe("Antigravity proxy", () => {
     expect(last!.errorMessage).toContain("violation of Terms of Service");
   });
 
+  it("rests an account Google asks to verify for that model only, and hides the model once no account is left (6/12: hydrogen-high 403 VALIDATION_REQUIRED)", async () => {
+    const verify = () => json({ error: { code: 403, message: "Verify your account to continue.", status: "PERMISSION_DENIED",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "VALIDATION_REQUIRED" }] } }, 403);
+    const { post, calls, app } = await setup((_token, path, body) => path.includes("fetchAvailableModels")
+      ? json({ models: { "gemini-4-hydrogen-high": {}, "gemini-4-hydrogen": {} } })
+      : body?.model === "gemini-4-hydrogen-high" ? verify() : reply("hydrogen"));
+    expect((await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-hydrogen-high"))).statusCode).toBe(403);
+    expect(calls).toHaveLength(2);
+    // No account is asked again for that model; the other model still runs on the same accounts and the list keeps only it.
+    expect((await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-hydrogen-high"))).statusCode).toBe(503);
+    expect(calls).toHaveLength(2);
+    expect((await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-hydrogen"))).body).toContain("hydrogen");
+    expect((await post("/v1internal:fetchAvailableModels", { project: "own-project" })).json()).toEqual({ models: { "gemini-4-hydrogen": {} } });
+    await app.close();
+  });
+
   it("passes account calls, and clients outside the pool, through with the client's own sign-in", async () => {
     const { post, calls, app, logs, repository } = await setup((_token, path) => (path.includes("loadCodeAssist") ? json({ cloudaicompanionProject: "project-a" }) : reply("own account")));
     const response = await post("/v1internal:loadCodeAssist", { metadata: {} });
@@ -426,7 +442,46 @@ describe("Antigravity proxy", () => {
     const argon = await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-argon-high"));
     expect(argon.statusCode).toBe(200);
     expect(argon.body).toContain("PRO_OK");
-    expect(calls[1]).toMatchObject({ token: "token-b", body: { project: "project-b", model: "gemini-4-argon-high" } });
+    expect(calls.at(-1)).toMatchObject({ token: "token-b", body: { project: "project-b", model: "gemini-4-argon-high" } });
+    await app.close();
+  });
+
+  it("adds the Gemini models only a free account lists to the Pro catalog, never its retired or Pro-only ones (4/12: Flash gone from Pro)", async () => {
+    const { post, repository, pool, app } = await setup((token) => json({ models: token === "token-a"
+      ? { "gemini-3.8-flash-high": {}, "claude-opus-4-6-thinking": {}, "gemini-4-neon-high": { free: true } }
+      : { "gemini-4-neon-high": {}, "claude-opus-5-5-high": {} } }));
+    const a = (await repository.listAccounts()).find((item) => item.id === accountA)!;
+    await repository.upsertAccount({
+      accountId: a.id, provider: "ANTIGRAVITY", label: a.label, email: a.email, externalAccountId: a.externalAccountId,
+      planType: "free", credentialsEncrypted: a.credentialsEncrypted, credentialsExpiresAt: null, source: "PROFILE_ADOPTION", sourceRef: "a", lastRefreshAt: null
+    });
+    pool.invalidate();
+    const models = await post("/v1internal:fetchAvailableModels", { project: "own-project" });
+    expect(models.json()).toEqual({ models: { "gemini-4-neon-high": {}, "claude-opus-5-5-high": {}, "gemini-3.8-flash-high": {} } });
+    await app.close();
+  });
+
+  it("never serves a paid-only Gemini model with another model on a free account, and hides it from the list until a paid account has room (4/12)", async () => {
+    const { post, calls, repository, pool, app } = await setup((token, path) => path.includes("fetchAvailableModels")
+      ? json({ models: { "gemini-4-neon-high": {}, "gemini-4-hydrogen-high": {} } })
+      : token === "token-a" ? reply("FREE_OK")
+        : json({ error: { code: 429, message: "Individual quota reached. Resets in 166h59m16s.", status: "RESOURCE_EXHAUSTED" } }, 429));
+    const a = (await repository.listAccounts()).find((item) => item.id === accountA)!;
+    await repository.upsertAccount({
+      accountId: a.id, provider: "ANTIGRAVITY", label: a.label, email: a.email, externalAccountId: a.externalAccountId,
+      planType: "free", credentialsEncrypted: a.credentialsEncrypted, credentialsExpiresAt: null, source: "PROFILE_ADOPTION", sourceRef: "a", lastRefreshAt: null
+    });
+    await repository.saveUsageWindows(accountB, [{ quotaKey: "gemini", window: "SECONDARY", usedPercent: 100, resetAt: "2030-01-10T05:00:00Z", windowMinutes: 10080 }]);
+    pool.invalidate();
+    const neon = await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-neon-xhigh"));
+    expect(neon.statusCode).not.toBe(200);
+    expect(calls.filter((call) => !call.path.includes("fetchAvailableModels")).every((call) => call.token === "token-b" && call.body.model === "gemini-4-neon-xhigh")).toBe(true);
+    expect((await post("/v1internal:fetchAvailableModels", { project: "own-project" })).json()).toEqual({ models: { "gemini-4-hydrogen-high": {} } });
+    // The paid week resets: Neon is listed again by itself.
+    await repository.saveUsageWindows(accountB, [{ quotaKey: "gemini", window: "PRIMARY", usedPercent: 10, resetAt: "2030-01-10T05:00:00Z", windowMinutes: 300 },
+      { quotaKey: "gemini", window: "SECONDARY", usedPercent: 10, resetAt: "2030-01-10T05:00:00Z", windowMinutes: 10080 }]);
+    pool.invalidate();
+    expect((await post("/v1internal:fetchAvailableModels", { project: "own-project" })).json()).toEqual({ models: { "gemini-4-neon-high": {}, "gemini-4-hydrogen-high": {} } });
     await app.close();
   });
 
@@ -563,7 +618,7 @@ describe("Antigravity proxy", () => {
     await app.close();
   });
 
-  it("automatically hands over from Argon to Hydrogen when Argon limits are reached so no pane gets stuck", async () => {
+  it("never hands Argon over to another model when Argon limits are reached: the caller gets the error (operator 4/12)", async () => {
     const { post, calls, repository, pool, app } = await setup((token, path, body) => {
       if (body?.model === "gemini-4-argon-high") {
         return json({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } }, 404);
@@ -577,9 +632,8 @@ describe("Antigravity proxy", () => {
     pool.invalidate();
 
     const response = await post("/v1internal:streamGenerateContent?alt=sse", generate("gemini-4-argon-high"));
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("HYDROGEN_OK");
-    expect(calls.some((call) => call.body.model === "gemini-4-hydrogen-high")).toBe(true);
+    expect(response.statusCode).not.toBe(200);
+    expect(calls.every((call) => call.body.model === "gemini-4-argon-high")).toBe(true);
     await app.close();
   });
 });

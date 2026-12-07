@@ -228,6 +228,10 @@ describe("MailCopilotPane rail", () => {
     apiMock.pauseMailCopilotRun.mockResolvedValue({ run: { ...run, status: "PAUSED" }, status: "PAUSED", pending: [review], backlog: 1 });
     apiMock.forgetMailMemory.mockResolvedValue({ forgotten: true });
     apiMock.nousApprovals.mockResolvedValue({ nousReviewing: false });
+    // The mail the review answers (operator 5/12 nous_msg:0b844c99).
+    apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [{
+      account: "me@gmail.com", threadId: "t1", messageId: "m1", from: { name: "Anna", address: "anna@acme.com" }, to: [{ name: "", address: "me@gmail.com" }], cc: [], replyTo: [], subject: "Invoice", receivedAt: "2026-10-13T08:00:00.000Z",
+      rfcMessageId: "<inv-1@acme.com>", references: null, labelIds: ["INBOX"], unread: false, starred: false, text: "Could you resend the invoice?", html: null, blockedImages: false, attachments: [] }] } });
     resetNousReviewing();
   });
   afterEach(() => cleanup());
@@ -315,6 +319,11 @@ describe("MailCopilotPane rail", () => {
     expect(screen.getByText("Triage: Invoice from Anna")).toBeTruthy();
     const card = within(screen.getByRole("region", { name: "Review a reply" }));
     expect(card.getByText("Anna asked for it")).toBeTruthy();
+    // Operator 5/12 nous_msg:0b844c99: the mail the reply answers shows above the reply.
+    const answered = await card.findByRole("region", { name: "Mail" });
+    expect(within(answered).getByText("Could you resend the invoice?")).toBeTruthy();
+    expect(within(answered).getByText("Anna <anna@acme.com>")).toBeTruthy();
+    expect(answered.compareDocumentPosition(card.getByRole("textbox", { name: "Reply text" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Show this mail: the list narrows to the reviewed conversation (a Message-ID search) and the conversation opens.
     apiMock.mailThread.mockResolvedValue({ thread: { account: "me@gmail.com", threadId: "t1", subject: "Invoice", messages: [{
       account: "me@gmail.com", threadId: "t1", messageId: "m1", from: { name: "Anna", address: "anna@acme.com" }, to: [], cc: [], replyTo: [], subject: "Invoice", receivedAt: "2026-10-13T08:00:00.000Z",
@@ -345,7 +354,8 @@ describe("MailCopilotPane rail", () => {
     expect(card.dataset.copilotPendingId).toBe("review:mailrev:rev00001");
     await waitFor(() => expect(card.classList.contains("is-target")).toBe(true));
     await waitFor(() => expect(apiMock.mailThread).toHaveBeenCalledWith(pane.id, "me@gmail.com", "t1", false));
-    expect(await screen.findByText("Please find the invoice")).toBeTruthy();
+    // On the review card (the mail it answers, 5/12) and in the opened conversation.
+    await waitFor(() => expect(screen.getAllByText("Please find the invoice")).toHaveLength(2));
   });
 
   it("lists proposed and approved rules in the Rules tab and approves a proposal", async () => {

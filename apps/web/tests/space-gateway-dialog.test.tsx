@@ -467,7 +467,7 @@ describe("SpaceGatewayDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save routing" }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ routingStrategy: "FILL_FIRST", subscriptionRouting: "WEEKLY_PACE", claudeReservePercent: 15, planPriority: ["plus", "prolite", "pro"],
       claudeApiKeyFallback: true, providerOrder: [{ route: "CODEX", enabled: true }, { route: "CLAUDE", enabled: true }, { route: "CLAUDE_OPENCODE", enabled: true },
-        { route: "ANTIGRAVITY", enabled: true }, { route: "ANTIGRAVITY_CLAUDE", enabled: true }, { route: "ANTIGRAVITY_FLASH", enabled: true }, { route: "BEDROCK", enabled: false }, { route: "VERTEX", enabled: false }] })));
+        { route: "ANTIGRAVITY", enabled: true }, { route: "ANTIGRAVITY_CLAUDE", enabled: true }, { route: "ANTIGRAVITY_FLASH", enabled: true }, { route: "BEDROCK", enabled: false }, { route: "VERTEX", enabled: false }, { route: "LOCAL", enabled: false }] })));
     fireEvent.click(screen.getByRole("tab", { name: "Compression" }));
     fireEvent.click(await screen.findByLabelText("On"));
     // Shadow (measure without sending) is no longer offered anywhere.

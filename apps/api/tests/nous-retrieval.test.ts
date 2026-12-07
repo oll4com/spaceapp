@@ -44,11 +44,13 @@ describe("A turn's prompt within its budget (stable 1/11 05:45-07:33 UTC: 34 ope
       { name: "Operator messages", text: "m".repeat(300), rank: null }
     ];
     const { text, left } = fitPrompt(parts, 1_200);
-    expect(left.map((part) => part.name)).toEqual(["Release trains", "Plan activity", "Open tasks"]);
+    // Open tasks leaving frees room, so the smaller Release trains and Plan activity that left before it come back.
+    expect(left.map((part) => part.name)).toEqual(["Open tasks"]);
     expect(text.length).toBeLessThanOrEqual(1_200);
     expect(text.indexOf("c".repeat(300))).toBeLessThan(text.indexOf("m".repeat(300)));
     expect(text).toContain("- Open tasks (400 characters): space_tasks");
-    expect(text).toContain("- Release trains (100 characters): space_world {\"section\": \"Release trains\"}");
+    expect(text).toContain("t".repeat(100));
+    expect(text).not.toContain("- Release trains");
     // Everything fits: nothing left out, no note.
     expect(fitPrompt(parts, 10_000)).toEqual({ text: parts.map((part) => part.text).join("\n\n"), left: [] });
   });

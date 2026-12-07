@@ -76,14 +76,16 @@ const base64Lines = (data: Buffer) => data.toString("base64").replace(/.{76}(?=.
  */
 export function buildMime(input: { from: string; fromName?: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string;
   /** The HTML part when it is not the text's own (a tracked mail's); the text part stays `text`. */
-  html?: string; inReplyTo?: string | null; references?: string | null; attachments?: MimeAttachment[] }): string {
+  html?: string; inReplyTo?: string | null; references?: string | null; attachments?: MimeAttachment[];
+  /** A mail that leaves outside Gmail (public-host Exim) names its own Message-ID and Date; Gmail sets them itself. */
+  messageId?: string; date?: string }): string {
   const boundary = `space-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const mixed = `${boundary}-mixed`;
   const files = input.attachments ?? [];
   const lines = [
     `From: ${mailbox(input.fromName, input.from)}`, `To: ${addresses(input.to)}`,
     ...(input.cc?.length ? [`Cc: ${addresses(input.cc)}`] : []), ...(input.bcc?.length ? [`Bcc: ${addresses(input.bcc)}`] : []),
-    `Subject: ${encodeHeader(input.subject)}`, `Message-ID: <${boundary}@space.local>`,
+    `Subject: ${encodeHeader(input.subject)}`, `Message-ID: ${input.messageId ?? `<${boundary}@space.local>`}`, ...(input.date ? [`Date: ${input.date}`] : []),
     ...(input.inReplyTo ? [`In-Reply-To: ${input.inReplyTo}`, `References: ${[input.references, input.inReplyTo].filter(Boolean).join(" ")}`] : []),
     "MIME-Version: 1.0",
     ...(files.length ? [`Content-Type: multipart/mixed; boundary="${mixed}"`, "", `--${mixed}`] : []),

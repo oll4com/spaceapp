@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { answeredMail, artifactIdsIn, mailQuoteSplit, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -8,7 +8,7 @@ import { DockButton, DockIconButton, useDockConfirm } from "../dock-kit/DockKit.
 import { goToNeedsYouPane, refreshNotifications } from "../notifications/notification-store.js";
 import { labelIds } from "../nous/needs-you-ids.js";
 import { useNousUiIds } from "../nous/nous-ui-state.js";
-import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronUp, CircleHelp, ClipboardCheck, Clock, KeyRound, Mail, MoreHorizontal, MousePointer2, Send, Smartphone, X } from "../ui-theme/app-icons.js";
+import { AlertTriangle, ArrowUpRight, Zap, Check, ChevronDown, ChevronUp, CircleHelp, ClipboardCheck, Clock, KeyRound, Mail, MoreHorizontal, MousePointer2, Send, Smartphone, X } from "../ui-theme/app-icons.js";
 import { useAgentLanguage, useUiLanguage, uiServerText, uiSourceLabel, uiText } from "../ui-language/ui-language.js";
 import { NeedsYouChoices, RecommendedBadge, choiceCaption, type NeedsYouChoice, type NeedsYouStudio } from "./NeedsYouChoices.js";
 import { NeedsYouFiles } from "./NeedsYouFiles.js";
@@ -63,7 +63,7 @@ export const needsYouAskedAt = (item: SpaceNotification) => typeof item.payload.
 export const soonestDue = (plans: NousOverview["plans"]) => plans.filter((plan) => plan.dueAt).sort((left, right) => left.dueAt!.localeCompare(right.dueAt!))[0];
 
 /** The mail a card is about as the operator reads it (operator 12/11 23:19 BKK): a review's reply (what Approve sends), else the thread's newest message. */
-interface MailPreview { from: string; to: string; cc: string; subject: string; at: string | null; text: string; attachments: string[] }
+export interface MailPreview { from: string; to: string; cc: string; subject: string; at: string | null; text: string; attachments: string[] }
 const who = (person: MailParticipant) => person.name ? `${person.name} <${person.address}>` : person.address;
 function reviewPreview(event: MailCopilotEvent | undefined): MailPreview | null {
   const draft = event?.payload.draft as MailComposeInput | undefined;
@@ -71,10 +71,17 @@ function reviewPreview(event: MailCopilotEvent | undefined): MailPreview | null 
   const files = Array.isArray(event!.payload.attachments) ? event!.payload.attachments as Array<{ filename?: unknown }> : [];
   return { from: draft.account, to: draft.to.join(", "), cc: (draft.cc ?? []).join(", "), subject: draft.subject, at: null, text: draft.text, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean) };
 }
-function threadPreview(thread: MailThread): MailPreview | null {
-  const last = thread.messages.at(-1);
-  return last ? { from: who(last.from), to: last.to.map(who).join(", "), cc: last.cc.map(who).join(", "), subject: last.subject || thread.subject, at: last.receivedAt ?? null, text: last.html && mostlyLinks(last.text) ? htmlAsText(last.html) : last.text,
-    attachments: last.attachments.map((file) => file.filename).filter(Boolean) } : null;
+/** The reply a Mail review's card carries (notify.ts mailReview, 5/12); null on older cards and other reviews. */
+function storedReview(item: SpaceNotification): (MailPreview & { inReplyTo: string | null }) | null {
+  const review = item.payload.review as { text?: unknown; from?: unknown; to?: unknown; cc?: unknown; subject?: unknown; attachments?: unknown; inReplyTo?: unknown } | undefined;
+  if (typeof review?.text !== "string" || typeof review.subject !== "string" || !Array.isArray(review.to)) return null;
+  const list = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
+  return { from: String(review.from ?? ""), to: list(review.to).join(", "), cc: list(review.cc).join(", "), subject: review.subject, at: null, text: review.text,
+    attachments: list(review.attachments), inReplyTo: typeof review.inReplyTo === "string" ? review.inReplyTo : null };
+}
+export function threadPreview(thread: MailThread, message = thread.messages.at(-1)): MailPreview | null {
+  return message ? { from: who(message.from), to: message.to.map(who).join(", "), cc: message.cc.map(who).join(", "), subject: message.subject || thread.subject, at: message.receivedAt ?? null,
+    text: message.html && mostlyLinks(message.text) ? htmlAsText(message.html) : message.text, attachments: message.attachments.map((file) => file.filename).filter(Boolean) } : null;
 }
 /** A text part that is mostly tracking URLs (nous_msg:5bcbe4b0, Upwork): the sanitized HTML reads better. */
 const mostlyLinks = (text: string) => (text.match(/https?:\/\/\S+/g) ?? []).join("").length * 2 > text.replace(/\s/g, "").length;
@@ -127,25 +134,59 @@ const MailText = ({ parts }: { parts: MailTextPart[] }) => <>{parts.map((part, i
   : <a key={index} href={part.href} target="_blank" rel="noopener noreferrer" title={part.href}>{part.label}</a>)}</>;
 /** A mail body this long folds under "Show more". */
 const MAIL_FOLD = { lines: 12, characters: 900 };
+const longText = (parts: MailTextPart[]) => { const text = parts.map((part) => typeof part === "string" ? part : part.label).join(""); return text.split("\n").length > MAIL_FOLD.lines || text.length > MAIL_FOLD.characters; };
+/** One mail on a card: its headers, its own words, and its quoted history or long text under Show more (operator 5/12: the whole mail, history trimmed). */
+export function MailSection({ label, heading = label, mail, text = mail?.text ?? "", t }: { label: string; heading?: string; mail?: MailPreview; text?: string; t: (words: string) => string }) {
+  const [whole, setWhole] = useState(false);
+  const own = mailQuoteSplit(text);
+  const ownParts = mailTextParts(own.text);
+  const long = longText(ownParts);
+  return (
+    <section className="ny-mail" aria-label={label}>
+      <h4>{heading}</h4>
+      {mail ? (
+        <dl className="ny-facts">
+          <dt>{t("From")}</dt><dd>{mail.from}</dd>
+          <dt>{t("To")}</dt><dd>{mail.to}</dd>
+          {mail.cc ? <><dt>{t("Cc")}</dt><dd>{mail.cc}</dd></> : null}
+          <dt>{t("Subject")}</dt><dd>{mail.subject || t("(no subject)")}</dd>
+          {mail.at ? <><dt>{t("Received")}</dt><dd>{formatUserTime(mail.at, { withDate: true })}</dd></> : null}
+          {mail.attachments.length ? <><dt>{t("Attachments")}</dt><dd>{mail.attachments.join(" · ")}</dd></> : null}
+        </dl>
+      ) : null}
+      <div className={`ny-mail-body${long && !whole ? " is-folded" : ""}`}><MailText parts={whole ? mailTextParts(text) : ownParts} /></div>
+      {long || own.quoted ? <button type="button" className="ny-link" aria-expanded={whole} onClick={() => setWhole(!whole)}>{t(whole ? "Show less" : "Show more")}</button> : null}
+    </section>
+  );
+}
 
 /** What a card is about from what the record names (plan clipboard:32etNsBgtbI- step 2): the mail it names (needsYouMail), the page, the site. */
-function useAbout(item: SpaceNotification, enabled: boolean): { mail: MailPreview | null; page: string | null; site: string | null } {
+function useAbout(item: SpaceNotification, enabled: boolean): { mail: MailPreview | null; reply: MailPreview | null; page: string | null; site: string | null } {
   const named = needsYouMail(item);
   const [mail, setMail] = useState<MailPreview | null>(null);
+  const [read, setRead] = useState<MailPreview | null>(null);
+  const stored = storedReview(item);
+  const hasStored = Boolean(stored);
+  const storedInReplyTo = stored?.inReplyTo ?? null;
   const reviewId = named?.reviewId;
   const account = named?.account;
   const threadId = named?.threadId;
   useEffect(() => {
     if (!enabled || (!reviewId && !(account && threadId))) return;
     let cancelled = false;
-    // A review read from the Mail Copilot store; its thread when it has no reply to show (a calendar answer) or is gone.
-    const load = async () => (reviewId ? reviewPreview((await api.mailCopilotEvents({ reviewId })).events[0]) : null)
-      ?? (account && threadId ? threadPreview((await api.mailThread(item.paneId ?? undefined, account, threadId)).thread) : null);
-    void load().then((preview) => { if (!cancelled) setMail(preview); }).catch(() => undefined);
+    // Operator 5/12 nous_msg:0b844c99: a review shows the reply Approve sends (on the card, else the Mail Copilot store) and the mail it answers.
+    const load = async () => {
+      const event = reviewId && !hasStored ? await api.mailCopilotEvents({ reviewId }).then((result) => result.events[0], () => undefined) : undefined;
+      if (!cancelled && event) setRead(reviewPreview(event));
+      const thread = account && threadId ? (await api.mailThread(item.paneId ?? undefined, account, threadId)).thread : null;
+      const inReplyTo = (event?.payload.draft as MailComposeInput | undefined)?.inReplyToMessageId ?? storedInReplyTo;
+      if (!cancelled && thread) setMail(threadPreview(thread, reviewId ? answeredMail(thread, inReplyTo) : undefined));
+    };
+    void load().catch(() => undefined);
     return () => { cancelled = true; };
-  }, [enabled, item.paneId, reviewId, account, threadId]);
+  }, [enabled, item.paneId, reviewId, account, threadId, hasStored, storedInReplyTo]);
   const page = /^url:(https?:\/\/\S+)$/.exec(item.link?.target ?? "")?.[1] ?? null;
-  return { mail, page, site: typeof item.payload.site === "string" ? item.payload.site : null };
+  return { mail, reply: stored ?? read, page, site: typeof item.payload.site === "string" ? item.payload.site : null };
 }
 const httpsLinks = (text: string) => [...new Set(text.match(/https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?]/g) ?? [])];
 const linkLabel = (url: string) => { try { const parsed = new URL(url); return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`; } catch { return url; } };
@@ -188,6 +229,8 @@ export interface NeedsYouCardProps {
 
 // Plan clipboard:va__qa_eBMYr: the generic answers fold under More → Other answers; the card's own answers are numbered.
 const GENERIC = new Set<string>([NEEDS_YOU_GO_NOW, "Failed", "Need links/steps", NEEDS_YOU_LATER_TODAY, NEEDS_YOU_CHECK_AGAIN]);
+// An agent's own answer that is no "doing it now" (a skip, a no, later, already done): it stays on the card. Greek has no \b in JS.
+const STAYS_HERE = /\b(?:skip|no|not|later|decline|cancel|stop|never|already|done|instead|don't)\b|παράλειψ|όχι|αργότερα|ήδη|ακύρω|άκυρ/iu;
 const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: " is-warn", PAGE_GONE: " is-gone", PANE_CLOSED: " is-gone", MOVED_ON: " is-info" };
 interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
@@ -205,7 +248,6 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [original, setOriginal] = useState(false);
-  const [wholeMail, setWholeMail] = useState(false);
   const [studio, setStudio] = useState<NeedsYouStudio | null>(null);
   const [more, setMore] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -332,15 +374,15 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const answeredSince = (Array.isArray(item.payload.items) ? item.payload.items as Array<{ since?: unknown } | null> : []).flatMap((entry) => typeof entry?.since === "string" ? [entry.since] : []).join(" · ");
   const failed = (item.payload.answerError as { text?: unknown } | undefined)?.text;
   const lastFailure = typeof failed === "string" ? failed : null;
-  const draft = about.mail ? null : reviewDraft(item);
+  const draft = about.reply ? null : reviewDraft(item);
   // The mail in a third language reads translated, made once when the card was raised (operator 21/11 nous_msg:e9b4df3e); "Show original" shows it as sent.
-  const mailTranslation = about.mail ? needsYouMailTranslation(item, agents, about.mail) : null;
-  const mailShown = mailTranslation && !original ? { ...about.mail!, ...mailTranslation } : about.mail;
-  const readParts = mailTextParts(mailShown?.text ?? draft?.text ?? "");
-  const readText = readParts.map((part) => typeof part === "string" ? part : part.label).join("");
-  const longMail = readText.split("\n").length > MAIL_FOLD.lines || readText.length > MAIL_FOLD.characters;
+  const translated = (mail: MailPreview | null) => mail ? needsYouMailTranslation(item, agents, mail) : null;
+  const mailTranslation = translated(about.mail) ?? translated(about.reply);
+  const inLanguage = (mail: MailPreview | null) => { const words = translated(mail); return mail && words && !original ? { ...mail, ...words } : mail; };
+  const [mailShown, replyShown] = [inLanguage(about.mail), inLanguage(about.reply)];
   const links = httpsLinks(details).filter((url) => url !== about.page);
-  const due = soonestDue(unblocks);
+  // Operator 7/12: the ask's own deadline (needs-you --deadline) before the plans' it unblocks.
+  const due = ask.deadline ? { dueAt: ask.deadline, overdue: Date.parse(ask.deadline) < Date.now(), title: "" } : soonestDue(unblocks);
   const dueToday = needsYouDueToday(due);
   // R23-3 / S4: what the card asks about by artifact id is shown as a tile, the option that names it answered from it (else captioned by its name).
   const named = new Map<string, NeedsYouChoice>();
@@ -359,13 +401,15 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   // NousFocus goes only to a card with a place (needsYouHasPlace): a card about a CLI or studio pane names the pane's own default, "activity".
   const toPane = (roomId: string, paneId: string, target?: string) => goToNeedsYouPane({ ...item, roomId, paneId, link: { ...item.link, roomId, paneId, target: target ?? item.link.target ?? "activity" } });
   // A plan's card with no pane anywhere opens its plan (goToNeedsYouPane); in the dock its own "Open plan" link does.
-  const planOnly = !item.paneId && !item.link?.paneId && !item.link?.surface && typeof item.payload.planId === "string";
+  // A plan card that names its browser page (payload.browserPage) is about that page, not the plan (operator 7/12).
+  const browserPage = needsYouBrowserPage(item);
+  const planOnly = !browserPage && !item.paneId && !item.link?.paneId && !item.link?.surface && typeof item.payload.planId === "string";
   const opens = place !== "HERE" ? null : planOnly ? (onOpenPlan ? null : t("Open plan")) : needsYouMail(item) ? t("Open the mail") : /^(?:url|tab):/.test(item.link?.target ?? "") ? t("Open the page")
     : opensPane ? t("Open {name}", { name: opensPane.name }) : needsYouHasPlace(item, pane?.mode) ? t("Go to pane") : null;
   const Icon = kind === "off" ? Smartphone : kind === "review" ? ClipboardCheck : kind === "pane" ? MousePointer2
     : ask.code ? KeyRound : needsYouMail(item) ? Mail : CircleHelp;
   // Go happens only on the operator's click, never by itself.
-  const goWord = planOnly ? "Open plan" : item.link?.surface && item.link.target ? "Open" : /^(?:url|tab):/.test(item.link?.target ?? "") ? "Go to the page" : "Go to pane";
+  const goWord = planOnly ? "Open plan" : item.link?.surface && item.link.target ? "Open" : /^(?:url|tab):/.test(item.link?.target ?? browserPage?.target ?? "") ? "Go to the page" : "Go to pane";
   const go = () => goToNeedsYouPane(item);
 
   // The numbered answers: the card's own (recommended first), the generic ones under More unless they are all it has.
@@ -377,8 +421,17 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     // A review's two answers never look alike, vouched or not (operator 12/11 21:38 BKK): Approve filled with a tick, Decline outlined with a cross.
     const side = decision && (option === "Approve" || option === "Decline") ? option : null;
     return { key: option, label: optionLabel(option), tone: side === "Approve" ? "approve" : side === "Decline" ? "decline" : option === recommended ? "recommended" : undefined,
-      badge: starred(option), icon: side === "Approve" || option === DONE_OK ? Check : side === "Decline" ? X : undefined, run: () => choose(option) };
+      badge: starred(option), icon: side === "Approve" || option === DONE_OK ? Check : side === "Decline" ? X : undefined,
+      run: () => goesToPage(option) ? void pick(option, text.trim() || undefined).then((done) => { if (done) go(); }) : choose(option) };
   };
+  // nous_msg:4eed6a40 (4/12): an agent's own "I'll do it now" on a page card went into its pane and took them nowhere; it goes to the page too.
+  const pageCard = hands && /^(?:url|tab):/.test(item.link?.target ?? "");
+  const goesToPage = (option: string) => pageCard && live?.state !== "PANE_CLOSED" && live?.state !== "MOVED_ON"
+    && !GENERIC.has(option) && !STAYS_HERE.test(option);
+  const goAnswer: Answer = { key: "go", label: say(goWord), tone: "recommended", badge: ask.recommended === NEEDS_YOU_GO_NOW, icon: ArrowUpRight, run: go };
+  const noLongerAnswer: Answer = { key: "close", label: say("It no longer needs me"), run: () => void close() };
+  // nous_msg:2b5890bf (5/12 SaaSHub hCaptcha): a page card keeps Go to the page first while its pane is open; "It no longer needs me" follows it.
+  const movedOnPage = pageCard && live?.state === "MOVED_ON";
   // Phase 2 (plan clipboard:va__qa_eBMYr §3): a hands card's first answer follows what its place looks like now.
   const first = ((): Answer => {
     switch (live?.state) {
@@ -387,13 +440,19 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       case "PAGE_GONE": return about.page ? { key: "again", label: say("Open it again"), tone: "recommended", icon: ArrowUpRight, run: go }
         : { key: "tell", label: say("Tell the agent"), tone: "recommended", icon: Send, run: () => void answer({ text: "The page is no longer open: open it again and tell me when it is ready." }) };
       case "PANE_CLOSED": return { key: "close", label: say("Close without answering"), run: () => void close() };
-      case "MOVED_ON": return { key: "close", label: say("It no longer needs me"), run: () => void close() };
-      default: return { key: "go", label: say(goWord), tone: "recommended", badge: ask.recommended === NEEDS_YOU_GO_NOW, icon: ArrowUpRight, run: go };
+      case "MOVED_ON": return movedOnPage ? goAnswer : noLongerAnswer;
+      default: return goAnswer;
     }
   })();
+  // Operator 7/12 («όταν αφορά captcha να υπάρχει πάντα επιλογή μεταφοράς με teleport»): a card about a browser page offers its live page in the
+  // floating window over this screen, with no room switch, right after Go.
+  // Operator 7/12 (Google SMS card: «δεν με μεταφέρει σε pane»): a code card for a page opens that page too, beside its code field.
+  const codePage = Boolean(ask.code) && /^(?:url|tab):/.test(item.link?.target ?? "");
+  const teleport: Answer | null = first.key === "go" && (pageCard || codePage || Boolean(browserPage))
+    ? { key: "teleport", label: say("Teleport"), icon: Zap, run: () => goToNeedsYouPane(item, true) } : null;
   const numberedAnswers: Answer[] = hands
-    ? [first, ...(completedAnswer ? [{ key: "done", label: say("I already did it"), icon: Check, run: pickCompleted }] : []), ...numbered.map(optionAnswer)]
-    : ask.code ? [] : numbered.map(optionAnswer);
+    ? [first, ...(teleport ? [teleport] : []), ...(movedOnPage ? [noLongerAnswer] : []), ...(completedAnswer ? [{ key: "done", label: say("I already did it"), icon: Check, run: pickCompleted }] : []), ...numbered.map(optionAnswer)]
+    : ask.code ? (codePage && teleport ? [{ ...goAnswer, tone: undefined, badge: false }, teleport] : []) : numbered.map(optionAnswer);
   // Numbered by a CSS counter (.ny-opt::before), so an answer's name stays its words.
   const answerButton = (entry: Answer) => (
     <button key={entry.key} type="button" className={`ny-opt${entry.tone ? ` is-${entry.tone}` : ""}`} disabled={busy} onClick={entry.run}>
@@ -452,8 +511,10 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const liveLine = !live ? null : live.state === "READY" && live.until ? t("The page is open and waits for you until {time}.", { time: formatUserTime(live.until) })
     : live.state === "EXPIRED" && live.at ? t("The handoff ran out at {time}.", { time: formatUserTime(live.at) })
     : live.state === "MOVED_ON" ? `${t("The agent moved on:")} ${ids(live.line)}` : t(live.line);
+  // An open page's card shows the agent's later report as info only (nous_msg:2b5890bf).
+  const liveReport = live?.report && live.state !== "MOVED_ON" ? `${t("The agent reported:")} ${ids(live.report)}` : null;
   const LiveIcon = live?.state === "READY" ? Check : live?.state === "EXPIRED" || live?.state === "MOVED_ON" ? Clock : AlertTriangle;
-  const folded = Boolean(translation || mailTranslation || steps.length || about.mail || draft || links.length || movedOn || answeredSince || checked || others.length || history);
+  const folded = Boolean(translation || mailTranslation || steps.length || about.mail || about.reply || draft || links.length || movedOn || answeredSince || checked || others.length || history);
   const moreButton = folded ? <button type="button" className="ny-link ny-more" aria-expanded={more} onClick={() => setMore(!more)}>{t("More")}{more ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button> : null;
 
   return (
@@ -494,6 +555,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       </div>
       <NeedsYouFiles item={item} fold={!open} />
       {liveLine && live && !sent ? <p className={`ny-live${LIVE_TONE[live.state]}`}><LiveIcon aria-hidden="true" />{liveLine}</p> : null}
+      {liveReport && !sent ? <p className="ny-live is-info"><Clock aria-hidden="true" />{liveReport}</p> : null}
       {sent ? <p className="ny-sent" role="status"><Check aria-hidden="true" />{sent}</p> : !open ? (
         <div className="ny-actions">
           {field ?? (decision ? <button type="button" className="ny-opt is-recommended" onClick={() => setOpen(true)}><strong>{t("Review and approve")}</strong><ChevronDown aria-hidden="true" /></button>
@@ -529,27 +591,9 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
                   {steps.length > STEPS_SHOWN ? <button type="button" className="ny-link" onClick={() => setAllSteps(!allSteps)}>{allSteps ? t("Fewer steps") : t("{count} more steps", { count: steps.length - STEPS_SHOWN })}</button> : null}
                 </section>
               ) : null}
-              {about.mail ? (
-                <section className="ny-mail" aria-label={t("Mail")}>
-                  <h4>{t("Mail")}</h4>
-                  <dl className="ny-facts">
-                    <dt>{t("From")}</dt><dd>{about.mail.from}</dd>
-                    <dt>{t("To")}</dt><dd>{about.mail.to}</dd>
-                    {about.mail.cc ? <><dt>{t("Cc")}</dt><dd>{about.mail.cc}</dd></> : null}
-                    <dt>{t("Subject")}</dt><dd>{mailShown!.subject || t("(no subject)")}</dd>
-                    {about.mail.at ? <><dt>{t("Received")}</dt><dd>{formatUserTime(about.mail.at, { withDate: true })}</dd></> : null}
-                    {about.mail.attachments.length ? <><dt>{t("Attachments")}</dt><dd>{about.mail.attachments.join(" · ")}</dd></> : null}
-                  </dl>
-                  <div className={`ny-mail-body${longMail && !wholeMail ? " is-folded" : ""}`}><MailText parts={readParts} /></div>
-                  {longMail ? <button type="button" className="ny-link" aria-expanded={wholeMail} onClick={() => setWholeMail(!wholeMail)}>{t(wholeMail ? "Show less" : "Show more")}</button> : null}
-                </section>
-              ) : draft ? (
-                <section className="ny-mail" aria-label={t("Draft")}>
-                  <h4>{t("Draft")}{draft.channel ? ` · ${draft.channel}` : ""}</h4>
-                  <div className={`ny-mail-body${longMail && !wholeMail ? " is-folded" : ""}`}><MailText parts={readParts} /></div>
-                  {longMail ? <button type="button" className="ny-link" aria-expanded={wholeMail} onClick={() => setWholeMail(!wholeMail)}>{t(wholeMail ? "Show less" : "Show more")}</button> : null}
-                </section>
-              ) : null}
+              {mailShown ? <MailSection label={t("Mail")} mail={mailShown} t={t} /> : null}
+              {replyShown ? <MailSection label={t(mailShown ? "Reply" : "Mail")} mail={replyShown} t={t} />
+                : draft ? <MailSection label={t("Draft")} heading={`${t("Draft")}${draft.channel ? ` · ${draft.channel}` : ""}`} text={draft.text} t={t} /> : null}
               {links.length || movedOn || answeredSince ? (
                 <dl className="ny-facts">
                   {links.length ? <><dt>{t("Links")}</dt><dd>{links.map((url, index) => <Fragment key={url}>{index ? " · " : ""}<a href={url} target="_blank" rel="noopener noreferrer">{linkLabel(url)}</a></Fragment>)}</dd></> : null}

@@ -53,6 +53,8 @@ export const taskTitleSettingsSchema = z.object({
   subscriptionReservePercent: z.number().min(0).max(95).default(20),
   perTaskHourAttempts: z.number().int().min(1).max(60).default(8),
   perTaskDayAttempts: z.number().int().min(1).max(500).default(30),
+  /** SpaceApp Model names tasks (plan 20261203-spaceapp-model, operator decision Γ 3/12); off until the operator turns it on (rule 13/11). */
+  localModel: z.boolean().default(false),
 });
 export type TaskTitleSettings = z.infer<typeof taskTitleSettingsSchema>;
 

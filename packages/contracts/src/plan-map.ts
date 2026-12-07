@@ -31,7 +31,8 @@ export const planWaitsOnSchema = z.object({
   what: z.string().trim().min(1),
   until: z.string().datetime({ offset: true }).nullable().default(null),
   ask: planWaitAskSchema.optional()
-}).strict();
+  // Nous review 05/12 (space_goal_update, "expected object"): a string has no kind to guess, so the refusal names the shape.
+}, { error: (issue) => issue.code === "invalid_type" ? `takes {"kind": "${planWaitsOnKindSchema.options.join("|")}", "what": "the words", "until": "ISO date (DATE)"}, not a string` : undefined }).strict();
 export type PlanWaitsOn = z.infer<typeof planWaitsOnSchema>;
 /** The progress-update keys that change only the plan map and the model it needs: allowed on a managed plan too (its execution owns the rest). */
 export const PLAN_MAP_KEYS = ["dependsOn", "dueAt", "waitsOn", "parked", "minimumModel", "minimumReasoning"] as const;
@@ -95,6 +96,13 @@ export function planShownStatus(plan: {
 /** Operator 22/11 (50 plans closed at 100% with steps still PENDING/IN_PROGRESS/BLOCKED): a plan that closes takes its open steps with it. */
 export function closeOpenPlanSteps<S extends { status: string; progress: number; completedAt?: string | null }>(steps: S[], at = new Date().toISOString()): S[] {
   return steps.map((step) => step.status === "COMPLETED" || step.status === "FAILED" ? step : { ...step, status: "COMPLETED", progress: 100, completedAt: at });
+}
+
+/** Never report 100% when open steps remain unclosed (for example on a parked plan). */
+export function clampOpenPlanProgress(percentage: number, steps: ReadonlyArray<{ status: string; progress: number }>): number {
+  if (percentage < 100 || !steps.some((step) => step.status !== "COMPLETED" && step.status !== "FAILED")) return percentage;
+  const sum = steps.reduce((acc, step) => acc + (step.status === "COMPLETED" ? 100 : step.progress), 0);
+  return Math.min(99, Math.round(sum / steps.length));
 }
 
 /** Why `planId` may not depend on `dependsOn` (itself, a plan that is not open, a loop); null when it may. */

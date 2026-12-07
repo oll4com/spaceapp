@@ -93,7 +93,8 @@ export function installClientErrorReporter(options: {
     }
     if (reported.size >= CLIENT_ERROR_REPORT_LIMIT) return;
     reported.set(key, next);
-    captureWebError(error);
+    // A non-Error (ResizeObserver loop, "Script error.", a rejected string) loses its message to the scrubber and gets the capture site as its stack, so all merged into SPACEAPP-WEB-4.
+    if (error instanceof Error) captureWebError(error);
     try { options.local?.({ ...next }, clientErrorMessage(error)); } catch { /* Diagnostics must not break reporting. */ }
     void options.send({ ...next }).catch(() => undefined);
   };

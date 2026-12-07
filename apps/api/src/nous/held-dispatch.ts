@@ -24,6 +24,8 @@ export interface HeldDelivery { owner: string; roomId: string; paneId: string; p
 
 /** Safety: a pane that is never ready gets 3 tries, then the text goes back to Nous with a line (R18-6), never lost. */
 export const HELD_MAX_ATTEMPTS = 3;
+/** The CLI's own answer that its model menu does not list the model: final for that pane, never a try to repeat (R74). */
+export const MODEL_MENU_LACKS = /not available in (?:this Claude account's|the CLI's current) model menu|model menu does not show this model|is no Claude model|The CLI rejected the model selection/i;
 // A model/configure that waits this long on a pane that never comes ready is named to Nous once; it keeps waiting.
 export const HELD_WAIT_NOTICE_MS = 15 * 60_000;
 
@@ -177,7 +179,9 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         }
         // 31/10 Alex/Max: a text left as an unsent draft is in the composer and Nous already has its line; typing it again would double it.
         const drafted = /unsent draft/.test(error);
-        const attempts = drafted ? HELD_MAX_ATTEMPTS : item.attempts + 1;
+        // 30/11 09:45 Nous Upgrades/Cody, Andy, Dana, Emma: gemini-4-neon held on starting Antigravity panes was tried 3 times against a menu that never lists it.
+        const unlisted = Boolean(item.model) && MODEL_MENU_LACKS.test(error);
+        const attempts = drafted || unlisted ? HELD_MAX_ATTEMPTS : item.attempts + 1;
         // A failed model change takes the texts held behind it back too: they must not run on the model they waited to leave.
         const behind = attempts >= HELD_MAX_ATTEMPTS && setting(item) ? queue.items.filter((entry) => entry.behindModel) : [];
         await change(owner, target, (items) => attempts >= HELD_MAX_ATTEMPTS ? items.filter((entry) => entry.id !== item.id && !behind.some((text) => text.id === entry.id))
@@ -196,7 +200,8 @@ export function createHeldDispatch(deps: HeldDispatchDeps) {
         }
         if (attempts >= HELD_MAX_ATTEMPTS && !drafted) {
           await deps.notice(owner, `held-failed:${item.id}`, `A ${what} held for ${queue.roomName}/${queue.paneName} since ${item.heldAt.slice(11, 16)} UTC could not be delivered `
-            + `(${HELD_MAX_ATTEMPTS} tries: ${error}). ${item.model || item.configure ? `It was: ${item.text}. Set it again or drop it.` : `Its text: "${item.text}". Send it again or drop it.`}`
+            + `(${unlisted ? "its CLI" : `${HELD_MAX_ATTEMPTS} tries`}: ${error}). ${unlisted ? `It was: ${item.text}. This pane's model menu does not list it: do not set it again here; give the step to a pane whose CLI lists it.`
+              : item.model || item.configure ? `It was: ${item.text}. Set it again or drop it.` : `Its text: "${item.text}". Send it again or drop it.`}`
             + `${behind.length ? ` The ${behind.length === 1 ? "text" : `${behind.length} texts`} held behind it went back unsent: ${behind.map((text) => `"${text.text}"`).join(", ")}; send ${behind.length === 1 ? "it" : "them"} again once the model is set.` : ""}`);
         }
       }

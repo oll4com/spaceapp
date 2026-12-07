@@ -106,7 +106,8 @@ export function registerMailSiteFeed(app: FastifyInstance, service: MailCampaign
       senders: senders.map(({ config: _config, ...sender }) => sender),
       campaigns: await Promise.all(campaigns.map(async (campaign) => ({ ...campaign, stats: await repository.campaignStats(owner, campaign.id), seeds: await latestSeeds(owner, campaign.id) }))),
       templates: (await service.templates(owner)).filter((template) => templateIds.has(template.id)),
-      lists,
+      // sent: members a campaign of the list has mailed (the page shows it next to members/sendable).
+      lists: await Promise.all(lists.map(async (list) => ({ ...list, sent: await repository.listSent(owner, list.id) }))),
       deliveryReports,
       opens: (await repository.trackedMessages(owner)).filter((message) => message.campaignId !== null && campaignIds.has(message.campaignId))
     };

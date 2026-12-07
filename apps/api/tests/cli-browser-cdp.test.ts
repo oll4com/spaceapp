@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { BrowserControlLease, PaneBrowserSession } from "@space/contracts";
-import { InMemorySpaceStore } from "@space/runtime";
+import { InMemorySpaceStore, SpaceFeatureDisabledError } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { browserAccountTabsFile, googleBrowserProfilePathFor, type BrowserSessionManager } from "../src/browser-sessions.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
@@ -265,6 +265,22 @@ describe("CLI browser CDP proxy", () => {
     }
   });
 
+  it("keeps the Browser Host's own code in a failed action's audit, so a timeout is told from a host that is down (process audit 7/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, token, jobPane } = await fixture(chrome.port);
+    try {
+      manager.action = async () => { throw new SpaceFeatureDisabledError("BROWSER_HOST_UNAVAILABLE", "The Browser Host is unavailable.", { hostCode: "BROWSER_HOST_TIMEOUT" }); };
+      const action = await app.inject({ method: "POST", url: "/api/cli/browser/actions", headers: { [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" },
+        payload: { actions: [{ toolId: "browser:click", targetPaneId: jobPane.id, action: { type: "click", x: 1, y: 1 } }] } });
+      expect(action.json().results[0]).toMatchObject({ status: "FAILED", statusReason: "The Browser Host is unavailable." });
+      const failedAudit = (await store.listAuditEvents()).find((event) => event.action === "pane.cli.browser_action.failed");
+      expect(failedAudit?.metadata).toMatchObject({ actionType: "click", reason: "The Browser Host is unavailable.", hostCode: "BROWSER_HOST_TIMEOUT" });
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
   it("never lets a copilot reach another running copilot's own browser, and starts its own (15/11: Jack's Job Copilot drove Max's Freelance Copilot browser)", async () => {
     const chrome = await fakeChrome();
     const { app, store, config, room, session } = await fixture(chrome.port);
@@ -287,6 +303,8 @@ describe("CLI browser CDP proxy", () => {
       expect((await post("/api/cli/browser/session", { targetPaneId: max.pane.id })).statusCode).toBe(409);
       const action = await post("/api/cli/browser/actions", { actions: [{ toolId: "browser:navigate", targetPaneId: max.pane.id, action: { type: "navigate", url: "https://example.com/" } }] });
       expect(action.json().results[0]).toMatchObject({ status: "FAILED", statusReason: expect.stringContaining("another agent's") });
+      const failedAudit = (await store.listAuditEvents()).find((event) => event.action === "pane.cli.browser_action.failed");
+      expect(failedAudit?.metadata).toMatchObject({ actionType: "navigate", reason: action.json().results[0].statusReason });
       expect((await post("/api/cli/browser/commands", { targetPaneId: max.pane.id, command: { type: "HANDOFF_STATUS" } })).statusCode).toBe(409);
       const status = await app.inject({ method: "GET", url: `${cliBrowserCdpStatusPath}?paneId=${encodeURIComponent(max.pane.id)}`, headers });
       expect(status.json()).toMatchObject({ ready: false, reason: "PANE_NOT_FOUND" });
@@ -297,6 +315,36 @@ describe("CLI browser CDP proxy", () => {
       expect(store.listPanes(room.id, false).some((pane) => pane.title === "CLI Browser")).toBe(false);
       expect((await app.inject({ method: "GET", url: cliBrowserCdpStatusPath, headers: { [cliBrowserBridgeTokenHeader]: max.token } })).json())
         .toMatchObject({ ready: true, paneId: max.pane.id });
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("restores a copilot's own ended browser before its action, and tells an agent on a closed browser pane to open a fresh one (process audit 6/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, config, room, token, session } = await fixture(chrome.port);
+    try {
+      const pane = store.createPane({ roomId: room.id, title: "Mia", mode: "MARKETING_COPILOT", terminalRuntimeId: "cli:codex" });
+      const cli = store.createPaneCliSession({ paneId: pane.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
+      const own = issueCliBrowserBridgeToken(config, { roomId: room.id, paneId: pane.id, cliSessionId: cli.sessionId })!;
+      const restore = vi.spyOn(manager, "startOrRestore");
+      const act = (auth: string, targetPaneId: string) => app.inject({ method: "POST", url: "/api/cli/browser/actions",
+        headers: { [cliBrowserBridgeTokenHeader]: auth, "content-type": "application/json" },
+        payload: { actions: [{ toolId: "browser:navigate", targetPaneId, action: { type: "navigate", url: "https://example.com/" } }] } });
+
+      expect((await act(own, pane.id)).json().results[0]).toMatchObject({ status: "EXECUTED" });
+      expect(restore).toHaveBeenCalledWith(expect.objectContaining({ pane: expect.objectContaining({ id: pane.id }) }), expect.objectContaining({ holderType: "AGENT" }));
+      // Another pane's browser is never started for it: only the caller's own.
+      restore.mockClear();
+      await act(token, session.paneId);
+      expect(restore).not.toHaveBeenCalled();
+
+      store.updatePane(pane.id, { isClosed: true });
+      for (const target of [pane.id, "pane:reaped0000"]) {
+        expect((await act(token, target)).json().results[0]).toMatchObject({ status: "FAILED",
+          statusReason: `Browser pane ${target} is closed; call space_browser_start without targetPaneId to open a fresh browser pane. Do not retry on ${target}.` });
+      }
     } finally {
       await app.close();
       await chrome.close();
@@ -1331,7 +1379,7 @@ describe("CLI browser CDP proxy", () => {
   });
 
   // Operator nous_msg:243370cb (7/11 20:27 ICT): "Solve the check on hub.upcloud.com" reached the operator for an e-mailed code.
-  const handoffOnPage = async (page: { host: string; url?: string; text: string; widget: boolean },
+  const handoffOnPage = async (page: { host: string; url?: string; text: string; widget: boolean; kinds?: string[] },
     ask: { kind: string; reason: string; triedStored?: boolean; currentUrl?: string } = { kind: "CAPTCHA", reason: "hub.upcloud.com: solve the check to continue" }) => {
     const chrome = await fakeChrome((message) => ({ "Target.attachToTarget": { sessionId: "s1" }, "Page.getFrameTree": { frameTree: { frame: { id: "f1" } } },
       "Page.createIsolatedWorld": { executionContextId: 1 }, "Runtime.evaluate": { result: { value: page } } } as Record<string, unknown>)[message.method] ?? {});
@@ -1348,6 +1396,15 @@ describe("CLI browser CDP proxy", () => {
       await chrome.close();
     }
   };
+
+  // nous_msg:2b5890bf (5/12 20:24 BKK): Leo's SaaSHub hCaptcha handoff reached the operator with only a Cloudflare run on that tab.
+  it("answers a CAPTCHA handoff with the page's own solver to run first and raises nothing (SaaSHub hCaptcha)", async () => {
+    const { reply, handoffs, raised } = await handoffOnPage({ host: "www.saashub.com", url: "https://www.saashub.com/register", widget: true, kinds: ["hcaptcha"],
+      text: "Register\nEmail\nPassword\nRegister" }, { kind: "CAPTCHA", reason: "SaaSHub: image puzzle on the Register page, solve it and click Register." });
+    expect(reply).toMatchObject({ status: "RUN_SOLVER_FIRST", tool: "space_browser_hcaptcha", message: expect.stringContaining("run space_browser_hcaptcha on this page first") });
+    expect(handoffs).toEqual([]);
+    expect(raised).toEqual([]);
+  });
 
   it("sends an e-mailed code page back to the agent with the mail route: no hands item (UpCloud)", async () => {
     const { reply, handoffs, raised } = await handoffOnPage({ host: "hub.upcloud.com", widget: false,

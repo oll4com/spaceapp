@@ -3,9 +3,10 @@ import {
   monitoringCopilotPaneMetadataSchema, monitoringGuardianKey, monitoringGuardianLevel, monitoringGuardianRecovers, monitoringSeverityOf, resolveMonitoringCopilotPaneMetadata,
   monitoringCollectorUrlAllowed, type AlertmanagerAlert, type MonitoringAlert, type MonitoringCollectorConfig, type MonitoringCollectorStatus, type MonitoringCopilotPaneMetadata, type MonitoringCopilotPaneSettings,
   type MonitoringChartWindow, type MonitoringEvent, type MonitoringEventStatus, type MonitoringEventType, type MonitoringLogQuery, type MonitoringMemory, type MonitoringPromQuery, type MonitoringRunStatus,
-  type NeedsYouAsk, type Pane, type Room
+  type NeedsYouAsk, type Pane, type Room, type SpaceNotification
 } from "@space/contracts";
 import type { SentryIssue } from "../sentry-api.js";
+import type { MemoryProblem } from "./memory-health.js";
 import type { MonitoringCopilotRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type MaybePromise } from "@space/runtime";
 import { createCopilotPaneReopen, type CopilotReopenDeps } from "../copilot-pane-reopen.js";
@@ -83,11 +84,13 @@ export interface MonitoringCopilotServiceOptions {
   kickoff?: MonitoringKickoff;
   /** Reopens the owner's newest closed pane when work waits for its agent and no pane is open (queue item 44's path). */
   reopen?: CopilotReopenDeps;
-  notifications?: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "unresolvedBySource">>;
+  notifications?: Pick<NotificationService, "raise" | "resolve"> & Partial<Pick<NotificationService, "unresolvedBySource" | "list" | "addPayload">>;
   /** R16-7: the operator's "Ask me before changes on my own hosts" (Nous settings, off by default). */
   askOwnHosts?(owner: string): Promise<boolean>;
   /** Sentry plan step 8: the org's unresolved issues; null when no read token is configured (nothing is read). */
   sentry?: { issues(): Promise<SentryIssue[] | null> };
+  /** Operator 5/12: Space Memory's health on every watch pass (memory-health.ts); each problem is one card and one brief for the agent. */
+  memoryHealth?(): Promise<MemoryProblem[]>;
   /** Every ADMIN's id: told (log error and a card) when the installation's collector has no Monitoring Copilot pane to watch it. */
   admins?(): Promise<string[]>;
   log?: { error(details: unknown, message: string): void };
@@ -101,6 +104,11 @@ const RUN_STATUS: Partial<Record<MonitoringEventType, MonitoringRunStatus>> = { 
 /** R16-7: the change kinds that run on the operator's own hosts at every autonomy (operator rule f360b58c). */
 export const MONITORING_OWN_HOST_KINDS: readonly MonitoringActionBegin["kind"][] = ["SERVICE_RESTART", "GUEST_START", "CONFIG_CHANGE", "CACHE_CLEAR"];
 const MONITORING_UNWATCHED_KEY = "monitoring:unwatched";
+/** A card's key repeating within this of its last sighting raises no new card (operator 4/12: flapping alerts each raised a new card). */
+export const MONITORING_REFIRE_MS = 6 * 3_600_000;
+/** The card of an alert group: owner (the card's own), alertname (its Warning twin folded in), instance and device when the alert has one. */
+export const alertGroupKey = (alert: Pick<MonitoringAlert, "alertname" | "instance" | "labels">) =>
+  `monitoring:alert:${alert.alertname.replace(/Warning$/, "")}:${alert.instance}${alert.labels.device ? `:${alert.labels.device}` : ""}`;
 const trimmed = (text: string, max = TEXT_MAX) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const clean = (text: string, max: number) => trimmed(text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim(), max);
@@ -150,6 +158,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
   const collectorState = new Map<string, MonitoringCollectorStatus & { alerted: boolean }>();
   const guardianCursor = new Map<string, string>();
   const sentryReadAt = new Map<string, number>();
+  const memoryFiring = new Map<string, Set<string>>();
   const queryLog = new Map<string, number[]>();
   const queryCache = new Map<string, { at: number; value: unknown }>();
   const chartCache = new Map<string, { at: number; value: ReturnType<typeof loadCharts> }>();
@@ -174,13 +183,31 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     options.onEvent?.(event);
     return event;
   }
-  async function notice(owner: string, pane: Pane, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; ask?: NeedsYouAsk }) {
+  async function notice(owner: string, pane: Pane, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; ask?: NeedsYouAsk; payload?: Record<string, unknown> }) {
     if (!options.notifications) return;
     await options.notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MONITORING_COPILOT", kind: input.kind, severity: input.severity,
       title: trimmed(input.title, 200), body: trimmed(input.body), link: { roomId: pane.roomId, paneId: pane.id, target: input.target }, dedupeKey: input.dedupeKey,
-      payload: input.ask ? { ask: input.ask } : {}, telegram: settingsOf(pane).notifications.telegram ? true : null }).catch(() => undefined);
+      payload: { ...input.payload, ...(input.ask ? { ask: input.ask } : {}) }, telegram: settingsOf(pane).notifications.telegram ? true : null }).catch(() => undefined);
   }
   const resolveNotice = (owner: string, dedupeKey: string) => options.notifications?.resolve(owner, dedupeKey).catch(() => 0);
+  /**
+   * Operator 4/12 (nous_msg:5deb3d77: 6× DiskSpaceHigh, 6× AI Guardian, 4× Healed in a day, each acked then raised anew): a key's open card
+   * is refreshed in place; a closed one last seen within MONITORING_REFIRE_MS only counts the repeat (count, lastSeenAt) and no card is
+   * raised; past the window a new card is raised when `reraise` allows (default yes).
+   */
+  async function foldNotice(owner: string, pane: Pane, input: Parameters<typeof notice>[2], fired: boolean, reraise: (last: SpaceNotification | undefined) => boolean | Promise<boolean> = () => true) {
+    const [last] = await options.notifications?.list?.(owner, { status: "ALL", dedupeKey: input.dedupeKey, limit: 1 }).catch(() => []) ?? [];
+    const count = (typeof last?.payload.count === "number" ? last.payload.count : 1) + (last && fired ? 1 : 0);
+    const lastSeenAt = fired || !last ? iso() : String(last.payload.lastSeenAt ?? last.createdAt);
+    const seen = (seenCount: number) => ({ ...input, payload: { count: seenCount, lastSeenAt },
+      body: seenCount > 1 ? `${input.body}\n\nSeen ${seenCount} times, last ${lastSeenAt.slice(0, 16).replace("T", " ")} UTC.` : input.body });
+    if (last && (last.status === "OPEN" || last.status === "READ")) return notice(owner, pane, seen(count));
+    if (last && now() - Date.parse(String(last.payload.lastSeenAt ?? last.updatedAt)) < MONITORING_REFIRE_MS) {
+      if (fired) await options.notifications?.addPayload?.(owner, last.id, { count, lastSeenAt }, true).catch(() => null);
+      return;
+    }
+    if (await reraise(last)) await notice(owner, pane, seen(1));
+  }
   async function runStatus(owner: string, pane: Pane): Promise<MonitoringRunStatus> {
     const [latest] = await repository.listEvents(owner, pane.id, { types: ["RUN_STARTED", "RUN_PAUSED", "RUN_STOPPED"], limit: 1 });
     return latest ? RUN_STATUS[latest.type]! : "IDLE";
@@ -217,29 +244,58 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
   };
 
   // ---- the watch ------------------------------------------------------------------------------------
+  /**
+   * One card per owner + alertname + instance (+ device: bind mounts of one disk are one card; operator 4/12 nous_msg:5deb3d77, four
+   * DiskSpaceCritical cards differing only in mountpoint). The card lists every firing member, closes when none fires, and a group that
+   * fires again within MONITORING_REFIRE_MS of its last sighting raises none until the window passes (flapping NetworkErrorsHigh).
+   */
   async function ingestAlerts(owner: string, pane: Pane, alerts: AlertmanagerAlert[]) {
     const settings = settingsOf(pane).notifications;
     let fired = 0;
     const keep = new Set<string>();
+    const fresh = new Set<string>();
+    const changed = new Set<string>();
     for (const raw of alerts) {
       keep.add(raw.fingerprint);
       const { alert, created } = await repository.upsertFiring(alertRecord(owner, raw));
       if (!created) continue;
       fired += 1;
-      if (alert.severity === "CRITICAL") {
-        await record(owner, pane, { type: "ALERT", message: `Firing: ${alertTitle(alert)}${alert.summary ? `: ${alert.summary}` : ""}`, payload: { alertId: alert.id, severity: alert.severity, state: "FIRING" } });
-        if (settings.critical) await notice(owner, pane, { kind: "MONITORING_ALERT", severity: "ATTENTION", title: alertTitle(alert), body: alert.description || alert.summary || alert.alertname,
-          dedupeKey: `monitoring:alert:${alert.id}`, target: `alert:${alert.id}` });
-        await playbookBrief(owner, pane, alert).catch(() => null);
-      } else if (alert.severity === "WARNING" && settings.warning) {
-        await notice(owner, pane, { kind: "MONITORING_ALERT", severity: "INFO", title: alertTitle(alert), body: alert.description || alert.summary || alert.alertname,
-          dedupeKey: `monitoring:alert:${alert.id}`, target: `alert:${alert.id}` });
-      }
+      fresh.add(alert.id);
+      changed.add(alertGroupKey(alert));
     }
     const resolved = await repository.resolveMissing(owner, keep);
     for (const alert of resolved) {
-      await resolveNotice(owner, `monitoring:alert:${alert.id}`);
-      if (alert.severity === "CRITICAL") await record(owner, pane, { type: "ALERT", message: `Resolved: ${alertTitle(alert)}`, payload: { alertId: alert.id, severity: alert.severity, state: "RESOLVED" } });
+      changed.add(alertGroupKey(alert));
+      await resolveNotice(owner, `monitoring:alert:${alert.id}`); // a per-alert card raised before 4/12
+    }
+    const groups = new Map<string, MonitoringAlert[]>();
+    for (const alert of await repository.listAlerts(owner, { state: "FIRING" })) groups.set(alertGroupKey(alert), [...(groups.get(alertGroupKey(alert)) ?? []), alert]);
+    for (const key of changed) {
+      if (groups.has(key)) continue;
+      await resolveNotice(owner, key);
+      const ended = resolved.filter((alert) => alertGroupKey(alert) === key);
+      const lead = ended.find((alert) => alert.severity === "CRITICAL");
+      if (lead) await record(owner, pane, { type: "ALERT", message: `Resolved: ${alertTitle(lead)}`, payload: { alertId: lead.id, alertIds: ended.map((alert) => alert.id), severity: lead.severity, state: "RESOLVED" } });
+    }
+    const open = new Set((await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
+      .filter((card) => card.ownerUserId === owner && card.kind === "MONITORING_ALERT").map((card) => card.dedupeKey));
+    for (const [key, members] of groups) {
+      const lead = members.find((alert) => alert.severity === "CRITICAL") ?? members[0]!;
+      const episode = members.every((alert) => fresh.has(alert.id));
+      if (episode && lead.severity === "CRITICAL") {
+        await record(owner, pane, { type: "ALERT", message: `Firing: ${alertTitle(lead)}${lead.summary ? `: ${lead.summary}` : ""}`, payload: { alertId: lead.id, alertIds: members.map((alert) => alert.id), severity: lead.severity, state: "FIRING" } });
+        await playbookBrief(owner, pane, members).catch(() => null);
+      }
+      const wanted = lead.severity === "CRITICAL" ? settings.critical : lead.severity === "WARNING" && settings.warning;
+      if (!wanted || (open.has(key) && !changed.has(key))) continue;
+      const body = members.length === 1 ? lead.description || lead.summary || lead.alertname
+        : `${lead.summary || lead.alertname}: ${members.length} firing\n${members.map((alert) => `- ${alert.labels.mountpoint || alert.labels.device || alert.instance || alert.alertname}: ${alert.description || alert.summary || alert.alertname}`).join("\n")}`;
+      await foldNotice(owner, pane, { kind: "MONITORING_ALERT", severity: lead.severity === "CRITICAL" ? "ATTENTION" : "INFO", title: alertTitle(lead), body, dedupeKey: key, target: `alert:${lead.id}` },
+        episode, async (last) => {
+          if (!last) for (const alert of members) await resolveNotice(owner, `monitoring:alert:${alert.id}`); // its per-alert cards from before 4/12
+          // An ACKED card stays dismissed for the episode the operator saw; a RESOLVED one comes back while the group still fires.
+          return !last || last.status === "RESOLVED" || episode;
+        });
     }
     return { fired, resolved: resolved.length };
   }
@@ -255,8 +311,8 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       const event = await record(owner, pane, { type: "GUARDIAN", message: message.text, payload: { lokiNs: message.ns, level, key, at: message.at } });
       if (!settings.guardian || (message.at && now() - Date.parse(message.at) > MONITORING_GUARDIAN_STALE_MS)) continue;
       if (level === "ALERT") {
-        await notice(owner, pane, { kind: "MONITORING_GUARDIAN", severity: "ATTENTION", title: trimmed(message.text.split("\n")[0]!, 200), body: message.text,
-          dedupeKey: `monitoring:guardian:${key}`, target: `event:${event.id}` });
+        await foldNotice(owner, pane, { kind: "MONITORING_GUARDIAN", severity: "ATTENTION", title: trimmed(message.text.split("\n")[0]!, 200), body: message.text,
+          dedupeKey: `monitoring:guardian:${key}`, target: `event:${event.id}` }, true);
       } else if (level === "RECOVERY") {
         // "OVPN UP (openwrt-th) reason=…" ends the open "OVPN DOWN (openwrt-th) reason=…" card, whatever else each says.
         for (const card of await guardianCards(owner)) if (monitoringGuardianRecovers(message.text, card.title)) await resolveNotice(owner, card.dedupeKey!);
@@ -307,6 +363,34 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     for (const key of open.keys()) if (!alerting.has(key)) await resolveNotice(owner, key);
     return raised;
   }
+  /** A memory problem raises its card and briefs the agent once while it lasts (also with cards off); the card closes when it clears. */
+  async function ingestMemory(owner: string, pane: Pane): Promise<number> {
+    if (!options.memoryHealth) return 0;
+    const problems = await options.memoryHealth();
+    const open = new Set((await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
+      .filter((card) => card.ownerUserId === owner && card.kind === "MONITORING_MEMORY" && card.dedupeKey).map((card) => card.dedupeKey!));
+    const known = memoryFiring.get(owner) ?? open;
+    const firing = new Set<string>();
+    let raised = 0;
+    for (const problem of problems) {
+      const key = `monitoring:memory:${problem.key}`;
+      firing.add(key);
+      if (known.has(key)) continue;
+      const event = await record(owner, pane, { type: "ALERT", message: clean(problem.title, 300), payload: { memoryCheck: problem.key, state: "FIRING" } });
+      if (settingsOf(pane).notifications.critical) {
+        await notice(owner, pane, { kind: "MONITORING_MEMORY", severity: "ATTENTION", title: problem.title, body: problem.body, dedupeKey: key, target: `event:${event.id}` });
+      }
+      if (!settingsOf(pane).paused) {
+        await record(owner, pane, { type: "BRIEF", status: "PENDING", payload: { requester: "WATCH", memoryCheck: problem.key },
+          message: `Space Memory check failed: ${problem.title}. ${problem.body} Find the cause and fix it (a host change through space_monitoring_action_begin), then close this brief with what you found.` });
+        void kick(owner, pane, true).catch(() => false);
+      }
+      raised += 1;
+    }
+    for (const key of new Set([...known, ...open])) if (!firing.has(key)) await resolveNotice(owner, key);
+    memoryFiring.set(owner, firing);
+    return raised;
+  }
   /**
    * Nous 15/11 (decision 38331): the rooms deleted on 14/11 took the last Monitoring Copilot pane, and hz's pool alerts reached no
    * one for a day. A configured collector that no pane watches is an error in the log and one card for each ADMIN (Nous's inbox),
@@ -332,7 +416,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     const pane = panes[0]!;
     const { collector: urls } = settingsOf(pane);
     // A collector nobody set yet (a fresh public install) is read by no one and raises no card.
-    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
+    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0) + await ingestMemory(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
     const state = collectorState.get(owner) ?? { reachable: null, lastOkAt: null, lastError: null, downSince: null, alerted: false };
     let result = { fired: 0, resolved: 0, guardian: 0 };
     try {
@@ -355,6 +439,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     result.guardian = urls.lokiUrl ? await ingestGuardian(owner, pane, urls.lokiUrl).catch(() => 0) : 0;
     await closeQuietGuardianCards(owner).catch(() => undefined);
     result.fired += await ingestSentry(owner, pane).catch(() => 0);
+    result.fired += await ingestMemory(owner, pane).catch(() => 0);
     return result;
   }
 
@@ -362,13 +447,14 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
    * A critical alert whose name a PLAYBOOK memory names (its key or a tag) opens a brief for the agent with that playbook, so the
    * copilot heals what the operator taught it without waiting for anyone; alerts without a playbook only notify (no tokens spent).
    */
-  async function playbookBrief(owner: string, pane: Pane, alert: MonitoringAlert) {
+  async function playbookBrief(owner: string, pane: Pane, members: MonitoringAlert[]) {
+    const alert = members[0]!;
     if (settingsOf(pane).paused) return null;
     const playbooks = (await repository.listMemory(owner, { kinds: ["PLAYBOOK"] }))
       .filter((memory) => memory.key === alert.alertname || memory.tags.includes(alert.alertname));
     if (!playbooks.length) return null;
-    const text = `Alert ${alertTitle(alert)} fired (${alert.id}). Follow the playbook${playbooks.length > 1 ? "s" : ""} ${playbooks.map((memory) => `"${memory.key ?? memory.id}"`).join(", ")}: check first, then any change through space_monitoring_action_begin with alertIds [${alert.id}].`;
-    const brief = await record(owner, pane, { type: "BRIEF", status: "PENDING", message: text, payload: { requester: "WATCH", alertId: alert.id, playbookIds: playbooks.map((memory) => memory.id) } });
+    const text = `Alert ${alertTitle(alert)} fired (${members.map((member) => member.id).join(", ")}). Follow the playbook${playbooks.length > 1 ? "s" : ""} ${playbooks.map((memory) => `"${memory.key ?? memory.id}"`).join(", ")}: check first, then any change through space_monitoring_action_begin with alertIds [${members.map((member) => member.id).join(", ")}].`;
+    const brief = await record(owner, pane, { type: "BRIEF", status: "PENDING", message: text, payload: { requester: "WATCH", alertId: alert.id, alertIds: members.map((member) => member.id), playbookIds: playbooks.map((memory) => memory.id) } });
     await repository.touchMemories(owner, playbooks.map((memory) => memory.id));
     void kick(owner, pane, true).catch(() => false);
     return brief;
@@ -654,8 +740,9 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
         await notice(owner, pane, { kind: "MONITORING_ACTION_FAILED", severity: "URGENT", title: `Self-healing ${input.status === "FAILED" ? "failed" : "rolled back"} on ${finished.target}`,
           body: `${finished.summary}: ${verification}`, dedupeKey: `monitoring:action:${actionId}`, target: `action:${actionId}` });
       } else {
-        await notice(owner, pane, { kind: "MONITORING_FIXED", severity: "INFO", title: `Healed on ${finished.target}`, body: `${finished.summary}: ${verification}`,
-          dedupeKey: `monitoring:action:${actionId}`, target: `action:${actionId}` });
+        // One "Healed on <target>" card per target, not per action (operator 4/12: four in a day).
+        await foldNotice(owner, pane, { kind: "MONITORING_FIXED", severity: "INFO", title: `Healed on ${finished.target}`, body: `${finished.summary}: ${verification}`,
+          dedupeKey: `monitoring:fixed:${finished.target}`, target: `action:${actionId}` }, true);
       }
       return finished;
     },
@@ -705,6 +792,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     },
 
     // ---- alerts, targets and queries
+    alert: (owner: string, id: string) => repository.getAlert(owner, id),
     async alerts(owner: string, filter: { firing?: boolean; severity?: MonitoringAlert["severity"][]; limit?: number }) {
       return (await repository.listAlerts(owner, { state: filter.firing === false ? undefined : "FIRING", severity: filter.severity, limit: filter.limit })).map(alertView);
     },

@@ -23,9 +23,8 @@ const WORKING_REPORTS = new Set<PaneReportStatus>(["STARTED", "PROGRESS", "TODO"
  * Here, not in service.ts, because tools.ts uses it too (service.ts imports tools.ts).
  */
 // Score 15/11 (nous_msg:549e67fc, 5 outcomes 03:37-06:53 UTC): "waits on the owner's 6-scope grant" and "waits on operator decision" are the same wait.
-// Score 30/11 (6 Dones >6 h): a wait for the operator's phone/APK test («μέχρι τη δοκιμή στο κινητό») is their wait too; "phone test passed" is not.
 // Operator 13/11 14:39 BKK: decisions or answers left to the operator ("Οι αποφάσεις Α–ΣΤ που είναι δικές σου") wait on them too.
-const WAITS_ON_OPERATOR = /(?<!\p{L})(?:περιμεν(?:ει|ουν|ω) (?:εσενα|δικες σου|τα χερια σου|απο ε?σενα|τον (?:operator|χειριστη))|σε περιμεν(?:ει|ουν)|αποφασ(?:η|εις)[^.;!?\n]{0,60}δικες σου|δικες σου αποφασεις|(?:περιμενω|χρειαζ(?:ομαι|εται|ονται)) (?:την |τις )?(?:αποφαση|αποφασεις|απαντηση|απαντησεις) σου)(?!\p{L})|\bwait(?:s|ing)? (?:for|on) (?:your?|(?:the )?operator|(?:the )?owner's)\b|\bneeds? (?:your (?:hands|actions?|answers?|decisions?)|the operator|the owner's)\b|\b(?:pending|outstanding) operator decisions?\b|\boperator decisions? (?:pending|needed|required|left)\b|\bdecisions? (?:for|left to|up to) (?:you|the operator)\b|\bawaiting your (?:answers?|decisions?)\b|(?<!\p{L})(?:wait\p{L}*|await\p{L}*|pending|until|till|περιμεν\p{L}*|αναμεν\p{L}*|αναμονη|μεχρι)(?:\s+\S+){0,4}?\s+(?:(?:your |the |an? )?(?:phone|mobile)[- ]tests?\b|test(?:s|ing)? (?:\S+ ){0,3}on (?:your |the |a )?(?:phone|mobile)\b|δοκιμ\p{L}* (?:\S+ )?(?:στο|σε) κινητο(?!\p{L}))|\b(?:phone|mobile)[- ]tests? (?:is |still )*(?:pending|outstanding)\b|(?<!\p{L})δοκιμ\p{L}* (?:\S+ )?στο κινητο (?:εκκρεμ\p{L}*|μενει|δεν εχει γινει)/gu;
+const WAITS_ON_OPERATOR = /(?<!\p{L})(?:περιμεν(?:ει|ουν|ω) (?:εσενα|δικες σου|τα χερια σου|απο ε?σενα|τον (?:operator|χειριστη))|σε περιμεν(?:ει|ουν)|αποφασ(?:η|εις)[^.;!?\n]{0,60}δικες σου|δικες σου αποφασεις|(?:περιμενω|χρειαζ(?:ομαι|εται|ονται)) (?:την |τις )?(?:αποφαση|αποφασεις|απαντηση|απαντησεις) σου)(?!\p{L})|\bwait(?:s|ing)? (?:for|on) (?:your?|(?:the )?operator|(?:the )?owner's)\b|\bneeds? (?:your (?:hands|actions?|answers?|decisions?)|the operator|the owner's)\b|\b(?:pending|outstanding) operator decisions?\b|\boperator decisions? (?:pending|needed|required|left)\b|\bdecisions? (?:for|left to|up to) (?:you|the operator)\b|\bawaiting your (?:answers?|decisions?)\b/gu;
 // Daily Nous errors 13/11 (corrections 188, 190; «Η κάρτα για τον κωδικό είναι ήδη στο Needs you» 4 times 11:45-11:49 UTC while Space held it for Nous):
 // a card said to be in Needs you, or visible to the operator, is a claim the operator's Needs you list must back too.
 const IN_NEEDS_YOU = /(?<!\p{L})(?:ειναι|μπηκ\p{L}*|ανεβηκ\p{L}*|βρισκ\p{L}*|εμφανιζ\p{L}*)(?: (?!δεν |οχι )\S+){0,6}? (?:στ(?:ο|α|ις)|σε) needs you\b|(?<!\p{L})(?:ειναι|εγιν\p{L}*) (?:\S+ )?ορατ\p{L}* (?:σε σενα|σου|στον χειριστη)|\b(?:is|are|'s|'re|sits?|shows?|showing)(?: (?!not\b|never\b|no\b)\S+){0,4}? (?:in|on) (?:your |the )?needs you\b|\bvisible to (?:you|the operator)\b/gu;
@@ -45,6 +44,26 @@ export function firstClaim(text: string, pattern: RegExp): string | null {
   }) ?? null;
 }
 export const waitsOnOperatorClaim = (text: string) => firstClaim(text, WAITS_ON_OPERATOR);
+// Operator 4/12 and 5/12 («οι δοκιμες ειναι αποκλειστικα του spaceapp και του nous ως ενορχηστρωτης»): a wait for a test («μέχρι τη δοκιμή στο κινητό», "the operator's test") is never the operator's wait.
+const PHONE_TEST_WAIT = /(?<!\p{L})(?:wait\p{L}*|await\p{L}*|pending|until|till|περιμεν\p{L}*|αναμεν\p{L}*|αναμονη|μεχρι)(?:\s+\S+){0,4}?\s+(?:(?:your |the |an? )?(?:phone|mobile)[- ]tests?\b|test(?:s|ing)? (?:\S+ ){0,3}on (?:your |the |a )?(?:phone|mobile)\b|δοκιμ\p{L}* (?:\S+ )?(?:στο|σε) κινητο(?!\p{L}))|\b(?:phone|mobile)[- ]tests? (?:is |still )*(?:pending|outstanding)\b|(?<!\p{L})δοκιμ\p{L}* (?:\S+ )?στο κινητο (?:εκκρεμ\p{L}*|μενει|δεν εχει γινει)|\bwait(?:s|ing)? (?:for|on) (?:your|(?:the )?operator'?s?|(?:the )?owner'?s) (?:\S+ )?tests?\b|\b(?:your|(?:the )?operator's) tests? (?:is |still )*(?:pending|outstanding)\b|(?<!\p{L})περιμεν\p{L}* (?:\S+ )?δοκιμ\p{L}* σου(?!\p{L})/gu;
+export const phoneTestWaitClaim = (text: string) => firstClaim(text, PHONE_TEST_WAIT);
+/** A card item asking the operator to run a test: on their phone, box or computer, or of SpaceApp, Nous, an APK or a build. */
+export const OPERATOR_PHONE_TEST = /\b(?:test|tests|testing|try|check|verify)\b[^.\n]{0,80}\b(?:on|from|with|in) (?:your|the) (?:real )?(?:phone|mobile|handset|box|tv|pc|computer|laptop|device|nous (?:cloud )?app)\b|\b(?:phone|mobile|device|box)[- ]tests?\b|\b(?:test|tests|testing|try|verify)\b[^.\n]{0,60}\b(?:spaceapp|nous|apk|teleport|fast\.\d+)\b|(?<!\p{L})(?:τεστ|δοκιμ\p{L}*|δοκ[ιί]μασ\p{L}*)(?!\p{L})[^.\n]{0,80}(?:κινητ|box|υπολογιστ|τηλεόρασ|τηλεορασ|συσκευ|spaceapp|nous|apk)/iu;
+export const LAB_TEST_RULE = "Tests are SpaceApp's and Nous's alone, Nous orchestrating (operator 4/12, 5/12: «οι δοκιμες ειναι αποκλειστικα του spaceapp και του nous ως ενορχηστρωτης»): "
+  + "never the operator's wait, card or hands. Send a pane to run it: a phone/APK test on the Android lab public-host emulator (scripts/space-app-studio-apk-proof.mjs, or the lab tools "
+  + "in Space Memory «Android lab public-host»), a box through the lab's mock box, a web page in a browser pane; it reports what it showed.";
+/** A hold for a text that waits on a test (`card`: asks the operator to run one), with `next` saying what to do instead; null when none does. */
+export function labTestHold(texts: string[], next: string, card = false): [string, string] | null {
+  const said = texts.find((text) => card ? OPERATOR_PHONE_TEST.test(text) : phoneTestWaitClaim(text));
+  return said === undefined ? null : [card ? "Tests are SpaceApp's and Nous's" : "A test waits on SpaceApp and Nous, not the operator", `"${said.length > 160 ? `${said.slice(0, 157)}...` : said}" ${card ? "asks the operator to run a test" : "waits on a test"}. ${LAB_TEST_RULE} ${next}`];
+}
+// Step log 4-5/12 (~20 holds): a decision or card raised with no pane (refs.paneId null) is behind a wait whose note names its 8-char short id.
+export const namesShortId = (note: string, id: string) => { const short = id.slice(id.indexOf(":") + 1, id.indexOf(":") + 9); return short.length === 8 && note.includes(short); };
+// Step log 7/12 03:23Z (Eva/Cody): the card Nous had just raised with no pane went unnamed, so it switched to WAITING_DATE instead of naming its id.
+export const unpanedCardHint = (cards: Array<{ id: string; title?: string; paneId?: string | null; roomId?: string | null }>, roomId: string) => {
+  const open = cards.filter((card) => !card.paneId && (!card.roomId || card.roomId === roomId));
+  return open.length ? ` If it waits on ${open.map((card) => `${card.id} ("${card.title ?? ""}")`).join(" or ")}, name that id in the note.` : "";
+};
 // lessons-pane-pileup 27/11 (~58 open panes, many kept by KEEP_OPEN verdicts "waits on promote/third party"): a promote is the operator's
 // and a third party's reply comes by mail or a card, so neither needs the pane that finished; text folded as firstClaim folds it.
 const WAITS_WITHOUT_PANE = /(?<!\p{L})(?:wait\p{L}*|await\p{L}*|pending|until|περιμεν\p{L}*|αναμεν\p{L}*|μεχρι)(?:\s+\S+){0,6}?\s+(?:promot\p{L}*|third[- ]part\p{L}*|τριτ(?:ο|ου|ων|οι|ους)(?!\p{L})|vendor\p{L}*|supplier\p{L}*|προμηθευτ\p{L}*|(?:\S+\s+){0,2}(?:reply|answer|response) from|απαντηση (?:απο|του|της|των))/gu;
@@ -52,6 +71,8 @@ export const waitsWithoutPaneClaim = (text: string) => firstClaim(text, WAITS_WI
 /** Operator 3/12 («οσα ειναι να γινει κατι στο μελλον να μπει η εργασια τους σε τασκ»): a look over an hour away is a task bound to the pane, which reopens it. */
 export const waitsLaterClaim = (args: { note?: string | null | undefined; nextCheckInMinutes?: number | undefined }) => waitsWithoutPaneClaim(args.note ?? "")
   ?? ((args.nextCheckInMinutes ?? 0) > 60 ? args.note?.trim() || `a look in ${args.nextCheckInMinutes} min` : null);
+/** queue 3/12 REVIEW (idle-panes: Bruno/Nik WAITING_DATE "Bound to a scheduled task … closes after its turn runs", Bruno/Bob "Recurring … task"): a note that keeps a pane for its task. */
+export const boundTaskClaim = (text: string) => firstClaim(text, /(?<!\p{L})(?:tasks?|τασκ\p{L}*)(?!\p{L})/gu);
 /** Only Nous's answers are checked for it: a Done summary may well say a card went to Needs you and was answered. */
 export const inNeedsYouClaim = (text: string) => firstClaim(text, IN_NEEDS_YOU);
 
@@ -97,6 +118,15 @@ export function paneCheckedText(entry: PaneWatchEntry | undefined, clock: (iso: 
   if (!entry.check) return "never checked";
   const verdict = verdictText(entry.check.verdict);
   return `checked ${clock(entry.check.checkedAt)}${verdict ? ` (${verdict})` : ""}${entry.check.verdict === "KEEP_OPEN" ? ", keep open" : ""}`;
+}
+
+/** Queue 5/12 REVIEW (~12 "is not working" refusals in an hour): the world's pane line names the OK_WORKING space_pane_checked refuses (tools.ts), before the call. */
+export function paneVerdictHint(pane: Pick<Pane, "mode" | "isClosed" | "createdAt">, activity: string | undefined, report: { status: PaneReportStatus } | undefined, now: number, operatorHold: string | null = null): string | null {
+  if (pane.mode !== "TERMINAL" || pane.isClosed || !activity || activity === "working") return null;
+  // 4-5/12 step log: 37 "save to memory" refused as operator-pane in a day, the line had said "save and close it" (operatorCloseHold, as the closeout reads it).
+  if (operatorHold) return `the operator's pane (${operatorHold}): "save to memory" and close are refused; only their own close order closes it`;
+  if (report?.status === "DONE" || report?.status === "FAILED") return "finished: OK_WORKING is refused; save and close it, or KEEP_OPEN with the reason";
+  return !report && activity === "idle" && now - Date.parse(pane.createdAt) > 120_000 ? "no work since it opened: OK_WORKING is refused; send its task or close it" : null;
 }
 
 /** The world's "Panes not checked" section; empty when every open pane is in date. */

@@ -51,7 +51,6 @@ const cliChatRuntimeNames: Record<string, string> = {
   "cli:qwen": "Qwen Code",
   "cli:kimi": "Kimi Code",
   "cli:grok": "Grok",
-  "cli:autohand": "Autohand",
   "cli:hermes": "Hermes"
 };
 

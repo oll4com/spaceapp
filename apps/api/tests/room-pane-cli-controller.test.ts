@@ -110,6 +110,19 @@ describe("room pane CLI controller", () => {
     await expect(ended("The target CLI session is unavailable or changed.").interrupt(pane as never, "trace:one")).rejects.toThrow("unavailable");
   });
 
+  it("starting a pane whose stored host session already ended starts a new one (Mail health check 17×/7 d to 7/12)", async () => {
+    const starts = (errors: Error[]) => {
+      const ensurePaneControlReady = vi.fn(async () => { const error = errors.shift(); if (error) throw error; return { sessionId: "cli:new", status: "RUNNING" }; });
+      return { ensurePaneControlReady, controller: fixture("cli:claude", { deps: { cliTerminalManager: { ensurePaneControlReady } } }).controller };
+    };
+    const ended = starts([new SpaceConflictError("CLI host session cli:old is EXITED.")]);
+    await expect(ended.controller.start(pane as never, "trace:one")).resolves.toEqual({ sessionId: "cli:new", state: "RUNNING" });
+    expect(ended.ensurePaneControlReady).toHaveBeenCalledTimes(2);
+    const other = starts([new SpaceConflictError("The target CLI session is unavailable or changed.")]);
+    await expect(other.controller.start(pane as never, "trace:one")).rejects.toThrow("unavailable");
+    expect(other.ensurePaneControlReady).toHaveBeenCalledTimes(1);
+  });
+
   it("resumes a Codex pane only with a task to resume", async () => {
     const { controller } = fixture("cli:codex");
     await expect(controller.resume({ ...pane, terminalRuntimeId: "cli:codex" } as never, undefined, "trace:one"))

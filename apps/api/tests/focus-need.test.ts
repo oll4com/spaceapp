@@ -23,6 +23,8 @@ describe("focusNeedHold", () => {
     expect(await hold(captcha, attempt("IMAGE_CHALLENGE"))).toMatch(/Finish its loop/);
     expect(await hold(agentCard(captcha.body, {}, { checked: ["solver failed: 3 verifications, still images"] }), attempt("IMAGE_CHALLENGE"))).toBeNull();
     expect(await hold(captcha, attempt("BLOCKED"))).toBeNull();
+    // nous_msg:2b5890bf (5/12 SaaSHub): a Cloudflare run on that page says nothing about its hCaptcha.
+    expect(await hold(captcha, { ...attempt("CLEARED"), solver: "Cloudflare" })).toMatch(/run space_browser_hcaptcha on this page first/);
   });
 
   it("(b) passes a data card only for data the agent cannot get, and a card number only at the card field", async () => {
@@ -65,6 +67,16 @@ describe("focusNeedHold", () => {
     expect(await hold(agentCard("The approval waits", {}, { options: ["Now", "Tonight at 20:00"] }))).toMatch(/never scheduled/);
     expect(await hold(nousCard([{ text: "Approve the login", options: ["Now", "Tomorrow morning"] }]))).toMatch(/never scheduled/);
     expect(await hold(nousCard([{ text: "Approve the login", options: ["Now", "Tomorrow morning"] }], ["operator order nous_msg:83c0acb8abc"]))).toBeNull();
+  });
+
+  it("refuses a card that asks only for a form's ticks and button (operator 7/12, Dana's awesome-claude-code card); a hands item passes", async () => {
+    const dana = "mkt-19: η φόρμα είναι έτοιμη. Δικά σου μόνα σου: τικάρισμα 4 κουτιών και Create.\n\nAct only you can do, in the browser pane (tab New issue): tick 'I have visited this repo…', "
+      + "'I have read the CONTRIBUTING.md', press Create. Leave 'specific to Claude Code' unticked (your decision).\n\nChecked first:\n• all 6 checkboxes unticked\n• signin recorded SUCCESS";
+    expect(await hold(agentCard(dana))).toMatch(/ticking a form's boxes and pressing its button are yours/);
+    expect(await hold(agentCard("The form is filled", {}, { ask: { question: "Check the 3 boxes and press Submit on the form" } }))).toMatch(/form's boxes/);
+    expect(await hold(nousCard([{ text: "Click the Publish button on the post" }]))).toMatch(/form's boxes/);
+    expect(await hold(agentCard("Sign in to GitHub with your passkey, then press Create on the form"))).toBeNull();
+    expect(await hold(agentCard(dana, {}, { checked: ["operator order nous_msg:83c0acb8abc"] }))).toBeNull();
   });
 
   it("(d) raises nothing new for what the operator answered on the pane", async () => {

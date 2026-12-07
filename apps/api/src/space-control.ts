@@ -34,6 +34,8 @@ type ControlSpecFields = { confirm?: unknown; confirmed?: unknown; input?: Recor
 type InspectProbeResult = { data?: { runtimes?: unknown[]; uptimeSeconds?: number; installed?: { skills?: unknown[] }; plugins?: unknown[] }; accounts?: unknown; section?: unknown;
   runtimes?: unknown[]; uptimeSeconds?: number; installed?: { skills?: unknown[] }; transcription?: unknown; plugins?: unknown[] };
 
+/** A rail CLI that a forced restart could not replace (nous/pane-restart.ts turns it into a refusal with the next step). */
+export const RAIL_CLI_NOT_RESTARTED="The CLI did not restart even when forced:";
 export function supportsControlRuntime(pane: Pane, phase: 1 | 2 = 2) {
   if (pane.mode !== "TERMINAL") return true;
   if (phase === 1) return pane.terminalRuntimeId === "cli:codex";
@@ -96,7 +98,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
   send(pane:Pane,text:string,traceId:string,sourceRequestId?:string):Promise<unknown>;
   closePane?(actor:ControlActor,pane:Pane,traceId:string):Promise<unknown>;
   /** pane start on a rail-tab CLI pane (copilots, Design, App Studio, Video): opens its session as its terminal does and starts the CLI. */
-  startRailCli?(actor:ControlActor,pane:Pane,traceId:string):Promise<unknown>;
+  /** force: replace a CLI that is still running (a restart). */
+  startRailCli?(actor:ControlActor,pane:Pane,traceId:string,force?:boolean):Promise<unknown>;
   /** Relaunches the pane's Chrome when it stopped answering; a pane restart calls it (operator order 20/11). */
   relaunchHungBrowser?(pane:Pane):Promise<unknown>;
   resolveActor?(id:string):Promise<ControlActor>;
@@ -346,7 +349,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       }
     }
 
-    const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|autohand|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
+    const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
     const isDefaultTitle = pane.titleSource === "auto" || defaultTitleRegex.test(pane.title.trim());
     const isLivePane = pane.mode === "LIVE" || pane.terminalRuntimeId === "LIVE" || pane.providerId === "LIVE";
     const hasTask = Boolean(cli?.codexThreadId || chat?.threadId || (pane.status === "RUNNING"));
@@ -960,7 +963,13 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
       if(pane.isClosed)pane=await store.updatePane(pane.id,{isClosed:false,status:"IDLE"},traceId);
       if(spec.operation==="restart")await options.relaunchHungBrowser?.(pane);
       // Only an explicit start starts a rail-tab CLI; opening such a pane never does (operator decision 2026-10-23).
-      if(!["TERMINAL","CHAT"].includes(pane.mode))evidence=spec.operation==="start"&&isCliPane(pane)&&options.startRailCli?await options.startRailCli(actor,pane,traceId):pane;
+      // 4/12: restart of a copilot pane relaunched only its Chrome yet read COMPLETED, so Nous restarted frozen Dino/Zoe and Bob hourly for days.
+      const railRestart=spec.operation==="restart"&&!["TERMINAL","CHAT"].includes(pane.mode)&&isCliPane(pane)&&Boolean(options.startRailCli);
+      if(railRestart)await controller.interrupt(pane,traceId).catch(()=>undefined);
+      if(!["TERMINAL","CHAT"].includes(pane.mode)){
+       try{evidence=(spec.operation==="start"||railRestart)&&isCliPane(pane)&&options.startRailCli?await options.startRailCli(actor,pane,traceId,railRestart):pane;}
+       catch(error){if(!railRestart)throw error;return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} ${message(error)}`,evidence:{}};}
+      }
       else if(pane.mode==="CHAT"&&["reopen","start"].includes(spec.operation))evidence=await controller.start(pane,traceId);
        else if(spec.operation==="start"){
         const observed=await controller.inspect(pane);
@@ -976,6 +985,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         if(spec.operation==="resume"||!(error instanceof CliTaskNotResumableError))throw error;
         fresh=true;return controller.start(pane,traceId);
        });
+      if(railRestart&&(evidence as {detail?:string}|null)?.detail==="Pane session is already active.")
+       return {index,paneId,status:"UNKNOWN" as const,detail:`${RAIL_CLI_NOT_RESTARTED} it still runs.`,evidence:{result:evidence}};
       if(pane.mode==="TERMINAL"){
        let observed=await controller.inspect(pane,{fresh:true});
        // Slice 15 (Daily Nous errors, restart_pane UNKNOWN 8/11 Bob): a resumed CLI records its native task id a moment after it starts, so a

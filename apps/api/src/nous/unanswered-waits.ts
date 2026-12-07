@@ -1,4 +1,5 @@
-import type { SpaceNotification } from "@space/contracts";
+import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts";
+import { agentNeedsYouKey } from "../pane-reports.js";
 import { paneLabel } from "./digest.js";
 import type { BoardPaneInput } from "./pane-board.js";
 import { awaitsOperator, STALE_WAIT_MS } from "./save-request.js";
@@ -13,6 +14,15 @@ import type { NousTurnItem } from "./turn-items.js";
 const ASKS = new Set(["BLOCKED", "NEEDS_DECISION"]);
 /** How often an item nobody moved is listed again: each turn that lists it is held twice (NOUS_ITEM_HOLDS), so an hour keeps it from every tick. */
 export const WAIT_RELIST_MS = 60 * 60_000;
+/** Operator 4/12 (Bruno/Iris stayed open after Nous resolved its Space-raised card): a Space-raised ask that ended without the operator's answer, still the pane's newest word, settles the pane with a DONE report so it saves and closes. */
+export async function raisedWaitEnded(record: Pick<SpaceNotification, "roomId" | "paneId" | "payload">, reason: string, reportsOf: (paneId: string) => Promise<Array<{ at: string; status: string }>>, at = new Date().toISOString()) {
+  const raised = record.payload.spaceRaisedWait;
+  if (!record.paneId || !record.roomId || typeof raised !== "string") return null;
+  // A pane that reported since (a failure, `--needs none`, new work) said where it stands; only its screen heartbeats leave the ask its newest word.
+  if ((await reportsOf(record.paneId)).some((report) => report.at > raised && report.status !== "HEARTBEAT")) return null;
+  return { roomId: record.roomId, paneId: record.paneId, at, source: "AUTO" as const, status: "DONE" as const,
+    summary: `Its question to the operator ended without an answer (${reason.replace(/\s+/g, " ").slice(0, 300)}); nothing waits on the operator now.` };
+}
 
 export interface WaitReport { status: string; at: string; summary: string }
 export interface UnansweredWaitsDeps {
@@ -22,12 +32,16 @@ export interface UnansweredWaitsDeps {
   promptedAt(paneId: string): number;
   /** Nous's own pane notice: it holds nothing for the operator. */
   nousCard(item: SpaceNotification): boolean;
+  /** Operator 4/12 («ό,τι περιμένει εμένα … needs you … notification … να ενημερώνει το nous»): the operator's Needs you card, raised by Space; false when this ask's card was raised before (a restart forgets `listed`). */
+  raise?(card: NotificationRaiseInput): Promise<unknown>;
+  /** Operator 5/12: whether the ask needs the operator's hands (hands-only `handsKind`); without it nothing is raised. */
+  needsHands?(text: string): boolean;
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16);
 
 export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
-  const listed = new Map<string, { at: string; listedAt: number }>();
+  const listed = new Map<string, { at: string; listedAt: number; raised?: boolean }>();
   /** item key → the report it lists, until `listed` marks it. */
   const pending = new Map<string, { key: string; at: string }>();
   return {
@@ -46,12 +60,32 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         const report = question ? board : ASKS.has(board.status) && board.source === "AGENT" ? board : await deps.lastWorkReport(owner, pane.id).catch(() => null);
         if (!report || (!question && !ASKS.has(report.status))) continue;
         const asked = Date.parse(report.at);
-        if (now - asked < STALE_WAIT_MS || deps.promptedAt(pane.id) > asked) continue;
-        // Nous recorded a look at it after the report: wait for that look (or for good when it set none). WAITING_OPERATOR holds only behind a card or decision (checked above).
-        if (check && check.verdict !== "WAITING_OPERATOR" && Date.parse(check.checkedAt) > asked && check.verdict && (!check.nextCheckAt || Date.parse(check.nextCheckAt) > now)) continue;
+        // Operator 4/12 (Bruno/Iris idle since 2/12 with a text left in its composer): a prompt that ran brings a newer report; one with none for 90 min never moved the pane.
+        const prompted = deps.promptedAt(pane.id);
+        if (now - asked < STALE_WAIT_MS || (prompted > asked && now - prompted < STALE_WAIT_MS + WAIT_RELIST_MS)) continue;
+        // Nous recorded a look at it after the report: wait for that look (or for good when it set none). WAITING_OPERATOR holds only behind a card or decision (checked above);
+        // operator 4/12 (Dino/Iris: refused WAITING_OPERATOR with no card, Nous recorded KEEP_OPEN and the ask never reached them): neither does KEEP_OPEN.
+        if (check && check.verdict !== "WAITING_OPERATOR" && check.verdict !== "KEEP_OPEN" && Date.parse(check.checkedAt) > asked && check.verdict && (!check.nextCheckAt || Date.parse(check.nextCheckAt) > now)) continue;
         const key = `${owner}\u0000${pane.id}`, last = listed.get(key);
-        if (last && last.at === report.at && now - last.listedAt < WAIT_RELIST_MS) continue;
+        // Nothing moved for STALE_WAIT_MS + WAIT_RELIST_MS (Nous was told at STALE_WAIT_MS; counted from the report, since stable restarts every few minutes on promotes):
+        // a question or decision for the operator becomes their card (out of Nous's hold); its answer is the pane's next prompt. An open card skips the pane above.
+        const escalate = Boolean(!(last?.at === report.at && last.raised) && deps.raise && (question || report.status === "NEEDS_DECISION")
+          // Operator 5/12 («πρεπει πρωτα να ρωτείτε το Nous»): time alone never brings an ask Nous can answer; only one needing the operator's hands.
+          && Boolean(deps.needsHands?.(`${report.summary}\n${question ?? ""}`)) && now - asked >= STALE_WAIT_MS + WAIT_RELIST_MS);
+        if (last && last.at === report.at && now - last.listedAt < WAIT_RELIST_MS && !escalate) continue;
         const label = `${room.name}/${paneLabel(pane)}`;
+        if (escalate && deps.raise) {
+          const ask = (/\("([\s\S]*)"\)$/.exec(question ?? "")?.[1] ?? report.summary).replace(/\s+/g, " ").slice(0, 300);
+          const raised = await deps.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: `${label} needs you`.slice(0, 200),
+            body: `${report.summary}\n\nIt asked at ${report.at.slice(11, 16)} UTC; Nous was told and did not answer it or record a wait, so Space brings it to you. Your answer goes to the pane as its next prompt.`.slice(0, 2000),
+            link: { roomId: room.id, paneId: pane.id }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null, payload: { releasedFromNous: true, spaceRaisedWait: report.at, ask: { question: ask, answer: { kind: "PANE" } } } }).then((made) => made === false ? "before" : "now", () => null);
+          if (raised) listed.set(key, { at: report.at, listedAt: last?.listedAt ?? now, raised: true });
+          if (raised === "now") {
+            items.push({ key: `wait-raised:${pane.id}:${report.at}`, kind: "WAIT", pane: pane.id, paneName: label, line: `${label} (${pane.id}) · Space raised the operator's Needs you card "${ask}": `
+              + "it waited 90 minutes with no answer and no wait recorded. The operator's answer goes to the pane; record WAITING_OPERATOR on it, or answer it yourself now and resolve the card." });
+            continue;
+          }
+        }
         pending.set(`wait:${pane.id}:${report.at}`, { key, at: report.at });
         items.push({ key: `wait:${pane.id}:${report.at}`, kind: "WAIT", pane: pane.id, paneName: label,
           line: `${label} (${pane.id}) · ${question ?? `reported ${report.status.toLowerCase().replace("_", " ")}`} at ${hhmm(report.at)} UTC ("${report.summary.replace(/\s+/g, " ")}"), `

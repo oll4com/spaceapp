@@ -1,0 +1,206 @@
+import { z } from "zod";
+import {
+  ENGINEER_ACTIVE_STATUSES, ENGINEER_COPILOT_PANE_MODE, ENGINEER_LEASE_MS, engineerAreaConflict, engineerAreaSchema, engineerAreasOverlap, engineerMemoryKindSchema, engineerProjectSubmitSchema, resolveEngineerCopilotPaneMetadata,
+  type EngineerCopilotPaneMetadata, type EngineerCopilotPaneSettings, type EngineerEventType, type EngineerProject, type EngineerProjectStatus, type Pane
+} from "@space/contracts";
+import type { EngineerCopilotRepository, EngineerEventFilter, EngineerMemoryQuery, EngineerMovePatch, EngineerTriagePatch } from "@space/db";
+import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
+import { ENGINEER_MODEL_RULE, engineerModelAllowed } from "./model-pin.js";
+
+// SpaceApp Engineer Copilot (plan clipboard:Gi_zzOto4H1X S3): the rules the lead's prompt cannot skip. Nous and the intake hooks submit projects
+// (one open project per dedupe key), the lead triages them, the pool leases many at once (operator 5/12 nous_msg:b777c810: 10+ in parallel), and
+// each worker pane runs, heartbeats and reports only its own project. Areas that touch User-Protected Code wait for the operator (NEEDS_DECISION).
+
+/**
+ * The User-Protected Code files of AGENTS.md (Warm / room switch, terminal anti-flicker, upper-rail minimized toggle), conservatively wide.
+ * shortcut: a fixed path list, not the operator's wording; move it to a shared guard file when a second caller needs it.
+ */
+export const ENGINEER_PROTECTED_AREAS = [
+  "apps/web/src/App.tsx", "apps/web/src/styles.css", "apps/web/src/features/pane-card/**", "apps/web/src/features/pane-visibility/**",
+  "apps/web/src/features/terminal-pane/**", "apps/web/src/room-runtime-cache.ts", "apps/web/src/warm-room-settings.ts", "apps/web/src/warm-room-startup.ts",
+  "apps/web/src/workspace-session.ts", "apps/web/src/features/system-health/SystemHealth.tsx"
+] as const;
+export const engineerProtectedArea = (areas: readonly string[]): string | null =>
+  areas.find((area) => ENGINEER_PROTECTED_AREAS.some((protectedArea) => engineerAreasOverlap(area, protectedArea))) ?? null;
+const protectedReason = (area: string) => `Area ${area} touches User-Protected Code (Warm, terminal anti-flicker or the upper-rail toggle): the operator approves this exact change first.`;
+
+export const engineerMemoryCreateSchema = z.object({
+  kind: engineerMemoryKindSchema, key: z.string().trim().min(1).max(300).nullable().default(null), text: z.string().trim().min(1).max(4000),
+  area: z.string().trim().min(1).max(300).nullable().default(null), tags: z.array(z.string().trim().min(1).max(60)).max(20).default([]), pinned: z.boolean().default(false)
+}).strict();
+export const engineerReportSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  status: z.enum(["RUNNING", "WAITING_QUEUE", "BLOCKED", "NEEDS_DECISION", "DONE", "FAILED"]).optional(),
+  ticket: z.string().trim().regex(/^q-[A-Za-z0-9-]{6,80}$/).optional(),
+  worktree: z.string().trim().min(1).max(500).optional(), branch: z.string().trim().min(1).max(200).optional()
+}).strict();
+export const engineerTriageSchema = z.object({
+  kind: engineerProjectSubmitSchema.shape.kind.optional(), title: z.string().trim().min(1).max(200).optional(), brief: z.string().trim().min(1).max(20_000).optional(),
+  priority: z.number().int().min(0).max(3).optional(), areas: z.array(engineerAreaSchema).optional(), planId: z.string().trim().min(1).max(80).nullable().optional()
+}).strict();
+
+export interface EngineerLeaseOptions { parallelLimit: number; model: string; claudeShut: boolean }
+export interface EngineerCopilotServiceDeps {
+  repository: EngineerCopilotRepository;
+  store: Pick<SpaceStore, "updateEngineerCopilotMetadata">;
+}
+
+export function createEngineerCopilotService({ repository, store }: EngineerCopilotServiceDeps) {
+  const event = (owner: string, projectId: string | null, paneId: string | null, type: EngineerEventType, message: string, payload: Record<string, unknown> = {}) =>
+    repository.createEvent({ ownerUserId: owner, projectId, paneId, type, message: message.slice(0, 2000), payload });
+  async function project(owner: string, id: string) {
+    const found = await repository.getProject(owner, id);
+    if (!found) throw new SpaceNotFoundError(`Engineer project ${id} was not found.`);
+    return found;
+  }
+  async function move(owner: string, id: string, to: EngineerProjectStatus, patch: EngineerMovePatch, paneId: string | null, message: string) {
+    const current = await project(owner, id);
+    const next = await repository.move(owner, id, to, patch, ENGINEER_LEASE_MS);
+    if (!next) throw new SpaceConflictError(`Engineer project ${id} cannot move from ${current.status} to ${to}.`);
+    if (current.status !== to) await event(owner, id, paneId, "STATUS", message, { from: current.status, to });
+    return next;
+  }
+  /** Projects with a protected area wait for the operator instead of being leased. */
+  async function holdIfProtected(owner: string, found: EngineerProject, paneId: string | null) {
+    const area = engineerProtectedArea(found.areas);
+    return area ? move(owner, found.id, "NEEDS_DECISION", { blockedReason: protectedReason(area) }, paneId, protectedReason(area)) : found;
+  }
+  function assertLead(pane: Pane) {
+    if (pane.mode !== ENGINEER_COPILOT_PANE_MODE) throw new SpaceConflictError("This belongs to the Engineer Copilot's lead pane.");
+  }
+  /** A worker pane acts only on the project it was opened for. */
+  function workerProject(pane: Pane): string {
+    const metadata = pane.engineerCopilotMetadata;
+    if (pane.mode !== "TERMINAL" || metadata?.role !== "WORKER" || !metadata.projectId) throw new SpaceConflictError("Only an Engineer Copilot worker pane runs a project.");
+    return metadata.projectId;
+  }
+
+  return {
+    metadata: (pane: Pane): EngineerCopilotPaneMetadata => resolveEngineerCopilotPaneMetadata(pane.engineerCopilotMetadata),
+    async updateSettings(owner: string, pane: Pane, settings: EngineerCopilotPaneSettings) {
+      assertLead(pane);
+      const updated = await store.updateEngineerCopilotMetadata(pane.id, { version: 1, role: "LEAD", projectId: null, settings });
+      await event(owner, null, pane.id, "SETTINGS_CHANGED", `Settings: parallel limit ${settings.parallelLimit}${settings.paused ? ", paused" : ""}.`, { ...settings });
+      return resolveEngineerCopilotPaneMetadata(updated.engineerCopilotMetadata);
+    },
+
+    /** The one way in (Nous, intake hooks, the lead, the operator). A project that names its areas skips triage when the lead allows it. */
+    async submit(owner: string, raw: unknown, settings: Pick<EngineerCopilotPaneSettings, "autoTriageSmall"> = { autoTriageSmall: true }, paneId: string | null = null) {
+      const input = engineerProjectSubmitSchema.parse(raw);
+      const { project: found, duplicate } = await repository.submit(owner, input, settings.autoTriageSmall && input.areas.length > 0 ? "READY" : "QUEUED");
+      if (duplicate) return { project: found, duplicateOf: found.id };
+      await event(owner, found.id, paneId, "SUBMITTED", found.title, { source: found.source, sourceRef: found.sourceRef, status: found.status });
+      return { project: await holdIfProtected(owner, found, paneId), duplicateOf: null };
+    },
+    project,
+    projects: (owner: string, statuses?: EngineerProjectStatus[]) => repository.listProjects(owner, statuses ? { statuses } : {}),
+    events: (owner: string, filter: EngineerEventFilter) => repository.listEvents(owner, filter),
+
+    async triage(owner: string, pane: Pane, id: string, patch: EngineerTriagePatch) {
+      assertLead(pane);
+      const triaged = await repository.triage(owner, id, patch);
+      if (!triaged) throw new SpaceConflictError(`Engineer project ${id} is not QUEUED or READY, so it cannot be triaged.`);
+      await event(owner, id, pane.id, "TRIAGED", `Ready: ${triaged.title}`, { areas: triaged.areas, priority: triaged.priority });
+      return holdIfProtected(owner, triaged, pane.id);
+    },
+    /** Cancel, retry or requeue (the lead or the operator). Only a person releases a project held for protected code. */
+    async setStatus(owner: string, id: string, to: "READY" | "QUEUED" | "CANCELLED", by: { role: "LEAD" | "OPERATOR"; paneId: string | null }, reason: string) {
+      const current = await project(owner, id);
+      const area = engineerProtectedArea(current.areas);
+      if (to === "READY" && current.status === "NEEDS_DECISION" && area && by.role !== "OPERATOR") throw new SpaceConflictError(protectedReason(area));
+      return move(owner, id, to, {}, by.paneId, `${by.role === "OPERATOR" ? "Operator" : "Lead"}: ${reason}`);
+    },
+
+    /** The pool's lease: never on a model the pin refuses, never past the parallel limit, never on an area another active project holds. */
+    async lease(owner: string, options: EngineerLeaseOptions): Promise<{ project: EngineerProject | null; reason: string | null }> {
+      if (!engineerModelAllowed(options.model, options.claudeShut)) return { project: null, reason: `${options.model} is refused. ${ENGINEER_MODEL_RULE}` };
+      const active = await repository.countActive(owner);
+      if (active >= options.parallelLimit) return { project: null, reason: `${active} projects run, the parallel limit is ${options.parallelLimit}.` };
+      const leased = await repository.leaseNext(owner, ENGINEER_LEASE_MS);
+      if (!leased) return { project: null, reason: "No READY project whose areas are free." };
+      await event(owner, leased.id, null, "LEASED", `Leased on ${options.model}: ${leased.title}`, { model: options.model, areas: leased.areas });
+      return { project: leased, reason: null };
+    },
+    /** Leases past their time: back to READY (attempts + 1), BLOCKED after the third. */
+    async expireLeases() {
+      const expiry = await repository.expireLeases();
+      for (const found of [...expiry.requeued, ...expiry.blocked]) {
+        await event(found.ownerUserId, found.id, found.paneId, "LEASE_EXPIRED", found.status === "BLOCKED" ? `Blocked after ${found.attempts} expired leases.` : `Lease expired (attempt ${found.attempts}); back to READY.`,
+          { attempts: found.attempts, status: found.status });
+      }
+      return expiry;
+    },
+
+    // ---- a worker pane's own project
+    async next(owner: string, pane: Pane) {
+      const id = workerProject(pane);
+      const current = await project(owner, id);
+      if (current.status === "LEASED") {
+        const started = await move(owner, id, "RUNNING", { paneId: pane.id }, pane.id, "Started.");
+        await event(owner, id, pane.id, "STARTED", `Worker ${pane.id} started.`);
+        return { project: started };
+      }
+      if (current.paneId !== pane.id) throw new SpaceConflictError(`Engineer project ${id} is ${current.status} and not held by this pane.`);
+      return { project: (await repository.renewLease(owner, id, pane.id, ENGINEER_LEASE_MS)) ?? current };
+    },
+    async heartbeat(owner: string, pane: Pane, step: string | null) {
+      const id = workerProject(pane);
+      const renewed = await repository.renewLease(owner, id, pane.id, ENGINEER_LEASE_MS);
+      if (!renewed) throw new SpaceConflictError(`This pane no longer holds Engineer project ${id}: stop and report.`);
+      if (step) await event(owner, id, pane.id, "HEARTBEAT", step);
+      return { project: renewed };
+    },
+    async report(owner: string, pane: Pane, input: z.infer<typeof engineerReportSchema>) {
+      const id = workerProject(pane);
+      const current = await project(owner, id);
+      if (current.paneId !== pane.id) throw new SpaceConflictError(`This pane no longer holds Engineer project ${id}.`);
+      const to = input.status ?? (input.ticket ? "WAITING_QUEUE" : current.status);
+      if (current.status === "BLOCKED" && to === "RUNNING") {
+        // shortcut: checked outside the pool's owner lock, so a lease in the same instant could overlap; move it into the repository if that ever happens.
+        const active = await repository.listProjects(owner, { statuses: [...ENGINEER_ACTIVE_STATUSES] });
+        const held = engineerAreaConflict(current.areas, active.map((other) => ({ projectId: other.id, areas: other.areas })));
+        if (held) throw new SpaceConflictError(`Area ${held.area} is still held by ${held.projectId}: stay BLOCKED and report RUNNING again once it is free.`);
+      }
+      const reported = await move(owner, id, to, { ticket: input.ticket, worktree: input.worktree, branch: input.branch,
+        blockedReason: to === "BLOCKED" || to === "NEEDS_DECISION" ? input.message : undefined }, pane.id, input.message);
+      if (input.ticket) await event(owner, id, pane.id, "TICKET", input.ticket, { ticket: input.ticket });
+      await event(owner, id, pane.id, "REPORT", input.message, { status: to });
+      return { project: reported };
+    },
+    async ask(owner: string, pane: Pane, question: string) {
+      const id = workerProject(pane);
+      return { question: await event(owner, id, pane.id, "QUESTION", question) };
+    },
+    async answer(owner: string, questionId: string, answer: string, by: { role: "LEAD" | "OPERATOR" | "NOUS"; paneId: string | null }) {
+      const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((item) => item.id === questionId);
+      if (!question) throw new SpaceNotFoundError(`Question ${questionId} was not found.`);
+      return { answer: await event(owner, question.projectId, by.paneId, "ANSWER", answer, { questionId, by: by.role }) };
+    },
+    async widenAreas(owner: string, pane: Pane, areas: string[]) {
+      const id = workerProject(pane);
+      const area = engineerProtectedArea(areas);
+      if (area) throw new SpaceConflictError(`${protectedReason(area)} Ask with space_engineer_ask; Nous takes it to the operator.`);
+      const result = await repository.widenAreas(owner, id, areas);
+      if (!result) throw new SpaceConflictError(`Engineer project ${id} is not running, so its areas cannot change.`);
+      if ("conflict" in result) return { granted: false as const, heldBy: result.conflict.projectId, area: result.conflict.area };
+      await event(owner, id, pane.id, "NOTE", `Areas widened: ${areas.join(", ")}`, { areas });
+      return { granted: true as const, project: result.project };
+    },
+
+    // ---- memory (the copilot's own; Space Memory stays the shared one)
+    async recall(owner: string, query: EngineerMemoryQuery) {
+      const memories = await repository.listMemory(owner, query);
+      await repository.touchMemories(owner, memories.map((memory) => memory.id));
+      return memories;
+    },
+    remember: (owner: string, input: z.infer<typeof engineerMemoryCreateSchema>, source: "USER" | "AGENT", projectId: string | null = null) =>
+      repository.upsertMemory({ ownerUserId: owner, ...input, source, projectId }),
+    async forget(owner: string, id: string) {
+      if (!(await repository.deleteMemory(owner, id))) throw new SpaceNotFoundError(`Memory ${id} was not found.`);
+      return { deleted: true };
+    },
+    /** A worker's own project id, for its memory saves and reads. */
+    workerProject
+  };
+}
+export type EngineerCopilotService = ReturnType<typeof createEngineerCopilotService>;

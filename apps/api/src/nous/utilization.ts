@@ -205,8 +205,8 @@ export function upgradeQueueOpenLines(text: string): string[] {
 export const goalPieces = (goals: NousGoal[]): Array<{ key: string; text: string; strong: boolean }> => goals.filter((goal) => goal.status === "ACTIVE")
   .sort((left, right) => left.priority - right.priority).map((goal) => ({
     // 28/11 (goal 401b115b waiting on PROMOTE went to five panes in 2 h, each closed after "no step"): a waiting goal is one piece per wait, back only when its wait changes
-    // (kind, what or until: goals.ts counts a moved DATE as a new wait).
-    key: goal.waitsOn ? `goal-wait:${goal.id}:${goal.waitsOn.kind}:${goal.waitsOn.what}:${goal.waitsOn.until ?? ""}` : `goal:${goal.id}`, strong: false,
+    // (kind or until, as goalFingerprint: 7/12 00:00-00:08Z Nous reworded one 00:48Z DATE wait each turn and three panes got the same "no step" piece).
+    key: goal.waitsOn ? `goal-wait:${goal.id}:${goal.waitsOn.kind}:${goal.waitsOn.until ?? ""}` : `goal:${goal.id}`, strong: false,
     text: `Work on the operator's ACTIVE Nous goal ${goal.id}: «${goal.text}»${goal.planIds.length ? ` (its plans: ${goal.planIds.join(", ")})` : ""}`
       + `${goal.waitsOn ? `. It waits on ${goal.waitsOn.kind}: ${goal.waitsOn.what}; that wait stays with Nous` : ""}. First read what was already done for it `
       + "(space-memory-recall, its plans, the latest pane reports naming it) so you repeat nothing; then do its next concrete step that needs neither the operator "
@@ -226,11 +226,23 @@ export const sweepPane = (pane: Pick<Pane, "title" | "titleSource">) => pane.tit
 export const SWEEP_PANE_MODEL = { codex: "gpt-6-astra" } as const;
 export type SweepPaneType = keyof typeof SWEEP_PANE_MODEL;
 export const sweepPaneType = (shut: readonly string[]): SweepPaneType | null => shut.includes("codex") ? null : "codex";
+/** Where Space opens a pane for a backlog piece or plan no free pane fits (operator 4/12): Opus 5.5, GPT-6 Astra while Claude is shut, none while both are. */
+export const WORK_PANE_MODEL = { claude: "claude-opus-5-5", ...SWEEP_PANE_MODEL } as const;
+export type WorkPaneType = keyof typeof WORK_PANE_MODEL;
+export const workPaneType = (shut: readonly string[]): WorkPaneType | null => shut.includes("claude") ? sweepPaneType(shut) : "claude";
+/** Panes Space opened that have taken no piece yet; none opens while one is still open (4/12 06:16-06:18Z stable: a push a minute opened Finn, Cody and Emma before Finn's CLI took its first piece). */
+const freshByOwner = new Map<string, Set<string>>();
+export const freshPanes = (owner: string) => freshByOwner.get(owner) ?? freshByOwner.set(owner, new Set()).get(owner)!;
+/** The set is lost on an API restart (stable 4/12 06:33-06:47Z: one every 4-5 min, a new pane each): a CLI pane this young and still idle holds new ones back too; past it, one more may open. */
+export const FRESH_PANE_MS = 30 * 60_000;
+// standing-orders.ts takes the turn-opened hold through here (its line budget).
+export { heldForOpeningTurn } from "./turn-opened-panes.js";
 /** A sweep pane on that model takes sweeps as a strong pane does. */
 export const sweepModel = (model: string | null | undefined) => /astra/i.test(model ?? "");
 
 // Operator 30/11: sweeps only where a signal is (sweep-signals.ts), no longer one per code area as filler for idle capacity.
 export { readSweepSignals } from "./sweep-signals.js";
+export { pushIntake, withoutEngineerTickets } from "../engineer-copilot/intake.js";
 export { tickSnapshot } from "./step-snapshot.js";
 
 /** A hand-out text of a sweep (sweep-signals.ts; earlier area sweeps and the lint ceiling). */

@@ -141,3 +141,52 @@ describe("Nous memory does not rewrite operator choices", () => {
     expect(f.save).not.toHaveBeenCalled();
   });
 });
+
+// 4/12 11:08 UTC: three saves of the operator's answer to nous_decision:4b4c10df were refused for lack of a nous_msg source.
+describe("Nous memory saves the operator's answer to a decision", () => {
+  const decisionId = "nous_decision:4b4c10df87b6471ba87a174a";
+  const olderRequest = "nous_msg:94aa4c38aa11";
+  const answer = "Όχι, κράτα τα όλα";
+  const decision = { id: decisionId, ownerUserId: owner, title: "Να σβήσω από το μητρώο προγραμμάτων τα 69 μη εγκεκριμένα προγράμματα κάτω των 5.000 €;",
+    status: "ANSWERED", answer, answeredAt: "2026-12-04T11:08:05.825Z" };
+  function decisionFixture(stored: Record<string, unknown> = decision) {
+    const save = vi.fn<(input: unknown, traceId: string) => Promise<{ id: string }>>(async () => ({ id: "memory:1" }));
+    const setNote = vi.fn(async () => {});
+    const listConversation = vi.fn(async () => [{ id: olderRequest, ownerUserId: owner, kind: "OPERATOR", content: "Σβήσε τα προγράμματα κάτω από 5k", meta: { person: true } }]);
+    const decisions = vi.fn(async (_owner: string, _limit?: number, statuses?: string[]) => [stored].filter((row) => !statuses || statuses.includes(row.status as string)));
+    const tools = createNousTools({ memory: { save }, setNote, listConversation, listNotes: async () => [], decisions,
+      decision: async (_owner: string, wanted: string) => stored.id === wanted ? stored : null } as unknown as NousToolDeps);
+    return { tools, save, setNote };
+  }
+  const factual = `The operator decision on ${decisionId.slice(0, 22)} was "${answer}": keep all programs, delete none. `
+    + `Their answer to ${decisionId.slice(0, 22)} supersedes their earlier request ${olderRequest.slice(0, 17)} to remove the programs under 5k.`;
+
+  it("stores the question and the answer verbatim for operatorDecisionId, in Space Memory and in a note", async () => {
+    const f = decisionFixture();
+    expect(await f.tools.execute("space_memory_save", { title: "Keep programs", body: "Nous decided to keep them.", operatorDecisionId: decisionId }, ctx)).toMatchObject({ ok: true });
+    const input = f.save.mock.calls[0]![0] as { title: string; body: string; tags: string[]; provenance: string };
+    expect(input.body).toContain(`Question: ${decision.title}`);
+    expect(input.body).toContain(`Answer: ${answer}`);
+    expect(input.body).not.toContain("Nous decided");
+    expect(input.tags).toEqual(["operator-rule", "operator-source-verified"]);
+    expect(input.provenance).toBe(`nous:operator-decision:${decisionId}`);
+    expect(await f.tools.execute("space_note", { key: "programs-5k", text: "Operator decision: keep all.", operatorDecisionId: decisionId.slice(0, 22) }, ctx)).toMatchObject({ ok: true });
+    expect(f.setNote).toHaveBeenCalledWith(owner, operatorMemoryNoteKey(decisionId), expect.stringContaining(`Answer: ${answer}`));
+  });
+
+  it("honours an inline citation of the answered decision, even where the answer supersedes an older request", async () => {
+    const f = decisionFixture();
+    expect(await f.tools.execute("space_memory_save", { title: "Startup programs under 5k are kept", body: factual }, ctx)).toMatchObject({ ok: true });
+    expect((f.save.mock.calls[0]![0] as { body: string }).body).toContain(answer);
+  });
+
+  it("refuses a decision that is not the owner's own answered one", async () => {
+    for (const stored of [{ ...decision, status: "OPEN", answer: null }, { ...decision, status: "CANCELLED", answer: "Withdrawn by Space: superseded" },
+      { ...decision, status: "APPROVED", answer: "Approved by allowance mayDeleteOwn" }, { ...decision, ownerUserId: "user:other" }]) {
+      const f = decisionFixture(stored);
+      expect(await f.tools.execute("space_memory_save", { title: "Keep programs", body: "Keep them.", operatorDecisionId: decisionId }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(await f.tools.execute("space_memory_save", { title: "Startup programs under 5k are kept", body: factual }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(f.save).not.toHaveBeenCalled();
+    }
+  });
+});

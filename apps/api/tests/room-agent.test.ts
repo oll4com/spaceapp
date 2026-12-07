@@ -851,31 +851,26 @@ describe("completeRoomAgentPrompt", () => {
       .toEqual(["room_agent_event:2c7e0d4e-0f0a-4b8e-9d55-2f5c3c1a9b10", undefined]);
   });
 
-  it("asks the free pools before OpenCode when the Codex pool refuses, never Claude's subscription (plan clipboard:VypZ4sl7NR04, 20/11)", async () => {
-    const fetchMock = vi.fn(async (url: string) => url === "http://127.0.0.1:9/v1/chat/completions"
-      ? new Response(JSON.stringify({ error: { code: "usage_limit_reached" } }), { status: 429 })
-      : new Response(JSON.stringify({ choices: [{ message: { content: ' {"action":"ANSWER"} ' } }] })));
+  it("answers nothing when the Codex pool refuses: no free pool or OpenCode stands in (operator rule 4/12, space_memory:88f3f39e)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { code: "usage_limit_reached" } }), { status: 429 }));
     vi.stubGlobal("fetch", fetchMock);
     // An old clock, so the 30-minute Codex rest this 429 starts is over for the tests after this one.
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-20T00:00:00Z"));
     const runOpenCode = vi.fn(async () => "never");
-    const ask = () => completeRoomAgentPrompt({ systemPrompt: "s", content: "c", codexLbBaseUrl: "http://127.0.0.1:9/v1", codexLbKeyFile: "/nonexistent/key", runOpenCode,
-      modelSelection: { providerId: null, modelId: "gpt-5.6-sol", reasoningEffort: null, providerName: null, modelName: "gpt-5.6-sol", tier: "CODEX" }, timeoutMs: 1_000 });
-    expect(await ask()).toBe('{"action":"ANSWER"}');
-    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-    expect(url).toBe("http://127.0.0.1:9/pools/gemini/v1/chat/completions");
-    expect(JSON.parse(init.body as string)).toMatchObject({ model: "gemini-3-flash-preview", messages: [{ role: "system", content: "s" }, { role: "user", content: "c" }] });
-    expect(await ask()).toBe('{"action":"ANSWER"}');
-    expect(fetchMock.mock.calls.map(([called]) => called)).not.toContain("http://127.0.0.1:9/v1/messages");
-    expect(fetchMock).toHaveBeenCalledTimes(3); // the second ask skips the resting Codex pool
+    expect(await completeRoomAgentPrompt({ systemPrompt: "s", content: "c", codexLbBaseUrl: "http://127.0.0.1:9/v1", codexLbKeyFile: "/nonexistent/key", runOpenCode,
+      modelSelection: { providerId: null, modelId: "gpt-5.6-sol", reasoningEffort: null, providerName: null, modelName: "gpt-5.6-sol", tier: "CODEX" }, timeoutMs: 1_000 })).toBeNull();
+    expect(fetchMock.mock.calls.map(([called]) => called)).toEqual(["http://127.0.0.1:9/v1/chat/completions"]);
     expect(runOpenCode).not.toHaveBeenCalled();
   });
 
   it("asks the injected OpenCode (the CLI container's on public installs) for the OPENCODE tier", async () => {
     const runOpenCode = vi.fn(async () => " answer ");
-    expect(await completeRoomAgentPrompt({ systemPrompt: "s", content: "c", timeoutMs: 1_000, runOpenCode,
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await completeRoomAgentPrompt({ systemPrompt: "s", content: "c", timeoutMs: 1_000, runOpenCode, codexLbBaseUrl: "http://127.0.0.1:9", codexLbKeyFile: "/nonexistent/key",
       modelSelection: { providerId: "cli:opencode", modelId: "opencode/big-pickle", reasoningEffort: null, providerName: "OpenCode", modelName: "opencode/big-pickle", tier: "OPENCODE" } }))
       .toBe("answer");
     expect(runOpenCode).toHaveBeenCalledExactlyOnceWith("opencode/big-pickle", "s\n\nUser request: c", 1_000);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

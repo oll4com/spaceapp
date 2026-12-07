@@ -120,7 +120,7 @@ export interface CliBrowserCdpProxyOptions {
   onConnected?(request: FastifyRequest, resolution: CliBrowserCdpResolution): Promise<void> | void;
   /** An agent's commands on a connection, at most every 30 s: the Browser Host sees none of them (CPU plan 5.1). */
   onActivity?(resolution: CliBrowserCdpResolution): void | Promise<unknown>;
-  log?: { warn(obj: unknown, msg?: string): void };
+  log?: { warn(obj: unknown, msg?: string): void; info(obj: unknown, msg?: string): void };
 }
 
 export interface CliBrowserCdpProxy {
@@ -818,7 +818,8 @@ export function createCliBrowserCdpProxy(options: CliBrowserCdpProxyOptions): Cl
       if (upstream && upstream.readyState === upstream.OPEN) upstream.send(JSON.stringify(message));
     }, { get paneId() { return paneId ?? ""; }, marks,
       // Metadata only: enough to attribute a future mark without logging code, object handles, URLs or page contents.
-      onDirty: (source) => options.log?.warn({ event: "cli_browser.document_dirty", paneId, cliPaneId: principal?.paneId,
+      // Info, not warn: every agent script marks its document (476 warn lines/24 h on stable 6/12); the line stays for attribution.
+      onDirty: (source) => options.log?.info({ event: "cli_browser.document_dirty", paneId, cliPaneId: principal?.paneId,
         cliSessionId: principal?.cliSessionId, ...source }, "CLI browser document marked dirty.") });
     const forward = (data: RawData, isBinary: boolean) => {
       // A closing socket (the Vault fence closes it before a fill) forwards nothing: ws keeps emitting until the client's close frame, up to 30 s.

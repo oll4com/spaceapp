@@ -5,6 +5,8 @@ import { anthropicMonthSpendUsd } from "../claude-usage-services.js";
 import type { GatewayAdminService } from "../gateway/gateway-service.js";
 import { lostAtResetText, type NousLostRow } from "./lost-tokens.js";
 import { CODE_MODEL_RULE, renderTaskModels } from "./model-routing.js";
+import { NO_PANE_QUOTA, providerHasPaneQuota } from "./provider-pane-quota.js";
+export { NO_PANE_QUOTA } from "./provider-pane-quota.js";
 
 type Window = GatewayAccount["primaryWindow"];
 export interface NousTokens {
@@ -27,6 +29,8 @@ export interface NousTokens {
   pending?: { mode: NousSpendMode; since: string } | null;
   /** What each subscription week left unused at its reset in the last 7 days (operator 5/11); null when not read. */
   lost?: NousLostRow[] | null;
+  /** The gemini pane open check's answer (geminiPaneQuota); null when unknown. */
+  geminiPanes?: boolean | null;
   /** Space provider: the subscription pools with no room for Nous now (CRITICAL by its own reserve); an auto model tries their routes last. */
   noRoom?: NousProvider[];
 }
@@ -91,7 +95,13 @@ function spaceTokens(input: NousTokenInput): NousTokens {
   const routes = order.filter((provider): provider is "claude" | "codex" | "gemini" => provider === "claude" || provider === "codex" || provider === "gemini");
   const states = routes.map((provider) => computeNousTokens({ ...input, provider }));
   if (!states.length) return { ...computeNousTokens({ ...input, provider: "codex" }), provider: "space", serving: "Space Gateway: no subscription route is on (Settings → Routing)" };
-  const first = states.find((state) => state.mode !== "CRITICAL") ?? states[0]!;
+  const found = states.find((state) => state.mode !== "CRITICAL") ?? states[0]!;
+  // Operator 4/12 («το auto δεν γυριζε αυτοματα σε low mode»; 1/12 12:43Z Claude Max and Codex CRITICAL, Gemini NORMAL hid it): on AUTO with
+  // both serious-code pools out now (operator 30/11: Opus or GPT-6 Astra only), the Space provider conserves until either has room again.
+  const strong = (["claude", "codex"] as const).map((provider) => states.find((state) => state.provider === provider));
+  const strongOut = strong.every((state) => state && state.mode === "CRITICAL" && (state.max?.total ?? 0) > 0);
+  const back = strong.map((state) => state?.resetAt).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
+  const first = strongOut && found.mode === "NORMAL" && found.control === "AUTO" ? { ...found, mode: "LOW" as const, resetAt: back } : found;
   const resets = states.map((state) => state.nextResetAt).filter((value): value is string => Boolean(value)).sort();
   const max = states.every((state) => state.max === null) ? null : states.reduce((sum, state) => ({ withRoom: sum.withRoom + (state.max?.withRoom ?? 0), total: sum.total + (state.max?.total ?? 0) }), { withRoom: 0, total: 0 });
   return { ...first, provider: "space", max, nextResetAt: resets[0] ?? null, noRoom: states.filter((state) => state.mode === "CRITICAL").map((state) => state.provider!),
@@ -176,14 +186,16 @@ export interface NousProviderRoom {
   api?: { balance: string | null; percent: number | null; exhausted: boolean; pool?: string } | null;
   /** Codex and Claude week reset credits, shown as text only: no room until the operator spends one (nousProviderAdvice). */
   resetCredits?: QuotaResetCredits | null;
+  /** Antigravity pools: false when the gemini pane open check finds no Google Gemini quota, so every gemini pane open is refused. */
+  paneQuota?: boolean;
 }
 
 const WEEK_MS = 10_080 * 60_000;
 const POOLS: Array<{ key: string; name: string; provider: NousProvider | null; gateway: string; group?: string; serves: (account: GatewayAccount) => boolean }> = [
   { key: "claude", name: "Claude Max", provider: "claude", gateway: "CLAUDE", serves: (account) => eligible(account) && isMax(account) },
   { key: "codex", name: "Codex", provider: "codex", gateway: "CODEX", serves: () => true },
-  // 3/12: panes and NEON run Gemini 4 Neon, paid plans only (antigravityModelRequiresPaidPlan); free accounts' room showed 100% while the Gateway answered 503 "no account can serve".
-  { key: "gemini", name: "Gemini (Antigravity)", provider: "gemini", gateway: "ANTIGRAVITY", group: "gemini", serves: (account) => !isGatewayFreePlan(account.planType) },
+  // 4/12: with paid accounts spent the Gateway serves paid-only Gemini models as Hydrogen on free accounts, so their room counts again.
+  { key: "gemini", name: "Gemini (Antigravity)", provider: "gemini", gateway: "ANTIGRAVITY", group: "gemini", serves: () => true },
   { key: "antigravity-argon", name: "Argon on Antigravity", provider: null, gateway: "ANTIGRAVITY", group: "argon", serves: (account) => !isGatewayFreePlan(account.planType) },
   // 22/11: the Gateway serves Claude 5 models on paid Antigravity accounts only (antigravityModelRequiresPaidPlan), so a free account's room is none for them.
   // shortcut: GPT models a free account could serve are counted out too; split the pool if panes ever run GPT on Antigravity.
@@ -194,7 +206,7 @@ const API_POOLS: Array<{ key: string; name: string; provider: NousProvider | nul
   { key: "deepseek", name: "DeepSeek", provider: null }, { key: "anthropic", name: "Claude API key", provider: null }
 ];
 
-export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiProviderAccount[] | null, now: number): NousProviderRoom[] {
+export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiProviderAccount[] | null, now: number, geminiPanes?: boolean | null): NousProviderRoom[] {
   const pools = POOLS.map((pool) => {
     const members = (accounts ?? []).filter((account) => account.provider === pool.gateway && (pool.provider === "claude" || !["PAUSED", "DEACTIVATED"].includes(account.status)) && pool.serves(account))
       .map((account) => {
@@ -214,7 +226,8 @@ export function nousProviderRooms(accounts: GatewayAccount[] | null, api: ApiPro
     const points = paces.length ? Math.round(paces.reduce((sum, value) => sum + value, 0) / paces.length) : null;
     return { key: pool.key, name: pool.name, provider: pool.provider, accounts: members.length, nowLeft: best ? Math.round(best.left) : null, lefts: left.map((entry) => entry.left), bestAccount: best?.name ?? null,
       bestStatus: best?.status ?? null, atReset: atReset && { percent: Math.round(atReset.percent), resetAt: atReset.resetAt }, points, resetCredits: quotaResetCredits(members),
-      pace: points === null ? null : points > GATEWAY_PACE_BAND ? "AHEAD" as const : points < -GATEWAY_PACE_BAND ? "UNDER" as const : "ON" as const };
+      pace: points === null ? null : points > GATEWAY_PACE_BAND ? "AHEAD" as const : points < -GATEWAY_PACE_BAND ? "UNDER" as const : "ON" as const,
+      ...(pool.gateway === "ANTIGRAVITY" && geminiPanes === false ? { paneQuota: false } : {}) };
   });
   return [...pools, ...API_POOLS.map((pool) => {
     const account = api?.find((entry) => entry.providerId === pool.key);
@@ -243,6 +256,8 @@ export function poolLocked(room: Pick<NousProviderRoom, "nowLeft" | "lefts">): b
 export function nousProviderAdvice(rooms: NousProviderRoom[]): { use: NousProviderRoom[]; avoid: Array<{ room: NousProviderRoom; why: string }> } {
   const avoid = rooms.flatMap((room) => {
     const why = room.api ? (room.api.exhausted || room.api.percent === 0 ? "no balance left" : null)
+      // Queue 5/12 (space_open_panes gemini refused 4 of 151 while the advice said "use now Gemini"): the open check's Google quota wins.
+      : !providerHasPaneQuota(room) ? NO_PANE_QUOTA
       : room.accounts && (room.key === "gemini" || room.key.startsWith("antigravity-")) && room.nowLeft === null ? "quota unknown"
       : !room.accounts ? null : room.nowLeft !== null && poolLocked(room) ? "no room now"
         // Operator 5/11 12:32 BKK: never "avoid" a pool whose week would reset with room left (AHEAD of pace with room at the reset is still room to use).
@@ -257,6 +272,7 @@ export function nousProviderAdvice(rooms: NousProviderRoom[]): { use: NousProvid
 /** One provider's room in a few words; `time` formats a reset, or leaves it out. */
 export function nousProviderRoomText(room: NousProviderRoom | undefined, time?: (value: string) => string): string {
   if (!room) return "no data";
+  if (!providerHasPaneQuota(room)) return NO_PANE_QUOTA;
   if (room.api !== undefined) {
     if (!room.api) return "balance unknown";
     if (room.api.pool) return room.api.pool;
@@ -274,7 +290,8 @@ export function nousProviderRoomText(room: NousProviderRoom | undefined, time?: 
 export function renderNousProviderAdvice(rooms: NousProviderRoom[] | null, time: (value: string) => string, zone: string): string {
   if (!rooms) return `Providers: unknown (no Space Gateway account sample). ${CODE_MODEL_RULE}`;
   const { use, avoid } = nousProviderAdvice(rooms);
-  const [hard, pace] = [avoid.filter(({ why }) => why === "no room now" || why === "quota unknown" || why === "no balance left"), avoid.filter(({ why }) => why !== "no room now" && why !== "quota unknown" && why !== "no balance left")];
+  const stops = (why: string) => why === "no room now" || why === "quota unknown" || why === "no balance left" || why === NO_PANE_QUOTA;
+  const [hard, pace] = [avoid.filter(({ why }) => stops(why)), avoid.filter(({ why }) => !stops(why))];
   const unused = (room: NousProviderRoom) => `${room.name} (${room.atReset!.percent}% would reset unused ${time(room.atReset!.resetAt)})`;
   // Plan clipboard:ctqx7SPqkWR2 step 5 (1/11: the Antigravity Claude · GPT pool 100% unused while four Max accounts hit their 5 hours).
   const antigravity = use.find((room) => room.key === "antigravity-claude" || room.key === "gemini");
@@ -434,7 +451,7 @@ export function renderNousTokenSummary(tokens: NousTokens, zone: string, now = D
   const hour = tokens.lastHour ? `$${tokens.lastHour.costUsd.toFixed(2)} API value (${tokens.lastHour.turns} turns, ${tokens.lastHour.unpricedTurns} unpriced)` : "unknown";
   const model = context ? context.reason ? `; model: ${modelLabel(context.choice ?? nousTokenModel(context.settings, context.reason, tokens.mode))} for ${context.reason}`
     : `; automatic models — ${automaticModelLabel(context.settings, tokens.mode)}` : "";
-  const providers = renderNousProviderAdvice(tokens.accounts === null ? null : nousProviderRooms(tokens.accounts, tokens.api ?? null, now), short, zone);
+  const providers = renderNousProviderAdvice(tokens.accounts === null ? null : nousProviderRooms(tokens.accounts, tokens.api ?? null, now, tokens.geminiPanes), short, zone);
   const asked = tokens.pending ? `; the samples ask ${tokens.pending.mode} since ${time(tokens.pending.since)}, in force once asked ${NOUS_MODE_HOLD_MS / 60_000} minutes` : "";
   const lost = tokens.lost ? `; lost at weekly resets, last 7 days (${zone}): ${lostAtResetText(tokens.lost, short)}` : "";
   return `Low-spend mode: ${tokens.mode} since ${time(tokens.since)}${tokens.mode !== "NORMAL" ? `; normal again ${tokens.control === "ON" ? "when Auto or Off is selected" : `at about ${time(tokens.resetAt)}`}` : ""}${asked} (${tokens.control})${model}.\n`

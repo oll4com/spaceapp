@@ -41,6 +41,18 @@ describe("token audit 21/11: first calls that used to be refused", () => {
     }
   });
 
+  it("refuses a pane follow-up whose pane no room of Nous's holds, never as a missing room", async () => {
+    const run = vi.fn(async () => ({ ok: true, display: "done", result: "done" }));
+    const out = await tools({ followups: { run } } as never).execute("space_nous_followup", { op: "add", note: "Read Dana", pane: "pane:offroom00001" }, ctx);
+    expect(out).toMatchObject({ ok: false, refused: true });
+    expect(out.result).toMatch(/No room you may act in holds "pane:offroom00001".*another pane/);
+    expect(run).not.toHaveBeenCalled();
+    // A pane one room holds still gets its room inferred.
+    await tools({ followups: { run }, listPanes: async (roomId: string) => roomId === work.id ? [kate] : [] } as never)
+      .execute("space_nous_followup", { op: "add", note: "Read Kate", pane: kate.id }, ctx);
+    expect(run).toHaveBeenLastCalledWith(owner, expect.objectContaining({ op: "add" }), expect.objectContaining({ paneId: kate.id }));
+  });
+
   it("reads an outcome written in the close words (note, messageId) and a bare pane id", async () => {
     const real = { id: "nous_msg:real0001", kind: "OPERATOR", ownerUserId: owner, meta: { person: true }, content: "Fix the export" };
     const nous = createNousTools({ listConversation: async () => [real] } as unknown as NousToolDeps);
@@ -48,6 +60,16 @@ describe("token audit 21/11: first calls that used to be refused", () => {
     const result = await nous.execute("space_nous_outcome", { requests: [{ messageId: real.id, note: "Export fix sent to Kate", outcome: "PENDING", pane: "kate00001abc" }] }, turn);
     expect(result).toMatchObject({ ok: true });
     expect((result as { outcomes?: unknown[] }).outcomes?.[0]).toMatchObject({ summary: "Export fix sent to Kate" });
+  });
+
+  it("answers an outcome naming no request in a turn without an operator message, and still refuses it in an operator turn", async () => {
+    const nous = createNousTools({ listConversation: async () => [] } as unknown as NousToolDeps);
+    const inbox = { ...ctx, turn: { reason: "INBOX", operatorMessage: null, replyTo: [] } } as never;
+    for (const args of [{ summary: "Inbox turn, no operator message: kicked Leo." }, {}]) {
+      expect(await nous.execute("space_nous_outcome", args, inbox), JSON.stringify(args)).toMatchObject({ ok: true, result: expect.stringContaining("needs no outcome") });
+    }
+    const operator = { ...ctx, turn: { reason: "OPERATOR", operatorMessage: { id: "nous_msg:op1", content: "Fix it", person: true }, replyTo: ["nous_msg:op1"] } } as never;
+    expect(await nous.execute("space_nous_outcome", { summary: "Fixed it" }, operator)).toMatchObject({ ok: false });
   });
 
   it("reads a pane written Room/Pane with no room as that pane in that room, and one pane in a list as that pane", async () => {
@@ -61,5 +83,26 @@ describe("token audit 21/11: first calls that used to be refused", () => {
     expect(await nous.execute("space_copilot_state", { pane: "Kate" }, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("room is required") });
     // An unknown room before the slash is left as written.
     expect((await nous.execute("space_copilot_state", { pane: "Nowhere/Kate" }, ctx)).ok).toBe(false);
+  });
+
+  it("7/12: a bare space_copilot_state names the copilot panes to call it with", async () => {
+    const state = vi.fn(async () => "state");
+    const out = await tools({ copilots: { state } } as never).execute("space_copilot_state", { copilot: "MAIL" }, ctx);
+    expect(out).toMatchObject({ ok: false, refused: true });
+    expect(out.result).toContain('Copilot panes: {room: "Work", pane: "Kate"} (DESIGN), {room: "Home", pane: "Kate"} (DESIGN).');
+    expect(state).not.toHaveBeenCalled();
+  });
+
+  it("7/12: space_copilot_state naming only a kind reads the one open pane of that kind; two of a kind still ask which", async () => {
+    const state = vi.fn(async () => "state");
+    const max = { ...kate, id: "pane:max000001", paneName: "Max", title: "Max", mode: "JOB_APPLY" } as unknown as Pane;
+    const nous = tools({ copilots: { state }, listPanes: async (roomId: string) => roomId === work.id ? [kate, max] : [kateHome] } as never);
+    for (const copilot of ["JOB", "job copilot"]) {
+      expect(await nous.execute("space_copilot_state", { copilot }, ctx), copilot).toMatchObject({ ok: true });
+      expect(state).toHaveBeenLastCalledWith(owner, expect.objectContaining({ id: max.id }), undefined);
+    }
+    state.mockClear();
+    expect(await nous.execute("space_copilot_state", { copilot: "DESIGN" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Copilot panes:") });
+    expect(state).not.toHaveBeenCalled();
   });
 });

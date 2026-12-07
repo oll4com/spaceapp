@@ -10,7 +10,7 @@ describe("cliChatTurnRuntimeIdsFromEnv", () => {
     const ids = cliChatTurnRuntimeIdsFromEnv({});
     for (const runtimeId of [
       "cli:claude", "cli:gemini", "cli:qwen", "cli:kimi", "cli:grok",
-      "cli:deepseek", "cli:cursor", "cli:copilot", "cli:autohand", "cli:hermes"
+      "cli:deepseek", "cli:cursor", "cli:copilot", "cli:hermes"
     ]) {
       expect(ids.has(runtimeId)).toBe(true);
     }

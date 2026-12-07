@@ -10,12 +10,22 @@ import { createGatewayFallback, FREE_POOLS } from "../gateway-fallback.js";
  */
 export type CardTranslate = (texts: string[], language: UiLanguage, traceId?: string) => Promise<string[] | null>;
 
+/** A batch translated except some texts (null in `texts`, same order): a card is thrown away whole, the step log keeps the rest. */
+export class PartialTranslation extends Error {
+  constructor(message: string, readonly texts: (string | null)[]) { super(message); }
+}
+
 const NAMES: Record<UiLanguage, string> = { en: "English", el: "Greek" };
 /** Technical bound: the translations kept in memory (about 2 MB); a text dropped from them is only asked again. */
 const CACHED = 5_000;
 
 // Free pools before Codex: stable 29-30/11, all 139 failed card translations were Gemini, groq and Codex out of room.
-const INCEPTION = { path: "/pools/inception/v1", model: "mercury-3" };
+// Stable 4-5/12: 159 more failed with every route spent, while Cloudflare's gpt-oss-120b (730/758) and Adaption's gemma-4-31b-it (1681/1773) answered over 7 days.
+// Cloudflare stops at 256 tokens unless told, and gpt-oss spends them reasoning: 5/12 every card longer than a line came back content null.
+const MORE_FREE_POOLS = [{ path: "/pools/cloudflare/v1", model: "@cf/openai/gpt-oss-120b", body: { max_tokens: 4000 } }, { path: "/pools/adaption/v1", model: "gemma-4-31b-it" },
+  { path: "/pools/inception/v1", model: "mercury-3" }];
+// Groq caps gpt-oss at 3072 tokens and it spent them reasoning (stable 7d to 6/12: 213/802 answers cut, half a JSON object); a translation needs little thought.
+const TRANSLATOR_POOLS = FREE_POOLS.map((route) => route.path === "/pools/groq/v1" ? { ...route, body: { reasoning_effort: "low" } } : route);
 /**
  * Operator 1/11 23:09 BKK «needs you να ειναι στην γλώσσα που εχω ορισει … και επεξηγηματικα»: agents, copilots and Space write cards in English,
  * so a card's text is translated once when it is raised through Space Gateway (the API's own key): the free pools first, then the cheapest Codex
@@ -38,7 +48,7 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
         + "Keep ids (pane:…, qm:207, mailrev:…, clipboard:…), URLs, e-mail addresses, file paths, commands, code, numbers, hashes, product and people's names, "
         + "and a mail's subject or a list's name in quotes exactly as they are. Translate labels such as \"Template:\" or \"Sender:\". "
         + "Keep line breaks, bullets and numbering. Answer with only a JSON object with the same keys.";
-      const { content } = await askGateway({ root, headers, pools: [...FREE_POOLS, INCEPTION, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
+      const { content } = await askGateway({ root, headers, pools: [...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
         body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] } });
       const text = typeof content === "string" ? content.replace(/^```(?:json)?\s*|\s*```$/g, "") : "";
       // A reply with words around its object is still that object.
@@ -66,10 +76,11 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
     const missing = Object.keys(asked).filter((key) => value(key) === null);
     if (missing.length) Object.assign(answer, await ask(Object.fromEntries(missing.map((key) => [key, asked[key]!]))));
     const still = missing.filter((key) => value(key) === null);
-    if (still.length) throw new Error(`The card translator left out texts ${still.join(", ")} of ${Object.keys(asked).length}, twice.`);
-    for (const [index, place] of places.entries()) cache.set(cacheKey(language, texts[place]!), value(String(index))!);
+    for (const [index, place] of places.entries()) if (value(String(index)) !== null) cache.set(cacheKey(language, texts[place]!), value(String(index))!);
     while (cache.size > CACHED) cache.delete(cache.keys().next().value!);
-    return texts.map((text, index) => !text.trim() ? text : places.includes(index) ? value(String(places.indexOf(index)))! : cache.get(cacheKey(language, text))!);
+    const out = texts.map((text, index) => !text.trim() ? text : places.includes(index) ? value(String(places.indexOf(index))) : cache.get(cacheKey(language, text))!);
+    if (still.length) throw new PartialTranslation(`The card translator left out texts ${still.join(", ")} of ${Object.keys(asked).length}, twice.`, out);
+    return out as string[];
   };
 }
 

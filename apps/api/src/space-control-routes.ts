@@ -70,7 +70,6 @@ export function sanitizeControlExecute(raw:unknown):unknown{
        if(cleanKey === "grok build" || cleanKey === "grok cli") cleanKey = "grok";
        if(cleanKey === "deepseek cli") cleanKey = "deepseek";
        if(cleanKey === "hermes agent" || cleanKey === "hermes cli") cleanKey = "hermes";
-       if(cleanKey === "autohand code" || cleanKey === "autohand cli") cleanKey = "autohand";
        if(cleanKey === "open code" || cleanKey === "opencode cli") cleanKey = "opencode";
        if(cleanKey === "codex cli") cleanKey = "codex";
        if(cleanKey === "cursor cli") cleanKey = "cursor";

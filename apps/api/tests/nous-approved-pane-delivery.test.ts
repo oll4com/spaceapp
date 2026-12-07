@@ -6,6 +6,7 @@ import { APPROVAL_REUSE_MS, approvedRerunOutcome, createApprovedPaneDelivery, cr
 import { createHeldDispatch, type HeldDelivery } from "../src/nous/held-dispatch.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { roomPromptFingerprint } from "../src/room-terminal-screen.js";
+import { sameDecisionAction } from "../src/nous/tool-guards.js";
 
 // Operator nous_msg:1d430271 (3/12 13:32 BKK): an approved text that does not reach its pane is a bug, and a failed delivery never makes
 // Nous ask the operator again. Eva/Paul (an idle OpenCode pane) got neither approved Warm answer: "Not answered: … prompt changed".
@@ -29,10 +30,12 @@ const openCode = (seconds: string, tokens: string, mcp: string) => [
   "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
 ].join("\n");
 
-function delivery(observed: { state: string; sessionId?: string | null; promptFingerprint?: string; text?: string }, started: string | null = "2026-12-03T06:21:34.000Z") {
+type Observed = { state: string; sessionId?: string | null; promptFingerprint?: string; text?: string };
+// `after`: the screen once the answer was typed (by default the question went).
+function delivery(observed: Observed, started: string | null = "2026-12-03T06:21:34.000Z", after: Observed = { state: "RUNNING", promptFingerprint: "0a0a0a0a0a0a0a0a" }) {
   const calls: string[] = [];
   const deps: ApprovedAnswerDeps = {
-    inspectPane: async () => ({ sessionId: "cli_session:y1sa8BDfA2IW", text: "screen", ...observed }) as never,
+    inspectPane: async () => ({ sessionId: "cli_session:y1sa8BDfA2IW", text: "screen", ...(calls.includes("answer") ? after : observed) }) as never,
     sessionStartedAt: async () => started,
     answerCli: vi.fn(async () => { calls.push("answer"); }),
     sendPrompt: vi.fn(async () => { calls.push("prompt"); return "Sent to Eva in Main."; }),
@@ -104,6 +107,38 @@ describe("an approved pane answer reaches its pane (Fix 1)", () => {
     await expect(deliverApprovedAnswer(restarted.deps, decision(), room, pane())).rejects.toThrow(/another CLI session.*the approved question went with that CLI session/);
     await expect(deliverApprovedAnswer(restarted.deps, decision(), room, pane(), true)).rejects.toThrow(/another CLI session/);
     expect(restarted.calls).toEqual([]);
+  });
+});
+
+// 5/12 Felix/Finn (decision 6fac7cc9): "Answered Finn's prompt in Felix." was written while the form stayed open, and nothing re-ran it.
+describe("an answer counts as delivered only when its question left the screen", () => {
+  it("fails (re-runnable) when the same question is still on screen after the keys", async () => {
+    const open = { state: "WAITING_FOR_INPUT", promptFingerprint: "dc49bcc13d35f039" };
+    const { deps } = delivery(open, undefined, open);
+    const failed = await deliverApprovedAnswer(deps, decision(), room, pane()).then(() => "", (error: Error) => error.message);
+    expect(failed).toMatch(/^Eva's question was still on screen after the approved answer was typed/);
+    expect(failed).not.toContain(SESSION_GONE);
+  });
+
+  it("re-runs an 'Answered' approval only while its question is on screen, and types nothing once it is gone", async () => {
+    const answered = decision({ outcome: "Answered Eva's prompt in Main." });
+    const fp = "dc49bcc13d35f039", want = { roomId: room.id, paneId: "pane:eva00001", text: "Approved: go all the way now." };
+    const now = Date.parse("2026-12-03T06:40:00.000Z");
+    expect(undeliveredPaneApproval({ ...want, fingerprint: fp }, [answered], now)?.id).toBe(answered.id);
+    expect(undeliveredPaneApproval({ ...want, fingerprint: "ffffffffffffffff" }, [answered], now)).toBeNull();
+    const gone = delivery({ state: "IDLE", promptFingerprint: "ffffffffffffffff" });
+    expect(await deliverApprovedAnswer(gone.deps, answered, room, pane(), true)).toMatch(/question is no longer on screen: the earlier answer took it; nothing typed again/);
+    expect(gone.calls).toEqual([]);
+    const still = delivery({ state: "WAITING_FOR_INPUT", promptFingerprint: fp });
+    expect(await deliverApprovedAnswer(still.deps, answered, room, pane(), true)).toBe("Answered Eva's prompt in Main.");
+    expect(still.calls).toEqual(["answer"]);
+  });
+
+  it("an approved '1' for one question of a pane is not the same action as '1' for its next question (R11-4)", () => {
+    const one = (fingerprint?: string) => ({ type: "PANE_TEXT" as const, mode: "ANSWER" as const, roomId: room.id, paneId: "pane:eva00001", text: "1", ...(fingerprint ? { fingerprint } : {}) });
+    expect(sameDecisionAction(one("a865bbf0a27540a3"), one("56b2c3570a65ce78"))).toBe(false);
+    expect(sameDecisionAction(one("a865bbf0a27540a3"), one("a865bbf0a27540a3"))).toBe(true);
+    expect(sameDecisionAction(one("a865bbf0a27540a3"), one())).toBe(true);
   });
 });
 

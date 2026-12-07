@@ -19,10 +19,25 @@ export interface HealthCollectorOptions {
   read?: (path: string) => Promise<string>;
   filesystem?: (
     path: string,
-  ) => Promise<{ blocks: number; bavail: number; bsize: number }>;
+  ) => Promise<{ blocks: number; bfree: number; bavail: number; bsize: number }>;
   now?: () => number;
 }
 type Counter = { at: number; values: number[] };
+/** Space's data (worktrees, artifacts, backups) lives here; on vm208 it is a bind mount of a second disk. */
+const SPACE_DATA_ROOT = `${SPACE_INSTALL_ROOT}/var`;
+/**
+ * The device (maj:min) holding `path` and the name to show for it: the device's own mount (root "/") when one is
+ * mounted, so a bind mount of a second disk shows as that disk. Null without a readable mountinfo.
+ */
+export function diskMountOf(mountinfo: string | null, path: string): { device: string; mountPoint: string } | null {
+  const mounts = (mountinfo ?? "").split("\n").map((line) => line.split(" ")).filter((fields) => fields.length > 4)
+    .map((fields) => ({ device: fields[2]!, root: fields[3]!, mountPoint: fields[4]! }));
+  const holder = mounts.filter((mount) => path === mount.mountPoint || path.startsWith(mount.mountPoint === "/" ? "/" : `${mount.mountPoint}/`))
+    .sort((a, b) => b.mountPoint.length - a.mountPoint.length)[0];
+  if (!holder) return null;
+  const own = mounts.find((mount) => mount.device === holder.device && mount.root === "/");
+  return { device: holder.device, mountPoint: own?.mountPoint ?? holder.mountPoint };
+}
 export function counterRates(
   previous: Counter | undefined,
   next: Counter,
@@ -140,6 +155,7 @@ export class SystemHealthCollector {
       ipv6RoutesRaw,
       rootFs,
       appFs,
+      mountinfo,
     ] = await Promise.all([
       this.read("/proc/stat").catch(() => null),
       this.read("/proc/meminfo").catch(() => null),
@@ -148,7 +164,8 @@ export class SystemHealthCollector {
       this.read("/proc/net/route").catch(() => null),
       this.read("/proc/net/ipv6_route").catch(() => null),
       this.filesystem("/").catch(() => null),
-      this.filesystem(SPACE_INSTALL_ROOT).catch(() => null),
+      this.filesystem(SPACE_DATA_ROOT).catch(() => null),
+      this.read("/proc/self/mountinfo").catch(() => null),
     ] as const);
     const metrics: SystemHealthMetric[] = [];
     const add = (
@@ -235,18 +252,23 @@ export class SystemHealthCollector {
       "Swap allocation",
       memory?.swap.totalBytes ?? null,
     );
+    const rootMount = diskMountOf(mountinfo, "/");
+    const appMount = diskMountOf(mountinfo, SPACE_DATA_ROOT);
+    // One row per device: where Space's data sits on the root disk, a second row would repeat it.
+    const sameDevice = rootMount && appMount && rootMount.device === appMount.device;
     for (const [id, label, path, fs] of [
       ["root", "Root disk", "/", rootFs],
-      ["app", "Space disk", SPACE_INSTALL_ROOT, appFs],
+      ...(sameDevice ? [] : [["app", "Space disk", appMount?.mountPoint ?? SPACE_DATA_ROOT, appFs] as const]),
     ] as const) {
-      const total = fs ? fs.blocks * fs.bsize : null;
       const free = fs ? fs.bavail * fs.bsize : null;
+      const used = fs ? (fs.blocks - fs.bfree) * fs.bsize : null;
       add(
         `disk-${id}`,
         label,
         "disk",
         "PERCENT",
-        total && free !== null ? ((total - free) / total) * 100 : null,
+        // df's Use%: blocks reserved for root count neither as used nor as free.
+        used !== null && free !== null && used + free > 0 ? (used / (used + free)) * 100 : null,
         path,
         100,
       );
@@ -257,7 +279,8 @@ export class SystemHealthCollector {
         "BYTES",
         free,
         path,
-        total,
+        // Usable space (df Used + Avail), so total - free is df's Used and matches the percent.
+        used !== null && free !== null ? used + free : null,
       );
     }
     const seen = new Set<string>();

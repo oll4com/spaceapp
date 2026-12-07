@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { hibernatedReason, PANE_HIBERNATED_REASON, paneHibernateMinutes, type Pane, type PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
-import type { DashboardActivityDetail } from "./agents-dashboard.js";
+import { BACKGROUND_SHELL_REASON, type DashboardActivityDetail } from "./agents-dashboard.js";
 import { spaceTypedTexts } from "./cli-prompt-submit.js";
 
 // Every minute: Sleep after N minutes holds to the minute, and an API restart (every queue deploy) never postpones the first sweep for long.
@@ -24,6 +24,8 @@ export async function hibernatablePanes(deps: {
   readDetails: (roomId: string) => Promise<Record<string, DashboardActivityDetail>>;
   /** Session ids among these whose CLI runs a background job; unknown (no /proc view, e.g. dev's private PID namespace) counts as none. */
   backgroundJobs: (sessions: PaneCliSession[]) => Promise<Set<string>>;
+  /** True while a web client has the session's terminal attached (the pane is open in front of someone). */
+  attached?: (sessionId: string) => boolean;
   /** True while the pane has a needs-you request waiting on the operator (Needs you). */
   waitsOnOperator: (ownerUserId: string, paneId: string) => Promise<boolean>;
   now?: number;
@@ -41,13 +43,15 @@ export async function hibernatablePanes(deps: {
     const details = await deps.readDetails(room.id);
     for (const pane of panes) {
       const detail = details[pane.id];
-      if ((detail?.status !== "idle" && detail?.status !== "done") || !detail.since || now - Date.parse(detail.since) < minutes * 60_000) continue;
+      if ((detail?.status !== "idle" && detail?.status !== "done") || detail.reason === BACKGROUND_SHELL_REASON || !detail.since || now - Date.parse(detail.since) < minutes * 60_000) continue;
       const session = await deps.store.getActivePaneCliSession(pane.id);
       if (session?.purpose !== "NORMAL" || session.status !== "RUNNING" || session.sessionId !== detail.sessionId) continue;
       // 13/11 Felix/Max: a pane slept 27 s after the scheduler typed its task (reopened 24 s before), on the idle start the dashboard still had from
       // before. A session started, or given a prompt by Space (scheduler, Nous, Space Control), is idle at most since then.
       const lastTyped = spaceTypedTexts(session.sessionId, now).at(-1)?.at ?? 0;
       if (now - Math.max(Date.parse(session.startedAt), lastTyped) < minutes * 60_000) continue;
+      // 5/12 (operator option 1): wake on view woke an open pane 2 s after it slept, every idle 30 min (30-50% of sleeps, up to 23 a day per pane).
+      if (deps.attached?.(session.sessionId)) continue;
       // 15/11 Cleo/Andy: a pane that asked the operator for a sign-in reads native "idle"; asleep, it showed "Not running" and was restarted.
       if (!await deps.waitsOnOperator(ownerUserId, pane.id)) candidates.push({ pane, session, ownerUserId, since: detail.since });
     }

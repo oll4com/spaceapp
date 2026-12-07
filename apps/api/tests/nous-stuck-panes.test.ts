@@ -6,6 +6,8 @@ import { createStandingOrders, type StandingOrdersDeps } from "../src/nous/stand
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
 import { createNousTools } from "../src/nous/tools.js";
+import { claudeDashboardActivity } from "../src/agents-dashboard.js";
+import { roomComposerNotReady } from "../src/room-terminal-screen.js";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-11-01T18:50:00.000Z");
@@ -62,6 +64,20 @@ describe("R35-1: a CLI pane frozen on a spinner, or never taking a queued text, 
     expect(stuck.observe(sample(hung, { working: true }), T0 + 29 * MIN)).toBeNull();
     expect(stuck.observe(sample(hung, { working: true }), T0 + 30 * MIN)?.line).toContain("unchanged 30 min (since 18:50 UTC), read as working with nothing moving →");
     expect(stuck.observe(sample(hung, { working: true, waiting: true }), T0 + 31 * MIN)).toBeNull();
+  });
+
+  it("never names a Claude pane idle at a bare prompt with a background shell listed (5/12 Bruno/Finn, Alex/Andy)", () => {
+    const shellIdle = ["● Done: deployed to dev.", rule, "❯ Sautéed for 40s · done 8:12 PM · 1 shell still running", rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 1 shell still running"].join("\n");
+    expect(roomComposerNotReady(shellIdle)).toBeNull();
+    const native = claudeDashboardActivity({ busy: false, status: "shell", tasks: [{ status: "COMPLETED", timing: { startedAt: null, completedAt: "2026-11-01T18:50:00.000Z" } }] });
+    expect(native.status).toBe("done");
+    const stuck = createStuckPanes();
+    stuck.observe(sample(shellIdle, { working: native.status === "working" }), T0);
+    expect(stuck.observe(sample(shellIdle, { working: native.status === "working" }), T0 + 60 * MIN)).toBeNull();
+    // A frozen spinner over the same status line stays STUCK.
+    const frozenShell = frozen.replace("  ⏵⏵ bypass permissions on (shift+tab to cycle)", "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 1 shell still running");
+    stuck.observe(sample(frozenShell), T0);
+    expect(stuck.observe(sample(frozenShell), T0 + 30 * MIN)?.line).toContain("a spinner that does not move");
   });
 
   it("counts only a restart, stop or close of the pane as acting on a stuck item; a text sent to it waits like the ones before", () => {

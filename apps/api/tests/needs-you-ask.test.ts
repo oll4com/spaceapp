@@ -14,6 +14,20 @@ describe("Mail Copilot's needs-you questions", () => {
     return raise.mock.calls.map(([value]) => value.payload.ask).find(Boolean);
   };
 
+  it("files the same subject from the same sender on one day under one Updates key, another subject, sender or day under its own (operator 4/12: Workable x6)", async () => {
+    const raise = vi.fn(async (value: { dedupeKey: string }) => value as never);
+    const mail = (id: string, from: string, subject: string, createdAt = "2026-12-04T05:00:00.000Z") => notifyMailCopilotEvent({ ...event("MAIL_RECEIVED", { from: { name: "Workable", address: from }, subject }),
+      id, messageId: id, createdAt } as MailCopilotEvent, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, resolve: vi.fn(async () => 0) } });
+    await mail("m1", "noreply@candidates.workablemail.com", "Thank you for applying");
+    await mail("m2", "NoReply@candidates.workablemail.com", "Thank  you for applying", "2026-12-04T19:00:00.000Z");
+    await mail("m3", "noreply@candidates.workablemail.com", "Your interview");
+    await mail("m4", "jobs@elastic.co", "Thank you for applying");
+    await mail("m5", "noreply@candidates.workablemail.com", "Thank you for applying", "2026-12-05T05:00:00.000Z");
+    const keys = raise.mock.calls.map(([value]) => value.dedupeKey);
+    expect(keys[0]).toBe(keys[1]);
+    expect(new Set(keys).size).toBe(4);
+  });
+
   it("asks the copilot's question, its review and rule decisions, and what to do with a mail only the operator handles", async () => {
     expect(await askOf(event("QUESTION", { questionId: "mailq:1", options: ["Yes", "No"] }, "Reply to Anna today?")))
       .toEqual({ question: "Reply to Anna today?", options: ["Yes", "No"], answer: { kind: "COPILOT_QUESTION", copilot: "MAIL", questionId: "mailq:1" } });

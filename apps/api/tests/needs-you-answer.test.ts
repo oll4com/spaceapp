@@ -204,6 +204,29 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.answer(code, { text: "481516" })).statusCode).toBe(409);
   });
 
+  it("R27-3 (AWS MFA card 270d9406, 29/11): a bare code typed on a card that asks for a code without code: true is a code too, kept nowhere", async () => {
+    const f = await fixture();
+    const ask: NeedsYouAsk = { question: "The AWS sign-in page asks for the MFA code from your authenticator app. Open the page and type it?",
+      options: ["Το έκανα", "Not now"], recommended: "Το έκανα", answer: { kind: "PANE" } };
+    const id = await f.raise(ask, "NEEDS_HANDS", "NOUS");
+    expect((await f.answer(id, { option: "Το έκανα", text: "136 623" })).json()).toMatchObject({ routed: "PANE", display: "Typed into Andy; the code is kept nowhere." });
+    const record = await f.notifications.get(owner, id);
+    expect(record).toMatchObject({ status: "ACKED", payload: { answer: { text: "(a one-time code, typed into the pane; not kept)" } } });
+    for (const code of ["731905", "136 623"]) expect(JSON.stringify([record, f.deps.send.mock.calls, f.deps.ledger.mock.calls, f.deps.inbox.mock.calls])).not.toContain(code);
+    // A card with no pane to type into refuses the code and keeps nothing; words with no code still reach Nous.
+    const paneless = (await f.notifications.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION",
+      title: "AWS MFA", body: "Type the MFA code in the page.", link: {}, dedupeKey: "test:aws-mfa", telegram: null, payload: { ask: { ...ask, answer: { kind: "NOUS" } } } })).id;
+    const refused = await f.answer(paneless, { text: "731905" });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain("type it in the page itself");
+    expect(JSON.stringify([await f.notifications.get(owner, paneless), f.deps.send.mock.calls])).not.toContain("731905");
+    expect((await f.answer(paneless, { option: "Not now" })).json()).toMatchObject({ routed: "NOUS" });
+    // Digits on a card that asks for no code stay its answer.
+    const amount = await f.raise({ question: "Which amount do we claim?", options: ["11000", "20500"], answer: { kind: "PANE" } });
+    expect((await f.answer(amount, { text: "15000" })).json()).toMatchObject({ routed: "PANE" });
+    expect(f.deps.sendToPane).toHaveBeenLastCalledWith(owner, room, pane, expect.stringContaining("15000"));
+  });
+
   it("R27-3: a one-time code goes into the pane's prompt and is kept nowhere: not the record, the ledger, Nous or an inbox line", async () => {
     const f = await fixture();
     const ask: NeedsYouAsk = { question: "The 6-digit Upwork code from your SMS", code: true, answer: { kind: "PANE" } };

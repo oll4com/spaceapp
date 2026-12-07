@@ -18,9 +18,9 @@ describe("a hands card's live state", () => {
     expect(askLive({ ...open, handoff: { status: "EXPIRED", expiresAt: "2026-11-27T04:09:19.057Z", expiredAt: "2026-11-27T04:09:26.711Z" } }, now)).toMatchObject({ state: "EXPIRED", at: "2026-11-27T04:09:26.711Z" });
     expect(askLive({ ...open, handoff: handoff("COMPLETED", "2026-11-27T04:09:19.057Z") }, now).state).toBe("READY");
     expect(askLive({ ...open, pageOpen: false, handoff: handoff("EXPIRED", "2026-11-27T04:09:19.057Z") }, now).state).toBe("PAGE_GONE");
-    expect(askLive({ ...open, pageOpen: false, report: { at: "2026-11-27T04:30:00.000Z", summary: "Signed in with the saved login (nous_msg:abc12345)" } }, now))
+    expect(askLive({ ...open, pageOpen: false, report: { at: "2026-11-27T04:30:00.000Z", status: "PROGRESS", summary: "Signed in with the saved login (nous_msg:abc12345)" } }, now))
       .toEqual({ state: "MOVED_ON", line: "Signed in with the saved login", at: "2026-11-27T04:30:00.000Z" });
-    expect(askLive({ ...open, paneOpen: false, report: { at: "2026-11-27T04:30:00.000Z", summary: "x" } }, now).state).toBe("PANE_CLOSED");
+    expect(askLive({ ...open, paneOpen: false, report: { at: "2026-11-27T04:30:00.000Z", status: "DONE", summary: "x" } }, now).state).toBe("PANE_CLOSED");
   });
 
   // The card of 27/11: Jack (a CLI) asked at 03:39 for a sign-in in the room's browser pane, whose handoff ran out at 04:09.
@@ -45,11 +45,28 @@ describe("a hands card's live state", () => {
   });
 
   it("follows the agent's later work on the same plan, never a wait, an earlier report or another plan's", async () => {
-    expect((await live({ reports: [report({})] })).state).toBe("MOVED_ON");
+    // nous_msg:2b5890bf: later work closes the wait only once its page is gone; while the page is open it stays the handoff's state.
+    expect((await live({ reports: [report({})] })).state).toBe("EXPIRED");
+    expect((await live({ reports: [report({})], page: false })).state).toBe("MOVED_ON");
     expect((await live({ reports: [report({ planId: "clipboard:plan-a", status: "DONE" })] })).state).toBe("MOVED_ON");
     for (const other of [report({ status: "WAITING" }), report({ status: "HEARTBEAT" }), report({ at: "2026-11-27T03:39:20.000Z" }), report({ planId: "clipboard:plan-b" }), report({ paneId: "pane:max" })]) {
       expect((await live({ reports: [other] })).state).toBe("EXPIRED");
     }
+  });
+
+  // nous_msg:2b5890bf (5/12 20:24 BKK): Leo's SaaSHub hCaptcha card lost Go to "It no longer needs me" on his PROGRESS report a minute later.
+  it("keeps a CAPTCHA card READY with Go while its page waits, the later PROGRESS report only as info", async () => {
+    const saashub = { ...card, id: "notification:75a33b15187f4eefaa107d93", source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", paneId: "pane:browser",
+      title: "SaaSHub: hCaptcha image puzzle on the Register page (www.saashub.com/register), solve it and click Register.", createdAt: "2026-12-05T13:24:54.986Z",
+      link: { roomId: "room:df", paneId: "pane:browser", target: "tab:F4BD6325ED88157D2967069E08A32BB5" },
+      payload: { ask: { question: "Solve the check on saashub.com", options: ["Go now"], recommended: "Go now", answer: { kind: "PANE" } } } } as unknown as SpaceNotification;
+    const progress = report({ paneId: "pane:browser", at: "2026-12-05T13:25:02.046Z", summary: "Directory programme: SaaSHub sign-up waits on one hCaptcha, 0 listings live yet" });
+    const read = createAskLive({ notifications: { get: async () => saashub }, paneOpen: async () => true, now: () => Date.parse("2026-12-05T13:26:00.000Z"),
+      places: () => async () => ({ page: true, place: { roomId: "room:df", paneId: "pane:browser", target: saashub.link.target! }, url: null }),
+      handoffs: async () => [{ paneId: "pane:browser", status: "REQUESTED", expiresAt: "2026-12-05T13:39:54.986Z", expiredAt: null } as BrowserHandoffRequest],
+      reports: async () => [progress] });
+    expect((await read("user:operator", [saashub.id])).get(saashub.id)).toEqual({ state: "READY", line: "The page is open and waits for you.", until: "2026-12-05T13:39:54.986Z",
+      report: "Directory programme: SaaSHub sign-up waits on one hCaptcha, 0 listings live yet" });
   });
 
   it("gives no state to a card that is not an open hands card, and none when a fact cannot be read", async () => {

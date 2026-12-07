@@ -39,3 +39,17 @@ it("keeps a 500's cause for the in-process caller only, first line and redacted 
     expect(internalErrorText("GET", "/missing", await app.inject({ url: "/missing" }))).toBeNull();
   } finally { await app.close(); }
 });
+
+it("leaves a client that closed during the answer out of Sentry, but not the same error while the client waits (SPACEAPP-API-25)", async () => {
+  const app = Fastify();
+  registerApiErrorHandler(app);
+  const prematureClose = () => Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
+  app.get("/left", async (request) => { request.raw.destroy(); throw prematureClose(); });
+  app.get("/waiting", async () => { throw prematureClose(); });
+  try {
+    await app.inject({ url: "/left" }).catch(() => undefined);
+    expect(captureSentryException).not.toHaveBeenCalled();
+    expect((await app.inject({ url: "/waiting" })).statusCode).toBe(500);
+    expect(captureSentryException).toHaveBeenCalledTimes(1);
+  } finally { await app.close(); }
+});

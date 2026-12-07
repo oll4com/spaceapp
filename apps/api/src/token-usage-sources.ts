@@ -52,8 +52,6 @@ export interface TokenUsageSourceOptions {
   readGrokHistory: () => Promise<unknown | null>;
   /** The helper's GitHub Copilot CLI sessions of the last 35 days, or null (CTX-001). */
   readCopilotHistory: () => Promise<unknown | null>;
-  /** The helper's Autohand sessions of the last 35 days, or null (CTX-001). */
-  readAutohandHistory: () => Promise<unknown | null>;
   /** The helper's Kimi native subscription calls of the last 35 days, or null (CTX-001). */
   readKimiHistory: () => Promise<unknown | null>;
   claudeSessionOwner: (claudeSessionId: string, at: string) => Promise<ClaudeSessionOwner | null>;
@@ -226,7 +224,7 @@ type CliSession = z.infer<typeof cliSessions>[number];
  * CLI panes on their own keys, off Space Gateway, from the helper's per-session counters: one DIRECT event per session (and
  * model), upserted as it grows. Source `session` keeps it out of the per-turn dedupe (no migration).
  */
-async function upsertCliSessions(options: TokenUsageSourceOptions, runtime: "deepseek" | "qwen" | "grok" | "copilot" | "autohand" | "kimi", sessions: CliSession[],
+async function upsertCliSessions(options: TokenUsageSourceOptions, runtime: "deepseek" | "qwen" | "grok" | "copilot" | "kimi", sessions: CliSession[],
   key: (session: CliSession) => string, providerId: (provider: string) => string): Promise<number> {
   const updatedAt = options.now().toISOString();
   const events: SystemAnalyticsModelEventRecord[] = sessions.map((session) => ({
@@ -275,14 +273,6 @@ export async function ingestCopilotSessions(options: TokenUsageSourceOptions): P
     (session) => `${session.sessionId}:${session.model}`, (provider) => provider);
 }
 
-/** Autohand sessions on its own OpenRouter key, one event per session, from the session's own total. */
-export async function ingestAutohandSessions(options: TokenUsageSourceOptions): Promise<number> {
-  const raw = await options.readAutohandHistory();
-  if (raw === null) return 0;
-  return upsertCliSessions(options, "autohand", z.object({ schema: z.literal(2), autohandSessions: cliSessions }).parse(raw).autohandSessions,
-    (session) => session.sessionId, (provider) => provider);
-}
-
 /** Kimi native subscription calls, summed per session and model across the main agent and subagents. */
 export async function ingestKimiSessions(options: TokenUsageSourceOptions): Promise<number> {
   const raw = await options.readKimiHistory();
@@ -296,7 +286,7 @@ export function tokenUsageSourcesFor(gateway: () => GatewayRepository, claudeHel
   return {
     gateway, gatewayAccounts: () => gateway().listAccounts(),
     // The helper needs sudo: stable only (instance job token-usage-claude), never under tests.
-    ...(claudeHelper && process.env.VITEST !== "true" ? {} : { readClaude: async () => null, readCodexHistory: async () => null, readDeepseekHistory: async () => null, readQwenHistory: async () => null, readGrokHistory: async () => null, readCopilotHistory: async () => null, readAutohandHistory: async () => null, readKimiHistory: async () => null })
+    ...(claudeHelper && process.env.VITEST !== "true" ? {} : { readClaude: async () => null, readCodexHistory: async () => null, readDeepseekHistory: async () => null, readQwenHistory: async () => null, readGrokHistory: async () => null, readCopilotHistory: async () => null, readKimiHistory: async () => null })
   };
 }
 
@@ -324,10 +314,6 @@ export function readGrokHistory(): Promise<unknown | null> {
 
 export function readCopilotHistory(): Promise<unknown | null> {
   return runHelper(["--copilot-history"]);
-}
-
-export function readAutohandHistory(): Promise<unknown | null> {
-  return runHelper(["--autohand-history"]);
 }
 
 export function readKimiHistory(): Promise<unknown | null> {

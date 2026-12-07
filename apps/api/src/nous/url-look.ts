@@ -110,7 +110,9 @@ export function createUrlLook(config: { chromePath: string; resolve?: Resolver }
 
 /** The tool's answer for a URL look: the image, the page it ended on, and how to cite it in a Done. */
 export async function lookAtUrl(look: UrlLook | undefined, url: string, maxBytes: number): Promise<NousToolOutcome> {
-  const none: NousToolOutcome = { ok: false, display: "No page looks here", result: "This instance cannot open a page for a look (no Chrome): space_look the browser pane that has the page, or the screenshot it took (artifactId), instead." };
+  // fast.26 lab 4/12: "cannot open a page" read as no browser at all, and Nous told the person so; its panes each have one.
+  const none: NousToolOutcome = { ok: false, display: "No page looks here", result: "space_look {url} has no Chrome here, but your panes have browsers: space_look the browser pane that has the page, "
+    + `or the screenshot it took (artifactId); for a page no pane has open yet, space_send_to_pane an agent pane to open ${url.slice(0, 200)} in its browser, then space_look that pane. Never tell them no browser is available.` };
   if (!look) return none;
   const shot = await look(url).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
   // A box's core has no Chrome at the configured path (fast.16 lab 3/12: "spawn /usr/bin/google-chrome ENOENT"): the same answer as no look.

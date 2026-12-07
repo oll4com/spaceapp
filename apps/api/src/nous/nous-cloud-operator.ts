@@ -76,8 +76,16 @@ export const NOUS_CLOUD_BROWSER = "This box has a web browser. Web work on a pag
   + "a page that read refuses (a bot or security check, HTTP 403) goes to a pane like other web work: never tell them a site cannot be opened before a pane tried. "
   // Operator 2/12 (nous_msg:b3d458f1, «δείξε μου το»): the answer named the product with no photo, and a handoff asked only to show a page closed unseen.
   + "When they asked to see something a pane found (a product, a result, a page), space_look that pane, or the screenshot artifact the pane named, with show true: "
-  + "the picture goes into your answer with what it is (name, price, link). To show them the live page, space_focus_pane on it once the pane says it is open; "
-  + "a handoff is only for a page that needs the person.";
+  + "the picture goes into your answer with what it is (name, price, link). "
+  // Live box 4/12 (nous_msg:079c3d91): a card only to see a page needs no hands, so space_focus_pane refused it (hands-only gate) and no Go ever came.
+  + "When they asked to see it live or with Teleport, also space_focus_pane on that pane once it says the page is open, with the page as target and "
+  + "checked naming their ask (\"operator order nous_msg:<id of their message>\"): without that order a card only to see a page is refused. "
+  // fast.22 lab 4/12: «δεν υπάρχει captcha ή σύνδεση» in the reason read as a bot-check card and was held.
+  + "Its reason says only what the page shows (name, price) and that Go opens it live; never name a CAPTCHA, sign-in or handoff there. "
+  + "A handoff is only for a page that needs the person. "
+  // Live box 4/12 (nous_msg:26ca27e6, «Άνοιξέ μου το example.invalid και φέρε μου το να το δω»): a screenshot only; they want to watch the agent live.
+  + "When they ask to open or see a page, space_look it once the pane has it open: the app then asks them under your answer whether to open its live "
+  + "preview (they watch the agent and can take control full screen), so never tell them only a picture can be shown.";
 /** Sent once when every permitted route refuses the operator turn. */
 export const NOUS_CLOUD_NO_MODEL: Record<"en" | "el" | "th", string> = {
   en: "Every model is busy right now; Nous tries again in a minute.",

@@ -43,7 +43,7 @@ Work in any pane yourself, or give Nous a goal and let it run the panes. Every C
 
 <table>
   <tr>
-    <td width="33%" valign="top"><h3>🤖 16 AI coding CLIs</h3>Run up to 16 AI coding assistants, terminals and tools per room. Rooms stay warm, so their sessions keep running when you switch.</td>
+    <td width="33%" valign="top"><h3>🤖 15 AI coding CLIs</h3>Run up to 16 AI coding assistants, terminals and tools per room. Rooms stay warm, so their sessions keep running when you switch.</td>
     <td width="33%" valign="top"><h3>🧠 Nous</h3>Reads every pane's progress, sends the next steps, works on your <code>/goal</code> and asks you only about releases, deletes, third parties and direction. Off until you turn on <b>Work on my behalf</b>.</td>
     <td width="33%" valign="top"><h3>🧭 6 copilots</h3>Mail, Job, Marketing, Freelance, Security and Monitoring: the work around the code, with as much autonomy as you choose.</td>
   </tr>
@@ -134,7 +134,7 @@ Every command and option: [Operations guide](https://github.com/oll4com/spaceapp
 | :--- | :--- |
 | **OpenCode** | The first CLI in setup; its provider catalog decides models and sign-in |
 | **OpenAI Codex / Claude Code / Gemini CLI / Kimi Code / Grok Build** | Your provider account |
-| **Qwen Code / DeepSeek CLI / Cursor / Copilot / Autohand / Hermes / Oh My Pi / Qoder / Muse / Droid** | Provider-dependent: an account login or API credentials |
+| **Qwen Code / DeepSeek CLI / Cursor / Copilot / Hermes / Oh My Pi / Qoder / Muse / Droid** | Provider-dependent: an account login or API credentials |
 
 Installed versions and your credentials decide what can run; see the [compatibility evidence and limitations](docs/quality/runtime-compatibility.md) and [CLI providers](https://github.com/oll4com/spaceapp/blob/main/docs/cli-providers.md).
 
@@ -176,6 +176,7 @@ SpaceApp is hosted by Open Source Europe on Open Collective. Your support pays f
   <img src="https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows%2011-Docker-ffe900.svg?labelColor=0a0e13" alt="Linux, macOS and Windows 11 with Docker">
   <a href="https://discord.gg/dUszP7HpmS"><img src="https://img.shields.io/badge/Discord-join-ffe900.svg?logo=discord&logoColor=white&labelColor=0a0e13" alt="Discord community"></a>
   <a href="https://sentry.io/?utm_source=spaceapp&utm_medium=readme"><img src="https://img.shields.io/badge/Error%20monitoring-Sentry-ffe900.svg?logo=sentry&logoColor=white&labelColor=0a0e13" alt="Error monitoring by Sentry"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/oll4com/spaceapp"><img src="https://api.scorecard.dev/projects/github.com/oll4com/spaceapp/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
 ## 📄 License

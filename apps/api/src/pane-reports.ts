@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_START_NOW, needsYouTargetSchema, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_START_NOW, needsYouTargetSchema, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
 import { redactMemoryText, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { NewPaneReport, PaneReport, PaneReportStatus, PaneReportsRepository } from "@space/db";
 import type { NotificationService } from "./notifications/service.js";
@@ -15,6 +15,8 @@ import { waitsOnOperatorClaim } from "./nous/pane-watch.js";
  */
 /** The one line on the pane board and the world's pane line; what does not fit goes in `report` (whole). */
 export const PANE_REPORT_SUMMARY_MAX = 300;
+/** The summary's mark of a done report whose numbers its source contradicts: never routine for Nous. */
+export const WRONG_REPORT = "WRONG_REPORT:";
 // No hourly count of agent reports and no cap on next, needs or the report body since operator 31/10 «Βγάλε όλα τα όρια» (until then 30 an hour, 300, 500, 8,000).
 export const PANE_PROGRESS_STATUSES = ["started", "progress", "blocked", "needs-decision", "needs-you", "waiting", "done", "failed"] as const;
 /** The one open needs-you notification of a pane (source AGENT), resolved by the pane's next report or its close. */
@@ -69,6 +71,8 @@ export const paneProgressSchema = z.object({
   /** needs-you: the answers the operator picks from (Needs you as questions, plan clipboard:5AQvaoSR-IZa), the recommended one among them. */
   options: z.array(z.string().trim().min(1).max(80)).min(1).max(6).optional(),
   recommended: z.string().trim().min(1).max(80).optional(),
+  /** needs-you: when the ask runs out (ISO with offset); under 12 h the card reads URGENT (operator 7/12). */
+  deadline: z.string().datetime({ offset: true }).optional(),
   /** needs-you: what Go to pane opens (the mail thread, the page). */
   target: needsYouTargetSchema.optional(),
   report: z.string().trim().min(1).optional(),
@@ -91,6 +95,13 @@ const RETENTION_MS = 14 * 86_400_000;
 export const PANE_HEARTBEAT_MS = 10 * 60_000;
 /** A blocked report's --needs that only the operator's hands do: a link to open or approve, a sign-in, a one-time code, a CAPTCHA. */
 const HANDS_NEEDS = /https?:\/\/\S+|\bsign[- ]?in\b|\blog[- ]?in\b|\b2fa\b|\bmfa\b|\botp\b|captcha|passkey|authenticator|σύνδεσ|συνδεθ/i;
+// shortcut: words, not meaning; hands work a site does (verify, upload, press…). A question ("?") is typed on the card, never refused here.
+const ON_A_PAGE = /\b(?:verif\w*|upload\w*|submit\w*|dashboard|account|portal|settings|click|press|tick|button|page|site|payouts?)\b|(?<!\p{L})(?:ανέβασ|πάτα|σελίδ|λογαριασμ|επαλήθευσ|κουμπ)/iu;
+// Work done away from any page (his phone, an SMS, in person, by post) has no page to open.
+const OFF_SPACE_WORK = /\b(?:phone|sms|sim|mobile|in person|on paper|post office|by post)\b|(?<!\p{L})(?:τηλέφων|κινητ|αυτοπροσώπως|ταχυδρομ)/iu;
+export const PAGELESS_HANDS_RULE = "A needs-you for the operator's hands goes with its page: open it in this pane's browser, fill every field you can (Vault, Space Memory, mail), "
+  + "leave only what only they can do, and report again with --target url:https://… or tab:<id> and, in --needs, the one field left for them and where it is on the page; "
+  + "a question names its answers with --options; work on their phone or in person says so (phone, SMS, in person).";
 /** A pane whose run failed this long ago and stays so reports BLOCKED once. */
 export const PANE_RUN_FAILED_MINUTES = 30;
 /** A working pane with no report for this long is flagged in Nous's world. */
@@ -106,6 +117,17 @@ export const endAlreadyReported = (reports: readonly PaneReport[], at: number): 
   // DEV3D-009: the report's own turn end plus this one at most; a third turn end means new work since, unreported.
   const turnEnds = reports.slice(0, Math.max(index, 0)).filter((report) => report.status === "TURN_END").length;
   return Boolean(own && (own.status === "DONE" || own.status === "FAILED") && turnEnds <= 1 && at - Date.parse(own.at) < PANE_END_REPORTED_MS);
+};
+/**
+ * Operator nous_msg:9e8947ef (4/12 14:17 BKK: Cody's needs-decision report named the CV v9 artifacts, Nous's card showed none): the artifact ids
+ * a pane's newest asking report (needs-decision, needs-you, question, blocked) and the turn-end texts after it name; none once a done or failed one follows.
+ */
+export const askedReportFiles = (reports: readonly PaneReport[]): string[] => {
+  const index = reports.findIndex((report) => ["NEEDS_DECISION", "NEEDS_YOU", "QUESTION", "BLOCKED", "DONE", "FAILED"].includes(report.status));
+  const asked = reports[index];
+  if (!asked || asked.status === "DONE" || asked.status === "FAILED") return [];
+  const texts = [asked, ...reports.slice(0, index).filter((report) => report.status === "TURN_END")].flatMap((report) => [report.summary, report.needs ?? "", report.body ?? ""]);
+  return artifactIdsIn(texts.join("\n"));
 };
 const PRUNE_EVERY_MS = 3_600_000;
 const SCREEN_TAIL_LINES = 60;
@@ -125,8 +147,12 @@ export interface PaneReportsDeps {
   openCard?(owner: string, dedupeKey: string): Promise<SpaceNotification | null>;
   /** A sign-in card's Google account against the tab it opens (site-signin-account.ts): why no card forms, or null. */
   signinCard?(input: NotificationRaiseInput): Promise<string | null>;
+  /** Whether a needs-you's words ask the operator anything (`asksOperator`, nous/hands-only.ts); unwired, every needs-you is a card. */
+  asksOperator?(text: string): boolean;
   /** A `done` from a pane whose authenticator swap no sign-in proved yet (otpSwapDoneHold): why it is refused, else null. */
   doneHold?(owner: string, paneId: string): Promise<string | null>;
+  /** A done report's numbers against their real source (Mail Copilot: the live Gmail INBOX): the WRONG_REPORT line with both, else null (nous_msg:66a235d1). */
+  wrongReport?(owner: string, pane: Pane, text: string): Promise<string | null>;
   /** The pane's copilot questions that no longer wait, so its card update drops them (step 4 of plan clipboard:7L5KyWp3kQsP). */
   answeredQuestions?(owner: string, paneId: string): Promise<AnsweredQuestion[]>;
   /** 2026-11-25 REVIEW: whether a plan is already completed (and not parked), so no Needs you / "Start now?" card is raised for it. */
@@ -322,6 +348,15 @@ export function createPaneReports(deps: PaneReportsDeps) {
         }
         // A needs-you that clears the ask ("--needs none") raises nothing, so no guard holds it.
         const clearsAsk = /^(?:none|nothing|-)$/i.test(input.needs?.trim() ?? "");
+        // Operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): an ask to approve a document carries it.
+        const unread = clearsAsk || /^(?:thread|review):/.test(input.target ?? "") ? null
+          : approvalWithoutFile([input.summary, input.needs ?? "", ...(input.options ?? []), input.report ?? ""].join("\n"), input.files); // the card shows --report-file too
+        if (unread) throw Object.assign(new Error(`${unread.replace("artifact:<id>", "--files \"artifact:<id> | ...\"")} Nothing reported.`), { statusCode: 422 });
+        // Operator 7/12 (Finn's KYC card named Stripe and Apify, no page): a hands ask goes with its page open and filled, or names its answers.
+        const asked = `${input.summary}\n${input.needs ?? ""}`;
+        if (!clearsAsk && input.status === "needs-you" && !input.options?.length && !input.target && !/https:\/\//.test(asked) && !asked.includes("?") && ON_A_PAGE.test(asked) && !OFF_SPACE_WORK.test(asked)) {
+          throw Object.assign(new Error(`${PAGELESS_HANDS_RULE} Nothing reported.`), { statusCode: 422 });
+        }
         // 2026-11-25 REVIEW: never raise a Needs you / "Start now?" card for an already-completed plan or a closed/gone tab.
         if (!clearsAsk && input.plan && await deps.planDone?.(owner, input.plan).catch(() => false)) {
           throw Object.assign(new Error(`Plan ${input.plan} is already completed: verify it is still unstarted or reopen it before raising a Needs you card. Nothing reported.`), { statusCode: 409 });
@@ -337,10 +372,12 @@ export function createPaneReports(deps: PaneReportsDeps) {
       }
       const held = input.status === "done" ? await deps.doneHold?.(owner, pane.id).catch(() => null) : null;
       if (held) throw Object.assign(new Error(held), { statusCode: 409 });
+      // A wrong count goes to Nous as WRONG_REPORT with both numbers instead of the pane's summary, which stays in the body.
+      const wrong = input.status === "done" ? await deps.wrongReport?.(owner, pane, `${input.summary}\n${input.report ?? ""}`).catch((error: unknown) => { deps.log?.warn(error, "The report-vs-source check failed."); return null; }) : null;
       const report = await add(owner, { roomId: room.id, paneId: pane.id, at: new Date(at).toISOString(), source: "AGENT",
-        status: input.status.toUpperCase().replace("-", "_") as PaneReportStatus, summary: cleanText(input.summary.replace(/\s+/g, " "), PANE_REPORT_SUMMARY_MAX),
+        status: input.status.toUpperCase().replace("-", "_") as PaneReportStatus, summary: cleanText(wrong ? `${WRONG_REPORT} ${wrong}` : input.summary.replace(/\s+/g, " "), PANE_REPORT_SUMMARY_MAX),
         planId: input.plan ?? null, step: input.step ?? null, percent: input.percent ?? null, ticket: input.ticket ?? null,
-        next: text(input.next, Infinity), needs: text(input.needs, Infinity), body: text(input.report, Infinity) });
+        next: text(input.next, Infinity), needs: text(input.needs, Infinity), body: wrong ? `${wrong}\n\nThe pane's report: ${input.summary}${input.report ? `\n\n${input.report}` : ""}` : text(input.report, Infinity) });
       // Needs you: only the operator can act or answer here. One notification per pane; a new ask alerts again. Queue item 43 (operator
       // rule e2481906): it stays until the operator answers or acknowledges it, the pane closes, a needs-you says "none", or a done or
       // failed report names the ask; other work the pane reports meanwhile keeps it (28/10 an MIT Solve ask vanished on a `started`).
@@ -353,6 +390,12 @@ export function createPaneReports(deps: PaneReportsDeps) {
       if (askedNothing) {
         await deps.notifications?.resolve(owner, agentNeedsYouKey(pane.id), `every item it asked was answered since (${dropped.join(", ")})`)
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be resolved."));
+      } else if (asks && !cleared && report.status === "NEEDS_YOU" && !input.options?.length && !input.target && deps.asksOperator?.(`${input.summary}\n${input.needs ?? ""}`) === false) {
+        // Operator 3/12 (nous_msg:9fd4c3ed): news with no question and no hands item is a bottom-right toast (kept in the Notification Center), never a Needs you card.
+        await deps.notifications?.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "REPORT", severity: "INFO",
+          title: clip(`${pane.paneName ?? pane.title}: ${summaryLeft.text || needsLeft?.text || report.summary}`, 200), body: [summaryLeft.text, needsLeft?.text].filter(Boolean).join("\n\n"),
+          link: { roomId: room.id, paneId: pane.id }, dedupeKey: null, payload: {}, telegram: null })
+          .catch((error: unknown) => deps.log?.warn(error, "The needs-you news notification could not be raised."));
       } else if (asks && !cleared) {
         const given = (input.options ?? []).map((option) => cleanText(option, 80)).filter(Boolean);
         // R37-2 (2/11: agent cards 81404235 and 9e39e296 asked with no options, so the operator's answer could not be scored): an ask without
@@ -389,7 +432,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
           // The question the operator answers from the card; the answer becomes this pane's next prompt.
           // `checked` structured too, like Nous's cards (payload.checked), so a check on the card reads the list, not the body text.
           payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ask: { question, ...(options.length ? { options } : {}),
-            ...(recommended && options.includes(recommended) ? { recommended } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
+            ...(recommended && options.includes(recommended) ? { recommended } : {}), ...(input.deadline ? { deadline: input.deadline } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be raised."));
       } else if (cleared || ((report.status === "DONE" || report.status === "FAILED") && await namesOpenAsk(owner, pane.id, report) && await seenCard(owner, pane.id))) {
         await deps.notifications?.resolve(owner, agentNeedsYouKey(pane.id), cleared ? "the pane said it no longer needs the operator (needs-you --needs none)"

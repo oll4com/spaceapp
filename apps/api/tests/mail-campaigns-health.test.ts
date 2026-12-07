@@ -224,6 +224,27 @@ describe("the health job's mailbox pass", () => {
     expect(queries).toEqual(["in:anywhere -in:sent -in:drafts {to:info@brand.example}", "in:anywhere -in:sent -in:drafts {to:info@brand.example} newer_than:3d"]);
     expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
   });
+  it("reads the SMTP senders' notices before the Gmail senders' mailboxes, and a message whose read failed again on the next pass (4/12)", async () => {
+    const queries: string[] = [];
+    let failing = true;
+    const connected = { listThreads: async ({ q }: { q: string }) => { queries.push(`connected ${q}`); return { ids: ["t1"], historyIds: new Map([["t1", "h1"]]), nextPageToken: null }; },
+      thread: async () => ({ messages: [{ id: "m1" }] }),
+      message: async () => { if (failing) throw new Error("rateLimitExceeded"); return { raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.2.2")).toString("base64url") }; } };
+    const own = { listThreads: async ({ q }: { q: string }) => { queries.push(`own ${q}`); return { ids: [], nextPageToken: null }; }, thread: async () => null, message: async () => null };
+    const transports = { for: () => ({}), gmailFor: async () => own, returnPath: mailReturnPath, connectedGmails: async () => [{ address: "me@gmail.com", gmail: connected }] } as unknown as MailTransports;
+    const reading = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
+    await reading.createSender(owner, mailSenderCreateSchema.parse({ address: "offers@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "offers@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 5, perDay: 500 } }), "t");
+    const list = await reading.createList(owner, { name: "L", description: "", source: "MANUAL", consentBasis: "CONSENT" });
+    await reading.importContacts(owner, list.id, { text: "old@shop.gr" }, "t");
+    await reading.healthTick();
+    expect(queries[0]).toMatch(/^connected /);
+    expect(queries.some((q) => q.startsWith("own "))).toBe(true);
+    expect(await reading.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: false });
+    failing = false;
+    await reading.healthTick();
+    expect(await reading.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
+  });
   it("reads a 3-day thread again only when Gmail lists it with another historyId, each message raw once (CPU plan 4.4)", async () => {
     let historyId = "h1";
     let messages = ["m1"];

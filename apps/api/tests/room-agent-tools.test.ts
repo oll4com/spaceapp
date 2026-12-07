@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ControlOperation } from "@space/contracts";
+import { engineerCopilotPaneMetadataSchema, type ControlOperation } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createRoomAgentTools, roomAgentControlRisk, roomAgentToolDefinitions, type RoomAgentToolDeps } from "../src/room-agent-tools.js";
 
@@ -113,6 +113,15 @@ describe("Room Agent tools", () => {
     // Operator 28/10 14:57 BKK: Nous found cli_session:jZWVEEDhWt3y's pane only with a database query.
     const c = fixture();
     expect((await c.tools.execute("read_pane", { pane: "Bob" }, c.ctx)).result).toMatch(/^Bob \(TERMINAL cli:codex; cli_session:bob; state /);
+  });
+
+  it("refuses a model below Opus for an Engineer Copilot worker and changes nothing (plan clipboard:Gi_zzOto4H1X S4)", async () => {
+    const c = fixture();
+    c.store.updateEngineerCopilotMetadata(c.bob.id, engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: "engproj:abc123" }));
+    const refused = await c.tools.execute("set_pane_model", { pane: "Bob", modelId: "claude-sonnet-5-5" }, c.ctx);
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.result).toContain("only on Claude Opus");
+    expect(c.deps.controlExecute).not.toHaveBeenCalled();
   });
 
   it("waits for a just-opened CLI's prompt before setting its model, and tells how to answer a pane that is not on a question", async () => {

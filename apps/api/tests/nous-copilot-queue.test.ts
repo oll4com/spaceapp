@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copilotPanesWithWork } from "../src/nous/copilot-queue.js";
+import { copilotPaneKept, copilotPanesWithWork } from "../src/nous/copilot-queue.js";
 
 const panes = [{ id: "pane:job00001", mode: "JOB_APPLY" as const }, { id: "pane:mkt00001", mode: "MARKETING_COPILOT" as const }, { id: "pane:cli00001", mode: "TERMINAL" as const }];
 const marketing = (paneIds: Array<string | null>) => ({ scheduledPosts: async () => paneIds.map((paneId) => ({ paneId })) });
@@ -19,5 +19,12 @@ describe("Copilot panes with work queued (29/11: Job Copilot 68 closed as finish
   it("is null when a read failed (no copilot pane closes) and undefined with no copilot service", async () => {
     expect(await copilotPanesWithWork("user:operator", panes, { job: { listApplications: async () => { throw new Error("db down"); } } })).toBeNull();
     expect(await copilotPanesWithWork("user:operator", panes, {})).toBeUndefined();
+  });
+
+  it("4/12 Finn (kept open for scheduled posts, charged 7 h in Idle open panes): one reading of a kept copilot pane for Standing orders and the Score", () => {
+    const [jobPane, mktPane, cliPane] = panes;
+    expect([jobPane, mktPane, cliPane].map((pane) => copilotPaneKept(pane!, new Set(["pane:mkt00001", "pane:cli00001"])))).toEqual([false, true, false]);
+    expect(panes.map((pane) => copilotPaneKept(pane, null))).toEqual([true, true, false]);
+    expect(panes.map((pane) => copilotPaneKept(pane, undefined))).toEqual([false, false, false]);
   });
 });

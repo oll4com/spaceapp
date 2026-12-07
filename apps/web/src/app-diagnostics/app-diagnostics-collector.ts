@@ -859,7 +859,8 @@ export function createAppDiagnosticsCollector(
   const terminalRenderSampler = createTerminalRenderSampler((sample, anomaly) => {
     // 30/11 capture: 41% of samples repeated the pane's previous one; record a change, an anomaly or a quiet pane every 30 s.
     const key = `${sample.roomId}/${sample.paneId}`, at = sample.observedAt, seen = terminalRenderSeen.get(key);
-    const signature = JSON.stringify([sample.surfaceGeneration, sample.visibility, sample.verdict, sample.reasons, sample.geometry]);
+    // BUDGET_LIMITED is the sampler's own cost on a busy page, not a change of the pane.
+    const signature = JSON.stringify([sample.surfaceGeneration, sample.visibility, sample.verdict, sample.reasons.filter((reason) => reason !== "BUDGET_LIMITED"), sample.geometry]);
     if (!anomaly && seen?.signature === signature && at - seen.at < terminalRenderRepeatMs) return;
     terminalRenderSeen.set(key, { signature, at });
     record({ category: "PERFORMANCE", metric: "TERMINAL_RENDER", roomId: sample.roomId, paneId: sample.paneId,

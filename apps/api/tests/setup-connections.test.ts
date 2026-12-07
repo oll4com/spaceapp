@@ -175,7 +175,7 @@ describe("setup connection verification", () => {
 
     await expect(service.verify("cli:not-real")).rejects.toThrow("was not found");
     // The overview reads the shared registry; only a verification pays for a fresh discovery.
-    expect(await service.overview()).toHaveLength(16);
+    expect(await service.overview()).toHaveLength(15);
     expect(discoveryCalls).toBe(0);
     const connections = await service.verifyAll(undefined, async (connectionId, connection) => {
       expect(connection).not.toBeNull();
@@ -186,7 +186,7 @@ describe("setup connection verification", () => {
       verifiedAt: "2026-07-29T10:00:00.000Z"
     });
     expect(discoveryCalls).toBe(1);
-    expect(completedConnectionIds).toHaveLength(16);
+    expect(completedConnectionIds).toHaveLength(15);
   });
 
   it("does not retain a stale missing-credential reason after credential material appears", async () => {
@@ -245,7 +245,7 @@ describe("setup connection verification", () => {
     await expect(service.verifyAll(undefined, async (connectionId, connection) => {
       completions.set(connectionId, connection);
     })).rejects.toThrow("One or more setup connection verifications failed.");
-    expect(completions.size).toBe(16);
+    expect(completions.size).toBe(15);
     expect(completions.get("cli:codex")).toBeNull();
     expect(completions.get("cli:gemini")).toMatchObject({
       functionalState: "FUNCTIONAL",

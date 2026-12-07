@@ -133,7 +133,7 @@ describe("Nous Done", () => {
     const f = fixture();
     const requests = [{ summary: "Fixed the Vault inbox import for every waiting login", outcome: "SELF" as const },
       { summary: "Answered which panes are open", outcome: "SELF" as const, answerOnly: true },
-      { summary: "Release waits for the operator", outcome: "OPERATOR" as const }, { summary: "Mercor interviews", outcome: "PENDING" as const }];
+      { summary: "Release waits for the operator", outcome: "OPERATOR" as const }, { summary: "Mercor interviews", outcome: "PENDING" as const, pane: "pane:finn000001" }];
     const held = await f.tools.execute("space_nous_outcome", { requests }, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, display: "1 completed request not in Done" });
     expect(held.result).toContain("Fixed the Vault inbox import for every waiting login");
@@ -246,7 +246,7 @@ describe("Nous Done", () => {
       expect((await byMessage()).map((entry) => [entry.messageId, entry.summary, entry.pane ?? entry.tickets])).toEqual([
         [m1, "Build the Requests tab for the operator", "pane:bob0000001"], [m2, "Move the Telegram buttons", ["q-20261029-060000-abcd"]]]);
       // Reported again in a later turn: the same open request, refreshed, never a second one.
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING" }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING", pane: "pane:bob0000001" }] }, turnCtx);
       expect((await byMessage()).map((entry) => entry.summary)).toEqual(["Build the Requests tab for the operator: tests left", "Move the Telegram buttons"]);
       await f.tools.execute("space_request_done", { request: "tab με τα μηνύματα", summary: "Requests tab for the operator: built, the tests left are written.", where: "dev", verified: "Checked /nous/done on the surface the operator uses" }, turnCtx);
       expect((await f.done.openList(owner)).map((entry) => entry.messageId)).toEqual([m2]);
@@ -258,7 +258,7 @@ describe("Nous Done", () => {
     // 1/12 (stable, 3× "Cannot read properties of undefined (reading 'has')"): service.ts names the model's raw requests before validation.
     it("leaves a raw request with no summary unnamed instead of throwing, and still names the others", async () => {
       const f = fixture();
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator", outcome: "PENDING" }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator", outcome: "PENDING", pane: "pane:bob0000001" }] }, turnCtx);
       const raw = [{ outcome: "PENDING" }, { summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING" }] as Array<{ summary: string; id?: string }>;
       const named = await f.done.named(owner, raw, [m1]);
       expect(named[0]).toBe(raw[0]);
@@ -268,7 +268,7 @@ describe("Nous Done", () => {
     // 20/11 sixth pass (16/11 1a3e96a0 → 66ac312a): a second complaint while the first correction's work runs names it in repeats.
     it("marks a request a correction opened, and holds a later correction without repeats once while it is open", async () => {
       const f = fixture();
-      const correct = (request: object) => f.tools.execute("space_nous_outcome", { requests: [{ outcome: "PENDING", correction: true, ...request }] }, turnCtx);
+      const correct = (request: object) => f.tools.execute("space_nous_outcome", { requests: [{ outcome: "PENDING", correction: true, pane: "pane:finn000001", ...request }] }, turnCtx);
       expect(await correct({ summary: "Only very big free programs", id: m1 })).toMatchObject({ ok: true });
       expect((await f.done.openList(owner)).map((entry) => [entry.messageId, entry.correction])).toEqual([[m1, true]]);
       const held = await correct({ summary: "Small programs still in Finn's list", id: m2 }) as { ok: boolean; result: string };
@@ -279,7 +279,7 @@ describe("Nous Done", () => {
 
     it("binds a request reported without id to the earlier message whose open request it is, not the one this turn answers (correction nous_msg:4258ef8d 13/11)", async () => {
       const f = fixture();
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "LiveKit voice for the Nous dock", outcome: "PENDING" }] }, { ...ctx, turn: { ...ctx.turn, replyTo: [m1] } });
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "LiveKit voice for the Nous dock", outcome: "PENDING", pane: "pane:finn000001" }] }, { ...ctx, turn: { ...ctx.turn, replyTo: [m1] } });
       const later = { ...ctx, turn: { ...ctx.turn, operatorMessage: { ...ctx.turn.operatorMessage, id: m2 }, replyTo: [m2] } };
       const requests = [{ summary: "LiveKit voice for the Nous dock works on stable", outcome: "SELF" as const }];
       const held = await f.tools.execute("space_nous_outcome", { requests }, later);
@@ -295,9 +295,12 @@ describe("Nous Done", () => {
     it("brings an open request back once when its plan, pane or ticket finishes, and the quiet ones in one line a day", async () => {
       const state = { pane: null as string | null, ticket: false };
       const f = fixture(false, { pane: () => state.pane, ticket: () => state.ticket });
-      await f.tools.execute("space_nous_outcome", { requests: [
+      const report = () => f.tools.execute("space_nous_outcome", { requests: [
         { summary: "Ship the plan for the dock", outcome: "PENDING", plan: args.plan }, { summary: "Bob fixes the pane board", outcome: "PENDING", pane: "pane:bob0000001", id: m2 },
         { summary: "Hotfix the Vault import", outcome: "PENDING", tickets: ["q-20261029-070000-beef"] }, { summary: "Answer the accountant", outcome: "PENDING" }] }, turnCtx);
+      // "Answer the accountant" names no owner: held once, then recorded unchanged (it waits on someone outside).
+      expect(await report()).toMatchObject({ refused: true });
+      await report();
       await f.done.tick(owner);
       expect(lines(f)).toEqual([]);
       f.complete();
@@ -349,7 +352,7 @@ describe("Nous Done", () => {
       await f.done.tick(owner);
       expect(lines(f)).toHaveLength(1);
       f.clock.now += 20 * 60_000;
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep: waits on the operator's phone test", outcome: "PENDING", id: m2, pane: "pane:bob0000001" }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Request sweep: waits on the operator's answer", outcome: "PENDING", id: m2, pane: "pane:bob0000001" }] }, turnCtx);
       f.clock.now += 10_000;
       for (const end of ends.splice(0)) await end();
       f.clock.now += 2 * 3_600_000;
@@ -602,7 +605,7 @@ describe("Nous Done", () => {
 
     it("28/11 (nous_msg:ed0d7106, 6522fbcf stayed \"no pane\" after a send named them): a request with no pane binds the pane the first send naming it reached", async () => {
       const f = fixture(false, { open: () => true });
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Dana reads the bank mail", outcome: "PENDING", id: m2 }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Dana reads the bank mail", outcome: "PENDING", id: m2, tickets: ["q-20261128-000000-abcd"] }] }, turnCtx);
       expect((await f.done.openList(owner))[0]!.pane ?? null).toBeNull();
       await f.done.rebound(owner, [{ paneId: "pane:erin000001", text: "Unrelated work" }, { paneId: "pane:dana000001", text: `Work on ${m2.slice(0, "nous_msg:".length + 8)}: the bank mail.` }]);
       expect((await f.done.openList(owner))[0]).toMatchObject({ pane: "pane:dana000001" });
@@ -636,7 +639,7 @@ describe("Nous Done", () => {
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Approved the release decision", outcome: "PENDING" }] }, { ...inbox, turn: { reason: "DECISION", operatorMessage: null } });
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "A turn that answered no message", outcome: "PENDING" }] }, { ...ctx, turn: { ...ctx.turn, replyTo: [] } });
       expect(await f.done.openList(owner)).toEqual([]);
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator", outcome: "PENDING" }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator", outcome: "PENDING", pane: "pane:bob0000001" }] }, turnCtx);
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator: tests left", outcome: "PENDING" }] }, inbox);
       expect((await f.done.openList(owner)).map((entry) => entry.summary)).toEqual(["Build the Requests tab for the operator: tests left"]);
       await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Build the Requests tab for the operator: tests left", outcome: "SELF" }] }, inbox);
@@ -654,7 +657,7 @@ describe("Nous Done", () => {
 
     it("a SELF outcome of an open request whose Done record exists closes it with a receipt naming its message, so the Requests tab reads Done (27/11 nous_msg:583c7629)", async () => {
       const f = fixture();
-      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Civo account lock warning", outcome: "PENDING" }] }, turnCtx);
+      await f.tools.execute("space_nous_outcome", { requests: [{ summary: "Civo account lock warning", outcome: "PENDING", pane: "pane:finn000001" }] }, turnCtx);
       // A Done record its words or id do not tie to the open request (closeOpen leaves it open); the SELF names the record's id.
       await f.done.run(owner, { request: "Signup warning release", summary: "The warning is gone from the signup page.", where: "dev", id: "nous_msg:other0000001",
         verified: "Checked /signup on dev: no lock warning" });

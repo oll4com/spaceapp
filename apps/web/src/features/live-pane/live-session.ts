@@ -3043,7 +3043,6 @@ export const SPACE_OPEN_PANES_TOOL = {
           cursor: { type: "number", description: "Cursor CLI pane count" },
           copilot: { type: "number", description: "Copilot CLI pane count" },
           hermes: { type: "number", description: "Hermes CLI pane count" },
-          autohand: { type: "number", description: "Autohand CLI pane count" },
           omp: { type: "number", description: "Oh My Pi CLI pane count" },
           qoder: { type: "number", description: "Qoder CLI pane count" },
           muse: { type: "number", description: "Muse Code CLI pane count" },
@@ -5377,7 +5376,6 @@ async function runLiveFunction(
               "hermes agent": "hermes",
               omp: "omp",
               "oh my pi": "omp",
-              "autohand code": "autohand",
               "qoder cli": "qoder",
               "muse code": "muse",
               factory: "droid",
@@ -5432,7 +5430,7 @@ async function runLiveFunction(
                 const candidateTypes = [
                   "codex", "opencode", "gemini", "claude", "youtube", "browser",
                   "omp", "vnc", "chat", "qwen", "deepseek", "grok", "cursor", "kimi",
-                  "copilot", "hermes", "autohand", "harness", "demos", "files"
+                  "copilot", "hermes", "harness", "demos", "files"
                 ];
 
                 const missingTypes = candidateTypes.filter(t => !existingTypes.has(t));
@@ -5612,7 +5610,7 @@ async function runLiveFunction(
                 const isCliOrChat = p.mode === "TERMINAL" || p.mode === "CHAT";
                 if (!isCliOrChat) return false;
                 if (typeof p.isUnused === "boolean") return p.isUnused;
-                const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|autohand|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
+                const defaultTitleRegex = /^(codex|gemini|antigravity|agy|opencode|terminal|claude|qwen|copilot|hermes|kimi|grok|deepseek|cursor|omp|oh my pi)\s*(cli|agent|code|build)*$/i;
                 const isDefaultTitle = p.titleSource === "auto" || defaultTitleRegex.test(String(p.title || "").trim());
                 const hasTask = Boolean(p.nativeTaskRef || p.status === "RUNNING");
                 return isDefaultTitle && !hasTask && !p.hasUserInput;

@@ -250,6 +250,48 @@ describe("mail copilot learns from Gmail history", () => {
     }
   });
 
+  it("trashes new mail matching an approved TRASH rule on arrival, never a must-surface mail (plan 7CXNVWatGSsd C1)", async () => {
+    const { app, headers, gmail, sync, repository, owner } = await fixture();
+    try {
+      await sync.tick();
+      const rule = (await app.inject({ method: "POST", url: "/api/mail-copilot/rules", headers, payload: { name: "Deals to the trash", accountEmail: "me@gmail.com", condition: { fromAddress: "deals@shop.example" }, action: { type: "TRASH" } } })).json().rule;
+      gmail.receive({ id: "r1", threadId: "rt1", from: "Deals <deals@shop.example>", subject: "Weekly deals", labelIds: ["INBOX"], plain: "Sale" });
+      gmail.receive({ id: "r2", threadId: "rt2", from: "Deals <deals@shop.example>", subject: "Your payment failed", labelIds: ["INBOX"], plain: "Your card was declined" });
+      gmail.receive({ id: "r3", threadId: "rt3", from: "Shop <office@myshop.example>", subject: "Our offer to Acme", labelIds: ["INBOX"], plain: "Copy of our send" });
+      expect(await sync.tick()).toMatchObject({ created: 3 });
+      expect((await repository.listActions(owner, { actions: ["TRASH"], limit: 5 })).map((row) => [row.threadId, row.actor, row.ruleId])).toEqual([["rt1", "AGENT", rule.id]]);
+      const events = (await app.inject({ method: "GET", url: "/api/mail-copilot/events?limit=20", headers })).json().events as Array<{ type: string; threadId: string | null; status: string | null }>;
+      expect(events.find((event) => event.type === "MAIL_RECEIVED" && event.threadId === "rt1")?.status).toBeNull();
+      expect((await repository.getRule(owner, rule.id))?.appliedCount).toBe(1);
+      // No new-mail notice for the mail the rule already trashed; the must-surface one still gets its notice.
+      const notices = (await app.inject({ method: "GET", url: "/api/notifications?status=OPEN", headers })).json().notifications as Array<{ link: { target: string } }>;
+      expect(notices.map((row) => row.link.target)).not.toContain("thread:me@gmail.com:rt1");
+      expect(notices.map((row) => row.link.target)).toContain("thread:me@gmail.com:rt2");
+      // C15: a copy of our own send (a send-as alias) is no news either.
+      expect(notices.map((row) => row.link.target)).not.toContain("thread:me@gmail.com:rt3");
+      // ...and no work item for the copilot.
+      expect(events.find((event) => event.type === "MAIL_RECEIVED" && event.threadId === "rt3")?.status).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("learns a TRASH rule from mail the operator deletes for good in Gmail (plan 7CXNVWatGSsd C1)", async () => {
+    const { gmail, sync, repository, owner, app } = await fixture();
+    try {
+      await sync.tick();
+      for (const n of [1, 2, 3]) gmail.receive({ id: `x${n}`, threadId: `xt${n}`, from: "Deals <deals@shop.example>", subject: `Weekly deals ${n}`, labelIds: ["INBOX"], plain: "Sale" });
+      await sync.tick();
+      for (const n of [1, 2, 3]) gmail.change({ messagesDeleted: [{ message: { id: `x${n}`, threadId: `xt${n}`, labelIds: [] } }] });
+      await sync.tick();
+      await sync.tick();
+      const learned = (await repository.listRules(owner)).filter((rule) => rule.proposedBy === "LEARNED");
+      expect(learned).toMatchObject([{ status: "APPROVED", condition: { fromAddress: "deals@shop.example" }, action: { type: "TRASH" } }]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("first looks at the last 30 days of the mailbox once and records where mail ended up as inferred habits", async () => {
     const { gmail, sync, repository, owner, app } = await fixture();
     try {
@@ -714,6 +756,8 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("gcp", "Google Cloud <cloudplatform-noreply@google.com>", "Action required: your billing account 01DB67 is past due or has invalid payment information.", ""));
     gmail.receive(mail("plus", "ChatGPT <noreply@tm.openai.com>", "Η πρόσβασή σου στο πρόγραμμα Plus θα λήξει σύντομα", "Ενημέρωσε τον τρόπο πληρωμής"));
     gmail.receive(mail("temu", "Temu Seller <seller@orders.temu.com>", "Έχετε μια νέα παραγγελία. Αποστολή τώρα", "PO-079"));
+    // Operator 5/12 nous_msg:9fcf6cc9: a Skroutz order is an item and Nous's line with the acceptance steps, never a card.
+    gmail.receive(mail("skz", "Skroutz <noreply@skroutz.gr>", "Νέα παραγγελία για το κατάστημά σας!", "Κωδικός παραγγελίας 261205-1662852"));
     gmail.receive(mail("aade", "no-reply@aade.gr", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet", "Αγαπητέ κύριε"));
     gmail.receive(mail("vzd", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed: interrupted by signal", "207 codex-dev err"));
     // Look-alikes stay ordinary mail.
@@ -721,7 +765,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("promo", "Nadia <nadia.li@temu.com>", "TEMU × Η επιχείρησή σας: Προλάβετε την περίοδο της Black Friday", ""));
     gmail.receive(mail("ok", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup successful", "207 codex-dev ok --notification-mode"));
     for (let pass = 0; pass < 8; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
-    const surfaced = ["pay", "pay2", "gcp", "plus", "temu", "aade", "vzd"];
+    const surfaced = ["pay", "pay2", "gcp", "plus", "temu", "skz", "aade", "vzd"];
     const items = await repository.listEvents(owner, { types: ["MAIL_RECEIVED"], status: ["PENDING"] });
     expect(items.map((item) => item.messageId).filter((id) => surfaced.includes(id!)).sort()).toEqual([...surfaced].sort());
     expect((await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] })).find((item) => item.messageId === "ads")!.status).toBeNull();
@@ -732,6 +776,8 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(lines.every((entry) => entry.urgent)).toBe(true);
     expect(lines.find((entry) => entry.key.endsWith(":pay"))!.line).toContain("(a payment or billing failure)");
     expect(lines.find((entry) => entry.key.endsWith(":vzd"))!.line).toContain("(system mail reporting a failure)");
+    expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("accept it if still pending, run the payment check");
+    expect(lines.find((entry) => entry.key.endsWith(":temu"))!.line).not.toContain("Skroutz Merchants");
     expect(mustSurfaceSignal("payments-noreply@google.com", "Google Workspace: Payment was declined for example.invalid", "")).toBe("a payment or billing failure");
     expect(mustSurfaceSignal("no-reply@starlink.com", "Starlink Payment Failed", "")).toBe("a payment or billing failure");
     expect(mustSurfaceSignal("billing@host.example", "Your account has been suspended", "")).toBe("a service suspension or expiry");

@@ -8,6 +8,7 @@ Summarize the implementation and important alternatives.
 
 ## Verification
 
+- [ ] Tests added or updated for new behaviour (see CONTRIBUTING.md, "Tests for new functionality").
 - [ ] Relevant automated tests pass.
 - [ ] Linux, macOS, and/or Windows coverage is listed.
 - [ ] UI changes include real browser console/network evidence.

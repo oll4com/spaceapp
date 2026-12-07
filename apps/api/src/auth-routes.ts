@@ -7,7 +7,7 @@ import { acceptUserInviteInputSchema, appWebViewIdSchema, appWebViewOf, appWebVi
 import { type GoogleAccount, nowIso, SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import {
   type AuthConfig, authenticateLogin, buildGoogleAuthUrl, cookieName, defaultSessionRevocationStore,
-  exchangeGoogleCode, generatePkcePair, googleRedirectUriFor, googleStepUpRefusal, hashPassword, operatorSessionTtlSeconds, requestOrigin, signOAuthState, signSession, signSessionWithTtl,
+  exchangeGoogleCode, generatePkcePair, googleRedirectUriFor, googleStepUpRefusal, hashPassword, operatorSessionTtlSeconds, requestOrigin, signedSessionPayload, signOAuthState, signSession, signSessionWithTtl,
   verifyGoogleIdToken, verifyOAuthState, verifyPassword, verifySession
 } from "./auth.js";
 import { operatorBrowserActor } from "./browser-actors.js";
@@ -23,6 +23,7 @@ import { APP_SIGNIN_COOKIE, appStepUpReturn, decodeAppSignInCookie, encodeAppSig
 import { idParamSchema, parseBody, parseQuery } from "./route-parsing.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { STEP_UP_ROUTES } from "./step-up.js";
+import { matchOwnerDeviceSecret, noteOwnerDeviceCredentials, ownerDeviceRefused, ownerDeviceSessionId, watchOwnerDeviceCredentials } from "./owner-device-credentials.js";
 
 /**
  * Operator login/logout and Google sign-in (OAuth, linked accounts, desktop handoff); the parent retains
@@ -56,6 +57,16 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
   let decoyHash: Promise<string> | null = null;
   // Fingerprint of the .env operator hash, stored when Settings replaces it (adoptOwnerPassword).
   const envPasswordSha256 = auth.operatorPasswordHash ? createHash("sha256").update(auth.operatorPasswordHash).digest("hex") : null;
+  // A revoked phone slot's sessions end within 30 s (owner-device-credentials.ts).
+  if (store.listOwnerDeviceCredentials) {
+    const stop = watchOwnerDeviceCredentials(() => store.listOwnerDeviceCredentials!(), (error) => app.log.warn({ err: error }, "owner device credentials not read"));
+    app.addHook("onClose", async () => stop());
+    app.addHook("onRequest", async (request, reply) => {
+      if (ownerDeviceRefused(request.method, request.url) && signedSessionPayload(request.cookies[cookieName], auth.sessionSecret)?.dc !== undefined) {
+        return sendApiError(reply, 403, "FORBIDDEN", "This phone cannot change how the owner account signs in.");
+      }
+    });
+  }
   app.post("/api/auth/login", {
     config: {
       rateLimit: {
@@ -70,11 +81,19 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
     const verify = (passwordHash: string) => { hashed = true; return verifyPassword(input.password, passwordHash); };
     // An owner adopted from .env (envPasswordSha256) also signs in with .env's email: a Google sign-in may have left another on its row.
     const ownerEmails = [ownerCredentials?.user.email, ownerCredentials?.envPasswordSha256 ? auth.operatorEmail : undefined];
-    let user = ownerCredentials &&
-      ownerEmails.some((email) => email?.toLowerCase() === input.email.toLowerCase()) &&
-      await verify(ownerCredentials.passwordHash)
-        ? ownerCredentials.user
-        : null;
+    const ownerEmail = Boolean(ownerCredentials) && ownerEmails.some((email) => email?.toLowerCase() === input.email.toLowerCase());
+    let user = ownerCredentials && ownerEmail && await verify(ownerCredentials.passwordHash) ? ownerCredentials.user : null;
+    // A Nous Cloud phone slot's own secret (owner-device-credentials.ts); read for every email, so the timing does not name the owner's.
+    // An unreadable table (an older box, a database error) must not stop the first phone's password sign-in.
+    const deviceRows = ownerCredentials && store.listOwnerDeviceCredentials ? await Promise.resolve().then(() => store.listOwnerDeviceCredentials!()).then((rows) => {
+      noteOwnerDeviceCredentials(rows);
+      return rows;
+    }, (error: unknown) => {
+      request.log.warn({ err: error }, "owner device credentials not read");
+      return [];
+    }) : [];
+    const device = ownerCredentials && ownerEmail && !user ? matchOwnerDeviceSecret(deviceRows, input.password) : null;
+    if (device) user = ownerCredentials!.user;
     if (!user && config.multiUserEnabled && store.getPasswordUser) {
       // Invited users sign in with their own password; a disabled user has none here.
       const account = await store.getPasswordUser(input.email);
@@ -101,9 +120,9 @@ export function registerAuthRoutes(app: FastifyInstance, options: {
       action: "auth.login.succeeded",
       targetType: "user",
       targetId: persistedUser.id,
-      metadata: { role: persistedUser.role, devLogin: persistedUser.id === "user:dev-operator" }
+      metadata: { role: persistedUser.role, devLogin: persistedUser.id === "user:dev-operator", ...(device ? { deviceSlot: device.slot } : {}) }
     });
-    const token = signSession(persistedUser, auth.sessionSecret);
+    const token = signSession(persistedUser, auth.sessionSecret, Date.now(), device ? { dc: ownerDeviceSessionId(device) } : {});
     reply.setCookie(cookieName, token, {
       httpOnly: true,
       secure: auth.secureCookies,

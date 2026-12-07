@@ -20,6 +20,9 @@ const collector = fileURLToPath(new URL("./space-security-inventory.mjs", import
 const id = (prefix) => ({ type: "string", pattern: `^${prefix}:[A-Za-z0-9_-]{6,80}$` });
 const text = (max) => ({ type: "string", minLength: 1, maxLength: max });
 const memoryKind = { type: "string", enum: ["HOST", "RULE", "FACT", "LESSON", "EXCEPTION", "PLAYBOOK", "PREFERENCE"] };
+const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
+  kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
+  areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["title", "brief"], additionalProperties: false };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_security_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -40,7 +43,7 @@ export const toolDefinitions = [
     hostId: id("sechost"), all: { type: "boolean" }, limit: { type: "integer", minimum: 1 }
   }),
   tool("finding_update", "Record your triage: TRIAGING, FIXING, MITIGATED (a stopgap holds), NOT_AFFECTED (with the evidence), ACCEPTED (P2/P3 only; P0/P1 is the operator's call) or FIXED.", {
-    findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000)
+    findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000), engineer: engineerFlag
   }, ["findingId", "status", "note"]),
   tool("confirm", "Confirm a news lead: the server reads the vendor's advisory page (the same exact pages as space_security_read_advisory) and needs the advisory id on it. Until then a lead's fix waits for the operator.", {
     findingId: id("secfind"), url: { type: "string", minLength: 8, maxLength: 500 }
@@ -143,7 +146,7 @@ export async function callTool(name, args) {
     case "space_security_inventory": return inventory(args);
     case "space_security_scan_images": return scanImages(args);
     case "space_security_findings": return get(`/findings${query(args, ["hostId", "all", "limit"])}`);
-    case "space_security_finding_update": return post(`/findings/${encodeURIComponent(args.findingId)}`, { status: args.status, note: args.note });
+    case "space_security_finding_update": return post(`/findings/${encodeURIComponent(args.findingId)}`, { status: args.status, note: args.note, ...(args.engineer ? { engineer: args.engineer } : {}) });
     case "space_security_confirm": return post(`/findings/${encodeURIComponent(args.findingId)}/confirm`, { url: args.url });
     case "space_security_read_advisory": return post("/advisory", { url: args.url, offset: args.offset ?? 0 });
     case "space_security_action_begin": return post("/actions/begin", { ...args, findingIds: args.findingIds ?? [] });

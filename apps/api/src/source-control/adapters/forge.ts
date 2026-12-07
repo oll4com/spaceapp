@@ -1,4 +1,4 @@
-import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestStatus, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
+import type { CreateRemoteRepositoryInput, GitRemoteRepository, PullRequestStatus, RepositoryIssue, RepositoryListInput, RepositoryProviderAdapter, RepositoryTarget, RepositoryTargetListInput } from "@space/contracts";
 import { AdapterBase, array, invalid, numericId, object, permission, repositoryName, requiredTarget, segment, text } from "./base.js";
 import { GitControlError } from "../errors.js";
 
@@ -91,18 +91,45 @@ export class ForgeAdapter extends AdapterBase implements RepositoryProviderAdapt
     const [pull] = array(await this.data(`${repo}/pulls`, "GET", undefined, { head: `${parts[0]}:${branch}`, state: "all", per_page: 1 }));
     if (pull === undefined) return null;
     const pr = object(pull);
-    let checks: PullRequestStatus["checks"] = null;
+    const checks = await this.checks(repo, text(object(pr.head).sha));
+    return { number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
+      draft: pr.draft === true, url: this.clone(text(pr.html_url)), checks };
+  }
+  /** GitHub only: pull request `number`'s head commit and its check runs (Nous's failing-CI trigger). */
+  async pullRequestChecks(fullName: string, number: number): Promise<{ sha: string; checks: PullRequestStatus["checks"] }> {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    const repo = `/repos/${parts.map(segment).join("/")}`, sha = text(object(object(await this.data(`${repo}/pulls/${numericId(String(number))}`)).head).sha);
+    return { sha, checks: await this.checks(repo, sha) };
+  }
+  /** GitHub only: open pull requests whose head branch is in this repository (Nous's failing-CI trigger for pushed local branches). */
+  async openPullRequests(fullName: string): Promise<Array<RepositoryIssue & { branch: string }>> {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    // shortcut: one page of 100 open pull requests (GitHub's page maximum); page if a repository keeps more open.
+    return array(await this.data(`/repos/${parts.map(segment).join("/")}/pulls`, "GET", undefined, { state: "open", per_page: 100 })).map(object)
+      .filter(pr => object(object(pr.head).repo).full_name === fullName)
+      .map(pr => ({ number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", url: this.clone(text(pr.html_url)), pullRequest: true as const, branch: text(object(pr.head).ref) }));
+  }
+  /** Check-run counts of commit `sha`; null when the token may not read them. */
+  private async checks(repo: string, sha: string): Promise<PullRequestStatus["checks"]> {
     try {
       // shortcut: counts cover the first 100 check runs, the pull request page lists the rest; page if a repo runs more.
-      const runs = array(object(await this.data(`${repo}/commits/${segment(text(object(pr.head).sha))}/check-runs`, "GET", undefined, { per_page: 100 })).check_runs).map(object);
-      checks = { passed: 0, failed: 0, pending: 0, failedUrl: null };
+      const runs = array(object(await this.data(`${repo}/commits/${segment(sha)}/check-runs`, "GET", undefined, { per_page: 100 })).check_runs).map(object);
+      const checks = { passed: 0, failed: 0, pending: 0, failedUrl: null as string | null };
       for (const run of runs) {
         if (run.status !== "completed") checks.pending++;
         else if (["success", "neutral", "skipped"].includes(run.conclusion)) checks.passed++;
         else { checks.failed++; checks.failedUrl ??= typeof run.html_url === "string" ? this.clone(run.html_url) : null; }
       }
-    } catch (error) { if (!(error instanceof GitControlError) || ![403, 404].includes(error.statusCode)) throw error; }
-    return { number: Number(numericId(String(pr.number))), title: typeof pr.title === "string" ? pr.title : "", state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
-      draft: pr.draft === true, url: this.clone(text(pr.html_url)), checks };
+      return checks;
+    } catch (error) { if (!(error instanceof GitControlError) || ![403, 404].includes(error.statusCode)) throw error; return null; }
+  }
+  /** GitHub only: open issues, newest first; the issues API also returns pull requests, kept (marked) only for a label read (Nous's trigger). */
+  async issues(fullName: string, label?: string): Promise<RepositoryIssue[]> {
+    const parts = fullName.split("/"); if (parts.length !== 2) throw new GitControlError("INVALID_REPOSITORY", "Invalid repository name.");
+    // shortcut: one page of 100 (GitHub's page maximum); the dock links to the repository's issues page for the rest.
+    return array(await this.data(`/repos/${parts.map(segment).join("/")}/issues`, "GET", undefined, { state: "open", per_page: 100, labels: label })).map(object)
+      .filter(issue => label !== undefined || issue.pull_request === undefined)
+      .map(issue => ({ number: Number(numericId(String(issue.number))), title: typeof issue.title === "string" ? issue.title : "", url: this.clone(text(issue.html_url)),
+        ...(typeof issue.created_at === "string" ? { createdAt: issue.created_at } : {}), ...(issue.pull_request === undefined ? {} : { pullRequest: true as const }) }));
   }
 }

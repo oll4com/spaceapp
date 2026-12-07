@@ -6,7 +6,7 @@ import { InMemoryGatewayRepository, InMemorySystemAnalyticsRepository, type Gate
 import type { SpaceStore } from "@space/runtime";
 import { SystemAnalyticsService } from "../src/system-analytics-service.js";
 import {
-  CLAUDE_TIME_CURSOR, GEMINI_GATEWAY_CURSOR, ingestAutohandSessions, ingestClaudeTranscripts, ingestCopilotSessions, ingestDeepseekSessions, ingestGatewayLogs, ingestGrokSessions, ingestQwenSessions, tokenUsageSourcesFor, type TokenUsageSourceOptions
+  CLAUDE_TIME_CURSOR, GEMINI_GATEWAY_CURSOR, ingestClaudeTranscripts, ingestCopilotSessions, ingestDeepseekSessions, ingestGatewayLogs, ingestGrokSessions, ingestQwenSessions, tokenUsageSourcesFor, type TokenUsageSourceOptions
 } from "../src/token-usage-sources.js";
 
 const now = new Date("2027-02-01T12:00:00.000Z");
@@ -41,7 +41,7 @@ async function sources(claude: unknown[] | null, owners: Record<string, string |
       { profileId: "lab", email: "LAB@spaceapp.dev", lastSessionIds: [] }], messages: claude
   });
   const options: TokenUsageSourceOptions = {
-    repository, gateway: () => gateway, readClaude, readCodexHistory: async () => null, readDeepseekHistory: async () => null, readQwenHistory: async () => null, readGrokHistory: async () => null, readCopilotHistory: async () => null, readAutohandHistory: async () => null, readKimiHistory: async () => null, now: () => now,
+    repository, gateway: () => gateway, readClaude, readCodexHistory: async () => null, readDeepseekHistory: async () => null, readQwenHistory: async () => null, readGrokHistory: async () => null, readCopilotHistory: async () => null, readKimiHistory: async () => null, now: () => now,
     gatewayAccounts: async () => [
       { id: lab, provider: "CLAUDE", email: "lab@spaceapp.dev", label: "lab" },
       { id: pooled, provider: "CLAUDE", email: "crew@spaceapp.dev", label: "crew" }
@@ -275,26 +275,6 @@ describe("token usage sources", () => {
       event.tokensIn, event.tokensOut, event.tokensReasoning, event.tokensCacheRead, event.turnCount, event.costUsd]).sort()).toEqual([
       ["copilot:60e2e3bc-0000-4000-8000-00000000000a:gpt-5-mini", "cli:copilot", "copilot", "gpt-5-mini", "DIRECT", "cli:copilot/copilot", 500, 80, 60, 1200, 2, null],
       ["copilot:60e2e3bc-0000-4000-8000-00000000000a:gpt-6-luna", "cli:copilot", "copilot", "gpt-6-luna", "DIRECT", "cli:copilot/copilot", 3000, 80, 60, 1200, 2, null]
-    ]);
-  });
-
-  // CTX-001: Autohand on its own OpenRouter key; one event per session, no price (OpenRouter's auto route names no model).
-  it("counts Autohand sessions from the helper once per session, with no price", async () => {
-    const { repository, options } = await sources(null);
-    const session = (promptTokens: number) => ({ sessionId: "c55e7ab9-0000-4000-8000-00000000000a-1791685991950", provider: "openrouter",
-      model: "openrouter/auto", startedAt: "2027-02-01T10:00:00.000Z", endedAt: "2027-02-01T10:30:00.000Z", promptTokens, completionTokens: 90,
-      reasoningTokens: 0, cacheHitTokens: 0, requestCount: 3, costUsd: null });
-    let history: unknown = null;
-    options.readAutohandHistory = async () => history;
-    expect(await ingestAutohandSessions(options)).toBe(0);
-    history = { schema: 2, generatedAt: now.toISOString(), autohandSessions: [session(13000)] };
-    expect(await ingestAutohandSessions(options)).toBe(1);
-    history = { schema: 2, generatedAt: now.toISOString(), autohandSessions: [session(26000)] };
-    await ingestAutohandSessions(options);
-    const events = await repository.listModelEvents("2027-01-01T00:00:00.000Z");
-    expect(events.map((event) => [event.eventKey, event.runtimeId, event.providerId, event.modelId, event.route, event.accountKey,
-      event.tokensIn, event.tokensOut, event.tokensReasoning, event.turnCount, event.costUsd])).toEqual([
-      ["autohand:c55e7ab9-0000-4000-8000-00000000000a-1791685991950", "cli:autohand", "openrouter", "openrouter/auto", "DIRECT", "cli:autohand/openrouter", 26000, 90, null, 3, null]
     ]);
   });
 

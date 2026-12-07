@@ -12,7 +12,7 @@ import { requestNousClient } from "../request-helpers.js";
 import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
-import { cardTextMatched, cardWordsConfirm } from "./predictions.js";
+import { cardTextMatched, cardWordsConfirm, MFA_ASK } from "./predictions.js";
 import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { NousToolOutcome } from "./tools.js";
 
@@ -160,7 +160,9 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     const ask = needsYouAsk(record);
     // Operator 23/11 08:56 BKK: words typed into a card that closed meanwhile still reach Nous, never lost; a code or a pick does not.
     const closed = record.status === "ACKED" || record.status === "RESOLVED";
-    if (closed && (!input.text?.trim() || ask.code || by)) throw new SpaceConflictError("This no longer waits for an answer.");
+    // R27-3 (AWS MFA card 270d9406, 29/11: asked for a code without code: true, kept the typed code in its record, the ledger and Nous's chat): a bare code there is a code.
+    const typedCode = !ask.code && /^\d{4,8}$/u.test((input.text ?? "").replace(/[\s-]/gu, "")) && MFA_ASK.test(`${ask.question}\n${record.body}`);
+    if (closed && (!input.text?.trim() || ask.code || typedCode || by)) throw new SpaceConflictError("This no longer waits for an answer.");
     if (input.option && !(ask.options ?? []).includes(input.option)) throw new SpaceConflictError("That is not one of this question's answers.");
     const answer = [input.option, input.text].filter(Boolean).join(": ");
     const found = record.paneId ? await deps.pane(owner, record.paneId) : null;
@@ -190,13 +192,14 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     };
     if (closed) return { routed: "NOUS", display: await toNous(" (the card had already closed)"), notification: record };
     // R27-3: a one-time code goes into the pane's prompt and nowhere else: not the record, the ledger, Nous's conversation or an inbox line.
-    if (ask.code) {
+    if (ask.code || typedCode) {
       const code = input.text?.trim();
-      if (!code || input.option) throw new SpaceConflictError("Type the code itself: it goes into the pane's prompt.");
+      if (!code || (input.option && !typedCode)) throw new SpaceConflictError("Type the code itself: it goes into the pane's prompt.");
       if (mobile) throw new SpaceConflictError("Type the code at a computer: from a phone Space types into no pane, and a code goes nowhere else.");
       // A browser handoff's code goes to the CLI that asked for it (`codePane`), not the browser pane the card is about.
       const at = typeof record.payload.codePane === "string" ? await deps.pane(owner, record.payload.codePane) : found;
-      if (!at) throw new SpaceConflictError("That pane is closed: there is nobody to type the code for.");
+      if (!at) throw new SpaceConflictError(record.paneId || record.payload.codePane ? "That pane is closed: there is nobody to type the code for."
+        : "A one-time code is never kept, and this card has no pane to type it into: type it in the page itself.");
       const failed = await deps.typeCode(owner, at.room, at.pane, `Operator's one-time code for your needs-you (${ask.question}): ${code}`)
         .catch((error: unknown) => error instanceof Error ? error.message : String(error));
       if (failed !== null) {

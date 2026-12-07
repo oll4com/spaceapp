@@ -1,7 +1,9 @@
+import { MFA_ASK } from "./predictions.js";
+import { labTestHold } from "./pane-watch.js";
 import type { NousToolContext } from "./tool-deps.js";
 import { clipText } from "./tool-definitions.js";
 import type { OwnerQuietState } from "../owner-clock.js";
-import { DEVICE_APPROVAL, OPERATOR_HANDS, OPERATOR_ORDER_ID, RESET_ASK, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold } from "../signin-readback.js";
+import { DEVICE_APPROVAL, namedSignins, OPERATOR_HANDS, OPERATOR_ORDER_ID, RESET_ASK, resetRefusal, VAULT_SIGNIN_ASK, vaultSigninHold } from "../signin-readback.js";
 import { siteSigninDomain, publicSiteHost } from "@space/contracts";
 import type { SiteSigninsRepository } from "@space/db";
 import { type InstanceLinkView, type LinkParity } from "../instance-link/routes.js";
@@ -50,7 +52,7 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 /** The public-address gate of web reads and network checks (a security refusal, never a failed check). */
 export const PUBLIC_ADDRESS_GATE = /private or local address|Private and local addresses|This address is not fetched|URLs with credentials|PTR takes a public IP address/;
 // Designed refusals, not mistakes: private or mode-700 files, the workspace boundary, and guards whose answer names the next call (nearest real paths, branches, the repo holding it) (R84).
-export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$/;
+export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
 export const SECRET_OR_PRIVATE_GATE = /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace/;
 // Guards that keep an answer off a changed question or a running turn, and input off a CLI not ready or stopped, are no mistakes; the answer names the pane's state.
 export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)/;
@@ -98,6 +100,9 @@ export const CLI_PREVIEW_CHARS = 2_000;
 export const NOUS_MEMORY_PAGE = 25;
 /** A pane whose task runs this soon (or is overdue) stays open: closing it would only reopen it (operator order 2026-10-24: task panes close too). */
 export const TASK_SOON_MS = 60 * 60_000;
+/** Operator 4/12 (Alex/Dana, Eva/Jack, Bruno/Max held for days, never told): a one-off that ran over TASK_SOON_MS ago and is not marked done, which Standing orders names to Nous. */
+export const ranOneOff = (paneId: string, tasks: readonly TaskItem[], at: number): TaskItem | null => tasks.find((task) => task.paneId === paneId && task.status === "OPEN"
+  && Boolean(task.schedule?.lastRunAt) && !task.schedule?.nextRunAt && at - Date.parse(task.schedule!.lastRunAt!) >= TASK_SOON_MS) ?? null;
 /** A task holds its pane when RUNNING, scheduled and due within TASK_SOON_MS or overdue, or a one-off that ran and is not DONE; one reading for close tools and Standing orders (plan clipboard:CTVaL1V3kAFM). */
 export function taskHoldsPane(task: TaskItem, at: number): boolean {
   if (task.status === "DONE" || task.status === "ARCHIVED") return false;
@@ -137,10 +142,17 @@ export function renamedArgs(schema: unknown, raw: Record<string, unknown>, issue
   const named = (top ?? raw) as Record<string, unknown>;
   const nested = schema.safeParse(named);
   if (nested.success) return top;
+  const out = renamedNested(schema, named, nested.error.issues) ?? top;
+  // Then what no rename reaches: a bare id's prefix, an answer-only outcome's summary (filledArgs).
+  const after = schema.safeParse(out ?? raw);
+  return (after.success ? null : filledArgs(out ?? raw, after.error.issues)) ?? out;
+}
+
+function renamedNested(schema: z.ZodObject, named: Record<string, unknown>, issues: readonly ZodIssue[]): Record<string, unknown> | null {
   const copy = structuredClone(named);
   let changed = false;
   const parents = new Map<string, Array<string | number>>();
-  for (const issue of nested.error.issues) {
+  for (const issue of issues) {
     const parent = issue.code === "unrecognized_keys" ? issue.path : issue.path.slice(0, -1);
     if (parent.length) parents.set(parent.join("."), parent as Array<string | number>);
   }
@@ -149,14 +161,14 @@ export function renamedArgs(schema: unknown, raw: Record<string, unknown>, issue
     const sub = bare(parent.reduce<z.ZodType | undefined>((field, key) => fieldAt(field, key), schema));
     if (!(sub instanceof z.ZodObject) || !at || typeof at !== "object" || Array.isArray(at)) continue;
     const obj = at as Record<string, unknown>;
-    const missing = nested.error.issues.filter((issue) => issue.path.length === parent.length + 1 && issue.path.slice(0, -1).join(".") === parent.join(".") && obj[issue.path.at(-1) as string] === undefined).map((issue) => String(issue.path.at(-1)));
+    const missing = issues.filter((issue) => issue.path.length === parent.length + 1 && issue.path.slice(0, -1).join(".") === parent.join(".") && obj[issue.path.at(-1) as string] === undefined).map((issue) => String(issue.path.at(-1)));
     const fixed = renamedKeys(sub, obj, missing);
     if (!fixed) continue;
     for (const key of Object.keys(obj)) delete obj[key];
     Object.assign(obj, fixed);
     changed = true;
   }
-  return changed ? copy : top;
+  return changed ? copy : null;
 }
 
 /** One object's renames: the one stray fills the one missing key; otherwise each stray fills the one absent key it names (an optional one only when its value fits). */
@@ -165,7 +177,9 @@ function renamedKeys(schema: z.ZodObject, raw: Record<string, unknown>, missing:
   missing = [...new Set(missing)];
   const extra = Object.keys(raw).filter((key) => !(key in shape) && raw[key] !== undefined);
   let named = raw;
-  if (missing.length === 1 && extra.length === 1) { const { [extra[0]!]: value, ...rest } = raw; named = { ...rest, [missing[0]!]: jsonText(value) }; }
+  // Box ih1th2 4/12: {messageId, outcome, answerOnly} put the message id in summary; a stray that names another absent key goes there instead.
+  const namesOther = (stray: string) => !namesArg(stray, missing[0]!) && Object.keys(shape).some((want) => want !== missing[0] && raw[want] === undefined && namesArg(stray, want));
+  if (missing.length === 1 && extra.length === 1 && !namesOther(extra[0]!)) { const { [extra[0]!]: value, ...rest } = raw; named = { ...rest, [missing[0]!]: jsonText(value) }; }
   // 30/11 05:39-05:50Z space_set_pane_model {panes, model} ×4 lost both: with several strays, each fills the one missing key it names.
   else for (const key of extra) {
     const meant = Object.keys(shape).filter((want) => named[want] === undefined && namesArg(key, want)
@@ -179,7 +193,8 @@ function renamedKeys(schema: z.ZodObject, raw: Record<string, unknown>, missing:
 
 /** A field without its optional, nullable and default wrappers. */
 function bare(field: z.ZodType | undefined): z.ZodType | undefined {
-  while (field instanceof z.ZodOptional || field instanceof z.ZodNullable || field instanceof z.ZodDefault) field = field.unwrap() as z.ZodType;
+  // A preprocessed field (z.preprocess, e.g. a string waitsOn) is read as the schema it feeds.
+  while (field instanceof z.ZodOptional || field instanceof z.ZodNullable || field instanceof z.ZodDefault || field instanceof z.ZodPipe) field = (field instanceof z.ZodPipe ? field.out : field.unwrap()) as z.ZodType;
   return field;
 }
 
@@ -195,9 +210,9 @@ const TEXT_ARGS = new Set(["text", "answer", "message", "prompt", "input", "repl
 const NAME_ENDINGS = new Set(["", "s", "id", "ids", "label", "ref", "token"]);
 const argStem = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
 // A name the model keeps giving for an argument no ending rule reaches (7 days to 29/11: space_nous_followup {minutes} ×12, each refused and retried;
-// 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}). Keys are argStem forms.
+// 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}; 6/12 21:17Z space_lessons {q}). Keys are argStem forms.
 const ARG_ALIASES: Record<string, string> = { minutes: "inMinutes", type: "kind", reason: "what", status: "outcome", how: "outcome", result: "outcome",
-  request: "summary", note: "summary", messageid: "id" };
+  request: "summary", note: "summary", messageid: "id", q: "query" };
 
 // REV1129-001: a bare prefix filled reason→reasoningEffort, siteAccountEmail→site, answerKind→answer; only these endings name the same argument.
 function namesArg(stray: string, key: string): boolean {
@@ -205,6 +220,36 @@ function namesArg(stray: string, key: string): boolean {
   if (ARG_ALIASES[stem] === key) return true;
   const [short, long] = [argStem(key), stem].sort((a, b) => a.length - b.length) as [string, string];
   return (short.length >= 3 && long.startsWith(short) && NAME_ENDINGS.has(long.slice(short.length))) || (TEXT_ARGS.has(stem) && TEXT_ARGS.has(argStem(key)));
+}
+
+/** Step log 5-7/12 (4 INBOX turns refused "requests: expected array, received string"): an outcome naming no request in a turn that answers no operator message has nothing to record. */
+export function noOutcomeToReport(tool: string, raw: Record<string, unknown>, turn: { operatorMessage?: unknown; replyTo?: readonly string[] } | undefined): { ok: true; display: string; result: string } | null {
+  return tool === "space_nous_outcome" && raw.requests === undefined && !turn?.operatorMessage && !turn?.replyTo?.length
+    ? { ok: true, display: "No outcome to report", result: "Nothing recorded: this turn answers no operator message, so it needs no outcome." } : null;
+}
+
+/** What an answer-only outcome that names no summary records (box ih1th2 1-4/12: space_nous_outcome {id, outcome, answerOnly} refused ×12). */
+export const ANSWER_ONLY_SUMMARY = "Answered their question.";
+
+/**
+ * Box ih1th2 1-4/12: an id given without its prefix (space_goal_update goal "e370d545…" ×6, space_look artifactId) gets the prefix its pattern
+ * names when that makes it valid; an answerOnly outcome without its summary gets ANSWER_ONLY_SUMMARY. Null when neither applies.
+ */
+export function filledArgs(raw: Record<string, unknown>, issues: readonly ZodIssue[]): Record<string, unknown> | null {
+  const copy = structuredClone(raw);
+  let changed = false;
+  for (const issue of issues) {
+    const parent = issue.path.slice(0, -1).reduce<unknown>((value, key) => (value as Record<PropertyKey, unknown> | undefined)?.[key as PropertyKey], copy);
+    if (!parent || typeof parent !== "object") continue;
+    const obj = parent as Record<PropertyKey, unknown>;
+    const key = issue.path.at(-1) as PropertyKey;
+    const pattern = issue.code === "invalid_format" && "pattern" in issue && typeof issue.pattern === "string" ? /^\/(\^([a-z_]+):.*)\/([a-z]*)$/.exec(issue.pattern) : null;
+    if (pattern && typeof obj[key] === "string" && !(obj[key] as string).includes(":")) {
+      const prefixed = `${pattern[2]}:${(obj[key] as string).trim()}`;
+      if (new RegExp(pattern[1]!, pattern[3]).test(prefixed)) { obj[key] = prefixed; changed = true; }
+    } else if (key === "summary" && obj.summary === undefined && obj.answerOnly === true) { obj.summary = ANSWER_ONLY_SUMMARY; changed = true; }
+  }
+  return changed ? copy : null;
 }
 
 /**
@@ -283,7 +328,10 @@ export const operatorAsk = (item: Pick<SpaceNotification, "kind" | "source" | "d
   || (item.source === "NOUS" && /^nous:(pane|plan|closed-pane):/.test(item.dedupeKey ?? ""));
 /** Null when Nous may close a Needs you item with a reason, else what makes it the operator's: a sign-in or code, pairing, a Vault change, payment or KYC, their own interview or test (nous_msg:6573b247). */
 export const PAIRING_ASK = /\bpairing\b|\bpair (?:a |the |this |my |his )?(?:device|phone|app|browser)\b|σύζευξ/i;
-export const VAULT_ASK = /\bvault\b/i;
+// Operator 5/12 (nous_msg:d8ba6f30, Iris's card «αποθήκευσέ το στο Vault»): saving or listing a key is an agent's act (space_vault_key_save,
+// space_vault_list); only the Vault itself is the operator's: unlocking it, its master or recovery key, an access grant.
+const VAULT_WORD = String.raw`(?:\bvault\b|θησαυροφυλάκ\p{L}*)`;
+export const VAULT_ASK = new RegExp(String.raw`\bopen (?:the |your )?${VAULT_WORD}|(?:\b(?:unlock|grant|approve|enable|disable|turn (?:on|off))\b|ξεκλείδ|έγκρι|εγκρι)[^.\n]{0,40}${VAULT_WORD}|${VAULT_WORD}[^.\n]{0,40}(?:\bunlock|\bmaster\b|\brecovery\b|\bpassphrase\b|\baccess\b|\bgrant|\bpermission|\bapprov|ξεκλείδ|έγκρισ|πρόσβασ)`, "iu");
 const PAYMENT_ASK = /\b(?:pay(?:ment|ing)?|paid|invoice|billing|checkout|purchase|credit card|debit card|card details|bank transfer|wire transfer|top[- ]?up|kyc|identity verification|verify (?:your|my|his) identity|passport|id document)\b|πληρω|ταυτοποίησ/i;
 const OWN_TEST_ASK = /\binterview|\bassessment\b|\bexam\b|\b(?:coding|skills?|online|technical|take[- ]home|aptitude|personality) (?:test|challenge|quiz)\b|συνέντευξ/i;
 export const securityAsk = (item: Pick<SpaceNotification, "kind" | "source" | "title" | "body" | "payload">): string | null => {
@@ -333,6 +381,10 @@ export function effortSuffixed(modelId: string, models?: ReadonlyArray<{ id: str
 }
 /** 2026-11-06 REVIEW: the pools a quota-reset wait may name, by tokens.ts' pool keys (room is tokens.ts poolLocked). */
 export const QUOTA_POOLS: Array<[string, RegExp]> = [["claude", /\bclaude\b|\bopus\b|\bsonnet\b/i], ["codex", /\bcodex\b/i], ["gemini", /\bgemini\b|\bantigravity\b/i]];
+/** A pool the words rule out ("refused Gemini", "no Codex", "Gemini barred"): deferralProblem drops it before naming the waited pool. */
+export const RULED_OUT_POOL = /\b(?:refused|barred|no|not|without|except)\s+(?:the\s+)?(?:gemini|antigravity|claude|codex|opus|sonnet)\b|\b(?:gemini|antigravity|claude|codex|opus|sonnet)(?:\s*\([^)]*\))?\s+(?:is\s+|are\s+)?(?:barred|refused|excluded|not allowed)\b/gi;
+/** Work only Claude or Codex may do (CODE_MODEL_RULE): code, worktrees, the merge queue, builds. */
+export const CODE_WORK = /\b(?:code|coding|fix(?:es)?|worktree|merge[- ]queue|space-queue|opus|gpt-6-astra|astra|apk|build|engineer[- ]copilot|test:deploy)\b/i;
 /** A wait on a provider's room that names no reset ("when Claude has room", "no provider room now", noRoomGuard's refusal). */
 export const ROOM_WAIT = /\bno (?:provider )?room\b|\bhas room\b|\bnoRoomGuard\b|\bwithout room\b|χωρίς (?:όριο|χώρο)/i;
 /** A freeze names a period work must not run and only the operator sets one; a freeze with no period (a UI freeze bug) passes. */
@@ -451,6 +503,8 @@ export interface AccountEvidence {
 /** A sign-in, bot-check or handoff card goes to the operator only when the site shows an account (mail from its domain, a working Space sign-in, a Vault login, or `checked`); unknown passes. */
 export async function accountHold(evidence: AccountEvidence, owner: string, card: { text: string; target?: string | null; checked?: readonly string[] }): Promise<string | null> {
   if (!HANDS_ACCOUNT_ASK.test(card.text) || ONE_TIME_CODE.test(card.text) || (card.checked ?? []).some((line) => ACCOUNT_KNOWN.test(line) || GUEST_FORM.test(line))) return null;
+  // Live box 4/12 (nous_msg:079c3d91): a show-me Teleport card on the operator's order asks no sign-in even when it says "no sign-in needed".
+  if ((card.checked ?? []).some((item) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(item)?.[1] ?? ""))) return null;
   const page = card.target?.startsWith("url:") ? card.target.slice(4) : undefined;
   const links = [...(page ? [page] : []), ...[...card.text.matchAll(/\bhttps?:\/\/[^\s"'<>)\]]+/gi)].map((match) => match[0])];
   if (BOT_CHECK_ASK.test(card.text) && links.some((link) => ATS_GUEST_APPLY.test(link))) return null;
@@ -475,6 +529,8 @@ const FORM_FILLED = /\b(?:all|every|each)\b[^.\n]{0,20}\bfields?\b[^.\n]{0,20}\b
 /** A bot-check card goes to the operator only once its text or `checked` says every field is filled; the operator gives focus only for the CAPTCHA. */
 export function botCheckHold(card: { text: string; checked?: readonly string[] }): string | null {
   if (!BOT_CHECK_ASK.test(card.text) || [card.text, ...card.checked ?? []].some((line) => FORM_FILLED.test(line))) return null;
+  // Live box 4/12 (nous_msg:079c3d91): a show-me Teleport card saying "no CAPTCHA" was held here; the operator's order raises it, as in physicalAskHold.
+  if ((card.checked ?? []).some((item) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(item)?.[1] ?? ""))) return null;
   return "Not raised: a bot check comes last. Fill every field of the page yourself first (the Vault, Space Memory, the task's facts; what none of them "
     + "holds goes to the operator as one list before the page), up to the bot check, and keep the page fresh. Then raise the card for the bot check "
     + "alone and say so in `checked` (\"all fields filled: …\") (7/11: the operator answered «fill everything, give focus only for the CAPTCHA» on "
@@ -623,6 +679,14 @@ const TIMED_FOCUS_WHEN = new RegExp([
 ].join("|"), "u");
 // A space_nous_outcome summary (accents folded) that opens by calling itself a repeat: "Duplicate of …", "Same correction: …", "Again?! …" or the Greek forms.
 export const SELF_REPEAT = /^[^\p{L}\p{N}]*(?:duplicate|repeat(?:ed|s)?|same (?:correction|complaint|request|mistake)|again|ιδι[αοε]\p{L}* (?:διορθωσ|παραπον|αιτημ|λαθ)\p{L}*|επαναληψ\p{L}*|ξανα)(?!\p{L})/u;
+/** space_nous_outcome's hold: a correction calling itself a repeat must name the first complaint (the score charges one mistake once); a request never waits on the operator's test (operator 4/12, 5/12). */
+export function outcomeHold(requests: ReadonlyArray<{ summary: string; correction?: boolean | undefined; repeats?: string | undefined }>): [string, string] | null {
+  const selfRepeat = requests.find((request) => request.correction && !request.repeats && SELF_REPEAT.test(request.summary.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()));
+  if (selfRepeat) return ["Not recorded: a correction that calls itself a repeat", `"${clipText(selfRepeat.summary, 160)}" says it repeats one. The score charges one mistake once: `
+    + "set repeats to the operator message of the first complaint (space_conversation). A request asked again while its work was still pending is no correction: drop correction. "
+    + "If you had reported it fixed and it broke again, it is a new correction: start the summary with what was wrong. Nothing was recorded."];
+  return labTestHold(requests.map((request) => request.summary), "Report it PENDING on the pane running its test. Nothing was recorded.");
+}
 // The operator's "only"/"just" clause (Greek forms too) limits the act and "nothing else" limits the clause before it; "by yourself", "not only", "only if" and "only <number>" limit nothing.
 const SCOPE_LIMIT = /(?<![\p{L}\p{N}])(?:μ[οό]ν[οό]|only|απλ[αά]|απλ[ωώ]ς)(?![\p{L}\p{N}])/giu;
 const SCOPE_NOTHING_ELSE = /(?<![\p{L}\p{N}])(?:τ[ιί]π[οό]τα [αά]λλο|nothing else)(?![\p{L}\p{N}])/giu;
@@ -676,11 +740,16 @@ export function scopeHoldText(message: string, brief: string): [string, string] 
 }
 // Corrections 23/11 fa4290a8 (oll4.com's Google Partners) and 28/11 42da77ca (an Azure account): panes signed up under the operator's personal Google
 // because the brief named no address. A sign-up brief names the address it signs up with.
-const SIGN_UP = /\bsign(?:ing)?[ -]?up\b|\b(?:create|register|open)\b[^.\n]{0,30}\baccount\b|δημιουργ[^.\n]{0,30}λογαριασμ|(?<!\p{L})εγγραφ(?:η|ειτε|ου)(?!\p{L})/u;
+// "open" only as "open a/an (new) X account": "open account acct_…" and "open the 'Verify your account' page" are navigation (7/12 step log).
+const SIGN_UP = /\bsign(?:ing)?[ -]?up\b|\b(?:create|register)\b[^.\n]{0,30}\baccount\b|\bopen an? (?:new )?(?:[\w-]+ )?account\b|δημιουργ[^.\n]{0,30}λογαριασμ|(?<!\p{L})εγγραφ(?:η|ειτε|ου)(?!\p{L})/gu;
+// 4-7/12 step log: "no new signup", "Do NOT create any new account", "Create no new account" were held as sign-ups (a negation in the same clause).
+const SIGN_UP_NEGATED = /(?<!\p{L})(?:no|not|never|without|nor|don['’]?t|δεν|μην?|χωρις|οχι|ουτε)(?!\p{L})/u;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 /** The hold's title and text for a brief that has a pane sign up with no address named, or null. */
 export function signUpIdentityHold(brief: string): [string, string] | null {
-  if (!SIGN_UP.test(foldScope(brief)) || EMAIL.test(brief)) return null;
+  const said = foldScope(brief);
+  const signsUp = [...said.matchAll(SIGN_UP)].some((match) => !SIGN_UP_NEGATED.test(`${said.slice(0, match.index).split(/[.;:,!?\n()]/).at(-1)} ${match[0]}`));
+  if (!signsUp || EMAIL.test(brief)) return null;
   return ["Held once: the sign-up names no address", "The brief has the pane sign up or create an account and names no address to use. Panes then used the operator's "
     + "personal Google (23/11 fa4290a8 Google Partners for oll4.com, 28/11 42da77ca Azure, never asked). Name the address it signs up with: the company's mailbox "
     + "for a company account, the operator's personal one only when they said so; and send again. If it creates no account, send it again unchanged (in this turn it passes). Nothing sent."];
@@ -741,7 +810,8 @@ export async function vaultReadBackHold(evidence: { signins?: Pick<SiteSigninsRe
   const sites = [...new Set(namedSites(page, page ? [] : [card.text]).flatMap((host) => { try { return [siteSigninDomain(host)]; } catch { return []; } }))];
   const records = sites.length && evidence.signins ? await evidence.signins.list(owner).catch(() => []) : [];
   for (const site of sites) {
-    const step = await vaultSigninHold(owner, site, records.find((record) => record.site === site && record.accountLabel === "main") ?? null, () => evidence.vaultLogins(owner, site));
+    const named = namedSignins(records, site, card.text);
+    const step = await vaultSigninHold(owner, site, named.find((record) => record.accountLabel === "main") ?? named[0] ?? null, () => evidence.vaultLogins(owner, site));
     if (step) return `Not raised: ${step} Nothing raised.`;
   }
   return null;
@@ -761,18 +831,22 @@ export async function workingSigninHold(signins: Pick<SiteSigninsRepository, "li
   const order = (card.checked ?? []).map((item) => ORDER_ITEM.exec(item)?.[1]).find((id): id is string => Boolean(id && OPERATOR_ORDER_ID.test(id)));
   const records = await signins.list(owner).catch(() => []);
   for (const site of sites) {
-    const record = records.find((entry) => entry.site === site && entry.accountLabel === "main") ?? null;
+    // The account the card names, else every account of the site: refused only while each of them works.
+    const named = namedSignins(records, site, [card.text, ...(card.checked ?? [])].join("\n"));
     // A one-time code is never a sign-in or reset: a `code` item passes where the stored MFA is the operator's authenticator or SMS and the Vault holds no TOTP seed for the agent to fill.
-    if (card.code && PHONE_MFA.test(record?.mfa ?? "") && await totpSeed?.(site).catch(() => null) !== true) continue;
-    const guard = resetRefusal(record, order);
-    if (guard.refusal) return `Not raised: ${site}: ${guard.refusal} Nothing raised.`;
+    if (card.code && named.every((record) => PHONE_MFA.test(record.mfa ?? "")) && await totpSeed?.(site).catch(() => null) !== true) continue;
+    const refusals = named.map((record) => ({ record, refusal: resetRefusal(record, order).refusal }));
+    if (refusals.length && refusals.every((entry) => entry.refusal)) {
+      const { record, refusal } = refusals[0]!;
+      return `Not raised: ${site}${record.accountLabel === "main" ? "" : ` (${record.accountLabel})`}: ${refusal} Nothing raised.`;
+    }
   }
   return null;
 }
 /** A site recipe's `mfa` naming a code only the operator's phone shows. */
 const PHONE_MFA = /authenticator|\bsms\b|text message|phone|κινητ/i;
 export const NOUS_MAIL_CODE_RULE = "a code that reaches a connected mailbox is an agent's (operator 2/11 10:15 BKK: Twitch 2FA and PayPal SMS cards whose codes also come by mail)";
-export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
+export { MFA_ASK };
 export const SUPPORT_ASK = /\b(?:password|reset|locked|access|support|recover(?:y)?)\b|υποστήριξ|υποστηριξ|κωδικ|επαναφορ/i;
 // Handlers answer whole; a long answer is paged in execute (space_tool_result reads on), never cut (operator 31/10 «Βγάλε όλα τα όρια»).
 export const clip = (text: string, max = Infinity) => text.length > max ? `${text.slice(0, max - 20)}\n…(truncated)` : text;
@@ -781,6 +855,11 @@ export const CARD_HANDS = /sign[- ]?in|log[- ]?in|\bsign\b|signature|captcha|pas
 /** An item asking someone to send or approve a drafted mail, message or post (a dispatch verb with a draft word, or a thread: target); narrow on purpose. */
 export const DRAFT_DISPATCH = /\b(?:send|dispatch|approve|post|publish|submit)\b|στ[εέ][ιί]λ|αποστολ|αποστ[εέ][ιί]λ|[εέ]γκρι|εγκρ[ιί]ν|δημοσ[ιί]ευ/i;
 export const DRAFT_WORD = /\bdrafts?\b|πρ[οό]χειρ/i;
+// 3/12 REVIEW (ElevenLabs sent, HeyGen "preview before send"): a draft the operator wants to see first is never turned into a send maySend runs.
+// Also the operator's own words in the dialogue (preview-first.ts): «Να δω το κείμενο πριν σταλεί», «Να δω το εμαιλ πριν φυγει», «να το δω πρώτα».
+export const PREVIEW_ONLY = /\b(?:preview|draft)[- ]only\b|\bpreview\b[^.?!\n]{0,40}\b(?:before|first)\b|\b(?:show|let) me (?:see )?(?:\w+ ){0,3}?(?:first|before)\b|\b(?:do not|don't|never) send\b|\bwithout sending\b|δε[ίι]ξ\p{L}* μου[^.?!\n]{0,30}πρ[ώω]τα|μην (?:το |τα |την |τις )?στε[ίι]λ|πριν (?:να )?(?:το |τα |την )?(?:στε[ίι]λ|σταλ|φ[ύυ]γ)|(?<!\p{L})να (?:το |τα |την |τις )?(?:δω|διαβ[άα]σω)(?!\p{L})[^.?!\n]{0,40}?(?:πρ[ώω]τα|πριν)/iu;
+/** space_ask_operator: such a draft is stored with refs.operatorReadsFirst and is not refused for lacking a send action, so it stays the operator's card. */
+export const previewOnlyAsk = (args: { title: string; body: string; refs?: { operatorReadsFirst?: true } | null }) => args.refs?.operatorReadsFirst === true || PREVIEW_ONLY.test(`${args.title}\n${args.body}`);
 /** What stays the operator's hands even beside a draft: sign-in, 2FA, a CAPTCHA, a camera, a payment. */
 export const DRAFT_HANDS = new RegExp(`${HANDS_SIGN_IN.source}|captcha|${OPERATOR_ONLY.source}`, "i");
 /** An item asking for a phone number, and a labelled number in a memory, so a card never asks for a number memory holds (R66). */
@@ -895,9 +974,15 @@ const GENERIC_UTILITY_PATHS = /(?:^|\/)(?:space-progress|space-queue|space-workt
 /** CORE-016: how long work sent to one pane holds the same work for another pane, while the first has not reported done or failed. */
 export const NOUS_DUPLICATE_SEND_MS = 30 * 60_000;
 /** CORE-016: what names one piece of work in a send: a plan step (English or Greek), an operator request id, a repo file path the send works on. */
+/** Two work keys name the same work: equal, or a plan-only key and a step of that plan (it may be any step); two named steps meet only when equal (operator 5/12). */
+export const sameWorkKey = (a: string, b: string) => a === b || b.startsWith(`${a} step `) || a.startsWith(`${b} step `)
+  // 5/12 (Emma and Iris): one operator message cited by its short id (nous_msg:9fcf6cc9) and by its full id is one piece of work.
+  || (a.startsWith("nous_msg:") && b.startsWith("nous_msg:") && (a.startsWith(b) || b.startsWith(a)));
 export function sendWorkKeys(text: string): string[] {
   const keys = new Set<string>();
   for (const match of text.matchAll(/clipboard:([A-Za-z0-9_-]{6,})[^\n]{0,40}?(?<!\p{L})(?:step|βήμα)\s*(\d+)/giu)) keys.add(`plan clipboard:${match[1]} step ${match[2]}`);
+  // Operator 5/12 (Kate refused for Bob's other step): a send naming its plan step is keyed by that step alone, so other steps of the plan, and the order they cite, go to other panes freely.
+  if (keys.size) return [...keys];
   // A handoff can name its step far from "Plan ID: clipboard:X", so key the plan by its id.
   for (const match of text.matchAll(/Plan ID:\s*clipboard:([A-Za-z0-9_-]{6,})/gi)) keys.add(`plan clipboard:${match[1]}`);
   for (const match of text.matchAll(/nous_msg:[A-Za-z0-9_-]{8,}/g)) keys.add(match[0]);
@@ -1004,7 +1089,9 @@ export function localUntil(text: string, zone: string): string | null {
 /** R11-4: the same action a decision runs: the same pane and text, the same release train, the same Space Control batch in the same room. */
 export function sameDecisionAction(left: NousDecisionAction, right: NousDecisionAction): boolean {
   if (left.type !== right.type) return false;
-  if (left.type === "PANE_TEXT" && right.type === "PANE_TEXT") return left.paneId === right.paneId && left.mode === right.mode && left.text.trim() === right.text.trim();
+  // 5/12 Felix/Finn: "1" approved for the form's Cutover question is no approval of "1" on its Review screen (another fingerprint).
+  if (left.type === "PANE_TEXT" && right.type === "PANE_TEXT") return left.paneId === right.paneId && left.mode === right.mode && left.text.trim() === right.text.trim()
+    && (left.mode !== "ANSWER" || !left.fingerprint || !right.fingerprint || left.fingerprint === right.fingerprint);
   if (left.type === "RELEASE_APPROVE" && right.type === "RELEASE_APPROVE") return left.product === right.product;
   if (left.type === "SPACE_CONTROL" && right.type === "SPACE_CONTROL") return left.roomId === right.roomId && JSON.stringify(left.actions) === JSON.stringify(right.actions);
   return JSON.stringify(left) === JSON.stringify(right);
@@ -1036,7 +1123,7 @@ export const MAIL_READ_CACHE_MS = 2 * 60_000;
 /** space_mail_read: older messages' text is trimmed to this; the answer names "messageId" to read one whole (23/11 nous_msg:92f82fc2). */
 export const OLD_MESSAGE_CHARS = 1_500;
 /** Copilot panes whose work comes as a brief (space_copilot_brief); Job and Mail Copilots take prompts in their CLI. */
-export const BRIEF_MODES = new Set<Pane["mode"]>(["MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"]);
+export const BRIEF_MODES = new Set<Pane["mode"]>(["MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"]);
 
 export type CopilotBriefEvent = { id: string; type: string; status: string | null; message: string; payload: Record<string, unknown>; createdAt: string };
 /** Nous's newest PENDING brief under 15 minutes old among a copilot pane's events (Freelance and Marketing mark it `from`, the others `requester`) (R20-1). */
@@ -1062,4 +1149,11 @@ export const failedFirst = <T extends { result: string }>(outcome: T, actions: A
     return `${label} ${String(action.operation ?? action.kind ?? "action")}${target ? ` ${target}` : ""}: ${(error || detail || "no reason given").replace(/\s*\n\s*/g, " ")}${next}`;
   });
   return failed.length ? { ...outcome, result: `${failed.join("\n")}\n${outcome.result}` } : outcome;
+};
+/** Daily Nous errors 3/12 (Oscar ×4): an answer whose prompt closed and whose pane turned busy before the fallback send is a refusal naming its state, not a failure. */
+export const closedPromptHold = async (sent: { ok: boolean; result: string }, label: string, why: string, inspect: () => Promise<{ state?: string }>) => {
+  if (sent.ok || !/already has an active turn|did not report whether a turn is running/.test(sent.result)) return null;
+  const state = (await inspect().catch(() => null))?.state ?? "unknown";
+  return { ok: false, refused: true, display: `${label}'s prompt had closed`, result: `${label} ${why} and its turn runs now (state ${state}), so nothing was typed. `
+    + "Its question was already answered or closed: read it (space_read_pane) once its turn ends and send what it still needs with space_send_to_pane." };
 };

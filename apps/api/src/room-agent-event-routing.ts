@@ -1,4 +1,4 @@
-import { makeNeedsYouAsk, needsOperatorHands, PANE_STATE_NOTICE_KINDS, type NeedsYouBrowserPage, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
+import { makeNeedsYouAsk, needsOperatorHands, NEEDS_YOU_KINDS, PANE_STATE_NOTICE_KINDS, type NeedsYouBrowserPage, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
 import type { RoomAgentMonitorRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { createHeldTab } from "./needs-you-browser-page.js";
@@ -13,6 +13,8 @@ import type { NotificationService } from "./notifications/service.js";
  */
 /** How long a CLI's "Question for you" waits for Nous before it is the operator's (goal ee5a573e, plan clipboard:6HB4dTuxRUyr). */
 export const ROOM_QUESTION_HOLD_MS = 10 * 60_000;
+/** How long a usage-limit toast is news: older events are replays left for Nous (3/12 05:52Z 24 and 6/12 12:21Z 54 days-old limits raised at once when Nous stopped taking the room). */
+export const PANE_STATE_NOTICE_FRESH_MS = 10 * 60_000;
 const NOUS_LATE = "Needs you: Nous did not answer it within 10 minutes. Answer its question in the pane.";
 const NO_QUESTION = "The pane shows no question any more (answered, closed, or no longer a CLI).";
 /**
@@ -86,10 +88,11 @@ export function createRoomAgentEventRouting(deps: {
     void (async () => {
       if (event.severity === "ATTENTION" && (event.status === "OPEN" || event.status === "ESCALATED")) {
         if (nous) return;
+        if (PANE_STATE_NOTICE_KINDS.test(event.kind) && Date.now() - Date.parse(event.createdAt) > PANE_STATE_NOTICE_FRESH_MS) return;
         await deps.notifications.raise({ ownerUserId: owner, roomId: event.roomId, paneId: event.paneId, source: "ROOM_AGENT", kind: event.kind, severity: "ATTENTION",
           title: event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ?? event.detail]
-            // Operator 3/12 (nous_msg:9fd4c3ed): a usage limit is a toast saying what happened, never a "Needs you" ask.
-            : PANE_STATE_NOTICE_KINDS.test(event.kind) ? [event.title, event.detail]
+            // Operator 3/12 (nous_msg:9fd4c3ed): a usage limit or a pane state is a toast saying what happened, never a "Needs you" ask.
+            : !NEEDS_YOU_KINDS.test(event.kind) ? [event.title, event.detail]
             // Operator 30/11 (stable card be997d8d showed only Cody's task): the card's lines say what happened, what it needs and the task.
               : [event.title, event.decision ?? `Needs you: ${roomEventNeed(event.kind)}`, event.detail]).filter(Boolean).join("\n\n"),
           link: { roomId: event.roomId, surface: "room-agent", ...(event.paneId ? { paneId: event.paneId } : {}) }, dedupeKey,

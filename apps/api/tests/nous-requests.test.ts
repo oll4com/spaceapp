@@ -87,8 +87,8 @@ describe("Nous Requests", () => {
         turn("c", "2026-10-31T03:00:00.000Z", "Fixing the crash they saw"), turn("d", "2026-10-31T04:00:00.000Z", "Which icon?", "OPERATOR"),
         turn("e", "2026-10-31T05:00:00.000Z", "Still waiting for the operator's test"), turn("late", "2026-10-31T10:00:00.000Z", "Waits on the operator")]
     });
-    // 02:00-03:00 and 04:00 to the Done at 09:00: 6 h of the 8 h; the turn after the Done counts nothing.
-    expect(status([m], value)[m.id]).toMatchObject({ status: "DONE", doneAt: "2026-10-31T09:00:00.000Z", operatorWaitMs: 6 * 3_600_000 });
+    // 04:00-05:00 only: a test is SpaceApp's and Nous's, never the operator's wait (operator 4/12, 5/12); the turn after the Done counts nothing.
+    expect(status([m], value)[m.id]).toMatchObject({ status: "DONE", doneAt: "2026-10-31T09:00:00.000Z", operatorWaitMs: 3_600_000 });
     expect(status([m], links({ ...value, turns: value.turns.slice(0, 1) }))[m.id]!.operatorWaitMs).toBeUndefined();
   });
 

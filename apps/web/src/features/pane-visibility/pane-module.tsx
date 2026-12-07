@@ -13,7 +13,8 @@ const MODE_MODULE: Partial<Record<Pane["mode"], { module: string; name: string }
   APP_STUDIO: { module: "app-studio", name: "App Studio" },
   VIDEO: { module: "video", name: "Video" },
   SECURITY_COPILOT: { module: "security-copilot", name: "Security Copilot" },
-  MONITORING_COPILOT: { module: "monitoring-copilot", name: "Monitoring Copilot" }
+  MONITORING_COPILOT: { module: "monitoring-copilot", name: "Monitoring Copilot" },
+  ENGINEER_COPILOT: { module: "engineer-copilot", name: "Engineer Copilot" }
 };
 
 /** Read at render with no hook, so PaneCard (Warm) gains no subscription; the list arrives before panes render. */

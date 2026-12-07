@@ -85,16 +85,23 @@ export const REPEAT_MS = 10 * 60_000;
 
 // wasted: only the repeats Nous could have skipped, a call again in the same turn or one retried after a refusal; a new turn's first look,
 // another pane opened and a poll of running helpers (runId) are not waste.
-function repeatCounts(events, wasted = false) {
+function repeatCounts(events, wasted = false, same = null) {
   const last = new Map();
   const repeats = new Map();
   for (const event of events.filter((entry) => entry.step === "tool")) {
-    const key = `${event.name}\u0000${JSON.stringify(event.args ?? null)}`;
+    // Queue.md 3/12 REVIEW: {threadId, account} after {account, threadId} is the same call (Nous's own key ignores the order too, repeat-read.ts callKey).
+    const key = `${event.name}\u0000${JSON.stringify(event.args ?? null, (_key, value) => value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : value)}`;
     const at = Date.parse(event.at);
     const before = last.get(key);
-    if (at - (before?.at ?? -Infinity) < REPEAT_MS && (!wasted || ((before.turnId === event.turnId || before.status === "REFUSED") && !event.args?.runId)))
+    if (at - (before?.at ?? -Infinity) < REPEAT_MS && (!wasted || ((before.turnId === event.turnId || before.status === "REFUSED") && !event.args?.runId))) {
       repeats.set(event.name, (repeats.get(event.name) ?? 0) + 1);
-    last.set(key, { at, turnId: event.turnId, status: event.status });
+      // Queue.md 3/12 REVIEW: a repeat that got the same answer read nothing new; a changed one was a needed re-check (a release status after its captain changed).
+      // A clipped result (step-log.ts "…[+N chars]") hides its tail, so two clipped ones are never called the same (3/12 queue reads differed past 8,000 chars).
+      if (same && (READ.test(event.name) || event.args?.op === "status") && typeof event.result === "string"
+        && (event.result.startsWith("Unchanged:") || (event.result === before.result && !/…\[\+\d+ chars\]$/.test(event.result)))) same.set(event.name, (same.get(event.name) ?? 0) + 1);
+    }
+    last.set(key, { at, turnId: event.turnId, status: event.status, result: event.result });
   }
   return repeats;
 }
@@ -109,7 +116,8 @@ export function costReport(events) {
     entry.turns += 1; entry.usd += end.costUsd ?? 0; entry.calls += callCounts(end.tools).calls; return by.set(name, entry); }, new Map())]
     .sort((a, b) => inOrder ? a[0].localeCompare(b[0]) : b[1].usd - a[1].usd).map(([name, entry]) => `${name} ${entry.turns} turns ${money(entry.usd)} ${Math.round(entry.calls / entry.turns)} calls/turn`).join(" · ");
   const idle = ends.filter((end) => !acts.has(end.turnId));
-  const repeats = repeatCounts(events);
+  const same = new Map();
+  const repeats = repeatCounts(events, false, same);
   return [`Cost: ${money(ends.reduce((sum, end) => sum + (end.costUsd ?? 0), 0))} in ${ends.length} turns`,
     `  by hour (UTC): ${group((end) => String(end.at).slice(11, 13), true)}`,
     `  by reason: ${group((end) => end.reason)}`,
@@ -119,7 +127,7 @@ export function costReport(events) {
     `  load · score · quotas by hour (UTC): ${[...events.filter((event) => event.step === "tick" && event.load).reduce((by, tick) => by.set(String(tick.at).slice(11, 13), tick), new Map())]
       .map(([hour, tick]) => `${hour} load ${tick.load.overall}%/${tick.load.target}% ${tick.load.level}${tick.load.quota ? ` (${tick.load.quota})` : ""}${tick.score ? ` score ${tick.score.points}` : ""}`
         + `${tick.spend ? ` spend ${tick.spend.mode}${tick.spend.noRoom?.length ? ` no room: ${tick.spend.noRoom.join(", ")}` : ""}` : ""}`).join(" · ") || "no tick carries them yet"}`,
-    `  same call again within 10 min: ${[...repeats].sort((a, b) => b[1] - a[1]).map(([name, times]) => `${name} ${times}`).join(", ") || "none"}`].join("\n");
+    `  same call again within 10 min: ${[...repeats].sort((a, b) => b[1] - a[1]).map(([name, times]) => `${name} ${times}${same.get(name) ? ` (${same.get(name)} same answer)` : ""}`).join(", ") || "none"}`].join("\n");
 }
 
 // Plan clipboard:ctLH0WLP19Wf A8 (operator 30/11 «να ειμαι σιγουρος οτι τα εχει ολα υπο ελεγχο»): each duty, OK when Nous acted on it that day.
@@ -186,9 +194,12 @@ export function dutyChecks(events) {
   const models = of("pane.model").filter((event) => event.status === "DONE");
   // A quota-reset notification clears that pool's noRoom from the prior tick until the next tick refreshes it (2/12: 2 quota-handover Codex switches 2 s after CODEX_QUOTA_RESET).
   const resets = of("line").flatMap((event) => { const pool = /^notification:([a-z]+)-quota-reset:/.exec(String(event.key ?? ""))?.[1]; return pool ? [{ pool, at: at(event) }] : []; });
+  // Claude sends no reset notification: a pool the next tick shows with room recovered between ticks (3/12 17:00Z: 5 handovers onto Claude Max as it went 100% → 88%).
+  const tickAfter = (time) => ticks.find((tick) => at(tick) > time);
   const noRoom = models.filter((event) => {
-    const time = at(event), tick = tickBefore(time);
-    return (tick?.spend?.noRoom ?? []).includes(event.pool) && !resets.some((reset) => reset.pool === event.pool && reset.at > at(tick) && reset.at <= time);
+    const time = at(event), tick = tickBefore(time), next = tickAfter(time);
+    return (tick?.spend?.noRoom ?? []).includes(event.pool) && !resets.some((reset) => reset.pool === event.pool && reset.at > at(tick) && reset.at <= time)
+      && !(next?.spend && !(next.spend.noRoom ?? []).includes(event.pool));
   });
   const byOpener = [...opened.reduce((by, pane) => by.set(pane.by, (by.get(pane.by) ?? 0) + 1), new Map())].map(([who, count]) => `${who} ${count}`).join(", ");
   const lines = [check(never.length > 0, "panes opened → first prompt", `${opened.length} opened${byOpener ? ` (${byOpener})` : ""}, ${waits.length} prompted`

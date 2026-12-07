@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { durationText } from "./digest.js";
 import { openRequestsOf, type NousOpenRequest } from "./request-done.js";
 import type { NousTurnItem } from "./turn-items.js";
+import { namesRequest, OPEN_REPORTS } from "./work-claims.js";
 
 /**
  * "Operator requests waiting" (operator 31/10 10:38 BKK «Αργείς περιμένω τόσα πράγματα»): every operator request (any age since 31/10) Nous
@@ -9,8 +10,9 @@ import type { NousTurnItem } from "./turn-items.js";
  * `request-done:open:` notes (Bruno/Bob, 31/10); this only renders them. Operator 31/10 10:47 BKK «Πάντα θα παίρνει νεο agent δεν θα
  * περιμένει ποτέ αλλο agent το πολύ 3 λεπτά!!»: a request whose text waits 3 minutes behind its busy pane goes to a new pane.
  */
-export type WaitingRequest = Pick<NousOpenRequest, "key" | "messageId" | "summary" | "pane" | "openedAt">;
-export interface WaitingPane { label: string; status: string; since: string | null }
+export type WaitingRequest = Pick<NousOpenRequest, "key" | "messageId" | "summary" | "pane" | "openedAt"> & Partial<Pick<NousOpenRequest, "plan" | "tickets" | "release">>;
+/** `work`: its newest report. */
+export interface WaitingPane { label: string; status: string; since: string | null; work?: { status: string; summary: string } | null }
 /** The oldest text waiting for a pane, and every after-turn schedule holding a text for it (its id, prompt text and source request). */
 export interface QueuedText { at: string; schedules?: QueuedSchedule[]; held?: true }
 /** `text`: the prompt and its source request id (what requestScheduleOf matches); `prompt`: the prompt alone (what a move sends). */
@@ -66,7 +68,9 @@ export function promptsComing(records: Array<{ kind: string; actorId: string; ke
 /** A text for the request's pane has waited 3 minutes while that pane works on (or waits at) something else. */
 export function waitsBehindBusyPane(pane: WaitingPane | null, queued: QueuedText | null, now: number, request?: Pick<WaitingRequest, "messageId">): boolean {
   return Boolean(pane && queued && (pane.status === "working" || pane.status === "waiting") && now - Date.parse(queued.at) >= NOUS_OPERATOR_WAIT_MS)
-    && !(request && queuedForOthers(request, queued));
+    && !(request && queuedForOthers(request, queued))
+    // 5/12 (Eva/Emma on nous_msg:9fcf6cc9, its next step moved to a new pane, Iris, which did the request again): a pane working on this request keeps its own next step.
+    && !(request?.messageId && pane?.work && OPEN_REPORTS.has(pane.work.status) && namesRequest(pane.work.summary, request.messageId));
 }
 
 // 30/11 Nous Upgrades/Andy: worked on nous_msg:2c74116f sent straight to it, its queued brief named three other requests, and Nous opened Emma for it too.
@@ -108,7 +112,9 @@ export function renderRequestsWaiting(requests: WaitingRequest[], waits: Request
   if (!requests.length && !notDone) return "";
   const line = (request: WaitingRequest) => {
     const head = `- ${request.messageId ? `[${request.messageId}] ` : ""}«${wordsOf(request, waits)}» · ${durationText(now - Date.parse(request.openedAt))} ago`;
-    if (!request.pane) return `${head} · no pane named`;
+    // Goal e803a663: with no pane, the line names its other owner or the next act, never only "no pane".
+    if (!request.pane) return `${head} · ${request.plan ? `plan ${request.plan}` : request.tickets?.length ? `waits on ${request.tickets.join(", ")}` : request.release ? `waits on ${request.release}`
+      : "no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)"}`;
     const pane = waits.pane(request.pane);
     if (!pane) return `${head} · ${request.pane} is closed or gone`;
     const queued = waits.queued(request.pane);
@@ -159,3 +165,24 @@ export function createRequestWaitAlerts(deps: {
 
 /** The meta key a requests sweep's inbox line carries for its state, so an API restart does not sweep the same requests again (standing-orders.ts). */
 export const sweepSeenKey = (state: string) => `requestsSweep:${createHash("sha256").update(state).digest("hex").slice(0, 16)}`;
+
+/** A card or decision still waiting on the operator, with the ids that name it: its own, its decision's, its notification's and the files it shows. */
+export interface OperatorWait { id: string; names: readonly string[] }
+const idPart = (id: string) => id.slice(id.indexOf(":") + 1).toLowerCase();
+/**
+ * queue 3/12 REVIEW (pending request age without an act: HeyGen v2 pushed each sweep while its decision card, showing artifact:LM1EY5ByelrZ, waited):
+ * the operator's waiting card or decision a request's own summary names (full id, an 8+ hex short id, or a file it shows); null when none.
+ */
+export function operatorWaitOf(summary: string, waits: readonly OperatorWait[]): string | null {
+  const tokens = (summary.match(/[\w:./~-]{8,}/g) ?? []).map((token) => token.replace(/[.:]+$/, ""));
+  const named = (token: string, name: string) => token === name || (/^[0-9a-f]{8,}$/i.test(idPart(token)) && idPart(name).startsWith(idPart(token)));
+  return waits.find((wait) => tokens.some((token) => wait.names.some((name) => named(token, name))))?.id ?? null;
+}
+const filesOf = (files: unknown): string[] => Array.isArray(files) ? files.flatMap((file: unknown) => typeof file === "string" ? [file]
+  : typeof (file as { artifactId?: unknown } | null)?.artifactId === "string" ? [(file as { artifactId: string }).artifactId] : []) : [];
+/** The waits operatorWaitOf reads: Needs you cards still waiting (their files) and open decisions (their card and files). */
+export function operatorWaitsFrom(cards: ReadonlyArray<{ id: string; payload: Record<string, unknown> }>,
+  decisions: ReadonlyArray<{ id: string; refs: { notificationId?: string | undefined; files?: string[] | undefined } }>): OperatorWait[] {
+  return [...cards.map((card) => ({ id: card.id, names: [card.id, ...filesOf(card.payload.files)] })),
+    ...decisions.map((decision) => ({ id: decision.id, names: [decision.id, ...(decision.refs.notificationId ? [decision.refs.notificationId] : []), ...filesOf(decision.refs.files)] }))];
+}

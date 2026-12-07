@@ -122,8 +122,15 @@ export function createNeedsYouBrowserPages(deps: PageDeps) {
       const pane = await deps.store.getPane(input.paneId);
       const browsers = await liveBrowsers(deps, input.ownerUserId);
       const pageUrl = tabUrl(browsers, input.link?.target);
-      const stamped = { ...input, payload: { ...input.payload, paneMode: pane.mode, ...(pageUrl ? { pageUrl } : {}) } };
+      const stamped: NotificationRaiseInput = { ...input, payload: { ...input.payload, paneMode: pane.mode, ...(pageUrl ? { pageUrl } : {}) } };
       if (isBrowserPane(pane)) return stamped;
+      // 4/12 (nous_msg:4eed6a40, ID.me card on Bruno/Max): an agent's own answers on a card naming its tab made it a question, so "I'll accept now"
+      // closed it and took him nowhere; Go now joins them, so the card leads with Go to the page (needsYouPlace PANE) and keeps the agent's answers.
+      const ask = needsYouAsk(input);
+      if (input.source === "AGENT" && /^(?:tab|url):/.test(input.link?.target ?? "") && ask.answer.kind === "PANE" && !ask.code && !ask.answerKind
+        && ask.options?.length && ask.options.length < 6 && !ask.options.includes(NEEDS_YOU_GO_NOW)) {
+        stamped.payload = { ...stamped.payload, ask: { ...ask, options: [NEEDS_YOU_GO_NOW, ...ask.options] } };
+      }
       const page = pickBrowserPage(browsers, { roomId: input.roomId, paneId: input.paneId, ...(input.link?.target ? { target: input.link.target } : {}),
         text: cardText(input) }, await roomBrowserIds(deps, input.roomId));
       return page ? { ...stamped, payload: { ...stamped.payload, browserPage: page } } : stamped;

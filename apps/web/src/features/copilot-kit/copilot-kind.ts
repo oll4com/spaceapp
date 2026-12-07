@@ -7,8 +7,8 @@ import type { CopilotLaunchSettings, Pane, UserSettings } from "@space/contracts
  * the contracts it loaded at start).
  */
 export interface CopilotKind {
-  id: "job" | "mail" | "marketing" | "freelance" | "design" | "app-studio" | "video" | "security" | "monitoring";
-  mode: "JOB_APPLY" | "MAIL_COPILOT" | "MARKETING_COPILOT" | "FREELANCE_COPILOT" | "DESIGN" | "APP_STUDIO" | "VIDEO" | "SECURITY_COPILOT" | "MONITORING_COPILOT";
+  id: "job" | "mail" | "marketing" | "freelance" | "design" | "app-studio" | "video" | "security" | "monitoring" | "engineer";
+  mode: "JOB_APPLY" | "MAIL_COPILOT" | "MARKETING_COPILOT" | "FREELANCE_COPILOT" | "DESIGN" | "APP_STUDIO" | "VIDEO" | "SECURITY_COPILOT" | "MONITORING_COPILOT" | "ENGINEER_COPILOT";
   /** "Job Copilot", "Mail Copilot": the Create menu entry, dialog titles and notices. */
   label: string;
   /** The CLI recommended for this copilot (Claude Code: long, tool-heavy loops with native MCP and account profiles). */
@@ -23,11 +23,11 @@ export interface CopilotKind {
   /** Where the default agent is changed, named in notices ("Settings → Job Copilot"). */
   settingsPlace: string;
   /** The user-settings key holding the remembered agent. */
-  settingsKey: "jobCopilot" | "mailCopilot" | "marketingCopilot" | "freelanceCopilot" | "design" | "appStudio" | "video" | "securityCopilot" | "monitoringCopilot";
+  settingsKey: "jobCopilot" | "mailCopilot" | "marketingCopilot" | "freelanceCopilot" | "design" | "appStudio" | "video" | "securityCopilot" | "monitoringCopilot" | "engineerCopilot";
   /** Prefix of the settings card's form control names ("job-copilot"). */
   controlPrefix: string;
   /** The remembered launch of this kind in the user's settings. */
-  remembered(settings: Pick<UserSettings, "jobCopilot" | "mailCopilot" | "marketingCopilot" | "freelanceCopilot" | "design" | "appStudio" | "video" | "securityCopilot" | "monitoringCopilot">): CopilotLaunchSettings | null;
+  remembered(settings: Pick<UserSettings, "jobCopilot" | "mailCopilot" | "marketingCopilot" | "freelanceCopilot" | "design" | "appStudio" | "video" | "securityCopilot" | "monitoringCopilot" | "engineerCopilot">): CopilotLaunchSettings | null;
 }
 
 export const JOB_COPILOT_KIND: CopilotKind = {
@@ -170,7 +170,23 @@ export const MONITORING_COPILOT_KIND: CopilotKind = {
   remembered: (settings) => settings.monitoringCopilot ?? null
 };
 
-export const COPILOT_KINDS: readonly CopilotKind[] = [JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, FREELANCE_COPILOT_KIND, DESIGN_KIND, APP_STUDIO_KIND, VIDEO_KIND, SECURITY_COPILOT_KIND, MONITORING_COPILOT_KIND];
+/** The SpaceApp Engineer Copilot's lead pane: triages the projects Nous hands it; Space's pool runs each on a worker pane (plan clipboard:Gi_zzOto4H1X). */
+export const ENGINEER_COPILOT_KIND: CopilotKind = {
+  id: "engineer",
+  mode: "ENGINEER_COPILOT",
+  label: "Engineer Copilot",
+  preferredRuntimeId: "cli:claude",
+  recommendedReason: "Recommended: native MCP, skills, long tool-heavy loops; Engineer panes run on Opus",
+  agentDescription: "The AI coding CLI that triages SpaceApp upgrades, fixes, automations and checks and answers its workers. Claude Code is recommended.",
+  launchHeading: "Choose the lead engineer",
+  launchDescription: "The lead engineer triages every SpaceApp project Nous hands it, names the file areas and answers its workers; Space opens one worker pane per project. Claude Code is recommended; any ready CLI works.",
+  settingsPlace: "Settings → Engineer Copilot",
+  settingsKey: "engineerCopilot",
+  controlPrefix: "engineer-copilot",
+  remembered: (settings) => settings.engineerCopilot ?? null
+};
+
+export const COPILOT_KINDS: readonly CopilotKind[] = [JOB_COPILOT_KIND, MAIL_COPILOT_KIND, MARKETING_COPILOT_KIND, FREELANCE_COPILOT_KIND, DESIGN_KIND, APP_STUDIO_KIND, VIDEO_KIND, SECURITY_COPILOT_KIND, MONITORING_COPILOT_KIND, ENGINEER_COPILOT_KIND];
 
 export function copilotKindForMode(mode: Pane["mode"]): CopilotKind | null {
   return COPILOT_KINDS.find((kind) => kind.mode === mode) ?? null;

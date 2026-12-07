@@ -35,7 +35,11 @@ async function json(fetchImpl: typeof fetch, url: string, token?: string, accept
     headers: { accept, "user-agent": "space-marketing-copilot", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
-  if (!response.ok) throw new Error(`${new URL(url).host} answered HTTP ${response.status}`);
+  if (!response.ok) {
+    // GitHub says why (7/12: "Resource not accessible by personal access token" hid behind a bare 403 since the stargazers read shipped).
+    const reason = await response.json().then((body) => (body as { message?: unknown })?.message, () => undefined);
+    throw new Error(`${new URL(url).host} answered HTTP ${response.status}${typeof reason === "string" && reason ? `: ${reason.slice(0, 200)}` : ""}`);
+  }
   return response.json();
 }
 /** Every page of a GitHub list (GitHub's page holds 100, technical; until 31/10 only the first page was read). `items`: a search answer's list. */
@@ -56,26 +60,27 @@ const numberAt = (value: unknown, key: string): number | null => {
 
 /**
  * Today's public numbers: the GitHub repository (stars, forks, watchers, open issues, release downloads) and the npm
- * installer's downloads. Unauthenticated public APIs; a source that fails is skipped, the others still count.
+ * installer's downloads. Public APIs; `token` (the traffic token) only lifts GitHub's 60/h anonymous limit, which the shared
+ * address hit (7/12: repo and releases 403). A source that fails is skipped, the others still count.
  * npm: the newest day npm posted and the sum of its newest 7 posted days within 14 days. A day npm has not posted is
  * not recorded, so the series keeps its last good value (since 26/10/2026 last-day/last-week answer a window ending
  * 2026-07-01, and whole days such as 13-15/10 read 0 for every package).
  */
-export async function fetchPublicMetrics(day: string, fetchImpl: typeof fetch = fetch, repo = GITHUB_DEFAULT_REPO): Promise<{ metrics: MarketingMetric[]; errors: string[] }> {
+export async function fetchPublicMetrics(day: string, fetchImpl: typeof fetch = fetch, repo = GITHUB_DEFAULT_REPO, token?: string): Promise<{ metrics: MarketingMetric[]; errors: string[] }> {
   const metrics: MarketingMetric[] = [];
   const errors: string[] = [];
   const add = (source: string, key: string, value: number | null) => { if (value !== null) metrics.push({ day, source, key, value }); };
   await Promise.all([
-    json(fetchImpl, `https://api.github.com/repos/${repo}`).then((body) => {
+    json(fetchImpl, `https://api.github.com/repos/${repo}`, token).then((body) => {
       add("GITHUB", "stars", numberAt(body, "stargazers_count"));
       add("GITHUB", "forks", numberAt(body, "forks_count"));
       add("GITHUB", "watchers", numberAt(body, "subscribers_count"));
     }).catch((error: unknown) => { errors.push(`GitHub: ${error instanceof Error ? error.message : String(error)}`); }),
     // Queue item 41 (28/10: "open issues 273" was open_issues_count, which counts pull requests too; 8 were issues): each on its own.
-    ...(["issue", "pr"] as const).map((type) => json(fetchImpl, `https://api.github.com/search/issues?q=${encodeURIComponent(`repo:${repo} type:${type} state:open`)}&per_page=1`)
+    ...(["issue", "pr"] as const).map((type) => json(fetchImpl, `https://api.github.com/search/issues?q=${encodeURIComponent(`repo:${repo} type:${type} state:open`)}&per_page=1`, token)
       .then((body) => { add("GITHUB", type === "issue" ? "open_issues" : "open_prs", numberAt(body, "total_count")); })
       .catch((error: unknown) => { errors.push(`GitHub open ${type}s: ${error instanceof Error ? error.message : String(error)}`); })),
-    githubAll(fetchImpl, `https://api.github.com/repos/${repo}/releases`).then((body) => {
+    githubAll(fetchImpl, `https://api.github.com/repos/${repo}/releases`, false, token).then((body) => {
       const releases = body as Array<{ assets?: Array<{ download_count?: unknown }> }>;
       add("GITHUB", "release_downloads", releases.reduce((total, release) => total + (release.assets ?? []).reduce((sum, asset) => sum + (typeof asset.download_count === "number" ? asset.download_count : 0), 0), 0));
     }).catch((error: unknown) => { errors.push(`GitHub releases: ${error instanceof Error ? error.message : String(error)}`); }),
@@ -325,7 +330,7 @@ export function createMarketingCopilotMetrics(deps: MarketingCopilotMetricsDeps)
       if (!owners.size) return { owners: 0, metrics: 0 };
       const at = deps.now?.() ?? new Date();
       const day = at.toISOString().slice(0, 10);
-      const { metrics, errors } = await fetchPublicMetrics(day, deps.fetchImpl);
+      const { metrics, errors } = await fetchPublicMetrics(day, deps.fetchImpl, GITHUB_DEFAULT_REPO, deps.githubTrafficToken);
       // Repository traffic is maintainer data, like the install pings: only the operator's pane records it.
       const traffic = deps.githubTrafficToken && owners.has(OPERATOR) ? await fetchRepoTraffic(day, deps.githubTrafficToken, deps.fetchImpl) : { metrics: [], errors: [] };
       if (errors.length || traffic.errors.length) deps.log.warn({ errors: [...errors, ...traffic.errors] }, "Marketing Copilot metrics: some sources failed");

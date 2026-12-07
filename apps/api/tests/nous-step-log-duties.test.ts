@@ -7,6 +7,7 @@ import { noteSpacePrompt } from "../src/space-prompts.js";
 import { createNousStepLog } from "../src/nous/step-log.js";
 import { dutySteps, withDutySteps } from "../src/nous/step-log-duties.js";
 import { tickSnapshot } from "../src/nous/step-snapshot.js";
+import { heldForOpeningTurn, TURN_OPENED_HOLD_MS } from "../src/nous/turn-opened-panes.js";
 import { createNousSubagents } from "../src/nous/subagents.js";
 import { coverageReport } from "../../../scripts/space-nous-step-log.mjs";
 
@@ -23,6 +24,12 @@ describe("Nous's duty steps", () => {
     expect(step).toBe("pane.prompted");
     expect(JSON.stringify(sent)).not.toContain("brief body");
     expect(sent).toMatchObject({ by: "nous turn", panes: ["pane:p1"] });
+    expect(dutySteps("space_send_to_pane", { room: "Dino", pane: "Paul", text: "Go." }, turn, done())[0]![1]).toMatchObject({ panes: ["Paul"] });
+    expect(sent).not.toHaveProperty("reason");
+    // 4/12: a refused hand-out names its backlog piece and why.
+    expect(dutySteps("space_send_to_pane", { room: "Alex", panes: ["pane:p1"], text: "Fix it." }, { turnId: "standing-dispatch", piece: "upgrade:abc" },
+      { ok: false, refused: true, display: "Not sent", result: "Not sent to Bob: the operator's pane." })[0]![1])
+      .toMatchObject({ by: "standing-dispatch", status: "REFUSED", piece: "upgrade:abc", reason: "Not sent to Bob: the operator's pane." });
     noteSpacePrompt("pane:p1", 1_000);
     expect(dutySteps("space_close_pane", { room: "Alex", panes: ["pane:p1", "pane:never", "Bob"] }, turn, done(), 1_000 + 25 * 60_000)[0]![1])
       .toMatchObject({ promptedMinAgo: { "pane:p1": 25, "pane:never": null }, force: false });
@@ -31,6 +38,43 @@ describe("Nous's duty steps", () => {
     // 1/12: these two read as codex, so A2 called a Claude Opus switch "on a pool with no room: codex".
     expect(["claude:opus", "space-gateway-claude/claude-opus-5-5", "gpt-6-astra", "gemini-4-neon"].map((modelId) => dutySteps("space_set_pane_model", { room: "Alex", pane: "pane:p1", modelId }, turn, done())[0]![1].pool))
       .toEqual(["claude", "anthropic", "codex", "gemini"]);
+  });
+
+  // Queue.md 3/12 REVIEW (repeated space_open_panes): only a Nous turn's own open holds its new pane from the load push.
+  it("marks the panes a Nous turn opened for that turn, never Space's own sweep panes or a refused open", async () => {
+    const execute = withDutySteps(async (_name, args, { turnId }) => (args as { refuse?: boolean }).refuse ? { ok: false, refused: true, display: "", result: "Opened 0 panes (pane:px)" }
+      : done(turnId === "standing-sweep-pane" ? "Opened 1 pane: Sweep (pane:ps)" : "Opened 2 panes: Hugo (pane:ph1), Iris (pane:ph2). They connect in a few seconds."));
+    const ctx = { owner: "user:turn-opened", callId: "c", traceId: "t" };
+    await execute("space_open_panes", { room: "Dino", panes: [{ type: "claude", count: 2 }] }, { ...ctx, turnId: "nous_turn:t9" });
+    await execute("space_open_panes", { room: "Dino", panes: [{ type: "codex", count: 1 }] }, { ...ctx, turnId: "standing-sweep-pane" });
+    await execute("space_open_panes", { room: "Dino", refuse: true }, { ...ctx, turnId: "nous_turn:t9" });
+    expect(["pane:ph1", "pane:ph2", "pane:ps", "pane:px"].map((id) => heldForOpeningTurn(ctx.owner, id))).toEqual([true, true, false, false]);
+    expect(heldForOpeningTurn(ctx.owner, "pane:ph1", Date.now() + TURN_OPENED_HOLD_MS)).toBe(false);
+  });
+
+  // Same REVIEW, 4/12 06:25Z Dino/Emma → Hugo: a brief held once to the turn's new pane, then another pane opened for it.
+  it("holds a turn's next open once while the pane it opened waits for a brief held once; a sent brief or a second open passes", async () => {
+    let opens = 0;
+    const execute = withDutySteps(async (name, args) => name === "space_open_panes" ? done(`Opened 1 pane: P${++opens} (pane:po${opens}). They connect in a few seconds.`)
+      : (args as { text: string }).text === "held" ? { ok: false, refused: true, display: "Held once: the sign-up names no address", result: "The brief has the pane sign up and names no address." }
+      : (args as { text: string }).text === "busy" ? { ok: false, refused: true, display: "Not sent: busy pane", result: "Busy-pane guard" } : done("Sent"));
+    const ctx = { owner: "user:brief-held", callId: "c", traceId: "t", turnId: "nous_turn:bh1" };
+    const open = () => execute("space_open_panes", { room: "Dino", panes: [{ type: "claude", count: 1 }] }, ctx);
+    const send = (pane: string, text: string, turnId = ctx.turnId) => execute("space_send_to_pane", { room: "Dino", panes: [pane], text }, { ...ctx, turnId });
+    await open();
+    await send("P1", "busy");
+    expect(await open()).toMatchObject({ ok: true }); // a pane-state refusal: another pane is a fair choice
+    await send("p2", "held");
+    expect(await send("P2", "held", "nous_turn:other")).toMatchObject({ refused: true }); // another turn's send marks nothing of this turn
+    const held = await open();
+    expect(held).toMatchObject({ ok: false, refused: true, display: "Brief the pane you opened first", result: expect.stringContaining("P2 (pane:po2), which this turn opened") });
+    expect(held.result).toContain("names no address");
+    expect(opens).toBe(2);
+    expect(await open()).toMatchObject({ ok: true }); // named once: other work still opens
+    await send("pane:po3", "held");
+    await send("P3", "go");
+    expect(await open()).toMatchObject({ ok: true });
+    expect(await execute("space_open_panes", { room: "Dino", panes: [] }, { ...ctx, turnId: "standing-sweep-pane" })).toMatchObject({ ok: true });
   });
 
   it("A4: copilot exchanges by kind, with the open items per copilot and their panes; A5/A6: goal and program acts", () => {

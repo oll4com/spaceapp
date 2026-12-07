@@ -502,12 +502,16 @@ describe("app diagnostics collector", () => {
     document.body.append(layer);
     const batches: AppDiagnosticsEventBatch[] = [];
     const collector = createCollector(async (batch) => { batches.push(batch); });
+    // Every other sample costs 3 ms (a busy runner): the sampler's BUDGET_LIMITED flag is no change of the pane.
+    let calls = 0, clock = 0;
+    const slow = vi.spyOn(performance, "now").mockImplementation(() => (++calls % 4 === 2 ? clock += 3 : clock));
 
     const start = Date.now();
     for (let second = 1; second <= 31; second++) {
       vi.setSystemTime(start + second * 1_000);
       frames.shift()?.(second * 1_000);
     }
+    slow.mockRestore();
     await collector.flushNow();
 
     const renders = batches.flatMap((batch) => batch.events)

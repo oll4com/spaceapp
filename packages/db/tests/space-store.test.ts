@@ -471,7 +471,7 @@ class FakePgClient implements PgClientLike {
       });
       return { rows: [], rowCount: this.roomRows.length };
     }
-    if (sql.startsWith("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE room_id = $1")) {
+    if (sql.startsWith("SELECT id FROM artifacts WHERE room_id = $1") || sql.startsWith("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])")) {
       return { rows: [], rowCount: 0 };
     }
     if (sql === "UPDATE rooms SET room_order = -room_order - 1") {

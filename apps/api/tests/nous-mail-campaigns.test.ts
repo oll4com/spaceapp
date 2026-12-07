@@ -19,7 +19,8 @@ const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
 describe("Nous tools for Mail Campaigns", () => {
   it("drafts, checks and asks; never approves", async () => {
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
-    const mail = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
+    const repository = new InMemoryMailCampaignsRepository();
+    const mail = createMailCampaignsService({ repository, transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
     const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "oll4", footerAddress: "brand.example",
       config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
     await mail.checkSender(owner, sender.id);
@@ -39,6 +40,16 @@ describe("Nous tools for Mail Campaigns", () => {
     const one = JSON.parse((await nous.execute("space_mail_campaigns", { campaign: id }, ctx)).result);
     expect(one).toMatchObject({ campaign: { status: "IN_REVIEW" }, recipients: 1, firstMails: [{ priority: 0, subject: "For shop-a.gr" }] });
     expect((await nous.execute("space_mail_campaign_draft", { name: "x" }, ctx)).ok).toBe(false);
+    // 4/12 nous_msg:bb5dc060: the read said nothing of opens and clicks, so Nous told the operator a tracked campaign records none.
+    expect(one.tracking).toContain("off");
+    await mail.updateCampaign(owner, id, { track: true });
+    await repository.trackMessage({ token: "tok1", ownerUserId: owner, recipient: "a@shop-a.gr", recipientName: "", subject: "s", links: ["https://shop.example/"], campaignId: id });
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+    await repository.recordOpen("tok1", { kind: "OPEN", at: later, ip: "203.0.113.9", userAgent: browser, method: "GET" });
+    await repository.recordOpen("tok1", { kind: "CLICK", at: later, ip: "203.0.113.9", userAgent: browser, link: 0, method: "GET" });
+    expect(JSON.parse((await nous.execute("space_mail_campaigns", { campaign: id }, ctx)).result).tracking)
+      .toEqual({ trackedMails: 1, openedMails: 1, clickedMails: 1, opens: 1, clicks: 1, machineHits: 0 });
 
     // Senders (operator 2/11 15:01 BKK): Nous sets caps, warm-up and bulk itself; the lower of caps and stage is the day's most.
     const changed = await nous.execute("space_mail_sender", { sender: sender.id, caps: { perMinute: 1, perDay: 50 }, warmupStage: 1, bulk: false }, ctx);

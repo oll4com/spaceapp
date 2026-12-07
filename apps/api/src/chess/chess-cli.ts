@@ -47,7 +47,6 @@ export const CHESS_CLI_PROVIDERS: readonly ChessCliProviderSpec[] = [
   { id: "omp", runtimeId: "cli:omp", name: "Oh My Pi", efforts: "tsv", catalog: "tsv", excludeModelPrefixes: ["openrouter/"] },
   { id: "qoder", runtimeId: "cli:qoder", name: "Qoder", efforts: null, catalog: "tsv" },
   { id: "kimi", runtimeId: "cli:kimi", name: "Kimi Code", efforts: null, catalog: "tsv" },
-  { id: "autohand", runtimeId: "cli:autohand", name: "Autohand", efforts: null, catalog: "tsv" },
   { id: "opencode", runtimeId: "cli:opencode", name: "OpenCode", efforts: "tsv", catalog: "opencode" },
   { id: "space-gateway-claude", runtimeId: "cli:opencode", name: "Space Gateway Claude", efforts: "tsv", catalog: "opencode" },
   { id: "space-gateway-nvidia", runtimeId: "cli:opencode", name: "Space Gateway Nvidia", efforts: "tsv", catalog: "opencode" },

@@ -32,6 +32,10 @@ describe("Nous RSI change ledger", () => {
       ["q-20261110-120100-08a5", null, "2026-11-10T12:01:00.000Z"],
       ["q-20261127-090000-aaaa", "tool:space_db_query~42703", "2026-11-27T09:00:00.000Z"]
     ]);
+    // queue 3/12 idle-panes: one ticket closed two lines, only the second with a metric; the first line stays the cause.
+    const [shared] = queueChanges(["- DONE 2026-12-04 q-20261204-065856-81b2 an open request naming the operator's card waits on it",
+      "- DONE 2026-12-04 q-20261204-065856-81b2 a KEEP_OPEN check for a task is refused; metric:steplog:line:finished; evidence: 9 panes"].join("\n"));
+    expect([shared!.metric, shared!.cause]).toEqual(["steplog:line:finished", "- DONE 2026-12-04 q-20261204-065856-81b2 an open request naming the operator's card waits on it"]);
     expect(lineMetric("- OPEN x: a (space_note, space_lessons); evidence: 2; fix: y")).toBe("tool:space_note,tool:space_lessons");
   });
 

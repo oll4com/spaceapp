@@ -470,7 +470,7 @@ function cliSessionResponse(
     modelId?: string | null;
     cliTaskId?: string | null;
     purpose?: "NORMAL" | "LOGIN";
-    runtimeId?: "cli:codex" | "cli:claude" | "cli:gemini" | "cli:qwen" | "cli:deepseek" | "cli:opencode" | "cli:autohand" | "cli:kimi" | "cli:grok" | "cli:cursor" | "cli:copilot" | "cli:hermes" | "cli:omp" | "cli:qoder" | "cli:muse" | "cli:droid" | "cli:root";
+    runtimeId?: "cli:codex" | "cli:claude" | "cli:gemini" | "cli:qwen" | "cli:deepseek" | "cli:opencode" | "cli:kimi" | "cli:grok" | "cli:cursor" | "cli:copilot" | "cli:hermes" | "cli:omp" | "cli:qoder" | "cli:muse" | "cli:droid" | "cli:root";
     accountProfileId?: string | null;
     transcript?: Array<{
       chunkId: string;
@@ -6579,7 +6579,6 @@ describe("TerminalPane uploads and paste", () => {
     ["cli:codex", ["/plan", "\r"], ["/permissions", "\r"]],
     ["cli:gemini", ["\u001b[Z"], ["/permissions", "\r"]],
     ["cli:qwen", ["/plan", "\r"], ["/approval-mode", "\r"]],
-    ["cli:autohand", ["/plan", "\r"], ["/permissions", "\r"]],
     ["cli:kimi", ["/plan", "\r"], ["/permission", "\r"]],
     ["cli:grok", ["/plan", "\r"], ["/always-approve", "\r"]],
     ["cli:cursor", ["/plan", "\r"], ["/settings", "\r"]],

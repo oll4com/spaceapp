@@ -111,7 +111,7 @@ describe("useRoomsDock", () => {
     target.className = "room-item";
     target.dataset.roomId = "a";
     document.body.append(target);
-    act(() => result.current.dock.handleRoomRightPointerDown({ button: 2, pointerId: 7, preventDefault: () => undefined } as never, "b"));
+    act(() => result.current.dock.handleRoomPointerDown({ button: 2, pointerId: 7, preventDefault: () => undefined } as never, "b"));
     expect(result.current.dock.draggedRoomId).toBe("b");
     await act(async () => {
       const up = new MouseEvent("pointerup", { button: 2 }) as PointerEvent;
@@ -126,6 +126,37 @@ describe("useRoomsDock", () => {
     expect(reportError).toHaveBeenLastCalledWith("Reorder refused");
     expect(result.current.dock.draggedRoomId).toBeNull();
     target.remove();
+  });
+  it("starts a left-button drag only after the pointer moves and deletes on a trash drop", async () => {
+    const rooms = [room("a", 0), room("b", 1)];
+    const { result } = renderHook(() => useDockHarness(rooms));
+    const zone = document.createElement("div");
+    zone.dataset.roomDeleteZone = "";
+    document.body.append(zone);
+    const fire = (type: string, init: { button?: number; buttons: number; clientX: number; target?: Element }) => {
+      const event = new MouseEvent(type, init) as PointerEvent;
+      Object.defineProperty(event, "pointerId", { value: 3 });
+      if (init.target) Object.defineProperty(event, "target", { value: init.target });
+      window.dispatchEvent(event);
+    };
+    const onDropDelete = vi.fn();
+    const down = { button: 0, pointerId: 3, pointerType: "mouse", clientX: 0, clientY: 0, target: document.body, preventDefault: () => undefined } as never;
+    act(() => result.current.dock.handleRoomPointerDown(down, "b", onDropDelete));
+    act(() => fire("pointerup", { button: 0, buttons: 0, clientX: 0 }));
+    expect(result.current.dock.draggedRoomId).toBeNull();
+    expect(onDropDelete).not.toHaveBeenCalled();
+
+    act(() => result.current.dock.handleRoomPointerDown(down, "b", onDropDelete));
+    act(() => fire("pointermove", { buttons: 1, clientX: 3 }));
+    expect(result.current.dock.draggedRoomId).toBeNull();
+    act(() => fire("pointermove", { buttons: 1, clientX: 20 }));
+    expect(result.current.dock.draggedRoomId).toBe("b");
+    act(() => fire("pointerup", { button: 0, buttons: 0, clientX: 20, target: zone }));
+    expect(onDropDelete).toHaveBeenCalledTimes(1);
+    expect(api.reorderRooms).not.toHaveBeenCalled();
+    expect(result.current.dock.draggedRoomId).toBeNull();
+    zone.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 });
 

@@ -849,6 +849,14 @@ it('groups Gemini XHigh variants into one model entry with xhigh reasoning and s
   expect(geminiLaunchModel(catalog, 'gemini-4-neon-xhigh', 'none')).toEqual({ modelId: 'gemini-4-neon', reasoningEffort: 'xhigh', label: 'Gemini 4 Neon (XHigh)' });
 });
 
+it('offers an agy Orchestrator only while its planner model is listed (operator 4/12: Orchestrator rows while Neon, Carbon, Argon had no account)', () => {
+  const rows = ['gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)', 'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+    'gemini-pro-orchestrator\tOrchestrator (Carbon)', 'gemini-pro-orchestrator-argon\tOrchestrator (Argon)', 'claude-opus-5-5-high\tClaude Opus 5.5 (High)'];
+  expect(nativeCliCatalogModels('/bin/gemini-vscode-parity', rows.join('\n')).map((entry) => entry.id)).toEqual(['gemini-4-hydrogen', 'claude-opus-5-5']);
+  expect(nativeCliCatalogModels('/bin/gemini-vscode-parity', ['gemini-4-neon-high\tGemini 4 Neon (High)', ...rows].join('\n')).map((entry) => entry.id))
+    .toEqual(['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon', 'claude-opus-5-5']);
+});
+
 
 describe('Claude Code per-pane model selection', () => {
   const models = nativeCliCatalogModels('/opt/spaceapp/bin/claude-vscode-parity', 'sonnet\tSonnet\nopus\tOpus\nfable\tFable\nhaiku\tHaiku\n');

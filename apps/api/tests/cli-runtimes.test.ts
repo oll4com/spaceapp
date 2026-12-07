@@ -3717,7 +3717,6 @@ describe("Space API CLI runtimes", () => {
       "cli:codex",
       "cli:claude",
       "cli:gemini",
-      "cli:autohand",
       "cli:qwen",
       "cli:kimi",
       "cli:grok",

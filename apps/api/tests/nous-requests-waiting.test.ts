@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderNousWorld } from "../src/nous/digest.js";
-import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
-  type QueuedText, type RequestWaits, type WaitingPane } from "../src/nous/requests-waiting.js";
+import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, operatorWaitOf, operatorWaitsFrom, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
+  type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "../src/nous/requests-waiting.js";
 
 const now = Date.parse("2026-10-31T04:00:00.000Z");
 const owner = "user:operator";
@@ -85,7 +85,7 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     const waits: RequestWaits = { words: (id) => words.get(id) ?? null, pane: (id) => panes.get(id) ?? null, queued: (id) => queued.get(id) ?? null };
     expect(renderRequestsWaiting(requests, waits, now).split("\n")).toEqual([
       "## Operator requests waiting (reported PENDING and still open, oldest first: move each one on now; never let one wait for a busy pane more than 3 minutes)",
-      "- «Check the mail» · 2 h ago · no pane named",
+      "- «Check the mail» · 2 h ago · no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)",
       "- «Closed pane» · 1 h ago · pane:gone0001 is closed or gone",
       "- [nous_msg:emma0001] «Κάνε το brief πιο γρήγορο» · 30 min ago · Alex/Emma working since 03:10 UTC · waits 3+ min behind a busy pane: open a new pane for it now",
       "- [nous_msg:max00001] «Rename the tab» · 10 min ago · Alex/Max working since 03:50 UTC"
@@ -94,6 +94,17 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
       + "its text waits since 03:56 UTC): open a new pane for it now (space_open_panes) and send it there with alsoTo: true, then cancel the text queued for Alex/Emma "
       + "(space_execute {\"kind\":\"watch\",\"operation\":\"cancel\",\"id\":\"control_schedule:a\"}). Never wait for a busy agent more than 3 minutes (operator 31/10).");
     expect(renderRequestsWaiting([], waits, now)).toBe("");
+  });
+
+  it("goal e803a663: a PENDING request with no pane lists its plan, tickets or release as its owner, else the concrete next act, never only \"no pane\"", () => {
+    const waits: RequestWaits = { words: () => null, pane: () => null, queued: () => null };
+    const request = (summary: string, extra: Partial<WaitingRequest>): WaitingRequest => ({ key: `request-done:open:${summary}`, messageId: null, summary, openedAt: minutesAgo(10), ...extra });
+    const lines = renderRequestsWaiting([request("Plan", { plan: "clipboard:abc" }), request("Ticket", { tickets: ["q-20261204-070000-abcd"] }),
+      request("App", { release: "NOUS_ANDROID 0.5.0" }), request("Nobody", {})], waits, now).split("\n").slice(1);
+    expect(lines).toEqual(["- «Plan» · 10 min ago · plan clipboard:abc", "- «Ticket» · 10 min ago · waits on q-20261204-070000-abcd",
+      "- «App» · 10 min ago · waits on NOUS_ANDROID 0.5.0",
+      "- «Nobody» · 10 min ago · no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)"]);
+    expect(lines.every((line) => !line.endsWith("no pane named"))).toBe(true);
   });
 
   it("brings Nous ONE urgent line per request and queued text, again only for a newer text", async () => {
@@ -153,5 +164,20 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
       goals: "## Goals\n- one", requestsWaiting: "## Operator requests waiting\n- «x»" });
     expect(text.indexOf("## Operator requests waiting")).toBeGreaterThan(text.indexOf("## Goals"));
     expect(text.indexOf("## Operator requests waiting")).toBeLessThan(text.indexOf("## Rooms and panes"));
+  });
+});
+
+describe("queue 3/12 REVIEW: a request waits on the operator's card or decision its summary names", () => {
+  const waits = operatorWaitsFrom(
+    [{ id: "notification:d798e5ef3be345fab5a8297c", payload: { files: [{ artifactId: "artifact:CARDfile0001", name: "x.md" }] } }],
+    [{ id: "nous_decision:11a554c2a18e4757bf24f769", refs: { notificationId: "notification:a3f4191b06ed42e988c0f90a", files: ["artifact:LM1EY5ByelrZ"] } }]);
+  it("by full id, 8+ hex short id or a file the card shows; never by an unrelated id", () => {
+    expect(operatorWaitOf("NBG 160236 check not done: waits on operator card d798e5ef (unlock or statement). Not Done.", waits)).toBe("notification:d798e5ef3be345fab5a8297c");
+    expect(operatorWaitOf("Waits on notification:d798e5ef3be345fab5a8297c.", waits)).toBe("notification:d798e5ef3be345fab5a8297c");
+    expect(operatorWaitOf("HeyGen email v2 written, artifact:LM1EY5ByelrZ shared in the Nous app; not sent, waits on the operator", waits)).toBe("nous_decision:11a554c2a18e4757bf24f769");
+    expect(operatorWaitOf("Decision 11a554c2 is with the operator", waits)).toBe("nous_decision:11a554c2a18e4757bf24f769");
+    expect(operatorWaitOf("Google chooser: APK 0.1.22 published; ticket q-20261130-081255-19b5, commit 2b2d0d9010", waits)).toBeNull();
+    // Answered (no longer listed): the request is Nous's again.
+    expect(operatorWaitOf("waits on operator card d798e5ef", [])).toBeNull();
   });
 });

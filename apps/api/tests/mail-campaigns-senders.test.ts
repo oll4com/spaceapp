@@ -30,6 +30,22 @@ describe("SMTP submission", () => {
       await expect(smtpSubmit(options, { from: "news@brand.example", to: "a@x.example>\r\nRCPT TO:<b@y.example" }, Buffer.from("x"))).rejects.toThrow(/envelope/i);
     } finally { await fake.close(); }
   });
+  it("reuses one signed-in session for back-to-back mails (RSET between), and opens a fresh one when the server ended it (4/12)", async () => {
+    let dropRset = false;
+    const fake = await fakeSmtp((line) => line === "RSET" && dropRset ? (dropRset = false, "421 4.4.2 idle too long\r\n") : happy(line));
+    try {
+      const options = { host: "127.0.0.1", port: fake.port as 465, username: "reuse@brand.example", password: "pw", heloName: "h", plainForTests: true };
+      for (const to of ["a@x.example", "b@x.example", "c@x.example"]) await smtpSubmit(options, { from: "reuse@brand.example", to }, Buffer.from("x"));
+      expect(fake.lines.filter((line) => line.startsWith("AUTH"))).toHaveLength(1);
+      expect(fake.lines.filter((line) => line === "RSET")).toHaveLength(2);
+      expect(fake.lines.filter((line) => line.startsWith("DATA:"))).toHaveLength(3);
+      dropRset = true;
+      await smtpSubmit(options, { from: "reuse@brand.example", to: "d@x.example" }, Buffer.from("x"));
+      expect(fake.lines.filter((line) => line.startsWith("AUTH"))).toHaveLength(2);
+      expect(fake.lines.filter((line) => line === "RCPT TO:<d@x.example>")).toHaveLength(1);
+      expect(fake.lines.filter((line) => line.startsWith("DATA:"))).toHaveLength(4);
+    } finally { await fake.close(); }
+  });
   it("answers a refused recipient as permanent and a busy server as transient", async () => {
     for (const [code, permanent] of [[550, true], [451, false]] as const) {
       const fake = await fakeSmtp((line) => line.startsWith("RCPT") ? `${code} no\r\n` : happy(line));

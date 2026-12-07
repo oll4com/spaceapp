@@ -5,10 +5,10 @@ import { readWhiteboard, whiteboardKey, writeWhiteboard } from "../src/features/
 afterEach(() => window.localStorage.clear());
 
 describe("the Design pane whiteboard (Excalidraw, plan clipboard:uY7PO19Wt0Ke)", () => {
-  it("is a rail tab in both layouts, before Setup", () => {
+  it("is a rail tab in both layouts, before the page builder and Setup", () => {
     for (const layout of ["split", "stacked"] as const) {
       const tabs = tabsForLayout(layout);
-      expect(tabs.indexOf("whiteboard")).toBe(tabs.indexOf("setup") - 1);
+      expect(tabs.indexOf("whiteboard")).toBe(tabs.indexOf("setup") - 2);
     }
   });
 

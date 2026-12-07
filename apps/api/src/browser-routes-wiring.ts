@@ -26,7 +26,7 @@ type D<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>
 type Bridge = D<typeof registerCliBrowserBridgeRoutes>; type PaneBrowser = D<typeof registerPaneBrowserRoutes>; type CliSessions = D<typeof registerPaneCliSessionRoutes>;
 type Vault = D<typeof registerVault>; type Census = D<typeof registerBrowserCensusRoutes>; type AgentActions = D<typeof registerInternalAgentActionRoutes>;
 type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotService" | "freelanceCopilotService" | "designService" | "videoService" | "appStudioService"
-    | "securityCopilotService" | "monitoringCopilotService" | "mailCampaignsService">
+    | "securityCopilotService" | "monitoringCopilotService" | "engineerCopilotService" | "mailCampaignsService">
   & Pick<PaneBrowser, "readGeminiAccountProfileDetails" | "youtubePlaybackStore" | "youtubeAccountStore" | "browserAccountStore" | "youtubeSessionStarts"
     | "youtubeAccountOperations" | "withYouTubeAccountLock" | "youtubeAccountOwner" | "selectedGoogleBrowserAccount" | "paneGoogleAccountSelection"
     | "resolvePaneBrowserAccount" | "adoptPaneSignIn" | "effectivePaneProfileId" | "browserAccountChoices" | "previousCopilotPane">
@@ -55,7 +55,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotS
 export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesDeps) {
   const { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, defaultRouteRateLimitOptions,
     connectorCrypto, effectivePaneProfileId, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService,
-    securityCopilotService, monitoringCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails, readGeminiAccountProfileDetails,
+    securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails, readGeminiAccountProfileDetails,
     youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock, youtubeAccountOwner,
     selectedGoogleBrowserAccount, paneGoogleAccountSelection, resolvePaneBrowserAccount, adoptPaneSignIn, browserAccountChoices, previousCopilotPane,
     notificationService, roomActionExecutor, deletingCliAccountProfileKeys, cliAccountProfileKey, codexCliModeDefaultsService, spaceAgentAdapter,
@@ -88,7 +88,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     releaseOwnBrowsers: (paneId) => reaper.releaseFor(paneId),
     options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef,
     dropOtherAgents: (paneId, keep) => { cliBrowserCdpProxy.closeForPane(paneId, "BROWSER_HANDOFF_PENDING", browserHandoffPendingReason, keep); },
-    routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
+    routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
   });
 
   const documentMarks = createCliBrowserDocumentMarks(process.env.SPACE_CDP_DOCUMENT_MARKS_FILE || join(dirname(config.browserSessionsProfileRoot), "cdp-document-marks", "marks.jsonl"));
@@ -137,16 +137,25 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   app.addHook("onClose", async () => reaper.stop());
   // Score lever Idle open browsers 30/11: 35 of 55 reaps in 7 days were Job Copilots' own browsers left 15-40 min after a run ended; release it
   // BROWSER_START_GRACE_MS after the end (a stopped run often starts again within the minute) unless a run is going again.
-  const stopJobRunEnds = eventBus.subscribe((event) => {
-    const ended = event.type === "JOB_APPLY_UPDATED" ? (event.payload as { event?: JobApplyEvent }).event : undefined;
-    if (!ended?.paneId || (ended.type !== "RUN_FINISHED" && ended.type !== "RUN_STOPPED")) return;
-    const { ownerUserId, paneId } = ended;
+  // 4/12 Marketing Copilot 13 (8 reaps), 6/12 Freelance Copilot 13 & 4 (12 reaps in 7 d): RUN_STOPPED releases their own browser the same way.
+  const stopRunEnds = eventBus.subscribe((event) => {
+    const job = event.type === "JOB_APPLY_UPDATED" ? (event.payload as { event?: JobApplyEvent }).event : undefined;
+    const copilot = (event.payload as { type?: string } | null)?.type === "RUN_STOPPED" && event.paneId
+      ? (event.type === "MARKETING_COPILOT_UPDATED" ? "Marketing" as const : event.type === "FREELANCE_COPILOT_UPDATED" ? "Freelance" as const : null)
+      : null;
+    const ended = job?.paneId && (job.type === "RUN_FINISHED" || job.type === "RUN_STOPPED")
+      ? { paneId: job.paneId, at: job.createdAt, copilot: "Job", running: async () => (await jobApplyService.runView(job.ownerUserId, job.paneId!)).status === "RUNNING" }
+      : copilot ? { paneId: event.paneId!, at: event.createdAt, copilot,
+        running: async () => (await (copilot === "Marketing" ? marketingCopilotService : freelanceCopilotService)?.activeRun(event.paneId!))?.status === "RUNNING" }
+      : null;
+    if (!ended) return;
+    const { paneId } = ended;
     setTimeout(() => void (async () => {
-      if ((await jobApplyService.runView(ownerUserId, paneId)).status === "RUNNING") return;
-      await reaper.releaseOwn(paneId, Date.parse(ended.createdAt), "its Job Copilot run ended");
-    })().catch((error: unknown) => app.log.warn({ err: error, paneId }, "A Job Copilot browser could not be released.")), BROWSER_START_GRACE_MS).unref();
+      if (await ended.running()) return;
+      await reaper.releaseOwn(paneId, Date.parse(ended.at), `its ${ended.copilot} Copilot run ended`);
+    })().catch((error: unknown) => app.log.warn({ err: error, paneId }, `A ${ended.copilot} Copilot browser could not be released.`)), BROWSER_START_GRACE_MS).unref();
   });
-  app.addHook("onClose", async () => stopJobRunEnds());
+  app.addHook("onClose", async () => stopRunEnds());
   paneBrowserAccounts.current = registerPaneBrowserRoutes(app, {
     config, readGeminiAccountProfileDetails, store, browserSessionManager: operatorBrowsers, routeOptions: defaultRouteRateLimitOptions, cliBrowserCdpProxy,
     controlActivity: browserControlActivity, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations,
@@ -162,7 +171,8 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     const pageWatch = createNeedsYouPageWatch({ store, pages: listPages, notifications: notificationService, agents: browserControlActivity,
       tell: async (cliPaneId, text) => {
         const session = await store.getActivePaneCliSession(cliPaneId);
-        if (!session) throw new Error(`No CLI runs in pane ${cliPaneId}.`);
+        // 6/12 10:28Z card b48bc440 stayed open 17 min, its asker's CLI gone (13 warns): no CLI to wake is like no agent, so the card still closes.
+        if (!session) return;
         await submitCliPrompt(cliTerminalManager, session.sessionId, text, `trace:needs-you-page:${cliPaneId}`, `needs-you-page:${cliPaneId}:${Date.now()}`,
           { onlyWhenReady: true, paneId: cliPaneId });
       },

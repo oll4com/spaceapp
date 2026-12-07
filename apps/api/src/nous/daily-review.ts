@@ -117,7 +117,8 @@ export const requestKey = (id: string) => id.slice(0, id.indexOf(":") + 9);
 
 /** R22-5 (goal 35813e48, operator «Μην αφήνεις για αύριο ότι μπορείς να κάνεις σήμερα τώρα!!»): each deferral of the day, justified or not, then the misses. */
 export function deferralLines(deferrals: NousDeferral[], since: string): string[] {
-  const sorted = deferrals.filter((item) => item.at >= since && (!item.until || Date.parse(item.until) - Date.parse(item.at) > DEFERRAL_FOLLOWUP_MIN_MS))
+  // 6/12 REVIEW (7 of 71 were inMinutes 60): the tool row is written ms before the gate computes `until`, so a whole minute over the hour counts.
+  const sorted = deferrals.filter((item) => item.at >= since && (!item.until || Date.parse(item.until) - Date.parse(item.at) >= DEFERRAL_FOLLOWUP_MIN_MS + 60_000))
     .sort((left, right) => left.at.localeCompare(right.at));
   // 16/11 REVIEW: the waits of one request are one line (its newest), with how many there were.
   const groups = new Map<string, NousDeferral[]>();

@@ -10,6 +10,7 @@ const activeEntries = (entries: SharedMemoryEntry[]) => entries.filter((row) => 
  * The world's section, every active entry: identity, the shipped SEED entries, then the rest by relevance to the turn's text (rankByWords),
  * then the others. No cap of its own (No Arbitrary Limits): the prompt's fitter leaves the whole section out and names space_shared_memory_read
  * when the turn is over its budget. 4/11 Bruno/Kate: a 6,000-character cap in id order hid 17 of 33 active entries, five SEED rules among them.
+ * Each entry is a "### " block so relevantParts keeps a background turn's relevant ones (7/12: the whole 55.7k section was left out of 373/381 cut turns, read 0 times).
  */
 export function renderSharedMemory(entries: SharedMemoryEntry[], query = ""): string {
   const active = activeEntries(entries);
@@ -18,7 +19,7 @@ export function renderSharedMemory(entries: SharedMemoryEntry[], query = ""): st
   const relevant = rankByWords(rest, (entry) => `${entry.title} ${entry.body} ${entry.tags.join(" ")}`, query).map(({ doc }) => doc);
   const ordered = [...seeds, ...relevant, ...rest.filter((entry) => !relevant.includes(entry))];
   return "# Shared Nous memory\nGeneric team reference knowledge. Current operator instructions and permission gates take precedence.\n"
-    + ordered.map((entry) => `\n[${entry.id}] ${entry.title}\n${entry.body}\n`).join("");
+    + ordered.map((entry) => `\n### [${entry.id}] ${entry.title}\n${entry.body}\n`).join("");
 }
 export function assertSharedContent(input: SharedMemoryContent): void {
   const result = screenSharedMemory(input);

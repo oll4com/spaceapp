@@ -9,6 +9,7 @@ describe("offered next step", () => {
     expect(offeredStep("They offered a call with their ISV experts; the operator decides whether to take it.")).toMatch(/^They offered a call/);
     expect(offeredStep("ISV partnership call offered")).toBe("ISV partnership call offered");
     expect(offeredStep("Μας προτείνουν μια κλήση με την ομάδα ISV.")).not.toBeNull();
+    expect(offeredStep("We cannot accept you this round. If useful, we can do a feedback session next week.")).toMatch(/feedback session/);
     for (const text of ["Cyber Monday: 166 partner stores with live offers", "made an API call to the gateway", "Unfortunately we cannot accept your application. We wish you the best.", null])
       expect(offeredStep(text)).toBeNull();
   });

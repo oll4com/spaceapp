@@ -1,3 +1,5 @@
+import { providerHasPaneQuota } from "./provider-pane-quota.js";
+
 /**
  * Operator 30/11 09:26Z (space_memory:35037339) and 22:21 BKK (space_memory:127af12f «μην δινει σοβαρες αλλαγες κώδικα σε flash 3.8 και antigravity
  * … δωσε τα σε claude»): serious code goes only to Claude Opus or GPT-6 Astra, even while Claude's 5-hour windows are spent.
@@ -23,11 +25,11 @@ export const TASK_MODELS = {
 export type NousTaskClass = keyof typeof TASK_MODELS;
 
 /** The pool fields read here, and tokens.ts nousProviderAdvice's avoid list: no import of tokens.ts, which renders this file's lines. */
-interface PoolRoom { key: string; name: string; accounts: number; nowLeft: number | null }
+interface PoolRoom { key: string; name: string; accounts: number; nowLeft: number | null; paneQuota?: boolean }
 type Avoid = ReadonlyArray<{ room: PoolRoom; why: string }>;
 const NO_ROOM = new Set(["no room now", "quota unknown", "no balance left"]);
 const hasRoom = (room: PoolRoom | undefined, avoid: Avoid) => Boolean(room?.accounts && room.nowLeft !== null
-  && !avoid.some((entry) => entry.room === room && NO_ROOM.has(entry.why)));
+  && providerHasPaneQuota(room) && !avoid.some((entry) => entry.room === room && NO_ROOM.has(entry.why)));
 
 /** Each class's models on pools with room now; a pool past its week pace goes last (no Opus while Claude Max is over pace and Codex has room). */
 export function taskModelOrder(rooms: PoolRoom[], avoid: Avoid): Record<NousTaskClass, TaskModel[]> {

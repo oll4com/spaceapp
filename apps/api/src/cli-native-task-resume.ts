@@ -1,4 +1,3 @@
-import { autohandNativeSessionIdPattern } from "./autohand-native-session.js";
 import { droidNativeSessionIdPattern } from "./droid-native-session.js";
 import { ompNativeSessionIdPattern } from "./omp-native-model.js";
 import { museNativeSessionIdPattern } from "./muse-native-session.js";
@@ -100,8 +99,6 @@ const resolvers: Readonly<Record<string, Resolver>> = {
       firstUserMessage: sourceTask.firstUserMessage
     }).catch(() => null)
   ),
-  // Exact full id bound through the native heartbeat; capability remains pending live proof.
-  "cli:autohand": async ({ sourceTask }) => recorded(matching(autohandNativeSessionIdPattern, sourceTask.revision.nativeTaskRef)),
   "cli:droid": async ({ sourceTask }) => recorded(matching(droidNativeSessionIdPattern, sourceTask.revision.nativeTaskRef)),
   "cli:claude": async ({ sourceTask }) => recorded(matching(claudeNativeSessionIdPattern, sourceTask.revision.nativeTaskRef)),
   // The metadata bridge records the session it bound to the pane's Qwen process; without one,

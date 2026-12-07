@@ -17,3 +17,7 @@ export async function copilotPanesWithWork(owner: string, panes: readonly Pick<P
     return new Set(panes.filter((pane) => (pane.mode === "MARKETING_COPILOT" && posts.length > 0) || (pane.mode === "JOB_APPLY" && queued.length > 0)).map((pane) => pane.id));
   } catch { return null; }
 }
+
+/** One reading for Standing orders and the Score (4/12 Finn: kept open, yet charged idle): a copilot pane its queued work keeps open; null kept=read failed. */
+export const copilotPaneKept = (pane: Pick<Pane, "id" | "mode">, kept: ReadonlySet<string> | null | undefined): boolean =>
+  (pane.mode === "MARKETING_COPILOT" || pane.mode === "JOB_APPLY") && (kept === null || kept?.has(pane.id) === true);

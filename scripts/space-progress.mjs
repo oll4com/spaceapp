@@ -5,7 +5,7 @@
 //   space-progress <started|progress|blocked|needs-decision|needs-you|waiting|done|failed> "<one line>"
 //     [--plan clipboard:<id>] [--step N] [--percent N] [--ticket q-...] [--next "..."] [--needs "..."] [--report-file <path>]
 //     needs-you also takes [--options "A | B | C"] [--recommended "B"]: the operator answers from the Needs you card;
-//     [--target thread:<account>:<threadId> | url:https://...] is what Go to pane opens; --checked "A | B" (1-8, required) is what you looked up first.
+//     [--target thread:<account>:<threadId> | url:https://...] is what Go to pane opens; [--deadline <ISO time>] when it runs out; --checked "A | B" (1-8, required) is what you looked up first.
 //
 // Reaches the API with the pane's bridge token (SPACE_BROWSER_COMMAND_ENDPOINT, SPACE_BROWSER_ACTION_TOKEN); the token is never printed.
 import { readFile } from "node:fs/promises";
@@ -15,10 +15,10 @@ import { refusalText } from "./space-site-signins-tools.mjs";
 
 const tokenHeader = "x-space-cli-browser-token";
 export const STATUSES = ["started", "progress", "blocked", "needs-decision", "needs-you", "waiting", "done", "failed"];
-const VALUE_FLAGS = ["plan", "step", "percent", "ticket", "next", "needs", "options", "recommended", "target", "checked", "files", "report-file"];
+const VALUE_FLAGS = ["plan", "step", "percent", "ticket", "next", "needs", "options", "recommended", "target", "checked", "files", "deadline", "report-file"];
 
 function usage(message) {
-  return new Error(`${message}\nUsage: space-progress <${STATUSES.join("|")}> "<one line>" [--plan clipboard:<id>] [--step N] [--percent N] [--ticket q-...] [--next "..."] [--needs "..."] [--options "A | B"] [--recommended "B"] [--target thread:<account>:<threadId>|url:https://...] [--checked "source: what it showed | ..."] [--files "artifact:<id> | ..."] [--report-file <path>]`);
+  return new Error(`${message}\nUsage: space-progress <${STATUSES.join("|")}> "<one line>" [--plan clipboard:<id>] [--step N] [--percent N] [--ticket q-...] [--next "..."] [--needs "..."] [--options "A | B"] [--recommended "B"] [--target thread:<account>:<threadId>|url:https://...] [--checked "source: what it showed | ..."] [--files "artifact:<id> | ..."] [--deadline <ISO time>] [--report-file <path>]`);
 }
 
 /** The report body the API takes, from the command line (the report file is read by main). */
@@ -58,19 +58,23 @@ export function parseArgs(argv) {
   // nous_msg:0cb8d563: the Agent Files a needs-you is about, shown on the card as chips that open them.
   const files = flags.files?.split("|").map((item) => item.trim()).filter(Boolean);
   if (files?.some((id) => !/^artifact:[A-Za-z0-9_-]{6,80}$/.test(id))) throw usage("--files takes Agent File ids (artifact:<id>), separated by |.");
+  // Operator 7/12: when the ask runs out; under 12 h the card reads URGENT. An ISO time with its offset, as the server checks.
+  const deadline = flags.deadline?.trim();
+  if (deadline && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(deadline) || Number.isNaN(Date.parse(deadline))))
+    throw usage("--deadline takes an ISO time with its offset (2026-12-07T13:48:00Z or 2026-12-07T20:48:00+07:00).");
   // Technical: the summary is the pane board's one line (300); a longer one keeps its start with "…" and leads the report whole.
   const line = summary.replace(/\s+/g, " ").trim();
   const body = { status, summary: line.length > 300 ? `${line.slice(0, 299)}…` : line };
   if (line.length > 300) body.report = summary.trim();
   for (const [key, value] of Object.entries({ plan: flags.plan, step: number("step", 1, 500), percent: number("percent", 0, 100), ticket: flags.ticket,
-    next: flags.next?.trim(), needs: flags.needs?.trim(), options: options?.length ? options : undefined, recommended, target, checked: checked?.length ? checked : undefined, files: files?.length ? files : undefined })) if (value !== undefined && value !== "") body[key] = value;
+    next: flags.next?.trim(), needs: flags.needs?.trim(), options: options?.length ? options : undefined, recommended, target, checked: checked?.length ? checked : undefined, files: files?.length ? files : undefined, deadline })) if (value !== undefined && value !== "") body[key] = value;
   return { body, reportFile: flags["report-file"] };
 }
 
 /** The MCP tool (server space_progress, scripts/space-progress-mcp.mjs; space_browser still accepts it unlisted). */
 export const progressReportTool = {
   name: "space_progress_report",
-  description: "Report this pane's progress to Nous, the mind that coordinates every pane: at task start, after each finished plan step, when blocked or needing a decision (give the options and your recommendation in needs), when you submit a merge-queue ticket, and when done or failed (what, tests, ticket, next). done is refused while the report leaves decisions or answers to the operator: report needs-you for them and keep the plan open. needs-you only when the operator themselves must act or answer in this pane: needs is then the ONE question they answer from their Needs you card, with options (the answers to pick from), recommended (one of them) and target (the mail thread or page Go to pane opens); their answer (a one-time code too) comes back as this pane's next prompt, so end your turn after the report and never wait or poll with timers (a decision Nous can make is needs-decision). needs-you also needs checked: 1-8 items, each a source you looked at first (Space Memory, your copilot's memory, the Vault, mail, files, the web) and what it showed; ask only what none of them holds. One line in summary; the full report in report. For needs-you, report says why you ask (what it unblocks, any deadline) and the link, never steps for the operator (do them yourself) and never a time of day; needs-you only for a CAPTCHA the internal solver tried on that page and could not pass, or data you cannot get (a card at its field; anything else after the Vault, mail and Space Memory lack it), and never again for what the operator already answered (operator rule 13/11); write summary, needs, options and report in the operator's language (the last line of your AGENTS.md names it). Space records the end of every turn on its own.",
+  description: "Report this pane's progress to Nous, the mind that coordinates every pane: at task start, after each finished plan step, when blocked or needing a decision (give the options and your recommendation in needs), when you submit a merge-queue ticket, and when done or failed (what, tests, ticket, next). done is refused while the report leaves decisions or answers to the operator: report needs-you for them and keep the plan open. needs-you only when the operator themselves must act or answer in this pane: needs is then the ONE question they answer from their Needs you card, with options (the answers to pick from), recommended (one of them) and target (the mail thread or page Go to pane opens; hands work on a site: open that page in your browser, fill every field you can and leave only theirs, operator 7/12); their answer (a one-time code too) comes back as this pane's next prompt, so end your turn after the report and never wait or poll with timers (a decision Nous can make is needs-decision). needs-you also needs checked: 1-8 items, each a source you looked at first (Space Memory, your copilot's memory, the Vault, mail, files, the web) and what it showed; ask only what none of them holds. One line in summary; the full report in report. For needs-you, report says why you ask (what it unblocks, any deadline) and the link, never steps for the operator (do them yourself) and never a time of day; needs-you only for a CAPTCHA the internal solver tried on that page and could not pass, or data you cannot get (a card at its field; anything else after the Vault, mail and Space Memory lack it), and never again for what the operator already answered (operator rule 13/11); write summary, needs, options and report in the operator's language (the last line of your AGENTS.md names it). Space records the end of every turn on its own.",
   inputSchema: {
     type: "object",
     properties: {
@@ -87,7 +91,8 @@ export const progressReportTool = {
       target: { type: "string", maxLength: 500, pattern: "^(?:browser|activity|setup|[a-z][a-z-]*:\\S+)$", description: "needs-you: what Go to pane opens: thread:<gmail account>:<threadId>, url:https://... (a page in this pane's browser), tab:<tabId>." },
       report: { type: "string" },
       checked: { type: "array", items: { type: "string", minLength: 3, maxLength: 200 }, minItems: 1, maxItems: 8, description: "needs-you, and blocked when needs asks for the operator's hands (required): what you looked up before asking, each a source and what it showed." },
-      files: { type: "array", items: { type: "string", pattern: "^artifact:[A-Za-z0-9_-]{6,80}$" }, minItems: 1, description: "needs-you: the Agent Files the ask is about (artifact:<id>); the card shows each as a chip that opens it." }
+      files: { type: "array", items: { type: "string", pattern: "^artifact:[A-Za-z0-9_-]{6,80}$" }, minItems: 1, description: "needs-you: the Agent Files the ask is about (artifact:<id>); the card shows each as a chip that opens it." },
+      deadline: { type: "string", format: "date-time", description: "needs-you: when the ask runs out (ISO time with offset); the card counts down and reads URGENT under 12 h." }
     },
     required: ["status", "summary"],
     additionalProperties: false

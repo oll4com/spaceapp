@@ -1,4 +1,5 @@
 import { abortOpenCodeSession, openCodeSpaceChatStateRoot, parseOpenCodeCompositeModelId, readOpenCodeServerControl } from "@space/opencode-control";
+import { notePaneEndIntent } from "./pane-end-log.js";
 import { nowIso, SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { Pane } from "@space/contracts";
 import { unlink } from "node:fs/promises";
@@ -255,6 +256,7 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
               await writeGeminiPaneConversation(pane.id, convId);
             }
             if (session.isActive && session.status !== "EXITED") {
+              notePaneEndIntent(pane.id, { kind: "ACCOUNT_SWITCH", actor: "ACCOUNT_SWITCH", traceId });
               const pids = await cliTerminalManager.activeSessionPids([session]).catch(() => null);
               const rootPid = pids?.get(session.sessionId) ?? null;
               if (rootPid) {
@@ -286,7 +288,12 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
       return { observation: await inspectRoomCli(pane) };
     },
     async startCli(pane, traceId) {
-      const session = await cliTerminalManager.ensurePaneControlReady(pane, traceId);
+      // After an API restart a pane's stored session may be one the host already ended: the attach records it closed and throws,
+      // so one more try starts a new session (Mail Copilot health check failed so 17 times in 7 d to 7/12).
+      const session = await cliTerminalManager.ensurePaneControlReady(pane, traceId).catch((error: unknown) => {
+        if (!endedHostState(error)) throw error;
+        return cliTerminalManager.ensurePaneControlReady(pane, traceId);
+      });
       roomCliObservationCache.delete(pane.id);
       return { sessionId: session.sessionId, state: session.status };
     },
@@ -323,12 +330,17 @@ export function createRoomPaneCliController(deps: RoomPaneCliControllerDeps) {
       // Slice 23 (Nous space_stop_pane ×2, 14-15/11): the row was still active but the host session had ended; the attach records it
       // closed and throws "CLI host session … is EXITED." Nothing runs there, so the stop is done, as in the line above.
       return interruptActiveCli(pane, traceId).catch((error) => {
-        const ended = error instanceof SpaceConflictError && /^CLI host session \S+ is ([A-Z_]+)\.$/.exec(error.message)?.[1];
-        if (!ended || ended === "RUNNING") throw error;
+        const ended = endedHostState(error);
+        if (!ended) throw error;
         return { sessionId: active.sessionId, interrupted: false, state: ended };
       });
     }
   });
+  /** The state of a host session the attach found ended ("CLI host session … is EXITED."), or null. */
+  function endedHostState(error: unknown) {
+    const state = error instanceof SpaceConflictError ? /^CLI host session \S+ is ([A-Z_]+)\.$/.exec(error.message)?.[1] : undefined;
+    return state && state !== "RUNNING" ? state : null;
+  }
   async function interruptActiveCli(pane: Pane, traceId: string) {
     const session = await roomCliSession(pane);
     let interrupted = false;

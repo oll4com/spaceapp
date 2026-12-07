@@ -27,6 +27,8 @@ export const nousCardSchema = z.object({
   kind: nousCardKindSchema, tool: z.string().min(1), title: z.string(),
   /** A live card's pane (space_focus_pane, space_look): the pane whose page the phone opens. */
   paneId: z.string().optional(),
+  /** A look at a live browser page (space_look): the phone asks whether to open its live preview (live box 4/12, nous_msg:26ca27e6). */
+  preview: z.boolean().optional(),
   /** space_skill_save's skill name: the phone's "I learned something" card keeps, corrects or deletes it (step Δ6). */
   skill: z.string().optional()
 });

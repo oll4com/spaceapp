@@ -22,7 +22,7 @@ publication gate live behind the Space API.
 
 | Server | Tools |
 |---|---|
-| `space_marketingcopilot` | `space_marketing_state`, `space_marketing_facts`; bookmarks `space_marketing_bookmarks_list`, `space_marketing_bookmark_save`, `space_marketing_bookmark_open`, `space_marketing_bookmark_delete`; loop `space_marketing_next`, `space_marketing_report`; posts `space_marketing_posts_list`, `space_marketing_post_read`, `space_marketing_post_create`, `space_marketing_post_update`; operator `space_marketing_review_request`, `space_marketing_review_wait`, `space_marketing_review_supersede`, `space_marketing_question_ask`, `space_marketing_question_wait`; publishing `space_marketing_publish_begin`, `space_marketing_publish_done`, `space_marketing_publish_failed`, `space_marketing_publish_defer`; `space_marketing_memory_recall`, `space_marketing_memory_remember`; `space_marketing_metrics_record`; `space_marketing_campaigns_list`, `space_marketing_campaign_propose`; `space_marketing_rules_list`, `space_marketing_rule_propose`; `space_marketing_note`. |
+| `space_marketingcopilot` | `space_marketing_state`, `space_marketing_facts`; bookmarks `space_marketing_bookmarks_list`, `space_marketing_bookmark_save`, `space_marketing_bookmark_open`, `space_marketing_bookmark_delete`; loop `space_marketing_next`, `space_marketing_report`; posts `space_marketing_posts_list`, `space_marketing_post_read`, `space_marketing_post_create`, `space_marketing_post_update`; operator `space_marketing_review_request`, `space_marketing_review_wait`, `space_marketing_review_supersede`, `space_marketing_question_ask`, `space_marketing_question_wait`; publishing `space_marketing_publish_begin`, `space_marketing_publish_done`, `space_marketing_publish_api` (X/LinkedIn/Reddit through the connected account), `space_marketing_publish_failed`, `space_marketing_publish_defer`; `space_marketing_memory_recall`, `space_marketing_memory_remember`; `space_marketing_metrics_record`; `space_marketing_campaigns_list`, `space_marketing_campaign_propose`; `space_marketing_rules_list`, `space_marketing_rule_propose`; `space_marketing_note`. |
 | `space_browser` | `space_browser_start` (this pane), `space_browser_navigate`, `space_browser_tabs`, `space_browser_screenshot` (evidence), `space_browser_request_handoff` (kind `LOGIN`, `MFA`, `CAPTCHA`), `space_browser_handoff_status`. |
 | `space_playwright_pane` | Element-level work on the same pane browser: `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_file_upload`, `browser_press_key`, `browser_wait_for`, `browser_find`. Fewest-rounds rules: the `space_playwright_pane` line of your pane bootstrap. It refuses while the operator holds control. |
 
@@ -138,6 +138,9 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
 6. When your own pacing or a channel's rule says a due post must wait (a 5-a-day rule, a subreddit's spacing):
    `space_marketing_publish_defer {postId, until, reason}`. It keeps its approval and comes back as a PUBLISH item
    then; call `space_marketing_next` for the next item. Never stop the loop for a held post.
+   A LinkedIn DM whose recipient still shows our connection request as Pending is a wait, not a failure (33 of 54
+   failures 18-28/11 paged the operator for it): defer it 2 days and check again, up to 14 days after the request.
+   Use `space_marketing_publish_failed` only when no request of ours is pending, or it is still not accepted after 14 days.
 
 ## Hard rules
 

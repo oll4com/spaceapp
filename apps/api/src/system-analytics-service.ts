@@ -43,8 +43,8 @@ import type {
 import { costUsd, geminiCostUsd } from "@space/gateway";
 import type { SpaceStore } from "@space/runtime";
 import {
-  GEMINI_GATEWAY_CURSOR, ingestAutohandSessions, ingestClaudeTranscripts, ingestCopilotSessions, ingestDeepseekSessions, ingestGatewayLogs, ingestGrokSessions, ingestKimiSessions, ingestQwenSessions, parseCodexHistory, readClaudeTokenUsage, readCodexHistory, readDeepseekHistory,
-  readAutohandHistory, readCopilotHistory, readGrokHistory, readKimiHistory, readQwenHistory,
+  GEMINI_GATEWAY_CURSOR, ingestClaudeTranscripts, ingestCopilotSessions, ingestDeepseekSessions, ingestGatewayLogs, ingestGrokSessions, ingestKimiSessions, ingestQwenSessions, parseCodexHistory, readClaudeTokenUsage, readCodexHistory, readDeepseekHistory,
+  readCopilotHistory, readGrokHistory, readKimiHistory, readQwenHistory,
   type ClaudeSessionOwner, type TokenUsageSourceOptions
 } from "./token-usage-sources.js";
 
@@ -186,7 +186,7 @@ export interface SystemAnalyticsServiceOptions {
   hermesHome?: string;
   coreCount?: number;
   /** Space Gateway requests and Claude Code transcripts for the token usage page; absent in tests that do not need them. */
-  tokenUsage?: Pick<TokenUsageSourceOptions, "gateway" | "gatewayAccounts"> & Partial<Pick<TokenUsageSourceOptions, "readClaude" | "readCodexHistory" | "readDeepseekHistory" | "readQwenHistory" | "readGrokHistory" | "readCopilotHistory" | "readAutohandHistory" | "readKimiHistory">>;
+  tokenUsage?: Pick<TokenUsageSourceOptions, "gateway" | "gatewayAccounts"> & Partial<Pick<TokenUsageSourceOptions, "readClaude" | "readCodexHistory" | "readDeepseekHistory" | "readQwenHistory" | "readGrokHistory" | "readCopilotHistory" | "readKimiHistory">>;
 }
 
 /** Calls a CLI made through Space Gateway name this provider (Codex `model_provider`, OpenCode/Hermes/OMP configs). */
@@ -628,7 +628,6 @@ export class SystemAnalyticsService {
       readQwenHistory: options.tokenUsage.readQwenHistory ?? readQwenHistory,
       readGrokHistory: options.tokenUsage.readGrokHistory ?? readGrokHistory,
       readCopilotHistory: options.tokenUsage.readCopilotHistory ?? readCopilotHistory,
-      readAutohandHistory: options.tokenUsage.readAutohandHistory ?? readAutohandHistory,
       readKimiHistory: options.tokenUsage.readKimiHistory ?? readKimiHistory,
       claudeSessionOwner: (claudeSessionId, at) => this.claudeSessionOwner(claudeSessionId, at),
       now: this.now
@@ -1463,7 +1462,6 @@ export class SystemAnalyticsService {
       await ingestQwenSessions(sources).catch(() => 0);
       await ingestGrokSessions(sources).catch(() => 0);
       await ingestCopilotSessions(sources).catch(() => 0);
-      await ingestAutohandSessions(sources).catch(() => 0);
       await ingestKimiSessions(sources).catch(() => 0);
     })();
     this.tokenSourcesInFlight = request;
@@ -1826,7 +1824,7 @@ export class SystemAnalyticsService {
       GROQ: "Groq", NVIDIA: "NVIDIA", CLOUDFLARE_AI: "Cloudflare Workers AI", ADAPTION: "Adaption Labs", AMD_TOKEN_LAB: "AMD Token Lab",
       INCEPTION: "Inception Labs", JINA: "Jina AI", MIXEDBREAD: "Mixedbread", AGENTROUTER: "AgentRouter", FREEAI: "Free.ai", AZURE_OPENAI: "Azure OpenAI",
       ZAI: "Z.AI", SILICONFLOW: "SiliconFlow", OVH: "OVHcloud AI Endpoints", MISTRAL: "Mistral",
-      BEDROCK: "Claude on Bedrock", VERTEX: "Claude on Vertex AI" };
+      BEDROCK: "Claude on Bedrock", VERTEX: "Claude on Vertex AI", LOCAL: "SpaceApp Model (local)" };
     const gatewayAccounts = await this.tokenSources?.gatewayAccounts().catch(() => []) ?? [];
     const labels = new Map(gatewayAccounts.map((account) => [account.id, `${account.label} · ${providerNames[account.provider] ?? account.provider}`]));
     // Each subscription account's weekly pace (plan clipboard:nUloPOH3blDT): used % minus the share of its week passed.

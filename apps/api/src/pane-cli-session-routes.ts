@@ -2,6 +2,7 @@ import { mayCreateCliSessionDirectory } from "./project-paths.js";
 import { WORKTREES_ROOT, WorktreeService } from "./worktrees/worktree-service.js";
 import type { CliPaneReopener } from "./cli-pane-reopen.js";
 import type {} from "./request-context.js";
+import { notePaneEndIntent, requestPaneEndActor } from "./pane-end-log.js";
 import { execFile } from "./safe-child-process.js";
 import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, stat, writeFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import { type CliAccountBalancer, isCliBalancedRuntimeId } from "./cli-account-balancer.js";
-import { CLAUDE_COPILOT_DEFAULTS, claudePaneModelFamily, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
+import { claudeCopilotDefault, geminiLaunchModel, type createNativeCliModelCatalog } from "./cli-native-model-picker.js";
 import {
   createPaneCliSessionRequestSchema, type Pane, paneCliInterruptInputSchema, type PaneCliSession,
   paneCliUploadMaxBytes, paneCliUploadMaxCount, paneCliUploadResponseSchema, paneCliUploadSourceSchema,
@@ -24,7 +25,7 @@ import {
   makeSpaceId, nowIso, pathIsMissing, redactMemoryText, SpaceConflictError, type SpaceEventBus, SpaceFeatureDisabledError,
   SpaceNotFoundError, type SpaceStore
 } from "@space/runtime";
-import { operatorLanguageRule, buildCliAgentBootstrapMarkdown, buildJobCopilotPersonaMarkdown, buildMailCopilotPersonaMarkdown, buildMarketingCopilotPersonaMarkdown, buildFreelanceCopilotPersonaMarkdown, buildDesignPersonaMarkdown, buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, paneClaudeSettings } from "./agent-bootstrap.js";
+import { operatorLanguageRule, buildCliAgentBootstrapMarkdown, buildJobCopilotPersonaMarkdown, buildMailCopilotPersonaMarkdown, buildMarketingCopilotPersonaMarkdown, buildFreelanceCopilotPersonaMarkdown, buildDesignPersonaMarkdown, buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, buildEngineerCopilotPersonaMarkdown, paneClaudeSettings } from "./agent-bootstrap.js";
 import { pathInside, safeCliFilename, safeOriginalFilename, safeStorageSegment } from "./artifact-storage.js";
 import { isCliPane } from "./pane-guards.js";
 import { safeBrowserObservationUrl } from "./browser-observation.js";
@@ -265,6 +266,12 @@ async function writeCliWorkspaceBootstrap(
     await writeFile(
       join(sessionCwd, "CLAUDE.md"),
       buildMonitoringCopilotPersonaMarkdown({ roomId: input.roomId, paneId: input.paneId, runtimeId: input.runtimeId }),
+      { encoding: "utf8", mode: 0o640 }
+    );
+  } else if (input.paneMode === "ENGINEER_COPILOT") {
+    await writeFile(
+      join(sessionCwd, "CLAUDE.md"),
+      buildEngineerCopilotPersonaMarkdown({ roomId: input.roomId, paneId: input.paneId, runtimeId: input.runtimeId }),
       { encoding: "utf8", mode: 0o640 }
     );
   }
@@ -676,6 +683,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     }
     if (active && !reusableSession) {
       await assertCliHttpMutationControl(request, active);
+      notePaneEndIntent(pane.id, { kind: "RESTART", actor: requestPaneEndActor(request), traceId: request.requestIdForSpace });
       await cliTerminalManager.interrupt(active.sessionId, undefined, request.requestIdForSpace);
       await store.updatePaneCliSession(
         active.sessionId,
@@ -800,7 +808,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       : input.modelId === undefined
         ? (active?.runtimeId === runtime.id && active?.modelId ? active.modelId : (pane.modelId ?? runtime.defaultModelId))
         : requestedModelId ?? null;
-    const copilotDefault = runtime.id === "cli:claude" && !claudePaneModelFamily(sessionModelId) ? CLAUDE_COPILOT_DEFAULTS[pane.mode] : undefined;
+    const copilotDefault = claudeCopilotDefault(runtime.id, pane, sessionModelId);
     const session = reusableSession
       ? reusableSession
       : await store.createPaneCliSession(
@@ -1149,6 +1157,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     const interruptReason = loginSession
       ? "CLI login cancelled by operator."
       : input.reason ? redactMemoryText(input.reason) : "Interrupted by operator.";
+    notePaneEndIntent(pane.id, { kind: "SESSION_EXIT", actor: requestPaneEndActor(request), traceId: request.requestIdForSpace });
     await spaceControl.withOperatorMutation(pane,()=>cliTerminalManager.interrupt(active.sessionId, {
       content: "Interrupt requested by operator.",
       traceId: request.requestIdForSpace

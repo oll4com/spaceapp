@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InboxEvent, InboxPage, InboxTab, InboxThreadView, NousDecision, NousOverview, NousPaneBoard, SpaceNotification } from "@space/contracts";
-import { inboxPlainLine, inboxTabOf, inboxThreadCounts } from "@space/contracts";
+import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts } from "@space/contracts";
 import { api } from "../../api.js";
 import { DockButton, DockChips, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { Bell } from "../ui-theme/app-icons.js";
@@ -139,7 +139,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
     const approval = ask.kind === "APPROVAL" && !ask.options.length;
     return (
       <div key={event.id} className="inbox-ask" data-ask-ref={event.ref}>
-        <p className="inbox-ask-title">{event.title}</p>
+        {inboxRowTitle(event.title, event.body) ? <p className="inbox-ask-title">{event.title}</p> : null}
         {event.body ? <div className="inbox-ask-body">{expanded ? <ChatMarkdown content={event.body} /> : inboxPlainLine(event.body)}</div> : null}
         <NeedsYouFiles refs={ask.files} />
         <div className="inbox-ask-actions">
@@ -233,7 +233,7 @@ function InboxThreadHistory({ thread, own }: { thread: InboxThreadView; own?: st
   const eventRow = (event: InboxEvent) => (
     <li key={event.id} className={`inbox-event is-${event.type.toLowerCase()}`}>
       <span className="inbox-event-meta">{t(EVENT_LABELS[event.type])} · <time dateTime={event.at}>{formatUserTime(event.at, { withDate: true })}</time></span>
-      {event.title ? <strong>{event.title}</strong> : null}
+      {inboxRowTitle(event.title, event.body) ? <strong>{event.title}</strong> : null}
       {event.body ? <div><ChatMarkdown content={event.body} /></div> : null}
     </li>
   );

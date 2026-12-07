@@ -8,8 +8,8 @@ import { createTerminalBootstrapBarrier } from "../src/features/terminal-pane/in
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
 
 describe("public mock all CLI panes & timezone", () => {
-  it("has distinct mock transcripts for all 16 CLI pane types plus root", () => {
-    expect(CLI_PANE_TYPES).toHaveLength(16);
+  it("has distinct mock transcripts for all 15 CLI pane types plus root", () => {
+    expect(CLI_PANE_TYPES).toHaveLength(15);
     const transcriptSet = new Set<string>();
 
     for (const cli of CLI_PANE_TYPES) {
@@ -24,10 +24,10 @@ describe("public mock all CLI panes & timezone", () => {
     expect(CLI_MOCK_DEFINITIONS["cli:root"]).toBeDefined();
     expect(transcriptSet.has(CLI_MOCK_DEFINITIONS["cli:root"]!.transcript)).toBe(false);
     transcriptSet.add(CLI_MOCK_DEFINITIONS["cli:root"]!.transcript);
-    expect(transcriptSet.size).toBe(17);
+    expect(transcriptSet.size).toBe(16);
   });
 
-  it("creates and serves active sessions for all 16 CLIs through createRoomPanes", async () => {
+  it("creates and serves active sessions for all 15 CLIs through createRoomPanes", async () => {
     const { runtime } = createDemoRuntime({ fixture: createCurrentMockFixture() });
     const rooms = (await runtime.api.rooms()).data;
     const targetRoomId = rooms[2]!.id; // Empty Operations room
@@ -85,7 +85,7 @@ describe("public mock all CLI panes & timezone", () => {
     expect(fixture.auth.settings?.dateTime.timeZone).toBe("UTC");
   });
 
-  it("creates all 16 CLIs in a single batch and resolves terminal bootstrap barrier immediately", async () => {
+  it("creates all 15 CLIs in a single batch and resolves terminal bootstrap barrier immediately", async () => {
     const { runtime } = createDemoRuntime({ fixture: createCurrentMockFixture() });
     installSpaceRuntime(runtime);
     const rooms = (await runtime.api.rooms()).data;
@@ -94,7 +94,7 @@ describe("public mock all CLI panes & timezone", () => {
     const batch = await runtime.api.createRoomPanes(targetRoomId, {
       panes: CLI_PANE_TYPES.map((cli) => ({ mode: "TERMINAL", terminalRuntimeId: cli.id }))
     });
-    expect(batch.data).toHaveLength(16);
+    expect(batch.data).toHaveLength(15);
 
     const paneIds = batch.data.map((p) => p.id);
     const barrier = createTerminalBootstrapBarrier(paneIds);

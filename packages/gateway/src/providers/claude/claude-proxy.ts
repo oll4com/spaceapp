@@ -21,6 +21,7 @@ import type { GatewayRouteHelpers } from "../../server.js";
 import { apiBudgetMessage, DAILY_ALLOWANCE_REACHED, MONTHLY_BUDGET_REACHED, type createApiBudgetPacer } from "./api-budget.js";
 import { claudeAccessReturnsAt, claudeCreditsExhausted, isClaudeApiKeyAccount, isClaudeCodeRequest } from "./api-key.js";
 import { buildClaudeUpstreamHeaders, CLAUDE_API_BASE_URL, type ClaudeUpstreamAuth } from "./headers.js";
+import { createProjectCooldown } from "./project-cooldown.js";
 import { ClaudeStreamInspector, claudeResponseUsage, readClaudeRateLimitHeaders, type ClaudeUsageTokens } from "./stream.js";
 
 /**
@@ -155,6 +156,14 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
   const bufferLimit = options.preOutputBufferBytes ?? 4 * 1024 * 1024;
   /** conversation key hash -> account, so the prompt cache keeps hitting. */
   const stickyAccounts = options.sticky ?? new StickyStore({ provider: "CLAUDE", kind: "PROMPT_CACHE" });
+  const cooldown = createProjectCooldown(now);
+
+  /** A block past Claude Code's ~3 min of retries stops the client at once (its gateway contract); a nearer reset it may wait out. */
+  const stopRetries = (reply: FastifyReply, waitSeconds: number | null) => {
+    if (waitSeconds !== null && waitSeconds <= CLAUDE_CODE_RETRY_SECONDS) return;
+    reply.header("x-should-retry", "false");
+    if (waitSeconds !== null) reply.header("retry-after", String(waitSeconds));
+  };
 
   const queryOf = (request: FastifyRequest) => {
     const index = request.url.indexOf("?");
@@ -224,6 +233,14 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     } catch (error) {
       if (error instanceof PolicyRejection) return reply.code(error.statusCode).send(anthropicError(error.envelope));
       throw error;
+    }
+    const bucket = `${key.id}\n${requestOrigin(request).project ?? ""}`;
+    const heldUntil = cooldown.heldUntil(bucket);
+    if (heldUntil !== null) {
+      const waitSeconds = Math.max(1, Math.ceil((heldUntil - now()) / 1000));
+      reply.header("x-should-retry", "false").header("retry-after", String(waitSeconds));
+      return reply.code(429).send(anthropicError(gatewayError(USAGE_LIMIT_REACHED,
+        `Space Gateway paused this project for ${waitSeconds}s after repeated usage-limit refusals.`, "rate_limit_error")));
     }
 
     const settings = await options.settings();
@@ -304,12 +321,11 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
           const message = budget || result.reserved ? result.errorMessage! : limited ? claudePoolLimitMessage(pooled, result.resetsAt, now() / 1000)
             : result.errorMessage ?? gatewayErrors.noAccounts().error.message;
           options.logs.add({ ...baseLog(), status: "error", errorCode: result.errorCode ?? "no_accounts", errorMessage: message, latencyMs: now() - startedAt });
-          // 13/11 09:42 UTC: without x-should-retry Claude Code retried this refusal 10 times over 183 s (a reset 2 h away) before Nous
-          // could fail over. A block past its ~3 min of retries stops the client at once (its gateway contract); a nearer reset it may wait out.
+          // 13/11 09:42 UTC: without x-should-retry Claude Code retried this refusal 10 times over 183 s (a reset 2 h away) before Nous could fail over.
           const waitSeconds = result.resetsAt && result.resetsAt > now() / 1000 ? Math.ceil(result.resetsAt - now() / 1000) : null;
-          if (limited && (waitSeconds === null || waitSeconds > CLAUDE_CODE_RETRY_SECONDS)) {
-            reply.header("x-should-retry", "false");
-            if (waitSeconds !== null) reply.header("retry-after", String(waitSeconds));
+          if (limited) {
+            stopRetries(reply, waitSeconds);
+            cooldown.record(bucket, result.resetsAt ? result.resetsAt * 1000 : null);
           }
           return reply.code(status).send(anthropicError(gatewayError(result.errorCode ?? "no_accounts", message,
             status === 429 ? "rate_limit_error" : "api_error")));
@@ -459,6 +475,13 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
       return reply.code(failure.status).header("content-type", "application/json").header("x-request-id", requestId).send(failure.body);
     }
     const status = failure.kind === "rate_limit" ? 429 : failure.status >= 400 ? failure.status : 502;
+    if (status === 429) {
+      // 5-6/12: this path dropped the retry headers, and 1,038 haiku 429s in 100 min followed.
+      const resetMs = failure.error.resetsAt ? failure.error.resetsAt * 1000
+        : failure.error.resetsInSeconds ? now() + failure.error.resetsInSeconds * 1000 : null;
+      stopRetries(reply, resetMs !== null && resetMs > now() ? Math.ceil((resetMs - now()) / 1000) : null);
+      cooldown.record(bucket, resetMs);
+    }
     return reply.code(status).header("x-request-id", requestId).send(anthropicError(gatewayError(failure.code, failure.message,
       status === 429 ? "rate_limit_error" : "api_error")));
 

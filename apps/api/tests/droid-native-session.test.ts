@@ -78,7 +78,7 @@ it("rejects ambiguous writable sessions, invalid ids, symlinked native state and
 
 it("passes the pane identity and host root PID through task-title capture without changing native titles", async () => {
   const paths = await fixture();
-  const titles = new NativeTaskTitles(async () => identity.rootPid, undefined, undefined, undefined, undefined,
+  const titles = new NativeTaskTitles(async () => identity.rootPid, undefined, undefined, undefined,
     async (session, rootPid) => readDroidNativeSessionId({ ...session, rootPid }, paths));
   const session = { ...identity, runtimeId: "cli:droid" } as unknown as PaneCliSession;
   expect(await titles.metadata(session)).toEqual({ nativeId: id });

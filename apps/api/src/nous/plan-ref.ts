@@ -1,0 +1,25 @@
+// Daily Nous errors 8/12 (engproj:tlGIKxlGtRw_): how a plan id Nous wrote finds its plan, and what an id that is no plan is.
+import type { ClipboardItem } from "@space/contracts";
+import { editDistance } from "./tool-guards.js";
+import { clipText } from "./tool-definitions.js";
+
+/** A unique start of a plan id (6+ characters, as goal ids), else an id up to two characters off (8+), is the one open plan it fits. */
+export async function planByRef(id: string, openPlans: () => Promise<ClipboardItem[]>): Promise<ClipboardItem | null> {
+  const bare = id.replace(/^clipboard:/i, "");
+  const open = bare.length < 6 ? [] : await openPlans();
+  const starts = open.filter((plan) => plan.id.replace(/^clipboard:/, "").startsWith(bare));
+  const near = starts.length ? starts : bare.length < 8 ? [] : open.filter((plan) => editDistance(plan.id.replace(/^clipboard:/, ""), bare) <= 2);
+  return near.length === 1 ? near[0]! : null;
+}
+
+/** "No plan clipboard:1c084e1f" was a Needs-you card's id: an id that is no plan says what it is and which tool reads it. */
+export function idKindNote(id: string, cards: Array<{ id: string; title: string }>, tasks: Array<{ id: string; title: string }>): string {
+  const bare = id.replace(/^clipboard:/i, "");
+  if (bare.length < 6) return "";
+  const card = cards.find((item) => item.id.replace(/^notification:/, "").startsWith(bare));
+  const task = card ? null : tasks.find((item) => item.id.replace(/^task:/, "").startsWith(bare));
+  return card ? `It is the notification ${card.id} ("${clipText(card.title, 80)}"): read it with space_notifications; its plan, if any, is in its target. `
+    : task ? `It is the task ${task.id} ("${clipText(task.title, 80)}"): read it with space_tasks, change it with space_task_update. ` : "";
+}
+
+export const noPlanNote = (id: string, kind: string) => `No plan ${id}. ${kind}Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists.`;

@@ -1,6 +1,7 @@
 import type { OwnerQuietState } from "../owner-clock.js";
 import type { NousMessage, FreelanceEgressRoute } from "@space/contracts";
 import type { MailCampaignsService } from "../mail-campaigns/service.js";
+import type { SocialConnections } from "../social-connections.js";
 import type { SiteSigninsRepository } from "@space/db";
 import type { ListPages } from "../site-signin-account.js";
 import type { NousReportedOutcome, NousRequestDone } from "./request-done.js";
@@ -47,7 +48,7 @@ import type { NousFiles } from "./files.js";
 import type { NousWeb } from "./web.js";
 import type { NousGit } from "./git.js";
 import type { NousDb } from "./db.js";
-import type { DeployQueueReport } from "@space/contracts";
+import type { DeployQueueReport, EngineerProject } from "@space/contracts";
 import type { NousSubagents } from "./subagents.js";
 import type { SharedMemory } from "./shared-memory.js";
 import type { NousImageEditService } from "./image-edit.js";
@@ -60,6 +61,8 @@ export interface NousToolContext {
   modelChoice?: NousSelectedModel;
   /** space_answer_pane's own send: an answer closes the pane's open question, so the open-question guard lets it through. */
   answering?: boolean;
+  /** The standing hand-out's backlog piece key, so the step log names the piece a send carried (or was refused). */
+  piece?: string;
 }
 export interface NousToolOutcome {
   ok: boolean; display: string; result: string;
@@ -79,18 +82,21 @@ export interface NousToolOutcome {
   meta?: Record<string, unknown>;
 }
 
+export interface NousEngineerBriefProject { kind?: EngineerProject["kind"]; title?: string; sourceRef?: string; priority?: number; areas?: string[]; planId?: string }
 export interface NousCopilotItem { copilot: NousCopilot; kind: string; id: string; paneId: string | null; title: string; detail: string; /** When the item last went up for a decision (a review requested again moves it). */ createdAt?: string }
 export interface NousCopilotDeps {
   items(owner: string): Promise<NousCopilotItem[]>;
   answerQuestion(owner: string, input: { copilot: NousCopilot; questionId: string; paneId: string | null; answer: string; by?: "USER" | "NOUS" }): Promise<string>;
   /** A Freelance or Marketing Copilot pane's run and its newest events, as text. */
   state(owner: string, pane: Pane, offset?: number): Promise<string>;
-  /** A brief to a Marketing or Freelance Copilot pane (they take work as briefs, not as CLI prompts). */
-  brief(owner: string, pane: Pane, text: string): Promise<string>;
+  /** A brief to a Marketing or Freelance Copilot pane (they take work as briefs, not as CLI prompts); to the Engineer lead pane a project, with its fields. */
+  brief(owner: string, pane: Pane, text: string, project?: NousEngineerBriefProject): Promise<string>;
   /** R20-1: Nous's newest brief on the pane still waiting (PENDING) and under 15 minutes old, or null. */
   pendingNousBrief?(owner: string, pane: Pane): Promise<{ id: string; text: string; at: string } | null>;
   /** A copilot pane's CLI agent, pause and run, through the routes its Setup and rail call (copilot-control.ts). */
   control?(owner: string, pane: Pane, action: CopilotControlAction): Promise<string>;
+  /** A mail handed to the Mail Copilot of that pane (its card's Send to AI), with Nous's words as the note. */
+  mailFix?(owner: string, paneId: string, fix: { account: string; threadId: string; note: string }): Promise<void>;
 }
 
 export interface NousToolDeps {
@@ -106,6 +112,8 @@ export interface NousToolDeps {
   calendarStore?: object;
   /** An access token of the owner's Google account with the YOUTUBE grant, or null (space_youtube_search then reads YouTube's public results page). */
   youtubeToken?(owner: string): Promise<string | null>;
+  /** A Nous Cloud box's own Space Gateway (baseUrl + key), or null elsewhere: its YouTube search goes through its SpaceApp. */
+  youtubeGateway?(): Promise<{ baseUrl: string; apiKey: string } | null>;
   /** The SpaceApps this one manages (Space Link, ADR-014; read when the tool runs: the sign-in routes register them). */
   instanceLinks?: () => InstanceLinks | undefined;
   /** A self-hosted install (plan clipboard:1NF6u6gcCwtj): NOUS_PUBLIC_HIDDEN are refused. */
@@ -175,6 +183,8 @@ export interface NousToolDeps {
   lessons?: NousLessons;
   /** The owner's dialogue with Nous, oldest first (space_conversation). */
   listConversation?(owner: string): Promise<NousMessage[]>;
+  /** The operator message asking to see this send first (preview-first.ts), null when none holds it. */
+  previewHold?(owner: string, ask: Pick<NousDecision, "category" | "title" | "body" | "refs" | "action">): Promise<string | null>;
   /** Every note of the owner (space_notes). */
   listNotes?(owner: string): Promise<Array<{ key: string; text: string; updatedAt: string }>>;
   /** What the operator lets Nous do on its own (settings mayPromote, mayApproveWarm). */
@@ -203,6 +213,8 @@ export interface NousToolDeps {
   approvedRerun?(owner: string, want: { roomId: string; paneId: string; text: string; fingerprint?: string }, traceId: string, failNote?: string): Promise<NousToolOutcome | null>;
   /** space_reply_now: an answer that reaches the operator's chat while the turn runs (service.replyNow). */
   replyNow?(owner: string, turnId: string, text: string): Promise<"SENT" | "NOT_RUNNING" | "AWAY" | "BESIDE">;
+  /** The operator messages the owner's live operator turns answer (their replyTo): only those turns send that work (work-claims.ts). */
+  operatorTurnMessages?(owner: string): string[];
   copilots?: NousCopilotDeps;
   /** Texts held for a calm server (held-dispatch.ts). */
   held?: NousHeld;
@@ -225,6 +237,8 @@ export interface NousToolDeps {
   programs?: NousPrograms;
   /** Nous › Contacts (plan clipboard:D-VJNPQKyV41): space_contacts reads it. */
   contacts?: NousContacts;
+  /** Nous Cloud Connections (social-connections.ts): space_social_read. */
+  social?: Pick<SocialConnections, "read">;
   /** The Marketing page's data (operator 5/11 10:42 BKK, plan clipboard:netzt-nNvtBL): space_marketing_stats. */
   marketing?: { report(owner: string): Promise<NousMarketingReport> };
   /** Nous › Updates (R73): space_operator_update's entries. */
@@ -238,6 +252,8 @@ export interface NousToolDeps {
   /** A browser handoff of the pane is still requested or held (browser-handoff.ts `handoffActive`). */
   handoffOpen?(paneId: string): Promise<boolean>;
   /** A tab of a code card's site is open near its pane (needs-you-browser-page.ts `createCodePageOpen`): a closed one ends the code ask (19/11). */
+  /** Pane browsers' drivers and the Nous app's live views of them (browser-control-activity.ts): work for a watched browser goes to its tab. */
+  browserAgents?: Pick<import("../browser-control-activity.js").BrowserControlActivity, "agentFor" | "teleportedAt">;
   codePageOpen?(owner: string, pane: { id: string; roomId: string }, target: string | undefined, text: string): Promise<boolean>;
   /** 2026-11-15 REVIEW: a pane's newest report of its own (AGENT, no TURN_END/TODO/HEARTBEAT), for refusing to close a pane whose work is open. */
   /** Prompts Space Control holds for after each pane's turn in the room (busy-pane-guard.ts `queuedAfterTurn`). */
@@ -312,7 +328,7 @@ export interface NousToolDeps {
   tokenUsage?(owner: string, period: TokenUsagePeriod): Promise<TokenUsageBreakdown>;
   /** Design requests with Nous as the requester (a Design pane opens in the room when none is open). */
   design?: Pick<DesignService, "createRequest" | "request">;
-  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "campaign" | "results" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume" | "removeSuppression">;
+  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "campaign" | "results" | "tracking" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume" | "removeSuppression">;
   /** Video requests with Nous as the requester (a Video pane opens in the room when none is open). */
   video?: Pick<VideoService, "createRequest" | "request">;
   /** The operator's Live voice dialogue, read only. */
@@ -359,11 +375,17 @@ export interface NousToolDeps {
     read(owner: string, account: string, threadId: string): Promise<MailThread>;
     /** R17-6: the connected Gmail addresses, named when a read failed on the account or the thread. */
     accounts?(owner: string): Promise<string[]>;
+    /** Each account's INBOX thread count as Gmail counts it (no paging), or why Gmail did not answer. */
+    inboxCounts?(owner: string): Promise<Array<{ account: string; threads: number | null; error: string | null }>>;
     /** One attachment's text (PDF, text, Word, Excel, PowerPoint), read in the document reader process (read only). */
     attachmentText?(owner: string, account: string, messageId: string, attachmentId: string, filename?: string): Promise<{ status: string; reason: string | null; text: string }>;
     /** Nous's mail writes (plan pmNfryW0N_6D): a Gmail draft, a thread's labels, one attachment's bytes (sending goes through a MAIL_SEND decision). */
     draft?(owner: string, input: MailComposeInput): Promise<{ draftId: string; messageId: string }>;
     modify?(owner: string, threadId: string, input: MailThreadAction): Promise<unknown>;
+    /** The sender resolveSender picks for a mail's recipients (programs, sign-ins, every mailbox's history). */
+    sender?(owner: string, input: MailComposeInput): Promise<{ from: string | null; reason: string; candidates: string[] }>;
+    /** The From a send of this mail uses and why it cannot go (null when it can), as the send itself decides. */
+    sendsFrom?(owner: string, input: MailComposeInput): Promise<{ from: string; unsendable: string | null; need?: string }>;
     attachment?(owner: string, account: string, messageId: string, attachmentId: string, filename?: string): Promise<{ data: Buffer; filename: string; mimeType: string }>;
   };
 }

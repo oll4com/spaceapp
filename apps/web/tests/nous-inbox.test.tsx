@@ -195,6 +195,16 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(within(card).getByRole("button", { name: "outreach-12-FINAL.md" }).getAttribute("data-file-ref")).toBe("/home/me/agent-workspace/outreach-12-FINAL.md");
   });
 
+  it("operator nous_msg:9e8947ef (4/12 14:17 BKK): a pane's question card the dock has not loaded shows the CV and changelog it carries as chips", async () => {
+    const cv = thread("cv", { title: "Βιογραφικό v9 (Job Copilot)", waitingFor: "OPERATOR", tab: "NEEDS", openAsks: [event("q", { type: "ASK", title: "Βιογραφικό v9 (Job Copilot)",
+      ref: "notification:4ae05df927304bec9a96ab9f", ask: { open: true, forOperator: true, kind: "QUESTION", options: ["Ναι, έγκριση όπως είναι", "Θέλω αλλαγές"],
+        files: ["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf"] } })] });
+    apiMock.inbox.mockResolvedValue({ ...page, threads: [cv], summary: { ...page.summary, tabs: { needs: 1, done: 0, updates: 0, requests: 0 } } });
+    render(<Harness />);
+    const card = await screen.findByRole("article", { name: "Βιογραφικό v9 (Job Copilot)" });
+    expect([...card.querySelectorAll(".ny-file")].map((chip) => chip.getAttribute("data-file-ref"))).toEqual(["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf"]);
+  });
+
   it("plan g4ym6_9tFv5J: a prompt under a Done request shows at once as In progress, reaches Nous as FOLLOW_UP, and a failure gives the text back", async () => {
     const request = thread("request", { title: "Fix the Inbox", unseen: true, tab: "DONE", news: "REPORT", report: "Fixed on dev", refs: { requestId: "nous_msg:asked0001", requestStatus: "DONE", where: "dev" } });
     apiMock.inbox.mockResolvedValue({ ...page, threads: [request], summary: { operator: 0, unseen: 1, working: 0, tabs: { needs: 0, done: 1, updates: 0, requests: 0 } } });

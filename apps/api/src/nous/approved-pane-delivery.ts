@@ -1,6 +1,7 @@
 import type { NousDecision, NousDecisionAction, Pane, Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { RoomPaneObservation } from "../room-pane-control.js";
+import { isCliPane } from "../pane-guards.js";
 import { allowPaneQueueCommand } from "../queue-operator-grants.js";
 import { paneLabel } from "./digest.js";
 import type { HeldDispatch } from "./held-dispatch.js";
@@ -23,6 +24,15 @@ const UNDELIVERED_OUTCOME = /^(?:Failed|Not answered|Not run)\b|^Held for .+ nex
 export const SESSION_GONE = "the approved question went with that CLI session";
 
 export const undeliveredOutcome = (outcome: string | null): outcome is string => outcome !== null && UNDELIVERED_OUTCOME.test(outcome);
+/** 5/12 Felix/Finn: an "Answered …" approval whose question (same fingerprint) is still on screen did not reach it either. */
+const missedOutcome = (outcome: string | null, stillOnScreen: boolean): outcome is string => undeliveredOutcome(outcome) || (stillOnScreen && /^Answered\b/.test(outcome ?? ""));
+/**
+ * 3/12 Bruno/Iris (idle 20 h, −96 Idle open panes): decision d11a1b90's approved answer reached the pane after its question, yet every
+ * later send was refused as "its last answer asks the operator". An approved pane text Space delivered after `since` answered it.
+ */
+export const approvalAnsweredSince = (paneId: string, since: string, decisions: readonly NousDecision[]): boolean => decisions.some((decision) =>
+  decision.status === "APPROVED" && decision.action?.type === "PANE_TEXT" && decision.action.paneId === paneId && decision.answeredAt !== null
+  && Date.parse(decision.answeredAt) >= Date.parse(since) && decision.outcome !== null && !undeliveredOutcome(decision.outcome));
 /** The outcome mark of a re-run (createApprovedRedeliver). */
 export const RERUN_MARK = "(re-run on the operator's approval";
 const sameText = (left: string, right: string) => left.replace(/\s+/g, " ").trim().toLowerCase() === right.replace(/\s+/g, " ").trim().toLowerCase();
@@ -39,7 +49,7 @@ export function undeliveredPaneApproval(want: PaneTextWant, decisions: readonly 
   return decisions.filter((decision) => decision.status === "APPROVED" && decision.category !== "RELEASE" && decision.action?.type === "PANE_TEXT"
     && decision.action.paneId === want.paneId && sameText(decision.action.text, want.text)
     && (!want.fingerprint || (decision.action.mode === "ANSWER" && decision.action.fingerprint === want.fingerprint))
-    && undeliveredOutcome(decision.outcome) && !decision.outcome.includes(SESSION_GONE) && decision.answeredAt !== null && nowMs - Date.parse(decision.answeredAt) <= APPROVAL_REUSE_MS)
+    && missedOutcome(decision.outcome, Boolean(want.fingerprint)) && !decision.outcome.includes(SESSION_GONE) && decision.answeredAt !== null && nowMs - Date.parse(decision.answeredAt) <= APPROVAL_REUSE_MS)
     .sort((left, right) => Date.parse(right.answeredAt!) - Date.parse(left.answeredAt!))[0] ?? null;
 }
 
@@ -61,7 +71,8 @@ export function createApprovedRedeliver(deps: ApprovedRedeliverDeps) {
   const running = new Set<string>();
   return async (owner: string, id: string, traceId: string): Promise<{ decision: NousDecision; outcome: string }> => {
     const decision = await deps.getDecision(owner, id);
-    if (decision?.status !== "APPROVED" || decision.action?.type !== "PANE_TEXT" || !undeliveredOutcome(decision.outcome) || decision.outcome.includes(SESSION_GONE)) {
+    if (decision?.status !== "APPROVED" || decision.action?.type !== "PANE_TEXT"
+      || !missedOutcome(decision.outcome, decision.action.mode === "ANSWER" && Boolean(decision.action.fingerprint)) || decision.outcome.includes(SESSION_GONE)) {
       throw new Error(`Decision ${id} is not an approved pane text its pane missed.`);
     }
     if (running.has(id)) return { decision, outcome: "Already being carried out on this approval; nothing sent twice." };
@@ -118,12 +129,36 @@ export interface ApprovedAnswerDeps {
   grantPromote(pane: Pane, screen: string): void;
 }
 
+/** No CLI session runs in the pane (closed, asleep to save memory, exited or failed): nothing on its screen waits for an answer. */
+export const cliNotRunning = (pane: Pane, observed: RoomPaneObservation) => pane.isClosed || !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR";
+
+// Daily Nous errors 5/12 (4f25aa17 2/12, aa50cda9 3/12: asked 15 and 20 min after the pane's CLI went to sleep, Failed on the yes): an answer needs a running CLI.
+/** A hold's [display, result] when an approval to answer a CLI pane's question would fail on the yes because no CLI runs there; null otherwise. */
+export async function answerWithoutCliHold(pane: Pane, inspectPane: (pane: Pane) => Promise<RoomPaneObservation>): Promise<[string, string] | null> {
+  if (!isCliPane(pane)) return null;
+  const observed = await inspectPane(pane).catch(() => null);
+  if (!observed || !cliNotRunning(pane, observed)) return null;
+  return [`${paneLabel(pane)} has no question to answer`, `${paneLabel(pane)}'s CLI is not running (${observed.state ?? "no session"}: closed, asleep to save memory or exited), `
+    + "so no question waits for this answer and it would fail on the operator's yes. Nothing asked. Ask with action mode PROMPT (a sleeping CLI resumes on its next prompt), or read the pane first (space_read_pane)."];
+}
+
 /** Why the CLI session the operator answered is gone (closed, exited, or another session since the ask), or null while it runs. */
 export async function answerSessionGone(sessionStartedAt: ApprovedAnswerDeps["sessionStartedAt"], decision: NousDecision, pane: Pane, observed: RoomPaneObservation): Promise<string | null> {
   const label = paneLabel(pane);
-  if (pane.isClosed || !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR") return `${label}'s CLI is not running (closed or exited since the ask)`;
+  if (!observed.sessionId || cliNotRunning(pane, observed)) return `${label}'s CLI is not running (closed or exited since the ask)`;
   const started = await sessionStartedAt(pane, observed.sessionId).catch(() => null);
   return started && Date.parse(started) > Date.parse(decision.createdAt) ? `${label} runs another CLI session than the one the operator saw (started ${started.slice(11, 16)} UTC, after the ask)` : null;
+}
+/** How long a question still on screen after the answer gets to be redrawn before the answer counts as not taken. */
+const ANSWER_SETTLE_MS = 1_000;
+/** 5/12 Felix/Finn: "Answered" was written while the form stayed open. The same fingerprint after the keys (read twice) means the CLI did not take them. */
+async function promptStayed(inspectPane: ApprovedAnswerDeps["inspectPane"], pane: Pane, before: RoomPaneObservation): Promise<boolean> {
+  for (let check = 0; check < 2; check++) {
+    if (check) await new Promise((resolve) => setTimeout(resolve, ANSWER_SETTLE_MS));
+    const after = await inspectPane(pane).catch(() => null);
+    if (!before.promptFingerprint || !after || after.sessionId !== before.sessionId || after.promptFingerprint !== before.promptFingerprint) return false;
+  }
+  return true;
 }
 const goneFailure = (gone: string, label: string) => `${gone}: nothing typed; ${SESSION_GONE}. Read ${label} and ask anew only if its new session asks again.`;
 
@@ -141,11 +176,15 @@ export async function deliverApprovedAnswer(deps: ApprovedAnswerDeps, decision: 
   const gone = await answerSessionGone(deps.sessionStartedAt, decision, pane, observed);
   if (gone) throw new Error(goneFailure(gone, label));
   const same = action.fingerprint ? observed.promptFingerprint === action.fingerprint : !retry;
+  // A re-run of an "Answered" approval (its question looked open): a question gone since was taken; nothing is typed again.
+  if (!same && /^Answered\b/.test(decision.outcome ?? "")) return `${label}'s question is no longer on screen: the earlier answer took it; nothing typed again.`;
   if (same) {
     if (decision.category === "RELEASE" && action.fingerprint) deps.grantPromote(pane, (observed.text ?? "").split("\n").slice(-40).join("\n"));
     const answered = await deps.answerCli(pane, { sessionId: observed.sessionId!, answer: action.text, ...(observed.promptFingerprint ? { fingerprint: observed.promptFingerprint } : {}) },
       `nous:${decision.id}`).then(() => true, (error: unknown) => { if (/question changed/i.test(error instanceof Error ? error.message : String(error))) return false; throw error; });
-    if (answered) return `Answered ${label}'s prompt in ${room.name}.`;
+    if (answered && !await promptStayed(deps.inspectPane, pane, observed)) return `Answered ${label}'s prompt in ${room.name}.`;
+    if (answered) throw new Error(`${label}'s question was still on screen after the approved answer was typed, so the CLI did not take it: nothing answered. `
+      + `The same question again is answered on this approval (no new ask).`);
   }
   if (observed.state === "IDLE" || (observed.state === "RUNNING" && !deps.hold)) {
     return `${label}'s screen changed since the ask (same CLI session, ${observed.state === "IDLE" ? "idle at its prompt" : "working"}), so the approved text went as its prompt: ${await deps.sendPrompt(room, pane, action.text)}`;

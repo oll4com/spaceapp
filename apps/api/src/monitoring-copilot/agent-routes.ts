@@ -3,10 +3,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   monitoringActionBeginSchema, monitoringActionFinishSchema, monitoringActionIdSchema, monitoringEventIdSchema, monitoringLogQuerySchema, monitoringMemoryCreateSchema, monitoringMemoryIdSchema, monitoringMemoryKindSchema, monitoringMemoryUpdateSchema,
-  monitoringPromQuerySchema, monitoringSeveritySchema, type Pane
+  monitoringPromQuerySchema, monitoringSeveritySchema, monitoringAlertIdSchema, engineerFlagSchema, type Pane
 } from "@space/contracts";
-import { SpaceConflictError, type SpaceStore } from "@space/runtime";
-import type { MonitoringCopilotService } from "./service.js";
+import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
+import { engineerFlagResult, flagIntake, type EngineerIntake } from "../engineer-copilot/intake.js";
+import { alertGroupKey, type MonitoringCopilotService } from "./service.js";
 
 // Agent-facing routes of the Monitoring Copilot pane, reached with the pane-scoped CLI bridge token: only the CLI session of a
 // Monitoring Copilot pane (space_monitoringcopilot). Answers carry structured fields; LogQL answers are counts, never log lines.
@@ -20,6 +21,8 @@ export interface MonitoringCopilotAgentRouteDependencies {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
+  /** Engineer Copilot S8: a report flagged engineer submits its card as a project while a lead pane exists. */
+  engineer?: EngineerIntake;
 }
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -85,10 +88,16 @@ export function registerMonitoringCopilotAgentRoutes(app: FastifyInstance, servi
   // ---- briefs, questions, notes
   handle("post", "briefs/:id/done", async ({ owner, pane }, request) => {
     const briefId = id(request, monitoringEventIdSchema);
-    const input = parseBody(z.object({ summary: text(2000), failed: z.boolean().default(false) }).strict(), request.body ?? {});
+    const { engineer, ...input } = parseBody(z.object({ summary: text(2000), failed: z.boolean().default(false),
+      engineer: engineerFlagSchema.extend({ alertId: monitoringAlertIdSchema }).optional() }).strict(), request.body ?? {});
+    // The flagged alert is checked before the brief closes, so a wrong id closes nothing.
+    const alert = engineer ? await service.alert(owner, engineer.alertId) : null;
+    if (engineer && !alert) throw new SpaceNotFoundError(`Alert ${engineer.alertId} was not found.`);
     const event = await service.finishBrief(owner, pane, briefId, input);
-    await deps.audit(request, "monitoring_copilot.brief.done", briefId, { paneId: pane.id, failed: input.failed });
-    return { event };
+    await deps.audit(request, "monitoring_copilot.brief.done", briefId, { paneId: pane.id, failed: input.failed, engineer: Boolean(engineer) });
+    if (!engineer || !alert) return { event };
+    const { alertId, ...flag } = engineer;
+    return { event, engineer: await engineerFlagResult(deps.engineer, owner, flagIntake("MONITORING", alertId, alertGroupKey(alert), flag)) };
   });
   handle("post", "ask", async ({ owner, pane }, request) => {
     const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional() }).strict(), request.body ?? {});

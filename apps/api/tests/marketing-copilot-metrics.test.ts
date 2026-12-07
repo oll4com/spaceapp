@@ -60,6 +60,12 @@ describe("marketing copilot analytics", () => {
     }
   });
 
+  it("names GitHub's own reason when it refuses a read", async () => {
+    const refused = vi.fn(async (input: RequestInfo | URL) => String(input).includes("/releases?")
+      ? Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 }) : publicApis(120)(input)) as unknown as typeof fetch;
+    expect((await fetchPublicMetrics("2026-10-14", refused)).errors).toEqual(["GitHub releases: api.github.com answered HTTP 403: Resource not accessible by personal access token"]);
+  });
+
   it("keeps the last good npm numbers when npm answers a stale window instead of storing 0", async () => {
     let today = new Date("2026-10-25T09:00:00.000Z");
     let npm: "ok" | "stale" = "ok";
@@ -107,11 +113,13 @@ describe("marketing copilot analytics", () => {
     expect((await service.analytics(owner)).metrics.filter((metric) => metric.key.startsWith("stars_"))).toEqual(expect.arrayContaining([
       { day: "2026-10-16", source: "GITHUB", key: "stars_real", value: 2 }, { day: "2026-10-16", source: "GITHUB", key: "stars_gained_30d", value: 1 }]));
     expect(calls.find((call) => call.url.includes("/stargazers?"))).toMatchObject({ auth: "Bearer token-test", accept: "application/vnd.github.star+json" });
+    // 7/12: the public GitHub reads carry the token too, so the shared address's 60/h anonymous limit no longer refuses them.
+    expect(calls.filter((call) => /\/repos\/oll4com\/spaceapp(\/releases\?|$)/.test(call.url)).map((call) => call.auth)).toEqual(["Bearer token-test", "Bearer token-test"]);
     // Every referrer GitHub reports (until 31/10 the first 5).
     expect(traffic.filter((metric) => metric.source === "GITHUB_REFERRERS")).toHaveLength(7);
-    // The token goes only to the traffic and stargazers APIs; another owner's pane records no traffic.
+    // The token goes only to api.github.com (7/12: its public reads too, for the rate limit); another owner's pane records no traffic.
     expect(calls.filter((call) => call.url.includes("/traffic/")).map((call) => call.auth)).toEqual(Array(3).fill("Bearer token-test"));
-    expect(calls.filter((call) => !call.url.includes("/traffic/") && !call.url.includes("/stargazers?")).every((call) => call.auth === null)).toBe(true);
+    expect(calls.filter((call) => !call.url.startsWith("https://api.github.com/")).every((call) => call.auth === null)).toBe(true);
     expect((await service.analytics("user:other")).metrics.some((metric) => metric.source.startsWith("GITHUB_"))).toBe(false);
     calls.length = 0;
     await job().tick();

@@ -12,6 +12,8 @@ export interface LabDns {
   mx(name: string): Promise<string[]>;
   a(name: string): Promise<string[]>;
   ptr(ip: string): Promise<string[]>;
+  /** A records as the receiving servers see them: the egress name's forward check skips local /etc/hosts overrides (unset: a). */
+  publicA?(name: string): Promise<string[]>;
 }
 /** Each route's DKIM selector on the sender's domain and what SPF must allow (SMTP: the egress address, or a and mx). */
 const ROUTE_AUTH: Record<MailSender["config"]["route"], { selector: string; spf: (record: string, ip: string) => boolean; what: (ip: string) => string }> = {
@@ -23,7 +25,11 @@ const ROUTE_AUTH: Record<MailSender["config"]["route"], { selector: string; spf:
 export function systemDns(timeoutMs = 5_000): LabDns {
   const resolver = new Resolver({ timeout: timeoutMs, tries: 2 });
   const quiet = async <T>(lookup: () => Promise<T[]>) => lookup().catch(() => [] as T[]);
+  // The API host's resolver answers example.invalid from /etc/hosts (192.0.2.110, SMTP over wg-hz2 since 3/12); receivers ask public DNS.
+  const publicResolver = new Resolver({ timeout: timeoutMs, tries: 2 });
+  publicResolver.setServers(["1.1.1.1", "8.8.8.8"]);
   return {
+    publicA: (name) => quiet(() => publicResolver.resolve4(name)),
     txt: async (name) => (await quiet(() => resolver.resolveTxt(name))).map((chunks) => chunks.join("")),
     mx: async (name) => (await quiet(() => resolver.resolveMx(name))).map((record) => record.exchange.toLowerCase()),
     a: (name) => quiet(() => resolver.resolve4(name)),
@@ -56,7 +62,7 @@ export async function dnsCheck(dns: LabDns, sender: Pick<MailSender, "domain" | 
   if (sender.config.route === "SMTP" && !egressIp) { fails++; findings.push("no egress address is set, so its reverse name is unchecked"); fixes.push("set SPACE_MAIL_EGRESS_IP to the public address SMTP mail leaves from"); }
   else if (sender.config.route === "SMTP") {
     const names = await dns.ptr(egressIp);
-    const forward = names.length ? await dns.a(names[0]!) : [];
+    const forward = names.length ? await (dns.publicA ? dns.publicA(names[0]!) : dns.a(names[0]!)) : [];
     if (!names.length || !forward.includes(egressIp)) { fails++; findings.push(`${egressIp} has no forward-confirmed reverse name`); fixes.push(`set the PTR of ${egressIp} to the HELO name with a matching A record`); }
   }
   return { kind: "DNS", status: status(fails, warns), score: score(warns, fails), details: { findings, fixes, domain: sender.domain, route: sender.config.route, selector } };

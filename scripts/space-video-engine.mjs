@@ -642,7 +642,7 @@ async function ttsOp(job, ctx) {
   return { path, durationSec: (await probeInfo(path)).durationSec };
 }
 
-/** Murf's Gen2 voice per base language, used when the job names no Murf voice (the pane default af_heart is Kokoro's). ASCII ids only. */
+/** Murf's voice per base language, used when the job names no Murf voice (the pane default af_heart is Kokoro's). ASCII ids only. */
 export const MURF_VOICES = Object.freeze({ bn: "bn-IN-anwesha", de: "de-DE-josephine", el: "el-GR-stavros", en: "en-US-natalie", es: "es-ES-carla", fr: "fr-FR-justine",
   hi: "hi-IN-shweta", hr: "hr-HR-marija", it: "it-IT-greta", ja: "ja-JP-kimi", ko: "ko-KR-jangmi", nl: "nl-NL-famke", pl: "pl-PL-kasia", pt: "pt-BR-isadora",
   sk: "sk-SK-nina", ta: "ta-IN-iniya", zh: "zh-CN-wei" });
@@ -832,11 +832,11 @@ async function murfSpeak(text, voice, language, path) {
   progress(5, `Murf ${voiceId}`);
   const response = await fetch("https://api.murf.ai/v1/speech/generate", {
     method: "POST", signal: AbortSignal.timeout(TIMEOUTS_MS.tts - 5000), headers: { ...UA, "content-type": "application/json", "api-key": key },
-    // A voice of another language speaks this one through `locale` (Gen2 voices are multilingual).
-    body: JSON.stringify({ text, voiceId, modelVersion: "GEN2", format: "WAV", encodeAsBase64: true, ...(voiceId.split("-")[0] === base ? {} : { locale: fallback.split("-").slice(0, 2).join("-") }) })
+    // A voice of another language speaks this one through `locale` (Murf voices are multilingual).
+    body: JSON.stringify({ text, voiceId, modelVersion: "GEN3", format: "WAV", encodeAsBase64: true, ...(voiceId.split("-")[0] === base ? {} : { locale: fallback.split("-").slice(0, 2).join("-") }) })
   });
   const answer = await response.json().catch(() => ({}));
-  if (!response.ok || typeof answer.encodedAudio !== "string" || !answer.encodedAudio) fail(`Murf answered HTTP ${response.status}: ${String(answer.errorMessage ?? answer.message ?? "no audio").slice(0, 300)}`);
+  if (!response.ok || typeof answer.encodedAudio !== "string" || !answer.encodedAudio) fail(`Murf answered HTTP ${response.status}: ${String(answer.error_message ?? answer.errorMessage ?? answer.message ?? "no audio").slice(0, 300)}`);
   await writeFile(path, Buffer.from(answer.encodedAudio, "base64"));
 }
 

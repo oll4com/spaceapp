@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAnswerKind, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
+import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYou, needsYouAnswerKind, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
 import { InMemoryNousPaneChecksRepository, InMemoryPaneReportsRepository } from "@space/db";
-import { createPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
+import { askedReportFiles, createPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
+import { asksOperator } from "../src/nous/hands-only.js";
 import { openCodeDashboardActivity } from "../src/agents-dashboard.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
@@ -78,6 +79,31 @@ describe("pane reports", () => {
     await reports.report(bruno, andy, { status: "done", summary: "Uploaded artifact:nope00001" });
   });
 
+  it("operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): a needs-you asking to approve a document without it is refused; with --files it goes", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    const raise = vi.fn(async () => ({}) as never);
+    const reports = createPaneReports({ repository, now: () => now, lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn() },
+      store: { getRoom: async () => bruno, getPane: async () => andy, getArtifact: async (id: string) => ({ id, roomId: bruno.id, deletedAt: null }) } as never });
+    const ask = { status: "needs-you" as const, summary: "CV v9 draft ready", needs: "Approve the CV v9 draft for Job Copilot?", options: ["Approve", "Changes"], recommended: "Approve", checked: ["Job profile"] };
+    await expect(reports.report(bruno, andy, ask)).rejects.toMatchObject({ statusCode: 422, message: expect.stringContaining("--files") });
+    expect(raise).not.toHaveBeenCalled();
+    await reports.report(bruno, andy, { ...ask, files: ["artifact:6jFUdN6Whaxw"] });
+    expect(raise).toHaveBeenCalledTimes(1);
+    // The --report-file text shows on the card, so an id it names is the file.
+    await reports.report(bruno, andy, { ...ask, report: "Draft: artifact:6jFUdN6Whaxw" });
+    expect(raise).toHaveBeenCalledTimes(2);
+  });
+
+  it("operator nous_msg:9e8947ef (4/12 14:17 BKK): the artifacts a pane's newest asking report and its turn end name, none once it reported done", () => {
+    const r = (status: string, summary: string, body: string | null = null) => ({ status, summary, body, needs: null }) as never;
+    const asked = r("NEEDS_DECISION", "CV v9 DRAFT ready (artifact:6jFUdN6Whaxw, changelog artifact:2fHYRm6kRBCf)");
+    // Newest first: a turn end after the ask counts, an older report does not.
+    expect(askedReportFiles([r("TURN_END", "Waiting", "Also artifact:turnEnd0001"), asked, r("PROGRESS", "old artifact:oldOld0001")]))
+      .toEqual(["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf", "artifact:turnEnd0001"]);
+    expect(askedReportFiles([r("DONE", "Swapped the CV"), asked])).toEqual([]);
+    expect(askedReportFiles([r("TURN_END", "artifact:turnEnd0001")])).toEqual([]);
+  });
+
   it("a sign-in needs-you whose Google account the tab does not run in is refused before anything is stored (nous_msg:05e5af9f81ec45caa1f50f1b)", async () => {
     const repository = new InMemoryPaneReportsRepository();
     const raise = vi.fn(async () => ({}) as never);
@@ -111,6 +137,9 @@ describe("pane reports", () => {
       body: expect.stringContaining("Finish the ID check at https://contra.com/settings/verification, then W-8."),
       payload: { ask: { question: NEEDS_YOU_START_NOW, options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW, answer: { kind: "PANE" } } } });
     // With nowhere to open, R27-2's options stay.
+    // Operator 7/12: hands work on a site goes with its page (filled), never a bare "go verify" card.
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Two identity checks (KYC)", needs: "Stripe: Setup guide > Verify your account; Apify: Payouts > Verify identity", checked: ["Stripe: sandbox"] }))
+      .rejects.toThrow(/goes with its page/);
     await reports.report(bruno, andy, { status: "needs-you", summary: "Call the bank", needs: "Ask them to lift the card block" });
     expect(raise.mock.calls.at(-1)![0]).toMatchObject({ payload: { ask: { question: "Ask them to lift the card block", options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"] } } });
     // Going is the operator's own: "Always answer like this" never stores a Go now.
@@ -171,6 +200,22 @@ describe("pane reports", () => {
       payload: { ask: { options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY] } } }]);
     expect(await raised()).toEqual([]);
     expect(await raised("none")).toEqual([]);
+  });
+
+  it("operator 3/12 (nous_msg:9fd4c3ed): a needs-you that only informs is a bottom-right toast (INFO, kept in the Notification Center), never a Needs you card", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    const raise = vi.fn(async (input: unknown) => input as never);
+    const reports = createPaneReports({ repository, now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
+      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) }, asksOperator });
+    const report = await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", checked: ["plan: sections 1-12"] });
+    expect(report.status).toBe("NEEDS_YOU");
+    expect(raise).toHaveBeenCalledTimes(1);
+    const toast = raise.mock.calls[0]![0] as NotificationRaiseInput;
+    expect(toast).toMatchObject({ source: "AGENT", kind: "REPORT", severity: "INFO", dedupeKey: null, title: "Andy: Step 2 English profile ready: one-pager + deck numbers with sources; please read" });
+    expect(needsYou({ ...toast, dedupeKey: null })).toBe(false);
+    // Its own options are a decision: still a card.
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Deck v3 is ready", options: ["Publish", "Hold"], checked: ["deck: built"] });
+    expect(raise.mock.calls[1]![0]).toMatchObject({ kind: "NEEDS_YOU", severity: "ATTENTION" });
   });
 
   it("needs-you raises one AGENT notification per pane (titled after the pane, a new ask alerts again); only a report that ends that ask resolves it", async () => {

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { dotPersonalities, estimateAgentRunCost, type AgentRunCost, type AgentRunUsage, type DotProactiveUsageEntry, type DotProfile, type DotUserSettings,
   type ModelPriceCatalog } from "@space/contracts";
 import type { DotHomeRepository, DotsRepository } from "@space/db";
+import { createGatewayFallback } from "./gateway-fallback.js";
+import { codexServiceRoot } from "./room-agent-model-resolver.js";
 
 // Space Dots Stage 8: the Dot writes to the user on its own, like ChatGPT dot. Every check only
 // reads (connected email and calendar), and one model call without tools decides what matters.
@@ -229,7 +231,7 @@ const decisionSchema = z.object({ items: z.array(z.object({ index: z.number().in
 /** One chat completion through Space's model gateway; the model sees only the items and has no tools. */
 export function createProactiveDecider(options: { baseUrl: string | null; apiKey: () => Promise<string | null>; model: string;
   fetch?: typeof globalThis.fetch; timeoutMs?: number }): ProactiveDecider {
-  const request = options.fetch ?? globalThis.fetch;
+  const askGateway = createGatewayFallback(options.fetch);
   return async (input) => {
     const apiKey = await options.apiKey();
     if (!options.baseUrl || !apiKey) throw new Error("The model gateway for proactive checks is not configured.");
@@ -245,15 +247,13 @@ export function createProactiveDecider(options: { baseUrl: string | null; apiKey
     ].filter(Boolean).join("\n");
     const user = JSON.stringify({ now: input.now, timeZone: input.timeZone,
       items: input.candidates.map(({ index, kind, from, title, snippet, at }) => ({ index, kind, from, title, snippet, at })) });
-    const response = await request(`${options.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST", signal: AbortSignal.timeout(options.timeoutMs ?? 45_000),
+    // Codex first, then the free pools (stable 5-7/12: every check refused 429 usage_limit_reached for two days, no notice reached the operator).
+    const message = await askGateway({ root: codexServiceRoot(options.baseUrl), codexModel: options.model, timeoutMs: options.timeoutMs ?? 45_000,
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: options.model, messages: [{ role: "system", content: system }, { role: "user", content: user }] })
-    });
-    if (!response.ok) throw new ProactiveDecisionError(`The model gateway answered ${response.status}.`);
-    const payload = await response.json() as { model?: unknown; usage?: unknown; choices?: Array<{ message?: { content?: unknown } }> };
-    const usage = reportedUsage(payload);
-    const content = String(payload.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+      body: { messages: [{ role: "system", content: system }, { role: "user", content: user }] } })
+      .catch((error: unknown) => { throw new ProactiveDecisionError(error instanceof Error ? error.message : String(error)); });
+    const usage = reportedUsage(message);
+    const content = String(message.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
     let parsed: ReturnType<typeof decisionSchema.safeParse> | null;
     try { parsed = decisionSchema.safeParse(JSON.parse(content || "{\"items\":[]}")); } catch { parsed = null; }
     if (!parsed?.success) throw new ProactiveDecisionError("The model returned an invalid decision.", usage);

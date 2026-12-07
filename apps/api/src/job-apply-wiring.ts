@@ -4,6 +4,7 @@ import { SpaceConflictError, makeSpaceId, type SpaceEventBus, type SpaceStore, t
 import type { FastifyInstance } from "fastify";
 import { cookieName, verifySession, type AuthConfig } from "./auth.js";
 import { clearIdleClaudeSession, submitCliPrompt } from "./cli-prompt-submit.js";
+import { copilotKickWaitReason } from "./copilot-run-kick.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
 import type { ConnectorCrypto, createConnectorService } from "./dot-connectors.js";
@@ -122,7 +123,9 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
           // A question's card asks it under its own heading: its body is the question alone ("Needs you: <question>" repeated it, operator 1/11 23:09 BKK).
           body: focus?.body ?? (event.type === "QUESTION" && typeof event.payload.question === "string" ? event.payload.question : event.message),
           link: { roomId, paneId: event.paneId, target: focus ? focus.target ?? "browser" : `job-apply-event:${event.id}` },
-          dedupeKey: !needsYou ? null : event.type === "QUESTION" ? needsYouKey("question", event.payload.questionId) : event.type === "REVIEW_REQUESTED" ? needsYouKey("review", event.payload.reviewId)
+          // One card per mail and one run summary per pane and kind, refreshed in place (operator 4/12: the same update 12 times in Updates).
+          dedupeKey: !needsYou ? `job-apply:${event.type}:${event.paneId}` : mailNeedsYou && typeof event.payload.messageId === "string"
+            ? `job-apply:mail:${String(event.payload.account ?? "")}:${event.payload.messageId}` : event.type === "QUESTION" ? needsYouKey("question", event.payload.questionId) : event.type === "REVIEW_REQUESTED" ? needsYouKey("review", event.payload.reviewId)
             : event.type === "HANDOFF_REQUESTED" ? needsYouKey("handoff", event.paneId) : `job-apply:${event.type}:${event.id}`, payload: { eventId: event.id, ...jobApplyNeedsYouAsk(event), ...(focus ? { ask: focus.ask } : {}) }, telegram: false });
         if (!notifications.telegram || raised.payload.heldForNous || raised.payload.heldUntil) return; // held for Nous (Ask Last step 7) or the night: no direct line
         await telegramIntegrationManager.notify(`Job Copilot (${pane.title}): ${event.message}`).catch((error: unknown) => {
@@ -142,10 +145,8 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
       return open.flat().some((item) => keys.includes(item.dedupeKey ?? "") && (item.status === "OPEN" || item.status === "READ"));
     },
     waited: async (owner, pane, reason) => {
-      const why = { NO_CLI: "its terminal has no running CLI", MODEL_UNAVAILABLE: "its model is unavailable or at a usage limit",
-        WAITS_ON_OPERATOR: "it waits on you for a side task", CLI_BUSY: "its CLI is busy with other work" }[reason];
       await notificationService.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "JOB_COPILOT", kind: "RUN_WAITING", severity: "INFO",
-        title: `${pane.title}: applications wait`, body: `Job Copilot could not start or continue its run for 30 minutes: ${why}.`,
+        title: `${pane.title}: applications wait`, body: `Job Copilot could not start or continue its run for 30 minutes: ${copilotKickWaitReason(reason)}.`,
         link: { roomId: pane.roomId, paneId: pane.id }, dedupeKey: `job-apply:run-wait:${pane.id}`, payload: { reason }, telegram: false });
     },
     routeOptions: defaultRouteRateLimitOptions,

@@ -4,6 +4,38 @@ import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
 import { recallEntries } from "./operator-facts.js";
 import { fitWhole } from "./retrieval.js";
+/** 4/12: a Mail Copilot card is answered by its notification id (mail-card-answer.ts). */
+export { MAIL_CARD_HINT, mailCardAnswer, mailFixOnPane } from "./mail-card-answer.js";
+
+const copilotPlain = (text: string) => text.toLowerCase().replace(/^needs you:\s*/, "").replace(/…$/, "").replace(/\s+/g, " ").trim();
+const copilotWords = (text: string) => [...new Set(copilotPlain(text).match(/[\p{L}\p{N}]{3,}/gu) ?? [])];
+/** Matches both "The question was not found." and Engineer Copilot's "Question <id> was not found.". */
+export const COPILOT_QUESTION_NOT_FOUND = /\bquestion\b[^\n]*was not found/i;
+
+/** Match a copilot answer target against open QUESTION items (exact id, substring, or every 3+ char word of a 3+ word summary) or a non-QUESTION item of the same copilot. */
+export function matchCopilotQuestion<T extends { copilot: string; kind: string; id: string; paneId: string | null; title: string; detail: string }>(
+  items: readonly T[],
+  copilot: string,
+  question: string
+): { open: T[]; matches: T[]; nonQuestion: T | null } {
+  const ofCopilot = items.filter((item) => item.copilot === copilot);
+  const open = ofCopilot.filter((item) => item.kind === "QUESTION");
+  if (open.some((item) => item.id === question)) return { open, matches: [], nonQuestion: null };
+  const said = copilotPlain(question);
+  const bySubstring = open.filter((item) => [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own))));
+  if (bySubstring.length) return { open, matches: bySubstring, nonQuestion: null };
+  const words = copilotWords(question);
+  if (words.length >= 3) {
+    const byWords = open.filter((item) => {
+      const hay = copilotPlain(`${item.title} ${item.detail}`);
+      return words.every((word) => hay.includes(word));
+    });
+    if (byWords.length) return { open, matches: byWords, nonQuestion: null };
+  }
+  const nonQuestion = ofCopilot.find((item) => item.kind !== "QUESTION"
+    && (item.id === question || (said.length >= 6 && [item.title, item.detail].map(copilotPlain).some((own) => own && (own.includes(said) || said.includes(own)))))) ?? null;
+  return { open, matches: [], nonQuestion };
+}
 
 /** Which copilot sources a wired copilot service answers for: only their questions can be checked against the open items. */
 export const COPILOT_SOURCE_OF = { job: "JOB_COPILOT", mail: "MAIL_COPILOT", marketing: "MARKETING_COPILOT", freelance: "FREELANCE_COPILOT", design: "DESIGN",
@@ -137,12 +169,21 @@ export function heldQuestionItem(item: SpaceNotification, line = heldCardLine(it
 export function renderHeldQuestions(held: readonly HeldCopilotQuestion[], at: number): string {
   if (!held.length) return "";
   const hhmm = (iso: string) => iso.slice(11, 16);
+  // Token audit 4/12 (goal 5acd171d): cards on one topic recall the same entries (63 % of recall chars repeated); each entry goes whole once.
+  const shown = new Set<string>();
+  const once = (line: string) => {
+    const id = line.split(" ", 1)[0]!;
+    if (!line.includes(" → ")) return line;
+    if (shown.has(id)) return `${id} (whole above)`;
+    shown.add(id);
+    return line;
+  };
   const lines = held.map(({ card, memory }) => {
     const hold = (card.payload.heldForNous ?? {}) as { until?: unknown; hourEnded?: unknown };
     const left = Math.round((Date.parse(String(hold.until ?? "")) - at) / 60_000);
     const asked = Math.max(0, Math.round((at - Date.parse(card.createdAt)) / 60_000));
-    return `- ${heldCardLine(card, memory)} · asked ${hhmm(card.createdAt)} UTC, ${asked} min ago; `
-      + (heldUnderAllowance(card) ? "yours while \"May send\" is on: it never goes to the operator" : typeof hold.hourEnded === "string" ? `its hour ran out at ${hhmm(hold.hourEnded)} UTC: held ${Math.max(0, left)} min more while you are woken for it, then it goes to the operator`
+    return `- ${heldCardLine(card, (memory ?? recallOf(card)).map(once))} · asked ${hhmm(card.createdAt)} UTC, ${asked} min ago; `
+      + (heldUnderAllowance(card) ? "yours while \"May send\" is on: it never goes to the operator" : typeof hold.hourEnded === "string" ? `its hour ran out at ${hhmm(hold.hourEnded)} UTC: held ${Math.max(0, left)} min more while you are woken for it, then it goes to the operator only if it needs their hands`
         : left > 0 ? `${left} min of its hold left, then it goes to the operator` : "its hold ran out: it goes to the operator once you were woken for it twice");
   });
   return [`## Copilot questions held for you (answer now)`,
@@ -175,6 +216,8 @@ export async function sweepCopilotQuestions(deps: {
   /** Step 1: how many Nous turns showed the held card, and a wake for it now (an urgent inbox line carrying its item). */
   shown?(owner: string, id: string): number;
   rewake?(item: SpaceNotification): Promise<void>;
+  /** Operator 5/12: whether the card needs the operator's hands (hands-only `heldNeedsHands`, injected: hands-only imports pane-notices, which imports this file). */
+  needsHands?(item: SpaceNotification): boolean;
   /** Notification id → when the sweep first found its question gone; kept by the caller across minutes. */
   missingSince: Map<string, number>;
   now?: () => number;
@@ -197,7 +240,7 @@ export async function sweepCopilotQuestions(deps: {
     for (const item of open ? items : items.filter(isNousApproval)) {
       // A Mail NEEDS_USER card has no rail item: the Mail service resolves it when the operator settles the thread; here only its pane and hour count.
       const itemId = isCopilotQuestion(item) ? copilotQuestionItemId(item) : null;
-      if ((itemId && open && !open.has(itemId)) || (item.paneId && !(await deps.paneOpen(item.paneId)))) {
+      if (((itemId && open && !open.has(itemId)) || (item.paneId && !(await deps.paneOpen(item.paneId))))) {
         const since = deps.missingSince.get(item.id) ?? now();
         deps.missingSince.set(item.id, since);
         if (now() - since >= NOUS_QUESTION_GONE_MS) {
@@ -223,7 +266,8 @@ export async function sweepCopilotQuestions(deps: {
       const card = (item.payload.heldForNous as { card?: unknown }).card;
       if (typeof card === "string") {
         const nous = await deps.notifications.get(owner, card).catch(() => undefined);
-        if (nous !== undefined && (!nous || nous.status === "ACKED" || nous.status === "RESOLVED") && await deps.notifications.setStatus(owner, item.id, "RESOLVED")) resolved += 1;
+        const ended = nous !== undefined && (!nous || nous.status === "ACKED" || nous.status === "RESOLVED");
+        if (ended && await deps.notifications.setStatus(owner, item.id, "RESOLVED")) resolved += 1;
         continue;
       }
       // R10-13 (28/10 22:13 BKK, operator «δεν καταλαβαινω τι θες απο εμενα?»: Freelance notes addressed to Nous reached Needs you while a
@@ -253,6 +297,13 @@ export async function sweepCopilotQuestions(deps: {
       const hourEnded = String(hold.hourEnded ?? hold.until ?? "");
       if (holds && deps.shown && deps.rewake && deps.shown(owner, item.id) < NOUS_QUESTION_MIN_WAKES && now() - Date.parse(hourEnded) < NOUS_QUESTION_REWAKE_MS
         && await deps.notifications.addPayload(owner, item.id, { heldForNous: { ...hold, hourEnded, until: new Date(now() + NOUS_QUESTION_REWAKE_STEP_MS).toISOString() } })) {
+        await deps.rewake(item);
+        rewoken += 1;
+        continue;
+      }
+      // Operator 5/12 («μονο αυστηρα αν δεν μπορει να απαντησει»): with Nous on, a card that needs no hands of the operator's stays Nous's, woken hourly.
+      if (holds && deps.rewake && deps.needsHands && !deps.needsHands(item)
+        && await deps.notifications.addPayload(owner, item.id, { heldForNous: { ...hold, hourEnded, until: new Date(now() + NOUS_QUESTION_REWAKE_MS).toISOString() } })) {
         await deps.rewake(item);
         rewoken += 1;
         continue;

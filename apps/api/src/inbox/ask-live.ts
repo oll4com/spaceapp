@@ -13,19 +13,25 @@ export interface AskLiveFacts {
   /** The newest browser handoff on the card's page that had not run out when the card asked. */
   handoff: Pick<BrowserHandoffRequest, "status" | "expiresAt" | "expiredAt"> | null;
   /** The asking pane's newest report, when its agent worked on after asking. */
-  report: Pick<PaneReport, "at" | "summary"> | null;
+  report: Pick<PaneReport, "at" | "summary" | "status"> | null;
 }
+
+// nous_msg:2b5890bf (5/12 SaaSHub): "waits on one hCaptcha" is a PROGRESS report; only DONE/FAILED, or a page and handoff both gone, end the card's wait.
+const FINISHED = new Set<PaneReport["status"]>(["DONE", "FAILED"]);
 
 export function askLive(facts: AskLiveFacts, now = Date.now()): InboxAskLive {
   if (!facts.paneOpen) return { state: "PANE_CLOSED", line: "The pane was closed." };
-  if (facts.report) return { state: "MOVED_ON", line: inboxPlainLine(facts.report.summary), at: facts.report.at };
-  if (facts.pageOpen === false) return { state: "PAGE_GONE", line: "The page is no longer open." };
   const handoff = facts.handoff;
   const held = handoff?.status === "REQUESTED" || handoff?.status === "ACCEPTED";
-  if (handoff && held && Date.parse(handoff.expiresAt) > now) return { state: "READY", line: "The page is open and waits for you.", until: handoff.expiresAt };
+  const waits = Boolean(handoff && held && Date.parse(handoff.expiresAt) > now);
+  const report = facts.report;
+  if (report && (FINISHED.has(report.status) || (facts.pageOpen !== true && !waits))) return { state: "MOVED_ON", line: inboxPlainLine(report.summary), at: report.at };
+  if (facts.pageOpen === false) return { state: "PAGE_GONE", line: "The page is no longer open." };
+  const info = report ? { report: inboxPlainLine(report.summary) } : {};
+  if (handoff && waits) return { state: "READY", line: "The page is open and waits for you.", until: handoff.expiresAt, ...info };
   // A completed or cancelled handoff did not run out: the card says only what its page and pane say.
-  if (handoff && (held || handoff.status === "EXPIRED")) return { state: "EXPIRED", line: "The handoff ran out.", at: handoff.expiredAt ?? handoff.expiresAt };
-  return { state: "READY", line: facts.pageOpen ? "The page is open and waits for you." : "The pane is open and waits for you." };
+  if (handoff && (held || handoff.status === "EXPIRED")) return { state: "EXPIRED", line: "The handoff ran out.", at: handoff.expiredAt ?? handoff.expiresAt, ...info };
+  return { state: "READY", line: facts.pageOpen ? "The page is open and waits for you." : "The pane is open and waits for you.", ...info };
 }
 
 // The agent worked on or finished; a wait, a heartbeat or a turn's end says nothing about the card.

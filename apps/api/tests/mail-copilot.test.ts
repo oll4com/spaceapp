@@ -2,7 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConnectorCapability } from "@space/contracts";
+import { mailSubjectKey, type ConnectorCapability } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
@@ -562,5 +562,46 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
     await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "απόρριψη, δεν απαντάται", memoryIds: [] })).rejects.toThrow(/Not archived/);
     await service.record(owner, { paneId: "pane:mail", type: "NEEDS_USER", accountEmail: "me@gmail.com", threadId: "t-stackit", message: "Take the ISV call?", payload: {} });
     await expect(service.reportItem(owner, pane, { eventId: item.id, outcome: "archived", summary: "the call waits in Needs you", memoryIds: [] })).resolves.toMatchObject({ type: "ARCHIVED" });
+  });
+});
+
+describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored agent archives 147 times in 30 d)", () => {
+  const order = { id: "m-order", threadId: "t-order", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία 1662852 για το κατάστημά σας!", minutesAgo: 10, labelIds: ["INBOX"], plain: "Νέα παραγγελία." };
+  const news = { id: "m-news", threadId: "t-news", from: "Skroutz <noreply@skroutz.gr>", subject: "Newsletter Δεκεμβρίου", minutesAgo: 20, labelIds: ["INBOX"], plain: "Προσφορές." };
+  const setup = () => {
+    const gmail = fakeGmail("token-me", [order, news]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => googleAccess([{ email: "me@gmail.com", capabilities: full, token: "token-me" }]), gmailFetch: gmail.fetchImpl, repository });
+    const restore = (action: string, subject: string) => repository.recordAction({ ownerUserId: "user:owner", accountEmail: "me@gmail.com", threadId: `t-old-${subject.length}-${action}`, messageId: null, action: action as never,
+      labelIds: [], fromAddress: "noreply@skroutz.gr", fromDomain: "skroutz.gr", subject, subjectKey: mailSubjectKey(subject), actor: "OPERATOR", source: "GMAIL", ruleId: null });
+    return { gmail, service, restore, owner: "user:owner", moved: (threadId: string) => gmail.writes.some((write) => write.path.startsWith(`/threads/${threadId}/`)) };
+  };
+
+  it("refuses the agent's archive or trash of a shape the operator restored twice; one restore, another shape, a star or the operator still act", async () => {
+    const { service, restore, owner, moved } = setup();
+    await restore("UNARCHIVE", "Νέα παραγγελία 1650001 για το κατάστημά σας!");
+    await service.modify(owner, null, "t-news", { account: "me@gmail.com", action: "archive" }, "agent");
+    expect(moved("t-news")).toBe(true);
+    await restore("NOT_SPAM", "Νέα παραγγελία 1655555 για το κατάστημά σας!");
+    await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/Not moved out of the inbox: .*skroutz\.gr .*back 2 times .*UNARCHIVE/s);
+    await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "trash" }, "agent")).rejects.toThrow(/Nothing was changed/);
+    expect(moved("t-order")).toBe(false);
+    await service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "star" }, "agent");
+    await service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "archive" });
+    expect(moved("t-order")).toBe(true);
+  });
+
+  it("counts a restored shape for the subjects it starts with (C16: two restored '…backup failed' let '…backup failed: interrupted by signal' be archived)", async () => {
+    const mail = (threadId: string, subject: string) => ({ id: `m-${threadId}`, threadId, from: "PVE <info@example.invalid>", subject, minutesAgo: 5, labelIds: ["INBOX"], plain: "vzdump" });
+    const gmail = fakeGmail("token-me", [mail("t-signal", "vzdump backup status (pve): backup failed: interrupted by signal"), mail("t-ok", "vzdump backup status (pve): backup successful"), mail("t-longer", "vzdump backup status (pve): backup failedover")]);
+    const repository = new InMemoryMailCopilotRepository();
+    const service = createMailCopilotService({ google: () => googleAccess([{ email: "me@gmail.com", capabilities: full, token: "token-me" }]), gmailFetch: gmail.fetchImpl, repository });
+    for (const threadId of ["t-a", "t-b"]) await repository.recordAction({ ownerUserId: "user:owner", accountEmail: "me@gmail.com", threadId, messageId: null, action: "UNARCHIVE", labelIds: [],
+      fromAddress: "info@example.invalid", fromDomain: "example.invalid", subject: "vzdump backup status (pve): backup failed", subjectKey: mailSubjectKey("vzdump backup status (pve): backup failed"), actor: "OPERATOR", source: "GMAIL", ruleId: null });
+    await expect(service.modify("user:owner", null, "t-signal", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/Not moved out of the inbox: .*example.invalid .*back 2 times/s);
+    await service.modify("user:owner", null, "t-ok", { account: "me@gmail.com", action: "archive" }, "agent");
+    await service.modify("user:owner", null, "t-longer", { account: "me@gmail.com", action: "archive" }, "agent");
+    const moved = (threadId: string) => gmail.writes.some((write) => write.path.startsWith(`/threads/${threadId}/`));
+    expect([moved("t-signal"), moved("t-ok"), moved("t-longer")]).toEqual([false, true, true]);
   });
 });

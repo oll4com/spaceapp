@@ -31,6 +31,10 @@ describe("space instance", () => {
     expect(sessionCookieNameFor("dev")).toBe("space_session_dev");
   });
 
+  it("has no per-issue GitHub card job: the space-agent label watch is the one GitHub trigger (operator 4/12, goal e803a663)", () => {
+    expect(instanceBackgroundJobs).not.toContain("github-issue-notify");
+  });
+
   it("runs every background job on stable and none on dev unless listed", () => {
     for (const job of instanceBackgroundJobs) {
       expect(instanceBackgroundJobEnabled({}, job)).toBe(true);

@@ -43,12 +43,16 @@ export function nousQueueText(queues: Array<{ name: string; report: DeployQueueR
     }
     return `No ticket ${ticketId} among the active and the 30 newest tickets of each queue.`;
   }
+  return queueSections(queues, now).join("\n\n");
+}
+
+function queueSections(queues: Array<{ name: string; report: DeployQueueReport | null }>, now: number): string[] {
   return queues.map(({ name, report }) => {
     if (!report?.available) return `${name} queue: not readable here.`;
     const batch = report.current ? `; batch ${report.current.batchId} ${report.current.phase} (${report.current.ticketIds.join(", ")})` : "";
     return [`${name} queue: daemon ${report.daemonRunning ? "running" : "NOT running"}${report.paused ? `, PAUSED since ${report.paused.at} (${report.paused.reason})` : ""}${batch}.`,
       ...(name === "stable" && queues.some((queue) => queue.name === "dev") ? [promoteLine(report, now)] : []), `Active (${report.active.length}):`, ...report.active.map(ticketLine), `Recent:`, ...report.recent.map(ticketLine)].join("\n");
-  }).join("\n\n");
+  });
 }
 
 /** An outcome space_settle_decision wrote: Nous marked the approved decision done with proof, or void (goal 84ba917a). */
@@ -73,15 +77,30 @@ export function nousDecisionsText(decisions: NousDecision[], options: { status?:
 
 /**
  * Plan clipboard:ctLH0WLP19Wf B3 (step log 30/11: 133 space_queue_status calls repeated within 10 min, 122 of them by a later turn, 62 with the
- * same answer): an answer the same as the last one says since when nothing moved, and the same turn's repeat gets only that. Per owner and ticket.
+ * same answer): an answer the same as the last one says since when nothing moved, and the same turn's repeat gets only that. Per owner and ticket,
+ * and per queue: queue.md 3/12 (0 of 107 reads 2-4/12 said Unchanged, since a busy dev queue moved the whole text while stable stood).
  */
-const lastQueueRead = new Map<string, { text: string; since: number; turnId: string }>();
 export function queueReadText(owner: string, turnId: string, queues: Array<{ name: string; report: DeployQueueReport | null }>, ticketId?: string, now = Date.now()): string {
-  const text = nousQueueText(queues, ticketId, now);
-  const key = `${owner}\u0000${ticketId ?? ""}`;
-  const last = lastQueueRead.get(key);
-  lastQueueRead.set(key, { text, since: last?.text === text ? last.since : now, turnId });
+  const when = "read them again after a submit, a promote or a move of the ticket you follow";
+  if (ticketId) return sinceLastRead(`queue\u0000${owner}\u0000${ticketId}`, turnId, nousQueueText(queues, ticketId, now), when, now);
+  const sections = queueSections(queues, now).map((text, index) => {
+    const key = `queue\u0000${owner}\u0000:${queues[index]?.name}`;
+    const last = lastRead.get(key);
+    return { key, name: queues[index]?.name, text, stood: last?.text === text && last.turnId === turnId ? last.since : null };
+  });
+  // In its turn a queue that stood while another moved is one line; a whole read unchanged stays word for word for repeat-read.ts.
+  const moved = sections.some((section) => section.stood === null);
+  return sections.map(({ key, name, text, stood }) => {
+    const read = sinceLastRead(key, turnId, text, when, now);
+    return moved && stood !== null ? `${name} queue: unchanged since ${hhmm(stood)}, as you read it earlier in this turn.` : read;
+  }).join("\n\n");
+}
+const lastRead = new Map<string, { text: string; since: number; turnId: string }>();
+/** A later turn's read the same as the last says since when nothing moved and what would move it (queue.md 3/12 REVIEW: pane reports too). */
+export function sinceLastRead(key: string, turnId: string, text: string, when: string, now = Date.now()): string {
+  const last = lastRead.get(key);
+  lastRead.set(key, { text, since: last?.text === text ? last.since : now, turnId });
   // The same turn's repeat stays word for word, so repeat-read.ts answers it "Unchanged".
   if (last?.text !== text || last.turnId === turnId) return text;
-  return `${text}\n(Unchanged since ${hhmm(last.since)}: read them again after a submit, a promote or a move of the ticket you follow.)`;
+  return `${text}\n(Unchanged since ${hhmm(last.since)}: ${when}.)`;
 }

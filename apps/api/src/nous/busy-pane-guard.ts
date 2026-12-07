@@ -1,8 +1,9 @@
-import type { ClipboardItem, Pane, TaskItem } from "@space/contracts";
+import { CLI_PANE_TYPES, type ClipboardItem, type Pane, type TaskItem } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { openOverlapNames } from "../room-agent-monitor.js";
 import { paneLabel } from "./digest.js";
 import { NOUS_SAVE_REQUEST, staleAutoQuestion } from "./save-request.js";
+import { openRequestsOf } from "./request-done.js";
 import { openPlanStep } from "./stalled-plans.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import { BRIEF_MODES } from "./tool-guards.js";
@@ -16,10 +17,15 @@ export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
  */
 
 /** A newest report in one of these leaves the pane's task unfinished (DONE, FAILED, TURN_END and TODO do not). */
-const OPEN_REPORTS = new Set(["STARTED", "PROGRESS", "HEARTBEAT", "BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "WAITING", "QUESTION"]);
+import { namesRequest, OPEN_REPORTS, requestIdsIn } from "./work-claims.js";
 /** A continuation without an identity can only resume the current work, never carry another brief. */
 const CONTINUE = /^\s*(?:please\s+)?(?:continue|resume|go on)(?:\s+(?:(?:your|the) (?:existing|current|unfinished)(?: approved)? (?:task|work)))?(?:\s+from (?:your|its) last (?:completed )?step)?(?:\s*:\s*(?:the )?quota (?:has )?reset)?[.!]?\s*$/i;
 const SAME_TASK = /^\s*(?:please\s+)?(?:continue|resume|go on with)\s+(?:your\s+)?(?:existing|current|same|unfinished)\b/i;
+// Matched without accents: Greek capitals drop the tonos ("ΜΟΝΟ" for "μόνο").
+// A text naming its task identity but starting other work ("new unrelated task <id>", "do not continue <id>") is not its own task; matched without accents.
+const NOT_OWN = /(?<!\p{L})(?:(?:new|another|unrelated|different|νεο|νεου|νεα|ασχετο|αλλο)\s+(?:\p{L}+\s+)?(?:task|εργο|εργου)|(?:don['’]t|do not|never|μην|μη)\s+(?:continue|resume|συνεχισεις|συνεχισετε))(?!\p{L})/iu;
+const BARE_RESUME = /^\s*(?:please\s+)?(?:continue|resume|go on|συνεχεια|συνεχισε)(?!\p{L})[^.!?\n:]*[.!]?\s*$/iu;
+const SAME_TASK_GREEK = /^\s*(?:παρακαλω\s+)?(?:συνεχεια|συνεχισε)\s+(?:μονο\s+)?(?:του\s+(?:τρεχοντος|ιδιου|υπαρχοντος)|το\s+(?:τρεχον|ιδιο|υπαρχον))\s+(?:task|εργου|εργο)(?![\p{L}\p{N}_])/iu;
 
 export interface BusyPaneFacts {
   running: boolean;
@@ -31,6 +37,8 @@ export interface BusyPaneFacts {
   plans: Array<{ id: string; step: string }>;
   /** Open tasks bound to the pane. */
   tasks: Array<{ id: string }>;
+  /** Its task's plan id and its open Nous requests' ids (request, operator message, plan): a text naming one is its own task (operator 5/12). */
+  ownIds?: string[];
   /** Current native CLI task identity, independent of scheduled tasks. */
   taskKey?: string | null;
   /** What open room-monitor OVERLAP notices naming the pane name (files, tickets): a text naming one coordinates it (30/11: refused, the notice repeated). */
@@ -41,16 +49,28 @@ const bare = (id: string) => id.replace(/^[a-z_]+:/i, "");
 /** The text names this path or ticket as a whole token (an absolute path to it counts), not inside a longer name (REV1130-002). */
 const namesWhole = (text: string, name: string) => new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-]|\\.\\w)`).test(text);
 
+const FINISHED = new Set(["DONE", "FAILED"]);
+/** Commit hashes (hex with a digit and a letter) and merge-queue tickets a text names, lower-cased. */
+const workRefs = (text: string): string[] => Array.from(text.matchAll(/(?<![\w:-])(q-\d{8}-\d{6}-[0-9a-f]{4}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40})(?![\w-])/gi), (match) => match[1]!.toLowerCase());
+/** 7/12 00:07Z: "Goal … / commit 48fdd34408 superseded, stop the probe loop" to Andy, whose report named that commit, opened Iris and Kate; a commit or ticket its reports name is its own work (a short hash matches its full one). */
+const namesReportRef = (facts: BusyPaneFacts, text: string): boolean => {
+  const open = facts.reports.flatMap((report) => report && !FINISHED.has(report.status) ? [report.summary] : []);
+  const mine = open.flatMap(workRefs);
+  // 7/12 03:03Z (lessons-coordination-text-opens-stray-panes): "task _tPzHwtkftrV is NOT yours" to Leo, whose BLOCKED report named task:_tPzHwtkftrV, opened Cody.
+  const tasks = open.flatMap((summary) => Array.from(summary.matchAll(/\btask:([A-Za-z0-9_-]{8,})/g), (match) => match[1]!));
+  return workRefs(text).some((ref) => mine.some((own) => own.startsWith(ref) || ref.startsWith(own))) || tasks.some((id) => namesWhole(text, id));
+};
+
 const continuationIds = (facts: BusyPaneFacts): string[] => [
   ...(facts.taskKey ? [facts.taskKey] : []),
   ...facts.reports.flatMap((report) => report && OPEN_REPORTS.has(report.status)
     ? Array.from(report.summary.matchAll(/\bgoal\s+(?:nous_goal:)?([A-Za-z0-9_-]{8,})\b/g), (match) => `nous_goal:${match[1]}`) : []),
 ];
 
-/** Why the pane may not take this text, or null. A queued after-turn prompt always refuses (no second one); answers and saves are the caller's to skip. */
+/** Why the pane may not take this text, or null. Its own plan, task, request or continuation id passes even behind a queued prompt (queued after it, operator 5/12), a bare continuation only with none queued; answers and saves are the caller's to skip. */
 export function busyPaneReason(facts: BusyPaneFacts, text: string): string | null {
-  if (facts.queued > 0) return `${facts.queued} prompt${facts.queued === 1 ? "" : "s"} already queued for after its turn`;
   const reasons = [
+    facts.queued > 0 ? `${facts.queued} prompt${facts.queued === 1 ? "" : "s"} already queued for after its turn` : null,
     facts.running ? "its turn is running" : null,
     ...facts.reports.filter((report) => report && OPEN_REPORTS.has(report.status))
       .map((report) => `its last report is ${report!.status.toLowerCase().replace(/_/g, "-")} ("${report!.summary.slice(0, 120)}")`),
@@ -58,11 +78,18 @@ export function busyPaneReason(facts: BusyPaneFacts, text: string): string | nul
   ].filter((reason): reason is string => reason !== null);
   if (!reasons.length) return null;
   // Its own task: the text names the plan or task id from its report, its plans or its tasks; unsure is a refusal.
-  const own = [...facts.reports.map((report) => report?.planId), ...facts.plans.map((plan) => plan.id), ...facts.tasks.map((task) => task.id)]
-    .filter((id): id is string => Boolean(id)).some((id) => namesWhole(text, bare(id)));
-  const identities = [...new Set(continuationIds(facts))];
-  const continuation = SAME_TASK.test(text) && identities.some((id) => namesWhole(text, id));
-  if (own || continuation || CONTINUE.test(text) || facts.overlap?.some((name) => namesWhole(text, name))) return null;
+  const own = [...facts.reports.map((report) => report?.planId), ...facts.plans.map((plan) => plan.id), ...facts.tasks.map((task) => task.id), ...facts.ownIds ?? []]
+    .filter((id): id is string => Boolean(id)).some((id) => namesWhole(text, bare(id)))
+    // 5/12 (Emma's own nous_msg:9fcf6cc9 went to a new pane, Iris): the operator request its open report names is its own task too, never handed to a new pane.
+    || facts.reports.some((report) => report && OPEN_REPORTS.has(report.status) && requestIdsIn(report.summary).some((id) => namesRequest(text, id)))
+    || namesReportRef(facts, text);
+  const identities = [...new Set(continuationIds(facts))], folded = text.normalize("NFD").replace(/\p{M}/gu, "");
+  const named = identities.some((id) => namesWhole(text, id));
+  const continuation = (SAME_TASK.test(text) || SAME_TASK_GREEK.test(folded)) && named;
+  // A one-sentence resume naming its key adds nothing behind a queued prompt (3/12 review); a follow-up with work does (operator 5/12).
+  if (own || (named && !NOT_OWN.test(folded) && !(facts.queued && BARE_RESUME.test(identities.reduce((rest, id) => rest.split(id).join(""), folded))))) return null;
+  // A continuation behind a queued prompt adds nothing (3/12 review: no second continuation queued).
+  if (!facts.queued && (continuation || CONTINUE.test(text) || facts.overlap?.some((name) => namesWhole(text, name)))) return null;
   return [...new Set(reasons), ...(identities.length ? [`same-task continuation identifiers: ${identities.join(", ")}`] : [])].join("; ");
 }
 
@@ -89,6 +116,37 @@ export const BUSY_PANE_NEXT = "a pane with an unfinished task takes no other tas
   + "a follow-up names its plan or task id, or explicitly continues its current task using a continuation identifier above; an answer to its question goes through space_answer_pane; "
   + "to wait for it instead, set space_nous_followup {op: \"add\", room, pane} and it wakes you when the pane finishes.";
 
+/** Operator 5/12 (Nous never waits): other work for busy panes goes to new panes of the same CLIs in the same room; the opened panes and a note on any that did not open. */
+export async function freshPanes(held: Pane[], open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>): Promise<{ opened: Pane[]; note: string }> {
+  const counts = new Map<string, number>();
+  for (const pane of held) { const type = CLI_PANE_TYPES.find((entry) => entry.id === pane.terminalRuntimeId)?.typeId; if (type) counts.set(type, (counts.get(type) ?? 0) + 1); }
+  const before = new Set((await list().catch(() => [] as Pane[])).map((pane) => pane.id)), failed: string[] = [];
+  for (const [type, count] of counts) { const outcome = await open(type, count).catch((error: unknown) => fail(String(error))); if (!outcome.ok) failed.push(`${type}: ${outcome.result}`); }
+  const opened = counts.size ? (await list().catch(() => [] as Pane[])).filter((pane) => !before.has(pane.id) && !pane.isClosed) : [];
+  return { opened, note: failed.length ? ` No new pane opened for it (${failed.join("; ")}).` : "" };
+}
+const fail = (result: string): NousToolOutcome => ({ ok: false, display: "Open failed", result });
+
+/** A text opening as a coordination, addition, clarification, correction or continue speaks to the busy pane's own work; a new pane has none (6/12: 6 such texts opened Bob, Dana, Hugo, Iris in Cleo). Matched without accents.
+ * So does "your (own) … task/report/needs-decision/…" in its first 60 characters, unless it opens new work (5-6/12: 36 such texts opened panes using 73.7M tokens, goal 5acd171d). */
+export const ADDRESSED_TO_PANE = /^\s*(?:(?:coordination|addition|clarification|correction|continue)(?!\p{L})|συντονισμ|προσθηκ|διευκρινισ|διορθωσ)|^(?!\s*(?:implement|code work|new task|unrelated|take over|αναλαβε|αναληψη))[\s\S]{0,60}?\byour (?:own )?(?:[\w/:.-]+ ){0,3}?(?:task|report|needs-decision|question|ask|plan|step|work)\b/iu;
+const ADDRESSED_NEXT = "this text speaks to that pane's own work (a coordination, addition, clarification, correction, continue, or a note on its own task or report), so no new pane opens for it: a new pane has no such work. "
+  + "Wait for it with space_nous_followup {op: \"add\", room, pane} and send it when its turn ends, or name its plan or task id so it queues behind its turn.";
+
+/** space_send_to_pane's busy branch: free panes and newly opened ones take the text; with none, the guard's refusal (and why no pane opened) holds it. */
+export async function busyHandOff(occupied: { held: Pane[]; text: string; sent?: string }, free: Pane[], room: { name: string }, open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>,
+  send: (paneIds: string[]) => Promise<NousToolOutcome>, noted: (opened: Pane[]) => void, hold: (display: string, result: string) => NousToolOutcome): Promise<NousToolOutcome> {
+  const addressed = ADDRESSED_TO_PANE.test((occupied.sent ?? "").normalize("NFD").replace(/\p{M}/gu, ""));
+  if (addressed && !free.length) return hold("Not sent: busy pane", `${occupied.text.replace(BUSY_PANE_NEXT, ADDRESSED_NEXT)} Nothing was sent.`);
+  const fresh = addressed ? { opened: [] as Pane[], note: "" } : await freshPanes(occupied.held, open, list), to = [...free, ...fresh.opened];
+  if (!to.length) return hold("Not sent: busy pane", `${occupied.text}${fresh.note} Nothing was sent.`);
+  const sent = await send(to.map((pane) => pane.id));
+  // CORE-016 holds a resend of this work for the new pane too, not only for the busy one it was aimed at.
+  if (sent.ok) noted(fresh.opened);
+  const moved = fresh.opened.length ? `${occupied.held.map(paneLabel).join(", ")} busy, so Space opened ${fresh.opened.map(paneLabel).join(", ")} in ${room.name} for this work.${fresh.note}` : occupied.text;
+  return { ...sent, result: `${moved}\n${sent.result}` };
+}
+
 /** Per tools instance (its deps), owner|turn|pane → when it was held; keys live one hour (a turn ends long before), pruned on write. */
 const heldByDeps = new WeakMap<NousToolDeps, Map<string, number>>();
 const HELD_KEY_MS = 3_600_000;
@@ -105,13 +163,17 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
   // Operator 3/12 (nous_msg:711db3e3): an OpenCode pane on a free Zen model takes no work, busy or not (free-zen-guard.ts).
   const zen = freeZenGuard(cli);
   if (zen) return zen;
-  const [queued, plans, tasks] = await Promise.all([read(() => deps.queuedPrompts?.(ctx.owner, roomId)), read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner))]);
+  const [queued, plans, tasks, notes] = await Promise.all([read(() => deps.queuedPrompts?.(ctx.owner, roomId)), read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner)), read(() => deps.listNotes?.(ctx.owner))]);
+  const requests = openRequestsOf(notes ?? []);
   const busy = (await Promise.all(cli.map(async (pane) => {
     const [work, newest, observed] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id)), read(() => deps.inspectPane(pane))]);
     const current = staleAutoQuestion(newest, observed?.state) ? null : newest;
     const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: observed?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [work, current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
-      tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey }, text);
+      tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey,
+      // Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb).
+      ownIds: [pane.taskMetadata?.planId, ...requests.filter((entry) => entry.pane === pane.id).flatMap((entry) => [entry.requestId, entry.plan, entry.messageId, entry.messageId?.slice(0, "nous_msg:".length + 8)])]
+        .filter((id): id is string => Boolean(id)) }, text);
     return why ? { pane, why } : null;
   }))).filter((entry): entry is { pane: Pane; why: string } => entry !== null);
   if (!busy.length) return null;

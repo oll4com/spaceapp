@@ -1,6 +1,6 @@
 import { keepConnectionError, rollbackKeepingError } from "./rollback.js";
 import { freelanceEgressRouteSchema, t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMetadata } from "@space/contracts";
-import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
+import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import type { PlanExecutionEvent } from "@space/runtime";
 import { managedPlanProjection, redactSecretText } from "@space/runtime";
 import { managedPlanExecutionSchema, isLightCodexPane } from "@space/contracts";
@@ -41,6 +41,7 @@ import {
   checkPlanDependencies,
   PLAN_MAP_KEYS,
   keepParkedClock,
+  clampOpenPlanProgress,
   closeOpenPlanSteps,
   planIsParked,
   planParkedSchema,
@@ -477,6 +478,8 @@ import {
   type ClaimOwnerSetupInput,
   type InitializeOwnerSetupInput,
   type OwnerCredentials,
+  type OwnerDeviceCredential,
+  type UserApiToken,
   type CreateUserInviteRecord,
   type OwnerSetupClaimResult,
   type OwnerSetupStatus,
@@ -918,6 +921,7 @@ type PaneRow = {
   videoMetadata?: Pane["videoMetadata"];
   securityCopilotMetadata?: Pane["securityCopilotMetadata"];
   monitoringCopilotMetadata?: Pane["monitoringCopilotMetadata"];
+  engineerCopilotMetadata?: Pane["engineerCopilotMetadata"];
   paneName?: string | null;
   mode: Pane["mode"];
   status: Pane["status"];
@@ -1906,6 +1910,7 @@ const paneSelect = `
     video_metadata AS "videoMetadata",
     security_copilot_metadata AS "securityCopilotMetadata",
     monitoring_copilot_metadata AS "monitoringCopilotMetadata",
+    engineer_copilot_metadata AS "engineerCopilotMetadata",
     mode,
     status,
     provider_id AS "providerId",
@@ -2974,6 +2979,13 @@ interface RoomShareRow { roomId: string; userId: string; permission: RoomShare["
 const roomShareColumns = `room_id AS "roomId", user_id AS "userId", permission, created_by AS "createdBy", created_at AS "createdAt"`;
 const roomShareFromRow = (row: RoomShareRow): RoomShare => ({ ...row, createdAt: toIso(row.createdAt) });
 
+const userApiTokenColumns = (t = "") =>
+  `${t}id, ${t}user_id AS "userId", ${t}name, ${t}scopes, ${t}created_at AS "createdAt", ${t}expires_at AS "expiresAt", ${t}last_used_at AS "lastUsedAt"`;
+function userApiTokenRow(row: Record<string, unknown>): UserApiToken {
+  return { id: String(row.id), name: String(row.name), scopes: row.scopes as string[], createdAt: toIso(row.createdAt as Date),
+    expiresAt: toIso(row.expiresAt as Date), lastUsedAt: toIso(row.lastUsedAt as Date | null) };
+}
+
 function toIso(value: Date | string): string;
 function toIso(value: Date | string | null): string | null;
 function toIso(value: Date | string | null): string | null {
@@ -3139,6 +3151,7 @@ function paneCandidate(row: PaneRow) {
     videoMetadata: row.videoMetadata ?? null,
     securityCopilotMetadata: row.securityCopilotMetadata ?? null,
     monitoringCopilotMetadata: row.monitoringCopilotMetadata ?? null,
+    engineerCopilotMetadata: row.engineerCopilotMetadata ?? null,
     paneName: row.paneName ?? null,
     mode: row.mode,
     status: row.status,
@@ -5120,6 +5133,43 @@ export class PostgresSpaceStore implements SpaceStore {
     };
   }
 
+  async listOwnerDeviceCredentials(): Promise<OwnerDeviceCredential[]> {
+    const result = await this.pool.query<OwnerDeviceCredential>(
+      `SELECT slot, id, secret_sha256 AS "secretSha256" FROM owner_device_credentials ORDER BY slot`
+    );
+    return result.rows;
+  }
+
+  async createUserApiToken(input: Omit<UserApiToken, "createdAt" | "lastUsedAt"> & { userId: string; tokenSha256: string }): Promise<UserApiToken> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `INSERT INTO user_api_tokens (id, user_id, name, token_sha256, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING ${userApiTokenColumns()}`,
+      [input.id, input.userId, input.name, input.tokenSha256, input.scopes, input.expiresAt]
+    );
+    return userApiTokenRow(result.rows[0]!);
+  }
+
+  async listUserApiTokens(userId: string): Promise<UserApiToken[]> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `SELECT ${userApiTokenColumns()} FROM user_api_tokens WHERE user_id = $1 ORDER BY created_at DESC`, [userId]);
+    return result.rows.map(userApiTokenRow);
+  }
+
+  async deleteUserApiToken(userId: string, id: string): Promise<boolean> {
+    return ((await this.pool.query("DELETE FROM user_api_tokens WHERE user_id = $1 AND id = $2", [userId, id])).rowCount ?? 0) > 0;
+  }
+
+  async useUserApiToken(tokenSha256: string): Promise<{ token: UserApiToken; user: AuthUser } | null> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `UPDATE user_api_tokens t SET last_used_at = CASE WHEN t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute' THEN now() ELSE t.last_used_at END
+       FROM users u WHERE t.token_sha256 = $1 AND t.expires_at > now() AND u.id = t.user_id
+       RETURNING ${userApiTokenColumns("t.")}, u.email AS "userEmail", u.role AS "userRole"`,
+      [tokenSha256]
+    );
+    const row = result.rows[0];
+    return row ? { token: userApiTokenRow(row), user: authUserSchema.parse({ id: row.userId, email: row.userEmail, role: row.userRole }) } : null;
+  }
+
   async adoptOwnerPassword(userId: string, passwordHash: string, envPasswordSha256: string): Promise<boolean> {
     return this.withTransaction(async (client) => {
       // A .env-only operator's install has no row, or 0065's row naming that operator; another owner, a pending setup or a disabled user changes nothing.
@@ -5399,7 +5449,10 @@ export class PostgresSpaceStore implements SpaceStore {
         SET
           is_completed = $3,
           execution_status = CASE WHEN $3 = TRUE THEN 'COMPLETED' ELSE 'IN_PROGRESS' END,
-          progress_percentage = CASE WHEN $3 = TRUE THEN 100 ELSE progress_percentage END,
+          -- A plan parked now keeps its open steps, so closing it must not claim 100% while one is open (engproj:KPoP9TbbO5Pl).
+          progress_percentage = CASE WHEN $3 = TRUE AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL
+              OR NOT jsonb_path_exists(CASE WHEN jsonb_typeof(steps_json) = 'array' THEN steps_json ELSE '[]'::jsonb END, '$[*] ? (@.status != "COMPLETED" && @.status != "FAILED")'))
+            THEN 100 ELSE progress_percentage END,
           -- Operator 22/11: closing takes the open steps with it (not a parked plan's: Space reopens it when its conditions are met).
           steps_json = CASE WHEN $3 = TRUE AND jsonb_typeof(steps_json) = 'array' AND jsonb_array_length(steps_json) > 0 AND (parked_json IS NULL OR parked_json->>'resumedAt' IS NOT NULL)
             THEN ${CLOSE_OPEN_STEPS_SQL} ELSE steps_json END,
@@ -5508,8 +5561,11 @@ export class PostgresSpaceStore implements SpaceStore {
     }
 
     const isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
+    // Reopening a closed parked plan resumes its park, as Space's own resume does: the Score's open-plan age starts there (operator 4/12, clipboard:g8S69Tp0HRwg -18 parked → -807 open).
+    if (existing.isCompleted && !isCompleted && planIsParked(map)) map.parked = { ...map.parked, resumedAt: new Date().toISOString() };
     // A step reopened on a plan already closed stays open; only closing the plan (now, or explicitly) closes its steps.
     if (isCompleted && (!existing.isCompleted || input.executionStatus === "COMPLETED" || input.progressPercentage === 100) && !planIsParked(map)) steps = closeOpenPlanSteps(steps);
+    const persistedPercentage = clampOpenPlanProgress(finalPercentage, steps);
     const activeAgent = input.activeAgent !== undefined ? input.activeAgent : existing.activeAgent;
     const inputExt = input as UpdatePlanProgressRequest & {
       roomId?: string | null;
@@ -5548,7 +5604,7 @@ export class PostgresSpaceStore implements SpaceStore {
           AND NOT EXISTS (SELECT 1 FROM managed_plan_executions WHERE plan_id=$2 AND owner_user_id=$1)
         RETURNING ${clipboardItemColumns}
       `,
-      [ownerUserId, clipboardItemId, executionStatus, finalPercentage, activeAgent, JSON.stringify(steps), isCompleted, nextRoomId, nextPaneId, nextPaneTitle,
+      [ownerUserId, clipboardItemId, executionStatus, persistedPercentage, activeAgent, JSON.stringify(steps), isCompleted, nextRoomId, nextPaneId, nextPaneTitle,
         JSON.stringify(map.dependsOn), map.dueAt, map.waitsOn ? JSON.stringify(map.waitsOn) : null,
         input.title ?? null, input.text ?? null, input.text !== undefined ? createHash("sha256").update(input.text).digest("hex") : null,
         map.parked ? JSON.stringify(map.parked) : null, input.minimumModel ?? null, input.minimumReasoning ?? null]
@@ -7237,11 +7293,13 @@ export class PostgresSpaceStore implements SpaceStore {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('rooms_order_lock'))");
       const room = await this.getRoomForUpdate(client, roomId);
       // The FK leaves the room's files with room_id NULL, reachable by no user (12.5 GB on 1/12); the expiry sweep removes them after a 7-day grace, pinned ones stay.
-      await client.query(
-        "UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE room_id = $1 AND expires_at IS NULL AND pinned_at IS NULL AND deleted_at IS NULL",
+      const expiring = await client.query<{ id: string }>(
+        "SELECT id FROM artifacts WHERE room_id = $1 AND expires_at IS NULL AND pinned_at IS NULL AND deleted_at IS NULL",
         [roomId]
       );
       await client.query("DELETE FROM rooms WHERE id = $1", [roomId]);
+      // After the delete (4/12: room Alex failed 3 times): a row updated earlier in this transaction makes the FK SET NULL re-check its pane_id, whose pane the cascade already removed.
+      await client.query("UPDATE artifacts SET expires_at = now() + interval '7 days' WHERE id = ANY($1::text[])", [expiring.rows.map((row) => row.id)]);
       await client.query(
         `
           WITH ordered AS (
@@ -8524,6 +8582,18 @@ export class PostgresSpaceStore implements SpaceStore {
     });
   }
 
+  async updateEngineerCopilotMetadata(paneId: string, metadata: EngineerCopilotPaneMetadata): Promise<Pane> {
+    const parsed = engineerCopilotPaneMetadataSchema.parse(metadata);
+    return this.withTransaction(async client => {
+      const current = await this.getPaneForUpdate(client, paneId);
+    // The lead's settings live on the ENGINEER_COPILOT pane; a worker is a TERMINAL pane that names its project.
+    if (current.isClosed || current.mode !== (parsed.role === "LEAD" ? "ENGINEER_COPILOT" : "TERMINAL")) throw new SpaceConflictError("An open Engineer Copilot pane (lead) or terminal pane (worker) is required.");
+      const timestamp = nowIso();
+      await client.query("UPDATE panes SET engineer_copilot_metadata = $2::jsonb, updated_at = $3 WHERE id = $1", [paneId, JSON.stringify(parsed), timestamp]);
+      return { ...current, engineerCopilotMetadata: parsed, updatedAt: timestamp };
+    });
+  }
+
   async updatePane(paneId: string, input: UpdatePaneInput, traceId = makeSpaceId("trace")): Promise<Pane> {
     return this.withTransaction(async (client) => {
       const current = await this.getPaneForUpdate(client, paneId);
@@ -8570,7 +8640,7 @@ export class PostgresSpaceStore implements SpaceStore {
         modelId: input.modelId === undefined ? current.modelId : input.modelId,
         // A Codex light pane keeps its runtime while it stays CHAT; an update never makes a pane light.
         terminalRuntimeId: (input.mode ?? current.mode) === "CHAT" && isLightCodexPane(current) ? current.terminalRuntimeId :
-          ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"].includes(input.mode ?? current.mode)
+          ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"].includes(input.mode ?? current.mode)
             ? input.terminalRuntimeId === undefined
               ? current.terminalRuntimeId
               : input.terminalRuntimeId
@@ -8624,6 +8694,7 @@ export class PostgresSpaceStore implements SpaceStore {
     video_metadata AS "videoMetadata",
     security_copilot_metadata AS "securityCopilotMetadata",
     monitoring_copilot_metadata AS "monitoringCopilotMetadata",
+    engineer_copilot_metadata AS "engineerCopilotMetadata",
             mode,
             status,
             provider_id AS "providerId",
@@ -10990,8 +11061,8 @@ export class PostgresSpaceStore implements SpaceStore {
       if (pane.roomId !== parsed.roomId) {
         throw new SpaceNotFoundError(`Pane ${parsed.paneId} was not found.`);
       }
-      if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT") {
-        throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT or MONITORING_COPILOT panes.`);
+      if (pane.mode !== "TERMINAL" && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT" && pane.mode !== "DESIGN" && pane.mode !== "APP_STUDIO" && pane.mode !== "VIDEO" && pane.mode !== "SECURITY_COPILOT" && pane.mode !== "MONITORING_COPILOT" && pane.mode !== "ENGINEER_COPILOT") {
+        throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT, MONITORING_COPILOT or ENGINEER_COPILOT panes.`);
       }
       if (pane.isClosed) {
         throw new SpaceConflictError(`Pane ${pane.id} is closed.`);

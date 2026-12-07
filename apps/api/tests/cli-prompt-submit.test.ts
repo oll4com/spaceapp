@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { clearIdleClaudeSession, cliPromptNotReady, rememberSpaceTyped, spaceTypedDraft, spaceTypedTexts, submitCliPrompt } from "../src/cli-prompt-submit.js";
+import { clearIdleClaudeSession, cliPromptNotReady, noteSpaceWorkPrompt, rememberSpaceTyped, spaceTypedDraft, spaceTypedTexts, submitCliPrompt } from "../src/cli-prompt-submit.js";
 import { NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT } from "../src/nous/save-request.js";
 import { roomComposerNotReady, roomComposerShowsOnly } from "../src/room-terminal-screen.js";
 import { lastSpacePromptAt } from "../src/space-prompts.js";
@@ -44,6 +44,8 @@ describe("typing a prompt into a CLI pane", () => {
   it("marks a work prompt as Space's, never a text that only asks for a memory save", async () => {
     await submitCliPrompt(terminal(empty, empty), "cli_session:mark", NOUS_SAVE_TEXT, "trace:m", "k:m", { delayMs: 0, paneId: "pane:mark0001" });
     await submitCliPrompt(terminal(empty, empty), "cli_session:mark", NOUS_SAVE_RETRY_TEXT, "trace:m", "k:m", { delayMs: 0, paneId: "pane:mark0001" });
+    expect(lastSpacePromptAt("pane:mark0001")).toBe(-Infinity);
+    for (const key of ["0", " 2 ", "y", "Skip"]) noteSpaceWorkPrompt("pane:mark0001", key);
     expect(lastSpacePromptAt("pane:mark0001")).toBe(-Infinity);
     await submitCliPrompt(terminal(empty, empty), "cli_session:mark", "Run the tests, then save to memory.", "trace:m", "k:m", { delayMs: 0, paneId: "pane:mark0001" });
     expect(lastSpacePromptAt("pane:mark0001")).toBeGreaterThan(0);

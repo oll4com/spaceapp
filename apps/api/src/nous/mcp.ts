@@ -11,6 +11,7 @@ import type { NousToolDefinition } from "./tools.js";
 import { NOUS_HELPER_PREFIX, NOUS_SUBAGENT_EXCLUDED, nousSubagentTools, type NousSubagents } from "./subagents.js";
 import { NOUS_CLOUD_BROWSER_TOOLS, NOUS_CLOUD_OPERATOR_TOOLS } from "./nous-cloud-operator.js";
 import { NOUS_SELFTEST_TURN_PREFIX } from "./selftest.js";
+import { isNousEvalTurn, nousEvalToolsEnabled } from "./eval-tools.js";
 
 /**
  * Nous's tools over HTTP MCP for its headless Claude Code turn. The CLI reaches the API with the turn's token (an HMAC
@@ -127,9 +128,12 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
   cellProven?: (tenantId: string, proof: string | string[] | undefined) => boolean;
   /** The box runs a browser host: a lean turn also lists NOUS_CLOUD_BROWSER_TOOLS. */
   cloudBrowser?: boolean;
+  /** Sandbox-only training-data harness (eval-tools.ts): an eval turn's token needs no running turn. Default: the environment's flag. */
+  evalTools?: boolean;
 }): void {
   // The short-listed tools a deferred runner has read whole, by its turn token (one runner session; a failover's new token loads again).
   const loaded = new Map<string, { expiresAt: number; names: Set<string> }>();
+  const evalTools = deps.evalTools ?? nousEvalToolsEnabled();
   const loadedFor = (bearer: string, expiresAt: number) => {
     for (const [key, entry] of loaded) if (entry.expiresAt < Date.now()) loaded.delete(key);
     const entry = loaded.get(bearer) ?? { expiresAt, names: new Set<string>() };
@@ -148,7 +152,7 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
     if (helper === null) return reply.code(403).send({ error: "This Nous helper is over." });
     // run-spaceapp selftest (1.2.6 lab: a 403 here failed it on the free model): its server-signed turn gets the server, no tools.
     const selftest = !helper && claims.turnId.startsWith(NOUS_SELFTEST_TURN_PREFIX);
-    if (!helper && !selftest && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
+    if (!helper && !selftest && !isNousEvalTurn(evalTools, claims.turnId) && !deps.service.turnRunning(claims.owner, claims.turnId)) return reply.code(403).send({ error: "This Nous turn is over." });
     const parsed = rpcSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
     const { id, method, params } = parsed.data;

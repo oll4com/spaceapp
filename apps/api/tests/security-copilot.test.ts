@@ -12,7 +12,7 @@ import { defaultSecurityCopilotPaneMetadata, type NotificationRaiseInput, type S
 import { createSecurityCopilotService } from "../src/security-copilot/service.js";
 import { createFeeds, type SecurityFeeds } from "../src/security-copilot/feeds.js";
 import {
-  compareVersions, cpeRangeMatches, cveRecordNamesPackage, distroFindings, newsFindings, parseCveRecord, parseFeed, parseNvdCve, productFindings, type KevEntry
+  compareVersions, cpeRangeMatches, cveRecordNamesPackage, distroFindings, newsFindings, parseCveRecord, parseFeed, parseNvdCve, parseOsvVuln, productFindings, type KevEntry
 } from "../src/security-copilot/matcher.js";
 import { createApp } from "../src/app.js";
 import { createCsrfToken, csrfHeaderName, signSessionWithTtl } from "../src/auth.js";
@@ -135,6 +135,23 @@ function serviceFixture(feedOverrides: Partial<SecurityFeeds> = {}, askOwnHosts 
   return { store, room, pane, repository, service, raised, resolved, kickoffs, owner: ownerUserId, tick: (ms: number) => { clock += ms; } };
 }
 
+describe("parseOsvVuln backport branches (goal e803 audit: ws 8.21.3 showed fixed 5.2.8)", () => {
+  const record = (name: string, spans: Array<[string, string]>) => ({ id: "GHSA-x", affected: [{ package: { name },
+    ranges: [{ type: "SEMVER", events: spans.flatMap(([introduced, fixed]) => [{ introduced }, { fixed }]) }] }] });
+  const ws = record("ws", [["0", "5.2.8"], ["6.0.0", "6.2.7"], ["7.0.0", "7.5.14"], ["8.0.0", "8.23.0"]]);
+  it("takes the fixed version of the range holding the installed version", () => {
+    expect(parseOsvVuln(ws, "ws", "8.21.3")?.fixed).toBe("8.23.0");
+    expect(parseOsvVuln(ws, "ws", "7.5.10")?.fixed).toBe("7.5.14");
+    expect(parseOsvVuln(ws, "ws", "5.2.0")?.fixed).toBe("5.2.8");
+    expect(parseOsvVuln(record("terser", [["0", "4.8.2"], ["5.0.0", "5.51.3"]]), "terser", "5.51.2")?.fixed).toBe("5.51.3");
+  });
+  it("falls back to the first fixed version with no installed version or no matching range", () => {
+    expect(parseOsvVuln(ws, "ws")?.fixed).toBe("5.2.8");
+    expect(parseOsvVuln(ws, "ws", "9.0.0")?.fixed).toBe("5.2.8");
+    expect(parseOsvVuln(ws, "other", "8.21.3")?.fixed).toBeNull();
+  });
+});
+
 describe("Security Copilot feeds read everything (operator 31/10 «Βγάλε όλα τα όρια»)", () => {
   it("reads every NVD page and checks every package in OSV batches of 1,000 (until 31/10 the first page and the first 1,000)", async () => {
     const urls: string[] = [];
@@ -220,6 +237,30 @@ describe("Security Copilot service", () => {
     expect((await service.findings(owner, {})).map((finding) => finding.package)).toEqual(["php:/opt/plesk/php/7.4/bin/php", "php:/opt/plesk/php/8.4/bin/php"]);
     expect(raised.at(-1)).toMatchObject({ severity: "ATTENTION", roomId: null, paneId: null, body: expect.stringContaining("Open a Security Copilot pane") });
     expect(kickoffs).toEqual([]);
+  });
+
+  it("writes the daily DIGEST with every Security pane closed (report-vs-reality audit 2026-12-06 §3)", async () => {
+    const { service, store, pane, owner, repository } = serviceFixture();
+    await service.ingestInventory(owner, pane, inventory({ pendingSecurity: [] }));
+    store.updatePane(pane.id, { isClosed: true });
+    await service.watch();
+    const [digest] = await repository.listEvents(owner, pane.id, { types: ["DIGEST"], limit: 1 });
+    expect(digest?.message).toContain("Open findings:");
+  });
+
+  it("counts only ACTIVE inventoried hosts in summary and DIGEST (report-vs-reality audit)", async () => {
+    const { service, pane, owner, repository } = serviceFixture();
+    await service.registerHosts(owner, [
+      { alias: "vm100", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "ALMALINUX" },
+      { alias: "vm214", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "DEBIAN" }
+    ]);
+    await service.ingestInventory(owner, pane, inventory({ alias: "vm100", pendingSecurity: [] }));
+    await service.ingestInventory(owner, pane, inventory({ alias: "vm214", label: "public-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
+    await service.registerHosts(owner, [{ alias: "vm214", label: "public-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
+    expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1 });
+    await service.watch();
+    const [digest] = await repository.listEvents(owner, pane.id, { types: ["DIGEST"], limit: 1 });
+    expect(digest?.message).toContain("1/1 active hosts inventoried");
   });
 
   it("asks for a scan of each container image, groups an image's fixable vulnerabilities into one finding and closes it when the image changes", async () => {
@@ -555,6 +596,17 @@ describe("Security Copilot routes", () => {
     const memory = await app.inject({ method: "POST", url: "/api/cli/security-copilot/memory", headers: bridge, payload: { kind: "HOST", key: "vm100", text: "public-host runs Plesk and the old example.invalid shop" } });
     expect(memory.json().memory.source).toBe("AGENT");
     expect((await app.inject({ method: "GET", url: `${url}/memory`, headers })).json().memories).toHaveLength(1);
+    // Engineer Copilot S8: a finding flagged engineer becomes one project while a lead pane exists, and says so when none does.
+    const flagged = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: `/api/cli/security-copilot/findings/${encodeURIComponent(findings[0].id)}`, headers: bridge,
+      payload: { status: "FIXING", note: "SpaceApp code", ...payload } });
+    const flag = { engineer: { title: "Pin the patched library", brief: "The installer lockfile pulls the vulnerable version.", areas: ["package-lock.json"] } };
+    expect((await flagged(flag)).json().engineer).toMatchObject({ projectId: null, reason: expect.stringContaining("No Engineer Copilot lead pane") });
+    expect((await flagged({})).json().engineer).toBeUndefined();
+    store.createPane({ roomId: room.id, title: "Engineer Copilot", mode: "ENGINEER_COPILOT", terminalRuntimeId: "cli:claude" });
+    const first = (await flagged(flag)).json().engineer;
+    expect(first).toMatchObject({ projectId: expect.stringMatching(/^engproj:/), duplicateOf: null });
+    expect((await flagged(flag)).json().engineer).toMatchObject({ projectId: first.projectId, duplicateOf: first.projectId });
+    expect((await flagged({ engineer: { ...flag.engineer, extra: 1 } })).statusCode).toBe(422);
     await app.close();
   });
 });

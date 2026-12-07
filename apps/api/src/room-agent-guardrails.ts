@@ -23,7 +23,8 @@ const protectedRules: Array<[string, RegExp]> = [
   ["stable promotion and queue control", /space-queue\s+(?:promote|default-target|resume|approve|pause)\b|--target\s+stable|--hotfix\b/i],
   ["host service restart", /systemctl\s+(?:restart|stop|kill|disable)\b[^\n]*(?:pane-host|browser-host|space-|memory-worker|temporal)|codex-pane-host\.service|space-browser-host\.service/i],
   ["direct deploy", /space-deploy-commit|space_deploy_commit|space-queue-deploy\.sh|space-ship\.sh\s+deploy\s+--target\s+stable/i],
-  ["Agent Files publishing", /space-publish-file|\bagent files\b/i],
+  // Queue 2/12: only a run of the tool, told by its argument (a flag, a path, a file, a quoted or $ value) under any wrapper; prose naming it or Agent Files is no prompt (agentFilesAsked).
+  ["Agent Files publishing", /\bspace-publish-file\s+(?:--?[a-z]|\.{0,2}\/|~\/|["'$]|[\w-]+\.[a-z0-9]{1,8}\b)|\bBash\([^)\n]*space-publish-file\b/i],
   ["version bump", /space-version\s+bump|\bversion bump\b|npm\s+version\s+(?:patch|minor|major)/i],
   ["git push", /\bgit\s+push\b/i],
   ["secrets and credentials", /(?:^|[\s"'/])\.env\b|\bsecrets?\/|\bpassword\b|\bcredentials?\b|\bapi[_-]?key\b|space_session|SPACE_SESSION_SECRET|\.secret\b|id_(?:rsa|ed25519)/i],
@@ -43,7 +44,22 @@ const destructiveRules: Array<[string, RegExp]> = [
 ];
 
 const MENU_OPTION = /^[\s│|]*(?:[❯›>▶]\s*)?(\d{1,2}|[a-z])[.)]\s+(.*)$/i;
+const AGENT_FILES = /space-publish-file|\bagent files\b/i;
+/** A sentence naming Agent Files asks about them: it ends in "?", or ends a Greek line in ";" (the Greek question mark); a "?" in a URL or an aside, a code line's ";" or a bare "Agent Files?" heading does not. */
+function agentFilesQuestion(lines: string[]): boolean {
+  return lines.some((line) => {
+    const sentences = line.replace(/[\s│|┃]+$/, "").trim().split(/(?<=[.!?])\s+/);
+    return sentences.some((sentence, index) => /\bagent files\b/i.test(sentence) && !/^[\s\-*•·#]*agent files[\s?:]*$/i.test(sentence) && (/\?$/.test(sentence)
+      || (index === sentences.length - 1 && /[\u0370-\u03ff]/.test(line) && /[;\u037e](?:\s*\([^)]*\))?$/.test(sentence))));
+  });
+}
+/** Agent Files named by the prompt itself: a question, or an option of a menu with its cursor (a report's numbered list has none). */
+function agentFilesAsked(lines: string[]): boolean {
+  const menu = lines.some((line) => /^[\s│|]*[❯›▶]/.test(line) && MENU_OPTION.test(line));
+  return agentFilesQuestion(lines) || (menu && lines.some((line) => /\bagent files\b/i.test(line) && MENU_OPTION.test(line)));
+}
 // An option that says yes approves what the screen above it shows; any other option is its own act.
+const NO_OPTION = /^(?:no|n|skip|cancel|don'?t|do not|deny|reject|decline|not now|later)\b/i;
 const YES_OPTION = /^(?:yes|y|ok|okay|proceed|continue|approve|allow|accept|confirm|go ahead|run it|do it)\b/i;
 
 /**
@@ -61,7 +77,7 @@ function chosenOptionText(lines: string[], answer: string): string | null {
 
 /**
  * `answer`, when given, is the reply about to be sent. Nous turn 1/12 04:10 BKK (pane Andy): a "Tab fix" menu whose context named
- * Agent Files was held for answer "1" ("No change, report only"), which publishes nothing; Agent Files is checked on the chosen option then.
+ * Agent Files was held for answer "1" ("No change, report only"), which publishes nothing; Agent Files is checked on the chosen option then, and on a question that itself asks about them ("Publish to Agent Files? 1. Publish").
  */
 export function classifyPaneApproval(screen: string, answer = ""): RoomAgentApprovalVerdict {
   // The prompt and the action it asks about sit at the bottom of the screen.
@@ -69,7 +85,8 @@ export function classifyPaneApproval(screen: string, answer = ""): RoomAgentAppr
   const recent = lines.join("\n");
   const option = chosenOptionText(lines, answer);
   const match = (rules: Array<[string, RegExp]>) => rules
-    .filter(([reason, pattern]) => pattern.test(reason === "Agent Files publishing" && option !== null ? option : recent)).map(([reason]) => reason);
+    .filter(([reason, pattern]) => reason !== "Agent Files publishing" ? pattern.test(recent)
+      : option !== null ? AGENT_FILES.test(option) || (agentFilesQuestion(lines) && !NO_OPTION.test(MENU_OPTION.exec(option)![2]!.trim())) : pattern.test(recent) || agentFilesAsked(lines)).map(([reason]) => reason);
   const protectedReasons = match(protectedRules);
   if (protectedReasons.length) return { level: "PROTECTED", reasons: protectedReasons };
   const destructiveReasons = match(destructiveRules);

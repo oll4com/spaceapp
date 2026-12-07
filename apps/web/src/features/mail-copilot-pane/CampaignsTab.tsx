@@ -603,18 +603,22 @@ function OpensView() {
               clicked: group.messages.filter((message) => message.clicks.length).length, bounced: group.campaign.stats.bounced.hard + group.campaign.stats.bounced.soft,
               unsubscribed: group.campaign.stats.unsubscribed })}</span></h4>
           ) : groups.length > 1 ? <h4>{t("Single mails")}</h4> : null}
+          {group.messages.some((message) => message.scanned.length) ? <p className="mc-camp-muted">{t("Left out as machines (mail scanners, prefetch): {opens} opens, {clicks} clicks", {
+            opens: group.messages.reduce((sum, message) => sum + message.scanned.filter((hit) => hit.kind === "OPEN").length, 0),
+            clicks: group.messages.reduce((sum, message) => sum + message.scanned.filter((hit) => hit.kind === "CLICK").length, 0) })}</p> : null}
           <ul className="mc-camp-cards">{group.messages.map((message: MailTrackedMessage) => (
             <li key={message.token} className="mc-camp-card">
               <span className="mc-camp-row-copy"><strong>{message.recipientName ? `${message.recipientName} <${message.recipient}>` : message.recipient}</strong>
                 <span className="mc-camp-muted">{message.subject} · {t("sent {time}", { time: when(message.createdAt) })}</span></span>
               <span>{message.count ? t("Opened {count} times · first {first} · last {last}", { count: message.count, first: when(message.firstOpenedAt), last: when(message.lastOpenedAt) }) : t("Not opened yet")}
                 {message.links.length ? ` · ${t("{count} clicks", { count: message.clicks.length })}` : ""}</span>
-              {message.count || message.clicks.length ? (
+              {message.count || message.clicks.length || message.scanned.length ? (
                 <details className="mc-camp-fold">
-                  <summary><span className="mc-camp-fold-title">{t("Each open and click ({count})", { count: message.count + message.clicks.length })}</span></summary>
+                  <summary><span className="mc-camp-fold-title">{t("Each open and click ({count})", { count: message.count + message.clicks.length + message.scanned.length })}</span></summary>
                   <ul className="mc-camp-check-list">
                     {message.opens.map((hit, index) => <li key={`o${index}`}>{t("Open #{n}", { n: index + 1 })} · {when(hit.at)}{hitLine(hit)}</li>)}
                     {message.clicks.map((hit, index) => <li key={`c${index}`}>{t("Click #{n}", { n: index + 1 })} · {when(hit.at)} · {hit.url}{hitLine(hit)}</li>)}
+                    {message.scanned.map((hit, index) => <li key={`s${index}`} className="mc-camp-muted">{t("Machine: {why}", { why: hit.scanner ?? "" })} · {when(hit.at)}{hit.url ? ` · ${hit.url}` : ""}{hitLine(hit)}</li>)}
                   </ul>
                 </details>
               ) : null}

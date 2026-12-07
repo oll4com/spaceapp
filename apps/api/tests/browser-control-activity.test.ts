@@ -202,6 +202,25 @@ describe("browser control idle release (operator 2026-10-15, 60 s since 2026-10-
     }
   });
 
+  it("records a sign-in only when the operator pressed something before giving the browser back (7/12 nous_msg:9f664d80)", async () => {
+    for (const pressed of [false, true]) for (const ending of ["release", "expiry"] as const) {
+      const { store, pane, sessionId, handoff, lease, browserSessionManager } = await setup("LOGIN: [site:example.test] sign in");
+      const app = Fastify();
+      const record = vi.spyOn(registerSiteSignins(app, store), "record");
+      const activity = createBrowserControlActivity();
+      if (pressed) activity.noteInput(lease.leaseId);
+      try {
+        // 12 s after taking it: the release button, or the tab closed and the lease ran out.
+        if (ending === "release") await releaseBrowserControlLease({ store, activity, browserSessionManager } as never, { pane, lease, auditAction: "pane.browser.control.release" });
+        else { store.updateBrowserControlLease(lease.leaseId, { status: "EXPIRED" }); await settleEndedOperatorLease(store, sessionId, activity); }
+        expect(store.getBrowserHandoffRequest(handoff.handoffRequestId)?.status).toBe("COMPLETED");
+        expect(record).toHaveBeenCalledTimes(pressed ? 1 : 0);
+      } finally {
+        await app.close();
+      }
+    }
+  });
+
   it("fences the pane's page when a handoff completes, before the agent gets the browser back (2026-10-19)", async () => {
     const start = Date.parse("2026-10-15T12:00:00.000Z");
     vi.useFakeTimers({ toFake: ["Date"], now: start });

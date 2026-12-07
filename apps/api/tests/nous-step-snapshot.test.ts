@@ -11,13 +11,15 @@ it("puts load parts, the quota line, the worst score parts and the spend mode on
     { key: "tokens", label: "Tokens", percent: 95, detail: "quota used: Claude Max 84% · Codex 100% · Gemini 100%" },
     { key: "panes", label: "CLI panes", percent: 39, detail: "13 of 33 working, 5 parked" },
     { key: "helpers", label: "Helpers", percent: null, detail: "0 of 5 slots" }] } as unknown as NousLoadSummary;
-  const score = { score: -170.4, breakdown: [{ label: "Goals", points: -304 }, { label: "Open requests", points: -114 }, { label: "Idle open panes", points: -72 },
-    { label: "Daily Nous errors", points: -63 }, { label: "Requests done", points: 147 }] } as unknown as NousScore;
+  const score = { score: -170.4, breakdown: [{ label: "Goals", points: -304, detail: "10 active · unmet days, no progress and overdue" }, { label: "Open requests", points: -114, detail: "5 open" },
+    { label: "Idle open panes", points: -72, detail: "2 panes idle past 60 min" }, { label: "Daily Nous errors", points: -63, detail: "Today: 3 · 7 d: 31" }, { label: "Requests done", points: 147, detail: "x" }] } as unknown as NousScore;
   const spend = { mode: "LOW", noRoom: ["codex", "gemini"], budget: { budgetUsd: 1000, spentUsd: 1002.57 }, lastHour: { costUsd: 13.456, turns: 30, unpricedTurns: 0 } } as unknown as NousTokens;
   expect(tickSnapshot(load, score, spend)).toEqual({
     load: { overall: 39, target: 90, level: "CALM", limit: null, parts: { cpu: 59, tokens: 95, panes: 39, helpers: null },
       quota: "quota used: Claude Max 84% · Codex 100% · Gemini 100%", panes: "13 of 33 working, 5 parked", helpers: "0 of 5 slots" },
-    score: { points: -170, worst: ["Goals -304", "Open requests -114", "Idle open panes -72"] },
+    // Queue 3/12 REVIEW: every negative part (a top-3 cut hid Daily Nous errors from the step log) with what the score's window counts.
+    score: { points: -170, worst: ["Goals -304", "Open requests -114", "Idle open panes -72", "Daily Nous errors -63"],
+      why: { Goals: "10 active · unmet days, no progress and overdue", "Open requests": "5 open", "Idle open panes": "2 panes idle past 60 min", "Daily Nous errors": "Today: 3 · 7 d: 31" } },
     spend: { mode: "LOW", noRoom: ["codex", "gemini"], budgetUsd: 1000, spentUsd: 1002.57, lastHourUsd: 13.46 } });
   expect(tickSnapshot(null, null, null)).toEqual({});
 });

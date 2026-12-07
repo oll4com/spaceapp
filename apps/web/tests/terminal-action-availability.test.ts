@@ -24,7 +24,7 @@ const ready: TerminalActionAvailability = {
 };
 
 const AGENT_RUNTIMES = [
-  "cli:opencode", "cli:codex", "cli:claude", "cli:gemini", "cli:autohand", "cli:qwen", "cli:kimi", "cli:grok",
+  "cli:opencode", "cli:codex", "cli:claude", "cli:gemini", "cli:qwen", "cli:kimi", "cli:grok",
   "cli:deepseek", "cli:cursor", "cli:copilot", "cli:hermes", "cli:omp", "cli:qoder", "cli:muse", "cli:droid"
 ];
 const MENU_ACTIONS = ["new-task", "stop", "plan", "memory", "copy", "paste", "paste_file", "import", "reconnect"];
