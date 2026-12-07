@@ -543,6 +543,60 @@ describe("the campaign gate and the sender job", () => {
     expect((await service.senders(owner))[0]!.warmup.stage).toBe(1);
   });
 
+  // Plan clipboard:1XhFY2UzckV2 step 4: campaign-only IPs, each warmed up and paused on its own.
+  const egress = (raw: string) => /^X-Space-Egress: (\S+)\r$/m.exec(raw)?.[1] ?? null;
+  it("rotates SMTP campaign mail over the campaign IP routes by the share of their day, waits when all are full and climbs a route's stage", async () => {
+    const csv = `email\n${Array.from({ length: 12 }, (_, index) => `r${index}@shop.gr`).join("\n")}\n`;
+    const { service, repository, owner, campaign, sent, setClock, tick } = await fixture({ csv });
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 0, perDay: 2 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 0, perDay: 1 }, "test");
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    for (let minute = 0; minute < 4; minute++) await tick(1);
+    // b (lower IP) first, then a; then a again (b's 1 a day is used); then both are full and the rest waits, nothing fails.
+    expect(sent.map((mail) => egress(mail.raw))).toEqual([b.id.slice(7), a.id.slice(7), a.id.slice(7)]);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("SENDING");
+    expect((await repository.listSends(owner, campaign.id, { status: ["SENT"] })).map((send) => send.egressRouteId).sort()).toEqual([a.id, a.id, b.id].sort());
+    expect(await repository.routeCounts(owner, a.id, "2026-10-27T00:00:00.000Z")).toEqual({ sent: 2, hard: 0, complained: 0 });
+    setClock("2026-10-28T08:10:00Z");
+    await tick(0); await tick(1);
+    expect(sent).toHaveLength(6);
+    setClock("2026-10-29T08:10:00Z"); // two days of sending at stage 0
+    await tick(0);
+    expect((await service.egressRoutes(owner)).map((route) => route.warmup.stage)).toEqual([1, 1]);
+    // A Gmail or other non-SMTP sender and a pool of RETIRED routes leave the mail server's choice as before.
+    for (const route of [a, b]) await service.updateEgressRoute(owner, route.id, { status: "RETIRED" }, "test");
+    await tick(1);
+    expect(egress(sent.at(-1)!.raw)).toBeNull();
+  });
+  it("pauses a route on a complaint (one stage down, a card) and sends by the other; every route paused pauses the campaign; a resumed route starts clean", async () => {
+    const { service, repository, owner, campaign, sent, cards, resolved, tick } = await fixture({ perMinute: 1 });
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    await tick(0);
+    expect(egress(sent[0]!.raw)).toBe(b.id.slice(7));
+    const first = (await repository.listSends(owner, campaign.id, { status: ["SENT"] }))[0]!;
+    await repository.updateSend(owner, campaign.id, first.contactId, { complainedAt: "2026-10-27T08:00:30.000Z" });
+    await tick(1);
+    const paused = (await service.egressRoutes(owner)).find((route) => route.id === b.id)!;
+    expect(paused).toMatchObject({ status: "PAUSED", pauseReason: "1 complaint in 1 sent", warmup: { stage: 2 } });
+    expect(cards.at(-1)).toMatchObject({ kind: "ROUTE_PAUSED", severity: "ATTENTION", dedupeKey: `mail-copilot:route-paused:${b.id}` });
+    expect(egress(sent[1]!.raw)).toBe(a.id.slice(7));
+    expect((await service.campaign(owner, campaign.id)).status).toBe("SENDING");
+    await service.updateEgressRoute(owner, a.id, { status: "PAUSED" }, "test");
+    await tick(1);
+    expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED", pauseReason: expect.stringMatching(/every campaign IP route is paused/) });
+    expect(sent).toHaveLength(2);
+    await service.updateEgressRoute(owner, b.id, { status: "ACTIVE" }, "test");
+    expect(resolved).toContain(`mail-copilot:route-paused:${b.id}`);
+    await service.resume(owner, campaign.id, "test");
+    await tick(1);
+    expect(egress(sent[2]!.raw)).toBe(b.id.slice(7));
+    expect((await service.egressRoutes(owner)).find((route) => route.id === b.id)!.status).toBe("ACTIVE");
+  });
+
   it("pauses on the hard bounce past maxHardBounces that Postfix's DSNs bring back", async () => {
     const { service, owner, campaign, sent, cards, tick } = await fixture();
     await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 2, perDay: 300, maxHardBounces: 1 } });

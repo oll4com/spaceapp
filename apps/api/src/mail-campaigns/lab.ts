@@ -70,6 +70,13 @@ export async function dnsCheck(dns: LabDns, sender: Pick<MailSender, "domain" | 
 
 const IP_LISTS = ["zen.spamhaus.org", "b.barracudacentral.org", "bl.spamcop.net"];
 const DOMAIN_LISTS = ["dbl.spamhaus.org", "multi.surbl.org"];
+/** The IP blocklists listing this address (a campaign IP route's auto-pause); Spamhaus's refusal of public resolvers is no listing. */
+export async function ipListings(dns: LabDns, ip: string): Promise<string[]> {
+  const reversed = ip.split(".").reverse().join(".");
+  const found: string[] = [];
+  for (const list of IP_LISTS) if ((await dns.a(`${reversed}.${list}`)).some((answer) => answer.startsWith("127.") && !answer.startsWith("127.255.255."))) found.push(list);
+  return found;
+}
 /** Blocklists of the sending address (SMTP route) and of the sender's and links' domains. Spamhaus refuses public resolvers (127.255.255.x): UNKNOWN. */
 export async function dnsblCheck(dns: LabDns, sender: Pick<MailSender, "domain" | "config">, linkDomains: string[], egressIp = mailSite().egressIp): Promise<LabCheck> {
   const findings: string[] = []; const fixes: string[] = []; const unknown: string[] = []; let fails = 0;

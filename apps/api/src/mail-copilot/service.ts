@@ -1472,11 +1472,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
             const finished = (await repository.updateRun(owner, run.id, { status: "STOPPED", stoppedAt: now(), lastActivityAt: now(), currentEventId: null }))!;
             const inbox = inboxReport(await this.inboxCounts(owner, pane), scan);
             await record(owner, { paneId: pane.id, runId: run.id, type: "RUN_FINISHED", message: `Run finished: ${summarize(run.counters)}. ${inbox.text}`.slice(0, 2000),
-              payload: { inbox: inbox.accounts, kept: scan.kept, ...(inbox.unchecked.length ? { needsAction: true } : {}) } });
-            // A run is never "done" over an inbox it could not see: Nous hears it and the agent's answer says so.
-            if (inbox.unchecked.length) await Promise.resolve(options.notice?.(owner, `mail-copilot-inbox:${pane.id}`, `Mail Copilot ${pane.paneName ?? pane.title} (${pane.id}) finished a run `
-              + `WITHOUT checking the whole inbox: ${inbox.unchecked.join("; ")}. ${inbox.text}`)).catch(() => undefined);
-            return { done: true as const, reason: "QUEUE_EMPTY" as const, item: null, run: finished, inbox: inbox.accounts, report: inbox.text, ...(inbox.unchecked.length ? { needsAction: inbox.unchecked } : {}) };
+              payload: { inbox: inbox.accounts, kept: scan.kept, ...(inbox.needsAction.length ? { needsAction: true } : {}) } });
+            // A run is never "done" over an inbox it could not see or left unhandled: Nous hears it and the agent's answer says so.
+            if (inbox.needsAction.length) await Promise.resolve(options.notice?.(owner, `mail-copilot-inbox:${pane.id}`, `Mail Copilot ${pane.paneName ?? pane.title} (${pane.id}) finished a run `
+              + `${inbox.unchecked.length ? "WITHOUT checking the whole inbox" : "with INBOX threads nobody handles"}: ${inbox.needsAction.join("; ")}. ${inbox.text}`)).catch(() => undefined);
+            return { done: true as const, reason: "QUEUE_EMPTY" as const, item: null, run: finished, inbox: inbox.accounts, report: inbox.text, ...(inbox.needsAction.length ? { needsAction: inbox.needsAction } : {}) };
           }
         }
         if (Date.now() >= deadline) return { done: false as const, waiting: true as const, reason: run.status === "PAUSED" ? "PAUSED" as const : settings.paused ? "SETTINGS_PAUSED" as const : "EMPTY" as const, item: null, run };
@@ -2311,6 +2311,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   };
 }
 /** The run's closing line on the real inbox: Gmail's count per account, what the scan listed, why listed threads made no item, and the accounts not fully checked. */
+// Kept reasons that leave a thread in the inbox on purpose: an open item or review, a thread handed to the operator, an unsent draft, our own copy (C15).
+const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy"]);
 export function inboxReport(counts: Array<{ account: string; threads: number | null; error: string | null }>, scan: { failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }) {
   const unchecked: string[] = [];
   const accounts = counts.map(({ account, threads, error }) => {
@@ -2328,10 +2330,15 @@ export function inboxReport(counts: Array<{ account: string; threads: number | n
   const keptSum = Object.values(scan.kept).reduce((sum, count) => sum + count, 0);
   // Kept is the scan's snapshot, the count is read after it; another pane can move mail in between (audit: kept 42 vs 41 in all).
   const delta = counted.length === accounts.length && keptSum > total ? `; the inbox changed after the scan (it kept ${keptSum}, Gmail counts ${total} now)` : "";
-  const why = Object.entries(scan.kept).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${type === "waiting" ? "waiting on an open item or review" : type.toLowerCase().replace("_", " ")}`);
+  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type.toLowerCase().replace("_", " ");
+  const why = Object.entries(scan.kept).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${label(type)}`);
+  // 7/12 engproj:Zpf7yDain9Ld: 53 INBOX threads kept by old decisions (18 skipped, archived, labeled...) passed as done; only these keep a thread for a reason.
+  const loose = Object.entries(scan.kept).filter(([type]) => !KEPT_FOR_A_REASON.has(type)).sort((a, b) => b[1] - a[1]);
+  const looseSum = loose.reduce((sum, [, count]) => sum + count, 0);
+  const notHandled = looseSum ? `${looseSum} INBOX threads no open item, review or decision for you accounts for (${loose.map(([type, count]) => `${count} ${label(type)}`).join(", ")})` : null;
   const text = `INBOX now (Gmail): ${accounts.map((entry) => `${entry.account} ${entry.threads ?? "?"}`).join(", ")} (${totalText})`
-    + `${why.length ? `; kept in the inbox by an earlier decision: ${why.join(", ")}` : ""}${delta}${unchecked.length ? `; NOT CHECKED: ${unchecked.join("; ")}` : ""}.`;
-  return { accounts, text, unchecked };
+    + `${why.length ? `; kept in the inbox by an earlier decision: ${why.join(", ")}` : ""}${delta}${notHandled ? `; NOT HANDLED: ${notHandled}` : ""}${unchecked.length ? `; NOT CHECKED: ${unchecked.join("; ")}` : ""}.`;
+  return { accounts, text, unchecked, needsAction: notHandled ? [...unchecked, notHandled] : unchecked };
 }
 export function summarize(counters: MailCopilotRun["counters"]): string {
   return `${counters.taken} taken, ${counters.replied} replied, ${counters.drafted} drafted, ${counters.archived} archived, ${counters.labeled} labeled, ${counters.fixed} fixed, ${counters.skipped} skipped, ${counters.needsUser} need you`;

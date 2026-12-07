@@ -2,7 +2,7 @@ import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { mailAddressSchema, mailDeliveryReportSchema, mailCampaignCreateSchema, mailCampaignIdSchema, mailCampaignStatusSchema, mailCampaignUpdateSchema, mailConsentBasisSchema, mailContactIdSchema, mailHealthSchema, mailListCreateSchema, mailListIdSchema,
-  MAIL_WARMUP_DAILY, mailSenderCreateSchema, mailSenderIdSchema, mailSenderUpdateSchema, mailSuppressionInputSchema, mailSuppressionReasonSchema, mailTemplateContentPatchSchema, mailTemplateCreateSchema, mailTemplateIdSchema, normalizeSuppressionPattern,
+  MAIL_WARMUP_DAILY, mailEgressRouteCreateSchema, mailEgressRouteIdSchema, mailEgressRouteUpdateSchema, mailSenderCreateSchema, mailSenderIdSchema, mailSenderUpdateSchema, mailSuppressionInputSchema, mailSuppressionReasonSchema, mailTemplateContentPatchSchema, mailTemplateCreateSchema, mailTemplateIdSchema, normalizeSuppressionPattern,
   type MailMadeBy, type Pane } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { ImportSource, MailCampaignsService } from "./service.js";
@@ -266,6 +266,20 @@ function registerOperations(app: FastifyInstance, service: MailCampaignsService,
     const sender = await service.setSenderWarmup(who.owner, id, parseBody(z.object({ stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length) }).strict(), request.body ?? {}).stage, who.by);
     await deps.audit(request, "mail_campaigns.sender.warmup", id, { stage: sender.warmup.stage, by: who.by });
     return { sender };
+  });
+  // Campaign IP routes (plan clipboard:1XhFY2UzckV2 step 4): open to every caller like the warm-up stage; the actor is recorded.
+  route("get", "egress-routes", async (who) => ({ routes: await service.egressRoutes(who.owner) }));
+  route("post", "egress-routes", async (who, request) => {
+    const egressRoute = await service.createEgressRoute(who.owner, parseBody(mailEgressRouteCreateSchema, request.body ?? {}), who.by);
+    await deps.audit(request, "mail_campaigns.route.create", egressRoute.id, { ip: egressRoute.ip, by: who.by });
+    return { route: egressRoute };
+  });
+  route("patch", "egress-routes/:id", async (who, request) => {
+    const { id } = parseQuery(z.object({ id: mailEgressRouteIdSchema }).strict(), request.params);
+    const patch = parseBody(mailEgressRouteUpdateSchema, request.body ?? {});
+    const egressRoute = await service.updateEgressRoute(who.owner, id, patch, who.by);
+    await deps.audit(request, "mail_campaigns.route.update", id, { ...patch, by: who.by });
+    return { route: egressRoute };
   });
   route("post", "senders/:id/bulk", async (who, request) => {
     const { id } = parseQuery(senderParams, request.params);

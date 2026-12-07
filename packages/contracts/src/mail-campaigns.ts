@@ -16,6 +16,7 @@ export const mailContactIdSchema = idOf("mcontact");
 export const mailCampaignIdSchema = idOf("mcamp");
 export const mailCampaignCheckIdSchema = idOf("mcheck");
 export const mailCampaignEventIdSchema = idOf("mcevt");
+export const mailEgressRouteIdSchema = idOf("mroute");
 const isoDateTime = z.string().datetime({ offset: true });
 
 // ---- addresses ---------------------------------------------------------------------------------
@@ -141,6 +142,48 @@ export const mailSenderUpdateSchema = z.object({
   vaultKeyId: vaultKeyIdSchema.optional()
 }).strict();
 export type MailSenderUpdate = z.infer<typeof mailSenderUpdateSchema>;
+
+// ---- campaign egress routes (plan clipboard:1XhFY2UzckV2 step 4) ------------------------------------
+
+/**
+ * A campaign-only sending IP: SMTP senders' bulk mail carries `X-Space-Egress: <id tail>` and public-host Exim relays it through that IP's
+ * MTA. Each route warms up like a sender (MAIL_WARMUP_DAILY) and pauses on its own bad signals. No ACTIVE or PAUSED route: today's path.
+ */
+export const MAIL_EGRESS_ROUTE_STATUSES = ["ACTIVE", "PAUSED", "RETIRED"] as const;
+export const mailEgressRouteStatusSchema = z.enum(MAIL_EGRESS_ROUTE_STATUSES);
+const ipv4Schema = z.string().regex(/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/);
+export const mailEgressRouteSchema = z.object({
+  id: mailEgressRouteIdSchema,
+  ownerUserId: z.string().min(1),
+  label: z.string().max(120),
+  ip: ipv4Schema,
+  heloName: z.string().max(253),
+  status: mailEgressRouteStatusSchema,
+  warmup: z.object({ stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length), since: isoDateTime }).strict(),
+  caps: z.object({ perDay: z.number().int().min(1).max(1_000_000) }).strict(),
+  pauseReason: z.string().max(500).nullable(),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime
+}).strict();
+export type MailEgressRoute = z.infer<typeof mailEgressRouteSchema>;
+export const mailEgressRouteCreateSchema = z.object({
+  label: z.string().trim().min(1).max(120),
+  ip: ipv4Schema,
+  heloName: hostSchema,
+  stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length).default(0),
+  perDay: z.number().int().min(1).max(1_000_000).default(1_000_000)
+}).strict();
+export type MailEgressRouteCreate = z.infer<typeof mailEgressRouteCreateSchema>;
+export const mailEgressRouteUpdateSchema = z.object({
+  label: z.string().trim().min(1).max(120).optional(),
+  status: mailEgressRouteStatusSchema.optional(),
+  stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length).optional(),
+  perDay: z.number().int().min(1).max(1_000_000).optional()
+}).strict();
+export type MailEgressRouteUpdate = z.infer<typeof mailEgressRouteUpdateSchema>;
+/** A warm-up stage's daily cap under a hard perDay (stage MAIL_WARMUP_DAILY.length: perDay only). Senders and routes share it. */
+export const warmupDailyCap = (warmup: { stage: number }, perDay: number) =>
+  Math.min(perDay, warmup.stage >= MAIL_WARMUP_DAILY.length ? Infinity : MAIL_WARMUP_DAILY[warmup.stage]!);
 
 // ---- templates -----------------------------------------------------------------------------------
 
@@ -496,6 +539,8 @@ export const mailCampaignSendSchema = z.object({
   priority: z.number().int().min(0),
   /** SHA-256 of the recipient's rendered subject, HTML and text at approval: a mail that would differ is never sent on that approval. */
   renderHash: z.string().max(64).nullable(),
+  /** The campaign IP route the mail went out by (null: no route pool, or a Gmail sender). */
+  egressRouteId: mailEgressRouteIdSchema.nullable(),
   nextAttemptAt: isoDateTime.nullable(),
   sentAt: isoDateTime.nullable(),
   error: z.string().max(500).nullable(),
@@ -549,7 +594,7 @@ export const mailDeliveryReportSchema = z.discriminatedUnion("kind", [
 export type MailDeliveryReport = z.infer<typeof mailDeliveryReportSchema>;
 
 export const MAIL_CAMPAIGN_EVENT_TYPES = ["CREATED", "UPDATED", "TEST_SENT", "LAB", "REVIEW_REQUESTED", "APPROVED", "DECLINED", "BACK_TO_REVIEW",
-  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE"] as const;
+  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE", "ROUTE"] as const;
 export const mailCampaignEventTypeSchema = z.enum(MAIL_CAMPAIGN_EVENT_TYPES);
 export type MailCampaignEventType = z.infer<typeof mailCampaignEventTypeSchema>;
 export const mailCampaignEventSchema = z.object({

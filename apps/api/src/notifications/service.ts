@@ -7,6 +7,7 @@ import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
+import { foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
@@ -261,6 +262,21 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     }
     return closed;
   }
+  /** A card closed as a duplicate of a waiting one rides on it; a closed card raises again the ones riding on it (folded-cards.ts). */
+  async function passOnFolded(owner: string, closed: SpaceNotification[]): Promise<void> {
+    for (const card of closed) {
+      const into = foldTargetOf(card.payload.resolvedReason, card.id);
+      const target = into ? await deps.repository.get(owner, into).catch(() => null) : null;
+      if (target && (target.status === "OPEN" || target.status === "READ")) {
+        await service.addPayload(owner, target.id, { folded: [...foldedOn(target), ...foldedEntries(card)] });
+        continue;
+      }
+      for (const { id, ...item } of foldedOn(card)) {
+        await service.raise({ ownerUserId: owner, ...item, payload: { ...item.payload, unfoldedFrom: card.id }, telegram: null })
+          .catch((error: unknown) => deps.log?.warn({ err: error, notificationId: id }, "A folded card could not be raised again."));
+      }
+    }
+  }
   const service = {
     /**
      * Records the notification (or refreshes the open one with its dedupe key), publishes it, queues Telegram and pushes to the
@@ -464,6 +480,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const updated = await deps.repository.setStatus(owner, id, status, payload);
       if (updated) await publish("NOTIFICATION_UPDATED", updated);
       if (updated?.status === "RESOLVED" && waiting(before)) tellAskEnded([before], reason);
+      if (updated?.status === "RESOLVED" || updated?.status === "ACKED") await passOnFolded(owner, [updated]);
       return updated;
     },
     /** R13-6: what a waiting record learned (an answer that failed), its status unchanged. */
@@ -509,6 +526,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       if (count && ASK_KEY.test(dedupeKey) && askEndedListeners.size && before.some(waiting)) tellAskEnded(before.filter(waiting), reason);
       // Each card it closed is announced (the inbox follows a decision answered anywhere); the newest record only when none was listed.
       for (const item of closed) await publish("NOTIFICATION_UPDATED", item);
+      await passOnFolded(owner, closed);
       if (count && !closed.length) {
         const latest = (await deps.repository.list(owner, { status: "ALL", limit: 1 }))[0];
         if (latest) await publish("NOTIFICATION_UPDATED", latest);

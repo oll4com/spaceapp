@@ -382,6 +382,9 @@ describe("Nous Council and mail tools", () => {
     // An alias the owner forwards is read in the account that received mail to it.
     const alias = await nous.execute("space_mail_read", { account: "ntheo@spaceapp.dev", threadId: "t10" }, ctx);
     expect(alias.result).toMatch(/^\(ntheo@spaceapp\.dev is not a connected account; its mail arrives in spaceappdv@gmail\.com: read it there\.\)/);
+    // 5-7/12 step log: {thread} with no account was refused 3 times; the connected accounts are looked through.
+    const noAccount = await nous.execute("space_mail_read", { thread: "t10" }, ctx);
+    expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in spaceappdv@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
     // Gmail's attachment ids change per fetch: a stale one is looked up again by file name once.
     mail.read.mockImplementationOnce(async () => { throw new Error("op@example.com: Gmail no longer has that message or thread."); });
     mail.read.mockImplementationOnce(async () => thread("spaceappdv@gmail.com", "att-stale"));

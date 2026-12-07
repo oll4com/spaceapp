@@ -22,14 +22,14 @@ export const boundToBrowser = (card: SpaceNotification, browserPaneId: string) =
  * Operator 20/11 18:25 BKK (Braintrust 2FA): an agent raised a needs-you card and went idle; the operator typed the code in the page through
  * Live Teleport, the page moved on, and nothing woke the agent. Every operator input to a pane browser opens a watch on its active tab until
  * BROWSER_CONTROL_IDLE_RELEASE_MS after the last input (when his lease goes back to the agent); when the tab's address or title moves, every
- * waiting card bound to that browser goes to its CLI pane as a prompt and is marked answered in the page. Only the address (redacted) and
+ * waiting card bound to that browser goes to its CLI pane as a prompt and is noted (its status unchanged). Only the address (redacted) and
  * title are read, never what was typed. A CLI that is not at a free prompt is told at a later read.
  * shortcut: a step that changes neither address nor title (some single-page apps) is not seen; upgrade to a masked DOM digest if one is missed.
  */
 export function createNeedsYouPageWatch(deps: {
   store: Pick<SpaceStore, "getPane" | "getRoom">;
   pages(pane: Pane): Promise<{ pages: BrowserPageSummary[] }>;
-  notifications: Pick<NotificationService, "list" | "setStatus">;
+  notifications: Pick<NotificationService, "list" | "addPayload">;
   agents?: Pick<BrowserControlActivity, "agentFor">;
   tell(cliPaneId: string, text: string): Promise<void>;
   log(error: unknown, paneId: string): void;
@@ -57,13 +57,12 @@ export function createNeedsYouPageWatch(deps: {
       const codePane = typeof card.payload?.codePane === "string" ? card.payload.codePane : null;
       const cliPaneId = (card.paneId && card.paneId !== paneId ? card.paneId : null) ?? codePane ?? deps.agents?.agentFor(paneId)?.paneId ?? null;
       try {
-        // No agent to wake (a Nous card on a browser nobody drives): the card still closes, so Nous does not tell him again it waits (01fedf92).
-        // A card whose prompt went out but whose ACK failed is not told again at the next read (DEV3D-064).
+        // A card whose prompt went out but whose note failed is not told again at the next read (DEV3D-064).
         if (cliPaneId && !watch.told?.has(card.id)) await deps.tell(cliPaneId, `The operator acted in ${pane.paneName ?? pane.title} for your card "${card.title}"; the page now shows ${shown}. `
           + "Read it and continue.");
         (watch.told ??= new Set()).add(card.id);
-        await deps.notifications.setStatus(owner, card.id, "ACKED", { answer: { text: `Answered in the page: ${shown}`, at: new Date(now()).toISOString(), routed: "PAGE" } },
-          "answered in the page");
+        // Operator 7/12 (678b8059 closed after a 12 s take/return): acting in the page only notes it; the card waits until the step is done.
+        await deps.notifications.addPayload(owner, card.id, { pageActed: { text: `The operator acted in the page: ${shown}`, at: new Date(now()).toISOString() } });
       } catch (error) {
         left += 1;
         deps.log(error, paneId);

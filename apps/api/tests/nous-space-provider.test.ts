@@ -2,13 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, GATEWAY_FREE_ROUTES, NOUS_FREE_ROUTE_MODELS, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSettingsSchema, nousSpaceModel } from "@space/contracts";
-import { nousTokenModel } from "../src/nous/tokens.js";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSpaceModel } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { classifySpaceFailure, createSpaceRouter, nearestEffort, refusalResetAt, routeModel, spaceAttempts, SpaceRouteError, type SpaceRoute } from "../src/nous/space-provider.js";
-import { NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
+import { helperRunner, NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
 
 const route = (name: SpaceRoute["route"], provider: SpaceRoute["provider"], prefix: string, models: SpaceRoute["models"], extra: Partial<SpaceRoute> = {}): SpaceRoute =>
   ({ route: name, name, runtime: provider, prefix, provider, enabled: true, available: true, reason: null, models, ...extra });
@@ -341,19 +340,32 @@ describe("Space provider router", () => {
     expect(steps).toHaveBeenCalledTimes(1);
   });
 
-  it("puts no free or granted pool on any Nous turn kind, in any spend mode (operator rule 13/11 14:38 BKK)", () => {
-    expect(NOUS_FREE_ROUTE_MODELS).toEqual({});
-    const free = route("AZURE_OPENAI", "opencode", "azure", [{ id: "gpt-5-mini", label: "gpt-5-mini", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
-    const settings = nousSettingsSchema.parse({});
-    for (const reason of [...NOUS_TURN_REASONS, "HELPER" as const]) for (const mode of ["NORMAL", "LOW", "CRITICAL"] as const) {
-      const { model, effort } = nousTokenModel(settings, reason, mode);
-      const parsed = nousSpaceModel(model);
-      const route = parsed && "route" in parsed ? parsed.route : null;
-      // A namespaced default never names a granted/free pool or a cloud-credit route (no Nous runner: provider null).
-      expect(route === null || (!GATEWAY_FREE_ROUTES.has(route) && NOUS_SPACE_ROUTES[route].provider !== null), `${reason} ${mode}: ${model}`).toBe(true);
-      // Nous's choice never sets `free` (wiring.ts), so even a free route listed first is skipped.
-      expect(spaceAttempts({ model, effort }, [free, ...ROUTES]).attempts.some((attempt) => attempt.free)).toBe(false);
+  it("runs background and helper turns on the granted/free pools ahead of the Claude API key, never operator or decision turns (operator 7/12)", async () => {
+    const free = route("ADAPTION", "opencode", "adaption", [{ id: "deepseek-v4-flash", label: "deepseek-v4-flash", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
+    const routes = [free, ...ROUTES];
+    const options = { config: { cliApiBaseUrl: "https://space.example:4911" }, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never;
+    const pick = async () => ({ provider: "space" as const, model: "auto", effort: "auto", fallbackModel: null });
+    const first = async (go: (backend: never) => Promise<unknown>) => {
+      const run = vi.fn(async () => ({ text: "ok", isError: false, costUsd: null, tokens: null }));
+      await go({ run, unavailable: async () => null } as never);
+      return (run.mock.calls[0] as unknown as [{ provider: string; model: string }])[0];
+    };
+    for (const reason of NOUS_TURN_REASONS) {
+      const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason, system: "s", prompt: "p", acted: () => false } as never;
+      const ran = await first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => routes }))(turn, new AbortController().signal));
+      if (reason === "OPERATOR" || reason === "DECISION") expect(ran, reason).toMatchObject({ provider: "claude" });
+      else expect(ran, reason).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
     }
+    const helper = await first((backend) => helperRunner(options, backend, pick as never, createSpaceRouter({ routes: async () => routes }))(
+      { owner: "user:operator", subagentId: "nous_sub:0123456789abcdef01234567", system: "s", prompt: "p", timeoutMs: 60_000 } as never, new AbortController().signal));
+    expect(helper).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
+    // The catalog puts the pools just ahead of the Claude API key.
+    const catalog = createNousProviderCatalog({ listAccounts: async () => ({ data: [{ provider: "ADAPTION", status: "ACTIVE", planType: "api" }, { provider: "ZAI", status: "ACTIVE", planType: "api" }] }),
+      modelLoaders: { claude: async () => claudeModels, codex: async () => codexModels },
+      providerOrder: async () => [{ route: "CLAUDE", enabled: true }, { route: "CODEX", enabled: true }, { route: "CLAUDE_OPENCODE", enabled: true }] });
+    expect((await catalog.routes()).map((entry) => entry.route)).toEqual(["CLAUDE", "CODEX", "ADAPTION", "ZAI", "CLAUDE_OPENCODE"]);
+    expect(nousModelLabel("google:gemini-3-flash-preview")).toBe("gemini-3-flash-preview · Gemini API (free)");
+    expect(nousModelLabel("gemini:gemini-3.8-flash-high")).not.toMatch(/free/);
   });
 
   it("never runs a Nous turn on SpaceApp Model, even with its route on (operator rule 13/11: no new model without the operator)", async () => {

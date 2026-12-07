@@ -239,7 +239,8 @@ describe("helpers", () => {
       fetch: (async (url: string) => { routes.push(url); return url.endsWith("/v1/chat/completions") && !url.includes("/pools/") ? new Response("{}", { status: 429 })
         : new Response(JSON.stringify({ model: "gemini-x", usage, choices: [{ message: { content: "{\"items\":[{\"index\":0,\"text\":\"Pay the bill\"}]}" } }] })); }) as never });
     expect(await spent(input)).toEqual({ items: [{ index: 0, text: "Pay the bill" }], usage: expect.objectContaining({ model: "gemini-x", totalTokens: 14 }) });
-    expect(routes).toEqual(["http://gateway.test/v1/chat/completions", "http://gateway.test/pools/gemini/v1/chat/completions"]);
+    // The granted pools before the free tiers (7/12: the free tiers were spent while Adaption and Z.AI sat idle).
+    expect(routes).toEqual(["http://gateway.test/v1/chat/completions", "http://gateway.test/pools/adaption/v1/chat/completions"]);
     await expect(createProactiveDecider({ baseUrl: null, apiKey: async () => null, model: "m" })({ dotName: "Orbit", language: null, style: null,
       userSample: null, now: now.toISOString(), timeZone: "UTC", candidates: [] })).rejects.toThrow(/not configured/);
   });

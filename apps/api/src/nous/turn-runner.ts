@@ -2,7 +2,7 @@ import { cellTurnBackend } from "../computer/cell-turn.js";
 import { managedBox } from "../app-version.js";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousSpaceModel, type NousRunProvider, type NousTurnReason } from "@space/contracts";
+import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousRunProvider, type NousTurnReason } from "@space/contracts";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost } from "../cli-auth-transfer.js";
 import { afterRunningInstall, nousCloudGatewaySteps, withModelNote } from "./nous-cloud-turn.js";
@@ -261,9 +261,9 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       const prefix = (route.provider === "gemini" && /flash/i.test(route.model)) ? "gemini-flash"
         : (route.provider === "gemini" && route.model.startsWith("claude-")) ? NOUS_SPACE_ROUTES.ANTIGRAVITY_CLAUDE.prefix
         : Object.values(NOUS_SPACE_ROUTES).find((entry) => entry.provider === route.provider)?.prefix;
-      // A free pool's model is already its namespaced Space id ("inception:mercury-3").
+      // A free pool's model is already its namespaced Space id ("adaption:deepseek-v4-flash").
       const named = nousSpaceModel(route.model);
-      onModel?.(named && !("auto" in named) ? route.model : prefix ? `${prefix}:${route.model}` : route.model, route.effort);
+      onModel?.((named && !("auto" in named)) || nousFreePoolOf(route.model) ? route.model : prefix ? `${prefix}:${route.model}` : route.model, route.effort);
       const result = await once({ ...route, prompt: withEarlierAttempts(prompt, extra) });
       if (!operatorTurn || !result.isError || !NOUS_STEP_LIMIT.test(result.text)) return result;
       continued = await first?.().catch(() => null) ?? null;
@@ -271,10 +271,11 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       const next = continued ? { provider: continued.provider, model: continued.model, effort: continued.effort, fallbackModel: null } : route;
       return once({ ...next, prompt: withEarlierAttempts(prompt, await nextAttempt(`${continued ? routeLabel(continued) : label}, continued after its step limit`, result.text)) });
     };
-    // A turn that acted also fails over when its pool refused (quota, throttle, outage; not a refused key or its own failure), guarded by the same turn, MCP token and repeat-call answers; never a free pool.
+    // A turn that acted also fails over when its pool refused (quota, throttle, outage; not a refused key or its own failure), guarded by the same turn, MCP token and repeat-call answers.
     const viaSpace = async (asked: { model: string; effort: string }) => {
       if (!space) throw new NousUnavailableError("The Space provider does not run on this installation.");
-      const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn };
+      // Operator 7/12: background turns may run on the granted/free pools ahead of the Claude API key; operator and decision turns never.
+      const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn };
       const served = await space.run(choice, (attempt, extra) => run({ provider: attempt.provider, model: attempt.free ? attempt.id : attempt.model, effort: attempt.effort, fallbackModel: null },
         routeLabel(attempt), extra, () => space.first(choice)), { signal, onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
       const ran = continued ?? served.attempt;
@@ -318,8 +319,8 @@ export function helperRunner(options: NousWiringOptions, backend: ReturnType<typ
       if (!space) throw new NousUnavailableError("The Space provider does not run on this installation.");
       // A helper's calls have no replay guard: one that already acted is never moved to another route (its failure is its answer).
       let before = calls?.() ?? 0;
-      // Nous's helpers are Nous too: no free or granted pool (operator rule 13/11 14:38 BKK).
-      return space.run({ model, effort, noRoom }, (attempt) => helperRunner(options, backend, pick)({ owner, subagentId, system, prompt, timeoutMs,
+      // Operator 7/12: helpers may run on the granted/free pools ahead of the Claude API key.
+      return space.run({ model, effort, noRoom, free: true }, (attempt) => helperRunner(options, backend, pick)({ owner, subagentId, system, prompt, timeoutMs,
         modelChoice: { provider: attempt.provider, model: attempt.free ? attempt.id : attempt.model, effort: attempt.effort as NousSelectedModel["effort"], fallbackModel: null } }, signal),
       { signal, onAttempt: () => { before = calls?.() ?? 0; return ""; }, mayFailOver: () => (calls?.() ?? 0) === before });
     }

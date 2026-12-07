@@ -41,7 +41,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotS
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
     nousRef: NonNullable<Bridge["nous"]> & D<typeof registerPaneBrowserTeleportRoutes>["nous"]; connectorCrypto: Vault["crypto"]; geminiAccountEmails: Census["geminiEmails"];
     jobApplyService: NonNullable<Bridge["jobApplyService"]>; mailCopilotService: NonNullable<Bridge["mailCopilotService"]>;
-    notificationService: Parameters<typeof settleBrowserHandoffNotifications>[0]["notifications"] & Pick<NotificationService, "list" | "setStatus">; roomActionExecutor: AgentActions["roomActionExecutor"];
+    notificationService: Parameters<typeof settleBrowserHandoffNotifications>[0]["notifications"] & Pick<NotificationService, "list" | "addPayload">; roomActionExecutor: AgentActions["roomActionExecutor"];
     cliUserHosting: { onUserCliHost: CliSessions["onUserCliHost"] };
     vaultKeySaved?: Vault["keySaved"];
     vaultKeysReconcile?: Vault["reconcileKeys"];

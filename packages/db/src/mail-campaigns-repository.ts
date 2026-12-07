@@ -3,7 +3,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { healthSendable, mailAddressDomain, mailSuppressed, type MailCampaign, type MailCampaignCheck, type MailCampaignEvent, type MailCampaignSend,
   type MailCampaignStats, type MailCampaignStatus, type MailContact, type MailContactHealthPatch, type MailContactInput, type MailHealth, type MailList,
   type MailListHealth, type MailSender, type MailSuppression, type MailSuppressionInput, type MailTemplate, type MailTemplateContent,
-  type MailTemplateVersion, type MailMadeBy, type MailOpenHit, type MailTrackedMessage } from "@space/contracts";
+  type MailTemplateVersion, type MailMadeBy, type MailOpenHit, type MailTrackedMessage, type MailEgressRoute } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 import { rollbackKeepingError } from "./rollback.js";
 import { judgeHits, type JudgedHit } from "./mail-hit-verdict.js";
@@ -18,6 +18,10 @@ const defined = <T extends object>(patch: T) => Object.fromEntries(Object.entrie
 
 export type MailSenderCreateRecord = Omit<MailSender, "id" | "createdAt" | "updatedAt">;
 export type MailSenderPatch = Partial<Pick<MailSender, "displayName" | "replyTo" | "footerAddress" | "status" | "warmup" | "caps" | "bulk" | "bulkNote" | "config">>;
+export type MailEgressRouteCreateRecord = Omit<MailEgressRoute, "id" | "createdAt" | "updatedAt">;
+export type MailEgressRoutePatch = Partial<Pick<MailEgressRoute, "label" | "status" | "warmup" | "caps" | "pauseReason">>;
+/** A route's mail since a time (SENT, SENDING or UNKNOWN) and how much of it hard-bounced or drew a complaint. */
+export interface MailRouteCounts { sent: number; hard: number; complained: number }
 export type MailTemplateCreateRecord = Pick<MailTemplate, "ownerUserId" | "name" | "language" | "paneId"> & { content: MailTemplateContent; fingerprint: string; madeBy: MailMadeBy };
 export type MailListCreateRecord = Omit<MailList, "id" | "archivedAt" | "createdAt" | "updatedAt">;
 export type MailListPatch = Partial<Pick<MailList, "name" | "description" | "consentBasis" | "archivedAt">>;
@@ -25,7 +29,7 @@ export interface MailContactFilter { listId?: string; health?: MailHealth[]; q?:
 export type MailCampaignCreateRecord = Omit<MailCampaign, "id" | "status" | "fingerprint" | "approval" | "audience" | "pauseReason" | "createdAt" | "updatedAt">;
 export type MailCampaignPatch = Partial<Pick<MailCampaign, "name" | "goal" | "templateId" | "templateVersion" | "senderId" | "listIds" | "schedule" | "pacing"
   | "status" | "fingerprint" | "approval" | "audience" | "testSeeds" | "track" | "pauseReason">>;
-export type MailSendPatch = Partial<Pick<MailCampaignSend, "status" | "skipReason" | "messageId" | "providerId" | "attempts" | "nextAttemptAt" | "sentAt" | "error"
+export type MailSendPatch = Partial<Pick<MailCampaignSend, "status" | "skipReason" | "messageId" | "providerId" | "attempts" | "nextAttemptAt" | "sentAt" | "error" | "egressRouteId"
   | "bounce" | "complainedAt" | "repliedAt" | "unsubscribedAt">>;
 export type MailCheckCreateRecord = Omit<MailCampaignCheck, "id" | "createdAt">;
 export type MailEventCreateRecord = Omit<MailCampaignEvent, "id" | "createdAt">;
@@ -39,6 +43,13 @@ export interface MailCampaignsRepository {
   getSender(owner: string, id: string): Promise<MailSender | null>;
   listSenders(owner: string): Promise<MailSender[]>;
   updateSender(owner: string, id: string, patch: MailSenderPatch): Promise<MailSender | null>;
+  /** Campaign IP routes (plan clipboard:1XhFY2UzckV2 step 4); one per owner and IP. */
+  createEgressRoute(input: MailEgressRouteCreateRecord): Promise<MailEgressRoute>;
+  /** IP order. */
+  listEgressRoutes(owner: string): Promise<MailEgressRoute[]>;
+  updateEgressRoute(owner: string, id: string, patch: MailEgressRoutePatch): Promise<MailEgressRoute | null>;
+  /** A route's daily count and its bad signals since a time. */
+  routeCounts(owner: string, routeId: string, since: string): Promise<MailRouteCounts>;
 
   /** A template and its version 1. */
   createTemplate(input: MailTemplateCreateRecord): Promise<{ template: MailTemplate; version: MailTemplateVersion }>;
@@ -181,10 +192,11 @@ function classify(members: Array<{ id: string; address: string; health: MailHeal
 }
 const blankSend = (owner: string, campaignId: string, recipient: MailFrozenRecipient, at: string): MailCampaignSend => ({
   campaignId, contactId: recipient.contactId, ownerUserId: owner, address: recipient.address, status: "PENDING", skipReason: null, messageId: null, providerId: null,
-  attempts: 0, priority: recipient.priority ?? 0, renderHash: recipient.renderHash ?? null, nextAttemptAt: null, sentAt: null, error: null, bounce: null, complainedAt: null, repliedAt: null, unsubscribedAt: null, updatedAt: at });
+  attempts: 0, priority: recipient.priority ?? 0, renderHash: recipient.renderHash ?? null, egressRouteId: null, nextAttemptAt: null, sentAt: null, error: null, bounce: null, complainedAt: null, repliedAt: null, unsubscribedAt: null, updatedAt: at });
 
 export class InMemoryMailCampaignsRepository implements MailCampaignsRepository {
   private senders = new Map<string, MailSender>();
+  private routes = new Map<string, MailEgressRoute>();
   private templates = new Map<string, MailTemplate>();
   private versions: MailTemplateVersion[] = [];
   private lists = new Map<string, MailList>();
@@ -209,6 +221,22 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
   async updateSender(owner: string, id: string, patch: MailSenderPatch) {
     const row = this.owned(this.senders, owner, id); if (!row) return null;
     const next = { ...row, ...defined(copy(patch)), updatedAt: this.now() }; this.senders.set(id, next); return copy(next);
+  }
+
+  async createEgressRoute(input: MailEgressRouteCreateRecord) {
+    if ([...this.routes.values()].some((row) => row.ownerUserId === input.ownerUserId && row.ip === input.ip)) throw new Error(`A route for ${input.ip} exists.`);
+    const at = this.now(); const row: MailEgressRoute = { ...copy(input), id: newId("mroute"), createdAt: at, updatedAt: at };
+    this.routes.set(row.id, row); return copy(row);
+  }
+  async listEgressRoutes(owner: string) { return [...this.routes.values()].filter((row) => row.ownerUserId === owner).sort((a, b) => a.ip.localeCompare(b.ip)).map(copy); }
+  async updateEgressRoute(owner: string, id: string, patch: MailEgressRoutePatch) {
+    const row = this.owned(this.routes, owner, id); if (!row) return null;
+    const next = { ...row, ...defined(copy(patch)), updatedAt: this.now() }; this.routes.set(id, next); return copy(next);
+  }
+  async routeCounts(owner: string, routeId: string, since: string) {
+    const rows = [...this.sends.values()].filter((row) => row.ownerUserId === owner && row.egressRouteId === routeId && (row.status === "SENT" || row.status === "SENDING" || row.status === "UNKNOWN")
+      && (row.sentAt ?? row.updatedAt) >= since);
+    return { sent: rows.length, hard: rows.filter((row) => row.bounce?.kind === "HARD").length, complained: rows.filter((row) => row.complainedAt).length };
   }
 
   async createTemplate(input: MailTemplateCreateRecord) {
@@ -513,8 +541,11 @@ const campaignOf = (row: Row): MailCampaign => ({ id: row.id as string, ownerUse
 const sendOf = (row: Row): MailCampaignSend => ({ campaignId: row.campaign_id as string, contactId: row.contact_id as string, ownerUserId: row.owner_user_id as string, address: row.address as string,
   status: row.status as MailCampaignSend["status"], skipReason: (row.skip_reason as string | null) ?? null, messageId: (row.message_id as string | null) ?? null,
   providerId: (row.provider_id as string | null) ?? null, attempts: row.attempts as number, priority: (row.priority as number | undefined) ?? 0,
-  renderHash: (row.render_hash as string | null | undefined) ?? null, nextAttemptAt: iso(row.next_attempt_at), sentAt: iso(row.sent_at), error: (row.error as string | null) ?? null,
+  renderHash: (row.render_hash as string | null | undefined) ?? null, egressRouteId: (row.egress_route_id as string | null | undefined) ?? null, nextAttemptAt: iso(row.next_attempt_at), sentAt: iso(row.sent_at), error: (row.error as string | null) ?? null,
   bounce: (row.bounce as MailCampaignSend["bounce"]) ?? null, complainedAt: iso(row.complained_at), repliedAt: iso(row.replied_at), unsubscribedAt: iso(row.unsubscribed_at), updatedAt: isoNow(row.updated_at) });
+const routeOf = (row: Row): MailEgressRoute => ({ id: row.id as string, ownerUserId: row.owner_user_id as string, label: row.label as string, ip: row.ip as string,
+  heloName: row.helo_name as string, status: row.status as MailEgressRoute["status"], warmup: row.warmup as MailEgressRoute["warmup"], caps: row.caps as MailEgressRoute["caps"],
+  pauseReason: (row.pause_reason as string | null) ?? null, createdAt: isoNow(row.created_at), updatedAt: isoNow(row.updated_at) });
 const checkOf = (row: Row): MailCampaignCheck => ({ id: row.id as string, ownerUserId: row.owner_user_id as string, campaignId: (row.campaign_id as string | null) ?? null,
   senderId: (row.sender_id as string | null) ?? null, kind: row.kind as MailCampaignCheck["kind"], status: row.status as MailCampaignCheck["status"],
   score: row.score === null || row.score === undefined ? null : Number(row.score), details: row.details as Record<string, unknown>, fingerprint: (row.fingerprint as string | null) ?? null, createdAt: isoNow(row.created_at) });
@@ -536,7 +567,8 @@ const SENDER_COLUMNS = { displayName: "display_name", replyTo: "reply_to", foote
 const CAMPAIGN_COLUMNS = { name: "name", goal: "goal", templateId: "template_id", templateVersion: "template_version", senderId: "sender_id", listIds: "list_ids", schedule: "schedule",
   pacing: "pacing", status: "status", fingerprint: "fingerprint", approval: "approval", audience: "audience", testSeeds: "test_seeds", track: "track", pauseReason: "pause_reason" };
 const SEND_COLUMNS = { status: "status", skipReason: "skip_reason", messageId: "message_id", providerId: "provider_id", attempts: "attempts", nextAttemptAt: "next_attempt_at",
-  sentAt: "sent_at", error: "error", bounce: "bounce", complainedAt: "complained_at", repliedAt: "replied_at", unsubscribedAt: "unsubscribed_at" };
+  sentAt: "sent_at", error: "error", bounce: "bounce", complainedAt: "complained_at", repliedAt: "replied_at", unsubscribedAt: "unsubscribed_at", egressRouteId: "egress_route_id" };
+const ROUTE_COLUMNS = { label: "label", status: "status", warmup: "warmup", caps: "caps", pauseReason: "pause_reason" };
 const JSON_COLUMNS = new Set(["config", "warmup", "caps", "schedule", "pacing", "approval", "audience", "test_seeds", "bounce"]);
 const MEMBER_ROWS = `SELECT c.id, c.address, c.health, EXISTS (SELECT 1 FROM mail_campaign_suppressions s WHERE s.owner_user_id=c.owner_user_id AND s.pattern IN (c.address, '@' || c.domain)) AS suppressed,
   MIN(array_position($2::text[], m.list_id)) - 1 AS priority
@@ -568,6 +600,22 @@ export class PostgresMailCampaignsRepository implements MailCampaignsRepository 
     const set = assignments(patch, SENDER_COLUMNS, JSON_COLUMNS, 3);
     const [row] = await this.rows(`UPDATE mail_campaign_senders SET ${[...set.sql, "updated_at=now()"].join(",")} WHERE owner_user_id=$1 AND id=$2 RETURNING *`, [owner, id, ...set.values]);
     return row ? senderOf(row) : null;
+  }
+  async createEgressRoute(input: MailEgressRouteCreateRecord) {
+    const [row] = await this.rows(`INSERT INTO mail_campaign_egress_routes(id,owner_user_id,label,ip,helo_name,status,warmup,caps,pause_reason) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)
+      RETURNING *`, [newId("mroute"), input.ownerUserId, input.label, input.ip, input.heloName, input.status, JSON.stringify(input.warmup), JSON.stringify(input.caps), input.pauseReason]);
+    return routeOf(row!);
+  }
+  async listEgressRoutes(owner: string) { return (await this.rows("SELECT * FROM mail_campaign_egress_routes WHERE owner_user_id=$1 ORDER BY ip", [owner])).map(routeOf); }
+  async updateEgressRoute(owner: string, id: string, patch: MailEgressRoutePatch) {
+    const set = assignments(patch, ROUTE_COLUMNS, JSON_COLUMNS, 3);
+    const [row] = await this.rows(`UPDATE mail_campaign_egress_routes SET ${[...set.sql, "updated_at=now()"].join(",")} WHERE owner_user_id=$1 AND id=$2 RETURNING *`, [owner, id, ...set.values]);
+    return row ? routeOf(row) : null;
+  }
+  async routeCounts(owner: string, routeId: string, since: string) {
+    const [row] = await this.rows(`SELECT count(*)::int AS sent, count(*) FILTER (WHERE bounce->>'kind'='HARD')::int AS hard, count(complained_at)::int AS complained
+      FROM mail_campaign_sends WHERE owner_user_id=$1 AND egress_route_id=$2 AND status IN ('SENT','SENDING','UNKNOWN') AND COALESCE(sent_at, updated_at) >= $3`, [owner, routeId, since]);
+    return { sent: row!.sent as number, hard: row!.hard as number, complained: row!.complained as number };
   }
 
   async createTemplate(input: MailTemplateCreateRecord) {

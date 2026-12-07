@@ -1158,7 +1158,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const page = { roomId: f.room.id, paneId: cody, target: "tab:c1" };
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", link: expect.objectContaining({ paneId: f.andy.id }),
         payload: expect.objectContaining({ browserPage: page }) }), expect.anything());
-      await f.wiring.paneReports.report(f.room, f.andy, { status: "needs-you", summary: "Patreon asks for the bank code: type it on the payouts page", checked: ["mail: no code"] } as never);
+      // Operator 7/12: a hands ask with no --target names its answers (PAGELESS_HANDS_RULE); the page still comes from the browser this CLI drives.
+      await f.wiring.paneReports.report(f.room, f.andy, { status: "needs-you", summary: "Patreon asks for the bank code: type it on the payouts page", checked: ["mail: no code"],
+        options: ["Done", "Failed"], recommended: "Done" } as never);
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "AGENT", kind: "NEEDS_YOU", payload: expect.objectContaining({ browserPage: page }) }), expect.anything());
     } finally { await f.app.close(); }
   });

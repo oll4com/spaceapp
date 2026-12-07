@@ -1683,6 +1683,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     // A dev instance starts from a copy of stable's data and must not replay its schedules and watches.
     if (config.instanceJobs["space-control-ticks"]) await spaceControl.start();
     if (config.roomAgentMonitorEnabled && (options.startRoomAgentMonitor ?? !options.store)) { roomAgentMonitor.start(); void settlePaneStateNotices(notificationService).catch((error: unknown) => app.log.warn({ err: error }, "Settling usage-limit cards failed on startup; continuing.")); }
+    if (options.apiProviderAccountsProvider || !options.store) void apiProviderAccountsProvider(); // fill the cache so the first toolbar read after a deploy no longer waits 3-7 s (PERF-005); in-memory tests stay offline
     canonicalSearch?.start();
     memoryEmbeddingBackfill?.start();
     healthMonitor.start();

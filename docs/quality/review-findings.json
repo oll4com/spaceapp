@@ -6130,6 +6130,21 @@
       "reproduction": "apps/api/tests/databases-path-confinement.test.ts (both service tests fail on the old service)",
       "evidence": "apps/api/tests/databases-path-confinement.test.ts passes (3), with a same-prefix sibling folder and a symlink out of the projects root",
       "disposition": "Fixed 2026-12-01 (goal e803a663): for a USER, discovery and every SQLite open (getAdapter, testNewConnection) take the real path and require it inside config.projectsRoot (resolveInsideRoot in project-paths.ts); ADMIN/OPERATOR keep host-wide access. Not changed: a USER can still set a room's projectPath to any path (PATCH /api/rooms/:id); other features that trust that field need their own check."
+    },
+    {
+      "id": "PERF-005",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "fixed",
+      "observation": "GET /api/admin/api-provider-accounts (toolbar API provider balances) took 3.3-7.0 s on its first call after every API restart: the provider caches its sample (stale-while-revalidate) but filled the cache only when a request came, so after each deploy the first read waited on every remote balance call",
+      "observationSource": "stable space-api journal 2026-12-06 07:30Z to 2026-12-07 07:30Z (goal e803a663, daily improvement 8/12, engproj:vQpnTqtuC_77): 14 calls, all slow, each the first after one of 17 restarts",
+      "affected": [
+        "apps/api/src/app.ts (onReady)",
+        "apps/api/src/api-provider-balance-services.ts"
+      ],
+      "reproduction": "journalctl -u space-api: responseTime of /api/admin/api-provider-accounts against the 'Started' lines",
+      "evidence": "apps/api/tests/api-provider-accounts-warm.test.ts: the provider is asked once at app.ready(), before any request",
+      "disposition": "Fixed 2026-12-07 (goal e803a663): onReady fills the API provider cache without waiting (only when no in-memory test store is set, or a test injects the provider), so the first toolbar read after a deploy answers from the cache. Ticket q-20261207-074031-871d (dev ea54aa6f2e)."
     }
   ]
 }
