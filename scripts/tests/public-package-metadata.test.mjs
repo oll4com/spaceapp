@@ -124,7 +124,7 @@ test("public test command uses a portable one-file suite that imports every publ
   assert.deepEqual(importedModules, publicTestModules);
 });
 
-test("public repository preserves application and launcher licenses with only the launcher publishable", async () => {
+test("public repository preserves application and launcher licenses with only the launcher and spaceapp-mcp publishable", async () => {
   const rootPackage = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   const workspaceFiles = [
     ...(await packageFiles("apps")),
@@ -151,7 +151,13 @@ test("public repository preserves application and launcher licenses with only th
   const launcherPackage = JSON.parse(
     await readFile(join(root, "packages", "run-spaceapp", "package.json"), "utf8")
   );
+  const mcpPackage = JSON.parse(await readFile(join(root, "packages", "mcp", "package.json"), "utf8"));
+  // spaceapp-mcp (packages/mcp, decision 71936) is the second npm package; its publish is its own RELEASE decision.
   assert.deepEqual(publishable, [{
+    name: "spaceapp-mcp",
+    version: mcpPackage.version,
+    bin: { "spaceapp-mcp": "bin/spaceapp-mcp.mjs" }
+  }, {
     name: "run-spaceapp",
     version: launcherPackage.version,
     bin: {

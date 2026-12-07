@@ -195,6 +195,7 @@ const publicScripts = new Set([
   "scripts/space-load-gate.mjs",
   "scripts/space-security-copilot-mcp.mjs",
   "scripts/space-monitoring-copilot-mcp.mjs",
+  "scripts/space-engineer-copilot-mcp.mjs",
   "scripts/space-site-signins-tools.mjs",
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
