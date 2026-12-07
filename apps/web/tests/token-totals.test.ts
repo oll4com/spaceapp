@@ -10,7 +10,8 @@ interface Row {
   costUsd?: number | null;
 }
 
-const row = (overrides: Partial<Row>): Row => ({
+// Only the fields groupModelTokens reads; the cast keeps the fixture short.
+const row = (overrides: Partial<Row>) => ({
   modelId: "model-a",
   providerId: "provider-1",
   tokensIn: 10,
@@ -18,7 +19,7 @@ const row = (overrides: Partial<Row>): Row => ({
   tokensReasoning: null,
   costUsd: null,
   ...overrides
-});
+}) as unknown as Parameters<typeof groupModelTokens>[0][number];
 
 describe("recordedTotal", () => {
   it("returns null when neither side is recorded", () => {
@@ -98,7 +99,7 @@ describe("groupModelTokens", () => {
       row({ tokensIn: 1, tokensOut: null }),
       row({ tokensIn: 1, tokensOut: 1 })
     ]);
-    expect(groups[0].incomplete).toBe(true);
+    expect(groups[0]?.incomplete).toBe(true);
   });
 
   it("sorts by recorded total first", () => {
