@@ -62,6 +62,9 @@ small 0.8B (1.5 GiB limit), medium 2B (3 GiB), large 4B (3 GiB); light and
 revision and SHA-256, and the download fails if the file does not match. The
 preflight adds the download (0.5, 1.3 or 2.7 GB) to the free disk it needs and the
 model's limit to the memory Docker must have.
+Tested on Linux (Debian 13 with Docker Engine: small, medium and large) and on
+Windows 11 (Docker Desktop: small). macOS not tested: there is no Mac test runner;
+it uses the same Docker Desktop path as Windows.
 
 An upgrade checks **additional** space: missing image layers, the database
 checkpoint and 0.5 GiB headroom. Cached target images require no extra image space.
