@@ -281,6 +281,39 @@ export class SourceControlService {
     const { client } = await this.client(owner, binding.provider);
     return client.pullRequest ? client.pullRequest(binding.repository.fullName, branch) : null;
   }
+  /** Commits the branch adds to the bound repository's default branch, read from local Git, for a pull request draft. */
+  async pullRequestCommits(owner: string, id: string) {
+    const binding = await this.providerBinding(owner, id);
+    return binding.repository ? this.engine.branchCommits(binding.projectPath, binding.repository.defaultBranch) : [];
+  }
+  /** Open issues of the bound repository; null when the provider cannot list them. */
+  async issues(owner: string, id: string) {
+    const binding = await this.providerBinding(owner, id);
+    if (!binding.repository) return null;
+    const { client } = await this.client(owner, binding.provider);
+    return client.issues ? client.issues(binding.repository.fullName) : null;
+  }
+  /** Open issues and pull requests carrying `label` on each GitHub repository bound to one of the owner's projects (Nous's trigger); issues null when that repository could not be read. */
+  async labeledIssues(owner: string, label: string) {
+    const repos = new Map((await this.options.repository.listBindings(owner)).filter(isProviderBinding)
+      .flatMap(b => b.provider === "github" && b.repository ? [[b.repository.fullName, b.projectPath] as const] : []));
+    if (!repos.size) return [];
+    const { client } = await this.client(owner, "github");
+    // A labeled pull request also carries its head's failing checks (Nous's failing-CI trigger); null when they could not be read.
+    const ci = async (repo: string, number: number) => {
+      const read = await client.pullRequestChecks?.(repo, number).catch(() => null);
+      return read?.checks ? { sha: read.sha, failed: read.checks.failed, failedUrl: read.checks.failedUrl } : null;
+    };
+    return Promise.all([...repos].map(async ([repo, projectPath]) => {
+      const issues = client.issues ? await client.issues(repo, label).catch(() => null) : null;
+      // Unlabeled open pull requests from a branch of the project's own checkout (an agent's worktree branch): their failing CI is raised too.
+      const local = new Set((await runGit(projectPath, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).catch(() => "")).split("\n").filter(Boolean));
+      const labeled = new Set(issues?.map((issue) => issue.number));
+      const pulls = local.size && client.openPullRequests ? await client.openPullRequests(repo).catch(() => []) : [];
+      return { repo, projectPath, issues: issues && await Promise.all(issues.map(async (issue) => issue.pullRequest ? { ...issue, ci: await ci(repo, issue.number) } : issue)),
+        branchPulls: await Promise.all(pulls.filter((pull) => local.has(pull.branch) && !labeled.has(pull.number)).map(async (pull) => ({ ...pull, ci: await ci(repo, pull.number) }))) };
+    }));
+  }
   async diff(owner: string, id: string, path: string, staged: boolean, remoteComparison = false) {
     const binding = await this.binding(owner, id);
     return this.engine.diff(binding.projectPath, path, staged, this.comparison(binding), remoteComparison);

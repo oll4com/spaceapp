@@ -375,8 +375,8 @@ describe("Nous dock", () => {
     old.meta = { model: "gemini:gemini-4-neon-high", effort: "none" };
     serve({ state: state({ model: "auto", execution: { turnId: "nous_turn:none", model: "gemini:gemini-4-neon-high", effort: "none", phase: "responding" } }), messages: [old] });
     render(<NousDock canRun />);
-    expect(await screen.findByRole("button", { name: "gemini-4-neon-high · Gemini Neon (Antigravity)" })).toBeTruthy();
-    expect(screen.getByTitle("gemini-4-neon-high · Gemini Neon (Antigravity)").textContent).toBe("gemini-4-neon-high · Gemini Neon (Antigravity)");
+    expect(await screen.findByRole("button", { name: "gemini-4-neon-high · Gemini 4 (Antigravity)" })).toBeTruthy();
+    expect(screen.getByTitle("gemini-4-neon-high · Gemini 4 (Antigravity)").textContent).toBe("gemini-4-neon-high · Gemini 4 (Antigravity)");
     expect(screen.queryByText(/· none/)).toBeNull();
   });
 
@@ -412,6 +412,27 @@ describe("Nous dock", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(calls.some((call) => call.url === "/api/nous/messages" && call.method === "POST" && (call.body as { content: string }).content === "Γεια")).toBe(true));
     await waitFor(() => expect(field.value).toBe(""));
+  });
+
+  it("a poll that brings the same state, rows and decisions does not re-render the conversation (postD 4/12: ~177 ms of React a poll)", async () => {
+    vi.useFakeTimers();
+    try {
+      const snapshot = state();
+      const rows = Array.from({ length: 120 }, (_, index) => message(index % 2 ? "ANSWER" : "OPERATOR", `Row ${index} **bold**`, `a1b2${String(index).padStart(4, "0")}`));
+      // The mock sends every row on each poll, as the server's 10 s `since` overlap re-sends recent rows.
+      serve({ state: snapshot, messages: rows });
+      let ms = 0;
+      render(<Profiler id="nous" onRender={(_id, _phase, actual) => { ms += actual; }}><NousDock canRun /></Profiler>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      ms = 0;
+      for (let poll = 0; poll < 10; poll += 1) await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      // Before: ~50 ms of rendering for 10 polls (every row each poll); now only a small child's own poll.
+      expect(ms).toBeLessThan(5);
+      snapshot.status = "THINKING";
+      snapshot.running = { turnId: "nous_turn:poll", startedAt: new Date().toISOString(), reason: "OPERATOR" };
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 
   it("dictates into the composer with voice input and sends when the speech ends (operator 31/10)", async () => {
@@ -926,6 +947,16 @@ describe("Nous dock", () => {
     fireEvent.click(within(views).getByRole("button", { name: /^Inbox/ }));
     expect(await screen.findByRole("article", { name: decision.title })).toBeTruthy();
     expect(screen.queryByRole("article", { name: held.title })).toBeNull();
+  });
+
+  it("a decision whose file changed after the yes shows it waits for the new card, with no Approve (6/12 nous_decision:3c61b431)", async () => {
+    const held: NousDecision = { ...decision, id: "nous_decision:held00000002", title: "Send the Vodafone request",
+      outcome: "Text changed: wait for the new card. Held: request.md changed since you were asked (was 36ba8740, now e99b1b06). Nothing ran." };
+    serve({ decisions: [held] });
+    render(<NousDock canRun />);
+    const card = await screen.findByRole("article", { name: held.title });
+    expect(within(card).getByText(held.outcome!)).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("brings a critical decision with its recommendation and the action Space runs on approval", async () => {

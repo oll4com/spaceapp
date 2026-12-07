@@ -1,10 +1,11 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BROWSER_START_GRACE_MS } from "../src/browser-reaper.js";
 
 const { captured, rec } = vi.hoisted(() => {
   const captured = { order: [] as string[], args: {} as Record<string, unknown[]>, proxyCalls: [] as unknown[][], protectedListeners: [] as Array<(paneId: string) => void>,
-    settled: [] as unknown[], settleFails: false };
+    settled: [] as unknown[], settleFails: false, released: [] as unknown[][] };
   const rec = (name: string, result?: unknown) => (...args: unknown[]) => { captured.order.push(name); captured.args[name] = args; return result; };
   return { captured, rec };
 });
@@ -26,11 +27,17 @@ vi.mock("../src/notifications/browser-handoff.js", async (orig) => ({ ...await o
   captured.settled.push({ deps, paneId }); if (captured.settleFails) throw new Error("settle failed"); return 1;
 } }));
 
+vi.mock("../src/browser-reaper.js", async (orig) => {
+  const real = await orig<typeof import("../src/browser-reaper.js")>();
+  return { ...real, startBrowserReaper: (...args: Parameters<typeof real.startBrowserReaper>) => ({ ...real.startBrowserReaper(...args),
+    releaseOwn: async (...released: unknown[]) => { captured.released.push(released); } }) };
+});
+
 const { registerBrowserRoutes } = await import("../src/browser-routes-wiring.js");
 
-afterEach(() => { Object.assign(captured, { order: [], args: {}, proxyCalls: [], protectedListeners: [], settled: [], settleFails: false }); });
+afterEach(() => { Object.assign(captured, { order: [], args: {}, proxyCalls: [], protectedListeners: [], settled: [], settleFails: false, released: [] }); vi.useRealTimers(); });
 
-function wire(modules: string[] = ["job-copilot", "mail-copilot"]) {
+function wire(modules: string[] = ["job-copilot", "mail-copilot"], overrides: Record<string, unknown> = {}) {
   const warnings: unknown[] = [];
   const audits: unknown[] = [];
   const noted: unknown[] = [];
@@ -56,7 +63,7 @@ function wire(modules: string[] = ["job-copilot", "mail-copilot"]) {
     assertPaneCliRuntimeEnabled: "runtime-enabled", cliAccountBalancer: "balancer", cliPaneReopener: "reopener", claudeDirectPins: "pins",
     resolveCliSessionAccountProfile: "session-profile", cliUserHosting: { onUserCliHost: "user-cli-host" }
   };
-  const result = registerBrowserRoutes(app as never, deps as never);
+  const result = registerBrowserRoutes(app as never, { ...deps, ...overrides } as never);
   return { result, deps, warnings, audits, noted, accountsSelected };
 }
 const arg = (name: string, index = 1) => captured.args[name]![index] as Record<string, never>;
@@ -122,5 +129,31 @@ describe("browser routes wiring (ARCH-001 step 78)", () => {
     call(paneBrowser.onControlReleased, "pane:browser2");
     await vi.waitFor(() => expect(warnings).toHaveLength(1));
     expect(warnings[0]).toEqual([expect.objectContaining({ paneId: "pane:browser2" }), "Browser handoff notifications could not be settled after a release."]);
+  });
+
+  it("a Job, Marketing or Freelance Copilot run end releases its own browser after the start grace, unless a run is going again", async () => {
+    vi.useFakeTimers();
+    const listeners: Array<(event: unknown) => void> = [];
+    const runs: Record<string, string> = { "pane:m-again": "RUNNING", "pane:m-done": "COMPLETED", "pane:f-again": "RUNNING" };
+    wire(undefined, { eventBus: { subscribe: (listener: (event: unknown) => void) => { listeners.push(listener); return () => undefined; } },
+      marketingCopilotService: { activeRun: async (paneId: string) => runs[paneId] ? { status: runs[paneId] } : null },
+      freelanceCopilotService: { activeRun: async (paneId: string) => runs[paneId] ? { status: runs[paneId] } : null },
+      jobApplyService: { runView: async () => ({ status: "IDLE" }) } });
+    const at = "2026-12-04T06:12:30.835Z";
+    const copilot = (eventType: string, paneId: string, type: string) => ({ type: eventType, paneId, createdAt: at, payload: { type } });
+    for (const event of [copilot("MARKETING_COPILOT_UPDATED", "pane:m-done", "RUN_STOPPED"), copilot("MARKETING_COPILOT_UPDATED", "pane:m-again", "RUN_STOPPED"),
+      copilot("MARKETING_COPILOT_UPDATED", "pane:m-metrics", "METRICS"),
+      copilot("FREELANCE_COPILOT_UPDATED", "pane:f-done", "RUN_STOPPED"), copilot("FREELANCE_COPILOT_UPDATED", "pane:f-again", "RUN_STOPPED"),
+      copilot("FREELANCE_COPILOT_UPDATED", "pane:f-note", "NOTE"),
+      { type: "JOB_APPLY_UPDATED", paneId: "pane:j-done", createdAt: at, payload: { event: { type: "RUN_FINISHED", paneId: "pane:j-done", ownerUserId: "user:o", createdAt: at } } }]) {
+      for (const listener of listeners) listener(event);
+    }
+    await vi.advanceTimersByTimeAsync(BROWSER_START_GRACE_MS - 1);
+    expect(captured.released).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(captured.released).toHaveLength(3));
+    expect(captured.released).toEqual(expect.arrayContaining([["pane:m-done", Date.parse(at), "its Marketing Copilot run ended"],
+      ["pane:f-done", Date.parse(at), "its Freelance Copilot run ended"],
+      ["pane:j-done", Date.parse(at), "its Job Copilot run ended"]]));
   });
 });

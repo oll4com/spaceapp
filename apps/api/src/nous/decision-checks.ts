@@ -49,7 +49,7 @@ export function manualForAutomaticHold(card: { pick: string; context: string }):
 }
 
 // Card answers and Space's own lines are written as OPERATOR rows but quote Nous's question, so their words are not the operator's.
-const NOT_THEIR_WORDS = /^\[[^\]]*\]\s*(?:My answer to|Space answered)/;
+export const NOT_THEIR_WORDS = /^\[[^\]]*\]\s*(?:My answer to|Space answered)/;
 // Scope of the check, not a read limit: older words were acted on already (7 days to 30/11: 6 h held 25 of 69 asks, both misses among them; no window held 58).
 const SAID_WITHIN_MS = 6 * 3_600_000;
 
@@ -59,7 +59,7 @@ const SAID_WITHIN_MS = 6 * 3_600_000;
  */
 // Nous turn 1/12 04:10 BKK: "όπως" and "Nous" (from Space's own attachment footer) plus "cloud" tied a Nous Cloud tabs ask to a message about
 // the e2d template and servers/cloud. Function words and Space's own names say no subject; the footer is Space's text, not the operator's.
-const NO_SUBJECT = new Set(["space", "nous", "οπως", "επιση", "αλλα", "μονο", "θελω"]);
+export const NO_SUBJECT = new Set(["space", "nous", "οπως", "επιση", "αλλα", "μονο", "θελω"]);
 
 export function operatorSaidHold(messages: readonly NousMessage[], title: string, body: string, now = Date.now(), pick = ""): [string, string] | null {
   const asked = new Set([...cardStems(title)].filter((stem) => !NO_SUBJECT.has(stem)));

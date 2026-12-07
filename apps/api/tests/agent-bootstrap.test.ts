@@ -11,7 +11,7 @@ import {
   operatorLanguageRule,
   TEST_ROOMS_RULE,
   VAULT_PASSWORDS_RULE,
-  buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, paneClaudeSettings,
+  buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, buildEngineerCopilotPersonaMarkdown, paneClaudeSettings,
   buildCliAgentBootstrapMarkdown,
   buildDesignPersonaMarkdown,
   buildFreelanceCopilotPersonaMarkdown,
@@ -21,6 +21,7 @@ import {
   buildMarketingCopilotPersonaMarkdown,
   buildSpaceAgentBootstrapPrompt
 } from "../src/agent-bootstrap.js";
+import { engineerWorkerKickoff } from "../src/engineer-copilot/pool.js";
 
 describe("Space agent bootstrap", () => {
   it("uses Space MCP policy without the retired Coder Rooms catalog", () => {
@@ -109,9 +110,9 @@ describe("Space agent bootstrap", () => {
     expect(OPERATOR_ORDERS_RULE).toContain("Never answer it with a refusal, a counter-proposal");
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(), buildMarketingCopilotPersonaMarkdown(),
       buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown(),
-      buildSecurityCopilotPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown()]) expect(text).toContain(OPERATOR_ORDERS_RULE);
+      buildSecurityCopilotPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown(), buildEngineerCopilotPersonaMarkdown()]) expect(text).toContain(OPERATOR_ORDERS_RULE);
     for (const skill of ["space-job-applications", "space-mail-copilot", "space-marketing-copilot", "space-freelance-copilot", "space-design", "space-video",
-      "space-app-studio", "space-security-copilot", "space-monitoring-copilot"]) {
+      "space-app-studio", "space-security-copilot", "space-monitoring-copilot", "space-engineer-copilot"]) {
       expect(readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8"), skill).not.toContain(OPERATOR_ORDERS_RULE);
     }
   });
@@ -155,7 +156,7 @@ describe("Space agent bootstrap", () => {
     // The full manuals' presence in scripts/space-browser-mcp.mjs (not exported) is checked in browser-mcp.test.ts.
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(),
-      buildVideoPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown(), buildSecurityCopilotPersonaMarkdown()]) {
+      buildVideoPersonaMarkdown(), buildMonitoringCopilotPersonaMarkdown(), buildSecurityCopilotPersonaMarkdown(), buildEngineerCopilotPersonaMarkdown()]) {
       expect(text).toContain(BROWSER_CHALLENGES_TRIGGER_RULE);
       for (const rule of [CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE,
         TEXT_CAPTCHA_HELPER_RULE, SLIDER_CAPTCHA_HELPER_RULE, AUDIO_CAPTCHA_HELPER_RULE]) {
@@ -163,7 +164,7 @@ describe("Space agent bootstrap", () => {
       }
     }
     for (const skill of ["space-job-applications", "space-mail-copilot", "space-marketing-copilot", "space-freelance-copilot",
-      "space-design", "space-video", "space-app-studio", "space-security-copilot", "space-monitoring-copilot"]) {
+      "space-design", "space-video", "space-app-studio", "space-security-copilot", "space-monitoring-copilot", "space-engineer-copilot"]) {
       const text = readFileSync(new URL(`../../../agent-skills/${skill}/SKILL.md`, import.meta.url), "utf8");
       expect(text, skill).toContain("are in this pane's CLAUDE.md and AGENTS.md, always loaded");
       for (const rule of [CLOUDFLARE_HELPER_RULE, PRESS_HOLD_HELPER_RULE, RECAPTCHA_HELPER_RULE, HCAPTCHA_HELPER_RULE, TEXT_CAPTCHA_HELPER_RULE,
@@ -272,5 +273,23 @@ describe("Space agent bootstrap", () => {
     expect(section).toContain("space_monitoring_action_begin");
     expect(JSON.parse(paneClaudeSettings("MONITORING_COPILOT")!).permissions).toEqual({ deny: ["WebFetch", "WebSearch"] });
     expect(buildCliAgentBootstrapMarkdown({ paneMode: "SECURITY_COPILOT" })).not.toContain("Monitoring Copilot pane:");
+  });
+
+  it("gives the Engineer Copilot's lead pane its triage loop, persona and gates; its worker kickoff names the skill (plan clipboard:Gi_zzOto4H1X S5)", () => {
+    const section = buildCliAgentBootstrapMarkdown({ paneMode: "ENGINEER_COPILOT" });
+    expect(section).toContain("Engineer Copilot lead pane:");
+    expect(section).toContain("space_engineer_projects {status: \"QUEUED\"}");
+    expect(section).toContain("/scripts/space-engineer-copilot-mcp.mjs call <tool>");
+    expect(section).not.toContain("${");
+    const persona = buildEngineerCopilotPersonaMarkdown({ paneId: "pane:eng00001", roomId: "room:eng00001", runtimeId: "cli:claude" });
+    expect(persona).toContain("(pane:eng00001, room room:eng00001)");
+    expect(persona).toContain(OPERATOR_HANDS_RULE);
+    expect(persona).toContain("never promote");
+    expect(persona).toContain("User-Protected Code");
+    expect(persona).not.toContain("${");
+    expect(JSON.parse(paneClaudeSettings("ENGINEER_COPILOT")!).skillOverrides["space-engineer-copilot"]).toBeUndefined();
+    expect(JSON.parse(paneClaudeSettings("MONITORING_COPILOT")!).skillOverrides["space-engineer-copilot"]).toBe("user-invocable-only");
+    expect(engineerWorkerKickoff({ id: "engproj:abcdef12", title: "Fix it" } as Parameters<typeof engineerWorkerKickoff>[0])).toContain("space-engineer-copilot skill");
+    expect(readFileSync(new URL("../../../agent-skills/space-engineer-copilot/SKILL.md", import.meta.url), "utf8")).toContain("space_engineer_next");
   });
 });

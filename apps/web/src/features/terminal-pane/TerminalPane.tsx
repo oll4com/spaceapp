@@ -1338,7 +1338,6 @@ export function floatingTurnPauseSequence(runtimeId: string | null | undefined):
 }
 
 const FLOATING_STOP_LABELS: Readonly<Record<string, string>> = {
-  "cli:autohand": "Stop Autohand",
   "cli:claude": "Stop Claude",
   "cli:codex": "Stop Codex",
   "cli:copilot": "Stop Copilot",

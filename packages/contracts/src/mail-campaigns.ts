@@ -16,6 +16,7 @@ export const mailContactIdSchema = idOf("mcontact");
 export const mailCampaignIdSchema = idOf("mcamp");
 export const mailCampaignCheckIdSchema = idOf("mcheck");
 export const mailCampaignEventIdSchema = idOf("mcevt");
+export const mailEgressRouteIdSchema = idOf("mroute");
 const isoDateTime = z.string().datetime({ offset: true });
 
 // ---- addresses ---------------------------------------------------------------------------------
@@ -89,6 +90,12 @@ export const mailSenderRouteConfigSchema = z.discriminatedUnion("route", [
 ]);
 export type MailSenderRouteConfig = z.infer<typeof mailSenderRouteConfigSchema>;
 
+const providerRate = z.number().int().min(1).max(60).optional();
+/** perMinute and perDay; providerPerMinute: Gmail's, Microsoft's and Yahoo's own share of the minute (unset: campaigns.ts PROVIDER_PER_MINUTE), never above perMinute. */
+export const mailSenderCapsSchema = z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000),
+  providerPerMinute: z.object({ gmail: providerRate, microsoft: providerRate, yahoo: providerRate }).strict().optional() }).strict()
+  .refine((caps) => Object.values(caps.providerPerMinute ?? {}).every((rate) => rate === undefined || rate <= caps.perMinute), "providerPerMinute may not exceed caps.perMinute.");
+
 export const mailSenderSchema = z.object({
   id: mailSenderIdSchema,
   ownerUserId: z.string().min(1),
@@ -101,7 +108,7 @@ export const mailSenderSchema = z.object({
   footerAddress: z.string().max(300),
   status: mailSenderStatusSchema,
   warmup: z.object({ stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length), since: isoDateTime }).strict(),
-  caps: z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000) }).strict(),
+  caps: mailSenderCapsSchema,
   /** Whether campaigns may use it; consumer @gmail.com senders start off with the reason. */
   bulk: z.boolean(),
   bulkNote: z.string().max(300).nullable(),
@@ -128,13 +135,55 @@ export const mailSenderUpdateSchema = z.object({
   replyTo: mailAddressSchema.nullable().optional(),
   footerAddress: z.string().trim().min(3).max(300).optional(),
   status: mailSenderStatusSchema.optional(),
-  caps: z.object({ perMinute: z.number().int().min(1).max(60), perDay: z.number().int().min(1).max(100_000) }).strict().optional(),
+  caps: mailSenderCapsSchema.optional(),
   /** SMTP senders only; null stops Space's own signature. */
   dkim: mailSenderDkimSchema.nullable().optional(),
   /** SMTP and delegated senders: the kept Vault key with the password (or delegation key); agents rebind it themselves (nous_msg:832a500e). */
   vaultKeyId: vaultKeyIdSchema.optional()
 }).strict();
 export type MailSenderUpdate = z.infer<typeof mailSenderUpdateSchema>;
+
+// ---- campaign egress routes (plan clipboard:1XhFY2UzckV2 step 4) ------------------------------------
+
+/**
+ * A campaign-only sending IP: SMTP senders' bulk mail carries `X-Space-Egress: <id tail>` and public-host Exim relays it through that IP's
+ * MTA. Each route warms up like a sender (MAIL_WARMUP_DAILY) and pauses on its own bad signals. No ACTIVE or PAUSED route: today's path.
+ */
+export const MAIL_EGRESS_ROUTE_STATUSES = ["ACTIVE", "PAUSED", "RETIRED"] as const;
+export const mailEgressRouteStatusSchema = z.enum(MAIL_EGRESS_ROUTE_STATUSES);
+const ipv4Schema = z.string().regex(/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/);
+export const mailEgressRouteSchema = z.object({
+  id: mailEgressRouteIdSchema,
+  ownerUserId: z.string().min(1),
+  label: z.string().max(120),
+  ip: ipv4Schema,
+  heloName: z.string().max(253),
+  status: mailEgressRouteStatusSchema,
+  warmup: z.object({ stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length), since: isoDateTime }).strict(),
+  caps: z.object({ perDay: z.number().int().min(1).max(1_000_000) }).strict(),
+  pauseReason: z.string().max(500).nullable(),
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime
+}).strict();
+export type MailEgressRoute = z.infer<typeof mailEgressRouteSchema>;
+export const mailEgressRouteCreateSchema = z.object({
+  label: z.string().trim().min(1).max(120),
+  ip: ipv4Schema,
+  heloName: hostSchema,
+  stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length).default(0),
+  perDay: z.number().int().min(1).max(1_000_000).default(1_000_000)
+}).strict();
+export type MailEgressRouteCreate = z.infer<typeof mailEgressRouteCreateSchema>;
+export const mailEgressRouteUpdateSchema = z.object({
+  label: z.string().trim().min(1).max(120).optional(),
+  status: mailEgressRouteStatusSchema.optional(),
+  stage: z.number().int().min(0).max(MAIL_WARMUP_DAILY.length).optional(),
+  perDay: z.number().int().min(1).max(1_000_000).optional()
+}).strict();
+export type MailEgressRouteUpdate = z.infer<typeof mailEgressRouteUpdateSchema>;
+/** A warm-up stage's daily cap under a hard perDay (stage MAIL_WARMUP_DAILY.length: perDay only). Senders and routes share it. */
+export const warmupDailyCap = (warmup: { stage: number }, perDay: number) =>
+  Math.min(perDay, warmup.stage >= MAIL_WARMUP_DAILY.length ? Infinity : MAIL_WARMUP_DAILY[warmup.stage]!);
 
 // ---- templates -----------------------------------------------------------------------------------
 
@@ -490,6 +539,8 @@ export const mailCampaignSendSchema = z.object({
   priority: z.number().int().min(0),
   /** SHA-256 of the recipient's rendered subject, HTML and text at approval: a mail that would differ is never sent on that approval. */
   renderHash: z.string().max(64).nullable(),
+  /** The campaign IP route the mail went out by (null: no route pool, or a Gmail sender). */
+  egressRouteId: mailEgressRouteIdSchema.nullable(),
   nextAttemptAt: isoDateTime.nullable(),
   sentAt: isoDateTime.nullable(),
   error: z.string().max(500).nullable(),
@@ -543,7 +594,7 @@ export const mailDeliveryReportSchema = z.discriminatedUnion("kind", [
 export type MailDeliveryReport = z.infer<typeof mailDeliveryReportSchema>;
 
 export const MAIL_CAMPAIGN_EVENT_TYPES = ["CREATED", "UPDATED", "TEST_SENT", "LAB", "REVIEW_REQUESTED", "APPROVED", "DECLINED", "BACK_TO_REVIEW",
-  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE"] as const;
+  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE", "ROUTE"] as const;
 export const mailCampaignEventTypeSchema = z.enum(MAIL_CAMPAIGN_EVENT_TYPES);
 export type MailCampaignEventType = z.infer<typeof mailCampaignEventTypeSchema>;
 export const mailCampaignEventSchema = z.object({
@@ -577,6 +628,10 @@ export interface MailCampaignPreviewMail {
 /** One fetch of a tracked mail's 1x1 pixel (OPEN) or one click of a tracked link (CLICK, `url` the link's target). */
 export interface MailOpenHit {
   kind: "OPEN" | "CLICK"; at: string; ip: string | null; userAgent: string | null; url: string | null;
+  /** GET or HEAD as the relay saw it; null for hits stored before 4/12. */
+  method: string | null;
+  /** Why a machine made it (mail scanner, prefetch, data centre), null for a person; judged when read (mail-hit-verdict.ts). */
+  scanner?: string | null;
   /** From the user agent: the mail client or browser and the device; null until known. */
   client: string | null; device: string | null;
   /** The mail proxy that fetched instead of the reader (Google Image Proxy, Apple Mail Privacy, Outlook proxy, Yahoo proxy): its IP is not the reader's. */
@@ -590,4 +645,6 @@ export interface MailTrackedMessage {
   /** The campaign that sent it; null for a Mail Copilot mail. */
   campaignId: string | null;
   count: number; firstOpenedAt: string | null; lastOpenedAt: string | null; opens: MailOpenHit[]; clicks: MailOpenHit[];
+  /** Opens and clicks a machine made (each names why), kept apart from the reader's opens and clicks above. */
+  scanned: MailOpenHit[];
 }

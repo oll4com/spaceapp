@@ -1,6 +1,8 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryNousRepository } from "@space/db";
+import { hashGatewayApiKey } from "@space/gateway";
+import { NOUS_CLOUD_YOUTUBE_PATH, registerNousCloudRoutes } from "../src/nous-cloud-routes.js";
 import { formatNousClientHeader, nousClientContext } from "@space/contracts";
 import { registerNousMcpRoute, signNousToken } from "../src/nous/mcp.js";
 import { NOUS_CLOUD_OPERATOR_TOOLS } from "../src/nous/nous-cloud-operator.js";
@@ -43,6 +45,29 @@ describe("Nous YouTube search and play (operator 1/12, nous_msg:4cf7e1db)", () =
     expect(fallback.hits).toEqual([{ url: "https://www.youtube.com/watch?v=BBBBBBBBBBB", title: "Cosmos 2h", channel: "Sky Channel", minutes: 120 },
       { url: "https://www.youtube.com/watch?v=CCCCCCCCCCC", title: "Live space", channel: "Sky Channel", minutes: null }]);
     expect(String(vi.mocked(refused).mock.calls.at(-1)![0])).toContain("sp=EgIYAg%3D%3D");
+  });
+
+  it("a Nous Cloud box searches through its SpaceApp (E2B egress gets google.com/sorry), and reads the page itself when that fails", async () => {
+    const boxKey = "sk-sgw-boxkeyboxkeyboxkeyboxkeyboxkey01";
+    const stablePage = vi.fn(async () => new Response(page([{ id: "EEEEEEEEEEE", title: "Night sky", length: "1:30:00" }]))) as unknown as typeof fetch;
+    const stable = Fastify();
+    registerNousCloudRoutes(stable, { routeOptions: {}, fetchImpl: stablePage, gateway: { url: "http://127.0.0.1:4920/",
+      keyByHash: async (hash) => hash === hashGatewayApiKey(boxKey) ? { name: "Nous Cloud f91d383f650fc052", isActive: true, expiresAt: null, allowedProviders: ["claude"] } : null } });
+    expect((await stable.inject({ method: "POST", url: NOUS_CLOUD_YOUTUBE_PATH, headers: { authorization: "Bearer sk-sgw-other" }, payload: { query: "x" } })).statusCode).toBe(401);
+    expect((await stable.inject({ method: "POST", url: NOUS_CLOUD_YOUTUBE_PATH, headers: { authorization: `Bearer ${boxKey}` }, payload: { query: "" } })).statusCode).toBe(400);
+    // The box's fetch: the Gateway call goes to the stable app above; a direct youtube.com read is walled off like on E2B.
+    const boxFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).startsWith("https://www.youtube.com/")) return new Response("", { status: 429 });
+      const answer = await stable.inject({ method: "POST", url: new URL(String(url)).pathname, headers: Object.fromEntries(new Headers(init?.headers)), payload: String(init?.body) });
+      return new Response(answer.body, { status: answer.statusCode });
+    }) as unknown as typeof fetch;
+    const handlers = youtubeToolHandlers({ youtubeToken: async () => null, youtubeGateway: async () => ({ baseUrl: "https://oll4.com/api/nous-cloud/gateway/v1/", apiKey: boxKey }) }, boxFetch);
+    const found = await handlers.space_youtube_search({ query: "astronomy sleep", long: true }, { owner } as never);
+    expect(found.result).toContain("Night sky | Sky Channel | 90 min | https://www.youtube.com/watch?v=EEEEEEEEEEE");
+    expect(String(vi.mocked(stablePage).mock.calls[0]![0])).toContain("sp=EgIYAg%3D%3D");
+    const down = vi.fn(async (url: string | URL | Request) => String(url).startsWith("https://www.youtube.com/") ? new Response(page([{ id: "FFFFFFFFFFF", title: "Stars" }]))
+      : new Response("", { status: 404 })) as unknown as typeof fetch;
+    expect((await searchYouTube("stars", false, null, down, { baseUrl: "https://oll4.com/api/nous-cloud/gateway/v1", apiKey: boxKey })).hits[0]!.title).toBe("Stars");
   });
 
   it("search -> play over MCP puts the video on the turn's ANSWER as meta.play for the Nous app", async () => {

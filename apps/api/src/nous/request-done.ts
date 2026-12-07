@@ -5,7 +5,7 @@ import type { NousRepository } from "@space/db";
 import type { NotificationService } from "../notifications/service.js";
 import { TICKET_IN_WORDS } from "./followups.js";
 import { allNotifications, titleWords } from "./pane-notices.js";
-import { firstClaim, waitsOnOperatorClaim } from "./pane-watch.js";
+import { firstClaim, LAB_TEST_RULE, phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import type { NousTurnItem } from "./turn-items.js";
 import { emitMakeEvent } from "../make-webhooks.js";
 import { compareSemver } from "../app-version.js";
@@ -72,6 +72,22 @@ export interface NousCloseCounts { closed: number; alreadyDone: number; notOpen:
 /** An outcome as space_nous_outcome reports it, with the operator message it answers. */
 export type NousReportedOutcome = NousRequestOutcome & { id?: string; plan?: string; pane?: string; tickets?: string[]; release?: string; answerOnly?: boolean; messageIds?: string[] };
 export const OPEN_REQUEST_PREFIX = `${REQUEST_DONE_NOTE_PREFIX}open:`;
+/** Goal e803a663: a PENDING request with no pane, plan, ticket or release has no owner, so nothing brings its end back. */
+export const ownerlessPending = (request: Pick<NousReportedOutcome, "outcome" | "pane" | "plan" | "tickets" | "release">): boolean =>
+  request.outcome === "PENDING" && !request.pane && !request.plan && !request.tickets?.length && !request.release;
+/**
+ * The hold for an operator turn's PENDING requests that would open (bound to a message) with no owner; null when every one names one.
+ * Held once per `once` key (the turn), so a request truly waiting on someone outside still records; its listing then names the next act.
+ */
+export function ownerlessPendingHold(requests: ReadonlyArray<NousReportedOutcome>, once: string, shown: Map<string, number>): { display: string; result: string } | null {
+  const ownerless = shown.has(once) ? [] : requests.filter((request) => request.messageIds?.length && ownerlessPending(request));
+  if (!ownerless.length) return null;
+  shown.set(once, Date.now());
+  return { display: `Held once: ${ownerless.length} PENDING request${ownerless.length === 1 ? "" : "s"} with no owner`,
+    result: `${ownerless.map((request) => `- "${clipWords(request.summary, 160)}"`).join("\n")}\nA PENDING request names who moves it next: the pane doing it (pane), its plan, `
+      + "its merge-queue tickets or the app release it waits on, so its end comes back to you. If no pane has it yet, send it to one now (space_send_to_pane) and name that pane; "
+      + "if it waits on the operator's decision, it is OPERATOR. Only if none of these exists, report again unchanged (in this turn it passes). Nothing was recorded." };
+}
 /** A plan's pane silent this long is stalled (stalled-plans.ts NOUS_STALLED_SILENT_HOURS); an open request's is the same. */
 const PANE_SILENT_MS = 2 * 3_600_000;
 /** Pane report statuses that wait on someone or end the work: such a pane is not silent. */
@@ -136,7 +152,10 @@ export function unfinishedLine(text: string, file = false): string | null {
   return placeholder ?? (file ? null : firstClaim(text, LEFT_TO_OPERATOR));
 }
 
-/** The operator message an outcome answers: the one Nous named (a "-N" suffix is one of several requests in it), else the oldest the turn answers. */
+/**
+ * The operator message an outcome answers: the one Nous named (a "-N" suffix is one of several requests in it), else the oldest the turn answers.
+ * Operator 31/10 10:17 BKK: each request is bound to the operator message it answers; a PENDING one stays open until something closes it.
+ */
 export function outcomeMessageIds(id: string | undefined, replyTo: readonly string[]): string[] {
   const named = id?.replace(/-\d+$/, "");
   return named && nousMessageIdSchema.safeParse(named).success ? [named] : replyTo.slice(0, 1);
@@ -425,6 +444,9 @@ export function createNousRequestDone(deps: {
     if (!identity) return { ok: false, display: "The request needs an identity", result: "Give the original request id for a request without a plan." };
     if (args.where !== "no code" && boxImageProofMissing(`${args.request} ${args.summary}`, args.verified ?? ""))
       return { ok: false, refused: true, held: true, display: "Done needs the box image", result: BOX_IMAGE_HINT };
+    const labTest = phoneTestWaitClaim([args.request, args.summary, args.verified].filter(Boolean).join("\n"));
+    if (labTest) return { ok: false, refused: true, held: true, display: "Not Done: its test has not run",
+      result: `Not recorded in Done: "${clipWords(labTest, 160)}". ${LAB_TEST_RULE} Record Done once it passed.` };
     // Operator 13/11 14:39 BKK: six decisions left to them reached Done, where Got it buries them. What waits on them is a Needs you, never Done.
     const held = args.plan ? await deps.plan(owner, args.plan).catch(() => null) : null;
     const claim = waitsOnOperatorClaim([args.request, args.summary, args.verified].filter(Boolean).join("\n"));

@@ -330,3 +330,27 @@ describe("Marketing Copilot bookmarks", () => {
     expect((await service.listBookmarks(owner)).map((bookmark) => bookmark.id)).toEqual([hn.id]);
   });
 });
+
+it("publishes through a connected account only after the same gates, and records a refused API post as failed (plan clipboard:pYBMqb_11b-v step 4)", async () => {
+  const now = () => "2026-10-14T10:00:00.000Z";
+  const repository = new InMemoryMarketingCopilotRepository(now);
+  const sent: unknown[] = [];
+  let answer: () => Promise<string> = async () => "https://x.com/spaceapp/status/1846";
+  const service = createMarketingCopilotService({ repository, now, social: { post: async (_owner, input) => { sent.push(input); return answer(); } } });
+  const target = pane();
+  const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body, assets: [] });
+  await expect(service.publishApi(owner, target, post.id)).rejects.toThrow(/MARKETING_NEEDS_REVIEW/);
+  expect(sent).toEqual([]);
+  await service.requestReview(owner, target, { postId: post.id });
+  await service.decideReview(owner, target, post.id, { decision: "approve" });
+  expect(await service.publishApi(owner, target, post.id)).toMatchObject({ status: "PUBLISHED", publishedUrl: "https://x.com/spaceapp/status/1846" });
+  expect(sent).toEqual([{ network: "X", text: body, title: null, target: null }]);
+
+  const hn = (await service.createPost(owner, pane({ autonomy: "FULL" }), { channel: "HACKER_NEWS", kind: "LAUNCH", title: "Show HN", body, assets: [] })).post;
+  await expect(service.publishApi(owner, target, hn.id)).rejects.toThrow(/MARKETING_API_UNAVAILABLE/);
+  const full = pane({ autonomy: "FULL" });
+  const li = (await service.createPost(owner, full, { channel: "LINKEDIN", kind: "POST", body, assets: [] })).post;
+  answer = async () => { throw new Error("LinkedIn post failed (403)."); };
+  await expect(service.publishApi(owner, full, li.id)).rejects.toThrow(/403/);
+  expect((await repository.getPost(owner, li.id))?.status).toBe("FAILED");
+});

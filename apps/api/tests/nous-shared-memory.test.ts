@@ -7,6 +7,7 @@ import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js
 import { createNousService } from "../src/nous/service.js";
 import { InMemoryNousRepository } from "@space/db";
 import { createSharedMemory, renderSharedMemory } from "../src/nous/shared-memory.js";
+import { relevantParts } from "../src/nous/retrieval.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { sharedMemorySeed } from "@space/contracts";
@@ -75,6 +76,18 @@ it("renders every active entry: identity, SEED, then the turn's relevant ones, w
   expect(at("nous_shared:ff-seed")).toBeLessThan(at("nous_shared:fe-mail"));
   expect(at("nous_shared:fe-mail")).toBeLessThan(at("nous_shared:00"));
   for (const row of filler) expect(text).toContain(`[${row.id}]`);
+});
+
+it("a background turn keeps the shared entries about its words, not all or nothing (7/12: 55.7k section left out of 373/381 cut turns)", () => {
+  const entry = (id: string, title: string, body: string) => ({ id, status: "ACTIVE", title, body, tags: [], seedKey: null, deleted: false });
+  const filler = Array.from({ length: 20 }, (_, index) => entry(`nous_shared:${index.toString(16).padStart(2, "0")}`, "Evidence", "Verify the result. ".repeat(100)));
+  const text = renderSharedMemory([...filler, entry("nous_shared:fe-mail", "mail triage", "classify a mail by the sentence that asks for something.")] as never, "Triage this mail");
+  const [part] = relevantParts([{ name: "Shared Nous memory", text, rank: 3, entries: true, readWith: "space_shared_memory_read" }], "Triage this mail");
+  expect(part!.text).toContain("# Shared Nous memory");
+  expect(part!.text).toContain("[nous_shared:fe-mail] mail triage");
+  expect(part!.text).not.toContain("[nous_shared:00]");
+  expect(part!.text).toContain("20 other entries not about this turn: space_shared_memory_read");
+  expect(part!.text.length).toBeLessThan(1_000);
 });
 
 it("imports the shipped identity on the first read and merges new seed entries without replacing admin edits", async () => {

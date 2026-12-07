@@ -12,6 +12,8 @@ export interface LiveDeviceSession { deviceId: string; app: string; name: string
 export interface LiveDevices { sessions: LiveDeviceSession[]; lease: { deviceId: string; name: string; since: string } | null; takenBackAt: string | null;
   /** Space Link v2 step 9: the linked SpaceApp whose Nous this Nous answers to (absent on an older SpaceApp). */
   superior?: { deviceId: string; label: string; host: string; since: string; scopes: string[] } | null }
+/** A personal API token (Settings > Account > API tokens); the token itself is shown once, at creation. */
+export interface UserApiToken { id: string; name: string; scopes: string[]; createdAt: string; expiresAt: string; lastUsedAt: string | null }
 export interface InstanceLink { id: string; label: string; origins: string[]; deviceId: string; scopes: string[]; access: InstanceLinkAccess | null; createdAt: string; lastSeenAt: string | null; connected: boolean;
   /** Plan step 6: this SpaceApp lends it its Claude accounts, and why that last failed (absent where this SpaceApp has no Gateway). */
   ai?: boolean; aiError?: string | null;
@@ -42,6 +44,7 @@ import type { AppStudioEvent, AppStudioPaneMetadata, AppStudioPreview, AppStudio
 import type { SecurityCopilotPaneMetadata, SecurityEvent, SecurityMemory } from "@space/contracts";
 import type { SecurityCopilotState, SecurityFindingView, SecurityRunView } from "./features/security-copilot-pane/types.js";
 import type { MonitoringChartWindow, MonitoringCopilotPaneMetadata, MonitoringEvent, MonitoringMemory } from "@space/contracts";
+import type { EngineerCopilotPaneMetadata, EngineerCopilotPaneSettings, EngineerEvent, EngineerMemory, EngineerProject } from "@space/contracts";
 import type { MonitoringCharts, MonitoringCopilotState, MonitoringRunView, MonitoringTargetView } from "./features/monitoring-copilot-pane/types.js";
 import type { VideoAsset, VideoAssetKind, VideoEvent, VideoJob, VideoPaneMetadata, VideoRequest, VideoRequestCreateInput, VideoRequestStatus, VideoView } from "@space/contracts";
 import type { SetupClientRuntimeFeatureId, SetupClientRuntimeChallenge, SetupClientRuntimeObservation } from "@space/contracts";
@@ -1644,6 +1647,9 @@ export const api = {
   createMobilePairing: () => request<MobilePairingOffer>("/api/mobile/pairing", { method: "POST", body: JSON.stringify({}) }),
   cancelMobilePairing: (offerId: string) => request<{ cancelled: boolean }>(`/api/mobile/pairing/${encodeURIComponent(offerId)}`, { method: "DELETE" }),
   listInstanceLinks: () => request<{ links: InstanceLink[] }>("/api/instance-links"),
+  listApiTokens: () => request<{ tokens: UserApiToken[] }>("/api/auth/api-tokens"),
+  createApiToken: (input: { name: string; sendPrompt: boolean; expiresInDays: 30 | 90 | 365 }) => request<{ token: string; apiToken: UserApiToken }>("/api/auth/api-tokens", { method: "POST", body: JSON.stringify(input) }),
+  revokeApiToken: (id: string) => request<{ revoked: true }>(`/api/auth/api-tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
   linkedLoads: (range: NousLoadRange) => request<{ instances: Array<{ link: InstanceLink; load: NousLoad | null; error: string | null; row: NousLinkedLoad }> }>(`/api/instance-links/load?range=${range}`),
   liveDeviceSessions: () => request<LiveDevices>("/api/auth/devices/live"),
   linkManagement: (action: "take-back" | "give-back") => request<LiveDevices>(`/api/auth/devices/live/${action}`, { method: "POST", body: "{}" }),
@@ -2610,7 +2616,7 @@ export const api = {
     }),
   taskTitleSettings: () => request<TaskTitleSettings>("/api/settings/task-titles"),
   updateTaskTitleSettings: (settings: TaskTitleSettings) => request<TaskTitleSettings>("/api/settings/task-titles", {method:"PATCH",body:JSON.stringify(settings)}),
-  taskTitleAvailability: () => request<{candidates:TaskTitleCandidateStatus[]}>("/api/settings/task-titles/availability"),
+  taskTitleAvailability: () => request<{candidates:TaskTitleCandidateStatus[];localModelAvailable?:boolean}>("/api/settings/task-titles/availability"),
   bindHarnessTitleSession:(paneId:string,sessionId:string)=>request<Pane>(`/api/panes/${encodeURIComponent(paneId)}/title/harness-session`,{method:"POST",body:JSON.stringify({sessionId})}),
   setPaneTitlePreference: (paneId:string,candidateId:string|null) => request<Pane>(`/api/panes/${encodeURIComponent(paneId)}/title/preference`,{method:"PATCH",body:JSON.stringify({candidateId})}),
   generatePaneTitle: (paneId: string) =>
@@ -3411,6 +3417,9 @@ export const api = {
   /** Scrolls what waits for the operator on that tab (a reCAPTCHA, a code, an empty required field, Submit) into view. */
   revealBrowserNeed: (paneId: string, pageId: string) =>
     request<{ revealed: string | null }>(`/api/panes/${encodeURIComponent(paneId)}/browser/pages/${encodeURIComponent(pageId)}/reveal`, { method: "POST" }),
+  pickBrowserElement: (paneId: string, point: { x: number; y: number }) =>
+    request<{ none: true } | { selector: string; html: string; htmlChars: number; text: string; prompt: string }>(`/api/panes/${encodeURIComponent(paneId)}/browser/pick`, {
+      method: "POST", body: JSON.stringify(point) }),
   closeBrowserPage: (paneId: string, pageId: string) =>
     request<BrowserPageListPayload>(`/api/panes/${encodeURIComponent(paneId)}/browser/pages/${encodeURIComponent(pageId)}/close`, {
       method: "POST"
@@ -4442,6 +4451,18 @@ export const api = {
     request<SecurityRunView & { kickoffSent: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/run/${action}`, { method: "POST", body: "{}" }),
   checkSecurityCopilotNow: (paneId: string) =>
     request<{ owners: number; newFindings: number; kicked: number }>(`/api/panes/${encodeURIComponent(paneId)}/security-copilot/watch`, { method: "POST", body: "{}" }),
+  // Engineer Copilot lead pane (apps/api/src/engineer-copilot/routes.ts): one read of settings, projects and events, then settings, cancel/release, answers and memory.
+  engineerCopilotState: (paneId: string) =>
+    request<{ metadata: EngineerCopilotPaneMetadata; projects: EngineerProject[]; events: EngineerEvent[] }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/state`, { cache: "no-store" }),
+  updateEngineerCopilotSettings: (paneId: string, settings: EngineerCopilotPaneSettings) =>
+    request<{ metadata: EngineerCopilotPaneMetadata }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/settings`, { method: "PUT", body: JSON.stringify(settings) }),
+  setEngineerProjectStatus: (paneId: string, projectId: string, status: "READY" | "QUEUED" | "CANCELLED", reason: string) =>
+    request<{ project: EngineerProject }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/projects/${encodeURIComponent(projectId)}/status`, { method: "POST", body: JSON.stringify({ status, reason }) }),
+  answerEngineerQuestion: (paneId: string, questionId: string, answer: string) =>
+    request<unknown>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/questions/${encodeURIComponent(questionId)}/answer`, { method: "POST", body: JSON.stringify({ answer }) }),
+  engineerCopilotMemory: (paneId: string) => request<{ memories: EngineerMemory[] }>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/memory`, { cache: "no-store" }),
+  deleteEngineerCopilotMemory: (paneId: string, memoryId: string) =>
+    request<unknown>(`/api/panes/${encodeURIComponent(paneId)}/engineer-copilot/memory/${encodeURIComponent(memoryId)}`, { method: "DELETE" }),
   // Monitoring Copilot pane: everything the pane shows in one read, the collector's targets, settings, briefs, answers, memory, the run and "Check now".
   monitoringCopilotState: (paneId: string) => request<MonitoringCopilotState>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/state`, { cache: "no-store" }),
   monitoringCopilotTargets: (paneId: string) => request<{ targets: MonitoringTargetView[] }>(`/api/panes/${encodeURIComponent(paneId)}/monitoring-copilot/targets`, { cache: "no-store" }),

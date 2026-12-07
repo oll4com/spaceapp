@@ -164,6 +164,20 @@ describe("inbox service", () => {
     expect((await ask("notification:own"))?.goToPane).toMatchObject({ roomId: "room:r1", paneId: "pane:p1" });
   });
 
+  it("operator nous_msg:9e8947ef: a card's files are its ask's files, and files added to the open card ask again", async () => {
+    const { service, put, threads, repository } = setup();
+    const cv = { artifactId: "artifact:6jFUdN6Whaxw", name: "CV-v9.pdf", folder: "CV", mime: "application/pdf" };
+    const log = { artifactId: "artifact:2fHYRm6kRBCf", name: "CV-v9-changelog.md", folder: "CV", mime: "text/markdown" };
+    const ask = { question: "Εγκρίνεις το βιογραφικό v9;", options: ["Ναι", "Θέλω αλλαγές"], answer: { kind: "NOUS" } };
+    put(notification("cv", { source: "NOUS", kind: "NEEDS_HANDS", payload: { ask, files: [] } }));
+    await service.syncNotification(OWNER, "notification:cv");
+    put(notification("cv", { source: "NOUS", kind: "NEEDS_HANDS", payload: { ask, files: [cv, log] } }));
+    await service.syncNotification(OWNER, "notification:cv");
+    await service.syncNotification(OWNER, "notification:cv");
+    const events = await repository.events(OWNER, (await threads())[0]!.id);
+    expect(events.map((item) => [item.type, item.ask?.files])).toEqual([["ASK", undefined], ["ASK", ["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf"]]]);
+  });
+
   it("asks again when an ask turns to or from the operator, and a card on a closed pane is nobody's", async () => {
     const { service, put, open, threads, repository } = setup();
     put(notification("q"));
@@ -341,5 +355,32 @@ describe("inboxPlainLine (operator 16/11 12:05, plan clipboard:LkwKdOOh2mXK step
     expect(inboxPlainLine("• Open http://127.0.0.1:4940/x (port 4940)")).toBe("Open http://127.0.0.1:4940/x (port 4940)");
     expect(inboxPlainLine(inboxPlainLine(review))).toBe(line);
     expect(inboxThreadState([ask("a", false, { title: "T", body: review })], "T").now).toBe(line);
+  });
+});
+
+describe("needs-you rebuild and the audit of 7/12", () => {
+  it("rebuild re-asks an open card that today's code builds differently, at its own time, and only once", async () => {
+    const { service, put, repository, threads } = setup();
+    const askOf = (options: string[], recommended: string) => ({ ask: { question: "Issue the return documents?", options, recommended, answer: { kind: "PANE" } } });
+    put(notification("flag", { payload: askOf(["Yes", "Ignore it"], "Yes") }));
+    await service.syncNotification(OWNER, "notification:flag");
+    put(notification("flag", { payload: askOf(["Yes", "No", "Ignore it"], "No") }));
+    await service.syncNotification(OWNER, "notification:flag");
+    const asks = async () => (await repository.events(OWNER, (await threads())[0]!.id)).filter((row) => row.type === "ASK");
+    expect(await asks()).toHaveLength(1);
+    expect((await service.rebuild(OWNER)).rebuilt).toBe(1);
+    const after = await asks();
+    expect(after.map((row) => [row.at, row.ask?.options, row.ask?.recommended])).toEqual([[at(1), ["Yes", "Ignore it"], "Yes"], [at(1), ["Yes", "No", "Ignore it"], "No"]]);
+    expect((await service.rebuild(OWNER)).rebuilt).toBe(0);
+  });
+
+  it("a deadline under 12 h makes the Thread URGENT; a heading line is never its one line", async () => {
+    const { inboxDeadlinePriority } = await import("@space/contracts");
+    const now = Date.parse("2026-12-07T03:30:00Z");
+    const soon = ask("a", true, { ask: { open: true, forOperator: true, kind: "HANDS", options: [], deadline: "2026-12-07T13:48:00Z" } });
+    const later = ask("a", true, { ask: { open: true, forOperator: true, kind: "HANDS", options: [], deadline: "2026-12-09T13:48:00Z" } });
+    expect(inboxDeadlinePriority("ATTENTION", [soon], now)).toBe("URGENT");
+    expect(inboxDeadlinePriority("ATTENTION", [later], now)).toBe("ATTENTION");
+    expect(inboxThreadState([ask("a", true, { title: "Upload the ID", body: "Upload the ID\n\nChecked first:\n• Thread: x" })], "Upload the ID").now).toBe("Thread: x");
   });
 });

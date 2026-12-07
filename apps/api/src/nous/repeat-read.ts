@@ -1,14 +1,22 @@
 import type { NousToolOutcome } from "./tool-deps.js";
 
 /** Tools that only read (their descriptions say so); an act repeated keeps its own answer. */
-const READS = /^space_(?:queue_status|mail_read|git|pane_board|pane_reports|plan_read|files_list|files_read|appointments|read_pane|token_state|notifications|world|db_query|copilot_items|room_status|plans|goals|tasks)$/;
+const READS = /^space_(?:queue_status|mail_read|mail_campaigns|git|pane_board|pane_reports|plan_read|files_list|files_read|appointments|read_pane|token_state|notifications|world|db_query|copilot_items|room_status|plans|goals|tasks)$/;
+/** Queue.md 3/12 REVIEW (space_programs read again in its turn word for word): the read actions of tools that also write. */
+const readAction = (name: string, args: Record<string, unknown> | undefined) =>
+  READS.test(name) || (name === "space_programs" && (args?.action === "list" || args?.action === "read")) || (name === "space_release" && args?.op === "status");
+/** Queue.md 3/12 REVIEW (turn a5b8827d: the same mail thread read as {threadId, account} after {account, threadId}, sent again in full): a call's key ignores argument order. */
+export const callKey = (name: string, args: Record<string, unknown>) =>
+  `${name} ${JSON.stringify(args, (_key, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : value)}`;
 const UNCHANGED_READ = "Unchanged: the same answer as your same call earlier in this turn (nothing moved since). Act on it, or go on with other work, instead of reading it again.";
 
 /**
  * Plan clipboard:ctLH0WLP19Wf B3 (30/11 stable: 50 reads in a turn answered word for word as the same call earlier in that turn, 255k
  * characters sent again): such a repeat gets one short line (the first answer stays in `calls`, so a third repeat still matches).
  */
-export function sameReadAnswer(calls: readonly { key: string; outcome: NousToolOutcome }[] | undefined, name: string, key: string, outcome: NousToolOutcome): NousToolOutcome {
-  return outcome.ok && READS.test(name) && outcome.result.length > UNCHANGED_READ.length && calls?.some((call) => call.key === key && call.outcome.result === outcome.result)
+export function sameReadAnswer(calls: readonly { key: string; outcome: NousToolOutcome }[] | undefined, name: string, key: string, outcome: NousToolOutcome,
+  args?: Record<string, unknown>): NousToolOutcome {
+  return outcome.ok && readAction(name, args) && outcome.result.length > UNCHANGED_READ.length && calls?.some((call) => call.key === key && call.outcome.result === outcome.result)
     ? { ...outcome, display: `${outcome.display} (unchanged)`, result: UNCHANGED_READ } : outcome;
 }

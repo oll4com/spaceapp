@@ -8,7 +8,7 @@ import { noteServerModules } from "../src/features/pane-visibility/server-module
 // ARCH-003 part B: an existing pane of a module the server has off shows why, instead of its body calling unregistered routes.
 const MODULE_MODES = {
   JOB_APPLY: "job-copilot", MAIL_COPILOT: "mail-copilot", MARKETING_COPILOT: "marketing-copilot", FREELANCE_COPILOT: "freelance-copilot",
-  DESIGN: "design", APP_STUDIO: "app-studio", VIDEO: "video", SECURITY_COPILOT: "security-copilot", MONITORING_COPILOT: "monitoring-copilot"
+  DESIGN: "design", APP_STUDIO: "app-studio", VIDEO: "video", SECURITY_COPILOT: "security-copilot", MONITORING_COPILOT: "monitoring-copilot", ENGINEER_COPILOT: "engineer-copilot"
 } as const;
 const ALL = [...Object.values(MODULE_MODES), "games"];
 const paneCard = readFileSync(resolve(__dirname, "../src/features/pane-card/PaneCard.tsx"), "utf8");

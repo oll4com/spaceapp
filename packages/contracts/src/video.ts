@@ -52,7 +52,7 @@ export const VIDEO_CAPTION_STYLES = ["none", "karaoke", "bold-center", "lower-th
 export const videoCaptionStyleSchema = z.enum(VIDEO_CAPTION_STYLES);
 export type VideoCaptionStyle = z.infer<typeof videoCaptionStyleSchema>;
 /** Narration engines: Kokoro (Apache, fast, 8 languages) and Chatterbox (MIT, 23 languages incl. Greek, voice cloning), both local;
- * Murf (cloud Gen2 voices, 17 languages incl. Greek el-GR-stavros, paid from the Murf API credits; key in secrets/space-murf.key);
+ * Murf (cloud Gen3 voices, 17 languages incl. Greek el-GR-stavros, paid from the Murf API credits; key in secrets/space-murf.key);
  * the startup voice grants (2026-11-08): Cartesia Sonic 3, Fish Audio S1 and LiveKit Inference (Sonic 3 through LiveKit), all cloud. */
 export const VIDEO_TTS_ENGINES = ["kokoro", "chatterbox", "murf", "cartesia", "fish", "livekit"] as const;
 export const videoTtsEngineSchema = z.enum(VIDEO_TTS_ENGINES);

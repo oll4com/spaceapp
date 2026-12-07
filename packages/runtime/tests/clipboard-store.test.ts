@@ -178,6 +178,8 @@ describe("clipboard store", () => {
     store.updateClipboardItemProgress("user:one", parked.id, { progressPercentage: 40, steps: [step(1, "PENDING")] });
     store.updateClipboardItemProgress("user:one", parked.id, { parked: { reason: "Waits on the operator", since: "2026-11-22T00:00:00.000Z", conditions: [{ who: "OPERATOR", what: "Approve" }] } as never });
     expect(store.setClipboardItemCompleted("user:one", parked.id, true).steps?.[0]?.status).toBe("PENDING");
+    const updatedParked = store.updateClipboardItemProgress("user:one", parked.id, { executionStatus: "COMPLETED", progressPercentage: 100 });
+    expect(updatedParked.progressPercentage).toBe(0);
   });
 
   it("marks plans completed, hides them by request, and keeps the flag on re-save", () => {

@@ -39,7 +39,7 @@ export const operatorForce = (request: FastifyRequest) => (request.query as { fo
   && Boolean(request.user) && !request.user?.brokerScope && !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
 
 // Copilot, Design, App Studio, Video, Security and Monitoring Copilot panes own a CLI agent session (Job, Marketing and Freelance Copilot also a managed browser session).
-const CLI_PANE_MODES: ReadonlyArray<Pane["mode"]> = ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"];
+const CLI_PANE_MODES: ReadonlyArray<Pane["mode"]> = ["TERMINAL", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"];
 
 export function isCliPane(pane: Pick<Pane, "mode">): boolean {
   return CLI_PANE_MODES.includes(pane.mode);
@@ -47,7 +47,7 @@ export function isCliPane(pane: Pick<Pane, "mode">): boolean {
 
 export function assertCliPaneCompatible(pane: Pane) {
   if (!isCliPane(pane)) {
-    throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT or MONITORING_COPILOT panes.`);
+    throw new SpaceConflictError(`Pane ${pane.id} is ${pane.mode}; CLI sessions require TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT, MONITORING_COPILOT or ENGINEER_COPILOT panes.`);
   }
   if (pane.isClosed) {
     throw new PaneClosedConflictError(`Pane ${pane.id} is closed.`);

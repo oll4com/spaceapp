@@ -94,6 +94,14 @@ export function registerSourceControlRoutes(app: FastifyInstance, options: Sourc
     const query = z.object({ bindingId: z.string().min(1).max(160), branch: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/) }).parse(request.query);
     return { pullRequest: await service.pullRequest(await authorizedBinding(request, query.bindingId), query.bindingId, query.branch) };
   }));
+  app.get("/api/source-control/pull-request-commits", rateLimitOptions, handler(async request => {
+    const { bindingId } = z.object({ bindingId: z.string().min(1).max(160) }).parse(request.query);
+    return { commits: await service.pullRequestCommits(await authorizedBinding(request, bindingId), bindingId) };
+  }));
+  app.get("/api/source-control/issues", rateLimitOptions, handler(async request => {
+    const { bindingId } = z.object({ bindingId: z.string().min(1).max(160) }).parse(request.query);
+    return { issues: await service.issues(await authorizedBinding(request, bindingId), bindingId) };
+  }));
   app.get("/api/source-control/publish-pending", rateLimitOptions, handler(async request => {
     const query = z.object({ projectPath: z.string().min(1).max(4096) }).strict().parse(request.query);
     const ownerId = await owner(request); const root = await authorizeRoot(request, query.projectPath);

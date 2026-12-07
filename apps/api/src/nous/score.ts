@@ -159,8 +159,10 @@ const endedInHostShutdown = (endedAt: string) => { const at = Date.parse(endedAt
  * 66ac312a (16/11 13:58) and ccf452a2 (17/11 03:14) repeat 1a3e96a0 and 89efda83 while that work was still open; 74a2b433 (18/11 15:22) is an
  * order (move the Braintrust authenticator to the Vault), and its stale code card is charged once as 4fa67673. Only these stored rows; the hold in tools.ts covers new ones.
  * 22/11 corrections ×37 (second read): db5f61ca (17/11 03:37, «Reset password … μόνο το εμαιλ») is the third ask in 90 min for 89efda83's reset, while Dana built it.
+ * 7/12 dcae3678 (08:03, «Πόσο κοστίζει αυτό που ζήτησες;; δεν με ρώτησες…») asks about the Civo IP mail the operator ordered (6/12 bc27e7ad) and approved (3e3b0e2d).
  */
-const NOT_CORRECTIONS = new Set(["nous_msg:66ac312a9c12453db20081ad", "nous_msg:ccf452a2bf474536b8d4e685", "nous_msg:74a2b4338ca74e0e92394df9", "nous_msg:db5f61cafe3847b1ad5f59f6"]);
+const NOT_CORRECTIONS = new Set(["nous_msg:66ac312a9c12453db20081ad", "nous_msg:ccf452a2bf474536b8d4e685", "nous_msg:74a2b4338ca74e0e92394df9", "nous_msg:db5f61cafe3847b1ad5f59f6",
+  "nous_msg:dcae367836ab4d32897b4da2"]);
 /** 29/11 17:07Z: e32de309 was the inline "Not now" button, which sent DECLINE; the operator wrote «για αύριο… σε Needs you» that minute. The button says Decline since. */
 const NOT_DECLINES = new Set(["nous_decision:e32de309ebb34f88851de5e3"]);
 
@@ -248,9 +250,12 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
   // 12/11 04:54 (Plesk 2e8ad90b + e02eaed6, open together, both answered no: one wrong prediction charged twice): a miss on a twin of an ask
   // already charged one (open at the same time, 60% of the smaller title's subject words, as R12-1's twin gate: numbers aside) is not charged again.
   const subjectWords = (title: string) => new Set([...titleWords(title)].filter((word) => !/^\d+$/.test(word)));
-  const missed: Array<{ createdAt: string; answeredAt: string; words: Set<string> }> = [];
+  const missed: Array<{ createdAt: string; answeredAt: string; words: Set<string>; chose: string | null }> = [];
+  // 4/12 (Hackathon SF flight e8fe80ef + hotel dc9eab9f, both «Β) Περίμενε την έγκριση της συμμετοχής»): the same offered option chosen on both is one misjudgment.
+  const choseOption = (decision: NousDecision) => decision.status === "ANSWERED" && decision.options.some((option) => option.trim() === decision.answer?.trim()) ? decision.answer!.trim() : null;
   const twinMiss = (decision: NousDecision, words: Set<string>) => missed.some((earlier) => {
     if (!(earlier.createdAt < decision.answeredAt! && decision.createdAt < earlier.answeredAt)) return false;
+    if (earlier.chose && earlier.chose === choseOption(decision)) return true;
     const min = Math.min(earlier.words.size, words.size);
     if (min < 2) return false;
     let shared = 0;
@@ -274,7 +279,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
         if (!twinMiss(decision, words)) {
           // 22/11 (16/11 miss untraceable a week later): name the decision, as corrections and lessons are named, so the miss can be read.
           answered.predictionMisses += prediction.total - prediction.matched; answered.records = [...answered.records ?? [], `prediction miss ${decision.id}: ${decision.answer ?? decision.status}`]; seen(answered, "predictionMisses", at);
-          missed.push({ createdAt: decision.createdAt, answeredAt: at, words });
+          missed.push({ createdAt: decision.createdAt, answeredAt: at, words, chose: choseOption(decision) });
         }
       }
       if ((decision.status === "DECLINED" && !ruleMisfire) || decision.outcome?.startsWith("Failed") || prediction.total > prediction.matched) chargedDecisions.add(decision.id);

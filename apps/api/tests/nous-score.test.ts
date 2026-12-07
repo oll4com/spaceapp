@@ -431,7 +431,7 @@ describe("nousScore", () => {
       space_read_pane: ['No open pane named "Andy" in Bruno.', 'No room named "gone". Rooms: Alex.'],
       space_execute: ['FAILED status: Watch ID is required.', 'FAILED status: Watch not found.', 'FAILED configure pane:old: The CLI session changed during the model switch.', 'FAILED configure pane:old: Pane has no active session.'],
       space_files_read: ['No Agent Files or Media artifact artifact:gone in your rooms.', 'file.txt is 46 MB; files up to 8 MB are read.', 'Only files under /var/lib/spaceapp-user/agent-workspace can be read.'],
-      space_copilot_answer: ['"old question" is neither the id nor the words of an open MAIL question. Open now: none. An…', 'The question was not found.'],
+      space_copilot_answer: ['"old question" is neither the id nor the words of an open MAIL question. Open now: none. An…', 'The question was not found.', 'Question engproj:4zQ8JNqvghIg was not found.', '"other" is neither the id nor the words of an open ENGINEER question. Open now: none. An…'],
       space_answer_pane: ['Bob is not waiting for an answer (state IDLE). It is at an empty prompt.', 'Dana is not waiting for an answer (state EXITED). Read the pane again.', 'The pane\'s question changed since it was inspected; inspect it again before answering.'],
       space_send_to_pane: ['Not sent: Andy: The CLI has not opened its input yet; no input was sent.', 'Not sent: Bob: The CLI kept the text as an unsent draft after Enter; it was not submitted.'],
       space_programs: ['No program aws-activate. Ids with its words: other.', 'braintrust-startups: reapply.when: Not a date', 'Only Nous changes the programs registry'],
@@ -495,6 +495,7 @@ describe("nousScore", () => {
       ["space_codex_reset_redeem", "ntheogr@gmail.com is back by itself Sat 14 Nov, 02:16 Asia/Bangkok, within 6 hours: a credit now would be wasted. Nothing spent.", true],
       ["space_mail_read", "info@example.invalid: info@example.invalid: Gmail no longer has that message or thread. Connected Gmail accounts: info@example.invalid. Next: find it with space_mail_search.", true],
       ["space_mail_search", "crew@spaceapp.dev is not a mail account of this pane.", true],
+      ["space_mail_modify", "Not moved out of the inbox: the operator brought mail from example.invalid shaped \"vzdump backup status (pve): backup failed\" back 2 times (UNARCHIVE 2026-12-03, UNARCHIVE 2026-12-03). Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.", true],
       // 14/11 slice 11: answers that name the next call (another pane, a key, a pane kind, a field) or a state Space holds today.
       ["space_set_pane_model", receipt("This Claude Code version cannot change the model for one pane only."), true],
       ["space_set_pane_model", receipt('\\"gemini-4-argon\\" is no Claude model: Claude offers claude:sonnet (low/medium/high/xhigh/max).'), true],
@@ -584,9 +585,11 @@ describe("nousScore", () => {
       'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode requested a tool outside Nous.', 'Claude sent no reply within 5 minutes of the start: the route was unavailable.',
       'Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server. (earlier: Claude Opus 5.5 · Claude: Claude sent no reply within 5 minutes of the start: the route was unavailable.)',
       // 29/11 18:14Z: the CLI VPN broker's netns entry failed on the turn's first route.
-      'Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): …'];
+      'Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): …',
+      // 4/12 09:03Z: the last route's turn script failed to start.
+      'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode could not start an isolated Nous turn. (earlier: GPT-6.1 Sol · Codex: exceeded retry limit, last status: 429 Too Many Requests)'];
     const charged = ['401 invalid_api_key (earlier: Codex: 429 Too Many Requests)', 'An unexpected bug (earlier: no available tokens)',
-      'Claude Opus 5.5 · Claude: No answer within 20 minutes.'];
+      'Claude Opus 5.5 · Claude: No answer within 20 minutes.', 'Claude Sonnet 5.5 · Claude via OpenCode: OpenCode could not start an isolated Nous turn. Invalid Nous prompt.'];
     const facts = [...held, ...charged].map((error, i) => nousTurnFactsSchema.parse({ turnId: `turn:${i}`, ownerUserId: owner, reason: 'OPERATOR', status: 'FAILED', startedAt: at(HOUR), endedAt: at(HOUR), planPoints: 0, tools: {}, outcomes: [], error }));
     facts.push({ ...facts[0]!, turnId: 'timeout', status: 'TIMEOUT', error: 'Timed out after 20 minutes. (earlier: quota exhausted)' });
     expect(nousScoreErrors({ now: NOW, timeZone: 'UTC', facts, decisions: [], lessons: [] })).toMatchObject([{ chatErrors: charged.length + 1 }]);
@@ -719,11 +722,11 @@ describe("nousScore", () => {
     expect(tile).toMatchObject({ points: -16, detail: expect.stringMatching(/^Today −10: 5 messages .* · earlier days −6, past: they leave as the window moves$/) });
   });
 
-  it("leaves the time a request waited on the operator alone (their phone test) out of its Done time", () => {
+  it("leaves the time a request waited on the operator alone (their answer) out of its Done time", () => {
     const message = { id: "m1", at: at(11 * HOUR), answeredAt: at(11 * HOUR - 60_000), doneAt: at(HOUR) };
     const tile = (waitedMs?: number) => nousScore(input({ messages: [{ ...message, waitedMs }] })).tiles.find((entry) => entry.key === "response")!;
     expect(tile().points).toBe(-2);
-    // 10 h to Done, 6 h of it on the operator's test: 4 h of Nous's own, under 6 h.
+    // 10 h to Done, 6 h of it on the operator's answer: 4 h of Nous's own, under 6 h.
     expect(tile(6 * HOUR)).toMatchObject({ points: 0, detail: expect.stringMatching(/Done 1, median 4 h, 0 over 6 h \(6 h waiting on the operator left out\)$/) });
   });
 

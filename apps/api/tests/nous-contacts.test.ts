@@ -323,6 +323,8 @@ describe("Nous contacts sync and views", () => {
     const company = await tool({ company: "Anthropic" }, ctx);
     expect(company.result).toContain("John Robison <johnr@anthropic.com>");
     expect(company.result).toMatch(/Automatic \(«Αυτόματα»\):\n- Anthropic <no-reply-abc123@mail\.anthropic\.com>/);
+    expect((await tool({ company: "registry:anthropic" }, ctx)).result).toContain("John Robison <johnr@anthropic.com>");
+    expect(await tool({ company: "registry:nowhere" }, ctx)).toMatchObject({ ok: true, display: "No such company" });
     const mail = await tool({ address: "JohnR@anthropic.com" }, ctx);
     expect(mail.ok).toBe(true);
     expect(mail.result.split("\n").slice(1).map((line) => line.slice(2, 19))).toEqual(["2026-12-03 05:47Z", "2026-12-03 04:55Z", "2026-12-02 19:36Z"]);

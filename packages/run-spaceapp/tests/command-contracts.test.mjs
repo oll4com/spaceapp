@@ -159,9 +159,12 @@ test("help and version aliases expose the complete stable command surface", asyn
       assert.match(stdout.value(), new RegExp(command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     }
     assert.match(stdout.value(), /Usage: npx --yes run-spaceapp@latest <command>/);
+    assert.match(stdout.value(), /--version, -v\s+Print the launcher version and exit/);
     assert.match(stdout.value(), /\[--access isolated\|host-root\]/);
     assert.match(stdout.value(), /\[--with-companions\]/);
     assert.match(stdout.value(), /spaceapp <command>\s+Optional global launcher/);
+    // Autohand was removed by operator order 2026-12-05.
+    assert.doesNotMatch(stdout.value(), /autohand/i);
   }
 
   for (const alias of ["--version", "-v"]) {
@@ -286,9 +289,10 @@ test("workspace and credential list contracts persist only the requested local s
     ...options,
     stdout: credentials.stream
   }), 0);
-  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "autohand", "cursor", "copilot"]) {
+  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "cursor", "copilot"]) {
     assert.match(credentials.value(), new RegExp(`"${provider}"`));
   }
+  assert.doesNotMatch(credentials.value(), /autohand/i);
 });
 
 test("update and rollback persist version state only after both Docker operations succeed", async () => {
@@ -362,6 +366,53 @@ test("doctor is read-only for installation configuration and generated runtime f
     assert.equal(await readFile(target, "utf8"), before.get(path).content);
     assert.equal((await stat(target)).ino, before.get(path).inode);
   }
+});
+
+test("install names the invalid profile or access value instead of printing usage", async () => {
+  const { options } = await installation();
+  await assert.rejects(
+    () => run(["install", "--profile", "huge"], options),
+    /Unknown profile "huge"\. Use one of: auto, small, medium, large, light, standard\./
+  );
+  await assert.rejects(
+    () => run(["install", "--access", "root"], options),
+    /Unknown access mode "root"\. Use isolated or host-root\./
+  );
+  await assert.rejects(
+    () => run(["install", "--profile=medium", "--access=root"], options),
+    /Unknown access mode "root"\. Use isolated or host-root\./
+  );
+  // An unknown flag still gets the usage error, not a value message.
+  await assert.rejects(
+    () => run(["install", "--unknown"], options),
+    /Usage: npx --yes run-spaceapp@latest install/
+  );
+});
+
+test("commands that need config.json explain how to install when it is missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-command-contract-empty-"));
+  const stdout = capture();
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdin: ttyStdin("DELETE"),
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    inspectResources: async () => ({ cpuCount: 4, totalMemoryBytes: 8 * 1024 ** 3, freeDiskBytes: 15 * 1024 ** 3 }),
+    prepareDockerPath: async () => null,
+    request: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    sleep: async () => {},
+    execute: async () => 0
+  };
+  for (const [command, ...rest] of [["up"], ["status"], ["open"], ["workspace", "list"]]) {
+    await assert.rejects(
+      () => run([command, ...rest], options),
+      /SpaceApp is not installed at .+\. Run "npx --yes run-spaceapp@latest install" first\./
+    );
+  }
+  // Purge still works without config.json.
+  assert.equal(await run(["uninstall", "--purge-data"], options), 0);
 });
 
 test("invalid and cancelled command paths fail closed with actionable usage", async () => {

@@ -172,7 +172,6 @@ const demoProviderNames: Readonly<Record<string, string>> = {
   "cli:claude": "Claude Code",
   "cli:gemini": "Google Gemini",
   "cli:opencode": "OpenCode",
-  "cli:autohand": "OpenRouter",
   "cli:qwen": "Alibaba Coding Plan International",
   "cli:kimi": "Moonshot AI",
   "cli:grok": "xAI",
@@ -189,17 +188,11 @@ const demoProviderNames: Readonly<Record<string, string>> = {
 function initialSetupConnectionResults(): Map<string, DemoSetupConnectionResult> {
   return new Map(CLI_RUNTIME_PRESENTATIONS.map(({ id }, index) => [
     id,
-    id === "cli:autohand"
-      ? {
-          functionalState: "NEEDS_SETUP",
-          liveVerificationState: "NOT_CHECKED",
-          reasonCode: "CREDENTIAL_REQUIRED"
-        }
-      : {
-          functionalState: "FUNCTIONAL",
-          liveVerificationState: index < 4 ? "VERIFIED" : "NOT_CHECKED",
-          reasonCode: index < 4 ? null : "NOT_VERIFIED"
-        }
+    {
+      functionalState: "FUNCTIONAL",
+      liveVerificationState: index < 4 ? "VERIFIED" : "NOT_CHECKED",
+      reasonCode: index < 4 ? null : "NOT_VERIFIED"
+    }
   ]));
 }
 
@@ -930,7 +923,6 @@ export class DemoStore {
       }
       case "verifyAllSetupConnections":
         for (const connectionId of this.setupConnectionResults.keys()) {
-          if (connectionId === "cli:autohand") continue;
           this.setupConnectionResults.set(connectionId, {
             functionalState: "FUNCTIONAL",
             liveVerificationState: "VERIFIED",
@@ -1007,7 +999,7 @@ export class DemoStore {
       case "providers": return Promise.resolve(paginated(structuredClone(this.fixture.providers)));
       case "taskTitleSettings": return structuredClone(this.taskTitlePolicy);
       case "updateTaskTitleSettings": this.taskTitlePolicy=taskTitleSettingsSchema.parse(args[0]);return structuredClone(this.taskTitlePolicy);
-      case "taskTitleAvailability": return {candidates:[]};
+      case "taskTitleAvailability": return {candidates:[],localModelAvailable:false};
       case "bindHarnessTitleSession":return structuredClone(this.fixture.panes.find(pane=>pane.id===String(args[0]))!);
       case "setPaneTitlePreference": {
         const pane=this.fixture.panes.find(pane=>pane.id===String(args[0]))!;
@@ -2470,13 +2462,6 @@ export class DemoStore {
   }
 
   private checkedSetupConnectionResult(connectionId: string): DemoSetupConnectionResult {
-    if (connectionId === "cli:autohand") {
-      return {
-        functionalState: "NEEDS_SETUP",
-        liveVerificationState: "NOT_CHECKED",
-        reasonCode: "CREDENTIAL_REQUIRED"
-      };
-    }
     if (["cli:codex", "cli:claude", "cli:gemini", "cli:opencode"].includes(connectionId)) {
       return {
         functionalState: "FUNCTIONAL",

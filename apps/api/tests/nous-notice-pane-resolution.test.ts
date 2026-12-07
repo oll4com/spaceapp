@@ -10,7 +10,7 @@ const emma = { id: "pane:emma00001", roomId: bruno.id, paneName: "Emma", title: 
 const other = { ...emma, id: "pane:emma00002", roomId: dino.id } as Pane;
 const plan = { id: "clipboard:plan00001", paneId: emma.id, roomId: dino.id, executionStatus: "IN_PROGRESS", title: "Browser test" } as ClipboardItem;
 const card = { id: "notification:card00001", paneId: emma.id, roomId: dino.id } as SpaceNotification;
-const args = { pane: "Emma", title: "Browser test", items: [{ text: "Check Teleport from your handset" }], checked: ["Pane report: phone test remains"] };
+const args = { pane: "Emma", title: "Browser test", items: [{ text: "Approve the Teleport sign-in from your handset" }], checked: ["Pane report: phone test remains"] };
 
 function setup(panes = [emma, other], overrides: Partial<NousToolDeps> = {}) {
   const notify = vi.fn(async () => ({ ok: true, display: "Card raised", result: "Card raised" }));
@@ -81,7 +81,7 @@ describe("Daily Nous errors 30/11: notification pane context", () => {
 
   it("resolves the focus alias from its pane-bound card", async () => {
     const { tools, notify } = setup(undefined, { notifications: { get: async () => card } } as never);
-    expect(await tools.execute("space_focus_pane", { pane: "Emma", ref: card.id, reason: "Check Teleport from your handset", checked: args.checked }, ctx)).toMatchObject({ ok: true });
+    expect(await tools.execute("space_focus_pane", { pane: "Emma", ref: card.id, reason: "Approve the Teleport sign-in from your handset", checked: args.checked }, ctx)).toMatchObject({ ok: true });
     expect(notify).toHaveBeenCalledWith(owner, bruno, emma, expect.anything());
   });
 

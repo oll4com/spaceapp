@@ -6,6 +6,7 @@ import { formatUserTime } from "../date-time-settings/date-time-settings.js";
 import { DockButton, DockIconButton, DockState } from "../dock-kit/DockKit.js";
 import { AgentFileMentionContext } from "../terminal-pane/AgentFileLinks.js";
 import { FileSymlink, X } from "../ui-theme/app-icons.js";
+import { keepSame } from "./keep-same.js";
 
 /**
  * Shared (operator request 31/10 00:31 BKK, plan clipboard:RQSrp1EczBbV): the Agent Files Nous shared with the operator for a while,
@@ -18,7 +19,7 @@ export function useSharedFiles(active: boolean) {
   const [files, setFiles] = useState<NousSharedFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
-    try { setFiles(await api.nousSharedFiles()); setError(null); } catch (failure) { setError(messageOf(failure, "The shared files could not be loaded.")); }
+    try { setFiles(keepSame<NousSharedFile[] | null>(await api.nousSharedFiles())); setError(null); } catch (failure) { setError(messageOf(failure, "The shared files could not be loaded.")); }
   }, []);
   useEffect(() => {
     if (!active) return;

@@ -38,7 +38,6 @@ export function createCliLoginOpener(options: {
       "cli:claude",
       "cli:gemini",
       "cli:qwen",
-      "cli:autohand",
       "cli:kimi",
       "cli:grok",
       "cli:deepseek",

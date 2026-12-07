@@ -122,8 +122,8 @@ async function main() {
   const deepSeekPool = new AccountPool({ provider: "DEEPSEEK", repository, cipher: () => cipher, refresher: apiKeyRefresher });
   const googleAiPool = new AccountPool({ provider: "GOOGLE_AI", repository, cipher: () => cipher, refresher: apiKeyRefresher });
   // The free key pools (operator 5/11 14:34 BKK) and the granted credits of Adaption Labs and AMD Token Lab (6/11), wired like OpenRouter and DeepSeek.
-  const freePools = Object.fromEntries((["nvidia", "groq", "cloudflare", "adaption", "amd", "inception", "jina", "mixedbread", "agentrouter", "freeai", "azure", "zai", "siliconflow", "ovh", "mistral", "bedrock", "vertex"] as const).map((slug) => [slug,
-    new AccountPool({ provider: keyPoolProviders[slug].provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<"groq" | "nvidia" | "cloudflare" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex", AccountPool>;
+  const freePools = Object.fromEntries((["nvidia", "groq", "cloudflare", "adaption", "amd", "inception", "jina", "mixedbread", "agentrouter", "freeai", "azure", "zai", "siliconflow", "ovh", "mistral", "bedrock", "vertex", "local"] as const).map((slug) => [slug,
+    new AccountPool({ provider: keyPoolProviders[slug].provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<"groq" | "nvidia" | "cloudflare" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex" | "local", AccountPool>;
   const freeByProvider = Object.entries(freePools).map(([slug, pool]) => ({ entry: keyPoolProviders[slug as keyof typeof freePools], pool }));
   // Their dead models (410/404), loaded before the routes serve and probed daily (model-checks.ts).
   const modelChecks = new ModelChecks(repository);

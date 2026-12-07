@@ -1,13 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { consentDailyCap, mailAttachmentInfo, healthSendable, mailAddressDomain, mailCampaignFingerprintInput, MAIL_CAMPAIGN_APPROVED_STATES, MAIL_WARMUP_DAILY, makeNeedsYouAsk,
-  renderMailTemplate, type MailCampaign, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
+  renderMailTemplate, warmupDailyCap, type MailCampaign, type MailEgressRoute, type MailCampaignPreview, type MailCampaignPreviewMail, type MailCampaignCheck, type MailCampaignCreate, type MailCampaignEventType, type MailCampaignSend, type MailCampaignUpdate, type MailContact,
   type MailSender, type NotificationRaiseInput } from "@space/contracts";
 import type { MailCampaignsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
 import { SmtpError } from "./smtp.js";
 import { buildCampaignMime, campaignOpenToken, htmlWithFooter, openPixel, readUnsubscribeToken, sitePath, textWithFooter, trackLinks, unsubscribeToken } from "./mime.js";
 import type { MailTransports } from "./transports.js";
-import { dnsblCheck, dnsCheck, linkDomains, lintCheck, mimeText, systemDns, type LabCheck, type LabDns } from "./lab.js";
+import { dnsblCheck, dnsCheck, ipListings, linkDomains, lintCheck, mimeText, systemDns, type LabCheck, type LabDns } from "./lab.js";
 
 // Campaigns (plan clipboard:IJ2ovfLg1Lbw step 5): DRAFT → TESTING → IN_REVIEW → APPROVED → SENDING ⇄ PAUSED → DONE | STOPPED.
 // A person approves the exact fingerprint (template version, sender, lists and eligible count, schedule, pacing); approving freezes the
@@ -68,7 +68,8 @@ export const FREQUENCY_CAP_MS = 72 * 3_600_000;
 /** An approval that has not started sending within this long goes back to review. */
 export const APPROVAL_FRESH_MS = 7 * 24 * 3_600_000;
 const STALE_SENDING_MS = 10 * 60_000;
-/** Receiving providers that throttle a new sender hardest (plan vxtgxdSGE586 step 8): each gets its own per-minute share of a sender's pace. */
+/** Receiving providers that throttle a new sender hardest (plan vxtgxdSGE586 step 8): each gets its own per-minute share of a sender's pace;
+ * a sender's caps.providerPerMinute overrides these. */
 export const PROVIDER_PER_MINUTE = { gmail: 6, microsoft: 4, yahoo: 3 } as const;
 /** After a transient failure (4xx, a timeout) for a recipient at one of these providers, the sender waits this long before mailing that provider again. */
 export const PROVIDER_HOLD_MS = 15 * 60_000;
@@ -84,6 +85,8 @@ const JOB_FAILED = "the sender job failed: ";
 const ROUTE_PAUSE = /^the route of \S+ failed;/;
 /** A failing route check is a login attempt: one per sender every 10 minutes stays well under a mail server's fail2ban (technical bound). */
 const ROUTE_RECHECK_MS = 10 * 60_000;
+/** How often a campaign IP route's blocklist status is looked up. */
+const ROUTE_DNSBL_MS = 60 * 60_000;
 
 /** The campaign's local weekday (1-7) and hour, and whether mail may go out now. */
 export function inSendWindow(schedule: MailCampaign["schedule"], at: Date): boolean {
@@ -194,9 +197,15 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       return (await repository.updateCampaign(owner, row.id, { status: "DRAFT" }, ["IN_REVIEW"])) ?? updated;
     });
   }
+  /** The newest check of each kind for this fingerprint: a re-run that passes supersedes an earlier FAIL (rows are append-only history). */
+  async function latestChecks(owner: string, id: string, fingerprint: string | null) {
+    const latest = new Map<string, MailCampaignCheck>();
+    for (const check of await repository.listChecks(owner, { campaignId: id })) if (check.fingerprint === fingerprint && !latest.has(check.kind)) latest.set(check.kind, check);
+    return [...latest.values()];
+  }
   async function reviewBody(owner: string, row: MailCampaign, audience: Awaited<ReturnType<MailCampaignsRepository["audience"]>>) {
     const { version, sender, lists } = await parts(owner, row);
-    const checks = (await repository.listChecks(owner, { campaignId: row.id })).filter((check) => check.fingerprint === row.fingerprint);
+    const checks = await latestChecks(owner, row.id, row.fingerprint);
     const flagged = lists.filter((list) => list.consentBasis === "B2B" || list.consentBasis === "IMPORTED");
     const skipped = Object.entries(audience.skipped).map(([reason, count]) => `${count} ${reason}`).join(", ");
     return ["Read every mail and approve in Mail Copilot → Campaigns (Go to pane).", `From: ${sender.displayName} <${sender.address}> (${sender.config.route}, warm-up stage ${sender.warmup.stage})`,
@@ -222,7 +231,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     if (!deps.unsubscribeBase && audience.recipients.length > MAILTO_ONLY_MAX) throw new SpaceConflictError(`${audience.recipients.length} recipients need the public one-click unsubscribe endpoint; without it a campaign reaches at most ${MAILTO_ONLY_MAX}.`);
     // The server's checks run for every fingerprint that goes to review, so the card always shows them.
     if (!(await repository.listChecks(owner, { campaignId: id })).some((check) => check.fingerprint === fingerprint && check.kind === "LINT")) await serverLab(owner, row);
-    const failed = (await repository.listChecks(owner, { campaignId: id })).filter((check) => check.fingerprint === fingerprint && check.status === "FAIL");
+    const failed = (await latestChecks(owner, id, fingerprint)).filter((check) => check.status === "FAIL");
     if (failed.length) throw new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`);
     const updated = (await repository.updateCampaign(owner, id, { status: "IN_REVIEW", fingerprint, approval: null }))!;
     await card(owner, updated, await reviewBody(owner, updated, audience));
@@ -230,7 +239,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     return updated;
   }
 
-  async function sendOne(owner: string, row: MailCampaign, sender: MailSender, send: MailCampaignSend, content: Awaited<ReturnType<typeof parts>>["version"], language: "el" | "en"): Promise<"SENT" | "SKIPPED" | "RETRY" | "FAILED" | "ROUTE" | "CHANGED"> {
+  async function sendOne(owner: string, row: MailCampaign, sender: MailSender, send: MailCampaignSend, content: Awaited<ReturnType<typeof parts>>["version"], language: "el" | "en", route: MailEgressRoute | null = null): Promise<"SENT" | "SKIPPED" | "RETRY" | "FAILED" | "ROUTE" | "CHANGED"> {
     const at = deps.now();
     const skip = async (reason: string) => { await repository.updateSend(owner, row.id, send.contactId, { status: "SKIPPED", skipReason: reason }, ["SENDING"]); return "SKIPPED" as const; };
     const contact = await repository.getContact(owner, send.contactId);
@@ -260,8 +269,10 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     // shortcut: List-Id/Feedback-ID name the campaign's first list even for a contact on another of its lists; look up the contact's list if Postmaster needs it per list.
     const message = { from: sender.address, fromName: sender.displayName, to: contact.address, replyTo: sender.replyTo, ...rendered, html: tracked?.html ?? rendered.html, language,
       campaignId: row.id, contactId: contact.id, senderDomain: sender.domain, listId: row.listIds[0]!, senderId: sender.id, footerAddress: sender.footerAddress, unsubscribeUrl, webVersionUrl: webLink(sender, row.id, contact.id),
-      attachments: content.attachments, openPixel: pixel };
+      attachments: content.attachments, openPixel: pixel, egressRouteId: route?.id };
     const { raw, messageId } = buildCampaignMime(message);
+    // Recorded before the send, so a lost answer (UNKNOWN) still counts against the route's day.
+    if (route) await repository.updateSend(owner, row.id, contact.id, { egressRouteId: route.id }, ["SENDING"]);
     try {
       const sent = await deps.transports!.for(owner, sender).send(raw, { from: sender.address, to: contact.address });
       await repository.updateSend(owner, row.id, contact.id, { status: "SENT", messageId: sent.messageId ?? messageId, providerId: sent.providerId, sentAt: deps.now(), attempts: send.attempts + 1, error: null }, ["SENDING"]);
@@ -276,7 +287,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
       const status = error instanceof SmtpError ? error.code : Number((error as { status?: number }).status ?? 0);
       // The route itself (sign-in, revoked grant, missing key) stops the campaign; nothing about this recipient is known.
-      if (error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage))) {
+      if (error instanceof SpaceConflictError || status === 535 || status === 401 || status === 403 || (error instanceof SmtpError && ["AUTH", "GREETING", "EHLO", "STARTTLS"].includes(error.stage))
+        // Our own host's per-account cap answers 550 at RCPT TO (stable 4/12: Exim "sending too many emails - rate overlimit" made 80 day-6 UnboxExpert contacts INVALID).
+        || /sending too many|rate ?over ?limit|ratelimit|sending (quota|limit)/i.test(message)) {
         await repository.updateSend(owner, row.id, contact.id, { status: "PENDING", error: message }, ["SENDING"]);
         return "ROUTE";
       }
@@ -301,11 +314,66 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
   /** Today's allowance for a campaign: the lowest of its pacing, the sender's caps and warm-up stage and the lists' consent caps, minus what went out in 24 h. */
   async function allowance(owner: string, row: MailCampaign, sender: MailSender, lists: Awaited<ReturnType<typeof parts>>["lists"]) {
     const since = new Date(Date.parse(deps.now()) - 86_400_000).toISOString();
-    const stageCap = MAIL_WARMUP_DAILY[Math.min(sender.warmup.stage, MAIL_WARMUP_DAILY.length - 1)]!;
-    const senderLeft = Math.min(sender.caps.perDay, sender.warmup.stage >= MAIL_WARMUP_DAILY.length ? Infinity : stageCap) - await repository.sentBySenderSince(owner, sender.id, since);
+    const senderLeft = warmupDailyCap(sender.warmup, sender.caps.perDay) - await repository.sentBySenderSince(owner, sender.id, since);
     const campaignSent = await repository.sentByCampaignSince(owner, row.id, since);
     const consent = Math.min(...lists.map((list) => consentDailyCap(list.consentBasis) ?? Infinity));
     return Math.min(senderLeft, row.pacing.perDay - campaignSent, consent - campaignSent);
+  }
+  /** Bad signals (plan vxtgxdSGE586 step 8: bounce > 2 %, complaints > 0.1 %): why the campaign must pause, or null. */
+  async function badSignal(owner: string, row: MailCampaign) {
+    const stats = await repository.campaignStats(owner, row.id);
+    const sent = stats.byStatus.SENT ?? 0;
+    // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume); otherwise at least
+    // 2 hard bounces: one alone (1/35) re-paused every resume, since the check runs before any send can dilute the rate.
+    if ((row.pacing.maxHardBounces !== undefined ? stats.bounced.hard > row.pacing.maxHardBounces : (sent >= 30 && stats.bounced.hard >= 2 && stats.bounced.hard / sent > 0.02))
+      || stats.complained >= 2 || (sent >= 1000 && stats.complained / sent > 0.001)) {
+      return `${stats.bounced.hard} hard bounces and ${stats.complained} complaints in ${sent} sent: check the list's health before resuming`;
+    }
+    return null;
+  }
+  /**
+   * The campaign IP route for an SMTP sender's next mail (plan clipboard:1XhFY2UzckV2 step 4): the ACTIVE route with the lowest share of its
+   * day used (weighted round robin). null: no pool (no ACTIVE or PAUSED route) or a Gmail sender, the mail server picks as before;
+   * "WAIT": every active route is at its cap, the mail waits like under a sender cap; "PAUSED": every route is paused.
+   */
+  async function pickRoute(owner: string, sender: MailSender, at: Date): Promise<MailEgressRoute | "WAIT" | "PAUSED" | null> {
+    if (sender.config.route !== "SMTP") return null;
+    const routes = (await repository.listEgressRoutes(owner)).filter((route) => route.status !== "RETIRED");
+    if (!routes.length) return null;
+    const since = new Date(at.getTime() - 86_400_000).toISOString();
+    let best: { route: MailEgressRoute; used: number } | null = null;
+    for (const route of routes.filter((entry) => entry.status === "ACTIVE")) {
+      const cap = warmupDailyCap(route.warmup, route.caps.perDay);
+      const { sent } = await repository.routeCounts(owner, route.id, since);
+      if (sent < cap && (!best || sent / cap < best.used)) best = { route, used: sent / cap };
+    }
+    return best?.route ?? (routes.some((route) => route.status === "ACTIVE") ? "WAIT" : "PAUSED");
+  }
+  /** A route's bad signals since its stage began (a pause restarts it, so a resumed route starts clean): why it must pause, or null. */
+  const routeListedAt = new Map<string, number>();
+  async function routeSignal(owner: string, route: MailEgressRoute, at: number) {
+    const counts = await repository.routeCounts(owner, route.id, route.warmup.since);
+    if (counts.sent >= 30 && counts.hard >= 2 && counts.hard / counts.sent > 0.02) return `${counts.hard} hard bounces in ${counts.sent} sent`;
+    if (counts.complained) return `${counts.complained} complaint${counts.complained > 1 ? "s" : ""} in ${counts.sent} sent`;
+    // shortcut: Space sees only public-host's acceptance, so 421 rate deferrals at the route's MTA never reach it; read that MTA's log if a provider throttles.
+    if (at - (routeListedAt.get(route.id) ?? -Infinity) < ROUTE_DNSBL_MS) return null;
+    routeListedAt.set(route.id, at);
+    const lists = await ipListings(dns, route.ip).catch(() => []);
+    return lists.length ? `${route.ip} is listed on ${lists.join(", ")}` : null;
+  }
+  /** Auto-pause per route (one stage down, an event and a card); its mail rotates to the others. */
+  async function checkRoutes(owner: string) {
+    const at = Date.parse(deps.now());
+    for (const route of await repository.listEgressRoutes(owner)) {
+      if (route.status !== "ACTIVE") continue;
+      const reason = await routeSignal(owner, route, at);
+      if (!reason) continue;
+      await repository.updateEgressRoute(owner, route.id, { status: "PAUSED", pauseReason: reason, warmup: { stage: Math.max(0, route.warmup.stage - 1), since: deps.now() } });
+      await deps.event(owner, "ROUTE", `Campaign route ${route.label} (${route.ip}) paused: ${reason}.`, { routeId: route.id, ip: route.ip, reason });
+      await deps.notify?.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "MAIL_COPILOT", kind: "ROUTE_PAUSED", severity: "ATTENTION",
+        title: `Campaign IP ${route.ip} paused`, body: `${reason}. Its mail goes by the other campaign routes; resume it with space_mail_egress_route_update once the cause is gone.`,
+        link: {}, dedupeKey: `mail-copilot:route-paused:${route.id}`, payload: { routeId: route.id }, telegram: null } as NotificationRaiseInput);
+    }
   }
   /** One pass of the sender job for one campaign: at most the minute's pacing. */
   async function work(owner: string, row: MailCampaign) {
@@ -318,14 +386,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     if (!inSendWindow(row.schedule, at)) return;
     const { version, sender, lists, template } = await parts(owner, row);
     if (sender.status !== "ACTIVE" || !sender.bulk) { await pause(owner, row, `sender ${sender.address} is ${sender.status}${sender.bulk ? "" : " and not for bulk"}`, true); return; }
-    // Bad signals: hard bounces over 2 % (after 30 sent) or complaints (plan vxtgxdSGE586 step 8: bounce > 2 %, complaints > 0.1 %).
-    const stats = await repository.campaignStats(owner, row.id);
-    const sent = stats.byStatus.SENT ?? 0;
-    // A set maxHardBounces replaces the 2 % rate (1/12: 3 dead addresses in 30 under a cap of 12 re-paused every resume); otherwise at least
-    // 2 hard bounces: one alone (1/35) re-paused every resume, since the check runs before any send can dilute the rate.
-    if ((row.pacing.maxHardBounces !== undefined ? stats.bounced.hard > row.pacing.maxHardBounces : (sent >= 30 && stats.bounced.hard >= 2 && stats.bounced.hard / sent > 0.02))
-      || stats.complained >= 2 || (sent >= 1000 && stats.complained / sent > 0.001)) {
-      await pause(owner, row, `${stats.bounced.hard} hard bounces and ${stats.complained} complaints in ${sent} sent: check the list's health before resuming`, true);
+    const signal = await badSignal(owner, row);
+    if (signal) {
+      await pause(owner, row, signal, true);
       await repository.updateSender(owner, sender.id, { warmup: { stage: Math.max(0, sender.warmup.stage - 1), since: at.toISOString() } });
       return;
     }
@@ -346,18 +409,21 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     // Rows a full or held provider puts back cost no send, but a pass puts back at most its minute's pace; the rest wait for the next pass.
     let putBack = Math.max(budget, 0);
     for (; budget > 0; budget--) {
+      const route = await pickRoute(owner, sender, at);
+      if (route === "WAIT") break;
+      if (route === "PAUSED") { await pause(owner, current, "every campaign IP route is paused; resume one (space_mail_egress_routes)", true); break; }
       const next = await repository.takeNextSend(owner, row.id, at.toISOString());
       if (!next) break;
       const provider = receivingProvider(next.address);
       const key = `${sender.id}|${provider}`;
       const recent = provider ? (providerMinute.get(key) ?? []).filter((time) => at.getTime() - time < 60_000) : [];
       const held = providerHold.get(key) ?? 0;
-      if (provider && (held > at.getTime() || recent.length >= PROVIDER_PER_MINUTE[provider])) {
+      if (provider && (held > at.getTime() || recent.length >= (sender.caps.providerPerMinute?.[provider] ?? PROVIDER_PER_MINUTE[provider]))) {
         await repository.updateSend(owner, row.id, next.contactId, { status: "PENDING", nextAttemptAt: new Date(Math.max(held, at.getTime() + 60_000)).toISOString() }, ["SENDING"]);
         if (putBack-- > 0) budget++;
         continue;
       }
-      const outcome = await sendOne(owner, current, sender, next, version, template.language);
+      const outcome = await sendOne(owner, current, sender, next, version, template.language, route);
       if (outcome === "SENT" || outcome === "FAILED" || outcome === "RETRY") minute.push(at.getTime());
       if (provider && outcome !== "SKIPPED" && outcome !== "CHANGED") providerMinute.set(key, [...recent, at.getTime()]);
       if (provider && outcome === "RETRY") providerHold.set(key, at.getTime() + PROVIDER_HOLD_MS);
@@ -388,6 +454,13 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       if (sendingSince - await repository.sentBySenderSince(owner, sender.id, new Date(at - 2 * 86_400_000).toISOString()) <= 0) continue;
       await repository.updateSender(owner, sender.id, { warmup: { stage: sender.warmup.stage + 1, since: new Date(at).toISOString() } });
       await deps.event(owner, "SENDER", `${sender.address} climbed to warm-up stage ${sender.warmup.stage + 1}.`, { senderId: sender.id });
+    }
+    // Campaign IP routes climb the same way: two days of sending at the stage (a bad signal paused it first, in this pass).
+    for (const route of await repository.listEgressRoutes(owner)) {
+      if (route.status !== "ACTIVE" || route.warmup.stage >= MAIL_WARMUP_DAILY.length || at - Date.parse(route.warmup.since) < 2 * 86_400_000) continue;
+      if ((await repository.routeCounts(owner, route.id, route.warmup.since)).sent - (await repository.routeCounts(owner, route.id, new Date(at - 2 * 86_400_000).toISOString())).sent <= 0) continue;
+      await repository.updateEgressRoute(owner, route.id, { warmup: { stage: route.warmup.stage + 1, since: new Date(at).toISOString() } });
+      await deps.event(owner, "ROUTE", `Campaign route ${route.label} (${route.ip}) climbed to warm-up stage ${route.warmup.stage + 1}.`, { routeId: route.id });
     }
   }
 
@@ -701,6 +774,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     async resume(owner: string, id: string, by = "the operator") {
       const row = await campaign(owner, id);
       if (row.status !== "PAUSED" || !row.approval) throw new SpaceConflictError(`"${row.name}" is ${row.status}${row.approval ? "" : " and not approved"}.`);
+      // Goal e803a663 (4/12): 14 resumes of one bounce-paused campaign each re-paused at the next pass and cost the sender a warm-up stage.
+      const signal = await badSignal(owner, row);
+      if (signal) throw new SpaceConflictError(`"${row.name}" would pause again at once (${signal}): raise its maxHardBounces (a change goes back to review) or stop it.`);
       await resumeCampaign(owner, row, by);
       return campaign(owner, id);
     },
@@ -723,6 +799,13 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     },
     /** A campaign's counts only (the Nous Marketing page; results() adds every send). */
     stats: (owner: string, id: string) => repository.campaignStats(owner, id),
+    /** A tracked campaign's reader opens and clicks (machine hits apart): stats() has none, so Nous told the operator they were not recorded (4/12 nous_msg:bb5dc060). */
+    async tracking(owner: string, id: string) {
+      const mails = await repository.trackedMessages(owner, { campaignId: id });
+      const sum = (pick: (mail: (typeof mails)[number]) => number) => mails.reduce((total, mail) => total + pick(mail), 0);
+      return { trackedMails: mails.length, openedMails: mails.filter((mail) => mail.count > 0).length, clickedMails: mails.filter((mail) => mail.clicks.length > 0).length,
+        opens: sum((mail) => mail.count), clicks: sum((mail) => mail.clicks.length), machineHits: sum((mail) => mail.scanned.length) };
+    },
     async results(owner: string, id: string) {
       const row = await campaign(owner, id);
       return { campaign: row, stats: await repository.campaignStats(owner, id), recent: await repository.listSends(owner, id, {}) }; // every send (until 1/11 the newest 50)
@@ -733,6 +816,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       if (!deps.transports) return;
       for (const owner of await repository.ownersWithCampaigns(["PAUSED"])) await resumeAfterOutage(owner);
       for (const owner of await repository.ownersWithCampaigns(["APPROVED", "SENDING"])) {
+        await checkRoutes(owner);
         for (const row of await repository.listCampaigns(owner, { status: ["APPROVED", "SENDING"] })) await work(owner, row).catch((error) => {
           if (error instanceof Error && DATABASE_UNREACHABLE.test(error.message)) throw error;
           return pause(owner, row, `${JOB_FAILED}${error instanceof Error ? error.message : String(error)}`.slice(0, 400), true);

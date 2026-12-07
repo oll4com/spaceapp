@@ -75,6 +75,8 @@ describe("mail site feed", () => {
       expect(scoped.templates.map((row: { id: string }) => row.id)).toEqual([siteTemplate.id]);
       expect(scoped.lists.map((row: { id: string }) => row.id).sort()).toEqual([list.id, siteList.id].sort());
       expect(scoped.opens.map((row: { recipient: string }) => row.recipient)).toEqual(["a@shop.gr"]);
+      // sent per list: members a campaign of that list mailed (SENT only, each contact once); a list no campaign mailed shows 0.
+      expect(scoped.lists.map((row: { sent: number }) => row.sent)).toEqual([0, 0]);
       // Inbox or spam: the latest seed placement, its raw verdict headers left out.
       expect(scoped.campaigns[0].seeds).toBeNull();
       await repository.addCheck({ ownerUserId: owner, campaignId: siteCampaign.id, senderId: site.id, kind: "SEED", status: "PASS", score: 100, fingerprint: null,
@@ -123,6 +125,14 @@ describe("mail site feed", () => {
       expect((await html(sentPersonal.id)).statusCode).toBe(404);
       expect((await html(otherCampaign.id)).statusCode).toBe(404);
       expect((await feed(key, "?archive=1", "192.0.2.111")).statusCode).toBe(403);
+      await repository.addMembers(owner, siteList.id, [contacts[1]!.id, contacts[2]!.id], "test");
+      for (const id of [sent.id, sentPersonal.id]) {
+        await repository.freezeAudience(owner, id, [1, 2].map((index) => ({ contactId: contacts[index]!.id, address: contacts[index]!.address })));
+        await repository.updateSend(owner, id, contacts[1]!.id, { status: "SENT" });
+        await repository.updateSend(owner, id, contacts[2]!.id, { status: "FAILED" });
+      }
+      const sentLists = (await feed(key)).json().lists as Array<{ id: string; sent: number }>;
+      expect(Object.fromEntries(sentLists.map((row) => [row.id, row.sent]))).toEqual({ [list.id]: 0, [siteList.id]: 1 });
     } finally {
       await app.close();
     }

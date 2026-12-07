@@ -23,7 +23,6 @@ export const referenceSamples = [
 // docs/quality/native-resume-matrix.md). Kept beside the argv so a changed form flips the test.
 export const interactivePickerForms: Readonly<Record<string, readonly string[]>> = {
   "cli:claude": ["--resume"],
-  "cli:autohand": ["--resume"],
   "cli:kimi": ["--session"]
 };
 

@@ -152,13 +152,25 @@ describe("attachment readers", () => {
     expect(again).toEqual(first);
     // A crash is not remembered: the next read tries again.
     const flaky = await file(dir, "later.txt", "Later", "text/plain");
-    expect((await readAttachment(flaky, { ...options(out), cacheDir, workerPath: join(dir, "missing-worker.js") })).coverage.status).toBe("UNAVAILABLE");
+    const crashed = await readAttachment(flaky, { ...options(out), cacheDir, workerPath: join(dir, "missing-worker.js") });
+    // The reader's own error is kept, not thrown away.
+    expect(crashed.coverage).toMatchObject({ status: "UNAVAILABLE", reason: expect.stringMatching(/^The file could not be read \(reader exit 1: .*missing-worker/) });
     expect((await readAttachment(flaky, { ...options(out), cacheDir })).coverage.status).toBe("FULL");
     // The cache is outside the workspace, so a Dot cannot forge coverage there.
     expect((await import("node:fs")).readdirSync(out).some((name) => name.endsWith(".json"))).toBe(false);
     const [late] = await readAttachments([await file(dir, "late.txt", "Late", "text/plain")], { ...options(out), budgetMs: 0 });
     expect(late!.coverage).toMatchObject({ status: "UNAVAILABLE", reason: expect.stringMatching(/ran out/) });
     expect(describeCoverage(first)).toBe(`read FULL (6 characters); text at ${first.outputPath}`);
+  });
+});
+
+describe("reader process environment", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("reads under the API's UV_THREADPOOL_SIZE=64 (64 thread stacks went past the 1 GiB data limit; node aborted)", async () => {
+    vi.stubEnv("UV_THREADPOOL_SIZE", "64");
+    const dir = await root();
+    const result = await readAttachment(await file(dir, "cv.txt", "Curriculum vitae", "text/plain"), options(join(dir, "out")));
+    expect(result.coverage).toMatchObject({ status: "FULL", reason: null });
   });
 });
 

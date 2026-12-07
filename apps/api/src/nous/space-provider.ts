@@ -1,5 +1,5 @@
-import { NOUS_EFFORTS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousModelTier, nousRouteModel, nousSpaceModel,
-  type GatewayProviderRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
+import { NOUS_EFFORTS, NOUS_FREE_POOLS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousRouteModel, nousSpaceModel,
+  type GatewayProviderRoute, type NousRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
 
 /**
  * Nous's "Space" provider (operator 3/11 15:03 BKK and nous_msg:6814c9eae, plan clipboard:52W5YTibb65k): every Space Gateway route in the
@@ -10,19 +10,18 @@ import { NOUS_EFFORTS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPAC
  * of one route ever holds another, so concurrent turns and helpers on different routes run side by side.
  */
 export interface SpaceRoute extends NousSpaceRouteState { prefix: string; provider: NousRunProvider; models: NousProviderModel[]; quota?: { ready: boolean; key: string };
-  /** A free or granted pool (NOUS_FREE_ROUTE_MODELS): OpenCode runs its namespaced id on Space Gateway's `/pools/space`; only non-code work may use it. */
+  /** A free or granted pool (NOUS_FREE_POOLS): OpenCode runs its namespaced id on Space Gateway's `/pools/<slug>`; only background and helper choices (`free: true`) use it. */
   free?: boolean }
-export interface SpaceAttempt { route: GatewayProviderRoute; name: string; runtime: string; provider: NousRunProvider; model: string; effort: string; free?: boolean;
+export interface SpaceAttempt { route: NousRoute; name: string; runtime: string; provider: NousRunProvider; model: string; effort: string; free?: boolean;
   /** The namespaced id the turn's facts keep: the route and model that served. */
   id: string }
 /** quota: the pool or its budget is used up; throttle: rate limited for now; unavailable: an outage; auth: a refused credential; other: the turn's own failure. */
 export type SpaceFailureKind = "quota" | "throttle" | "unavailable" | "auth" | "other";
-export interface SpaceRouteFailure { route: GatewayProviderRoute; name: string; model: string | null; kind: SpaceFailureKind | "skipped"; reason: string; resetAt: string | null }
+export interface SpaceRouteFailure { route: NousRoute; name: string; model: string | null; kind: SpaceFailureKind | "skipped"; reason: string; resetAt: string | null }
 
 /**
- * The one exception to "no free or granted pool on any Nous turn" (operator decision ab7b76db 15/11, plan clipboard:f5TgJ4IIJF1m):
- * the Nous app's Live voice call, in this order, on Space Gateway's `/pools/<slug>` under the `nous-live` key. Only `nous/live/*`
- * may import it (guard: nous-space-provider.test.ts); every turn reason and HELPER keep refusing free routes.
+ * The Nous app's Live voice call (operator decision ab7b76db 15/11, plan clipboard:f5TgJ4IIJF1m), in this order, on Space Gateway's `/pools/<slug>` under the `nous-live` key. Only `nous/live/*`
+ * may import it (guard: nous-space-provider.test.ts); turns and helpers use NOUS_FREE_POOLS instead.
  */
 export const NOUS_LIVE_POOLS = [
   { slug: "gemini", model: "gemini-3-flash-preview" }, { slug: "gemini", model: "gemini-3.5-flash-lite" },
@@ -49,7 +48,7 @@ export function nearestEffort(effort: string, efforts: string[]): string {
 
 const attemptOf = (route: SpaceRoute, model: NousProviderModel, effort: string): SpaceAttempt => ({ route: route.route, name: route.name, runtime: route.runtime,
   provider: route.provider, model: model.id, effort: nearestEffort(effort === "auto" ? nousAutoEffort(model.id) : effort, model.efforts), id: `${route.prefix}:${model.id}`, ...(route.free ? { free: true } : {}) });
-/** What a choice may use: `free: false` (the operator's, a decision's or a goal turn) leaves the free pools out of auto. */
+/** What a choice may use: only `free: true` (background and helper turns, operator 7/12) lets auto try the free pools. */
 export type SpaceChoice = { model: string; effort: string; free?: boolean;
   /** The subscription pools with no room for Nous now (NousTokens.noRoom): an auto model tries their routes after the routes that have room. */
   noRoom?: string[];
@@ -70,20 +69,8 @@ export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { expl
     if (route && model) attempts.push(attemptOf(route, model, choice.effort));
     else skipped.push({ route: parsed.route, name: NOUS_SPACE_ROUTES[parsed.route].name, model: parsed.model, kind: "skipped",
       reason: route?.reason ?? "This model is not in the route's catalog now.", resetAt: route?.resetAt ?? null });
-    // Gemini Argon automatically fails over to Hydrogen, then to Gemini 3.8 Flash when Argon has no quota
-    if (parsed.route === "ANTIGRAVITY") {
-      if (parsed.model.includes("argon") || parsed.model.includes("neon")) {
-        // 22/11 c74c7453: Argon (or Neon) fails over to Neon, then Hydrogen, before Flash.
-        for (const next of [served.find((entry) => /^gemini-\d+-neon\b/.test(entry.id)), served.find((entry) => entry.id.includes("hydrogen"))]) {
-          if (route && next && next.id !== model?.id) attempts.push(attemptOf(route, next, choice.effort));
-        }
-      }
-      const flashRoute = routes.find((entry) => entry.route === "ANTIGRAVITY_FLASH" && entry.enabled && entry.available);
-      const flashModel = flashRoute ? routeModel(flashRoute.models, nousModelTier(parsed.model)) : null;
-      if (flashRoute && flashModel) attempts.push(attemptOf(flashRoute, flashModel, choice.effort));
-    }
-    const hasFailover = parsed.route === "ANTIGRAVITY" && attempts.length > 1;
-    return { explicit: !hasFailover, attempts, skipped };
+    // Operator rule 4/12 (space_memory:88f3f39e, supersedes 22/11 c74c7453): an explicit model is never switched, Argon and Neon included.
+    return { explicit: true, attempts, skipped };
   }
   const attempts: SpaceAttempt[] = [];
   const skipped: SpaceRouteFailure[] = [];
@@ -114,6 +101,8 @@ export function classifySpaceFailure(message: string): SpaceFailureKind {
   if (/returned HTTP 40[04]\b|returned an empty answer|returned no answer content|requested a tool outside Nous/i.test(message)) return "unavailable";
   // Daily Nous errors 27/11 06:43/06:51Z: OpenCode that never started (CLI VPN broker stall) is the route's fault, so fail over, not end the turn.
   if (/OpenCode (?:did not start its server|stopped before its server started|could not connect the Nous tools)/i.test(message)) return "unavailable";
+  // Daily Nous errors 4/12 09:03Z (OpenCode failed in 223 ms): a turn script that failed to start is that route's fault; its own request check (" Invalid …") is Space's.
+  if (/(?:OpenCode|Codex) could not start an isolated Nous turn\.(?! Invalid | Nous request)/.test(message)) return "unavailable";
   // Daily Nous errors 29/11 18:14Z: the CLI VPN broker failing one runtime's netns entry (cli-resource-guard GUARD_LOCK_TIMEOUT) is that route's fault.
   if (/\bCLI VPN (?:operation|broker)\b|\bBROKER_TIMEOUT\b/i.test(message)) return "unavailable";
   return "other";
@@ -128,6 +117,9 @@ export function refusalResetAt(message: string, now: number): number | null {
   const date = new Date(now);
   if (/after 00:00 UTC/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
   if (/next month/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  // OpenCode's API limit (6/12): "You will regain access on 2027-01-01 at 00:00 UTC."
+  const regain = /regain access on (\d{4}-\d\d-\d\d) at (\d\d:\d\d) UTC/i.exec(message);
+  if (regain && Date.parse(`${regain[1]}T${regain[2]}:00Z`) > now) return Date.parse(`${regain[1]}T${regain[2]}:00Z`);
   const stamp = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/.exec(message);
   const at = stamp ? Date.parse(stamp[0]) : NaN;
   return Number.isFinite(at) && at > now ? at : null;
@@ -142,12 +134,18 @@ const SILENT_MS = 15 * 60_000;
 const SILENT = /sent no reply within/i;
 
 /** A route that refused: what, why, and when it is expected back. */
+// 6/12 13:16Z (nous_msg:b09cb0bd): Antigravity's HTTP 403 with every other route out of quota posted "The turn failed" and retried every few seconds.
+const roomless = (failure: SpaceRouteFailure) => failure.kind === "quota" || failure.kind === "skipped" || (failure.kind === "unavailable" && /returned HTTP 403\b/.test(failure.reason));
+/** No route had room: each ran out of quota, was skipped, or refused with HTTP 403 while the others had no room either. */
+export const spaceOutOfRoom = (failures: SpaceRouteFailure[]) => failures.length > 0 && failures.every(roomless) && failures.some((failure) => failure.kind !== "unavailable");
+
 export class SpaceRouteError extends Error {
   constructor(message: string, readonly failures: SpaceRouteFailure[], readonly explicit: boolean) { super(message); }
 }
 
 const clip = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
-const describe = (failure: SpaceRouteFailure) => `${failure.model ? nousModelLabel(`${NOUS_SPACE_ROUTES[failure.route].prefix}:${failure.model}`) : failure.name}: `
+export const spaceRoutePrefix = (route: NousRoute) => route in NOUS_FREE_POOLS ? NOUS_FREE_POOLS[route as keyof typeof NOUS_FREE_POOLS].prefix : NOUS_SPACE_ROUTES[route as GatewayProviderRoute].prefix;
+const describe = (failure: SpaceRouteFailure) => `${failure.model ? nousModelLabel(`${spaceRoutePrefix(failure.route)}:${failure.model}`) : failure.name}: `
   + `${clip(failure.reason, 240)}${failure.resetAt ? ` (back about ${failure.resetAt.slice(0, 16).replace("T", " ")} UTC)` : ""}`;
 
 export interface SpaceRunResult { text: string; isError: boolean; costUsd?: number | null; tokens?: Record<string, unknown> | null }
@@ -162,8 +160,8 @@ export interface SpaceRunHooks {
 export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?: () => number }) {
   const now = deps.now ?? Date.now;
   // Per route, never one lock for all: a route cooling down only skips itself.
-  const cooling = new Map<GatewayProviderRoute, { until: number; kind: SpaceFailureKind; reason: string; quotaKey?: string }>();
-  const coolingOf = (route: GatewayProviderRoute) => {
+  const cooling = new Map<NousRoute, { until: number; kind: SpaceFailureKind; reason: string; quotaKey?: string }>();
+  const coolingOf = (route: NousRoute) => {
     const entry = cooling.get(route);
     if (entry && entry.until <= now()) cooling.delete(route);
     return cooling.get(route) ?? null;
@@ -184,7 +182,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
       return plan.explicit ? null : plan.attempts.find((attempt) => !coolingOf(attempt.route) && !paceHeldApiKey(attempt)) ?? null;
     },
     /** A route's cool-down, for the catalog's reasons. */
-    cooling: (route: GatewayProviderRoute) => { const entry = coolingOf(route); return entry ? { until: new Date(entry.until).toISOString(), kind: entry.kind, reason: entry.reason } : null; },
+    cooling: (route: NousRoute) => { const entry = coolingOf(route); return entry ? { until: new Date(entry.until).toISOString(), kind: entry.kind, reason: entry.reason } : null; },
     async run<T extends SpaceRunResult>(choice: SpaceChoice, call: (attempt: SpaceAttempt, extraPrompt: string) => Promise<T>, hooks: SpaceRunHooks = {}): Promise<T & { attempt: SpaceAttempt; failures: SpaceRouteFailure[] }> {
       const routes = await deps.routes();
       // Every new turn starts at the configured first route. A fresh cached quota recovery cancels only quota cooldowns,
@@ -260,7 +258,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
       const earlier = tried.length ? ` (earlier: ${tried.map(describe).join("; ")})` : "";
       if (last && (last.kind === "auth" || last.kind === "other")) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
       if (last && hooks.mayFailOver?.() === false) throw new SpaceRouteError(`${describe(last)} — not retried on another route: this run had already acted.${earlier}`, failures, false);
-      if (last && !failures.every((failure) => failure.kind === "quota" || failure.kind === "skipped")) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
+      if (last && !spaceOutOfRoom(failures)) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
       throw new SpaceRouteError(`Space provider: quota exhausted or unavailable on every enabled route${kinds.size ? "" : " (none is on)"}: ${list || "no route is on in Space Gateway → Settings → Routing"}.`, failures, false);
     }
   };

@@ -34,6 +34,8 @@ body:has(.desktop-window-titlebar):not(:fullscreen):not([data-browser-fullscreen
 .source-control-pr-link:hover, .source-control-pr-link:focus-visible { text-decoration: underline; }
 .source-control-pr-state.is-failing { color: var(--dock-danger); }
 .source-control-pr-state.is-merged, .source-control-pr-state.is-closed { color: var(--dock-muted); }
+.source-control-pr-send { display: flex; align-items: center; justify-content: flex-end; gap: .3rem; margin: -.2rem 0 .35rem; }
+.source-control-pr-send select { min-width: 0; max-width: 12rem; font-size: .72rem; }
 .source-control-sync > span { padding: .05rem .4rem; border: 1px solid var(--dock-border); border-radius: 999px; background: var(--dock-soft); color: var(--dock-muted); font: 650 .68rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .source-control-sync > span.is-ahead { border-color: color-mix(in srgb, var(--dock-accent) 45%, transparent); background: var(--dock-accent-soft); color: var(--dock-accent); }
 .source-control-sync > span.is-behind { border-color: color-mix(in srgb, var(--dock-warning) 45%, transparent); background: var(--dock-warning-soft); color: var(--dock-warning); }

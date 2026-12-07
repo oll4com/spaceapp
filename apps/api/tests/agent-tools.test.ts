@@ -49,15 +49,6 @@ const qwenSettingsFixture = {
   }
 };
 
-const autohandConfigFixture = {
-  mcp: {
-    enabled: true,
-    servers: [
-      { name: "olla", transport: "stdio", command: "/var/lib/spaceapp-user/scripts/codex_mcp_olla.sh", args: [], autoConnect: true }
-    ]
-  }
-};
-
 const opencodeConfigFixture = {
   $schema: "https://opencode.ai/config.json",
   provider: {
@@ -107,8 +98,6 @@ describe("agent-tools", () => {
     await writeFile(join(baseRoot, ".codex/space-kimi/mcp.json"), JSON.stringify(kimiMcpFixture, null, 2), "utf8");
     await mkdir(join(baseRoot, ".codex/space-qwen"), { recursive: true });
     await writeFile(join(baseRoot, ".codex/space-qwen/settings.json"), JSON.stringify(qwenSettingsFixture, null, 2), "utf8");
-    await mkdir(join(baseRoot, ".codex/space-autohand"), { recursive: true });
-    await writeFile(join(baseRoot, ".codex/space-autohand/config.json"), JSON.stringify(autohandConfigFixture, null, 2), "utf8");
     await writeFile(join(configHome, "opencode.json"), JSON.stringify(opencodeConfigFixture, null, 2), "utf8");
     await mkdir(join(baseRoot, ".codex/space-copilot"), { recursive: true });
     await writeFile(join(baseRoot, ".codex/space-copilot/mcp-config.json"), JSON.stringify(copilotMcpFixture, null, 2), "utf8");
@@ -163,7 +152,7 @@ describe("agent-tools", () => {
     expect(devtools?.mcp?.command).toBe("/var/lib/spaceapp-user/scripts/codex_mcp_devtools.sh");
 
     const olla = catalog.entries.find((entry) => entry.toolId === "mcp:olla");
-    expect(olla?.sourceRuntimeIds.sort()).toEqual(["cli:autohand", "cli:codex", "cli:kimi", "cli:qwen"]);
+    expect(olla?.sourceRuntimeIds.sort()).toEqual(["cli:codex", "cli:kimi", "cli:qwen"]);
 
     const skill = catalog.entries.find((entry) => entry.toolId === "skill:doubt-driven-development");
     expect(skill).toBeDefined();
@@ -242,12 +231,6 @@ describe("agent-tools", () => {
     };
     expect(qwenConfig.mcpServers.devtools).toBeDefined();
     expect(qwenConfig.mcp.allowed).toContain("devtools");
-
-    const autohandConfig = JSON.parse(await readFile(join(baseRoot, ".codex/space-autohand/config.json"), "utf8")) as {
-      mcp: { servers: Array<{ name: string }> };
-    };
-    expect(autohandConfig.mcp.servers.some((server) => server.name === "devtools")).toBe(true);
-    expect(autohandConfig.mcp.servers.some((server) => server.name === "olla")).toBe(true);
 
     const opencodeConfig = JSON.parse(await readFile(join(configHome, "opencode.json"), "utf8")) as {
       mcp?: Record<string, unknown>;

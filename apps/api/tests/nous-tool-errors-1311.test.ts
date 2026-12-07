@@ -54,6 +54,18 @@ describe("Daily Nous errors 13/11: residual tool failures", () => {
     expect(ignoredArgsNote(z.object({ a: z.string() }), { a: "x" })).toBe("");
   });
 
+  it("puts a note without a step on the step under way (step log 3-6/12: {plan, note} refused \"Nothing to update\" 5 times)", async () => {
+    const steps = [{ id: "s1", order: 1, title: "A", status: "COMPLETED" }, { id: "s2", order: 2, title: "B", status: "PENDING" }, { id: "s3", order: 3, title: "C", status: "IN_PROGRESS" }];
+    const stepped = { ...plan, steps } as unknown as ClipboardItem;
+    const update = vi.fn(async () => stepped);
+    const f = tools({ plans: { list: async () => [stepped], get: async () => stepped, update: update as never } });
+    expect((await f.execute("space_plan_update", { plan: plan.id, note: "Emma heartbeat 17:53, no nudge needed" } as never, ctx)).ok).toBe(true);
+    expect(update).toHaveBeenCalledWith(owner, plan.id, { stepUpdate: { stepIdOrOrder: 3, notes: "Emma heartbeat 17:53, no nudge needed", agent: "Nous" } });
+    // With every step closed there is no step to carry it, so it stays "Nothing to update".
+    const closed = tools({ plans: { list: async () => [plan], get: async () => plan, update: vi.fn() as never } });
+    expect(await closed.execute("space_plan_update", { plan: plan.id, note: "x" } as never, ctx)).toMatchObject({ ok: false, display: "Nothing to update" });
+  });
+
   it("says that no room holds a pane id instead of \"No open pane named\" (11:42 space_notify_operator ×2)", async () => {
     const f = tools();
     const item = { text: "Approve the sign-in" };

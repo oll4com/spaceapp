@@ -259,7 +259,7 @@ export function MaintenancePanel({
           <Wrench aria-hidden="true" />
           <div>
             <strong>Health & repair</strong>
-            <small>Codex, Claude, Gemini, OpenCode, Autohand, Qwen, Kimi, Grok, DeepSeek, Cursor and Copilot run sequentially without interrupting existing sessions.</small>
+            <small>Codex, Claude, Gemini, OpenCode, Qwen, Kimi, Grok, DeepSeek, Cursor and Copilot run sequentially without interrupting existing sessions.</small>
           </div>
           <button
             type="button"

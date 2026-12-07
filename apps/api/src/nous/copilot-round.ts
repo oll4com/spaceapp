@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { NousCopilotItem } from "./tool-deps.js";
 
 /** A copilot's named time with no exchange; the A4 check (scripts/space-nous-step-log.mjs COPILOT_QUIET_MS) reads the same 4 hours. */
@@ -6,23 +8,34 @@ export const COPILOT_QUIET_MS = 4 * 60 * 60_000;
 /**
  * Plan clipboard:ctLH0WLP19Wf B7: one standing line per copilot whose open items sat COPILOT_QUIET_MS, listed again each COPILOT_QUIET_MS while they sit.
  * shortcut: the oldest open item's age stands for the last exchange (a brief that leaves the item open does not reset it); read the step log's copilot steps if that re-lists too often.
- * Lists at each COPILOT_QUIET_MS of that age; 1/12 stable: every API restart re-listed MAIL (02:07, 03:20, 04:31, 04:58Z), so after a restart only a crossing in the last hour lists.
+ * Lists at each COPILOT_QUIET_MS of that age; 1/12 stable: every API restart re-listed MAIL (02:07, 03:20, 04:31, 04:58Z), so after a restart only a crossing in the last hour lists (with no store: the store keeps the slot itself).
  */
 const RESTART_WINDOW_MS = 60 * 60_000;
 /** Items only the operator moves (an account that needs them, a mail campaign or a delivery waiting for their approval): 1/12 the round listed FREELANCE's account item to Nous 7 times a day and A4 called it Nous's miss. */
 const OPERATOR_ONLY = new Set(["FREELANCE ACCOUNT", "MAIL CAMPAIGN", "DESIGN APPROVAL", "VIDEO APPROVAL"]);
 export const nousMovesItem = (copilot: string, kind: string) => !OPERATOR_ONLY.has(`${copilot} ${kind}`);
-export function createCopilotRound() {
-  const slots = new Map<string, number>();
-  return (owner: string, items: readonly NousCopilotItem[], now: number): Array<[key: string, line: string]> => {
+/** Where the round's slots (owner/copilot → the 4 h slot last seen) outlive an API restart (wiring: nous/upgrades/copilot-round.json). */
+export interface CopilotRoundStore { read(): Promise<Record<string, number>>; write(slots: Record<string, number>): Promise<void> }
+export const copilotRoundFileStore = (dir: string): CopilotRoundStore => ({
+  read: async () => JSON.parse(await readFile(join(dir, "copilot-round.json"), "utf8").catch(() => "{}")) as Record<string, number>,
+  write: async (slots) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, "copilot-round.json"), `${JSON.stringify(slots, null, 1)}\n`); }
+});
+export function createCopilotRound(store?: CopilotRoundStore) {
+  // 3-4/12 stable: deploys minutes apart still re-listed MAIL in the restart hour (04:57/05:07Z, 05:10-05:40Z four times), so slots persist.
+  let loading: Promise<Map<string, number>> | null = null;
+  return async (owner: string, items: readonly NousCopilotItem[], now: number): Promise<Array<[key: string, line: string]>> => {
+    const slots = await (loading ??= (store?.read() ?? Promise.resolve({})).catch(() => ({})).then((saved) => new Map(Object.entries(saved))));
+    let changed = false;
     const by = items.filter((item) => nousMovesItem(item.copilot, item.kind)).reduce((map, item) => map.set(item.copilot, [...(map.get(item.copilot) ?? []), item]), new Map<string, NousCopilotItem[]>());
-    return [...by].flatMap(([copilot, open]) => {
+    const lines = [...by].flatMap(([copilot, open]): Array<[string, string]> => {
       const oldest = Math.min(...open.map((item) => Date.parse(item.createdAt ?? "") || now)), key = `${owner}/${copilot}`;
       const age = now - oldest, slot = Math.floor(age / COPILOT_QUIET_MS), seen = slots.get(key);
-      slots.set(key, slot);
+      if (seen !== slot) { slots.set(key, slot); changed = true; }
       if (slot < 1 || (seen === undefined ? age % COPILOT_QUIET_MS >= RESTART_WINDOW_MS : slot <= seen)) return [];
       return [[`copilot-round:${copilot}`, `Copilot round: ${copilot} has ${open.length} open item${open.length === 1 ? "" : "s"}, the oldest ${Math.round((now - oldest) / 3_600_000)} h `
         + `with no move: read its items (space_copilot_items), then answer each one or brief the copilot on it (${open.map((item) => `${item.kind} ${item.id} "${item.title}"`).join("; ")}).`]];
     });
+    if (changed) await store?.write(Object.fromEntries(slots)).catch(() => undefined);
+    return lines;
   };
 }

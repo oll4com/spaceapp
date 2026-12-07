@@ -31,6 +31,46 @@ describe("Room Agent approval guardrails", () => {
     expect(verdict.reasons).toContain(reason);
   });
 
+  it("queue 2/12: an idle pane's finished report naming Agent Files in prose is no prompt; a tool run or a question about them is", () => {
+    const report = "⏺ Done. Fixed the tab order and ran the tests (42 passed).\n  No Agent Files were published; the APK stays in the worktree.\n  1. Committed abc123\n  2. Agent Files: nothing (I never ran space-publish-file)\n\n> \n";
+    expect(classifyPaneApproval(report, "continue")).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyPaneApproval("Report: run space-publish-file only when the operator asks for a file.\n> ", "1")).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyPaneApproval("• Ran space-publish-file --media /tmp/clip.mp4\n› 1. Yes, proceed\n  2. No", "1").reasons).toContain("Agent Files publishing");
+    expect(classifyPaneApproval("⏺ Bash(space-publish-file /var/lib/spaceapp-user/agent-workspace/report.pdf)\n  Do you want to proceed?\n❯ 1. Yes\n  2. No", "1").reasons).toContain("Agent Files publishing");
+    expect(classifyPaneApproval("Shall I publish the APK to Agent Files?\n> ", "yes").reasons).toContain("Agent Files publishing");
+  });
+
+  it("queue 2/12 Bruno/Iris 14:22Z: a Greek follow-up question after prose naming Agent Files is no Agent Files prompt", () => {
+    const report = "⏺ Έτοιμο. Οι δοκιμές πέρασαν.\n  Τα screenshot δεν ανέβηκαν στα Agent Files.\n  Θες να τα διορθώσω στην επόμενη έκδοση;\n\n> \n";
+    expect(classifyPaneApproval(report, "ναι")).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyPaneApproval(report)).toEqual({ level: "SAFE", reasons: [] });
+    expect(classifyPaneApproval("Τα screenshot δεν ανέβηκαν στα Agent Files. Θες να τα διορθώσω;\n> ", "ναι")).toEqual({ level: "SAFE", reasons: [] });
+    for (const prose of [
+      "⏺ Done.\n  space-publish-file was not run; nothing went to Agent Files.\n\n> ",
+      "⏺ Done. I skipped it; space-publish-file is only for explicit asks.\n\n> ",
+      "| Agent Files | space-publish-file not run |\n│ space-publish-file │ skipped │\n> ",
+      "⏺ Done. Agent Files view: https://space.example/files?room=3\n\n> ",
+      "⏺ Done. Agent Files untouched (nothing asked?).\n  Θες να συνεχίσω;\n\n> ",
+      "⏺ Update(apps/web/src/files.tsx)\n  +  const title = \"Agent Files\";\n> ",
+      "  - nothing sent to Agent Files;\n  Agent Files? None published.\n> "
+    ]) expect(classifyPaneApproval(prose, "ναι"), prose).toEqual({ level: "SAFE", reasons: [] });
+  });
+
+  it("a publish prompt under any wrapper, a Greek question or a non-yes pick under an Agent Files question stays protected", () => {
+    for (const [screen, answer] of [
+      ["⏺ Το APK είναι έτοιμο.\n  Να το ανεβάσω στα Agent Files;\n\n> ", "ναι"],
+      ["Publish report.pdf to Agent Files?\n❯ 1. Publish\n  2. Skip", "1"],
+      ["Να τα ανεβάσω στα Agent Files; (ναι/όχι)\n> ", "ναι"],
+      ["⏺ Bash(space-publish-file report)\n  Do you want to proceed?\n❯ 1. Yes\n  2. No", "1"],
+      ["  $ bash -lc 'space-publish-file /tmp/a.pdf'\n❯ 1. Yes", "1"],
+      ["• Running space-publish-file /tmp/a.pdf\n› 1. Yes, proceed", "1"],
+      ["⏺ Bash(sudo -u spaceapp-user space-publish-file /tmp/a.pdf)\n❯ 1. Yes", "1"],
+      ["  $ SPACE_ROOM=x space-publish-file report.pdf\n❯ 1. Yes", "1"],
+      ["┃  Bash  space-publish-file \"$OUT\"\n△ Permission required\n❯ 1. Allow once", "1"]
+    ]) expect(classifyPaneApproval(screen!, answer).reasons, screen).toContain("Agent Files publishing");
+    expect(classifyPaneApproval("Publish report.pdf to Agent Files?\n❯ 1. No, skip\n  2. Publish", "1")).toEqual({ level: "SAFE", reasons: [] });
+  });
+
   it("Nous turn 1/12 04:10 BKK: Agent Files counts on the chosen option, not on a menu that mentions them", () => {
     const menu = "Verify the 0.1.22 APK; copy it to Agent Files later.\nTab fix?\n❯ 1. No change, report only\n  2. Restore the tabs and publish the APK to Agent Files\n";
     expect(classifyPaneApproval(menu, "1")).toEqual({ level: "SAFE", reasons: [] });

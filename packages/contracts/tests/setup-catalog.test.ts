@@ -23,7 +23,7 @@ describe("first setup catalog", () => {
     expect(SETUP_CATALOG[0]?.id).toBe("agent:opencode");
     expect(new Set(SETUP_CATALOG.map((feature) => feature.id)).size).toBe(SETUP_CATALOG.length);
     expect(SETUP_CATALOG.filter((feature) => feature.kind === "agent").map((feature) => feature.id)).toEqual([
-      "agent:opencode", "agent:codex", "agent:claude", "agent:gemini", "agent:autohand", "agent:qwen",
+      "agent:opencode", "agent:codex", "agent:claude", "agent:gemini", "agent:qwen",
       "agent:kimi", "agent:grok", "agent:deepseek", "agent:cursor", "agent:copilot", "agent:hermes",
       "agent:omp", "agent:qoder", "agent:muse", "agent:droid"
     ]);

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { X, FolderPlus, FileInput, TextCursorInput, Trash2, AlertTriangle } from "../ui-theme/app-icons.js";
 import type { FileItem } from "@space/contracts";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
@@ -13,6 +13,7 @@ export interface CreateModalProps {
 export function CreateModal({ type, currentPath, onClose, onSubmit }: CreateModalProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const titleId = useId();
   const [name, setName] = useState("");
 
   function handleSubmit() {
@@ -30,13 +31,13 @@ export function CreateModal({ type, currentPath, onClose, onSubmit }: CreateModa
 
   return (
     <div className="fm-modal-backdrop" onClick={onClose}>
-      <div className="fm-modal-card" style={{ maxWidth: "420px" }} onClick={(e) => e.stopPropagation()}>
+      <div className="fm-modal-card" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: "420px" }} onClick={(e) => e.stopPropagation()}>
         <div className="fm-modal-header">
           <div className="fm-modal-title">
             {type === "directory" ? <FolderPlus size={16} /> : <FileInput size={16} />}
-            <span>{type === "directory" ? t("Create New Folder") : t("Create New File")}</span>
+            <span id={titleId}>{type === "directory" ? t("Create New Folder") : t("Create New File")}</span>
           </div>
-          <button className="fm-action-btn" onClick={onClose}>
+          <button type="button" className="fm-action-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -77,6 +78,7 @@ export interface RenameModalProps {
 export function RenameModal({ entry, onClose, onSubmit }: RenameModalProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const titleId = useId();
   const [name, setName] = useState(entry.name);
 
   function handleSubmit() {
@@ -94,13 +96,13 @@ export function RenameModal({ entry, onClose, onSubmit }: RenameModalProps) {
 
   return (
     <div className="fm-modal-backdrop" onClick={onClose}>
-      <div className="fm-modal-card" style={{ maxWidth: "420px" }} onClick={(e) => e.stopPropagation()}>
+      <div className="fm-modal-card" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: "420px" }} onClick={(e) => e.stopPropagation()}>
         <div className="fm-modal-header">
           <div className="fm-modal-title">
             <TextCursorInput size={16} />
-            <span>{entry.isDirectory ? t("Rename Folder") : t("Rename File")}</span>
+            <span id={titleId}>{entry.isDirectory ? t("Rename Folder") : t("Rename File")}</span>
           </div>
-          <button className="fm-action-btn" onClick={onClose}>
+          <button type="button" className="fm-action-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -137,15 +139,16 @@ export interface DeleteModalProps {
 export function DeleteModal({ entry, onClose, onConfirm }: DeleteModalProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const titleId = useId();
   return (
     <div className="fm-modal-backdrop" onClick={onClose}>
-      <div className="fm-modal-card" style={{ maxWidth: "440px" }} onClick={(e) => e.stopPropagation()}>
+      <div className="fm-modal-card" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: "440px" }} onClick={(e) => e.stopPropagation()}>
         <div className="fm-modal-header">
           <div className="fm-modal-title" style={{ color: "var(--modern-danger)" }}>
             <AlertTriangle size={18} />
-            <span>{t("Confirm Deletion")}</span>
+            <span id={titleId}>{t("Confirm Deletion")}</span>
           </div>
-          <button className="fm-action-btn" onClick={onClose}>
+          <button type="button" className="fm-action-btn" aria-label={t("Close")} onClick={onClose}>
             <X size={16} />
           </button>
         </div>

@@ -387,6 +387,18 @@ describe("the campaign gate and the sender job", () => {
     expect(await repository.takeNextSend(owner, lost.id)).toBeNull();
   });
 
+  it("a mail host's own rate limit (550 at RCPT TO) pauses the campaign and keeps the send and the contact as they were (4/12)", async () => {
+    const { service, repository, owner, campaign, setClock, tick } = await fixture({ fail: (to) => to === "bob@shop.gr"
+      ? new SmtpError(550, "RCPT TO: 550 Email account info@brand.example is sending too many emails - rate\noverlimit", "RCPT TO") : null });
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    setClock("2026-11-02T08:00:00Z"); // Monday 10:00 Athens
+    for (let minute = 0; minute < 3; minute++) await tick(1);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("PAUSED");
+    expect((await service.contact(owner, "bob@shop.gr")).contact.health).not.toBe("INVALID");
+    expect((await repository.listSends(owner, campaign.id, { limit: 10 })).find((send) => send.address === "bob@shop.gr")).toMatchObject({ status: "PENDING" });
+  });
+
   it("gives Gmail, Microsoft and Yahoo their own share of the minute and holds a provider after a 4xx (plan vxtgxdSGE586 step 8)", async () => {
     // In-process transport only: these addresses never leave the test.
     let busy = true;
@@ -406,6 +418,33 @@ describe("the campaign gate and the sender job", () => {
     expect(sent.some((mail) => mail.to === "h0@hotmail.com")).toBe(false);
     for (let minute = 0; minute < 14; minute++) await tick(1);
     expect(sent.filter((mail) => mail.to === "h0@hotmail.com")).toHaveLength(1);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("DONE");
+  });
+
+  it("lets a sender raise a provider's share up to its caps.perMinute and keeps the 4xx hold (nous_msg:fad7f3dc, 4/12)", async () => {
+    // In-process transport only: these addresses never leave the test.
+    let busy = false;
+    const first = new Set<string>();
+    const gmail = Array.from({ length: 15 }, (_, index) => `g${index}@gmail.com`);
+    const { service, repository, owner, campaign, sender, sent, tick } = await fixture({ perMinute: 10, csv: ["email", ...gmail].join("\n"),
+      fail: (to) => busy && !first.has(to) ? new SmtpError(421, "RCPT TO: 421 4.7.0 try again later", "RCPT TO") : null });
+    await repository.updateSender(owner, sender.id, { warmup: { stage: 7, since: "2026-10-27T00:00:00.000Z" } });
+    await expect(service.updateSender(owner, sender.id, { caps: { perMinute: 10, perDay: 500, providerPerMinute: { gmail: 40 } } })).rejects.toThrow(/caps.perMinute/);
+    await service.updateSender(owner, sender.id, { caps: { perMinute: 10, perDay: 500, providerPerMinute: { gmail: 10 } } });
+    // A later caps change without providerPerMinute keeps it.
+    expect((await service.updateSender(owner, sender.id, { caps: { perMinute: 10, perDay: 600 } }))!.caps).toEqual({ perMinute: 10, perDay: 600, providerPerMinute: { gmail: 10 } });
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    await tick(0);
+    expect(sent).toHaveLength(10); // the default share is 6; caps.perMinute still bounds it
+    sent.forEach((mail) => first.add(mail.to));
+    busy = true; // the next Gmail recipient answers 4xx
+    await tick(1);
+    busy = false;
+    for (let minute = 0; minute < 13; minute++) await tick(1);
+    expect(sent).toHaveLength(10); // Gmail held 15 minutes after the 4xx
+    for (let minute = 0; minute < 3; minute++) await tick(1);
+    expect(sent).toHaveLength(15);
     expect((await service.campaign(owner, campaign.id)).status).toBe("DONE");
   });
 
@@ -504,6 +543,60 @@ describe("the campaign gate and the sender job", () => {
     expect((await service.senders(owner))[0]!.warmup.stage).toBe(1);
   });
 
+  // Plan clipboard:1XhFY2UzckV2 step 4: campaign-only IPs, each warmed up and paused on its own.
+  const egress = (raw: string) => /^X-Space-Egress: (\S+)\r$/m.exec(raw)?.[1] ?? null;
+  it("rotates SMTP campaign mail over the campaign IP routes by the share of their day, waits when all are full and climbs a route's stage", async () => {
+    const csv = `email\n${Array.from({ length: 12 }, (_, index) => `r${index}@shop.gr`).join("\n")}\n`;
+    const { service, repository, owner, campaign, sent, setClock, tick } = await fixture({ csv });
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 0, perDay: 2 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 0, perDay: 1 }, "test");
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    for (let minute = 0; minute < 4; minute++) await tick(1);
+    // b (lower IP) first, then a; then a again (b's 1 a day is used); then both are full and the rest waits, nothing fails.
+    expect(sent.map((mail) => egress(mail.raw))).toEqual([b.id.slice(7), a.id.slice(7), a.id.slice(7)]);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("SENDING");
+    expect((await repository.listSends(owner, campaign.id, { status: ["SENT"] })).map((send) => send.egressRouteId).sort()).toEqual([a.id, a.id, b.id].sort());
+    expect(await repository.routeCounts(owner, a.id, "2026-10-27T00:00:00.000Z")).toEqual({ sent: 2, hard: 0, complained: 0 });
+    setClock("2026-10-28T08:10:00Z");
+    await tick(0); await tick(1);
+    expect(sent).toHaveLength(6);
+    setClock("2026-10-29T08:10:00Z"); // two days of sending at stage 0
+    await tick(0);
+    expect((await service.egressRoutes(owner)).map((route) => route.warmup.stage)).toEqual([1, 1]);
+    // A Gmail or other non-SMTP sender and a pool of RETIRED routes leave the mail server's choice as before.
+    for (const route of [a, b]) await service.updateEgressRoute(owner, route.id, { status: "RETIRED" }, "test");
+    await tick(1);
+    expect(egress(sent.at(-1)!.raw)).toBeNull();
+  });
+  it("pauses a route on a complaint (one stage down, a card) and sends by the other; every route paused pauses the campaign; a resumed route starts clean", async () => {
+    const { service, repository, owner, campaign, sent, cards, resolved, tick } = await fixture({ perMinute: 1 });
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    await service.submit(owner, campaign.id);
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    await tick(0);
+    expect(egress(sent[0]!.raw)).toBe(b.id.slice(7));
+    const first = (await repository.listSends(owner, campaign.id, { status: ["SENT"] }))[0]!;
+    await repository.updateSend(owner, campaign.id, first.contactId, { complainedAt: "2026-10-27T08:00:30.000Z" });
+    await tick(1);
+    const paused = (await service.egressRoutes(owner)).find((route) => route.id === b.id)!;
+    expect(paused).toMatchObject({ status: "PAUSED", pauseReason: "1 complaint in 1 sent", warmup: { stage: 2 } });
+    expect(cards.at(-1)).toMatchObject({ kind: "ROUTE_PAUSED", severity: "ATTENTION", dedupeKey: `mail-copilot:route-paused:${b.id}` });
+    expect(egress(sent[1]!.raw)).toBe(a.id.slice(7));
+    expect((await service.campaign(owner, campaign.id)).status).toBe("SENDING");
+    await service.updateEgressRoute(owner, a.id, { status: "PAUSED" }, "test");
+    await tick(1);
+    expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED", pauseReason: expect.stringMatching(/every campaign IP route is paused/) });
+    expect(sent).toHaveLength(2);
+    await service.updateEgressRoute(owner, b.id, { status: "ACTIVE" }, "test");
+    expect(resolved).toContain(`mail-copilot:route-paused:${b.id}`);
+    await service.resume(owner, campaign.id, "test");
+    await tick(1);
+    expect(egress(sent[2]!.raw)).toBe(b.id.slice(7));
+    expect((await service.egressRoutes(owner)).find((route) => route.id === b.id)!.status).toBe("ACTIVE");
+  });
+
   it("pauses on the hard bounce past maxHardBounces that Postfix's DSNs bring back", async () => {
     const { service, owner, campaign, sent, cards, tick } = await fixture();
     await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 2, perDay: 300, maxHardBounces: 1 } });
@@ -564,6 +657,11 @@ describe("the campaign gate and the sender job", () => {
     await tick(0);
     expect((await service.campaign(owner, campaign.id))).toMatchObject({ status: "PAUSED" });
     expect(cards.at(-1)).toMatchObject({ kind: "CAMPAIGN_PAUSED", severity: "ATTENTION" });
+    expect((await service.senders(owner))[0]!.warmup.stage).toBe(1);
+    // Goal e803a663 (4/12): a resume the same bounces would re-pause at once is refused, so no resume loop drains the warm-up stage.
+    await expect(service.resume(owner, campaign.id, "Nous")).rejects.toThrow(/would pause again at once \(2 hard bounces/);
+    await tick(1);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("PAUSED");
     expect((await service.senders(owner))[0]!.warmup.stage).toBe(1);
     // A fresh approval that never sends within 7 days goes back to review.
     const idle = await service.createCampaign(owner, mailCampaignCreateSchema.parse({ name: "Idle", templateId: campaign.templateId, senderId: campaign.senderId, listIds: campaign.listIds,

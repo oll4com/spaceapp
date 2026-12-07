@@ -142,6 +142,27 @@ describe("Nous pane board summaries", () => {
     expect(view.callsToday).toBe(2);
   });
 
+  it("after a quota refusal makes no call for 30 minutes (Space's lines stand in), but Refresh still runs", async () => {
+    let quota = true;
+    const { board, run, snapshot, andy, advance } = setup({ answer: (prompt) => {
+      if (quota) throw new Error("Claude Code has no available tokens/quota right now: the account quota is exhausted.");
+      return JSON.stringify([...prompt.matchAll(/"paneId":"(pane:[^"]+)"/g)].map((match) => ({ paneId: match[1], line: "model line", waitsOn: "NONE", needsOperator: false })));
+    } });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: "UNAVAILABLE" }));
+    snapshot.reports[0] = report(andy.id, "q1", "2026-10-19T10:20:00.000Z", { summary: "Still building." });
+    advance(6 * 60_000);
+    expect(await board.tick(owner)).toEqual({ called: false, summarized: 0, paused: "UNAVAILABLE" });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect((await board.board(owner)).rooms[1]!.panes[0]!.summary).toEqual(expect.objectContaining({ line: "Still building.", source: "FALLBACK" }));
+    expect(await board.tick(owner, { force: "ALL" })).toEqual(expect.objectContaining({ called: true }));
+    expect(run).toHaveBeenCalledTimes(2);
+    quota = false;
+    advance(30 * 60_000);
+    snapshot.reports[0] = report(andy.id, "q2", "2026-10-19T10:50:00.000Z", { summary: "Built." });
+    expect(await board.tick(owner)).toEqual(expect.objectContaining({ called: true, paused: null }));
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
   it("makes no call without the model or with Nous off, and the board still shows every pane", async () => {
     const dev = setup({ run: false });
     expect(await dev.board.tick(owner)).toEqual({ called: false, summarized: 0, paused: "UNAVAILABLE" });

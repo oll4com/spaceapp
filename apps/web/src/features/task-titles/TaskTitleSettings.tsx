@@ -9,6 +9,7 @@ import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 export function TaskTitleSettings() {
   const [settings, setSettings] = useState<Settings | null>(null),
     [candidates, setCandidates] = useState<TaskTitleCandidateStatus[]>([]),
+    [localModelAvailable, setLocalModelAvailable] = useState(false),
     [error, setError] = useState<string | null>(null),
     [pending, setPending] = useState(false);
   useEffect(() => {
@@ -18,6 +19,7 @@ export function TaskTitleSettings() {
         if (active) {
           setSettings(s);
           setCandidates(status.candidates);
+          setLocalModelAvailable(status.localModelAvailable === true);
         }
       })
       .catch(() => {
@@ -45,7 +47,6 @@ export function TaskTitleSettings() {
   }
   return (
     <section className="task-title-settings" aria-label="Task titles">
-      <h3>Task titles</h3>
       <p>
         Automatic titles and task summaries. Free models first; existing
         subscription quota can provide fallback. No additional charges.
@@ -60,6 +61,21 @@ export function TaskTitleSettings() {
             disabled={pending}
             onChange={(checked) => void save({ enabled: checked })}
           />
+          {/* Without a model here the toggle would do nothing; one already on stays visible so it can be turned off. */}
+          {localModelAvailable || settings.localModel ? (
+            <SpaceToggle
+              className="task-title-toggle"
+              label="SpaceApp Model (local CPU)"
+              checked={settings.localModel}
+              disabled={pending}
+              onChange={(checked) => void save({ localModel: checked })}
+            />
+          ) : (
+            <p className="task-title-local-model-missing">
+              SpaceApp Model (local CPU): not installed. Run{" "}
+              <code>run-spaceapp install --with-local-model</code> to add it.
+            </p>
+          )}
           <label>
             Preferred model
             <select

@@ -217,6 +217,32 @@ describe("Claude proxy", () => {
     expect(response.headers["x-should-retry"]).toBeUndefined();
   });
 
+  it("tells the client not to retry when every account answers 429 upstream (attempt > 0)", async () => {
+    const { post, calls } = await setup(() => new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Usage limit reached" } }), {
+      status: 429, headers: { "content-type": "application/json", "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(nowMs / 1000 + 3600) } }));
+    const response = await post({ model: "claude-haiku-5-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] });
+    expect(calls).toHaveLength(2);
+    expect(response.statusCode).toBe(429);
+    expect(response.headers["x-should-retry"]).toBe("false");
+    expect(response.headers["retry-after"]).toBe("3600");
+  });
+
+  it("pauses one project after repeated usage-limit refusals and keeps routing the key's other projects", async () => {
+    const { post, repository } = await setup(() => streamResponse(messageStream("never")));
+    for (const accountId of [accountA, accountB]) {
+      const resetAt = new Date(nowMs + 40 * 60_000).toISOString();
+      await repository.saveUsageWindows(accountId, [{ window: "PRIMARY", usedPercent: 100, resetAt, windowMinutes: 300 }]);
+      await repository.recordAccountState(accountId, { status: "RATE_LIMITED", statusReason: "rate limit", blockedUntil: resetAt });
+    }
+    const ask = (project: string) => post({ model: "claude-haiku-5-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, { "x-space-project": project });
+    for (let index = 0; index < 11; index += 1) expect((await ask("pane:storm")).json().error.message).toMatch(/reached their usage limit/);
+    const held = await ask("pane:storm");
+    expect(held.statusCode).toBe(429);
+    expect(held.json().error.message).toMatch(/paused this project for 60s/);
+    expect(held.headers).toMatchObject({ "x-should-retry": "false", "retry-after": "60" });
+    expect((await ask("pane:other")).json().error.message).toMatch(/reached their usage limit/);
+  });
+
   // Operator 3/11 13:09 BKK: fill first, and the last account with room serves Nous's OPERATOR and DECISION turns only.
   it("fills the most used window first and keeps the last account with room for the operator's turns", async () => {
     const start = async (usedA: number, usedB: number) => {

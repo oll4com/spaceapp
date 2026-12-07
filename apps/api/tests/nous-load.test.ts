@@ -287,7 +287,11 @@ describe("the Load monitor", () => {
     const goal = (id: string, priority: number, status: string, extra: object = {}) => ({ id, priority, status, text: `Goal ${id}`, planIds: [], waitsOn: null, ...extra }) as never;
     const pieces = goalPieces([goal("nous_goal:b", 2, "ACTIVE", { waitsOn: { kind: "THIRD_PARTY", what: "Linkwise approval", until: null }, planIds: ["clipboard:p1"] }),
       goal("nous_goal:a", 1, "ACTIVE"), goal("nous_goal:c", 3, "PAUSED")]);
-    expect(pieces.map((piece) => [piece.key, piece.strong])).toEqual([["goal:nous_goal:a", false], ["goal-wait:nous_goal:b:THIRD_PARTY:Linkwise approval:", false]]);
+    expect(pieces.map((piece) => [piece.key, piece.strong])).toEqual([["goal:nous_goal:a", false], ["goal-wait:nous_goal:b:THIRD_PARTY:", false]]);
+    // 7/12: a reworded wait with the same kind and date is the same piece; a moved date is a new one.
+    const dated = (what: string, until: string) => goalPieces([goal("nous_goal:d", 1, "ACTIVE", { waitsOn: { kind: "DATE", what, until } })])[0]!.key;
+    expect(dated("Promote window 00:48Z carrying a07d", "2026-12-07T00:48:00Z")).toBe(dated("Promote 00:48Z; then the 03:00 REVIEW", "2026-12-07T00:48:00Z"));
+    expect(dated("Promote window", "2026-12-07T00:48:00Z")).not.toBe(dated("Promote window", "2026-12-07T00:35:00Z"));
     expect(pieces[1]!.text).toContain("«Goal nous_goal:b» (its plans: clipboard:p1). It waits on THIRD_PARTY: Linkwise approval; that wait stays with Nous.");
     // No day before today in the store yet: nothing for the REVIEW.
     expect(await load.reviewLine(owner)).toBeNull();

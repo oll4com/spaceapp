@@ -13,7 +13,7 @@ export const copilotControlActionSchema = z.enum(["start_agent", "stop_agent", "
   .describe("start_agent/stop_agent: the pane's CLI agent. pause/resume: the copilot itself. run_start/run_pause/run_stop: its work run.");
 export type CopilotControlAction = z.infer<typeof copilotControlActionSchema>;
 
-export const COPILOT_CONTROL_DESCRIPTION = "Control a copilot pane (Mail, Marketing, Freelance, Job, Design, App Studio, Security, Monitoring): start or stop its CLI agent, pause or resume the copilot, "
+export const COPILOT_CONTROL_DESCRIPTION = "Control a copilot pane (Mail, Marketing, Freelance, Job, Design, App Studio, Security, Monitoring, Engineer): start or stop its CLI agent, pause or resume the copilot, "
   + "start, pause or stop its run. Start the agent before a run; give Marketing, Freelance and App Studio their work as a brief first. "
   + "Sends to third parties stay behind the copilot's own reviews and autonomy.";
 
@@ -21,7 +21,7 @@ export const COPILOT_CONTROL_DESCRIPTION = "Control a copilot pane (Mail, Market
 export type CopilotInvoke = (owner: string, method: "GET" | "POST" | "PATCH" | "PUT", url: string, payload?: unknown) => Promise<unknown>;
 
 const routePrefix: Partial<Record<Pane["mode"], string>> = {
-  JOB_APPLY: "job-apply", MAIL_COPILOT: "mail-copilot", MARKETING_COPILOT: "marketing-copilot", FREELANCE_COPILOT: "freelance-copilot", DESIGN: "design", APP_STUDIO: "app-studio", VIDEO: "video", SECURITY_COPILOT: "security-copilot", MONITORING_COPILOT: "monitoring-copilot"
+  JOB_APPLY: "job-apply", MAIL_COPILOT: "mail-copilot", MARKETING_COPILOT: "marketing-copilot", FREELANCE_COPILOT: "freelance-copilot", DESIGN: "design", APP_STUDIO: "app-studio", VIDEO: "video", SECURITY_COPILOT: "security-copilot", MONITORING_COPILOT: "monitoring-copilot", ENGINEER_COPILOT: "engineer-copilot"
 };
 
 export const runningCliSession = (session: PaneCliSession | null) =>
@@ -33,14 +33,14 @@ const running = runningCliSession;
  * The copilot's account lives in its CLI session (never in the pane row): it starts on the one its last session used.
  */
 export async function openPaneCliSession(deps: { invoke: CopilotInvoke; store: Pick<SpaceStore, "listPaneCliSessions">; gatewayAccount?: PaneCliStartDeps["gatewayAccount"] },
-  owner: string, pane: Pane): Promise<string | null> {
+  owner: string, pane: Pane, forceRestart = false): Promise<string | null> {
   if (!pane.terminalRuntimeId) throw new Error(`${paneLabel(pane)} has no CLI agent chosen: the operator picks one in its Setup.`);
   // shortcut: a balanced CLI on Auto restarts on its last account (naming it ends Auto); pass accountMode if that matters.
   const last = (await deps.store.listPaneCliSessions(pane.id, 1))[0];
   // Operator P0 1/11 (Nous 03:20 BKK): the always-on Mail Copilot's start_agent came up on the API key; it starts on Space Gateway.
   const gateway = pane.mode === "MAIL_COPILOT" ? await deps.gatewayAccount?.(pane).catch(() => null) : null;
   const account = gateway ?? (last?.runtimeId === pane.terminalRuntimeId ? last.accountProfileId : null);
-  await deps.invoke(owner, "POST", `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, { runtimeId: pane.terminalRuntimeId, includeTranscript: false, ...(account ? { accountProfileId: account } : {}) });
+  await deps.invoke(owner, "POST", `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, { runtimeId: pane.terminalRuntimeId, includeTranscript: false, ...(account ? { accountProfileId: account } : {}), ...(forceRestart ? { forceRestart: true } : {}) });
   return account;
 }
 
@@ -69,10 +69,12 @@ export interface PaneCliStartDeps {
  * came). A record whose host process runs is left alone; a record without one is started as it is; without a record the session
  * route opens one first (workspace, persona, account).
  */
-export async function startPaneCli(deps: PaneCliStartDeps, owner: string, pane: Pane): Promise<{ status: "COMPLETED"; detail: string } | unknown> {
+export async function startPaneCli(deps: PaneCliStartDeps, owner: string, pane: Pane, force = false): Promise<{ status: "COMPLETED"; detail: string } | unknown> {
   const active = await deps.store.getActivePaneCliSession(pane.id);
-  if (running(active) && await deps.hostRunning(active!)) return { status: "COMPLETED", detail: "Pane session is already active." };
-  if (!running(active)) await openPaneCliSession(deps, owner, pane);
+  const live = running(active) && await deps.hostRunning(active!);
+  if (live && !force) return { status: "COMPLETED", detail: "Pane session is already active." };
+  // 4/12 06:56Z Dana: an interrupt stops a turn, never the CLI, so a restart replaces the live session as the pane's own Restart does.
+  if (live || !running(active)) await openPaneCliSession(deps, owner, pane, live);
   return deps.start(pane);
 }
 
@@ -104,14 +106,18 @@ export function createCopilotControl(deps: { invoke: CopilotInvoke; store: Pick<
       return `Started ${name}'s agent (${pane.terminalRuntimeId}${account ? `, account ${account}` : ""}).`;
     }
     if (action === "pause" || action === "resume") {
-      const { metadata } = await deps.invoke(owner, "GET", `${at}/${prefix}/settings`) as { metadata: { settings: { paused: boolean } } };
+      // The Engineer lead reads its settings in /state and its PUT takes the settings alone; paused stops new workers, running ones go on.
+      const engineer = pane.mode === "ENGINEER_COPILOT";
+      const { metadata } = await deps.invoke(owner, "GET", `${at}/${prefix}/${engineer ? "state" : "settings"}`) as { metadata: { settings: { paused: boolean } } };
       const paused = action === "pause";
       if (metadata.settings.paused === paused) return `${name} is already ${paused ? "paused" : "on"}.`;
-      await deps.invoke(owner, "PUT", `${at}/${prefix}/settings`, { ...metadata, settings: { ...metadata.settings, paused } });
+      const settings = { ...metadata.settings, paused };
+      await deps.invoke(owner, "PUT", `${at}/${prefix}/settings`, engineer ? settings : { ...metadata, settings });
       return `${paused ? "Paused" : "Resumed"} ${name}.`;
     }
     // 18/11 (Design run_start, HTTP 404): Design and Video panes have no run; they work through their request queue.
     if (pane.mode === "DESIGN" || pane.mode === "VIDEO") throw new Error(`${name} (${pane.mode}) works on requests, not runs: ask it with space_${pane.mode.toLowerCase()}_request, or start its agent with start_agent.`);
+    if (pane.mode === "ENGINEER_COPILOT") throw new Error(`${name} (ENGINEER_COPILOT) works on requests, not runs: send it a project with space_copilot_brief; pause or resume stops or restarts new workers.`);
     const view = await deps.invoke(owner, "POST", `${at}/${prefix}/run/${action.slice("run_".length)}`, {}) as { status?: string; kickoffSent?: boolean };
     if (action === "run_stop") return `Stopped ${name}'s run.`;
     return `${name}'s run is ${view.status ?? "unknown"}${view.kickoffSent ? "; its agent got the kickoff" : ""}.`;

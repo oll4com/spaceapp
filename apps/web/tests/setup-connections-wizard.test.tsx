@@ -75,7 +75,7 @@ function checkRun(
   return {
     id: "setup_check_run:test",
     scope: "ALL",
-    connectionIds: ["cli:codex", "cli:autohand"],
+    connectionIds: ["cli:codex", "cli:deepseek"],
     status: "RUNNING",
     totalCount: 2,
     completedCount: 0,
@@ -182,7 +182,7 @@ describe("SetupConnectionsWizard", () => {
   it("shows canonical summary and immediate durable partial progress", async () => {
     const initial = overview([
       connection("cli:codex", "Codex CLI", "FUNCTIONAL"),
-      connection("cli:autohand", "Autohand Code CLI", "NEEDS_SETUP")
+      connection("cli:deepseek", "DeepSeek CLI", "NEEDS_SETUP")
     ]);
     const verifiedCodex = connection("cli:codex", "Codex CLI", "FUNCTIONAL", "VERIFIED");
     const partialOverview = overview([verifiedCodex, initial.connections[1]!]);
@@ -266,7 +266,7 @@ describe("SetupConnectionsWizard", () => {
   it("recovers missing SSE progress through durable replay after a reconnect error", async () => {
     const initial = overview([
       connection("cli:codex", "Codex CLI", "FUNCTIONAL"),
-      connection("cli:autohand", "Autohand Code CLI", "NEEDS_SETUP")
+      connection("cli:deepseek", "DeepSeek CLI", "NEEDS_SETUP")
     ]);
     const running = replay(checkRun(), initial);
     const verifiedCodex = connection("cli:codex", "Codex CLI", "FUNCTIONAL", "VERIFIED");
@@ -278,7 +278,7 @@ describe("SetupConnectionsWizard", () => {
       finishedAt: "2026-07-29T10:00:10.000Z"
     });
     const completed = replay(completedRun, completeOverview, [
-      checkEvent(7, "cli:autohand", "Needs setup", "COMPLETED", initial.connections[1])
+      checkEvent(7, "cli:deepseek", "Needs setup", "COMPLETED", initial.connections[1])
     ]);
     const source = new FakeEventSource();
     const getReplay = vi.fn()
@@ -313,7 +313,7 @@ describe("SetupConnectionsWizard", () => {
   it("keeps the SSE stream open for the canonical overview after a terminal run event", async () => {
     const initial = overview([
       connection("cli:codex", "Codex CLI", "FUNCTIONAL"),
-      connection("cli:autohand", "Autohand Code CLI", "NEEDS_SETUP")
+      connection("cli:deepseek", "DeepSeek CLI", "NEEDS_SETUP")
     ]);
     const running = replay(checkRun(), initial);
     const source = new FakeEventSource();
@@ -355,7 +355,7 @@ describe("SetupConnectionsWizard", () => {
   it("recovers an active server run after the wizard remounts", async () => {
     const initial = overview([
       connection("cli:codex", "Codex CLI", "FUNCTIONAL"),
-      connection("cli:autohand", "Autohand Code CLI", "NEEDS_SETUP")
+      connection("cli:deepseek", "DeepSeek CLI", "NEEDS_SETUP")
     ]);
     const running = replay(checkRun({ completedCount: 1 }), initial, [
       checkEvent(1, "cli:codex", "Detecting CLI")
@@ -394,7 +394,7 @@ describe("SetupConnectionsWizard", () => {
   it("finishes for now without losing the active run on reopen", async () => {
     const initial = overview([
       connection("cli:codex", "Codex CLI", "FUNCTIONAL"),
-      connection("cli:autohand", "Autohand Code CLI", "NEEDS_SETUP")
+      connection("cli:deepseek", "DeepSeek CLI", "NEEDS_SETUP")
     ]);
     const running = replay(checkRun({ completedCount: 1 }), initial);
     const checkClient = checks(running);

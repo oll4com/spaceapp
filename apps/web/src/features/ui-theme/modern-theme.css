@@ -787,6 +787,7 @@
   .browser-stream-select select,
   .browser-bookmark-popover,
   .browser-text-popover,
+  .browser-pick-popover,
   .browser-recording-popover,
   .browser-debug-drawer
 ) {

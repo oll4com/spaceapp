@@ -284,7 +284,25 @@ const errorEventSchema = z.object({
   }).strict()).max(12).default([])
 }).strict();
 
+// Written by the API itself (pane-end-log.ts), never by a page: ids and enums only, no screen or chat text.
+const paneEventSchema = z.object({
+  sequence: sequenceSchema,
+  occurredAt: occurredAtSchema,
+  category: z.literal("PANE"),
+  event: z.enum(["START", "END"]),
+  paneId: diagnosticsIdSchema,
+  roomId: diagnosticsIdSchema.optional(),
+  sessionId: diagnosticsIdSchema.optional(),
+  kind: safeTechnicalNameSchema.optional(),
+  actor: safeTechnicalNameSchema.optional(),
+  runtimeId: safeTechnicalNameSchema.optional(),
+  exitCode: z.number().int().min(-1_000_000).max(1_000_000).optional(),
+  providerError: safeTechnicalNameSchema.optional(),
+  uptimeS: z.number().int().min(0).max(100_000_000).optional()
+}).strict();
+
 export const appDiagnosticsTechnicalEventSchema = z.discriminatedUnion("category", [
+  paneEventSchema,
   lifecycleEventSchema,
   navigationEventSchema,
   selectionEventSchema,

@@ -1,5 +1,6 @@
 import type { Pane, PaneBrowserSession } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
+import { cdpConflict } from "./browser-cdp-conflict.js";
 import { activeTabProfilePath, readChromeAutomationEndpoint } from "./cli-browser-cdp.js";
 import { BROWSER_REVEAL_TARGETS } from "./browser-reveal.js";
 import { CdpClient } from "./browser-sessions.js";
@@ -52,7 +53,7 @@ export async function evaluateActiveTab<T>({ config, pane, session }: TabOptions
   if (!targetId || !session.pages.some((page) => page.pageId === targetId)) throw new SpaceConflictError("The browser's active tab is unavailable.");
   const endpoint = await readChromeAutomationEndpoint(await activeTabProfilePath(config.browserSessionsProfileRoot, pane, session));
   if (!endpoint) throw new SpaceConflictError("The browser's live connection is unavailable.");
-  const client = await connect(endpoint, 3_000);
+  const client = await connect(endpoint, 3_000).catch((error: unknown) => { throw cdpConflict(error); });
   let sessionId: string | undefined;
   try {
     ({ sessionId } = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }));
@@ -64,6 +65,8 @@ export async function evaluateActiveTab<T>({ config, pane, session }: TabOptions
     const value = reply.result?.value;
     if (reply.exceptionDetails || !value) throw new SpaceConflictError("The page changed while it was read; read it again.");
     return value;
+  } catch (error) {
+    throw cdpConflict(error);
   } finally {
     if (sessionId) await client.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
     client.close();
@@ -93,10 +96,12 @@ export async function pageHasTypedText(options: TabOptions, connect: Connect = C
 const CAPTCHA_WIDGET = [...BROWSER_REVEAL_TARGETS.filter(([kind]) => ["recaptcha", "hcaptcha", "turnstile"].includes(kind)).map(([, selector]) => selector),
   'iframe[src*="arkoselabs"], iframe[src*="funcaptcha"], [class*="geetest_"], awswaf-captcha'].join(", ");
 // The URL without its fragment, like readPageMetadata: a fragment can carry a page's state or tokens.
-const CHALLENGE_SCRIPT = `(() => ({ host: location.hostname, url: location.origin + location.pathname + location.search, text: document.body ? document.body.innerText : "", widget: Boolean(document.querySelector(${JSON.stringify(CAPTCHA_WIDGET)})) }))()`;
+// `kinds`: which solver's check shows (browser-solver-first.ts), the Go now kinds plus NetEase Yidun.
+const WIDGET_KINDS = [...BROWSER_REVEAL_TARGETS.filter(([kind]) => ["recaptcha", "hcaptcha", "turnstile"].includes(kind)), ["yidun", ".yidun"]];
+const CHALLENGE_SCRIPT = `(() => ({ host: location.hostname, url: location.origin + location.pathname + location.search, text: document.body ? document.body.innerText : "", widget: Boolean(document.querySelector(${JSON.stringify(CAPTCHA_WIDGET)})), kinds: ${JSON.stringify(WIDGET_KINDS)}.filter(([, selector]) => document.querySelector(selector)).map(([kind]) => kind) }))()`;
 /** The active tab's address, visible text and whether a bot check widget shows: only classified here (mailCodeHandoff), never returned to an agent. */
 export function pageChallenge(options: TabOptions, connect: Connect = CdpClient.connect) {
-  return evaluateActiveTab<{ host: string; url?: string; text: string; widget: boolean }>(options, CHALLENGE_SCRIPT, connect);
+  return evaluateActiveTab<{ host: string; url?: string; text: string; widget: boolean; kinds?: string[] }>(options, CHALLENGE_SCRIPT, connect);
 }
 
 // Accent-folded, lower case (Greek pages write «Κωδικός επαλήθευσης» with and without accents).

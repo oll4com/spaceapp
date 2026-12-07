@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PluginAuthField } from "./plugins.js";
-import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding, PullRequestStatus } from "./source-control.js";
+import type { GitRemoteRepository, PersonalGitConnection, ProjectRepositoryBinding, PullRequestStatus, RepositoryIssue } from "./source-control.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 
 /** Personal providers are deliberately independent of ADMIN deployment providers. */
@@ -98,6 +98,10 @@ export interface RepositoryProviderAdapter extends Pick<LegacyRepositoryProvider
   validateCloneUrl(url: string): Promise<string>;
   /** Present only on providers that can read a branch's pull request and checks. */
   pullRequest?(fullName: string, branch: string): Promise<PullRequestStatus | null>;
+  issues?(fullName: string, label?: string): Promise<RepositoryIssue[]>;
+  pullRequestChecks?(fullName: string, number: number): Promise<{ sha: string; checks: PullRequestStatus["checks"] }>;
+  /** Open pull requests whose head branch lives in this repository (forks left out). */
+  openPullRequests?(fullName: string): Promise<Array<RepositoryIssue & { branch: string }>>;
 }
 const projectPath = z.string().min(1).max(4096).refine(path => !path.includes("\0"), "Invalid path.");
 const cloneUrl = z.string().url().max(4096).refine(input => {

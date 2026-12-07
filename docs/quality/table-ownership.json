@@ -44,7 +44,7 @@
     },
     {
       "domain": "copilots",
-      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|app_studio_|design_|video_)"
+      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|engineer_copilot_|app_studio_|design_|video_)"
     },
     {
       "domain": "gateway",
@@ -64,7 +64,7 @@
     },
     {
       "domain": "identity",
-      "pattern": "^(users$|tenants$|user_|session_revocations$|app_device_|mobile_|instance_links$|google_accounts$|connector_accounts$|space_owner|audit_)"
+      "pattern": "^(users$|tenants$|user_|session_revocations$|app_device_|mobile_|instance_links$|google_accounts$|connector_accounts$|social_connections$|space_owner|owner_device_|audit_)"
     },
     {
       "domain": "workspace",
@@ -307,6 +307,14 @@
         "user_invites": {
           "kind": "single-use-ledger",
           "why": "One-time invites with accepted_at, expiry and revocation. A restore older than an acceptance or revocation makes the invite usable again: void invites issued, used or revoked after the backup."
+        },
+        "owner_device_credentials": {
+          "kind": "single-use-ledger",
+          "why": "Nous Cloud extra phone slots of the box owner (sha256 of each slot's secret); the provisioner adds and deletes rows, a deleted row ends that slot's sessions within 30 s. A restore older than a revoke lets that phone sign in again: revoke its slot again from the Nous Cloud admin."
+        },
+        "user_api_tokens": {
+          "kind": "single-use-ledger",
+          "why": "Personal API tokens (sha256 only, scopes read and send_prompt, expiry); a deleted row stops the token on its next request. A restore older than a revoke makes that token work again until it expires: revoke it again under Settings > Account > API tokens."
         },
         "app_device_sessions": {
           "kind": "single-use-ledger",

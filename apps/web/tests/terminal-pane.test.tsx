@@ -451,7 +451,6 @@ describe("Space terminal panes", () => {
     expect(floatingTurnPauseSequence("cli:deepseek")).toBe("\u0003");
     expect(floatingTurnPauseSequence("cli:cursor")).toBe("\u0003");
     expect(floatingTurnPauseSequence("cli:copilot")).toBe("\u0003");
-    expect(floatingTurnPauseSequence("cli:autohand")).toBe("\u0003");
     expect(floatingTurnPauseSequence("cli:opencode")).toBe("\u0003");
     expect(floatingTurnPauseSequence("cli:codex")).toBe("\u001b");
     expect(floatingTurnPauseSequence("cli:omp")).toBe("\u001b");
@@ -472,7 +471,6 @@ describe("Space terminal panes", () => {
     expect(floatingTurnControlStopLabel("cli:deepseek")).toBe("Stop DeepSeek");
     expect(floatingTurnControlStopLabel("cli:cursor")).toBe("Stop Cursor");
     expect(floatingTurnControlStopLabel("cli:copilot")).toBe("Stop Copilot");
-    expect(floatingTurnControlStopLabel("cli:autohand")).toBe("Stop Autohand");
     expect(floatingTurnControlStopLabel("cli:omp")).toBe("Stop Oh My Pi");
     expect(floatingTurnControlStopLabel("cli:qoder")).toBe("Stop Qoder");
     expect(floatingTurnControlStopLabel("cli:muse")).toBe("Stop Muse Code");

@@ -46,8 +46,13 @@ describe("free Zen models (never big-pickle)", () => {
 
   it("opens no OpenCode pane (space_open_panes and Space Control panes.open), and Claude Code or Antigravity panes as before", async () => {
     const f = tools([]);
-    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 4 }, { type: "claude", count: 1 }] }, ctx))
+    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 4 }] }, ctx))
       .toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/OpenCode.*big-pickle.*type claude.*type gemini.*Nothing was opened/) });
+    // A mixed batch is not atomic: the OpenCode type stays refused, the Claude Code type still opens.
+    const mixed = await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 4 }, { type: "claude", count: 1 }] }, ctx);
+    expect(mixed).toMatchObject({ ok: false, display: "Pane batch partly completed", result: expect.stringMatching(/opencode ×4: not completed .*big-pickle[\s\S]*claude ×1: succeeded/) });
+    expect(f.roomTool).toHaveBeenCalledExactlyOnceWith("open_panes", { panes: [{ type: "claude", count: 1 }] }, expect.anything());
+    f.roomTool.mockClear();
     expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 } } }] }, ctx))
       .toMatchObject({ refused: true, result: expect.stringContaining("A new OpenCode pane starts") });
     expect(f.roomTool).not.toHaveBeenCalled();

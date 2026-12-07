@@ -10,6 +10,7 @@ import { goalPieces, sweepAreaTouched } from "../src/nous/utilization.js";
 import { sendWorkKeys } from "../src/nous/tools.js";
 import { noteOperatorPromoteLine } from "../src/queue-operator-grants.js";
 import { noteSpacePrompt } from "../src/space-prompts.js";
+import { markTurnOpened, TURN_OPENED_HOLD_MS } from "../src/nous/turn-opened-panes.js";
 
 const owner = "user:operator";
 const T0 = Date.parse("2026-11-13T02:00:00.000Z");
@@ -295,7 +296,7 @@ describe("Load push (13/11)", () => {
     line = "Utilization stayed under the 90% target for 15 min.";
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, bob.id, "Implement the following plan. Plan ID: clipboard:u"], [owner, room.id, andy.id, "Fix cause x"]]);
+    expect(dispatch.mock.calls).toEqual([[owner, room.id, bob.id, "Implement the following plan. Plan ID: clipboard:u", "plan:clipboard:u"], [owner, room.id, andy.id, "Fix cause x", "upgrade:cause x"]]);
     const push = f.notice.mock.calls.filter((call) => call[1] === "utilization-low").at(-1)!;
     expect(push[2]).toContain("Space handed free panes work itself (nothing to send): Main/Bob ← plan:clipboard:u; Main/Andy ← upgrade:cause x");
     expect((push[3] as NousTurnItem[]).map((item) => item.key)).toEqual(["utilization", `free:${cody.id}`]);
@@ -303,6 +304,21 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  // Queue.md 3/12 REVIEW (repeated space_open_panes): 4/12 06:25Z Dino the push fed Hugo 9 s after a Nous turn opened it for its own brief, so the turn opened Iris.
+  it("leaves a pane a Nous turn just opened to that turn's brief, and hands it work once the hold ends", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const hugo = cli("pane:hugo0001", "Hugo");
+    const f = fixture([{ pane: hugo, state: "idle", since: iso(T0), modelId: "claude-opus-5-5" }], [], [],
+      { dispatch, backlog: async () => [{ key: "upgrade:cause y", text: "Fix cause y" }] });
+    f.advance(10 * MIN);
+    markTurnOpened(owner, [hugo.id], T0 + 10 * MIN - 9_000);
+    await f.orders.tickOwner(owner);
+    expect(dispatch).not.toHaveBeenCalled();
+    f.advance(Math.max(10 * MIN, TURN_OPENED_HOLD_MS));
+    await f.orders.tickOwner(owner);
+    expect(dispatch).toHaveBeenCalledWith(owner, room.id, hugo.id, "Fix cause y", "upgrade:cause y");
   });
 
   // 23/11: queue line 1191 (panes.move) went to Jack, then Emma twice, across the 08:38/11:43/12:51Z promotes: the hand-out was in memory only.
@@ -357,18 +373,18 @@ describe("Load push (13/11)", () => {
       { dispatch, backlog: async () => [{ key: "goal:nous_goal:g1", text: "Work on goal g1", strong: false }] });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Work on goal g1"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, cody.id, "Work on goal g1"]]);
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(1);
     f.panes.splice(0, 1, { pane: andy, ...idle, modelId: "claude-opus-5-5" });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls.at(-1)).toEqual([owner, room.id, andy.id, "Work on goal g1"]);
+    expect(dispatch.mock.calls.at(-1)!.slice(0, 4)).toEqual([owner, room.id, andy.id, "Work on goal g1"]);
   });
 
   // 28/11 (goal 401b115b, waiting on PROMOTE: five panes in 2 h, four reported "no step"): a waiting goal's key names its wait, so a closed pane does not free it.
-  it("hands a waiting goal to one pane per wait: not again after that pane closes, again once the wait changes", async () => {
+  it("hands a waiting goal to one pane per wait: not again after that pane closes or its wait is reworded, again once the wait's kind or date changes", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
     const idle = { state: "idle", since: iso(T0 - 20 * MIN) };
     const goal = { id: "nous_goal:g1", priority: 1, status: "ACTIVE", text: "Goal", planIds: [], waitsOn: { kind: "PROMOTE", what: "batch 1", until: null } };
@@ -380,12 +396,17 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch).toHaveBeenCalledTimes(1);
+    // Reworded only is the same wait (7/12: Nous reworded one DATE wait each turn and three panes got the same piece).
     goal.waitsOn.what = "batch 2";
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    (goal.waitsOn as { kind: string }).kind = "DATE";
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(dispatch.mock.calls.at(-1)![2]).toBe(andy.id);
     expect(dispatch).toHaveBeenCalledTimes(2);
-    // A DATE moved with the same words is a new wait too (goals.ts compares the whole waitsOn).
+    // A moved date is a new wait too (as goalFingerprint: kind and until).
     (goal.waitsOn as { until: string | null }).until = "2026-11-30T00:00:00.000Z";
     f.panes.splice(0, 1, { pane: cody, ...idle, modelId: "claude-opus-5-5" });
     f.advance(10 * MIN);
@@ -402,7 +423,7 @@ describe("Load push (13/11)", () => {
       { dispatch, backlog: async () => [{ key: "goal:nous_goal:g1", text: "Work on goal g1", strong: false }] });
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, cody.id, "Work on goal g1"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, cody.id, "Work on goal g1"]]);
     expect(f.pushes().flat().some((item) => item.pane === design.id)).toBe(false);
   });
 
@@ -445,7 +466,7 @@ describe("Load push (13/11)", () => {
     const g = fixture([{ pane: neon, ...idle, modelId: "gemini-4-neon" }, { pane: astra, ...idle, modelId: "gpt-6-astra" }], [], [], { dispatch, spend, backlog });
     g.advance(10 * MIN);
     await g.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, astra.id, "Fix cause x"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, astra.id, "Fix cause x"]]);
   });
 
   // DEV3D-046: a code plan whose minimum is Neon (set while Claude had no room) or Astra stays code work once Claude has room: never to a Sol pane.
@@ -475,7 +496,7 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     // F1 goes to Andy (a sweep pane takes only sweeps); Sam gets the first sweep. Cody (Sonnet) gets no code sweep.
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, andy.id, "Fix F1"], [owner, room.id, sam.id, "Sweep a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, andy.id, "Fix F1"], [owner, room.id, sam.id, "Sweep a"]]);
     // While Sam works area a, Andy stays free and gets no sweep; b waits for a free sweep pane (none opens: the open returns null).
     f.panes[2] = { pane: sam, state: "working", since: iso(T0) };
     f.advance(10 * MIN);
@@ -504,18 +525,91 @@ describe("Load push (13/11)", () => {
     await f.orders.tickOwner(owner);
     expect(openSweepPane).toHaveBeenCalledTimes(1);
     // Andy (its own work done, free) gets no sweep and stays a free pane for Nous.
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, "pane:new00001", "Sweep a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, "pane:new00001", "Sweep a"]]);
     expect(f.pushes().at(-1)!.map((item) => item.key)).toContain(`free:${andy.id}`);
     refused = ["claude"];
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(openSweepPane).toHaveBeenCalledTimes(2);
-    expect(openSweepPane).toHaveBeenLastCalledWith(owner, "codex");
+    expect(openSweepPane).toHaveBeenLastCalledWith(owner, "codex", false);
     refused = ["claude", "codex"];
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     expect(openSweepPane).toHaveBeenCalledTimes(2);
     expect(dispatch.mock.calls.some((call) => call[2] === andy.id)).toBe(false);
+  });
+
+  // Operator 4/12 («ναι σε ολα»: load 29-41 % with 27 fixes waiting and no free pane): a backlog piece no free pane fits gets a new pane on Opus 5.5,
+  // Astra while Claude is shut, none while both are; one per push so Load is read again before the next.
+  it("opens a work pane for a backlog piece no free pane fits, one per push, on a strong model only", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:work0001" }));
+    let refused: string[] = [];
+    const f = fixture([{ pane: andy, state: "working", since: iso(T0 - 20 * MIN), modelId: "claude-opus-5-5" }], [], [],
+      { dispatch, openSweepPane, spend: async () => ({ mode: "NORMAL", avoid: [], refused }),
+        backlog: async () => [{ key: "registry:F1", text: "Fix F1" }, { key: "registry:F2", text: "Fix F2" }, { key: "registry:F3", text: "Fix F3" }] });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane.mock.calls).toEqual([[owner, "claude", true]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, "pane:work0001", "Fix F1"]]);
+    refused = ["claude"];
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenLastCalledWith(owner, "codex", true);
+    expect(dispatch.mock.calls.map((call) => call[3])).toEqual(["Fix F1", "Fix F2"]);
+    refused = ["claude", "codex"];
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenCalledTimes(2);
+  });
+
+  // 4/12 06:16Z stable: the first piece sent to Space's new pane was refused, and the pane sat idle for the push.
+  it("gives a new work pane the next piece when the guard refuses the first", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async (_owner, _room, _pane, text) => text === "Fix F1" ? null : true);
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:work0002" }));
+    const f = fixture([{ pane: andy, state: "working", since: iso(T0 - 20 * MIN), modelId: "claude-opus-5-5" }], [], [],
+      { dispatch, openSweepPane, backlog: async () => [{ key: "registry:F1", text: "Fix F1" }, { key: "registry:F2", text: "Fix F2" }] });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls.map((call) => [call[2], call[3]])).toEqual([["pane:work0002", "Fix F1"], ["pane:work0002", "Fix F2"]]);
+  });
+
+  // 4/12 06:16-06:18Z stable: a push a minute opened Finn, Cody and Emma while Finn's CLI still booted on its default model.
+  it("opens no further pane while one Space opened has taken no piece yet", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => null);
+    const fresh = cli("pane:work0003", "Finn");
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: fresh.id }));
+    const f = fixture([{ pane: andy, state: "working", since: iso(T0 - 20 * MIN), modelId: "claude-opus-5-5" }], [], [],
+      { dispatch, openSweepPane, backlog: async () => [{ key: "registry:F1", text: "Fix F1" }] });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    f.panes.push({ pane: fresh, state: "idle", since: iso(T0), modelId: "claude-sonnet-5-5" });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenCalledTimes(1);
+    // Once Finn runs Opus it takes the piece and stops holding new panes back.
+    dispatch.mockResolvedValue(true);
+    f.panes[1] = { pane: fresh, state: "idle", since: iso(T0), modelId: "claude-opus-5-5" };
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(dispatch).toHaveBeenLastCalledWith(owner, room.id, fresh.id, "Fix F1", "registry:F1");
+    expect(openSweepPane).toHaveBeenCalledTimes(1);
+  });
+
+  // Stable 4/12 06:33-06:47Z: the API restarted every 4-5 min and forgot its new panes, so each restart opened one more.
+  it("after an API restart, a young idle CLI pane still holds new panes back", async () => {
+    const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => null);
+    const openSweepPane = vi.fn<NonNullable<StandingOrdersDeps["openSweepPane"]>>(async () => ({ roomId: room.id, paneId: "pane:work0004" }));
+    const young = { ...cli("pane:work0005", "Emma"), createdAt: iso(T0) } as Pane;
+    const f = fixture([{ pane: young, state: "idle", since: iso(T0), modelId: "claude-sonnet-5-5" }], [], [],
+      { dispatch, openSweepPane, backlog: async () => [{ key: "registry:F1", text: "Fix F1" }] });
+    f.advance(10 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).not.toHaveBeenCalled();
+    f.advance(30 * MIN);
+    await f.orders.tickOwner(owner);
+    expect(openSweepPane).toHaveBeenCalledTimes(1);
   });
 
   // Operator 30/11 («τελείως λάθος»: 8 Codex sweep panes opened in 11 min after its reset and used its whole quota): one sweep at a time.
@@ -584,7 +678,7 @@ describe("Load push (13/11)", () => {
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
     // Finn's answer asks him a question and Gus finished 2 minutes ago, inside the operator's turn: neither gets work.
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, alex.id, "Fix a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, alex.id, "Fix a"]]);
   });
 
   // Operator 23/11 (supersedes 22/11 nous_msg:f7088455): a pane whose question is open, in a card or not, gets no backlog until it is answered.
@@ -607,13 +701,13 @@ describe("Load push (13/11)", () => {
       [turnEnd(cody2.id, body), turnEnd(fay.id, "Deployed.\n\n---\nΔεν έλεγξα τη βάση του spaceapp-hz.")]);
     g.advance(10 * MIN);
     await g.orders.tickOwner(owner);
-    expect(dispatch.mock.calls).toEqual([[owner, room.id, fay.id, "Fix a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, fay.id, "Fix a"]]);
     // Operator 24/11 12:50 BKK: a copilot's review waits in its queue, not at the pane's prompt, so the pane still gets work.
     const hal = cli("pane:hal00001", "Hal"), review = { ...card, id: "notif:hal", paneId: hal.id, source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED", title: "Mail review" };
     const h = fixture([{ pane: hal, ...opus }], [], [], { dispatch, backlog: async () => [{ key: "upgrade:c", text: "Fix c" }] }, [], [review], [turnEnd(hal.id, "Deployed.")]);
     h.advance(10 * MIN);
     await h.orders.tickOwner(owner);
-    expect(dispatch.mock.calls.at(-1)).toEqual([owner, room.id, hal.id, "Fix c"]);
+    expect(dispatch.mock.calls.at(-1)!.slice(0, 4)).toEqual([owner, room.id, hal.id, "Fix c"]);
   });
 
   // Goal 5acd171d (25/11 audit of 24/11 BKK: 1,075/1,184 sweeps = 91% were "nothing to fix", 213.6M tokens / $87.5/day):

@@ -31,6 +31,8 @@ export interface PullRequestStatus {
   /** null when the token cannot read checks (fine-grained token without Checks: read). */
   checks: { passed: number; failed: number; pending: number; failedUrl: string | null } | null;
 }
+/** An open issue of the bound repository (pull requests excluded), read from the provider. */
+export interface RepositoryIssue { number: number; title: string; url: string; createdAt?: string; pullRequest?: true }
 export interface ProjectRepositoryBinding<P extends RepositoryProviderId = LegacyRepositoryProviderId> {
   kind?: "provider";
   id: string;

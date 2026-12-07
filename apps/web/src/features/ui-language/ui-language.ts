@@ -95,7 +95,7 @@ export const useAgentLanguage = agents.useLanguage;
 const SOURCE_EL: Partial<Record<NotificationSource, string>> = {
   MAIL_COPILOT: "Βοηθός αλληλογραφίας", JOB_COPILOT: "Βοηθός αναζήτησης εργασίας", MARKETING_COPILOT: "Βοηθός μάρκετινγκ",
   FREELANCE_COPILOT: "Βοηθός freelance", APP_STUDIO: "Στούντιο εφαρμογών", SECURITY_COPILOT: "Βοηθός ασφάλειας",
-  MONITORING_COPILOT: "Βοηθός παρακολούθησης", ROOM_AGENT: "Πράκτορας δωματίου", COUNCIL: "Συμβούλιο"
+  MONITORING_COPILOT: "Βοηθός παρακολούθησης", ENGINEER_COPILOT: "Βοηθός μηχανικός", ROOM_AGENT: "Πράκτορας δωματίου", COUNCIL: "Συμβούλιο"
 };
 export const uiSourceLabel = (language: UiLanguage, source: NotificationSource): string =>
   (language === "el" ? SOURCE_EL[source] : undefined) ?? uiText(language, NOTIFICATION_SOURCE_LABELS[source]);

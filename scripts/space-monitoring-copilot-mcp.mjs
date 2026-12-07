@@ -21,6 +21,9 @@ const text = (max) => ({ type: "string", minLength: 1, maxLength: max });
 const memoryKind = { type: "string", enum: ["HOST", "RULE", "FACT", "LESSON", "EXCEPTION", "PLAYBOOK", "PREFERENCE"] };
 const range = { type: "object", properties: { minutes: { type: "integer", minimum: 5, maximum: 1440 }, stepSeconds: { type: "integer", minimum: 15, maximum: 3600 } },
   required: ["minutes", "stepSeconds"], additionalProperties: false };
+const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
+  alertId: id("monalert"), kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
+  areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["alertId", "title", "brief"], additionalProperties: false };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_monitoring_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -49,7 +52,7 @@ export const toolDefinitions = [
   }, ["actionId", "status"]),
   tool("actions", "The self-healing action log (newest first), optionally for one target.", { target: { type: "string", maxLength: 63 }, limit: { type: "integer", minimum: 1 } }),
   tool("brief_done", "Close a brief with a few lines on what you found or did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
-    briefId: id("monevt"), summary: text(2000), failed: { type: "boolean" }
+    briefId: id("monevt"), summary: text(2000), failed: { type: "boolean" }, engineer: engineerFlag
   }, ["briefId", "summary"]),
   tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them.", { question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("monevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
@@ -102,7 +105,7 @@ export async function callTool(name, args) {
     case "space_monitoring_action_start": return post(`/actions/${encodeURIComponent(args.actionId)}/start`, {});
     case "space_monitoring_action_finish": return post(`/actions/${encodeURIComponent(args.actionId)}/finish`, { status: args.status, verification: args.verification, evidence: args.evidence });
     case "space_monitoring_actions": return get(`/actions${query(args, ["target", "limit"])}`);
-    case "space_monitoring_brief_done": return post(`/briefs/${encodeURIComponent(args.briefId)}/done`, { summary: args.summary, ...(args.failed === undefined ? {} : { failed: args.failed }) });
+    case "space_monitoring_brief_done": return post(`/briefs/${encodeURIComponent(args.briefId)}/done`, { summary: args.summary, ...(args.failed === undefined ? {} : { failed: args.failed }), ...(args.engineer ? { engineer: args.engineer } : {}) });
     case "space_monitoring_ask": return post("/ask", args);
     case "space_monitoring_wait": return post(`/events/${encodeURIComponent(args.eventId)}/wait`, { waitMs: args.waitMs ?? 30000 });
     case "space_monitoring_note": return post("/note", args);

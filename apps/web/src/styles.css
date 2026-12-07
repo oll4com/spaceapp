@@ -5755,15 +5755,10 @@ svg.space-aurora-icon {
     pointer-events: none;
   }
 
-  /* A resident layer that has been prepared during an idle frame keeps its
-     computed style and layout ready for reveal without becoming paintable or
-     interactive. The presentation and accessibility guards remain unchanged. */
+  /* Operator-approved Warm change D (2026-12-04): a prepared hidden room stays out of layout (content-visibility: hidden above).
+     Kept in layout, every forced layout during a switch laid out every warm room: 0.7-1.6 s with 200+ panes. */
   .room-runtime-layer[data-presentation-state="hidden"][data-warm-prepared="true"] {
-    content-visibility: visible;
     contain: style;
-    visibility: hidden;
-    pointer-events: none;
-    opacity: 0;
   }
 
   /* Keep the style containment through the first reveal. Removing containment
@@ -7462,6 +7457,44 @@ svg.space-aurora-icon {
   background: #101315;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
   padding: 0.35rem;
+}
+
+.browser-pick-popover {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 9;
+  width: min(28rem, calc(100vw - 1.5rem));
+  display: grid;
+  gap: 0.3rem;
+  border: 1px solid #30383a;
+  border-radius: 6px;
+  background: #101315;
+  color: #ebe7dd;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+  padding: 0.4rem;
+  font-size: 0.74rem;
+}
+
+.browser-pick-heading,
+.browser-pick-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.browser-pick-heading code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.browser-pick-popover pre {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .browser-text-popover input {

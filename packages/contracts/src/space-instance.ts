@@ -58,6 +58,8 @@ export const instanceBackgroundJobs = [
   "mail-copilot-sync",
   // Marketing Copilot starts runs for approved posts that are due; a dev copy must not publish them twice.
   "marketing-copilot-scheduler",
+  // The Engineer Copilot's worker pool opens CLI panes for leased projects; a dev copy must not open stable's workers again.
+  "engineer-copilot-pool",
   // Marketing Copilot records daily public metrics (GitHub, npm); one instance per owner's analytics.
   "marketing-copilot-metrics",
   // Freelance Copilot reads work@example.invalid and starts runs for new mail and due follow-ups; one instance sends.

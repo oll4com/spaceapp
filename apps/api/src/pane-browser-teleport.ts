@@ -121,7 +121,7 @@ export function registerPaneBrowserTeleportRoutes(app: FastifyInstance, options:
     const { session } = active;
     const hub: Hub = { pane, actor, sessionId: session.sessionId, size: null, frame: null, sequence: 0, waiters: new Set(), served: new Map(), stream: null,
       restore: session.viewport === "mobile" ? null : { viewport: session.viewport, ...(active.viewportDimensions ? { dimensions: active.viewportDimensions } : {}) },
-      unview: controlActivity.view(pane.id) };
+      unview: controlActivity.view(pane.id, true) };
     hubs.set(pane.id, hub);
     try {
       const stream = await browsers.startFrameStream(session.sessionId, "REALTIME", (frame) => {

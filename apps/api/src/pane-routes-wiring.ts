@@ -42,7 +42,7 @@ export function registerPaneRoutesWiring(app: FastifyInstance, deps: PaneRoutesD
     routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, youtubePlaybackStore,
     readDeepSeekHarnessMaintenanceStatus, youtubeSessionStarts, youtubeAccountOperations,
     initializeNewPaneGoogleAccount: async (userId, pane) => { await roomShares.notePaneCreator(pane, userId); await initializeNewPaneGoogleAccount(userId, pane); },
-    cliPaneReopener, resumePreviousJobCopilotSession, paneChanged: (change) => nousRef.current?.paneChanged(change), assertPaneMayClose: deps.assertPaneMayClose,
+    cliPaneReopener, resumePreviousJobCopilotSession, paneChanged: (change) => nousRef.current?.paneChanged(change), assertPaneMayClose: deps.assertPaneMayClose, fanoutPrompt: deps.fanoutPrompt,
     rememberCliNativeRef: async (session) => { if (isClaudeDirectParityRuntime(session.runtimeId)) await readClaudeLiveTurns(session); }
   });
   return { browserControlActivity, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock, youtubeAccountOwner, selectedGoogleBrowserAccount,

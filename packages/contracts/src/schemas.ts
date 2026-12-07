@@ -26,6 +26,7 @@ import { designColorPresetSchema, designPaneMetadataSchema } from "./design.js";
 import { appStudioPaneMetadataSchema } from "./app-studio.js";
 import { securityCopilotPaneMetadataSchema } from "./security-copilot.js";
 import { monitoringCopilotPaneMetadataSchema } from "./monitoring-copilot.js";
+import { engineerCopilotPaneMetadataSchema } from "./engineer-copilot.js";
 import { videoPaneMetadataSchema } from "./video.js";
 import { notificationSettingsSchema } from "./notifications.js";
 import { appointmentHoursOf, appointmentHoursSchema, type AppointmentHours } from "./appointment-content.js";
@@ -140,7 +141,7 @@ export const paginated = <T extends z.ZodType>(item: T) =>
   });
 
 export const integrationStatusSchema = z.enum(["VERIFIED", "DISABLED", "ERROR"]);
-export const paneModeSchema = z.enum(["CHAT", "CODE", "BROWSER", "REVIEW", "SWARM", "DESIGN", "TERMINAL", "YOUTUBE", "VNC", "HARNESS", "LIVE", "FILES", "DEMOS", "DATABASES", "T3CODE", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "APPOINTMENTS"]);
+export const paneModeSchema = z.enum(["CHAT", "CODE", "BROWSER", "REVIEW", "SWARM", "DESIGN", "TERMINAL", "YOUTUBE", "VNC", "HARNESS", "LIVE", "FILES", "DEMOS", "DATABASES", "T3CODE", "JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "APPOINTMENTS", "ENGINEER_COPILOT"]);
 export const paneStatusSchema = z.enum(["IDLE", "QUEUED", "RUNNING", "BLOCKED", "ERROR", "COMPLETE", "CLOSED"]);
 export const paneTitleSourceSchema = z.enum(["auto", "manual", "ai"]);
 export const paneCategoryColors = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"] as const;
@@ -262,7 +263,6 @@ export const cliToggleRuntimeIds = [
   "cli:claude",
   "cli:gemini",
   "cli:opencode",
-  "cli:autohand",
   "cli:qwen",
   "cli:kimi",
   "cli:grok",
@@ -289,7 +289,6 @@ export const cliChatTurnDefaultRuntimeIds = [
   "cli:deepseek",
   "cli:cursor",
   "cli:copilot",
-  "cli:autohand",
   "cli:hermes",
   "cli:opencode"
 ] as const;
@@ -505,6 +504,7 @@ export const paneSchema = z.object({
   videoMetadata: videoPaneMetadataSchema.nullable().optional(),
   securityCopilotMetadata: securityCopilotPaneMetadataSchema.nullable().optional(),
   monitoringCopilotMetadata: monitoringCopilotPaneMetadataSchema.nullable().optional(),
+  engineerCopilotMetadata: engineerCopilotPaneMetadataSchema.nullable().optional(),
   paneName: z.string().min(1).max(60).nullable().optional(),
   mode: paneModeSchema,
   status: paneStatusSchema,
@@ -609,11 +609,11 @@ export const createPaneInputSchema = z
   })
   .superRefine((input, context) => {
     // Copilot panes (Job, Mail, Marketing, Freelance), Design, App Studio and Video panes run their agent in a CLI session, so they carry a runtime too.
-    if (input.terminalRuntimeId && !(input.mode === "CHAT" && input.terminalRuntimeId === "cli:codex") && input.mode !== "TERMINAL" && input.mode !== "JOB_APPLY" && input.mode !== "MAIL_COPILOT" && input.mode !== "MARKETING_COPILOT" && input.mode !== "FREELANCE_COPILOT" && input.mode !== "DESIGN" && input.mode !== "APP_STUDIO" && input.mode !== "VIDEO" && input.mode !== "SECURITY_COPILOT" && input.mode !== "MONITORING_COPILOT") {
+    if (input.terminalRuntimeId && !(input.mode === "CHAT" && input.terminalRuntimeId === "cli:codex") && input.mode !== "TERMINAL" && input.mode !== "JOB_APPLY" && input.mode !== "MAIL_COPILOT" && input.mode !== "MARKETING_COPILOT" && input.mode !== "FREELANCE_COPILOT" && input.mode !== "DESIGN" && input.mode !== "APP_STUDIO" && input.mode !== "VIDEO" && input.mode !== "SECURITY_COPILOT" && input.mode !== "MONITORING_COPILOT" && input.mode !== "ENGINEER_COPILOT") {
       context.addIssue({
         code: "custom",
         path: ["terminalRuntimeId"],
-        message: "Terminal runtime selection requires TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT or MONITORING_COPILOT mode (or cli:codex on a CHAT pane: Codex light pane)."
+        message: "Terminal runtime selection requires TERMINAL, JOB_APPLY, MAIL_COPILOT, MARKETING_COPILOT, FREELANCE_COPILOT, DESIGN, APP_STUDIO, VIDEO, SECURITY_COPILOT, MONITORING_COPILOT or ENGINEER_COPILOT mode (or cli:codex on a CHAT pane: Codex light pane)."
       });
     }
     if (input.vncTarget && input.mode !== "VNC") {
@@ -743,12 +743,22 @@ export const roomPaneBatchItemSchema = z.discriminatedUnion("mode", [
       /** The account that runtime's CLI starts on; the pane's CLI session keeps it. */
       accountProfileId: jobCopilotAccountProfileIdSchema.optional()
     })
+    .strict(),
+  z
+    .object({
+      mode: z.literal("ENGINEER_COPILOT"),
+      terminalRuntimeId: z.string().trim().min(1).max(160).optional(),
+      /** The account that runtime's CLI starts on; the pane's CLI session keeps it. */
+      accountProfileId: jobCopilotAccountProfileIdSchema.optional()
+    })
     .strict()
 ]);
 
 export const createRoomPanesRequestSchema = z
   .object({
-    panes: z.array(roomPaneBatchItemSchema).min(1).max(16)
+    panes: z.array(roomPaneBatchItemSchema).min(1).max(16),
+    /** Typed once into each new agent CLI pane when it is ready (Best-of-N fan-out). */
+    prompt: z.string().trim().min(1).max(20_000).optional()
   })
   .strict();
 
@@ -5721,7 +5731,6 @@ const cliSessionCleanupBytesSchema = z.number().int().min(0).max(1_000_000_000_0
 const cliSessionCleanupCountSchema = codexHistoryPurgeCountSchema;
 
 export const cliSessionCleanupCliIdSchema = z.enum([
-  "autohand",
   "kimi",
   "grok",
   "claude-space",
@@ -6203,7 +6212,6 @@ export const cliUpdateAllRequestSchema = z
         "claude",
         "gemini",
         "opencode",
-        "autohand",
         "qwen",
         "kimi",
         "grok",
@@ -7292,7 +7300,7 @@ export const memoryGraphSnapshotSchema = z
     revisionHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     generatedAt: isoDateTimeSchema,
     sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
-    // No count caps (No Arbitrary Limits): 10,580 records passed the old 10,000 and failed the nightly all-months refresh since 12/11.
+    // No count or total-text caps (No Arbitrary Limits): 10,000 records (12/11) and then 16M characters (5/12) each failed the nightly all-months refresh.
     records: z.array(memoryGraphRecordSchema),
     nodes: z.array(memoryGraphNodeSchema),
     edges: z.array(memoryGraphEdgeSchema),
@@ -7353,12 +7361,6 @@ export const memoryGraphSnapshotSchema = z
         ctx.addIssue({ code: "custom", path: ["issues", index, "recordId"], message: "Issue record reference is missing." });
       }
     });
-    const boundedCharacterCount = snapshot.records.reduce((total, record) => total + record.body.length, 0) +
-      snapshot.nodes.reduce((total, node) => total + node.label.length, 0) +
-      snapshot.issues.reduce((total, issue) => total + issue.evidence.length, 0);
-    if (boundedCharacterCount > 16_000_000) {
-      ctx.addIssue({ code: "custom", path: [], message: "Snapshot textual content exceeds its aggregate bound." });
-    }
   });
 
 export const memoryGraphMonthSchema = z.string().regex(/^(?:20\d{2}-(?:0[1-9]|1[0-2])|all)$/);
@@ -8875,6 +8877,7 @@ export const appStudioLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type AppStudioLaunchSettings = z.infer<typeof appStudioLaunchSettingsSchema>;
 export const securityCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export const monitoringCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
+export const engineerCopilotLaunchSettingsSchema = copilotLaunchSettingsSchema;
 /** The same for Video panes (Settings → Video); the agent defaults to Claude Code. */
 export const videoLaunchSettingsSchema = copilotLaunchSettingsSchema;
 export type VideoLaunchSettings = z.infer<typeof videoLaunchSettingsSchema>;
@@ -8977,6 +8980,7 @@ export const userSettingsSchema = z.object({
   appStudio: appStudioLaunchSettingsSchema.nullable().optional(),
   securityCopilot: securityCopilotLaunchSettingsSchema.nullable().optional(),
   monitoringCopilot: monitoringCopilotLaunchSettingsSchema.nullable().optional(),
+  engineerCopilot: engineerCopilotLaunchSettingsSchema.nullable().optional(),
   video: videoLaunchSettingsSchema.nullable().optional(),
   /** The operator's own colour combinations in the Design Studio (the built-in ones are DESIGN_COLOR_PRESETS). */
   designColorPresets: z.array(designColorPresetSchema).optional(),
@@ -9069,6 +9073,7 @@ export const updateUserSettingsInputSchema = z.object({
   appStudio: appStudioLaunchSettingsSchema.nullable().optional(),
   securityCopilot: securityCopilotLaunchSettingsSchema.nullable().optional(),
   monitoringCopilot: monitoringCopilotLaunchSettingsSchema.nullable().optional(),
+  engineerCopilot: engineerCopilotLaunchSettingsSchema.nullable().optional(),
   video: videoLaunchSettingsSchema.nullable().optional(),
   designColorPresets: z.array(designColorPresetSchema).optional(),
   notifications: notificationSettingsSchema.nullable().optional(),

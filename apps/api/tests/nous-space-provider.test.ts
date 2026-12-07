@@ -2,13 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { GATEWAY_FREE_ROUTES, NOUS_FREE_ROUTE_MODELS, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSettingsSchema, nousSpaceModel } from "@space/contracts";
-import { nousTokenModel } from "../src/nous/tokens.js";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSpaceModel } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { classifySpaceFailure, createSpaceRouter, nearestEffort, refusalResetAt, routeModel, spaceAttempts, SpaceRouteError, type SpaceRoute } from "../src/nous/space-provider.js";
-import { NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
+import { helperRunner, NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
 
 const route = (name: SpaceRoute["route"], provider: SpaceRoute["provider"], prefix: string, models: SpaceRoute["models"], extra: Partial<SpaceRoute> = {}): SpaceRoute =>
   ({ route: name, name, runtime: provider, prefix, provider, enabled: true, available: true, reason: null, models, ...extra });
@@ -88,25 +87,19 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(spaceAttempts({ model: "auto-balanced", effort: "auto" }, ROUTES).attempts[0]).toMatchObject({ id: "claude:claude-sonnet-5-5", effort: "high" });
   });
 
-  it("automatically adds Gemini 3.8 Flash failover when Gemini Argon is selected", () => {
-    const plan = spaceAttempts({ model: "gemini:gemini-4-argon-high", effort: "high" }, ROUTES);
-    expect(plan.explicit).toBe(false);
-    expect(plan.attempts.map((attempt) => attempt.id)).toEqual(["gemini:gemini-4-argon-high", "gemini-flash:gemini-3.8-flash-high"]);
+  it("never adds another model to an explicit model's attempts, Gemini Argon and Neon included (operator 4/12)", () => {
+    const routesWithHydrogen = ROUTES.map((r) => r.route === "ANTIGRAVITY"
+      ? { ...r, models: [...argonModels, { id: "gemini-4-hydrogen-high", label: "Hydrogen High", efforts: ["none"] }] }
+      : r);
+    const plan = spaceAttempts({ model: "gemini:gemini-4-argon-high", effort: "high" }, routesWithHydrogen);
+    expect(plan.explicit).toBe(true);
+    expect(plan.attempts.map((attempt) => attempt.id)).toEqual(["gemini:gemini-4-argon-high"]);
 
     const codexPlan = spaceAttempts({ model: "codex:gpt-6-astra", effort: "high" }, ROUTES);
     expect(codexPlan.explicit).toBe(true);
     expect(codexPlan.attempts.map((attempt) => attempt.id)).toEqual(["codex:gpt-6-astra"]);
     // An explicit Claude (Antigravity) model runs only on its route.
     expect(spaceAttempts({ model: "antigravity-claude:claude-sonnet-5-5-medium", effort: "none" }, ROUTES).attempts.map((attempt) => attempt.id)).toEqual(["antigravity-claude:claude-sonnet-5-5-medium"]);
-  });
-
-  it("automatically adds Gemini 4 Hydrogen failover before Flash when Gemini Argon is selected and route offers Hydrogen", () => {
-    const routesWithHydrogen = ROUTES.map((r) => r.route === "ANTIGRAVITY"
-      ? { ...r, models: [...argonModels, { id: "gemini-4-hydrogen-high", label: "Hydrogen High", efforts: ["none"] }] }
-      : r);
-    const plan = spaceAttempts({ model: "gemini:gemini-4-argon-high", effort: "high" }, routesWithHydrogen);
-    expect(plan.explicit).toBe(false);
-    expect(plan.attempts.map((attempt) => attempt.id)).toEqual(["gemini:gemini-4-argon-high", "gemini:gemini-4-hydrogen-high", "gemini-flash:gemini-3.8-flash-high"]);
   });
 
   it("tells pool exhaustion, throttles, outages, refused credentials and the turn's own failures apart", () => {
@@ -123,6 +116,10 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(classifySpaceFailure("OpenCode requested a tool outside Nous.")).toBe("unavailable");
     // 27/11 06:43/06:51Z: OpenCode that never started fails over instead of ending the turn.
     expect(classifySpaceFailure("Claude Opus 5.5 · Claude via OpenCode: OpenCode did not start its server.")).toBe("unavailable");
+    // 4/12 09:03Z: a turn script that failed to start fails over; its own request check is Space's fault and still ends the turn.
+    expect(classifySpaceFailure("Claude Sonnet 5.5 · Claude via OpenCode: OpenCode could not start an isolated Nous turn. (earlier: GPT-6.1 Sol · Codex: exceeded retry limit)")).toBe("unavailable");
+    expect(classifySpaceFailure("GPT-6.1 Sol · Codex: Codex could not start an isolated Nous turn.")).toBe("unavailable");
+    expect(classifySpaceFailure("OpenCode could not start an isolated Nous turn. Invalid Nous prompt.")).toBe("other");
     // 29/11 18:14Z: the CLI VPN broker failing to enter one runtime's netns fails over too.
     expect(classifySpaceFailure('Claude Sonnet 5.5 · Claude: {"code":"BROKER_FAILED","message":"The protected CLI VPN operation failed (Error: nsenter failed (1): call last): File \\"[redacted]\\", line 718, in main with guard_lock(ENTER_LOCK_SE…')).toBe("unavailable");
     expect(classifySpaceFailure('Claude: {"code":"BROKER_TIMEOUT","message":"The protected CLI VPN broker timed out."}')).toBe("unavailable");
@@ -152,6 +149,7 @@ describe("Space provider: ids, classes and efforts", () => {
     const now = Date.parse("2026-11-03T10:00:00.000Z");
     expect(new Date(refusalResetAt("The first one is back in 2h 5m (at 12:40).", now)!).toISOString()).toBe("2026-11-03T12:05:00.000Z");
     expect(new Date(refusalResetAt("it serves again after 00:00 UTC.", now)!).toISOString()).toBe("2026-11-04T00:00:00.000Z");
+    expect(new Date(refusalResetAt("Space Gateway answered 400: You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.", now)!).toISOString()).toBe("2027-01-01T00:00:00.000Z");
     expect(refusalResetAt("quota exhausted", now)).toBeNull();
   });
 });
@@ -230,54 +228,15 @@ describe("Space provider router", () => {
     expect(operator.attempt.route).toBe("CODEX");
   });
 
-  it("automatically fails over from Gemini Argon to Gemini 3.8 Flash on quota exhaustion and skips cooling Argon next turn", async () => {
-    const router = createSpaceRouter({ routes: async () => ROUTES });
-    const call = vi.fn(async (attempt: { id: string; route: string }) => {
-      if (attempt.route === "ANTIGRAVITY") return { text: "Gemini Argon (Antigravity): Gemini has no available tokens/quota.", isError: true };
-      return ok(attempt);
-    });
-    const served = await router.run({ model: "gemini:gemini-4-argon-high", effort: "high" }, call);
-    expect(served.attempt.id).toBe("gemini-flash:gemini-3.8-flash-high");
-    expect(served.text).toBe("answered on gemini-flash:gemini-3.8-flash-high");
-    expect(served.failures.map((f) => `${f.route}:${f.kind}`)).toEqual(["ANTIGRAVITY:quota"]);
-    expect(call).toHaveBeenCalledTimes(2);
-
-    // The next turn skips cooling Argon immediately and runs on Flash without calling Argon
-    call.mockClear();
-    const next = await router.run({ model: "gemini:gemini-4-argon-high", effort: "high" }, call);
-    expect(next.attempt.id).toBe("gemini-flash:gemini-3.8-flash-high");
-    expect(next.failures.map((f) => `${f.route}:${f.kind}`)).toEqual(["ANTIGRAVITY:skipped"]);
-    expect(call).toHaveBeenCalledTimes(1);
-  });
-
-  it("automatically fails over from Gemini Argon to Gemini 4 Hydrogen on Argon quota exhaustion without cooling Hydrogen", async () => {
+  it("fails an explicit Gemini Argon turn on quota exhaustion with the reason, and never answers it on Hydrogen or Flash (operator 4/12)", async () => {
     const routesWithHydrogen = ROUTES.map((r) => r.route === "ANTIGRAVITY"
       ? { ...r, models: [...argonModels, { id: "gemini-4-hydrogen-high", label: "Hydrogen High", efforts: ["none"] }] }
       : r);
     const router = createSpaceRouter({ routes: async () => routesWithHydrogen });
-    const call = vi.fn(async (attempt: { id: string; route: string; model: string }) => {
-      if (attempt.model.includes("argon")) return { text: "Gemini Argon (Antigravity): Gemini has no available tokens/quota.", isError: true };
-      return ok(attempt);
-    });
-    const served = await router.run({ model: "gemini:gemini-4-argon-high", effort: "high" }, call);
-    expect(served.attempt.id).toBe("gemini:gemini-4-hydrogen-high");
-    expect(served.text).toBe("answered on gemini:gemini-4-hydrogen-high");
-    expect(served.failures.map((f) => `${f.route}:${f.kind}`)).toEqual(["ANTIGRAVITY:quota"]);
-    expect(call).toHaveBeenCalledTimes(2);
-  });
-
-  it("skips the whole Antigravity route after Argon's sign-in needs renewing, in the existing order (22/11 ×26 failed turns)", async () => {
-    const routesWithHydrogen = ROUTES.map((r) => r.route === "ANTIGRAVITY"
-      ? { ...r, models: [...argonModels, { id: "gemini-4-hydrogen-high", label: "Hydrogen High", efforts: ["none"] }] }
-      : r);
-    const router = createSpaceRouter({ routes: async () => routesWithHydrogen });
-    const call = vi.fn(async (attempt: { id: string; route: string; model: string }) => attempt.route === "ANTIGRAVITY"
-      ? { text: "gemini-4-argon-high · Gemini Neon (Antigravity): Gemini needs a new sign-in.", isError: true }
-      : ok(attempt));
-    const served = await router.run({ model: "gemini:gemini-4-argon-high", effort: "high" }, call);
-    expect(served.attempt.id).toBe("gemini-flash:gemini-3.8-flash-high");
-    expect(served.failures.map((f) => `${f.route}:${f.kind}`)).toEqual(["ANTIGRAVITY:unavailable", "ANTIGRAVITY:skipped"]);
-    expect(call).toHaveBeenCalledTimes(2);
+    const call = vi.fn(async (attempt: { id: string; route: string }) => attempt.route === "ANTIGRAVITY"
+      ? { text: "Gemini Argon (Antigravity): Gemini has no available tokens/quota.", isError: true } : ok(attempt));
+    await expect(router.run({ model: "gemini:gemini-4-argon-high", effort: "high" }, call)).rejects.toThrow(/explicit model is never switched/);
+    expect(call.mock.calls.map(([attempt]) => attempt.id)).toEqual(["gemini:gemini-4-argon-high"]);
   });
 
   it("never fails a pace-held Claude Max over to the paid API-key route, this turn or the next (operator 6/11)", async () => {
@@ -381,19 +340,40 @@ describe("Space provider router", () => {
     expect(steps).toHaveBeenCalledTimes(1);
   });
 
-  it("puts no free or granted pool on any Nous turn kind, in any spend mode (operator rule 13/11 14:38 BKK)", () => {
-    expect(NOUS_FREE_ROUTE_MODELS).toEqual({});
-    const free = route("AZURE_OPENAI", "opencode", "azure", [{ id: "gpt-5-mini", label: "gpt-5-mini", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
-    const settings = nousSettingsSchema.parse({});
-    for (const reason of [...NOUS_TURN_REASONS, "HELPER" as const]) for (const mode of ["NORMAL", "LOW", "CRITICAL"] as const) {
-      const { model, effort } = nousTokenModel(settings, reason, mode);
-      const parsed = nousSpaceModel(model);
-      const route = parsed && "route" in parsed ? parsed.route : null;
-      // A namespaced default never names a granted/free pool or a cloud-credit route (no Nous runner: provider null).
-      expect(route === null || (!GATEWAY_FREE_ROUTES.has(route) && NOUS_SPACE_ROUTES[route].provider !== null), `${reason} ${mode}: ${model}`).toBe(true);
-      // Nous's choice never sets `free` (wiring.ts), so even a free route listed first is skipped.
-      expect(spaceAttempts({ model, effort }, [free, ...ROUTES]).attempts.some((attempt) => attempt.free)).toBe(false);
+  it("runs background and helper turns on the granted/free pools ahead of the Claude API key, never operator or decision turns (operator 7/12)", async () => {
+    const free = route("ADAPTION", "opencode", "adaption", [{ id: "deepseek-v4-flash", label: "deepseek-v4-flash", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
+    const routes = [free, ...ROUTES];
+    const options = { config: { cliApiBaseUrl: "https://space.example:4911" }, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never;
+    const pick = async () => ({ provider: "space" as const, model: "auto", effort: "auto", fallbackModel: null });
+    const first = async (go: (backend: never) => Promise<unknown>) => {
+      const run = vi.fn(async () => ({ text: "ok", isError: false, costUsd: null, tokens: null }));
+      await go({ run, unavailable: async () => null } as never);
+      return (run.mock.calls[0] as unknown as [{ provider: string; model: string }])[0];
+    };
+    for (const reason of NOUS_TURN_REASONS) {
+      const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason, system: "s", prompt: "p", acted: () => false } as never;
+      const ran = await first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => routes }))(turn, new AbortController().signal));
+      if (reason === "OPERATOR" || reason === "DECISION") expect(ran, reason).toMatchObject({ provider: "claude" });
+      else expect(ran, reason).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
     }
+    const helper = await first((backend) => helperRunner(options, backend, pick as never, createSpaceRouter({ routes: async () => routes }))(
+      { owner: "user:operator", subagentId: "nous_sub:0123456789abcdef01234567", system: "s", prompt: "p", timeoutMs: 60_000 } as never, new AbortController().signal));
+    expect(helper).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
+    // The catalog puts the pools just ahead of the Claude API key.
+    const catalog = createNousProviderCatalog({ listAccounts: async () => ({ data: [{ provider: "ADAPTION", status: "ACTIVE", planType: "api" }, { provider: "ZAI", status: "ACTIVE", planType: "api" }] }),
+      modelLoaders: { claude: async () => claudeModels, codex: async () => codexModels },
+      providerOrder: async () => [{ route: "CLAUDE", enabled: true }, { route: "CODEX", enabled: true }, { route: "CLAUDE_OPENCODE", enabled: true }] });
+    expect((await catalog.routes()).map((entry) => entry.route)).toEqual(["CLAUDE", "CODEX", "ADAPTION", "ZAI", "CLAUDE_OPENCODE"]);
+    expect(nousModelLabel("google:gemini-3-flash-preview")).toBe("gemini-3-flash-preview · Gemini API (free)");
+    expect(nousModelLabel("gemini:gemini-3.8-flash-high")).not.toMatch(/free/);
+  });
+
+  it("never runs a Nous turn on SpaceApp Model, even with its route on (operator rule 13/11: no new model without the operator)", async () => {
+    expect(NOUS_SPACE_ROUTES.LOCAL.provider).toBeNull();
+    expect(GATEWAY_DEFAULT_PROVIDER_ORDER.find((entry) => entry.route === "LOCAL")).toEqual({ route: "LOCAL", enabled: false });
+    const catalog = createNousProviderCatalog({ listAccounts: async () => ({ data: [{ provider: "LOCAL", status: "ACTIVE", planType: "api" }] }),
+      modelLoaders: { claude: async () => claudeModels }, providerOrder: async () => [{ route: "CLAUDE", enabled: true }, { route: "LOCAL", enabled: true }] });
+    expect((await catalog.routes()).map((entry) => entry.route)).toEqual(["CLAUDE"]);
   });
 
   it("keeps the free Live pools to nous/live/* only (operator decision ab7b76db 15/11): no turn or helper file names them", () => {
@@ -457,13 +437,13 @@ describe("Space provider router", () => {
     await service.idle(owner);
     const state = await service.state(owner);
     expect(state.status).toBe("IDLE");
-    expect(state.lastError).toMatch(/^gemini-4-argon-high · Gemini Neon \(Antigravity\): Gemini could not be reached.*\(earlier: /);
+    expect(state.lastError).toMatch(/^gemini-4-argon-high · Gemini 4 \(Antigravity\): Gemini could not be reached.*\(earlier: /);
     // The earlier list names the routes that ran and failed, never the ones skipped without a try (12/11).
     expect(state.lastError).toMatch(/\(earlier: [^;]*no available tokens\/quota[^;]*\)$/);
     expect(state.lastError).not.toMatch(/paused or out of quota|API budget/);
     // The chat says the reason; the routes tried before it stay in lastError and the turn's facts.
     expect((await repository.listMessages(owner, 10)).filter((message) => message.kind === "ERROR").map((message) => message.content))
-      .toEqual(["The turn failed: gemini-4-argon-high · Gemini Neon (Antigravity): Gemini could not be reached, or the turn was stopped."]);
+      .toEqual(["The turn failed: gemini-4-argon-high · Gemini 4 (Antigravity): Gemini could not be reached, or the turn was stopped."]);
     expect(raise).not.toHaveBeenCalled();
     const [facts] = await repository.listTurnFacts(owner, "2000-01-01T00:00:00.000Z");
     expect(facts?.model).toBe("gemini:gemini-4-argon-high");
@@ -533,6 +513,11 @@ describe("Space provider router", () => {
     const long = withEarlierAttempts("p".repeat(149_000), "e".repeat(5_000));
     expect(long.length).toBeLessThanOrEqual(150_000);
     expect(long).toContain("cut here to fit");
+    // A prompt over the workers' bound loses its head, keeps its end (the operator's messages, the turn) and says how much went.
+    const over = withEarlierAttempts(`${"o".repeat(160_000)}OPERATOR`, "earlier");
+    expect(over.length).toBeLessThanOrEqual(150_000);
+    expect(over).toMatch(/^… \[trimmed 10048 chars\]\n/);
+    expect(over.endsWith("OPERATOR\n\nearlier")).toBe(true);
   });
 });
 
@@ -548,15 +533,15 @@ describe("Space provider catalog", () => {
     });
     const space = (await catalog.list()).find((provider) => provider.id === "space")!;
     expect(space.available).toBe(true);
-    expect(space.models.map((model) => model.id)).toEqual(["auto", "auto-balanced", "auto-light", "claude:claude-opus-5-5", "codex:gpt-6-astra", "codex:gpt-6.1-sol", "codex:gpt-6-luna",
+    expect(space.models.map((model) => model.id)).toEqual(["auto", "auto-balanced", "auto-light", "claude:claude-opus-5-5",
       "opencode-claude:claude-opus-5-5", "gemini:gemini-4-argon-high", "antigravity-claude:claude-sonnet-5-5-medium", "gemini-flash:gemini-3.8-flash-high"]);
     // The Gemini provider itself keeps its Gemini models; Antigravity's Claude models are their own route.
     expect((await catalog.list()).find((provider) => provider.id === "gemini")!.models.map((model) => model.id)).toEqual(["gemini-4-argon-high", "gemini-3.8-flash-high"]);
     expect(space.routes!.map((entry) => `${entry.route}:${entry.enabled}:${entry.available}`)).toEqual(["CLAUDE:true:true", "CODEX:true:false", "CLAUDE_OPENCODE:true:true",
       "ANTIGRAVITY:true:true", "ANTIGRAVITY_CLAUDE:true:true", "ANTIGRAVITY_FLASH:true:true"]);
     expect(space.routes![1]).toMatchObject({ reason: expect.stringContaining("out of quota"), resetAt: "2999-01-01T00:00:00.000Z" });
-    // Operator 24/11 (f1fdc799): a route out of quota still lists its models, marked, so Settings can pick them; the turn skips that route until it has quota.
-    expect(space.models.find((model) => model.id === "codex:gpt-6-astra")!.label).toBe("Astra · Codex (unavailable now)");
+    // Operator rule 4/12 (space_memory:88f3f39e): a route out of quota lists no model; a saved choice on it still validates and the turn skips it.
+    expect(space.models.some((model) => model.id.startsWith("codex:"))).toBe(false);
     expect(space.models.find((model) => model.id === "claude:claude-opus-5-5")!.label).toBe("Opus · Claude");
     await expect(catalog.validate({ provider: "space", model: "auto", effort: "high" })).resolves.toBeUndefined();
     await expect(catalog.validate({ provider: "space", model: "codex:gpt-6-astra", effort: "high" })).resolves.toBeUndefined();
@@ -566,19 +551,22 @@ describe("Space provider catalog", () => {
     expect(skipped[0]).toMatchObject({ route: "CODEX", reason: expect.stringContaining("out of quota") });
   });
 
-  // Operator 24/11 (nous_msg:f1fdc79968e2439b81554e03): Settings did not offer Neon while the Antigravity quota was full.
-  it("lists Gemini Neon while Antigravity is out of quota, and never tries or fails over onto it", async () => {
+  // Operator rule 4/12 (space_memory:88f3f39e) replaced 24/11 (f1fdc799): Neon is hidden while no account can serve it and comes back by itself.
+  it("hides Gemini Neon while Antigravity is out of quota, lists it again once an account has room, and never fails over", async () => {
+    let status = "QUOTA_EXCEEDED";
     const neon = [{ id: "gemini-4-neon", label: "Neon", efforts: ["none"] }, { id: "gemini-4-hydrogen", label: "Hydrogen", efforts: ["none"] }];
     const catalog = createNousProviderCatalog({
-      listAccounts: async () => ({ data: [{ provider: "CLAUDE", status: "ACTIVE", planType: "max" }, { provider: "ANTIGRAVITY", status: "QUOTA_EXCEEDED", planType: "pro" }] }),
+      listAccounts: async () => ({ data: [{ provider: "CLAUDE", status: "ACTIVE", planType: "max" }, { provider: "ANTIGRAVITY", status, planType: "pro" }] }),
       modelLoaders: { claude: vi.fn(async () => claudeModels), gemini: vi.fn(async () => [...neon, ...geminiModels]) }
     });
     const space = (await catalog.list()).find((provider) => provider.id === "space")!;
-    expect(space.models.find((model) => model.id === "gemini:gemini-4-neon")?.label).toContain("(unavailable now)");
+    expect(space.models.some((model) => model.id === "gemini:gemini-4-neon")).toBe(false);
     await expect(catalog.validate({ provider: "space", model: "gemini:gemini-4-neon", effort: "none" })).resolves.toBeUndefined();
     const { attempts, skipped } = spaceAttempts({ model: "gemini:gemini-4-neon", effort: "none" }, await catalog.routes());
     expect(attempts).toEqual([]);
     expect(skipped).toMatchObject([{ route: "ANTIGRAVITY", model: "gemini-4-neon" }]);
+    status = "ACTIVE";
+    expect((await catalog.list()).find((provider) => provider.id === "space")!.models.find((model) => model.id === "gemini:gemini-4-neon")?.label).toBe("Neon · Gemini 4 (Antigravity)");
   });
 
   it("reconsiders a quota-limited account at its cached reset, respecting weekly exhaustion and pauses", async () => {

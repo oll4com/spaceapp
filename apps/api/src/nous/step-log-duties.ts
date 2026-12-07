@@ -2,6 +2,7 @@ import { lastSpacePromptAt } from "../space-prompts.js";
 import { nousMovesItem } from "./copilot-round.js";
 import { activeStepLog } from "./step-log.js";
 import type { NousToolContext, NousToolOutcome } from "./tool-deps.js";
+import { markTurnOpened, noteTurnPanes, openWhileBriefHeld } from "./turn-opened-panes.js";
 
 /**
  * Plan clipboard:ctLH0WLP19Wf A2-A6 (operator 30/11 «να ειμαι σιγουρος οτι τα εχει ολα υπο ελεγχο»): one duty step per pane, copilot, goal
@@ -16,19 +17,23 @@ const modelPool = (id: string) => /^space-gateway-claude[/:]/i.test(id) ? "anthr
   : /^gemini[-:]/i.test(id) ? "gemini" : /^(gpt-|o[1-9]|codex)/i.test(id) ? "codex" : null;
 const cut = (value: unknown) => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 160) : undefined;
 
-export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick<NousToolContext, "turnId">, outcome: NousToolOutcome, now = Date.now()): Step[] {
+const openedPanes = (result: string) => [...result.matchAll(/([^:,;\n]*?) ?\((pane:[^)\s]+)\)/g)].map(([, label, id]) => ({ id: id!, label: label?.trim() || null }));
+
+export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick<NousToolContext, "turnId" | "piece">, outcome: NousToolOutcome, now = Date.now()): Step[] {
   const base = { by: ctx.turnId.startsWith("nous_turn:") ? "nous turn" : ctx.turnId, turnId: ctx.turnId, status: outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED" };
   const result = String(outcome.result ?? "");
   switch (name) {
-    case "space_open_panes": return [["pane.opened", { ...base, room: args.room, types: args.panes,
-      panes: [...result.matchAll(/([^:,;\n]*?) ?\((pane:[^)\s]+)\)/g)].map(([, label, id]) => ({ id, label: label?.trim() || null })) }]];
+    case "space_open_panes": return [["pane.opened", { ...base, room: args.room, types: args.panes, panes: openedPanes(result) }]];
     case "space_close_pane": return [["pane.closed", { ...base, room: args.room, panes: args.panes, force: args.force === true, moved: cut(args.moved),
       // Since Space last typed a prompt into it (space-prompts.ts): how long it sat before the close; null = never prompted since the API started.
       promptedMinAgo: Object.fromEntries((Array.isArray(args.panes) ? args.panes : []).filter((ref): ref is string => typeof ref === "string" && ref.startsWith("pane:"))
         .map((id) => [id, lastSpacePromptAt(id) === -Infinity ? null : Math.round((now - lastSpacePromptAt(id)) / 60_000)])) }]];
     case "space_set_pane_model": return [["pane.model", { ...base, room: args.room, pane: args.pane ?? args.panes, modelId: args.modelId, effort: args.reasoningEffort ?? null,
       when: args.when ?? null, pool: typeof args.modelId === "string" ? modelPool(args.modelId) : null }]];
-    case "space_send_to_pane": return [["pane.prompted", { ...base, room: args.room, panes: args.panes }]];
+    // A send to one pane names it in `pane` (step log 3/12: Dino/Paul read as never prompted, 9 of 538 sends without a pane).
+    // 4/12: 23 hand-out refusals since 07:30Z said neither the piece nor why; a send not done carries its refusal (redacted and capped by step-log.ts).
+    case "space_send_to_pane": return [["pane.prompted", { ...base, room: args.room, panes: args.panes ?? (args.pane === undefined ? undefined : [args.pane]),
+      ...(ctx.piece ? { piece: ctx.piece } : {}), ...(outcome.ok ? {} : { reason: result }) }]];
     case "space_goal_update": return [["goal", { ...base, goal: args.goal, progress: args.progress ?? null }]];
     case "space_programs": return args.action === "list" || args.action === "read" ? [] : [["program", { ...base, action: args.action, ...programFields(args) }]];
     default: break;
@@ -56,9 +61,15 @@ function programFields(args: Record<string, unknown>) {
 /** tools.ts wraps its execute in this: the call runs as before, then its duty steps go to the step log (a failure there never fails the call). */
 export const withDutySteps = (execute: (name: string, args: unknown, ctx: NousToolContext) => Promise<NousToolOutcome>) =>
   async (name: string, rawArgs: unknown, ctx: NousToolContext): Promise<NousToolOutcome> => {
-    const outcome = await execute(name, rawArgs, ctx);
+    const turn = ctx.turnId.startsWith("nous_turn:");
+    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs as Record<string, unknown> : {};
+    const briefHeld = turn && name === "space_open_panes" ? openWhileBriefHeld(ctx.turnId) : null;
+    const outcome: NousToolOutcome = briefHeld ? { ok: false, refused: true, display: "Brief the pane you opened first", result: briefHeld } : await execute(name, rawArgs, ctx);
+    const opened = name === "space_open_panes" && outcome.ok ? openedPanes(String(outcome.result ?? "")) : [];
+    // A Nous turn's new pane waits for that turn's brief, not the load push, and its next open names it while its brief is held (turn-opened-panes.ts).
+    if (turn && opened.length) markTurnOpened(ctx.owner, opened.map((pane) => pane.id));
+    if (turn) noteTurnPanes(ctx.turnId, name, args, outcome, opened);
     try {
-      const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs as Record<string, unknown> : {};
       for (const [step, details] of dutySteps(name, args, ctx, outcome)) activeStepLog(ctx.owner, step, details);
     } catch { /* the step log never fails a call */ }
     return outcome;

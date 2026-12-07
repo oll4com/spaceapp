@@ -98,6 +98,18 @@ async function revealNeed(paneId: string, target: string, live: () => boolean): 
     if (pageId && (await api.revealBrowserNeed(paneId, pageId).catch(() => null))?.revealed) return;
   }
 }
+/** The float's tab for a card's page: its tab, else a tab at its address, else a new one there (5/12: Iris's url: card floated the browser's GitHub tab). */
+async function floatTab(paneId: string, target: string | undefined): Promise<string | undefined> {
+  const tab = /^tab:(\S+)$/.exec(target ?? "")?.[1];
+  const url = /^url:(https?:\/\/\S+)$/.exec(target ?? "")?.[1];
+  if (tab || !url) return tab;
+  const href = (value: string | null) => { try { return new URL(value ?? "").href; } catch { return null; } };
+  const list = await api.browserPages(paneId).catch(() => null);
+  // No browser running: the float starts on its own page; the card's Go to pane still opens the address.
+  if (!list?.pages) return undefined;
+  const open = list.pages.find((entry) => href(entry.url) === href(url));
+  return open?.pageId ?? (await api.createBrowserPage(paneId, { url, activate: true }).catch(() => null))?.activePageId ?? undefined;
+}
 /** Going there is seeing it: an open record would be offered again on every other tab and after each reload (only OPEN: the read route
  * would turn a resolved record back into READ). R27-2: going to a card that offers "Go now" is that answer, scored once (the server keeps
  * the record READ for the visit). */
@@ -162,13 +174,13 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
     const record = detail.notification;
     const shell = latest.current;
     // Operator nous_msg:8596b29a (14/11): in Nous fullscreen he stays there for good; the pane opens in a floating window over it.
-    if (!leave && !visitRef.current && nousFullscreenShown()) {
+    if (!leave && !visitRef.current && (nousFullscreenShown() || asked.float)) {
       try {
         const pane = paneOf(detail.paneId) ?? (await api.panes(detail.roomId)).data.find((entry) => entry.id === detail.paneId);
         if (!pane || pane.isClosed) throw new Error(paneGone);
         markWent(record, gone);
         const page = record && !gone ? needsYouBrowserPage(record) : null;
-        const tab = page?.paneId === detail.paneId ? /^tab:(\S+)$/.exec(page.target ?? "")?.[1] : undefined;
+        const tab = page?.paneId === detail.paneId ? await floatTab(detail.paneId, page.target) : undefined;
         setFloat({ detail, record: record ?? null, target: { roomId: detail.roomId, paneId: detail.paneId, title: pane.title, browser: HANDOFF_MODES.has(pane.mode), ...(tab ? { pageId: tab } : {}) } });
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : "The pane could not be opened. Please try again.");

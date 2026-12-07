@@ -152,6 +152,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "user-appearance": ["PATCH /api/user-settings"],
   "user-appearance-get": ["GET /api/user-settings"],
   "notifications-pending": ["GET /api/notifications/pending"],
+  "needs-you-rebuild": ["POST /api/inbox/rebuild"],
   "vault-broker-audit": ["GET /api/space-vault/broker-audit"],
   "notifications-list": ["GET /api/notifications"],
   "browser-handoff": ["GET /api/panes/:pane/browser/handoff"],
@@ -176,8 +177,20 @@ export const uiProofDeniedRoutes: readonly string[] = [
   "POST /api/admin/gateway/keys", "PATCH /api/admin/gateway/keys", "DELETE /api/admin/gateway/keys", "PATCH /api/admin/gateway/settings",
   "PUT /api/admin/gateway", "POST /api/auth/google/configure", "POST /api/auth/logout-all", "POST /api/setup/voice/credentials",
   // Pairing a phone is the mobile channel's root of trust (Nous Pro security review P1-5): never a broker session.
-  "* /api/mobile"
+  "* /api/mobile",
+  // A personal API token outlives the session that made it: only the person mints one.
+  "* /api/auth/api-tokens"
 ];
+
+/**
+ * Personal API tokens (operator decision 71936): a token's session is `API_TOKEN:<scope>[+<scope>]`, set only by the API's Bearer
+ * lookup (never signed into a cookie: `brokerScopeSchema` refuses it). `read` is every token's; `send_prompt` is opt-in, never implied.
+ */
+export const apiTokenScopeRoutes: Readonly<Record<string, readonly string[]>> = {
+  read: ["GET /api/rooms", "GET /api/panes", "GET /api/panes/:pane", "GET /api/rooms/:room/dashboard-agents"],
+  send_prompt: ["POST /api/panes/:pane/cli/prompt"]
+};
+export const API_TOKEN_SCOPE_PREFIX = "API_TOKEN:";
 
 const alwaysAllowed = new Set(["GET /api/auth/csrf"]);
 
@@ -214,7 +227,9 @@ export function brokerScopeAllows(scope: string, method: string, url: string): b
     });
   }
   const action = /^ADMIN_ACTION:([a-z0-9-]+)$/.exec(scope)?.[1];
-  const routes = action && Object.hasOwn(adminActionRoutes, action) ? adminActionRoutes[action] : undefined;
+  const routes = scope.startsWith(API_TOKEN_SCOPE_PREFIX)
+    ? scope.slice(API_TOKEN_SCOPE_PREFIX.length).split("+").flatMap((name) => Object.hasOwn(apiTokenScopeRoutes, name) ? apiTokenScopeRoutes[name]! : [])
+    : action && Object.hasOwn(adminActionRoutes, action) ? adminActionRoutes[action] : undefined;
   if (!routes) return false;
   const query = new URLSearchParams(search);
   return routes.some((pattern) => matches(pattern, upper, path, query));

@@ -212,4 +212,17 @@ describe("Space Gateway /pools/space", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["x-space-route"]).toBe("BEDROCK");
   });
+
+  it("sends SpaceApp Model only an explicit local: model once its route is on, never auto (operator rule 13/11)", async () => {
+    const local = (path: string) => path === "/pools/local/v1/models" ? models("spaceapp-2b")
+      : path === "/pools/local/v1/chat/completions" ? json({ choices: [{ message: { content: "local" } }] }) : json({}, 503);
+    const off = setup(local, GATEWAY_DEFAULT_PROVIDER_ORDER);
+    expect((await off.post("chat/completions", { model: "local:spaceapp-2b", messages: [] })).json()).toMatchObject({ error: { code: "route_disabled", route: "LOCAL" } });
+    const on = setup(local, [{ route: "LOCAL", enabled: true }] as GatewaySettings["providerOrder"]);
+    await on.post("chat/completions", { model: "auto", messages: [] });
+    expect(on.calls).toHaveLength(0);
+    const explicit = await on.post("chat/completions", { model: "local:spaceapp-2b", messages: [] });
+    expect([explicit.statusCode, explicit.headers["x-space-route"]]).toEqual([200, "LOCAL"]);
+    expect(off.calls).toHaveLength(0);
+  });
 });

@@ -45,6 +45,7 @@ function serve(current: { board: Board }) {
     if (url === "/api/auth/csrf") return Response.json({ csrfToken: "csrf:board", headerName: "x-space-csrf-token" });
     if (url === "/api/nous/pane-board") return Response.json({ board: current.board });
     if (url === "/api/nous/pane-board/refresh") return Response.json({ started: true }, { status: 202 });
+    if (url.endsWith("/engineer-copilot/state")) return Response.json({ metadata: {}, events: [], projects: ["RUNNING", "LEASED", "QUEUED", "BLOCKED", "NEEDS_DECISION", "DONE"].map((status, index) => ({ id: `engproj:p${index}`, status })) });
     if (url.endsWith("/answer")) return Response.json({ routed: "NOUS", display: "Sent." });
     return Response.json({ error: { message: `unexpected ${url}` } }, { status: 404 });
   }));
@@ -161,6 +162,14 @@ describe("Nous pane board", () => {
     fireEvent.change(within(andy).getByRole("textbox", { name: "Reply about Andy" }), { target: { value: "Πάρε το επόμενο βήμα" } });
     fireEvent.click(within(andy).getByRole("button", { name: "Send reply" }));
     await waitFor(() => expect(calls.find((call) => call.url === "/api/nous/pane-board/pane%3Aandy0001/answer")?.body).toEqual({ text: "Πάρε το επόμενο βήμα", target: { kind: "NOUS" } }));
+  });
+
+  it("shows the Engineer lead's project counts on its row", async () => {
+    const calls = serve({ board: board({ rooms: [{ roomId: "room:eng00001", name: "Engineer", panes: [pane("pane:lead0001", "Engineer Copilot", "room:eng00001", { mode: "ENGINEER_COPILOT" })] }] }) });
+    render(<NousPaneBoard active decisions={[]} overview={null} renderDecision={() => null} />);
+    const row = await screen.findByRole("listitem", { name: "Engineer Copilot in Engineer" });
+    expect(await within(row).findByText("Engineer: 2 running · 1 waiting · 1 blocked")).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/panes/pane%3Alead0001/engineer-copilot/state")).toBe(true);
   });
 
   it("refetches when the stream says the board changed and says when summaries are paused", async () => {

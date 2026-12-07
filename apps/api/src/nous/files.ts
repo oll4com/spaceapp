@@ -294,6 +294,8 @@ export function createNousFiles(deps: NousFilesDeps) {
   }
 
   async function target(owner: string, input: { path?: string; artifactId?: string }): Promise<{ file: string; label: string; artifact?: Artifact }> {
+    // 2026-12-03 REVIEW (4/12 05:15Z space_files_read {path: "artifact:jwLSO-zbtI_T"} answered "no such path"): an artifact id given as the path is read as one.
+    if (!input.artifactId && /^artifact:\S+$/.test(input.path?.trim() ?? "")) input = { artifactId: input.path!.trim() };
     if (input.artifactId) {
       const artifact = await ownedArtifact(owner, input.artifactId);
       return { file: localArtifactFilePath({ artifactRoot: deps.artifactRoot, artifact }), label: `${artifactFilename(artifact)} (${artifact.id})`, artifact };
@@ -549,7 +551,7 @@ export function createNousFiles(deps: NousFilesDeps) {
   };
 }
 export type NousFiles = ReturnType<typeof createNousFiles>;
-export interface ReviewDraftReader { reviewDraft(owner: string, id: string): Promise<{ headers: Array<[string, string]>; body: string } | null> }
+export interface ReviewDraftReader { reviewDraft(owner: string, id: string): Promise<{ headers: Array<[string, string]>; body: string; answers?: string } | null> }
 
 /**
  * A copilot review's own draft, first under a decision's "What it sends" (operator 13/11 21:43 BKK: mailrev:lddyXCl-tHDS's "show everything"
@@ -564,5 +566,6 @@ export async function reviewDraftFile(owner: string, action: NousDecisionAction 
   const text = reviewText(draft, /^edit$/i.test(action.decision) && action.text !== undefined ? action.text : draft.body);
   return [{ ref, text, total: text.length, truncated: false }];
 }
-const reviewText = (draft: { headers: Array<[string, string]> }, body: string) => [...draft.headers.filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`), "", body].join("\n");
+const reviewText = (draft: { headers: Array<[string, string]>; answers?: string }, body: string) => [...draft.headers.filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`), "", body,
+  ...(draft.answers ? ["", "--- The mail it answers ---", draft.answers] : [])].join("\n");
 

@@ -23,7 +23,7 @@ describe("a closed Freelance pane with follow-ups due (queue item 44)", () => {
     const reopened: string[] = [];
     const notified: string[] = [];
     const service = { settingsOf: (target: Pane) => ({ paused: Boolean(target.freelanceCopilotMetadata?.settings.paused) }), pollMail: async () => 0, weeklyDigest: async () => undefined,
-      runView: async () => ({ backlog: 0 }), queueHunt: async () => null, followUpsDue: async () => Array.from({ length: due }, () => ({})), approvedDue: async () => [] } as never;
+      runView: async () => ({ backlog: 0 }), queueHunt: async () => null, closeOrphanBriefs: async () => 0, followUpsDue: async () => Array.from({ length: due }, () => ({})), approvedDue: async () => [] } as never;
     let panes: Pane[] = [closed];
     let at = Date.parse("2026-10-28T06:00:00.000Z");
     const scheduler = createFreelanceCopilotScheduler({ service, log: { warn: vi.fn() }, // Like the real store: closed panes only when asked (28/10 Cleo/Bob was never reopened: the scheduler did not ask).
@@ -182,5 +182,50 @@ describe("freelance copilot scheduler", () => {
     expect((await scheduler.tick()).started).toBe(1);
     expect(started).toEqual([livePane.id]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("closes briefs a deleted pane left open and a closed pane left TAKEN once stale; an open pane's and a fresh orphan's stay (audit 6/12)", async () => {
+    let at = Date.parse("2026-12-06T10:00:00.000Z");
+    const clock = () => new Date(at).toISOString();
+    const repository = new InMemoryFreelanceCopilotRepository(clock);
+    const service = createFreelanceCopilotService({ repository, crypto, now: clock, mailboxes: { open: async () => { throw new Error("no mailbox"); } } });
+    const open = pane("pane:florphop1");
+    const closed = { ...pane("pane:florphcl1"), isClosed: true } as Pane;
+    const gone = await service.createBrief(owner, pane("pane:florphgo1"), { text: "deleted pane's brief" });
+    const closedTaken = await service.createBrief(owner, closed, { text: "closed pane's taken brief" });
+    const closedPending = await service.createBrief(owner, closed, { text: "closed pane's pending brief" });
+    const mine = await service.createBrief(owner, open, { text: "open pane's brief" });
+    expect((await repository.takeNextWorkItem(owner, closed.id, 30 * 60_000))?.id).toBe(closedTaken.id);
+    expect((await repository.takeNextWorkItem(owner, open.id, 30 * 60_000))?.id).toBe(mine.id);
+    const scheduler = createFreelanceCopilotScheduler({ service, log: { warn: vi.fn() }, store: { listRooms: () => [room], listPanes: () => [open, closed] },
+      hasAgent: async () => false, hasActiveRun: async () => true, startRun: vi.fn(async () => {}), notifyBacklog: vi.fn(async () => {}) });
+    const status = async () => Object.fromEntries((await service.listEvents(owner, { types: ["BRIEF"] })).map((brief) => [brief.message, brief.status]));
+    await scheduler.tick();
+    // Fresh: a pane opened during the tick keeps its brief.
+    expect(Object.values(await status())).not.toContain("DONE");
+    at += 31 * 60_000;
+    await scheduler.tick();
+    // The open pane retakes its own stale brief itself; a closed pane's PENDING brief waits for a reopen.
+    expect(await status()).toEqual({ [gone.message]: "DONE", [closedTaken.message]: "DONE", [closedPending.message]: "PENDING", [mine.message]: "TAKEN" });
+  });
+
+  it("runView reads a RUNNING run's kick wait as `waiting` until the run moves (audit 6/12: RUNNING with 0 counters at the usage limit)", async () => {
+    let at = Date.parse("2026-12-06T10:00:00.000Z");
+    const clock = () => new Date(at).toISOString();
+    const repository = new InMemoryFreelanceCopilotRepository(clock);
+    const service = createFreelanceCopilotService({ repository, crypto, now: clock, mailboxes: { open: async () => { throw new Error("no mailbox"); } } });
+    const target = pane("pane:flwait001");
+    expect(await service.runWaited(owner, target, "usage limit")).toBeNull();
+    await service.createBrief(owner, target, { text: "find a React job" });
+    await service.startRun(owner, target.id);
+    expect((await service.runView(owner, target)).waiting).toBeNull();
+    at += 60_000;
+    await service.runWaited(owner, target, "the model is at its usage limit");
+    const view = await service.runView(owner, target);
+    expect(view).toMatchObject({ status: "RUNNING", waiting: "the model is at its usage limit" });
+    expect((await service.listEvents(owner, { paneId: target.id, types: ["NOTE"] }))[0]?.message).toBe("Run waiting 30 minutes: the model is at its usage limit");
+    at += 60_000;
+    expect((await service.nextItem(owner, target, { waitMs: 0 })).done).toBe(false);
+    expect((await service.runView(owner, target)).waiting).toBeNull();
   });
 });

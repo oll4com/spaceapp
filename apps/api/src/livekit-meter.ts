@@ -16,19 +16,23 @@ export const LIVEKIT_INFERENCE_GRANT_USD = 7_000, LIVEKIT_GRANT_VALID_UNTIL = "2
 /** Billing safety (a technical bound): LiveKit bills a card past the grant, so Space stops at 95% of it; the 5% covers price drift and calls in flight. */
 export const LIVEKIT_STOP_SHARE = 0.95;
 
-export type LiveKitUse = { source: "live" | "video"; kind: "stt" | "tts"; model: string; seconds?: number; characters?: number };
+/** `account`: the Nous Cloud account whose box spoke (nous-cloud-live.ts); unset for this SpaceApp's own Live and video. */
+export type LiveKitUse = { source: "live" | "video"; kind: "stt" | "tts"; model: string; seconds?: number; characters?: number; account?: string };
+export type LiveKitAccountUse = { seconds: number; characters: number; usd: number };
 export const priceLiveKitUse = (use: LiveKitUse) =>
   use.kind === "stt" ? Math.max(0, use.seconds ?? 0) / 60 * LIVEKIT_STT_USD_PER_MINUTE : Math.max(0, use.characters ?? 0) * LIVEKIT_TTS_USD_PER_CHARACTER;
 
-export type LiveKitMeter = { record(use: LiveKitUse): Promise<void>; spent(): Promise<number>; open(): Promise<boolean> };
+export type LiveKitMeter = { record(use: LiveKitUse): Promise<void>; spent(): Promise<number>; open(): Promise<boolean>;
+  /** Each account's use since `sinceMs` (the Nous Cloud admin's statistics and Live cap). */ byAccount(sinceMs: number): Promise<Map<string, LiveKitAccountUse>> };
 export function createLiveKitMeter(path = LIVEKIT_LEDGER, now: () => number = Date.now): LiveKitMeter {
   let spent: number | null = null;
-  const sum = async () => spent ??= (await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+  const lines = async () => (await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return "";
     throw error;
-  })).split("\n").reduce((total, line) => {
-    try { return total + (Number((JSON.parse(line) as { usd?: unknown }).usd) || 0); } catch { return total; /* a torn or empty line */ }
-  }, 0);
+  })).split("\n").flatMap((line) => {
+    try { return [JSON.parse(line) as Partial<LiveKitUse> & { at?: string; usd?: unknown }]; } catch { return []; /* a torn or empty line */ }
+  });
+  const sum = async () => spent ??= (await lines()).reduce((total, line) => total + (Number(line.usd) || 0), 0);
   return {
     async record(use) {
       const usd = priceLiveKitUse(use);
@@ -39,6 +43,18 @@ export function createLiveKitMeter(path = LIVEKIT_LEDGER, now: () => number = Da
       spent = before + usd;
     },
     spent: sum,
+    async byAccount(sinceMs) {
+      const usage = new Map<string, LiveKitAccountUse>();
+      for (const line of await lines()) {
+        if (typeof line.account !== "string" || !(Date.parse(line.at ?? "") >= sinceMs)) continue;
+        const entry = usage.get(line.account) ?? { seconds: 0, characters: 0, usd: 0 };
+        entry.seconds += Number(line.seconds) || 0;
+        entry.characters += Number(line.characters) || 0;
+        entry.usd += Number(line.usd) || 0;
+        usage.set(line.account, entry);
+      }
+      return usage;
+    },
     // An unreadable ledger closes LiveKit: an unknown spend must never reach the card.
     open: async () => now() < Date.parse(`${LIVEKIT_GRANT_VALID_UNTIL}T00:00:00Z`)
       && await sum().then((usd) => usd < LIVEKIT_INFERENCE_GRANT_USD * LIVEKIT_STOP_SHARE, () => false)

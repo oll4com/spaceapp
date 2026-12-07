@@ -1744,7 +1744,8 @@ describe("Space API", () => {
 
       expect(result.statusCode).toBe(200);
       expect(result.json()).toEqual({ answerSdp, provider: "openai", model: "gpt-transcribe", protocol: "openai-transcription" });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // The app's background jobs (Nous's Gateway pushes) share the stubbed fetch: count only the call this route makes.
+      expect(fetchMock.mock.calls.filter(([input]) => /\/realtime\/calls$/.test(String(input)))).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
       await rm(tempDir, { recursive: true, force: true });
@@ -6135,12 +6136,21 @@ describe("Space API", () => {
     const held = await ask("LOGIN","Invalid username or password");
     expect(held.statusCode, held.body).toBe(200);
     expect(held.json()).toMatchObject({status:"READ_BACK_FIRST",message:expect.stringContaining("space_vault_request_fill")});
+    // Operator 5/12 (nous_msg:d8ba6f30): typing a text and clicking, or creating a token, is the agent's; nothing is raised.
+    for (const reason of ["Type the PR description into the form and press Create pull request","Create an API token in Settings and save it in the Vault"]) {
+      expect((await ask("OTHER",reason)).json()).toMatchObject({status:"NOT_OPERATOR_HANDS",message:expect.stringContaining("space-progress needs-you")});
+    }
     // 20/11 (Cody, info@example.invalid): an ask that names an account the stored login is not goes to the operator.
     expect((await ask("LOGIN","Sign in as other@oracle.example")).json().handoff).toBeDefined();
     await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});
     markSignin(owner,"https://signon.oracle.example/","tried");
     expect((await ask("LOGIN","Invalid username or password")).json()).toMatchObject({status:"READ_BACK_FIRST",message:expect.stringContaining("never read")});
-    // A bot check stays the operator's.
+    // A bot check stays the operator's, once its own solver ran on the tab (nous_msg:2b5890bf: a Cloudflare run says nothing about an hCaptcha).
+    const attempt = (solver:string) => store.recordAuditEvent({actorUserId:null,traceId:"req:solver-first",action:"browser.challenge.attempt",targetType:"pane",targetId:browser.id,
+      metadata:{solver,status:"UNSUPPORTED_CHALLENGE",pageId:null,url:"https://signon.oracle.example/"}});
+    attempt("Cloudflare");
+    expect((await ask("CAPTCHA","Solve the hCaptcha")).json()).toMatchObject({status:"RUN_SOLVER_FIRST",tool:"space_browser_hcaptcha"});
+    attempt("hCaptcha");
     expect((await ask("CAPTCHA","Solve the hCaptcha")).json().handoff).toBeDefined();
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(2);
     await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});

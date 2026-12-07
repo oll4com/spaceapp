@@ -364,6 +364,7 @@ describe("Plan Needs you", () => {
     expect(waitAsksApproval("Approval of the personalization plan")).toBe(true);
     expect(waitAsksApproval("Ο χειριστής διαβάζει τα 7 drafts πριν σταλεί οποιοδήποτε")).toBe(true);
     expect(waitAsksApproval("Press Sync the Vault on the spaceapp-hz row")).toBe(false);
+    expect(waitAsksApproval("Operator answers whether Nous may ask to save and close an operator-prompted pane idle 12 h (step 2); code only if yes")).toBe(true);
     expect(planWaitQuestion("[mail3] SES account: phone MFA (you mark it) (reason: step 8 waits)")).toBe("SES account: phone MFA");
     expect(waitNamedIds("Answer decision 61db5eaf; κάρτα e13f3e9c, nous_decision:74bb860cab")).toEqual(["61db5eaf", "e13f3e9c", "74bb860c"]);
     const f = fixture([plan("clipboard:oldCard01")]);

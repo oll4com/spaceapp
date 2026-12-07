@@ -52,7 +52,6 @@ describe("Space Help catalog", () => {
       "Add Claude Code CLI",
       "Add Gemini CLI",
       "Add OpenCode CLI",
-      "Add Autohand Code CLI",
       "Add Qwen Code CLI",
       "Add Kimi Code CLI",
       "Add Grok Build CLI",
@@ -82,7 +81,7 @@ describe("Space Help catalog", () => {
     expect(helpEntries.filter((entry) => entry.label === "Workspace text size")).toHaveLength(1);
     const sharedCliLauncherIcon = helpEntries.find((entry) => entry.label === "Add CLI pane")?.icon;
     expect(helpEntries.find((entry) => entry.label === "Add CLI pane")?.description).toContain(
-      "OpenCode (free default model), Codex, Claude Code, Gemini, Autohand Code, Qwen Code, Kimi Code, Grok Build, DeepSeek, Cursor, GitHub Copilot, Hermes Agent, Oh My Pi, Qoder, Muse Code, and Droid"
+      "OpenCode (free default model), Codex, Claude Code, Gemini, Qwen Code, Kimi Code, Grok Build, DeepSeek, Cursor, GitHub Copilot, Hermes Agent, Oh My Pi, Qoder, Muse Code, and Droid"
     );
     expect(helpEntries.find((entry) => entry.id === "add-deepseek")?.description).toContain("provider-advertised model");
     expect(helpEntries.find((entry) => entry.id === "add-deepseek")?.description).not.toContain("deepseek-v4-flash");
@@ -91,7 +90,7 @@ describe("Space Help catalog", () => {
     );
     expect(
       helpEntries
-        .filter((entry) => ["Add Codex CLI", "Add Claude Code CLI", "Add Gemini CLI", "Add OpenCode CLI", "Add Autohand Code CLI", "Add Qwen Code CLI", "Add Kimi Code CLI", "Add Grok Build CLI", "Add DeepSeek CLI", "Add Cursor CLI", "Add GitHub Copilot CLI"].includes(entry.label))
+        .filter((entry) => ["Add Codex CLI", "Add Claude Code CLI", "Add Gemini CLI", "Add OpenCode CLI", "Add Qwen Code CLI", "Add Kimi Code CLI", "Add Grok Build CLI", "Add DeepSeek CLI", "Add Cursor CLI", "Add GitHub Copilot CLI"].includes(entry.label))
         .every((entry) => entry.icon === sharedCliLauncherIcon && entry.location === "Add CLI pane selector")
     ).toBe(true);
     expect(labels.has("Increase workspace text size")).toBe(false);

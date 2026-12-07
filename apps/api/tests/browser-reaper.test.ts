@@ -3,7 +3,7 @@
 import { defaultFreelanceCopilotPaneMetadata } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { describe, expect, it, vi } from "vitest";
-import { BROWSER_PANE_CLOSED_ACTION, BROWSER_REAPED_ACTION, BROWSER_RELEASED_ACTION, BROWSER_TABS_CLOSED_ACTION, browserInUse, driverWorkEnded, idleRoomBrowser, operatorFirstBrowsers, startBrowserReaper, unusedBrowsers, type BrowserRow,
+import { BROWSER_PANE_CLOSED_ACTION, BROWSER_REAPED_ACTION, BROWSER_RELEASED_ACTION, BROWSER_TABS_CLOSED_ACTION, browserInUse, driverWorkEnded, idleRoomBrowser, idleTabs, operatorFirstBrowsers, startBrowserReaper, unusedBrowsers, type BrowserRow,
   type ReleaseDeps } from "../src/browser-reaper.js";
 import { browserMemoryBytes, browserSessionCap } from "../src/browser-sessions.js";
 
@@ -294,5 +294,15 @@ describe("finished runs' tabs close (operator 14/11 10:18 BKK, nous_msg:2e8a3dac
     expect(recordAuditEvent.mock.calls.map(([event]) => [(event as { action: string }).action, (event as { targetId: string }).targetId,
       (event as { metadata: { why: string; closed: number } }).metadata.why])).toEqual([
       [BROWSER_TABS_CLOSED_ACTION, "pane:emma", "its driver Emma ended its turn"], [BROWSER_TABS_CLOSED_ACTION, "pane:handoff", "a handoff waits on its active tab"]]);
+  });
+
+  it("keeps the tab that opened the popup in front (engproj:SiTKcbN6fj7O: Google verify popup lost its YouTube Studio opener)", async () => {
+    const page = (pageId: string, extra: object = {}) => ({ pageId, kind: "PAGE", url: `https://example.com/${pageId}`, title: pageId, isActive: false, openerPageId: null, ...extra });
+    const pages = [page("studio"), page("verify", { kind: "POPUP", isActive: true, openerPageId: "studio" }), page("old")];
+    const tabs = pages.map(({ pageId, title, url, isActive }) => ({ pageId, title, url, isActive }));
+    const input = { store: { getPane: async () => ({ id: "pane:busy", isClosed: false }), getActivePaneBrowserSession: async () => ({ pages }) } as never, usedAt: () => null,
+      release: { agentFor: () => ({ paneId: "pane:busy", at: Date.parse(ago(5)), active: true }), reports: async () => [], typedForm: async () => false } };
+    const found = await idleTabs([row("pane:eva", { runtimeState: "READY", tabs, handoff: { status: "PENDING", requestedAt: ago(1) } } as Partial<BrowserRow>)], input);
+    expect(found.map((browser) => browser.pageIds)).toEqual([["old"]]);
   });
 });

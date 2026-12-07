@@ -47,9 +47,10 @@ async function murf(key: string | undefined, fetcher: typeof fetch, now: number)
   // The shortest speech: its answer carries the balance (0 characters consumed when Jack read it, 13/11). Base64, so Murf keeps no audio file.
   const response = await fetcher("https://api.murf.ai/v1/speech/generate", { method: "POST", signal: AbortSignal.timeout(30_000),
     headers: { "content-type": "application/json", "api-key": key },
-    body: JSON.stringify({ text: "Hi", voiceId: "en-US-natalie", modelVersion: "GEN2", format: "WAV", encodeAsBase64: true }) });
-  const answer = await response.json().catch(() => ({})) as { remainingCharacterCount?: unknown };
-  if (!response.ok || typeof answer.remainingCharacterCount !== "number") throw new Error(`Murf balance not read: HTTP ${response.status}.`);
+    body: JSON.stringify({ text: "Hi", voiceId: "en-US-natalie", modelVersion: "GEN3", format: "WAV", encodeAsBase64: true }) });
+  const answer = await response.json().catch(() => ({})) as { remainingCharacterCount?: unknown; error_message?: unknown };
+  if (!response.ok || typeof answer.remainingCharacterCount !== "number")
+    throw new Error(`Murf balance not read: HTTP ${response.status}.${answer.error_message ? ` ${String(answer.error_message).slice(0, 200)}` : ""}`);
   const used = (MURF_START_CHARACTERS - answer.remainingCharacterCount) * MURF_USD_PER_CHARACTER;
   // The registry's own line (what + account), so the reading lands on it instead of adding a second one.
   return { id: "murf-startup-incubator", benefits: [credit("Murf API credits (Startup Incubator grant)", MURF_GRANT_USD, used, new Date(now).toISOString(), "2027-02-03",

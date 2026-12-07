@@ -21,7 +21,8 @@ describe("mail open tracking", () => {
     expect(trackingRelays({ instance: "stable", publicDistribution: true }, {})).toEqual({});
     expect(() => trackingRelays({ instance: "dev" }, { SPACE_MAIL_TRACKING_RELAYS: "a.example=http://a.example/m/" })).toThrow(/domain=https/);
 
-    const repository = new InMemoryMailCampaignsRepository();
+    // Mails "sent" a minute before their hits: a hit within 20 s of the send is a delivery scan (mail-hit-verdict.ts).
+    const repository = new InMemoryMailCampaignsRepository(() => new Date(Date.now() - 60_000).toISOString());
     const lookup = vi.fn(async (ip: string) => ip === "66.249.1.1" ? { rdns: "google-proxy-66-249-1-1.google.com", isp: "AS15169 Google LLC", geo: null } : { rdns: null, isp: "AS1241 Forthnet", geo: "Athens, Attica, GR" });
     const app = await createApp({ store: new InMemorySpaceStore(), config: getApiConfig({ SPACE_LOG_LEVEL: "silent" }), eventBus: new SpaceEventBus(), jobApplyMailTriage: false,
       marketingCopilotScheduler: false, mailCampaignsRepository: repository, mailOpenLookup: lookup, auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
@@ -56,6 +57,10 @@ describe("mail open tracking", () => {
       expect((await hit({ token: earlier, kind: "click", n: 1, ip: "94.65.1.2" })).json()).toEqual({ url: null });
       expect((await hit({ token: "x".repeat(32), kind: "open", ip: "94.65.1.2" })).json()).toEqual({ url: null });
       await vi.waitFor(async () => expect((await repository.trackedMessages(owner)).find((message) => message.recipient === "carol@shop.gr")?.clicks[0]?.isp).toBe("AS1241 Forthnet"));
+      // A HEAD (a mail scanner checking the link) is stored with its method and kept apart from the reader's clicks.
+      expect((await hit({ token: earlier, kind: "click", n: 0, ip: "94.65.1.3", userAgent: "Mozilla/5.0", method: "HEAD" })).json()).toEqual({ url: "https://shop.gr/offer" });
+      const carol = (await repository.trackedMessages(owner)).find((message) => message.recipient === "carol@shop.gr")!;
+      expect([carol.clicks.length, carol.scanned.map((one) => [one.method, one.scanner])]).toEqual([1, [["HEAD", "HEAD request"]]]);
 
       expect((await app.inject({ method: "GET", url: "/api/mail-campaigns/opens" })).statusCode).toBe(401);
       const listed = (await app.inject({ method: "GET", url: "/api/mail-campaigns/opens", headers: { cookie } })).json().messages;

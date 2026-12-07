@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // space-task: a pane CLI's access to the operator's Tasks dock (operator request 2026-10-15). Timed work goes here,
-// not into a session-only cron: Space types a scheduled task into this pane when it is due, at an empty prompt.
+// not into a session-only cron: Space types a scheduled task into this pane when it is due, at an empty prompt;
+// a closed pane is reopened for it (a deleted one gets a new CLI pane), so the pane need not stay open.
 //
 //   space-task list [--all]
 //   space-task add --title "..." --prompt "..." [--at 2026-10-16T09:00 | --daily 09:00 | --weekly mon,thu@09:00 | --every 2h] [--tz Asia/Bangkok]
 //   Without --tz the task runs in the owner's working time zone (Settings → Date & time).
-//   space-task edit <task:id> [--title "..."] [--prompt "..."]
+//   space-task edit <task:id> [--title "..."] [--prompt "..."] [--at ... | --daily HH:MM | --weekly mon@HH:MM | --every 2h] [--tz Zone]
 //   space-task done <task:id> | reopen <task:id> | unschedule <task:id>
 //
 // Reaches the API with the pane's bridge token (SPACE_BROWSER_COMMAND_ENDPOINT, SPACE_BROWSER_ACTION_TOKEN); the token is never printed.
@@ -17,7 +18,7 @@ const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const time = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function usage(message) {
-  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] | edit <task:id> [--title T] [--prompt P] | done|reopen|unschedule <task:id>`);
+  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] | done|reopen|unschedule <task:id>`);
 }
 
 function flags(args) {
@@ -137,8 +138,10 @@ export async function main(argv, env = process.env) {
   if (command === "edit") {
     const [id, ...more] = rest;
     const options = flags(more);
-    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || (!options.title && !options.prompt)) throw usage("edit needs a task id (task:...) and --title or --prompt.");
-    const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...(options.title ? { title: options.title } : {}), ...(options.prompt ? { objective: options.prompt } : {}) }) });
+    // A new time (--daily/--weekly/--every/--at) reschedules the task in place; its id, pane and runs stay.
+    const schedule = parseSchedule(options);
+    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || (!options.title && !options.prompt && !schedule)) throw usage("edit needs a task id (task:...) and --title, --prompt or a new time.");
+    const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...(options.title ? { title: options.title } : {}), ...(options.prompt ? { objective: options.prompt } : {}), ...(schedule ? { schedule } : {}) }) });
     return `Edited ${line(task)}`;
   }
   const changes = { done: { status: "DONE" }, reopen: { status: "OPEN" }, unschedule: { schedule: null } };

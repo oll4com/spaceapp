@@ -1,35 +1,67 @@
+import { mailQuoteSplit } from "@space/contracts";
 /**
  * Operator 3/12 nous_msg:ce8cce07df3b475983dbd94c («πρέπει πάντα να ελέγχουμε την πληρωμή», the example.invalid Needs you cards were lost; the
- * #160372 reply went out under maySend unseen): example.invalid shop cards and mail stay the operator's, and a customer reply about money carries a payment check.
+ * #160372 reply went out under maySend unseen): a customer reply about money carries a payment check. 5/12 nous_msg:9fcf6cc9: shop cards are Nous's
+ * to close like any other card, and Skroutz orders are accepted without an operator card.
  */
 export const OLLA_MAILBOX = "info@example.invalid";
 const SHOP = /\bolla(?:\.gr)?\b|\bskroutz\b|\btemu\b/iu;
 const SHOP_TOPIC = /\border|\bcustomer|\bpayment|\bpaid\b|\bdeposit|\brefund|παραγγελ|πελ[αά]τ|πληρ[ωώ]|κατ[αά]θεσ|επιστροφ/iu;
 // Any mailbox: "order" only as an order number or "your order" ("in order to" is no order).
-const MONEY_TOPIC = /\border\s*(?:#|no\.?\s*)?\d|\byour order\b|\bpayments?\b|\bpaid\b|\bdeposit|\brefund|\bbank transfer\b|παραγγελ|πληρ[ωώ]|κατ[αά]θεσ|αντικαταβολ|επιστροφ\p{L}*\s+(?:των\s+)?χρημ[αά]των/iu;
+const ORDER_TOPIC = /\border\s*(?:#|no\.?\s*)?\d|\byour order\b|παραγγελ/iu;
+const PAY_REFUND = /\bpayments?\b|\bpaid\b|\bdeposit|\brefund|\bbank transfer\b|πληρ[ωώ]|κατ[αά]θεσ|αντικαταβολ|επιστροφ\p{L}*\s+(?:των\s+)?χρημ[αά]των/iu;
 const PAYMENT_TOPIC = /\bpayment|\bpaid\b|\bdeposit|\bdeliver|\bshipp|\brefund|πληρ[ωώ]|κατ[αά]θεσ|παρ[αά]δοσ|αποστολ|επιστροφ|αντικαταβολ/iu;
 
 const fromShop = (account: string | null | undefined) => account?.trim().toLowerCase() === OLLA_MAILBOX;
 const external = (to: string[]) => to.some((address) => !/@example.invalid>?\s*$/i.test(address.trim()));
 
-/** A Needs you / review card about the example.invalid info mailbox or an olla, Skroutz or Temu order, customer, payment or refund. */
-export const ollaShopCard = (text: string) => text.toLowerCase().includes(OLLA_MAILBOX) || (SHOP.test(text) && SHOP_TOPIC.test(text));
+/** A Needs you / review card about an olla, Skroutz or Temu order, customer, payment or refund (4/12: the info mailbox named alone, as every card of it does in "Checked first", is none). */
+export const ollaShopCard = (text: string) => SHOP.test(text) && SHOP_TOPIC.test(text);
 
 type Draft = { account: string; to: string[]; subject: string; text: string };
 
-/** Why this mail is the operator's to read (never maySend's): info@example.invalid to a customer, or any mail about an order, payment, deposit or refund. */
+/**
+ * Why this mail is the operator's to read (never maySend's): info@example.invalid to a customer (e39715ba), or any mail about a payment, deposit or refund.
+ * Operator 5/12 nous_msg:9fcf6cc9: a routine order or shipping mail from another mailbox goes under the usual autonomy, rules and maySend.
+ */
 export function shopMailForOperator(draft: Draft | undefined): string | null {
   if (!draft) return null;
   if (fromShop(draft.account) && external(draft.to)) return `a reply from ${OLLA_MAILBOX} to a customer is yours to read`;
-  return MONEY_TOPIC.test(`${draft.subject}\n${draft.text}`) ? "a mail about an order, payment, deposit or refund is yours to read" : null;
+  return PAY_REFUND.test(`${draft.subject}\n${draft.text}`) ? "a mail about a payment, deposit or refund is yours to read" : null;
 }
+
+// Words of an order, money, shipping, price, offer, stock or complaint (English and Greek): a reply with any is no courtesy reply. Errs to holding.
+const COMMITS = /\border|\bpa(?:y|id)|\bdeposit|\brefund|\breturn|\bship|\bdeliver|\bcourier|\btracking|\bprice|\bcost|\boffer|\bquote|\bdiscount|\binvoice|\breceipt|\bcomplain|\bcancel|\bstock|\bavailab|\bwarrant|\bguarantee|\beur(?:o|os)?\b|[€$£]|παραγγελ|πληρ[ωώ]|κατ[αά]θεσ|επιστροφ|αποστολ|απ[οό]στειλ|παρ[αά]δοσ|παραδ[ωώ]σ|τιμ[ηήέ]|κ[οό]στ|προσφορ|[εέ]κπτωσ|τιμολ[οό]γ|απ[οό]δειξ|παρ[αά]πον|ακ[υύ]ρω|αντικαταβολ|απ[οό]θεμα|διαθ[εέ]σιμ|εγγ[υύ]ησ|ευρ[ωώ]/iu;
+/**
+ * Operator 5/12 nous_msg:0b844c99 («τέτοια τύπου μήνυμα θέλω να τα απαντάς εσυ», a thank-you to an example.invalid buyer): a reply whose own words
+ * (quoted history and the thread's subject aside) name no order, payment, refund, return, shipping, price, offer or complaint is a courtesy reply, Nous's under "May send".
+ */
+// The subject is the thread's (mailrev:wmOY5O8eiytF: «RE: Τελική παρτίδα αποθέματος…» on a pure thank-you), so only the reply's own words count.
+export const courtesyReply = (draft: Draft) => !COMMITS.test(mailQuoteSplit(draft.text).text) && !needsPaymentCheck(draft);
+
+/** A Skroutz order to accept (its new-order mail, or an ask to accept one). */
+export const skroutzOrder = (text: string) => /\bskroutz\b/iu.test(text) && /ν[εέ]α\s+παραγγελ|\bnew\s+order|αποδοχ|\baccept/iu.test(text);
+export const SKROUTZ_ORDER_NOTE = "A Skroutz order is no operator card (operator 5/12 nous_msg:9fcf6cc9): read its status in Skroutz Merchants (API, or the site with "
+  + "space_site_signin_get), accept it if still pending, run the payment check, and keep the result as your report or memory. Ask the operator only on a "
+  + "technical failure (sign-in or API error), one card per order.";
+
+const ORDER_ID = /\b\d{6}-\d{6,8}\b|#\s?\d{5,7}\b/g;
+/** The order numbers a card names (Skroutz 261205-1662852, example.invalid #160372): two shop cards naming one are one card. */
+export const shopOrderIds = (text: string) => new Set((text.match(ORDER_ID) ?? []).map((id) => id.replace(/\s/g, "")));
 
 /** A reply to a shop customer about an order's payment, deposit, delivery or refund: it needs a paymentCheck before approval. */
 export function needsPaymentCheck(draft: Draft | undefined): boolean {
   if (!draft) return false;
   const text = `${draft.subject}\n${draft.text}`;
-  return ((fromShop(draft.account) && external(draft.to)) || SHOP.test(text)) && PAYMENT_TOPIC.test(text);
+  return ((fromShop(draft.account) && external(draft.to)) || SHOP.test(text)) && (PAYMENT_TOPIC.test(text) || ORDER_TOPIC.test(text) || PAY_REFUND.test(text));
 }
+
+// «Payment received» in a reply: never with a bank check that found nothing (4/12 nous_msg:ce8cce07, #160372 «Λάβαμε την κατάθεσή σας»).
+const PAID_CLAIM = /\b(?:received|got|confirm(?:ed)?)\s+(?:your\s+)?(?:payment|deposit|transfer)|\b(?:payment|deposit|transfer)\s+(?:(?:has|have)\s+been\s+|was\s+|is\s+)?(?:received|confirmed|credited)|(?:λ[αά]βαμε|[εέ]λαβα|παραλ[αά]βαμε)\s+(?:την|τη)\s+(?:πληρ[ωώ]μ|κατ[αά]θεσ)|(?:πληρ[ωώ]μ|κατ[αά]θεσ)\p{L}*\s+(?:σας\s+)?(?:[εέ]χει\s+)?(?:ληφθε[ιί]|ελ[ηή]φθη|παραληφθε[ιί]|επιβεβαι[ωώ]θηκε|πιστ[ωώ]θηκε)/iu;
+export const PAID_CLAIM_NOT_FOUND = "This reply tells the customer their payment arrived, but the paymentCheck found no payment (NOT_FOUND). "
+  + "Nothing was raised: never confirm a payment the bank does not show (operator nous_msg:ce8cce07); write that it is being checked, or check the bank again.";
+/** The payment gate: a reply that confirms a payment while the bank check found none. */
+export const paidClaimWithoutPayment = (draft: Draft, check: PaymentCheck | undefined) => check?.status === "NOT_FOUND" && PAID_CLAIM.test(`${draft.subject}\n${draft.text}`);
 
 export const PAYMENT_CHECK_MISSING = "This reply answers a customer about an order's payment, deposit, delivery or refund and carries no paymentCheck "
   + "(the bank, date and amount found, or NOT_FOUND, with the source checked; operator 3/12 nous_msg:ce8cce07). Check the bank first, then request the review again with paymentCheck.";

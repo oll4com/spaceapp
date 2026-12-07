@@ -5,6 +5,7 @@ import { makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 import { baseRateRecommendation, createNousPaneNotices, ledgerRecommendation, NOUS_PREDICTION_RULE, cannotWorkRules, principleAgainst, principleConflicts, principlePick, ruleRecommendation } from "../src/nous/pane-notices.js";
 import { heldForNousNote, NOUS_QUESTION_REWAKE_MS, sweepCopilotQuestions } from "../src/nous/copilot-questions.js";
+import { heldNeedsHands } from "../src/nous/hands-only.js";
 import { cardTextMatched } from "../src/nous/predictions.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 
@@ -63,6 +64,26 @@ describe("Nous's cards to the operator", () => {
     expect((await ask({ plan: "clipboard:plan0001abcd" }, plain)).ok).toBe(true);
   });
 
+  it("operator nous_msg:9e8947ef (4/12 14:17 BKK, the CV v9 card with no CV): an item asking to approve a document carries it", async () => {
+    const { notices } = fixture();
+    const item = { text: "Το νέο βιογραφικό v9 είναι έτοιμο.", question: "Εγκρίνεις το βιογραφικό v9 όπως είναι;", about: ABOUT, options: ["Ναι", "Θέλω αλλαγές"], recommended: "Ναι" };
+    const ask = (it: Record<string, unknown>) => notices.notify(owner, room, null, { room: "Freelance", plan: "clipboard:plan0001abcd", title: "CV v9", checked: ["Cody's report: βιογραφικό v9 έτοιμο"], items: [it as typeof item] });
+    expect(await ask(item)).toMatchObject({ ok: false, refused: true, display: "Attach the document it asks about" });
+    expect((await ask({ ...item, files: ["artifact:abcDEF123"] })).ok).toBe(true);
+  });
+
+  it("operator nous_msg:9e8947ef (4/12 14:17 BKK): a pane's card carrying no files gets the artifacts its pane's asking report and turn end name", async () => {
+    const f = fixture();
+    const reported = vi.fn(async () => ["artifact:cvV9pdf0001", "artifact:cvChangelog1", "artifact:goneGone001"]);
+    const notices = createNousPaneNotices({ notifications: f.service, paneReportFiles: reported, artifactOpens: async (_owner, id) => id !== "artifact:goneGone001" });
+    const item = { text: "Το νέο βιογραφικό v9 είναι έτοιμο.", question: "Εγκρίνεις το βιογραφικό v9 όπως είναι;", about: ABOUT, options: ["Ναι", "Θέλω αλλαγές"], recommended: "Ναι" };
+    expect((await notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "CV v9", checked: ["Cody's report: βιογραφικό v9 έτοιμο"], items: [item] })).ok).toBe(true);
+    expect(reported).toHaveBeenCalledWith(owner, andy.id);
+    const [card] = await f.repository.list(owner, { status: "WAITING" } as never);
+    expect(card!.payload.items).toMatchObject([{ files: ["artifact:cvV9pdf0001", "artifact:cvChangelog1"] }]);
+    expect(card!.payload.files).toEqual(["artifact:cvV9pdf0001", "artifact:cvChangelog1"]);
+  });
+
   it("2026-11-28 REVIEW (Loom card 4e5047eb answered «ποια ειναι η Loom;»): a choice says in one line what it is, shown first on the card", async () => {
     const f = fixture();
     const item = { text: "Atlassian Loom (your Gmail): final payment notice, USD 24/month.", question: "Do you want to keep paying for Loom?", options: ["Keep", "Cancel"], recommended: "Cancel" };
@@ -85,6 +106,25 @@ describe("Nous's cards to the operator", () => {
     await f.service.resolve(owner, "nous:pane:pane:andy0001", "done");
     expect((await f.notices.closedSince(owner, Date.now() - 3_600_000)).map((card) => card.paneId)).toEqual([andy.id]);
     expect(await f.notices.closedSince(owner, Date.now() + 1_000)).toEqual([]);
+  });
+
+  it("2026-12-03 REVIEW (2/12 SK885776): a copilot's card in the operator's Needs you is the ask, so Nous's own card on its subject is refused", async () => {
+    const f = fixture();
+    const question = "Υπάρχει σε απόθεμα ο SK885776, σε ποια τιμή και με ποιον χρόνο παράδοσης να απαντήσω στην πελάτισσα;";
+    const mail = await f.service.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION", title: question,
+      body: `${question}\n\nChecked first:\n• Thread: info@example.invalid`, link: { roomId: room.id, paneId: andy.id }, dedupeKey: "mail-copilot:needs-user:sk885776", payload: {}, telegram: null });
+    expect((await f.notices.open(owner)).map((card) => card.id)).toContain(mail.id);
+    const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
+    const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy, bob], paneNotices: { notify, open: f.notices.open, closedSince: f.notices.closedSince } } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:sk", callId: "toolu_sk", traceId: "trace:sk" };
+    const card = (pane: string, text: string, ask: string) => tools.execute("space_notify_operator", { room: "Freelance", pane, title: "Πελάτισσα example.invalid ζητά θερμοστάτη SK885776",
+      checked: ["Mail: the customer's thread"], items: [{ text, question: ask, about: ABOUT, options: ["Ναι", "Όχι"], recommended: "Ναι" }] }, ctx);
+    const same = await card("Andy", "Η Argyro Nathena ζητά ακόμη έναν θερμοστάτη Fan Coil SK885776", "Υπάρχει απόθεμα του SK885776, σε ποια τιμή και με ποιον χρόνο παράδοσης να της απαντήσουμε;");
+    expect(same).toMatchObject({ ok: false, refused: true, display: "A copilot's card already asks this", result: expect.stringContaining("space_copilot_answer") });
+    // Once the operator settled it, the next card on another subject is not held by it.
+    await f.service.setStatus(owner, mail.id, "RESOLVED");
+    expect((await f.notices.open(owner)).map((one) => one.id)).not.toContain(mail.id);
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("17/11 (card 1e91952e): a card resolved with no read and no answer never reached the operator, so closedSince leaves it out and the raise goes through", async () => {
@@ -849,11 +889,11 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
   it("lets a held question whose hour ran out reach the operator only after two Nous turns showed it, waking Nous again meanwhile (plan clipboard:7L5KyWp3kQsP step 1)", async () => {
     // 1/11 17:10 UTC: jobq:Tcoa0D_0Vp3t reached one INBOX turn that ended NOTHING_NEW, then sat 9.5 h in Needs you while Job memory held the answer.
     const f = questions();
-    const question = await f.ask("job-apply:question:jobq:Tcoa0D_0Vp3t", { body: "What was your GPA?" });
+    const question = await f.ask("job-apply:question:jobq:Tcoa0D_0Vp3t", { body: "Type the one-time SMS code sent to your phone" });
     let shown = 0;
     const rewake = vi.fn(async () => {});
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:Tcoa0D_0Vp3t"]), paneOpen: async () => true, shown: () => shown, rewake });
+      openItemIds: async () => new Set(["jobq:Tcoa0D_0Vp3t"]), paneOpen: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
     // Within its hour nothing moves.
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
     f.tick(61 * 60_000);
@@ -876,9 +916,23 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     shown = 0;
     f.tick(60 * 60_000 + NOUS_QUESTION_REWAKE_MS);
     const late = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:second0002"]), paneOpen: async () => true, shown: () => shown, rewake });
+      openItemIds: async () => new Set(["jobq:second0002"]), paneOpen: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
     expect(await late()).toEqual({ resolved: 0, released: 1 });
     expect(await f.needsYou()).toContain(second.id);
+  });
+
+  it("operator 5/12: a held question that needs no hands of the operator's stays Nous's after its hour, woken hourly, never released while Nous is on", async () => {
+    const f = questions();
+    const question = await f.ask("job-apply:question:jobq:noHands0001", { body: "What was your GPA?" });
+    const rewake = vi.fn(async () => {});
+    const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
+      openItemIds: async () => new Set(["jobq:noHands0001"]), paneOpen: async () => true, shown: () => 2, rewake, needsHands: heldNeedsHands });
+    f.tick(61 * 60_000);
+    expect(await sweep()).toEqual({ resolved: 0, released: 0, rewoken: 1 });
+    expect((await f.service.get(owner, question.id))!.payload.heldForNous).toMatchObject({ until: new Date(f.now() + NOUS_QUESTION_REWAKE_MS).toISOString() });
+    f.tick(10 * 60 * 60_000);
+    expect(await sweep()).toEqual({ resolved: 0, released: 0, rewoken: 1 });
+    expect(await f.needsYou()).toEqual([]);
   });
 
   it("holds Freelance and Marketing NEEDS_USER cards for Nous, and resolves one a later Nous brief to its pane answered (R10-13)", async () => {

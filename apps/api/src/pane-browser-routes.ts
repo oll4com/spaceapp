@@ -29,6 +29,7 @@ import type { BrowserSessionManagerWithHostHealth } from "./browser-host-proxy.j
 import { assertBrowserHostPressKey, assertSafeBrowserTargetUrl, browserSessionRestoreUrls } from "./browser-sessions.js";
 import { executeBrowserSelectAction } from "./browser-select-action.js";
 import { revealBrowserNeed } from "./browser-reveal.js";
+import { pickElement } from "./browser-pick.js";
 import { closedNightHandoff } from "./notifications/browser-handoff.js";
 import type { SpaceApiConfig } from "./config.js";
 import { sendApiError } from "./http-errors.js";
@@ -703,6 +704,14 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
     const pane = await getPaneById(store, params.id);
     assertBrowserPaneCompatible(pane);
     return revealBrowserNeed({ config, pane, session: await getActiveBrowserSessionForPane(store, pane), pageId: params.pageId });
+  });
+  // Design Mode (goal e803 gap #4): the element under the operator's click, as selector, HTML and computed styles.
+  app.post("/api/panes/:id/browser/pick", defaultRouteRateLimitOptions, async (request) => {
+    const params = parseQuery(idParamSchema, request.params);
+    const input = parseBody(z.object({ x: z.number().finite().min(0).max(20_000), y: z.number().finite().min(0).max(20_000) }), request.body ?? {});
+    const pane = await getPaneById(store, params.id);
+    assertBrowserPaneCompatible(pane);
+    return pickElement({ config, pane, session: await getActiveBrowserSessionForPane(store, pane) }, input.x, input.y);
   });
   app.post("/api/panes/:id/browser/pages/:pageId/close", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(browserPageParamSchema, request.params);

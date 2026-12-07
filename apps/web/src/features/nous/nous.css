@@ -1393,3 +1393,7 @@
 .nous-overview .resources-embedded-metric { container-type: inline-size; }
 .nous-overview :is(.account-quota-cell small, .aiq-provider-body small) { white-space: normal; }
 @container (max-width: 22rem) { .nous-overview .account-availability-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Operator 7/12: a copilot decision's draft on the card itself, scrolled when long. */
+.nous-decision-draft { display: grid; gap: 0.35rem; }
+.nous-decision-draft h4 { margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--dock-muted); }
+.nous-decision-draft pre { margin: 0; max-height: 18rem; overflow: auto; padding: 0.75rem 0.9rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius); background: var(--dock-raised); font: inherit; font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }

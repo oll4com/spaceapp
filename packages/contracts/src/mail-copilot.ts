@@ -700,7 +700,9 @@ export const mailCopilotReviewRequestSchema = z.object({
     date: z.string().trim().min(1).max(100).optional(),
     amount: z.string().trim().min(1).max(100).optional(),
     source: z.string().trim().min(1).max(500)
-  }).strict().refine((check) => check.status === "NOT_FOUND" || (check.bank && check.date && check.amount), "A FOUND payment names its bank, date and amount.").optional()
+  }).strict().refine((check) => check.status === "NOT_FOUND" || (check.bank && check.date && check.amount), "A FOUND payment names its bank, date and amount.").optional(),
+  /** Operator 5/12 nous_msg:0b844c99: a thank-you, wishes or courtesy reply that commits nothing; the server checks the text (olla-shop.ts courtesyReply). */
+  courtesy: z.literal(true).optional()
 }).strict();
 /** An answer to a calendar invitation (12/11): reviewed like a reply, sent by the server only after the operator approves it. */
 export const mailCopilotRsvpRequestSchema = z.object({
@@ -724,3 +726,21 @@ export const mailCopilotReviewDecideSchema = z.object({
   note: z.string().max(1000).optional()
 }).strict();
 export type MailCopilotReviewDecision = z.infer<typeof mailCopilotReviewDecideSchema>;
+
+/** The mail a review's reply answers (operator 5/12 nous_msg:0b844c99 «θέλω να βλέπω τα δεδομένα»): its inReplyTo message, else the newest not from the mailbox. */
+export function answeredMail(thread: MailThread, inReplyTo?: string | null): MailThread["messages"][number] | undefined {
+  const account = thread.account.toLowerCase();
+  return thread.messages.find((message) => inReplyTo && message.messageId === inReplyTo)
+    ?? [...thread.messages].reverse().find((message) => message.from.address.toLowerCase() !== account);
+}
+
+const QUOTED_FROM = /^(?:>|-{2,}\s*Original Message\s*-{2,}|_{10,}$)|(?:wrote|έγραψε|a écrit|schrieb|escribió|ha scritto):$/i;
+const QUOTE_INTRO = /^(?:On|Στις|Le|Am|El|Il)\s/;
+/** A mail's own words and its quoted history ("On … wrote:", "> ", Outlook's Original Message), so a card shows the words and folds the rest. */
+export function mailQuoteSplit(text: string): { text: string; quoted: string } {
+  const lines = text.split("\n");
+  let at = lines.findIndex((line) => QUOTED_FROM.test(line.trim()));
+  // "On <date>, <name>" wrapped onto the line above "wrote:".
+  if (at > 0 && !QUOTE_INTRO.test(lines[at]!) && QUOTE_INTRO.test(lines[at - 1]!)) at -= 1;
+  return at > 0 ? { text: lines.slice(0, at).join("\n").trimEnd(), quoted: lines.slice(at).join("\n") } : { text, quoted: "" };
+}

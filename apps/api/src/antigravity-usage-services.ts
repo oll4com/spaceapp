@@ -523,3 +523,15 @@ export function createAntigravityUsageAccountProvider(
     });
   };
 }
+
+/** The gemini pane open check (room catalog) and Nous's provider advice both read this, so the advice never says "use now" for a pane the open refuses. */
+export function geminiPaneQuota(usage: AntigravityUsageAccountList | null): { allowed: boolean; reason: string } {
+  if (!usage?.data || usage.data.length === 0 || usage.error) return { allowed: true, reason: "Quota check deferred (telemetry unavailable)." };
+  const hasQuota = usage.data.some((a) => {
+    if (a.status !== "CONNECTED") return false;
+    const rem5h = a.gemini?.fiveHourRemainingPercent;
+    const remWeekly = a.gemini?.weeklyRemainingPercent;
+    return (rem5h === null || rem5h > 0) && (remWeekly === null || remWeekly > 0);
+  });
+  return { allowed: hasQuota, reason: hasQuota ? "Quota available" : "No Google account has available Gemini quota." };
+}

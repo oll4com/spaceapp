@@ -1,16 +1,16 @@
 // The Monitoring Copilot pane (plan clipboard:xkCJ9CeYZq4D): the watch pass over the collector's Alertmanager (critical alerts to
-// Nous as ATTENTION, warnings INFO, repeats silent, resolved alerts resolve their card, a new episode alerts again), the collector-down
+// Nous as ATTENTION, warnings INFO, repeats silent, one card per alert group, closed when none fires, a re-fire within 6 h silent), the collector-down
 // card, the guardian relay's messages (grouped, classified, repeats folded into one card, recoveries resolving), bounded and cached
 // queries that never return log lines, the agent's work order, and the operator and agent routes.
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InMemoryMonitoringCopilotRepository } from "@space/db";
+import { InMemoryMonitoringCopilotRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, type NotificationRaiseInput } from "@space/contracts";
 import { createMonitoringCollector, seriesOf, type GuardianLine, type MonitoringCollector } from "../src/monitoring-copilot/collector.js";
-import { MONITORING_CHARTS, MONITORING_QUERIES_PER_HOUR, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
+import { MONITORING_CHARTS, MONITORING_REFIRE_MS, MONITORING_QUERIES_PER_HOUR, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
 import type { CopilotReopenDeps } from "../src/copilot-pane-reopen.js";
 import { createApp } from "../src/app.js";
 import { signSessionWithTtl } from "../src/auth.js";
@@ -40,7 +40,7 @@ function fakeCollector() {
 /** A neutral private network standing in for an installation's own (MON-001: the public export leaves it as written). */
 const COLLECTOR = { network: "10.20.30.0/24", defaults: monitoringCollectorDefaults("10.20.30.210") };
 
-function serviceFixture(reopen?: CopilotReopenDeps, askOwnHosts = true, unresolved: () => unknown[] = () => [], collectorConfig: typeof COLLECTOR | { network: null; defaults: null } = COLLECTOR) {
+function serviceFixture(reopen?: CopilotReopenDeps, askOwnHosts = true, unresolved?: () => unknown[], collectorConfig: typeof COLLECTOR | { network: null; defaults: null } = COLLECTOR) {
   const store = new InMemorySpaceStore();
   const room = store.createRoom({ name: "Monitoring", initialPaneCount: 0 });
   const ownerUserId = "user:operator";
@@ -52,14 +52,19 @@ function serviceFixture(reopen?: CopilotReopenDeps, askOwnHosts = true, unresolv
   const resolved: string[] = [];
   const kickoffs: string[] = [];
   const { collector, state } = fakeCollector();
+  // The real card store: a raise with an open card's key updates it in place.
+  const cards = new InMemorySpaceNotificationsRepository(() => new Date(clock).toISOString());
   const service = createMonitoringCopilotService({
     repository, collector, collectorConfig,
     store: { updateMonitoringCopilotMetadata: (paneId, metadata) => store.updateMonitoringCopilotMetadata(paneId, metadata), listRooms: () => [room], listPanes: (roomId, includeClosed) => store.listPanes(roomId, includeClosed) },
-    notifications: { raise: async (input) => { raised.push(input as NotificationRaiseInput); return {} as never; }, resolve: async (_owner, key) => { resolved.push(key); return 1; }, unresolvedBySource: async () => unresolved() as never },
+    notifications: { raise: async (input) => { raised.push(input as NotificationRaiseInput); return (await cards.raise(input)).notification as never; },
+      resolve: async (owner, key) => { resolved.push(key); return cards.resolveByDedupeKey(owner, key); },
+      unresolvedBySource: async (source) => (unresolved ? unresolved() : await cards.unresolvedBySource(source)) as never, list: (owner, query) => cards.list(owner, query),
+      addPayload: (owner, id, payload, closed) => cards.addPayload(owner, id, payload, closed) },
     kickoff: { ready: async () => true, send: async (target) => { kickoffs.push(target.id); } }, now: () => clock, ...(reopen ? { reopen } : {}),
     askOwnHosts: async () => askOwnHosts
   });
-  return { store, room, pane, repository, service, raised, resolved, kickoffs, state, owner: ownerUserId, tick: (ms: number) => { clock += ms; } };
+  return { store, room, pane, repository, service, cards, raised, resolved, kickoffs, state, owner: ownerUserId, tick: (ms: number) => { clock += ms; } };
 }
 
 /** The open cards the fake store holds: each dedupe key's newest raise, until it is resolved. */
@@ -109,12 +114,16 @@ describe("Monitoring Copilot watch", () => {
     tick(60_000);
     expect(await service.watch()).toMatchObject({ resolved: 2 });
     expect(resolved).toContain(raised[0]!.dedupeKey);
-    // The same fingerprint firing again is a new episode: a new card.
+    // The same fingerprint firing again is a new episode, but within 6 h of its card it raises none (operator 4/12) ...
     state.alerts.push(alert("0f6830bc2f489a7d", "OpenwrtHttpsProbeDown", "critical"));
     tick(60_000);
     await service.watch();
+    expect(raised).toHaveLength(2);
+    // ... and its card comes back, on the same key, once the window passed with it still firing.
+    tick(MONITORING_REFIRE_MS);
+    await service.watch();
     expect(raised).toHaveLength(3);
-    expect(raised[2]!.dedupeKey).not.toBe(raised[0]!.dedupeKey);
+    expect(raised[2]!.dedupeKey).toBe(raised[0]!.dedupeKey);
     const events = await service.events(owner, pane);
     expect(events.filter((event) => event.type === "ALERT").map((event) => event.message)).toEqual([
       "Firing: OpenwrtHttpsProbeDown on 192.0.2.1:9100: OpenwrtHttpsProbeDown summary", "Resolved: OpenwrtHttpsProbeDown on 192.0.2.1:9100",
@@ -127,6 +136,92 @@ describe("Monitoring Copilot watch", () => {
     tick(60_000);
     await service.watch();
     expect(raised).toHaveLength(3);
+  });
+
+  it.each([["critical", "ATTENTION"], ["warning", "INFO"]] as const)("folds one disk's mountpoints into one card, closed when the last stops, none for a re-fire within 6 h (%s, operator 4/12)", async (severity, cardSeverity) => {
+    const { service, owner, pane, cards, raised, state, tick } = serviceFixture();
+    await service.remember(owner, { kind: "PLAYBOOK", key: "DiskSpaceCritical", text: "clean /var/log, then df -h", tags: [], pinned: false }, "AGENT");
+    const mounts = ["/", "/srv/jail/oll4com/home/oll4com", "/srv/jail/unboxexpert/home/unboxexpert", "/srv/jail/hadmin/home/hadmin"];
+    const disk = (index: number, device = "/dev/sda1") => alert(`d${index}${device}`.padEnd(16, "0"), "DiskSpaceCritical", severity, { instance: "192.0.2.110:9100", device, mountpoint: mounts[index]! });
+    const open = async () => (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.status === "OPEN");
+    state.alerts = mounts.slice(0, 3).map((_, index) => disk(index));
+    expect(await service.watch()).toMatchObject({ fired: 3 });
+    expect(await open()).toEqual([expect.objectContaining({ severity: cardSeverity, title: "DiskSpaceCritical on 192.0.2.110:9100" })]);
+    // A fourth mount joining updates the open card in place.
+    state.alerts.push(disk(3));
+    tick(60_000);
+    expect(await service.watch()).toMatchObject({ fired: 1 });
+    expect(await open()).toHaveLength(1);
+    for (const mount of mounts) expect((await open())[0]!.body).toContain(`- ${mount}: `);
+    // The event and the playbook brief: once for the group, never for a warning.
+    const events = await service.events(owner, pane);
+    expect(events.filter((event) => event.type === "ALERT")).toHaveLength(severity === "critical" ? 1 : 0);
+    expect(events.filter((event) => event.type === "BRIEF")).toHaveLength(severity === "critical" ? 1 : 0);
+    // Another disk on the host is its own card.
+    state.alerts = [disk(0), disk(1), disk(2), disk(0, "/dev/sdb1")];
+    tick(60_000);
+    await service.watch();
+    expect(await open()).toHaveLength(2);
+    // A partial resolve keeps the card and lists what still fires; the last one stopping closes it.
+    const [first] = (await open()).filter((card) => card.dedupeKey!.endsWith(":/dev/sda1"));
+    expect(first!.body).not.toContain("hadmin");
+    state.alerts = [disk(0)];
+    tick(60_000);
+    await service.watch();
+    expect((await open()).map((card) => card.id)).toEqual([first!.id]);
+    expect((await open())[0]!.body).toBe("DiskSpaceCritical description");
+    state.alerts = [];
+    tick(60_000);
+    await service.watch();
+    expect(await open()).toEqual([]);
+    // Flapping: firing again twice within 6 h raises no card.
+    const before = raised.length;
+    for (const alerts of [[disk(1)], [], [disk(1)]]) { state.alerts = alerts; tick(60_000); await service.watch(); }
+    expect(await open()).toEqual([]);
+    expect(raised).toHaveLength(before);
+  });
+
+  it("counts a re-fire on the acked card instead of raising another: alerts with their Warning twin, guardian, healed (operator 4/12)", async () => {
+    const { service, owner, pane, cards, raised, state, tick } = serviceFixture(undefined, false);
+    const ackAll = async () => { for (const card of await cards.list(owner, { status: "WAITING", limit: 50 })) await cards.setStatus(owner, card.id, "ACKED"); };
+    const all = async (key: string) => (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.dedupeKey === key);
+    // NodeActiveSwapping and its Warning twin alternate; the operator acks; both keep flapping for hours: one card, counted.
+    const swap = (critical: boolean) => alert(critical ? "5555555555555555" : "6666666666666666", critical ? "NodeActiveSwapping" : "NodeActiveSwappingWarning", critical ? "critical" : "warning");
+    state.alerts = [swap(true)];
+    await service.watch();
+    await ackAll();
+    for (let flap = 0; flap < 6; flap += 1) { state.alerts = [swap(flap % 2 === 1)]; tick(30 * 60_000); await service.watch(); state.alerts = []; tick(60_000); await service.watch(); }
+    const [swapCard, ...more] = await all("monitoring:alert:NodeActiveSwapping:192.0.2.1:9100");
+    expect(more).toEqual([]);
+    expect(swapCard).toMatchObject({ status: "ACKED", payload: { count: 7, lastSeenAt: expect.any(String) } });
+    // Guardian: same check with other numbers, acked between: one card.
+    const guardian = (ns: string, kb: number) => ({ ns, line: `[2026-10-25T13:00:00+02:00] AI Guardian ALERT: host memory controller exhausted reclaimable slack. host=pve mem_available_kb=${kb} swap_used_kb=${kb * 2} psi_memory_full_avg60=0.00 event=/var/log/memory-pve-2026102${ns.at(-1)}T1300-critical.log` });
+    state.guardian = [guardian("1792926002804053041", 25838292)];
+    await service.watch();
+    await ackAll();
+    state.guardian.push(guardian("1792926062804053042", 33537664));
+    tick(60_000);
+    await service.watch();
+    const guardianCards = (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.kind === "MONITORING_GUARDIAN");
+    expect(guardianCards).toEqual([expect.objectContaining({ status: "ACKED", payload: expect.objectContaining({ count: 2 }) })]);
+    // Healed: one card per target; a second heal refreshes it with its count, an acked one only counts.
+    const heal = async (summary: string) => {
+      const started = await service.beginAction(owner, pane, { target: "local", alertIds: [], kind: "CACHE_CLEAR", summary, commands: "docker builder prune -a -f", backup: "", rollback: "none" });
+      await service.finishAction(owner, pane, started.actionId, { status: "VERIFIED", verification: "disk 73%" });
+    };
+    await service.addBrief(owner, pane, "Free space on local", "NOUS");
+    await service.next(owner, pane);
+    await heal("Prune the build cache");
+    await heal("Prune unused images");
+    expect(await all("monitoring:fixed:local")).toEqual([expect.objectContaining({ status: "OPEN", title: "Healed on local", body: expect.stringContaining("Prune unused images: disk 73%\n\nSeen 2 times, last ") })]);
+    await ackAll();
+    await heal("Prune the build cache");
+    expect(await all("monitoring:fixed:local")).toEqual([expect.objectContaining({ status: "ACKED", payload: expect.objectContaining({ count: 3 }) })]);
+    // Past 6 h since it was last seen, a new card is raised.
+    tick(MONITORING_REFIRE_MS);
+    await heal("Prune the build cache");
+    expect((await all("monitoring:fixed:local")).map((card) => card.status)).toEqual(["OPEN", "ACKED"]);
+    expect(raised.filter((input) => input.kind === "MONITORING_FIXED").at(-1)!.payload).toMatchObject({ count: 1 });
   });
 
   it("raises one card when the collector stays unreachable five minutes and resolves it when it answers again", async () => {
@@ -636,6 +731,20 @@ describe("Monitoring Copilot routes", () => {
     expect((await app.inject({ method: "POST", url: `${url}/reviews/${encodeURIComponent(held.reviewId)}/decide`, headers, payload: { approve: true } })).json().review.status).toBe("APPROVED");
     expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: full })).json().metadata.settings.autonomy).toBe("FULL");
     expect((await app.inject({ method: "POST", url: `/api/cli/monitoring-copilot/actions/${encodeURIComponent(held.actionId)}/start`, headers: bridge, payload: {} })).json().action.status).toBe("RUNNING");
+    // Engineer Copilot S8: a brief closed with an engineer flag hands its alert group to the copilot (one project per group) while a lead pane exists.
+    const briefDone = async (engineer?: Record<string, unknown>) => {
+      const brief = (await app.inject({ method: "POST", url: `${url}/briefs`, headers, payload: { text: "Why is the probe down?" } })).json().brief.id as string;
+      return app.inject({ method: "POST", url: `/api/cli/monitoring-copilot/briefs/${encodeURIComponent(brief)}/done`, headers: bridge, payload: { summary: "uhttpd crashed", ...(engineer ? { engineer } : {}) } });
+    };
+    const flag = { alertId, title: "Probe handler leaks sockets", brief: "The collector probe route never closes its socket." };
+    expect((await briefDone(flag)).json().engineer).toMatchObject({ projectId: null });
+    const missing = await briefDone({ ...flag, alertId: "monalert:missing00" });
+    expect(missing.statusCode).toBe(404);
+    store.createPane({ roomId: room.id, title: "Engineer Copilot", mode: "ENGINEER_COPILOT", terminalRuntimeId: "cli:claude" });
+    const project = (await briefDone(flag)).json().engineer;
+    expect(project).toMatchObject({ projectId: expect.stringMatching(/^engproj:/), duplicateOf: null });
+    expect((await briefDone(flag)).json().engineer.duplicateOf).toBe(project.projectId);
+    expect((await briefDone()).json().engineer).toBeUndefined();
     // A Security Copilot pane's bridge token does not open these tools.
     const other = store.createPane({ roomId: room.id, title: "Security", mode: "SECURITY_COPILOT", terminalRuntimeId: "cli:claude" });
     const otherSession = store.createPaneCliSession({ paneId: other.id, roomId: room.id, runtimeId: "cli:codex", providerId: "codex", agentId: "codex", status: "RUNNING", purpose: "NORMAL" });
@@ -647,7 +756,7 @@ describe("Monitoring Copilot routes", () => {
 
 describe("Monitoring Copilot on an installation with no collector configured (MON-001)", () => {
   it("reads nothing and raises no card until Setup names a collector, then watches it on the installation's own private network", async () => {
-    const { service, owner, pane, raised, state, tick } = serviceFixture(undefined, true, () => [], { network: null, defaults: null });
+    const { service, owner, pane, raised, state, tick } = serviceFixture(undefined, true, undefined, { network: null, defaults: null });
     state.alerts = [alert("0f6830bc2f489a7d", "OpenwrtHttpsProbeDown", "critical")];
     expect(await service.watch()).toMatchObject({ fired: 0 });
     tick(10 * 60_000);

@@ -53,7 +53,6 @@ const registry: AgentRuntimeRegistry = {
     runtime("cli:grok", "Grok Build CLI"),
     runtime("cli:codex", "Codex CLI"),
     runtime("cli:opencode", "OpenCode CLI"),
-    runtime("cli:autohand", "Autohand Code CLI"),
     runtime("cli:qwen", "Qwen Code CLI"),
     runtime("cli:kimi", "Kimi Code CLI"),
     runtime("cli:claude", "Claude Code CLI", "DISABLED", "Claude credentials are unavailable."),
@@ -159,7 +158,6 @@ describe("RoomPaneComposer", () => {
       "Codex",
       "Claude Code",
       "Gemini",
-      "Autohand Code",
       "Qwen Code",
       "Kimi Code",
       "Grok Build",
@@ -173,7 +171,7 @@ describe("RoomPaneComposer", () => {
       "Harness",
       "Chat"
     ]);
-    expect(document.querySelectorAll(".room-pane-runtime-label img[data-terminal-runtime-brand]")).toHaveLength(16);
+    expect(document.querySelectorAll(".room-pane-runtime-label img[data-terminal-runtime-brand]")).toHaveLength(15);
     expect(document.querySelectorAll(".room-pane-runtime-label svg.room-pane-utility-icon")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Fill all with Codex" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear Codex count" })).toBeNull();
@@ -282,6 +280,25 @@ describe("RoomPaneComposer", () => {
     expect(increaseFull).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Choose panes to add" })).toHaveProperty("disabled", true);
     expect(screen.getByText("This room has no available pane slots.")).toBeTruthy();
+  });
+
+  it("sends one prompt with the batch for every new agent (Best-of-N fan-out)", async () => {
+    const onApply = vi.fn(async () => undefined);
+    render(<RoomPaneComposer activePaneCount={0} loadRuntimes={async () => registry} onApply={onApply} room={room()} isWorktreeEnabled />);
+    await screen.findByRole("button", { name: "Increase Codex panes" });
+    fireEvent.click(screen.getByRole("button", { name: "Increase Codex panes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Increase OpenCode panes" }));
+    fireEvent.change(screen.getByLabelText("Prompt for every new agent"), { target: { value: "  Fix the login bug  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 panes" }));
+    await waitFor(() => expect(onApply).toHaveBeenCalledWith("room:one", {
+      panes: [
+        { mode: "TERMINAL", terminalRuntimeId: "cli:opencode", useWorktree: true },
+        { mode: "TERMINAL", terminalRuntimeId: "cli:codex", useWorktree: true }
+      ],
+      prompt: "Fix the login bug"
+    }));
+    expect(await screen.findByText("Added 2 panes to Room One. The prompt goes to all 2 agents once they are ready.")).toBeTruthy();
+    expect((screen.getByLabelText("Prompt for every new agent") as HTMLTextAreaElement).value).toBe("");
   });
 
   it("builds an exact mixed batch without requiring a preset total", async () => {

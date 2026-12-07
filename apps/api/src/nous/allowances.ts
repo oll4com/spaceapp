@@ -66,6 +66,11 @@ const READ_FIRST_KINDS = new Set(["program-application", "startup-program-applic
 const FUNDING_PLAN = /\b(?:fund(?:ing|s|rais\w*)?|credits?|grants?|startup programs?|accelerators?|investors?|venture\s+capital|vc|pre-?seed|seed\s+round)\b|χρηματοδ[όο]τ|επενδυτ/iu;
 // 23/11 Banggood e9aea0da ("Affiliate, όχι χρηματοδότηση", "not funding/investor"): Nous's own denial names no funding, so a negated word is dropped first.
 const NOT_FUNDING = new RegExp(`(?:\\b(?:not|no|non)\\b-?|(?<!\\p{L})(?:όχι|ούτε)(?!\\p{L}))\\s*(?:${FUNDING_PLAN.source})\\p{L}*(?:\\/[\\p{L}-]+)*`, "giu");
+// Operator 3/12 (nous_msg:70ea607d, d5589ed1, 674f3489; add29f12 held): investor outreach runs under maySend; only its investor/funding words stop counting.
+// 2026-12-03 REVIEW: 7 asks on 3/12 07:41Z were sendKind "investor-pitch"; Nous names its kinds freely, so any investor-* kind is investor outreach.
+const INVESTOR_KIND = /^investors?(?:-[a-z]+)*$/;
+const INVESTOR_PLAN = /\binvestors?\b|επενδυτ/iu;
+const INVESTOR_WORDS = /\b(?:fund(?:ing|s|rais\w*)?|investors?|investments?|venture\s+capital|vc|pre-?seed|seed\s+round)\b|χρηματοδ[όο]τ\p{L}*|επενδυτ\p{L}*/giu;
 const REVIEW_BACK = /^(?:reject|decline|revise|cancel|complete)$/i;
 /** `reviewSenders`: the mailbox and From the review's record names (never Nous's wording); undefined when it is no Mail review. */
 export function operatorReadsFirst(decision: Decision & { title?: string; body?: string }, planTitle?: string | null, reviewSenders?: string[]): boolean {
@@ -73,11 +78,13 @@ export function operatorReadsFirst(decision: Decision & { title?: string; body?:
   const mailReview = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL";
   if (decision.category !== "EXTERNAL" && !mailReview) return false;
   if (decision.action?.type === "COPILOT" && (decision.action.item === "REVIEW" || decision.action.item === "CAMPAIGN") && REVIEW_BACK.test(decision.action.decision)) return false;
+  const investor = INVESTOR_KIND.test(decision.refs.sendKind ?? "") || Boolean(planTitle && INVESTOR_PLAN.test(planTitle));
+  const funding = (text?: string | null) => Boolean(text && FUNDING_PLAN.test(investor ? text.replace(INVESTOR_WORDS, "") : text));
   return (mailReview && operatorReadsAccount(reviewSenders ?? []))
     || READ_FIRST_KINDS.has(decision.refs.sendKind ?? "")
-    || Boolean(planTitle && FUNDING_PLAN.test(planTitle))
-    || Boolean(decision.title && FUNDING_PLAN.test(decision.title))
-    || (mailReview && FUNDING_PLAN.test([decision.body, sendActionText(decision.action)].filter(Boolean).join("\n").replace(NOT_FUNDING, "")));
+    || funding(planTitle)
+    || funding(decision.title)
+    || (mailReview && funding([decision.body, sendActionText(decision.action)].filter(Boolean).join("\n").replace(NOT_FUNDING, "")));
 }
 
 /** The action's own words: the pane instruction, a Space Control batch's prompts, or a review's edited text and note. */

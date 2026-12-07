@@ -122,6 +122,31 @@ describe("a question only the operator's own person can answer is never held (27
     expect(resolve).toHaveBeenCalledWith(owner, card.id, "The operator answered: not interested in micro1");
   });
 
+  // Operator 5/12 (nous_msg:5ae3abf7 «για αυτο το needs you σου εγραψα», a screenshot of the card): Iris's card 3eb6af4d could not be closed; a sign-in card keeps the guard.
+  it("takes the operator's chat message Nous names by id in its reason as the answer to a card, never one before the ask or not the operator's", async () => {
+    const asked = new Date(Date.now() - 60_000).toISOString();
+    const card = { id: "notification:3eb6af4d", ownerUserId: owner, status: "READ", kind: "NEEDS_YOU", source: "AGENT", severity: "ATTENTION", title: "Iris needs you",
+      body: "Sign in to dev at http://127.0.0.1:4940 and create a read-only API token", paneId: pane.id, roomId: room.id,
+      dedupeKey: `agent:needs-you:${pane.id}`, payload: {}, link: {}, createdAt: asked, updatedAt: asked };
+    const resolve = vi.fn(async () => true);
+    const at = new Date().toISOString();
+    const message = (id: string, createdAt: string, person = true) => ({ id, ownerUserId: owner, turnId: null, kind: "OPERATOR", status: "DONE",
+      content: "για αυτο το needs you σου εγραψα", meta: { person }, createdAt, updatedAt: createdAt });
+    const messages = [message("nous_msg:5ae3abf7938749d791051fd9", at), message("nous_msg:0bef0e00aaaa", new Date(Date.now() - 120_000).toISOString()),
+      message("nous_msg:feedfeed1234", at, false)];
+    const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], listConversation: async () => messages,
+      paneLastReport: async () => ({ status: "NEEDS_YOU", at: asked, summary: "Create a read-only API token" }),
+      notifications: { list: async () => [card], get: async () => card, resolve } } as unknown as NousToolDeps);
+    const close = (reason: string) => tools.execute("space_resolve_notification", { notification: card.id, reason }, ctx);
+    const unnamed = await close("The operator answered in chat: an agent does it");
+    expect(unnamed).toMatchObject({ ok: false, refused: true });
+    expect(unnamed.result).toContain("name their message");
+    for (const reason of ["Answered by nous_msg:0bef0e00aaaa", "Answered by nous_msg:feedfeed1234"]) expect(await close(reason)).toMatchObject({ ok: false, refused: true });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(await close("Operator nous_msg:5ae3abf7: an agent does it, not him")).toMatchObject({ ok: true, display: "Closed a notification" });
+    expect(resolve).toHaveBeenCalledWith(owner, card.id, "Operator nous_msg:5ae3abf7: an agent does it, not him");
+  });
+
   it("takes an identity check as the operator's act, however the card words it (the ID.me card took 3 tries)", () => {
     expect(noQuestionRefusal(cardAsk({ title: "Crosschq identity check", body: null, payload: { items: [{ text: "Crosschq: the ID.me identity verification for the hiring check is still pending, link in the mail" }] } }))).toBeNull();
     expect(noQuestionRefusal(cardAsk({ title: "Hetzner invoice", body: null, payload: { items: [{ text: "Hetzner invoice 085001365346 arrived" }] } }))).toContain("no question and no act");

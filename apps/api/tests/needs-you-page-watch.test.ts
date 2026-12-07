@@ -14,7 +14,8 @@ function setup(cards = [card("n1", "pane:b"), card("n2", "pane:other")], failAck
     store: { getPane: async (id: string) => ({ id, roomId: "room:1", isClosed: false, paneName: "Braintrust", title: "Browser" }),
       getRoom: async () => ({ ownerUserId: "user:1" }) } as never,
     pages: async () => ({ pages: [{ pageId: "p1", isActive: true, ...page }] as never }),
-    notifications: { list: async () => cards, setStatus: async (_owner: string, id: string, _status: string, payload?: Record<string, unknown>) => {
+    notifications: { list: async () => cards, setStatus: () => { throw new Error("a page move never changes a card's status"); },
+      addPayload: async (_owner: string, id: string, payload?: Record<string, unknown>) => {
       if (failAcks-- > 0) throw new Error("db down");
       acked.push([id, payload]);
       return null;
@@ -28,7 +29,7 @@ function setup(cards = [card("n1", "pane:b"), card("n2", "pane:other")], failAck
 describe("needs-you page watch", () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it("wakes the asking CLI and marks the card answered in the page once the page moves after operator input", async () => {
+  it("wakes the asking CLI and notes the page on the card (never ACKED, operator 7/12 678b8059) once the page moves after operator input", async () => {
     vi.useFakeTimers();
     const { watch, told, acked, go } = setup();
     watch.use("pane:b");
@@ -43,7 +44,8 @@ describe("needs-you page watch", () => {
     expect(told[0]![1]).toContain("https://www.braintrust.dev/app?code=%5BREDACTED%5D (\"Braintrust\")");
     expect(told[0]![1]).not.toContain("123456");
     expect(acked.map(([id]) => id)).toEqual(["n1"]);
-    expect(acked[0]![1]).toMatchObject({ answer: { routed: "PAGE" } });
+    expect(acked[0]![1]).toMatchObject({ pageActed: { text: expect.stringContaining("The operator acted in the page") } });
+    expect(acked[0]![1]).not.toHaveProperty("answer");
     // The watch is over: nothing more is sent.
     go("https://www.braintrust.dev/app/projects", "Projects");
     await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS * 2);
@@ -74,7 +76,7 @@ describe("needs-you page watch", () => {
     watch.close();
   });
 
-  it("19/11 REVIEW (Braintrust LOGIN card 01fedf92 on Work/Bob): a hands card raised on the browser itself closes once the page moves, with no agent to wake", async () => {
+  it("19/11 REVIEW (Braintrust LOGIN card 01fedf92 on Work/Bob): a hands card raised on the browser itself is noted once the page moves, with no agent to wake (it stays open until done, 7/12)", async () => {
     vi.useFakeTimers();
     const own = { id: "n3", source: "NOUS", kind: "NEEDS_HANDS", paneId: "pane:b", title: "Sign in to Braintrust", body: "", link: { roomId: "room:1", paneId: "pane:b" },
       payload: { paneMode: "BROWSER" } } as unknown as SpaceNotification;

@@ -1,0 +1,18 @@
+# Smithery (https://smithery.ai): local stdio server started with npx.
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required: [spaceappUrl, spaceappToken]
+    properties:
+      spaceappUrl:
+        type: string
+        description: Address of your SpaceApp instance, e.g. https://spaceapp.example:4911
+      spaceappToken:
+        type: string
+        description: SpaceApp API token
+  commandFunction: |-
+    (config) => ({ command: "npx", args: ["-y", "spaceapp-mcp"], env: { SPACEAPP_URL: config.spaceappUrl, SPACEAPP_TOKEN: config.spaceappToken } })
+  exampleConfig:
+    spaceappUrl: https://spaceapp.example:4911
+    spaceappToken: your-spaceapp-api-token

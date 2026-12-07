@@ -161,6 +161,11 @@ describe("May send in the decision flow", () => {
     expect(unsendable).toHaveBeenCalledTimes(1);
     const unread = fixture(true, null, async () => null, undefined, async () => { throw new Error("gmail down"); });
     expect((await unread.service.ask({ ...ask({}, "Approve the Linkwise reply?"), refs, action: review })).status).toBe("APPROVED");
+    // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review raises no card and names the newer one to ask about.
+    const replaced = fixture(true, null, async () => null, undefined, async () => "mailrev:OmoCClRILWT4 was replaced by mailrev:lcFeQuQLCnWv; nothing was sent.");
+    await expect(replaced.service.ask({ ...ask({}, "Approve the Trust Wallet follow-up?"), refs, action: review }))
+      .rejects.toThrow(/replaced by mailrev:lcFeQuQLCnWv.*No decision was raised: read the newer review and ask about it with its own id/s);
+    expect(replaced.executeAction).not.toHaveBeenCalled();
   });
 
   it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
@@ -170,6 +175,10 @@ describe("May send in the decision flow", () => {
     await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
     expect(unsendable).toHaveBeenCalledWith(owner, send);
     expect(held.raise).not.toHaveBeenCalled();
+    // Operator nous_msg:1d430271: a From check that fails is not swallowed into a card the send then refuses.
+    const failing = fixture(true, null, async () => null, undefined, async () => { throw new Error("accounts unreadable"); });
+    await expect(failing.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow("Could not check that spaceappdv@gmail.com can send this mail (accounts unreadable). No decision was raised");
+    expect(failing.raise).not.toHaveBeenCalled();
   });
 
   it("lessons-mail-review-preempt: nothing runs under May send on a review an open decision already asks the operator about", async () => {
@@ -278,11 +287,35 @@ describe("May send in the decision flow", () => {
     expect(latsis.status).toBe("APPROVED");
   });
 
+  it("operator 3/12 (nous_msg:70ea607d, 674f3489; add29f12 held): investor outreach runs under maySend; credits, programs and explicit holds still wait", async () => {
+    const plans: Record<string, string> = { "clipboard:DIi7vWJwpBxv": "Investors: λίστες επενδυτών από τα προγράμματα που συμμετέχουμε + συνέχεια αιτήσεων (3/12)" };
+    const f = fixture(true, null, undefined, async (_owner, id) => plans[id] ?? "Pilot outreach");
+    const add29f12 = await f.service.ask(ask({ sendKind: "investor-mail", planId: "clipboard:DIi7vWJwpBxv" } as never,
+      "Αποστολή των 26 investor mails (MEDIUM) από your spaceapp.dev mailbox μέσω public-host Exim, και υποβολή της φόρμας Headline"));
+    const byKind = await f.service.ask(ask({ sendKind: "investor-application" }, "Apply to the pre-seed VC fund (investor funding round)?"));
+    // 2026-12-03 REVIEW (3/12 07:41Z: 7 pitches asked one by one as sendKind "investor-pitch"): any investor-* kind is investor outreach.
+    const pitch = await f.service.ask(ask({ sendKind: "investor-pitch" }, "Αποστολή: Project A, σύντομο pitch + αίτημα $500K pre-seed"));
+    for (const sent of [add29f12, byKind, pitch]) expect(sent.status).toBe("APPROVED");
+    expect(f.executeAction).toHaveBeenCalledTimes(3);
+    // Credits, grants, programs and accelerators keep the read-first hold, even inside investor outreach; so does Nous's own flag.
+    const held = [
+      await f.service.ask(ask({ sendKind: "cloud-credit-followup" }, "Send the OUTSCALE credits follow-up?")),
+      await f.service.ask(ask({ sendKind: "investor-mail" }, "Send the investor intro and ask about their startup credits?")),
+      await f.service.ask(ask({ sendKind: "investor-mail", planId: "clipboard:DIi7vWJwpBxv" } as never, "Apply to the accelerator?")),
+      await f.service.ask(ask({ sendKind: "investor-mail", operatorReadsFirst: true }, "Send the VC intro? Read the text first.")),
+    ];
+    for (const decision of held) expect(decision.status).toBe("OPEN");
+    expect(f.executeAction).toHaveBeenCalledTimes(3);
+    // An investor-worded send with no investor kind or plan is unchanged: still read first.
+    expect(operatorReadsFirst(ask({ sendKind: "pilot-offer" }, "Send the VC intro?"))).toBe(true);
+  });
+
   it("operator 3/12 (nous_msg:d2349e51, mailrev:dkRjZDkFA39c sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
     const senders = vi.fn(async (_owner: string, action: unknown) => {
       const id = (action as { itemId: string }).itemId;
       if (id === "mailrev:broken00001") throw new Error("database down");
-      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : ["spaceappdv@gmail.com", "ntheo@spaceapp.dev"];
+      // 5/12 nous_msg:0b844c99: a checked courtesy review reads as no sender to hold (mail-copilot reviewSenders).
+      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["spaceappdv@gmail.com", "ntheo@spaceapp.dev"];
     });
     const f = fixture(true, null, undefined, undefined, undefined, senders);
     const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });
@@ -303,9 +336,13 @@ describe("May send in the decision flow", () => {
     f.setSettings({ alwaysApprove: [] });
     const other = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Thank the accountant"), action: review("mailrev:other000001") });
     expect([other.status, f.executeAction.mock.calls.length]).toEqual(["APPROVED", 1]);
+    // Operator 5/12 nous_msg:0b844c99: an example.invalid courtesy reply (thank-you, wishes) is Nous's under "May send"; its edit the review reads again.
+    const courtesy = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Thank Manos for his wishes"), action: review("mailrev:courtesy0001") });
+    expect([courtesy.status, f.executeAction.mock.calls.length]).toEqual(["APPROVED", 2]);
+    expect(senders).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ itemId: "mailrev:courtesy0001" }));
     // Nous's own "read it first" holds any send, a pane instruction included.
     const flagged = await f.service.ask(ask({ operatorReadsFirst: true }, "Send the pilot offer to Bob? Read the text first."));
-    expect([flagged.status, flagged.body, f.executeAction.mock.calls.length]).toEqual(["OPEN", expect.stringContaining("Nous asked you to read it first"), 1]);
+    expect([flagged.status, flagged.body, f.executeAction.mock.calls.length]).toEqual(["OPEN", expect.stringContaining("Nous asked you to read it first"), 2]);
     expect(operatorReadsFirst({ ...ask({ operatorReadsFirst: true }), category: "DIRECTION" })).toBe(true);
   });
 

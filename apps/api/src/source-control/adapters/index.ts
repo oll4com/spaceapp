@@ -38,6 +38,9 @@ export function createRepositoryProvider(provider: RepositoryProviderId, serverU
     identity: () => adapter.identity(), lookup: id => adapter.lookup(id), validateCloneUrl: url => adapter.validateCloneUrl(url),
     // shortcut: GitHub only; Gitea/Forgejo's pull list has no head filter, add theirs when a Gitea project needs the badge.
     pullRequest: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, branch) => adapter.pullRequest(fullName, branch) : undefined,
+    issues: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, label) => adapter.issues(fullName, label) : undefined,
+    pullRequestChecks: provider === "github" && adapter instanceof ForgeAdapter ? (fullName, number) => adapter.pullRequestChecks(fullName, number) : undefined,
+    openPullRequests: provider === "github" && adapter instanceof ForgeAdapter ? fullName => adapter.openPullRequests(fullName) : undefined,
     list: input => { const value = repositoryListInputSchema.parse(input); if (value.provider !== provider) throw new GitControlError("INVALID_INPUT", "Provider does not match the connection."); return adapter.list(value); },
     targets: input => { const value = repositoryTargetListInputSchema.parse(input); if (value.provider !== provider) throw new GitControlError("INVALID_INPUT", "Provider does not match the connection."); return adapter.targets(value); },
     createRepository: async input => {

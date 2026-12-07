@@ -8,7 +8,8 @@ import { randomBytes } from "node:crypto";
  */
 export type NousLiveRelayTool = { name: string; description: string; parameters: Record<string, unknown> };
 export type NousLiveRelayPlan = {
-  provider: "vercel" | "local" | "openai";
+  /** livekit: a Nous Cloud box's voice through stable (nousCloudLiveUpstream), the Local PC's protocol. */
+  provider: "vercel" | "local" | "openai" | "livekit";
   model: string;
   voice: string | null;
   /** The spoken language the operator chose ("auto" hears both). */
@@ -153,7 +154,9 @@ export function bridgeNousLive(phone: RelaySocket, upstream: RelaySocket, plan: 
     for (const socket of [phone, upstream]) if (socket.readyState <= OPEN) { try { socket.close(code, reasonText(reason)); } catch { /* already gone */ } }
     onClose({ provider: plan.provider, code });
   };
-  const local = plan.provider === "local";
+  // A box's LiveKit voice through stable speaks the Local PC's protocol (nous-cloud-live.ts), its audio already 24 kHz.
+  const local = plan.provider === "local" || plan.provider === "livekit";
+  const localRate = plan.provider === "livekit" ? 24000 : 16000;
   // Gateway: what waits for the current response to end before the next response-create (tool outputs, Nous's answer).
   let active = 0, wanted = false, started = false;
   const respond = () => { if (wanted && active === 0) { wanted = false; up({ type: "response-create" }); } };
@@ -217,7 +220,7 @@ export function bridgeNousLive(phone: RelaySocket, upstream: RelaySocket, plan: 
   };
 
   const fromLocal = (data: Buffer, binary: boolean) => {
-    if (binary) { audioDown(resamplePcm16(data, 16000, 24000).toString("base64")); return; }
+    if (binary) { audioDown(resamplePcm16(data, localRate, 24000).toString("base64")); return; }
     const message = parse(data);
     if (!message) return;
     if (typeof message.audio_base64 === "string") audioDown(resample64(message.audio_base64, 16000, 24000));
@@ -242,7 +245,7 @@ export function bridgeNousLive(phone: RelaySocket, upstream: RelaySocket, plan: 
   phone.on("close", () => stop(1000));
   phone.on("error", () => stop(1011, "The phone's connection failed."));
   upstream.on("close", (code, reason) => stop(code === 1000 ? 1000 : 1011, reason.toString("utf8") || `${plan.provider} closed the voice (${code}).`));
-  upstream.on("error", () => stop(1011, `${{ local: "Local PC", vercel: "Vercel AI Gateway", openai: "OpenAI" }[plan.provider]} could not be reached.`));
+  upstream.on("error", () => stop(1011, `${{ local: "Local PC", vercel: "Vercel AI Gateway", openai: "OpenAI", livekit: "Nous Cloud Live" }[plan.provider]} could not be reached.`));
   return () => stop(1001, "Space is restarting.");
 }
 
@@ -253,6 +256,21 @@ export type NousLiveVoiceRuntime = {
   /** A short-lived OpenAI realtime client secret from the caller's key (the key itself never sits in a ticket). */
   openaiRealtime(owner: string, model: string): Promise<{ websocketUrl: string; token: string }>;
 };
+
+/**
+ * A Nous Cloud box's Live session on stable with the box's own Gateway key (nous-cloud-live.ts): metered and capped on its account.
+ * Throws stable's refusal (the account's Live limit, the grant closed) so the next voice is tried.
+ */
+export async function nousCloudLiveUpstream(gateway: { baseUrl: string; apiKey: string } | null, plan: NousLiveRelayPlan, fetchImpl: typeof fetch = fetch): Promise<NousLiveRelayUpstream> {
+  if (!gateway) throw new Error("This box has no Nous Cloud key now.");
+  const base = gateway.baseUrl.replace(/\/+$/, "");
+  const response = await fetchImpl(`${base}/live/session`, { method: "POST", signal: AbortSignal.timeout(15_000),
+    headers: { authorization: `Bearer ${gateway.apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({ language: plan.language, model: plan.model, voice: plan.voice, instructions: plan.instructions }) }).catch(() => null);
+  const body = response ? await response.json().catch(() => null) as { ticket?: string; error?: { message?: string } } | null : null;
+  if (!response?.ok || !body?.ticket) throw Object.assign(new Error(body?.error?.message ?? (response ? `HTTP ${response.status}` : "Nous Cloud is unreachable.")), { code: String(response?.status ?? "error") });
+  return { url: `${base.replace(/^http/, "ws")}/live/voice/${body.ticket}` };
+}
 
 /** The provider's session before the phone connects: a provider that cannot start throws here and the next one is tried. */
 export async function relayUpstream(runtime: NousLiveVoiceRuntime, owner: string, plan: NousLiveRelayPlan): Promise<NousLiveRelayUpstream> {

@@ -318,6 +318,11 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   const streamedViewportRef = useRef<{ width: number; height: number } | undefined>(undefined);
   const [textInput, setTextInput] = useState("");
   const [textInputOpen, setTextInputOpen] = useState(false);
+  // Design Mode (goal e803 gap #4): armed = the next click reads the element instead of reaching the page; swallow = drop that click's release.
+  const pickRef = useRef<"off" | "armed" | "swallow">("off");
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<{ selector: string; html: string; htmlChars: number; prompt: string } | null>(null);
+  const [pickNotice, setPickNotice] = useState<string | null>(null);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
   const [routeOpen, setRouteOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -1751,6 +1756,50 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
 
   /** Every caller fires and forgets (`void`), so a failed send shows its error instead of an unhandled rejection
    * (2/11 08:05Z: the toolbar's Paste over the legacy path). */
+  function canvasInput(input: BrowserCanvasInput) {
+    const mode = pickRef.current;
+    // Hover and scroll still reach the page while picking, so the operator can find the element.
+    if (mode === "off" || (input.type === "POINTER" && (input.eventType === "mouseWheel" || input.eventType === "mouseMoved"))) return void sendCanvasInput(input);
+    const point = input.type === "POINTER" && input.eventType === "mousePressed" ? input : input.type === "TOUCH" && input.eventType === "touchStart" ? input.touchPoints[0] : undefined;
+    if (mode === "armed" && point) {
+      pickRef.current = "swallow";
+      setPicking(false);
+      void pickAt(point.x, point.y);
+    } else if (mode === "swallow" && ((input.type === "POINTER" && input.eventType === "mouseReleased") || (input.type === "TOUCH" && input.touchPoints.length === 0))) {
+      pickRef.current = "off";
+    }
+  }
+
+  function togglePicking() {
+    const next = pickRef.current !== "armed";
+    pickRef.current = next ? "armed" : "off";
+    setPicking(next);
+    setPicked(null);
+    setPickNotice(null);
+  }
+
+  async function pickAt(x: number, y: number) {
+    try {
+      const result = await api.pickBrowserElement(pane.id, { x, y });
+      if ("none" in result) setError(t("There is no element at that spot."));
+      else setPicked(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Picking the element failed"));
+    }
+  }
+
+  async function copyPick() {
+    if (!picked) return;
+    try { await navigator.clipboard.writeText(picked.prompt); setPickNotice(t("Copied")); }
+    catch { setPickNotice(t("Copy failed; select the text and copy it.")); }
+  }
+
+  async function sendPick() {
+    if (!picked || !browserAgent) return;
+    try { await api.sendPanePrompt(browserAgent.paneId, picked.prompt); setPickNotice(t("Sent to {pane}", { pane: browserAgent.paneName ?? browserAgent.title })); }
+    catch (err) { setPickNotice(err instanceof Error ? err.message : t("Send failed")); }
+  }
+
   async function sendCanvasInput(input: BrowserCanvasInput) {
     try { await sendCanvasInputNow(input); }
     catch (err) { setError(err instanceof Error ? err.message : t("Browser input failed")); }
@@ -2002,6 +2051,17 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         className: textInputOpen ? "selected" : ""
       },
       {
+        id: "pick-element",
+        label: t("Pick element"),
+        title: t("Pick element: click one in the page to get its selector, HTML and styles for an agent"),
+        ariaLabel: t("Pick element {title}", { title: pane.title }),
+        icon: MousePointer2,
+        onClick: togglePicking,
+        disabled: !session || pending || observerOnly,
+        ariaPressed: picking,
+        className: picking ? "selected" : ""
+      },
+      {
         id: "screenshot",
         label: t("Capture screenshot"),
         title: t("Capture browser screenshot"),
@@ -2043,7 +2103,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         disabled: !session || pending
       }
     ],
-    [bookmarksOpen, debugOpen, language, pane.title, pending, recording, recordingActionPending, recordingControlsOpen, routeOpen, session, status?.enabled, textInputOpen]
+    [bookmarksOpen, debugOpen, language, observerOnly, pane.title, pending, picking, recording, recordingActionPending, recordingControlsOpen, routeOpen, session, status?.enabled, textInputOpen]
   );
   const [browserToolbarStorageKeys] = useState(() => {
     const storageKeys = uiTheme !== "classic"
@@ -2376,6 +2436,22 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
               <BookmarksTab paneId={pane.id} popover onOpened={() => setBookmarksOpen(false)} />
             </div>
           ) : null}
+          {picked ? (
+            <div className="browser-pick-popover toolbar-floating-menu jc-pane" role="dialog" aria-label={t("Picked element {title}", { title: pane.title })}>
+              <div className="browser-pick-heading">
+                <code>{picked.selector}</code>
+                <button type="button" aria-label={t("Close picked element")} onClick={() => setPicked(null)}><X aria-hidden="true" /></button>
+              </div>
+              <pre>{picked.html}{picked.htmlChars > picked.html.length ? "…" : ""}</pre>
+              <div className="browser-pick-actions">
+                <button type="button" onClick={() => void copyPick()}><Clipboard aria-hidden="true" /> {t("Copy")}</button>
+                {browserAgent && browserAgent.paneId !== pane.id ? (
+                  <button type="button" onClick={() => void sendPick()}><Send aria-hidden="true" /> {t("Send to {pane}", { pane: browserAgent.paneName ?? browserAgent.title })}</button>
+                ) : null}
+                {pickNotice ? <span role="status">{pickNotice}</span> : null}
+              </div>
+            </div>
+          ) : null}
           {routeOpen ? <BrowserRouteMenu paneId={pane.id} title={pane.title} onChanged={() => void loadPages()} /> : null}
           {textInputOpen ? (
             <form className="browser-text-popover toolbar-floating-menu" onSubmit={sendText} aria-label={t("Browser text controls {title}", { title: pane.title })}>
@@ -2520,7 +2596,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
             interactive={!observerOnly && Boolean(session && session.status !== "CLOSED") && !pending}
             source={emptyBrowser ? undefined : activeFrame?.screenshotDataUrl}
             capturedAt={activeFrame?.capturedAt}
-            onInput={(input) => void sendCanvasInput(input)}
+            onInput={canvasInput}
             overlay={browserSelect.render}
           />
           {emptyBrowser || !activeFrame?.screenshotDataUrl ? (

@@ -40,6 +40,8 @@ and payments, executed from this pane over the existing SSH paths. Other panes n
    GHCR images through Trivy). Its fix is a `CODE_FIX` in SpaceApp's own code through the dev merge queue; it reaches users only with a
    run-spaceapp release: join the live release train that is not frozen (`space-admin-action release-train status`), never a frozen
    candidate, and never open a train, cut a version or publish. Say which train in the finding's note.
+   A finding whose fix is SpaceApp code can go to the Engineer Copilot instead: `space_security_finding_update` (status FIXING) with
+   `engineer {title, brief, areas}`; when its answer's `engineer.projectId` is null (no Engineer lead pane), fix it yourself as above.
 3. `FINDINGS`: for each one, **recall the host's memory first** (`space_security_memory_recall` with its `hostId`), then decide:
    - **NOT_AFFECTED** with the evidence (e.g. Plesk ships backported PHP fixes under the same version: the build date of
      `/opt/plesk/php/<v>/bin/php -v` after the fix release, or the release notes on docs.plesk.com). Save it as a LESSON or EXCEPTION

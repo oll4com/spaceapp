@@ -220,6 +220,26 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect(nextGoalTurnAt({ waitsOn: null, unchangedTurns: 5 }, base, T0)).toEqual({ at: T0 + 60 * MIN, why: "nothing moved in 5 turns" });
   });
 
+  it("4/12 07:00Z (five answers in 60 s ran goal e803a663 four times): a decision answer inside the gap wakes the goal at the gap's end, once, and it runs then", async () => {
+    const f = fixture([]);
+    const goal = await f.service.createGoal(owner, "Ship the queue fix");
+    await vi.waitFor(() => expect(reasons(f)).toEqual(["GOAL"]));
+    await f.service.idle(owner);
+    const goals = f.state.settings.goals;
+    await f.goalsRepository.update(owner, goal.id, { waitsOn: { kind: "PROMOTE", what: "the next stable promote", until: null }, nextTurnAt: new Date(f.clock.now() + 60 * MIN).toISOString() });
+    const lastWorked = Date.parse((await f.goalOf(goal.id)).lastWorkedAt!);
+    expect(await f.goals.wake(owner, goals)).toBe(1);
+    expect(await f.goals.wake(owner, goals)).toBe(1);
+    expect(await f.goalOf(goal.id)).toMatchObject({ nextTurnAt: new Date(lastWorked + goals.gapSeconds * 1_000).toISOString(), fingerprint: null, unchangedTurns: 0 });
+    expect(await f.goals.pick(owner, f.clock.now(), goals)).toBeNull();
+    // At the gap's end it runs even though nothing it counts moved: the answers are the change.
+    f.clock.advance(goals.gapSeconds * 1_000);
+    expect((await f.goals.pick(owner, f.clock.now(), goals))?.id).toBe(goal.id);
+    // Past the gap an answer makes it due at once, as before.
+    expect(await f.goals.wake(owner, goals)).toBe(1);
+    expect((await f.goalOf(goal.id)).nextTurnAt).toBeNull();
+  });
+
   it("2026-11-02 REVIEW: a due goal still waiting on a third party with nothing changed gets no model turn; a change brings one, a day alone does not (operator 5/11 20:44 BKK)", async () => {
     const repository = new InMemoryNousGoalsRepository();
     let at = T0;
@@ -317,6 +337,23 @@ describe("Nous goals: /goal and the goal turn", () => {
     expect(await goals.recordUpdate(owner, { goal: short, note: "Listed on two sites" } as never, "nous_turn:g1")).toMatchObject({ changed: ["note"] });
     expect((await repository.get(owner, goal.id))!.note).toBe("Listed on two sites");
     expect(await goals.recordUpdate(owner, { goal: "nous_goal:0000", note: "x" } as never, "nous_turn:g1")).toMatchObject({ problem: expect.stringMatching(/^No goal nous_goal:0000\./) });
+  });
+
+  it("REVIEW 6/12: an id start shared by several goals names them instead of \"No goal\"", async () => {
+    const repository = new InMemoryNousGoalsRepository();
+    const goals = createNousGoals({ repository, plans: async () => [], turnFacts: async () => [], timeZone: async () => "UTC", now: () => T0 });
+    const first = await goals.create(owner, "Sell the car", "the operator");
+    const second = await goals.create(owner, "Buy a bike", "the operator");
+    const outcome = await goals.recordUpdate(owner, { goal: "nous_goal:", note: "x" } as never, "nous_turn:g1") as { problem: string };
+    expect(outcome.problem).toMatch(/is the start of 2 goals/);
+    expect(outcome.problem).toContain(first.id);
+    expect(outcome.problem).toContain(second.id);
+    const unknown = await goals.recordUpdate(owner, { goal: "nous_goal:zzzzzzzz", note: "x" } as never, "nous_turn:g1") as { problem: string };
+    expect(unknown.problem).toMatch(/^No goal nous_goal:zzzzzzzz\. Open goals: /);
+    expect(unknown.problem).toContain(`${first.id} "`);
+    expect(unknown.problem).toContain(second.id);
+    // 5/12 04:29Z: "nous_goal:401b115" (7 characters) refused; a unique start of 6+ resolves.
+    expect(await goals.recordUpdate(owner, { goal: first.id.slice(0, "nous_goal:".length + 7), note: "moved" } as never, "nous_turn:g1")).toMatchObject({ goal: { id: first.id } });
   });
 
   it("1.2.0 lab 4/11: a goal waiting on the operator is picked again once a CLI runtime turns ready (a sign-in outside the conversation)", async () => {
@@ -434,6 +471,13 @@ describe("Nous goals: /goal and the goal turn", () => {
 
 describe("Nous goals: tools, world and persona", () => {
   const ctx = { owner, turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
+  it("review 05/12: a string waitsOn is refused with the object shape, not only \"expected object\"", async () => {
+    const tools = createNousTools({ goals: { list: async () => [], recordUpdate: async () => { throw new Error("not reached"); } } } as unknown as NousToolDeps);
+    const refused = await tools.execute("space_goal_update", { goal: "nous_goal:abcdef12", waitsOn: "the operator's approval" }, ctx);
+    expect(refused).toMatchObject({ ok: false });
+    // 0ecff4a8: free words become {what}, so the refusal names the kinds on waitsOn.kind.
+    expect(refused.result).toContain('waitsOn.kind: Invalid option: expected one of "OPERATOR"|"DATE"|');
+  });
   it("queue items 846 + 915: a time wait over an hour that names no real hold runs now; a window, a reset, 30 minutes or a given reason are kept", async () => {
     const repository = new InMemoryNousGoalsRepository();
     const goals = createNousGoals({ repository, plans: async () => [], turnFacts: async () => [], timeZone: async () => "Asia/Bangkok", now: () => Date.now() });

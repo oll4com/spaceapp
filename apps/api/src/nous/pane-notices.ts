@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { artifactIdsIn, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
 import type { MemoryEntryLite } from "./operator-facts.js";
@@ -14,12 +14,16 @@ import { inSlices } from "./retrieval.js";
  * items and alerts once more; the same list changes nothing. A card whose pane is gone is resolved.
  */
 export const NOUS_PANE_NOTICE_PREFIX = "nous:pane:";
+/** Nous's own card about a pane: it waits on the operator in Needs you, never at the pane's prompt. */
+export const isNousCard = (item: Pick<SpaceNotification, "source" | "dedupeKey">) => item.source === "NOUS" && Boolean(item.dedupeKey?.startsWith(NOUS_PANE_NOTICE_PREFIX));
 export const NOUS_GENERAL_NOTICE_KEY = "nous:general";
 /** A plan's Needs you item, one per plan, with no pane (plan-needs-you.ts; operator 13/11 nous_msg:2e24947d). */
 export const NOUS_PLAN_NOTICE_PREFIX = "nous:plan:";
 /** A closed pane's asks no plan carries (plan-needs-you.ts `carry`, 15/11 nous_msg:9f70dbbe); contracts `needsYou` lists it without a pane. */
 export const CLOSED_PANE_NOTICE_PREFIX = "nous:closed-pane:";
 /** Operator 3/12 («δεν θελω να κλεινει χωρις να το ξερει ο Nous»): the inbox key and line of a close Space made itself (standing-orders.ts). */
+/** Operator 3/12 (report 69080 lost): a pane's wait or error keeps its own inbox line, so a later turn end of that pane never replaces it before Nous reads it. */
+export const reportNoticeKey = (paneId: string, kind: "ERROR" | "WAITING" | "FINISHED") => kind === "FINISHED" ? `report:${paneId}` : `report:${paneId}:${kind.toLowerCase()}`;
 export const spaceClosedNotice = (where: string, paneId: string, why: string): [string, string] => [`space-closed:${paneId}`,
   `Space closed ${where} (${paneId}) ${why}; it reopens with its history (space_execute pane reopen) or with a task bound to it.`];
 const nousKey = (key: string | null) => Boolean(key?.startsWith(NOUS_PANE_NOTICE_PREFIX) || key?.startsWith(NOUS_PLAN_NOTICE_PREFIX) || key === NOUS_GENERAL_NOTICE_KEY);
@@ -152,6 +156,8 @@ export interface NousPaneNoticesDeps {
   codePageOpen?(owner: string, pane: Pane, target: string | undefined, text: string): Promise<boolean>;
   /** 16/11 REVIEW: when the pane last reported (its newest pane report), null with none. */
   paneReportAt?(owner: string, paneId: string): Promise<string | null>;
+  /** The artifact ids the pane's newest asking report and its turn end name (pane-reports.ts `askedReportFiles`). */
+  paneReportFiles?(owner: string, paneId: string): Promise<string[]>;
 }
 
 /**
@@ -588,6 +594,11 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       // "Failed" and "Need links/steps" (7 of 36 cards on 30/10 were answered against a «Done/Installed» recommendation).
       // R23-3 (31/10, operator «Θέλω να τα δω όλα αυτά»: icon and video options asked by id): Needs you shows every artifact a card names,
       // so one that does not open for the owner would show nothing.
+      // Operator nous_msg:9e8947ef (4/12 14:17 BKK, the CV v9 card with no CV): an item carrying no files gets those its pane's report names (ones that open).
+      const reported = pane && deps.paneReportFiles && args.items.some((item) => !item.files?.length) ? await deps.paneReportFiles(owner, pane.id).catch(() => []) : [];
+      const attach: string[] = [];
+      for (const id of reported) if (!deps.artifactOpens || await deps.artifactOpens(owner, id).catch(() => false)) attach.push(id);
+      if (attach.length) args = { ...args, items: args.items.map((item) => item.files?.length ? item : { ...item, files: attach }) };
       for (const id of new Set(args.items.flatMap((item) => artifactIdsIn([item.text, item.question ?? "", ...(item.options ?? []), ...(item.files ?? [])].join("\n"))))) {
         if (deps.artifactOpens && !await deps.artifactOpens(owner, id).catch(() => false)) return { ok: false, refused: true, display: "A named artifact does not open",
           result: `${id} is no artifact of your rooms (deleted, mistyped, or another owner's): Needs you shows each artifact a card names. Name it by its exact id `
@@ -599,6 +610,11 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         && !artifactIdsIn(`${item.text} ${item.question ?? ""}`).length);
       if (unattached) return { ok: false, refused: true, display: "Attach the files it names", result: `"${unattached.text.slice(0, 120)}" names files in Agent Files `
         + "but carries none: give the item `files` with each one's artifact:<id> (space_files_list artifacts), so the card shows them. Nothing raised." };
+      // Operator nous_msg:9e8947ef (4/12 14:20 BKK, «Δεν μου έχεις επισυνάψει το βιογραφικό!!! Πως να το εγκρίνω;»): an approve-this-document item carries it.
+      const unread = args.items.find((item) => !/^(?:thread|review):/.test(item.target ?? "")
+        && approvalWithoutFile(`${item.text}\n${item.question ?? ""}\n${item.about ?? ""}`, item.files));
+      if (unread) return { ok: false, refused: true, display: "Attach the document it asks about", result: `"${unread.text.slice(0, 120)}": `
+        + `${approvalWithoutFile(`${unread.text}\n${unread.question ?? ""}\n${unread.about ?? ""}`)} Nothing raised.` };
       const unexplained = args.items.find((item) => item.options?.length && !item.about && !item.code && !item.target && !HANDS_WORK.test(`${item.text} ${item.question ?? ""}`));
       if (unexplained) return { ok: false, refused: true, display: "Say what this is", result: `"${(unexplained.question ?? unexplained.text).slice(0, 120)}": a choice `
         + "gives `about`, one line saying what this is for an operator who has never heard of it (the service, the order, the release, and why it reached them), "
@@ -735,9 +751,11 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       // Nous's note leads: a body over 2,000 characters keeps its start.
       return deps.notifications.releaseHeldForNous(owner, card.id, { body: `Nous: ${note}\n\n${card.body}`, payload: { nousItems: items, ...(pick ? { ask: { ...ask, recommended: pick } } : {}) } });
     },
-    /** R66: every open Nous card (every pane) and every open pane agent's needs-you card, for the duplicate-subject check before a new item. */
+    /** R66: every open Nous card (every pane), every open pane agent's needs-you card and every copilot card in the operator's Needs you, for the duplicate-subject check before a new item. */
     async open(owner: string): Promise<SpaceNotification[]> {
-      return [...await openCards(owner), ...(await allNotifications(deps.notifications.list, owner, { status: "WAITING", source: "AGENT" })).filter((item) => agentAsk(item) && live(item))];
+      // 2026-12-03 REVIEW (2/12 SK885776: the Mail Copilot's stock question and Nous's own card on it 6 s apart): a copilot's card that reached the operator is the ask too.
+      const copilots = (await allNotifications(deps.notifications.list, owner, { status: "NEEDS_YOU" })).filter((item) => COPILOT_QUESTION_SOURCES.includes(item.source));
+      return [...await openCards(owner), ...(await allNotifications(deps.notifications.list, owner, { status: "WAITING", source: "AGENT" })).filter((item) => agentAsk(item) && live(item)), ...copilots];
     },
     /** 13/11 REVIEW (one npm 2FA link on 3 cards): Nous's pane cards and agents' needs-you cards raised since `since` that are closed now, for the same check. */
     async closedSince(owner: string, since: number): Promise<SpaceNotification[]> {

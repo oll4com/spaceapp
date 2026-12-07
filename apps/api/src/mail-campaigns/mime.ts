@@ -22,6 +22,8 @@ export interface CampaignMessage {
   openPixel?: string;
   /** This recipient's mail on the sender domain's relay ("view in browser"): a line above the content, outside what the operator approved, never wrapped. */
   webVersionUrl?: string | null;
+  /** The campaign IP route (mroute:…) public-host Exim relays this mail through; outside the fingerprint and Space's DKIM header list. */
+  egressRouteId?: string;
 }
 
 const OPT_OUT: Record<"el" | "en", { line: string; link: string; reply: string; test: string; web: string }> = {
@@ -29,15 +31,15 @@ const OPT_OUT: Record<"el" | "en", { line: string; link: string; reply: string; 
   en: { line: "You receive this message from", link: "Unsubscribe", reply: "or reply \"No\" and we will not write again.", test: "[TEST] ", web: "View in browser" }
 };
 
-function encodeHeader(value: string): string {
+export function encodeHeader(value: string): string {
   const clean = value.replace(/[\r\n]+/g, " ").trim();
   return /^[\x20-\x7e]*$/.test(clean) ? clean : `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
-function mailbox(name: string, address: string): string {
+export function mailbox(name: string, address: string): string {
   const clean = name.replace(/[\r\n"\\]+/g, " ").trim();
   return clean ? `${/^[\x20-\x7e]*$/.test(clean) ? `"${clean}"` : encodeHeader(clean)} <${address}>` : address;
 }
-const wrap = (base64: string) => base64.replace(/.{1,76}/g, "$&\r\n");
+export const wrap = (base64: string) => base64.replace(/.{1,76}/g, "$&\r\n");
 const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** The mailto unsubscribe of a sender (replies with this subject are read as opt-outs). */
@@ -82,6 +84,7 @@ export function buildCampaignMime(message: CampaignMessage): { raw: Buffer; mess
     `List-Unsubscribe: ${unsubscribe}`, ...(message.unsubscribeUrl ? ["List-Unsubscribe-Post: List-Unsubscribe=One-Click"] : []),
     `List-Id: <${idTail(message.listId)}.${message.senderDomain}>`,
     `Feedback-ID: ${idTail(message.campaignId)}:${idTail(message.listId)}:${message.senderDomain.split(".")[0]}:${idTail(message.senderId)}`,
+    ...(message.egressRouteId ? [`X-Space-Egress: ${idTail(message.egressRouteId)}`] : []),
     "MIME-Version: 1.0"
   ];
   const alternative = [

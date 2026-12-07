@@ -1,4 +1,3 @@
-import { loadAutohandNativeSessionId } from "./autohand-native-session.js";
 import { loadDroidNativeSessionId } from "./droid-native-session.js";
 import { spawn } from "./safe-child-process.js";
 import { readFile } from "node:fs/promises";
@@ -93,7 +92,6 @@ export class NativeTaskTitles {
     private ompSessionId: (session: PaneCliSession, rootPid: number) => Promise<string | null> = loadOmpNativeSessionId,
     private museSessionId: (session: PaneCliSession, rootPid: number) => Promise<string | null> = loadMuseNativeSessionId,
     private kimiSessionId: (session: PaneCliSession, rootPid: number) => Promise<string | null> = loadKimiNativeSessionId,
-    private autohandSessionId: (session: PaneCliSession, rootPid: number) => Promise<string | null> = loadAutohandNativeSessionId,
     private droidSessionId: (session: PaneCliSession, rootPid: number) => Promise<string | null> = loadDroidNativeSessionId,
   ) {}
   async metadata(
@@ -106,12 +104,12 @@ export class NativeTaskTitles {
     },
     signal?: AbortSignal,
   ): Promise<NativeTaskMetadata | null> {
-    if (session.runtimeId === "cli:omp" || session.runtimeId === "cli:muse" || session.runtimeId === "cli:kimi" || session.runtimeId === "cli:autohand" || session.runtimeId === "cli:droid") {
+    if (session.runtimeId === "cli:omp" || session.runtimeId === "cli:muse" || session.runtimeId === "cli:kimi" || session.runtimeId === "cli:droid") {
       // These runtimes keep no title Space syncs. Capture only a native identity bound to the pane's live process:
-      // omp's breadcrumb, Muse's lock, Kimi's lease, Autohand's heartbeat or Droid's writable session descriptor.
+      // omp's breadcrumb, Muse's lock, Kimi's lease or Droid's writable session descriptor.
       if (update) return null;
       const rootPid = await this.activePid(session);
-      const read = session.runtimeId === "cli:omp" ? this.ompSessionId : session.runtimeId === "cli:muse" ? this.museSessionId : session.runtimeId === "cli:kimi" ? this.kimiSessionId : session.runtimeId === "cli:droid" ? this.droidSessionId : this.autohandSessionId;
+      const read = session.runtimeId === "cli:omp" ? this.ompSessionId : session.runtimeId === "cli:muse" ? this.museSessionId : session.runtimeId === "cli:kimi" ? this.kimiSessionId : this.droidSessionId;
       const nativeId = rootPid ? await read(session, rootPid) : null;
       return nativeId ? { nativeId } : null;
     }

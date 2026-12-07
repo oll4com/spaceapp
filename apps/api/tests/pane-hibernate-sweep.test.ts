@@ -32,8 +32,8 @@ function fixture(minutes?: number) {
     [working!.paneId]: { status: "working", since: ago(90), sessionId: working!.sessionId, source: "native" },
     [waiting!.paneId]: { status: "waiting", reason: "Permission prompt", since: ago(90), sessionId: waiting!.sessionId, source: "native" },
     [unknownSince!.paneId]: { status: "idle", sessionId: unknownSince!.sessionId, source: "screen" },
-    // Claude's background shells read as working (native "shell"): never asleep.
-    [shell!.paneId]: { status: "working", reason: "Background shell", since: ago(90), sessionId: shell!.sessionId, source: "native" },
+    // Claude's finished turn with a background shell (native "shell") reads done, but a sleep would kill that shell: never asleep.
+    [shell!.paneId]: { status: "done", reason: "Background shell", since: ago(90), sessionId: shell!.sessionId, source: "native" },
     [backgroundJob!.paneId]: { status: "idle", since: ago(90), sessionId: backgroundJob!.sessionId, source: "screen" }
   };
   vi.useRealTimers();
@@ -77,6 +77,13 @@ describe("Idle CLI panes hibernate (plan clipboard:YqhRIXfLAnfK step 2β, operat
     const asked = vi.fn(async (_owner: string, paneId: string) => paneId === idle.paneId);
     expect((await hibernatablePanes({ ...deps, waitsOnOperator: asked })).map(({ session }) => session.sessionId)).toEqual([done.sessionId]);
     expect(asked).toHaveBeenCalledWith("user:operator", idle.paneId);
+  });
+
+  it("never sleeps a pane whose terminal a web client has attached right now (5/12: wake on view woke it again 2 s later)", async () => {
+    const { deps, idle, done } = fixture();
+    expect((await hibernatablePanes({ ...deps, attached: (sessionId) => sessionId === idle.sessionId })).map(({ session }) => session.sessionId))
+      .toEqual([done.sessionId]);
+    expect((await hibernatablePanes({ ...deps, attached: () => false })).map(({ session }) => session.sessionId)).toEqual([idle.sessionId, done.sessionId]);
   });
 
   it("does nothing when the owner turned it off", async () => {

@@ -84,6 +84,7 @@ export interface RoomToolbarActionsContext {
     addAppStudioPane: () => Promise<void>;
     addSecurityCopilotPane: () => Promise<void>;
     addMonitoringCopilotPane: () => Promise<void>;
+    addEngineerCopilotPane: () => Promise<void>;
     addVideoPane: () => Promise<void>;
     addLivePane: () => Promise<unknown>;
   };
@@ -135,7 +136,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
   } = context.popovers;
   const { cliFloatsHidden, toggleCliFloats, maskSensitiveData, toggleMaskSensitiveData, isRoomFocusMode, toggleRoomFocusMode, isRoomToolbarHidden, terminalFontSize } = context.preferences;
   const { activeRoom, selectedRoomId, panes, paneLayoutPending, setPaneLayoutError, activeRoomCategoryFilter, activeRoomCategoryColors, cycleRoomCategoryColor } = context.room;
-  const { isCodexEnabled, cliPaneCreationPending, toggleChatLauncher, toggleCliLauncher, addRootAdminPane, addPane, addFilesPane, addDatabasesPane, addAppointmentsPane, addDemosPane, addT3CodePane, addJobApplyPane, addMailCopilotPane, addMarketingCopilotPane, addFreelanceCopilotPane, addDesignPane, addAppStudioPane, addSecurityCopilotPane, addMonitoringCopilotPane, addVideoPane, addLivePane } = context.create;
+  const { isCodexEnabled, cliPaneCreationPending, toggleChatLauncher, toggleCliLauncher, addRootAdminPane, addPane, addFilesPane, addDatabasesPane, addAppointmentsPane, addDemosPane, addT3CodePane, addJobApplyPane, addMailCopilotPane, addMarketingCopilotPane, addFreelanceCopilotPane, addDesignPane, addAppStudioPane, addSecurityCopilotPane, addMonitoringCopilotPane, addEngineerCopilotPane, addVideoPane, addLivePane } = context.create;
   const { desktopWidgets, openStickyNote, isBrowserFullscreen, captureRoomScreen, reloadRoomWindow } = context.tools;
   const { isSnipToolOpen, setIsSnipToolOpen } = context.tools.snip;
   const { toolbarVpnRoute, vpnCityPending, rotateVpnCityFromToolbar } = context.tools.vpn;
@@ -694,6 +695,20 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         onClick: () => {
           if (!activeRoom) return;
           void addMonitoringCopilotPane();
+        },
+        disabled: !activeRoom || panes.length >= 16
+      }]
+    : []),
+  ...(!isPaneHidden("engineer")
+    ? [{
+        id: "add-engineer",
+        label: "Engineer Copilot",
+        title: "Add Engineer Copilot pane",
+        ariaLabel: "Add Engineer Copilot pane",
+        icon: modeIcons.ENGINEER_COPILOT,
+        onClick: () => {
+          if (!activeRoom) return;
+          void addEngineerCopilotPane();
         },
         disabled: !activeRoom || panes.length >= 16
       }]

@@ -20,7 +20,8 @@ export interface SpaceNotificationsRepository {
   /** Forward only; `payload` merges into the record's payload when the status moves (the operator's answer to a needs-you record). */
   setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>): Promise<SpaceNotification | null>;
   /** R13-6: merges into the payload of a record still waiting (OPEN or READ), its status unchanged; null otherwise. */
-  addPayload(owner: string, id: string, payload: Record<string, unknown>): Promise<SpaceNotification | null>;
+  /** `closed`: a closed (ACKED/RESOLVED) record takes it too, its status unchanged (a repeat counted on a dismissed card). */
+  addPayload(owner: string, id: string, payload: Record<string, unknown>, closed?: boolean): Promise<SpaceNotification | null>;
   /** `only`: one card's Mark read (the row's check), stamped as Mark all read would. */
   readAll(owner: string, only?: string): Promise<number>;
   /** Resolves the open notifications carrying a dedupe key (a question answered, a thread handled). */
@@ -122,9 +123,9 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
     this.items.set(id, next);
     return { ...next };
   }
-  async addPayload(owner: string, id: string, payload: Record<string, unknown>) {
+  async addPayload(owner: string, id: string, payload: Record<string, unknown>, closed = false) {
     const item = this.items.get(id);
-    if (!item || item.ownerUserId !== owner || (item.status !== "OPEN" && item.status !== "READ")) return null;
+    if (!item || item.ownerUserId !== owner || (!closed && item.status !== "OPEN" && item.status !== "READ")) return null;
     const next = { ...item, payload: { ...item.payload, ...payload }, updatedAt: this.now() };
     this.items.set(id, next);
     return { ...next };
@@ -250,9 +251,9 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       WHERE owner_user_id = $1 AND id = $2 AND (status = 'OPEN' OR (status = 'READ' AND $3 <> 'READ')) RETURNING ${columns}`, [owner, id, status, JSON.stringify(payload ?? {})]);
     return result.rows[0] ? fromRow(result.rows[0]) : this.get(owner, id);
   }
-  async addPayload(owner: string, id: string, payload: Record<string, unknown>) {
+  async addPayload(owner: string, id: string, payload: Record<string, unknown>, closed = false) {
     const result = await this.pool.query<Row>(`UPDATE space_notifications SET payload = payload || $3::jsonb, updated_at = now()
-      WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ') RETURNING ${columns}`, [owner, id, JSON.stringify(payload)]);
+      WHERE owner_user_id = $1 AND id = $2 AND ($4 OR status IN ('OPEN', 'READ')) RETURNING ${columns}`, [owner, id, JSON.stringify(payload), closed]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
   async readAll(owner: string, only?: string) {

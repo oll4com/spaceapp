@@ -1,6 +1,9 @@
 import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, nousAnswerIntent, type NousDecision, type SpaceNotification } from "@space/contracts";
 import { foldWords } from "./retrieval.js";
 
+// Here, not in tool-guards.ts (which re-exports it): tool-guards → tool-definitions imports this file.
+export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
+
 type Predicted = Pick<NousDecision, "recommendation" | "body"> & { refs?: { prediction?: { answer: string } } };
 
 /**
@@ -53,6 +56,12 @@ function optionMarks(text: string): Set<string> {
  * read from their words (the option's letter or number is enough, case-folded); a DECLINED one chose none.
  */
 export function optionPredictionMatched(predicted: string, decision: Pick<NousDecision, "recommendation"> & { options?: string[]; refs?: { prediction?: { written?: true } } },
+  status: string, answer: string | null): boolean | null {
+  const matched = optionMatched(predicted, decision, status, answer);
+  return matched === false && status === "ANSWERED" && !answerLead(status, answer) && asksFirst(answer) ? null : matched;
+}
+
+function optionMatched(predicted: string, decision: Pick<NousDecision, "recommendation"> & { options?: string[]; refs?: { prediction?: { written?: true } } },
   status: string, answer: string | null): boolean | null {
   if (decision.refs?.prediction?.written) return writtenPredictionMatched(predicted, status, answer);
   if (status === "DECLINED") return false;
@@ -118,14 +127,42 @@ export function writtenPredictionMatched(predicted: string, status: string, answ
   return [...words].filter((word) => said.has(word)).length * 2 >= words.size;
 }
 
+/**
+ * Daily Nous errors 4/12 (2e16f34d 30/11: recommended «Ναι σε δοκιμή 250k», predicted «Όχι, κρατάμε 400k», answered the yes): the operator
+ * answers as the recommendation says (30 days of option asks: option 1 or approve 34, the hold option 8), so a prediction whose yes or no is
+ * the opposite of the recommendation's own is refused before asking.
+ */
+export function predictionAgainstRecommendation(predicted: string, recommendation: string): boolean {
+  const [want, said] = [lead(predicted), lead(recommendation.replace(/\s*(?:Πρόβλεψη|Prediction)\s*:[^\n]*/giu, ""))];
+  return !!want && !!said && want !== said;
+}
+export const PREDICTION_AGAINST_RECOMMENDATION = "Your prediction says the opposite of your recommendation; the operator answers as recommended far more often. "
+  + "Predict what you recommend, or recommend what you predict. Nothing asked.";
+
+/** space_ask_operator's prediction as the server stores it: "yes", "no" or the option it names; undefined when it names none. */
+export function predictedAnswer(given: string, options: readonly string[]): string | undefined {
+  const said = given.trim().toLowerCase();
+  // R67 (3/11 16:26 "approve" refused, nothing asked): an approve/decline word is the yes/no it means when no option is named so.
+  return ["yes", "ναι"].includes(said) ? "yes" : ["no", "όχι", "οχι"].includes(said) ? "no" : options.find((option) => option.trim().toLowerCase() === said)
+    // 13/11 02:49 (refused, nothing asked): "γ" names the option written "γ: …" (also "(γ) …", "A) …", "2. …").
+    ?? options.find((option) => /^\(?([^\s:().]{1,3})\s*[:).]/u.exec(option.trim().toLowerCase())?.[1] === said)
+    ?? (/^(?:approved?|accept(?:ed)?|ok|go|έγκριση|εγκριση)$/u.test(said) ? "yes" : /^(?:declined?|reject(?:ed)?|deny|denied|απόρριψη|απορριψη)$/u.test(said) ? "no" : undefined);
+}
+
 // Nous errors 24/11 (ledger: Microsoft SR mail review, predicted APPROVE, answered «θελω να μου εξηγησεις … δεν εχω καταλαβει!!!»): words
 // with no yes or no that ask back (a question, "explain", "I don't understand") answer nothing yet; the re-ask is scored on its own.
 const ASKS_BACK = /[?;]\s*$|(?<!\p{L})(?:εξηγ|explain|καταλαβ|understand)/u;
+// Daily Nous errors 4/12 (olla #160341 «ελενξε αν η πελατισα εχει κανει λαθος … και ενημερωσε με», CV v9 «Θελω να μου αναφέρει σε ενα MD file
+// όλες τις αλλαγές»): words that send Nous to check or report first, forbidding nothing, answer nothing yet either.
+const ASKS_FIRST = /(?<!\p{L})(?:(?:ελεγξε|ελενξε|check)\s+(?:αν|εαν|if|whether)|ενημερωσε\s+με|let me know|μου\s+αναφερ|αναφερ\p{L}*\s+μου|report back)/u;
+const FORBIDS = /(?<!\p{L})(?:μην|δεν|don'?t|do not|never)(?!\p{L})/u;
+const folded = (answer: string | null) => (answer ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+const asksFirst = (answer: string | null) => ASKS_FIRST.test(folded(answer)) && !FORBIDS.test(folded(answer));
 
 /** 14/11: a yes or no prediction matches a written answer that leads with the same yes or no («Ναι, 12:15 στο PC μου»), not only the buttons. */
 export function yesNoPredictionMatched(predicted: "APPROVE" | "DECLINE", status: string, answer: string | null): boolean | null {
   const got = answerLead(status, answer);
-  if (!got && status === "ANSWERED" && ASKS_BACK.test((answer ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim())) return null;
+  if (!got && status === "ANSWERED" && (ASKS_BACK.test(folded(answer)) || asksFirst(answer))) return null;
   return got === predicted;
 }
 
@@ -205,7 +242,8 @@ const TYPE_IT = /^(?:i'?ll|i will)\s+(?:type|write|enter|send)\b|^θα\s+(?:το
 // Nous errors 24/11 (ledger 23/11: «περασα το νεο κλειδη στο vault», «οι διακοπτες ειναι ολοι ενεργοποιημενοι!!!» scored MISS): the step
 // reported done, «πέρασα», «ενεργοποίησα» / «ενεργοποιημένοι», «άναψα»; the imperatives («πέρασε», «ενεργοποίησε») stay misses.
 // 2026-11-25 REVIEW (ledger 24/11: "Start now?" answered «ελενξε το ξανα»): recheck / check-again answers count as the visit too.
-const GO_NOW_WORDS = /^(?:ανοιξ|ανοιγ|focus|ολοκληρ|τελειωσ|συνεχ|προχωρ|μπηκα|μπει|δειξ|παμε|ξεκιν|ελυσα|κανει|περασα|ενεργοποιησα|ενεργοποιημεν|αναψα|ελενξ|ελεγξ|open|continue|proceed|done|finished|completed|signed|logged|solved|ready|enabled|added|saved|check|recheck)/u;
+// Goal 7365014c (ledger 3/12, 6/12): an expired hand-off card's own recommended answer "I am here now: offer the browser handoff again." scored MISS ("here" is a stop word, so the hand-off asked again is the visit).
+const GO_NOW_WORDS = /^(?:ανοιξ|ανοιγ|focus|ολοκληρ|τελειωσ|συνεχ|προχωρ|μπηκα|μπει|δειξ|παμε|ξεκιν|ελυσα|κανει|περασα|ενεργοποιησα|ενεργοποιημεν|αναψα|ελενξ|ελεγξ|open|continue|proceed|done|finished|completed|signed|logged|solved|ready|enabled|added|saved|check|recheck|handoff)/u;
 // 2026-11-25 REVIEW: on a "Check again" card, words asking for a recheck or saying it is done already are that option.
 const CHECK_AGAIN_WORDS = /^(?:ελενξ|ελεγξ|ξανα|ηδη|ολοκληρ|τελειωσ|κανει|check|recheck|again|already|done|finished|completed)/u;
 /**
@@ -213,7 +251,7 @@ const CHECK_AGAIN_WORDS = /^(?:ελενξ|ελεγξ|ξανα|ηδη|ολοκλ�
  * the option itself or with a note (R19-3: "<option>: <note>"); else, when the answer is no option of the card, a typed value on an
  * "I'll type it" option, or words confirming the affirmative option (R21-pred-1). Any other text, or another option, is a miss.
  */
-export function cardTextMatched(ask: { recommended?: unknown; options?: unknown }, stored: string): boolean {
+export function cardTextMatched(ask: { recommended?: unknown; options?: unknown; question?: unknown }, stored: string): boolean {
   const recommended = typeof ask.recommended === "string" ? ask.recommended : "";
   const text = stored.trim();
   if (!recommended || !text) return false;
@@ -225,6 +263,8 @@ export function cardTextMatched(ask: { recommended?: unknown; options?: unknown 
   if (recommended === NEEDS_YOU_GO_NOW && intent !== "DECLINE" && !NOT_AFFIRMATIVE.test(text) && !/[?;]\s*$/u.test(text)
     && foldWords(text).some((word) => GO_NOW_WORDS.test(word))) return true;
   if (recommended === NEEDS_YOU_CHECK_AGAIN && intent !== "DECLINE" && !NOT_AFFIRMATIVE.test(text) && !/[?;]\s*$/u.test(text) && foldWords(text).some((word) => CHECK_AGAIN_WORDS.test(word))) return true;
+  // Daily Nous errors 4/12 (AWS MFA card 270d9406 29/11, «Το έκανα» answered with the 6 digits, scored MISS): the code on a code ask is the act done.
+  if (/^\d{4,8}$/u.test(text) && typeof ask.question === "string" && MFA_ASK.test(ask.question)) return cardWordsConfirm(recommended, "done", "APPROVE", options);
   return cardWordsConfirm(recommended, text, intent, options);
 }
 

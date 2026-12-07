@@ -111,7 +111,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, deps: Worksp
     runCliMove: createWorkerCliMoveRunner(),
     cli: {
       listModels: (runtimeId) => cliModelsExecutor(runtimeId)(),
-      // A chess player must also be signed in (Kimi and Autohand can be enabled but not connected).
+      // A chess player must also be signed in (Kimi can be enabled but not connected).
       state: async (runtimeId) => {
         const state = await cliChatRuntimeState(runtimeId);
         if (!state.enabled) return state;

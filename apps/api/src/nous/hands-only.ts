@@ -1,7 +1,8 @@
-import { heldUnderAllowance, needsOperatorHandsText, type SpaceNotification } from "@space/contracts";
+import { heldUnderAllowance, NEEDS_YOU_CHECKED_HEADER, needsOperatorHandsText, needsYouFiles, type SpaceNotification } from "@space/contracts";
 import { DEVICE_APPROVAL, OPERATOR_ORDER_ID } from "../signin-readback.js";
-import { BOT_CHECK_ASK, CHECKOUT_PAYMENT_ASK, codeAsk, DATA_ASK, HOST_NAMED, MFA_ASK, ORDER_ITEM, PAIRING_ASK, ROOT_WORK, VAULT_ASK } from "./tool-guards.js";
-import { OPERATOR_DEVICE_TEST } from "./pane-notices.js";
+import { BOT_CHECK_ASK, CHECKOUT_PAYMENT_ASK, codeAsk, DATA_ASK, HOST_NAMED, MFA_ASK, noQuestionRefusal, ORDER_ITEM, PAIRING_ASK, ROOT_WORK, VAULT_ASK } from "./tool-guards.js";
+import { NOUS_PANE_NOTICE_PREFIX, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST } from "./pane-notices.js";
+import { labTestHold } from "./pane-watch.js";
 
 /**
  * Operator 2/12 (nous_msg:48a2da9a, nous_msg:4d3d0284): Mail Copilot's SK885776 stock and price question reached Needs you through Nous's card. Nous's
@@ -9,7 +10,9 @@ import { OPERATOR_DEVICE_TEST } from "./pane-notices.js";
  */
 
 const SIGN_IN = /\bsign(?:ed|ing)?[ -]?in\b|\blog(?:ged|ging)?[ -]?in\b|\blogin\b|\bhand-?off\b|\bpasswords?\b|\bcredentials\b|(?<!\p{L})(?:σύνδεσ|συνδεσ|συνδέσ)(?!μ)|συνδεθ|κωδικ\p{L}* πρόσβασης/iu;
-const PAIRING = /\bqr\b|\bscan (?:the |this )?(?:code|qr)\b|σάρωσ|σκάναρ/i;
+// Report 72208 (5/12): "the pane is signed in as oll4com" is a state the agent already has, not a sign-in asked of the operator.
+const SIGNED_IN_STATE = /\b(?:is|are|was|were|already|still|stays?|remains?) (?:signed|logged)[ -]?in\b|\b(?:signed|logged)[ -]?in (?:as|with)\b/giu;
+const PAIRING = /\bqr\b|\bscan (?:the |this )?(?:code|qr)\b|\bpair \S+(?: \S+)? with\b|σάρωσ|σκάναρ/i;
 // The act of paying, never a customer's question about payment terms or options.
 const PAYMENT = /\bpay\b(?! ?(?:options?|methods?|terms))|\bpaying\b|\bpayment (?:method|details|page|form|approval|failed|declined|due)\b|\b(?:make|approve|confirm|complete|retry) (?:a |the |this )?payment\b|\bcheckout\b|\b(?:credit|debit|bank|saved|stored) card\b|3-?d ?secure|\b3ds\b|\b(?:bank|wire) transfer\b|\btop[- ]?up\b|\bkyc\b|\b(?:enter|type|fill in|add)\b[^.\n]{0,20}\b(?:bank|card|payout|iban) details\b|(?<!\p{L})(?:πλήρωσε|πληρωσε|πληρώστε|πληρωστε)(?!\p{L})|πληρωμ\p{L}* (?:με|μέσω) κάρτα/iu;
 const SIGNATURE = /\bsign (?:the |this |a )?(?:contract|agreement|document|form|nda|offer)\b|\be-?signature\b|\bdocusign\b|υπογρ[αά]φ|υπόγραψ/iu;
@@ -23,15 +26,16 @@ const OWN_DATA = /\b(?:which|what)\s+(?:phone|mobile|telephone|home address|iban
 const BANK_APP = /\bapprove\b[^.\n]{0,40}\b(?:bank(?:ing)?|in the \S+ app)\b|\bbank(?:ing)? app\b|τράπεζ|τραπεζ/i;
 // A hand on hardware: a switch, a cable, a power button.
 const PHYSICAL = /\b(?:turn|switch|power)(?:ed|ing)? (?:on|off)\b[^.\n]{0,40}\b(?:switch(?:es)?|router|modem|ups|server|machine|pc|device)\b|\b(?:plug|unplug|insert|reseat)\b[^.\n]{0,20}\b(?:cable|usb|power|ethernet|disk|drive|sim)\b|διακόπτ|καλώδι/iu;
-const CODE = (text: string) => codeAsk([text]) || MFA_ASK.test(text);
+// A bare code to type ("Type 482 913 on the link page"): the 13/11 Iris pairing code the operator waited for.
+const CODE = (text: string) => codeAsk([text]) || MFA_ASK.test(text) || /\b(?:type|enter)\s+(?:the\s+)?\d{3}[ -]?\d{3}\b/i.test(text);
 
 /** The hands kinds a Nous card may carry, by name; the first that matches names the item's. */
 const HANDS: Array<[string, (text: string) => boolean]> = [
-  ["a sign-in or password", (text) => SIGN_IN.test(text) || DEVICE_APPROVAL.test(text)],
+  ["a sign-in or password", (text) => SIGN_IN.test(text.replace(SIGNED_IN_STATE, " ")) || DEVICE_APPROVAL.test(text)],
   ["a one-time code", CODE],
   ["a CAPTCHA or bot check", (text) => BOT_CHECK_ASK.test(text)],
   ["device pairing", (text) => PAIRING_ASK.test(text) || PAIRING.test(text)],
-  ["a Vault change", (text) => VAULT_ASK.test(text) || /θησαυροφυλάκ/i.test(text)],
+  ["a Vault change", (text) => VAULT_ASK.test(text)],
   ["a payment, card or KYC", (text) => PAYMENT.test(text) || CHECKOUT_PAYMENT_ASK.test(text)],
   ["an identity check or their own interview or test", (text) => needsOperatorHandsText(text) || TAX_ID.test(text)],
   ["an approval on their own phone or bank app", (text) => OPERATOR_DEVICE_TEST.test(text) || BANK_APP.test(text)],
@@ -47,10 +51,18 @@ export function handsKind(text: string): string | null {
   return HANDS.find(([, asks]) => asks(text))?.[0] ?? null;
 }
 
+// "Please read the report" is news, not an act of the operator's.
+const READING = /(?:^|[\n.!:;—–]\s*)(?:please\s+|παρακαλώ\s+)?(?:read|see|look\s+at|διάβασε|δες)(?!\p{L})/giu;
+/** Operator 3/12 (nous_msg:9fd4c3ed): an agent's needs-you with no question, no act and no hands item for the operator is news, a bottom-right toast, never a Needs you card. */
+export const asksOperator = (text: string) => Boolean(handsKind(text)) || !noQuestionRefusal({ texts: [text.replace(READING, " ")], options: [], steps: [] });
+
 export interface HandsItem { text: string; question?: string | undefined; steps?: string[] | undefined; target?: string | undefined; code?: true | undefined; ref?: string | undefined }
 
 /** Why a Nous card is refused (its items that need no hands), or null; the operator's own order in `checked` raises it as written. */
 export function notHandsRefusal(items: readonly HandsItem[], checked: readonly string[] = [], title = ""): string | null {
+  // Operator 5/12: tests are SpaceApp's and Nous's alone, so not even an operator order raises one as their card.
+  const lab = labTestHold(items.filter((item) => !item.code).map((item) => `${item.text} ${item.question ?? ""}`), "Nothing raised.", true);
+  if (lab) return `Not raised: ${lab[1]}`;
   if (checked.some((line) => OPERATOR_ORDER_ID.test(ORDER_ITEM.exec(line)?.[1] ?? ""))) return null;
   const words = (item: HandsItem) => [items.length === 1 ? title : "", item.text, item.question ?? "", item.target ?? "", ...item.steps ?? []].join("\n");
   const answerable = items.filter((item) => !item.code && !handsKind(words(item)));
@@ -67,7 +79,8 @@ export function notHandsRefusal(items: readonly HandsItem[], checked: readonly s
 /** A held question a refused card may free to Needs you: only one that needs the operator's hands (2/12: a lessons refusal freed the SK885776 question). */
 export const heldNeedsHands = (card: { title: string; body: string | null; payload: Record<string, unknown> }) =>
   Boolean((card.payload.ask as { code?: unknown } | undefined)?.code)
-  || Boolean(handsKind([card.title, card.body ?? "", (card.payload.ask as { question?: unknown } | undefined)?.question ?? ""].join("\n")));
+  // 5/12 card 72208: its "Checked first" evidence ("signed in as oll4com") is no ask; it passed a PR text Nous could write as a sign-in.
+  || Boolean(handsKind([card.title, (card.body ?? "").split(NEEDS_YOU_CHECKED_HEADER)[0]!, (card.payload.ask as { question?: unknown } | undefined)?.question ?? ""].join("\n")));
 
 interface HeldStore {
   get?(owner: string, id: string): Promise<SpaceNotification | null>;
@@ -93,4 +106,21 @@ export function namedHeldNote({ released, kept }: { released: string[]; kept: st
   return (released.length ? `\nThe held card${plural(released, "", "s")} ${released.join(", ")} now show${plural(released, "s", "")} in the operator's Needs you as raised.` : "")
     + (kept.length ? `\nThe held card${plural(kept, "", "s")} ${kept.join(", ")} still wait${plural(kept, "s", "")} on you, not the operator: `
       + "answer with space_copilot_answer or a brief to the pane, or close with space_resolve_notification and a reason." : "");
+}
+
+/** Operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): the same open card raised again with the same asks and more files only attaches them. */
+export function addsOnlyFiles(card: { payload: Record<string, unknown> } | undefined, items: ReadonlyArray<{ text: string; question?: string | undefined; files?: string[] | undefined }>): boolean {
+  const had = card && Array.isArray(card.payload.items) ? card.payload.items as Array<{ text?: string; question?: string; files?: string[] }> : [];
+  const ask = (item: { text?: string | undefined; question?: string | undefined }) => (item.question ?? item.text ?? "").trim().toLowerCase();
+  const asked = new Set(had.map(ask));
+  const filed = new Set([...had.flatMap((item) => item.files ?? []), ...card ? needsYouFiles(card).map((file) => file.artifactId) : []]);
+  return had.length > 0 && items.every((item) => asked.has(ask(item))) && items.some((item) => item.files?.some((file) => !filed.has(file)));
+}
+
+/** `addsOnlyFiles` for Nous's open card on that pane or plan (`space_notify_operator` raising it again). */
+export async function raisedAgainWithFiles(notices: { open?(owner: string): Promise<SpaceNotification[]> }, owner: string, paneId: string | null,
+  args: { plan?: string | undefined; items: Parameters<typeof addsOnlyFiles>[1] }): Promise<boolean> {
+  const key = paneId ? `${NOUS_PANE_NOTICE_PREFIX}${paneId}` : `${NOUS_PLAN_NOTICE_PREFIX}${args.plan}`;
+  const cards = notices.open ? await notices.open(owner).catch(() => []) : [];
+  return addsOnlyFiles(cards.find((card) => card.source === "NOUS" && card.dedupeKey === key), args.items);
 }

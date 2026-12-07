@@ -9,10 +9,12 @@ import { createNotificationService } from "../src/notifications/service.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "../src/nous/guardrails.js";
 import { createNousService, NOUS_PERSONA, type NousServiceDeps } from "../src/nous/service.js";
 import { confirmedControlBatch, createNousTools, namedSites, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
+import { schemas } from "../src/nous/tool-definitions.js";
 import { marketingStaleHeld, marketingStaleReviewDetail } from "../src/nous/copilot-actions.js";
 import { cardStems } from "../src/nous/pane-notices.js";
 import { createNousFiles } from "../src/nous/files.js";
 import { createNousMailContext } from "../src/nous/mail-context.js";
+import { previewHold } from "../src/nous/preview-first.js";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -186,6 +188,18 @@ describe("Nous's gates", () => {
     expect((await decide("A bare-metal server for the alpha cells; legal drafts are artifact:abcDEF123.")).ok).toBe(true);
   });
 
+  it("operator nous_msg:9e8947ef (4/12, the CV v9 card with no CV): a decision to approve a document carries it; the files its words name go in refs.files", async () => {
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:cv", status: "OPEN", title: input.title }));
+    const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
+    const ctx = { owner: "user:operator", turnId: "nous_turn:cv", callId: "toolu_cv", traceId: "trace:cv" };
+    const decide = (body: string) => tools.execute("space_ask_operator", { category: "DIRECTION", title: "Εγκρίνεις το βιογραφικό v9;", body, recommendation: "Ναι. Πρόβλεψη: ναι (70%)",
+      checked: ["Eva/Cody report 07:14: v9 draft ready"] }, ctx);
+    expect(await decide("Το νέο βιογραφικό για το Job Copilot.")).toMatchObject({ ok: false, refused: true, display: "Attach the document it asks about" });
+    expect(ask).not.toHaveBeenCalled();
+    expect((await decide("Το νέο βιογραφικό: artifact:6jFUdN6Whaxw, αλλαγές στο artifact:2fHYRm6kRBCf.")).ok).toBe(true);
+    expect(ask.mock.calls[0]![0]).toMatchObject({ refs: { files: ["artifact:6jFUdN6Whaxw", "artifact:2fHYRm6kRBCf"] } });
+  });
+
   it("Nous turn 1/12 04:10 BKK: a pane answer whose body names Agent Files in passing sends no file and is not held for one", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:pa", status: "OPEN", title: input.title }));
     const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
@@ -325,10 +339,14 @@ describe("Nous's gates", () => {
         refs: { files: ["mail.md"], fileHashes: asked }, action: { type: "PANE_TEXT", mode: "PROMPT", roomId: "room:gates1", paneId: "pane:kate0001", text: "send mail.md" } });
       await writeFile(join(root, "mail.md"), "Dear Maria, the feed is fixed. PS: 20% off.");
       const now = createHash("sha256").update("Dear Maria, the feed is fixed. PS: 20% off.").digest("hex");
+      const notice = vi.spyOn(service, "notice");
       await expect(service.answer("user:operator", decision.id, { answer: "APPROVE" }))
-        .rejects.toThrow(`Held: mail.md changed since you were asked (was ${asked[0]!.sha256.slice(0, 8)}, now ${now.slice(0, 8)}). Nothing ran`);
-      // Words decide like the buttons, and hold the same way.
-      await expect(service.answer("user:operator", decision.id, { answer: "ANSWER", text: "ναι" })).rejects.toThrow("Held: mail.md changed");
+        .rejects.toThrow(`Held: mail.md changed since you were asked (was ${asked[0]!.sha256.slice(0, 8)}, now ${now.slice(0, 8)}). Nothing ran. A new card with the current text comes shortly.`);
+      // 6/12 (nous_decision:3c61b431): the card is marked held and Nous is woken once; a later yes (words decide like the buttons) gets the held card, no new conflict.
+      const held = await service.answer("user:operator", decision.id, { answer: "ANSWER", text: "ναι" });
+      expect(held).toMatchObject({ status: "OPEN", outcome: expect.stringMatching(/^Text changed: wait for the new card\. Held: mail\.md changed/) });
+      expect(notice.mock.calls.filter(([, key]) => key === `decision-files:${decision.id}`)).toHaveLength(1);
+      expect(notice.mock.calls[0]?.[4]).toMatchObject({ soonMs: 5_000 });
       expect(executeAction).not.toHaveBeenCalled();
       expect((await repository.getDecision("user:operator", decision.id))!.status).toBe("OPEN");
       // The text the operator was shown again: the yes runs.
@@ -374,6 +392,21 @@ describe("Nous's gates", () => {
     expect((await question("Renew the Hetzner box")).ok).toBe(true);
     expect((await question("Pick the Upwork niche")).ok).toBe(true);
     expect(ask).toHaveBeenCalledTimes(5);
+  });
+
+  it("2026-12-03 REVIEW (b0ae6c76 re-asked 7528797f's yes): an ask naming an approval of the last day for the same pane is refused, its work carried out instead", async () => {
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const at = new Date(Date.now() - 3 * 60_000).toISOString();
+    const approved = { id: "nous_decision:7528797ff3554c908730a495", ownerUserId: "user:operator", category: "DIRECTION", title: "Warm fixes for Paul", body: "", options: [], recommendation: null,
+      refs: {}, action: null, status: "APPROVED", answer: null, outcome: "Void: the pane answer missed the pane", createdAt: at, answeredAt: at };
+    const tools = createNousTools({ ask, decisions: async () => [approved], rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
+    const ctx = { owner: "user:operator", turnId: "nous_turn:ra", callId: "toolu_ra", traceId: "trace:ra" };
+    const question = (title: string, body: string) => tools.execute("space_ask_operator", { category: "DIRECTION", title, body, recommendation: "A. Πρόβλεψη: ναι (80%)",
+      options: ["A", "B"], checked: ["Paul's report: he waits"] }, ctx);
+    expect(await question("Your yes to Paul's Warm fixes did not arrive", "You approved 7528797f, but it never reached Paul. Approve again?")).toMatchObject({ ok: false, refused: true,
+      display: "nous_decision:7528797ff3554c908730a495 already approved this", result: expect.stringContaining("never ask the operator a second time") });
+    expect(ask).not.toHaveBeenCalled();
+    expect((await question("Which Upwork niche next?", "A new question.")).ok).toBe(true);
   });
 
   it("refuses a copilot item an open or approved decision of the last day decides, and the same files approved within 10 minutes (R44-1)", async () => {
@@ -477,6 +510,21 @@ describe("Nous's gates", () => {
     expect(late).toMatch(/^Held: MARKETING_STALE: .*stays in review; ask again with a new scheduledAt, or reject it\.$/);
     expect(marketingStaleHeld(new Error("Marketing Copilot is not available."))).toBeNull();
     expect(marketingStaleHeld("MARKETING_STALE: x")).toBeNull();
+  });
+
+  it("engproj:BvKIQ-SUxoAw: a copilot review decision mentioning a past hCaptcha handoff is not held as a bot check; a hands ask still is", async () => {
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const items = [{ copilot: "MARKETING", kind: "REVIEW", id: "mktpost:sBjoQTUObHbu", paneId: null, title: "Review the SaaSHub listing", detail: "" }];
+    const tools = createNousTools({ ask, decisions: async () => [], copilots: { items: async () => items }, rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
+    const ctx = { owner: "user:operator", turnId: "nous_turn:bot", callId: "toolu_bot", traceId: "trace:bot" };
+    const body = "The earlier attempt failed while the SaaSHub browser handoff for the hCaptcha was open; it has expired. Post the listing text now.";
+    const review = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Post the SaaSHub listing", body, recommendation: "Yes. Πρόβλεψη: ναι (85%)",
+      action: { type: "COPILOT", copilot: "MARKETING", item: "REVIEW", itemId: "mktpost:sBjoQTUObHbu", paneId: null, decision: "approve" }, checked: ["The Marketing rail: the post waits"] }, ctx);
+    expect(review.ok).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const hands = await tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Solve the CAPTCHA", body: "Fill in the form and solve the CAPTCHA.", recommendation: "Yes. Πρόβλεψη: ναι (85%)", checked: ["Bob: the sign-up page is open"] }, ctx);
+    expect(hands).toMatchObject({ ok: false, refused: true });
+    expect(hands.result).toMatch(/a bot check comes last/);
   });
 
   it("R56: a copilot item whose yes failed is asked once more; a second failed yes, or an item that no longer waits, still holds", async () => {
@@ -673,6 +721,22 @@ describe("Nous's gates", () => {
     await service.idle("user:operator");
   });
 
+  it("Daily Nous errors 4/12: refuses a prediction that says the opposite of its own recommendation, nothing asked", async () => {
+    // 2e16f34d (30/11): recommended the 250k yes, predicted «Όχι, κρατάμε 400k», the operator answered the yes: a miss.
+    const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
+    const tools = createNousTools({ ask, rooms: async () => [], listPanes: async () => [] } as unknown as NousToolDeps);
+    const ctx = { owner: "user:operator", turnId: "nous_turn:c1", callId: "toolu_c", traceId: "trace:c" };
+    const base = { category: "DIRECTION", title: "Παράθυρο compaction 250k για τα TERMINAL panes;", body: "Εξοικονόμηση ~25% input.",
+      options: ["Ναι, 250k για TERMINAL με rollback", "Όχι, κρατάμε 400k"], recommendation: "Ναι σε δοκιμή 250k μόνο για TERMINAL, με rollback. Εναλλακτική: κρατάμε 400k.", checked: ["Space Memory: no rule on compaction"] };
+    expect(await tools.execute("space_ask_operator", { ...base, prediction: { answer: "Όχι, κρατάμε 400k", confidence: 55 } }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "The prediction contradicts the recommendation" });
+    expect(await tools.execute("space_ask_operator", { ...base, options: [], prediction: { answer: "no", confidence: 55 } }, ctx)).toMatchObject({ refused: true });
+    expect(ask).not.toHaveBeenCalled();
+    expect(await tools.execute("space_ask_operator", { ...base, prediction: { answer: "Ναι, 250k για TERMINAL με rollback", confidence: 55 } }, ctx)).toMatchObject({ ok: true });
+    // A recommendation with no yes or no of its own refuses nothing.
+    expect(await tools.execute("space_ask_operator", { ...base, recommendation: "Η δοκιμή 250k.", prediction: { answer: "Όχι, κρατάμε 400k", confidence: 55 } }, ctx)).toMatchObject({ ok: true });
+  });
+
   it("goal 7365014c step 2 (6/11): stores a predicted written answer when there are no options, and holds a send with no action while maySend is on", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new", status: "OPEN", title: input.title }));
     let covers = true;
@@ -690,8 +754,30 @@ describe("Nous's gates", () => {
     const send = { category: "EXTERNAL", title: "Send the reply to Anna", body: "The reply.", recommendation: "Yes. Prediction: yes (90%)", checked: ["Gmail: Anna asked"], refs: { sendKind: "mail-reply" } };
     expect(await tools.execute("space_ask_operator", send, ctx)).toMatchObject({ ok: false, refused: true, display: "maySend covers this send" });
     expect(ask).not.toHaveBeenCalled();
+    // 3/12 REVIEW (ElevenLabs, HeyGen): a draft the operator asked to preview first is his card (operatorReadsFirst), never a send maySend runs.
+    for (const body of ["Preview only: the operator asked to see the draft before it is sent.", "Δείξε μου πρώτα το πρόχειρο, μην το στείλεις.", "Θέλω να το δω πρώτα.", "Πριν φύγει θα το διαβάσω."]) {
+      expect(await tools.execute("space_ask_operator", { ...send, body }, ctx)).toMatchObject({ ok: true });
+      expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ sendKind: "mail-reply", operatorReadsFirst: true }) }), expect.anything());
+    }
+    expect(await tools.execute("space_ask_operator", { ...send, refs: { sendKind: "mail-reply", operatorReadsFirst: true } }, ctx)).toMatchObject({ ok: true });
+    ask.mockClear();
+    // The preview asked for in the dialogue (ElevenLabs 2/12 17:20Z) holds the later ask that does not say it; an unreadable dialogue holds too.
+    const said = { message: { id: "nous_msg:preview", content: "Να δω το κείμενο της Anna πριν σταλεί", createdAt: "2026-12-02T17:20:00.000Z" }, replies: [] };
+    const toAnna = { ...send, refs: { sendKind: "mail-reply", recipients: ["anna@gmail.com"] } };
+    for (const load of [async () => ({ requests: [said], orders: [], approved: [] }), async () => { throw new Error("down"); }]) {
+      const held = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], coversApproval: async () => true,
+        previewHold: (_owner: string, input: Parameters<typeof previewHold>[1]) => previewHold(load as never, input) } as unknown as NousToolDeps);
+      expect(await held.execute("space_ask_operator", toAnna, ctx)).toMatchObject({ ok: true });
+      expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.objectContaining({ operatorReadsFirst: true }) }), expect.anything());
+    }
+    const free = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], coversApproval: async () => true,
+      previewHold: (_owner: string, input: Parameters<typeof previewHold>[1]) => previewHold(async () => ({ requests: [said], orders: [], approved: [] }) as never, input) } as unknown as NousToolDeps);
+    expect(await free.execute("space_ask_operator", { ...toAnna, title: "Send the reply to Hetzner", refs: { sendKind: "mail-reply", recipients: ["billing@hetzner.com"] } }, ctx))
+      .toMatchObject({ ok: false, display: "maySend covers this send" });
+    ask.mockClear();
     covers = false;
     expect(await tools.execute("space_ask_operator", send, ctx)).toMatchObject({ ok: true });
+    expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ refs: expect.not.objectContaining({ operatorReadsFirst: true }) }), expect.anything());
   });
 
   it("leaves a thread to the Mail Copilot's open review card for its first hour (R12-2)", async () => {
@@ -968,7 +1054,19 @@ describe("Nous's gates", () => {
     // Daily Nous errors 22/11 09:32Z: required in the schema the model reads, and a call without it is held (refused), never a failed call.
     expect(direction).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Invalid arguments: checked: Ask last (operator goal ee5a573e") });
     expect(direction.result).toContain('Example: "checked": ["Space Memory: no entry on X"');
-    expect(nousToolDefinitions({ copilots: true }).find((tool) => tool.name === "space_ask_operator")?.inputSchema.required).toContain("checked");
+    const askRequired = nousToolDefinitions({ copilots: true }).find((tool) => tool.name === "space_ask_operator")?.inputSchema.required;
+    expect(askRequired).toContain("checked");
+    // 6/12: 18 asks refused "Asked without a prediction"; the model reads it as required while a recommendation's own Prediction line still passes (base above).
+    expect(askRequired).toContain("prediction");
+    // 6/12 step log: a fraction (0.9) or a decimal (72.6) was refused "expected int".
+    expect(schemas.space_ask_operator.safeParse({ ...base, category: "DIRECTION", checked: ["Space Memory: none"], prediction: { answer: "yes", confidence: 0.95 } }).data?.prediction).toEqual({ answer: "yes", confidence: 95 });
+    expect(schemas.space_ask_operator.safeParse({ ...base, category: "DIRECTION", checked: ["Space Memory: none"], prediction: { answer: "yes", confidence: 72.6 } }).data?.prediction).toEqual({ answer: "yes", confidence: 73 });
+    // 6/12 04:45-08:19Z: a COPILOT action without type (×5) or with kind in its place (×1) was refused "invalid action.type".
+    const copilotAction = { copilot: "MAIL", item: "REVIEW", itemId: "mailrev:1", paneId: null, decision: "reject" };
+    const askArgs = (action: Record<string, unknown>) => schemas.space_ask_operator.safeParse({ ...base, category: "EXTERNAL", checked: ["mail: sent 3/12"], action });
+    expect(askArgs(copilotAction).data?.action).toMatchObject({ type: "COPILOT", itemId: "mailrev:1" });
+    expect(askArgs({ ...copilotAction, kind: "COPILOT" }).data?.action).toEqual({ ...copilotAction, type: "COPILOT" });
+    expect(askArgs({ roomId: "room:1", paneId: "pane:1", text: "y", mode: "PROMPT" }).success).toBe(false);
     const actionless = await tools.execute("space_ask_operator", { ...base, category: "EXTERNAL" }, ctx);
     expect(actionless.ok).toBe(false);
     expect(ask).not.toHaveBeenCalled();
@@ -1150,23 +1248,20 @@ describe("Nous's gates", () => {
 
     it.each([
       "Test Browser + Teleport on your real box, from your phone",
-      "Τεστ Browser + Teleport στο πραγματικό σου box, από το κινητό",
-      "Does Teleport respond to touch on your mobile?"
-    ])("does not answer a handset verification request with a stored phone number: %s", async (text) => {
+      "Τεστ Browser + Teleport στο πραγματικό σου box, από το κινητό"
+    ])("operator 4/12, 5/12: tests are SpaceApp's and Nous's alone, never the operator's card: %s", async (text) => {
       const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
-      expect(await card("Max", { text, question: text })).toMatchObject({ ok: true });
-      expect(notify).toHaveBeenCalledOnce();
+      expect(await card("Max", { text, question: text })).toMatchObject({ refused: true, display: "Nous answers this itself", result: expect.stringContaining("lab public-host") });
+      // Not even the operator's order makes a test their card (operator 5/12).
+      expect(await card("Max", { text, question: text }, ["operator order nous_msg:test0001"])).toMatchObject({ refused: true, result: expect.stringContaining("SpaceApp's and Nous's alone") });
+      expect(notify).not.toHaveBeenCalled();
     });
 
-    it("plan wqXAmJh1htYM (30/11): a test on the operator's phone is never answered by a memory note sharing its words", async () => {
-      const memory = [entry("space_memory:tele0001", "Teleport test: the box Nous opens a page in a pane", "Go now opens the page full screen; ask the box Nous to open it.")];
-      const { card, notify } = setup({ cardMemory: async () => memory });
-      const asked = "Will you run the Teleport test (ask the box Nous to open a page in a pane, tap «Go now», check it opens full screen)?";
-      expect(await card("Max", { text: "Teleport test", question: asked })).toMatchObject({ refused: true, display: "Space already holds this" });
-      for (const where of ["on your phone", "in the Nous Cloud app (https://oll4.com/cloud)"]) {
-        expect(await card("Max", { text: `Teleport test ${where}`, question: asked.replace("Teleport test", `Teleport test ${where}`) })).toMatchObject({ ok: true });
-      }
-      expect(notify).toHaveBeenCalledTimes(2);
+    it("does not answer a handset question with a stored phone number: Does Teleport respond to touch on your mobile?", async () => {
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      const text = "Does Teleport respond to touch on your mobile?";
+      expect(await card("Max", { text, question: text })).toMatchObject({ ok: true });
+      expect(notify).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -1309,7 +1404,7 @@ describe("Nous's gates", () => {
     it("1/12 c596bec3: checks the executable deletion hidden behind an affirmative option before asking", async () => {
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:lab", status: "OPEN", title: input.title }));
       const operatorRules = async () => [{ id: "space_memory:1734fb8c", title: "Operator: keep files", body: "Δεν σβήνεται τίποτα." }];
-      const deps = { ask, operatorRules, listPanes: async () => [{ ...dana, terminalRuntimeId: "cli:codex" }] } as unknown as Partial<NousToolDeps>;
+      const deps = { ask, operatorRules, inspectPane: async () => ({ state: "WAITING_INPUT", sessionId: "cli_session:dana" }), listPanes: async () => [{ ...dana, terminalRuntimeId: "cli:codex" }] } as unknown as Partial<NousToolDeps>;
       const yes = "Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)";
       const no = "Όχι, άφησέ το μερικό";
       const action = { type: "PANE_TEXT", mode: "ANSWER", roomId: dana.roomId, paneId: dana.id,
@@ -1322,7 +1417,7 @@ describe("Nous's gates", () => {
       expect((await tools.execute("space_ask_operator", input, ctx)).ok).toBe(true);
       expect(ask).toHaveBeenCalledOnce();
       for (const change of [
-        { prediction: { answer: no, confidence: 55 } },
+        { recommendation: "No: leave it partial.", prediction: { answer: no, confidence: 55 } },
         { action: { ...action, text: "Run the tests, shut down the VM; do not destroy it. Keep all disks." } },
         { action: { ...action, text: "Report only. The alternative is described in the card body." } },
         { action: { ...action, text: "Send the email, then delete any temporary secret right after." } },
@@ -1427,7 +1522,12 @@ describe("Nous's gates", () => {
       const on = setup({ coversApproval: async () => true });
       expect(await on.card("Max", draft)).toMatchObject({ ok: false, refused: true, display: "maySend covers this send",
         result: expect.stringContaining("maySend is ON: use space_ask_operator with sendKind, refs.files and recipients; the allowance approves it") });
+      // Operator nous_msg:9e8947ef (4/12): the decision it sends Nous to is told the card's files, given or named.
+      expect(await on.card("Max", { ...draft, text: `${draft.text} (artifact:cvChangelog1)`, files: ["artifact:cvV9pdf0001"] })).toMatchObject({ refused: true,
+        result: expect.stringContaining('refs.files ["artifact:cvV9pdf0001","artifact:cvChangelog1"] (this card\'s files) and recipients') });
       expect(await on.card("Max", { text: "Στείλε το πρόχειρο στον recruiter" })).toMatchObject({ refused: true, display: "maySend covers this send" });
+      // 3/12 REVIEW: a draft the operator wants to preview first is not pushed to the maySend path.
+      expect(await on.card("Max", { text: "Send the HeyGen draft, but show me the preview first" })).not.toMatchObject({ display: "maySend covers this send" });
       expect(await on.tools.execute("space_focus_pane", { room: "Alex", pane: "Dana", reason: "Approve the reply", target: "thread:me:18c9f2", checked: ["Dana: reply written"] }, ctx))
         .toMatchObject({ refused: true, display: "maySend covers this send" });
       // Real hands work beside a draft stays the operator's; so does a send with no draft or thread named.

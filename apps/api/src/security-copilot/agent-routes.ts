@@ -4,8 +4,9 @@ import { z } from "zod";
 import {
   securityActionBeginSchema, securityActionFinishSchema, securityActionIdSchema, securityEventIdSchema, securityFindingIdSchema, securityFindingUpdateSchema,
   securityHostAliasSchema, securityHostIdSchema, securityHostReachSchema, securityHostStatusSchema, securityImageScanSchema, securityInventorySchema, securityMemoryCreateSchema,
-  securityMemoryIdSchema, securityMemoryKindSchema, securityMemoryUpdateSchema, securityOsFamilySchema, type Pane, type SecurityHost
+  securityMemoryIdSchema, securityMemoryKindSchema, securityMemoryUpdateSchema, securityOsFamilySchema, engineerFlagSchema, type Pane, type SecurityHost
 } from "@space/contracts";
+import { engineerFlagResult, flagIntake, type EngineerIntake } from "../engineer-copilot/intake.js";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import type { SecurityCopilotService } from "./service.js";
 
@@ -21,6 +22,8 @@ export interface SecurityCopilotAgentRouteDependencies {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   audit(request: FastifyRequest, action: string, targetId: string | null, metadata?: Record<string, unknown>): Promise<void>;
+  /** Engineer Copilot S8: a report flagged engineer submits its card as a project while a lead pane exists. */
+  engineer?: EngineerIntake;
 }
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -81,10 +84,10 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
   });
   handle("post", "findings/:id", async ({ owner, pane }, request) => {
     const findingId = id(request, securityFindingIdSchema);
-    const input = parseBody(securityFindingUpdateSchema, request.body ?? {});
+    const { engineer, ...input } = parseBody(securityFindingUpdateSchema.extend({ engineer: engineerFlagSchema.optional() }), request.body ?? {});
     const finding = await service.updateFinding(owner, findingId, input, "AGENT");
-    await deps.audit(request, "security_copilot.finding.update", findingId, { paneId: pane.id, status: input.status });
-    return { finding };
+    await deps.audit(request, "security_copilot.finding.update", findingId, { paneId: pane.id, status: input.status, engineer: Boolean(engineer) });
+    return { finding, ...(engineer ? { engineer: await engineerFlagResult(deps.engineer, owner, flagIntake("SECURITY", findingId, `security:${findingId}`, engineer)) } : {}) };
   });
   handle("post", "findings/:id/confirm", async ({ owner }, request) => ({ finding: await service.confirm(owner, id(request, securityFindingIdSchema),
     parseBody(z.object({ url: z.string().url().max(500) }).strict(), request.body ?? {}).url) }));

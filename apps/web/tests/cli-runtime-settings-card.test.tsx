@@ -47,7 +47,7 @@ function vpnConnection(overrides: Partial<CliVpnConnection> = {}): CliVpnConnect
 }
 
 function runtime(runtimeId: string, displayName: string): AgentRuntime {
-  const setupRequired = runtimeId === "cli:autohand" || runtimeId === "cli:deepseek";
+  const setupRequired = runtimeId === "cli:deepseek";
   return {
     id: runtimeId,
     providerId: runtimeId.replace(/^cli:/, ""),
@@ -544,20 +544,19 @@ describe("CliRuntimeSettingsCard", () => {
     render(<CliRuntimeSettingsCard canManage client={settingsClient} />);
     const card = await screen.findByLabelText("CLI runtime visibility settings");
     const runtimeList = card.querySelector(".cli-runtime-settings-list") as HTMLElement;
-    expect(within(runtimeList).getAllByRole("switch")).toHaveLength(34);
-    expect(card.querySelectorAll("img[data-terminal-runtime-brand]")).toHaveLength(17);
-    expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(17);
+    expect(within(runtimeList).getAllByRole("switch")).toHaveLength(32);
+    expect(card.querySelectorAll("img[data-terminal-runtime-brand]")).toHaveLength(16);
+    expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(16);
     expect(card.querySelectorAll(".cli-runtime-settings-badges")).toHaveLength(0);
     expect(card.querySelectorAll(".cli-runtime-settings-copy small")).toHaveLength(0);
     const restartButtons = within(card).getAllByRole("button", { name: /^Restart .* CLI$/ });
-    expect(restartButtons).toHaveLength(16);
+    expect(restartButtons).toHaveLength(15);
     expect(within(card).getByRole("button", { name: "Restart DeepSeek Harness" })).toBeTruthy();
     expect(within(card).getByRole("switch", { name: "Use VPN for DeepSeek Harness" })).toBeTruthy();
     expect(within(within(card).getByText("DeepSeek Harness").closest(".cli-runtime-settings-row") as HTMLElement).getByText("VPN")).toBeTruthy();
     expect(within(card).getByRole("switch", { name: "Enable DeepSeek Harness" })).toHaveProperty("checked", true);
     expect(restartButtons.every((button) => button.textContent?.trim() === "")).toBe(true);
     expect(restartButtons.every((button) => button.getAttribute("title") === button.getAttribute("aria-label"))).toBe(true);
-    expect(within(card).getByRole("switch", { name: "Enable Autohand Code CLI" })).toHaveProperty("checked", true);
     expect(within(card).queryByText("Hidden")).toBeNull();
     expect(within(card).queryByText("Master")).toBeNull();
     expect(within(card).queryByText("Controls Codex CLI, Chat, Room Agent, and Codex tools globally.")).toBeNull();
@@ -734,7 +733,7 @@ describe("CliRuntimeSettingsCard", () => {
 
     const routeSelect = await screen.findByRole("combobox", { name: "VPN route for enabled CLIs" });
     expect(within(routeSelect).getAllByRole("option")).toHaveLength(5);
-    expect(screen.getAllByRole("switch", { name: /Use VPN for/ })).toHaveLength(17);
+    expect(screen.getAllByRole("switch", { name: /Use VPN for/ })).toHaveLength(16);
 
     fireEvent.change(routeSelect, { target: { value: "greece" } });
     await waitFor(() => expect(updateCliGlobalEgress).toHaveBeenCalledWith("greece"));
@@ -880,7 +879,7 @@ describe("CliRuntimeSettingsCard", () => {
     expect(view.container.innerHTML).toBe("");
     view.rerender(<CliRuntimeSettingsCard canManage client={settingsClient} />);
     const card = await screen.findByLabelText("CLI runtime visibility settings");
-    await waitFor(() => expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(17));
+    await waitFor(() => expect(card.querySelectorAll(".cli-runtime-settings-row")).toHaveLength(16));
   });
 
   it("offers Try again instead of loading forever when the first load fails", async () => {

@@ -133,6 +133,11 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
     await deps.audit(request, "marketing_copilot.publish.done", post.id, { channel: post.channel, url: post.publishedUrl });
     return { post };
   });
+  handle("post", "publish/api", async ({ owner, pane }, request) => {
+    const post = await service.publishApi(owner, pane, parseBody(marketingPublishBeginSchema, request.body ?? {}).postId);
+    await deps.audit(request, "marketing_copilot.publish.api", post.id, { channel: post.channel, url: post.publishedUrl });
+    return { post };
+  });
   handle("post", "publish/failed", async ({ owner, pane }, request) => ({ post: await service.failPublish(owner, pane, parseBody(marketingPublishFailedSchema, request.body ?? {})) }));
   handle("post", "publish/defer", async ({ owner, pane }, request) => service.deferPublish(owner, pane, parseBody(marketingPublishDeferSchema, request.body ?? {})));
 

@@ -7,7 +7,8 @@ import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
  * the needs-you record that asks for them (delivery, a click in the Center, on the desktop or on Android); absent when the operator
  * asked here themselves ("Take me there", "Go to pane").
  */
-export interface NousFocusDetail { roomId: string; paneId: string; immediate: boolean; notification?: SpaceNotification }
+/** `float` (Teleport, operator 7/12): the pane's live page in the floating window over the current screen, no room switch. */
+export interface NousFocusDetail { roomId: string; paneId: string; immediate: boolean; notification?: SpaceNotification; float?: boolean }
 export const NOUS_FOCUS_EVENT = "space:nous-focus";
 /** Go and Back tell the Nous dock to leave its fullscreen while the operator is at the pane, and to come back after. */
 export const NOUS_FOCUS_PHASE_EVENT = "space:nous-focus-phase";

@@ -353,11 +353,13 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     // R11-5: a model the CLI's footer marks unavailable holds the task like a busy pane, and Nous hears it once per outage.
     if (observed && noteModelState(task.ownerUserId, pane, observed.text)) return waitOrSkip("the pane's model is unavailable (gateway or provider)");
     // An idle pane that still has not taken the task TASK_RETRY_MS after it fell due: one miss each TASK_RETRY_MS (each tick tries again), Nous hears the second with its cause.
-    const notTyped = async (reason: string, status: "SKIPPED" | "FAILED" = "SKIPPED") => {
+    const notTyped = async (reason: string, status: "SKIPPED" | "FAILED" = "SKIPPED", drop = false) => {
       const last = misses.get(occurrence);
       if (observed?.state === "IDLE" && now() - Date.parse(dueAt) >= TASK_RETRY_MS && (!last || now() - last.at >= TASK_RETRY_MS)) {
         if (misses.size > 1_000) misses.clear();
         misses.set(occurrence, { count: (last?.count ?? 0) + 1, at: now() });
+        // 4/12 Bruno/Nik, Hugo: a draft Space did not type outlived pane restarts, and each API restart told Nous again, so Nous restarted them in a loop (05:49, 06:31, 07:43).
+        if (last?.count === 1 && drop) return waitOrSkip(`${reason}; retried once ${TASK_RETRY_MS / 60_000} minutes later and dropped, so clear the draft and run the task again`, status, true);
         if (last?.count === 1) await deps.notice?.(task.ownerUserId, `task-waits:${task.id}`, `Scheduled task "${task.title}" (${task.id}, due ${dueAt}) is still untyped `
           + `${Math.round((now() - Date.parse(dueAt)) / 60_000)} minutes later on idle pane ${pane.paneName ?? pane.title}, retried each tick: ${reason}. Read the pane (space_read_pane); `
           + "clear a draft (space_clear_pane_draft) or restart the pane (space_restart_pane) so the task can type.").catch(() => undefined);
@@ -381,7 +383,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         return notTyped(`its composer held a text Space had typed (${held === prompt ? "this task" : "another prompt"}); Space ${pressed ? "pressed Enter on it" : "could not press Enter on it"}`);
       }
       return notTyped(observed?.state === "IDLE" ? "its prompt reads as holding a draft Space did not type (the operator's, or typed before an API restart)"
-        : "the CLI was busy or had a draft at its prompt");
+        : "the CLI was busy or had a draft at its prompt", "SKIPPED", true);
     }
     if (!cleared.has(occurrence) && Math.max(claudeClearHintTokens(observed.text ?? "") ?? 0,
       (await deps.contextTokens?.(pane).catch(() => null)) ?? 0) >= TASK_CLEAR_CONTEXT_TOKENS) {

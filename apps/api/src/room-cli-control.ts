@@ -40,9 +40,11 @@ export function createRoomCliControl(options: {
   loadNativeCliModels: ReturnType<typeof createNativeCliModelCatalog>;
   antigravityUsageProvider: () => Promise<AntigravityUsageAccountList>;
   recordClaudeNativeRef: ReturnType<typeof createClaudeNativeRefRecorder>;
+  /** The pane's newest Space Gateway answer when it is a pool 429 (agents-dashboard.ts `gatewayQuotaStop`). */
+  gatewayQuotaStop?: (paneId: string) => Promise<{ at: string; resetsAt: string | null } | null>;
 }) {
   const { store, reportWatchdog, cliTerminalManager, cliRuntimeRegistryCache, assertPaneCliRuntimeEnabled, readPaneCliModelSettings, readPaneOpenCodeModelSettings,
-    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef } = options;
+    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop } = options;
   async function roomCliSession(pane: Pane, expectedSessionId?: string) {
     await assertPaneCliRuntimeEnabled(pane);
     if (!isCliPane(pane) || pane.terminalRuntimeId === "cli:root") throw new SpaceConflictError("Room CLI controls require an AI terminal.");
@@ -231,7 +233,8 @@ export function createRoomCliControl(options: {
     if (session.runtimeId === "cli:qoder") base.modes = ["yolo", "auto mode", "don't ask", "default", "accept edits", "plan"];
     base.modelId = await inspectedNativeModelId(session, readPaneNativeModelSettings, cliTerminalManager) ?? base.modelId;
     base.nativeMode = roomTerminalMode(session.runtimeId, screen.text, base.modes);
-    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt);
+    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt)
+      || (!claudeNative && Boolean(gatewayQuotaStop) && cliUsageLimited("", { rateLimit: await gatewayQuotaStop!(pane.id).catch(() => null) }, session.startedAt));
     if (claudeNative) base.paceHold = claudeNative.paceHold ?? null;
     roomCliObservationCache.set(pane.id, { expires: Date.now() + 15_000, data: base });
     return freshness?.styled ? { ...base, ...styledRunsFor(base.text ?? "", screen.runs) } : base;
@@ -282,7 +285,9 @@ export function createRoomCliControl(options: {
             { assertCurrent: current, paneId: pane.id, signal: abort.signal, waitForComposer: "question" });
         } else {
           if (action.answer) await cliTerminalManager.sendInput(session.sessionId, action.answer, traceId, null, `${inputKey}:answer`, "question");
-          if (action.submit !== false) {
+          // 5/12 Felix/Finn: Claude Code picks a numbered row on its digit alone; the Enter after it answered the form's next, unapproved question.
+          const digitPicks = session.runtimeId === "cli:claude" && /^[1-9]$/.test(action.answer) && new RegExp(`^\\s*(?:[❯›>]\\s*)?${action.answer}\\.\\s`, "m").test(before.text);
+          if (action.submit !== false && !digitPicks) {
             await new Promise((resolve) => setTimeout(resolve, 200));
             await current();
             await cliTerminalManager.sendInput(session.sessionId, "\r", traceId, null, `${inputKey}:submit-answer`);

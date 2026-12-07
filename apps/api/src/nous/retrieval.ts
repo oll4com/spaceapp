@@ -254,6 +254,13 @@ export function fitPrompt(parts: readonly PromptPart[], budget = NOUS_PROMPT_BUD
     left.push(part);
     total -= size(part);
   }
+  // A large part leaving can free room for the smaller ones that left before it (stable 7/12: cut turns kept 130-138k of 150k).
+  for (const part of [...left].reverse().filter((entry) => entry.rank! >= 0)) {
+    const at = left.indexOf(part);
+    left.splice(at, 1);
+    if (total + size(part) + note().length <= budget) total += size(part);
+    else left.splice(at, 0, part);
+  }
   const kept = present.filter((part) => !left.includes(part));
   for (let over = total + note().length - max; over > 0;) {
     const largest = kept.reduce((big, part) => part.text.length > big.text.length ? part : big);

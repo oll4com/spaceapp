@@ -2,13 +2,59 @@ import { describe, expect, it } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { createRoomAgentMonitor, openOverlapNames } from "../src/room-agent-monitor.js";
-import { busyPaneReason, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
+import { ADDRESSED_TO_PANE, busyPaneReason, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
 const NEW = "Research the Q4 marketing budget and report.";
 
 describe("busy-pane guard", () => {
+  // Goal 5acd171d: 36 hand-offs of 5-6/12 spoke to the busy pane's own work in the second person and opened new panes (73.7M tokens); their openings, cut after the match.
+  it("reads a second-person note on the pane's own task, report or needs-decision as addressed to it, but not new work", () => {
+    const addressed = (text: string) => ADDRESSED_TO_PANE.test(text.normalize("NFD").replace(/\p{M}/gu, ""));
+    for (const text of ["For your current disk2 backup task",
+      "For your CURRENT task",
+      "Nous: split of your handed-over work",
+      "Kimi for Science (goal 6af25723, your task",
+      "Your task",
+      "Nous answers your needs-decision",
+      "Your bills task",
+      "Your olla store task",
+      "Answer to your needs-decision",
+      "Your needs-decision",
+      "New evidence for your alarm task",
+      "Your alarm task",
+      "Skroutz order check (your own task",
+      "Your own task",
+      "Answer to your decision on the NERO auto-invoicing task (your own task",
+      "Your Unblock question",
+      "Your GitHub/CodeTriage task",
+      "Your Apify/Stripe work",
+      "Note for your own directory task",
+      "Decision on your 10845 report",
+      "Goal 401b115b option A (your own task",
+      "Goal nous_goal:401b115bbcb24a84b231a02e (your own public-repo task",
+      "Goal 401b115b, your needs-decision",
+      "Update for your task",
+      "Decision nous_decision:a43df5fa (your task",
+      "An update to your goal nous_goal:6af25723c40b48d0958ad761 task", "Answer to your 01:28 needs-decision"]) expect(addressed(text), text).toBe(true);
+    for (const text of ["Goal 6af25723 (operator: find big free AI-token and hosting ",
+      "space-queue promote",
+      "New example.invalid store task from the operator's mail order nous_m",
+      "Fix repeated Nous tool failures after 2026-12-05 13:59Z only",
+      "Investigate MONITORING_ALERT UnboxexpertOfferAgentDown on of",
+      "Check whether any UnboxExpert campaign is APPROVED or SENDIN",
+      "Read-only audit for operator request nous_msg:1de46cebc8fc4e",
+      "Ανάλαβε την επανεκκίνηση ελέγχου για Vodafone (nous_msg:df7a",
+      "Ανάληψη του βήματος 3 του πλάνου clipboard:7ZnOYezmkbMi (το ",
+      "Ανάλαβε τις εξής μη-κωδικές εργασίες (goal 6af25723 / startu",
+      "Ανάλαβε δύο μη-κωδικούς ελέγχους υψηλής προτεραιότητας (ΚΑΜΙ",
+      "Code work (Opus, worktree from dev, submit to the dev merge ",
+      "Code work (Opus, worktree from dev, dev merge queue, tests r",
+      "Implement the following plan. Plan ID: clipboard:pYBMqb_11b-",
+      "Code work (Opus): your task is the launcher fix.", "Implement plan clipboard:abcDEF123456; your plan step 2 is next.", "New task, unrelated to your own task: draft the newsletter.",
+      "Ανάλαβε: your task is the Vodafone check.", "Research the Q4 marketing budget and report to your operator."]) expect(addressed(text), text).toBe(false);
+  });
   it("refuses a new task to a pane with an unfinished task, whatever makes it unfinished", () => {
     expect(busyPaneReason({ ...idle, running: true }, NEW)).toBe("its turn is running");
     for (const status of ["STARTED", "PROGRESS", "HEARTBEAT", "BLOCKED", "NEEDS_DECISION", "NEEDS_YOU", "WAITING", "QUESTION"]) {
@@ -20,6 +66,26 @@ describe("busy-pane guard", () => {
   it("lets a finished or fresh pane take new work", () => {
     expect(busyPaneReason(idle, NEW)).toBeNull();
     for (const status of ["DONE", "FAILED", "TURN_END", "TODO"]) expect(busyPaneReason({ ...idle, reports: [{ status, summary: "x" }] }, NEW)).toBeNull();
+    expect(busyPaneReason({ ...idle, running: true, reports: [{ status: "DONE", summary: "48fdd34408 deployed" }] }, "Commit 48fdd34408: revert it.")).toContain("its turn is running");
+  });
+
+  it("lets through a follow-up naming a commit or queue ticket the pane's own reports name, so no stray pane opens for it (7/12 Andy, Cody)", () => {
+    const andy: BusyPaneFacts = { ...idle, running: true, reports: [{ status: "WAITING", summary: "Goal 401b115b: groq cap spent; probing until reset, then dev queue submit of 48fdd34408" }] };
+    const cody: BusyPaneFacts = { ...idle, running: true, reports: [{ status: "TURN_END", summary: "The change is committed as 48fdd34408 but not submitted yet (q-20261206-215835-2c78)." }] };
+    const text = "Goal nous_goal:401b115 / commit 48fdd34408 is superseded by 3d19d6c272: do not submit it, stop the probe loop.";
+    expect(busyPaneReason(andy, text)).toBeNull();
+    expect(busyPaneReason(cody, text)).toBeNull();
+    expect(busyPaneReason(cody, "Ticket q-20261206-215835-2c78 conflicted: merge dev.")).toBeNull();
+    expect(busyPaneReason(andy, "Commit 48fdd34 stays local.")).toBeNull();
+    expect(busyPaneReason(andy, "Review commit 9abc1234def and report.")).toContain("its turn is running");
+    expect(busyPaneReason(andy, NEW)).toContain("its turn is running");
+  });
+
+  it("lets through a text naming a task id the pane's open report names (7/12 03:03Z Leo, stray Cody)", () => {
+    const leo: BusyPaneFacts = { ...idle, running: true, reports: [{ status: "BLOCKED", summary: "Fiverr weekly report (task:_tPzHwtkftrV, Mon 7/12) cannot run in this pane" }] };
+    expect(busyPaneReason(leo, "Nous: the Fiverr weekly report you reported blocked (task _tPzHwtkftrV, Mon 7/12) is NOT yours: drop it.")).toBeNull();
+    expect(busyPaneReason(leo, "Run task:_tPzHwtkftrVX now.")).toContain("its turn is running");
+    expect(busyPaneReason({ ...leo, reports: [{ status: "DONE", summary: "task:_tPzHwtkftrV done" }] }, "task _tPzHwtkftrV again")).toContain("its turn is running");
   });
 
   it("lets through a follow-up naming the pane's own plan or task, and a bare continue after a quota reset", () => {
@@ -34,15 +100,40 @@ describe("busy-pane guard", () => {
     expect(busyPaneReason(busy, `Continue with a new task:\n${NEW}`)).not.toBeNull();
   });
 
-  it("never queues a second after-turn prompt, not even for its own task", () => {
+  // Operator 5/12 (Kate refused plan clipboard:DoAIw4vesYt7 step 2, her own plan): its own plan or task queues after the queued prompt; other work is still held.
+  it("queues its own plan or task behind a queued prompt, and holds other work", () => {
     const queued = queuedAfterTurn([
       { status: "SCHEDULED", condition: "AFTER_TURN", command: { actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:jack0001"] } }] } },
       { status: "COMPLETED", condition: "AFTER_TURN", command: { actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:kate0001"] } }] } },
       { status: "SCHEDULED", condition: "AFTER_TURN", command: { actions: [{ kind: "configure", target: { paneIds: ["pane:kate0001"] } }] } },
     ]);
     expect([...queued]).toEqual([["pane:jack0001", 1]]);
-    expect(busyPaneReason({ ...idle, queued: 1, tasks: [{ id: "task:own00001" }] }, "Task task:own00001: next step.")).toBe("1 prompt already queued for after its turn");
+    expect(busyPaneReason({ ...idle, queued: 1, tasks: [{ id: "task:own00001" }] }, "Task task:own00001: next step.")).toBeNull();
+    expect(busyPaneReason({ ...idle, queued: 1, plans: [{ id: "clipboard:DoAIw4vesYt7", step: "2. Build (PENDING)" }] }, "Plan clipboard:DoAIw4vesYt7 step 2: go.")).toBeNull();
+    expect(busyPaneReason({ ...idle, queued: 1, tasks: [{ id: "task:own00001" }] }, NEW)).toBe("1 prompt already queued for after its turn");
     expect(queuedAfterTurn("not a list").size).toBe(0);
+  });
+
+  it("recognizes Alex/Cody's Greek same-task continuation only with its whole current identifier", () => {
+    const taskKey = "native:cli:codex:default:01a2417b-4123-7d90-b8ce-9a47a59dfffe";
+    const busy = { ...idle, running: true, taskKey };
+    expect(busyPaneReason(busy, "Συμπλήρωση του pending-request audit.")).toContain(taskKey);
+    const text = `Συνέχεια ΜΟΝΟ του τρέχοντος task ${taskKey}: πρόσθεσε τα ευρήματα του ίδιου pending-request audit.`;
+    expect(busyPaneReason(busy, text)).toBeNull();
+    expect(busyPaneReason(busy, text.normalize("NFD"))).toBeNull();
+    expect(busyPaneReason(busy, `Continue your current task ${taskKey}: add the audit findings.`)).toBeNull();
+    for (const refused of [
+      text.replace(taskKey, "native:cli:codex:default:another-task"),
+      text.replace(taskKey, taskKey + "-other"),
+      text.replace(taskKey, ""),
+      `Νέο άσχετο task: ${taskKey}. ${NEW}`,
+      `Συνέχεια νέου task ${taskKey}: ${NEW}`,
+      `Μην συνεχίσεις το τρέχον task ${taskKey}: ${NEW}`
+    ]) expect(busyPaneReason(busy, refused)).not.toBeNull();
+    // Operator 5/12: a follow-up naming its own task id queues behind the queued prompt; a bare "continue" does not.
+    expect(busyPaneReason({ ...busy, queued: 1 }, text)).toBeNull();
+    expect(busyPaneReason({ ...busy, queued: 1 }, "continue")).toContain("1 prompt already queued for after its turn");
+    expect(busyPaneReason({ ...busy, queued: 1 }, NEW)).toContain("1 prompt already queued for after its turn");
   });
 
   // REV1128-018: room:7cfQcniiVWiI held 93 schedules (147 KB); the room tool's 40,000-character answer did not parse, so none read as queued.

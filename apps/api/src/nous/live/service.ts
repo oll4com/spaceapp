@@ -75,6 +75,8 @@ export interface NousLiveDeps {
   relayProviders?(owner: string): Promise<Array<{ id: string; configured: boolean; missingReason?: string }>>;
   /** Opens the provider's session and a one-use relay ticket; throws when the provider cannot start (the next one is tried). */
   relay?(owner: string, plan: NousLiveRelayPlan): Promise<{ websocketUrl: string; expiresAt: string }>;
+  /** A Nous Cloud box: LiveKit through stable with the box's key (nous-cloud-live.ts), a row the owner may pick; never the unset default. */
+  cloudLive?: boolean;
   /** Result codes only (`<pool>_<status>`), never a provider's text. */
   audit(owner: string, sessionId: string, metadata: Record<string, unknown>): Promise<void>;
   warn(error: unknown, message: string): void;
@@ -271,19 +273,24 @@ export function createNousLive(deps: NousLiveDeps) {
       if (!connection?.configured) return [false, connection?.missingReason ?? "Not connected in Setup & connections."];
       return [true, id === "local" ? "Through Space's relay to the Local PC (it must be on)." : "Through Space's relay."];
     };
+    const cloud = deps.cloudLive === true;
+    const cloudState = (): [boolean, string] => deps.relay ? [true, "LiveKit through Nous Cloud, counted on this account's Live limit."]
+      : [false, "Space's voice relay is not set up on this SpaceApp."];
     const otherState = (id: string): [boolean, string] =>
       [false, [relays?.find((entry) => entry.id === id)?.missingReason, "Space has no signed Bedrock stream for the phone yet."].filter(Boolean).join(" ")];
     const providers: NousLiveVoiceProvider[] = [
       { id: NOUS_LIVE_DEVICE, label: "Device voice (free)", ready: true, state: "The phone's own speech recognition and voice.", free: true, models: [], voices: [], defaultModel: null, defaultVoice: null },
       ...getAllLiveAudioProviders()
-        .filter((provider) => provider.id === "google" || (!CASCADE_LIVE_PROVIDERS.has(provider.id) && provider.models.some((model) => model.capabilities.speechToSpeech)))
+        .filter((provider) => provider.id === "google" || (cloud && provider.id === "livekit")
+          || (!CASCADE_LIVE_PROVIDERS.has(provider.id) && provider.models.some((model) => model.capabilities.speechToSpeech)))
         .map((provider) => {
         const google = provider.id === "google";
         // GPT-Live is its own continuous protocol and the preview models OpenAI's beta one; the relay speaks the realtime GA protocol.
         const relayable = (id: string) => provider.id === "openai" ? id.startsWith("gpt-realtime") : !id.startsWith("openai/gpt-live-");
-        const models = provider.models.filter((model) => google ? isGoogleLiveModel(model.id) : model.capabilities.speechToSpeech && relayable(model.id))
+        const livekit = provider.id === "livekit";
+        const models = provider.models.filter((model) => google ? isGoogleLiveModel(model.id) : livekit || (model.capabilities.speechToSpeech && relayable(model.id)))
           .map((model) => ({ id: model.id, label: model.label }));
-        let [ready, state] = google ? googleState() : RELAYED.has(provider.id) ? relayState(provider.id) : otherState(provider.id);
+        let [ready, state] = google ? googleState() : livekit ? cloudState() : RELAYED.has(provider.id) ? relayState(provider.id) : otherState(provider.id);
         const balance = api?.find((row) => row.providerId === provider.id);
         if (!google && balance?.status === "EXHAUSTED") [ready, state] = [false, `No balance on the ${provider.displayName} API account.`];
         if (ready && failure?.provider === provider.id) state = `${state} Last session failed: ${failure.reason}`;
@@ -341,7 +348,8 @@ When a message starts "Nous answers:", say its gist in one or two spoken sentenc
         try {
           const started = provider.id === "google" ? await gemini(model, voice, system)
             : { setup: {}, ...await deps.relay!(caller.owner, { provider: provider.id as NousLiveRelayPlan["provider"], model, voice, language: spoken, instructions: system,
-              tools: provider.id === "local" ? [] : TOOLS.map(({ function: tool }) => tool) }) };
+              // shortcut: the Local PC and Nous Cloud's LiveKit voice run no tools (no ask_nous handoff); add them to nous-cloud-live.ts when box Live needs Nous.
+              tools: provider.id === "local" || provider.id === "livekit" ? [] : TOOLS.map(({ function: tool }) => tool) }) };
           const session = open(caller, { provider: provider.id, model });
           return { ...sessionView(session), provider: provider.id, model, voice, protocol: "gemini-live", ...started,
             ...(own ? {} : { fallback: { from: chosen.label, reason: reasons.join(" ") } }) };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NousProgram } from "@space/contracts";
 import type { GmailClient } from "../src/mail-copilot/gmail-client.js";
-import { counterparts, historyEvidence, programEvidence, resolveSender, type SenderEvidence } from "../src/mail-copilot/sender-resolution.js";
+import { catalogEvidence, counterparts, historyEvidence, programEvidence, resolveSender, type SenderEvidence } from "../src/mail-copilot/sender-resolution.js";
 
 const row = (address: string, kind: SenderEvidence["kind"], at: string): SenderEvidence => ({ address, kind, source: `${kind} source`, at });
 
@@ -53,5 +53,24 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(queries).toEqual(["{to:vendor.example cc:vendor.example bcc:vendor.example}",
       "{from:vendor.example} subject:(application OR applying OR verify OR confirm OR registration OR created OR activated)"]);
     expect(resolveSender(evidence).from).toBe("crew@spaceapp.dev");
+  });
+
+  // Operator 3/12 (nous_msg:b8dd0b77): the recorded history feeds the resolver; registry/sign-in rows are read live, mailboxes and free-mail sends never count.
+  it("takes our recorded history with a counterpart from sender-identities.json, matched by its domain or its own address", () => {
+    const catalog = { counterparts: [
+      { id: "joybuy", name: "Joybuy", domains: ["joybuy.com"], evidence: [
+        { kind: "CORRESP", address: "crew@spaceapp.dev", date: "2026-11-20", ref: "exim:1", subject: "Hello" },
+        { kind: "REG_MAIL", address: "Partners@UnboxExpert.com", date: "2026-11-14", ref: "thread:2", subject: "Application received" },
+        { kind: "REG_MAIL", address: "promo@spaceapp.dev", date: "2026-11-25", ref: "thread:4", subject: "Welcome! Your promo code is inside" },
+        { kind: "REGISTRY", address: "stale@spaceapp.dev", date: "2026-11-01" }, { kind: "SIGNIN_MAILBOX", address: "ntheo@spaceapp.dev" },
+        { kind: "FREE_SENT", address: "ntheogr@gmail.com", date: "2026-11-30" }] },
+      { id: "vc", name: "Solo VC", domains: [], counterpartAddresses: ["Ann@gmail.com"], inboundEvidence: { sample: [{ date: "2026-11-02", ref: "thread:3", to: "lab@example.invalid" }] } },
+      { id: "other", domains: ["notjoybuy.com"], evidence: [{ kind: "CORRESP", address: "x@example.invalid", date: "2026-12-01" }] }] };
+    const joybuy = catalogEvidence(catalog, counterparts(["jo@mail.joybuy.com"]));
+    expect(joybuy.map((row) => [row.address, row.kind])).toEqual([["crew@spaceapp.dev", "CORRESPONDENCE"], ["partners@unboxexpert.com", "APPLICATION"], ["promo@spaceapp.dev", "INBOUND"]]);
+    expect(resolveSender(joybuy)).toMatchObject({ from: "partners@unboxexpert.com", reason: expect.stringContaining("history Joybuy REG_MAIL thread:2") });
+    expect(resolveSender(catalogEvidence(catalog, counterparts(["ann@gmail.com"])))).toMatchObject({ from: "lab@example.invalid" });
+    expect(catalogEvidence(catalog, counterparts(["bob@gmail.com"]))).toEqual([]);
+    expect(catalogEvidence(null, ["joybuy.com"])).toEqual([]);
   });
 });

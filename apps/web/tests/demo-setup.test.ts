@@ -18,15 +18,15 @@ describe("DemoStore setup contract", () => {
     });
   });
 
-  it("simulates the 16-CLI catalog and durable partial check progress", async () => {
+  it("simulates the 15-CLI catalog and durable partial check progress", async () => {
     const store = new DemoStore();
 
     await expect(store.api.setupOverview()).resolves.toMatchObject({
       summary: {
-        total: 16,
+        total: 15,
         functional: 15,
         liveVerified: 4,
-        needsSetup: 1
+        needsSetup: 0
       }
     });
 
@@ -35,7 +35,7 @@ describe("DemoStore setup contract", () => {
     expect(partial.run).toMatchObject({
       status: "RUNNING",
       completedCount: 4,
-      totalCount: 16
+      totalCount: 15
     });
     expect(
       partial.events
@@ -52,22 +52,22 @@ describe("DemoStore setup contract", () => {
 
     await store.api.getSetupConnectionCheckReplay(started.id, partial.events.at(-1)?.sequence);
     const third = await store.api.getSetupConnectionCheckReplay(started.id);
-    expect(third.run).toMatchObject({ status: "RUNNING", completedCount: 12, totalCount: 16 });
+    expect(third.run).toMatchObject({ status: "RUNNING", completedCount: 12, totalCount: 15 });
     const completed = await store.api.getSetupConnectionCheckReplay(started.id);
     expect(completed.run).toMatchObject({
       status: "COMPLETED",
-      completedCount: 16,
-      totalCount: 16
+      completedCount: 15,
+      totalCount: 15
     });
-    expect(new Set(completed.run.connectionIds).size).toBe(16);
+    expect(new Set(completed.run.connectionIds).size).toBe(15);
     const replay = await store.api.getSetupConnectionCheckReplay(started.id, completed.events.at(-1)?.sequence);
     expect(replay.events).toEqual([]);
     expect(replay.run).toEqual(completed.run);
     expect(completed.overview.summary).toEqual({
-      total: 16,
+      total: 15,
       functional: 15,
       liveVerified: 4,
-      needsSetup: 1
+      needsSetup: 0
     });
   });
 });

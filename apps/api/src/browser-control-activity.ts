@@ -82,6 +82,9 @@ export function createBrowserControlActivity(now: () => number = () => Date.now(
   // The operator's last input to each pane browser, and its open live views (browser-reaper.ts: a watched browser is in use).
   const used = new Map<string, number>();
   const views = new Map<string, number>();
+  // The Nous app's live views (Teleport): open count, and when the last one closed.
+  const phones = new Map<string, number>();
+  const phoneSeen = new Map<string, number>();
   const useListeners = new Set<(paneId: string) => void>();
   let savedAt = 0;
   let saving = Promise.resolve();
@@ -117,17 +120,23 @@ export function createBrowserControlActivity(now: () => number = () => Date.now(
       return () => { useListeners.delete(listener); };
     },
     /** A live view of the pane browser opened; the returned function closes it. While one is open the browser is in use. */
-    view(paneId: string): () => void {
-      views.set(paneId, (views.get(paneId) ?? 0) + 1);
+    view(paneId: string, phone = false): () => void {
+      const count = (map: Map<string, number>, step: number) => { const left = (map.get(paneId) ?? 0) + step; if (left > 0) map.set(paneId, left); else map.delete(paneId); };
+      count(views, 1);
+      if (phone) count(phones, 1);
       used.set(paneId, now());
       let open = true;
       return () => {
         if (!open) return;
         open = false;
-        const left = (views.get(paneId) ?? 1) - 1;
-        if (left > 0) views.set(paneId, left); else views.delete(paneId);
+        count(views, -1);
+        if (phone) { count(phones, -1); phoneSeen.set(paneId, now()); if (phoneSeen.size > 1000) phoneSeen.delete(phoneSeen.keys().next().value!); }
         used.set(paneId, now());
       };
+    },
+    /** The Nous app's last live view of a pane browser (Teleport: its preview or full view); now while one is open, null when this process saw none. */
+    teleportedAt(paneId: string): number | null {
+      return phones.has(paneId) ? now() : phoneSeen.get(paneId) ?? null;
     },
     /** The operator's last use of a pane browser (now while a view is open); null when this process saw none. */
     usedAt(paneId: string): number | null {
@@ -142,6 +151,10 @@ export function createBrowserControlActivity(now: () => number = () => Date.now(
       lastPresence.delete(leaseId);
       lastPresence.set(leaseId, now());
       if (lastPresence.size > 1000) lastPresence.delete(lastPresence.keys().next().value!);
+    },
+    /** Whether the operator pressed or typed anything in this lease (this process saw it). */
+    hadInput(leaseId: string): boolean {
+      return lastInput.has(leaseId);
     },
     inputIdleMs(lease: Pick<BrowserControlLease, "leaseId" | "acquiredAt">): number {
       return Math.max(0, now() - inputAt(lease));
@@ -187,14 +200,15 @@ type LeaseStore = Pick<SpaceStore, "getActiveBrowserHandoffRequest" | "getBrowse
  * Before, such a handoff stayed ACCEPTED until its own 30-minute expiry and the agent kept waiting on it. A completed handoff
  * fences the page the operator worked in like a Vault fill (2026-10-19), so agents never read back what they typed.
  */
-export async function settleEndedOperatorLease(store: LeaseStore, sessionId: string): Promise<void> {
+export async function settleEndedOperatorLease(store: LeaseStore, sessionId: string, activity?: Pick<BrowserControlActivity, "hadInput">): Promise<void> {
   const handoff = await store.getActiveBrowserHandoffRequest(sessionId);
   if (handoff?.status !== "ACCEPTED" || !handoff.controlLeaseId) return;
   const lease = await store.getBrowserControlLease(handoff.controlLeaseId);
   if (lease?.status === "ACTIVE" && Date.parse(lease.expiresAt) > Date.now()) return;
   if (lease?.status === "ACTIVE") await store.updateBrowserControlLease(lease.leaseId, { status: "EXPIRED" });
   await fenceCompletedHandoff(store, handoff.paneId, handoff.requestedByType === "AGENT" ? handoff.requestedById : undefined);
-  await recordCompletedSiteHandoff(store, handoff);
+  // 7/12 nous_msg:9f664d80: a lease given back untouched (12 s, nothing pressed) is no sign-in.
+  if (activity?.hadInput(handoff.controlLeaseId)) await recordCompletedSiteHandoff(store, handoff);
   await store.updateBrowserHandoffRequest(handoff.handoffRequestId, { status: "COMPLETED" });
 }
 
@@ -226,7 +240,7 @@ export async function releaseBrowserControlLease(deps: {
   const handoff = await deps.store.getActiveBrowserHandoffRequest(released.sessionId);
   if (handoff?.status === "ACCEPTED" && handoff.controlLeaseId === released.leaseId) {
     const status = input.handoffStatus ?? "COMPLETED";
-    if (status === "COMPLETED") await recordCompletedSiteHandoff(deps.store, handoff);
+    if (status === "COMPLETED" && deps.activity.hadInput(released.leaseId)) await recordCompletedSiteHandoff(deps.store, handoff);
     await deps.store.updateBrowserHandoffRequest(handoff.handoffRequestId, { status });
   }
   deps.activity.forget(released.leaseId);
@@ -252,7 +266,7 @@ export async function sweepIdleOperatorLeases(deps: Parameters<typeof releaseBro
       }
       if (Date.parse(lease.expiresAt) <= Date.now()) {
         await deps.store.updateBrowserControlLease(leaseId, { status: "EXPIRED" });
-        await settleEndedOperatorLease(deps.store, lease.sessionId);
+        await settleEndedOperatorLease(deps.store, lease.sessionId, deps.activity);
         deps.activity.forget(leaseId);
         ended += 1;
         continue;

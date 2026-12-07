@@ -29,9 +29,11 @@ export function createPaneCliModel(options: {
   findCodexThreadRuntimeSettings: ReturnType<typeof createCodexThreadSettings>["findCodexThreadRuntimeSettings"];
   findCodexThreadId?: CodexThreadFinder;
   findCodexModelControlThreads?: typeof findCodexWriterThreads;
+  /** Where the last good native catalogs survive a restart (createNativeCliModelCatalog `keptPath`). */
+  nativeModelCatalogPath?: string;
 }) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings } = options;
-  const loadNativeCliModels = createNativeCliModelCatalog();
+  const loadNativeCliModels = createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
   /** `mark` names each step's finish for the status route's slow-step log (cliRouteSteps). */
   const readScreenNativeModelSettings = async (session: PaneCliSession, mark?: (step: string) => void, signal?: AbortSignal): Promise<PaneCliModelSettings> => {
     // Stale snapshot: an expired 10 s cache made every status read wait ~3.5 s for runtime discovery (stable 12/11, 37 reads/hour).

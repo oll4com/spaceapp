@@ -52,3 +52,7 @@ Files without an artifact row (2026-10-31, read only against the 29/10 backup): 
 Also `history`: `system_health_metric_buckets` and `system_analytics_resource_buckets` (tiered 2 hours / 48 hours / 31 days).
 
 Also 2026-11-02: `task_title_attempts` is disposable (a throttle counter, a day kept), `streaming_bot_activity` is history (newest 500 kept) and `app_device_sessions` is a single-use ledger: after a restore, revoke again under Settings > Devices every phone revoked after the backup. `task_runs` keeps its domain kind on purpose: a RUNNING run waits for its pane's report.
+
+2026-12-04: `owner_device_credentials` (Nous Cloud extra phone slots) is a single-use ledger: after a restore, revoke again from the Nous Cloud admin every phone slot revoked after the backup.
+
+2026-12-05: `user_api_tokens` (personal API tokens) is a single-use ledger: after a restore, revoke again under Settings > Account > API tokens every token revoked after the backup.

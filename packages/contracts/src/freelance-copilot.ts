@@ -465,6 +465,8 @@ export type FreelancePendingItem = z.infer<typeof freelancePendingItemSchema>;
 export const freelanceRunViewSchema = z.object({
   run: freelanceRunSchema.nullable(),
   status: z.enum(["IDLE", "RUNNING", "PAUSED", "STOPPED"]),
+  /** Why a RUNNING run has made no progress since the run kick waited 30 minutes (usage limit, no CLI, busy CLI, an open ask); null otherwise. */
+  waiting: z.string().nullable(),
   pending: z.array(freelancePendingItemSchema),
   /** Briefs and mails not yet taken plus follow-ups and approved messages that are due. */
   backlog: z.number().int().min(0)

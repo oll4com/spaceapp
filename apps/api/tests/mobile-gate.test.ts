@@ -93,6 +93,41 @@ describe("the mobile gate", () => {
     expect(GATE_CODES).not.toContain(code(await app.inject({ method: "POST", url: "/api/signature-requests/sigreq:x/sign", headers: phone(["read", "act"]), payload: {} })));
   });
 
+  it("admits parity photo and alarm writes only with act scope", async () => {
+    const writes = [
+      ["POST", "/api/nous/media"], ["POST", "/api/nous/media/attachment:missing/copy"], ["DELETE", "/api/nous/media/attachment:missing"],
+      ["POST", "/api/alarms"], ["PATCH", "/api/alarms/alarm:missing"], ["DELETE", "/api/alarms/alarm:missing"],
+    ] as const;
+    for (const [method, url] of writes) {
+      for (const scopes of [["read"], ["read", "act"]]) {
+        const response = await app.inject({ method, url, headers: phone(scopes), ...(method === "DELETE" ? {} : { payload: {} }) });
+        if (scopes.includes("act")) {
+          expect(GATE_CODES, `${method} ${url}`).not.toContain(code(response));
+          expect(response.statusCode).toBeLessThan(500);
+        } else expect(code(response), `${method} ${url}`).toBe("MOBILE_SCOPE_DENIED");
+      }
+    }
+  });
+
+  it("saves character and language without admitting unrelated settings or resetting saved preferences", async () => {
+    const patch = (url: string, payload: object, scopes = ["read", "act"]) => app.inject({ method: "PATCH", url, headers: phone(scopes), payload });
+    expect(code(await patch("/api/user-settings", { agentLanguage: "th" }, ["read"]))).toBe("MOBILE_SCOPE_DENIED");
+    const language = await patch("/api/user-settings", { uiLanguage: "el", agentLanguage: "th" });
+    expect(language.statusCode, language.body).toBe(200);
+    expect(language.json()).toMatchObject({ uiLanguage: "el", agentLanguage: "th" });
+    const next = await patch("/api/user-settings", { agentLanguage: "en" });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(next.json()).toMatchObject({ uiLanguage: "el", agentLanguage: "en" });
+    for (const payload of [{ agentLanguage: "th", nous: { enabled: true } }, { dateTime: { timeZone: "UTC" } }, { sensitiveDataMasked: false }]) {
+      expect(code(await patch("/api/user-settings", payload))).toBe("MOBILE_BODY");
+    }
+    expect((await patch("/api/user-settings", { agentLanguage: "invalid" })).statusCode).toBe(422);
+    const character = await patch("/api/nous/settings", { characterMode: "friendly" });
+    expect(character.statusCode, character.body).toBe(200);
+    expect(code(await patch("/api/nous/settings", { characterMode: "friendly", cloudMode: "simple" }))).toBe("MOBILE_BODY");
+    expect((await patch("/api/nous/settings", { characterMode: "invalid" })).statusCode).toBe(422);
+  });
+
   // Nik 15/11 (v2/mobile-act-contract.md): the phone's «Εισερχόμενα» is /api/inbox; read reads it, decide acts on it (v1 /api/nous/unified-inbox retires in step 7).
   it("lets a phone read the inbox with read and act on it only with decide", async () => {
     for (const url of ["/api/inbox", "/api/inbox/threads/thread:x"]) {

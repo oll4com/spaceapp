@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { scoreQuery, scoreHistoryQuery } from "./nous-score-query.js";
-import { nousModelLabel, planShownStatus, withoutNothingNew } from "@space/contracts";
+import { NOUS_TEXT_CHANGED_LINE, nousModelLabel, planShownStatus, withoutNothingNew } from "@space/contracts";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { NousRemoteMark } from "./NousRemoteMark.js";
 import { StepUpConfirm } from "../auth/StepUpConfirm.js";
@@ -43,6 +43,7 @@ import { NousCrypto } from "./NousCrypto.js";
 import { NousContacts } from "./NousContacts.js";
 import { NousMarketing } from "./NousMarketing.js";
 import { useNousHistory } from "./nous-history.js";
+import { keepSame } from "./keep-same.js";
 import { NousQuotas } from "./NousQuotas.js";
 import { NousLoad } from "./NousLoad.js";
 import { NousScore } from "./NousScore.js";
@@ -228,9 +229,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const latestHistory = history.latest;
   const refresh = useCallback(async () => {
     const [next, list, open] = await Promise.all([api.nous(), latestHistory(), api.nousDecisions()]);
-    setState(next.state);
-    setWaiting(list.waiting ?? []);
-    setDecisions(open.decisions);
+    setState(keepSame<NousState | null>(next.state));
+    setWaiting(keepSame(list.waiting ?? []));
+    setDecisions(keepSame(open.decisions));
   }, [latestHistory]);
 
   const thinking = state?.status === "THINKING" || sending;
@@ -360,7 +361,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     band.style.height = `${Math.min(1, bottom / list.scrollHeight) * list.clientHeight}px`;
   }, [markRead]);
   const scheduleRead = useCallback(() => { if (!readFrameRef.current) readFrameRef.current = window.requestAnimationFrame(measureRead); }, [measureRead]);
-  useEffect(() => scheduleRead());
+  // Not after every render: each read forces a whole-page layout (~51 ms with 200+ panes, vm208 4/12); scroll and row sizes reschedule it themselves.
+  useEffect(() => scheduleRead(), [scheduleRead, readUpTo, count, tab, fullscreen, isActive]);
   useEffect(() => () => window.cancelAnimationFrame(readFrameRef.current), []);
   const toLatest = useCallback(() => { const list = listRef.current; readSweptRef.current.at = null; if (list) list.scrollTop = list.scrollHeight; }, []);
   useEffect(() => { stickRef.current = true; toLatest(); }, [tab, fullscreen, isActive, toLatest]);
@@ -1122,13 +1124,15 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
         {remote ? <small className="nous-muted">{t("From {label}", { label: remote })}</small> : null}
       </header>
       {own ? <ChatMarkdown content={decisionMarkdown(agents, own)} /> : null}
+      {open && !remote && decision.action?.type === "COPILOT" ? <NousDecisionDraft id={decision.id} /> : null}
       <NeedsYouFiles refs={decision.refs.files} />
       {checked ? <details className="nous-needs-checked" open={checkedOpen.has(decision.id)} onToggle={(event) => checkedOpen.setOpen(decision.id, event.currentTarget.open)}>
         <summary>{t("What Nous checked")}</summary><ChatMarkdown content={needsYouMarkdown(checked)} /></details> : null}
       {plan}
       {decision.recommendation ? <p className="nous-recommendation"><strong>{t("Nous recommends:")}</strong> {decision.recommendation}</p> : null}
       {decision.action ? <p className="nous-muted">{t(decision.runsWhen ? "Then Space runs" : "On approval Space runs")}: {describeAction(language, decision.action)}</p> : null}
-      {decision.runsWhen ? <p className="nous-muted" role="status">{t("Runs by itself when this clears: {what}", { what: decision.runsWhen })}</p> : open ? (
+      {decision.runsWhen ? <p className="nous-muted" role="status">{t("Runs by itself when this clears: {what}", { what: decision.runsWhen })}</p>
+        : open && decision.outcome?.startsWith(NOUS_TEXT_CHANGED_LINE) ? <p className="nous-muted" role="status">{decision.outcome}</p> : open ? (
         <>
           {/* Operator request 2026-10-21: the whole decision and every text it sends, read before Approve. */}
           {remote ? null : <DockButton className="nous-decision-everything" onClick={() => setEverything(true)}>{t("Show everything")}</DockButton>}
@@ -1146,6 +1150,25 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
 }
 
 type NousDecisionFile = Awaited<ReturnType<typeof api.nousDecisionFiles>>["files"][number];
+
+/** Operator 7/12 (two Mail Copilot reviews: the draft sat in a server file): what a copilot decision sends, read on the card itself. */
+function NousDecisionDraft({ id }: { id: string }) {
+  const language = useUiLanguage();
+  const t = (text: string) => uiText(language, text);
+  const [files, setFiles] = useState<NousDecisionFile[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.nousDecisionFiles(id).then((result) => { if (!cancelled) setFiles(result.files); }).catch(() => { if (!cancelled) setFiles([]); });
+    return () => { cancelled = true; };
+  }, [id]);
+  const shown = files?.filter((file) => file.text) ?? [];
+  return shown.length ? (
+    <section className="nous-decision-draft" aria-label={t("What it sends")}>
+      <h4>{t("What it sends")}</h4>
+      {shown.map((file) => <pre key={file.ref}>{file.text}</pre>)}
+    </section>
+  ) : null;
+}
 
 /** "Show everything" (operator request 2026-10-21): the whole body, the whole action, every file it sends, and the answers at the end. */
 function NousDecisionEverything({ decision, answers, onClose }: { decision: NousDecision; answers: ReactNode; onClose(): void }) {

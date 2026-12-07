@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import type { DeployQueueReport } from "@space/contracts";
+import type { DeployQueueReport, DeployQueueTicket } from "@space/contracts";
 import { readDeployQueue } from "../deploy-queue.js";
 import { execFile } from "../safe-child-process.js";
 
@@ -17,11 +17,16 @@ export const FAILED_TICKET_GRACE_MS = 60 * 60_000;
 const RULES = "Work in your own worktree from dev, with a test where behaviour changes; submit to the dev merge queue and report the ticket with space-progress done. "
   + "Never touch Warm, terminal resize or other operator-protected code (AGENTS.md); nothing to fix → report that in one line with space-progress done.";
 
+/** Tickets in one of these statuses for at least graceMs whose branch was never sent again (the sweep here, the Engineer Copilot's intake). */
+export function abandonedTickets(queue: Pick<DeployQueueReport, "active" | "recent">, statuses: readonly DeployQueueTicket["status"][], now: number, graceMs: number): DeployQueueTicket[] {
+  const tickets = [...queue.active, ...queue.recent];
+  return queue.recent.filter((ticket) => statuses.includes(ticket.status) && now - Date.parse(ticket.statusSince ?? ticket.updatedAt) >= graceMs
+    && !tickets.some((other) => other.branch === ticket.branch && other.submittedAt > ticket.submittedAt));
+}
+
 /** The sweep pieces the queue and the issues call for now; texts start "Hygiene sweep of " (utilization.ts sweepHandout). */
 export function sweepSignals(queue: Pick<DeployQueueReport, "active" | "recent">, issues: Array<{ number: number; title: string }>, now: number): SweepSignal[] {
-  const tickets = [...queue.active, ...queue.recent];
-  const failed = queue.recent.filter((ticket) => ticket.status === "FAILED" && now - Date.parse(ticket.statusSince ?? ticket.updatedAt) >= FAILED_TICKET_GRACE_MS
-    && !tickets.some((other) => other.branch === ticket.branch && other.submittedAt > ticket.submittedAt));
+  const failed = abandonedTickets(queue, ["FAILED"], now, FAILED_TICKET_GRACE_MS);
   return [...failed.map((ticket) => ({ key: `sweep:failed:${ticket.id}`, text: `Hygiene sweep of failed merge-queue ticket ${ticket.id} (this pane is Space's own sweep pane: it takes only sweeps). `
       + `Branch ${ticket.branch} («${ticket.summary}») FAILED and was never sent again: ${ticket.note ?? "no note"}. Read why (space-queue status ${ticket.id}). `
       + "If a test or check fails or flakes on dev itself, fix that; if the change itself is wrong, fix it only when it is small and its intent is clear, else report what is wrong. " + RULES })),

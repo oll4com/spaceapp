@@ -1,5 +1,5 @@
 import {
-  heldForNous, INBOX_NOT_RELEVANT, inboxBadge, MARKETING_CHANNEL_LABELS, inboxThreadState, needsYou, needsYouAsk, needsYouBrowserPage, needsYouPlace, NOTIFICATION_SOURCE_LABELS, nousDecisionKind, nousDecisionRunsWhen,
+  heldForNous, INBOX_NOT_RELEVANT, inboxBadge, MARKETING_CHANNEL_LABELS, inboxThreadState, needsYou, needsYouAsk, needsYouBrowserPage, needsYouFiles, needsYouPlace, NOTIFICATION_SOURCE_LABELS, nousDecisionKind, nousDecisionRunsWhen,
   OPERATOR_UPDATE_KIND, operatorUpdatePayloadSchema, type InboxAsk, type InboxEvent, type InboxOrigin, type InboxThread, type InboxThreadRefs, type NotificationListQuery,
   type MarketingChannel, type NousDecision, type NousDecisionStatus, type NousOperatorRequest, type SpaceNotification
 } from "@space/contracts";
@@ -91,7 +91,13 @@ const isRequestThread = (thread: InboxThread) => thread.key.startsWith("nous_msg
 const firstLine = (text: string) => (text.split("\n").find((line) => line.trim()) ?? text).trim().slice(0, 200) || "(empty)";
 
 /** What a Thread must append for one source record: its opener when it (re)opens, its closer when it settles, nothing when unchanged. */
-export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, "opener" | "open" | "closer">, now: string): Draft[] {
+// A JSON shape that ignores key order (jsonb reorders keys), so a rebuild re-asks only what really changed.
+const canon = (value: unknown): unknown => Array.isArray(value) ? value.map(canon) : value && typeof value === "object"
+  ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canon(entry)])) : value;
+const shape = (draft: Pick<Draft, "title" | "body" | "priority" | "ask">) => JSON.stringify(canon([draft.title, draft.body, draft.priority, draft.ask ?? null]));
+
+/** `rebuild`: an open ask built differently by today's code (`needs-you-rebuild`) is asked again, at its own time. */
+export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, "opener" | "open" | "closer">, now: string, rebuild = false): Draft[] {
   const lastOpen = rows.findLastIndex((row) => row.type === mirror.opener.type);
   const lastSettle = rows.findLastIndex((row) => row.type === "ANSWER" || row.type === "CLOSED");
   const isOpen = lastOpen >= 0 && lastSettle < lastOpen;
@@ -99,7 +105,11 @@ export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, 
     if (lastOpen < 0) return [mirror.opener];
     if (!isOpen) return [{ ...mirror.opener, at: now }];
     // Asked again when it turns to or from the operator (a hold ends, its pane closes): the newest ask of a ref is the one that counts.
-    return mirror.opener.ask && rows[lastOpen]!.ask?.forOperator !== mirror.opener.ask.forOperator ? [{ ...mirror.opener, at: now }] : [];
+    // Operator nous_msg:9e8947ef (4/12): files added to an open card reach the Nous app, which reads the newest ask.
+    if (rebuild && shape(rows[lastOpen]!) !== shape(mirror.opener)) return [{ ...mirror.opener, at: rows[lastOpen]!.at }];
+    const was = rows[lastOpen]!.ask;
+    return mirror.opener.ask && (was?.forOperator !== mirror.opener.ask.forOperator || String(was?.files ?? []) !== String(mirror.opener.ask.files ?? []))
+      ? [{ ...mirror.opener, at: now }] : [];
   }
   if (lastOpen < 0) return [mirror.opener, mirror.closer];
   // 23/11 (operator: a stuck "Waiting for you" card): a card that lost its pane mirrors as an ALERT once settled, yet its ASK stays open; any opener counts.
@@ -143,7 +153,9 @@ export function createInboxService(deps: InboxServiceDeps) {
         || (record.paneId ? await paneOpen(record.paneId) : false));
       const ask: InboxAsk = defined({ open: waits(record), forOperator,
         kind: place === "PANE" ? "HANDS" as const : place === "OFF_SPACE" ? "OFF_SPACE" as const : /REVIEW|APPROVAL|PROPOSED/.test(record.kind) ? "APPROVAL" as const : "QUESTION" as const,
-        options: asked.options ?? [], recommended: asked.recommended, answerKind: asked.answerKind, fields: asked.fields,
+        options: asked.options ?? [], recommended: asked.recommended, answerKind: asked.answerKind, fields: asked.fields, deadline: asked.deadline,
+        // Operator nous_msg:9e8947ef (4/12 14:17 BKK, the CV v9 card): the files the card carries, so the Nous app opens what he approves.
+        files: needsYouFiles(record).length ? needsYouFiles(record).map((file) => file.artifactId) : undefined,
         // Operator 20/11 (Nous app, AWS WAF card from CLI Work/Nik): the browser pane holding the card's page (rule of 2/11), never the asking CLI.
         goToPane: place !== "PANE" ? undefined : needsYouBrowserPage(record)
           ?? (record.roomId && record.paneId ? defined({ roomId: record.roomId, paneId: record.paneId, target: record.link.target }) : undefined) });
@@ -254,7 +266,7 @@ export function createInboxService(deps: InboxServiceDeps) {
   }
 
   /** Appends what changed for each record (keys `<ref>:<TYPE>:<n>`, recorded once), then refreshes the Threads that moved. */
-  async function apply(owner: string, mirrors: readonly Mirror[], history = false): Promise<number> {
+  async function apply(owner: string, mirrors: readonly Mirror[], history = false, rebuild = false): Promise<number> {
     if (!mirrors.length) return 0;
     const rows = await repository.eventsOfRefs(owner, mirrors.map((mirror) => mirror.ref));
     const byRef = new Map<string, InboxEventRow[]>();
@@ -266,7 +278,7 @@ export function createInboxService(deps: InboxServiceDeps) {
     let appended = 0;
     for (const mirror of mirrors) {
       const own = byRef.get(mirror.ref) ?? [];
-      let drafts = mirrorChanges(own, mirror, now);
+      let drafts = mirrorChanges(own, mirror, now, rebuild);
       let threadId = own.at(-1)?.threadId;
       const from = mirror.open && mirror.opener.ask && threadId ? await repository.thread(owner, threadId) : null;
       if (from && isRequestThread(from)) {
@@ -490,6 +502,22 @@ export function createInboxService(deps: InboxServiceDeps) {
         if (thread.now && (thread.now === thread.title || retitled)) await refresh(owner, thread.id, [], true);
       }
       return { appended };
+    },
+    /**
+     * Operator 7/12 («να μπορούμε μετά από αλλαγές να τρέξουμε την αναδημιουργία»): every open Needs you card rebuilt with today's code. An open
+     * ask whose words, answers or priority changed is asked again at its own time; every open Thread's title line and priority are recomputed.
+     */
+    async rebuild(owner: string): Promise<{ rebuilt: number; threads: number }> {
+      let rebuilt = 0;
+      await eachNotificationPage(owner, { status: "NEEDS_YOU" }, async (page) => {
+        const mirrors = await notificationMirrors(page.filter(needsYou));
+        rebuilt += await serial(owner, () => apply(owner, mirrors, false, true));
+      });
+      const decisions = await deps.decisions.list(owner, { statuses: ["OPEN"] });
+      rebuilt += await serial(owner, () => apply(owner, decisions.map(decisionMirror), false, true));
+      const threads = await repository.threads(owner, { open: true });
+      await serial(owner, async () => { for (const thread of threads) await refresh(owner, thread.id, [], false); });
+      return { rebuilt, threads: threads.length };
     },
     /**
      * Shadow check (§12 step 1): the asks the Threads hold for the operator against today's Needs you and open decisions, and the Threads'

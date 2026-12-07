@@ -179,7 +179,7 @@ export function mobileFrames(type: "req" | "res", header: Record<string, unknown
 
 // ---- What a phone may reach (design §6.2): the router's matched pattern, exactly. A route not listed is refused. ----
 
-export type MobileBodyRule = "settingsEnabledAndTabs" | "awayNoGrant" | "noAlways" | "linkInspect" | "linkExecute" | "startAsWas" | "paneContent" | "linkSchedule" | "linkScreenshot" | "planOnly" | "statusOnly";
+export type MobileBodyRule = "settingsEnabledAndTabs" | "languageOnly" | "awayNoGrant" | "noAlways" | "linkInspect" | "linkExecute" | "startAsWas" | "paneContent" | "linkSchedule" | "linkScreenshot" | "planOnly" | "statusOnly";
 export type MobileRouteRule = {
   scope: Exclude<MobileScope, "admin"> | LinkGrantScope;
   /** The route's own person check passes for a phone (review P0-1); everywhere else a phone is not the operator in person. */
@@ -231,8 +231,11 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/nous/capabilities": read,
   // The phone's "I learned something" card deletes a skill (plan clipboard:lIJvTm_bz0ck step Δ6).
   "DELETE /api/nous/skills/:name": act,
-  // Media and alarms as the box's Google-signed app session reads them (plan clipboard:lIJvTm_bz0ck step Β4); a paired phone only reads.
+  // App parity lets paired phones edit their owner's photos and alarms with act scope.
   "GET /api/nous/media": read, "GET /api/nous/media/:id": read, "GET /api/alarms": read,
+  "POST /api/nous/media": act, "POST /api/nous/media/:id/copy": act, "DELETE /api/nous/media/:id": act,
+  "POST /api/alarms": act, "PATCH /api/alarms/:id": act, "DELETE /api/alarms/:id": act,
+  "PATCH /api/user-settings": { scope: "act", body: "languageOnly" },
   // The Score view (plan clipboard:1NF6u6gcCwtj): the Nous app shows it as the dock does.
   "GET /api/nous/score": read, "GET /api/nous/score/history": read,
   // Token usage by process and provider, and the saved signatures and signature requests (operator 6/11, nous_msg:781819c5): the Nous app's views.
@@ -397,7 +400,9 @@ export function mobileBodyProblem(rule: MobileBodyRule, body: unknown, scopes: r
   // dockTabs only shows or hides the dock's tabs (operator nous_msg:5b21060a: the Nous app's Settings › Tabs); mediaPresets are the Media
   // tab's YouTube chips (nous_msg:e90fdeaf). The route's schema checks their values.
   // liveVoice is Nous Live's voice picker (nous_msg:7f739948).
-  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice and autonomy.";
+  if (rule === "settingsEnabledAndTabs") return Object.keys(object).every((key) => ["enabled", "dockTabs", "mediaPresets", "liveVoice", "autonomy", "characterMode"].includes(key)) ? null : "From a phone, Nous's settings take only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode.";
+  // Language parity must not open the rest of the account settings to a phone.
+  if (rule === "languageOnly") return Object.keys(object).every((key) => ["uiLanguage", "agentLanguage"].includes(key)) ? null : "From a phone, user settings take only uiLanguage and agentLanguage.";
   if (rule === "startAsWas") return Object.keys(object).length ? "From a phone a pane browser starts as it was; set its address by touch." : null;
   if (rule === "paneContent") return object.section === "CONTENT" && typeof object.paneId === "string" ? null : "From a phone Space Control reads one pane's screen (section CONTENT, a paneId).";
   if (rule === "awayNoGrant") return "grant" in object ? "A grant widens what Nous may do; set it on a computer." : null;

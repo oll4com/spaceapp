@@ -6,6 +6,7 @@ import { createStaleWhileRevalidateCache } from "../stale-while-revalidate.js";
 import { WORKTREES_ROOT, WorktreeError, WorktreeService } from "./worktree-service.js";
 import { assertRemovableWorktreePath, parseForceFlag } from "./worktree-removal-guard.js";
 import { reviewWorktree } from "./worktree-review.js";
+import { resolveInsideRoot } from "../project-paths.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 /**
@@ -13,8 +14,8 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
  * spawns several git processes, so one result per path is shared for this
  * long. Mutations through these routes clear the cache immediately.
  */
-// Badges poll every 7.5 s; each load runs 3 git (stable 2026-10-24: ~3,100 git an hour at 20 s). Remove reads `fresh=1`.
-export const WORKTREE_ITEM_CACHE_TTL_MS = 60_000;
+// Each load runs 3-4 git; 200+ panes' badges at 60 s were most of the API's remaining git (vm208 4/12). Remove reads `fresh=1`; mutations clear it.
+export const WORKTREE_ITEM_CACHE_TTL_MS = 300_000;
 const worktreeItemCacheMaxEntries = 256;
 
 export interface WorktreeRoutesOptions {
@@ -121,9 +122,12 @@ export function registerWorktreeRoutes(app: FastifyInstance, options: WorktreeRo
     rateLimitOptions,
     handler(async (request) => {
       const query = z.object({ path: z.string().min(1), fresh: z.literal("1").optional() }).parse(request.query);
+      // Without ADMIN/OPERATOR a badge reads only managed worktrees (real path inside the root), never any host folder.
+      const path = !authorizeDestructive || authorizeDestructive(request) ? query.path : await resolveInsideRoot(query.path, managedWorktreesRoot);
+      if (!path) throw new WorktreeError("NOT_FOUND", `Worktree not found for ${query.path}`, 404);
       const worktree = itemCacheTtlMs > 0
-        ? await itemCache.get(query.path, () => loadWorktreeItem(query.path), { force: query.fresh === "1" })
-        : await loadWorktreeItem(query.path);
+        ? await itemCache.get(path, () => loadWorktreeItem(path), { force: query.fresh === "1" })
+        : await loadWorktreeItem(path);
       return { data: worktree };
     })
   );

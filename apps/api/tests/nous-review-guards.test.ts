@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pane } from "@space/contracts";
 import { busyPaneGuard } from "../src/nous/busy-pane-guard.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
-import { nousObservation, nousProtectedNote } from "../src/nous/memory-authority.js";
+import { nousObservation, nousProtectedNote, operatorMemoryNoteKey } from "../src/nous/memory-authority.js";
 import { createNousFiles, NOUS_FILES_ROOT } from "../src/nous/files.js";
 
 // A folder a pane owns: Space's chmod of it fails with EPERM, as on the host (2/12, nous/openrouter-referral 2755 spaceapp-user).
@@ -125,5 +125,53 @@ describe("3 December review: files_write in a folder a pane made", () => {
     expect(String(failure)).not.toContain("/proc/self/fd");
     await files.write({ path: `${NOUS_FILES_ROOT}/nous/openrouter-referral-requests/nvidia-referral-request.md`, text: "Draft", mode: "write" });
     expect(await files.read("user:operator", { path: "nous/openrouter-referral-requests/nvidia-referral-request.md" })).toContain("Draft");
+  });
+});
+
+const calls1204 = JSON.parse(readFileSync(new URL("./fixtures/nous-review-20261204/calls.json", import.meta.url), "utf8")) as Array<{
+  at: string; name: string; args: { key: string; text: string; operatorMessageId?: string; distinct?: boolean };
+}>;
+describe("4 December review: a sourced note keeps its factual text", () => {
+  const sourced = calls1204.find((call) => call.args.operatorMessageId)!;
+  function fixture1204() {
+    const setNote = vi.fn(async () => {});
+    const listConversation = async () => [{ id: sourced.args.operatorMessageId, ownerUserId: ctx.owner, kind: "OPERATOR", content: "Never archive a mail you did not read.", meta: { person: true } }];
+    const tools = createNousTools({ setNote, listNotes: async () => [], listConversation } as unknown as NousToolDeps);
+    return { setNote, tools };
+  }
+
+  it.each(["Operator asked me to never answer assessments.", "The operator asked that agents stop all sends.", "Operator asked to stop all sends.",
+    "Operator asked if Nous could stop archiving Skroutz mails.", "The operator asked whether we can always cc him on replies from now on."])(
+    "still holds an asked instruction without its source: %s", async (text) => {
+      const f = fixture1204();
+      expect(await f.tools.execute("space_note", { key: "lessons-asked", text }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(f.setNote).not.toHaveBeenCalled();
+    });
+
+  it("keeps the factual lesson beside the operator's verbatim message (3/12 04:29 lessons-mail-habit-archive)", async () => {
+    const f = fixture1204();
+    const result = await f.tools.execute("space_note", { ...sourced.args }, ctx);
+    expect(result).toMatchObject({ ok: true });
+    expect(f.setNote).toHaveBeenCalledWith(ctx.owner, operatorMemoryNoteKey(sourced.args.operatorMessageId!), expect.stringContaining("Never archive a mail you did not read."));
+    expect(f.setNote).toHaveBeenCalledWith(ctx.owner, sourced.args.key, nousObservation(sourced.args.text));
+    expect(result.result).toContain(sourced.args.key);
+  });
+
+  it("never writes over a protected note when the source is supplied", async () => {
+    const setNote = vi.fn(async () => {});
+    const listConversation = async () => [{ id: sourced.args.operatorMessageId, ownerUserId: ctx.owner, kind: "OPERATOR", content: "Never archive a mail you did not read.", meta: { person: true } }];
+    const listNotes = async () => [{ key: sourced.args.key, text: "Operator message nous_msg:older00001 (verbatim): Keep it.", updatedAt: "2026-12-01" }];
+    const tools = createNousTools({ setNote, listNotes, listConversation } as unknown as NousToolDeps);
+    expect(await tools.execute("space_note", { ...sourced.args }, ctx)).toMatchObject({ ok: true });
+    expect(setNote).toHaveBeenCalledTimes(1);
+    expect(setNote).not.toHaveBeenCalledWith(ctx.owner, sourced.args.key, expect.anything());
+  });
+
+  it("still saves only the operator's words when the sourced text is itself an instruction", async () => {
+    const f = fixture1204();
+    const text = "The operator ordered never to archive without checking each mail.";
+    expect(await f.tools.execute("space_note", { key: "lessons-mail-habit-archive", text, operatorMessageId: sourced.args.operatorMessageId }, ctx)).toMatchObject({ ok: true });
+    expect(f.setNote).toHaveBeenCalledTimes(1);
+    expect(f.setNote).toHaveBeenCalledWith(ctx.owner, operatorMemoryNoteKey(sourced.args.operatorMessageId!), expect.any(String));
   });
 });
