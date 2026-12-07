@@ -8,7 +8,9 @@ import { needsYouPageOnly } from "../needs-you-browser-page.js";
 import type { NotificationService } from "./service.js";
 
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
-interface SettleDeps { store: HandoffStore; notifications: Pick<NotificationService, "unresolvedBySource" | "resolve"> }
+interface SettleDeps { store: HandoffStore; notifications: Pick<NotificationService, "unresolvedBySource" | "resolve">;
+  /** Whether the pane filed a done or failed report after `since`; without it a taken handoff's card waits for the operator's answer or the pane's close. */
+  reportedDone?(owner: string, paneId: string, since: string): Promise<boolean> }
 
 /** One notification per pane: a new handoff request in the pane refreshes it. */
 export const browserHandoffNotificationKey = (paneId: string) => `browser-handoff:${paneId}`;
@@ -60,10 +62,15 @@ export function browserHandoffFocus(session: Pick<PaneBrowserSession, "currentUr
   const target = browserHandoffTarget(session, text, named);
   const tabUrl = target?.startsWith("tab:") ? session?.pages?.find((page) => page.pageId === target.slice(4))?.url : null;
   const site = (tabUrl ? hostOf(tabUrl) : null) ?? named;
+  // Operator 7/12 («έχω 10 account, πώς ξέρω τι κωδικό»): the account Space's context line names goes into the card's question.
+  const email = "([\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+)";
+  const account = (new RegExp(`\\nSpace: [^\\n]*?Stored method \\w+, account ${email}`).exec(reason) ?? new RegExp(`\\nSpace: [^\\n]*?${email}`).exec(reason))?.[1];
+  const question = browserHandoffQuestion(text, site ?? hostOf(session?.currentUrl ?? ""));
   return { site, target,
     // Steps the agent wrote inline ("1) … 2) …") go on their own lines, so Details lists them.
     body: /\s1\)\s[\s\S]*\s2\)\s/.test(text) ? text.replace(/\s+(?=\d{1,2}\)\s)/g, "\n") : text,
-    ask: makeNeedsYouAsk(browserHandoffQuestion(text, site ?? hostOf(session?.currentUrl ?? "")), { kind: "PANE" }, [NEEDS_YOU_GO_NOW], NEEDS_YOU_GO_NOW) };
+    // Done / Failed: the operator closes the card themselves (7/12 nous_msg:9f664d80: giving the browser back no longer does).
+    ask: makeNeedsYouAsk(account ? `${question} (${account})` : question, { kind: "PANE" }, [NEEDS_YOU_GO_NOW, "Done", "Failed"], NEEDS_YOU_GO_NOW) };
 }
 /**
  * A handoff asked in the operator's quiet hours waits for their morning with its browser open (Nous goal 91e45be1, 16/11: closing it lost
@@ -109,12 +116,30 @@ export async function settleBrowserHandoffNotifications(deps: SettleDeps, paneId
   for (const notification of await deps.notifications.unresolvedBySource("BROWSER_HANDOFF")) {
     const pane = notification.paneId ?? paneOfKey(notification.dedupeKey);
     if (!pane || (paneId && pane !== paneId) || notification.dedupeKey !== browserHandoffNotificationKey(pane)) continue;
-    if (await handoffActive(deps.store, pane)) continue;
+    if (await handoffActive(deps.store, pane) || await takenStepOpen(deps, notification.ownerUserId, pane)) continue;
     resolved += await deps.notifications.resolve(notification.ownerUserId, notification.dedupeKey);
     // The Job Copilot agent logs the same handoff as HANDOFF_REQUESTED and nothing else resolves that card.
     await deps.notifications.resolve(notification.ownerUserId, `job-apply:handoff:${pane}`);
   }
   return resolved;
+}
+
+/** What a COMPLETED handoff tells its agent: the operator gave the browser back, which is not the step done. */
+export const RETURNED_HANDOFF_NOTE = "The operator gave the browser back; that does not mean the step is done. Check the page: if it is done, continue and report done "
+  + "(space-progress done), which closes the Needs you card; if not, the card stays open: request the handoff again or report what is still needed.";
+/**
+ * Operator 7/12 nous_msg:9f664d80 (a KYC card vanished when the browser came back after 12 s): a handoff the operator took and gave back
+ * (released, expired, tab closed) keeps its card until the asking pane reports done or failed after the ask, the operator answers the card
+ * or the pane closes. A cancelled or never-taken one ends as before.
+ */
+async function takenStepOpen(deps: SettleDeps, owner: string, paneId: string): Promise<boolean> {
+  const pane = await Promise.resolve().then(() => deps.store.getPane(paneId)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; });
+  if (!pane || pane.isClosed) return false;
+  const latest = (await deps.store.listBrowserHandoffRequests(pane.roomId)).find((handoff) => handoff.paneId === paneId);
+  if (!latest?.acceptedAt || latest.status === "CANCELLED") return false;
+  const cli = latest.requestedById.startsWith("cli:") && deps.store.getPaneCliSession
+    ? await Promise.resolve().then(() => deps.store.getPaneCliSession!(latest.requestedById.slice(4))).catch(() => null) : null;
+  return !(await deps.reportedDone?.(owner, cli?.paneId ?? paneId, latest.requestedAt).catch(() => false));
 }
 
 export async function handoffActive(store: HandoffStore, paneId: string): Promise<boolean> {
@@ -187,7 +212,8 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
   const closedBrowserBoundCards = async (roomId: string | null, paneId: string) => {
     const owner = roomId ? await deps.roomOwner(roomId) : null;
     if (!owner || !list) return;
-    for (const card of await allNotifications(list, owner, { status: "NEEDS_YOU" })) {
+    // WAITING, not NEEDS_YOU: a card held for Nous is bound too (7/12: Dana's held card kept the closed browser and was carried onto its plan card).
+    for (const card of await allNotifications(list, owner, { status: "WAITING" })) {
       if (card.paneId === paneId || !card.dedupeKey || needsYouBrowserPage(card)?.paneId !== paneId) continue;
       if (needsYouPageOnly(card)) await deps.notifications.resolve(owner, card.dedupeKey, "the browser holding its page was closed");
       else await deps.notifications.addPayload(owner, card.id, { browserPage: null });
@@ -215,7 +241,7 @@ export function startBrowserHandoffNotifications(deps: SettleDeps & {
       const owner = await deps.roomOwner(roomId);
       if (!owner || await wake.quiet(owner)) continue;
       const what = `the browser handoff you asked for last night ("${browserHandoffTitle(latest.reason)}")`;
-      await wake.tell(latest.requestedById.slice(4), latest.status === "COMPLETED" ? `The operator is available again and did ${what}. Continue that task in the pane's browser.`
+      await wake.tell(latest.requestedById.slice(4), latest.status === "COMPLETED" ? `The operator is available again and gave the browser back after ${what}. Check in the pane's browser whether that step is done; if it is not, the card stays open and you request the handoff again.`
         : kept ? `The operator is available again; ${what} is not done and its card ran out. Open ${page} again in the pane's browser if it no longer shows it (your filled form may be there still) and request the handoff again.`
         : `The operator is available again; ${what} is not done: its browser closed for the night. Open ${page} again in the pane's browser and request the handoff again (it replaces last night's card).`)
         .then(() => { woken.add(latest.handoffRequestId); nightPanes.delete(paneId); }, () => undefined);

@@ -187,6 +187,15 @@ describe("held copilot questions are never lost by a Nous turn (plan clipboard:7
     expect(await heldQuestionRecall(card, {})).toEqual([]);
   });
 
+  it("prints a memory entry several held cards recall whole once, later cards name it (token audit 4/12)", () => {
+    const entry = 'space_memory:grades0001 "Job applications never give grades" → Never give a GPA or any grade on an application.';
+    const first = { ...card, payload: { ...card.payload, recall: [entry] } } as SpaceNotification;
+    const second = { ...card, id: "notification:second", payload: { ...card.payload, recall: [entry, "1 more match (space_memory_recall reads them): x"] } } as SpaceNotification;
+    const text = renderHeldQuestions([{ card: first }, { card: second }], at);
+    expect(text.split("Never give a GPA").length).toBe(2);
+    expect(text).toContain("memory holds: space_memory:grades0001 (whole above); 1 more match");
+  });
+
   it("counts in the daily REVIEW the held questions answered within their hour against those escalated, and agents' cards without checked (step 5)", () => {
     const since = new Date(at - 3_600_000).toISOString();
     const iso = (minutes: number) => new Date(at + minutes * 60_000).toISOString();

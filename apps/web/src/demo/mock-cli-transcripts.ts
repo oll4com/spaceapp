@@ -224,50 +224,6 @@ export const CLI_MOCK_DEFINITIONS: Record<string, CliMockDefinition> = {
       `apps/  packages/  deploy/  docs/  scripts/  package.json  README.md`
   },
 
-  "cli:autohand": {
-    runtimeId: "cli:autohand",
-    brand: "autohand",
-    displayName: "Autohand Code CLI",
-    model: "claude-3.5-sonnet:beta",
-    modelId: "claude-3-5-sonnet",
-    cwd: `${SPACE_INSTALL_ROOT}/backend`,
-    version: "v2.1.0",
-    transcript:
-      `\x1b[38;5;33m⚡\x1b[0m \x1b[1mAutohand Code\x1b[0m \x1b[2mv2.1.0 (OpenRouter Core)\x1b[0m\r\n` +
-      `\x1b[2mModel: anthropic/claude-3.5-sonnet:beta · ${SPACE_INSTALL_ROOT}/backend\x1b[0m\r\n\r\n` +
-      `\x1b[1m> implement rate-limiting middleware using Redis token-bucket algorithm\x1b[0m\r\n\r\n` +
-      `\x1b[32m●\x1b[0m \x1b[1mCreate\x1b[0m(packages/server/middleware/token-bucket.ts)\r\n` +
-      diffLine("+", 1, "export class TokenBucketLimiter {") +
-      diffLine("+", 2, "  constructor(private redis: RedisClient, private capacity = 60) {}") +
-      `\r\n` +
-      `\x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m(bun test token-bucket.test.ts)\r\n` +
-      `  \x1b[2m└\x1b[0m \x1b[32m\x1b[1mPASS\x1b[0m \x1b[2m(6 tests in 42ms)\x1b[0m\r\n` +
-      `    \x1b[32m✓\x1b[0m \x1b[2m100 burst requests throttled correctly at threshold\x1b[0m\r\n\r\n` +
-      `\x1b[2m― Worked for 18s ――――――――――――――――――――――――――――――――――――――――――――――\x1b[0m\r\n\r\n` +
-      `\x1b[37m●\x1b[0m Middleware wired into /api/v1/auth routes successfully.\r\n\r\n` +
-      `\x1b[2m> Try "status", or type help\x1b[0m\r\n` +
-      `\x1b[2mLatency: 280ms · Cost: $0.0034\x1b[0m\r\n` +
-      `> `,
-    diff:
-      `\x1b[1mdiff --git a/middleware/token-bucket.ts b/middleware/token-bucket.ts\x1b[0m\r\n` +
-      diffLine("+", 1, "export class TokenBucketLimiter {") +
-      diffLine("+", 2, "  constructor(private redis: RedisClient, private capacity = 60) {}") +
-      diffLine("+", 3, "}"),
-    testOutput:
-      `\x1b[32m\x1b[1mbun test v1.2.0\x1b[0m\r\n` +
-      `token-bucket.test.ts:\r\n` +
-      `\x1b[32m✓\x1b[0m \x1b[2mrefills tokens at fixed rate\x1b[0m [4ms]\r\n` +
-      `\x1b[32m✓\x1b[0m \x1b[2mthrottles burst traffic\x1b[0m [11ms]\r\n` +
-      `\x1b[32m2 pass, 0 fail\x1b[0m`,
-    help:
-      `\x1b[1mAutohand Code options:\x1b[0m\r\n` +
-      `  status         Check OpenRouter route latency and credits\r\n` +
-      `  models         List available model endpoints\r\n` +
-      `  clear          Clear the terminal viewport`,
-    ls:
-      `index.ts  routes/  middleware/  bun.lockb  package.json`
-  },
-
   "cli:qwen": {
     runtimeId: "cli:qwen",
     brand: "qwen",

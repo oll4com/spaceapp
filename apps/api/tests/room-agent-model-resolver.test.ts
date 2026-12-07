@@ -42,34 +42,7 @@ describe("room-agent-model-resolver", () => {
     expect(result.reasoningEffort).toBe("high");
   });
 
-  it("resolves Tier 2 (Gemini Flash) when Codex is exhausted and Gemini credentials exist", async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-test-"));
-    const tokenDir = path.join(tmpDir, "home/.gemini/antigravity-cli");
-    await fs.mkdir(tokenDir, { recursive: true });
-    await fs.writeFile(path.join(tokenDir, "antigravity-oauth-token"), "dummy-oauth-content");
-
-    const mockFetchExhausted = async () =>
-      new Response(JSON.stringify({
-        remaining_percent: 0.0,
-        active_accounts_count: 0
-      }), { status: 200, headers: { "content-type": "application/json" } });
-
-    const result = await resolveAdvancedMissionModel({
-      codexLbBaseUrl: "http://192.0.2.246:2455",
-      fetchImpl: mockFetchExhausted as unknown as typeof fetch,
-      geminiTokenRoot: tmpDir
-    });
-
-    expect(result.tier).toBe("GEMINI");
-    expect(result.modelId).toBe("gemini-3.8-flash");
-    expect(result.providerId).toBe("cli:gemini");
-    expect(result.reasoningEffort).toBe("high");
-
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  });
-
-  it("resolves Tier 3 (OpenCode Free) when Codex is exhausted and Gemini has no credentials", async () => {
-    const emptyGeminiDir = await fs.mkdtemp(path.join(os.tmpdir(), "empty-gemini-"));
+  it("resolves the free OpenCode model, named as the model that answers, when Codex is out (operator 4/12: no Gemini tier showing Gemini while OpenCode answered)", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-state-"));
     const stateFile = path.join(stateDir, "model.json");
     await fs.writeFile(stateFile, JSON.stringify({ modelId: "opencode/big-pickle" }));
@@ -81,16 +54,15 @@ describe("room-agent-model-resolver", () => {
     const result = await resolveAdvancedMissionModel({
       codexLbBaseUrl: "http://192.0.2.246:2455",
       fetchImpl: mockFetchError as unknown as typeof fetch,
-      geminiTokenRoot: emptyGeminiDir,
       openCodeStateFile: stateFile
     });
 
     expect(result.tier).toBe("OPENCODE");
     expect(result.modelId).toBe("opencode/big-pickle");
+    expect(result.modelName).toBe("opencode/big-pickle");
     expect(result.providerId).toBe("cli:opencode");
     expect(result.reasoningEffort).toBeNull();
 
-    await fs.rm(emptyGeminiDir, { recursive: true, force: true });
     await fs.rm(stateDir, { recursive: true, force: true });
   });
 

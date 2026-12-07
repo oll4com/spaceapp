@@ -418,9 +418,15 @@ const USER_SETTINGS_NOTE = "user_settings is one row per user with every setting
   + "lists the sections, settings->'nous' is one section, settings::text ILIKE '%word%' finds the row holding a word.";
 const HANDOFF_URL_NOTE = "browser_handoff_requests has no URL or site: the page a handoff is about is its browser session's, JOIN pane_browser_sessions s USING "
   + "(session_id) and read s.current_url (s.target_url is the page it opened on).";
+// 6/12 04:17-13:40 UTC: resolved_at x6 in six turns; a handoff ends in one of three times, which one its status says.
+const HANDOFF_END_NOTE = "browser_handoff_requests has no resolved_at: a handoff ends as status COMPLETED (completed_at), CANCELLED (cancelled_at) or EXPIRED "
+  + "(expired_at); accepted_at is when the operator took it; COALESCE(completed_at, cancelled_at, expired_at) is when it ended.";
 const API_KEY_NOTE = "space_gateway_api_keys has no provider or status: a key is not tied to a provider (the models it may call are allowed_models, empty for any, "
   + "or enforced_model when set; the provider each request went to is space_gateway_request_logs.provider WHERE api_key_id = key_id); a key works while is_active is true and "
   + "expires_at is NULL or later than now().";
+const MAIL_TRACKING_NOTE = "mail_campaign_events are a campaign's own events (CREATED, APPROVED, PAUSED, DONE …), not one per send; a send is one "
+  + "mail_campaign_sends row per (campaign_id, contact_id) with no id or token; opens and clicks: mail_open_hits h JOIN mail_open_messages m ON m.token = h.token "
+  + "WHERE m.campaign_id = '<id>' (h.kind 'OPEN' or 'CLICK'; m.contact_id, m.recipient say who).";
 const GATEWAY_SETTINGS_NOTE = "space_gateway_settings is one row whose columns are the settings (no key or value columns): SELECT * FROM space_gateway_settings.";
 export const NOUS_DB_COLUMN_NOTES: Record<string, Record<string, string>> = {
   // Tool error samples 8/11 (7/11 15:08 and 15:30 UTC: user_settings.setting_key, .key, .value).
@@ -434,9 +440,14 @@ export const NOUS_DB_COLUMN_NOTES: Record<string, Record<string, string>> = {
   clipboard_items: { metadata: PLAN_JSON_NOTE, meta: PLAN_JSON_NOTE },
   // R84 12/11 (42703 in 7 d with no column that fits: handoff site/url/target_url ×4, api key provider/provider_id/status, gateway settings
   // value, goal event progress, CLI session command, audit and design request room_id).
-  browser_handoff_requests: { site: HANDOFF_URL_NOTE, url: HANDOFF_URL_NOTE, target_url: HANDOFF_URL_NOTE, current_url: HANDOFF_URL_NOTE },
+  browser_handoff_requests: { site: HANDOFF_URL_NOTE, url: HANDOFF_URL_NOTE, target_url: HANDOFF_URL_NOTE, current_url: HANDOFF_URL_NOTE,
+    resolved_at: HANDOFF_END_NOTE },
   space_gateway_api_keys: { provider: API_KEY_NOTE, provider_id: API_KEY_NOTE, status: API_KEY_NOTE },
   space_gateway_settings: { key: GATEWAY_SETTINGS_NOTE, value: GATEWAY_SETTINGS_NOTE },
+  // 2026-12-03 REVIEW (42703 e.send_id ×3 on 3/12 in three turns, s.id/s.token and h.campaign_id on 2/12): where a send's opens and clicks are.
+  mail_campaign_events: { send_id: MAIL_TRACKING_NOTE, token: MAIL_TRACKING_NOTE },
+  mail_campaign_sends: { id: MAIL_TRACKING_NOTE, send_id: MAIL_TRACKING_NOTE, token: MAIL_TRACKING_NOTE },
+  mail_open_hits: { campaign_id: MAIL_TRACKING_NOTE, contact_id: MAIL_TRACKING_NOTE, recipient: MAIL_TRACKING_NOTE },
   nous_goal_events: { progress: "nous_goal_events has no progress: a goal's progress (0-100) is nous_goals.progress; an event that moved it has kind = 'PROGRESS' and says how in text." },
   pane_cli_sessions: { command: "pane_cli_sessions has no command: the CLI a session runs is runtime_id (cli:claude, cli:codex, …), with provider_id and model_id." },
   audit_events: { room_id: "audit_events has no room_id: an event names what it is about in target_type and target_id (a room's own events: target_type = 'room' AND "
@@ -631,14 +642,14 @@ export function nousDbTextCastQuery(sql: string, message: string, at: number): s
 /** The tables Nous reads most (stable 2026-10-27: one turn guessed nous_messages.role, pane_reports.created_at,
  * security_copilot_events.kind and panes.closed_at). Round 9b item 3 added audit_events, nous_pane_checks and mail_copilot_events
  * (the budget's 3,000 characters held 2,577 before; pane_cli_sessions, 319, and browser_handoff_requests, 286, do not fit and
- * rely on the 42703/42P01 answers). */
+ * rely on the 42703/42P01 answers). 5/12: 3,200 since panes.engineer_copilot_metadata pushed mail_copilot_events out. */
 export const NOUS_DB_COMMON_TABLES = ["nous_messages", "pane_reports", "panes", "rooms", "clipboard_items", "task_items", "space_notifications",
   "nous_decisions", "security_copilot_events", "marketing_copilot_posts", "mail_copilot_actions", "nous_turn_facts", "audit_events", "nous_pane_checks", "mail_copilot_events"];
 /** Words after a table name that are no alias. */
 const SQL_WORDS = new Set(["where", "on", "join", "left", "right", "inner", "outer", "full", "cross", "natural", "lateral", "using", "group", "order", "limit",
   "offset", "having", "union", "except", "intersect", "window", "fetch", "for", "as"]);
 /** Technical: the column list's share of the tool description loaded every turn; 42703/42P01 answers name the other columns. */
-const COLUMNS_CHARS = 3_000;
+const COLUMNS_CHARS = 3_200;
 const COLUMNS_CACHE_MS = 5 * 60_000;
 /** Technical: how long tools/list (every turn's MCP handshake) waits for the column list before answering without it. */
 const COLUMNS_WAIT_MS = 3_000;

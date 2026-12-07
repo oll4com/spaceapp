@@ -91,3 +91,20 @@ it("deduplicates a boundary error and its global report for both destinations", 
   expect(captureWebError).toHaveBeenCalledTimes(1);
   stop();
 });
+
+it("sends only real Error objects to Sentry; message-only events and string rejections still reach the API", () => {
+  vi.mocked(captureWebError).mockClear();
+  const send = vi.fn().mockResolvedValue(null);
+  const target = new EventTarget();
+  const stop = installClientErrorReporter({ send, target: target as unknown as Window, origin });
+  target.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+  const rejection = new Event("unhandledrejection");
+  Object.assign(rejection, { reason: "plain string" });
+  target.dispatchEvent(rejection);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(captureWebError).not.toHaveBeenCalled();
+  const error = errorWithStack("TypeError", "private", "at render (https://space.example/assets/app.js:3:4)");
+  target.dispatchEvent(new ErrorEvent("error", { error }));
+  expect(captureWebError).toHaveBeenCalledWith(error);
+  stop();
+});

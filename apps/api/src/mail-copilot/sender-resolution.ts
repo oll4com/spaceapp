@@ -93,3 +93,22 @@ export async function historyEvidence(client: GmailClient, account: string, ours
   return evidence;
 }
 
+
+/** The recorded mail history (sender-identities.json `counterparts[]`, rebuilt by ~/agent-workspace/reports/20261203-sender-identities/scripts). */
+type CatalogRow = { kind?: string; address?: string; date?: string; ref?: string; subject?: string; to?: string };
+export interface SenderCatalog { counterparts?: Array<{ id?: string; name?: string; domains?: string[]; counterpartAddresses?: string[]; evidence?: CatalogRow[];
+  inboundEvidence?: { sample?: CatalogRow[] } }> }
+// Registry and sign-in rows are read live (programs, siteSignin); SIGNIN_MAILBOX is the mailbox codes land in and FREE_SENT a breach, neither an identity.
+export const CATALOG_KIND: Record<string, SenderEvidence["kind"]> = { REG_MAIL: "REGISTRATION", CORRESP: "CORRESPONDENCE", INBOUND: "INBOUND" };
+
+/** Operator 3/12 (nous_msg:b8dd0b77): our recorded history with a counterpart (Exim sends, older mail, every mailbox) that a live Gmail search can miss. */
+export function catalogEvidence(catalog: SenderCatalog | null, targets: string[], kinds = CATALOG_KIND): SenderEvidence[] {
+  const domains = targets.filter((target) => !target.includes("@"));
+  return (catalog?.counterparts ?? []).filter((entry) => (entry.domains ?? []).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
+    || (entry.counterpartAddresses ?? []).some((address) => reaches(address.toLowerCase(), targets)))
+    .flatMap((entry) => [...(entry.evidence ?? []), ...(entry.inboundEvidence?.sample ?? []).map((row) => ({ ...row, kind: "INBOUND", address: row.to }))]
+      .filter((row) => row.address && row.kind && kinds[row.kind])
+      // REG_MAIL is any mail of theirs in an application's thread: only a real registration mail (registrationKind) outranks correspondence.
+      .map((row) => ({ address: row.address!.toLowerCase(), kind: row.kind === "REG_MAIL" ? registrationKind(row.subject ?? "") ?? "INBOUND" : kinds[row.kind!]!, at: row.date ?? "",
+        source: `history ${entry.name ?? entry.id} ${row.kind} ${row.ref ?? ""}${row.subject ? ` "${row.subject}"` : ""}`.trim() })));
+}

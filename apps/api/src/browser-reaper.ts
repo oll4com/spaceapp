@@ -191,11 +191,16 @@ export async function idleTabs(rows: BrowserRow[], input: { store: TrimStore; us
       : driverTurnEnded(await input.release.reports(driver).catch(() => null) ?? [], noted.at) ? `its driver ${driver.paneName ?? driver.title} ended its turn` : null;
     if (!why) continue;
     const session = await Promise.resolve(input.store.getActivePaneBrowserSession(row.paneId)).catch(() => null);
-    const active = new Set(session?.pages.filter((page) => page.isActive).map((page) => page.pageId));
+    const pages = session?.pages ?? [];
+    const active = new Set(pages.filter((page) => page.isActive).map((page) => page.pageId));
+    // A popup in front (Google "Verify it's you") reports back to the tab that opened it: its openers stay (engproj:SiTKcbN6fj7O).
+    const openerOf = new Map(pages.map((page) => [page.pageId, page.openerPageId]));
+    const kept = new Set(active);
+    for (const id of active) for (let opener = openerOf.get(id); opener && !kept.has(opener); opener = openerOf.get(opener)) kept.add(opener);
     // Census rows show a Vault-fenced tab without its id, so only unfenced tabs are candidates.
     const unfenced = new Set(row.tabs.flatMap((tab) => "pageId" in tab && tab.pageId ? [tab.pageId] : []));
-    const pageIds = active.size === 0 ? [] : (session?.pages ?? [])
-      .filter((page) => unfenced.has(page.pageId) && !active.has(page.pageId) && !(page.openerPageId && active.has(page.openerPageId))).map((page) => page.pageId);
+    const pageIds = active.size === 0 ? [] : pages
+      .filter((page) => unfenced.has(page.pageId) && !kept.has(page.pageId) && !(page.openerPageId && active.has(page.openerPageId))).map((page) => page.pageId);
     if (pageIds.length) found.push({ paneId: row.paneId, roomId: row.roomId, title: nameOf(row), idleSince: new Date(noted.at).toISOString(), why, pageIds });
   }
   return found;

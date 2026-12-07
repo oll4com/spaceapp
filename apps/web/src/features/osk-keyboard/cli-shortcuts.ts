@@ -98,7 +98,7 @@ export function cliShortcutCommandsForRuntime(runtimeId: string | null | undefin
 /** Whether a CLI has a native control for a mode shortcut, so menus can hide the ones it lacks. */
 export function cliModeShortcutAvailable(runtimeId: string, action: "plan" | "build" | "permissions"): boolean {
   if (action === "build") {
-    return runtimeId === "cli:autohand" || runtimeId === "cli:qwen" || CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId);
+    return runtimeId === "cli:qwen" || CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId);
   }
   return !("unavailable" in resolveCliModeShortcut(runtimeId, action));
 }
@@ -106,7 +106,6 @@ export function cliModeShortcutAvailable(runtimeId: string, action: "plan" | "bu
 // Commands refer to the installed native TUIs, not provider/model names.
 export function resolveCliModeShortcut(runtimeId: string, action: "plan" | "build" | "permissions"): CliModeShortcut {
   if (action === "build") {
-    if (runtimeId === "cli:autohand") return { text: "/plan off", enter: true };
     if (runtimeId === "cli:qwen") return { text: "/approval-mode default", enter: true };
     if (!CLI_BUILD_MODE_RUNTIME_IDS.has(runtimeId)) return { unavailable: "This CLI does not expose this mode control." };
     // Remaining TUIs expose a mode cycle or a toggle, selected from live state.
@@ -117,7 +116,6 @@ export function resolveCliModeShortcut(runtimeId: string, action: "plan" | "buil
     "cli:claude": ["/plan", "/permissions"],
     "cli:gemini": ["/plan", "/permissions"],
     "cli:qwen": ["/plan", "/approval-mode"],
-    "cli:autohand": ["/plan", "/permissions"],
     "cli:kimi": ["/plan", "/permission"],
     "cli:grok": ["/plan", "/always-approve"],
     "cli:cursor": ["/plan", "/settings"],

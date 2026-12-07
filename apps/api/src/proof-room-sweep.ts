@@ -1,6 +1,6 @@
 import type { Pane, Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
-import type { DashboardActivityDetail } from "./agents-dashboard.js";
+import { BACKGROUND_SHELL_REASON, type DashboardActivityDetail } from "./agents-dashboard.js";
 
 export const PROOF_ROOM_SWEEP_MS = 10 * 60_000;
 export const PROOF_ROOM_EMPTY_IDLE_MS = 30 * 60_000;
@@ -29,7 +29,7 @@ export async function idleProofRooms(deps: {
       continue;
     }
     const details = await deps.readDetails(room.id);
-    if (open.some((pane) => details[pane.id]?.status === "working")) continue;
+    if (open.some((pane) => details[pane.id]?.status === "working" || details[pane.id]?.reason === BACKGROUND_SHELL_REASON)) continue;
     const moved = Math.max(changed, ...open.map((pane) => ms(details[pane.id]?.since)));
     if (now - moved >= PROOF_ROOM_PANES_IDLE_MS) idle.push(room);
   }

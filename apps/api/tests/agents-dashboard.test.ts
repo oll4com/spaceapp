@@ -3,7 +3,7 @@ import { hibernatedReason } from "@space/contracts";
 import { InMemorySpaceStore } from "@space/runtime";
 import { geminiTurnRunning } from "../src/gemini-native-turns.js";
 import { roomTerminalState } from "../src/room-terminal-screen.js";
-import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, DASHBOARD_SCREEN_SETTLE_MS, dashboardScreenState, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
+import { claudeDashboardActivity, cliUsageLimited, createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, DASHBOARD_SCREEN_SETTLE_MS, dashboardScreenState, openCodeDashboardActivity, readDashboardActivity, waitsForQuota, ACCOUNT_VERIFICATION_RULE, needsAccountVerification, type CliDashboardActivityReaders } from "../src/agents-dashboard.js";
 
 describe("dashboard native activity", () => {
   it("shares one read per room among its callers, keeps it 2.5 s, and keeps no answer an invalidation overtook (API audit 4/11 F2)", async () => {
@@ -131,7 +131,10 @@ describe("dashboard native activity", () => {
     expect(details[panes[4]!.id]).toMatchObject({ source: "screen" });
     // Only the pane whose native reader failed consults the screen.
     expect(readers.screenText).toHaveBeenCalledTimes(1);
-    expect(claudeDashboardActivity({ busy: false, status: "shell", tasks: [] }).status).toBe("working");
+    // 5/12 (Bruno/Finn, Alex/Andy): a finished turn whose background shell runs on takes prompts; it is not working.
+    expect(claudeDashboardActivity({ busy: false, status: "shell", tasks: [] })).toMatchObject({ status: "idle", reason: "Background shell" });
+    expect(claudeDashboardActivity({ busy: false, status: "shell", tasks: [{ status: "COMPLETED", timing: { startedAt: null, completedAt: "2026-12-05T13:00:00.000Z" } }] }))
+      .toMatchObject({ status: "done", reason: "Background shell", since: "2026-12-05T13:00:00.000Z" });
     expect(claudeDashboardActivity({ busy: false, status: "waiting", waitingFor: "plan approval", tasks: [] }).reason).toBe("Plan approval");
     expect(claudeDashboardActivity({ busy: false, status: "waiting", waitingFor: "anything else", tasks: [] }).reason).toBe("Needs input");
     expect(claudeDashboardActivity({ busy: false, status: "idle", apiError: true, tasks: [] })).toMatchObject({ status: "waiting", reason: "API error" });
@@ -215,6 +218,32 @@ describe("dashboard native activity", () => {
     screen = "RUNNING";
     expect(await read(session("cli:kimi"))).toMatchObject({ status: "working", source: "screen", rule: "busy-key" });
     expect(await read(session("cli:claude"))).toMatchObject({ status: "working", source: "screen" });
+  });
+  it("reads a Codex turn the gateway cut off with a pool 429 as a usage-limit stop, never working (process audit brief 7)", async () => {
+    // 5/12 Bruno/Bob, Bruno/Iris, Eva/Finn: the rollout stayed at task_started after the gateway's last usage_limit_reached answer.
+    const now = Date.parse("2026-12-05T17:21:00.000Z");
+    const log = (errorCode: string | null, requestedAt: string, project = "pane:b", errorMessage: string | null = null) => ({ project, requestedAt, errorCode, errorMessage });
+    let logs = [log(null, "2026-12-05T17:19:00.000Z"), log("usage_limit_reached", "2026-12-05T17:19:58.646Z", "pane:b", "The usage limit has been reached"), log(null, "2026-12-05T17:20:30.000Z", "pane:other")];
+    let codex: Awaited<ReturnType<CliDashboardActivityReaders["codexTurn"]>> = { status: "RUNNING", modelId: "gpt-6-astra" };
+    const session = { sessionId: "cli_session:bob", runtimeId: "cli:codex", paneId: "pane:b", startedAt: "2026-12-05T17:00:00.000Z" } as never;
+    const read = createCliDashboardActivityReader({ screenText: async () => "› Ask anything", codexTurn: async () => codex, geminiTurns: vi.fn(), openCode: vi.fn(),
+      claude: async () => null, gatewayQuotaStop: async (s) => gatewayQuotaStop(logs, (s as { paneId: string }).paneId) }, () => now);
+    const limited = await read(session);
+    expect(limited).toMatchObject({ status: "waiting", reason: "Usage limit", since: "2026-12-05T17:19:58.646Z", modelId: "gpt-6-astra", resetsAt: null });
+    expect(waitsForQuota(limited)).toBe(true);
+    // "Try again in 300s" names the reset; one past it (or any later answer) ends the stop.
+    expect(gatewayQuotaStop([log("rate_limit_exceeded", "2026-12-05T17:20:00.000Z", "pane:b", "Rate limit exceeded. Try again in 300s")], "pane:b"))
+      .toEqual({ at: "2026-12-05T17:20:00.000Z", resetsAt: "2026-12-05T17:25:00.000Z" });
+    logs = [log("usage_limit_reached", "2026-12-05T17:10:00.000Z")];
+    expect(await read(session)).toMatchObject({ status: "working" });
+    logs = [log("usage_limit_reached", "2026-12-05T17:19:58.646Z"), log("server_is_overloaded", "2026-12-05T17:20:10.000Z")];
+    expect(await read(session)).toMatchObject({ status: "working" });
+    // Regression guard (3/12 idle-panes rule): a Codex pane that finished at its prompt with room stays done, whatever the gateway said.
+    logs = [log("usage_limit_reached", "2026-12-05T17:19:58.646Z")];
+    codex = { status: "COMPLETED", lastActivityAtMs: Date.parse("2026-12-05T17:20:00.000Z") };
+    const done = await read(session);
+    expect(done).toMatchObject({ status: "done" });
+    expect(waitsForQuota(done)).toBe(false);
   });
   it("corrects a Claude session row whose model is the launch guess, once per change (R9-8)", async () => {
     // 28/10: Cleo/Emma's row said "sonnet" (the runtime default, never passed to Claude at launch) while every turn ran Opus 5.5.
@@ -380,6 +409,20 @@ describe("dashboard native activity", () => {
       "? for shortcuts                                               accept-edits · Gemini 3.8 Flash · high"].join("\n");
     expect(dashboardScreenState(screen)).toMatchObject({ state: "WAITING_FOR_INPUT", reason: "Usage limit" });
     expect(cliUsageLimited(screen, undefined, null)).toBe(true);
+  });
+  it("reads agy's Google \"Verification Required\" stop as a usage limit Space hands over, not the words in a prompt (goal e803a663, 4/12)", async () => {
+    const screen = ["> Register the new Stripe account", "Verification Required",
+      "Verify your account to continue.", "Error ID: 2f9c1e0a-5b7d-4c1e-9a3f-1d2e3f4a5b6c-1", ">",
+      "? for shortcuts                                               accept-edits · Gemini 3.8 Flash · high"].join("\n");
+    expect(dashboardScreenState(screen)).toMatchObject({ state: "WAITING_FOR_INPUT", reason: "Usage limit", rule: ACCOUNT_VERIFICATION_RULE });
+    const read = createCliDashboardActivityReader({ screenText: async () => screen, geminiTurns: async () => [] } as unknown as CliDashboardActivityReaders);
+    const detail = await read({ sessionId: "cli_session:verify01", runtimeId: "cli:gemini" } as never);
+    expect(waitsForQuota(detail) && needsAccountVerification(detail)).toBe(true);
+    expect(dashboardScreenState("Verification required. Please complete verification in your browser to continue.\n>")).toMatchObject({ rule: ACCOUNT_VERIFICATION_RULE });
+    const asked = ["> Your CLI exited on a Gemini \"Verification Required\" error; continue the same task now.", "Continuing the registration.", ">",
+      "? for shortcuts                                               accept-edits · Gemini 3.8 Flash · high"].join("\n");
+    expect(dashboardScreenState(asked).rule).not.toBe(ACCOUNT_VERIFICATION_RULE);
+    expect(dashboardScreenState(asked).reason).toBeUndefined();
   });
   it("reads a 429 the CLI gave up on as a usage limit, but not the same words quoted in a diff (14/11 pane:Ur6ztEdXvpFH read IDLE, Nous closed it)", () => {
     const codex = (said: string) => ["• Working on step 3 of the plan.", said, "", "› Ask Codex to do anything", "", "  gpt-6 high · 62% context left"].join("\n");

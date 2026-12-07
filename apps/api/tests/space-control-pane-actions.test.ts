@@ -4,12 +4,20 @@ import { InMemoryControlRepository } from "@space/db";
 import { createHeldDispatch } from "../src/nous/held-dispatch.js";
 import { operatorPaneReason } from "../src/queue-operator-grants.js";
 import { lastSpacePromptAt } from "../src/space-prompts.js";
+import { sendOpenCodePrompt } from "@space/opencode-control";
+import { submitCliPrompt } from "../src/cli-prompt-submit.js";
+import { notePaneReached } from "../src/room-agent-monitor.js";
+
+vi.mock("@space/opencode-control", async (actual) => ({ ...await actual<object>(), readOpenCodeSessionTurnActive: vi.fn(async () => false),
+  fetchOpenCodeSessionIsTurnActive: vi.fn(async () => false), sendOpenCodePrompt: vi.fn(async () => false) }));
+vi.mock("../src/room-agent-monitor.js", async (actual) => ({ ...await actual<object>(), notePaneReached: vi.fn() }));
+vi.mock("../src/cli-prompt-submit.js", async (actual) => ({ ...await actual<object>(), submitCliPrompt: vi.fn(async () => undefined) }));
 
 const codexPane = { id: "pane:quota-codex", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:codex", title: "Codex", isClosed: false };
 // A pane id no real Gemini process carries: the verification scans /proc read-only and falls back to the session's profile.
 const geminiPane = { ...codexPane, id: "pane:quota-gemini-test", terminalRuntimeId: "cli:gemini", title: "Gemini" };
 
-function fixture(options: { session?: unknown; rateLimits?: unknown; accounts?: unknown[]; observed?: Record<string, unknown>; startTurn?: ReturnType<typeof vi.fn>; holdPanePrompt?: (pane: unknown, text: string) => Promise<unknown> } = {}) {
+function fixture(options: { control?: unknown; session?: unknown; rateLimits?: unknown; accounts?: unknown[]; observed?: Record<string, unknown>; startTurn?: ReturnType<typeof vi.fn>; holdPanePrompt?: (pane: unknown, text: string) => Promise<unknown> } = {}) {
   const cleared: string[] = [];
   const observationCache = new Map<string, never>([["pane:quota-codex", {} as never]]);
   const actions = createSpaceControlPaneActions({
@@ -30,7 +38,7 @@ function fixture(options: { session?: unknown; rateLimits?: unknown; accounts?: 
     roomCliSession: async () => (options.session ?? { sessionId: "cli:one", runtimeId: "cli:claude" }) as never,
     roomCliObservationCache: observationCache,
     readPaneCliModelSettings: async () => ({ settings: { threadId: "thread:one" }, directControl: { readRateLimits: options.rateLimits, startTurn: options.startTurn } }) as never,
-    resolveOpenCodeServerControl: vi.fn() as never
+    resolveOpenCodeServerControl: vi.fn(async () => options.control ?? null) as never
   });
   return { actions, cleared, observationCache };
 }
@@ -142,5 +150,23 @@ describe("Space Control pane actions", () => {
     const busy = fixture({ observed: { state: "RUNNING" } });
     await expect(busy.actions.controlSend({ ...codexPane, terminalRuntimeId: "cli:claude" } as never, "hello", "trace:one")).rejects.toThrow("CLI already has an active turn.");
     expect(busy.cleared).toEqual(["room:one"]);
+  });
+  it("types a prompt at an idle OpenCode prompt when its server refuses it, never failing the send (3/12 Oscar: \"OpenCode rejected prompt injection\")", async () => {
+    const pane = { ...codexPane, id: "pane:opencode", terminalRuntimeId: "cli:opencode" };
+    const { actions } = fixture({ session: { sessionId: "cli:oc", runtimeId: "cli:opencode" }, control: { nativeSessionId: "ses_stale" } });
+    await expect(actions.controlSend(pane as never, "hello", "trace:oc")).resolves.toMatchObject({ submitted: true, state: "RUNNING" });
+    expect(sendOpenCodePrompt).toHaveBeenCalledWith({ nativeSessionId: "ses_stale" }, "ses_stale", "hello");
+    expect(submitCliPrompt).toHaveBeenCalledWith(expect.anything(), "cli:oc", "hello", "trace:oc", "trace:oc:pane:opencode", expect.anything());
+  });
+  // Goal e803a663 (c10d0c2c 6/12, c3c0561d 5/12): Nous's "continue" through Space Control ended an Interrupted wait, scored as the pane moving on.
+  it("credits a wait to Nous when its text reaches the pane, never for another sender or a refused send", async () => {
+    const pane = { ...codexPane, id: "pane:reach", terminalRuntimeId: "cli:claude" };
+    vi.mocked(notePaneReached).mockClear();
+    await fixture().actions.controlSend(pane as never, "continue", "trace:op", "req:http");
+    expect(notePaneReached).not.toHaveBeenCalled();
+    await expect(fixture({ observed: { state: "RUNNING" } }).actions.controlSend(pane as never, "continue", "trace:busy", "nous:nous_turn:one:1")).rejects.toThrow("active turn");
+    expect(notePaneReached).not.toHaveBeenCalled();
+    await fixture().actions.controlSend(pane as never, "continue", "trace:nous", "nous:nous_turn:one:2");
+    expect(notePaneReached).toHaveBeenCalledWith("pane:reach");
   });
 });

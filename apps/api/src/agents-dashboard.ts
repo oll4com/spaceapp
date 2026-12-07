@@ -131,6 +131,9 @@ export async function readDashboardActivity(panes: Pane[], store: SpaceStore,
 export const PACE_CAP_REASON_PREFIX = "Pace cap until ";
 export const paceHoldReason = (resumesAt: string) => `${PACE_CAP_REASON_PREFIX}${resumesAt.slice(11, 16)} UTC`;
 
+/** Claude's turn ended but a background shell it started runs on: it takes prompts (done/idle), yet a sleep or sweep would kill that shell. */
+export const BACKGROUND_SHELL_REASON = "Background shell";
+
 /** Claude Code's own session status is authoritative over screen heuristics. */
 export function claudeDashboardActivity(native: {
   status?: string | null; busy: boolean; waitingFor?: string | null; statusUpdatedAt?: string | null; modelId?: string | null; apiError?: boolean;
@@ -140,7 +143,9 @@ export function claudeDashboardActivity(native: {
 }): DashboardActivityDetail {
   const latest = native.tasks.at(-1);
   const modelId = native.modelId ?? null;
-  if (native.busy || native.status === "busy" || native.status === "shell") {
+  // 5/12 (Bruno/Finn, Alex/Andy): "shell" read as working flagged idle panes STUCK and refused their save and close.
+  const shell = native.status === "shell" ? { reason: BACKGROUND_SHELL_REASON } : {};
+  if (native.busy || native.status === "busy") {
     return { status: "working", since: iso(latest?.status === "RUNNING" ? latest.timing.startedAt : null) ?? iso(native.statusUpdatedAt), modelId, source: "native" };
   }
   if (native.status === "waiting") {
@@ -155,9 +160,9 @@ export function claudeDashboardActivity(native: {
     return { status: "waiting", reason: "Usage limit", since: iso(native.rateLimit.at) ?? iso(native.statusUpdatedAt), resetsAt: iso(native.rateLimit.resetsAt), modelId, source: "native" };
   }
   if (latest?.status === "COMPLETED") {
-    return { status: "done", since: iso(latest.timing.completedAt) ?? iso(native.statusUpdatedAt), modelId, source: "native" };
+    return { status: "done", since: iso(latest.timing.completedAt) ?? iso(native.statusUpdatedAt), modelId, source: "native", ...shell };
   }
-  return { status: "idle", reason: latest?.status === "INTERRUPTED" ? "Interrupted" : null, since: iso(native.statusUpdatedAt), modelId, source: "native" };
+  return { status: "idle", reason: latest?.status === "INTERRUPTED" ? "Interrupted" : null, since: iso(native.statusUpdatedAt), modelId, source: "native", ...shell };
 }
 
 /** Claude names what it waits for in plain words; show a fixed label, never free text. */
@@ -225,6 +230,16 @@ const screenRules: ReadonlyArray<{ id: string; state: ScreenState; lines: number
 // nous_msg:8bd8bc39 (26/11): Space Gateway's 503 "No Antigravity account in Space Gateway can serve this model right now" is a pool out of quota too.
 const usageLimitPattern = /^[ \t]*(?:[■⎿✕×✗⚠●•][ \t]*)*(?:stream error: )?exceeded retry limit, last status: 429\b|^[ \t]*(?:[■⎿✕×✗⚠●•][ \t]*)*\[?API Error:[^\n]*?(?:\b429\b|RESOURCE_EXHAUSTED|exhausted your)|\bmonthly quota\b|\byou(?:'ve| have)? (?:hit|reached|exceeded|run out of) (?:your |the )?(?:free |daily |weekly |monthly )?(?:usage|rate|quota|credit)s?(?: limit)?\b|\b(?:usage|quota) limit (?:reached|exceeded)\b|\bquota (?:reached|exceeded|exhausted)\b|\bupgrade (?:your )?plans? to continue\b|\bno active subscription\b|\binsufficient (?:balance|credits?|funds|quota)\b|\byou(?:'ve| have)? hit your (?:session |weekly |opus |sonnet )?limit\b|\/rate-limit-options\b|\bcan serve this model right now\b/im;
 
+/**
+ * Goal e803a663 (4/12 Dino/Hugo, Dino/Leo, Bruno/Bob, Bruno/Finn, Bruno/Jack): Google answered Antigravity 403 PERMISSION_DENIED
+ * VALIDATION_REQUIRED "Verify your account to continue." on every pool account the Gateway tried, and agy ended its turn on
+ * "Verification Required … Error ID: …": the pane read idle with its work undone. Only the operator's browser verification lifts it.
+ */
+const verificationPattern = /^[ \t]*(?:[■⎿✕×✗⚠●•│][ \t]*)*verification required\b[^\n]*(?:\n[^\n]*){0,6}?\berror id:|\bplease complete verification in your browser to continue\b/im;
+export const ACCOUNT_VERIFICATION_RULE = "verification-required";
+/** The CLI's provider refused its account until the operator verifies it in a browser: another provider takes the work, never the same pool. */
+export const needsAccountVerification = (detail: Pick<DashboardActivityDetail, "rule"> | null | undefined): boolean => detail?.rule === ACCOUNT_VERIFICATION_RULE;
+
 // Goal 401b115b (22/11 Leo, Jack: 7-9 min "Needs input" waits): Antigravity's "You are currently not signed in. Select login method:" chooser.
 const signInPattern = /\bsign in at\b|\bdevice (?:login|code)\b|\blogin code\b|\b(?:log|sign) in to continue\b|\bselect login method\b/i;
 
@@ -254,6 +269,20 @@ export function cliUsageLimited(screen: string, native?: { rateLimit?: { at: str
     && !(resetsAt <= now));
 }
 
+const POOL_QUOTA_CODES = new Set(["usage_limit_reached", "no_accounts", "rate_limit_exceeded", "http_429"]);
+/**
+ * Process audit brief 7 (5/12): Space Gateway cut a Codex turn off with a pool 429 and Codex never wrote its task_complete, so the
+ * pane read "working" and then STUCK. The pane's newest gateway answer (`project` = its pane id) says it: a pool-exhaustion 429 is a
+ * usage-limit stop, as Claude's native `rateLimit` (pass it to `cliUsageLimited`); any later answer, even an error, ends it.
+ */
+export function gatewayQuotaStop(logs: Array<{ project: string | null; requestedAt: string; errorCode: string | null; errorMessage: string | null }>,
+  paneId: string): { at: string; resetsAt: string | null } | null {
+  const last = logs.filter((log) => log.project === paneId).sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0];
+  if (!last || !POOL_QUOTA_CODES.has(last.errorCode ?? "")) return null;
+  const seconds = /\btry again in (\d+)\s*s/i.exec(last.errorMessage ?? "")?.[1];
+  return { at: last.requestedAt, resetsAt: seconds ? new Date(Date.parse(last.requestedAt) + Number(seconds) * 1000).toISOString() : null };
+}
+
 /** "Individual quota reached ... Resets in 153h22m" (Gemini CLI, Antigravity): when the limit on screen resets, else null. */
 export function screenLimitResetsAt(screen: string, now = Date.now()): string | null {
   const match = [...screen.matchAll(/\bresets? in ((?:\d+\s*[dhms]\s*)+)/gi)].at(-1);
@@ -268,7 +297,8 @@ export function dashboardScreenState(screen: string): { state: ScreenState; rule
   const lines = screen.replace(/waiting for background terminal[^\n]*(?:esc(?:ape)? to interrupt|\/ps to view|\/stop to close)[^\n]*/gi, "")
     .split("\n").filter(line => line.trim());
   // A quota stop right above the composer means the agent cannot continue until the operator acts.
-  const limited = usageLimitPattern.test(lines.slice(-14).join("\n"));
+  const verify = verificationPattern.test(lines.slice(-14).join("\n"));
+  const limited = verify || usageLimitPattern.test(lines.slice(-14).join("\n"));
   // Muse and other device-code logins wait for the operator to approve a sign-in.
   const signIn = signInPattern.test(lines.slice(-14).join("\n"));
   // A CLI's dialog replaces its composer, so question words above an empty composer are transcript (14/11 Emma's report line
@@ -277,11 +307,11 @@ export function dashboardScreenState(screen: string): { state: ScreenState; rule
   for (const rule of screenRules) {
     const from = rule.state === "WAITING_FOR_INPUT" ? Math.max(composerAt + 1, lines.length - rule.lines) : lines.length - rule.lines;
     if (!rule.pattern.test(lines.slice(Math.max(0, from)).join("\n"))) continue;
-    if (rule.state === "WAITING_FOR_INPUT") return { state: rule.state, rule: rule.id, ...(limited ? { reason: "Usage limit" } : signIn ? { reason: "Sign-in required" } : {}) };
+    if (rule.state === "WAITING_FOR_INPUT") return { state: rule.state, rule: verify ? ACCOUNT_VERIFICATION_RULE : rule.id, ...(limited ? { reason: "Usage limit" } : signIn ? { reason: "Sign-in required" } : {}) };
     if (rule.state === "IDLE" && limited) break;
     return { state: rule.state, rule: rule.id };
   }
-  return limited ? { state: "WAITING_FOR_INPUT", rule: "usage-limit", reason: "Usage limit" } : { state: "UNKNOWN", rule: "none" };
+  return limited ? { state: "WAITING_FOR_INPUT", rule: verify ? ACCOUNT_VERIFICATION_RULE : "usage-limit", reason: "Usage limit" } : { state: "UNKNOWN", rule: "none" };
 }
 
 export interface CliDashboardActivityReaders {
@@ -294,6 +324,8 @@ export interface CliDashboardActivityReaders {
   claude(session: PaneCliSession): Promise<Parameters<typeof claudeDashboardActivity>[0] | null>;
   /** The model a CLI's own record says answered differs from its session row: the row is corrected. */
   observedModel?(session: PaneCliSession, modelId: string): void;
+  /** The pane's newest Space Gateway answer when it is a pool 429 (`gatewayQuotaStop`), else null. */
+  gatewayQuotaStop?(session: PaneCliSession): Promise<{ at: string; resetsAt: string | null } | null>;
 }
 
 const screenActivity = ({ state, rule, reason }: { state: ScreenState; rule: string; reason?: string }): DashboardActivityDetail =>
@@ -395,5 +427,13 @@ export function createCliDashboardActivityReader(read: CliDashboardActivityReade
     }
     return screen();
   };
-  return async (session: PaneCliSession): Promise<DashboardActivityDetail> => track(session.sessionId, await resolve(session));
+  // Claude's transcript names its own 429; another CLI "working" after a pool 429 with no answer since waits for the reset.
+  const quotaStopped = async (session: PaneCliSession, detail: DashboardActivityDetail): Promise<DashboardActivityDetail> => {
+    if (detail.status !== "working" || session.runtimeId === "cli:claude" || !read.gatewayQuotaStop) return detail;
+    const stop = await read.gatewayQuotaStop(session).catch(() => null);
+    if (!stop || !cliUsageLimited("", { rateLimit: stop }, session.startedAt, now())) return detail;
+    return { status: "waiting", reason: "Usage limit", since: stop.at, source: "native", resetsAt: stop.resetsAt,
+      ...(detail.modelId ? { modelId: detail.modelId } : {}) };
+  };
+  return async (session: PaneCliSession): Promise<DashboardActivityDetail> => track(session.sessionId, await quotaStopped(session, await resolve(session)));
 }

@@ -64,13 +64,17 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
    one-line story the operator reads in Activity.
 4. When `space_mail_next` returns `done=true`, write ONE short report of the run: what stayed in the inbox and why,
    one line each (`node /opt/spaceapp/scripts/space-progress.mjs done "Inbox: N archived, M kept for you: ..."`).
+   Start it with the answer's `report` (Gmail's real INBOX count per account and why those threads stay): never
+   "0 left" while the inbox holds mail (Space checks the number against Gmail and sends Nous a WRONG_REPORT with both when it differs). With `needsAction` (an inbox Gmail did not let the run read) report `failed`, not `done`.
 
 ## Organizing: the inbox is sorted every day (operator 2026-10-27)
 
 - The pane always runs (operator 2026-10-27): new mail starts a run on its own, and every day at the pane's
-  `dailyRunHour` (owner's time zone, 09:00 by default) Space starts a run whose items are every inbox conversation
-  not decided yet, automated senders included (a stopped CLI is started first), and every hour (operator 26/11) a pass
-  over the same, without the ones you skipped, so what is for archiving goes within the hour. Only the operator's Pause stops it.
+  `dailyRunHour` (owner's time zone, 09:00 by default) Space starts a run whose items are every conversation still in the
+  inbox, decided before or not, automated senders included (operator 5/12: checked one by one; a stopped CLI is started first),
+  and every hour (operator 26/11) a pass over the ones not decided yet, so what is for archiving goes within the hour.
+  A re-checked item carries `payload.previously` (your last decision): check whether that work is now done or still
+  waits, and raise nothing the operator already has open. Only the operator's Pause stops it.
   Decide each item yourself; never ask a question per mail.
 - Archive (move it to the label that fits, when one does) everything that needs no reply or act from the operator:
   receipts and "thank you for applying" mail, notifications and alerts already handled, security codes older than

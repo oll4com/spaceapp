@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hostChanges, mergedMigrationCollisions } from "./preflight-merge-checks.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -132,11 +133,14 @@ if (changedGenerated.length) {
   fail("Tracked changes touch forbidden runtime/generated/report paths.", changedGenerated);
 }
 
-// These three test:deploy guards caused 11 of the 17 failed-test hits in dev queue batches on 20-21/11, and each failure
-// cost a batch plus a bisect. They take seconds, so a worktree's preflight runs them before submit.
+// These test:deploy guards caused 11 of the 17 failed-test hits in dev queue batches on 20-21/11, and each failure
+// cost a batch plus a bisect. They take seconds, so a worktree's preflight runs them before submit. 28/11-4/12 (process audit
+// 53bf54b0): host paths/public export, public claims, known limitations and table ownership failed 8 more dev batches (~9 s together).
 if (preflight && !liveCheckout) {
+  const target = process.env.SPACE_HYGIENE_TARGET || "dev";
   const hasEslint = existsSync(resolve(repoRoot, "node_modules/.bin/eslint"));
-  const guards = ["domain-boundaries-current", "composition-root-size", ...(hasEslint ? ["lint-ceiling"] : [])]
+  const guards = ["domain-boundaries-current", "composition-root-size", "host-paths", "public-export-private-rules", "check-public-claims",
+    "quality-known-limitations", "table-ownership", "migration-identity-gate", ...(hasEslint ? ["lint-ceiling"] : [])]
     .map((name) => `scripts/tests/${name}.test.mjs`).filter((path) => existsSync(resolve(repoRoot, path)));
   if (!hasEslint && existsSync(resolve(repoRoot, "scripts/tests/lint-ceiling.test.mjs"))) {
     warnings.push({ message: "No node_modules here, so the lint warning ceiling was not checked; the queue's test:deploy still checks it.", details: [] });
@@ -150,9 +154,34 @@ if (preflight && !liveCheckout) {
     : { status: 0 };
   if (run.status !== 0) {
     const lines = `${run.stdout ?? ""}\n${run.stderr ?? ""}`.split("\n").map((line) => line.trim());
-    const causes = lines.filter((line) => /^✖ |New dependency cycle|problems \(|too many warnings|its budget is/.test(line));
+    const causes = lines.filter((line) => /^✖ |New dependency cycle|problems \(|too many warnings|its budget is|Renumber the new migration/.test(line));
     fail("A merge queue test:deploy guard fails in this tree; fix it before you submit.", causes.length ? causes : lines.slice(-12));
   }
+  const host = hostChanges(repoRoot, target);
+  if (host.cli.length) {
+    warnings.push({ message: "These paths ship only with the operator's guarded pane host restart; the queue rejects them in a normal deploy. Drop them or ask Nous for the restart.", details: host.cli });
+  }
+  if (host.browser.length) {
+    warnings.push({ message: "The queue restarts the Browser Host itself after this deploy, which closes the open pane browsers.", details: host.browser });
+  }
+  // 28/11-4/12: composition-root-size failed 9 one-ticket dev batches whose worktree passed it, because dev had grown the same root
+  // since the branch's base. The queue measures the merge, so this does too: dev's lines plus this branch's own change, against dev's budget.
+  const show = (ref, path) => { try { return execFileSync("git", ["-C", repoRoot, "show", `${ref}:${path}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }); } catch { return null; } };
+  const base = (() => { try { return git(["merge-base", "HEAD", target]); } catch { return null; } })();
+  const budgetText = base ? show(target, "docs/quality/composition-root-budget.json") : null;
+  const over = [];
+  for (const [path, maxLines] of Object.entries(budgetText ? JSON.parse(budgetText) : {})) {
+    const [onTarget, atBase] = [show(target, path), show(base, path)];
+    const local = resolve(repoRoot, path);
+    if (onTarget === null || atBase === null || !existsSync(local)) continue;
+    const lines = (text) => text.split("\n").length; // counted as the guard counts
+    const delta = lines(readFileSync(local, "utf8")) - lines(atBase);
+    const merged = lines(onTarget) + delta;
+    if (delta > 0 && merged > maxLines) over.push(`${path}: ${target} has ${lines(onTarget)} lines and this branch adds ${delta}, so the merge has ${merged}; its budget is ${maxLines}.`);
+  }
+  if (over.length) fail(`A composition root goes over its budget once merged with ${target}; move the new code into a domain module (Nous: its own file under apps/api/src/nous/).`, over);
+  const migrationCollisions = await mergedMigrationCollisions(repoRoot, target);
+  if (migrationCollisions.length) fail(`A new migration collides with ${target} (migration-identity-gate would fail in the queue).`, migrationCollisions);
 }
 
 console.log(`Space hygiene ${preflight ? "preflight" : "status"} report`);

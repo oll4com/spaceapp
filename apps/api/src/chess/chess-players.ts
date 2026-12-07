@@ -19,7 +19,7 @@ import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
  * catalogs of every SpaceApp provider with a one-shot move path: Space Gateway
  * (every supported reasoning level), the CLI runtimes with an agent-chat mode
  * (Claude Code, Gemini, DeepSeek, GitHub Copilot, Grok, Cursor, Qwen, Hermes,
- * Kimi, Autohand, OpenCode; see chess-cli.ts) and OpenRouter.
+ * Kimi, OpenCode; see chess-cli.ts) and OpenRouter.
  */
 
 export type ChessProviderId = string;

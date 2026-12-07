@@ -11,6 +11,7 @@ const OFFERED_STEP = new RegExp([
   String.raw`\b(?:offer(?:s|ed|ing)?|propos(?:es|ed|ing)|invit(?:es|ed|ing))\s+(?:you|us|the operator|spaceapp|a|an)\b`,
   String.raw`\b(?:calls?|meetings?|partnerships?|intros?|demos?)\s+(?:(?:was|were|is|are|been)\s+)?offered\b`,
   String.raw`\b(?:a|an|quick|short|brief|intro(?:ductory)?|discovery|follow-up|partnership)\s+(?:call|meeting|chat)\s+with\b`,
+  String.raw`\bfeedback\s+(?:call|chat|session|meeting)\b`,
   String.raw`\b(?:schedule|book|set up|arrange|hop on|jump on)\s+(?:a\s+)?(?:quick\s+|short\s+)?(?:time|call|meeting|chat)\b`,
   String.raw`\bpartnership\b|\b(?:an|other) alternatives?\b|\balternative (?:programs?|options?|offers?|plans?|routes?)\b|\bcontact person\b|\breach out to\b`,
   String.raw`\b(?:the )?operator (?:decides|chooses|picks)\b|\bup to the operator\b|\bfor the operator to decide\b`,

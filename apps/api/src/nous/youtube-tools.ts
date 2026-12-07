@@ -62,21 +62,35 @@ async function pageSearch(query: string, long: boolean, fetchImpl: typeof fetch)
   return hits;
 }
 
-/** Grant first; a missing grant or an API failure (not enabled, quota) falls back to the public page so the search still works. */
-export async function searchYouTube(query: string, long: boolean, token: string | null, fetchImpl: typeof fetch = (...a) => fetch(...a)): Promise<{ hits: YouTubeHit[]; via: string }> {
+/** A Nous Cloud box: its SpaceApp reads the results page for it (NOUS_CLOUD_YOUTUBE_PATH), since YouTube walls E2B egress off with google.com/sorry. */
+async function gatewaySearch(query: string, long: boolean, gateway: { baseUrl: string; apiKey: string }, fetchImpl: typeof fetch): Promise<YouTubeHit[]> {
+  const response = await fetchImpl(`${gateway.baseUrl.replace(/\/$/, "")}/youtube/search`, { method: "POST", signal: AbortSignal.timeout(TIMEOUT_MS * 2),
+    headers: { "content-type": "application/json", authorization: `Bearer ${gateway.apiKey}` }, body: JSON.stringify({ query, long }) });
+  if (!response.ok) throw new Error(`Space Gateway YouTube search answered ${response.status}`);
+  return ((await response.json()) as { hits: YouTubeHit[] }).hits;
+}
+
+/** Grant first; a missing grant or an API failure (not enabled, quota) falls back to the box's SpaceApp, then the public page, so the search still works. */
+export async function searchYouTube(query: string, long: boolean, token: string | null, fetchImpl: typeof fetch = (...a) => fetch(...a),
+  gateway: { baseUrl: string; apiKey: string } | null = null): Promise<{ hits: YouTubeHit[]; via: string }> {
   if (token) {
     const hits = await apiSearch(query, long, token, fetchImpl).catch(() => null);
     if (hits) return { hits, via: "your YouTube account" };
+  }
+  if (gateway) {
+    const hits = await gatewaySearch(query, long, gateway, fetchImpl).catch(() => null);
+    if (hits) return { hits, via: "YouTube search" };
   }
   return { hits: await pageSearch(query, long, fetchImpl), via: "YouTube search" };
 }
 
 /** Operator 1/12 (nous_msg:4cf7e1db): Nous finds a YouTube video and starts it in the Nous app's Media player, no tap needed. */
-export function youtubeToolHandlers(deps: Pick<NousToolDeps, "youtubeToken">) {
+export function youtubeToolHandlers(deps: Pick<NousToolDeps, "youtubeToken" | "youtubeGateway">, fetchImpl?: typeof fetch) {
   return {
     async space_youtube_search(args: Args<"space_youtube_search">, ctx: NousToolContext): Promise<NousToolOutcome> {
       const token = await deps.youtubeToken?.(ctx.owner).catch(() => null) ?? null;
-      const { hits, via } = await searchYouTube(args.query, args.long ?? false, token);
+      const gateway = await deps.youtubeGateway?.().catch(() => null) ?? null;
+      const { hits, via } = await searchYouTube(args.query, args.long ?? false, token, fetchImpl, gateway);
       if (!hits.length) return { ok: true, display: "No YouTube videos found", result: `No videos for "${args.query}" (${via}); try other words.` };
       return { ok: true, display: `${hits.length} YouTube videos`, result: [`YouTube videos for "${args.query}" (${via}; ask again with other words for more):`,
         ...hits.map((hit) => `- ${hit.title} | ${hit.channel} | ${hit.minutes === null ? "live or unknown length" : `${hit.minutes} min`} | ${hit.url}`)].join("\n") };

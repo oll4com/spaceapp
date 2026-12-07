@@ -141,3 +141,17 @@ export function resetRefusal(signin: SiteSignin | null, operatorOrder?: string |
   if (!refusal) return { refusal: null, override: null };
   return operatorOrder && OPERATOR_ORDER_ID.test(operatorOrder) ? { refusal: null, override: operatorOrder } : { refusal, override: null };
 }
+
+/**
+ * A site's sign-in records the text names (an account e-mail or user name, the Vault handle, or the account label as a word), else every
+ * record of the site. 6/12 stripe.com: a reset for the "lab" account was refused with the "main" account's SUCCESS.
+ */
+export function namedSignins(records: readonly SiteSignin[], site: string, text: string): SiteSignin[] {
+  const ofSite = records.filter((record) => record.site === site);
+  const emails = namedAccounts(text);
+  const lower = text.toLowerCase();
+  const named = ofSite.filter((record) => [record.siteAccountEmail, record.googleAccountEmail, record.username].some((id) => id && emails.includes(id.toLowerCase()))
+    || (record.vaultHandle && text.includes(record.vaultHandle.slice(record.vaultHandle.indexOf(":") + 1)))
+    || new RegExp(`(?<![\\p{L}\\p{N}_])${record.accountLabel.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "u").test(lower));
+  return named.length ? named : ofSite;
+}

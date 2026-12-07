@@ -191,6 +191,11 @@ export function registerApiErrorHandler(app: FastifyInstance) {
       request.log.info({ err: error, requestId: request.requestIdForSpace }, "request rejected by framework");
       return sendApiError(reply, frameworkClientError.statusCode, frameworkClientError.code, frameworkClientError.message);
     }
+    // Sentry SPACEAPP-API-25 (30 events in 7 days): the client left during a compressed answer; nothing failed here and no one reads a reply.
+    if ((error as { code?: unknown }).code === "ERR_STREAM_PREMATURE_CLOSE" && (request.raw.destroyed || reply.raw.destroyed)) {
+      request.log.info({ requestId: request.requestIdForSpace }, "client closed the connection before the answer ended");
+      return;
+    }
     const trace = traceContextForRawRequest(request.raw);
     captureSentryException(error, { trace_id: trace.w3cTraceId, span_id: trace.spanId });
     request.log.error({ err: error, requestId: request.requestIdForSpace }, "request failed");

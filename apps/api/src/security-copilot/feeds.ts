@@ -98,7 +98,7 @@ export function createFeeds(fetchImpl: FeedFetch = defaultFeedFetch, now: () => 
         records.set(id, await json("OSV", `https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`).catch(() => null));
       }
       return hits.flatMap((hit) => {
-        const vuln = records.get(hit.id) ? parseOsvVuln(records.get(hit.id), hit.library.name) : null;
+        const vuln = records.get(hit.id) ? parseOsvVuln(records.get(hit.id), hit.library.name, hit.library.version) : null;
         return vuln ? [{ library: hit.library, vuln }] : [];
       });
     },

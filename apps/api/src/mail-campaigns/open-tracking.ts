@@ -24,7 +24,8 @@ export const MAIL_TRACKING_RELAY_IP = "192.0.2.110";
 const DEFAULT_RELAY = "https://oll4.com/m/";
 const hitSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{32}$/), kind: z.enum(["open", "click"]), n: z.number().int().min(0).max(9999).optional(),
-  ip: z.string().max(64).nullish(), userAgent: z.string().nullish(), country: z.string().max(8).nullish()
+  ip: z.string().max(64).nullish(), userAgent: z.string().nullish(), country: z.string().max(8).nullish(),
+  method: z.string().regex(/^[A-Z]{1,10}$/).nullish()
 });
 const opensQuery = z.object({ campaignId: mailCampaignIdSchema.optional() }).strict();
 // A stored user agent is cut at 500 characters (a header is client input); the rest is never read.
@@ -112,10 +113,10 @@ export function registerMailOpenTracking(app: FastifyInstance, repository: MailC
     if (request.ip !== MAIL_TRACKING_RELAY_IP && request.ip !== `::ffff:${MAIL_TRACKING_RELAY_IP}`) return reply.code(403).send({ error: "Only the mail relay posts hits." });
     const parsed = hitSchema.safeParse(request.body);
     if (!parsed.success || (parsed.data.kind === "click") !== (parsed.data.n !== undefined)) return reply.code(400).send({ error: "Not a mail hit." });
-    const { token, kind, n, country } = parsed.data;
+    const { token, kind, n, country, method } = parsed.data;
     const ip = parsed.data.ip || null;
     const userAgent = parsed.data.userAgent?.slice(0, USER_AGENT_CHARS) || null;
-    const hit = await repository.recordOpen(token, { kind: kind === "click" ? "CLICK" : "OPEN", at: new Date().toISOString(), ip, userAgent, ...(n === undefined ? {} : { link: n }) });
+    const hit = await repository.recordOpen(token, { kind: kind === "click" ? "CLICK" : "OPEN", at: new Date().toISOString(), ip, userAgent, method: method ?? null, ...(n === undefined ? {} : { link: n }) });
     if (hit) {
       void (async () => {
         const where = ip ? await lookup(ip) : { rdns: null, isp: null, geo: null };

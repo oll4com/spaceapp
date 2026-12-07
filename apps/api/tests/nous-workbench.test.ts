@@ -801,19 +801,21 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
   });
 
   it("keeps panes off the paid Claude API key while Claude Max is only pace-held, and allows it once every Max account is out (operator 6/11)", async () => {
+    // The API key is reached through OpenCode; Claude Code refuses the route itself (nous-quota-handover.test.ts).
+    const opencode = (extra: Partial<NousToolDeps> = {}) => nousFor({ listPanes: async () => [{ ...andy, terminalRuntimeId: "cli:opencode" }] as never, ...extra });
     const roomTool = vi.fn(async () => ({ ok: true, display: "Model set", result: "{\"status\":\"COMPLETED\"}" }));
     // max(0): no usable Max account left (claudeMaxHasNoRoom).
     const max = (nowLeft: number | null) => async () => [{ key: "claude", name: "Claude Max", accounts: nowLeft ? 2 : 0, nowLeft }] as never;
     const keyModel = { room: "Cleo", pane: "Andy", modelId: "space-gateway-claude/claude-opus-5-5" };
     // Pace-held: the week and 5-hour window still have room, so Max serves over its daily share and the key takes nothing.
-    expect(await nousFor({ roomTool: roomTool as never, providerRooms: max(72) }).execute("space_set_pane_model", keyModel, ctx))
+    expect(await opencode({ roomTool: roomTool as never, providerRooms: max(72) }).execute("space_set_pane_model", keyModel, ctx))
       .toMatchObject({ ok: false, refused: true, display: "Claude Max has room", result: expect.stringContaining("cli:claude") });
     expect(roomTool).not.toHaveBeenCalled();
     // A Max model is never refused.
-    expect((await nousFor({ roomTool: roomTool as never, providerRooms: max(72) }).execute("space_set_pane_model", { ...keyModel, modelId: "claude-opus-5-5" }, ctx)).ok).toBe(true);
+    expect((await opencode({ roomTool: roomTool as never, providerRooms: max(72) }).execute("space_set_pane_model", { ...keyModel, modelId: "claude-opus-5-5" }, ctx)).ok).toBe(true);
     // Every Max account's week at 100%: the key is the fallback again.
     roomTool.mockClear();
-    expect((await nousFor({ roomTool: roomTool as never, providerRooms: max(0) }).execute("space_set_pane_model", keyModel, ctx)).ok).toBe(true);
+    expect((await opencode({ roomTool: roomTool as never, providerRooms: max(0) }).execute("space_set_pane_model", keyModel, ctx)).ok).toBe(true);
     expect(roomTool).toHaveBeenCalledTimes(1);
   });
 
@@ -852,6 +854,28 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     expect(named).toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("[notification:ali01] \"Mail Copilot has a question\" closed 2026-11-12T10:00:00.000Z") });
     expect(named.result).not.toContain("other01");
     expect(closedQuestions).toHaveBeenCalledWith(owner, "MAIL_COPILOT");
+    // Phase C 6/12 (6/11 today tool failures were ENGINEER space_copilot_answer): paraphrased question titles resolve by words, non-QUESTION items hold, and "Question <id> was not found." is caught cleanly.
+    const engItems = vi.fn(async () => [
+      { copilot: "ENGINEER", kind: "QUESTION", id: "engevt:H7bc", paneId: "pane:j91F", title: "RELEASE: Qwen 0.29.4-space.1 rebase (commit b1e119c3f9) needs a pins-only --hotfix before the promote", detail: "project engproj:OfWJ" },
+      { copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8", paneId: "pane:_Twg", title: "Funnel/launch 5 fixes: run-spaceapp telemetry re-entry, await install_started", detail: "Only the operator releases it." }
+    ]);
+    const engAnswer = vi.fn(async (_owner: string, input: { questionId: string }) => {
+      if (input.questionId !== "engevt:H7bc") throw new Error(`Question ${input.questionId} was not found.`);
+      return "Answered; the copilot continues with it.";
+    });
+    const eng = nousFor({ copilots: { items: engItems, answerQuestion: engAnswer } as never });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "RELEASE: Qwen 0.29.4-space.1 rebase pins-only hotfix before the promote", answer: "Prepare the hotfix." }, ctx))
+      .toMatchObject({ ok: true, result: "[engevt:H7bc] Answered; the copilot continues with it." });
+    expect(engAnswer).toHaveBeenLastCalledWith(owner, expect.objectContaining({ questionId: "engevt:H7bc" }));
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:4zQ8", answer: "Superseded." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question", result: expect.stringContaining("ENGINEER NEEDS_DECISION") });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Funnel/launch 5 fixes: run-spaceapp telemetry re-entry, await install_started", answer: "Superseded." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "Not an open question", result: expect.stringContaining("[engproj:4zQ8]") });
+    expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
+      .toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("Open now: [engevt:H7bc]") });
+    const engEmpty = nousFor({ copilots: { items: vi.fn(async () => []), answerQuestion: engAnswer } as never });
+    expect(await engEmpty.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
+      .toMatchObject({ ok: true, display: "Nothing open, already handled" });
     const calls: Array<[string, Record<string, unknown>]> = [];
     const roomTool = vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.push([name, args]);
@@ -886,6 +910,13 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
     // Daily Nous errors 14/11: "yes" or "1" while the turn runs goes after it as its next prompt too.
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "yes" }, ctx))).toMatchObject({ ok: true, display: "SENT_AS_PROMPT" });
     expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane", "answer_pane_prompt", "send_to_pane"]);
+    // Daily Nous errors 3/12 (Oscar ×4): the prompt closed and the turn started before the fallback send; a refusal naming the pane's state.
+    const busySend = vi.fn(async (name: string) => name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
+      result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }
+      : { ok: false, display: "Send failed", result: JSON.stringify({ results: [{ paneId: andy.id, status: "FAILED", detail: "OpenCode already has an active turn." }] }) });
+    const late = await nousFor({ roomTool: busySend as never, inspectPane: (async () => ({ sessionId: "cli:s1", runtimeId: "cli:opencode", state: "RUNNING" })) as never })
+      .execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx);
+    expect(late).toMatchObject({ ok: false, refused: true, display: "Andy's prompt had closed", result: expect.stringContaining("its turn runs now (state RUNNING), so nothing was typed") });
     // 13/11 05:59 UTC: the guard that keeps an answer off a question that changed since it was inspected is a refusal with the next step.
     const changed = vi.fn(async () => ({ ok: false, display: "Answering Andy failed", result: "The pane's question changed since it was inspected; inspect it again before answering." }));
     const stale = await nousFor({ roomTool: changed as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "2" }, ctx);

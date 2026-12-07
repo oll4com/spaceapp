@@ -306,15 +306,22 @@ export function parseCveRecord(raw: unknown): string[] {
   return affected.flatMap((entry) => [entry.product, entry.packageName, entry.packageURL]).filter((name): name is string => typeof name === "string" && name !== "n/a");
 }
 
-/** One OSV record: aliases, the highest CVSS-like severity it states and the first fixed version for the package. */
-export function parseOsvVuln(raw: unknown, packageName: string): OsvVuln | null {
+/** One OSV record: aliases, the highest CVSS-like severity it states and the fixed version of the range holding the installed version. */
+export function parseOsvVuln(raw: unknown, packageName: string, installedVersion?: string): OsvVuln | null {
   const vuln = raw as { id?: string; aliases?: string[]; published?: string; severity?: Array<{ score?: string }>; database_specific?: { severity?: string };
-    affected?: Array<{ package?: { name?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }> };
+    affected?: Array<{ package?: { name?: string }; ranges?: Array<{ events?: Array<{ introduced?: string; fixed?: string }> }> }> };
   if (!vuln || typeof vuln.id !== "string") return null;
   const label = String(vuln.database_specific?.severity ?? "").toUpperCase();
   const severity: SecuritySeverity = label === "CRITICAL" || label === "HIGH" || label === "LOW" ? label : label === "MODERATE" || label === "MEDIUM" ? "MEDIUM" : "UNKNOWN";
-  const fixed = (vuln.affected ?? []).filter((entry) => entry.package?.name === packageName).flatMap((entry) => entry.ranges ?? []).flatMap((range) => range.events ?? [])
-    .map((event) => event.fixed).find((value): value is string => typeof value === "string") ?? null;
+  const events = (vuln.affected ?? []).filter((entry) => entry.package?.name === packageName).flatMap((entry) => entry.ranges ?? []).flatMap((range) => range.events ?? []);
+  // Backport branches (ws 5.x/6.x/7.x/8.x): the fix is the one closing the introduced..fixed span the installed version is in.
+  let introduced = "0";
+  const spans = events.flatMap((event) => {
+    if (typeof event.introduced === "string") introduced = event.introduced;
+    return typeof event.fixed === "string" ? [{ introduced, fixed: event.fixed }] : [];
+  });
+  const fixed = (installedVersion && spans.find((span) => compareVersions(installedVersion, span.introduced) >= 0 && compareVersions(installedVersion, span.fixed) < 0)?.fixed)
+    || spans[0]?.fixed || null;
   return { id: vuln.id, aliases: Array.isArray(vuln.aliases) ? vuln.aliases.filter((alias) => typeof alias === "string") : [], severity, cvss: null, fixed,
     published: typeof vuln.published === "string" ? vuln.published : null };
 }

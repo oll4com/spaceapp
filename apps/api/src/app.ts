@@ -1,4 +1,5 @@
 import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
+import { logPaneEnds, notePaneEndIntent, paneDiagnosticsCapture, paneEndActorFromTrace } from "./pane-end-log.js";
 import { validateSessionDotOwner } from "./dots-routes.js";
 import { dotConversationContext, dotRuntimeFor } from "./dot-home.js";
 import { dotDeveloperContext, findRoomOwnerDot, sessionDotIdentity } from "./dot-tools-gateway.js";
@@ -19,6 +20,7 @@ import { createStreamingServices } from "./streaming-services-wiring.js";
 import { createSystemHealthServices } from "./system-health-wiring.js";
 import { createSystemAnalyticsServices } from "./system-analytics-wiring.js";
 import { createUsageProviders } from "./usage-providers-wiring.js";
+import { geminiPaneQuota } from "./antigravity-usage-services.js";
 import { createCliTaskHistory } from "./cli-task-history-wiring.js";
 import { registerCliRoutes } from "./cli-routes-wiring.js";
 import { describeCoverage, readAttachments } from "./attachment-readers.js";
@@ -35,6 +37,7 @@ import { registerSwarmRoutes } from "./swarm-routes.js";
 import { getPaneById, getLatestRoomEvent } from "./pane-guards.js";
 import { createPublicCredentialHost } from "./cli-auth-transfer.js";
 import { recordAudit } from "./request-audit.js";
+import { apiTokenSessionUser, registerApiTokenRoutes } from "./api-tokens.js";
 import { createInstallTelemetry } from "./install-telemetry.js";
 import { createSessionAccess, requestTenantHook } from "./session-access.js";
 import { createGatewayCodexResetCreditsService, createGatewayCodexUsageProvider } from "./gateway/gateway-codex-services.js";
@@ -53,10 +56,11 @@ import { localArtifactFilePath } from "./artifact-storage.js";
 export { sweepExpiredBrowserArtifacts, type BrowserArtifactRetentionSweepResult } from "./artifact-storage.js";
 import { createRetentionSweeps } from "./retention-sweeps.js";
 export { runDatabaseRetentionSweep, type DatabaseRetentionSweepResult } from "./retention-sweeps.js";
-import { createCliDashboardActivityReader, createDashboardAgentsReader, readDashboardActivity } from "./agents-dashboard.js";
+import { createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, readDashboardActivity } from "./agents-dashboard.js";
 import { createRoomAgentSnapshotProvider } from "./room-agent-snapshot.js";
 import { startPaneCli } from "./nous/copilot-control.js";
 import { codexPoolQuotaReason } from "./nous/tokens.js";
+import { heldNeedsHands } from "./nous/hands-only.js";
 import { PostgresSessionRevocationRepository, tenancyEnabled } from "@space/db";
 import { installMobileGate, mobileUpdateBridge } from "./app-signin.js";
 import { brokerScopeAllows, DOT_TOOL_GATEWAY_VERSION, dotWorkspacePath } from "@space/contracts";
@@ -1070,7 +1074,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     createCodexThreadSettings({ store, findCodexThreadResumeSettings: options.findCodexThreadResumeSettings });
   const { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ store, cliTerminalManager,
     cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings,
-    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads });
+    findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads, nativeModelCatalogPath: join(config.browserEvidenceArtifactRoot, "cli-model-catalogs", "native.json") });
   const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: options.opencodeStateRoot });
   const { resolveChatOpenCodeCatalogControl, resolveChatPaneOpenCodeControl } =
     createOpenCodeChatControl({ opencodeStateRoot: options.opencodeStateRoot }, config, store);
@@ -1098,9 +1102,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // Room watchdog alerts: the room-hour line for Nous; the banner and URGENT card only for a room stuck 10 minutes (room-watchdog-notices.ts).
   const roomWatchdog = createRoomWatchdogNotices({ room: async (roomId) => Promise.resolve(store.getRoom(roomId)).catch(() => null), pane: async (paneId) => store.getPane(paneId), publish: (event) => eventBus.publish(event),
     notice: async (owner, key, line, soonMs) => { await nousRef.current?.service.notice(owner, key, line, undefined, soonMs ? { soonMs } : {}); }, warn: (meta, message) => app.log.warn(meta, message) });
+  // A pane's own gateway rows (`q` also matches `project`; gatewayQuotaStop keeps only exact ones) over the last hour.
+  const readGatewayQuotaStop = async (paneId: string) => gatewayQuotaStop(await gatewayRepositoryFor().listRequestLogs({ limit: 20,
+    filter: { q: paneId, from: new Date(Date.now() - 3_600_000).toISOString() } }), paneId);
   const { roomCliSession, roomCliObservationCache, inspectRoomCli, commandRoomCli } = createRoomCliControl({ store, reportWatchdog: (event) => roomWatchdog.report(event), cliTerminalManager, cliRuntimeRegistryCache,
     assertPaneCliRuntimeEnabled, readPaneCliModelSettings, readPaneOpenCodeModelSettings, resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels,
-    antigravityUsageProvider, recordClaudeNativeRef });
+    antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop: readGatewayQuotaStop });
   const assertNoManagedModelMutation = (paneId: string) => assertUnmanagedPlanPane(store, paneId);
   const claudeAccountSwitchDeps: ClaudeAccountSwitchDeps = { store, inspect: (target) => inspectRoomCli(target, { fresh: true }), now: nowIso, interrupt: (id, traceId) => cliTerminalManager.interrupt(id, undefined, traceId),
     resume: (target, input, trace) => resumePaneCliTask(target, input, trace, undefined, true), ensureReady: (target, trace, selection) => cliTerminalManager.ensurePaneControlReady(target, trace, selection) };
@@ -1140,6 +1147,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       decisionsService
     });
   const worktreeService = new WorktreeService();
+  const checkGeminiQuota = async () => geminiPaneQuota(await antigravityUsageProvider().catch(() => null));
   const roomPaneCommands = createRoomPaneCommands({
     store,
     worktreeService,
@@ -1151,21 +1159,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       const status = await readDeepSeekHarnessMaintenanceStatus();
       return status.enabled && status.effectiveMode !== "BLOCKED";
     },
-    checkGeminiQuota: async () => {
-      const usage = await antigravityUsageProvider().catch(() => null);
-      if (!usage?.data || usage.data.length === 0 || usage.error) {
-        return { allowed: true, reason: "Quota check deferred (telemetry unavailable)." };
-      }
-      const hasQuota = usage.data.some((a) => {
-        if (a.status !== "CONNECTED") return false;
-        const rem5h = a.gemini?.fiveHourRemainingPercent;
-        const remWeekly = a.gemini?.weeklyRemainingPercent;
-        const rem5hOk = rem5h === null || rem5h > 0;
-        const remWeeklyOk = remWeekly === null || remWeekly > 0;
-        return rem5hOk && remWeeklyOk;
-      });
-      return { allowed: hasQuota, reason: hasQuota ? "Quota available" : "No Google account has available Gemini quota." };
-    }
+    checkGeminiQuota
   });
 
   const roomQuickActions = createRoomQuickActions({ store,
@@ -1241,7 +1235,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       const native = await loadGeminiNativeTurns({ paneId: session.paneId, sessionId: session.sessionId, rootPid: pids?.get(session.sessionId) ?? null }).catch(() => null);
       return native && native.turns.length > 0 ? native.turns : null;
     },
-    claude: readClaudeLiveTurns
+    claude: readClaudeLiveTurns, gatewayQuotaStop: session => readGatewayQuotaStop(session.paneId)
   });
   const dashboardAgents = createDashboardAgentsReader(async (roomId: string): Promise<DashboardAgentsSample> => {
     const data = (await store.listPanes(roomId)).filter(pane => !pane.isClosed);
@@ -1254,7 +1248,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // A rail-tab CLI pane's headless start and whether its session record has a live host process (Space Control and Nous).
   const railCli = { start: (pane: Pane) => roomPaneController.start(pane, makeSpaceId("trace")), hostRunning: async (session: PaneCliSession) => (await cliTerminalManager.activeSessionPids([session]).catch(() => new Map())).has(session.sessionId), gatewayAccount: async (pane: Pane) => pane.terminalRuntimeId && !(await claudeDirectPins.has(pane.id)) ? gatewayCliAccounts.newPaneProfileId(pane.terminalRuntimeId) : null };
   const spaceControl = createSpaceControl({store,repository:controlRepository,controller:roomPaneController,decisionsService,phase:2,pluginsService,queueDisconnected:true, relaunchHungBrowser: (pane) => relaunchIfUnresponsive(browserSessionManager, pane, relaunchBrowsers),
-    startRailCli: (actor, pane) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, actor.id, pane), promptNotReady: async (pane) => cliPromptNotReady(cliTerminalManager, await store.getActivePaneCliSession(pane.id)), holdPrompt: async (pane, text) => await nousRef.current?.holdPanePrompt(pane, text, true) ?? null,
+    startRailCli: (actor, pane, _traceId, force) => startPaneCli({ invoke: controlInvoke, store, ...railCli }, actor.id, pane, force), promptNotReady: async (pane) => cliPromptNotReady(cliTerminalManager, await store.getActivePaneCliSession(pane.id)), holdPrompt: async (pane, text) => await nousRef.current?.holdPanePrompt(pane, text, true) ?? null,
     captureScreenshot: process.env.VITEST === "true" ? undefined : createControlScreenshotCapture({ instance: config.instance, cookieName, sessionSecret: auth.sessionSecret, artifactRoot: config.browserEvidenceArtifactRoot, resolveUser: controlUser, createArtifact: async (input) => store.createArtifact(input),
       fitTerminals: createCaptureTerminalFit({ getRoom: async (id) => store.getRoom(id), getPane: async (id) => store.getPane(id),
         fitPaneTerminal: (paneId, cols, rows) => cliTerminalManager.fitPaneTerminal(paneId, cols, rows), recordAuditEvent: async (input) => store.recordAuditEvent(input) }) }),
@@ -1269,6 +1263,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     // selected room. Do not expose it as an authenticated Control screenshot.
     // A future adapter must use the existing authenticated evidence boundary.
     closePane: async(actor,pane,traceId)=>{
+      notePaneEndIntent(pane.id,{kind:"CLOSE",actor:paneEndActorFromTrace(traceId)??"SPACE_CONTROL",traceId});
       if(pane.mode==="CHAT"){
         try{await roomPaneController.interrupt(pane,traceId);}catch{/* a failed interrupt does not stop the close */}
       }
@@ -1369,7 +1364,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   const nousRef: { current: NousWiring | null } = { current: null };
   const notificationService = createNotificationService({
     repository: notificationsRepository, eventBus, translate: createCardTranslator({ baseUrl: config.codexLbBaseUrl, keyFile: config.codexLbKeyFile }),
-    nous: { held: async (owner) => Boolean(await nousRef.current?.active(owner)), raised: (notification) => nousRef.current?.notification(notification), holdsCopilotQuestions: async (owner) => Boolean(await nousRef.current?.holdsCopilotQuestions(owner)), coversApproval: async (owner) => Boolean(await nousRef.current?.coversApproval(owner)), autoAnswer: async (record) => await nousRef.current?.autoAnswer(record) ?? null, recommend: async (card) => await nousRef.current?.recommend(card) ?? null, principlePick: async (card) => await nousRef.current?.principlePick(card) ?? null, annotate: async (owner, text) => await nousRef.current?.fileMentions.annotate(owner, text) ?? text, agentFiles: async (owner) => await nousRef.current?.fileMentions.files(owner) ?? [] },
+    nous: { held: async (owner) => Boolean(await nousRef.current?.active(owner)), raised: (notification) => nousRef.current?.notification(notification), holdsCopilotQuestions: async (owner) => Boolean(await nousRef.current?.holdsCopilotQuestions(owner)), coversApproval: async (owner) => Boolean(await nousRef.current?.coversApproval(owner)), needsHands: heldNeedsHands, autoAnswer: async (record) => await nousRef.current?.autoAnswer(record) ?? null, recommend: async (card) => await nousRef.current?.recommend(card) ?? null, principlePick: async (card) => await nousRef.current?.principlePick(card) ?? null, annotate: async (owner, text) => await nousRef.current?.fileMentions.annotate(owner, text) ?? text, agentFiles: async (owner) => await nousRef.current?.fileMentions.files(owner) ?? [] },
     userSettings: (userId) => Promise.resolve(store.getUserSettings(userId)),
     recordRoomEvent: (input) => Promise.resolve(store.recordRoomEvent(input)),
     push: options.notificationPush !== undefined ? options.notificationPush : await loadFcmServiceAccount(config.fcmServiceAccountFile).then((account) => account && createFcmSender(account)),
@@ -1461,6 +1456,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     trustProxy: ["127.0.0.1", "::1", "::ffff:127.0.0.1", ...config.trustedProxies],
     logger: apiLoggerOptions(options.logStream)
   });
+  // Operator 5/12: every pane CLI session end leaves a `pane.ended` row with its actor and cause, and goes into the debug capture while it is on.
+  logPaneEnds(store, { capture: paneDiagnosticsCapture(appDiagnosticsService), warn: (error) => app.log.warn({ err: error }, "pane end record failed") });
   if (config.headless) restrictToHeadlessSurface(app); // K2 §3: only the reviewed headless routes keep a handler (headless-surface.ts).
   // SEC-011: logouts and "log out everywhere" survive API restarts. Until the persisted revocations load,
   // every session is refused (fail closed, review 2026-10-16); loading is retried until it succeeds.
@@ -1604,7 +1601,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     request.traceContext = traceContextForRawRequest(request.raw);
     requestTraceContexts.remember(request.id, request.traceContext);
     reply.header("x-request-id", request.id);
-    const sessionUser = requestSessionUser(request, auth.sessionSecret);
+    const sessionUser = requestSessionUser(request, auth.sessionSecret) ?? await apiTokenSessionUser(store, request);
     // A proof session the broker signed without a scope (before scopes existed, or MEDIA_CAPTURE's) counts as UI_PROOF.
     if (sessionUser?.id === "user:operator-proof" && !sessionUser.brokerScope) sessionUser.brokerScope = "UI_PROOF";
     // An agent's broker session reaches only the routes of its scope (packages/contracts/src/broker-scopes.ts), checked on
@@ -1842,7 +1839,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
       request.log.warn({ origin: String(request.headers.origin ?? "").slice(0, 200) || null, secFetchSite: request.headers["sec-fetch-site"] ?? null, route: routePath }, "origin rejected");
       return sendApiError(reply, 403, "ORIGIN_REJECTED", "Requests from another site cannot use this Space session.");
     }
-    if (request.user && requiresCsrf(request)) {
+    // A personal API token sends no cookie, so there is no session for another site to ride on.
+    if (request.user && requiresCsrf(request) && !request.sessionPrincipal?.startsWith("api-token:")) {
       const submittedToken = request.headers[csrfHeaderName];
       if (!harnessSameOriginRequest(request, routePath) && !verifyCsrfToken(request.cookies[cookieName], submittedToken, auth.sessionSecret)) {
         return sendApiError(reply, 403, "CSRF_INVALID", "A valid CSRF token is required for this action.");
@@ -1852,6 +1850,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   if (tenancyEnabled()) app.addHook("preHandler", requestTenantHook(store)); // K1 M6: the signed-in user's users.tenant_id (session-access.ts).
 
   registerApiErrorHandler(app);
+  registerApiTokenRoutes(app, { store, sessionSecret: auth.sessionSecret, routeOptions: defaultRouteRateLimitOptions });
 
   // The platform routes: health, desktop releases, metrics, auth session, first setup, waitlist, app diagnostics settings, activity log (platform-routes-wiring.ts).
   const { setupOwnerVoiceRuntime, setupVoiceCredentials } = await registerPlatformRoutes(app, { apiStartedAt, config, appVersionReader, store, appDiagnosticsService,
@@ -1866,7 +1865,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
 
   // Sign-in support, auth and admin user routes; then the user's own tool routes, the shared gateway repository's close between them (user-routes-wiring.ts).
   const { googleAccountBrowserStatuses, dotsAuthenticatedOwner, connectorStateTools, connectorServiceRef } = registerSignInRoutes(app, { store, config, auth,
-    browserSessionManager, persistRevocation, userRoleCache, nousRef, connectorCrypto, eventBus, notificationService, sessionAccess, defaultRouteRateLimitOptions, mailCopilotGoogle: options.mailCopilotGoogle, mailCopilotGmailFetch: options.mailCopilotGmailFetch, passwordResetMail: options.passwordResetMail, mailCampaigns: () => mailCampaignsService, vaultKeptKey: vaultKeptKeyReader(() => vault, connectorCrypto, "instance-link"), linkVault: () => vault, linkGateway: { service: resolveGatewayAdminService, keyByHash: (keyHash) => gatewayRepositoryFor().findApiKeyByHash(keyHash) } });
+    browserSessionManager, persistRevocation, userRoleCache, nousRef, connectorCrypto, eventBus, notificationService, sessionAccess, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, mailCopilotGoogle: options.mailCopilotGoogle, mailCopilotGmailFetch: options.mailCopilotGmailFetch, passwordResetMail: options.passwordResetMail, mailCampaigns: () => mailCampaignsService, vaultKeptKey: vaultKeptKeyReader(() => vault, connectorCrypto, "instance-link"), linkVault: () => vault, linkGateway: { service: resolveGatewayAdminService, keyByHash: (keyHash) => gatewayRepositoryFor().findApiKeyByHash(keyHash) } });
 
   app.addHook("onClose", async () => { await sharedGatewayRepository?.dispose(); });
   const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { store, config, options, auth, nousRef, cliTerminalManager, cliRuntimeVisibility,
@@ -1897,11 +1896,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     taskTitleRepository, taskTitleProviders, taskTitles, roomPaneCommands, spaceControl, roomAgentService, assertRootAdmin, defaultRouteRateLimitOptions,
     defaultWebsocketRateLimitOptions, assertRoomAccess, youtubePlaybackStore, readDeepSeekHarnessMaintenanceStatus, roomShares, cliPaneReopener,
     resumePreviousJobCopilotSession, nousRef, readClaudeLiveTurns, youtubeAccountStore, browserAccountStore, readCachedCliAccountIdentity,
-    googleAccountBrowserStatuses, assertPaneMayClose });
+    googleAccountBrowserStatuses, assertPaneMayClose, fanoutPrompt: { hasSession: async (pane) => !!(await store.getActivePaneCliSession(pane.id)), start: (pane, traceId) => roomPaneController.start(pane, traceId), inspect: (pane) => inspectRoomCli(pane, { fresh: true }), send: (pane, text, traceId) => controlSend(pane, text, traceId) } });
 
   // The notification and copilot pane routes: Job and Mail Copilot, the notification routes and watches, the copilot-style panes (copilot-pane-routes-wiring.ts).
   const { jobApplyRepository, jobApplyService, mailCopilotService, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService,
-    appStudioService, securityCopilotService, monitoringCopilotService, mailCampaignsService, videoService } = registerCopilotPaneRoutes(app, { store, config, auth,
+    appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, videoService, socialConnections } = registerCopilotPaneRoutes(app, { store, config, auth,
     eventBus, options, defaultRouteRateLimitOptions, connectorCrypto, connectorServiceRef, notificationsRepository, notificationService, notificationPrune,
     stopMorningBatches, stopNotificationProducers, roomOwner, telegramIntegrationManager, roomPaneController, cliTerminalManager, assertRoomAccess, nousRef,
     railCli, controlInvoke, toolbarUsageProvider, reopenClosedPane, taskBrief,
@@ -1911,7 +1910,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // The browser routes: the Vault, the CLI browser bridge and CDP proxy, the census, pane browsers and their frames, agent actions, pane CLI sessions (browser-routes-wiring.ts).
   const { vault } = registerBrowserRoutes(app, { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef,
     defaultRouteRateLimitOptions, connectorCrypto, effectivePaneProfileId, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService,
-    appStudioService, securityCopilotService, monitoringCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails,
+    appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails,
     readGeminiAccountProfileDetails, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock,
     youtubeAccountOwner, selectedGoogleBrowserAccount, paneGoogleAccountSelection, resolvePaneBrowserAccount, adoptPaneSignIn, browserAccountChoices, previousCopilotPane,
     notificationService, roomActionExecutor, deletingCliAccountProfileKeys, cliAccountProfileKey, codexCliModeDefaultsService, spaceAgentAdapter, cliRuntimeRegistryCache,
@@ -1983,9 +1982,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     commandRoomCli, assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke,
     railCli, vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider,
     canonicalMemory, apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,
-    mailCopilotService, marketingCopilotService, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService, monitoringCopilotService,
-    mailCampaignsService, spaceAgentAdapter, codexHistoryAccessCoordinator, setupOwnerVoiceRuntime, setupVoiceCredentials, decisionsService, turnStarter, codexTurnStarter,
-    roomShares, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, cliRuntimeRegistryCache });
+    mailCopilotService, marketingCopilotService, socialConnections, freelanceCopilotService, designService, appStudioService, videoService, securityCopilotService, monitoringCopilotService,
+    engineerCopilotService, mailCampaignsService, spaceAgentAdapter, codexHistoryAccessCoordinator, setupOwnerVoiceRuntime, setupVoiceCredentials, decisionsService, turnStarter, codexTurnStarter,
+    roomShares, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, cliRuntimeRegistryCache, sourceControlService, checkGeminiQuota });
 
   const { executeMcpToolWithPolicy } = registerAdminPlatformRoutes(app, { store, config, eventBus, options, streamingService, streamingBotService, decisionsService,
     systemAnalyticsService, opencodeModelBenchService, cliRuntimeVisibility, antigravityUsageProvider, claudeUsageProvider, apiProviderAccountsProvider,

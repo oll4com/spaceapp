@@ -35,7 +35,6 @@ describe("CLI runtime settings contracts", () => {
       "cli:claude",
       "cli:gemini",
       "cli:opencode",
-      "cli:autohand",
       "cli:qwen",
       "cli:kimi",
       "cli:grok",

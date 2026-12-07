@@ -240,7 +240,13 @@ describe("what a phone may reach", () => {
     expect(mobileBodyProblem("settingsEnabledAndTabs", { mediaPresets: [{ label: "Jazz", url: "https://youtu.be/4xDzrJKXOOY" }] })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { liveVoice: { provider: "google", model: "gemini-3.1-flash-live-preview", voice: "Kore" } })).toBeNull();
     expect(mobileBodyProblem("settingsEnabledAndTabs", { autonomy: "observe" })).toBeNull();
-    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice and autonomy/);
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { enabled: true, mayPromote: true })).toMatch(/only enabled, dockTabs, mediaPresets, liveVoice, autonomy and characterMode/);
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { characterMode: "friendly" })).toBeNull();
+    expect(mobileBodyProblem("settingsEnabledAndTabs", { cloudMode: "simple" })).not.toBeNull();
+    expect(mobileBodyProblem("languageOnly", { uiLanguage: "th", agentLanguage: "el" })).toBeNull();
+    for (const body of [{ agentLanguage: "th", nous: { enabled: true } }, { dateTime: { timeZone: "UTC" } }, { voice: {} }, [], null]) {
+      expect(mobileBodyProblem("languageOnly", body)).not.toBeNull();
+    }
     expect(mobileBodyProblem("awayNoGrant", { until: "2026-11-01T00:00:00Z" })).toBeNull();
     expect(mobileBodyProblem("awayNoGrant", { grant: ["PROMOTE"] })).toMatch(/computer/);
     expect(mobileBodyProblem("noAlways", { option: "Approve" })).toBeNull();

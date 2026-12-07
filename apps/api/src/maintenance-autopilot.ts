@@ -351,7 +351,7 @@ export interface CliMaintenanceAutopilotStepOptions {
   /**
    * The custom-aware engine behind "Update all CLIs": it fingerprints every
    * tracked custom procedure, installs through the guarded updater (patched
-   * builds for Autohand/Qwen, rollback on failure), re-applies the tracked
+   * builds for Qwen, rollback on failure), re-applies the tracked
    * Space configuration and MCP overlays, and verifies the customs afterwards.
    * Without it, updates fall back to the reviewed plan.
    */

@@ -57,7 +57,6 @@ const runtimeProviderLabels: Record<string, string> = {
   "cli:claude": "Claude Code",
   "cli:gemini": "Gemini",
   "cli:opencode": "OpenCode",
-  "cli:autohand": "Autohand",
   "cli:qwen": "Qwen Code",
   "cli:kimi": "Kimi Code",
   "cli:grok": "Grok Build",

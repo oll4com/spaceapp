@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { SourceControlDock } from "../src/features/source-control/SourceControlDock.js";
+import { SourceControlDock, issuePrompt } from "../src/features/source-control/SourceControlDock.js";
 import { formatReviewNotes } from "../src/features/source-control/SourceControlDiffModal.js";
 import { DockActiveContext } from "../src/features/docks/dock-active-context.js";
 import type { SourceControlClient } from "../src/features/source-control/client.js";
@@ -49,6 +49,7 @@ function client() {
     defaults: vi.fn(async () => ({ projectPath: "/proof", defaults: { github: { fullName: null, repository: null, isDefault: false, active: true }, gitea: { fullName: null, repository: null, isDefault: false, active: false } } })),
     setDefault: vi.fn(async () => ({ ok: true, isDefault: true, repository: null })),
     pullRequest: vi.fn(async () => ({ pullRequest: null })),
+    issues: vi.fn(async () => ({ issues: [] })),
     status: vi.fn(async () => ({ version: "1", initialized: true, branch: "main", head: "abc", upstream: null, ahead: 1, behind: 0, changes: [{ path: "file.txt", status: "M", originalPath: null }], staged: [], conflicts: [], outgoing: [{ id: "abc", message: "Earlier local commit" }], remoteUrl: null })),
     diff: vi.fn(async () => ({ path: "file.txt", staged: false, binary: false, version: "1", text: "", hunks: [{ id: "hunk:1", header: "@@ -1 +1 @@", lines: ["-old", "+new"] }] })),
     operate: vi.fn()
@@ -106,6 +107,49 @@ describe("Source Control dock", () => {
     expect(api.pullRequest).toHaveBeenCalledWith("binding:1", "feat/x", expect.anything());
     // An open pull request replaces the "Open pull request" draft link.
     expect(screen.queryByRole("link", { name: "Open pull request" })).toBeNull();
+  });
+
+  it("sends a pull request's failing checks to the chosen agent pane, never a root shell", async () => {
+    const api = client();
+    const pushed = { ...await api.status("binding:1"), branch: "feat/x", upstream: "origin/feat/x", ahead: 0, outgoing: [], headMessage: "Add x" };
+    vi.mocked(api.status).mockResolvedValue(pushed);
+    const binding = await api.bind("/proof", "github");
+    vi.mocked(api.bind).mockResolvedValue({ ...binding, repository: { id: "1", fullName: "proof/repo", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } } });
+    vi.mocked(api.operate).mockResolvedValue({ ok: true, committed: false, pushed: false, message: "fetched", snapshot: pushed });
+    vi.mocked(api.pullRequest).mockResolvedValue({ pullRequest: { number: 7, title: "Add x", state: "open", draft: false, url: "https://github.com/proof/repo/pull/7", checks: { passed: 3, failed: 2, pending: 0, failedUrl: "https://github.com/proof/repo/runs/9" } } });
+    const sendToPane = vi.fn<(paneId: string, text: string) => Promise<unknown>>().mockRejectedValueOnce(new Error("CLI already has an active turn.")).mockResolvedValue({ submitted: true });
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} client={api} isAdmin sendToPane={sendToPane}
+      notePanes={[{ id: "pane:a", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:claude", paneName: "Andy", title: "Claude" }, { id: "pane:s", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:root", paneName: null, title: "Shell" }]} />);
+    const picker = await screen.findByRole("combobox", { name: "Agent pane for the failing checks" }, { timeout: 5000 });
+    expect(within(picker).queryByRole("option", { name: "Shell" })).toBeNull();
+    const send = screen.getByRole("button", { name: "Send failing checks" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(picker, { target: { value: "pane:a" } });
+    fireEvent.click(send);
+    expect(await screen.findByText("CLI already has an active turn.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send failing checks" }));
+    expect(await screen.findByText("Sent the failing checks to Andy.")).toBeTruthy();
+    expect(sendToPane).toHaveBeenLastCalledWith("pane:a", 'CI is failing on pull request #7 "Add x" (branch feat/x): 2 checks failed, failing run https://github.com/proof/repo/runs/9. Read the failing logs (for example gh pr checks 7 and gh run view --log-failed), fix the cause on feat/x, and tell me what you changed.');
+  });
+
+  it("lists open GitHub issues on demand and starts one in a new worktree pane of the room's project, never a root shell", async () => {
+    const api = client();
+    const binding = await api.bind("/proof", "github");
+    vi.mocked(api.bind).mockResolvedValue({ ...binding, repository: { id: "1", fullName: "proof/repo", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } } });
+    vi.mocked(api.issues).mockResolvedValue({ issues: [{ number: 5, title: "Crash on save!", url: "https://github.com/proof/repo/issues/5" }] });
+    const startIssuePane = vi.fn(async () => ({}));
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} currentProjectPath="/proof" client={api} isAdmin startIssuePane={startIssuePane}
+      notePanes={[{ id: "pane:s", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:root", paneName: null, title: "Shell" }, { id: "pane:a", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:claude", paneName: "Andy", title: "Claude" }]} />);
+    const toggle = await screen.findByRole("button", { name: /Issues/ }, { timeout: 5000 });
+    expect(api.issues).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect((await screen.findByRole("link", { name: "#5 Crash on save!" })).getAttribute("href")).toBe("https://github.com/proof/repo/issues/5");
+    expect(screen.queryByRole("combobox", { name: "CLI for a new issue pane" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start in new worktree" }));
+    expect(await screen.findByText(/Started an agent on issue #5/)).toBeTruthy();
+    expect(startIssuePane).toHaveBeenCalledWith({ panes: [{ mode: "TERMINAL", terminalRuntimeId: "cli:claude", useWorktree: true }], prompt: issuePrompt({ number: 5, title: "Crash on save!", url: "https://github.com/proof/repo/issues/5" }) });
+    expect(issuePrompt({ number: 5, title: "Crash on save!", url: "u" })).toContain("git switch -c issue-5-crash-on-save,");
+    expect(issuePrompt({ number: 5, title: "Crash on save!", url: "u" })).not.toContain("Crash on save");
   });
 
   it("formats review notes for the agent by file and line, with removed lines named as removed", () => {
@@ -174,6 +218,41 @@ describe("Source Control dock", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stage hunk 1" }));
     await waitFor(() => expect(api.operate).toHaveBeenCalledWith("stage", expect.objectContaining({ bindingId: "binding:1", expectedVersion: "1", paths: ["file.txt"], hunkId: "hunk:1" })));
   });
+  it("drafts a pull request from the branch's commits and opens the provider's page with it, posting nothing", async () => {
+    const api = client();
+    const pushed = { ...await api.status("binding:1"), branch: "feat/commit-draft", upstream: "origin/feat/commit-draft", ahead: 0, outgoing: [], headMessage: "Second" };
+    vi.mocked(api.status).mockResolvedValue(pushed);
+    const binding = await api.bind("/proof", "github");
+    vi.mocked(api.bind).mockResolvedValue({ ...binding, repository: { id: "1", fullName: "proof/repo", cloneUrl: "https://github.com/proof/repo.git", webUrl: "https://github.com/proof/repo", private: true, defaultBranch: "main", permissions: { pull: true, push: true, admin: true } } });
+    vi.mocked(api.operate).mockResolvedValue({ ok: true, committed: false, pushed: false, message: "fetched", snapshot: pushed });
+    api.pullRequestCommits = vi.fn(async () => ({ commits: [{ subject: "Second", body: "" }, { subject: "First", body: "why" }] }));
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Draft pull request" }, { timeout: 5000 }));
+    const title = await screen.findByLabelText("Pull request title") as HTMLInputElement;
+    expect(api.pullRequestCommits).toHaveBeenCalledWith("binding:1");
+    expect(title.value).toBe("Commit draft");
+    expect((screen.getByLabelText("Pull request description") as HTMLTextAreaElement).value).toBe("- First\n- Second");
+    fireEvent.change(title, { target: { value: "Edited" } });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "Open pull request" }).getAttribute("href"))
+      .toBe("https://github.com/proof/repo/compare/main...feat/commit-draft?expand=1&title=Edited&body=-+First%0A-+Second");
+    expect(api.operate).not.toHaveBeenCalledWith("push", expect.anything());
+  });
+
+  it("drafts a commit message from the staged files and asks before replacing a typed one", async () => {
+    const api = client();
+    vi.mocked(api.status).mockResolvedValue({ ...await api.status("binding:1"), staged: [{ path: "src/a.ts", status: "M", originalPath: null }, { path: "src/b.ts", status: "A", originalPath: null }] });
+    render(<SourceControlDock userId="user:a" projects={[{ label: "Proof", path: "/proof" }]} currentProjectPath="/proof" client={api} />);
+    const input = await screen.findByLabelText("Commit message") as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Draft" }));
+    await waitFor(() => expect(input.value).toBe("Update 2 files in src\n\n- Update src/a.ts\n- Add src/b.ts"));
+    fireEvent.change(input, { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Replace" })).toBeNull());
+    expect(input.value).toBe("Mine");
+  });
+
   it("preserves drafts per user and project", async () => {
     const api = client();
     const props = { userId: "user:a", projects: [{ label: "Proof", path: "/proof" }], currentProjectPath: "/proof", client: api };

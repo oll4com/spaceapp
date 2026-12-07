@@ -11,7 +11,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { registerNousCloudRoutes } from "./nous-cloud-routes.js";
+import { registerNousCloudSocialRoutes } from "./nous-cloud-social.js";
 import { registerNousCloudAdminRoutes } from "./nous-cloud-admin-routes.js";
+import { registerNousCloudLiveRoutes } from "./nous-cloud-live.js";
 import { registerAdminUserRoutes } from "./admin-user-routes.js";
 import { registerAgentSessionHistoryRoutes, registerAgentSessionThreadRoutes } from "./agent-session-routes.js";
 import { registerAppSignIn } from "./app-signin.js";
@@ -47,6 +49,7 @@ import { temporalWorkflowTaskFaults, type WorkflowTaskFault } from "./trace-work
 import { registerUserLinkRoutes } from "./user-link-routes.js";
 import { createPageTriggers, PAGE_TRIGGER_TICK_MS } from "./nous/page-triggers.js";
 import { createNousWeb } from "./nous/web.js";
+import { notePanePrompted } from "./room-agent-monitor.js";
 
 type Deps<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AppSignInDeps = Parameters<typeof registerAppSignIn>[1];
@@ -58,6 +61,7 @@ type SignInRoutesDeps = Pick<Deps<typeof registerAuthRoutes>, "auth" | "browserS
     connectorCrypto: AppSignInDeps["crypto"]; eventBus: AppSignInDeps["events"]; notificationService: AppSignInDeps["notifications"];
     sessionAccess: Pick<ReturnType<typeof createSessionAccess>, "forget">;
     defaultRouteRateLimitOptions: Deps<typeof registerAuthRoutes>["routeOptions"] & AppSignInDeps["routeOptions"];
+    defaultWebsocketRateLimitOptions: Deps<typeof registerNousCloudLiveRoutes>["websocketRouteOptions"];
     /** Tests' Google access and Gmail fetch (createApp's mailCopilot* options), for the pairing e-mail. */
     mailCopilotGoogle?: MailCopilotGoogleAccess; mailCopilotGmailFetch?: typeof fetch;
     /** Tests: Forgot password's mail, instead of the owner's Mail Campaigns sender. */
@@ -142,7 +146,11 @@ export function registerSignInRoutes(app: FastifyInstance, deps: SignInRoutesDep
 
   registerNousCloudRoutes(app, { routeOptions: defaultRouteRateLimitOptions, claudeMax: config.nousCloudClaudeMax,
     google: auth.googleClientId && auth.googleClientSecret ? { clientId: auth.googleClientId, clientSecret: auth.googleClientSecret } : null, gateway: deps.linkGateway && { url: config.gatewayUrl, keyByHash: deps.linkGateway.keyByHash, service: deps.linkGateway.service } });
+  registerNousCloudSocialRoutes(app, { routeOptions: defaultRouteRateLimitOptions,
+    google: auth.googleClientId && auth.googleClientSecret ? { clientId: auth.googleClientId, clientSecret: auth.googleClientSecret } : null, gateway: deps.linkGateway && { url: config.gatewayUrl, keyByHash: deps.linkGateway.keyByHash } });
   if (deps.linkGateway) registerNousCloudAdminRoutes(app, { routeOptions: defaultRouteRateLimitOptions, service: deps.linkGateway.service });
+  if (deps.linkGateway) registerNousCloudLiveRoutes(app, { routeOptions: defaultRouteRateLimitOptions, websocketRouteOptions: deps.defaultWebsocketRateLimitOptions,
+    gateway: { url: config.gatewayUrl, keyByHash: deps.linkGateway.keyByHash, service: deps.linkGateway.service } });
   registerAdminUserRoutes(app, {
     store, userRoleCache, routeOptions: defaultRouteRateLimitOptions,
     recordAudit: (request, input) => recordAudit(store, request, input),
@@ -197,7 +205,8 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   };
   registerTaskItemRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
     schedules: config.instanceJobs["task-schedules"] ? { inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
-      answer: (pane, input, requestId) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace")), reopen: reopenClosedPane, openPane: openTaskPane,
+      // Operator 4/12 (Bruno/Nik: a 2-min scheduled turn left no turn end, so its pane never settled): the monitor reads the room at once, as for Space Control sends.
+      answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane,
       brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone) => { await nousRef.current?.service.notice(owner, key, line, onDone); }, routines: managedBox(config),
       routineDone: async (owner, title, key) => { await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "ROUTINE_DONE", severity: "ATTENTION",
         title: `${title}: done`, body: "Nous's answer is in the chat.", link: { surface: "nous" }, dedupeKey: key, payload: {}, telegram: null }); },

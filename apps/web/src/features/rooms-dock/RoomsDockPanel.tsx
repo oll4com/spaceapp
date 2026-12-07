@@ -111,7 +111,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
     dockExpandedRoomId, setDockExpandedRoomId, dockProjectPathDrafts,
     setDockProjectPathDrafts, dockProjectSavingRoomId, setDockProjectSavingRoomId, isAddingPresetRoomId, setIsAddingPresetRoomId,
     newPresetDraft, setNewPresetDraft, projectPickerRoom, setProjectPickerRoom, roomProjectSources, assignPickedProjectToRoom,
-    handleAddNewPreset, saveDockProject, roomReorderPending, draggedRoomId, dragOverRoomId, handleRoomRightPointerDown,
+    handleAddNewPreset, saveDockProject, roomReorderPending, draggedRoomId, dragOverRoomId, handleRoomPointerDown,
     testRoomsOpen, setTestRoomsOpen
   } = dock;
   const { adminUsersList, adminUsersListWithLiveCounts, userEmailById } = adminUsers;
@@ -211,8 +211,8 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
         ].filter(Boolean).join(" ")}
         data-room-id={room.id}
         data-warm-presentation={warmRoomEnabled ? warmPresentation : undefined}
-        title={isRoomListFiltered ? room.name : `Hold the right mouse button to reorder ${room.name}`}
-        onPointerDown={(event) => { if (!isRoomListFiltered) handleRoomRightPointerDown(event, room.id); }}
+        title={isRoomListFiltered ? room.name : room.sharePermission ? `Drag to reorder ${room.name}` : `Drag to reorder ${room.name}, or onto the trash to delete it`}
+        onPointerDown={(event) => { if (!isRoomListFiltered) handleRoomPointerDown(event, room.id, room.sharePermission ? undefined : () => void requestRoomDelete(room)); }}
         onContextMenu={(event) => event.preventDefault()}
         onDragOver={(event) => {
           // Panes are dragged from the active room, so it is never a target.
@@ -694,6 +694,12 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
             <span>and <strong>free</strong> to self-host.</span>
           </span>
         </a>
+        {draggedRoomId && !rooms.find((room) => room.id === draggedRoomId)?.sharePermission ? (
+          <div className="room-delete-zone" data-room-delete-zone="" role="note">
+            <Trash2 aria-hidden="true" />
+            <span>Drop here to delete the room</span>
+          </div>
+        ) : null}
       </div>
       {projectPickerRoom ? (
         <RecoverableSurface fallback={null}>

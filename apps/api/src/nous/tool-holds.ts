@@ -32,11 +32,13 @@ export function historicalToolHold(name: string, error: string): boolean {
         // 20/11: the plan map's answers; tools.ts holds them since, and a completed plan is dropped since 74f9bc2079.
         || PLAN_MAP_ANSWER.test(error);
     case "space_copilot_answer":
-      return /^The question was not found\.$|has no open question\.$|is neither the id nor the words of an open (?:MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING) question\./.test(error);
+      return /^(?:The question|Question [^\n]+) was not found\.$|has no open question\.$|is neither the id nor the words of an open (?:MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING|ENGINEER) question\./.test(error);
     case "space_answer_pane":
       return /is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)|^The pane's question changed since it was inspected;|is a copilot pane with no question and no CLI prompt waiting now/.test(error)
         // 27/11: a pane without a CLI (23/11 19:46Z Work/Iris) goes to its card or its page since 19730513ca, else the answer naming its tools is held.
-        || / pane without a CLI: there is no prompt to answer\./.test(error);
+        || / pane without a CLI: there is no prompt to answer\./.test(error)
+        // 4/12: an OpenCode server refusing the fallback prompt (3/12 Oscar ×4) types it at the prompt since 11bb7f00e2; a busy pane is held since.
+        || /no longer waited on a prompt, so your answer went through space_send_to_pane\. Not sent: [^\n]*?: OpenCode rejected p/.test(error);
     // 27/11: the release train's conflicts (26/11 07:33Z "join it instead of cutting your own version") are held in tools.ts since.
     case "space_release":
       return /: join (?:it|\S+) instead of cutting your own version\.$|^No \S+ release is open\. Open one with op open\.$|^Only the captain|^Give the |^Name the (?:captain|new captain) pane|^Name the pane that leaves/.test(error);
@@ -51,7 +53,9 @@ export function historicalToolHold(name: string, error: string): boolean {
         // 22/11: a CLI that exited between lookup and keystroke (21/11 17:22Z) holds the text and resumes the CLI since db3fc76bd3, never this failure.
         || /^Not sent: [^\n]*?: CLI session \S+ is not active\. \(read the pane/.test(error)
         // 22/11: a pane id Space Control no longer finds in the room (21/11 16:26Z Dino/Finn moved to Cleo) goes to its new room since 9a092ee81d, else a refusal.
-        || /^No pane named "pane:[^"]+" in this room\./.test(error);
+        || /^No pane named "pane:[^"]+" in this room\./.test(error)
+        // 4/12: since 11bb7f00e2 a prompt an OpenCode server refuses is typed at its prompt instead.
+        || /^Not sent: [^\n]*?: OpenCode rejected prompt injection\./.test(error);
     case "space_execute":
       // Daily Nous errors 14/11 slice 6: Space Control's answer goes on with its JSON receipt on the next line, so a line ends there, not the sample.
       return /^FAILED status(?: [^:\n]+:[^\n]+)?: Watch (?:ID is required|not found)\.(?:\n|$)/.test(error)
@@ -139,7 +143,11 @@ export function historicalToolHold(name: string, error: string): boolean {
     case "space_mail_search":
       // 27/11: a messageId of another thread, or of none, reads a thread since 794f0c9a2b/de1e04d56a (24/11 07:20Z "No message … in thread").
       if (name === "space_mail_read" && /^No message \S+ in thread \S+\. Its messages: /.test(error)) return true;
+      // 4/12 14:13Z: an attachment read on Gmail's per-user rate limit waits it out (mailFailed) like a thread read, so no longer fails.
+      if (name === "space_mail_read" && /Gmail rate limit reached \(/.test(error)) return true;
       return /is not a mail account of this pane\.|: Gmail no longer has that message or thread\.|Attachment was not found\./.test(error);
+    // 5/12: mail-copilot refuseRestoredShape (10 of 16 failures 5/12) refuses an archive of a shape the operator restored; held since.
+    case "space_mail_modify": return /^Not moved out of the inbox: the operator brought mail from /.test(error);
     case "space_look":
       return /has no live browser session: nothing to look at\.$|^The Browser Host is unavailable\.$|^No Xvfb display is available for a headed browser session\.$|^BROWSER_ROUTE: another pane uses this browser account on another network route;|, not an image \(PNG, JPEG, WebP or GIF\):/.test(error);
     // 14/11: every upsert/add_mail problem checks the entry given (its fields, a twin, an operator lock) and saves nothing; tools.ts holds them all.
@@ -160,12 +168,16 @@ export function historicalToolHold(name: string, error: string): boolean {
       return historicalToolHold("space_files_read", error);
     // 18/11 (×5 EACCES on a pane's file in the own folder, now replaced through a copy; "exists" names mode replace or append): the answer names the next call.
     case "space_files_write":
-      return /exists: replace it \(mode replace\) or add to it|is not writable by Space: |is not a regular file: choose another name|^EACCES: permission denied, open '\/proc\/self\/fd\//.test(error);
+      return /exists: replace it \(mode replace\) or add to it|is not writable by Space: |is not a regular file: choose another name|^EACCES: permission denied, open '\/proc\/self\/fd\//.test(error)
+        // Daily Nous errors 2/12 (×2 raw ENOENT /proc/self/fd/N): a folder a pane made names itself since 2b2d0d9010; tools.ts holds that answer only with this line.
+        || / is a folder a pane made that Space may not write: |^ENOENT: no such file or directory, open '\/proc\/self\/fd\//.test(error);
     case "space_files_read":
     case "space_files_list":
       // 27/11: another key name for the file (22/11 13:46Z {artifact}) is read since tools.ts maps it to path or artifactId.
       return /^Give a path or an artifactId \(Ignored (?:artifact|artifact_id|id|file|filePath|file_path|filename|name): /.test(error) || /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace|(?:^|: )No file or folder .* under the agent workspace\.|^No Agent Files or Media artifact \S+ in your rooms\.| is a folder; name its files one by one| is a binary(?: file|…)| is \d+(?:\.\d+)? MB; files up to \d+ MB are read\./.test(error);
     // 20/11: a restarted CLI still starting is read again for 30 s (tools.ts); its answer adds what the reads showed, so the bare line no longer occurs.
+    // 4/12 (×4): a pane open the room catalog refused for no Google Gemini quota is held by geminiQuotaHold since 87f56af264.
+    case "space_open_panes": return /No Google account (?:has|with) available (?:Gemini )?quota/.test(error);
     case "space_restart_pane": return /^UNKNOWN [^\n]+: CLI readiness has not been confirmed\.(?:\n|$)/.test(error);
     default: return false;
   }

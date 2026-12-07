@@ -12,7 +12,7 @@ const hostSudoersRulesShipped = existsSync(deployDirectory) &&
 
 describe("CLI runtime descriptors", () => {
   it("requires verified credential observation and smoke support for Space-managed setup connections", () => {
-    expect(cliRuntimeDescriptors).toHaveLength(16);
+    expect(cliRuntimeDescriptors).toHaveLength(15);
     for (const descriptor of cliRuntimeDescriptors) {
       if (descriptor.id === "cli:gemini") {
         expect(descriptor.credentialObservationAction).toBeNull();
@@ -56,7 +56,6 @@ describe("CLI runtime descriptors", () => {
       "cli:codex",
       "cli:claude",
       "cli:gemini",
-      "cli:autohand",
       "cli:qwen",
       "cli:kimi",
       "cli:grok",
@@ -79,7 +78,6 @@ describe("CLI runtime descriptors", () => {
       { id: "cli:codex", authMode: "DEVICE_CODE", missingAuthState: "LOGIN_REQUIRED", loginAction: "login" },
       { id: "cli:claude", authMode: "BROWSER_OAUTH", missingAuthState: "LOGIN_REQUIRED", loginAction: "login" },
       { id: "cli:gemini", authMode: "NONE", missingAuthState: "UNAVAILABLE", loginAction: null },
-      { id: "cli:autohand", authMode: "API_KEY", missingAuthState: "SETUP_REQUIRED", loginAction: "login" },
       { id: "cli:qwen", authMode: "API_KEY", missingAuthState: "SETUP_REQUIRED", loginAction: "login" },
       { id: "cli:kimi", authMode: "BROWSER_OAUTH", missingAuthState: "LOGIN_REQUIRED", loginAction: "login" },
       { id: "cli:grok", authMode: "DEVICE_CODE", missingAuthState: "LOGIN_REQUIRED", loginAction: "login" },
@@ -132,35 +130,6 @@ describe("CLI runtime descriptors", () => {
       nativeResumeArgs: ["--continue"],
       defaultModelId: null
     });
-  });
-
-  it("defines isolated Autohand setup with fixed OpenRouter and resume by session id that is not yet a proven native reference", () => {
-    expect(findCliRuntimeDescriptor("cli:autohand")).toMatchObject({
-      key: "autohand",
-      id: "cli:autohand",
-      providerId: "openrouter",
-      providerName: "OpenRouter",
-      agentName: "Autohand Code CLI",
-      commandName: "autohand-vscode-parity",
-      commandEnv: "SPACE_CLI_AUTOHAND_COMMAND",
-      credentialSmokeEnv: "SPACE_CLI_AUTOHAND_CREDENTIAL_SMOKE",
-      authMode: "API_KEY",
-      missingAuthState: "SETUP_REQUIRED",
-      loginAction: "login",
-      credentialObservationAction: "credential-observation",
-      credentialSmokeMarker: "SPACE_AUTOHAND_OK",
-      stateRoot: "/var/lib/spaceapp-user/.codex/space-autohand",
-      tempDir: "/var/lib/spaceapp-user/.codex/space-autohand/tmp",
-      environment: {
-        AUTOHAND_HOME: "/var/lib/spaceapp-user/.codex/space-autohand"
-      },
-      // fd5f1cc310 (ADAPTER-006): --resume <full id> is wired, but the authenticated live proof is still missing.
-      nativeResumeArgs: ["--resume"],
-      declaresNativeReference: false,
-      defaultModelId: "openrouter/auto"
-    });
-    expect(findCliRuntimeDescriptor("cli:autohand")?.adapterLimitations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ operation: "nativeResume", code: "REFERENCE_PENDING_LIVE_PROOF" })]));
   });
 
   it("routes the stable Gemini runtime id directly to official Antigravity native authentication", () => {

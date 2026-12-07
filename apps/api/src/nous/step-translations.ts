@@ -1,5 +1,5 @@
 import type { NousMessage, UiLanguage } from "@space/contracts";
-import type { CardTranslate } from "../notifications/translate.js";
+import { PartialTranslation, type CardTranslate } from "../notifications/translate.js";
 
 /** Technical bounds: one model call's batch, and the texts kept in memory (about 2 MB). */
 const BATCH = 40;
@@ -25,10 +25,12 @@ export function createStepTranslations(deps: { translate: CardTranslate; languag
     for (let index = 0; index < texts.length; index += BATCH) {
       const batch = texts.slice(index, index + BATCH).filter((text) => !kept.has(keyOf(language, text)));
       if (!batch.length) continue;
-      const out = await deps.translate(batch, language, traceId);
+      // Stable 5/12 03:58-05:23Z (every 12 min): one step the model kept English twice threw the other 39 away and the batch came back each retry;
+      // such a step now reads as written and is not asked again.
+      const out = await deps.translate(batch, language, traceId).catch((error: unknown) => { if (error instanceof PartialTranslation) return error.texts; throw error; });
       if (!out) return;
       const at = new Date(now()).toISOString();
-      batch.forEach((text, i) => kept.set(keyOf(language, text), { text: out[i]!, at }));
+      batch.forEach((text, i) => kept.set(keyOf(language, text), { text: out[i] ?? text, at }));
       while (kept.size > KEPT) kept.delete(kept.keys().next().value!);
     }
   }

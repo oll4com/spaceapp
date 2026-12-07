@@ -96,8 +96,8 @@ export async function returnCliToBuildMode(runtimeId: string, target: {
   const current = () => { if (!target.isCurrent()) throw Error('CLI connection or room changed. Build mode cancelled.'); };
   current();
   if (runtimeId === 'cli:hermes') return; // /plan prepares a single task, not a persistent mode.
-  if (runtimeId === 'cli:autohand' || runtimeId === 'cli:qwen') {
-    await target.submit(runtimeId === 'cli:autohand' ? '/plan off' : '/approval-mode default');
+  if (runtimeId === 'cli:qwen') {
+    await target.submit('/approval-mode default');
     return;
   }
   let state = cliBuildModeState(runtimeId, target.screen());

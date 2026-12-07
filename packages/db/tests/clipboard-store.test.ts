@@ -239,6 +239,21 @@ describe("PostgresSpaceStore plan map (operator request 2026-10-25)", () => {
     expect(JSON.parse(update?.values[5] as string)).toMatchObject({ reason: "the vendor", since, conditions: [{ id: "c1", who: "THIRD_PARTY", state: "OPEN" }] });
   });
 
+  it("reopening a closed parked plan resumes its park, so the Score counts the open plan from then (operator 4/12)", async () => {
+    const PARKED = { reason: "waits", since: "2026-11-24T00:00:00.000Z", conditions: [{ id: "c1", who: "THIRD_PARTY", what: "approvals", check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }], resumedAt: null };
+    class ClosedParkedPool extends PlanPool {
+      override async query<T = unknown>(sql: string, values: unknown[] = []) {
+        const result = await super.query<T>(sql, values);
+        if (sql.includes('steps_json AS "stepsJson"') && !sql.includes("UPDATE")) return { ...result, rows: (result.rows as Array<Record<string, unknown>>).map((row) => ({ ...row, isCompleted: true, executionStatus: "COMPLETED", progressPercentage: 60, parked: PARKED })) as T[] };
+        return result;
+      }
+    }
+    const pool = new ClosedParkedPool();
+    await new PostgresSpaceStore(pool).updateClipboardItemProgress("user:one", clipboardRow.id, { executionStatus: "IN_PROGRESS" });
+    const update = pool.calls.find((call) => call.sql.includes("UPDATE clipboard_items"));
+    expect(JSON.parse(update?.values[16] as string)).toMatchObject({ since: PARKED.since, resumedAt: expect.stringMatching(/^\d{4}-/) });
+  });
+
   it("edits a plan's title and text in place with the new content hash (Nous daily upgrade 2026-10-27)", async () => {
     const pool = new PlanPool();
     const store = new PostgresSpaceStore(pool);
@@ -310,5 +325,23 @@ describe("PostgresSpaceStore plan map (operator request 2026-10-25)", () => {
     expect(written[1]).toMatchObject({ id: "step-2", status: "IN_PROGRESS" });
     expect(written[0]!.notes).toBe(notes);
     expect(written[0]!.proof).toBe(proof);
+  });
+
+  it("never keeps 100% progress on a parked plan that still has open steps", async () => {
+    const PARKED = { reason: "waits", since: "2026-12-04T00:00:00.000Z", conditions: [{ id: "c1", who: "PLAN", what: "other plan", check: { kind: "PLAN", planId: "clipboard:free0001" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null }], resumedAt: null };
+    const stepsJson = [{ id: "step-1", order: 1, title: "One", status: "PENDING", progress: 0 }, { id: "step-2", order: 2, title: "Two", status: "PENDING", progress: 0 }];
+    const pool = new (class extends ClipboardPgPool {
+      override async query<T = unknown>(sql: string, values: unknown[] = []) {
+        if (sql.includes("SELECT") && sql.includes("FROM clipboard_items")) {
+          this.calls.push({ sql, values });
+          return { rows: [{ ...clipboardRow, source: "PLAN", title: "Plan", stepsJson, parked: PARKED } as T], rowCount: 1 };
+        }
+        return super.query<T>(sql, values);
+      }
+    })();
+    await new PostgresSpaceStore(pool).updateClipboardItemProgress("user:one", clipboardRow.id, { executionStatus: "COMPLETED", progressPercentage: 100 });
+    const update = pool.calls.find((call) => call.sql.includes("UPDATE clipboard_items"));
+    expect(update?.values[2]).toBe("COMPLETED");
+    expect(update?.values[3]).toBe(0);
   });
 });

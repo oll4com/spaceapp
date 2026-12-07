@@ -314,15 +314,15 @@ describe("custom-aware update step", () => {
     expect(updateAll.updateAll).not.toHaveBeenCalled();
 
     expect(summarizeUpdateAll({
-      mode: "UPDATE_ALL", overallStatus: "FAIL", scope: ["deepseek", "autohand"], reinstall: true, startedAt: null, finishedAt: "2026-10-12T00:05:00.000Z",
-      customSummary: [{ key: "autohand", hasCustom: true, custom: [] }],
+      mode: "UPDATE_ALL", overallStatus: "FAIL", scope: ["deepseek", "qwen"], reinstall: true, startedAt: null, finishedAt: "2026-10-12T00:05:00.000Z",
+      customSummary: [{ key: "qwen", hasCustom: true, custom: [] }],
       runtimes: [
         updateAllRuntime("deepseek", "DeepSeek CLI", { status: "FAIL", code: "UPDATE_FAILED_ROLLED_BACK", customPreserved: false }),
-        updateAllRuntime("autohand", "Autohand Code CLI", { status: "FAIL", code: "CUSTOM_PRESERVATION_FAILED" })
+        updateAllRuntime("qwen", "Qwen Code CLI", { status: "FAIL", code: "CUSTOM_PRESERVATION_FAILED" })
       ]
     })).toEqual({
       status: "FAILED",
-      summary: "DeepSeek CLI not updated; the previous version was kept (UPDATE_FAILED_ROLLED_BACK). Custom code needs attention for Autohand Code CLI: a tracked custom procedure changed or could not be re-applied. Open Update all CLIs for details."
+      summary: "DeepSeek CLI not updated; the previous version was kept (UPDATE_FAILED_ROLLED_BACK). Custom code needs attention for Qwen Code CLI: a tracked custom procedure changed or could not be re-applied. Open Update all CLIs for details."
     });
   });
 });
@@ -332,7 +332,7 @@ describe("maintenance run redaction", () => {
     const store = new InMemorySpaceStore();
     const { CliMaintenanceManager } = await import("../src/cli-maintenance.js");
     const manager = new CliMaintenanceManager({ store, dispatcher: { dispatch: async () => undefined } });
-    const keys = ["codex", "claude", "gemini", "opencode", "autohand", "qwen", "kimi", "grok", "deepseek", "cursor", "copilot"];
+    const keys = ["codex", "claude", "gemini", "opencode", "hermes", "qwen", "kimi", "grok", "deepseek", "cursor", "copilot"];
     const checks = Array.from({ length: 8 }, (_, index) => ({ name: `check ${index}`, status: "PASS", code: "CHECK_PASSED", summary: "A long enough check summary to use the shared redaction budget quickly.", durationMs: 12 }));
     const run = await store.createAdminOperationRun({ operationType: "CLI_MAINTENANCE_PLAN", actorUserId: "user:admin", summary: "Checked." , result: {
       scope: "enabled",

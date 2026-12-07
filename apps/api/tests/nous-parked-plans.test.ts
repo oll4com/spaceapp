@@ -1,6 +1,6 @@
 import { clipboardItemSchema, planIsParked, planParkedSchema, type ClipboardItem, type UpdatePlanProgressRequest } from "@space/contracts";
 import { describe, expect, it } from "vitest";
-import { createParkedPlans, derivedPark, parkedSince } from "../src/nous/parked-plans.js";
+import { createParkedPlans, derivedPark, parkedNudge, parkedSince, PARKED_MOVE_MS } from "../src/nous/parked-plans.js";
 
 const NOW = Date.parse("2026-11-13T10:00:00.000Z");
 const step = (order: number, status: "PENDING" | "COMPLETED") => ({ id: `step-${order}`, order, title: `Step ${order}`, status });
@@ -60,6 +60,13 @@ describe("parked plans resume by themselves (operator 13/11 nous_msg:4080b166)",
     expect(await checker.check("user:one")).toEqual([]);
   });
 
+  it("finds a DECISION condition stored with the bare id, without the nous_decision: prefix (W50: NdUqdzgGp_BR)", async () => {
+    const bare = plan("bareid01", { isCompleted: true, executionStatus: "COMPLETED", progressPercentage: 100, steps: [step(1, "COMPLETED")],
+      parked: park([{ who: "OPERATOR", what: "Answers", check: { kind: "DECISION", id: "74bb860c2990458db248bf63" } }]) });
+    const { checker } = harness([bare], { decisions: { "nous_decision:74bb860c2990458db248bf63": "ANSWERED" } });
+    expect(await checker.check("user:one")).toEqual(["clipboard:bareid01"]);
+  });
+
   it("parkedSince: the latest move (park, met condition, progress), or the latest date waited for when every open condition is a DATE", () => {
     const met = { state: "MET", metAt: "2026-11-07T00:00:00.000Z" };
     const of = (conditions: unknown[]) => parkedSince(plan("since001", { parked: park(conditions) }) as Parameters<typeof parkedSince>[0]);
@@ -90,5 +97,22 @@ describe("parked plans resume by themselves (operator 13/11 nous_msg:4080b166)",
     // Once per process.
     await checker.check("user:one");
     expect(notices.filter(([key]) => key === "parked-backfill")).toHaveLength(1);
+  });
+});
+
+describe("parkedNudge day-2 order (W50: Parked plans -2 x days²)", () => {
+  const condition = (who: string) => ({ id: "c1", who, what: "their sign-off", check: { kind: "MANUAL" }, state: "OPEN", checkedAt: null, metAt: null, evidence: null });
+  const parked = (who: string) => plan("p", { isCompleted: true, progressPercentage: 60, lastProgressAt: null, parked: park([condition(who)]) }) as ClipboardItem & { parked: NonNullable<ClipboardItem["parked"]> };
+  const since = Date.parse("2026-11-05T00:00:00.000Z");
+  it("orders a plan waiting only on others once from day 2: move it or ask the operator to drop it", () => {
+    expect(parkedNudge(parked("OPERATOR"), since + PARKED_MOVE_MS - 1, 3_600_000, 0)).toBeNull();
+    const due = parkedNudge(parked("OPERATOR"), since + PARKED_MOVE_MS, 3_600_000, 0);
+    expect(due?.line).toContain("c1 OPERATOR: their sign-off: it costs Score each day it sits");
+    expect(due?.line).toContain("ask the operator once (space_ask_operator) whether to drop it");
+    // Once: listed after the day-2 mark, it is not listed again until it moves.
+    expect(parkedNudge(parked("OPERATOR"), since + 3 * PARKED_MOVE_MS, 3_600_000, since + PARKED_MOVE_MS)).toBeNull();
+    // NOUS and THIRD_PARTY keep their own orders.
+    expect(parkedNudge(parked("NOUS"), since + PARKED_MOVE_MS, 3_600_000, 0)?.line).toContain("do it now");
+    expect(parkedNudge(parked("THIRD_PARTY"), since + PARKED_MOVE_MS, 3_600_000, 0)?.line).toContain("check for their answer now");
   });
 });

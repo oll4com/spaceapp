@@ -27,6 +27,8 @@ export interface MarketingCopilotServiceOptions {
   operatorMessages?: OperatorMessageRefs;
   /** Nous's inbox: a stale post goes there once (marketingPostStale). */
   notice?(owner: string, key: string, line: string): Promise<void> | void;
+  /** Nous Cloud Connections (social-connections.ts): publishes a post through the network's API after the same gates as a browser publish. */
+  social?: { post(owner: string, input: { network: "X" | "LINKEDIN" | "REDDIT"; text: string; title: string | null; target: string | null }): Promise<string> } | null;
   now?(): string;
 }
 
@@ -96,9 +98,9 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     return post;
   }
   /** R12-5: a review or question the copilot's own memory forbids (scoped to the channel, or about the same words) is never raised. */
-  async function refuseForbidden(owner: string, item: string, channel?: MarketingPost["channel"], itemId?: string, order?: string): Promise<string | undefined> {
+  async function refuseForbidden(owner: string, item: string, channel?: MarketingPost["channel"], itemId?: string, order?: string, review = false): Promise<string | undefined> {
     const memory = await forbiddingMemory((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE", "CHANNEL_RULE"], channel }), item,
-      (found) => Boolean(channel && found.channel), itemId ? [itemId] : []);
+      (found) => Boolean(channel && found.channel), itemId ? [itemId] : [], review);
     if (memory && !order) throw new SpaceConflictError(forbiddenByMemoryText("Marketing Copilot", memory));
     return memory && order ? operatorOrderOverride(order, memory.id) : undefined;
   }
@@ -305,7 +307,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     async requestReview(owner: string, pane: Pane | null, input: { postId: string; summary?: string; operatorOrder?: string }) {
       const draft = await postOf(owner, input.postId);
       const order = await operatorOrder(options.operatorMessages, owner, input.operatorOrder);
-      const overrides = await refuseForbidden(owner, `${draft.title ?? ""} ${input.summary ?? ""}`, draft.channel, draft.id, order);
+      const overrides = await refuseForbidden(owner, `${draft.title ?? ""} ${input.summary ?? ""}`, draft.channel, draft.id, order, true);
       // R12-4: a post an approved rule covers, or one written for a Nous brief, carries Approve as the card's recommended answer.
       const vouched = (await repository.listRules(owner, ["APPROVED"])).some((rule) => marketingRuleMatches(rule, draft)) ? "RULE"
         : (await repository.listEvents(owner, { paneId: pane?.id ?? draft.paneId, types: ["BRIEF"] })).some((brief) => brief.payload.from === "NOUS"
@@ -411,6 +413,25 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const runId = await bumpRun(owner, pane.id, "failed");
       await record(owner, { paneId: pane.id, runId, postId: post.id, campaignId: post.campaignId, type: "PUBLISH_FAILED", message: `Publishing on ${MARKETING_CHANNEL_LABELS[post.channel]} failed: ${input.reason}`, payload: { reason: input.reason } });
       return post;
+    },
+    /**
+     * The same publication through the connected account's API (X, LinkedIn, Reddit; a new text post without media): begin (every gate),
+     * post, then done with the post's own URL, or failed with the network's reason.
+     */
+    async publishApi(owner: string, pane: Pane, postId: string) {
+      const social = options.social;
+      if (!social) throw new SpaceConflictError("MARKETING_API_UNAVAILABLE: no social account is connected on this SpaceApp; publish through the browser.");
+      const current = await postOf(owner, postId);
+      if (current.channel !== "X" && current.channel !== "LINKEDIN" && current.channel !== "REDDIT") throw new SpaceConflictError(`MARKETING_API_UNAVAILABLE: ${MARKETING_CHANNEL_LABELS[current.channel]} has no API publishing; publish through the browser.`);
+      if (current.kind === "REPLY" || current.assets.length) throw new SpaceConflictError("MARKETING_API_UNAVAILABLE: API publishing takes a new text post without media; publish replies and media through the browser.");
+      const network = current.channel;
+      const post = await service.beginPublish(owner, pane, postId);
+      let url: string;
+      try { url = await social.post(owner, { network, text: post.body, title: post.title, target: post.target }); } catch (error) {
+        await service.failPublish(owner, pane, { postId, reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
+        throw error;
+      }
+      return service.finishPublish(owner, pane, { postId, url });
     },
     /** The operator retries a failed post: approved again, so the next run publishes it. A stale one (marketingPostStale) only with a new future time. */
     async retryPost(owner: string, pane: Pane | null, postId: string, scheduledAt?: string) {

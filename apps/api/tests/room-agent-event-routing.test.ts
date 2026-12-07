@@ -63,7 +63,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
         telegram: { enqueueTelegramNotice: vi.fn(async () => undefined) }, log: { warn: vi.fn() }, question: async () => null, context: async () => ({ about: null, browserPage: null }),
         events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
-      const limit = event({ kind: "USAGE_LIMIT", title: "Bob hit a usage limit", detail: "Deploy the API" });
+      const limit = event({ kind: "USAGE_LIMIT", title: "Bob hit a usage limit", detail: "Deploy the API", createdAt: minutesAgo(1) });
       await routing.route(limit);
       // The autopilot's escalation of the same event refreshes the one card.
       await routing.route({ ...limit, status: "ESCALATED", decision: "Needs you: Switch the model or account, or wait for the limit to reset." });
@@ -94,6 +94,15 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
       expect(Object.fromEntries(all.map((item) => [item.kind, item.status]))).toEqual({ USAGE_LIMIT: "RESOLVED", SIGN_IN: "OPEN", NEEDS_YOU: "OPEN" });
       expect((await notifications.list("user:operator", { status: "NEEDS_YOU", limit: 50 })).map((item) => item.kind).sort()).toEqual(["NEEDS_YOU", "SIGN_IN"]);
       expect(await settlePaneStateNotices(notifications)).toBe(0);
+    });
+
+    it("an old usage limit replayed when Nous stops taking the room raises nothing; a fresh one and an old sign-in still do (6/12 12:21Z: 54 replays)", async () => {
+      const { routing, raise } = setup({ active: false });
+      await routing.route(event({ eventId: "room_agent_event:old", kind: "USAGE_LIMIT", status: "ESCALATED", createdAt: minutesAgo(180) }));
+      await routing.route(event({ eventId: "room_agent_event:new", kind: "USAGE_LIMIT", createdAt: minutesAgo(1) }));
+      await routing.route(event({ eventId: "room_agent_event:sign", kind: "SIGN_IN", createdAt: minutesAgo(180) }));
+      await settle();
+      expect(raise.mock.calls.map(([input]) => input.dedupeKey)).toEqual(["room-agent-event:room_agent_event:new", "room-agent-event:room_agent_event:sign"]);
     });
   });
 

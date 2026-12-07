@@ -116,6 +116,36 @@ function fakeCheckout(frameHtml: string, options: { topHtml?: string; frameUrl?:
   return { ...top, frame, sent, box };
 }
 
+/**
+ * A billing page whose card form a payment script wrote into a child frame of the page's own process (about:srcdoc, so Chrome
+ * lists no target for it): the frame is reached through the page's session, by its frame id; Chrome types in the focused frame.
+ */
+function fakeChildFrame(frameHtml: string, securityOrigin: string) {
+  const top = fakePage('<h1>Billing information</h1>');
+  const frame = fakePage(frameHtml, { url: "about:srcdoc" });
+  const own = top.page.cdp;
+  const focusedFrame = () => frame.window.document.activeElement !== frame.window.document.body ? frame : top;
+  top.page.cdp = {
+    async send<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+      if (method === "Target.getTargets") return { targetInfos: [] } as T;
+      if (method === "Page.getFrameTree") {
+        const { frameTree } = await own.send<{ frameTree: Record<string, unknown> }>(method, params, sessionId);
+        return { frameTree: { ...frameTree, childFrames: [{ frame: { id: "pay-frame", url: "about:srcdoc", securityOrigin } }] } } as T;
+      }
+      if (method === "Page.createIsolatedWorld") return { executionContextId: params.frameId === "pay-frame" ? 8 : 7 } as T;
+      if (method === "Runtime.evaluate" && params.contextId === 8) return frame.page.cdp.send<T>(method, params);
+      if (method === "Emulation.setFocusEmulationEnabled") await frame.page.cdp.send(method, params);
+      if (method === "Input.insertText") return focusedFrame().page.cdp.send<T>(method, params);
+      return own.send<T>(method, params, sessionId);
+    }
+  };
+  return { ...top, frame };
+}
+// A React payment form: no name, autocomplete or telling id, only labels, placeholders and aria names.
+const LABELLED_CARD = `<form><label for=":r1:">Credit or debit card number</label><input id=":r1:" inputmode="numeric">
+  <input id=":r2:" aria-label="Expiration date" placeholder="MM/YY"><label>CVC <input id=":r3:"></label>
+  <input id=":r4:" placeholder="Cardholder's name"></form>`;
+
 const LOGIN = '<form><input id="user" autocomplete="username"><input id="pass" type="password" autocomplete="current-password"><button>Sign in</button></form>';
 const value = (window: Window, id: string) => (window.document.getElementById(id) as HTMLInputElement).value;
 const now = new Date("2026-10-17T12:00:00Z");
@@ -646,6 +676,27 @@ describe("Vault sealed fill (Browser Host)", () => {
     const missing = fakeCheckout(html(years([26, 27])));
     expect(await runSealedFill(missing.page, broker, request("CARD"), now)).toMatchObject({ status: "BLOCKED", reason: "FILL_FAILED", typed: true });
     expect([value(missing.frame.window, "number"), value(missing.frame.window, "m"), value(missing.frame.window, "y")]).toEqual(["", "", ""]);
+  });
+
+  it("fills a card a payment script wrote into an about:srcdoc child frame, its boxes known only by label, placeholder or aria name (AWS billing step 3, FIELD_NOT_FOUND 5/12)", async () => {
+    const billing = fakeChildFrame(LABELLED_CARD, "https://pay.example");
+    const { broker, request } = await harness([...CARD_ROLES]);
+    const answer = await runSealedFill(billing.page, broker, request("CARD"), now);
+    expect(answer).toMatchObject({ status: "FILLED", reason: null, typed: true, fields: { filled: [...CARD_ROLES], disabled: [] } });
+    expect([":r1:", ":r2:", ":r3:", ":r4:"].map((id) => value(billing.frame.window, id))).toEqual(["4242424242424242", "07/28", "123", "Synthetic Holder"]);
+    expect(billing.frame.state.focusEmulated).toBe(false);
+    for (const secret of Object.values(CARD)) expect(JSON.stringify(answer)).not.toContain(secret);
+  });
+
+  it("finds no card in a sandboxed child frame (no origin), and takes a month box labelled with the expiry date for no MM/YY box", async () => {
+    const { broker, request, opened } = await harness([...CARD_ROLES]);
+    const sandboxed = fakeChildFrame(LABELLED_CARD, "null");
+    expect(await runSealedFill(sandboxed.page, broker, request("CARD"), now)).toMatchObject({ status: "BLOCKED", reason: "FIELD_NOT_FOUND_AFTER_RELOAD", typed: false });
+    expect(opened).not.toHaveBeenCalled();
+    const split = fakeChildFrame(`<label for="n">Card number</label><input id="n"><input id="m" aria-label="Expiry date" placeholder="MM" maxlength="2">
+      <input id="y" aria-label="Expiry year" placeholder="YY" maxlength="2"><input id="c" placeholder="Security code">`, "https://pay.example");
+    expect(await runSealedFill(split.page, broker, request("CARD"), now)).toMatchObject({ status: "FILLED", fields: { filled: ["CARD_NUMBER", "CARD_EXPIRY", "CARD_CVC"] } });
+    expect(["m", "y", "c"].map((id) => value(split.frame.window, id))).toEqual(["07", "28", "123"]);
   });
 
   it("keeps cards and logins apart and finds no card outside an https frame, before the broker opens anything", async () => {

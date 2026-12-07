@@ -112,6 +112,43 @@ describe("HarnessPane", () => {
     );
     expect(screen.getByTitle("Harness Updated title")).toBe(frame);
   });
+  it("stops re-sending a session the API refused until the frame picks it again", async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.harnessHealth).mockResolvedValue({
+      ok: true,
+      status: 200,
+      checkedAt: "2026-07-06T00:00:00.000Z",
+      durationMs: 5,
+    });
+    const bind = vi.mocked(api.bindHarnessTitleSession);
+    bind.mockReset();
+    bind.mockRejectedValue(Object.assign(new Error("Harness task is unavailable."), { status: 409 }));
+    render(<HarnessPane pane={harnessPane()} workspaceTextSize={14} />);
+    await vi.waitFor(() => expect(screen.getByTitle("Harness Harness 1")).toBeTruthy());
+    const frame = screen.getByTitle("Harness Harness 1") as HTMLIFrameElement;
+    const frameWindow = {
+      localStorage: { getItem: () => JSON.stringify({ sessionId: "gone" }) },
+    } as unknown as Window;
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: frameWindow });
+    await act(async () => {
+      frame.dispatchEvent(new Event("load"));
+      await vi.advanceTimersByTimeAsync(45_000);
+    });
+    expect(bind).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: frameWindow,
+          data: { type: "space:harness-session", paneSessionId: "space-pane-harness-proof", sessionId: "gone" },
+        }),
+      );
+    });
+    expect(bind).toHaveBeenCalledTimes(2);
+    bind.mockReset();
+    bind.mockResolvedValue({} as Pane);
+  });
+
   it("renders a sandboxed iframe pointed at the harness proxy when healthy", async () => {
     vi.mocked(api.harnessHealth).mockResolvedValue({
       ok: true,

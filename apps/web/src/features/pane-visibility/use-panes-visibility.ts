@@ -15,7 +15,8 @@ const PANE_SERVER_MODULE: Partial<Record<NonCliPaneType, string>> = {
   "app-studio": "app-studio",
   video: "video",
   security: "security-copilot",
-  monitoring: "monitoring-copilot"
+  monitoring: "monitoring-copilot",
+  engineer: "engineer-copilot"
 };
 
 export const PANES_HIDDEN_STORAGE_KEY = "space:panes-hidden:v1";
@@ -157,6 +158,13 @@ export const NON_CLI_PANE_DEFINITIONS: PaneItemConfig[] = [
     icon: modeIcons.MONITORING_COPILOT
   },
   {
+    id: "engineer",
+    actionId: "add-engineer",
+    label: "Engineer Copilot",
+    description: "The SpaceApp engineer: Nous hands it upgrades, fixes, automations and checks, and it runs many projects at once, each on its own worker pane.",
+    icon: modeIcons.ENGINEER_COPILOT
+  },
+  {
     id: "appointments",
     actionId: "add-appointments",
     label: "Appointments",
@@ -189,6 +197,7 @@ export const ACTION_TO_PANE_TYPE: Record<string, NonCliPaneType> = {
   "add-video": "video",
   "add-security": "security",
   "add-monitoring": "monitoring",
+  "add-engineer": "engineer",
   "add-appointments": "appointments"
 };
 
@@ -212,6 +221,7 @@ export const PANE_TYPE_TO_ACTION: Record<NonCliPaneType, string> = {
   video: "add-video",
   security: "add-security",
   monitoring: "add-monitoring",
+  engineer: "add-engineer",
   appointments: "add-appointments"
 };
 

@@ -77,7 +77,6 @@ function cliRuntimeRegistry(role: "ADMIN" | "OPERATOR") {
       cliRuntime("cli:claude", "Claude Code CLI"),
       cliRuntime("cli:gemini", "Gemini CLI"),
       cliRuntime("cli:opencode", "OpenCode CLI"),
-      cliRuntime("cli:autohand", "Autohand Code CLI"),
       cliRuntime("cli:qwen", "Qwen Code CLI"),
       cliRuntime("cli:kimi", "Kimi Code CLI"),
       cliRuntime("cli:grok", "Grok Build CLI"),

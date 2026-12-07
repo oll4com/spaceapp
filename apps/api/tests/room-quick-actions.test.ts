@@ -9,7 +9,7 @@ it.each([
   ["θέλω να ανοίξεις δύο codex panes!", { type: "OPEN_PANES", count: 2, mode: "TERMINAL", runtimeId: "cli:codex" }],
   ["Open one browser pane", { type: "OPEN_PANES", count: 1, mode: "BROWSER" }],
   ["άνοιξε 2 qwen panes", { type: "OPEN_PANES", count: 2, mode: "TERMINAL", runtimeId: "cli:qwen" }],
-  ["open one autohand cli pane", { type: "OPEN_PANES", count: 1, mode: "TERMINAL", runtimeId: "cli:autohand" }],
+  ["open one droid cli pane", { type: "OPEN_PANES", count: 1, mode: "TERMINAL", runtimeId: "cli:droid" }],
   ["ξεκίνησε μουσική!!!", { type: "MUSIC", action: "PLAY", target: "AUTO" }],
   ["επόμενο τραγούδι στο youtube", { type: "MUSIC", action: "NEXT", target: "YOUTUBE" }],
   ["κάνε αναζήτηση στο browser: Ελληνικά βιβλία", { type: "SEARCH", query: "Ελληνικά βιβλία", engine: "GOOGLE" }],

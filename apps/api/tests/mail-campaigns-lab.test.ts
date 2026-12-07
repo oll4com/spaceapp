@@ -27,6 +27,12 @@ describe("lab checks", () => {
     expect(bad.details.findings).toEqual(["SPF does not allow this route (include:_spf.google.com)", "no DKIM key at google._domainkey.example.invalid", "DMARC has no rua (no reports)"]);
     expect(bad.details.fixes[0]).toContain("include:_spf.google.com");
   });
+  it("forward-confirms the egress name in public DNS, not a local /etc/hosts override (4/12, nous_msg:fad7f3dc)", async () => {
+    const records = { txt: { "brand.example": [`v=spf1 ip4:${MAIL_SITE.egressIp} ~all`], "default._domainkey.brand.example": ["v=DKIM1; p=MIIB"], "_dmarc.brand.example": ["v=DMARC1; p=reject; rua=mailto:d@brand.example"] },
+      mx: { "brand.example": ["mx.brand.example"] }, ptr: { [MAIL_SITE.egressIp]: ["mail.brand.example"] }, a: { "mail.brand.example": ["192.0.2.110"] } };
+    expect((await dnsCheck(dns(records), smtp)).details.findings).toEqual([`${MAIL_SITE.egressIp} has no forward-confirmed reverse name`]);
+    expect(await dnsCheck({ ...dns(records), publicA: async () => [MAIL_SITE.egressIp] }, smtp)).toMatchObject({ status: "PASS" });
+  });
   it("reads a listing, and Spamhaus's refusal of public resolvers as unknown", async () => {
     const reversed = MAIL_SITE.egressIp.split(".").reverse().join(".");
     const listed = await dnsblCheck(dns({ a: { [`${reversed}.bl.spamcop.net`]: ["127.0.0.2"], [`${reversed}.zen.spamhaus.org`]: ["127.255.255.254"], "brand.example.dbl.spamhaus.org": ["127.255.255.254"] } }), smtp, ["brand.example"]);
@@ -84,6 +90,17 @@ describe("the lab on a campaign", () => {
     await expect(service.submit(owner, campaign.id)).rejects.toThrow(/Fix the failed checks first: DNS/);
     const results = await service.labResults(owner, campaign.id);
     expect(results.current.map((check) => `${check.kind}:${check.status}`).sort()).toEqual(["DNS:FAIL", "DNSBL:PASS", "LINT:WARN"]);
+  });
+  it("lets a re-run that passes supersede an earlier failed check of the same fingerprint", async () => {
+    let live = dns({});
+    const switching: LabDns = { txt: (name) => live.txt(name), mx: (name) => live.mx(name), a: (name) => live.a(name), ptr: (ip) => live.ptr(ip), publicA: (name) => (live.publicA ?? live.a)(name) };
+    const { service, owner, campaign } = await setup(switching);
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/Fix the failed checks first: DNS/);
+    await service.runLab(owner, campaign.id);
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/Fix the failed checks first: DNS\./);
+    live = passingDns;
+    await service.runLab(owner, campaign.id);
+    expect((await service.submit(owner, campaign.id)).status).toBe("IN_REVIEW");
   });
   it("accepts a SpamAssassin score only for the MIME it handed out, and reads seed placement", async () => {
     const { service, owner, campaign } = await setup(passingDns, ["INBOX", "CATEGORY_PROMOTIONS"]);

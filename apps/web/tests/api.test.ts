@@ -608,7 +608,7 @@ describe("Space web API request handling", () => {
     const registry = {
       data: [
         { id: "cli:codex", displayName: "Codex CLI", capabilities: ["CLI"], authState: "READY", adapterStatus: "READY", statusReason: "Ready" },
-        { id: "cli:autohand", displayName: "Autohand CLI", capabilities: ["CLI"], authState: "READY", adapterStatus: "READY", statusReason: "Ready" }
+        { id: "cli:qwen", displayName: "Qwen Code CLI", capabilities: ["CLI"], authState: "READY", adapterStatus: "READY", statusReason: "Ready" }
       ],
       checkedAt: "2026-07-17T16:00:00.000Z"
     };
@@ -625,12 +625,12 @@ describe("Space web API request handling", () => {
     const { api } = await import("../src/live-api.js");
 
     await expect(api.cliRuntimes()).resolves.toEqual(registry);
-    expect(api.cliRuntimesSnapshot()?.data.some((r: any) => r.id === "cli:autohand")).toBe(true);
+    expect(api.cliRuntimesSnapshot()?.data.some((r: any) => r.id === "cli:qwen")).toBe(true);
 
-    api.invalidateCliRuntimes({ runtimeId: "cli:autohand", enabled: false });
+    api.invalidateCliRuntimes({ runtimeId: "cli:qwen", enabled: false });
 
-    expect(api.cliRuntimesSnapshot()?.data.some((r: any) => r.id === "cli:autohand")).toBe(false);
-    expect(window.localStorage.getItem("space.cliRuntimeRegistry.cache.v1")).not.toContain("cli:autohand");
+    expect(api.cliRuntimesSnapshot()?.data.some((r: any) => r.id === "cli:qwen")).toBe(false);
+    expect(window.localStorage.getItem("space.cliRuntimeRegistry.cache.v1")).not.toContain("cli:qwen");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 

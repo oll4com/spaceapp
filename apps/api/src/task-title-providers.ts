@@ -251,6 +251,34 @@ export class TaskTitleProviders {
         });
       }
     }
+    // SpaceApp Model (local CPU): only once the operator turns it on; the gateway's local pool, or the model's own URL where no gateway runs.
+    const localUrl = this.localUrl();
+    const localModel = this.options.config.localModel ?? "spaceapp-2b";
+    if (policy.localModel && localUrl)
+      candidates.push({
+        id: `local:${localModel}`,
+        providerId: "local",
+        modelId: localModel,
+        displayName: "SpaceApp Model (local)",
+        billing: "free",
+        availability: "unknown",
+        remainingPercent: null,
+        checkedAt: now,
+        cooldownUntil: null,
+        vision: false,
+        generate: async (prompt, signal, _images, traceId) => {
+          const key = this.options.config.localModelUrl ? "" : (await readFile(keyPath!, "utf8")).trim();
+          const body = await checked(await this.fetch(`${localUrl}/chat/completions`, {
+            method: "POST",
+            headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json", ...gatewayRequestIdHeader(traceId) },
+            signal,
+            // No thinking: a title is a few words, and a 2B model's reasoning on a CPU would take most of the request's time.
+            body: JSON.stringify({ model: localModel, max_tokens: 700, chat_template_kwargs: { enable_thinking: false },
+              messages: [{ role: "system", content: titleSystem }, { role: "user", content: prompt }] }),
+          }));
+          return textResponse(body);
+        },
+      });
     const runClaude = this.runClaude;
     if (runClaude)
       candidates.push({
@@ -308,6 +336,7 @@ export class TaskTitleProviders {
           c.availability !== "unavailable" &&
           c.billing !== "unknown" &&
           Date.now() - Date.parse(c.checkedAt) < 120_000 &&
+          (c.providerId !== "local" || policy.localModel) &&
           (!policy.allowedProviderIds.length ||
             policy.allowedProviderIds.includes(c.providerId)),
       )
@@ -329,10 +358,18 @@ export class TaskTitleProviders {
           // A request with images goes to a model that can see them first.
           (options.images && c.vision ? 100000 : 0) +
           (c.availability === "available" ? 1000 : 0) +
+          // The operator turned SpaceApp Model on: it goes first, the subscriptions are its fallback.
+          (c.providerId === "local" ? 2000 : 0) +
           (preferred.includes(c.id) ? 500 - preferred.indexOf(c.id) : 0);
         return score(b) - score(a) || titleModelPrice(a) - titleModelPrice(b) || a.id.localeCompare(b.id);
       });
   }
+  /** Where SpaceApp Model answers: its own URL (run-spaceapp --with-local-model), else Space Gateway's local pool; null: neither here. */
+  private localUrl(): string | null {
+    const gatewayRoot = this.options.config.codexLbBaseUrl?.replace(/\/$/, "").replace(/\/v1$/, "");
+    return this.options.config.localModelUrl?.replace(/\/$/, "") ?? (gatewayRoot && this.options.config.codexLbKeyFile ? `${gatewayRoot}/pools/local/v1` : null);
+  }
+  localModelAvailable(): boolean { return this.localUrl() !== null; }
   async status(): Promise<TaskTitleCandidateStatus[]> {
     const cooldowns = await this.options.repository.cooldowns(
       new Date().toISOString(),

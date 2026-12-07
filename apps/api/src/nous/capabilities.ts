@@ -33,6 +33,8 @@ export function nousCapabilities(tools: NousToolDefinition[], browser: boolean):
 
 /** A done phone tool that changed something or waits for a decision gets a card on the turn's ANSWER; reads stay in the answer text. */
 export function nousTurnCard(name: string, args: Record<string, unknown>, outcome: NousToolOutcome): NousCard | null {
+  // Live box 4/12 (nous_msg:26ca27e6): «άνοιξέ μου το example.invalid… να το δω» got only a screenshot; a look at a live page offers its live preview.
+  if (name === "space_look" && outcome.ok && typeof outcome.meta?.paneId === "string") return { kind: "live", tool: name, title: outcome.display, paneId: outcome.meta.paneId, preview: true };
   const approval = NOUS_CAPABILITY_APPROVALS[name];
   if (!outcome.ok || !approval || approval === "none") return null;
   const kind = NOUS_CAPABILITY_CARDS[name] ?? "result";

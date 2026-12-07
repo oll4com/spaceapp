@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.oll4com/spaceapp-mcp",
+  "title": "SpaceApp",
+  "description": "Drive a self-hosted SpaceApp agent workspace: list rooms and panes, send prompts, read status.",
+  "repository": {
+    "url": "https://github.com/oll4com/spaceapp",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "spaceapp-mcp",
+      "version": "1.0.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "SPACEAPP_URL", "description": "Address of your SpaceApp instance, e.g. https://spaceapp.example:4911", "isRequired": true, "format": "string" },
+        { "name": "SPACEAPP_TOKEN", "description": "SpaceApp API token", "isRequired": true, "isSecret": true, "format": "string" }
+      ]
+    }
+  ]
+}

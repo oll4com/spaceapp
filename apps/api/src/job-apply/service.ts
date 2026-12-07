@@ -787,7 +787,8 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
             await record(owner, { paneId, type: "MAIL", payload: { category: "CLEANUP", ...cleanup }, message: cleanupNote(cleanup) });
             labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
           }
-          const ours = new Set(Object.values(labels.ids));
+          // Interview and Old Interview are ours too: a booked thread moved there lost Action needed and was announced again every pass (operator 4/12, ScaleWiser x12).
+          const ours = new Set(labels.all);
           if (unplaced.size > 20_000) unplaced.clear();
           const unplacedKey = (messageId: string) => `${owner}\n${email}\n${messageId}`;
           const messages = (await listGmailTriageMessages({ accessToken, fetchImpl: options.gmailFetch, query: triageQueries(companies.map((row) => row.company)), max: 300 }))

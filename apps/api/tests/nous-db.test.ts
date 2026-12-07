@@ -162,10 +162,14 @@ describe("space_db_query statements", () => {
     expect(nousDbCorrectedQuery("SELECT url FROM browser_handoff_requests", 'column "url" does not exist', undefined,
       new Map([["browser_handoff_requests", ["handoff_request_id", "session_id", "status"]]]))).toBeNull();
     expect(NOUS_DB_COLUMN_NOTES.browser_handoff_requests!.target_url).toContain("JOIN pane_browser_sessions s USING (session_id)");
+    expect(NOUS_DB_COLUMN_NOTES.browser_handoff_requests!.resolved_at).toContain("COALESCE(completed_at, cancelled_at, expired_at)");
     expect(NOUS_DB_COLUMN_NOTES.space_gateway_api_keys!.provider).toContain("space_gateway_request_logs.provider WHERE api_key_id = key_id");
     expect(NOUS_DB_COLUMN_NOTES.audit_events!.room_id).toContain("metadata->>'roomId'");
     expect(NOUS_DB_COLUMN_NOTES.design_requests!.room_id).toContain("requester->>'roomId'");
     expect(NOUS_DB_COLUMN_NOTES.nous_goal_events!.progress).toContain("nous_goals.progress");
+    // 2026-12-03 REVIEW (e.send_id ×3 on 3/12): a send's opens and clicks are in mail_open_hits by token.
+    expect(NOUS_DB_COLUMN_NOTES.mail_campaign_events!.send_id).toContain("mail_open_hits h JOIN mail_open_messages m ON m.token = h.token");
+    expect(NOUS_DB_COLUMN_NOTES.mail_campaign_sends!.token).toBe(NOUS_DB_COLUMN_NOTES.mail_open_hits!.campaign_id);
   });
 
   it("9/11 REVIEW: a pane's type is its mode, and auth_sessions and pg_stat_statements say where their data is", () => {
@@ -724,7 +728,7 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
       const client = await schemaPool.connect();
       try { await applyPendingMigrations(client, await loadMigrations()); } finally { client.release(); }
       const columns = await createNousDb({ pool: schemaPool }).columns();
-      expect(columns.length).toBeLessThanOrEqual(3_000);
+      expect(columns.length).toBeLessThanOrEqual(3_200);
       for (const table of NOUS_DB_COMMON_TABLES) expect(columns).toContain(` ${table}(`);
       expect(columns).toMatch(/ nous_messages\([^)]*\bkind\b/);
       expect(columns).toMatch(/ pane_reports\([^)]*\bat\b/);

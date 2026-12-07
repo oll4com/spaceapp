@@ -3,7 +3,7 @@ import { NOUS_ATTACHMENTS_MARKER, nousRequestStatusSchema, type ClipboardItem, t
 import type { NousAnswerLink, NousNote, NousRepository, NousTurnOutcomes } from "@space/db";
 import type { NotificationService } from "../notifications/service.js";
 import { titleWords } from "./pane-notices.js";
-import { waitsOnOperatorClaim } from "./pane-watch.js";
+import { phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import { followUpOf } from "./request-follow-up.js";
 import { closedRequestsOf, OPEN_REQUEST_PREFIX, openRequestsOf, reopenedAtOf, REQUEST_DONE_NOTE_PREFIX, requestDoneReceiptKey } from "./request-done.js";
 import { byShortId } from "./short-id.js";
@@ -37,7 +37,7 @@ const push = <T>(map: Map<string, T[]>, key: string, value: T) => { const list =
 function operatorWaitMs(reported: Array<{ endedAt: string; items: NousTurnOutcome[] }>, from: string, to: string) {
   let total = 0, start: string | null = null;
   for (const entry of [...reported].sort((a, b) => a.endedAt.localeCompare(b.endedAt))) if (entry.endedAt > from && entry.endedAt <= to) {
-    if (entry.items.every((item) => item.outcome === "OPERATOR" || waitsOnOperatorClaim(item.summary) !== null)) start ??= entry.endedAt;
+    if (entry.items.every((item) => item.outcome === "OPERATOR" || (waitsOnOperatorClaim(item.summary) !== null && !phoneTestWaitClaim(item.summary)))) start ??= entry.endedAt;
     else if (start) { total += Date.parse(entry.endedAt) - Date.parse(start); start = null; }
   }
   return total + (start ? Date.parse(to) - Date.parse(start) : 0);

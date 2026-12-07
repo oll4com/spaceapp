@@ -1,0 +1,65 @@
+import { JSDOM } from "jsdom";
+import { describe, expect, it } from "vitest";
+import { parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText } from "../src/browser-webauthn.js";
+
+function page() {
+  const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the page window carries the script's own globals
+  const win = dom.window as unknown as Record<string, any>;
+  const names = webAuthnNames("test");
+  const reports: unknown[] = [];
+  const signals: AbortSignal[] = [];
+  win[names.binding] = (payload: string) => reports.push(parseWebAuthnReport(payload));
+  // The pane's Chrome: a passkey request without an authenticator never settles unless aborted.
+  win.eval(`class CredentialsContainer { get(o) { return new Promise((_, reject) => o.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))); }
+    create(o) { return Promise.resolve("made"); } }
+    globalThis.CredentialsContainer = CredentialsContainer; globalThis.creds = new CredentialsContainer();`);
+  const original = win.CredentialsContainer.prototype.get;
+  win.CredentialsContainer.prototype.get = function (o: { signal: AbortSignal }) { signals.push(o.signal); return original.call(this, o); };
+  // The notice's root is closed; the test keeps each root to press the real button.
+  const roots: ShadowRoot[] = [];
+  const attach = win.Element.prototype.attachShadow;
+  win.Element.prototype.attachShadow = function (init: ShadowRootInit) { const root = attach.call(this, init); roots.push(root); return root; };
+  win.eval(webAuthnPageScript(names));
+  return { win, names, reports, signals, roots, notice: () => win.document.querySelector("space-passkey-notice") };
+}
+
+describe("pane browser passkey requests", () => {
+  it("reports a pending get, shows the notice and Cancel rejects it as a user's cancel", async () => {
+    const { win, names, reports, signals, notice, roots } = page();
+    const request = win.creds.get({ publicKey: { challenge: new Uint8Array(8) } });
+    const rejected = expect(request).rejects.toMatchObject({ name: "NotAllowedError" });
+    expect(reports).toEqual([{ id: 1, kind: "get", state: "start" }]);
+    expect(notice()).toBeNull();
+    win.eval(webAuthnShowExpression(names.key, webAuthnText({ uiLanguage: "en" })));
+    const button = roots[0]!.querySelector("button")!;
+    expect(roots[0]!.querySelector("[role=alertdialog]")!.getAttribute("aria-label")).toMatch(/waiting for a passkey/);
+    expect(win.document.activeElement).toBe(notice());
+    expect(button.textContent).toBe("Cancel");
+    button.click();
+    await rejected;
+    expect(signals[0]!.aborted).toBe(true);
+    expect(reports.at(-1)).toEqual({ id: 1, kind: "get", state: "cancelled" });
+    expect(notice()).toBeNull();
+  });
+
+  it("leaves conditional (autofill) and non-passkey requests alone and reports a settled create", async () => {
+    const { win, reports } = page();
+    void win.creds.get({ publicKey: {}, mediation: "conditional" });
+    void win.creds.get({ password: true, signal: new win.AbortController().signal });
+    expect(reports).toEqual([]);
+    await expect(win.creds.create({ publicKey: {} })).resolves.toBe("made");
+    expect(reports).toEqual([{ id: 1, kind: "create", state: "start" }, { id: 1, kind: "create", state: "settled" }]);
+  });
+
+  it("speaks the operator's language and tells the agent only the origin, kind and time", () => {
+    expect(webAuthnText({ uiLanguage: "el" }).cancel).toBe("Ακύρωση");
+    expect(webAuthnText(null).message).toMatch(/^The page is waiting for a passkey/);
+    const note = webAuthnAgentNote({ origin: "https://www.facebook.com", kind: "get", since: "2026-12-07T03:00:00.000Z" });
+    expect(note).toContain("https://www.facebook.com");
+    expect(note).toContain("Cancel");
+    expect(parseWebAuthnReport('{"id":1,"kind":"get","state":"start","challenge":"x"}')).toEqual({ id: 1, kind: "get", state: "start" });
+    expect(parseWebAuthnReport('{"id":"1","kind":"get","state":"start"}')).toBeNull();
+    expect(parseWebAuthnReport("not json")).toBeNull();
+  });
+});

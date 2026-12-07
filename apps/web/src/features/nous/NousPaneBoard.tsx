@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import type { NousDecision, NousOverview, NousPaneBoard as Board, NousPaneBoardAnswerInput, NousPaneBoardPane, NousPaneWaitsOn } from "@space/contracts";
 import { api } from "../../api.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
+import { EngineerDockLine } from "../engineer-copilot-pane/EngineerDockLine.js";
 import { DockButton, DockChips, DockIconButton, DockNotice, DockState } from "../dock-kit/DockKit.js";
 import { NOTIFICATION_STREAM_EVENT } from "../notifications/useNotifications.js";
 import { NOUS_PANE_BOARD_EVENT, requestNousFocus } from "../nous-focus/nous-focus-events.js";
@@ -182,6 +183,7 @@ function BoardPaneRow({ pane, roomName, check, decisions, renderDecision, onSent
   };
   const submit = (event: FormEvent) => { event.preventDefault(); void send(draft, target.target); };
   const summary = pane.summary;
+  const isEngineerLead = pane.mode === "ENGINEER_COPILOT" && pane.state !== "closed";
   const cards = [...pane.notifications].sort((a, b) => Number(b.card) - Number(a.card));
 
   return (
@@ -192,9 +194,10 @@ function BoardPaneRow({ pane, roomName, check, decisions, renderDecision, onSent
         <span className={`nous-board-state is-${pane.state}`}>{STATE_LABELS[pane.state] ?? pane.state}</span>
         <DockButton className="nous-board-go" onClick={goTo}>Go to pane</DockButton>
       </div>
-      {pane.model || pane.plan || pane.keptOpenForTask ? (
+      {pane.model || pane.plan || pane.keptOpenForTask || isEngineerLead ? (
         <div className="nous-board-pane-meta">
           {pane.model ? <span className="nous-board-model">{pane.model}</span> : null}
+          {isEngineerLead ? <EngineerDockLine paneId={pane.paneId} refreshKey={`${pane.summary.generatedAt}|${pane.report?.at ?? ""}`} /> : null}
           {pane.plan ? <span className="nous-board-pane-plan" title={pane.plan.nextStep ? `Next: ${pane.plan.nextStep}` : pane.plan.title}>{pane.plan.title} · {pane.plan.progress}%</span> : null}
           {/* A finished pane a scheduled task is bound to stays open (operator decision 2026-10-21). */}
           {pane.keptOpenForTask ? <span className="nous-pane-badge" title={`Scheduled task: ${pane.keptOpenForTask.title}`}>Task: {pane.keptOpenForTask.title}</span> : null}

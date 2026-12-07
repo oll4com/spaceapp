@@ -4,6 +4,7 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
+import { updatePlanProgressRequestSchema } from "@space/contracts";
 import { PostgresSpaceStore } from "../src/space-store.js";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
@@ -57,6 +58,24 @@ describe.skipIf(unavailable !== null)(`Clipboard prune on PostgreSQL${unavailabl
     expect((await store.listClipboardItems(user.id, { page: 1, pageSize: 100 })).total).toBe(103);
     await store.deleteClipboardItem(user.id, kept[0]!.id);
     expect(await store.getClipboardItem(user.id, kept[0]!.id)).toBeNull();
+  }, 60_000);
+
+  it("closing a plan parked now with an open step keeps its progress; an unparked one goes to 100 (engproj:KPoP9TbbO5Pl)", async () => {
+    const user = await store.upsertUser(owner);
+    const plan = async (text: string, parked: boolean) => {
+      const item = await store.upsertClipboardItem({ ownerUserId: user.id, text, source: "PLAN", title: text, minimumModel: "claude-opus-5-5" });
+      await store.updateClipboardItemProgress(user.id, item.id, updatePlanProgressRequestSchema.parse({
+        steps: [{ title: "done", status: "COMPLETED", progress: 100 }, { title: "open", status: "PENDING", progress: 0 }],
+        ...(parked ? { parked: { reason: "the vendor", since: "2026-12-06T00:00:00.000Z", conditions: [{ who: "THIRD_PARTY", what: "the vendor fix" }] } } : {})
+      }));
+      return store.setClipboardItemCompleted(user.id, item.id, true);
+    };
+    const parked = await plan("parked plan", true);
+    expect(parked.progressPercentage).toBeLessThan(100);
+    expect(parked.steps?.map((step) => step.status)).toEqual(["COMPLETED", "PENDING"]);
+    const open = await plan("open plan", false);
+    expect(open.progressPercentage).toBe(100);
+    expect(open.steps?.every((step) => step.status === "COMPLETED")).toBe(true);
   }, 60_000);
 
   it("edits a note's text in place and keeps its id, source, room, pane and created time", async () => {

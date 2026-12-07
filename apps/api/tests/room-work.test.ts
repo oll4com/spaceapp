@@ -55,7 +55,7 @@ describe("room work overlaps", () => {
       work("pane:finn", "Finn", null, [], { tickets: [ticket("q-5", "QUEUED", { summary: "Backups fix for 1.1.6" })] }),
       work("pane:hugo", "Hugo", null, [], { task: "Space-style chart", tickets: [ticket("q-6", "QUEUED", { summary: "Chart colors" })] }),
       // Release words, the train's own version or another product line's version are no sign of a second release.
-      work("pane:oscar", "Oscar", null, [], { task: "Release trains: Finn joins 1.1.5", tickets: [ticket("q-7", "QUEUED", { summary: "Autohand 0.9.8 release" })] })
+      work("pane:oscar", "Oscar", null, [], { task: "Release trains: Finn joins 1.1.5", tickets: [ticket("q-7", "QUEUED", { summary: "Qoder 0.9.8 release" })] })
     ], [train, { ...train, product: "space-desktop", status: "PUBLISHED" }]);
     expect(overlaps.map((overlap) => overlap.title)).toEqual(["Finn works outside the open run-spaceapp 1.1.5 release"]);
     expect(overlaps[0]!.detail).toContain("Finn's queued work: q-5.");

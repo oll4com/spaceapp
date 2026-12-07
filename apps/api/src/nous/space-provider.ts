@@ -1,4 +1,4 @@
-import { NOUS_EFFORTS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousModelTier, nousRouteModel, nousSpaceModel,
+import { NOUS_EFFORTS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousRouteModel, nousSpaceModel,
   type GatewayProviderRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
 
 /**
@@ -70,20 +70,8 @@ export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { expl
     if (route && model) attempts.push(attemptOf(route, model, choice.effort));
     else skipped.push({ route: parsed.route, name: NOUS_SPACE_ROUTES[parsed.route].name, model: parsed.model, kind: "skipped",
       reason: route?.reason ?? "This model is not in the route's catalog now.", resetAt: route?.resetAt ?? null });
-    // Gemini Argon automatically fails over to Hydrogen, then to Gemini 3.8 Flash when Argon has no quota
-    if (parsed.route === "ANTIGRAVITY") {
-      if (parsed.model.includes("argon") || parsed.model.includes("neon")) {
-        // 22/11 c74c7453: Argon (or Neon) fails over to Neon, then Hydrogen, before Flash.
-        for (const next of [served.find((entry) => /^gemini-\d+-neon\b/.test(entry.id)), served.find((entry) => entry.id.includes("hydrogen"))]) {
-          if (route && next && next.id !== model?.id) attempts.push(attemptOf(route, next, choice.effort));
-        }
-      }
-      const flashRoute = routes.find((entry) => entry.route === "ANTIGRAVITY_FLASH" && entry.enabled && entry.available);
-      const flashModel = flashRoute ? routeModel(flashRoute.models, nousModelTier(parsed.model)) : null;
-      if (flashRoute && flashModel) attempts.push(attemptOf(flashRoute, flashModel, choice.effort));
-    }
-    const hasFailover = parsed.route === "ANTIGRAVITY" && attempts.length > 1;
-    return { explicit: !hasFailover, attempts, skipped };
+    // Operator rule 4/12 (space_memory:88f3f39e, supersedes 22/11 c74c7453): an explicit model is never switched, Argon and Neon included.
+    return { explicit: true, attempts, skipped };
   }
   const attempts: SpaceAttempt[] = [];
   const skipped: SpaceRouteFailure[] = [];
@@ -114,6 +102,8 @@ export function classifySpaceFailure(message: string): SpaceFailureKind {
   if (/returned HTTP 40[04]\b|returned an empty answer|returned no answer content|requested a tool outside Nous/i.test(message)) return "unavailable";
   // Daily Nous errors 27/11 06:43/06:51Z: OpenCode that never started (CLI VPN broker stall) is the route's fault, so fail over, not end the turn.
   if (/OpenCode (?:did not start its server|stopped before its server started|could not connect the Nous tools)/i.test(message)) return "unavailable";
+  // Daily Nous errors 4/12 09:03Z (OpenCode failed in 223 ms): a turn script that failed to start is that route's fault; its own request check (" Invalid …") is Space's.
+  if (/(?:OpenCode|Codex) could not start an isolated Nous turn\.(?! Invalid | Nous request)/.test(message)) return "unavailable";
   // Daily Nous errors 29/11 18:14Z: the CLI VPN broker failing one runtime's netns entry (cli-resource-guard GUARD_LOCK_TIMEOUT) is that route's fault.
   if (/\bCLI VPN (?:operation|broker)\b|\bBROKER_TIMEOUT\b/i.test(message)) return "unavailable";
   return "other";
@@ -128,6 +118,9 @@ export function refusalResetAt(message: string, now: number): number | null {
   const date = new Date(now);
   if (/after 00:00 UTC/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1);
   if (/next month/i.test(message)) return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  // OpenCode's API limit (6/12): "You will regain access on 2027-01-01 at 00:00 UTC."
+  const regain = /regain access on (\d{4}-\d\d-\d\d) at (\d\d:\d\d) UTC/i.exec(message);
+  if (regain && Date.parse(`${regain[1]}T${regain[2]}:00Z`) > now) return Date.parse(`${regain[1]}T${regain[2]}:00Z`);
   const stamp = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z/.exec(message);
   const at = stamp ? Date.parse(stamp[0]) : NaN;
   return Number.isFinite(at) && at > now ? at : null;
@@ -142,6 +135,11 @@ const SILENT_MS = 15 * 60_000;
 const SILENT = /sent no reply within/i;
 
 /** A route that refused: what, why, and when it is expected back. */
+// 6/12 13:16Z (nous_msg:b09cb0bd): Antigravity's HTTP 403 with every other route out of quota posted "The turn failed" and retried every few seconds.
+const roomless = (failure: SpaceRouteFailure) => failure.kind === "quota" || failure.kind === "skipped" || (failure.kind === "unavailable" && /returned HTTP 403\b/.test(failure.reason));
+/** No route had room: each ran out of quota, was skipped, or refused with HTTP 403 while the others had no room either. */
+export const spaceOutOfRoom = (failures: SpaceRouteFailure[]) => failures.length > 0 && failures.every(roomless) && failures.some((failure) => failure.kind !== "unavailable");
+
 export class SpaceRouteError extends Error {
   constructor(message: string, readonly failures: SpaceRouteFailure[], readonly explicit: boolean) { super(message); }
 }
@@ -260,7 +258,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
       const earlier = tried.length ? ` (earlier: ${tried.map(describe).join("; ")})` : "";
       if (last && (last.kind === "auth" || last.kind === "other")) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
       if (last && hooks.mayFailOver?.() === false) throw new SpaceRouteError(`${describe(last)} — not retried on another route: this run had already acted.${earlier}`, failures, false);
-      if (last && !failures.every((failure) => failure.kind === "quota" || failure.kind === "skipped")) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
+      if (last && !spaceOutOfRoom(failures)) throw new SpaceRouteError(`${describe(last)}${earlier}`, failures, false);
       throw new SpaceRouteError(`Space provider: quota exhausted or unavailable on every enabled route${kinds.size ? "" : " (none is on)"}: ${list || "no route is on in Space Gateway → Settings → Routing"}.`, failures, false);
     }
   };

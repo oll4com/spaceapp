@@ -20,6 +20,9 @@ export interface OvertakenFacts {
 }
 
 const HOST_NAME: Record<RestartHost, string> = { BROWSER_HOST: "Browser Host", PANE_HOST: "pane host" };
+const GATED = new Set(["EXTERNAL", "RELEASE", "DESTRUCTIVE"]);
+const BLOCKED = /\b(block|wait|awaiting|pending|needs? (?:the )?(?:operator|approval|decision|answer)|until (?:the )?operator)/i;
+const VOID = /\b(not needed|no longer needed|unneeded|void|superseded|obsolete|moot|overtaken|withdraw|cancel)/i;
 const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 /** Why an open decision no longer needs the operator, or null when nothing Space can check says so. */
@@ -50,8 +53,15 @@ export async function overtakenEvidence(decision: NousDecision, facts: Overtaken
   if (decision.action?.type === "PANE_TEXT" && facts.paneReports) {
     const short = decision.id.split(":").at(-1)!.slice(0, 8);
     const names = new RegExp(`\\b${short}`, "i");
-    const done = (await facts.paneReports(decision.action.paneId)).find((report) => report.status === "DONE" && report.source === "AGENT" && Date.parse(report.at) > asked
-      && (names.test(`${report.summary}\n${report.body ?? ""}`) || (plan && report.planId === plan && report.percent === 100)));
+    const reports = (await facts.paneReports(decision.action.paneId)).filter((report) => Date.parse(report.at) > asked);
+    const text = (report: (typeof reports)[number]) => `${report.summary}\n${report.body ?? ""}`;
+    // Nous 5/12 (b1c84969, EXTERNAL withdrawn by a DONE whose own text said it was blocked on it): the newest report naming the decision as what it waits on keeps it open.
+    const latest = reports.find((report) => names.test(text(report)));
+    if (latest && BLOCKED.test(text(latest))) return null;
+    // An operator-gated ask goes only when the report says the decision itself is void; a plan at 100 % or a mention is no answer.
+    const gated = GATED.has(decision.category ?? "");
+    const done = reports.find((report) => report.status === "DONE" && report.source === "AGENT"
+      && (gated ? names.test(text(report)) && VOID.test(text(report)) : names.test(text(report)) || (plan && report.planId === plan && report.percent === 100)));
     if (done) return `the pane reported done at ${utc(done.at)}: ${done.summary.slice(0, 160)}`;
   }
   return null;

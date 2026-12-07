@@ -13,7 +13,7 @@ import { assertModelAllowed, checkKeyLimits, PolicyRejection } from "../../polic
 import { geminiCostUsd } from "../../pricing/pricing.js";
 import { hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
-import { antigravityUserAgent, CODE_ASSIST_BASE_URL, quotaGroupForModel } from "./code-assist.js";
+import { antigravityModelRequiresPaidPlan, antigravityUserAgent, CODE_ASSIST_BASE_URL, quotaGroupForModel } from "./code-assist.js";
 import { ANTIGRAVITY_CLIENT_ID } from "./oauth.js";
 import { createAntigravityPoolAccess } from "./pool-access.js";
 import { CodeAssistStreamInspector, type GeminiUsage } from "./stream.js";
@@ -139,8 +139,8 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
 
   /**
    * A pool account's model list (its project and sign-in), preferring paid accounts so Pro-only models (Gemini 4 Argon,
-   * Hydrogen, Claude 5.5) are always advertised to the CLI, even when a free account is in the pool or paid quota windows
-   * are full (listing models costs no quota). Null falls back to the client's own sign-in.
+   * Hydrogen, Claude 5.5) are advertised to the CLI even when a free account is in the pool. A model no account has room for is
+   * left out until one has (operator 4/12, space_memory:88f3f39e). Null falls back to the client's own sign-in.
    */
   async function poolModels(request: FastifyRequest, upstreamPath: string, raw: Buffer): Promise<string | null> {
     try {
@@ -156,18 +156,36 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
         ?? await pick("claude", tried, null, settings)
         ?? await pick("gemini", tried, null, settings)
         ?? usable.find((account) => !tried.has(account.id));
-      for (;;) {
-        const account = await nextAccount();
-        if (!account) return null;
-        tried.add(account.id);
+      const list = async (account: GatewayAccountRecord): Promise<Json | null> => {
         try {
           const credentials = await options.pool.credentials(account);
           const upstream = await fetchImpl(`${baseUrl}${upstreamPath}`, { method: "POST", headers: forwardHeaders(request.headers, credentials.accessToken),
             body: JSON.stringify({ ...body, project: credentials.upstreamAccountId ?? body.project }), signal: AbortSignal.timeout(60_000) });
-          if (upstream.ok) return await upstream.text();
+          return upstream.ok ? await upstream.json() as Json : null;
         } catch {
-          // Try the next pool account.
+          return null;
         }
+      };
+      for (;;) {
+        const account = await nextAccount();
+        if (!account) return null;
+        tried.add(account.id);
+        const listed = await list(account);
+        if (!listed) continue;
+        // 4/12: a free account may list Gemini models the Pro list lacks, so they fill the gaps.
+        const free = isGatewayFreePlan(account.planType) ? undefined : usable.find((entry) => !tried.has(entry.id) && isGatewayFreePlan(entry.planType));
+        const extra = free ? await list(free) : null;
+        if (extra?.models && typeof extra.models === "object" && listed.models && typeof listed.models === "object") {
+          const paid = listed.models as Json;
+          listed.models = { ...paid, ...Object.fromEntries(Object.entries(extra.models as Json)
+            .filter(([id]) => !(id in paid) && id.startsWith("gemini-") && !antigravityModelRequiresPaidPlan(id))) };
+        }
+        if (listed.models && typeof listed.models === "object") {
+          const entries = Object.entries(listed.models as Json);
+          const room = await Promise.all(entries.map(([id]) => access.hasRoom(id)));
+          listed.models = Object.fromEntries(entries.filter((_, index) => room[index]));
+        }
+        return JSON.stringify(listed);
       }
     } catch {
       return null;
@@ -334,20 +352,9 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
         return reply.code(400).send({ error: { code: 400, message: "This API key can call only models Space Gateway has a price for.", status: "INVALID_ARGUMENT" } });
       }
     }
-    let activeModel = model;
-    let activeGroup = quotaGroupForModel(activeModel);
-    let handedOverToHydrogen = false;
-    const tryHandoverToHydrogen = () => {
-      if (handedOverToHydrogen || (activeGroup !== "argon" && !activeModel?.includes("argon"))) return false;
-      handedOverToHydrogen = true;
-      activeModel = activeModel ? (activeModel.replace(/argon/i, "hydrogen") || "gemini-4-hydrogen-high") : "gemini-4-hydrogen-high";
-      activeGroup = "gemini";
-      tried.clear();
-      retryWith = null;
-      lastError = null;
-      compressed.outgoing.model = activeModel;
-      return true;
-    };
+    // Operator rule 4/12 (space_memory:88f3f39e): a call is served by the model it names or fails; never handed over to another model.
+    const activeModel = model;
+    const activeGroup = quotaGroupForModel(activeModel);
     const inner = body.request && typeof body.request === "object" ? body.request as Json : {};
     const sessionId = typeof inner.sessionId === "string" ? inner.sessionId : null;
     const stickyHash = sessionId ? hashKey(`antigravity:${stickyScope(request)}${sessionId}`) : null;
@@ -359,7 +366,7 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
     const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: GeminiUsage | null, extra: { firstTokenMs?: number | null; model?: string | null; errorMessage?: string | null } = {}) => {
       const costUsd = geminiCostUsd(usage, extra.model ?? activeModel ?? model);
       if (key && usage && options.settleKeyUsage) {
-        // A hand-over may serve an unpriced model (argon -> hydrogen): the key then pays the price of the model it asked for.
+        // Google may report a model version the gateway cannot price: the key then pays the price of the model it asked for.
         void options.settleKeyUsage(key.id, { inputTokens: usage.promptTokens ?? 0, outputTokens: usage.outputTokens ?? 0, costMicros: Math.round((costUsd ?? geminiCostUsd(usage, model) ?? 0) * 1e6),
           model: extra.model ?? activeModel ?? model, at: new Date(startedAt).toISOString() }).catch(() => undefined);
       }
@@ -384,10 +391,7 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
       if (disconnect?.signal.aborted) { log(null, "error", "client_closed", null); return reply; }
       if (retryWith) attempt -= 1;
       retryWith = null;
-      if (!account) {
-        if (tryHandoverToHydrogen()) continue;
-        break;
-      }
+      if (!account) break;
       tried.add(account.id);
       options.pool.markSelected(account.id, reply.raw);
       let credentials;
@@ -418,7 +422,6 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
         if (disconnect?.signal.aborted) { log(account, "error", "client_closed", null); return reply; }
         lastError = { status: upstream.status, body: text, headers: upstream.headers };
         if (await recordFailure(account, upstream.status, text)) continue;
-        if (tryHandoverToHydrogen()) continue;
         break;
       }
 
@@ -448,7 +451,6 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
           if (inspector.errorStatus !== null && !inspector.outputStarted && attempt + 1 < maxAttempts) {
             const failoverable = await recordFailure(account, inspector.errorStatus, JSON.stringify({ error: { code: inspector.errorStatus, message: inspector.errorMessage } }));
             if (failoverable) { await reader.cancel().catch(() => undefined); movedOn = true; break; }
-            if (tryHandoverToHydrogen()) { await reader.cancel().catch(() => undefined); movedOn = true; break; }
           }
           if (inspector.outputStarted) commit();
         }
@@ -478,11 +480,14 @@ export function registerAntigravityProxyRoutes(app: FastifyInstance, options: An
     const status = lastError?.status ?? 503;
     log(null, "error", lastError ? `http_${status}` : "no_accounts", null, { errorMessage: lastError?.body ?? null });
     if (lastError) return reply.code(status).header("content-type", "application/json").send(lastError.body);
-    return reply.code(503).send({ error: { code: 503, message: "No Antigravity account in Space Gateway can serve this model right now.", status: "UNAVAILABLE" } });
+    // The first sentence is what agents-dashboard.ts reads as "Usage limit"; keep it.
+    const message = "No Antigravity account in Space Gateway can serve this model right now." + (antigravityModelRequiresPaidPlan(model)
+      ? ` ${model} runs only on paid (Google AI Pro) accounts and none has quota left; pick a model the model list still shows.` : "");
+    return reply.code(503).send({ error: { code: 503, message, status: "UNAVAILABLE" } });
 
     /** Notes what the failure says about the account; returns whether another account may serve the request. */
     async function recordFailure(account: GatewayAccountRecord, status: number, text: string): Promise<boolean> {
-      const outcome = await access.recordFailure(account, activeGroup, status, text);
+      const outcome = await access.recordFailure(account, activeGroup, status, text, activeModel);
       if (outcome.retryWith !== undefined) retryWith = outcome.retryWith;
       return outcome.failover;
     }

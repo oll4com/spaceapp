@@ -137,6 +137,27 @@ describe("cheap main-provider title models (operator 22/11: no free models)", ()
       expect([failure.status, failure.retryAfterSeconds]).toEqual([429, 60]);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+  it("names tasks with SpaceApp Model only once the operator turns it on, first and through the gateway's local pool (plan 20261203)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "title-local-"));
+    try {
+      const keyFile = join(root, "key");
+      await writeFile(keyFile, "secret-test-key\n");
+      const f = fixture({ keyFile });
+      expect([f.service.localModelAvailable(), fixture({ trustedGateway: false }).service.localModelAvailable()]).toEqual([true, false]);
+      await f.service.refresh(true);
+      expect((await f.service.status()).some((c) => c.providerId === "local")).toBe(false);
+      await f.repository.setSettings(taskTitleSettingsSchema.parse({ localModel: true }));
+      await f.service.refresh(true);
+      const [local] = await f.service.eligible(taskTitleSettingsSchema.parse({ localModel: true }), null);
+      expect([local?.id, local?.billing]).toEqual(["local:spaceapp-2b", "free"]);
+      f.fetchImpl.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: '{"title":"T"}' } }] }));
+      expect(await local!.generate("Name the task", AbortSignal.timeout(1000))).toBe('{"title":"T"}');
+      const [url, init] = f.fetchImpl.mock.calls.at(-1)!;
+      expect(String(url)).toBe("https://subscription.invalid/pools/local/v1/chat/completions");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret-test-key");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: "spaceapp-2b", chat_template_kwargs: { enable_thinking: false } });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it("runs Claude Haiku as headless Claude Code on the gateway profile", async () => {
     const runClaude = vi.fn(async () => '{"title":"T","summary":"S"}');
     const f = fixture({ trustedGateway: false, runClaude });

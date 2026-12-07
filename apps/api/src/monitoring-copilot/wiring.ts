@@ -10,6 +10,7 @@ import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CopilotReopenDeps } from "../copilot-pane-reopen.js";
 import type { NotificationService } from "../notifications/service.js";
 import { createMonitoringCollector, type MonitoringCollector } from "./collector.js";
+import { memoryHealthProblems, type MemoryHealthOptions } from "./memory-health.js";
 import { registerMonitoringCopilotRoutes, type MonitoringCopilotRouteDependencies } from "./routes.js";
 import { createMonitoringCopilotService, MONITORING_KICKOFF, type MonitoringCopilotService } from "./service.js";
 
@@ -27,9 +28,11 @@ export interface MonitoringCopilotWiring extends Omit<MonitoringCopilotRouteDepe
   /** MON-001: config.monitoringCollector. */
   collectorConfig?: MonitoringCollectorConfig;
   terminal: Pick<CliTerminalManager, "runSerializedTerminalMutation" | "sendInput" | "observeRoomScreenUndimmed">;
-  notifications: Pick<NotificationService, "raise" | "resolve" | "unresolvedBySource">;
+  notifications: Pick<NotificationService, "raise" | "resolve" | "unresolvedBySource" | "list" | "addPayload">;
   /** Instance job monitoring-copilot-watch (stable only; dev on SPACE_INSTANCE_ENABLED_JOBS or the pane's "Check now"). */
   watch: boolean;
+  /** Space Memory's files, checked on every watch pass. */
+  memoryHealth?: MemoryHealthOptions;
   /** Tests replace the CLI kickoff. */
   kickoff?: (pane: Pane) => Promise<void>;
   /** The pane's terminal as the Room Agent reads it: a kickoff is typed only at an empty prompt. */
@@ -71,6 +74,7 @@ export function registerMonitoringCopilot(app: FastifyInstance, deps: Monitoring
   });
   const service = createMonitoringCopilotService({
     sentry: { issues: async () => { const token = sentryToken("SPACE_SENTRY_READ_TOKEN_FILE"); return token ? sentryUnresolvedIssues(token) : null; } },
+    ...(deps.memoryHealth ? { memoryHealth: () => memoryHealthProblems(deps.memoryHealth!) } : {}),
     admins: async () => ((await store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN").map((user) => user.id), log: deps.log,
     repository, store, notifications: deps.notifications, collector: deps.collector ?? createMonitoringCollector({ network: deps.collectorConfig?.network }), collectorConfig: deps.collectorConfig,
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,

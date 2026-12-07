@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { consumerMailDomain, mailAddressDomain, mailAttachmentInfo, mailTemplateContentSchema, mailTemplateFingerprintInput, mailTemplateVariablesUsed, renderMailTemplate,
+import { consumerMailDomain, mailAddressDomain, mailSenderCapsSchema, mailAttachmentInfo, mailTemplateContentSchema, mailTemplateFingerprintInput, mailTemplateVariablesUsed, renderMailTemplate,
   type MailCampaignEvent, type MailCampaignEventType, type MailDeliveryReport, type MailListCreate, type MailMadeBy, type MailSenderCreate, type MailSenderUpdate, type MailSuppressionInput,
   type MailTemplateContent, type MailTemplateCreate } from "@space/contracts";
 import type { MailCampaignsRepository, MailListPatch } from "@space/db";
@@ -9,7 +9,7 @@ import { sanitizeTemplateHtml } from "./template-html.js";
 import { mailSite } from "./site.js";
 import type { MailTransports } from "./transports.js";
 import { createCampaignEngine, type CampaignEngineDeps } from "./campaigns.js";
-import { readUnsubscribeToken } from "./mime.js";
+import { encodeHeader, mailbox, readUnsubscribeToken, wrap } from "./mime.js";
 import { checkContactHealth, createDomainCheck } from "./health.js";
 import { systemDns } from "./lab.js";
 import { parseCampaignSignal, type CampaignSignal } from "./signals.js";
@@ -87,11 +87,14 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       if (thread && historyId) known.set(threadId, { historyId, ids: messageIds });
       else known.delete(threadId);
       for (const messageId of messageIds) {
+        if (!seen.has(messageId)) {
+          const raw = await gmail.message(messageId, "raw").catch(() => null);
+          // A read that failed (Gmail's per-user rate limit, 4/12) stays unseen and its thread uncached, so the next pass reads it again.
+          if (typeof raw?.raw !== "string") { known.delete(threadId); continue; }
+          seen.add(messageId);
+          await signals(owner, [Buffer.from(raw.raw, "base64url")], `mailbox ${address}`);
+        }
         window.add(messageId);
-        if (seen.has(messageId)) continue;
-        seen.add(messageId);
-        const raw = await gmail.message(messageId, "raw").catch(() => null);
-        if (typeof raw?.raw === "string") await signals(owner, [Buffer.from(raw.raw, "base64url")], `mailbox ${address}`);
       }
     }
     return window;
@@ -262,16 +265,27 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
           : await repository.contactsDueForCheck(owner, now(), 200);
       return checkHealth(owner, contacts);
     },
-    /** The health job's pass (instance job mail-campaign-health, every 10 minutes): due contacts (30 days), then Gmail senders' mailboxes. */
+    /** The health job's pass (instance job mail-campaign-health, every 10 minutes): SMTP senders' bounce notices, due contacts (30 days), then Gmail senders' mailboxes. */
     async healthTick() {
       const monthAgo = new Date(Date.parse(now()) - 30 * 86_400_000).toISOString();
       for (const owner of await repository.contactOwners()) {
+        const senders = await repository.listSenders(owner);
+        const smtpPaths = new Set(senders.flatMap((sender) => sender.config.route === "SMTP" && options.transports?.returnPath ? [options.transports.returnPath(sender).toLowerCase()] : []));
+        // SMTP senders (operator 29/11): the relay (public-host Exim -> Hetzner postfix-out; SMTP2GO retired 3/12) sends bounce notices to the Return-Path, whose domain forwards to a connected Gmail.
+        // Read what reached those addresses there; signals apply only to our sends and contacts, so another account's mail changes nothing.
+        // Read first (4/12): the Gmail senders' backfill below outlasted the API's 4-20 min restarts, so day 6's bounces never reached the 2 % pause.
+        if (smtpPaths.size) for (const { address, gmail } of await options.transports?.connectedGmails?.(owner).catch(() => []) ?? []) {
+          const key = `connected:${owner}:${address}`;
+          const q = `in:anywhere -in:sent -in:drafts {${[...smtpPaths].map((path) => `to:${path}`).join(" ")}}`;
+          // first pass after a start reads every notice ever forwarded (like the Gmail senders' backfill), then a 3-day window
+          const window = bouncesRead.has(key) ? `${q} newer_than:3d` : q;
+          bouncesRead.add(key);
+          seenGmail.set(key, await readMailbox(owner, address, gmail, window, seenGmail.get(key) ?? new Set()));
+        }
         // Technical: each pass probes at most 300 addresses (DNS and SMTP of other people's servers); the rest are due on the next pass.
         const due = await repository.contactsDueForCheck(owner, monthAgo, 300);
         if (due.length) await checkHealth(owner, due);
-        const smtpPaths = new Set<string>();
-        for (const sender of await repository.listSenders(owner)) {
-          if (sender.config.route === "SMTP" && options.transports?.returnPath) smtpPaths.add(options.transports.returnPath(sender).toLowerCase());
+        for (const sender of senders) {
           const gmail = await options.transports?.gmailFor(owner, sender)?.catch(() => null);
           if (!gmail) continue;
           // The first pass of each sender after a start reads every bounce the mailbox ever got (the backfill of 6/11: bounces were
@@ -283,16 +297,6 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
           const known = threadsGmail.get(sender.id) ?? new Map<string, { historyId: string; ids: string[] }>();
           threadsGmail.set(sender.id, known);
           seenGmail.set(sender.id, await readMailbox(owner, sender.address, gmail, "newer_than:3d -in:sent -in:drafts", seenGmail.get(sender.id) ?? new Set(), known));
-        }
-        // SMTP senders (operator 29/11): the relay (public-host Exim -> Hetzner postfix-out; SMTP2GO retired 3/12) sends bounce notices to the Return-Path, whose domain forwards to a connected Gmail.
-        // Read what reached those addresses there; signals apply only to our sends and contacts, so another account's mail changes nothing.
-        if (smtpPaths.size) for (const { address, gmail } of await options.transports?.connectedGmails?.(owner).catch(() => []) ?? []) {
-          const key = `connected:${owner}:${address}`;
-          const q = `in:anywhere -in:sent -in:drafts {${[...smtpPaths].map((path) => `to:${path}`).join(" ")}}`;
-          // first pass after a start reads every notice ever forwarded (like the Gmail senders' backfill), then a 3-day window
-          const window = bouncesRead.has(key) ? `${q} newer_than:3d` : q;
-          bouncesRead.add(key);
-          seenGmail.set(key, await readMailbox(owner, address, gmail, window, seenGmail.get(key) ?? new Set()));
         }
       }
     },
@@ -484,13 +488,15 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
     async canSendTransactional(owner: string, senderId: string) {
       return Boolean(options.transports) && (await repository.getSender(owner, senderId))?.status === "ACTIVE";
     },
-    async sendTransactional(owner: string, senderId: string, input: { to: string; subject: string; text: string }) {
+    /** `utf8` (the site's opt-in confirmation, Greek): UTF-8 subject, From name and base64 body; without it the mail stays 7-bit ASCII. */
+    async sendTransactional(owner: string, senderId: string, input: { to: string; subject: string; text: string; fromName?: string; utf8?: boolean }) {
       const sender = await repository.getSender(owner, senderId);
       if (sender?.status !== "ACTIVE" || !options.transports) throw new SpaceConflictError(`Sender ${senderId} cannot send on this server.`);
-      if (/[^\x20-\x7e\n]/.test(input.text + input.subject) || /[\r\n]/.test(input.to + input.subject)) throw new SpaceConflictError("A transactional mail is plain ASCII text.");
-      const raw = Buffer.from([`From: SpaceApp <${sender.address}>`, `To: <${input.to}>`, `Subject: ${input.subject}`, `Date: ${new Date().toUTCString()}`,
-        `Message-ID: <${randomUUID()}@${mailAddressDomain(sender.address)}>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=us-ascii",
-        "Content-Transfer-Encoding: 7bit", "", ...input.text.split("\n")].join("\r\n"), "ascii");
+      if ((!input.utf8 && /[^\x20-\x7e\n]/.test(input.text + input.subject)) || /[\r\n]/.test(input.to + input.subject)) throw new SpaceConflictError("A transactional mail is plain ASCII text.");
+      const body = input.utf8 ? ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(input.text.replace(/\n/g, "\r\n"), "utf8").toString("base64"))]
+        : ["Content-Type: text/plain; charset=us-ascii", "Content-Transfer-Encoding: 7bit", "", ...input.text.split("\n")];
+      const raw = Buffer.from([`From: ${input.fromName ? mailbox(input.fromName, sender.address) : `SpaceApp <${sender.address}>`}`, `To: <${input.to}>`, `Subject: ${encodeHeader(input.subject)}`, `Date: ${new Date().toUTCString()}`,
+        `Message-ID: <${randomUUID()}@${mailAddressDomain(sender.address)}>`, "MIME-Version: 1.0", ...body].join("\r\n"), "ascii");
       await options.transports.for(owner, sender).send(raw, { from: sender.address, to: input.to });
     },
     /** Name, reply-to, footer, caps, DKIM, its Vault key, pause or disable; ACTIVE again only through a passing check. */
@@ -498,7 +504,10 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       const sender = await repository.getSender(owner, id);
       if (!sender) throw new SpaceNotFoundError(`Sender ${id} was not found.`);
       if (patch.status === "ACTIVE" && sender.status !== "ACTIVE") throw new SpaceConflictError("Run the sender's check to make it active.");
-      const { dkim, vaultKeyId, ...rest } = patch;
+      const { dkim, vaultKeyId, caps: capsPatch, ...rest } = patch;
+      // A caps change that leaves providerPerMinute out keeps the sender's ({} goes back to the defaults).
+      const caps = capsPatch && mailSenderCapsSchema.safeParse({ ...(sender.caps.providerPerMinute ? { providerPerMinute: sender.caps.providerPerMinute } : {}), ...capsPatch });
+      if (caps && !caps.success) throw new SpaceConflictError(caps.error.issues.map((issue) => issue.message).join(" "));
       let config = sender.config;
       if (vaultKeyId !== undefined) {
         if (config.route === "GMAIL_CONNECTOR") throw new SpaceConflictError("A Gmail connector sender keeps no Vault key.");
@@ -513,7 +522,7 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       const rebound = vaultKeyId !== undefined && sender.config.route !== "GMAIL_CONNECTOR" && vaultKeyId !== sender.config.vaultKeyId;
       // The new key is unproven: an ACTIVE sender is SETUP (its campaigns pause) until its check passes.
       const status = rebound && (rest.status ?? sender.status) === "ACTIVE" ? "SETUP" : rest.status;
-      const updated = await repository.updateSender(owner, id, { ...rest, ...(config === sender.config ? {} : { config }), ...(status ? { status } : {}) });
+      const updated = await repository.updateSender(owner, id, { ...rest, ...(caps ? { caps: caps.data } : {}), ...(config === sender.config ? {} : { config }), ...(status ? { status } : {}) });
       if (rebound) await event(owner, "SENDER", `Vault key of ${sender.address} changed to ${vaultKeyId}; run its check.`, { senderId: id, vaultKeyId });
       return updated;
     },

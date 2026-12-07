@@ -31,10 +31,16 @@ export function contactToolHandlers(deps: Pick<NousToolDeps, "contacts">) {
         const wanted = args.company.toLowerCase();
         const match = listing.companies.find((company) => company.id === args.company) ?? listing.companies.find((company) => company.name.toLowerCase() === wanted)
           ?? (listing.companies.length === 1 ? listing.companies[0] : undefined);
-        if (!match) return fail("No such company", listing.companies.length
+        // The listing shows ids like registry:anthropic, which a name search never matches: look the id up directly.
+        const read = await contacts.company(ctx.owner, match?.id ?? args.company).catch((error: { statusCode?: number }) => {
+          if (!match && error?.statusCode === 404) return null;
+          throw error;
+        });
+        // Not found is an answer, not a failed tool call.
+        if (!read) return { ok: true, display: "No such company", result: listing.companies.length
           ? `No company is named ${args.company}. Companies with those words:\n${listing.companies.slice(0, 20).map(companyLine).join("\n")}`
-          : `No company in Contacts matches ${args.company}.`);
-        const { company, addresses } = await contacts.company(ctx.owner, match.id);
+          : `No company in Contacts matches ${args.company}. List them with space_contacts {} or search with space_contacts {"query": "..."}.` };
+        const { company, addresses } = read;
         const people = addresses.filter((entry) => !entry.automatic);
         const automatic = addresses.filter((entry) => entry.automatic);
         return { ok: true, display: `Read ${company.name}'s contacts`, result: [companyLine(company).slice(2),

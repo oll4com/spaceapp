@@ -131,6 +131,17 @@ describe("Daily Nous errors 20/11", () => {
     expect(historicalToolHold("space_restart_pane", exited.result)).toBe(false);
   });
 
+  it("a restart whose CLI did not stop says close and reopen, never restart again (Daily Nous errors 4/12 06:55 Dino/Dana)", async () => {
+    const answer = (detail: string) => ({ ok: false, display: "Could not restart", result: JSON.stringify({ status: "UNKNOWN", operationId: "op", results: [{ paneId: pane.id, status: "UNKNOWN", detail }] }) });
+    const restart = (detail: string) => tools({ roomTool: vi.fn(async () => answer(detail)) } as never).execute("space_restart_pane", { room: "Felix", panes: ["Andy"] }, ctx);
+    // Since the restart forces the CLI out itself (space-control RAIL_CLI_NOT_RESTARTED), what is left is refused with the way out (pane-restart.ts).
+    const stuck = await restart("The CLI did not restart even when forced: it still runs.");
+    expect(stuck).toMatchObject({ ok: false, refused: true });
+    expect(stuck.result).toMatch(/Do not restart it again\. Next: close it \(space_close_pane\), open a new pane .*\(space_open_panes\)/);
+    expect(stuck.result).not.toContain("restart it once more");
+    expect((await restart("Pane control failed.")).result).toContain("if not, restart it once more, and if that fails too, close it (space_close_pane)");
+  });
+
   it("holds the second pass of counted samples whose cause the live tools answer now", () => {
     for (const [tool, error] of [
       ["space_net_check", "getHostByAddr ENOTFOUND 186.247.190.77"],
@@ -206,8 +217,15 @@ describe("Daily Nous errors 20/11", () => {
     expect(await run({ kind: "OPERATOR", what })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("An OPERATOR wait is the operator's card") });
     expect(update).not.toHaveBeenCalled();
     // Addendum 30/11 (b): a hands ask names its exact page and its numbered steps.
-    expect(await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE" } })).toMatchObject({ ok: false, refused: true });
+    expect(await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE" } })).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("Missing ask.url (the exact https page) and ask.steps (the numbered steps on that page).") });
+    // 5-7/12 step log: the refusal names the one piece left out, so the retry adds it instead of re-sending the same gap.
+    const url = "https://example.com/invoices";
+    expect((await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE", url } })).result).toMatch(/^Invalid arguments: waitsOn\.ask: Missing ask\.steps \(/);
+    expect((await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE", steps: ["Open it", "Pay"] } })).result).toMatch(/waitsOn\.ask: Missing ask\.url \(the exact https page\)\. An OPERATOR/);
+    expect((await run({ kind: "OPERATOR", what })).result).toContain("Missing ask. An OPERATOR wait");
     expect(update).not.toHaveBeenCalled();
+    expect((await run({ kind: "OPERATOR", what, ask: { question: "Pay the invoice", answer: "DONE", url, steps: ["Open it", "Pay"], step: 72 } })).refused).toBeFalsy();
     expect((await run({ kind: "OPERATOR", what, ask: { question: "May Bob open 8 GoAffPro accounts?", answer: "APPROVE", step: 72 } })).refused).toBeFalsy();
   });
 

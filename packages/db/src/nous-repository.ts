@@ -44,6 +44,8 @@ export interface NousRepository {
   /** The Requests tab (plan clipboard:2NOOFNJDUIMO): OPERATOR messages newest first, older than the `before` message; Clear never hides them. */
   /** `since`: only the messages written then or later. */
   listOperatorMessages(owner: string, options: { before?: string; since?: string; limit: number }): Promise<NousMessage[]>;
+  /** Nous's answers written at or after `since` that reply (`replyTo`) to one of `ids`, oldest first (3/12 REVIEW: what a preview request was about). */
+  listReplies(owner: string, ids: readonly string[], since: string): Promise<NousMessage[]>;
   /** The final answers of operator turns (and the /goal reply) written at or after `since`, oldest first: only their links. */
   listAnswerLinks(owner: string, since: string): Promise<NousAnswerLink[]>;
   /** The turns that ended at or after `since` and reported outcomes (space_nous_outcome), oldest first. */
@@ -209,6 +211,10 @@ export class InMemoryNousRepository implements NousRepository {
     const mine = this.messages.filter((message) => message.ownerUserId === owner && message.kind === "OPERATOR" && (options.since === undefined || message.createdAt >= options.since));
     const cut = options.before === undefined ? mine.length : mine.findIndex((message) => message.id === options.before);
     return structuredClone(mine.slice(0, Math.max(cut, 0)).reverse().slice(0, options.limit));
+  }
+  async listReplies(owner: string, ids: readonly string[], since: string) {
+    return structuredClone(this.messages.filter((message) => message.ownerUserId === owner && message.kind === "ANSWER" && message.createdAt >= since
+      && replyIds(message.meta.replyTo).some((id) => ids.includes(id))));
   }
   async listAnswerLinks(owner: string, since: string) {
     return this.messages.filter((message) => message.ownerUserId === owner && message.kind === "ANSWER" && message.createdAt >= since && fromOperatorTurn(message.meta))
@@ -550,6 +556,12 @@ export class PostgresNousRepository implements NousRepository {
     const result = await this.pool.query<MessageRow>(`SELECT ${messageColumns} FROM nous_messages WHERE owner_user_id = $1 AND kind = 'OPERATOR'
       AND ($2::text IS NULL OR (created_at, id) < (SELECT created_at, id FROM nous_messages WHERE owner_user_id = $1 AND id = $2))
       AND ($4::timestamptz IS NULL OR created_at >= $4) ORDER BY created_at DESC, id DESC LIMIT $3`, [owner, options.before ?? null, options.limit, options.since ?? null]);
+    return result.rows.map(messageOf);
+  }
+  async listReplies(owner: string, ids: readonly string[], since: string) {
+    if (!ids.length) return [];
+    const result = await this.pool.query<MessageRow>(`SELECT ${messageColumns} FROM nous_messages WHERE owner_user_id = $1 AND kind = 'ANSWER' AND created_at >= $3
+      AND jsonb_typeof(meta->'replyTo') = 'array' AND meta->'replyTo' ?| $2::text[] ORDER BY created_at, id`, [owner, [...ids], since]);
     return result.rows.map(messageOf);
   }
   async listAnswerLinks(owner: string, since: string) {

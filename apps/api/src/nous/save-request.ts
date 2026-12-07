@@ -7,8 +7,9 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 /** The web quick action's exact text: the CLI runs <install root>/bin/space-memory-save on it (bootstrap "Memory parity"). */
 export const NOUS_SAVE_TEXT = "save to memory";
 export const NOUS_SAVE_RETRY_TEXT = `Run ${SPACE_INSTALL_ROOT}/bin/space-memory-save with a title, tags and a body of what you learned in this pane, then print the returned id.`;
-/** What counts as asking a pane to save: the quick action's exact text, or the script by name. */
-export const NOUS_SAVE_REQUEST = /^\s*save to memory[.!]?\s*$|space-memory-save/i;
+/** What counts as asking a pane to save: the quick action's exact text, or a text that opens by running the script. A brief that only names the
+ * script among its steps is work (4/12: the lab-VM brief to Alex/Emma was refused twice as a save, "not ready to close"). */
+export const NOUS_SAVE_REQUEST = /^\s*save to memory[.!]?\s*$|^\s*(?:please\s+)?(?:run\s+)?\S*space-memory-save\b/i;
 /** A text that only asks a pane to save to, or update its own entry in, Space Memory: it answers nothing on the pane's screen. */
 export const nousMemoryOnly = (text: string): boolean => text.trim() === NOUS_SAVE_RETRY_TEXT
   || /^\s*(?:save (?:it |this )?to (?:space )?memory|update (?:your|its) (?:own )?space memory entry\b[^\n]*)[.!]?\s*$/i.test(text);
@@ -110,3 +111,6 @@ export function awaitsOperator(report: { status: string; summary: string; body: 
 // Goal 5acd171d 1/12 (30/11: 194 of 313 saves refused): a send the guard refused gets no line either, since Nous's own send meets the same guard; the next tick tries again.
 export const spaceSendsSave = (pane: { mode: string }, last: { status: string } | null, tabNote: string): boolean =>
   pane.mode === "TERMINAL" && !tabNote && (last?.status === "DONE" || last?.status === "FAILED");
+/** 4/12 Cody (idle 3 h): a board-check pane whose own last report is DONE/FAILED, nothing open for the operator, gets Space's save once STALE_WAIT_MS passed, as a settled waiting report does (operator 28/11 nous_msg:57f3908d). */
+export const boardWaitSettled = (pane: { mode: string }, last: { status: string } | null, tabNote: string, finishedAt: string, now: number): boolean =>
+  now - Date.parse(finishedAt) >= STALE_WAIT_MS && spaceSendsSave(pane, last, tabNote);

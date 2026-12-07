@@ -1,0 +1,11 @@
+[
+  {
+    "at": "2026-12-03T04:29:46.757Z",
+    "name": "space_note",
+    "args": {
+      "key": "lessons-mail-habit-archive",
+      "operatorMessageId": "nous_msg:38847fe3102a4b649aeb3ef3",
+      "text": "Incident 3/12 04:23 UTC: Bob archived Skroutz ticket #35153709 (pending action) \"by strong habit 9/9\", after the strict rule mailmem:YVVrUodgTezM was already pinned. Fix applied: Nous restored and starred the thread, and Bob was told to retire the habit and re-check the run's 69 archives one by one."
+    }
+  }
+]

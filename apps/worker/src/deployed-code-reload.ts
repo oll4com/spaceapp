@@ -3,7 +3,7 @@ import type { Worker } from "@temporalio/worker";
 
 /** The deploy writes the commit it restarted the services on here (scripts/space-deploy-commit.sh), relative to the install root (SPACE_INSTALL_ROOT). */
 export const SERVICES_COMMIT_FILE = "var/deploy/services-commit";
-/** EX_TEMPFAIL: a failure exit, so the units' Restart=on-failure starts the worker again on the new code. */
+/** EX_TEMPFAIL: the units list it in SuccessExitStatus and RestartForceExitStatus, so systemd restarts the worker on the new code without logging a failure. */
 export const STALE_CODE_EXIT_CODE = 75;
 
 function readCommit(file: string): string | null {

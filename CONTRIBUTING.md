@@ -71,6 +71,14 @@ exit, and check cleanup after both. Restore the intended behavior before
 submitting a change. Use the tests for the affected workspace as well; the
 offline smoke is not a substitute for them.
 
+## Tests for new functionality
+
+Major new functionality must come with automated tests in the affected
+workspace's test suite (for example `apps/api/tests`, `apps/web/tests` or the
+package's own tests), added in the same pull request. A change that alters
+behaviour updates the tests that cover it. Pull requests without them are not
+merged until the tests are added.
+
 ## Checks before a commit
 
 After `npm ci`, these commands work in this order, also on a fresh clone:
@@ -121,7 +129,7 @@ license agreement.
 
 ## Reviews
 
-Pull requests are reviewed and merged by the maintainers named in the public repository's `MAINTAINERS`
-file. A merged pull request stays in every later release with its author.
+Pull requests are reviewed and merged by the maintainers of the public repository, members of the
+[oll4com](https://github.com/oll4com) GitHub organization. A merged pull request stays in every later release with its author.
 
 Contributions are voluntary and unpaid; the bounty programme has ended.

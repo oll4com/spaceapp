@@ -4,7 +4,7 @@ import { InMemoryMarketingCopilotRepository, PostgresMarketingCopilotRepository,
 import { makeSpaceId, SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { localArtifactFilePath } from "../artifact-storage.js";
 import { submitCliPrompt } from "../cli-prompt-submit.js";
-import { createCopilotRunKick } from "../copilot-run-kick.js";
+import { copilotKickWaitReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
@@ -27,6 +27,8 @@ export interface MarketingCopilotWiring extends Omit<MarketingCopilotRouteDepend
   databaseUrl: string | null | undefined;
   /** Tests pass an in-memory repository; otherwise Postgres when a database is configured. */
   repository?: MarketingCopilotRepository;
+  /** Nous Cloud Connections: API publishing (publish/api) through the connected account. */
+  social?: MarketingCopilotServiceOptions["social"];
   /** Tests replace the CLI kickoff of a run. */
   kickoff?: (pane: Pane, run: MarketingRun) => Promise<void>;
   terminal: Pick<CliTerminalManager, "runSerializedTerminalMutation" | "sendInput" | "observeRoomScreenUndimmed"> & Partial<Pick<CliTerminalManager, "claudeTurnStartedSince">>;
@@ -129,7 +131,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
 
   const paneRooms = new Map<string, string>();
   const service = createMarketingCopilotService({
-    repository, operatorMessages: deps.operatorMessages, ...(deps.notice ? { notice: deps.notice } : {}),
+    repository, operatorMessages: deps.operatorMessages, ...(deps.notice ? { notice: deps.notice } : {}), social: deps.social ?? null,
     openInBrowser: async (owner, pane, bookmark, traceId, actor) => {
       // Tabs in another Google account are ADMIN-only, like the browser's account menu and the CLI bridge's SELECT_ACCOUNT.
       if (bookmark.profileId !== null && (await store.getControlActor(owner))?.role !== "ADMIN") throw new GitControlError("ADMIN_REQUIRED", "Google account selection requires a room owned by an ADMIN.", 403);
@@ -209,7 +211,14 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     app.addHook("onClose", async () => scheduler.stop());
     if (deps.inspect) {
       const kick = createCopilotRunKick({ mode: "MARKETING_COPILOT", store, log: deps.log, inspect: deps.inspect, paused: (pane) => service.settingsOf(pane).paused,
-        runView: (owner, pane) => service.runView(owner, pane), kickoff, ...(deps.kickoff ? {} : { started }) });
+        runView: (owner, pane) => service.runView(owner, pane), kickoff, ...(deps.kickoff ? {} : { started }),
+        waited: async (owner, pane, reason: CopilotKickWait) => {
+          const why = copilotKickWaitReason(reason);
+          await notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT", kind: "RUN_WAITING", severity: "INFO",
+            title: `${pane.title}: run stalled`, body: `Marketing Copilot could not start or continue its run for 30 minutes: ${why}.`,
+            link: { roomId: pane.roomId, paneId: pane.id }, dedupeKey: `marketing-copilot:run-wait:${pane.id}`, payload: { reason }, telegram: false });
+          await Promise.resolve(deps.notice?.(owner, `marketing-copilot:run-wait:${pane.id}`, `${pane.title} (${pane.id}) could not start or continue its run for 30 minutes: ${why}.`)).catch(() => undefined);
+        } });
       kick.start();
       app.addHook("onClose", async () => kick.stop());
     }

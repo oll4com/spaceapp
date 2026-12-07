@@ -360,6 +360,22 @@ export class GitEngine {
     return diff;
   }
 
+  /** Commits HEAD adds to `base` (its copy on the upstream's remote, else the local branch), newest first: a pull request draft's source. */
+  async branchCommits(project: string, base: string): Promise<{ subject: string; body: string }[]> {
+    const root = await this.root(project);
+    await runGit(root, ["check-ref-format", `refs/heads/${base}`]);
+    const remote = (await runGit(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { accepted: [0, 128] })).trim().split("/")[0];
+    for (const ref of [...(remote ? [`refs/remotes/${remote}/${base}`] : []), `refs/heads/${base}`]) {
+      if (!(await runGit(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { accepted: [0, 1, 128] })).trim()) continue;
+      const log = await runGit(root, ["log", "--no-merges", "--format=%s%x00%b%x1e", `${ref}..HEAD`]);
+      return log.split("\x1e").map(entry => entry.trim()).filter(Boolean).map(entry => {
+        const [subject = "", body = ""] = entry.split("\0");
+        return { subject: subject.trim(), body: body.trim() };
+      });
+    }
+    return [];
+  }
+
   async operate(project: string, input: EngineOperation): Promise<GitOperationResult> {
     const root = await this.root(project);
     const previous = this.queues.get(root) ?? Promise.resolve();

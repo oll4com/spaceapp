@@ -44,6 +44,8 @@ it("shares only the owner's Agent Files, lists them in the app's shape, renews i
   const { icon, theirs, media, files } = await fixture();
   expect((await files.share(owner, { artifactId: theirs.id })).ok).toBe(false);
   expect((await files.share(owner, { artifactId: media.id })).ok).toBe(false);
+  // fast.18 lab 3/12: a pane's screenshot (Media) is shown with space_look, which the refusal names.
+  expect((await files.share(owner, { artifactId: media.id })).result).toContain("space_look {artifactId, show: true}");
   expect(await files.share(owner, { artifactId: "artifact:missing0001" })).toMatchObject({ ok: false, refused: true });
   // 13/11 15:40: an id without its "artifact:" prefix names the same file.
   expect(await files.share(owner, { artifactId: icon.id.replace(/^artifact:/, "") })).toMatchObject({ ok: true });

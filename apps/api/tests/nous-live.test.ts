@@ -193,6 +193,20 @@ describe("Nous Live's realtime voice (nous_msg:7f739948)", () => {
     expect((await bare.live.voiceOptions("user:1")).providers.find((row) => row.id === "vercel")).toMatchObject({ ready: false, state: expect.stringMatching(/relay is not set up/) });
   });
 
+  it("offers a Nous Cloud box LiveKit through stable as a paid row it never picks unset, and starts it without tools", async () => {
+    const relay = vi.fn(async () => ({ websocketUrl: "/api/nous/live/relay/abc", expiresAt: "2026-11-21T06:00:00.000Z" }));
+    const box = setup([], { relayProviders: async () => relayed, relay, cloudLive: true });
+    const options = await box.live.voiceOptions("user:1");
+    expect(options.choice.provider).not.toBe("livekit");
+    const row = options.providers.find((entry) => entry.id === "livekit");
+    expect(row).toMatchObject({ ready: true, free: false, state: expect.stringMatching(/Nous Cloud/) });
+    expect(row!.models.length).toBeGreaterThan(0);
+    expect((await setup([], { relayProviders: async () => relayed, relay }).live.voiceOptions("user:1")).providers.some((entry) => entry.id === "livekit")).toBe(false);
+    const picked = setup([], { relayProviders: async () => relayed, relay, cloudLive: true, voiceChoice: async () => ({ provider: "livekit", language: "el" as const }) });
+    expect(await picked.live.realtime(caller)).toMatchObject({ provider: "livekit", websocketUrl: "/api/nous/live/relay/abc" });
+    expect(relay).toHaveBeenCalledWith("user:1", expect.objectContaining({ provider: "livekit", language: "el", tools: [] }));
+  });
+
   it("starts a relayed provider with the session's context and tools held by the server", async () => {
     const relay = vi.fn(async () => ({ websocketUrl: "/api/nous/live/relay/abc", expiresAt: "2026-11-21T06:00:00.000Z" }));
     const { live, calls } = setup([], { relayProviders: async () => relayed, relay, voiceChoice: async () => ({ provider: "vercel", language: "el" as const }) });

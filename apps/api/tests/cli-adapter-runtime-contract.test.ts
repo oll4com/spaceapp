@@ -22,8 +22,8 @@ describe("CLI adapter contract for every advertised runtime", () => {
     registry = await discoverAgentRuntimes(getApiConfig({ SPACE_CLI_ENABLED: "false" }));
   });
 
-  it("publishes a declaration with all six operations for each of the 16 descriptors", () => {
-    expect(cliRuntimeDescriptors).toHaveLength(16);
+  it("publishes a declaration with all six operations for each of the 15 descriptors", () => {
+    expect(cliRuntimeDescriptors).toHaveLength(15);
     for (const descriptor of cliRuntimeDescriptors) {
       const runtime = registry.data.find(item => item.id === descriptor.id);
       expect(runtime?.cliAdapter?.operations, descriptor.id).toEqual({

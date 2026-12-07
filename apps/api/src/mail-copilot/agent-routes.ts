@@ -6,6 +6,7 @@ import {
   mailRuleProposalSchema, mailRuleStatusSchema, mailThreadsQuerySchema, resolveMailCopilotPaneMetadata, type Pane
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
+import { gmailCallScope } from "./gmail-client.js";
 import { agentThread, type MailCopilotService } from "./service.js";
 import { operatorLineOrders } from "./operator-line-order.js";
 
@@ -41,11 +42,13 @@ const recallSchema = z.object({
 export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: MailCopilotService, deps: MailCopilotAgentRouteDependencies): void {
   const { routeOptions, parseBody, parseQuery } = deps;
   const route = (path: string) => `${cliMailCopilotPathPrefix}${path}`;
+  // Names the route in the slow Gmail call log (the agent's and the pane's Mail Copilot routes; app is the root instance).
+  app.addHook("onRequest", (request, _reply, done) => request.url.includes("/mail-copilot/") ? gmailCallScope.run({ route: `${request.method} ${request.routeOptions.url ?? ""}`, accounts: new Set() }, done) : done());
 
   /**
    * nous_msg:5321471cb6334fd6ab52a30f (13/11: a plain CLI pane sent 3 mails through Gmail web in its browser): `shared` routes (read, draft,
    * review) also serve any other CLI pane of the owner, through the owner's open Mail Copilot pane (its own room first). The draft waits there
-   * as a review and goes out only when approved; send, organize, the run loop and memory stay the Mail Copilot's own.
+   * as a review and goes out only when approved; delete too (4/12); send, organize, the run loop and memory stay the Mail Copilot's own.
    */
   async function context(request: FastifyRequest, reply: FastifyReply, shared = false): Promise<{ owner: string; pane: Pane; asker?: Pane } | null> {
     const bridge = await deps.requireBridge(request, reply);
@@ -54,7 +57,7 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     if (!room.ownerUserId) throw new SpaceConflictError("This room has no owner; open the Mail Copilot pane from a signed-in operator account.");
     const pane = await deps.store.getPane(bridge.claims.paneId);
     if (pane.mode === "MAIL_COPILOT") return { owner: room.ownerUserId, pane };
-    if (!shared) throw new SpaceConflictError("Mail Copilot tools belong to the CLI session of a Mail Copilot pane; other panes may read mail (space_mail_accounts, space_mail_search, space_mail_thread_read) and hand a mail over with space_mail_review_request.");
+    if (!shared) throw new SpaceConflictError("Mail Copilot tools belong to the CLI session of a Mail Copilot pane; other panes may read mail (space_mail_accounts, space_mail_search, space_mail_thread_read), delete a mail or draft (space_mail_delete) and hand a mail over with space_mail_review_request.");
     const rooms = [room, ...(await deps.store.listRooms(room.ownerUserId)).filter((other) => other.id !== room.id && other.kind !== "AGENT_PROOF")];
     for (const candidate of rooms) {
       const mail = (await deps.store.listPanes(candidate.id)).find((other) => other.mode === "MAIL_COPILOT" && !other.isClosed);
@@ -81,7 +84,9 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
   app.get(route("accounts"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply, true);
     if (!bridge) return reply;
-    return { accounts: await service.accounts(bridge.owner, bridge.pane) };
+    // inbox: Gmail's own INBOX thread count per account (no paging), so no agent counts pages by hand (5/12 nous_msg:ef603fae).
+    const [accounts, inbox] = await Promise.all([service.accounts(bridge.owner, bridge.pane), service.inboxCounts(bridge.owner, bridge.pane)]);
+    return { accounts, inbox };
   });
   app.get(route("labels"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);
@@ -154,14 +159,15 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
     return { ok: true };
   });
   // Any mail or draft, at every autonomy (operator decision 2026-10-26): a message to the Trash, a draft discarded.
+  // Shared (4/12: a plain CLI pane could not discard the operator's two Pharos drafts and had no other way to reach the Mail pane).
   app.post(route("delete"), routeOptions, async (request, reply) => {
-    const bridge = await context(request, reply);
+    const bridge = await context(request, reply, true);
     if (!bridge) return reply;
     const gmailId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
     const input = parseBody(z.object({ account: emailSchema, messageId: gmailId.optional(), draftId: gmailId.optional() }).strict()
       .refine((value) => Boolean(value.messageId) !== Boolean(value.draftId), "Give exactly one of messageId or draftId."), request.body ?? {});
     await service.deleteMail(bridge.owner, bridge.pane, input);
-    await deps.audit(request, "mail_copilot.agent.delete", input.messageId ?? input.draftId ?? null, { account: input.account, kind: input.draftId ? "draft" : "message" });
+    await deps.audit(request, "mail_copilot.agent.delete", input.messageId ?? input.draftId ?? null, { account: input.account, kind: input.draftId ? "draft" : "message", paneId: bridge.asker?.id ?? bridge.pane.id });
     return { ok: true, ...(input.messageId ? { trashed: input.messageId } : { discarded: input.draftId }) };
   });
   app.post(route("send"), routeOptions, async (request, reply) => {

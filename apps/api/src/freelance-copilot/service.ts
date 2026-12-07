@@ -634,7 +634,24 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     async runView(owner: string, pane: Pane): Promise<FreelanceRunView> {
       const run = await repository.getActiveRun(pane.id);
       const mine = run && run.ownerUserId === owner ? run : null;
-      return { run: mine, status: mine?.status ?? "IDLE", pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane) };
+      // Audit 6/12: a run held at the CLI usage limit read RUNNING with 0 counters for hours; the kick's wait note says why until the run moves.
+      const [note] = mine?.status === "RUNNING" ? await repository.listEvents(owner, { paneId: pane.id, types: ["NOTE"], limit: 1 }) : [];
+      const waiting = note && note.runId === mine!.id && typeof note.payload.waiting === "string" && note.createdAt >= mine!.lastActivityAt ? note.payload.waiting : null;
+      return { run: mine, status: mine?.status ?? "IDLE", waiting, pending: await service.pendingItems(owner, pane.id), backlog: await service.backlog(owner, pane) };
+    },
+    /** The run kick waited 30 minutes (usage limit, no CLI, busy CLI, an open ask): a line in the run's Activity that runView reads as `waiting`. */
+    async runWaited(owner: string, pane: Pane, why: string) {
+      const run = await repository.getActiveRun(pane.id);
+      if (!run || run.ownerUserId !== owner || run.status !== "RUNNING") return null;
+      return record(owner, { paneId: pane.id, runId: run.id, type: "NOTE", message: `Run waiting 30 minutes: ${why}`, payload: { waiting: why } });
+    },
+    /** Audit 6/12: briefs a deleted pane left open, or a closed pane left TAKEN, no pane ever takes again; past TAKEN_STALE_MS (a pane opened mid-tick is safe) they close. `panes`: the owner's pane ids, true when closed. */
+    async closeOrphanBriefs(owner: string, panes: Map<string, boolean>) {
+      const stale = ago(TAKEN_STALE_MS);
+      const orphans = (await repository.listEvents(owner, { types: ["BRIEF"], status: ["PENDING", "TAKEN"] })).filter((brief) => brief.paneId
+        && (!panes.has(brief.paneId) ? brief.createdAt < stale : (panes.get(brief.paneId) && brief.status === "TAKEN" && String(brief.payload.takenAt ?? "") < stale)));
+      for (const brief of orphans) await repository.setEventStatus(owner, brief.id, "DONE");
+      return orphans.length;
     },
     activeRun: (paneId: string) => repository.getActiveRun(paneId),
     async startRun(owner: string, paneId: string): Promise<{ run: FreelanceRun; kickoff: boolean }> {

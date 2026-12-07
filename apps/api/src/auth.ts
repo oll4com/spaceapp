@@ -4,6 +4,7 @@ import { createHash, createHmac, createPublicKey, randomBytes, scrypt as scryptC
 import { authUserSchema, resolveSpaceInstance, sessionCookieNameFor, type AuthUser, type LoginInput } from "@space/contracts";
 import { persistentOperatorSessionTtlSeconds } from "@space/runtime";
 import { ANTIGRAVITY_CLIENT_ID, ANTIGRAVITY_CLIENT_SECRET } from "./antigravity-usage-services.js";
+import { ownerDeviceSessionLive } from "./owner-device-credentials.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 // A dev instance on another port of the same host must not overwrite the stable session cookie.
@@ -93,6 +94,8 @@ export interface SessionPayload {
   app?: string;
   /** A paired phone's channel session (signMobileSession): the device and its scopes. */
   mobile?: { device: string; scopes: string[] };
+  /** An owner session signed in with an extra phone slot's secret (owner-device-credentials.ts): ends when that slot is revoked. */
+  dc?: string;
 }
 
 export const cookieName = SESSION_COOKIE;
@@ -212,7 +215,7 @@ export function signMobileSession(user: AuthUser, secret: string, input: { sid: 
   return `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`;
 }
 
-export function signSession(user: AuthUser, secret: string, nowMs = Date.now(), carried: { iat?: number; iatMs?: number; lc?: string; sid?: string; app?: string } = {}): string {
+export function signSession(user: AuthUser, secret: string, nowMs = Date.now(), carried: { iat?: number; iatMs?: number; lc?: string; sid?: string; app?: string; dc?: string } = {}): string {
   if (user.id === "user:operator-proof") throw new Error("Proof operators cannot receive persistent sessions.");
   if (secret.length < 16) throw new Error("SPACE_SESSION_SECRET must be at least 16 characters.");
   const payload: SessionPayload = {
@@ -224,7 +227,8 @@ export function signSession(user: AuthUser, secret: string, nowMs = Date.now(), 
     v: 2,
     sid: carried.sid ?? randomBytes(32).toString("hex"),
     ...(carried.lc ? { lc: carried.lc } : {}),
-    ...(carried.app ? { app: carried.app } : {})
+    ...(carried.app ? { app: carried.app } : {}),
+    ...(carried.dc ? { dc: carried.dc } : {})
   };
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = createHmac("sha256", secret).update(body).digest("base64url");
@@ -280,7 +284,7 @@ export function renewSessionIfDue(sessionToken: string | undefined, secret: stri
   const issuedAtMs = typeof payload.iatMs === "number" ? payload.iatMs : undefined;
   if (payload.v === 2) {
     if (payload.exp - now >= slidingSessionRenewBelowSeconds) return null;
-    return signSession(payload.user, secret, nowMs, { iat: issuedAt, iatMs: issuedAtMs, lc: payload.lc, sid: payload.sid });
+    return signSession(payload.user, secret, nowMs, { iat: issuedAt, iatMs: issuedAtMs, lc: payload.lc, sid: payload.sid, dc: payload.dc });
   }
   // Ephemeral sessions (proofs, captures: at most 12 hours) are never stretched.
   if (issuedAt !== undefined && payload.exp - issuedAt <= maximumEphemeralLifetimeSeconds) return null;
@@ -553,6 +557,9 @@ export function verifySession(
     const user = authUserSchema.parse(parsed.user);
     const iatMs = typeof parsed.iatMs === "number" ? parsed.iatMs : typeof parsed.iat === "number" ? parsed.iat * 1000 : undefined;
     if (store.isRevoked(token, user.id, iatMs)) {
+      return null;
+    }
+    if (parsed.dc !== undefined && (typeof parsed.dc !== "string" || !ownerDeviceSessionLive(parsed.dc))) {
       return null;
     }
     return user;

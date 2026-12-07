@@ -78,7 +78,6 @@ describe("cliChatRuntimeName", () => {
     expect(cliChatRuntimeName("cli:claude")).toBe("Claude Code");
     expect(cliChatRuntimeName("cli:qwen")).toBe("Qwen Code");
     expect(cliChatRuntimeName("cli:grok")).toBe("Grok");
-    expect(cliChatRuntimeName("cli:autohand")).toBe("Autohand");
     expect(cliChatRuntimeName("cli:hermes")).toBe("Hermes");
   });
 });

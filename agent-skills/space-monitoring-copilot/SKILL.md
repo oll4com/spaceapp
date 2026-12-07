@@ -46,6 +46,8 @@ never call these tools.
    - `space_monitoring_logs`: counts, e.g. `sum by (level) (count_over_time({job="vm100_skroutz_bridge_json"}[1h]))`.
 3. Close the brief with `space_monitoring_brief_done`: what fires, the likely cause with the numbers that show it, and what should
    happen next (who, where). `failed=true` with the reason when the collector does not answer.
+   When the cause is SpaceApp's own code, add `engineer {alertId, title, brief, areas}`: the Engineer Copilot takes it as a project
+   (one per alert group); `engineer.projectId` null means no Engineer lead pane, so name the change in the summary for Nous.
 4. Save what should hold next time (`space_monitoring_memory_remember`): HOST (what runs where), RULE (the operator's rules),
    FACT, EXCEPTION (a known false alarm and why), LESSON, PLAYBOOK (the steps that fixed an incident), PREFERENCE.
 5. Report each finished piece to Nous with `space-progress` (skill `space-progress`).

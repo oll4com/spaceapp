@@ -47,7 +47,7 @@ export interface RoomsDock {
   roomReorderPending: boolean;
   draggedRoomId: string | null;
   dragOverRoomId: string | null;
-  handleRoomRightPointerDown: (event: ReactPointerEvent<HTMLElement>, roomId: string) => void;
+  handleRoomPointerDown: (event: ReactPointerEvent<HTMLElement>, roomId: string, onDropDelete?: () => void) => void;
 }
 
 export function useRoomsDock({ rooms, setRooms, reportError, addNamedProjectPreset }: RoomsDockContext): RoomsDock {
@@ -135,13 +135,27 @@ export function useRoomsDock({ rooms, setRooms, reportError, addNamedProjectPres
     setDragOverRoomId(null);
   }
 
-  function handleRoomRightPointerDown(event: ReactPointerEvent<HTMLElement>, roomId: string) {
-    if (event.button !== 2 || roomReorderPending) return;
-    event.preventDefault();
+  // Left button drags after a short move so a plain click still opens the room; right button drags at once.
+  function handleRoomPointerDown(event: ReactPointerEvent<HTMLElement>, roomId: string, onDropDelete?: () => void) {
+    const button = event.button;
+    const isLeft = button === 0 && event.pointerType !== "touch";
+    if ((button !== 2 && !isLeft) || roomReorderPending) return;
+    if (isLeft && (event.target as Element).closest?.("input, textarea, select, a, .room-dock-expansion")) return;
+    const buttonMask = isLeft ? 1 : 2;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragging = false;
+    const startDrag = () => {
+      dragging = true;
+      setDraggedRoomId(roomId);
+      dragOverRoomIdRef.current = roomId;
+      setDragOverRoomId(roomId);
+    };
+    if (!isLeft) {
+      event.preventDefault();
+      startDrag();
+    }
     roomPointerDragCleanupRef.current?.();
-    setDraggedRoomId(roomId);
-    dragOverRoomIdRef.current = roomId;
-    setDragOverRoomId(roomId);
     const pointerId = event.pointerId;
     const roomAtPoint = (clientX: number, clientY: number) =>
       document.elementFromPoint?.(clientX, clientY)?.closest<HTMLElement>(".room-item[data-room-id]")?.dataset.roomId ?? null;
@@ -149,13 +163,19 @@ export function useRoomsDock({ rooms, setRooms, reportError, addNamedProjectPres
       pointerEvent.target instanceof Element
         ? pointerEvent.target.closest<HTMLElement>(".room-item[data-room-id]")?.dataset.roomId ?? null
         : null;
+    const isOverDeleteZone = (pointerEvent: PointerEvent) =>
+      Boolean((pointerEvent.target instanceof Element ? pointerEvent.target : document.elementFromPoint?.(pointerEvent.clientX, pointerEvent.clientY))?.closest?.("[data-room-delete-zone]"));
     const cleanup = () => {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
     };
     const handlePointerMove = (pointerEvent: PointerEvent) => {
-      if (pointerEvent.pointerId !== pointerId || (pointerEvent.buttons & 2) === 0) return;
+      if (pointerEvent.pointerId !== pointerId || (pointerEvent.buttons & buttonMask) === 0) return;
+      if (!dragging) {
+        if (Math.hypot(pointerEvent.clientX - startX, pointerEvent.clientY - startY) < 6) return;
+        startDrag();
+      }
       pointerEvent.preventDefault();
       const targetRoomId = roomFromEvent(pointerEvent) ?? roomAtPoint(pointerEvent.clientX, pointerEvent.clientY);
       if (!targetRoomId || targetRoomId === dragOverRoomIdRef.current) return;
@@ -163,11 +183,23 @@ export function useRoomsDock({ rooms, setRooms, reportError, addNamedProjectPres
       setDragOverRoomId(targetRoomId);
     };
     const handlePointerUp = (pointerEvent: PointerEvent) => {
-      if (pointerEvent.pointerId !== pointerId || pointerEvent.button !== 2) return;
-      pointerEvent.preventDefault();
-      const targetRoomId = roomFromEvent(pointerEvent) ?? roomAtPoint(pointerEvent.clientX, pointerEvent.clientY) ?? dragOverRoomIdRef.current ?? roomId;
+      if (pointerEvent.pointerId !== pointerId || pointerEvent.button !== button) return;
       cleanup();
       roomPointerDragCleanupRef.current = null;
+      if (!dragging) return;
+      pointerEvent.preventDefault();
+      if (isLeft) {
+        // The drop must not also open the room under the pointer.
+        const swallowClick = (clickEvent: MouseEvent) => { clickEvent.stopPropagation(); clickEvent.preventDefault(); };
+        window.addEventListener("click", swallowClick, { capture: true, once: true });
+        window.setTimeout(() => window.removeEventListener("click", swallowClick, { capture: true }), 0);
+      }
+      if (onDropDelete && isOverDeleteZone(pointerEvent)) {
+        clearRoomReorderState();
+        onDropDelete();
+        return;
+      }
+      const targetRoomId = roomFromEvent(pointerEvent) ?? roomAtPoint(pointerEvent.clientX, pointerEvent.clientY) ?? dragOverRoomIdRef.current ?? roomId;
       void handleRoomDrop(targetRoomId, roomId);
     };
     const handlePointerCancel = (pointerEvent: PointerEvent) => {
@@ -232,7 +264,7 @@ export function useRoomsDock({ rooms, setRooms, reportError, addNamedProjectPres
     roomReorderPending,
     draggedRoomId,
     dragOverRoomId,
-    handleRoomRightPointerDown
+    handleRoomPointerDown
   };
 }
 

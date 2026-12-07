@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe("WorktreeBadge", () => {
-  it("polls at the server's 60 s item cache, not faster", async () => {
+  it("polls at the server's item cache TTL (5 min), not faster", async () => {
     vi.useFakeTimers();
     try {
       const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { status: "ACTIVE", isDirty: false, aheadCount: 1 } }) });
@@ -22,7 +22,7 @@ describe("WorktreeBadge", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(WORKTREE_BADGE_POLL_MS).toBe(60_000);
+      expect(WORKTREE_BADGE_POLL_MS).toBe(300_000);
     } finally {
       vi.useRealTimers();
     }

@@ -253,9 +253,9 @@ describe("scheduled tasks", () => {
     }
   });
 
-  it("retries a task stuck on an idle pane each tick and tells Nous once, with the cause, at its second 10-minute miss (goal 35813e48)", async () => {
+  it("retries a task held by a draft Space did not type once, then drops the occurrence and tells Nous why, never waiting out the grace (goal 35813e48; 4/12 Nik/Hugo restart loop)", async () => {
     const notice = vi.fn(async () => undefined);
-    const { runner, add } = fixture({ ...emptyPrompt, text: "❯ half-written reply" }, { notice });
+    const { runner, answer, add, get } = fixture({ ...emptyPrompt, text: "❯ half-written reply" }, { notice });
     const task = add("Check the ticket.", every2h);
     const due = Date.parse(task.schedule!.nextRunAt!);
     for (const minutes of [1, 9, 10, 15, 19]) {
@@ -264,11 +264,13 @@ describe("scheduled tasks", () => {
     }
     expect(notice).not.toHaveBeenCalled();
     vi.setSystemTime(due + 2 * TASK_RETRY_MS);
-    await runner.tick();
+    expect(await runner.tick()).toMatchObject({ SKIPPED: 1 });
     expect(notice).toHaveBeenCalledTimes(1);
-    expect(notice).toHaveBeenCalledWith(owner, `task-waits:${task.id}`, expect.stringMatching(/still untyped 20 minutes later on idle pane Claude.*draft Space did not type/));
+    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/draft Space did not type.*; retried once 10 minutes later and dropped/));
+    expect(get(task.id).schedule!.nextRunAt).not.toBe(new Date(due).toISOString());
     for (const minutes of [30, 40, 60]) { vi.setSystemTime(due + minutes * 60_000); await runner.tick(); }
     expect(notice).toHaveBeenCalledTimes(1);
+    expect(answer).not.toHaveBeenCalled();
     // A busy pane is no miss: nothing is said.
     const busy = vi.fn(async () => undefined);
     vi.setSystemTime(start);

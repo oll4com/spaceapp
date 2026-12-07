@@ -86,6 +86,8 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomRoutesDeps) {
     // A root shell would run the notes as commands.
     if (pane.mode === "TERMINAL" && (!pane.terminalRuntimeId || pane.terminalRuntimeId === "cli:root"))
       return sendApiError(reply, 409, "NOT_AN_AGENT_PANE", "Prompts go only to agent CLI or chat panes, never a shell.");
+    // The text stays in the pane's transcript; the audit row names the token (sessionPrincipal) that sent it.
+    if (request.sessionPrincipal?.startsWith("api-token:")) await recordAudit(store, request, { action: "api_token.send_prompt", targetType: "pane", targetId: id, metadata: { roomId: pane.roomId, chars: text.length } });
     return controlSend(pane, text, request.requestIdForSpace);
   });
 
@@ -124,6 +126,7 @@ export function registerRoomRoutes(app: FastifyInstance, deps: RoomRoutesDeps) {
       const busy = await Promise.all([...pids].map(async ([sessionId, pid]) => (await runsBackgroundJob(pid)) ? sessionId : null));
       return new Set(busy.filter((sessionId): sessionId is string => sessionId !== null));
     },
+    attached: (sessionId) => cliTerminalManager.hasAttachedClient(sessionId),
     waitsOnOperator: async (ownerUserId, paneId) => (await deps.notifications.list(ownerUserId, { status: "NEEDS_YOU", paneId, limit: 1 })).length > 0,
     interrupt: (sessionId, transcript, reason) => cliTerminalManager.interrupt(sessionId, transcript, transcript.traceId, reason),
     makeTraceId: () => makeSpaceId("trace"),

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { gatewayApiKeyLimitInputSchema, nousCloudPolicySchema, SPACE_INSTALL_ROOT } from "@space/contracts";
 import { sendApiError } from "./http-errors.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
+import { liveKitMeter, type LiveKitAccountUse, type LiveKitMeter } from "./livekit-meter.js";
 import { NOUS_CLOUD_KEY_PREFIX, sameSecret } from "./nous-cloud-routes.js";
 
 /**
@@ -22,7 +23,11 @@ type Service = Pick<GatewayAdminService, "listApiKeys" | "apiKeyDetail" | "listR
 const limitsBody = z.array(gatewayApiKeyLimitInputSchema).max(20);
 const accountParams = z.object({ account: z.string().regex(/^[a-z0-9]{8,64}$/) }).strict();
 
-export function registerNousCloudAdminRoutes(app: FastifyInstance, options: { routeOptions: Pick<RouteShorthandOptions, "config">; service: () => Service; keyFile?: string }) {
+/** An account's Live voice through stable (nous-cloud-live.ts): minutes heard, characters spoken, US$ at LiveKit's list price. */
+const liveView = (use: LiveKitAccountUse | undefined) => ({ minutes: Math.round((use?.seconds ?? 0) / 6) / 10, characters: use?.characters ?? 0, usd: Math.round((use?.usd ?? 0) * 10_000) / 10_000 });
+
+export function registerNousCloudAdminRoutes(app: FastifyInstance, options: { routeOptions: Pick<RouteShorthandOptions, "config">; service: () => Service; keyFile?: string;
+  meter?: Pick<LiveKitMeter, "byAccount">; now?: () => number }) {
   const allowed = async (request: FastifyRequest) =>
     sameSecret(String(request.headers["x-space-nous-cloud-admin-key"] ?? ""), (await readFile(options.keyFile ?? ADMIN_KEY_FILE, "utf8").catch(() => "")).trim());
   const refuse = "Only the Nous Cloud admin may read this.";
@@ -32,10 +37,16 @@ export function registerNousCloudAdminRoutes(app: FastifyInstance, options: { ro
     if (!await allowed(request)) return sendApiError(reply, 401, "NOUS_CLOUD_ADMIN_REQUIRED", refuse);
     const keys = await cloudKeys();
     const details = await Promise.all(keys.map((key) => options.service().apiKeyDetail(key.id).catch(() => null)));
+    // Today (UTC, the day the Live cap counts) and the last 7 days, beside the key's last7d.
+    const now = (options.now ?? Date.now)();
+    const meter = options.meter ?? liveKitMeter;
+    const [liveToday, live7d] = await Promise.all([Math.floor(now / 86_400_000) * 86_400_000, now - 7 * 86_400_000]
+      .map((since) => meter.byAccount(since).catch(() => null)));
     return { accounts: keys.map((key, index) => ({
       account: key.name.slice(NOUS_CLOUD_KEY_PREFIX.length), isActive: key.isActive, expiresAt: key.expiresAt, lastUsedAt: key.lastUsedAt,
       trafficClass: key.trafficClass, allowedProviders: key.allowedProviders, allowedModels: key.allowedModels, limits: key.limits,
-      last7d: details[index]?.last7d ?? null, trend: details[index]?.trend ?? []
+      last7d: details[index]?.last7d ?? null, trend: details[index]?.trend ?? [],
+      live: liveToday && live7d ? { today: liveView(liveToday.get(key.name.slice(NOUS_CLOUD_KEY_PREFIX.length))), last7d: liveView(live7d.get(key.name.slice(NOUS_CLOUD_KEY_PREFIX.length))) } : null
     })) };
   });
 

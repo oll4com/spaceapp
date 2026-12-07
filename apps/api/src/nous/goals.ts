@@ -5,6 +5,7 @@ import { localDayHour } from "./daily-review.js";
 import { durationText } from "./digest.js";
 import { planMapTime } from "./plan-map.js";
 import { byShortId } from "./short-id.js";
+import { editDistance } from "./tool-guards.js";
 
 /**
  * Nous Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the operator's standing objectives, above plans
@@ -207,8 +208,15 @@ export function createNousGoals(deps: NousGoalsDeps) {
     /** Nous's update from its tool: progress, criteria, linked plans, what it waits on, its note, pause/resume on the operator's order, ACHIEVED with evidence. */
     async recordUpdate(owner: string, args: NousGoalUpdateArgs, turnId: string | null): Promise<{ goal: NousGoal; changed: string[] } | { problem: string }> {
       // Daily Nous errors 28/11 03:08Z: "nous_goal:9d03b8f1", the 8-character short id goals go by in text, read as no goal; one match is that goal.
-      const before = await deps.repository.get(owner, args.goal) ?? await byShortId(await deps.repository.list(owner), args.goal);
-      if (!before) return { problem: `No goal ${args.goal}. The world's "## Goals" section lists the ids.` };
+      const all = await deps.repository.get(owner, args.goal) ? null : await deps.repository.list(owner);
+      // Daily Nous errors 5/12 22:11Z: "nous_goal:e803a663fd046bb88ae0eda" lost one character of e803a6631fd…; one goal two characters off is that goal.
+      const near = all?.filter((goal) => args.goal.length >= 18 && editDistance(goal.id, args.goal.trim()) <= 2) ?? [];
+      const before = all ? byShortId(all, args.goal) ?? (near.length === 1 ? near[0]! : null) : await deps.repository.get(owner, args.goal);
+      const several = before ? [] : all?.filter((goal) => goal.id.startsWith(args.goal.trim())) ?? [];
+      if (several.length > 1) return { problem: `Goal ${args.goal} is the start of ${several.length} goals: ${several.map((goal) => `${goal.id} "${goal.text.trim().slice(0, 60)}"`).join(", ")}. Give the whole id of the one you mean.` };
+      // 6/12 REVIEW: an unknown id names the open goals so the retry lands without another read.
+      const open = (all ?? []).filter((goal) => !CLOSED.has(goal.status));
+      if (!before) return { problem: `No goal ${args.goal}. Open goals: ${open.length ? open.map((goal) => `${goal.id} "${goal.text.trim().slice(0, 60)}"`).join(", ") : "none"}. Give the whole id of the one you mean.` };
       if (CLOSED.has(before.status)) return { problem: `Goal ${args.goal} is ${before.status}: only the operator reopens it (the Goals view).` };
       const patch: Parameters<NousGoalsRepository["update"]>[2] = {};
       const events: NewNousGoalEvent[] = [];
@@ -271,13 +279,15 @@ export function createNousGoals(deps: NousGoalsDeps) {
     },
 
     /** The operator answered a decision or wrote: a goal waiting on them is due again. */
-    async wake(owner: string): Promise<number> {
+    async wake(owner: string, settings?: Pick<NousGoalsSettings, "gapSeconds">): Promise<number> {
       let woken = 0;
       for (const goal of await active(owner)) {
         // A wait on a third party or a date does not end with the operator's answer (R20-tok-1); one on them or a promote may.
         const theirs = goal.waitsOn?.kind === "OPERATOR" || goal.waitsOn?.kind === "PROMOTE";
         if (!theirs && (goal.waitsOn || !(goal.nextTurnAt && goal.unchangedTurns > 0))) continue;
-        await deps.repository.update(owner, goal.id, { nextTurnAt: null, unchangedTurns: 0 });
+        // 4/12 07:00Z: five answers in 60 s ran goal e803a663 four times; a burst waits out the gap and the one turn reads them all (no fingerprint: it runs then).
+        const gapEnd = settings && goal.lastWorkedAt ? Date.parse(goal.lastWorkedAt) + settings.gapSeconds * 1_000 : 0;
+        await deps.repository.update(owner, goal.id, gapEnd > now() ? { nextTurnAt: iso(gapEnd), unchangedTurns: 0, fingerprint: null } : { nextTurnAt: null, unchangedTurns: 0 });
         woken += 1;
       }
       return woken;

@@ -109,6 +109,20 @@ describe("room CLI control", () => {
     }
   });
 
+  // 5/12 Felix/Finn: "1" then Enter picked Cutover's row 1 and Enter then answered the unapproved Resize tab of the same form.
+  it("types a digit alone into a numbered Claude Code menu, which picks the row by itself", async () => {
+    const form = "☐ Cutover  ☐ Resize  ✔ Submit\nWhen?\n❯ 1. After the pre-copy\n  2. Now\nEnter to select · Tab/Arrow keys to navigate";
+    Object.assign(session, { runtimeId: "cli:claude" });
+    try {
+      const claude = fixture([form, "☐ Resize\n❯ 1. Grow"]);
+      await claude.control.commandRoomCli(pane as never, { answer: "1", expectedPromptFingerprint: roomPromptFingerprint(form) } as never, "trace:one");
+      expect(claude.sent).toEqual(["1"]);
+    } finally { Object.assign(session, { runtimeId: "cli:codex" }); }
+    const codex = fixture([form, "next"]);
+    await codex.control.commandRoomCli(pane as never, { answer: "1", expectedPromptFingerprint: roomPromptFingerprint(form) } as never, "trace:three");
+    expect(codex.sent).toEqual(["1", "\r"]);
+  });
+
   // 28/11 Nous Cloud box: Nous answered Bob's Gemini trust question; the answer waited for the composer that question holds back, and the
   // watchdog named the task title "Hygiene sweeps (Space)", which Nous read as another pane.
   it("types an answer without waiting for a composer, and names the pane as Nous knows it when the watchdog stops one", async () => {

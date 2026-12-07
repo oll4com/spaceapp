@@ -10,7 +10,6 @@ const expectedResumeModes = [
   ["cli:codex", ["REFERENCE"]],
   ["cli:claude", ["REFERENCE", "PROVIDER_SELECTION"]],
   ["cli:gemini", ["REFERENCE", "PROVIDER_SELECTION"]],
-  ["cli:autohand", ["PROVIDER_SELECTION"]],
   ["cli:qwen", ["REFERENCE", "PROVIDER_SELECTION"]],
   ["cli:kimi", ["REFERENCE", "PROVIDER_SELECTION"]],
   ["cli:grok", ["REFERENCE", "PROVIDER_SELECTION"]],
@@ -72,7 +71,7 @@ describe("CLI adapter contract negotiation", () => {
   });
 
   it("accepts only structured limitations and older declarations without them", () => {
-    const runtime = registry.data.find(item => item.id === "cli:autohand")!;
+    const runtime = registry.data.find(item => item.id === "cli:droid")!;
     expect(runtime.cliAdapter?.limitations?.map(item => item.code)).toContain("REFERENCE_PENDING_LIVE_PROOF");
     const withLimitation = (limitation: Record<string, string>) =>
       agentRuntimeSchema.safeParse({ ...runtime, cliAdapter: { ...runtime.cliAdapter, limitations: [limitation] } }).success;

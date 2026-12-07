@@ -20,6 +20,8 @@ const apiMock = vi.hoisted(() => ({
   browserStreamTicket: vi.fn(),
   browserInput: vi.fn(),
   browserPages: vi.fn(),
+  pickBrowserElement: vi.fn(),
+  sendPanePrompt: vi.fn(),
   browserAccounts: vi.fn(),
   browserRoute: vi.fn(),
   cliGlobalEgress: vi.fn(),
@@ -844,6 +846,33 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(apiMock.browserAction.mock.calls.filter(([, input]) => input.type === "select_state")).toHaveLength(2));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Design Mode: a click while picking reads the element instead of reaching the page, then copies it (goal e803 gap #4)", async () => {
+    apiMock.browserSession.mockResolvedValue(sessionResponse());
+    apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
+    apiMock.pickBrowserElement.mockResolvedValue({ selector: "main > button", html: "<button>Buy</button>", htmlChars: 20, text: "Buy", prompt: "Element picked: main > button" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<BrowserPane pane={browserPane()} agentNumber={4} />);
+    const join = await screen.findByRole("button", { name: "Join browser session Research Browser" });
+    await waitFor(() => expect(join.hasAttribute("disabled")).toBe(false));
+    const image = screen.getByRole("img", { name: "Research Browser browser frame" });
+    image.getBoundingClientRect = () => ({ left: 0, top: 0, width: 144, height: 90, right: 144, bottom: 90, x: 0, y: 0, toJSON: () => undefined }) as DOMRect;
+    await chooseBrowserAction("Pick element Research Browser");
+    fireEvent.pointerDown(image, { pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 10, button: 0, buttons: 1 });
+    fireEvent.pointerUp(image, { pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 10, button: 0, buttons: 0 });
+    await waitFor(() => expect(apiMock.pickBrowserElement).toHaveBeenCalledWith("pane:browser-proof", { x: 200, y: 100 }));
+    expect(apiMock.browserInput).not.toHaveBeenCalled();
+    expect(apiMock.acquireBrowserControl).not.toHaveBeenCalled();
+    const sheet = await screen.findByRole("dialog", { name: "Picked element Research Browser" });
+    expect(within(sheet).getByText("main > button")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Element picked: main > button"));
+    // Picking ended: the next click reaches the page again.
+    fireEvent.pointerDown(image, { pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 10, button: 0, buttons: 1 });
+    await waitFor(() => expect(apiMock.acquireBrowserControl).toHaveBeenCalled());
+    expect(apiMock.pickBrowserElement).toHaveBeenCalledTimes(1);
   });
 
   it("drops browser control the server already gave back instead of failing the release", async () => {

@@ -1,13 +1,12 @@
 # Native resume matrix (ADAPTER-006)
 
-## Read-only sweep, 2026-11-04 (Droid and Autohand)
+## Read-only sweep, 2026-11-04 (Droid)
 
-Both installed CLIs support a resume reference. Neither qualifies for an
-upstream-no-resume `accepted-tradeoff`. **ADAPTER-006 remains partial; 14 of 16
-runtimes declare REFERENCE.** Autohand's source integration below was already
-on dev when this sweep began; the registry's "no native resume" wording was stale.
+The installed Droid CLI supports a resume reference. It does not qualify for an
+upstream-no-resume `accepted-tradeoff`. **ADAPTER-006 remains partial; 14 of 15
+runtimes declare REFERENCE.**
 
-The four probes ran from an isolated dev worktree with an empty scratch HOME,
+The probes ran from an isolated dev worktree with an empty scratch HOME,
 closed stdin, a 60-second probe timeout and `unshare -Un --map-current-user`
 (network unavailable). Each exited 0 with empty stderr. Only session directory
 and file names were listed, masking native ids; no session/config contents,
@@ -21,26 +20,13 @@ $ droid --version
 $ droid --help
   -r, --resume [sessionId]                  Resume a session by id or session link (shows a session picker without one)
   --last                                    With --resume: skip the picker and resume the most recent session in the current folder
-
-$ node <controlled-autohand>/node_modules/autohand-cli/dist/index.js --version
-0.9.9 (ec2372d5)
-$ node <controlled-autohand>/node_modules/autohand-cli/dist/index.js --help
-  -r, --resume [reference]              Resume a saved session, or open the
-                                        folder picker without one; with --cloud,
-                                        resume an owned cloud session by ID or
-                                        Web URL
-  resume [options] [reference]          Resume a saved session by name, ID,
-                                        path, or unique ID prefix; otherwise
-                                        open the project picker
 ```
 
-Autohand's controlled `current` resolves to `0.9.9-space.1`; the native version
-above identifies its upstream build. Paths observed:
+Paths observed:
 
 | Runtime | Session identity in native storage | Result |
 | --- | --- | --- |
 | Droid | `~/.factory/sessions/<cwd-slug>/<uuid>.jsonl`, beside `<uuid>.settings.json` and optional `.settings.json.bak` | Exact-ID source integration added; native capture and live proof pending |
-| Autohand | `~/.codex/space-autohand/sessions/<uuid>-<timestamp>/metadata.json`, with `conversation.jsonl` where recorded | Existing full-ID source integration retained; authenticated live proof pending |
 
 Droid's source integration passes a validated recorded id with `--resume <uuid>`
 and resolves it from task history. A fixed native-owner reader inspects only
@@ -55,8 +41,7 @@ returns no id. Fixture tests establish the reader's safeguards, not native captu
 The wrapper and anchored sudoers admit only the exact lowercase UUID form and
 the fixed identity reader. An exact launch refuses a missing, ambiguous or
 symlinked stored path. Without a valid recorded id the existing
-`--resume --last` provider selection remains. Autohand retains its complete
-`UUID-timestamp` identity and preflight described below. Both withhold
+`--resume --last` provider selection remains. It withholds
 `declaresNativeReference` with `REFERENCE_PENDING_LIVE_PROOF`; declaring
 `REFERENCE` requires real native capture and authenticated resume evidence.
 Wrapper/sudoers activation follows the release path: dev launches through
@@ -66,50 +51,6 @@ Raw probe JSON and masked path inventories:
 `~/agent-workspace/reports/20261104-adapter006-native-resume/`.
 Scoped checks cover identity capture/refusal, nativeTaskRef persistence,
 task-history resolution, wrapper preflight, launch admission and adapter contracts.
-
-## Autohand source integration, 2026-11-03 (ADAPTER-006; live proof pending)
-
-Installed Autohand `0.9.9-space.1` supports `--resume <reference>` and a bare
-`--resume` picker. Space now has the source integration for its full native id
-(`UUID-timestamp`), but keeps `declaresNativeReference=false` and
-`REFERENCE_PENDING_LIVE_PROOF`. **14 of 16 runtimes still declare `REFERENCE`;**
-this count is a declaration count, not a count of authenticated live proofs.
-
-- `autohand-native-session.ts` binds native `active-agents/*.json` to a descendant
-  of the pane host's root PID carrying both the pane and Space session ids. It
-  validates the native session metadata, workspace and 15-second native heartbeat
-  freshness, rejects ambiguity and heartbeats predating the process start, and
-  reads no conversation or credentials. The fixed launcher operation runs as the
-  native owner; native directory/file permissions remain unchanged.
-- `NativeTaskTitles` and `TaskTitleService` persist that id as `native_task_ref`;
-  the task-history resolver and spawn builder pass `--resume <full-id>`. The
-  wrapper and anchored sudoers admit that form and the picker. No `--continue`,
-  newest-session guess, title, prefix or caller-selected path is accepted.
-- Native resolution tries a cwd-relative path before its saved-session directory.
-  The wrapper therefore converts the id to the validated absolute native session
-  directory and refuses a competing cwd/id path (startup resolves twice).
-  `autohand-resume-reference.mjs` rejects missing/unreadable metadata,
-  mismatched ids, corrupt JSON/JSONL, missing/empty recorded conversation, symlinks and
-  files over its named 64 MiB JSON preflight safety budget. Refused state stays
-  untouched and the session is not launched; no content is printed.
-- **Upstream limitation:** native `resumeAgentSession` catches restoration and
-  interactive-loop errors and can create a fresh session. Preflight prevents the
-  known invalid-file/path-selection cases, but does not guarantee exact recovery
-  after later native errors or concurrent file changes. No native client patch
-  or authentication bypass was made.
-- **Evidence:** an isolated fixture imported the installed native SessionManager
-  and ActiveAgentHeartbeat, created synthetic A and newer B, reproduced a cwd-path
-  collision across both native resolution stages, refused it, then loaded A's
-  original history after removing the owned collision fixture, bound
-  its actual process heartbeat, and rejected a corrupt conversation. Fixture
-  HOME/state were removed. This is native-component evidence, **not a full CLI,
-  authenticated Space resume, WebSocket/process/DB or provider-turn proof**.
-  Evidence: `~/agent-workspace/reports/20261103-adapter006-autohand-resume/`.
-- **Still required:** normal Autohand account sign-in, reviewed wrapper/sudoers
-  activation through the release path, and authenticated native resume evidence.
-  Dev's API cannot sudo/read the native owner's process namespace; source tests
-  do not bypass that boundary. No host restart, live install, account/settings
-  mutation or operator-session access was performed by this slice.
 
 ## Status update, 2026-11-03 (Qwen exact resume)
 
@@ -332,7 +273,6 @@ this count is a declaration count, not a count of authenticated live proofs.
   DeepSeek and Gemini.
   - Ten reach only a provider selection. Two of them, Qwen and Qoder, pass a
     recorded reference pending a live proof.
-  - Autohand has no native resume.
 - **Hermes:**
   - Hermes 0.22.4 mints `local-<64 hex>` session ids.
   - It runs the agent in a shared gateway daemon outside the pane's process tree.
@@ -347,9 +287,6 @@ this count is a declaration count, not a count of authenticated live proofs.
   admitted by its sudoers. Like Qwen it declares `REFERENCE_PENDING_LIVE_PROOF`
   instead of `REFERENCE`.
 - **OMP** declares `--continue` as its provider selection, not a bare `--resume`.
-- **Autohand** prints its help after about 20 s offline; the 15 s probe below
-  timed out. Its help lists `--path`, `--unrestricted`, `--prompt`,
-  `--restricted` and `--login`.
 - Every declared resume form, and the limitation each runtime declares, is now
   derived and checked by `apps/api/tests/cli-adapter-runtime-contract.test.ts`;
   versions and flags per exact version come from `scripts/cli-canary.mjs`. See
@@ -570,7 +507,6 @@ resume behavior: no CLI session, login, prompt or provider request was started.
 | --- | --- | --- | --- | --- |
 | Muse | `Muse Code 1.4.4` (inventory recorded 1.4.2) | `muse resume <session-ref>` takes an exact UUID or session name; `--last` resumes the latest. | No native resume. Sudoers admits only `--run-inner` and `--version`. | A CLI capability exists; Space support is a sudoers and design decision. |
 | Droid | `0.234.0` | `-r, --resume [sessionId]`; `--last` with `--resume`. | No native resume. Sudoers admits only `--run-inner` and `--version`. | Same as Muse. |
-| Autohand | `0.9.9-space.1` | Full id or native picker. | Source integration; `REFERENCE_PENDING_LIVE_PROOF`. | Isolated native-component proof passed; authenticated CLI proof and activation pending; later native errors can start fresh. |
 
 ## What remains open
 

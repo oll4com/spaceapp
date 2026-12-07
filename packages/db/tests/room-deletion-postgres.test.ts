@@ -25,13 +25,18 @@ it.skipIf(postgresUnavailable)("deletes interior rooms without immediate unique-
     await pool.query(`CREATE TABLE rooms (id text PRIMARY KEY, name text NOT NULL, description text, project_path text, kind text DEFAULT 'AGENT_PROOF', room_order integer UNIQUE, pane_layout_columns integer DEFAULT 1, pane_layout_height integer DEFAULT 1, pane_cap integer DEFAULT 16, trace_id text DEFAULT 'trace:test', archived_at timestamptz, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), owner_user_id text, nous_excluded boolean NOT NULL DEFAULT false)`);
     // Reverse ID/order correlation exercises unique-index collisions during compaction.
     await pool.query(`INSERT INTO rooms(id,name,room_order) SELECT 'room:order-'||(7-n),'Synthetic '||n,n FROM generate_series(7,0,-1) n`);
-    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
+    await pool.query(`CREATE TABLE panes (id text PRIMARY KEY, room_id text NOT NULL)`);
+    await pool.query(`INSERT INTO panes VALUES ('pane:a','room:order-2')`);
+    await pool.query(`CREATE TABLE artifacts (id text PRIMARY KEY, room_id text REFERENCES rooms(id) ON DELETE SET NULL, pane_id text REFERENCES panes(id) ON DELETE SET NULL, expires_at timestamptz, pinned_at timestamptz, deleted_at timestamptz)`);
+    // 4/12 (room Alex failed 3 times, "artifacts_pane_id_fkey"): as on stable, the room's artifacts SET NULL fires before its panes' cascade.
+    await pool.query(`ALTER TABLE panes ADD FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE`);
+    await pool.query(`INSERT INTO artifacts(id,room_id,pane_id) VALUES ('a:pane','room:order-2','pane:a')`);
     await pool.query(`INSERT INTO artifacts(id,room_id,expires_at,pinned_at) VALUES ('a:plain','room:order-2',NULL,NULL),('a:pinned','room:order-2',NULL,now()),('a:expiring','room:order-2','2030-01-01',NULL),('a:other','room:order-3',NULL,NULL)`);
     const store = new PostgresSpaceStore(pool);
     await store.deleteRoom("room:order-2");
     // A deleted room's unpinned files expire after 7 days so the expiry sweep frees them; pinned, already-expiring and other rooms' stay.
     const artifacts=await pool.query<{id:string;room_id:string|null;days:number|null}>("SELECT id,room_id,round(extract(epoch FROM expires_at-now())/86400)::int AS days FROM artifacts ORDER BY id");
-    expect(artifacts.rows).toEqual([{id:"a:expiring",room_id:null,days:expect.any(Number)},{id:"a:other",room_id:"room:order-3",days:null},{id:"a:pinned",room_id:null,days:null},{id:"a:plain",room_id:null,days:7}]);
+    expect(artifacts.rows).toEqual([{id:"a:expiring",room_id:null,days:expect.any(Number)},{id:"a:other",room_id:"room:order-3",days:null},{id:"a:pane",room_id:null,days:7},{id:"a:pinned",room_id:null,days:null},{id:"a:plain",room_id:null,days:7}]);
     expect(artifacts.rows[0]!.days).toBeGreaterThan(365);
     await Promise.all([store.deleteRoom("room:order-4"),store.deleteRoom("room:order-6")]);
     const remaining=await pool.query<{id:string;room_order:number}>("SELECT id,room_order FROM rooms ORDER BY room_order");

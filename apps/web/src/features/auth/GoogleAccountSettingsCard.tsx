@@ -5,6 +5,7 @@ import { api } from "../../api.js";
 import { GoogleAccountsManager } from "./GoogleAccountsManager.js";
 import { AppDevicesManager } from "./AppDevicesManager.js";
 import { InstanceLinksManager } from "./InstanceLinksManager.js";
+import { ApiTokensManager } from "./ApiTokensManager.js";
 import { MobileAppManager } from "./MobileAppManager.js";
 import { SettingsLabel } from "../settings/SettingsLabel.js";
 import { InfoTip } from "../ui-controls/InfoTip.js";
@@ -334,6 +335,7 @@ export function GoogleAccountSettingsCard({ auth, onAuthRefresh }: GoogleAccount
       <AppDevicesManager googleAuthEnabled={googleAuthEnabled} />
       <MobileAppManager googleAuthEnabled={googleAuthEnabled} />
       <InstanceLinksManager />
+      <ApiTokensManager />
 
       {error ? (
         <div className="validation-result bad" role="alert" style={{ marginTop: "0.5rem" }}>

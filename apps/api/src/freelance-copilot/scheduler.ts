@@ -4,7 +4,7 @@ import { createCopilotPaneReopen, type CopilotReopenDeps } from "../copilot-pane
 import type { FreelanceCopilotService } from "./service.js";
 
 export interface FreelanceCopilotSchedulerDeps {
-  service: Pick<FreelanceCopilotService, "settingsOf" | "pollMail" | "weeklyDigest" | "runView" | "followUpsDue" | "approvedDue" | "queueHunt">;
+  service: Pick<FreelanceCopilotService, "settingsOf" | "pollMail" | "weeklyDigest" | "runView" | "followUpsDue" | "approvedDue" | "queueHunt" | "closeOrphanBriefs">;
   store: { listRooms(): Promise<Room[]> | Room[]; listPanes(roomId: string, includeClosed?: boolean): Promise<Pane[]> | Pane[] };
   /** Whether the pane's CLI agent is running (a run's kickoff is typed into it). */
   hasAgent(pane: Pane): Promise<boolean>;
@@ -43,6 +43,8 @@ export function createFreelanceCopilotScheduler(deps: FreelanceCopilotSchedulerD
     let mails = 0;
     try {
       const panes = reopener.collect();
+      // Every owner's pane ids (true when closed) across all rooms: a brief whose pane is in none of them was left by a deleted pane.
+      const known = new Map<string, Map<string, boolean>>();
       for (const room of await deps.store.listRooms()) {
         const owner = room.ownerUserId;
         if (!owner) continue;
@@ -55,6 +57,8 @@ export function createFreelanceCopilotScheduler(deps: FreelanceCopilotSchedulerD
           if (error instanceof SpaceNotFoundError) continue;
           throw error;
         }
+        const mine = known.get(owner) ?? known.set(owner, new Map()).get(owner)!;
+        for (const pane of roomPanes) mine.set(pane.id, pane.isClosed);
         const freelance = roomPanes.filter((candidate) => candidate.mode === "FREELANCE_COPILOT");
         for (const pane of freelance) panes.add(owner, room, pane);
         for (const pane of freelance.filter((candidate) => !candidate.isClosed)) {
@@ -83,6 +87,9 @@ export function createFreelanceCopilotScheduler(deps: FreelanceCopilotSchedulerD
             deps.log.warn({ err: error, paneId: pane.id }, "Freelance Copilot scheduler could not handle a pane");
           }
         }
+      }
+      for (const [owner, ownPanes] of known) {
+        await deps.service.closeOrphanBriefs(owner, ownPanes).catch((error: unknown) => deps.log.warn({ err: error }, "Freelance Copilot could not close orphaned briefs"));
       }
       // Queue item 44: follow-ups or approved messages due and no open Freelance pane: the owner's newest closed one reopens.
       if (deps.reopen) for (const { owner, room, pane } of panes.candidates()) {

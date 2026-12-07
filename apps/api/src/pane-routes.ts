@@ -1,4 +1,5 @@
 import type {} from "./request-context.js";
+import { notePaneEndIntent, requestPaneEndActor } from "./pane-end-log.js";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest, RouteShorthandOptions } from "fastify";
@@ -27,6 +28,7 @@ import type { SpaceApiConfig } from "./config.js";
 import { publishHarnessAgentTokens } from "./harness-agent-tokens.js";
 import { sendApiError } from "./http-errors.js";
 import { getLatestRoomEvent, getPaneById, isBrowserPane, isCliPane, operatorForce } from "./pane-guards.js";
+import { isFanoutPromptPane, promptWhenReady, type FanoutPromptDeps } from "./pane-fanout-prompt.js";
 import { mayCreatePaneDirectory } from "./project-paths.js";
 import { recordAudit } from "./request-audit.js";
 import type { RoomAgentService } from "./room-agent.js";
@@ -161,12 +163,14 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
   paneChanged?: (change: OperatorPaneChange) => void;
   /** Throws PaneCloseRefusedError while the pane may not close (a Marketing Copilot with posts scheduled); the operator's `?force=true` skips it. */
   assertPaneMayClose?: (pane: Pane) => Promise<void>;
+  /** Types a batch's prompt into each new agent pane once its CLI is ready (Best-of-N fan-out). */
+  fanoutPrompt?: FanoutPromptDeps;
 }) {
   const { config, store, eventBus, browserSessionManager, cliTerminalManager, cliRuntimeVisibility,
     taskTitleRepository, taskTitleProviders, taskTitles, roomPaneCommands, spaceControl, roomAgentService,
     assertRootAdmin, routeOptions: defaultRouteRateLimitOptions, assertRoomAccess, youtubePlaybackStore,
     readDeepSeekHarnessMaintenanceStatus, youtubeSessionStarts, youtubeAccountOperations,
-    initializeNewPaneGoogleAccount, cliPaneReopener, resumePreviousJobCopilotSession, rememberCliNativeRef, paneChanged, assertPaneMayClose } = options;
+    initializeNewPaneGoogleAccount, cliPaneReopener, resumePreviousJobCopilotSession, rememberCliNativeRef, paneChanged, assertPaneMayClose, fanoutPrompt } = options;
   // The operator's own hands: neither an agent's broker session nor Space Control's in-process call (Nous, the Room Agent, Dots).
   const operatorHands = (request: FastifyRequest) => !request.sessionPrincipal && request.headers[spaceControlInvokeHeader] === undefined;
   const nameOf = (pane: Pane) => pane.paneName ?? pane.title;
@@ -243,10 +247,14 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     const input = parseBody(z.object({ ok: z.boolean() }).strict(), request.body);
     return roomAgentService.acknowledgeCommand(params.id, params.clientRequestId, input.ok, operatorBrowserActor(request));
   });
-  app.post("/api/rooms/:id/panes", defaultRouteRateLimitOptions, async (request) => {
+  app.post("/api/rooms/:id/panes", defaultRouteRateLimitOptions, async (request, reply) => {
     const params = parseQuery(idParamSchema, request.params);
     await assertRoomAccess(params.id, request.user);
     const input = parseBody(createRoomPanesRequestSchema, request.body);
+    // Same gate as POST /api/panes/:id/cli/prompt: the prompt is typed into agent CLIs.
+    const user = request.user;
+    if (input.prompt && (!user || (user.role !== "ADMIN" && user.role !== "OPERATOR") || user.proofScope === "READ_ONLY" || user.automationScope === "APP_DIAGNOSTICS"))
+      return sendApiError(reply, 403, "ADMIN_REQUIRED", "Sending a prompt to new panes requires ADMIN or OPERATOR access.");
     for (const item of input.panes) {
       if (item.mode === "CHAT") {
         await cliRuntimeVisibility.assertEnabled("cli:codex");
@@ -257,7 +265,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     // keeps it, not the pane row (the Browser Host parses pane rows with the contracts it started with).
     for (const [index, item] of input.panes.entries()) {
       const runtimeId = paneInputs[index]?.terminalRuntimeId;
-      if ((item.mode !== "JOB_APPLY" && item.mode !== "MAIL_COPILOT" && item.mode !== "MARKETING_COPILOT" && item.mode !== "FREELANCE_COPILOT" && item.mode !== "DESIGN" && item.mode !== "APP_STUDIO" && item.mode !== "VIDEO" && item.mode !== "SECURITY_COPILOT" && item.mode !== "MONITORING_COPILOT") || !item.accountProfileId || !runtimeId || !isCliAccountProfileRuntimeId(runtimeId)) continue;
+      if ((item.mode !== "JOB_APPLY" && item.mode !== "MAIL_COPILOT" && item.mode !== "MARKETING_COPILOT" && item.mode !== "FREELANCE_COPILOT" && item.mode !== "DESIGN" && item.mode !== "APP_STUDIO" && item.mode !== "VIDEO" && item.mode !== "SECURITY_COPILOT" && item.mode !== "MONITORING_COPILOT" && item.mode !== "ENGINEER_COPILOT") || !item.accountProfileId || !runtimeId || !isCliAccountProfileRuntimeId(runtimeId)) continue;
       if (!await store.getCliAccountProfile(runtimeId, item.accountProfileId)) {
         throw new SpaceConflictError(`CLI account profile ${runtimeId}/${item.accountProfileId} was not found.`);
       }
@@ -280,6 +288,9 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
       (event) => event.type === "PANE_CREATED" && event.paneId && paneIds.has(event.paneId)
     );
     for (const event of createdEvents) eventBus.publish(event);
+    const prompt = input.prompt;
+    if (prompt && fanoutPrompt) for (const pane of panes.filter(isFanoutPromptPane))
+      void promptWhenReady(fanoutPrompt, pane, prompt, request.requestIdForSpace).catch((error: unknown) => app.log.warn({ err: error, paneId: pane.id }, "Fan-out prompt was not sent."));
     return roomPanesResultSchema.parse({ roomId: params.id, data: panes });
   });
   app.post("/api/panes", defaultRouteRateLimitOptions, async (request) => {
@@ -429,7 +440,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     void taskTitleProviders.refresh(true).catch(()=>app.log.warn({event:"task_titles.availability_failed"},"Title model availability deferred."));
     return updated;
   });
-  app.get("/api/settings/task-titles/availability", defaultRouteRateLimitOptions, async () => ({candidates:await taskTitleProviders.status()}));
+  app.get("/api/settings/task-titles/availability", defaultRouteRateLimitOptions, async () => ({candidates:await taskTitleProviders.status(), localModelAvailable:taskTitleProviders.localModelAvailable()}));
   app.patch("/api/panes/:id/title/preference", defaultRouteRateLimitOptions, async (request) => {
     const params = parseQuery(idParamSchema, request.params);
     const body = parseBody(z.object({candidateId:z.string().min(1).max(320).nullable()}), request.body);
@@ -458,6 +469,9 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
     const current = await getPaneById(store, params.id);
     if (!current.isClosed && !operatorForce(request)) await assertPaneMayClose?.(current);
     await spaceControl.rememberStop(current);
+    // Operator 5/12: the close names who asked (a Space Control close noted Nous or the standing orders first, and that wins).
+    const closedBy = requestPaneEndActor(request);
+    notePaneEndIntent(current.id, { kind: "CLOSE", actor: closedBy, traceId: request.requestIdForSpace });
     let interruptedCliSessionId: string | null = null;
     if (isCliPane(current)) {
       const allSessions = await store.listPaneCliSessions(current.id, 100);
@@ -468,7 +482,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
         // The next Job Copilot pane continues this conversation; Claude names it only while it still runs.
         if (current.mode === "JOB_APPLY") await rememberCliNativeRef?.(session).catch(() => undefined);
         try {
-          await cliTerminalManager.interrupt(session.sessionId, undefined, request.requestIdForSpace);
+          await cliTerminalManager.interrupt(session.sessionId, undefined, request.requestIdForSpace, "Pane closed.");
         } catch (error) {
           request.log.warn({ err: error, paneId: current.id, sessionId: session.sessionId }, "CLI session interrupt failed during pane close; closing pane anyway");
         }
@@ -529,7 +543,7 @@ export function registerPaneRoutes(app: FastifyInstance, options: {
       action: "pane.close",
       targetType: "pane",
       targetId: pane.id,
-      metadata: { roomId: pane.roomId, interruptedCliSessionId }
+      metadata: { roomId: pane.roomId, interruptedCliSessionId, closedBy }
     });
     if (request.user && operatorHands(request)) paneChanged?.({ owner: request.user.id, paneId: pane.id, fromRoomId: pane.roomId, fromName: nameOf(pane) });
     return pane;

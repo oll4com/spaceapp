@@ -49,7 +49,8 @@ export function registerAuthSessionRoutes(app: FastifyInstance, options: {
         if (needsCookieRefresh && auth.sessionSecret) {
           // A role change re-signs the session but keeps it the same session: its issue time and the client's CSRF token.
           const current = request.cookies[cookieName];
-          const token = signSession(user, auth.sessionSecret, Date.now(), { iat: signedSessionPayload(current, auth.sessionSecret)?.iat,
+          const signed = signedSessionPayload(current, auth.sessionSecret);
+          const token = signSession(user, auth.sessionSecret, Date.now(), { iat: signed?.iat, dc: signed?.dc,
             lc: createCsrfToken(current, auth.sessionSecret) ?? undefined });
           reply.setCookie(cookieName, token, {
             httpOnly: true,

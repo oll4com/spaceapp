@@ -1,0 +1,16 @@
+/* Engineer Copilot lead pane: the projects board and rail tabs inside the copilot kit's pane (bar, rail and controls come from copilot-pane.css). */
+.ec-main { overflow: auto; }
+.ec-board, .ec-activity, .ec-memory { display: grid; gap: 10px; align-content: start; padding: 12px; overflow: auto; }
+.ec-group h3 { margin: 0 0 6px; font-size: 13px; }
+.ec-project-list, .ec-feed { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ec-project { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--jc-border); border-left-width: 3px; border-radius: 8px; }
+.ec-project[data-status="needs_decision"], .ec-project[data-status="blocked"], .ec-project[data-status="failed"] { border-left-color: var(--warning, #f5a524); }
+.ec-project[data-status="running"], .ec-project[data-status="waiting_queue"], .ec-project[data-status="leased"] { border-left-color: var(--jc-accent); }
+.ec-project .jc-row, .ec-feed-item .jc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ec-project .jc-row-meta, .ec-feed-item .jc-row-meta { margin-left: auto; font-size: 11px; color: var(--jc-muted); }
+.ec-title, .ec-line { overflow-wrap: anywhere; }
+.ec-line { margin: 0; font-size: 12px; white-space: pre-wrap; }
+.ec-reason { color: var(--warning, #f5a524); }
+.ec-feed-item { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid var(--jc-border); }
+.ec-question { border-color: color-mix(in srgb, var(--jc-accent) 45%, var(--jc-border)); }
+.ec-question p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

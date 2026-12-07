@@ -78,13 +78,6 @@ const orderedRegistry: AgentRuntimeRegistry = {
       status: "ERROR",
       statusReason: "OpenCode wrapper is not executable on this host."
     }),
-    runtime("cli:autohand", "Autohand Code CLI", {
-      status: "NOT_CONNECTED",
-      authMode: "API_KEY",
-      authState: "SETUP_REQUIRED",
-      canStartLogin: true,
-      statusReason: "Autohand account and OpenRouter API key setup are required."
-    }),
     runtime("cli:codex", "Codex CLI"),
     runtime("cli:claude", "Claude Code CLI"),
     runtime("cli:gemini", "Gemini CLI", {
@@ -257,7 +250,6 @@ describe("CliLauncherMenu", () => {
       "Add Codex CLI",
       "Add Claude Code CLI",
       "Add Gemini CLI",
-      "Setup Autohand Code CLI",
       "Setup Qwen Code CLI",
       "Add Kimi Code CLI",
       "Add Grok Build CLI",
@@ -265,7 +257,7 @@ describe("CliLauncherMenu", () => {
       "Login Cursor CLI",
       "Login GitHub Copilot CLI"
     ]);
-    expect(menu.querySelectorAll(".cli-launcher-option img[data-terminal-runtime-brand]")).toHaveLength(11);
+    expect(menu.querySelectorAll(".cli-launcher-option img[data-terminal-runtime-brand]")).toHaveLength(10);
     expect(menu.querySelectorAll(".cli-launcher-option .lucide-terminal")).toHaveLength(0);
     expect(within(menu).queryByText("CLI ROOT")).toBeNull();
     expect(within(menu).queryByText("Codex Web Chat")).toBeNull();
@@ -279,15 +271,12 @@ describe("CliLauncherMenu", () => {
     const codex = within(menu).getByRole("menuitem", { name: "Add Codex CLI" });
     const claude = within(menu).getByRole("menuitem", { name: "Add Claude Code CLI" });
     const gemini = within(menu).getByRole("menuitem", { name: "Add Gemini CLI" });
-    const autohand = within(menu).getByRole("menuitem", { name: "Setup Autohand Code CLI" });
     const qwen = within(menu).getByRole("menuitem", { name: "Setup Qwen Code CLI" });
     const copilot = within(menu).getByRole("menuitem", { name: "Login GitHub Copilot CLI" });
     expect(gemini).toHaveProperty("disabled", false);
-    expect(autohand).toHaveProperty("disabled", false);
     expect(qwen).toHaveProperty("disabled", false);
     expect(within(gemini).queryByText("Available")).toBeNull();
     expect(gemini.querySelector(".cli-launcher-status")).toBeNull();
-    expect(within(autohand).getByText("Setup")).toBeTruthy();
     expect(within(qwen).getByText("Setup")).toBeTruthy();
     expect(within(openCode).getByText("Error")).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(codex));

@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Checked against the API's optionalModuleIds by domain-boundaries-current.test.mjs.
 export const WEB_OPTIONAL_MODULE_IDS = [
   "games", "job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video",
-  "security-copilot", "monitoring-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates"
+  "security-copilot", "monitoring-copilot", "engineer-copilot", "mail-campaigns", "channels", "telegram", "waitlist", "desktop-updates"
 ] as const;
 
 const PANE_ENTRIES = [
   ["job-copilot", "add-jobs"], ["mail-copilot", "add-mail"], ["marketing-copilot", "add-marketing"],
   ["freelance-copilot", "add-freelance"], ["design", "add-design"], ["app-studio", "add-app-studio"],
-  ["video", "add-video"], ["security-copilot", "add-security"], ["monitoring-copilot", "add-monitoring"]
+  ["video", "add-video"], ["security-copilot", "add-security"], ["monitoring-copilot", "add-monitoring"], ["engineer-copilot", "add-engineer"]
 ] as const;
 
 const playableRoom = {
@@ -48,7 +48,7 @@ describe("server optional modules: disabled-module matrix (ARCH-003 part A)", ()
     expect(games.canPlayAsteroids(playableRoom)).toBe(disabled !== "games");
   });
 
-  it("with all modules off hides the nine add entries and disallows games", () => {
+  it("with all modules off hides the ten add entries and disallows games", () => {
     const { result } = renderHook(() => visibility.usePanesVisibility(window.sessionStorage));
     act(() => { modules.noteServerModules({ optionalModules: [] }); });
     expect(hiddenEntries(result.current.isPaneHidden)).toEqual(PANE_ENTRIES.map(([, entry]) => entry).sort());

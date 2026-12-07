@@ -1,4 +1,4 @@
-import { makeNeedsYouAsk, resolveMailCopilotPaneMetadata, type MailCopilotEvent, type NeedsYouAsk, type Pane } from "@space/contracts";
+import { makeNeedsYouAsk, resolveMailCopilotPaneMetadata, type MailComposeInput, type MailCopilotEvent, type NeedsYouAsk, type Pane } from "@space/contracts";
 import type { NotificationService } from "../notifications/service.js";
 import { allNotifications } from "../nous/pane-notices.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
@@ -11,6 +11,14 @@ const FIX_NEWS = new Set(["FIX_REQUESTED", "FIXED"]);
 
 /** The dedupe key of a Mail Copilot needs-you notification (a question, review or rule by its id, anything else by its event). */
 export const mailCopilotNoticeKey = (key: string) => `mail-copilot:${key}`;
+
+/**
+ * One Updates entry for the same subject from the same sender on one day, refreshed by the newest (operator 4/12: Workable x6, Elastic x4).
+ * shortcut: a UTC-day bucket, not a rolling 24 h, so mails either side of midnight make two entries; upgrade if that shows up.
+ */
+export const sameMailKey = (event: Pick<MailCopilotEvent, "accountEmail" | "messageId" | "id" | "createdAt">, sender: string | undefined, subject: string) => sender
+  ? `mail:${event.accountEmail}:${sender.toLowerCase()}:${event.createdAt.slice(0, 10)}:${subject.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 200)}`
+  : `mail:${event.accountEmail}:${event.messageId ?? event.id}`;
 
 /** Whether a Mail Copilot event may raise or resolve a Space notification (checked before any lookup). */
 export function mailCopilotEventNotifies(event: MailCopilotEvent): boolean {
@@ -30,20 +38,21 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
     return;
   }
   if (event.type === "MAIL_RECEIVED") {
-    if (!settings.notifications.newMail || !event.accountEmail || !event.threadId) return;
+    // A mail an approved rule already archived or trashed on arrival, or a copy of our own send, is no news (plan 7CXNVWatGSsd C14, C15).
+    if (!settings.notifications.newMail || !event.accountEmail || !event.threadId || event.payload.organizedBy || event.payload.ownCopy) return;
     if (settings.notifications.mutedAccounts.some((email) => email.toLowerCase() === event.accountEmail!.toLowerCase())) return;
     const from = event.payload.from as { name?: string; address?: string } | undefined;
     const subject = typeof event.payload.subject === "string" && event.payload.subject ? event.payload.subject : "(no subject)";
     const snippet = typeof event.payload.snippet === "string" ? event.payload.snippet : "";
     await notifications.raise({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: "MAIL_RECEIVED", severity: "INFO",
       title: `${from?.name || from?.address || "New mail"} · ${event.accountEmail}`, body: `${subject}${snippet ? ` — ${snippet}` : ""}`.slice(0, 2000),
-      link: { roomId, paneId: pane.id, target: `thread:${event.accountEmail}:${event.threadId}` }, dedupeKey: `mail:${event.accountEmail}:${event.messageId ?? event.id}`,
+      link: { roomId, paneId: pane.id, target: `thread:${event.accountEmail}:${event.threadId}` }, dedupeKey: sameMailKey(event, from?.address, subject),
       payload: { eventId: event.id }, telegram });
     return;
   }
   if (!settings.notifications.needsYou) return;
-  // Operator rule 28/11: a job test or interview invite stays for the Job Copilot, with no Mail Copilot card.
-  if (event.type === "NEEDS_USER" && event.payload.forJobCopilot) return;
+  // Operator rule 28/11: a job test or interview invite stays for the Job Copilot, with no Mail Copilot card; a Skroutz order is Nous's (5/12 nous_msg:9fcf6cc9).
+  if (event.type === "NEEDS_USER" && (event.payload.forJobCopilot || event.payload.skroutzOrder)) return;
   const link = { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` };
   if (event.type === "NEEDS_USER") {
     const question = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
@@ -69,7 +78,17 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   }
   await notifications.raise({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "ATTENTION",
     title: `Mail Copilot needs you (${pane.title})`, body: event.message, link,
-    dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}) }, telegram });
+    dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}),
+      ...(event.type === "REVIEW_REQUESTED" ? mailReview(event) : {}) }, telegram });
+}
+
+/** What a review's Approve sends, on its card (operator 5/12 nous_msg:0b844c99): the Nous app reads notifications, not Mail Copilot events. */
+function mailReview(event: MailCopilotEvent): { review?: Record<string, unknown> } {
+  const draft = event.payload.draft as MailComposeInput | undefined;
+  if (!draft?.text) return {};
+  const files = Array.isArray(event.payload.attachments) ? event.payload.attachments as Array<{ filename?: unknown }> : [];
+  return { review: { text: draft.text, from: typeof event.payload.from === "string" ? event.payload.from : draft.account, to: draft.to, cc: draft.cc ?? [],
+    subject: draft.subject, attachments: files.map((file) => String(file.filename ?? "")).filter(Boolean), inReplyTo: draft.inReplyToMessageId ?? null } };
 }
 
 const ITEM_IDS = /\bmail(?:rev|q):[\w-]+/g;

@@ -221,6 +221,27 @@ describe("freelance copilot run loop", () => {
     expect(kickoffs).toEqual([run.id, run.id]);
   });
 
+  it("reports via waited when a RUNNING run sits 30 minutes without a running CLI", async () => {
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Freelance", initialPaneCount: 0 }, "trace:t", "user:owner");
+    const pane = store.createPane({ roomId: room.id, title: "Freelance Copilot", mode: "FREELANCE_COPILOT", terminalRuntimeId: "cli:gemini" });
+    const service = createFreelanceCopilotService({ repository: new InMemoryFreelanceCopilotRepository(), crypto: {} as never, mailboxes });
+    await service.startRun("user:owner", pane.id);
+    await service.createBrief("user:owner", pane, { text: "Job hunt." });
+    let clock = 1_000_000;
+    const waited: string[] = [];
+    const kick = createCopilotRunKick({ mode: "FREELANCE_COPILOT", store, log: { warn: () => undefined }, now: () => clock,
+      paused: (candidate) => service.settingsOf(candidate).paused, runView: (owner, candidate) => service.runView(owner, candidate),
+      inspect: async () => ({ sessionId: null, promptFingerprint: null, state: "EXITED", usageLimited: false, text: "" }) as unknown as RoomPaneObservation,
+      kickoff: async () => undefined,
+      waited: async (_owner, target, reason) => { waited.push(`${target.id}:${reason}`); } });
+    expect(await kick.tick()).toBe(0);
+    expect(waited).toEqual([]);
+    clock += 30 * 60_000;
+    expect(await kick.tick()).toBe(0);
+    expect(waited).toEqual([`${pane.id}:NO_CLI`]);
+  });
+
   it("types a kickoff that started no Claude turn again at the next tick, three times in a row at most (14/11 Dino/Emma, nous_msg:cbc40ebc)", async () => {
     const store = new InMemorySpaceStore();
     const room = store.createRoom({ name: "Freelance", initialPaneCount: 0 }, "trace:t", "user:owner");

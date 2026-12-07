@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
-import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts";
+import { needsYouPlace, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { registerVaultFenceHooks } from "../src/vault/fence-hooks.js";
 import { createCodePageOpen, createHeldTab, createNeedsYouBrowserPages, createNeedsYouPlaces, needsYouPageOnly, pickBrowserPage, type LiveBrowser } from "../src/needs-you-browser-page.js";
 
@@ -49,6 +49,29 @@ describe("a needs-you card raised on a CLI opens the browser holding its page", 
     expect(pickBrowserPage([bob], { roomId: CRYPTO, paneId: MAX, text })).toBeNull();
     expect(pickBrowserPage([bob], { roomId: CRYPTO, paneId: MAX, target: "url:https://play.google.com/store/apps/details?id=space", text })).toBeNull();
     expect(pickBrowserPage([{ ...bob, roomId: CRYPTO }], { roomId: CRYPTO, paneId: MAX, text })).toEqual({ roomId: CRYPTO, paneId: "pane:bob", target: "tab:b1" });
+  });
+
+  it("4/12 nous_msg:4eed6a40 (ID.me card on Bruno/Max): an agent's own answers on a card naming its tab get Go now, so the card leads with Go to the page", async () => {
+    const store = new InMemorySpaceStore();
+    const room = await store.createRoom({ name: "Bruno", initialPaneCount: 0 }, "trace:t", "user:operator");
+    const max = await store.createPane({ roomId: room.id, title: "Max", paneName: "Max", mode: "TERMINAL", terminalRuntimeId: "cli:claude" } as never);
+    const raise = createNeedsYouBrowserPages({ store });
+    const idme = { question: "ID.me shows its Updated Terms & Conditions before the ID check.", options: ["I'll accept and do the ID + selfie now", "Skip this verification"],
+      recommended: "I'll accept and do the ID + selfie now", answer: { kind: "PANE" } };
+    const card = (target: string | undefined, ask: Record<string, unknown> = idme, source: NotificationRaiseInput["source"] = "AGENT"): NotificationRaiseInput => ({
+      ownerUserId: "user:operator", roomId: room.id, paneId: max.id, source, kind: source === "AGENT" ? "NEEDS_YOU" : "NEEDS_HANDS", severity: "ATTENTION",
+      title: "Max needs you", body: "ID.me verification for Crosschq is open and signed in, waiting for you", link: { roomId: room.id, paneId: max.id, ...(target ? { target } : {}) },
+      dedupeKey: `agent:needs-you:${max.id}`, payload: { ask }, telegram: null });
+    const raised = await raise(card("tab:F8105E912C1D"));
+    expect((raised.payload.ask as { options: string[]; recommended: string }).options).toEqual(["Go now", ...idme.options]);
+    expect((raised.payload.ask as { recommended: string }).recommended).toBe(idme.recommended);
+    expect(needsYouPlace({ ...raised, link: raised.link ?? {} } as never)).toBe("PANE");
+    expect(((await raise(card("url:https://api.id.me/en/agreements/new"))).payload.ask as { options: string[] }).options[0]).toBe("Go now");
+    // No page named, a value to type, a full set of six, or Nous's own card: unchanged.
+    for (const unchanged of [card(undefined), card("activity"), card("tab:x", { ...idme, options: undefined, recommended: undefined, answerKind: "text" }),
+      card("tab:x", { ...idme, options: ["1", "2", "3", "4", "5", "6"], recommended: "1" }), card("tab:x", idme, "NOUS")]) {
+      expect((await raise(unchanged)).payload.ask).toEqual(unchanged.payload.ask);
+    }
   });
 
   it("stores the page on Nous's NEEDS_HANDS and an agent's NEEDS_YOU, only for the owner's browsers, never on a browser pane's card", async () => {

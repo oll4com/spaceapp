@@ -264,19 +264,3 @@ it("does not read DeepSeek's setup panel as its composer, on the screen or in th
   await pending;
   expect(ready).toBe(true);
 });
-
-// ADAPTER-001, Autohand 0.9.9-space.1: actual exported readInstruction in an isolated
-// PTY accepted fixture-ready at 100/42 columns; separate real startup stopped at login.
-// This is native component evidence, not a signed-in whole-CLI/provider execution proof.
-it("recognizes Autohand's native composer and rejects its later login menu", () => {
-  const wide = "───────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Plan, search, build anything\n───────────────────────────────────────────────────────────────────────────────────────────────────\nplan:off";
-  const narrow = "─────────────────────────────────────────\n❯ Plan, search, build anything\n─────────────────────────────────────────\nplan:off";
-  const ansi = "\u001b[38;2;138;138;138m───────────────────────────────────────────────────────────────────────────────────────────────────\u001b[39m\n\u001b[90m❯ Plan, search, build anything\u001b[38;2;160;160;160m                                                                     \u001b[39m\n\u001b[38;2;138;138;138m───────────────────────────────────────────────────────────────────────────────────────────────────\u001b[39m\n\u001b[90mplan:off                                                                                           \u001b[39m";
-  const login = " Sign in to continue.\n\n ▸ 1. Login\n   2. Exit\n\n ↑↓ Navigate · ↵ Select · 1-9 Shortcut · ESC Cancel";
-  for (const screen of [wide, narrow, ansi]) expect(cliComposerReady("cli:autohand", screen)).toBe(true);
-  expect(cliComposerReady("cli:autohand", "")).toBe(false);
-  expect(cliComposerReady("cli:autohand", "Plan, search, build anything")).toBe(false);
-  expect(cliComposerReady("cli:autohand", login)).toBe(false);
-  expect(cliComposerReady("cli:autohand", `${wide}\n${login}`)).toBe(false);
-  expect(cliComposerReady("cli:autohand", `${wide}\n${login}\n${narrow}`)).toBe(true);
-});
