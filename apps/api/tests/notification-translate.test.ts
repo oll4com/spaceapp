@@ -173,7 +173,7 @@ describe("needs-you cards in the operator's language", () => {
     // a gap the model could close (12/11 public-host reboot card: given 0,1,3,4,5 it renumbered them; the question read «Έγκριση», both options «Απόρριψη»).
     expect(await translate(["Approve the campaign", "Read every mail", "", "Approve", "Decline"], "el")).toEqual(["EL Approve the campaign", "EL Read every mail", "", "EL Approve", "EL Decline"]);
     expect(JSON.parse(JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body)).messages[1].content)).toEqual({ 0: "Approve the campaign", 1: "Read every mail", 2: "Approve", 3: "Decline" });
-    expect(String(fetchImpl.mock.calls[0]![0])).toBe("http://127.0.0.1:4920/pools/gemini/v1/chat/completions");
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe("http://127.0.0.1:4920/pools/adaption/v1/chat/completions");
     expect((fetchImpl.mock.calls[0]![1]!.headers as Record<string, string>)["x-request-id"]).toBeUndefined();
     await translate(["Approve and send"], "el", "notification:0123456789abcdef01234567");
     expect((fetchImpl.mock.calls.at(-1)![1]!.headers as Record<string, string>)["x-request-id"]).toBe("notification:0123456789abcdef01234567");
@@ -202,8 +202,8 @@ describe("needs-you cards in the operator's language", () => {
     expect(await translate(["Open it"], "el")).toEqual(["Άνοιξε"]);
     fetchImpl.mockImplementationOnce(reply("Sorry, here: ["));
     await expect(translate(["Open", "Close"], "el")).rejects.toThrow("not a JSON object");
-    for (const status of [503, 429, 503, 503, 429, 429, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
-    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, @cf/openai/gpt-oss-120b 503, gemma-4-31b-it 429, mercury-3 429, gpt-5.6-luna 503");
+    for (const status of [429, 503, 503, 429, 503, 503, 429, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
+    await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: deepseek-v4-flash 429, glm-4.7 503, gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, @cf/openai/gpt-oss-120b 503, gemma-4-31b-it 429, gpt-5.6-luna 503");
     // Texts translated before come from memory: a card made only of them asks nothing, a mixed one asks only its new text.
     fetchImpl.mockClear();
     expect(await translate(["Approve", "", "Decline"], "el")).toEqual(["EL Approve", "", "EL Decline"]);
@@ -216,7 +216,7 @@ describe("needs-you cards in the operator's language", () => {
     expect(await createCardTranslator({ baseUrl: null, keyFile, fetchImpl: fetchImpl as never })(["Approve"], "el")).toBeNull();
   });
 
-  it("asks the free pools first (Cloudflare, Adaption and Inception after groq, 30/11 and 5/12) and Codex last; a Codex 429 rests Codex 30 minutes for every caller (plan clipboard:nsWKwUFhUFWA slice 7)", async () => {
+  it("asks the granted pools, then the free pools (Cloudflare and Adaption after groq, 30/11 and 5/12; Inception out 7/12) and Codex last; a Codex 429 rests Codex 30 minutes for every caller (plan clipboard:nsWKwUFhUFWA slice 7)", async () => {
     const answer = (texts: Record<string, string>) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, `EL ${text}`]))) } }] }));
     const asked = (init?: RequestInit) => JSON.parse(JSON.parse(String(init?.body)).messages[1].content) as Record<string, string>;
     // The pools are spent (429), and Codex answers until it refuses with 429 too.
@@ -228,24 +228,24 @@ describe("needs-you cards in the operator's language", () => {
     const cards = createCardTranslator({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: fetchImpl as never });
     const steps = createCardTranslator({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: fetchImpl as never });
     expect(await cards(["Approve", "Decline"], "el", "notification:0123456789abcdef01234567")).toEqual(["EL Approve", "EL Decline"]);
-    expect(fetchImpl.mock.calls.map(([called]) => String(called).replace("http://127.0.0.1:4920", ""))).toEqual(["/pools/gemini/v1/chat/completions",
+    expect(fetchImpl.mock.calls.map(([called]) => String(called).replace("http://127.0.0.1:4920", ""))).toEqual(["/pools/adaption/v1/chat/completions", "/pools/zai/v1/chat/completions", "/pools/gemini/v1/chat/completions",
       "/pools/gemini/v1/chat/completions", "/pools/groq/v1/chat/completions", "/pools/cloudflare/v1/chat/completions", "/pools/adaption/v1/chat/completions",
-      "/pools/inception/v1/chat/completions", "/v1/chat/completions"]);
-    const init = fetchImpl.mock.calls[6]![1]!;
+      "/v1/chat/completions"]);
+    const init = fetchImpl.mock.calls[7]![1]!;
     expect(JSON.parse(String(init.body))).toMatchObject({ model: "gpt-5.6-luna", store: false });
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]!.body)).store).toBeUndefined();
     // Cloudflare's default 256 tokens went to gpt-oss reasoning (5/12: content null on every full card); only that route asks for more.
-    expect(JSON.parse(String(fetchImpl.mock.calls[3]![1]!.body)).max_tokens).toBe(4000);
-    expect(JSON.parse(String(fetchImpl.mock.calls[4]![1]!.body)).max_tokens).toBeUndefined();
+    expect(JSON.parse(String(fetchImpl.mock.calls[5]![1]!.body)).max_tokens).toBe(4000);
+    expect(JSON.parse(String(fetchImpl.mock.calls[6]![1]!.body)).max_tokens).toBeUndefined();
     // Groq's gpt-oss spent its 3072-token cap reasoning (6/12); only the translator's groq route asks for low reasoning.
-    expect(JSON.parse(String(fetchImpl.mock.calls[2]![1]!.body)).reasoning_effort).toBe("low");
-    expect(JSON.parse(String(fetchImpl.mock.calls[3]![1]!.body)).reasoning_effort).toBeUndefined();
+    expect(JSON.parse(String(fetchImpl.mock.calls[4]![1]!.body)).reasoning_effort).toBe("low");
+    expect(JSON.parse(String(fetchImpl.mock.calls[5]![1]!.body)).reasoning_effort).toBeUndefined();
     expect((init.headers as Record<string, string>)["x-request-id"]).toBe("notification:0123456789abcdef01234567");
     // Codex refuses one translator: the other one does not ask it either (one rest for every caller), until 30 minutes pass.
     codex = 429;
     await expect(cards(["Pause"], "el")).rejects.toThrow("gpt-5.6-luna 429");
     fetchImpl.mockClear();
-    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429, @cf/openai/gpt-oss-120b 429, gemma-4-31b-it 429, mercury-3 429.");
+    await expect(steps(["Resume"], "el")).rejects.toThrow("no route with room: deepseek-v4-flash 429, glm-4.7 429, gemini-3-flash-preview 429, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 429, @cf/openai/gpt-oss-120b 429, gemma-4-31b-it 429.");
     expect(fetchImpl.mock.calls.some(([called]) => !String(called).includes("/pools/"))).toBe(false);
     codex = 200;
     const now = Date.now();

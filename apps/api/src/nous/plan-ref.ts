@@ -23,3 +23,10 @@ export function idKindNote(id: string, cards: Array<{ id: string; title: string 
 }
 
 export const noPlanNote = (id: string, kind: string) => `No plan ${id}. ${kind}Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists.`;
+
+/** Step log 3-6/12: {plan, note} was refused "Nothing to update" 5 times; a note without a step goes on the step under way (IN_PROGRESS, else the first open one). */
+export function planNoteStep(steps: Array<{ order: number; status: string }>, notes: string): { step: number; notes: string } | undefined {
+  const open = [...steps].sort((left, right) => left.order - right.order).filter((step) => step.status !== "COMPLETED" && step.status !== "FAILED");
+  const at = open.find((step) => step.status === "IN_PROGRESS") ?? open[0];
+  return at ? { step: at.order, notes } : undefined;
+}

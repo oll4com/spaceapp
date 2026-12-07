@@ -3,12 +3,12 @@ import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel
 import { closeTicketCardsAskedAgain, manualForAutomaticHold, operatorSaidHold, predictedPaneText, releaseApproveChecked, releaseLeavesOutHold, resetAskHold } from "./decision-checks.js";
 // The top-level ask, hold and argument helpers live in tool-guards.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
 export { type AccountEvidence, accountHold, BOT_CHECK_ASK, botCheckHold, cardAsk, cardEntryStepsHold, catalogueModel, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, confirmedControlBatch, controlBatchProblem, type CopilotBriefEvent, councilRunText, DATA_ASK, DOCUMENT_ASK, documentAskMissing, effortSuffixed, FAILED_ANSWER, failedFirst, failedRepeatHold, FOCUS_REFUSED, ignoredArgsNote, isClosedPane, localUntil, missingArgsShape, namedSites, nearestIssues, nightSlotNote, noQuestionRefusal, NOUS_DUPLICATE_SEND_MS, NOUS_LOOK_MAX_BYTES, NOUS_MAIL_CODE_RULE, NOUS_MEMORY_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, operatorAsk, ORDER_ITEM, paneIdIn, parityLines, pendingNousBriefOf, phoneSliderHold, physicalAskHold, renamedArgs, renamedOptionalArg, reportSaysDone, sameDecisionAction, scopeLimitsLost, scopeWidened, securityAsk, sendWorkKeys, stepsOrTimingRefusal, TASK_SOON_MS, taskHoldsPane, timedFocusSentence, timedPromoteSentence, unprovenNowHold, vaultFillGapRefusal, vaultReadBackHold, vpnRouteHold, withoutOwnAddresses, workingSigninHold } from "./tool-guards.js";
-import { approvedReaskHold, operatorAnswerTo } from "./operator-answered-ask.js";
+import { approvedReaskHold, operatorAnswerTo, takenOverHold } from "./operator-answered-ask.js";
 import type { NousCopilotItem, NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
 import { createToolKit } from "./tool-kit.js";
 import { withDutySteps } from "./step-log-duties.js";
 import { objectiveTaken, objectiveTakenText, taskNoFieldText } from "./task-update-holds.js";
-import { idKindNote, noPlanNote, planByRef } from "./plan-ref.js";
+import { idKindNote, noPlanNote, planByRef, planNoteStep } from "./plan-ref.js";
 // The tools' dependency and outcome types live in tool-deps.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
 export type { BrowserTabsRow, NousCopilotDeps, NousCopilotItem, NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import { clipText, closeFileItems, LESSONS_FORMS, NOUS_PUBLIC_HIDDEN, NOUS_TEXT_LIMITS, nousToolLabel, openRequestCloseItem, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
@@ -112,7 +112,7 @@ export function createNousTools(deps: NousToolDeps) {
     memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, lessonHold, principleHold, scopeHold, releaseYes,
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
-    forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailLimited, mailFailed, capNote,
+    forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
     findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
     routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
@@ -1536,7 +1536,7 @@ export function createNousTools(deps: NousToolDeps) {
         `None of ${named.join(", ")} is open: the operator answered or it was withdrawn. Read the answer (space_nous_decisions) and carry the plan on; `
         + "if something new needs them, ask it with space_ask_operator and name that decision's id in the wait. Nothing changed.");
       const before = await planOf(ctx.owner, args.plan);
-      if (before) args.plan = before.id;
+      if (before) { args.plan = before.id; if (args.note && !args.step) args.step = planNoteStep(before.steps ?? [], args.note); }
       let parked: PlanParked | null | undefined = args.park === null ? null : args.park ? planParkedSchema.parse(args.park) : undefined;
       if (args.condition) {
         const base = parked ?? (before && planIsParked(before) ? before.parked : null);
@@ -2342,7 +2342,7 @@ export function createNousTools(deps: NousToolDeps) {
         if (answered) return hold(`${answered.id} was answered`, `The operator answered ${answered.id} ("${clipText(answered.title, 80)}") at ${(answered.answeredAt ?? answered.createdAt).slice(11, 16)} UTC: `
           + `${answered.answer ? `"${clipText(answered.answer, 200)}"` : answered.status}. Act on that answer; do not ask it again. If their answer raised a new question, `
           + `ask it with "replaces": "${answered.id}". Nothing asked.`);
-        const reask = approvedReaskHold({ title: args.title, body: args.body, action }, listed, Date.now());
+        const reask = approvedReaskHold({ title: args.title, body: args.body, action }, listed, Date.now()) ?? takenOverHold(args, listed, Date.now());
         if (reask) return hold(reask.display, reask.text);
         // The latest written answer on the subject that names one option is the ledger.
         const optionHead = (option: string) => foldText(option.replace(/\s*\(.*$/s, "")).trim();
@@ -3050,21 +3050,21 @@ export function createNousTools(deps: NousToolDeps) {
     async space_mail_read(args, ctx) {
       if (!deps.mail) return fail("Mail reading is unavailable");
       // Daily upgrade 2026-10-27: 42 reads in 7 days failed on Gmail's per-user rate limit (info@example.invalid), often the same thread again.
-      const account = `${ctx.owner}|${args.account.toLowerCase()}`;
+      const mailAccount = await mailAccountFor(ctx.owner, args.account), account = `${ctx.owner}|${mailAccount.toLowerCase()}`;
       const cached = mailReads.get(`${account}|${args.threadId}`);
       let thread = cached && Date.now() - cached.at < MAIL_READ_CACHE_MS ? cached.thread : null;
       let movedNote = "";
-      let readAccount = args.account;
+      let readAccount = mailAccount;
       const until = mailRetryAt.get(account) ?? 0;
-      if (until > Date.now() && (!thread || args.attachment)) return mailLimited(args.account, until);
+      if (until > Date.now() && (!thread || args.attachment)) return mailLimited(mailAccount, until);
       if (!thread) {
         try {
-          thread = await deps.mail.read(ctx.owner, args.account, args.threadId);
+          thread = await deps.mail.read(ctx.owner, mailAccount, args.threadId);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           // 31/10 REVIEW: a thread id of another connected account, or an alias the owner forwards, is read where it is.
-          const moved = await mailElsewhere(ctx.owner, args.account, args.threadId, message);
-          if (!moved) return mailFailed(ctx.owner, args.account, message);
+          const moved = await mailElsewhere(ctx.owner, mailAccount, args.threadId, message);
+          if (!moved) return mailFailed(ctx.owner, mailAccount, message);
           ({ thread, note: movedNote, account: readAccount } = moved);
         }
         // A thread read in another account is not cached under this one (its attachments are read there).
@@ -3441,7 +3441,7 @@ export function createNousTools(deps: NousToolDeps) {
         const found = await findPane(room, args.pane);
         if (!found.pane) return fail(`Could not find ${args.pane}`, found.problem!);
         pane = { paneId: found.pane.id, paneLabel: paneLabel(found.pane) };
-        const finished = reason ? null : await paneWaits.finished(ctx.owner, found.pane);
+        const finished = reason ? null : await paneWaits.finished(ctx.owner, found.pane, args.at !== undefined || args.inMinutes !== undefined ? ctx.turnId : undefined);
         if (finished) return hold("Read it now", finished);
       }
       // 29/11 (22 of 33 "Give exactly one trigger" in 7 days, 13 of 19 retries kept the time): a time with room and pane means "look at that pane then".
@@ -3449,7 +3449,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (about) { pane = null; if (followup.note) followup.note = `${followup.note} (about ${about.paneLabel}, ${about.paneId})`; }
       // 30/11 REVIEW: a short time wait to read a pane its note names reads a finished one now and wakes on a working one's turn end.
       const near = followup.op === "add" && !about && !reason && !followup.ticket && !pane && followup.note ? await paneWaits.forNote(ctx.owner, followup.note,
-        followup.at !== undefined ? Date.parse(followup.at) - Date.now() : (followup.inMinutes ?? 0) * 60_000) : null;
+        followup.at !== undefined ? Date.parse(followup.at) - Date.now() : (followup.inMinutes ?? 0) * 60_000, ctx.turnId) : null;
       if (near && "readNow" in near) return hold("Read it now", near.readNow);
       if (near) { pane = near.pane; delete followup.at; delete followup.inMinutes; }
       // Queue items 846 + 915: only a time trigger is weighed; a ticket or a pane is a real event to wait for.

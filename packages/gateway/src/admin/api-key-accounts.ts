@@ -15,7 +15,7 @@ interface ApiKeyProviderEntry {
   label: string;
   keyPattern: RegExp;
   planType: string;
-  check: (apiKey: string, fetchImpl: typeof fetch) => Promise<{ ok: boolean; status: number }>;
+  check: (apiKey: string, fetchImpl: typeof fetch) => Promise<{ ok: boolean; status: number; detail?: string }>;
   keyFrom?: (pasted: string) => string | null;
 }
 
@@ -90,7 +90,7 @@ export function registerApiKeyAccountRoutes(app: FastifyInstance, options: {
     const check = await entry.check(apiKey, options.fetchImpl ?? fetch);
     if (!check.ok) {
       return reply.code(check.status === 0 || check.status >= 500 ? 502 : 422)
-        .send({ error: { code: "api_key_rejected", message: check.status === 0 ? `${entry.label} could not be reached.` : `${entry.label} rejected the key (HTTP ${check.status}).` } });
+        .send({ error: { code: "api_key_rejected", message: check.status === 0 ? `${entry.label} could not be reached.` : `${entry.label} rejected the key (HTTP ${check.status}${check.detail ? `: ${check.detail}` : ""}).` } });
     }
     const externalAccountId = `key:${createHash("sha256").update(apiKey).digest("hex").slice(0, 32)}`;
     const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 80) : `${entry.label} API key …${apiKey.slice(-4)}`;
@@ -125,7 +125,7 @@ export function apiKeyAccountActions(options: { entry: KeyPoolProvider | ApiKeyP
       const check = await entry.check(credentials.accessToken, options.fetchImpl ?? fetch);
       if (check.ok) await options.pool.markSuccess(account.id);
       return { ok: check.ok, model: null, status: check.status || 502, latencyMs: now() - startedAt,
-        error: check.ok ? null : `${entry.label} answered HTTP ${check.status}` };
+        error: check.ok ? null : `${entry.label} answered HTTP ${check.status}${check.detail ? `: ${check.detail}` : ""}` };
     },
     async refreshUsage() { /* API keys have no usage windows. */ }
   };

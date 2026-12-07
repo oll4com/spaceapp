@@ -171,7 +171,7 @@ describe("mail copilot run loop", () => {
       const real = gmail.fetchImpl.getMockImplementation()!;
       gmail.fetchImpl.mockImplementation(async (input, init) => String(input).includes("/labels/INBOX") ? Response.json({ id: "INBOX", threadsTotal: 5 }) : real(input, init));
       const finished = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
-      expect(finished).toMatchObject({ done: true, reason: "QUEUE_EMPTY", needsAction: ["me@gmail.com: Gmail counts 5 INBOX threads, the scan listed 1"] });
+      expect(finished).toMatchObject({ done: true, reason: "QUEUE_EMPTY", needsAction: ["me@gmail.com: Gmail counts 5 INBOX threads, the scan listed 1", "1 INBOX threads no open item, review or decision for you accounts for (1 labeled)"] });
       expect(finished.report).toContain("NOT CHECKED: me@gmail.com: Gmail counts 5 INBOX threads, the scan listed 1");
       // The agent bridge's account list carries Gmail's own count too.
       expect((await app.inject({ method: "GET", url: `${cli}/accounts`, headers: agent })).json().inbox).toEqual([{ account: "me@gmail.com", threads: 5, error: null }]);
@@ -258,8 +258,9 @@ describe("mail copilot run loop", () => {
       }
       const finished = await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } });
       expect(finished.json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY", run: { status: "STOPPED", counters: { taken: 3, replied: 1 } }, inbox: [{ account: "me@gmail.com", threads: 3, listed: 3 }] });
-      expect(finished.json().needsAction).toBeUndefined();
-      expect(finished.json().report).toMatch(/^INBOX now \(Gmail\): me@gmail\.com 3 \(3 in all\); kept in the inbox by an earlier decision: (1 [a-z ]+(, )?){3}\.$/);
+      // engproj:Zpf7yDain9Ld: a replied and a labeled thread still in the INBOX are nobody's: no clean done.
+      expect(finished.json().needsAction).toEqual(["2 INBOX threads no open item, review or decision for you accounts for (1 labeled, 1 replied)"]);
+      expect(finished.json().report).toMatch(/^INBOX now \(Gmail\): me@gmail\.com 3 \(3 in all\); kept in the inbox by an earlier decision: (1 [a-z ]+(, )?){3}; NOT HANDLED: 2 INBOX threads/);
       // nous_msg:66a235d1: a done report whose count differs from Gmail's INBOX reaches Nous as WRONG_REPORT with both numbers.
       const wrong = await app.inject({ method: "POST", url: "/api/cli/progress", headers: agent, payload: { status: "done", summary: "Inbox: 0 archived, 0 left for you" } });
       expect(wrong.json()).toMatchObject({ status: "DONE", summary: "WRONG_REPORT: Mail Copilot said 0 left for you; Gmail INBOX holds 3 (me@gmail.com 3)" });

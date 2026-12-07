@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_FREE_ROUTE_MODELS, NOUS_PROVIDER_GATEWAY, nousFreeRouteProvider, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, type GatewayApiBudgetPace, type GatewayProviderOrder,
+import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_FREE_POOLS, NOUS_PROVIDER_GATEWAY, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, type GatewayApiBudgetPace, type GatewayProviderOrder, type NousFreePool, type NousRoute,
   type GatewayProviderRoute, type NousProvider, type NousProviderModel, type NousProviderOption } from "@space/contracts";
 import type { SpaceRoute } from "./space-provider.js";
 import { CODEX_LB_BASE_URL, codexAuthHeaders } from "../asteroids-arena/providers.js";
@@ -23,7 +23,7 @@ export interface NousProviderCatalogOptions {
   /** Space Gateway's provider order (settings `providerOrder`) for the Space provider; default the operator's first order. */
   providerOrder?: () => Promise<GatewayProviderOrder>;
   /** A Space route's cool-down after a refusal (space-provider.ts), shown as its reason. */
-  cooling?: (route: GatewayProviderRoute) => { until: string; reason: string } | null;
+  cooling?: (route: NousRoute) => { until: string; reason: string } | null;
   fetchImpl?: typeof fetch;
   authHeaders?: () => Promise<Record<string, string>>;
   readFileImpl?: (path: string) => Promise<string>;
@@ -271,20 +271,18 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
       const resetAt = cool?.until ?? (route === "CLAUDE_OPENCODE" ? null : poolReset(view.accounts, NOUS_PROVIDER_GATEWAY[own]));
       return { ...base, ...option, name: meta.name, quota, reason: option.available && cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : option.reason, resetAt: option.available && !cool ? null : resetAt };
     })).then((own) => {
-      // The free and granted pools (nous_msg:d9b67550), each with its one tool-taking model, in the Gateway's order after the routes above.
-      const free = order.flatMap(({ route, enabled }): SpaceRoute[] => {
-        const model = NOUS_FREE_ROUTE_MODELS[route];
-        if (!model || options.publicCredentialHost) return [];
-        const meta = NOUS_SPACE_ROUTES[route];
-        const serving = accounts.accounts.some((account) => account.provider === nousFreeRouteProvider(route) && (account.status === "ACTIVE" || account.status === "RATE_LIMITED"));
-        const cool = options.cooling?.(route);
-        return [{ route, name: meta.name, runtime: "OpenCode (free pool)", prefix: meta.prefix, provider: "opencode", enabled, free: true,
-          available: serving && accounts.accountsAvailable, models: serving ? [{ id: model, label: model, efforts: OPENCODE_EFFORTS }] : [],
-          reason: !accounts.accountsAvailable ? "The active provider accounts could not be checked." : !serving ? "No active account of this pool in Space Gateway."
-            : cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : null, resetAt: cool?.until ?? null }];
-      });
-      const at = (route: GatewayProviderRoute) => order.findIndex((entry) => entry.route === route);
-      return [...own, ...free].sort((left, right) => at(left.route) - at(right.route));
+      // The granted and free pools (operator 7/12), in NOUS_FREE_POOLS' order, just ahead of the Claude API key (or last without it).
+      // Only pools with an active account are listed: the others would only crowd Settings.
+      const free = (options.publicCredentialHost || !accounts.accountsAvailable ? [] : Object.keys(NOUS_FREE_POOLS) as NousFreePool[])
+        .filter((pool) => accounts.accounts.some((account) => account.provider === pool && (account.status === "ACTIVE" || account.status === "RATE_LIMITED")))
+        .map((pool): SpaceRoute => {
+          const { prefix, name, model } = NOUS_FREE_POOLS[pool];
+          const cool = options.cooling?.(pool);
+          return { route: pool, name, runtime: "OpenCode (free pool)", prefix, provider: "opencode", enabled: true, free: true, available: true,
+            models: [{ id: model, label: model, efforts: OPENCODE_EFFORTS }], reason: cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : null, resetAt: cool?.until ?? null };
+        });
+      const apiKey = own.findIndex((route) => route.route === "CLAUDE_OPENCODE");
+      return apiKey < 0 ? [...own, ...free] : [...own.slice(0, apiKey), ...free, ...own.slice(apiKey)];
     });
   }
 

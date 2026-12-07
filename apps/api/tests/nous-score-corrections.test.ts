@@ -103,6 +103,9 @@ describe("score: the three stored rows the 22/11 read found were no correction",
   it("22/11 second read: db5f61ca repeats 89efda83's reset while that work ran; 89efda83 still counts", () => {
     expect(corrections([["nous_msg:89efda83a97d49e6a3ff0282"], ["nous_msg:db5f61cafe3847b1ad5f59f6"]])).toBe(1);
   });
+  it("7/12: dcae3678 asks about the Civo mail the operator ordered and approved", () => {
+    expect(corrections([["nous_msg:dcae367836ab4d32897b4da2"]])).toBe(0);
+  });
 });
 
 // Slice 15: 13/11 14:22 the operator's «δεν δουλεύει ούτε απο εκεί!!!» reached Nous twice in the same second; each got its own correction outcome.

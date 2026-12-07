@@ -1067,11 +1067,13 @@ const GATEWAY_POOL_LABELS: Partial<Record<GatewayProvider, string>> = GATEWAY_FR
  * from the accounts Space Gateway serves. Its Pause/Resume is the switch: a paused or deactivated account stays out, a resumed one comes back by itself.
  * With the free-token ledger (nous_msg:d9b67550) each row says what was granted, what is spent and what is left, the same line Nous reads.
  */
-export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status">>, sampledAt: string, ledger: GatewayFreeLedger | null = null): ApiProviderAccount[] {
+export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>, sampledAt: string, ledger: GatewayFreeLedger | null = null): ApiProviderAccount[] {
   const states = new Map<GatewayProvider, Array<GatewayAccount["status"]>>();
-  for (const { provider, status } of accounts) {
+  const reasons = new Map<GatewayProvider, string>();
+  for (const { provider, status, statusReason } of accounts) {
     // OpenRouter's own row is its paid key's balance (the OpenRouter card); its free models are the ledger's row.
     if (GATEWAY_POOL_LABELS[provider] && provider !== "OPENROUTER" && status !== "PAUSED" && status !== "DEACTIVATED") states.set(provider, [...states.get(provider) ?? [], status]);
+    if (statusReason && status !== "ACTIVE" && !reasons.has(provider)) reasons.set(provider, statusReason.slice(0, 200));
   }
   return [...states].map(([provider, of]) => {
     const serving = of.some((status) => status === "ACTIVE" || status === "RATE_LIMITED");
@@ -1082,7 +1084,9 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
       usage: row.spent.tokens ? `${row.spent.tokens} tokens` : null,
       limit: row.granted?.amount != null ? (usd ? `$${row.granted.amount.toFixed(2)}` : `${row.granted.amount} tokens`) : null,
       remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models.slice(0, 30) } : {}) } : { balance: null, currency: null };
-    const state = serving ? "" : spent ? " · out of credits" : " · its key needs replacing in Space Gateway";
+    // The provider's own words beside ours (7/12: Inception said "Free tier limit reached" while the 100M grant ledger showed 89M left).
+    const said = reasons.get(provider) ? ` (provider said: ${reasons.get(provider)})` : "";
+    const state = serving ? "" : spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`;
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
       status: serving ? (row?.left === 0 ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
       detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500), sampledAt };
@@ -1112,7 +1116,7 @@ export function createApiProviderAccountProvider(
       configured: () => Promise<boolean>;
     };
     /** Space Gateway's accounts; its key pools join the list (gatewayPoolProviderAccounts). */
-    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status">>>;
+    gatewayAccounts?: () => Promise<Array<Pick<GatewayAccount, "provider" | "status"> & { statusReason?: string | null }>>;
     /** The free-token ledger the pool rows show (granted, spent, left). */
     freeLedger?: () => Promise<GatewayFreeLedger>;
   } = {}

@@ -588,6 +588,8 @@ export function createToolKit(deps: NousToolDeps) {
   const attachmentNames = new Map<string, string>();
   /** R17-6: a failed mail read says its cause (redacted), the connected accounts when the account or thread was wrong, and the next step. */
   const failedAttachments = new Map<string, number>();
+  /** 5-7/12 step log: 3 space_mail_read calls gave only the thread id; the first connected account is read and mailElsewhere looks in the others. */
+  const mailAccountFor = async (owner: string, account: string | undefined) => account ?? (await deps.mail?.accounts?.(owner).catch(() => null))?.[0] ?? "";
   /** A thread another connected account holds, or an address the owner forwards into one, is read there; null when no connected account has it. */
   async function mailElsewhere(owner: string, account: string, threadId: string, message: string): Promise<{ thread: MailThread; account: string; note: string } | null> {
     const code = nousMailFailure(message).code;
@@ -1322,7 +1324,7 @@ export function createToolKit(deps: NousToolDeps) {
     memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, lessonHold, principleHold, scopeHold, releaseYes,
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, duplicateSend, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
-    forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailLimited, mailFailed, capNote,
+    forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
     findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
     routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,

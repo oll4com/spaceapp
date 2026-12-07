@@ -24,7 +24,7 @@
     <h1>Privacy Policy</h1>
     <p class="meta">SpaceApp at <span data-instance-host>this instance</span> · Last updated December 7, 2026</p>
 
-    <p>SpaceApp is a private, self-hosted workspace for AI agents. This instance runs at <code data-instance-host>this server</code> and is operated by its owner. Only people with an account created by the owner can sign in. This policy explains what this instance does with information from your Google account and from the Facebook, Instagram and Threads accounts you connect in Nous Cloud.</p>
+    <p>SpaceApp is a private, self-hosted workspace for AI agents. This instance runs at <code data-instance-host>this server</code> and is operated by its owner. Only people with an account created by the owner can sign in. This policy explains what this instance does with information from your Google account and from the social accounts you connect in Nous Cloud.</p>
 
     <h2>Information we access</h2>
     <ul>
@@ -84,20 +84,54 @@
     <li><strong>Where the data goes:</strong> what Nous reads for you appears in the conversation where you asked, inside your own workspace, and is sent to the AI model you chose for that conversation only to answer that request.</li>
     </ul>
     
+    <h2 id="tiktok-connection">TikTok connection (Nous Cloud)</h2>
+    <p>In the Nous Cloud app you can connect your own TikTok account under Connections. Nothing is connected unless you tap Connect and approve it at TikTok.</p>
+    <ul>
+    <li><strong>What we ask TikTok for:</strong> <code>user.info.basic</code> and <code>video.list</code>. These are read permissions only.</li>
+    <li><strong>What is read, and only when you ask Nous:</strong> your display name, account ID and profile picture, and your newest videos (title, time, share link and their view, like and comment counts).</li>
+    <li><strong>What is posted:</strong> nothing. Nous Cloud does not upload videos, comment or send messages on TikTok.</li>
+    <li><strong>Tokens and data:</strong> handled the same way as for Facebook, Instagram and Threads above: the sign-in passes through SpaceApp's Nous Cloud relay, which keeps and logs no token; tokens are kept only on this server, encrypted with AES-256-GCM, and never shared, sold or used for advertising or to train AI models.</li>
+    </ul>
+    
+    <h2 id="linkedin-connection">LinkedIn connection (Nous Cloud)</h2>
+    <p>In the Nous Cloud app you can connect your own LinkedIn account under Connections. Nothing is connected unless you tap Connect and approve it at LinkedIn.</p>
+    <ul>
+    <li><strong>What we ask LinkedIn for:</strong> <code>openid</code> and <code>profile</code>, to know which account is connected, and <code>w_member_social</code>, to publish posts as you.</li>
+    <li><strong>What is read:</strong> your name, profile picture and LinkedIn member ID. Nous Cloud does not read your posts, connections or messages; LinkedIn does not give that access to apps like ours.</li>
+    <li><strong>What is posted:</strong> text posts as you, only through Marketing Copilot, as described in <a href="#x-posting">Posting on X, LinkedIn and Reddit</a>.</li>
+    <li><strong>Tokens and data:</strong> handled the same way as for Facebook, Instagram and Threads above.</li>
+    </ul>
+    
+    <h2 id="x-posting">X connection and posting on X, LinkedIn and Reddit</h2>
+    <p>In the Nous Cloud app you can connect your own X account under Connections. We ask X for <code>users.read</code> and <code>tweet.read</code>, to read your username, profile text and public counts and your newest posts with their public metrics when you ask Nous, <code>tweet.write</code>, to publish posts as you, and <code>offline.access</code>, so the connection keeps working without signing in again.</p>
+    <ul>
+    <li><strong>Who posts:</strong> only Marketing Copilot, and only to accounts you connected yourself: X, LinkedIn and Reddit. Nous cannot post anywhere else.</li>
+    <li><strong>What is posted:</strong> new text posts without images or video. Nothing is liked, followed, voted on or sent as a direct message.</li>
+    <li><strong>Your control:</strong> each post follows the autonomy level you set in Marketing Copilot. At Assist, every post waits for your approval; at other levels it follows the rules you approved. Each channel has a posting limit, and you can pause Marketing Copilot at any time.</li>
+    <li><strong>What is kept:</strong> the post's text, time and link stay in your Marketing Copilot history on this server.</li>
+    <li><strong>To stop posting:</strong> pause Marketing Copilot, or tap Disconnect in Connections; this deletes the stored tokens at once. You can also remove the app at X (Settings › Security and account access › Apps and sessions) or LinkedIn (Settings › Data privacy › Permitted services).</li>
+    </ul>
+
     <h2 id="data-deletion">Data deletion instructions</h2>
-    <p>To delete the data Nous Cloud holds from Facebook, Instagram or Threads:</p>
+    <p>To delete the data Nous Cloud holds from any account you connected (Facebook, Instagram, Threads, TikTok, LinkedIn, X, Reddit, YouTube, Bluesky or Mastodon):</p>
     <ol>
-    <li>In the Nous Cloud app open Connections and tap Disconnect on the account. This deletes its stored tokens and account details from this server at once, and Nous can no longer read it.</li>
-    <li>Remove the app at Meta as well: on Facebook, Settings &amp; privacy › Settings › Business integrations (or <a href="https://www.facebook.com/settings?tab=business_tools" rel="noopener noreferrer">facebook.com/settings?tab=business_tools</a>); on Instagram, Settings › Website permissions › Apps and websites; on Threads, Settings › Account › Website permissions.</li>
-    <li>Delete the conversations in which you asked Nous to read your accounts, if you want the posts it read removed too.</li>
-    <li>Or ask <span data-contact>the owner of this SpaceApp instance</span> to delete your Facebook, Instagram and Threads connections and their tokens.</li>
+    <li>In the Nous Cloud app open Connections and tap Disconnect on the account. This deletes its stored tokens and account details from this server at once, and Nous can no longer read it or post with it.</li>
+    <li>Remove the app at the network as well: on Facebook, Settings &amp; privacy › Settings › Business integrations (or <a href="https://www.facebook.com/settings?tab=business_tools" rel="noopener noreferrer">facebook.com/settings?tab=business_tools</a>); on Instagram, Settings › Website permissions › Apps and websites; on Threads, Settings › Account › Website permissions; on TikTok, Settings and privacy › Security and permissions › Apps and services permissions; on LinkedIn, Settings › Data privacy › Permitted services; on X, Settings › Security and account access › Apps and sessions; on Reddit, <a href="https://www.reddit.com/prefs/apps" rel="noopener noreferrer">reddit.com/prefs/apps</a>; for YouTube, <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">myaccount.google.com/permissions</a>; on Bluesky, delete the app password under Settings › Privacy and security › App passwords; on Mastodon, your server's Preferences › Account › Authorized apps.</li>
+    <li>Delete the conversations in which you asked Nous to read your accounts, and the posts in your Marketing Copilot history, if you want them removed too. Posts already published stay on the network until you delete them there.</li>
+    <li>Or ask <span data-contact>the owner of this SpaceApp instance</span> to delete your connections and their tokens.</li>
     </ol>
     
     <div lang="el">
     <h3>Ελληνικά: Συνδέσεις Facebook, Instagram και Threads</h3>
     <p>Στην εφαρμογή Nous Cloud μπορείτε να συνδέσετε τον δικό σας λογαριασμό Facebook (μαζί με τους επαγγελματικούς λογαριασμούς Instagram των Σελίδων σας) και τον λογαριασμό σας στο Threads. Ζητάμε μόνο δικαιώματα ανάγνωσης: <code>public_profile</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>instagram_basic</code> και <code>threads_basic</code>. Το Nous διαβάζει, μόνο όταν του το ζητήσετε, το όνομά σας, τις Σελίδες σας και τους ακόλουθούς τους, τον συνδεδεμένο λογαριασμό Instagram και τις πιο πρόσφατες αναρτήσεις σας. Δεν δημοσιεύει, δεν σχολιάζει και δεν στέλνει μηνύματα σε Facebook, Instagram ή Threads. Τα tokens φυλάσσονται μόνο σε αυτόν τον διακομιστή, κρυπτογραφημένα με AES-256-GCM, και δεν μοιράζονται με κανέναν.</p>
+    <h3>Ελληνικά: Σύνδεση TikTok</h3>
+    <p>Στην εφαρμογή Nous Cloud μπορείτε να συνδέσετε τον δικό σας λογαριασμό TikTok. Ζητάμε μόνο δικαιώματα ανάγνωσης: <code>user.info.basic</code> και <code>video.list</code>. Το Nous διαβάζει, μόνο όταν του το ζητήσετε, το όνομα και τη φωτογραφία προφίλ σας και τα πιο πρόσφατα βίντεό σας με τις προβολές, τα likes και τα σχόλιά τους. Δεν ανεβάζει βίντεο, δεν σχολιάζει και δεν στέλνει μηνύματα στο TikTok. Τα tokens φυλάσσονται μόνο σε αυτόν τον διακομιστή, κρυπτογραφημένα με AES-256-GCM, και δεν μοιράζονται με κανέναν.</p>
+    <h3>Ελληνικά: Σύνδεση LinkedIn</h3>
+    <p>Ζητάμε <code>openid</code> και <code>profile</code>, για να ξέρουμε ποιος λογαριασμός συνδέθηκε, και <code>w_member_social</code>, για να δημοσιεύονται αναρτήσεις στο όνομά σας. Διαβάζουμε μόνο το όνομα, τη φωτογραφία προφίλ και το αναγνωριστικό μέλους σας· όχι αναρτήσεις, επαφές ή μηνύματα. Οι αναρτήσεις γίνονται μόνο μέσω του Marketing Copilot, όπως περιγράφεται παρακάτω.</p>
+    <h3>Ελληνικά: Σύνδεση X και αναρτήσεις σε X, LinkedIn και Reddit</h3>
+    <p>Για το X ζητάμε <code>users.read</code> και <code>tweet.read</code> (όνομα χρήστη, προφίλ, δημόσιοι αριθμοί και οι πιο πρόσφατες αναρτήσεις σας, όταν το ζητήσετε), <code>tweet.write</code> (αναρτήσεις στο όνομά σας) και <code>offline.access</code> (η σύνδεση να μένει ενεργή). Αναρτήσεις κάνει μόνο το Marketing Copilot, μόνο στους λογαριασμούς X, LinkedIn και Reddit που συνδέσατε εσείς, και μόνο νέες αναρτήσεις κειμένου χωρίς εικόνες ή βίντεο· ποτέ likes, ακολουθήσεις, ψήφους ή προσωπικά μηνύματα. Κάθε ανάρτηση ακολουθεί το επίπεδο αυτονομίας που ορίζετε: στο Assist κάθε ανάρτηση περιμένει την έγκρισή σας. Κάθε κανάλι έχει όριο αναρτήσεων και μπορείτε να σταματήσετε το Marketing Copilot όποτε θέλετε. Για να σταματήσουν οι αναρτήσεις, πατήστε Disconnect στο Connections: τα tokens διαγράφονται αμέσως.</p>
     <h3 id="data-deletion-el">Ελληνικά: Οδηγίες διαγραφής δεδομένων</h3>
-    <p>Στο Nous Cloud ανοίξτε Connections και πατήστε Disconnect: τα αποθηκευμένα tokens και τα στοιχεία του λογαριασμού διαγράφονται αμέσως. Αφαιρέστε επίσης την εφαρμογή από τις ρυθμίσεις του Facebook (Business integrations), του Instagram και του Threads. Διαγράψτε τις συνομιλίες όπου ζητήσατε από το Nous να διαβάσει τους λογαριασμούς σας. Ή ζητήστε από τον ιδιοκτήτη αυτού του SpaceApp να διαγράψει τις συνδέσεις και τα tokens τους.</p>
+    <p>Για οποιονδήποτε λογαριασμό συνδέσατε (Facebook, Instagram, Threads, TikTok, LinkedIn, X, Reddit, YouTube, Bluesky ή Mastodon): στο Nous Cloud ανοίξτε Connections και πατήστε Disconnect· τα αποθηκευμένα tokens και τα στοιχεία του λογαριασμού διαγράφονται αμέσως. Αφαιρέστε επίσης την εφαρμογή από τις ρυθμίσεις του κάθε δικτύου (όπως στη λίστα παραπάνω). Διαγράψτε τις συνομιλίες όπου ζητήσατε από το Nous να διαβάσει τους λογαριασμούς σας και τις αναρτήσεις στο ιστορικό του Marketing Copilot· όσες έχουν ήδη δημοσιευτεί μένουν στο δίκτυο μέχρι να τις διαγράψετε εκεί. Ή ζητήστε από τον ιδιοκτήτη αυτού του SpaceApp να διαγράψει τις συνδέσεις και τα tokens τους.</p>
     </div>
 
     <h2>Contact</h2>

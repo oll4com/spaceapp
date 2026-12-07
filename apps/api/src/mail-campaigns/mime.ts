@@ -22,6 +22,8 @@ export interface CampaignMessage {
   openPixel?: string;
   /** This recipient's mail on the sender domain's relay ("view in browser"): a line above the content, outside what the operator approved, never wrapped. */
   webVersionUrl?: string | null;
+  /** The campaign IP route (mroute:…) public-host Exim relays this mail through; outside the fingerprint and Space's DKIM header list. */
+  egressRouteId?: string;
 }
 
 const OPT_OUT: Record<"el" | "en", { line: string; link: string; reply: string; test: string; web: string }> = {
@@ -82,6 +84,7 @@ export function buildCampaignMime(message: CampaignMessage): { raw: Buffer; mess
     `List-Unsubscribe: ${unsubscribe}`, ...(message.unsubscribeUrl ? ["List-Unsubscribe-Post: List-Unsubscribe=One-Click"] : []),
     `List-Id: <${idTail(message.listId)}.${message.senderDomain}>`,
     `Feedback-ID: ${idTail(message.campaignId)}:${idTail(message.listId)}:${message.senderDomain.split(".")[0]}:${idTail(message.senderId)}`,
+    ...(message.egressRouteId ? [`X-Space-Egress: ${idTail(message.egressRouteId)}`] : []),
     "MIME-Version: 1.0"
   ];
   const alternative = [

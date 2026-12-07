@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { consumerMailDomain, mailAddressDomain, mailSenderCapsSchema, mailAttachmentInfo, mailTemplateContentSchema, mailTemplateFingerprintInput, mailTemplateVariablesUsed, renderMailTemplate,
-  type MailCampaignEvent, type MailCampaignEventType, type MailDeliveryReport, type MailListCreate, type MailMadeBy, type MailSenderCreate, type MailSenderUpdate, type MailSuppressionInput,
+  type MailCampaignEvent, type MailCampaignEventType, type MailDeliveryReport, type MailListCreate, type MailMadeBy, type MailSenderCreate, type MailSenderUpdate, type MailSuppressionInput, type MailEgressRouteCreate, type MailEgressRouteUpdate,
   type MailTemplateContent, type MailTemplateCreate } from "@space/contracts";
 import type { MailCampaignsRepository, MailListPatch } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -539,6 +539,29 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       if (!sender) throw new SpaceNotFoundError(`Sender ${id} was not found.`);
       await event(owner, "SENDER", `Bulk ${bulk ? "allowed" : "turned off"} for ${sender.address} by ${by}.`, { senderId: id, bulk, by });
       return sender;
+    },
+
+    // ---- campaign IP routes (plan clipboard:1XhFY2UzckV2 step 4) -----------------------------------------
+    egressRoutes: (owner: string) => repository.listEgressRoutes(owner),
+    /** A new route is ACTIVE at once: from then on every SMTP sender's campaign mail rotates over the active routes. */
+    async createEgressRoute(owner: string, input: MailEgressRouteCreate, by: string) {
+      if ((await repository.listEgressRoutes(owner)).some((row) => row.ip === input.ip)) throw new SpaceConflictError(`A campaign route for ${input.ip} exists.`);
+      const route = await repository.createEgressRoute({ ownerUserId: owner, label: input.label, ip: input.ip, heloName: input.heloName, status: "ACTIVE",
+        warmup: { stage: input.stage, since: now() }, caps: { perDay: input.perDay }, pauseReason: null });
+      await event(owner, "ROUTE", `Campaign route ${route.label} (${route.ip}, ${route.heloName}) added by ${by} at warm-up stage ${route.warmup.stage}.`, { routeId: route.id, by });
+      return route;
+    },
+    /** Rename, re-cap, set the warm-up stage (its two clean days start again), pause, resume (its bad-signal window starts again) or retire. */
+    async updateEgressRoute(owner: string, id: string, patch: MailEgressRouteUpdate, by: string) {
+      const route = (await repository.listEgressRoutes(owner)).find((row) => row.id === id);
+      if (!route) throw new SpaceNotFoundError(`Campaign route ${id} was not found.`);
+      const resumed = patch.status === "ACTIVE" && route.status !== "ACTIVE";
+      const updated = await repository.updateEgressRoute(owner, id, { label: patch.label, status: patch.status, caps: patch.perDay === undefined ? undefined : { perDay: patch.perDay },
+        ...(patch.status && patch.status !== "PAUSED" ? { pauseReason: null } : patch.status === "PAUSED" ? { pauseReason: `paused by ${by}` } : {}),
+        ...(patch.stage !== undefined || resumed ? { warmup: { stage: patch.stage ?? route.warmup.stage, since: now() } } : {}) });
+      if (resumed) await options.campaigns?.notify?.resolve(owner, `mail-copilot:route-paused:${id}`);
+      await event(owner, "ROUTE", `Campaign route ${route.label} (${route.ip}) changed by ${by}: ${JSON.stringify(patch)}.`, { routeId: id, by, ...patch });
+      return updated!;
     }
   };
   return api;

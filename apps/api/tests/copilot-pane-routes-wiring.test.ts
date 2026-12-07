@@ -8,6 +8,7 @@ const { captured, rec } = vi.hoisted(() => {
 });
 vi.mock("../src/notifications/browser-handoff.js", async (orig) => ({ ...await orig<object>(), startBrowserHandoffNotifications: rec("handoffNotices", () => { captured.order.push("handoffNoticesStop"); }) }));
 vi.mock("../src/alarms.js", async (orig) => ({ ...await orig<object>(), registerAlarms: rec("alarms") }));
+vi.mock("../src/social-connections.js", async (orig) => ({ ...await orig<object>(), wireSocialConnections: rec("socialConnections", null) }));
 vi.mock("../src/appointments.js", async (orig) => ({ ...await orig<object>(), registerAppointments: rec("appointments") }));
 vi.mock("../src/signatures.js", async (orig) => ({ ...await orig<object>(), registerSignatures: rec("signatures") }));
 vi.mock("../src/job-apply-wiring.js", async (orig) => ({ ...await orig<object>(), registerJobApply: rec("jobApply", { jobApplyRepository: "job-repo", jobApplyService: "job-service" }) }));
@@ -51,7 +52,7 @@ function wire(input: { modules?: string[]; jobs?: Record<string, boolean>; optio
   const disposed: string[] = [];
   const roomAccess: string[] = [];
   const paneReads: string[] = [];
-  const app = { log: { warn: () => {}, info: () => {} }, addHook: (name: string, hook: Hook) => { hooks[name]!.push(hook); } };
+  const app = { log: { warn: () => {}, info: () => {} }, get: () => {}, post: () => {}, delete: () => {}, addHook: (name: string, hook: Hook) => { hooks[name]!.push(hook); } };
   const deps = {
     store: {
       getPane: async (id: string) => { paneReads.push(id); const pane = (input.panes ?? {})[id]; if (!pane) throw new Error("no pane"); return pane; },
@@ -85,7 +86,7 @@ describe("copilot pane routes wiring (ARCH-001 step 77)", () => {
   it("registers in app.ts's order and returns the services app.ts reads afterwards", () => {
     const { result } = wire();
     expect(captured.order).toEqual(["handoffNotices", "alarms", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch",
-      "gatewayWatch", "memoryWatch", "mailRoutes", "marketing", "freelance", "design", "appStudio", "security", "monitoring", "mailCampaigns", "video", "makeApp"]);
+      "gatewayWatch", "memoryWatch", "mailRoutes", "socialConnections", "marketing", "freelance", "design", "appStudio", "security", "monitoring", "mailCampaigns", "video", "makeApp"]);
     expect(result).toMatchObject({ jobApplyRepository: "job-repo", jobApplyService: "job-service", freelanceCopilotService: "freelance-service",
       designService: "design-service", appStudioService: "app-studio-service", securityCopilotService: "security-service",
       monitoringCopilotService: "monitoring-service", mailCampaignsService: "campaigns-service", videoService: "video-service" });
@@ -100,7 +101,7 @@ describe("copilot pane routes wiring (ARCH-001 step 77)", () => {
 
   it("skips every optional pane module that is off", () => {
     const { result } = wire({ modules: [] });
-    expect(captured.order).toEqual(["handoffNotices", "alarms", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch", "gatewayWatch", "memoryWatch", "makeApp"]);
+    expect(captured.order).toEqual(["handoffNotices", "alarms", "appointments", "signatures", "jobApply", "mailKickoff", "mailService", "notificationRoutes", "mailSync", "quotaWatch", "gatewayWatch", "memoryWatch", "socialConnections", "makeApp"]);
     expect([result.marketingCopilotService, result.freelanceCopilotService, result.designService, result.appStudioService, result.securityCopilotService,
       result.monitoringCopilotService, result.mailCampaignsService, result.videoService]).toEqual(Array(8).fill(undefined));
   });

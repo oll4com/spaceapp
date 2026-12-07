@@ -66,6 +66,10 @@ SMTP on our own Plesk server for oll4.com / spaceapp.dev), status, warm-up stage
 - `space_mail_sender_warmup {senderId, stage}` sets the stage (an established mailbox may start higher; 7 leaves only the caps) and
   `space_mail_sender_bulk {senderId, bulk}` allows or stops bulk; both are yours to run, recorded under your pane. The day's most is the
   lower of the sender's `caps.perDay` (`space_mail_sender_update`) and its stage.
+- Campaign IPs: `space_mail_egress_routes` lists the campaign-only sending IPs; SMTP senders' campaign mail rotates over the ACTIVE ones,
+  each with its own warm-up stage and auto-pause (bounces, a complaint, a blocklist). `space_mail_egress_route_create {label, ip, heloName}`
+  adds one only after its MTA and public-host's router for it are live; `space_mail_egress_route_update {routeId, status|stage|perDay}` resumes,
+  pauses or retires one.
 - A new paid account or an e-mail service provider costs money: ask Nous for the operator's EXTERNAL decision, never sign up yourself.
 
 ## Campaigns
