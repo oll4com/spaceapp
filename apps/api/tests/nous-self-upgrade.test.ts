@@ -2615,6 +2615,21 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it("7/12 (Alex/Nik held 4 times in one turn): 'Read it now' holds once per turn and pane; a repeat with a time passes, one without a time does not", async () => {
+    const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
+    const f = tools({ followups: { run } as never, inspectPane: async () => ({ text: "", state: "IDLE", sessionId: "session:7-12-nik", tasks: [] } as never),
+      paneLastReport: async () => ({ status: "TURN_END", source: "AGENT", at: new Date(Date.now() - 600_000).toISOString(), summary: "CI run 4777 is in progress. I'll report when it finishes." }) });
+    const timed = { op: "add", room: "Main", pane: "Andy", note: "Check CI run 4777; if green settle the decision", inMinutes: 20 };
+    expect((await f.tools.execute("space_nous_followup", { op: "add", room: "Main", pane: "Andy", note: "Read Andy" }, ctx)).result).toContain("make the call again with that time");
+    expect((await f.tools.execute("space_nous_followup", { op: "add", room: "Main", pane: "Andy", note: "Read Andy" }, ctx)).result).toContain("sits idle with nothing sent since");
+    expect((await f.tools.execute("space_nous_followup", timed, ctx)).result).toContain("sits idle with nothing sent since");
+    expect((await f.tools.execute("space_nous_followup", timed, ctx)).ok).toBe(true);
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Check CI run 4777, then save and close Main/Andy", inMinutes: 20 }, ctx)).ok).toBe(true);
+    // Another turn reads it first again.
+    expect((await f.tools.execute("space_nous_followup", timed, { ...ctx, turnId: "nous_turn:t2" })).result).toContain("sits idle with nothing sent since");
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it("30/11 REVIEW: a short time wait whose note names a pane reads a finished one now and wakes on a working one's turn end", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     let state = "IDLE";
@@ -2625,9 +2640,9 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     const refused = await f.tools.execute("space_nous_followup", add, ctx);
     expect(refused.result).toContain('Andy reported done at');
     expect(run).not.toHaveBeenCalled();
-    // 6/12 REVIEW: the DONE's own TURN_END (or a HEARTBEAT) row is the newest; a note naming two panes reads the idle one; under 2 h; a pane waiting on someone keeps its time.
+    // 6/12 REVIEW: the DONE's own TURN_END (or a HEARTBEAT) row is the newest; a note naming two panes reads the idle one; under 2 h; a pane waiting on someone keeps its time (7/12: a new turn, as a held pane passes on its repeat in the same one).
     status = "TURN_END";
-    expect((await f.tools.execute("space_nous_followup", { ...add, note: "Read Main/Bob report; read Main/Andy report", inMinutes: 100 }, ctx)).result).toContain("Andy reported turn end at");
+    expect((await f.tools.execute("space_nous_followup", { ...add, note: "Read Main/Bob report; read Main/Andy report", inMinutes: 100 }, { ...ctx, turnId: "nous_turn:t2" })).result).toContain("Andy reported turn end at");
     status = "NEEDS_YOU";
     expect((await f.tools.execute("space_nous_followup", { ...add, note: "Read Main/Bob report; read Main/Andy report" }, ctx)).result).toBe("Set");
     run.mockClear();

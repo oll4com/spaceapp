@@ -71,6 +71,8 @@ export interface KeyPoolProvider {
   paidOnGrant?: { until: string; prices: Record<string, ModelPrice> };
   /** A granted credit for background, non-code work only (Azure's Microsoft for Startups credit): BACKGROUND keys, never a coding agent. */
   backgroundOnly?: boolean;
+  /** The fewest milliseconds between two requests the pool sends upstream (Mistral's free tier: about one a second); the rest wait their turn. */
+  minIntervalMs?: number;
 }
 
 const rows = (value: unknown): Record<string, unknown>[] | null =>
@@ -185,7 +187,9 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
     checkUrl: "https://api.siliconflow.com/v1/models", cooldownSeconds: 60 },
   // Mistral La Plateforme's free tier (7/11): every model, rate limited (a 429 cools the key), no card; its catalog needs the key (401 without).
   mistral: { provider: "MISTRAL", label: "Mistral", baseUrl: "https://api.mistral.ai/v1", keyPattern: /^[A-Za-z0-9_-]{24,200}$/,
-    checkUrl: "https://api.mistral.ai/v1/models", checkAccepts: [429], cooldownSeconds: 30, hidesDeadModels: true },
+    checkUrl: "https://api.mistral.ai/v1/models", checkAccepts: [429], cooldownSeconds: 30, hidesDeadModels: true,
+    // Operator goal 6af25723 (7/12): background, non-code work only, about one request a second.
+    backgroundOnly: true, minIntervalMs: 1000 },
   ovh: { provider: "OVH", label: "OVHcloud AI Endpoints", baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
     keyPattern: new RegExp(`^${GATEWAY_KEYLESS_KEY}$`), keyless: true, checkUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models", cooldownSeconds: 60 },
   // Claude on the clouds' credits (plan clipboard:qIOxhbvXfHyT step 3): Bedrock waits on AWS Activate (case 179368413500454), Vertex on Google for
@@ -251,21 +255,36 @@ export const keyPoolSlugFor = (provider: GatewayProvider): KeyPoolSlug | null =>
   (Object.entries(keyPoolProviders).find(([, entry]) => entry.provider === provider)?.[0] as KeyPoolSlug | undefined) ?? null;
 
 /** Whether a key works, by the provider's free check request. */
-export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: number }> {
+export async function checkPoolKey(entry: KeyPoolProvider, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: number; detail?: string }> {
   try {
     const built = entry.messages ? await entry.messages({ apiKey, body: entry.checkBody ?? {}, streaming: false, headers: {}, fetchImpl }) : null;
     const { url, token } = poolUpstream(entry.start ? `${await entry.start(null)}/models` : entry.checkUrl ?? "", apiKey);
     const response = await fetchImpl(built?.url ?? url, { signal: AbortSignal.timeout(15_000),
       ...(entry.checkBody ? { method: "POST", body: built?.body ?? JSON.stringify(entry.checkBody) } : {}),
       headers: { ...(built?.headers ?? keyHeaders(entry, token)), accept: "application/json", ...(entry.checkBody ? { "content-type": "application/json" } : {}) } });
-    if (!response.ok || !entry.checkOk) {
+    if (!response.ok) {
+      // The provider's own reason (7/12: Inception's 402 and AMD's 403 showed only the status), the key never echoed.
+      const detail = providerMessage(await response.text().catch(() => ""))?.replaceAll(apiKey, "[key]");
+      return { ok: Boolean(entry.checkAccepts?.includes(response.status)), status: response.status, ...(detail ? { detail } : {}) };
+    }
+    if (!entry.checkOk) {
       await response.body?.cancel().catch(() => undefined);
-      return { ok: response.ok || Boolean(entry.checkAccepts?.includes(response.status)), status: response.status };
+      return { ok: true, status: response.status };
     }
     return { ok: entry.checkOk(await response.json().catch(() => null)), status: response.status };
   } catch (error) {
     return { ok: false, status: error instanceof UpstreamRefusal ? error.status : 0 };
   }
+}
+
+/** An error body's message (OpenAI `{error}`, Cloudflare `{errors: [...]}`, Gemini's one-element array, FastAPI `{detail}`), at most 300 characters. */
+function providerMessage(text: string): string | null {
+  let json: unknown;
+  try { json = JSON.parse(text); } catch { return text.trim().slice(0, 300) || null; }
+  const body = (Array.isArray(json) ? json[0] : json) as { error?: unknown; errors?: Array<{ message?: unknown }>; detail?: unknown; message?: unknown } | null;
+  const error = body?.error ?? body?.errors?.[0];
+  const message = typeof error === "string" ? error : (error as { message?: unknown } | undefined)?.message ?? body?.detail ?? body?.message;
+  return typeof message === "string" && message.trim() ? message.trim().slice(0, 300) : null;
 }
 
 const usageNumber = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null);
@@ -319,6 +338,14 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   const hidden = (entry: KeyPoolProvider, model: string) => Boolean(entry.hidesDeadModels && options.checks?.isDead(entry.provider, model));
   const now = options.now ?? Date.now;
   const maxAttempts = options.maxAccountAttempts ?? 3;
+  const nextSlot = new Map<GatewayProvider, number>();
+  /** Waits for the pool's next free slot (minIntervalMs); slots are handed out in arrival order. */
+  async function paced(entry: KeyPoolProvider) {
+    if (!entry.minIntervalMs) return;
+    const at = Math.max(now(), nextSlot.get(entry.provider) ?? 0);
+    nextSlot.set(entry.provider, at + entry.minIntervalMs);
+    if (at > now()) await new Promise((resolve) => setTimeout(resolve, at - now()));
+  }
 
   function poolFor(request: FastifyRequest, reply: FastifyReply): { slug: KeyPoolSlug; entry: KeyPoolProvider; pool: AccountPool; baseUrl: string } | null {
     const slug = (request.params as { provider?: string }).provider as KeyPoolSlug;
@@ -496,6 +523,7 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         const apiKey = (await pool.credentials(account)).accessToken;
         const built = entry.messages ? await entry.messages({ apiKey, body, streaming, headers: request.headers, fetchImpl }) : null;
         const { url, token } = poolUpstream(`${baseUrl}/${path}`, apiKey);
+        await paced(entry);
         upstream = await fetchImpl(built?.url ?? url, {
           method: "POST", body: built?.body ?? JSON.stringify(body), signal: controller.signal,
           headers: { ...(built?.headers ?? keyHeaders(entry, token)), "content-type": "application/json", accept: streaming ? "text/event-stream" : "application/json",

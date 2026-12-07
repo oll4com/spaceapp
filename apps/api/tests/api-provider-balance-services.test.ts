@@ -121,14 +121,14 @@ describe("api provider balance services", () => {
     const at = "2026-11-06T15:00:00.000Z";
     const rows = gatewayPoolProviderAccounts([
       { provider: "ADAPTION", status: "ACTIVE" }, { provider: "ADAPTION", status: "QUOTA_EXCEEDED" },
-      { provider: "AMD_TOKEN_LAB", status: "PAUSED" }, { provider: "NVIDIA", status: "RATE_LIMITED" }, { provider: "GROQ", status: "QUOTA_EXCEEDED" },
+      { provider: "AMD_TOKEN_LAB", status: "PAUSED" }, { provider: "NVIDIA", status: "RATE_LIMITED" }, { provider: "GROQ", status: "QUOTA_EXCEEDED", statusReason: "Free tier limit reached." },
       { provider: "CLOUDFLARE_AI", status: "REAUTH_REQUIRED" }, { provider: "CLOUDFLARE_AI", status: "DEACTIVATED" },
       // Subscriptions and keys a balance service already reads are not pools here.
       { provider: "CLAUDE", status: "ACTIVE" }, { provider: "OPENROUTER", status: "ACTIVE" }, { provider: "DEEPSEEK", status: "ACTIVE" }
     ], at);
     expect(rows.map((row) => [row.label, row.status, row.detail])).toEqual([
       ["Adaption Labs", "CONNECTED", "Space Gateway key pool"], ["NVIDIA NIM", "CONNECTED", "Space Gateway key pool"],
-      ["Groq", "EXHAUSTED", "Space Gateway key pool · out of credits"], ["Cloudflare Workers AI", "ERROR", "Space Gateway key pool · its key needs replacing in Space Gateway"]]);
+      ["Groq", "EXHAUSTED", "Space Gateway key pool · out of credits (provider said: Free tier limit reached.)"], ["Cloudflare Workers AI", "ERROR", "Space Gateway key pool · its key needs replacing in Space Gateway"]]);
     expect(rows[0]).toMatchObject({ id: "gateway-adaption", providerId: "adaption", balance: null, sampledAt: at });
     // Resumed, it is back by itself, next to the balance services' rows.
     const list = createApiProviderAccountProvider({ now: () => new Date(at), gatewayAccounts: async () => [{ provider: "AMD_TOKEN_LAB", status: "ACTIVE" }] });

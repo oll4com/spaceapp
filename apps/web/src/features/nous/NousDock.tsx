@@ -1151,7 +1151,7 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
 
 type NousDecisionFile = Awaited<ReturnType<typeof api.nousDecisionFiles>>["files"][number];
 
-/** Operator 7/12 (Πετράκης/Χρύσα reviews: the draft sat in a server file): what a copilot decision sends, read on the card itself. */
+/** Operator 7/12 (two Mail Copilot reviews: the draft sat in a server file): what a copilot decision sends, read on the card itself. */
 function NousDecisionDraft({ id }: { id: string }) {
   const language = useUiLanguage();
   const t = (text: string) => uiText(language, text);

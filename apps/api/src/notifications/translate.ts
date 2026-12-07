@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_FIXED_WORDS, needsYouCardTexts, type NeedsYouMailTranslation, type NeedsYouTranslation, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { gatewayRequestIdHeader } from "../gateway-request-id.js";
 import { codexServiceRoot } from "../room-agent-model-resolver.js";
-import { createGatewayFallback, FREE_POOLS } from "../gateway-fallback.js";
+import { createGatewayFallback, FREE_POOLS, GRANTED_POOLS } from "../gateway-fallback.js";
 
 /**
  * Translates strings into the operator's language, same order; null when no translator is set up; throws (no card text) when the answer is unusable.
@@ -22,8 +22,8 @@ const CACHED = 5_000;
 // Free pools before Codex: stable 29-30/11, all 139 failed card translations were Gemini, groq and Codex out of room.
 // Stable 4-5/12: 159 more failed with every route spent, while Cloudflare's gpt-oss-120b (730/758) and Adaption's gemma-4-31b-it (1681/1773) answered over 7 days.
 // Cloudflare stops at 256 tokens unless told, and gpt-oss spends them reasoning: 5/12 every card longer than a line came back content null.
-const MORE_FREE_POOLS = [{ path: "/pools/cloudflare/v1", model: "@cf/openai/gpt-oss-120b", body: { max_tokens: 4000 } }, { path: "/pools/adaption/v1", model: "gemma-4-31b-it" },
-  { path: "/pools/inception/v1", model: "mercury-3" }];
+// Inception left (7/12: 402 "Free tier limit reached"; its Mercury API closes 28/12).
+const MORE_FREE_POOLS = [{ path: "/pools/cloudflare/v1", model: "@cf/openai/gpt-oss-120b", body: { max_tokens: 4000 } }, { path: "/pools/adaption/v1", model: "gemma-4-31b-it" }];
 // Groq caps gpt-oss at 3072 tokens and it spent them reasoning (stable 7d to 6/12: 213/802 answers cut, half a JSON object); a translation needs little thought.
 const TRANSLATOR_POOLS = FREE_POOLS.map((route) => route.path === "/pools/groq/v1" ? { ...route, body: { reasoning_effort: "low" } } : route);
 /**
@@ -48,7 +48,7 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
         + "Keep ids (pane:…, qm:207, mailrev:…, clipboard:…), URLs, e-mail addresses, file paths, commands, code, numbers, hashes, product and people's names, "
         + "and a mail's subject or a list's name in quotes exactly as they are. Translate labels such as \"Template:\" or \"Sender:\". "
         + "Keep line breaks, bullets and numbering. Answer with only a JSON object with the same keys.";
-      const { content } = await askGateway({ root, headers, pools: [...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
+      const { content } = await askGateway({ root, headers, pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
         body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] } });
       const text = typeof content === "string" ? content.replace(/^```(?:json)?\s*|\s*```$/g, "") : "";
       // A reply with words around its object is still that object.

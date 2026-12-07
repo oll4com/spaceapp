@@ -59,11 +59,25 @@ export const NOUS_SPACE_ROUTES: Record<GatewayProviderRoute, { prefix: string; p
   LOCAL: { prefix: "local", provider: null, name: "SpaceApp Model (local CPU)", runtime: "Space Gateway only" }
 };
 /**
- * Free-pool routes for Nous (operator 8/11: all free pools and pay-per-token pools removed from Space routes).
+ * Granted and free pools for Nous's background and helper turns only, in this order ahead of the Claude API key (operator 7/12 usage order,
+ * engproj:SiDVGd-Gsj52; supersedes rule 13/11). Keyed by Space Gateway account provider; OpenCode runs `<prefix>:<model>` on `/pools/<slug>`
+ * with the nous-free-pools key. Each model answered a tool call 7/12. Out: Inception (402), AMD (access expired), Cloudflare (`@cf/` ids fail
+ * the model id shape), Free.ai, Mistral and AgentRouter (not in the nous-free-pools key's scope).
  */
-export const NOUS_FREE_ROUTE_MODELS: Partial<Record<GatewayProviderRoute, string>> = {};
-/** The Space Gateway account provider behind a free route (OpenRouter's free models are its one key pool). */
-export const nousFreeRouteProvider = (route: GatewayProviderRoute): string => route;
+export const NOUS_FREE_POOLS = {
+  ADAPTION: { prefix: "adaption", slug: "adaption", name: "Adaption Labs (granted)", model: "deepseek-v4-flash" },
+  ZAI: { prefix: "zai", slug: "zai", name: "Z.AI", model: "glm-4.7" },
+  NVIDIA: { prefix: "nvidia", slug: "nvidia", name: "NVIDIA (free)", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
+  OVH: { prefix: "ovh", slug: "ovh", name: "OVH (free)", model: "gpt-oss-120b" },
+  GOOGLE_AI: { prefix: "google", slug: "gemini", name: "Gemini API (free)", model: "gemini-3-flash-preview" },
+  GROQ: { prefix: "groq", slug: "groq", name: "Groq (free)", model: "openai/gpt-oss-120b" }
+} as const;
+export type NousFreePool = keyof typeof NOUS_FREE_POOLS;
+/** A Space route Nous tries: a Gateway route or a free pool. */
+export type NousRoute = GatewayProviderRoute | NousFreePool;
+/** The free pool a namespaced id ("adaption:deepseek-v4-flash") runs on, else null. */
+export const nousFreePoolOf = (id: string): NousFreePool | null =>
+  (Object.keys(NOUS_FREE_POOLS) as NousFreePool[]).find((pool) => id.startsWith(`${NOUS_FREE_POOLS[pool].prefix}:`)) ?? null;
 /** Auto models of the Space provider and the tier each asks every route for (3: Opus/Astra class, 2: Sonnet/Sol class, 1: Haiku/Luna class). */
 export const NOUS_SPACE_AUTO: Record<string, { tier: 1 | 2 | 3; label: string }> = {
   auto: { tier: 3, label: "Auto: best model for you and decisions, balanced in the background, Gateway order" },
@@ -113,7 +127,7 @@ export const NOUS_MODELS = [...NOUS_CODEX_MODELS, ...NOUS_CLAUDE_MODELS] as cons
 const nousModelIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/);
 export interface NousProviderModel { id: string; label: string; efforts: string[] }
 /** One route of the Space provider as Settings shows it: on or off in the Gateway's order, and why it cannot serve now. */
-export interface NousSpaceRouteState { route: GatewayProviderRoute; name: string; runtime: string; enabled: boolean; available: boolean; reason: string | null;
+export interface NousSpaceRouteState { route: NousRoute; name: string; runtime: string; enabled: boolean; available: boolean; reason: string | null;
   /** When an exhausted or cooling route is expected back, only when known. */
   resetAt?: string | null }
 export interface NousProviderOption { id: string; name: string; available: boolean; reason: string | null; models: NousProviderModel[];
@@ -154,6 +168,8 @@ export function nousCheaperModel(provider: NousProvider, critical = false): Nous
   return { model: critical ? "gpt-6-luna" : "gpt-6.1-sol", effort: "medium" };
 }
 export function nousModelLabel(model: string): string {
+  const pool = nousFreePoolOf(model);
+  if (pool) return `${model.slice(NOUS_FREE_POOLS[pool].prefix.length + 1)} · ${NOUS_FREE_POOLS[pool].name}`;
   const space = nousSpaceModel(model);
   if (space) return "auto" in space ? NOUS_SPACE_AUTO[model]!.label : `${baseModelLabel(space.model)} · ${NOUS_SPACE_ROUTES[space.route].name}`;
   return baseModelLabel(model);

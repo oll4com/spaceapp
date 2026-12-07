@@ -9,6 +9,11 @@ export type GatewayMessage = { content?: unknown; executed_tools?: unknown; mode
  */
 export const FREE_POOLS: readonly GatewayRoute[] = [{ path: "/pools/gemini/v1", model: "gemini-3-flash-preview" },
   { path: "/pools/gemini/v1", model: "gemini-3.5-flash-lite" }, { path: "/pools/groq/v1", model: "openai/gpt-oss-120b" }];
+/**
+ * The granted pools (Adaption $1500, Z.AI $300 to 5/1/2027), asked before the free tiers by the API's non-Nous background asks (Dot, the card translator):
+ * on 7/12 the free tiers were spent by 17:00 BKK while these sat idle. Never Nous (operator rule 13/11) and never code work.
+ */
+export const GRANTED_POOLS: readonly GatewayRoute[] = [{ path: "/pools/adaption/v1", model: "deepseek-v4-flash" }, { path: "/pools/zai/v1", model: "glm-4.7" }];
 // shortcut: a Codex 429 rests Codex 30 minutes because the pool's refusal names no reset; read the reset once Space Gateway sends it.
 const CODEX_REST_MS = 30 * 60_000;
 /** One rest for every caller: they share the API's key, so a 429 to one is a 429 to all (21/11: the card and step translators each re-asked a spent pool). */

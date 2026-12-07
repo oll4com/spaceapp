@@ -6,7 +6,7 @@ import { NOUS_MEMORY_AUTHORITY_RULE } from "./memory-authority.js";
 import { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 import { randomUUID } from "node:crypto";
 import {
-  NOUS_ATTACHMENTS_MARKER, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, NOUS_SPACE_ROUTES, parseNousGoalCommand,
+  NOUS_ATTACHMENTS_MARKER, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
   type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
   withoutNothingNew, nousCloudMode, type UiLanguage,
@@ -21,7 +21,7 @@ import type { NousSelectedModel } from "./model-choice.js";
 import { decisionPredictedOption, decisionPrediction, optionPredictionMatched, yesNoPredictionMatched } from "./predictions.js";
 import { withPromptModules } from "./rsi/prompt-modules.js";
 import { nousControlRisk, nousToolLabel, timedFocusSentence, timedPromoteSentence, type NousToolOutcome, type NousTools } from "./tools.js";
-import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, type SpaceRouteFailure } from "./space-provider.js";
+import { NOUS_GATEWAY_PACE_HOLD, SpaceRouteError, spaceOutOfRoom, spaceRoutePrefix, type SpaceRouteFailure } from "./space-provider.js";
 import { SPACE_DATABASE_DOWN, spaceFailedUnderTurn } from "../room-agent-tools.js";
 import { awayGrantCovers, renderAwayContext, renderAwayLog, type NousAwayControl, type NousAwayTurn } from "./away.js";
 import { GOAL_TURN_ORDERS, type NousGoals } from "./goals.js";
@@ -1235,7 +1235,7 @@ export function createNousService(deps: NousServiceDeps) {
     const resets = failures.map((failure) => Date.parse(failure.resetAt ?? "")).filter((at) => at > now());
     const until = resets.length ? Math.min(...resets) : now() + EXPLICIT_WAIT_MS;
     const { route, model, name } = failures[0]!;
-    return { until, known: resets.length > 0, model: model ? nousModelLabel(`${NOUS_SPACE_ROUTES[route].prefix}:${model}`) : name,
+    return { until, known: resets.length > 0, model: model ? nousModelLabel(`${spaceRoutePrefix(route)}:${model}`) : name,
       key: `nous:model-wait:${route}:${model ?? ""}:${resets.length ? new Date(until).toISOString() : "unknown"}` };
   }
   /** A time in the operator's zone (HH:MM, with the date when more than 20 hours away). */

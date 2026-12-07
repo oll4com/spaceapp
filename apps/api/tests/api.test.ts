@@ -1744,7 +1744,8 @@ describe("Space API", () => {
 
       expect(result.statusCode).toBe(200);
       expect(result.json()).toEqual({ answerSdp, provider: "openai", model: "gpt-transcribe", protocol: "openai-transcription" });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // The app's background jobs (Nous's Gateway pushes) share the stubbed fetch: count only the call this route makes.
+      expect(fetchMock.mock.calls.filter(([input]) => /\/realtime\/calls$/.test(String(input)))).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
       await rm(tempDir, { recursive: true, force: true });

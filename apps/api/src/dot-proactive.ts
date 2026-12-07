@@ -3,7 +3,7 @@ import { z } from "zod";
 import { dotPersonalities, estimateAgentRunCost, type AgentRunCost, type AgentRunUsage, type DotProactiveUsageEntry, type DotProfile, type DotUserSettings,
   type ModelPriceCatalog } from "@space/contracts";
 import type { DotHomeRepository, DotsRepository } from "@space/db";
-import { createGatewayFallback } from "./gateway-fallback.js";
+import { createGatewayFallback, FREE_POOLS, GRANTED_POOLS } from "./gateway-fallback.js";
 import { codexServiceRoot } from "./room-agent-model-resolver.js";
 
 // Space Dots Stage 8: the Dot writes to the user on its own, like ChatGPT dot. Every check only
@@ -248,7 +248,7 @@ export function createProactiveDecider(options: { baseUrl: string | null; apiKey
     const user = JSON.stringify({ now: input.now, timeZone: input.timeZone,
       items: input.candidates.map(({ index, kind, from, title, snippet, at }) => ({ index, kind, from, title, snippet, at })) });
     // Codex first, then the free pools (stable 5-7/12: every check refused 429 usage_limit_reached for two days, no notice reached the operator).
-    const message = await askGateway({ root: codexServiceRoot(options.baseUrl), codexModel: options.model, timeoutMs: options.timeoutMs ?? 45_000,
+    const message = await askGateway({ root: codexServiceRoot(options.baseUrl), codexModel: options.model, pools: [...GRANTED_POOLS, ...FREE_POOLS], timeoutMs: options.timeoutMs ?? 45_000,
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: { messages: [{ role: "system", content: system }, { role: "user", content: user }] } })
       .catch((error: unknown) => { throw new ProactiveDecisionError(error instanceof Error ? error.message : String(error)); });
