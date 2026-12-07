@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { executeCommand, RESTORE_UNCHANGED_EXIT, run } from "../src/cli.mjs";
 import { ensureDockerAvailable } from "../src/prerequisites.mjs";
 import {
@@ -132,6 +132,8 @@ function ttyStdin(...answers) {
 
 const FRESH_APPROVALS = ["", "", "", "", "", "y"];
 const FRESH_APPROVALS_WINDOWS = ["", "", "", "", "", "y", ""];
+// Stops a test from reaching the live install-ping endpoint (2026-12-01 leaks), whatever its telemetry answer.
+const offlineRequest = async (url) => { throw new Error(`offline test: no request to ${url}`); };
 
 const eightGigabyteClassLinuxGuest = Object.freeze({
   cpuCount: 4,
@@ -1499,6 +1501,7 @@ test("macOS authorization failure stops the install before SpaceApp image pulls"
     arch: "x64",
     stdout: stdout.stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin("", "", "", "", "", "y", "yes"),
     inspectResources: async () => eightGigabyteClassLinuxGuest,
     prepareDockerPath: async () => null,
@@ -1543,6 +1546,7 @@ test("install does not misreport a failed Docker group re-entry as a pre-downloa
     platform: "linux",
     stdout: capture().stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin(...FRESH_APPROVALS),
     inspectResources: async () => eightGigabyteClassLinuxGuest,
     ensureDocker: async () => {
@@ -1557,6 +1561,89 @@ test("install does not misreport a failed Docker group re-entry as a pre-downloa
   assert.doesNotMatch(stderr.value(), /stopped before downloading images/i);
 });
 
+test("Linux Docker group re-entry ends the parent's started install under the same id, once, without asking the wizard again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-reentry-telemetry-"));
+  const pings = [];
+  const request = async (url, init) => {
+    if (url.includes("install-ping")) { pings.push(JSON.parse(init.body)); return jsonResponse({}); }
+    return readyUnclaimedRequest(url);
+  };
+  const execute = async (spec, io) => {
+    if (spec.args?.includes("pg_dump")) io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n");
+    return 0;
+  };
+  let reentry = null;
+  // The parent: telemetry "y", Docker reachable only after the docker group is granted.
+  assert.equal(await run(["install", "--no-open"], {
+    env: { SPACEAPP_HOME: root, USER: "spaceuser", PATH: "/usr/bin:/bin" },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: capture().stream,
+    stdin: ttyStdin("", "", "", "y", "", "y"),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    ensureDocker: (options) => ensureDockerAvailable({ ...options, sleep: async () => {} }),
+    request,
+    sleep: async () => {},
+    execute: async (spec, io) => {
+      if (spec.command === "sg") { reentry = spec.args[2]; return 0; }
+      if (spec.command === "docker" && spec.args.includes("info")) return 1;
+      return execute(spec, io);
+    }
+  }), 0);
+  const tokens = [...reentry.matchAll(/'((?:[^']|'\\'')*)'/g)].map((match) => match[1].replaceAll("'\\''", "'"));
+  const childEnv = Object.fromEntries(tokens.filter((token) => /^[A-Z_]+=/.test(token)).map((token) => token.split("=")));
+  const installId = pings[0].install_id;
+  assert.equal(childEnv.SPACEAPP_REENTRY_INSTALL_ID, installId);
+  // The child: no typed answers at all, so any wizard prompt would fail the install.
+  assert.equal(await run(tokens.slice(tokens.indexOf("install")), {
+    env: { SPACEAPP_HOME: root, ...childEnv },
+    platform: "linux",
+    stdout: capture().stream,
+    stderr: capture().stream,
+    stdin: ttyStdin(),
+    inspectResources: async () => eightGigabyteClassLinuxGuest,
+    prepareDockerPath: async () => null,
+    ensureDocker: async () => ({ code: 0, reexecuted: false }),
+    request,
+    sleep: async () => {},
+    execute
+  }), 0);
+  assert.deepEqual(pings.map((ping) => [ping.event, ping.install_id]),
+    [["install_started", installId], ["install_completed", installId]]);
+});
+
+test("Ctrl+C during the image pull reports install_failed at that stage before exiting 130", { timeout: 5_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-sigint-"));
+  const pings = [];
+  let exitCode;
+  const exited = new Promise((resolve) => {
+    mock.method(process, "exit", (code) => { exitCode = code; resolve(); });
+  });
+  try {
+    void run(["install", "--no-open"], {
+      env: { SPACEAPP_HOME: root },
+      platform: "linux",
+      stdout: capture().stream,
+      stderr: capture().stream,
+      stdin: ttyStdin("", "", "", "y", "", "y"),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      prepareDockerPath: async () => null,
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      request: async (url, init) => { pings.push(JSON.parse(init.body)); return jsonResponse({}); },
+      execute: async (spec) => {
+        if (spec.args?.includes("pull")) { process.emit("SIGINT", "SIGINT"); return new Promise(() => {}); }
+        return 0;
+      }
+    });
+    await exited;
+  } finally {
+    mock.restoreAll();
+  }
+  assert.equal(exitCode, 130);
+  assert.deepEqual(pings.map((ping) => [ping.event, ping.stage]), [["install_started", undefined], ["install_failed", "pull"]]);
+});
+
 test("install stops before image pulls below the 2 GB class", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-small-"));
   const stdout = capture();
@@ -1568,6 +1655,7 @@ test("install stops before image pulls below the 2 GB class", async () => {
     platform: "linux",
     stdout: stdout.stream,
     stderr: stderr.stream,
+    request: offlineRequest,
     stdin: ttyStdin(...FRESH_APPROVALS),
     inspectResources: async () => ({
       cpuCount: 4,

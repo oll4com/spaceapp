@@ -57,8 +57,15 @@ import { captureProbe, inspectStoragePlan, storageChecks } from "./storage.mjs";
 import {
   ensureDockerAvailable,
   prepareDockerCliPath,
+  UUID_PATTERN,
   windowsPowerShellArgs
 } from "./prerequisites.mjs";
+
+/** The install id a Linux docker-group re-entry inherits from its parent run, so both halves report one install. */
+function reentryInstallId(env) {
+  const id = env?.SPACEAPP_PREREQUISITES_BOOTSTRAPPED === "1" ? String(env.SPACEAPP_REENTRY_INSTALL_ID ?? "") : "";
+  return UUID_PATTERN.test(id) ? id : undefined;
+}
 import {
   HOST_ROOT_RUNTIME_COMPATIBLE,
   PACKAGE_VERSION,
@@ -442,7 +449,15 @@ export async function run(argv, {
   }
   // A first install that failed and rolled back leaves volumes and a container but no config.json (1.2.1 Windows lab): purge still clears them.
   const purge = command === "uninstall" && args[0] === "--purge-data";
-  let config = await loadConfig(root).catch((error) => { if (purge && error.code === "ENOENT") return null; throw error; });
+  let config = await loadConfig(root).catch((error) => {
+    // A command that needs config.json ran before install: name the missing
+    // step instead of surfacing the raw ENOENT (doctor already explains this case).
+    if (error.code === "ENOENT" && !purge) {
+      throw new Error(`SpaceApp is not installed at ${root}. Run "${UNIVERSAL_COMMAND} install" first.`);
+    }
+    if (purge && error.code === "ENOENT") return null;
+    throw error;
+  });
   if (config && commandNeedsRuntimeFiles(command, args)) {
     const withId = withTelemetryInstallId(config);
     if (withId !== config) await saveConfig(root, config = withId);
@@ -680,7 +695,30 @@ export async function run(argv, {
   throw new Error(`Unknown command "${command}". Run "${UNIVERSAL_COMMAND} help".`);
 }
 
-async function installCommand(args, {
+async function installCommand(args, options) {
+  const funnel = { report: null, stage: "resources", ended: false };
+  // Ctrl+C or a kill during the install still reports the stage it stopped at, then exits as the signal would.
+  const onSignal = (signal) => {
+    const report = funnel.ended ? null : funnel.report;
+    funnel.ended = true;
+    void Promise.resolve(report?.("install_failed", { stage: funnel.stage }))
+      .finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  try {
+    return await installSteps(args, options, funnel);
+  } catch (error) {
+    // A throw outside the steps' own handling (Docker path, resources, storage plan, doctor) still ends a started install.
+    if (!funnel.ended) await funnel.report?.("install_failed", { stage: funnel.stage });
+    throw error;
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+}
+
+async function installSteps(args, {
   root,
   launcherVersion,
   runtimeVersion,
@@ -699,7 +737,7 @@ async function installCommand(args, {
   sleep,
   persistSetupToken,
   globalFlags = {}
-}) {
+}, funnel) {
   const wizard = await planInteractiveSetup({
     args,
     root,
@@ -756,7 +794,7 @@ async function installCommand(args, {
   // The stored choice also drives the app's first_answer event after later updates, so an explicit
   // SPACEAPP_TELEMETRY at install time is stored like the answer it overrides (as for the install ping).
   if (!existingConfig && isInstallPingAllowed({ consent: telemetryEnabled, env })) {
-    result.config = { ...result.config, telemetry: true, installId: installId ?? randomUUID() };
+    result.config = { ...result.config, telemetry: true, installId: installId ?? reentryInstallId(env) ?? randomUUID() };
   }
   // The funnel reports the step a fresh install with telemetry on stopped at; an install that never
   // reports completed or failed (interrupted, or an error outside these steps) stays "started".
@@ -764,10 +802,15 @@ async function installCommand(args, {
     installId: result.config.installId, platform, arch, launcherVersion, runtimeVersion, request,
     facts: installFunnelFacts({ platform, resources, profile, accessMode, ref })
   });
-  void reportFunnel?.("install_started");
-  let stage = "resources";
+  funnel.report = reportFunnel;
+  // Awaited so install_started always reaches spaceapp.dev before a failure or completion of the same install.
+  // A Docker-group re-entry continues the parent's install, which already sent install_started.
+  if (result.config.installId !== reentryInstallId(env)) await reportFunnel?.("install_started");
   const failInstall = async (code) => {
-    if (code !== 0) await reportFunnel?.("install_failed", { stage });
+    if (code !== 0 && !funnel.ended) {
+      funnel.ended = true;
+      await reportFunnel?.("install_failed", { stage: funnel.stage });
+    }
     return code;
   };
 
@@ -808,7 +851,7 @@ async function installCommand(args, {
     return failInstall(doctorCode);
   }
 
-  stage = "docker";
+  funnel.stage = "docker";
   const prerequisiteResult = await ensureDocker({
     platform,
     arch,
@@ -819,7 +862,12 @@ async function installCommand(args, {
     execute,
     installArgs: {
       root, requestedProfile, requestedAccessMode, noOpen, autoConfirm: true, companionsEnabled, ref,
-      localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json
+      localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json,
+      installId: reportFunnel ? result.config.installId : null,
+      presetAnswers: existingConfig ? null : {
+        profile: requestedProfile, access: accessMode, companions: Boolean(companionsEnabled),
+        telemetry: Boolean(telemetryEnabled), open: !noOpen, confirm: true
+      }
     }
   });
   if (prerequisiteResult.reexecuted) {
@@ -832,7 +880,7 @@ async function installCommand(args, {
     return failInstall(prerequisiteResult.code);
   }
 
-  stage = "doctor";
+  funnel.stage = "doctor";
 
   let storagePlan = await inspectStoragePlan({ root, config: result.config, existingConfig, resources, execute, operation });
   if (requestedProfile === "auto" && !existingConfig) {
@@ -899,12 +947,12 @@ async function installCommand(args, {
     return code;
   };
   try {
-    stage = "model";
+    funnel.stage = "model";
     if (localModelOf(result.config)) {
       stdout.write(`Fetching SpaceApp Model ${localModelOf(result.config)} (pinned, checked by SHA-256)...\n`);
       await ensureLocalModel(root, result.config);
     }
-    stage = "pull";
+    funnel.stage = "pull";
     await commitInstallation(stagedStateRoot, result.config, { projectRoot: root });
     const stagedComposeCommand = (action, options = {}) =>
       composeCommand(action, root, {
@@ -925,10 +973,10 @@ async function installCommand(args, {
       )
     );
     if (pullCode !== 0) return failInstall(pullCode);
-    stage = "storage";
+    funnel.stage = "storage";
     if (await verifyStorage({ root, config: result.config, existingConfig, operation,
       inspectResources, execute, stdout, stderr }) !== 0) return failInstall(1);
-    stage = "start";
+    funnel.stage = "start";
     if(existingConfig && existingConfig.version !== result.config.version) {
       upgradeCheckpoint = await createQuiescedCheckpoint(root, existingConfig, {stdin,stdout,stderr,execute,platform});
     }
@@ -948,7 +996,7 @@ async function installCommand(args, {
     if (upCode !== 0) return await failAfterRuntimeMutation(upCode);
 
     const url = `http://${result.config.bindHost}:${result.config.port}`;
-    stage = "ready";
+    funnel.stage = "ready";
     stdout.write(
       `Waiting up to ${APPLICATION_READY_WAIT_MINUTES} minutes for SpaceApp services to become ready...\n`
     );
@@ -1008,7 +1056,7 @@ async function installCommand(args, {
       return await failAfterRuntimeMutation(1);
     }
 
-    stage = "owner_setup";
+    funnel.stage = "owner_setup";
     let setupStatus;
     try {
       setupStatus = await requestSetupStatus({ url, request });
@@ -1055,7 +1103,7 @@ async function installCommand(args, {
       }
     }
 
-    stage = "cleanup";
+    funnel.stage = "cleanup";
     const cleanupCode = await removeInactiveProfileServices({root, config: result.config,
       stateRoot: stagedStateRoot, execute, stdin, stdout, stderr});
     if (cleanupCode !== 0) return await failAfterRuntimeMutation(cleanupCode);
@@ -1063,6 +1111,7 @@ async function installCommand(args, {
     await commitInstallation(root, result.config);
     if(upgradeCheckpoint) await markCheckpointVerified(upgradeCheckpoint);
     runtimeMutationAttempted = false;
+    funnel.ended = true;
     await reportFunnel?.("install_completed", { profile });
     stdout.write(`SpaceApp is ready at ${url}\n`);
     if (setupToken) {
@@ -1187,7 +1236,7 @@ async function planInteractiveSetup({
     );
     const telemetryChoice = await promptYesNo(stdin, stdout, "Enable anonymous usage telemetry?", { defaultYes: false, answerKey: "telemetry" });
     // Created at consent so a Windows continuation after the Docker install keeps the same install id.
-    const installId = telemetryChoice ? randomUUID() : undefined;
+    const installId = telemetryChoice ? reentryInstallId(env) ?? randomUUID() : undefined;
     let dockerChoice = true;
     if (platform === "win32") {
       const dockerProbe = await detectDockerAvailable({ execute });
@@ -2891,7 +2940,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   user remove <user-id> | user list
   provider install <provider> [--user <id>]  Install an optional CLI in its persistent volume (or a user's)
                                     codex, gemini, qwen, kimi, grok, claude, deepseek,
-                                    autohand, cursor, copilot (also installed on first use)
+                                    cursor, copilot (also installed on first use)
   owner reset-password              Read the new password from masked stdin
   owner rotate-setup-token          Replace an expired unclaimed setup token
   uninstall [--purge-data]          Remove containers; keep data by default

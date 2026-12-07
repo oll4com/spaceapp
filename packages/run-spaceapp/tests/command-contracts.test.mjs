@@ -163,6 +163,8 @@ test("help and version aliases expose the complete stable command surface", asyn
     assert.match(stdout.value(), /\[--access isolated\|host-root\]/);
     assert.match(stdout.value(), /\[--with-companions\]/);
     assert.match(stdout.value(), /spaceapp <command>\s+Optional global launcher/);
+    // Autohand was removed by operator order 2026-12-05.
+    assert.doesNotMatch(stdout.value(), /autohand/i);
   }
 
   for (const alias of ["--version", "-v"]) {
@@ -287,9 +289,10 @@ test("workspace and credential list contracts persist only the requested local s
     ...options,
     stdout: credentials.stream
   }), 0);
-  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "autohand", "cursor", "copilot"]) {
+  for (const provider of ["codex", "gemini", "opencode", "qwen", "kimi", "grok", "claude", "deepseek", "cursor", "copilot"]) {
     assert.match(credentials.value(), new RegExp(`"${provider}"`));
   }
+  assert.doesNotMatch(credentials.value(), /autohand/i);
 });
 
 test("update and rollback persist version state only after both Docker operations succeed", async () => {
@@ -384,6 +387,32 @@ test("install names the invalid profile or access value instead of printing usag
     () => run(["install", "--unknown"], options),
     /Usage: npx --yes run-spaceapp@latest install/
   );
+});
+
+test("commands that need config.json explain how to install when it is missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-command-contract-empty-"));
+  const stdout = capture();
+  const stderr = capture();
+  const options = {
+    env: { SPACEAPP_HOME: root },
+    platform: "linux",
+    stdin: ttyStdin("DELETE"),
+    stdout: stdout.stream,
+    stderr: stderr.stream,
+    inspectResources: async () => ({ cpuCount: 4, totalMemoryBytes: 8 * 1024 ** 3, freeDiskBytes: 15 * 1024 ** 3 }),
+    prepareDockerPath: async () => null,
+    request: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    sleep: async () => {},
+    execute: async () => 0
+  };
+  for (const [command, ...rest] of [["up"], ["status"], ["open"], ["workspace", "list"]]) {
+    await assert.rejects(
+      () => run([command, ...rest], options),
+      /SpaceApp is not installed at .+\. Run "npx --yes run-spaceapp@latest install" first\./
+    );
+  }
+  // Purge still works without config.json.
+  assert.equal(await run(["uninstall", "--purge-data"], options), 0);
 });
 
 test("invalid and cancelled command paths fail closed with actionable usage", async () => {
