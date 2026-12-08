@@ -14,11 +14,13 @@ MCowBQYDK2VwAyEAWPfIO3NC6B6W7nblfsAZP4PbviPNSgZlwXErazVaNL4=
 -----END PUBLIC KEY-----'
 # The smallest profile the launcher accepts (2 GB class, light): it re-checks the exact profile itself.
 MIN_MEMORY_KB=1782580
+MIN_CPUS=4
 MIN_DISK_KB=6815744
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'SpaceApp install: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || fail "download failed: $1"; }
 # curl | sh gives the script's stdin to the pipe, so questions go to the terminal.
 ask() {
@@ -52,10 +54,12 @@ check_os() {
   # shellcheck disable=SC1091
   . /etc/os-release
   say "SpaceApp install on ${PRETTY_NAME:-Linux} ($ARCH)"
-  for tool in curl sha256sum tar awk openssl base64; do have "$tool" || fail "$tool is required"; done
+  for tool in curl sha256sum tar awk openssl base64 nproc; do have "$tool" || fail "$tool is required"; done
 }
 
 check_resources() {
+  cpus="$(nproc)"
+  [ "$cpus" -ge "$MIN_CPUS" ] || fail "at least $MIN_CPUS CPUs are required (found $cpus)"
   mem_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"
   [ "${mem_kb:-0}" -ge "$MIN_MEMORY_KB" ] || fail "at least 2 GB RAM is required (found $((mem_kb / 1024)) MiB)"
   disk_kb="$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')"
@@ -88,13 +92,18 @@ ensure_node() {
     return 0
   fi
   version="$(manifest_field node "linux-$ARCH" 3)"
-  ask "Node.js 20.11 or newer is required. Download Node.js $version into ~/.local/share/spaceapp/node?" \
+  ask "Node.js 20.11 or newer is required. Download Node.js $version into ~/.local/share/spaceapp/node (and its libatomic1 package if missing, needs sudo)?" \
     || fail "Node.js 20.11 or newer is required."
   fetch "https://nodejs.org/dist/v$version/node-v$version-linux-$ARCH.tar.gz" "$WORK/node.tgz"
   verify_sha256 "$WORK/node.tgz" "$(manifest_field node "linux-$ARCH" 4)"
   rm -rf "$dir" && mkdir -p "$dir"
   tar -xzf "$WORK/node.tgz" -C "$dir" --strip-components=1
   NODE="$dir/bin/node"
+  # Official Node.js builds need libatomic.so.1, which minimal cloud images (Debian 12 genericcloud) lack.
+  if ! "$NODE" --version >/dev/null 2>&1 && have apt-get; then
+    as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1 >/dev/null
+  fi
+  "$NODE" --version >/dev/null 2>&1 || fail "the downloaded Node.js does not run here (install libatomic1 and run install.sh again)"
   say "Node.js $version installed in $dir (add $dir/bin to your PATH for the spaceapp commands)."
 }
 

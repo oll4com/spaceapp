@@ -11,7 +11,7 @@ const repoRoot = new URL("../../../", import.meta.url).pathname;
 const shipped = readFileSync(join(repoRoot, "install.sh"), "utf8");
 // The only commands the sandbox PATH offers, so a host docker or qrencode never leaks into the test.
 const TOOLS = ["sh", "setsid", "tar", "gzip", "awk", "sha256sum", "openssl", "base64", "cp", "basename", "mktemp", "rm", "mkdir",
-  "cat", "head", "cut", "grep", "df", "uname", "id"];
+  "cat", "head", "cut", "grep", "df", "uname", "id", "nproc"];
 const which = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
 
 // A sandbox whose curl serves local files by URL basename and whose launcher only records how it was started.
