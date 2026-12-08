@@ -85,9 +85,11 @@ windows=... macos=... --running linux=<inspect.json> --running windows=... --run
 macos=...`; promote only when it passes. The attestation record is written before the
 images are pulled, so it alone proves no install; every platform needs both. Do not bypass npm 2FA or protected environment review.
 
-`install.sh` (served at https://spaceapp.dev/install.sh) installs only what the signed launcher manifest names. After
-`latest` moves, sign it with the release Ed25519 key, whose public half is `PUBKEY` in `install.sh`, and attach both
-files to the GitHub Latest Release; until then install.sh keeps installing the previous launcher:
+`install.sh` (served at https://spaceapp.dev/install.sh) installs only what the signed launcher manifest names. The
+release workflow's `publish-npm` job signs it for the published tarball with the `LAUNCHER_MANIFEST_KEY` secret of the
+`npm` environment (public half: `PUBKEY` in `install.sh`; private half also in the operator's Vault) and uploads the
+`launcher-manifest-<version>` artifact. After `latest` moves, attach its `launcher-manifest.txt` and `.sig` to the GitHub
+Latest Release; until then install.sh keeps installing the previous launcher. By hand:
 `node scripts/launcher-manifest.mjs --key <release-key.pem> --out <dir> launcher run-spaceapp <version> <npm tarball>
 node linux-x64 <node version> <node-v...-linux-x64.tar.gz> node linux-arm64 <node version> <node-v...-linux-arm64.tar.gz>`
 (the Node.js tarballs checked against nodejs.org's signed SHASUMS256). install.sh fails closed on a missing or bad
