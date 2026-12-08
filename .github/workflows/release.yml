@@ -806,3 +806,34 @@ jobs:
           RELEASE_DIST_TAG: ${{ inputs.npm_tag }}
           RELEASE_GIT_HEAD: ${{ github.sha }}
         run: node scripts/publish-npm-candidate.mjs "$RUNNER_TEMP/pinned-npm-candidate/run-spaceapp-${{ inputs.version }}.tgz"
+
+      # install.sh installs only what this signed manifest names; the captain attaches it to the GitHub Release
+      # (docs/installer-release-runbook.md). shortcut: Node.js tarballs are checked against nodejs.org's SHASUMS256 over
+      # HTTPS without its GPG signature; verify that signature if nodejs.org's origin ever becomes the weaker link.
+      - name: Sign the launcher manifest for install.sh
+        env:
+          LAUNCHER_MANIFEST_KEY: ${{ secrets.LAUNCHER_MANIFEST_KEY }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/launcher-manifest"; mkdir -p "$out"; cd "$out"
+          node_version="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/.nvmrc")"
+          base="https://nodejs.org/dist/v$node_version"
+          curl -fsSLO --proto '=https' "$base/SHASUMS256.txt"
+          for arch in x64 arm64; do curl -fsSLO --proto '=https' "$base/node-v$node_version-linux-$arch.tar.gz"; done
+          grep -E " node-v$node_version-linux-(x64|arm64)\.tar\.gz$" SHASUMS256.txt | sha256sum --check
+          umask 077
+          printf '%s\n' "$LAUNCHER_MANIFEST_KEY" > release-key.pem
+          node "$GITHUB_WORKSPACE/scripts/launcher-manifest.mjs" --key release-key.pem --out . \
+            launcher run-spaceapp "$RELEASE_VERSION" "$RUNNER_TEMP/pinned-npm-candidate/run-spaceapp-$RELEASE_VERSION.tgz" \
+            node linux-x64 "$node_version" "node-v$node_version-linux-x64.tar.gz" \
+            node linux-arm64 "$node_version" "node-v$node_version-linux-arm64.tar.gz"
+          rm -f release-key.pem
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: launcher-manifest-${{ inputs.version }}
+          path: |
+            ${{ runner.temp }}/launcher-manifest/launcher-manifest.txt
+            ${{ runner.temp }}/launcher-manifest/launcher-manifest.txt.sig
+          if-no-files-found: error
