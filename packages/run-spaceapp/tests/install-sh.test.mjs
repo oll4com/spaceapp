@@ -87,7 +87,7 @@ test("install.sh refuses a manifest whose signature does not verify", () => {
   assert.equal(box.launched(), false);
 });
 
-test("the shipped install.sh fails closed until the release key is set", () => {
+test("the shipped install.sh refuses a manifest not signed by the release key", () => {
   const box = sandbox({ withKey: false });
   const result = box.run();
   assert.notEqual(result.status, 0);
