@@ -85,6 +85,14 @@ windows=... macos=... --running linux=<inspect.json> --running windows=... --run
 macos=...`; promote only when it passes. The attestation record is written before the
 images are pulled, so it alone proves no install; every platform needs both. Do not bypass npm 2FA or protected environment review.
 
+`install.sh` (served at https://spaceapp.dev/install.sh) installs only what the signed launcher manifest names. After
+`latest` moves, sign it with the release Ed25519 key, whose public half is `PUBKEY` in `install.sh`, and attach both
+files to the GitHub Latest Release; until then install.sh keeps installing the previous launcher:
+`node scripts/launcher-manifest.mjs --key <release-key.pem> --out <dir> launcher run-spaceapp <version> <npm tarball>
+node linux-x64 <node version> <node-v...-linux-x64.tar.gz> node linux-arm64 <node version> <node-v...-linux-arm64.tar.gz>`
+(the Node.js tarballs checked against nodejs.org's signed SHASUMS256). install.sh fails closed on a missing or bad
+signature or any hash mismatch.
+
 Publish the final redacted report to the user's Agent Files dock and retain exact
 artifact IDs. Mark the existing task PLAN complete only after all required work
 is complete. If a runner or external gate is missing, record what is proven and
