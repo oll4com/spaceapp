@@ -10,7 +10,7 @@ CLAIM_URL="${SPACEAPP_RELAY_URL:-http://127.0.0.1:4911}"
 ANSWERS='{"confirm":true,"profile":"auto","access":"isolated","companions":false,"telemetry":false,"open":false}'
 # Release signing key: verifies launcher-manifest.txt (scripts/launcher-manifest.mjs signs it at release).
 PUBKEY='-----BEGIN PUBLIC KEY-----
-SPACEAPP_LAUNCHER_PUBLIC_KEY_UNSET
+MCowBQYDK2VwAyEAWPfIO3NC6B6W7nblfsAZP4PbviPNSgZlwXErazVaNL4=
 -----END PUBLIC KEY-----'
 # The smallest profile the launcher accepts (2 GB class, light): it re-checks the exact profile itself.
 MIN_MEMORY_KB=1782580
