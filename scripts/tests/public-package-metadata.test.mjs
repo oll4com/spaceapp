@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -38,7 +39,9 @@ async function packageFiles(directory) {
   const entries = await readdir(join(root, directory), { withFileTypes: true });
   return entries
     .filter((entry) => entry.isDirectory())
-    .map((entry) => join(root, directory, entry.name, "package.json"));
+    .map((entry) => join(root, directory, entry.name, "package.json"))
+    // apps/extension is a Chrome extension folder, not an npm workspace.
+    .filter((file) => existsSync(file));
 }
 
 test("public command guards reject forbidden commands inside inline Markdown", () => {
@@ -210,7 +213,7 @@ test("Temporal dependencies use SDK releases with patched transitive packages", 
   for (const [path, metadata] of lockedTemporalPackages) {
     assert.equal(metadata.version, expectedVersion, `${path} must use the reviewed SDK release`);
   }
-  assert.equal(lockfile.packages["node_modules/protobufjs"].version, "7.6.5");
+  assert.equal(lockfile.packages["node_modules/protobufjs"].version, "7.6.6");
 
   const cargoPackages = [...cargoLock.matchAll(
     /\[\[package\]\]\r?\nname = "([^"]+)"\r?\nversion = "([^"]+)"/g
