@@ -5389,4 +5389,17 @@ export const EL: Record<string, string> = {
   "Loading… (Gmail asks for a short wait)": "Φόρτωση… (το Gmail ζητά λίγη αναμονή)", "Gmail is busy right now. Try again in a minute.": "Το Gmail είναι απασχολημένο αυτή τη στιγμή. Δοκίμασε ξανά σε ένα λεπτό.",
   "The images could not be loaded.": "Οι εικόνες δεν φορτώθηκαν.",
   "The mail could not be loaded. Gmail may be busy; try again in a minute.": "Το email δεν φορτώθηκε. Το Gmail ίσως είναι απασχολημένο· δοκίμασε ξανά σε ένα λεπτό.",
+  // Nous plan map (NousPlanMap.tsx).
+  "Loading the plans": "Φόρτωση των πλάνων",
+  "No open plans": "Δεν υπάρχουν ανοιχτά πλάνα",
+  "Plans you or Nous record appear here with what they wait on, their dates and what depends on what.": "Τα πλάνα που καταγράφεις εσύ ή ο Nous εμφανίζονται εδώ με όσα περιμένουν, τις ημερομηνίες τους και τις εξαρτήσεις τους.",
+  "{count} wait on you": "{count} περιμένουν εσένα",
+  "{count} overdue": "{count} εκπρόθεσμα",
+  "Holding every plan": "Κρατάει κάθε πλάνο",
+  "Unblock first": "Ξεμπλόκαρε πρώτα",
+  "Holds every plan": "Κρατάει κάθε πλάνο",
+  "Other plans depend on it": "Άλλα πλάνα εξαρτώνται από αυτό",
+  "Holds": "Κρατάει",
+  "Nothing to unblock: no plan waits on you, a third party, a promote, Nous or the server.": "Τίποτα για ξεμπλοκάρισμα: κανένα πλάνο δεν περιμένει εσένα, τρίτο μέρος, προώθηση, τον Nous ή τον διακομιστή.",
+  "Dates": "Ημερομηνίες",
 };

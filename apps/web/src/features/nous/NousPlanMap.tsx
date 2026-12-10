@@ -34,10 +34,11 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
   const [view, setView] = useNousUiState("plans.view", "list", isPlanView);
   const [allDates, setAllDates] = useNousUiState("plans.allDates", false, isFlag);
   const language = useUiLanguage();
-  if (!overview) return <DockState kind="loading" title="Loading the plans" />;
+  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  if (!overview) return <DockState kind="loading" title={t("Loading the plans")} />;
   const plans = overview.plans;
   const closed = overview.closedPlans ?? [];
-  if (!plans.length && !closed.length) return <DockState kind="empty" icon={Nous} title="No open plans" detail="Plans you or Nous record appear here with what they wait on, their dates and what depends on what." />;
+  if (!plans.length && !closed.length) return <DockState kind="empty" icon={Nous} title={t("No open plans")} detail={t("Plans you or Nous record appear here with what they wait on, their dates and what depends on what.")} />;
   const holds = overview.planHolds ?? { holds: [], unblockFirst: [], dates: [] };
   const byId = new Map(plans.map((plan) => [plan.id, plan]));
   const titleOf = (id: string) => byId.get(id)?.title ?? id;
@@ -56,8 +57,8 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
       <div className="nous-plans-bar">
         <p className="nous-plans-summary">
           <strong>{plural(plans.length, "open plan")}</strong>
-          {waitingOnYou ? <span className="is-you">{waitingOnYou} wait on you</span> : null}
-          {overdue ? <span className="is-overdue">{overdue} overdue</span> : null}
+          {waitingOnYou ? <span className="is-you">{t("{count} wait on you", { count: waitingOnYou })}</span> : null}
+          {overdue ? <span className="is-overdue">{t("{count} overdue", { count: overdue })}</span> : null}
         </p>
         {/* The diagram is for a desktop: in a container under 40rem the toggle and the diagram are hidden by CSS and the list shows. */}
         <div className="nous-plan-map-toggle">
@@ -67,7 +68,7 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
 
       {holds.holds.length ? (
         <div className="nous-plan-holds" role="alert">
-          <strong>Holding every plan</strong>
+          <strong>{t("Holding every plan")}</strong>
           <ul>{holds.holds.map((hold) => <li key={hold.kind}>{hold.text}{hold.since ? ` Since ${when(hold.since)}.` : ""}</li>)}</ul>
         </div>
       ) : null}
@@ -76,8 +77,8 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
       {view === "graph" ? <Suspense fallback={<DockState kind="loading" title="Loading the plan graph" />}><NousPlanGraph plans={plans} onOpen={onOpen} /></Suspense> : null}
 
       <div className="nous-plans-list">
-        <section className="nous-plans-section" aria-label="Unblock first">
-          <h3>Unblock first</h3>
+        <section className="nous-plans-section" aria-label={t("Unblock first")}>
+          <h3>{t("Unblock first")}</h3>
           {holds.unblockFirst.length ? (
             <ol className="nous-unblock">
               {holds.unblockFirst.map((item) => (
@@ -87,20 +88,20 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
                     {item.kind === "FINISH" ? (
                       <button type="button" className="nous-plans-btn nous-unblock-finish" onClick={() => onOpen(item.planIds[0]!)}>{titleOf(item.planIds[0]!)}</button>
                     ) : <p className="nous-unblock-what" title={item.what}>{item.what}</p>}
-                    {item.kind === "SERVER" ? <p className="nous-unblock-plans">Holds every plan</p>
-                      : item.kind === "FINISH" ? <p className="nous-unblock-plans">Other plans depend on it</p>
-                      : <p className="nous-unblock-plans"><span>Holds</span><span className="nous-plan-chips">{item.planIds.map(chip)}</span></p>}
+                    {item.kind === "SERVER" ? <p className="nous-unblock-plans">{t("Holds every plan")}</p>
+                      : item.kind === "FINISH" ? <p className="nous-unblock-plans">{t("Other plans depend on it")}</p>
+                      : <p className="nous-unblock-plans"><span>{t("Holds")}</span><span className="nous-plan-chips">{item.planIds.map(chip)}</span></p>}
                   </div>
                   <span className="nous-unblock-count" title={`Clearing it lets ${plural(item.unsticks, "plan")} move`}>{plural(item.unsticks, "plan")}</span>
                 </li>
               ))}
             </ol>
-          ) : <p className="nous-muted">Nothing to unblock: no plan waits on you, a third party, a promote, Nous or the server.</p>}
+          ) : <p className="nous-muted">{t("Nothing to unblock: no plan waits on you, a third party, a promote, Nous or the server.")}</p>}
         </section>
 
         {holds.dates.length ? (
-          <section className="nous-plans-section" aria-label="Dates">
-            <h3>Dates</h3>
+          <section className="nous-plans-section" aria-label={t("Dates")}>
+            <h3>{t("Dates")}</h3>
             <ol className="nous-plan-dates">
               {dates.map((date) => (
                 <li key={`${date.kind}:${date.planId}`} className={date.overdue ? "is-overdue" : undefined}>
@@ -119,8 +120,8 @@ export function NousPlanMap({ overview, onOpen }: { overview: NousOverview | nul
           </section>
         ) : null}
 
-        <section className="nous-plans-section" aria-label="All plans">
-          <h3>All plans</h3>
+        <section className="nous-plans-section" aria-label={t("All plans")}>
+          <h3>{t("All plans")}</h3>
           {groups.map((group) => (
             <div key={group.key} className="nous-plan-group">
               <h4>{group.title}<span className="nous-plan-group-count">{group.plans.length}</span></h4>
