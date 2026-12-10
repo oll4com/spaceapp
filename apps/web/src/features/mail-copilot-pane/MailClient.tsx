@@ -541,8 +541,8 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
             {checkedRows.length ? (
               <div className="mc-bulkbar" role="toolbar" aria-label={t("Selected conversations")}>
                 <button type="button" className="jc-icon-button" aria-label={t("Clear selection")} title={t("Clear selection")} onClick={() => setChecked(new Set())}><X aria-hidden="true" /></button>
-                <strong>{checkedRows.length} selected</strong>
-                {checkedRows.length < threads.length ? <button type="button" className="jc-button ghost" onClick={() => setChecked(new Set(threads.map(rowKey)))}>Select all</button> : null}
+                <strong>{t("{count} selected", { count: checkedRows.length })}</strong>
+                {checkedRows.length < threads.length ? <button type="button" className="jc-button ghost" onClick={() => setChecked(new Set(threads.map(rowKey)))}>{t("Select all")}</button> : null}
                 <span className="mc-thread-bar-spacer" />
                 {threadActions(checkedRows, "selected")}
               </div>
@@ -685,7 +685,7 @@ export function MailClient({ paneId, mailbox, signature, stacked: paneStacked }:
             </div>
           ) : null}
           {mailbox.loadingThread && !thread ? <div className="mc-skeleton" role="status" aria-label={t("Loading conversation…")}><span className="mc-skeleton-row"><span /><span /></span><span className="mc-skeleton-row"><span /><span /></span></div> : null}
-          {!thread && !mailbox.loadingThread ? <div className="jc-empty mc-empty"><Mail aria-hidden="true" /><strong>{t("Pick a conversation")}</strong><span>Its messages open here.</span></div> : null}
+          {!thread && !mailbox.loadingThread ? <div className="jc-empty mc-empty"><Mail aria-hidden="true" /><strong>{t("Pick a conversation")}</strong><span>{t("Its messages open here.")}</span></div> : null}
           {thread ? (
             <>
               <header className="mc-thread-head">
