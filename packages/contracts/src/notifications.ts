@@ -127,7 +127,7 @@ export function copilotQuestionItemId(notification: { dedupeKey: string | null; 
  * the allowance or Nous is turned off. Every surface reads this one predicate (the notification hold, the panes' "Nous reviewing").
  */
 export const isNousApproval = (notification: { source: NotificationSource; kind: string; payload?: Record<string, unknown> }) =>
-  // Nous 13/11 (mailrev:lddyXCl-tHDS, Akamai credits): a review a rule memory says the operator reads first (`payload.operatorReads`) is theirs.
+  // Nous 13/11 (mailrev:exampleRev33, Akamai credits): a review a rule memory says the operator reads first (`payload.operatorReads`) is theirs.
   !notification.payload?.operatorReads && ((notification.kind === "REVIEW_REQUESTED" && NOUS_APPROVAL_SOURCES.has(notification.source))
   || (notification.source === "MAIL_COPILOT" && (notification.kind === "CAMPAIGN_REVIEW"
     // Operator 3/11 18:28 BKK («κανε το εσυ μην μου ερχονται τετοια Needs you!!!»): resuming a paused campaign is "May send"'s too.

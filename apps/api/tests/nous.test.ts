@@ -904,7 +904,7 @@ describe("Nous's world", () => {
     // Daily Nous errors 30/11 (nous_decision:0c1db0d5): a Mail review named bare failed the yes on mailrev: format; it is that review.
     await f.tools.execute("space_ask_operator", { ...base, category: "EXTERNAL", title: "Reject the twin",
       action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "ELY_zNOIMqgH", paneId: null, decision: "reject" } }, ctx);
-    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ itemId: "mailrev:ELY_zNOIMqgH" }) }), expect.anything());
+    expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ itemId: "mailrev:exampleRev22" }) }), expect.anything());
   });
 
   it("never offers approving or publishing a release as a tool", () => {

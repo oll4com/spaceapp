@@ -1,5 +1,5 @@
 /**
- * Operator 1/12 (nous_msg:e39715bab3f8458b, «θελω να δω τα παντα πριν!!») and 3/12 (nous_msg:d2349e51: mailrev:dkRjZDkFA39c went to an example.invalid
+ * Operator 1/12 (nous_msg:e39715bab3f8458b, «θελω να δω τα παντα πριν!!») and 3/12 (nous_msg:d2349e51: mailrev:exampleRev30 went to an example.invalid
  * customer under "May send"): mail an example.invalid account sends (its mailbox, or its From) is always the operator's to read first; no allowance,
  * "Always approve" or Away grant sends it. A leaf module: the Mail Copilot and Nous's allowances both read it.
  */

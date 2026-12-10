@@ -12,7 +12,7 @@ describe("Nous errors 30/11: space_open_requests reads Done", () => {
   });
 
   it("4/12 14:13Z: a stored Gmail rate limit on space_mail_read is held, since every read path waits it out", () => {
-    const limit = "spaceappdv@gmail.com: spaceappdv@gmail.com: Gmail rate limit reached (rateLimitExceeded: Quota exceeded for quota metric 'Total Query Cost'";
+    const limit = "operator-dev@gmail.example: operator-dev@gmail.example: Gmail rate limit reached (rateLimitExceeded: Quota exceeded for quota metric 'Total Query Cost'";
     expect(heldToolFailures("space_mail_read", { calls: 12, failed: 2, refused: 1, errors: [limit] })).toBe(1);
     expect(historicalToolHold("space_mail_read", "op@example.com: Gmail answered 500 Backend Error")).toBe(false);
   });

@@ -17,7 +17,7 @@ const bangkokStore = () => {
 };
 const hackerRank = "Hi Alex,\nYou have been invited to attend the challenge.\nStart Login Date/Time: 27 Oct 2026 09:31 AM IST (Asia - Kolkata)\nEnd Login Date/Time: 3 Nov 2026 09:31 AM IST (Asia - Kolkata)\nGood luck!";
 const request = (overrides: Partial<InterviewRequest> = {}): InterviewRequest => ({
-  account: "ntheogr@gmail.com", threadId: "1a17b854ae8ffb10", subject: "[Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation",
+  account: "operator@gmail.example", threadId: "1a17b854ae8ffb10", subject: "[Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation",
   from: "HackerRank <support@hackerrankforwork.com>", text: hackerRank, sentAt: "2026-10-27T04:01:00.000Z", application: null, ...overrides
 });
 
@@ -63,7 +63,7 @@ describe("test and interview tasks", () => {
     expect(first).toMatchObject({ status: "OPEN", source: "AGENT", paneId: null });
     expect(first.title).toBe("Test: [Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation, due Tue 3 Nov 11:01 GMT+7");
     expect(taskDeadline(first)).toBe("2026-11-03T04:01:00.000Z");
-    expect(first.objective).toContain("Gmail thread: 1a17b854ae8ffb10 (ntheogr@gmail.com)");
+    expect(first.objective).toContain("Gmail thread: 1a17b854ae8ffb10 (operator@gmail.example)");
     // A second mail of the thread with no deadline keeps the one already known; another thread is another task.
     const second = await recordInterviewTask(store, owner, request({ text: "Reminder: you have been invited to attend the challenge." }));
     expect(second.id).toBe(first.id);
@@ -196,7 +196,7 @@ describe("an appointment marked completed", () => {
       paneId: null, source, kind, severity: "ATTENTION", title: kind, body: "", link: {}, dedupeKey, payload: {}, telegram: null, ...extra });
     await card("JOB_COPILOT", "INTERVIEW_REMINDER", "job-apply:interviews:2026-11-04", { title: "Tests and interviews: 2 open", payload: { taskIds: [axis.id, other.id] } });
     await card("NOUS", "APPOINTMENT_REMINDER", "appointment:axis:1", { payload: { appointmentId: "appointment:axis" } });
-    await card("MAIL_COPILOT", "NEEDS_YOU", "mail:thread", { link: { target: `thread:ntheogr@gmail.com:${request().threadId}` } });
+    await card("MAIL_COPILOT", "NEEDS_YOU", "mail:thread", { link: { target: `thread:operator@gmail.example:${request().threadId}` } });
     await card("NOUS", "APPOINTMENT_REMINDER", "appointment:other:1", { payload: { appointmentId: "appointment:other" } });
     const logged: JobApplyEventInput[] = [];
     const deps = { store, notifications, now: () => new Date("2026-11-04T05:00:00.000Z"), jobApply: {

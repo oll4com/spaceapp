@@ -267,7 +267,7 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(due + 2 * TASK_RETRY_MS);
     expect(await runner.tick()).toMatchObject({ SKIPPED: 1 });
     expect(notice).toHaveBeenCalledTimes(1);
-    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/draft Space did not type.*; retried once 10 minutes later and dropped/));
+    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/draft Space did not type.*; retried once 10 minutes later and dropped.*its screen ended: ".*❯ half-written reply"/));
     expect(get(task.id).schedule!.nextRunAt).not.toBe(new Date(due).toISOString());
     for (const minutes of [30, 40, 60]) { vi.setSystemTime(due + minutes * 60_000); await runner.tick(); }
     expect(notice).toHaveBeenCalledTimes(1);

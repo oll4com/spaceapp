@@ -191,13 +191,14 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     if (!accountsAvailable) return { ...base, reason: "The active provider accounts could not be checked." };
     const pace = (id === "claude" && apiKey && options.apiBudget) ? await options.apiBudget().catch(() => null) : null;
     const keyBlocked = Boolean(pace?.stop || (typeof pace?.remainingUsd === "number" && pace.remainingUsd <= 0));
+    // The key route counts only the API-key account: its Gateway key ("Claude API credits (CLIs)") is scoped to it, so a Max account never serves it (12-10: QUOTA_EXCEEDED key, route still tried).
     const active = accounts.some((account) => account.provider === provider && quotaState(account).eligible
-      && (id !== "claude" || (!keyBlocked && apiKey) || account.planType?.toLowerCase() !== "api"));
+      && (id !== "claude" || (apiKey ? !keyBlocked && account.planType?.toLowerCase() === "api" : account.planType?.toLowerCase() !== "api")));
     const catalog = async () => (await modelsFor(id as CatalogProvider)).filter((model) => antigravityClaude || id !== "gemini" || model.id.startsWith("gemini-"));
     // A provider out of quota keeps its models here so a saved choice on a Space route still validates; `list` hides them (operator rule 4/12).
     const listed = !active && accounts.some((account) => account.provider === provider) ? await catalog().catch(() => []) : [];
     if (!active) return { ...base, models: listed, reason: id === "claude"
-      ? (apiKey && keyBlocked ? "Claude API monthly budget reached." : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
+      ? (apiKey ? (keyBlocked ? "Claude API monthly budget reached." : "The Claude API key is paused or out of quota.") : options.publicCredentialHost ? (options.nousCloudBox ? NOUS_CLOUD_NO_CLAUDE : NOUS_PUBLIC_NO_CLAUDE)
         : "No active Claude subscription account. Claude API credits do not serve Nous.")
       : accounts.some((account) => account.provider === provider) ? `Its Space Gateway accounts are paused or out of quota.`
       : `No active ${name} account in Space Gateway. Add one under Space Gateway → Accounts.` };
@@ -251,8 +252,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     }).map(async ({ route, enabled, own, provider, meta }) => {
       const base = { route, name: meta.name, runtime: meta.runtime, prefix: meta.prefix, provider, enabled };
       const view = antigravityView(accounts, route);
-      // Operator 17/11 (nous_msg:35d3e36f8d414784bde8e43f): CLAUDE_OPENCODE is a normal route again; the Gateway serves it from Max first and
-      // from the Claude API key once Max is out, so an active key account keeps it available.
+      // Operator 17/11 (nous_msg:35d3e36f8d414784bde8e43f): CLAUDE_OPENCODE is a normal route again; only an active key account keeps it available.
       const definition = own === "azure" ? AZURE : PROVIDERS.find((item) => item.id === own)!;
       let option: Pick<NousProviderOption, "available" | "reason" | "models"> = await providerOption(definition, view, true, route === "CLAUDE_OPENCODE");
       let capResetAt: string | null = null;

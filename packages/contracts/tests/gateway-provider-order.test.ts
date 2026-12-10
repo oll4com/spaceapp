@@ -49,7 +49,7 @@ describe("Space Gateway provider order", () => {
     expect(gatewayFreeKeyProviderOf("Gemini free tier key")).toBe("GOOGLE_AI");
     expect(gatewayFreeKeyProviderOf("Z.AI API key (free GLM Flash)")).toBe("ZAI");
     expect(gatewayFreeKeyProviderOf("SiliconFlow key")).toBe("SILICONFLOW");
-    expect(gatewayFreeKeyProviderOf("Mistral API key ntheogr@gmail.com space-gateway (free tier)")).toBe("MISTRAL");
+    expect(gatewayFreeKeyProviderOf("Mistral API key operator@gmail.example space-gateway (free tier)")).toBe("MISTRAL");
     // 7/11: the cloud-credit Claude pools join too; their pools send nothing until the credit is recorded.
     expect(gatewayFreeKeyProviderOf("AWS Bedrock API key (Activate credits)")).toBe("BEDROCK");
     expect(gatewayFreeKeyProviderOf("Vertex AI service account key space-oll4")).toBe("VERTEX");

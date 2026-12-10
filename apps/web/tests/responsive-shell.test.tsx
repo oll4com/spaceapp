@@ -735,7 +735,7 @@ describe("Space responsive shell", () => {
         vpnSupported: true,
         selectedRoute: "greece",
         connectionStatus: "CONNECTED",
-        egressIpv4: "150.228.63.199",
+        egressIpv4: "203.0.113.199",
         egressIpv6: null,
         relay: null,
         applications: [{
@@ -752,7 +752,7 @@ describe("Space responsive shell", () => {
 
     const paneCard = await screen.findByLabelText("OpenCode VPN agent 1");
     const badge = paneCard.querySelector(".pane-agent-badge");
-    await waitFor(() => expect(badge?.getAttribute("title")).toContain("Greece VPN egress 150.228.63.199"));
+    await waitFor(() => expect(badge?.getAttribute("title")).toContain("Greece VPN egress 203.0.113.199"));
     await waitFor(() => expect(badge?.querySelector(".pane-agent-vpn-indicator")?.textContent).toBe("VPN"));
     expect(paneCard.querySelector(".pane-session-routing")).toBeNull();
   });
@@ -805,7 +805,7 @@ describe("Space responsive shell", () => {
         vpnSupported: true,
         selectedRoute: "mullvad",
         connectionStatus: "CONNECTED",
-        egressIpv4: "193.32.249.133",
+        egressIpv4: "192.0.2.133",
         egressIpv6: null,
         relay: null,
         applications: [{
@@ -832,7 +832,7 @@ describe("Space responsive shell", () => {
       fixture.requests.filter(({ url }) => url === "/api/cli/vpn/routing-status").length
     ).toBeGreaterThan(statusRequestsBeforeFailure));
     expect(paneCard.querySelector(".pane-agent-vpn-indicator")?.textContent).toBe("VPN");
-    expect(paneCard.querySelector(".pane-agent-badge")?.getAttribute("title")).toContain("Mullvad VPN egress 193.32.249.133");
+    expect(paneCard.querySelector(".pane-agent-badge")?.getAttribute("title")).toContain("Mullvad VPN egress 192.0.2.133");
   });
 
   it("shows only cancel and reconnect actions while a CLI pane is authenticating", async () => {

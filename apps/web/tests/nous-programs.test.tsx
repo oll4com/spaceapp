@@ -13,10 +13,10 @@ const base: NousProgram = { id: "x", page: "startup", parent: "NVIDIA", program:
   reapply: null, sources: [], notes: null, givesMoney: null, tags: [], whatItIs: null, howWeUse: null, benefits: [], tiers: [], createdAt: "2026-11-03T10:00:00.000Z", updatedAt: "2026-11-03T10:00:00.000Z" };
 const programs: NousProgram[] = [
   { ...base, id: "nvidia-inception", program: "NVIDIA Inception", status: "APPROVED", givesMoney: true, url: "https://www.nvidia.com/startups/", amount: { text: "$10.000 AWS credits", value: 10000, currency: "USD" },
-    commitments: "Keep the profile current", account: "ntheo@spaceapp.dev", decidedAt: "2026-10-22T09:00:00.000Z",
+    commitments: "Keep the profile current", account: "owner@spaceapp.example", decidedAt: "2026-10-22T09:00:00.000Z",
     whatItIs: "NVIDIA's program for AI startups", howWeUse: "AWS credits for SpaceApp's GPU tests; nothing from you",
-    mails: [{ date: "2026-10-21T08:00:00.000Z", direction: "SENT", from: "ntheo@spaceapp.dev", to: ["inception@nvidia.com"], subject: "Inception application",
-      gmailAccount: "ntheo@spaceapp.dev", threadId: "19a0b2c3d4" }] },
+    mails: [{ date: "2026-10-21T08:00:00.000Z", direction: "SENT", from: "owner@spaceapp.example", to: ["inception@nvidia.com"], subject: "Inception application",
+      gmailAccount: "owner@spaceapp.example", threadId: "19a0b2c3d4" }] },
   { ...base, id: "nvidia-dli", program: "Deep Learning Institute", status: "IN_PROGRESS", givesMoney: false, amount: { text: "2 course credits", value: null, currency: null } },
   { ...base, id: "google-cloud", parent: "Google", program: "Google for Startups Cloud", status: "REJECTED", givesMoney: true, statusReason: "Founding team not verified",
     reapply: { needed: true, why: "Appeal #00317095 open", when: "2099-11-10T00:00:00.000Z" }, amount: { text: "€5.000", value: 5000, currency: "EUR" } },
@@ -61,7 +61,7 @@ it("counts, filters, searches and groups the page's programs, and opens a progra
   // R73 (operator 4/11 15:09 BKK): what it is and how we use it lead the opened card.
   expect([...document.querySelectorAll(".nous-program-body > dl:first-child dt")].map((label) => label.textContent)).toEqual(["What it is", "How we use it"]);
   expect(screen.getByText("AWS credits for SpaceApp's GPU tests; nothing from you")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open in Gmail" }).getAttribute("href")).toBe("https://mail.google.com/mail/u/?authuser=ntheo%40spaceapp.dev#all/19a0b2c3d4");
+  expect(screen.getByRole("link", { name: "Open in Gmail" }).getAttribute("href")).toBe("https://mail.google.com/mail/u/?authuser=owner%40spaceapp.example#all/19a0b2c3d4");
   expect(screen.getByRole("link", { name: "Program page" }).getAttribute("rel")).toBe("noopener noreferrer");
   fireEvent.click(within(counts).getByRole("button", { name: /^Rejected/ }));
   expect(screen.getAllByRole("region").map((group) => group.getAttribute("aria-label"))).toEqual(["Google"]);
@@ -194,7 +194,7 @@ it("shows what a program gave, line by line, and its tiers with what comes if ap
       { what: "API credits", account: "crew@spaceapp.dev", perMonth: null, total: { text: "$1,000", value: 1000, currency: "USD" }, used: { text: "$250", value: 250, currency: "USD" },
         remaining: null, usageAt: "2026-11-03T00:00:00.000Z", validUntil: "2027-10-09T00:00:00.000Z", status: "ACTIVE" as const, source: "mail 9/10", notes: null,
         allocations: [{ project: "spaceapp.dev", percent: 75, purpose: "Nous" }, { project: "oll4.com", percent: 25, purpose: null }] },
-      { what: "Team plan seat", account: "dev@spaceapp.dev", perMonth: { text: "$30", value: 30, currency: "USD" }, total: null, used: null, remaining: null, usageAt: null,
+      { what: "Team plan seat", account: "dev@spaceapp.example", perMonth: { text: "$30", value: 30, currency: "USD" }, total: null, used: null, remaining: null, usageAt: null,
         validUntil: null, status: "NOT_VERIFIED" as const, source: null, notes: null, allocations: [] }
     ],
     tiers: [

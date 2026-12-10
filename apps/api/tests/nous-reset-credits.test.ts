@@ -22,7 +22,7 @@ const account = (id: string, weekUsed: number, extra: Partial<GatewayAccount> = 
   primaryWindow: { usedPercent: 0, resetAt: "2026-11-02T13:00:00.000Z", windowMinutes: 300 },
   secondaryWindow: { usedPercent: weekUsed, resetAt: weekReset, windowMinutes: 10080 }, ...extra
 });
-const used = account(`gw_account:${"a".repeat(32)}`, 98, { label: "ntheogr@gmail.com", email: "ntheogr@gmail.com" });
+const used = account(`gw_account:${"a".repeat(32)}`, 98, { label: "operator@gmail.example", email: "operator@gmail.example" });
 const fresh = account(`gw_account:${"b".repeat(32)}`, 40);
 const time = (iso: string) => iso;
 
@@ -51,7 +51,7 @@ describe("Codex reset credits", () => {
     const listed = await nous.list("user:operator");
     expect(listed.result).toContain("+4 resets (≈ +200% of a week) over 2 Codex and Claude accounts");
     expect(listed.result).toContain("only the operator spends one, with the Resources button; you never spend one or ask anyone to");
-    expect(listed.result).toMatch(/ntheogr@gmail.com .*2 credits; week 2% left.*worth spending now \(the operator's call\)/);
+    expect(listed.result).toMatch(/operator@gmail.example .*2 credits; week 2% left.*worth spending now \(the operator's call\)/);
     expect(listed.result).not.toMatch(/space_codex_reset_redeem|spends them by itself/);
   });
 
@@ -104,12 +104,12 @@ describe("Codex reset credits", () => {
 
   // dev@ 14/11: "Reset credit applied" left the week at 93%; the live accounts hold only Fable grants, which the "+80% of a week" counted.
   it("never counts a Fable grant as a week: Nous's total, its lines, the guard and the provider room", async () => {
-    const fable = (digit: string) => account(`gw_account:${digit.repeat(32)}`, 100, { provider: "CLAUDE", label: `${digit}@spaceapp.dev`, planType: "max20x",
+    const fable = (digit: string) => account(`gw_account:${digit.repeat(32)}`, 100, { provider: "CLAUDE", label: `${digit}@spaceapp.example`, planType: "max20x",
       resetCreditsAvailable: 1, resetCreditGrants: [{ kind: "fable" as const, left: 1, endsAt: "2027-03-09T07:59:00.000Z" }] });
     const pool = ["c", "d", "e", "f"].map(fable);
     const listed = (await createNousResetCredits({ accounts: async () => pool, zone: async () => "Asia/Bangkok", now: () => now }).list("user:operator")).result;
     expect(listed).toContain("Week reset credits: none over 4 Codex and Claude accounts");
-    expect(listed).toMatch(/c@spaceapp\.dev .*: 1 Fable reset \(Fable usage only, never a week\); week 0% left.*not worth spending now \(c@spaceapp\.dev has no week reset credit\.\)/);
+    expect(listed).toMatch(/c@spaceapp.example .*: 1 Fable reset \(Fable usage only, never a week\); week 0% left.*not worth spending now \(c@spaceapp.example has no week reset credit\.\)/);
     if (admin) expect(admin.codexResetView(pool[0], now)).toMatchObject({ credits: 0, grants: [{ kind: "fable", left: 1 }], redeemable: false, why: "no week reset credit" });
     const claude = nousProviderRooms(pool, null, now).find((room) => room.key === "claude")!;
     expect(claude.resetCredits ?? null).toBeNull();

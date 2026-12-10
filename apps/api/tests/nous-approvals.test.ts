@@ -99,19 +99,19 @@ describe("approvalStates", () => {
 describe("audit 6/11 rule 4: a booking", () => {
   it("is done when the recipient's invitation or confirmation arrived after the approval (0f222670, Snyk)", async () => {
     const received = [
-      { id: "mailevt:snyk", accountEmail: "ntheogr@gmail.com", threadId: "1a1a133553bfbc1d", messageId: "1a1a133553bfbc1d", type: "MAIL_RECEIVED", createdAt: "2026-11-03T11:37:00.000Z",
+      { id: "mailevt:snyk", accountEmail: "operator@gmail.example", threadId: "1a1a133553bfbc1d", messageId: "1a1a133553bfbc1d", type: "MAIL_RECEIVED", createdAt: "2026-11-03T11:37:00.000Z",
         payload: { from: { name: "Pat Recruiter", address: "Pat.Recruiter@snyk.example" }, subject: "Invitation from an unknown sender: Interview with Snyk | Pat Recruiter" } },
-      { id: "mailevt:acme", accountEmail: "ntheogr@gmail.com", threadId: "t-acme", messageId: "m-acme", type: "MAIL_RECEIVED", createdAt: "2026-11-03T12:00:00.000Z",
+      { id: "mailevt:acme", accountEmail: "operator@gmail.example", threadId: "t-acme", messageId: "m-acme", type: "MAIL_RECEIVED", createdAt: "2026-11-03T12:00:00.000Z",
         payload: { from: { address: "recruiter@acme.io" }, subject: "Thanks, talk soon" } }
     ];
     const threadSend = vi.fn(() => null);
     const stores: ApprovalStores = { mail: { sendsReader: async () => ({ sentTo: () => null, threadSend, decided: () => undefined }), listEvents: async () => received, listRules: async () => [] } as never };
     const booking = (id: string, recipients: string[]) => decision(id, { answeredAt: "2026-11-03T11:34:50.666Z",
-      refs: { mailThread: { account: "ntheogr@gmail.com", threadId: "1a1a11f961c9e544" }, sendKind: "interview-booking", recipients } as never });
+      refs: { mailThread: { account: "operator@gmail.example", threadId: "1a1a11f961c9e544" }, sendKind: "interview-booking", recipients } as never });
     const { settled } = await approvalStates("user:o", [booking("nous_decision:0f222670", ["pat.recruiter@snyk.example"]), booking("nous_decision:acme", ["recruiter@acme.io"])],
       Date.parse("2026-11-01T00:00:00.000Z"), stores);
     expect(settled).toEqual({ "nous_decision:0f222670": { state: "DONE",
-      proof: "ntheogr@gmail.com message 1a1a133553bfbc1d: Invitation from an unknown sender: Interview with Snyk | Pat Recruiter" } });
+      proof: "operator@gmail.example message 1a1a133553bfbc1d: Invitation from an unknown sender: Interview with Snyk | Pat Recruiter" } });
     // A mail from the recipient that confirms nothing leaves the booking to the send checks.
     expect(threadSend).toHaveBeenCalledTimes(1);
   });

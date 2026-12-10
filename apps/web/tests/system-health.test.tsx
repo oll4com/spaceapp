@@ -161,7 +161,7 @@ describe("codex cooldown calculation", () => {
       data: [
         {
           id: "flp",
-          label: "flpgmopai@gmail.com",
+          label: "account-a@gmail.example",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 35,
           fiveHourResetAt: reset2h,
@@ -170,7 +170,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "ind",
-          label: "indgmopai@gmail.com",
+          label: "account-b@gmail.example",
           fiveHourRemainingPercent: 1,
           weeklyRemainingPercent: 30,
           fiveHourResetAt: "2026-09-13T12:54:00Z",
@@ -196,7 +196,7 @@ describe("codex cooldown calculation", () => {
 
     const cooldown = computeCodexCooldown(accounts, null, baseTime);
     expect(cooldown).not.toBeNull();
-    expect(cooldown?.accountLabel).toBe("flpgmopai@gmail.com");
+    expect(cooldown?.accountLabel).toBe("account-a@gmail.example");
     // 1 hour or more -> formatted in hours without minutes
     expect(cooldown?.formatted).toBe("2h");
 
@@ -240,7 +240,7 @@ describe("codex cooldown calculation", () => {
       data: [
         {
           id: "flpg",
-          label: "flpgmopai@gmail.com",
+          label: "account-a@gmail.example",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 10,
           fiveHourResetAt: reset1h,
@@ -258,7 +258,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "nigg",
-          label: "niggmopai@gmail.com",
+          label: "account-c@gmail.example",
           fiveHourRemainingPercent: 100,
           weeklyRemainingPercent: 0, // weekly exceeded!
           fiveHourResetAt: null,
@@ -288,7 +288,7 @@ describe("codex cooldown calculation", () => {
       data: [
         {
           id: "flp",
-          label: "flpgmopai@gmail.com",
+          label: "account-a@gmail.example",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 10,
           fiveHourResetAt: new Date(baseTime + 47 * 60_000).toISOString(),
@@ -297,7 +297,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "ind",
-          label: "indgmopai@gmail.com",
+          label: "account-b@gmail.example",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 40,
           fiveHourResetAt: new Date(baseTime + 40 * 60_000).toISOString(),
@@ -306,7 +306,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "nigg",
-          label: "niggmopai@gmail.com",
+          label: "account-c@gmail.example",
           fiveHourRemainingPercent: 100,
           weeklyRemainingPercent: 0,
           fiveHourResetAt: null,
@@ -323,7 +323,7 @@ describe("codex cooldown calculation", () => {
 
     const multiCooldown = computeCodexCooldown(multiExhausted, null, baseTime);
     expect(multiCooldown?.formatted).toBe("40m");
-    expect(multiCooldown?.accountLabel).toBe("indgmopai@gmail.com");
+    expect(multiCooldown?.accountLabel).toBe("account-b@gmail.example");
   });
 
   it("formats cooldown under a minute and past reset properly", () => {
@@ -719,7 +719,7 @@ describe("shared health UI", () => {
         {
           id: "account:8",
           label: "Profile 8",
-          email: "otiumgr@gmail.com",
+          email: "account-d@gmail.example",
           tier: null,
           status: "UNLICENSED",
           error: "SUBSCRIPTION_REQUIRED",
@@ -750,7 +750,7 @@ describe("shared health UI", () => {
       data: [
         {
           id: "account:codex-1",
-          label: "flpgmopai@gmail.com",
+          label: "account-a@gmail.example",
           fiveHourRemainingPercent: 75,
           weeklyRemainingPercent: 60,
           fiveHourResetAt: resetTime,
@@ -791,12 +791,12 @@ describe("shared health UI", () => {
 
     // Verify Unlicensed account
     expect(screen.getByText("Profile 8")).toBeTruthy();
-    expect(screen.getByText("otiumgr@gmail.com")).toBeTruthy();
+    expect(screen.getByText("account-d@gmail.example")).toBeTruthy();
     expect(screen.getByText("Unlicensed")).toBeTruthy();
     expect(screen.getByText("No quota allocation for this profile.")).toBeTruthy();
 
     // Verify Codex details (75% renders as a healthy window above 30%)
-    const codexCard = screen.getByText("flpgmopai@gmail.com").closest("li");
+    const codexCard = screen.getByText("account-a@gmail.example").closest("li");
     expect(codexCard).toBeTruthy();
     const codexPill = within(codexCard as HTMLElement).getByText("75% left");
     expect(codexPill.closest(".account-quota-cell")?.classList.contains("is-healthy")).toBe(true);
@@ -805,12 +805,12 @@ describe("shared health UI", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Antigravity (Google)" }));
     expect(screen.getAllByText("Antigravity (Google)")[0]).toBeTruthy();
     expect(document.querySelector('.toolbar-metric-provider-section[data-provider="codex"]')).toBeNull();
-    expect(screen.queryByText("flpgmopai@gmail.com")).toBeNull();
+    expect(screen.queryByText("account-a@gmail.example")).toBeNull();
 
     // Filter to Codex only
     fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
     expect(screen.queryByText("Profile in1")).toBeNull();
-    expect(screen.getByText("flpgmopai@gmail.com")).toBeTruthy();
+    expect(screen.getByText("account-a@gmail.example")).toBeTruthy();
 
     // Switch back to all providers
     fireEvent.click(screen.getByRole("tab", { name: "All Providers" }));
@@ -987,7 +987,7 @@ describe("shared health UI", () => {
     const claudeAccount = { plan: "Team · Max 5x", fiveHourResetAt: null, weeklyResetAt: null, weeklyScope: "Fable", sampledAt: nowIso };
     mocks.claudeAccounts.mockResolvedValue({
       data: [
-        { ...claudeAccount, id: "main", label: "ntheo", email: "ntheo@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
+        { ...claudeAccount, id: "main", label: "ntheo", email: "owner@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "dev", label: "dev", email: "dev@example.com", status: "CONNECTED", fiveHourRemainingPercent: 100, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "api", label: "api", email: null, plan: null, status: "NOT_CONNECTED", fiveHourRemainingPercent: null, weeklyRemainingPercent: null, weeklyScope: null },
       ],

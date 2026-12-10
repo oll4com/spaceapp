@@ -27,7 +27,7 @@ export const MAKE_DAILY_CREDITS_DEFAULT = 1000;
  * that the daily cap never sees, so the gateway holds calls this long, then tries Make once again. */
 export const MAKE_RELAY_OFF_HOLD_MS = 10 * 60_000;
 
-/** The Vault's two handles (vault_key:tOuOCRTzDKx3fq_ua-DuvA the URL, vault_key:RMgSXCywsKGSjFDAqxQKvw the token), installed for the gateway's user `space` first, the agent home's copies second. */
+/** The Vault's two handles (vault_key:exampleVaultKey0000012 the URL, vault_key:exampleVaultKey0000007 the token), installed for the gateway's user `space` first, the agent home's copies second. */
 export async function readMakeRelayCredentials(): Promise<{ url: string; token: string } | null> {
   const read = async (name: string) => {
     for (const file of [`${SPACE_INSTALL_ROOT}/secrets/space-${name}`, `${SPACE_AGENT_HOME}/.config/space/${name}`]) {

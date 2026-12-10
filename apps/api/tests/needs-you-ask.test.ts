@@ -72,7 +72,7 @@ describe("Mail Copilot's needs-you questions", () => {
     const raise = vi.fn(async (value: { kind: string; title: string; dedupeKey: string }) => value as never);
     const notifications = { raise, resolve: vi.fn(async () => 0) };
     const send = (message: string, threadId = "t1") => notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, message), id: `mailevt:${raise.mock.calls.length}`, threadId }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
-    await send("Google Workspace Alerts: ύποπτη σύνδεση για lab@example.invalid από IP 150.228.63.115. Δεν μπορώ να την επιβεβαιώσω.");
+    await send("Google Workspace Alerts: ύποπτη σύνδεση για lab@example.invalid από IP 203.0.113.115. Δεν μπορώ να την επιβεβαιώσω.");
     await send("Google Workspace Alerts: ύποπτη σύνδεση για lab@example.invalid, ίδιο alert.");
     await send("LinkedIn Premium Career: αποτυχία πληρωμής· χρειάζεται ενημέρωση κάρτας.", "t2");
     await send("Hetzner: payment failed for invoice 0870.", "t3");

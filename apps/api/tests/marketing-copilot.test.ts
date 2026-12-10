@@ -330,8 +330,8 @@ describe("Marketing Copilot bookmarks", () => {
     const repository = new InMemoryMarketingCopilotRepository();
     const openInBrowser = vi.fn(async () => ({ activePageId: "page:new" }));
     const service = createMarketingCopilotService({ repository, openInBrowser });
-    const x = await service.createBookmark(owner, { url: "https://www.x.com/home", profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" });
-    expect(x).toMatchObject({ title: "x.com", profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" });
+    const x = await service.createBookmark(owner, { url: "https://www.x.com/home", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" });
+    expect(x).toMatchObject({ title: "x.com", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" });
     // A bookmark in the pane's own account names no account.
     const hn = await service.createBookmark(owner, { url: "https://news.ycombinator.com/", title: "HN", profileId: null, accountLabel: "ignored" });
     expect(hn.accountLabel).toBeNull();

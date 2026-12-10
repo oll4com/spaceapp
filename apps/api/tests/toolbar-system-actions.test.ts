@@ -36,7 +36,7 @@ const antigravityUsage = {
   data: [{
     id: "in1",
     label: "Indgmopai 1",
-    email: "indgmopai1@gmail.com",
+    email: "account-b1@gmail.example",
     tier: "Google AI Pro",
     status: "CONNECTED" as const,
     gemini: {
@@ -217,7 +217,7 @@ describe("toolbar system action API", () => {
     expect(accounts.statusCode).toBe(200);
     expect(accounts.json().data[0]).toMatchObject({ label: "one@example.test", weeklyRemainingPercent: 60 });
     expect(agAccounts.statusCode).toBe(200);
-    expect(agAccounts.json().data[0]).toMatchObject({ email: "indgmopai1@gmail.com", gemini: expect.objectContaining({ weeklyRemainingPercent: 99.9 }) });
+    expect(agAccounts.json().data[0]).toMatchObject({ email: "account-b1@gmail.example", gemini: expect.objectContaining({ weeklyRemainingPercent: 99.9 }) });
     expect(apiAccs.statusCode).toBe(200);
     expect(Array.isArray(apiAccs.json().data)).toBe(true);
     expect(cli.json().summary).toEqual(cliStats.summary);

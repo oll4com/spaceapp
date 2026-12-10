@@ -48,12 +48,12 @@ describe.skipIf(unavailable !== null)(`Nous contacts on PostgreSQL${unavailable 
     const row = (account: string, messageId: string, direction: "IN" | "OUT", sentAt: string, threadId: string, rfc: string | null): NousContactMessageRow =>
       ({ account, messageId, address: "pat@anthropic.com", threadId, direction, subject: `s ${messageId}`, from: direction === "IN" ? "pat@anthropic.com" : account, rfcMessageId: rfc, sentAt });
     const rows = [row("crew@spaceapp.dev", "m2", "IN", "2026-12-02T19:36:00.000Z", "1a235f0a0e57ecf5", "<m2@x>"),
-      row("lab@nousapp.dev", "lab-m2", "IN", "2026-12-02T19:36:00.000Z", "lab-t1", "<m2@x>"),
+      row("lab@nousapp.example", "lab-m2", "IN", "2026-12-02T19:36:00.000Z", "lab-t1", "<m2@x>"),
       row("crew@spaceapp.dev", "m3", "OUT", "2026-12-03T04:55:00.000Z", "1a235f0a0e57ecf5", "<m3@x>"),
       row("crew@spaceapp.dev", "m4", "OUT", "2026-12-03T05:47:00.000Z", "1a23a7170f2538d4", null)];
     expect(await repository.addMessages(owner, rows)).toBe(4);
     expect(await repository.addMessages(owner, rows)).toBe(0);
-    const accounts = ["crew@spaceapp.dev", "lab@nousapp.dev"];
+    const accounts = ["crew@spaceapp.dev", "lab@nousapp.example"];
     expect(await repository.stats(owner, accounts)).toEqual([{ address: "pat@anthropic.com", messagesIn: 1, messagesOut: 2, firstAt: "2026-12-02T19:36:00.000Z", lastAt: "2026-12-03T05:47:00.000Z" }]);
     const all = await repository.messages(owner, "pat@anthropic.com", accounts);
     expect(all.map((message) => [message.messageId, message.direction])).toEqual([["m4", "OUT"], ["m3", "OUT"], ["m2", "IN"]]);
@@ -61,8 +61,8 @@ describe.skipIf(unavailable !== null)(`Nous contacts on PostgreSQL${unavailable 
     expect(next.map((message) => message.messageId)).toEqual(["m3"]);
     expect(await repository.messages("user:other", "pat@anthropic.com", accounts)).toEqual([]);
     // An account no longer readable: its rows stay stored but out of every answer.
-    expect(await repository.stats(owner, ["lab@nousapp.dev"])).toEqual([{ address: "pat@anthropic.com", messagesIn: 1, messagesOut: 0, firstAt: "2026-12-02T19:36:00.000Z", lastAt: "2026-12-02T19:36:00.000Z" }]);
-    expect((await repository.messages(owner, "pat@anthropic.com", ["lab@nousapp.dev"])).map((message) => message.messageId)).toEqual(["lab-m2"]);
+    expect(await repository.stats(owner, ["lab@nousapp.example"])).toEqual([{ address: "pat@anthropic.com", messagesIn: 1, messagesOut: 0, firstAt: "2026-12-02T19:36:00.000Z", lastAt: "2026-12-02T19:36:00.000Z" }]);
+    expect((await repository.messages(owner, "pat@anthropic.com", ["lab@nousapp.example"])).map((message) => message.messageId)).toEqual(["lab-m2"]);
     expect(await repository.messages(owner, "pat@anthropic.com", [])).toEqual([]);
     // Same millisecond, a long account and mixed case: the cursor pages without a gap or a repeat.
     const long = `${"A".repeat(60)}@${"b".repeat(60)}.example.com`;

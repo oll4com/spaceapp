@@ -110,11 +110,11 @@ describe("May send in the decision flow", () => {
     expect((await off.service.ask({ ...ask({}, "Send back the stale X reply?"), refs, action: reject })).status).toBe("OPEN");
   });
 
-  it("Nous 13/11 (mailrev:oLB398mFW7pu went out at 18:56Z on an inferred kind): a Mail review a rule memory holds for the operator is his card, with or without sendKind", async () => {
+  it("Nous 13/11 (mailrev:exampleRev38 went out at 18:56Z on an inferred kind): a Mail review a rule memory holds for the operator is his card, with or without sendKind", async () => {
     const memory = { id: "mailmem:SLvZ9IZgCRc4", text: "Funding mail always gets a DRAFT + space_mail_review_request:\nthe operator reads it before it goes out." };
     const held = vi.fn(async () => memory);
     const f = fixture(true, null, held);
-    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:oLB398mFW7pu", paneId: null, decision: "approve" };
+    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev38", paneId: null, decision: "approve" };
     const refs = { files: [], recipients: ["ann@acme.io"] };
     const inferred = await f.service.ask({ ...ask({}, "Approve the Arize reply?"), refs, action: review });
     const given = await f.service.ask({ ...ask({ sendKind: "mail-reply", files: [] }, "Approve the edited Arize reply?"), action: { ...review, decision: "edit", text: "Hi Arize team," } });
@@ -127,7 +127,7 @@ describe("May send in the decision flow", () => {
     expect(held).toHaveBeenCalledWith(owner, review);
     expect(f.executeAction).not.toHaveBeenCalled();
     expect(f.raise).toHaveBeenCalledTimes(2);
-    // lessons-mail-review-preempt (mailrev:70yml4x5icYO sent back 13/11 13:37Z, the operator sent it 13:42Z): sending it back is held the same.
+    // lessons-mail-review-preempt (mailrev:exampleRev17 sent back 13/11 13:37Z, the operator sent it 13:42Z): sending it back is held the same.
     held.mockClear();
     const back = fixture(true, null, held);
     expect((await back.service.ask({ ...ask({}, "Send back the Arize reply?"), refs, action: { ...review, decision: "reject" } })).status).toBe("OPEN");
@@ -148,9 +148,9 @@ describe("May send in the decision flow", () => {
   });
 
   it("queue.md 1219 (decision 7763df63 26/11): a Mail review approve the send would refuse raises no card; a reject, or an unreadable mailbox, goes on", async () => {
-    const why = "This thread was written to partners@unboxexpert.com, which spaceappdv@gmail.com cannot send as; … Add the route: add partners@unboxexpert.com under Gmail's \"Send mail as\".";
+    const why = "This thread was written to partners@unboxexpert.example, which operator-dev@gmail.example cannot send as; … Add the route: add partners@unboxexpert.example under Gmail's \"Send mail as\".";
     const unsendable = vi.fn(async () => why);
-    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:OmoCClRILWT4", paneId: "pane:lmItO4Q9x_RZ", decision: "approve" };
+    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev25", paneId: "pane:lmItO4Q9x_RZ", decision: "approve" };
     const refs = { files: [], recipients: ["partners@linkwi.se"] };
     const held = fixture(true, null, async () => null, undefined, unsendable);
     await expect(held.service.ask({ ...ask({}, "Approve the Linkwise reply?"), refs, action: review })).rejects.toThrow(/cannot send as.*No decision was raised: tell the Mail Copilot pane pane:lmItO4Q9x_RZ/s);
@@ -162,28 +162,28 @@ describe("May send in the decision flow", () => {
     const unread = fixture(true, null, async () => null, undefined, async () => { throw new Error("gmail down"); });
     expect((await unread.service.ask({ ...ask({}, "Approve the Linkwise reply?"), refs, action: review })).status).toBe("APPROVED");
     // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review raises no card and names the newer one to ask about.
-    const replaced = fixture(true, null, async () => null, undefined, async () => "mailrev:OmoCClRILWT4 was replaced by mailrev:lcFeQuQLCnWv; nothing was sent.");
+    const replaced = fixture(true, null, async () => null, undefined, async () => "mailrev:exampleRev25 was replaced by mailrev:exampleRev32; nothing was sent.");
     await expect(replaced.service.ask({ ...ask({}, "Approve the Trust Wallet follow-up?"), refs, action: review }))
-      .rejects.toThrow(/replaced by mailrev:lcFeQuQLCnWv.*No decision was raised: read the newer review and ask about it with its own id/s);
+      .rejects.toThrow(/replaced by mailrev:exampleRev32.*No decision was raised: read the newer review and ask about it with its own id/s);
     expect(replaced.executeAction).not.toHaveBeenCalled();
   });
 
   it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
-    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.dev, which spaceappdv@gmail.com cannot send as; …");
-    const send = { type: "MAIL_SEND" as const, mail: { account: "spaceappdv@gmail.com", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
+    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.example, which operator-dev@gmail.example cannot send as; …");
+    const send = { type: "MAIL_SEND" as const, mail: { account: "operator-dev@gmail.example", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
     const held = fixture(true, null, async () => null, undefined, unsendable);
     await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
     expect(unsendable).toHaveBeenCalledWith(owner, send);
     expect(held.raise).not.toHaveBeenCalled();
     // Operator nous_msg:1d430271: a From check that fails is not swallowed into a card the send then refuses.
     const failing = fixture(true, null, async () => null, undefined, async () => { throw new Error("accounts unreadable"); });
-    await expect(failing.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow("Could not check that spaceappdv@gmail.com can send this mail (accounts unreadable). No decision was raised");
+    await expect(failing.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow("Could not check that operator-dev@gmail.example can send this mail (accounts unreadable). No decision was raised");
     expect(failing.raise).not.toHaveBeenCalled();
   });
 
   it("lessons-mail-review-preempt: nothing runs under May send on a review an open decision already asks the operator about", async () => {
     const f = fixture(false, null, async () => null);
-    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:70yml4x5icYO", paneId: null, decision: "approve" };
+    const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev17", paneId: null, decision: "approve" };
     const refs = { files: [], recipients: ["support@vultr.com"] };
     expect((await f.service.ask({ ...ask({}, "Approve the Vultr reply?"), refs, action: review })).status).toBe("OPEN");
     f.setSettings({ maySend: true });
@@ -268,9 +268,9 @@ describe("May send in the decision flow", () => {
     expect(await f.service.releaseAllowanceSends(owner)).toBe(0);
     expect((await f.repository.getDecision(owner, legacy.id))!.outcome).toContain("operator reads first (rule SLvZ9IZgCRc4)");
     // 22/11 (lessons-1121-investor-review-autosent, nous_decision:879172f3): investor/VC mail review stays OPEN even with sendKind mail-review and no planId.
-    const mailApprove = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:nH4I_tSo5hnu", paneId: null, decision: "approve" };
+    const mailApprove = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev35", paneId: null, decision: "approve" };
     const metavallon = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up προς Metavallon VC"),
-      body: "Review mailrev:nH4I_tSo5hnu: follow-up στον George Kroustalakis.", action: mailApprove });
+      body: "Review mailrev:exampleRev35: follow-up στον George Kroustalakis.", action: mailApprove });
     expect([metavallon.status, metavallon.outcome]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)"]);
     // Mail review whose funding/investor signal is only in its body or edited text is held too; reject sends nothing so it is not held.
     const bodyOnly = { ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up"), body: "Raising a $500K pre-seed SAFE with an investor.", action: mailApprove };
@@ -310,12 +310,12 @@ describe("May send in the decision flow", () => {
     expect(operatorReadsFirst(ask({ sendKind: "pilot-offer" }, "Send the VC intro?"))).toBe(true);
   });
 
-  it("operator 3/12 (nous_msg:d2349e51, mailrev:dkRjZDkFA39c sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
+  it("operator 3/12 (nous_msg:d2349e51, mailrev:exampleRev30 sent under maySend): an example.invalid customer reply or refs.operatorReadsFirst is the operator's card whatever the allowance", async () => {
     const senders = vi.fn(async (_owner: string, action: unknown) => {
       const id = (action as { itemId: string }).itemId;
       if (id === "mailrev:broken00001") throw new Error("database down");
       // 5/12 nous_msg:0b844c99: a checked courtesy review reads as no sender to hold (mail-copilot reviewSenders).
-      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["spaceappdv@gmail.com", "ntheo@spaceapp.dev"];
+      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["operator-dev@gmail.example", "owner@spaceapp.example"];
     });
     const f = fixture(true, null, undefined, undefined, undefined, senders);
     const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });
@@ -348,7 +348,7 @@ describe("May send in the decision flow", () => {
 
   it("23/11 (nous_decision:8bf54f47 Moonstone): a send whose ask says it differs from an operator rule stays OPEN under maySend", async () => {
     const f = fixture();
-    const mailApprove = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:0NX8iQ42w4ap", paneId: null, decision: "approve" };
+    const mailApprove = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev13", paneId: null, decision: "approve" };
     const moonstone = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Moonstone: send the corrected letter?"), action: mailApprove,
       body: "Emma fixed the 2 points.\n\nDiffers from your rule: the Moonstone rule (22/11) asks to read it first; only 2 points changed." });
     expect([moonstone.status, f.executeAction.mock.calls.length]).toEqual(["OPEN", 0]);

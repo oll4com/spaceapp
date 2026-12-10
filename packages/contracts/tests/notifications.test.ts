@@ -139,11 +139,11 @@ describe("needsYouAskRisk (Nous Pro security review P1-2)", () => {
     const at = (target: string | null, payload: Record<string, unknown> = {}, body = "") => needsYouMail({ body, payload, link: target ? { target } : null });
     expect(at("thread:me@x.com:1a1d07d30f3b989e")).toEqual({ reviewId: null, account: "me@x.com", threadId: "1a1d07d30f3b989e", target: "thread:me@x.com:1a1d07d30f3b989e" });
     // A review card targets its thread; its review id comes from its decision, and Go opens the review.
-    expect(at("thread:me@x.com:abc", { ask: { answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:5vC-c2wzYPUf" } } }))
-      .toEqual({ reviewId: "mailrev:5vC-c2wzYPUf", account: "me@x.com", threadId: "abc", target: "review:mailrev:5vC-c2wzYPUf" });
-    expect(at(null, { items: [{ ref: "mailrev:5vC-c2wzYPUf", text: "Send it?" }] })?.target).toBe("review:mailrev:5vC-c2wzYPUf");
-    expect(at(null, {}, "• Send the reply? (review mailrev:5vC-c2wzYPUf)")?.target).toBe("review:mailrev:5vC-c2wzYPUf");
-    expect(at("review:mailrev:5vC-c2wzYPUf")?.reviewId).toBe("mailrev:5vC-c2wzYPUf");
+    expect(at("thread:me@x.com:abc", { ask: { answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailrev:exampleRev16" } } }))
+      .toEqual({ reviewId: "mailrev:exampleRev16", account: "me@x.com", threadId: "abc", target: "review:mailrev:exampleRev16" });
+    expect(at(null, { items: [{ ref: "mailrev:exampleRev16", text: "Send it?" }] })?.target).toBe("review:mailrev:exampleRev16");
+    expect(at(null, {}, "• Send the reply? (review mailrev:exampleRev16)")?.target).toBe("review:mailrev:exampleRev16");
+    expect(at("review:mailrev:exampleRev16")?.reviewId).toBe("mailrev:exampleRev16");
     expect(at("tab:page-google", {}, "No mail here")).toBeNull();
     expect(at(null, { ask: { answer: { kind: "COPILOT_DECISION", copilot: "SECURITY", item: "REVIEW", itemId: "x" } } })).toBeNull();
   });

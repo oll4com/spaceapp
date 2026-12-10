@@ -525,7 +525,7 @@ export function createNousFiles(deps: NousFilesDeps) {
     async decisionFiles(owner: string, refs: string[]): Promise<Array<{ ref: string; text: string | null; total: number | null; truncated: boolean; error?: string; binary?: true }>> {
       return Promise.all(refs.map(async (ref) => {
         try {
-          // Daily Nous errors 14/11 (13/11 17:26: refs.files ["mailrev:li-3ZsjmTXFb"]): a Mail review named there shows its own draft.
+          // Daily Nous errors 14/11 (13/11 17:26: refs.files ["mailrev:exampleRev34"]): a Mail review named there shows its own draft.
           if (/^mailrev:/.test(ref) && deps.reviewDraft) {
             const draft = await deps.reviewDraft(owner, ref);
             if (!draft) throw new Error(`${ref} is no Mail review of yours: name its id as space_copilot_items shows it.`);
@@ -554,7 +554,7 @@ export type NousFiles = ReturnType<typeof createNousFiles>;
 export interface ReviewDraftReader { reviewDraft(owner: string, id: string): Promise<{ headers: Array<[string, string]>; body: string; answers?: string } | null> }
 
 /**
- * A copilot review's own draft, first under a decision's "What it sends" (operator 13/11 21:43 BKK: mailrev:lddyXCl-tHDS's "show everything"
+ * A copilot review's own draft, first under a decision's "What it sends" (operator 13/11 21:43 BKK: mailrev:exampleRev33's "show everything"
  * showed nothing); refs.files stays optional for these. An edit shows the operator-approved text it sends instead of the copilot's.
  */
 export async function reviewDraftFile(owner: string, action: NousDecisionAction | null | undefined, readers: Partial<Record<string, ReviewDraftReader>>) {

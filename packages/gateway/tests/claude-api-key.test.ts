@@ -42,7 +42,7 @@ async function setup(upstream: (call: Call) => Response, options: { fallback?: b
   const now = () => clock;
   for (const [accountId, name] of [[accountA, "claude-a"], [accountB, "claude-b"]] as const) {
     const credentials: StoredCredentials = { accessToken: `token-${name}`, refreshToken: "rt", idToken: null, upstreamAccountId: name, accessExpiresAtMs: null };
-    await repository.upsertAccount({ accountId, provider: "CLAUDE", label: name, email: `${name}@spaceapp.dev`, externalAccountId: name, planType: "max5x",
+    await repository.upsertAccount({ accountId, provider: "CLAUDE", label: name, email: `${name}@spaceapp.example`, externalAccountId: name, planType: "max5x",
       credentialsEncrypted: cipher.encrypt(JSON.stringify(credentials), accountId), credentialsExpiresAt: null, source: "OAUTH", sourceRef: null,
       lastRefreshAt: new Date(startMs).toISOString() });
     await repository.saveUsageWindows(accountId, [{ window: "PRIMARY", usedPercent: 10, resetAt: null, windowMinutes: 300 }]);

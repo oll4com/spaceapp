@@ -65,7 +65,7 @@ export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: st
   return `NOT verified as sent: Gmail accepted ${what} but does not list it under SENT${thread ? "" : " (the thread could not be read)"}. Do not send it again; read the thread with space_mail_read before telling the operator it was sent.`;
 }
 /** send.py's envelope copy, for an identity whose catalog entry names no public-host forward. */
-const EXIM_COPY = "spaceappdv@gmail.com";
+const EXIM_COPY = "operator-dev@gmail.example";
 /** Waits before each look for the Gmail copy under SENT (Exim → postfix-out → Gmail takes seconds); after the last the outcome says NOT verified. */
 const COPY_LOOKS_MS = [2_000, 4_000, 8_000, 16_000];
 // The helper hands the recipients to a remote shell on vm110: plain addresses only.
@@ -156,7 +156,7 @@ async function companyIdentity(from: string, file: string): Promise<CompanyIdent
 /** The address catalog (mail-sender-identity.md): which company address each counterpart knows us by. */
 export const NOUS_SENDER_IDENTITIES_FILE = `${SPACE_AGENT_HOME}/agent-workspace/nous/mail/sender-identities.json`;
 const EXIM_SEND = "~/agent-workspace/active/20261203-investor-applications/send/send.py";
-/** Queue.md 4/12 (Nous composed "from" ntheo@spaceapp.dev 2/12, founders@nousapp.dev 3/12): why a From that is no connected mailbox is refused, and the
+/** Queue.md 4/12 (Nous composed "from" owner@spaceapp.example 2/12, founders@nousapp.example 3/12): why a From that is no connected mailbox is refused, and the
  * public-host Exim step for a known company identity. The From is never changed (lessons-sender-from-thread-mailbox, lessons-e2b-from-address). */
 async function unconnectedFrom(from: string, accounts: string[], args: Args<"space_mail_compose">, file: string,
   pick: { from: string | null; reason: string; candidates: string[] } | null): Promise<string> {
@@ -174,7 +174,7 @@ async function companyRoute(from: string, args: Args<"space_mail_compose">, file
   return `${from} is a known identity in ~/agent-workspace/nous/mail/sender-identities.json (${known.role ?? "company address"}); company mail goes through public-host Exim, not SMTP2GO or a Gmail account. `
     + `Next step: compose it again with account "${from}"; on the operator's yes Space sends it through public-host Exim.`;
 }
-/** Queue.md 4/12 (founders@nousapp.dev refused 3/12 with no pick named): the sender resolveSender chose for these recipients, and how to use it. */
+/** Queue.md 4/12 (founders@nousapp.example refused 3/12 with no pick named): the sender resolveSender chose for these recipients, and how to use it. */
 function senderPick(from: string, accounts: string[], to: string[], pick: { from: string | null; reason: string; candidates: string[] } | null): string {
   if (!pick) return " (resolveSender could not be asked.)";
   const lead = ` For ${to.join(", ")} resolveSender`;
@@ -203,7 +203,7 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
       const company = unconnected && agrees ? await companyIdentity(args.account, identitiesFile) : null;
       if (unconnected && !company) {
         const refusal = fail(`${args.account} is not a connected account`, await unconnectedFrom(args.account, accounts, args, identitiesFile, pick));
-        // Daily Nous errors 4/12 13:53Z (ntheo@nousapp.dev to Huawei, resolveSender: ntheo@spaceapp.dev, composed next): an answer naming the From that goes is a gate.
+        // Daily Nous errors 4/12 13:53Z (owner@nousapp.example to Huawei, resolveSender: owner@spaceapp.example, composed next): an answer naming the From that goes is a gate.
         const next = pick?.from && pick.from.toLowerCase() !== args.account.toLowerCase() ? pick.from : null;
         const usable = next && (accounts.some((email) => email.toLowerCase() === next.toLowerCase()) || await companyIdentity(next, identitiesFile));
         return usable ? { ...refusal, refused: true } : refusal;
@@ -217,7 +217,7 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
         const own = route.need ? accounts?.find((email) => email.toLowerCase() === route.need!.toLowerCase() && email !== account) : undefined;
         const next = own ? ` ${own} is a connected account: compose again with account "${own}".` : route.need ? ` ${await companyRoute(route.need, args, identitiesFile)}` : "";
         const refusal = fail(`${account} cannot send this mail`, `${route.unsendable} Nothing written: no draft, no decision.${next}`);
-        // Daily Nous errors 6/12 04:22Z (civo.com via ntheogr@gmail.com, composed next from ntheo@spaceapp.dev): an answer naming the From that goes is a gate.
+        // Daily Nous errors 6/12 04:22Z (civo.com via operator@gmail.example, composed next from owner@spaceapp.example): an answer naming the From that goes is a gate.
         return own || (route.need && await companyIdentity(route.need, identitiesFile)) ? { ...refusal, refused: true } : refusal;
       }
       const from = route?.from ?? account;

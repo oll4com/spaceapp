@@ -1,5 +1,6 @@
 import { releaseYes as releaseApproval } from "./release-channel.js";
 import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskHoldsPane, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
+import { closestId } from "./closest-id.js";
 import { copilotCardHold } from "./operator-answered-ask.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
 import { clipText, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
@@ -25,7 +26,7 @@ import { createPaneWaits } from "./pane-waits.js";
 import { TICKET_IN_WORDS } from "./followups.js";
 import { workingGuard } from "./busy-pane-guard.js";
 import { claimLock, quotedOperatorKeys } from "./work-claims.js";
-import { CLOSEOUT_NEXT, NOUS_SAVE_YOURSELF, workOpen } from "./save-request.js";
+import { CLOSEOUT_NEXT, noRoomCloses, NOUS_SAVE_YOURSELF, workOpen } from "./save-request.js";
 import { answersSameQuestion, cardStems, foldText, sameCardSubject, holdsFact, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST, cannotWorkRules, principleConflicts, ruleRecommendation } from "./pane-notices.js";
 import { closeoutKeepsOpen } from "./pane-later-holds.js";
 import { NOUS_CARD_ANSWER } from "./progress.js";
@@ -621,7 +622,7 @@ export function createToolKit(deps: NousToolDeps) {
     + `read this thread again after ${new Date(until).toISOString().slice(0, 16)}Z (in about ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))} min). Nothing is wrong; do not retry before then.` });
   async function mailFailed(owner: string, account: string, message: string): Promise<NousToolOutcome> {
     const { code, cause, next } = nousMailFailure(message);
-    // Daily Nous errors 4/12 14:13Z (spaceappdv@gmail.com attachment read, rateLimitExceeded): every read path, not only the thread read, waits out the limit.
+    // Daily Nous errors 4/12 14:13Z (operator-dev@gmail.example attachment read, rateLimitExceeded): every read path, not only the thread read, waits out the limit.
     if (code === "RATE_LIMIT") {
       const after = Date.parse(/Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(message)?.[1] ?? ""), until = after > Date.now() ? after : Date.now() + 60_000;
       mailRetryAt.set(`${owner}|${account.toLowerCase()}`, until);
@@ -797,12 +798,17 @@ export function createToolKit(deps: NousToolDeps) {
     // A closed pane named by its id says where it is closed and how to reopen it, or that no room holds it.
     const id = paneIdIn(ref);
     if (id !== null && !elsewhere.length) {
+      const known: Array<{ room: Room; pane: Pane }> = [];
       for (const other of [room, ...rooms.filter((entry) => entry.id !== room.id)]) {
-        const closed = (await deps.listPanes(other.id).catch(() => [] as Pane[])).find((entry) => entry.id === id);
+        const all = await deps.listPanes(other.id).catch(() => [] as Pane[]);
+        known.push(...all.map((pane) => ({ room: other, pane })));
+        const closed = all.find((entry) => entry.id === id);
         if (closed) return { pane: null, elsewhere, problem: `${paneLabel(closed)} (${id}) is closed in ${other.name}: reopen it with space_execute {kind: "pane", operation: "reopen"} in room ${other.name}, `
           + `then call again, or name an open pane. Open panes in ${room.name}: ${panes.map(paneLabel).join(", ") || "none"}.` };
       }
-      return { pane: null, elsewhere, problem: `No room of yours holds a pane ${id}, open or closed: name a pane by its name or an id the world or space_room_status shows. Open panes in ${room.name}: ${panes.map(paneLabel).join(", ") || "none"}.` };
+      // Review 2026-12-11: pane:jbmOGsRVVd9 was pane:jfbmOGsRVVd9 with a dropped character; name the pane it meant.
+      const meant = known.find((entry) => entry.pane.id === closestId(id, known.map((each) => each.pane.id)));
+      return { pane: null, elsewhere, problem: `No room of yours holds a pane ${id}, open or closed: ${meant ? `did you mean ${paneLabel(meant.pane)} (${meant.pane.id}) in ${meant.room.name}? Else n` : "n"}ame a pane by its name or an id the world or space_room_status shows. Open panes in ${room.name}: ${panes.map(paneLabel).join(", ") || "none"}.` };
     }
     // R28-1 (31/10-1/11: 7 reports of a name open in several other rooms): each one's id, so the next call names it exactly.
     return { pane: null, elsewhere, problem: `No open pane named "${ref}" in ${room.name}.${elsewhere.length ? ` "${ref}" is open in ${elsewhere.map((entry) => `${entry.room.name} (${entry.pane.id})`).join(", ")}.` : ""} Open panes: ${panes.map(paneLabel).join(", ") || "none"}.` };
@@ -1105,12 +1111,13 @@ export function createToolKit(deps: NousToolDeps) {
     const rooms = deps.providerRooms ? await deps.providerRooms(owner).catch(() => [] as NousProviderRoom[]) : [];
     const stuck = new Set([...noRoomPools(rooms), ...noBalancePools(rooms)].map((room) => room.key));
     const pools = stuck.size ? await livePools(panes) : [];
+    const queued = stuck.size ? await deps.queuedPrompts?.(owner, roomId).catch(() => null) ?? null : null; // unread: every prompted pane counts as queued
     const refused = panes.flatMap((pane, index) => {
       const entry = closeouts.find((c) => c.pane.id === pane.id);
       // Plan clipboard:u78xLyqRp6kD: fresh and board-check panes close once saved, so their refusal names the save, not the skip.
       const kept = entry?.skip && entry.skip !== "fresh" && entry.skip !== "board-check" ? entry.skip : null;
       // A finished pane whose provider has no room cannot save itself, so the caller saves its newest report before the close (`unsaved`, saveBeforeClose); it passes no other check.
-      if (entry && !entry.closable && !kept && (entry.state === "done" || entry.state === "idle") && stuck.has(pools[index] ?? "\u0000")) { unsaved.push(pane); return []; }
+      if (entry && noRoomCloses(entry, queued?.has(pane.id) ?? true) && stuck.has(pools[index] ?? "\u0000")) { unsaved.push(pane); return []; }
       // Plan clipboard:CTVaL1V3kAFM step 9: every reason names its next step (CLOSEOUT_NEXT), not only keep-open and unknown.
       return entry && !entry.closable ? [`${paneLabel(pane)}: ${kept ? `kept open (${kept}: ${CLOSEOUT_NEXT[kept]})` : entry.state === "done" || entry.state === "idle" || entry.skip ? entry.save : entry.state}`] : [];
     });

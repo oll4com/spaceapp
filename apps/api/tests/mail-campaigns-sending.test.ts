@@ -548,8 +548,8 @@ describe("the campaign gate and the sender job", () => {
   it("rotates SMTP campaign mail over the campaign IP routes by the share of their day, waits when all are full and climbs a route's stage", async () => {
     const csv = `email\n${Array.from({ length: 12 }, (_, index) => `r${index}@shop.gr`).join("\n")}\n`;
     const { service, repository, owner, campaign, sent, setClock, tick } = await fixture({ csv });
-    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 0, perDay: 2 }, "test");
-    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 0, perDay: 1 }, "test");
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "198.51.100.73", heloName: "example.invalid", stage: 0, perDay: 2 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "198.51.100.37", heloName: "example.invalid", stage: 0, perDay: 1 }, "test");
     await service.submit(owner, campaign.id);
     await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
     for (let minute = 0; minute < 4; minute++) await tick(1);
@@ -571,8 +571,8 @@ describe("the campaign gate and the sender job", () => {
   });
   it("pauses a route on a complaint (one stage down, a card) and sends by the other; every route paused pauses the campaign; a resumed route starts clean", async () => {
     const { service, repository, owner, campaign, sent, cards, resolved, tick } = await fixture({ perMinute: 1 });
-    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "74.220.27.73", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
-    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "49.128.189.37", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    const a = await service.createEgressRoute(owner, { label: "FRA1", ip: "198.51.100.73", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
+    const b = await service.createEgressRoute(owner, { label: "JKT1", ip: "198.51.100.37", heloName: "example.invalid", stage: 3, perDay: 1000 }, "test");
     await service.submit(owner, campaign.id);
     await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
     await tick(0);
@@ -605,13 +605,13 @@ describe("the campaign gate and the sender job", () => {
     await tick(0);
     expect(sent).toHaveLength(2);
     // The layout of a real public-host Postfix DSN (stable 2/11): multipart/report with the original headers as text/rfc822-headers.
-    const dsn = (to: string, messageId: string) => Buffer.from(`From: MAILER-DAEMON@almalinux8-plesk.local (Mail Delivery System)\r\nTo: offers@brand.example\r\n`
-      + `Subject: Undelivered Mail Returned to Sender\r\nContent-Type: multipart/report; report-type=delivery-status;\r\n\tboundary="Q.1/almalinux8-plesk.local"\r\n\r\n`
-      + `--Q.1/almalinux8-plesk.local\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nI'm sorry to have to inform you that your message could not be delivered.\r\n\r\n`
-      + `--Q.1/almalinux8-plesk.local\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; almalinux8-plesk.local\r\n\r\nFinal-Recipient: rfc822; ${to}\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n`
-      + `--Q.1/almalinux8-plesk.local\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: oll4 <offers@brand.example>\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\n\r\n--Q.1/almalinux8-plesk.local--\r\n`);
+    const dsn = (to: string, messageId: string) => Buffer.from(`From: MAILER-DAEMON@plesk-host.local (Mail Delivery System)\r\nTo: offers@brand.example\r\n`
+      + `Subject: Undelivered Mail Returned to Sender\r\nContent-Type: multipart/report; report-type=delivery-status;\r\n\tboundary="Q.1/plesk-host.local"\r\n\r\n`
+      + `--Q.1/plesk-host.local\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nI'm sorry to have to inform you that your message could not be delivered.\r\n\r\n`
+      + `--Q.1/plesk-host.local\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; plesk-host.local\r\n\r\nFinal-Recipient: rfc822; ${to}\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n`
+      + `--Q.1/plesk-host.local\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: oll4 <offers@brand.example>\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\n\r\n--Q.1/plesk-host.local--\r\n`);
     const sends = (await service.results(owner, campaign.id)).recent.filter((send) => send.status === "SENT");
-    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host ntheo@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
+    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host owner@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
     await tick(1);
     expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED" });
     expect(cards.at(-1)).toMatchObject({ kind: "CAMPAIGN_PAUSED", severity: "ATTENTION" });

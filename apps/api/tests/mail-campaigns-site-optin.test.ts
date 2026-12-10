@@ -18,8 +18,8 @@ async function setup() {
   const transports = { for: () => ({ check: async () => "ok", send: async (raw: Buffer) => { sent.push(raw); return { providerId: "x" }; } }) } as unknown as MailTransports;
   const service = createMailCampaignsService({ repository, transports });
   const list = await repository.createList({ ownerUserId: owner, name: "UnboxExpert newsletter subscribers", description: "", source: "MANUAL", consentBasis: "CONSENT" });
-  const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.com", displayName: "UnboxExpert", domain: "unboxexpert.com",
-    config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@unboxexpert.com", vaultKeyId: "vault_key:abcdef12" }, replyTo: null, footerAddress: "UnboxExpert",
+  const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+    config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@unboxexpert.example", vaultKeyId: "vault_key:abcdef12" }, replyTo: null, footerAddress: "UnboxExpert",
     status: "ACTIVE", warmup: { stage: 0, since: "2026-12-01T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
   await repository.upsertContacts(owner, [{ address: "someone@brand.example", name: "", attributes: {} }]); // the owner is found through its contacts
   const app = Fastify();
@@ -48,7 +48,7 @@ describe("UnboxExpert double opt-in", () => {
     await vi.waitFor(() => expect(t.sent).toHaveLength(1));
     expect(t.members()).toHaveLength(0);
     const raw = t.sent[0]!.toString("ascii");
-    expect(raw).toContain("From: \"UnboxExpert\" <info@unboxexpert.com>\r\n");
+    expect(raw).toContain("From: \"UnboxExpert\" <info@unboxexpert.example>\r\n");
     expect(raw).toMatch(/^Subject: =\?UTF-8\?B\?/m);
     expect(raw).toContain("Content-Type: text/plain; charset=utf-8");
     const text = Buffer.from(raw.split("\r\n\r\n")[1]!.replace(/\r\n/g, ""), "base64").toString("utf8");
@@ -100,7 +100,7 @@ describe("UnboxExpert double opt-in", () => {
     const t = await setup();
     const sender = (await t.repository.listSenders(owner))[0]!;
     await t.service.sendTransactional(owner, sender.id, { to: "a@brand.example", subject: "Reset", text: "Open\nnow" });
-    expect(t.sent[0]!.toString("ascii")).toMatch(/^From: SpaceApp <info@unboxexpert\.com>\r\n[\s\S]*Content-Transfer-Encoding: 7bit\r\n\r\nOpen\r\nnow$/);
+    expect(t.sent[0]!.toString("ascii")).toMatch(/^From: SpaceApp <info@unboxexpert.example>\r\n[\s\S]*Content-Transfer-Encoding: 7bit\r\n\r\nOpen\r\nnow$/);
     await expect(t.service.sendTransactional(owner, sender.id, { to: "a@brand.example", subject: "Γεια", text: "x" })).rejects.toThrow(/plain ASCII/);
   });
 });

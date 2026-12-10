@@ -292,7 +292,7 @@ describe("mail copilot run loop", () => {
   });
 
   it("raises no review or question its own memory forbids, naming the memory (R12-5)", async () => {
-    // 29/10 09:16 BKK: review mailrev:zTKfA_IVEmwC (a Telnyx thank-you) reached Needs you although mailmem:HkyoywEn0sDc forbade exactly that.
+    // 29/10 09:16 BKK: review mailrev:exampleRev41 (a Telnyx thank-you) reached Needs you although mailmem:HkyoywEn0sDc forbade exactly that.
     const { app, agent, repository, store, pane } = await fixture([
       { id: "m1", threadId: "t1", from: "Telnyx Talent <talent@telnyx.com>", subject: "Your application", minutesAgo: 30, labelIds: ["INBOX"], plain: "We went with another candidate." },
       { id: "m2", threadId: "t2", from: "Anna Client <anna@acme.com>", subject: "Invoice question", minutesAgo: 20, labelIds: ["INBOX"], plain: "Can you resend the invoice?" }]);
@@ -314,7 +314,7 @@ describe("mail copilot run loop", () => {
     }
   });
 
-  it("refuses a draft under an attachment rule only when it claims an attachment it does not carry (mailrev:L4KcChb7M_P9, 15/11)", async () => {
+  it("refuses a draft under an attachment rule only when it claims an attachment it does not carry (mailrev:exampleRev24, 15/11)", async () => {
     // 15/11: mailmem:j6H55OdbjIyR (drafts claiming a screenshot they lack) refused a plain "Yes" to an Open Collective invitation.
     const { app, agent, repository, store, pane } = await fixture([
       { id: "m1", threadId: "t1", from: "Open Collective <events@opencollective.com>", subject: "Invitation: Open Collective call", minutesAgo: 30, labelIds: ["INBOX"], plain: "You are invited." }]);
@@ -350,7 +350,7 @@ describe("mail copilot run loop", () => {
         draft: { account: "me@gmail.com", to: ["pat@arize.example"], subject: "Re: Arize AX startup pricing", text: "About 120,000 LLM calls a month.", threadId: "t1" },
         summary: "Arize AX startup pricing: our monthly volume, by email" } });
       expect(review.statusCode).toBe(200);
-      // Nous 13/11 (mailrev:oLB398mFW7pu went out under maySend): the rule that requires this review keeps it the operator's to read.
+      // Nous 13/11 (mailrev:exampleRev38 went out under maySend): the rule that requires this review keeps it the operator's to read.
       const reviews = createMailCopilotService({ google: () => google, repository });
       expect(await reviews.reviewRequiredBy(owner, review.json().reviewId)).toMatchObject({ id: rule.id });
       expect(await reviews.reviewRequiredBy(owner, "mailrev:unknown00001")).toBeNull();
@@ -361,7 +361,7 @@ describe("mail copilot run loop", () => {
     }
   });
 
-  it("records an example.invalid customer reply's From and holds it for the operator, never for Nous (operator 3/12, mailrev:dkRjZDkFA39c)", async () => {
+  it("records an example.invalid customer reply's From and holds it for the operator, never for Nous (operator 3/12, mailrev:exampleRev30)", async () => {
     const { app, agent, repository, store, pane } = await fixture([
       { id: "m1", threadId: "t1", from: "Customer <agkika@gmail.example>", to: "Olla <info@example.invalid>", subject: "Παραγγελία #160003", minutesAgo: 30, labelIds: ["INBOX"], plain: "Πότε έρχεται;" },
       { id: "m2", threadId: "t2", from: "Ann <ann@acme.example>", subject: "Invoice", minutesAgo: 20, labelIds: ["INBOX"], plain: "Thanks" }], ["info@example.invalid"]);
@@ -400,7 +400,7 @@ describe("mail copilot run loop", () => {
     }
   });
 
-  it("matches rule SLvZ9IZgCRc4 against draft body and reasoning when subject/summary omit funding words (Metavallon VC 21/11, mailrev:nH4I_tSo5hnu)", async () => {
+  it("matches rule SLvZ9IZgCRc4 against draft body and reasoning when subject/summary omit funding words (Metavallon VC 21/11, mailrev:exampleRev35)", async () => {
     const { app, agent, repository, store, pane, google } = await fixture([
       { id: "m1", threadId: "t1", from: "George Kroustalakis <gkroust@metavallon.example>", subject: "Catching up on OLL4", minutesAgo: 30, labelIds: ["INBOX"], plain: "Great speaking with you." }]);
     try {
@@ -440,7 +440,7 @@ describe("mail copilot run loop", () => {
   });
 
   it("raises no review promising a call, a visit or a payment unless a memory allows it, naming the stored policy (R12-6)", async () => {
-    // 29/10 09:2x BKK: mailrev:tmL-VVdJEC-3 asked "approve only if you or someone will call" while mailmem:ayKBBtka7V3t said what to write.
+    // 29/10 09:2x BKK: mailrev:exampleRev39 asked "approve only if you or someone will call" while mailmem:ayKBBtka7V3t said what to write.
     const { app, agent, repository, store, pane } = await fixture([
       { id: "m1", threadId: "t1", from: "Maria <maria@customer.example>", subject: "Νέα παραγγελία 1042", minutesAgo: 30, labelIds: ["INBOX"], plain: "Πότε έρχεται;" }]);
     try {
@@ -603,10 +603,10 @@ describe("mail copilot run loop", () => {
     }
   });
 
-  it("answers a review drafted with only its thread from the corporate address the mail was written to, or refuses naming it (mailrev:3s0bBNyEo799, AWS case 01246620)", async () => {
+  it("answers a review drafted with only its thread from the corporate address the mail was written to, or refuses naming it (mailrev:exampleRev15, AWS case 01246620)", async () => {
     const aws = (threadId: string, to: string) => ({ id: `m-${threadId}`, threadId, from: "AWS Activate <aws-activate@amazon.example>", to, subject: "AWS Activate Case: 01246620", minutesAgo: 60, labelIds: ["INBOX"], plain: "Credits do not transfer." });
-    const gmail = fakeGmail("token-me", [aws("t-alias", "ntheo@corp.example"), aws("t-none", "ntheo@other.example"),
-      { id: "r1", threadId: "t-alias", from: "Me <me@gmail.com>", to: "aws-activate@amazon.example", subject: "Re: AWS Activate Case: 01246620", minutesAgo: 30, labelIds: ["SENT"], plain: "An earlier answer." }], ["ntheo@corp.example"]);
+    const gmail = fakeGmail("token-me", [aws("t-alias", "owner@corp.example"), aws("t-none", "owner@other.example"),
+      { id: "r1", threadId: "t-alias", from: "Me <me@gmail.com>", to: "aws-activate@amazon.example", subject: "Re: AWS Activate Case: 01246620", minutesAgo: 30, labelIds: ["SENT"], plain: "An earlier answer." }], ["owner@corp.example"]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
     const store = new InMemorySpaceStore();
@@ -618,31 +618,31 @@ describe("mail copilot run loop", () => {
     };
     expect(await approve("t-alias")).toMatchObject({ sent: { threadId: "t-alias" } });
     const sends = () => gmail.writes.filter((write) => write.path === "/messages/send");
-    expect(Buffer.from(String(sends()[0]!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: ntheo@corp\.example\r\n/);
-    await expect(approve("t-none")).rejects.toThrow("This thread was written to ntheo@other.example, which me@gmail.com cannot send as; sending from me@gmail.com would break the rule");
+    expect(Buffer.from(String(sends()[0]!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: owner@corp\.example\r\n/);
+    await expect(approve("t-none")).rejects.toThrow("This thread was written to owner@other.example, which me@gmail.com cannot send as; sending from me@gmail.com would break the rule");
     expect(sends()).toHaveLength(1);
-    // 8/12 mailrev:CCQGY_xoa3bX: a placeholder draft (x@example.com, "t") never becomes an empty Approval card.
+    // 8/12 mailrev:exampleRev21: a placeholder draft (x@example.com, "t") never becomes an empty Approval card.
     const junk = { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "t", text: "t" };
     await expect(service.requestReview(owner, pane, { draft: { ...junk, to: ["x@example.com"], text: "Hello there" }, summary: "AWS case" })).rejects.toThrow("x@example.com is a reserved test address");
     await expect(service.requestReview(owner, pane, { draft: junk, summary: "AWS case" })).rejects.toThrow("the draft's text has no words");
     await expect(service.requestReview(owner, pane, { draft: { ...junk, text: "Hello there" }, summary: "t" })).rejects.toThrow("the summary has no words");
     // 23/11 Banggood, 26/11 Linkwise: the refusal comes when the review is asked, so no card reaches the operator or an allowance to fail on approval.
-    await expect(approve("t-none")).rejects.toThrow("No review was raised: add ntheo@other.example under Gmail's \"Send mail as\"");
+    await expect(approve("t-none")).rejects.toThrow("No review was raised: add owner@other.example under Gmail's \"Send mail as\"");
     expect((await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).map((event) => event.threadId)).toEqual(["t-alias"]);
     // Queue.md 1219 (decision 7763df63): a review raised before that check, or whose route went since, is named before Nous approves it.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-none", messageId: null, type: "REVIEW_REQUESTED", status: null,
       message: "Review: AWS case", payload: { reviewId: "mailrev:oldUnrouted01", draft: { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "Re: AWS Activate Case: 01246620", text: "Please.", threadId: "t-none" } } });
-    expect(await service.reviewUnsendable(owner, "mailrev:oldUnrouted01")).toMatch(/cannot send as; .* Add the route: add ntheo@other\.example under Gmail's "Send mail as"/);
+    expect(await service.reviewUnsendable(owner, "mailrev:oldUnrouted01")).toMatch(/cannot send as; .* Add the route: add owner@other\.example under Gmail's "Send mail as"/);
     const [alias] = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).filter((event) => event.threadId === "t-alias");
     expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBeNull();
     // Daily Nous errors 27/11 (decision e561e184): the card's From is the address the send uses, never the mailbox it is read in.
-    expect((await service.reviewDraft(owner, String(alias!.payload.reviewId)))!.headers[0]).toEqual(["From", "ntheo@corp.example"]);
-    expect((await service.reviewDraft(owner, "mailrev:oldUnrouted01"))!.headers[0]![1]).toMatch(/^me@gmail\.com \(cannot send: This thread was written to ntheo@other\.example/);
+    expect((await service.reviewDraft(owner, String(alias!.payload.reviewId)))!.headers[0]).toEqual(["From", "owner@corp.example"]);
+    expect((await service.reviewDraft(owner, "mailrev:oldUnrouted01"))!.headers[0]![1]).toMatch(/^me@gmail\.com \(cannot send: This thread was written to owner@other\.example/);
     expect(await service.reviewUnsendable(owner, "mailrev:unknown00001")).toBeNull();
     // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review is named before the ask, so no allowance approves a send that fails.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-alias", messageId: null, type: "REVIEW_DECIDED", status: null,
-      message: "Replaced", payload: { reviewId: String(alias!.payload.reviewId), decision: "superseded", replacedBy: "mailrev:newerOne0001", sent: null } });
-    expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBe(`${String(alias!.payload.reviewId)} was replaced by mailrev:newerOne0001; nothing was sent.`);
+      message: "Replaced", payload: { reviewId: String(alias!.payload.reviewId), decision: "superseded", replacedBy: "mailrev:exampleRev36", sent: null } });
+    expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBe(`${String(alias!.payload.reviewId)} was replaced by mailrev:exampleRev36; nothing was sent.`);
   });
 
   // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή»): decision 4bf6495e sent the #160003 deposit reply under maySend, unseen, no bank check.
@@ -697,7 +697,7 @@ describe("mail copilot run loop", () => {
     expect(resolved.sort()).toEqual([`mail-copilot:${shop.id}`, `mail-copilot:${plain.id}`].sort());
   });
 
-  it("raises the same mail once: an open review is reused, a sent one refuses, a rejected one may be raised again (Pharos 3/12, mailrev:cevy37S4GfiU)", async () => {
+  it("raises the same mail once: an open review is reused, a sent one refuses, a rejected one may be raised again (Pharos 3/12, mailrev:exampleRev29)", async () => {
     const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Bizdev <bizdev@partner.example>", subject: "Workload details", minutesAgo: 30, labelIds: ["INBOX"], plain: "Send us the details." }]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
@@ -716,7 +716,7 @@ describe("mail copilot run loop", () => {
     expect((await service.requestReview(owner, pane, { draft: other, summary: "Other" })).reviewId).not.toBe(first.reviewId);
   });
 
-  it("closes the open review a new one names as replaced, on the same mail only, never as an operator answer (Seedcamp 1/12, mailrev:ZIe-8vT4Fm4S)", async () => {
+  it("closes the open review a new one names as replaced, on the same mail only, never as an operator answer (Seedcamp 1/12, mailrev:exampleRev28)", async () => {
     const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Seedcamp <team@seedcamp.example>", subject: "SpaceApp", minutesAgo: 30, labelIds: ["INBOX"], plain: "Thanks." }]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
@@ -736,11 +736,11 @@ describe("mail copilot run loop", () => {
     expect(await service.decideReview(owner, pane, { reviewId: full.reviewId, decision: "approve" })).toMatchObject({ sent: { threadId: "t1" } });
   });
 
-  it("answers a thread whose newest mail is our own corporate one from that address, never treating its third-party To as us (mailrev:7HMFUwuxnRSJ, NVIDIA 21/11)", async () => {
+  it("answers a thread whose newest mail is our own corporate one from that address, never treating its third-party To as us (mailrev:exampleRev18, NVIDIA 21/11)", async () => {
     const ours = (id: string, threadId: string, from: string) => ({ id, threadId, from: `Ntheo <${from}>`, to: "NVIDIA Inception <inception@partner.example>", subject: "Inception application", minutesAgo: 30, labelIds: ["SENT"], plain: "Our application." });
-    const gmail = fakeGmail("token-me", [ours("o1", "t-ours", "ntheo@corp.example"),
-      { id: "a2", threadId: "t-unrouted", from: "AWS Activate <aws-activate@amazon.example>", to: "ntheo@other.example", subject: "Inception application", minutesAgo: 60, labelIds: ["INBOX"], plain: "Apply to Inception." },
-      ours("o2", "t-unrouted", "ntheo@other.example")], ["ntheo@corp.example"]);
+    const gmail = fakeGmail("token-me", [ours("o1", "t-ours", "owner@corp.example"),
+      { id: "a2", threadId: "t-unrouted", from: "AWS Activate <aws-activate@amazon.example>", to: "owner@other.example", subject: "Inception application", minutesAgo: 60, labelIds: ["INBOX"], plain: "Apply to Inception." },
+      ours("o2", "t-unrouted", "owner@other.example")], ["owner@corp.example"]);
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository: new InMemoryMailCopilotRepository() });
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
@@ -751,22 +751,22 @@ describe("mail copilot run loop", () => {
     const froms = () => gmail.writes.filter((write) => write.path === "/messages/send").map((write) => /^From: (.*)\r\n/m.exec(Buffer.from(String(write.body!.raw), "base64url").toString("utf8"))?.[1]);
     await approve("t-ours");
     await approve("t-ours", "o1");
-    expect(froms()).toEqual(["ntheo@corp.example", "ntheo@corp.example"]);
+    expect(froms()).toEqual(["owner@corp.example", "owner@corp.example"]);
     // No Send-as for our address: refused naming it, never the third party it wrote to.
     const refused = approve("t-unrouted");
-    await expect(refused).rejects.toThrow("This thread was written from ntheo@other.example, which me@gmail.com cannot send as");
+    await expect(refused).rejects.toThrow("This thread was written from owner@other.example, which me@gmail.com cannot send as");
     await expect(refused).rejects.not.toThrow("partner.example");
     expect(froms()).toHaveLength(2);
   });
 
   it("sends from the address a program was applied with, even when the thread was written to another of ours, and names why on the card (operator 3/12, nous_msg:b8dd0b77)", async () => {
-    const inbound = { id: "j1", threadId: "t-jb", from: "Joybuy Affiliates <affiliates@joybuy.example>", to: "ntheo@corp.example", subject: "Your publisher terms", minutesAgo: 60, labelIds: ["INBOX"], plain: "Please confirm." };
+    const inbound = { id: "j1", threadId: "t-jb", from: "Joybuy Affiliates <affiliates@joybuy.example>", to: "owner@corp.example", subject: "Your publisher terms", minutesAgo: 60, labelIds: ["INBOX"], plain: "Please confirm." };
     const programs = async () => [{ id: "impact-joybuy", program: "Joybuy on Impact", account: "partners@unbox.example (account 8208473)", appliedAt: "2026-11-14T00:43:00.000Z",
       createdAt: "2026-11-14T00:43:00.000Z", contacts: ["affiliates@joybuy.example"], mails: [], url: null }] as unknown as NousProgram[];
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
     const draft = { account: "me@gmail.com", to: ["affiliates@joybuy.example"], cc: [], bcc: [], subject: "Re: Your publisher terms", text: "Confirmed. Ntheo", threadId: "t-jb" };
-    const routed = fakeGmail("token-me", [inbound], ["ntheo@corp.example", "partners@unbox.example"]);
+    const routed = fakeGmail("token-me", [inbound], ["owner@corp.example", "partners@unbox.example"]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: routed.fetchImpl, repository, programs });
     const { reviewId } = await service.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" });
@@ -775,8 +775,8 @@ describe("mail copilot run loop", () => {
     await service.decideReview("user:owner", pane, { reviewId, decision: "approve" }, "nous");
     const sent = routed.writes.find((write) => write.path === "/messages/send");
     expect(Buffer.from(String(sent!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: partners@unbox\.example\r\n/);
-    // No Send-as for the applied address: refused naming it, never sent from the thread's ntheo@ or the Gmail account.
-    const unrouted = fakeGmail("token-me", [inbound], ["ntheo@corp.example"]);
+    // No Send-as for the applied address: refused naming it, never sent from the thread's owner@ or the Gmail account.
+    const unrouted = fakeGmail("token-me", [inbound], ["owner@corp.example"]);
     const strict = createMailCopilotService({ google: () => google, gmailFetch: unrouted.fetchImpl, repository: new InMemoryMailCopilotRepository(), programs });
     await expect(strict.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" })).rejects.toThrow(
       "partners@unbox.example is the address this counterpart knows us by (application: program impact-joybuy");

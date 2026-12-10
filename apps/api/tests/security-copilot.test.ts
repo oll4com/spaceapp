@@ -22,7 +22,7 @@ import { getApiConfig } from "../src/config.js";
 vi.setConfig({ testTimeout: 30_000 });
 const php2shell = async () => parseNvdCve(JSON.parse(await readFile(new URL("./fixtures/nvd-php2shell-cve-2026-109618.json", import.meta.url), "utf8")))!;
 const inventory = (overrides: Partial<SecurityInventory> = {}): SecurityInventory => ({
-  alias: "vm100", label: "public-host almalinux8-plesk", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
+  alias: "vm100", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
   packages: [{ name: "kernel", version: "4.18.0-553.159.1.el8_10" }, { name: "openssh-server", version: "8.0p1-25.el8_10" }],
   products: [{ product: "php", version: "7.1.33", path: "/opt/plesk/php/7.1/bin/php" }, { product: "php", version: "7.4.33", path: "/opt/plesk/php/7.4/bin/php" },
     { product: "php", version: "8.4.26", path: "/opt/plesk/php/8.4/bin/php" }, { product: "php", version: "8.4.27", path: "/usr/bin/php" }],
@@ -257,10 +257,10 @@ describe("Security Copilot service", () => {
     await service.ingestInventory(owner, pane, inventory({ alias: "vm100", pendingSecurity: [] }));
     await service.ingestInventory(owner, pane, inventory({ alias: "vm214", label: "debian-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
     await service.registerHosts(owner, [{ alias: "vm214", label: "debian-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
-    expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1, rebootRequired: ["public-host almalinux8-plesk"] });
+    expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1, rebootRequired: ["public-host plesk-host"] });
     await service.watch();
     const [digest] = await repository.listEvents(owner, pane.id, { types: ["DIGEST"], limit: 1 });
-    expect(digest?.message).toContain("1/1 active hosts inventoried; reboot pending on public-host almalinux8-plesk");
+    expect(digest?.message).toContain("1/1 active hosts inventoried; reboot pending on public-host plesk-host");
     expect(digest?.message).not.toContain("debian-host");
   });
 

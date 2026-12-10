@@ -367,9 +367,9 @@ describe("fill first (Space fork)", () => {
     // Three days from its reset the weekly cap still holds ntheo back, and the refusal says so instead of "5-hour limit".
     const far = states();
     far[0]!.secondaryResetAt = clock + 3 * 86_400;
-    const refused = selectAccount(far, { now: clock, weeklyPace: true, fillFirst: { reserve: "NORMAL" }, accountNames: { ntheo: "ntheo@spaceapp.dev" } });
+    const refused = selectAccount(far, { now: clock, weeklyPace: true, fillFirst: { reserve: "NORMAL" }, accountNames: { ntheo: "owner@spaceapp.example" } });
     expect(refused).toMatchObject({ account: null, errorCode: "usage_limit_reached", reserved: true });
-    expect(refused.errorMessage).toContain("ntheo@spaceapp.dev weekly 95% (cap 95%)");
+    expect(refused.errorMessage).toContain("owner@spaceapp.example weekly 95% (cap 95%)");
     expect(refused.errorMessage).toContain("dev 5-hour 98%");
     expect(refused.errorMessage).toContain("the last one with room, crew (5-hour 80%), is kept for Nous's answers to the operator");
   });

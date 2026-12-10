@@ -37,13 +37,13 @@ describe("mail site feed", () => {
       await repository.addMembers(owner, list.id, contacts.map((row) => row.id), "test");
       // No sender writes from unboxexpert.com yet: nothing to show.
       expect((await feed(key)).statusCode).toBe(404);
-      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.com", displayName: "UnboxExpert", domain: "unboxexpert.com",
-        config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.com", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
+      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+        config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "SETUP", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
 
       const overview = (await feed(key)).json();
       expect(overview.senders).toHaveLength(1);
-      expect(overview.senders[0]).toMatchObject({ address: "info@unboxexpert.com" });
+      expect(overview.senders[0]).toMatchObject({ address: "info@unboxexpert.example" });
       expect("config" in overview.senders[0]).toBe(false);
       expect(overview.lists).toMatchObject([{ id: list.id, consentBasis: "CUSTOMER" }]);
       expect(overview).toMatchObject({ campaigns: [], templates: [], opens: [] });
@@ -144,8 +144,8 @@ describe("mail site feed", () => {
     try {
       const owner = "user:operator";
       const [contact] = await repository.upsertContacts(owner, [{ address: "reader@shop.gr", name: "", attributes: {} }]);
-      const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.com", displayName: "UnboxExpert", domain: "unboxexpert.com",
-        config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.com", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
+      const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+        config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "ACTIVE", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
       const template = (await repository.createTemplate({ ownerUserId: owner, name: "t", language: "el", paneId: null, fingerprint: "t", madeBy: { by: "OPERATOR" },
         content: { subject: "t", preheader: "", html: "", text: "t", variables: [], attachments: [] } })).template;

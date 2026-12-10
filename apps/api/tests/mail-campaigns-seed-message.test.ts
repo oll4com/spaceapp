@@ -5,8 +5,8 @@ import { gmailMessageById } from "../src/mail-campaigns/wiring.js";
 // A Gmail that answers like the real API: metadata keeps only the headers named in metadataHeaders (stable 2/11 18:2x: the seed check read NOT_FOUND).
 function gmail() {
   const headers = (messageId: string, spam: boolean) => [
-    { name: "Authentication-Results", value: `mx.google.com; dkim=pass header.i=@example.invalid header.s=default; spf=pass smtp.mailfrom=ntheo@example.invalid; dmarc=pass (p=QUARANTINE sp=NONE dis=NONE) header.from=oll4.com` },
-    { name: "From", value: "ntheo@example.invalid" }, { name: "Subject", value: spam ? "real" : "test" }, { name: "Message-ID", value: messageId }];
+    { name: "Authentication-Results", value: `mx.google.com; dkim=pass header.i=@example.invalid header.s=default; spf=pass smtp.mailfrom=owner@example.invalid; dmarc=pass (p=QUARANTINE sp=NONE dis=NONE) header.from=oll4.com` },
+    { name: "From", value: "owner@example.invalid" }, { name: "Subject", value: spam ? "real" : "test" }, { name: "Message-ID", value: messageId }];
   const thread = { id: "t1", messages: [
     { id: "m1", labelIds: ["INBOX"], payload: { headers: headers("<mc.x.test-seed.a@example.invalid>", false) } },
     { id: "m2", labelIds: ["SPAM", "CATEGORY_PERSONAL"], payload: { headers: headers("<mc.x.send.b@example.invalid>", true), body: { data: "aGk=" } } }] };

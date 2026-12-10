@@ -679,7 +679,7 @@ export function createDemoFixture(): DemoFixture {
       }
     ],
     auth: {
-      user: { id: "user:demo-admin", email: "demo@spaceapp.dev", role: "ADMIN" },
+      user: { id: "user:demo-admin", email: "demo@spaceapp.example", role: "ADMIN" },
       isAuthenticated: true,
       isSetupRequired: false
     },

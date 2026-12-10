@@ -122,8 +122,8 @@ describe("pane reports", () => {
     const raise = vi.fn(async (input: unknown) => input as never);
     const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
       lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
-    await reports.report(bruno, andy, { status: "needs-you", summary: "Approve the reply", target: "thread:ntheogr@gmail.com:1a1925b124bb7cb8" });
-    expect(raise.mock.calls[0]![0]).toMatchObject({ link: { roomId: bruno.id, paneId: andy.id, target: "thread:ntheogr@gmail.com:1a1925b124bb7cb8" } });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Approve the reply", target: "thread:operator@gmail.example:1a1925b124bb7cb8" });
+    expect(raise.mock.calls[0]![0]).toMatchObject({ link: { roomId: bruno.id, paneId: andy.id, target: "thread:operator@gmail.example:1a1925b124bb7cb8" } });
     expect(paneProgressSchema.safeParse({ status: "needs-you", summary: "x", target: "the mail" }).success).toBe(false);
   });
 

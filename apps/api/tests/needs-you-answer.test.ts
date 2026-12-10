@@ -433,15 +433,15 @@ describe("answering a needs-you record from its card", () => {
   });
 
   it("treats an Approve with a note of more than a few words on a Mail, Marketing or Freelance review as a redraft: nothing is sent (R20-9)", async () => {
-    // Operator P1 30/10 21:15 BKK: "Approve: <another reply>" on mailrev:AJYxemplyr0e sent the old draft unchanged.
+    // Operator P1 30/10 21:15 BKK: "Approve: <another reply>" on mailrev:exampleRev19 sent the old draft unchanged.
     const f = await fixture();
     const decide = (copilot: "MAIL" | "FREELANCE", itemId: string) => ({ question: "Send the reply?", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION" as const, copilot, item: "REVIEW", itemId } });
-    const mail = await f.raise(decide("MAIL", "mailrev:AJYxemplyr0e"), "REVIEW_REQUESTED", "MAIL_COPILOT", { target: "thread:op@example.com:t9" });
+    const mail = await f.raise(decide("MAIL", "mailrev:exampleRev19"), "REVIEW_REQUESTED", "MAIL_COPILOT", { target: "thread:op@example.com:t9" });
     expect((await f.answer(mail, { option: "Approve", text: "say we ship on Monday, not Friday" })).json())
       .toMatchObject({ routed: "COPILOT_DECISION", display: "Not sent: your note went back to the copilot, which drafts a new version for you to review." });
-    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "MAIL", itemId: "mailrev:AJYxemplyr0e", decision: "reject", note: "Redraft requested: say we ship on Monday, not Friday" }));
+    expect(f.deps.decideCopilot).toHaveBeenLastCalledWith(owner, expect.objectContaining({ copilot: "MAIL", itemId: "mailrev:exampleRev19", decision: "reject", note: "Redraft requested: say we ship on Monday, not Friday" }));
     expect(f.deps.requestMailFix).toHaveBeenCalledWith(owner, pane, { account: "op@example.com", threadId: "t9",
-      note: expect.stringMatching(/^The operator did not approve review mailrev:AJYxemplyr0e as it is; draft it again following their note \(the old draft was not sent\): say we ship on Monday, not Friday$/) });
+      note: expect.stringMatching(/^The operator did not approve review mailrev:exampleRev19 as it is; draft it again following their note \(the old draft was not sent\): say we ship on Monday, not Friday$/) });
     await f.answer(await f.raise(decide("FREELANCE", "flmsg:1"), "REVIEW_REQUESTED", "FREELANCE_COPILOT"), { option: "Approve", text: "lower the rate to 45 an hour please" });
     expect(f.deps.briefCopilot).toHaveBeenCalledWith(owner, pane, expect.stringContaining("lower the rate to 45 an hour please"));
     // A short note still approves.

@@ -5532,7 +5532,7 @@
       "dependency": "operator: which account owns the site feed",
       "status": "product-decision",
       "id": "REV1127-007",
-      "observation": "The site feed picks its owner as the first owner (lowest id) with any sender whose address ends in @unboxexpert.com; isSiteSender ignores the sender's status, and createSender stores a SETUP sender without proving the domain. With multi-user on, a module user with a lower owner id could make the public feed and archive show their lists and campaigns.",
+      "observation": "The site feed picks its owner as the first owner (lowest id) with any sender whose address ends in @unboxexpert.example; isSiteSender ignores the sender's status, and createSender stores a SETUP sender without proving the domain. With multi-user on, a module user with a lower owner id could make the public feed and archive show their lists and campaigns.",
       "observationSource": "Independent review pass (mail-campaigns slice); verified by reading site-feed.ts.",
       "affected": [
         "apps/api/src/mail-campaigns/site-feed.ts:16",

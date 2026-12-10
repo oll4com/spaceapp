@@ -117,11 +117,11 @@ describe("senders", () => {
     const { service } = setup(async () => "Signed in.");
     const smtp = await service.createSender("user:o", mailSenderCreateSchema.parse({ ...base, address: "news@brand.example", config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "news@brand.example", vaultKeyId: "vault_key:abcdef12", dkim: { selector: "space", vaultKeyId: "vault_key:dkim0001" } } }), "test");
     await service.checkSender("user:o", smtp.id);
-    expect(await service.updateSender("user:o", smtp.id, { vaultKeyId: "vault_key:sSau2JEudDNmZQXHw6IyMQ" })).toMatchObject({ status: "SETUP", // gitleaks:allow
-      config: { route: "SMTP", vaultKeyId: "vault_key:sSau2JEudDNmZQXHw6IyMQ", dkim: { vaultKeyId: "vault_key:dkim0001" } } }); // gitleaks:allow
+    expect(await service.updateSender("user:o", smtp.id, { vaultKeyId: "vault_key:exampleVaultKey0000011" })).toMatchObject({ status: "SETUP", // gitleaks:allow
+      config: { route: "SMTP", vaultKeyId: "vault_key:exampleVaultKey0000011", dkim: { vaultKeyId: "vault_key:dkim0001" } } }); // gitleaks:allow
     expect((await service.checkSender("user:o", smtp.id)).sender.status).toBe("ACTIVE");
     // The same key again is no change; a pause asked with a new key stays a pause.
-    expect((await service.updateSender("user:o", smtp.id, { vaultKeyId: "vault_key:sSau2JEudDNmZQXHw6IyMQ" }))!.status).toBe("ACTIVE"); // gitleaks:allow
+    expect((await service.updateSender("user:o", smtp.id, { vaultKeyId: "vault_key:exampleVaultKey0000011" }))!.status).toBe("ACTIVE"); // gitleaks:allow
     expect((await service.updateSender("user:o", smtp.id, { status: "PAUSED", vaultKeyId: "vault_key:other001" }))!.status).toBe("PAUSED");
   });
   it("sends one transactional plain-text mail only through the owner's ACTIVE sender (Forgot password)", async () => {

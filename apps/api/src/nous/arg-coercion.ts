@@ -11,6 +11,12 @@ const scalarFromText = (value: unknown, expected: string): unknown => {
   return undefined;
 };
 
+// Review 10/12: an object or array sent as JSON text ({"step": "{\"step\":3}"}) is that value.
+const jsonFromText = (value: unknown): unknown => {
+  if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return undefined;
+  try { const parsed: unknown = JSON.parse(value); return parsed && typeof parsed === "object" ? parsed : undefined; } catch { return undefined; }
+};
+
 const valueAt = (root: unknown, path: PropertyKey[]): unknown =>
   path.reduce<unknown>((node, key) => node && typeof node === "object" ? (node as Record<PropertyKey, unknown>)[key] : undefined, root);
 
@@ -24,6 +30,12 @@ const setAt = (root: unknown, path: PropertyKey[], value: unknown): unknown => {
 
 const fixes = (raw: unknown, issues: readonly Issue[], base: PropertyKey[] = []): Array<[PropertyKey[], unknown]> => issues.flatMap((issue) => {
   const path = [...base, ...issue.path];
+  // A string at or above the refused path (a preprocess such as waitsOn's may have read it as other words) that is JSON text of an object or array.
+  for (let end = 1; end <= path.length; end += 1) {
+    if (end === path.length && !(issue.code === "invalid_type" && (issue.expected === "object" || issue.expected === "array"))) break;
+    const value = jsonFromText(valueAt(raw, path.slice(0, end)));
+    if (value !== undefined) return [[path.slice(0, end), value] as [PropertyKey[], unknown]];
+  }
   if (issue.code === "invalid_type") {
     const value = scalarFromText(valueAt(raw, path), issue.expected);
     return value === undefined ? [] : [[path, value] as [PropertyKey[], unknown]];
@@ -33,7 +45,7 @@ const fixes = (raw: unknown, issues: readonly Issue[], base: PropertyKey[] = [])
   return [];
 });
 
-/** The arguments with every text number or boolean the schema refused turned into that value, or null when there is none. */
+/** The arguments with every text number, boolean or JSON object/array the schema refused turned into that value, or null when there is none. */
 export function coercedScalarArgs(raw: Record<string, unknown>, issues: readonly Issue[]): Record<string, unknown> | null {
   const found = fixes(raw, issues);
   return found.length ? found.reduce<unknown>((args, [path, value]) => setAt(args, path, value), raw) as Record<string, unknown> : null;

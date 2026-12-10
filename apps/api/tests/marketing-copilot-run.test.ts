@@ -286,9 +286,9 @@ describe("marketing copilot run loop", () => {
   it("shows the agent the operator's bookmarks with their Google accounts and lets it save and delete them", async () => {
     const { app, headers, agent, outsider } = await fixture();
     try {
-      const saved = await app.inject({ method: "POST", url: "/api/marketing-copilot/bookmarks", headers, payload: { url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" } });
+      const saved = await app.inject({ method: "POST", url: "/api/marketing-copilot/bookmarks", headers, payload: { url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" } });
       expect(saved.statusCode, saved.body).toBe(200);
-      const bookmark = { id: saved.json().bookmark.id, title: "x.com", url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" };
+      const bookmark = { id: saved.json().bookmark.id, title: "x.com", url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" };
       expect((await app.inject({ method: "GET", url: `${cli}/bookmarks`, headers: agent })).json().bookmarks).toEqual([expect.objectContaining(bookmark)]);
       expect((await app.inject({ method: "GET", url: `${cli}/state`, headers: agent })).json().bookmarks).toEqual([expect.objectContaining(bookmark)]);
       expect((await app.inject({ method: "GET", url: `${cli}/bookmarks`, headers: outsider })).statusCode).toBe(409);
@@ -296,8 +296,8 @@ describe("marketing copilot run loop", () => {
       // The agent saves bookmarks too: the pane's account, or another account of the (ADMIN) room owner.
       const own = await app.inject({ method: "POST", url: `${cli}/bookmarks`, headers: agent, payload: { url: "https://hashnode.com/@spaceapp" } });
       expect(own.json().bookmark, own.body).toMatchObject({ title: "hashnode.com", profileId: null, accountLabel: null });
-      const other = await app.inject({ method: "POST", url: `${cli}/bookmarks`, headers: agent, payload: { url: "https://bsky.app", profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" } });
-      expect(other.json().bookmark, other.body).toMatchObject({ profileId: "google_account:dev", accountLabel: "spaceappdv@gmail.com" });
+      const other = await app.inject({ method: "POST", url: `${cli}/bookmarks`, headers: agent, payload: { url: "https://bsky.app", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" } });
+      expect(other.json().bookmark, other.body).toMatchObject({ profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" });
       expect((await app.inject({ method: "POST", url: `${cli}/bookmarks`, headers: agent, payload: { url: "javascript:alert(1)" } })).statusCode).toBe(422);
       expect((await app.inject({ method: "POST", url: `${cli}/bookmarks`, headers: outsider, payload: { url: "https://bsky.app" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "GET", url: "/api/marketing-copilot/bookmarks", headers })).json().bookmarks).toHaveLength(3);

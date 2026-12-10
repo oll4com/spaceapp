@@ -20,7 +20,7 @@ const status: CliVpnRoutingStatus = {
   vpnSupported: true,
   selectedRoute: "greece",
   connectionStatus: "CONNECTED",
-  egressIpv4: "150.228.63.199",
+  egressIpv4: "203.0.113.199",
   egressIpv6: null,
   relay: null,
   applications: [{
@@ -38,7 +38,7 @@ describe("CLI VPN pane routing presentation", () => {
       sessionId: "cli_session:vpn",
       runtimeId: "cli:opencode",
       purpose: "NORMAL"
-    })).toMatchObject({ label: "Greece · 150.228.63.199", tone: "vpn" });
+    })).toMatchObject({ label: "Greece · 203.0.113.199", tone: "vpn" });
 
     expect(paneVpnRoutingPresentation(status, {
       sessionId: "cli_session:other",
@@ -57,19 +57,19 @@ describe("CLI VPN pane routing presentation", () => {
     expect(paneVpnRoutingPresentation({
       ...status,
       selectedRoute: "mullvad",
-      egressIpv4: "193.32.249.133"
+      egressIpv4: "192.0.2.133"
     }, {
       sessionId: "cli_session:vpn",
       runtimeId: "cli:opencode",
       purpose: "NORMAL"
-    })).toMatchObject({ label: "Mullvad · 193.32.249.133", tone: "vpn" });
+    })).toMatchObject({ label: "Mullvad · 192.0.2.133", tone: "vpn" });
   });
 
   it("appends the VPN relay city to the label and title when known", () => {
     const withCity = paneVpnRoutingPresentation({
       ...status,
       selectedRoute: "mullvad",
-      egressIpv4: "193.32.249.133",
+      egressIpv4: "192.0.2.133",
       relay: {
         hostname: "gr-ath-wg-001",
         cityCode: "ath",
@@ -83,7 +83,7 @@ describe("CLI VPN pane routing presentation", () => {
       purpose: "NORMAL"
     });
     expect(withCity).toMatchObject({
-      label: "Mullvad · 193.32.249.133 · Athens (GR)",
+      label: "Mullvad · 192.0.2.133 · Athens (GR)",
       title: expect.stringContaining("VPN city: Athens (GR)."),
       tone: "vpn",
       city: "Athens (GR)"
@@ -95,7 +95,7 @@ describe("CLI VPN pane routing presentation", () => {
       sessionId: "cli_session:vpn",
       runtimeId: "cli:opencode",
       purpose: "NORMAL"
-    })).toMatchObject({ label: "Greece · 150.228.63.199", tone: "vpn", city: undefined });
+    })).toMatchObject({ label: "Greece · 203.0.113.199", tone: "vpn", city: undefined });
   });
 
   it("marks only the exact legacy session as pending restart", () => {
@@ -151,7 +151,7 @@ describe("CLI VPN pane routing presentation", () => {
       egress: {
         supported: true,
         selectedRoute: "mullvad",
-        directEgressIpv4: "78.46.128.16",
+        directEgressIpv4: "192.0.2.16",
         removedProfiles: [],
         profiles: { greece: connection, thailand: connection, mullvad: connection, nord: connection },
         applications: [],
@@ -200,7 +200,7 @@ describe("CLI VPN routing status refresh", () => {
       routingStatusRequest.mockResolvedValue({
         ...status,
         selectedRoute: "mullvad",
-        egressIpv4: "193.32.249.133",
+        egressIpv4: "192.0.2.133",
         checkedAt: "2026-08-01T09:10:00.000Z"
       });
       await refreshCliVpnRoutingStatus();

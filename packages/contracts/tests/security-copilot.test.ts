@@ -5,7 +5,7 @@ import {
 } from "../src/index.js";
 
 const inventory = {
-  alias: "vm100", label: "public-host almalinux8-plesk", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
+  alias: "vm100", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
   packages: [{ name: "openssl", version: "1:1.1.1k-14.el8_10", source: "openssl-1.1.1k-14.el8_10.src.rpm" }],
   products: [{ product: "php", version: "7.1.33", path: "/opt/plesk/php/7.1/bin/php" }],
   libraries: [{ ecosystem: "npm", name: "@space/contracts", version: "0.2.9", from: "/opt/spaceapp/package-lock.json" }],

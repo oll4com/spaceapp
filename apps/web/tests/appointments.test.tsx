@@ -505,7 +505,7 @@ it("opens an appointment's whole record from its row: every section, its links, 
     // The prep file Space writes on creation (operator 10/12, nous_msg:3388792f).
     "PREP FILE: 20261104-future-health-workshop-prep.md (artifact:prepFH0001)"].join("\n\n");
   upcoming.appointments.push(at("2026-11-04T10:00:00.000Z", { id: "appointment:fh", title: "Future Health workshop", kind: "WEBINAR", timeZone: "Asia/Dubai",
-    location: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions", notes, sourceRef: "gmail:spaceappdv@gmail.com:1a1a19a38e59d852" }));
+    location: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions", notes, sourceRef: "gmail:operator-dev@gmail.example:1a1a19a38e59d852" }));
   try {
     serve();
     render(<AppointmentsPane />);

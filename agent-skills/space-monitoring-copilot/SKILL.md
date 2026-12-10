@@ -76,7 +76,7 @@ only from what the operator confirms for today's hosts, and check the host befor
 - **example.invalid moved to VM 224** (`olla-u421-nginx`: nginx, PHP 8.3, MariaDB 11.4) on Tue 27/10/2026 (cutover done 00:57 UTC; operator decision 23/10).
   Its web server and database restarts happen there, never on public-host. Until the operator confirms a playbook for VM 224, a
   down example.invalid is a question, not a restart.
-- **public-host** (`almalinux8-plesk`, 192.0.2.2) still hosts the Plesk sites (oll4.com, spaceapp.dev and others) and the BulkGate
+- **public-host** (`plesk-host`, 192.0.2.2) still hosts the Plesk sites (oll4.com, spaceapp.dev and others) and the BulkGate
   bridge. **LiteSpeed is off there on purpose since 08/2026** (`litespeed_expected` is 0, so the LiteSpeed rules stay silent):
   never start or restart `lshttpd`. A stopped public-host (`ssh pve qm status 100`) is GUEST_START `qm start 100`, then wait 60 s and
   check http://192.0.2.2 twice; its shared MariaDB serves several sites, so a restart of it always goes to the operator first.

@@ -114,7 +114,7 @@ function mailReview(event: MailCopilotEvent): { review?: Record<string, unknown>
 }
 
 const ITEM_IDS = /\bmail(?:rev|q):[\w-]+/g;
-/** Goal 7365014c (27/11 card 9f8d98b7: mailrev:EdsAoru7sb12 decided at 16:46, the agent's "approve it in Mail Copilot" card stayed open until the
+/** Goal 7365014c (27/11 card 9f8d98b7: mailrev:exampleRev23 decided at 16:46, the agent's "approve it in Mail Copilot" card stayed open until the
  *  operator marked it Failed): an agent needs-you card that asks for this item and no other closes with it. */
 async function resolveAgentAsksNaming(owner: string, key: string, notifications: Pick<NotificationService, "list" | "resolve">): Promise<void> {
   const cards = await allNotifications(notifications.list, owner, { status: "WAITING", source: "AGENT", kind: "NEEDS_YOU" });

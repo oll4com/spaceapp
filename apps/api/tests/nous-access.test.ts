@@ -363,15 +363,15 @@ describe("Nous Council and mail tools", () => {
 
   it("31/10 REVIEW: reads a thread where it is (another account, an alias's receiving account), retries a stale attachment id once and holds a repeat", async () => {
     const thread = (account: string, attachmentId: string) => ({ account, threadId: "t10", subject: "Invoice", messages: [{ messageId: "m10", from: { name: "Shop", address: "billing@shop.example" },
-      to: [{ name: "", address: "ntheo@spaceapp.dev" }], receivedAt: "2026-10-30T08:00:00.000Z", text: "Your invoice is attached.",
+      to: [{ name: "", address: "owner@spaceapp.example" }], receivedAt: "2026-10-30T08:00:00.000Z", text: "Your invoice is attached.",
       attachments: [{ attachmentId, filename: "invoice.pdf", mimeType: "application/pdf", size: 20_000, contentId: null }] }] });
     const mail = {
-      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "spaceappdv@gmail.com" && input.q === "to:ntheo@spaceapp.dev" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
+      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "operator-dev@gmail.example" && input.q === "to:owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
       read: vi.fn(async (_owner: string, account: string) => {
-        if (account === "spaceappdv@gmail.com") return thread(account, `att-${mail.read.mock.calls.length}`);
-        throw new Error(account === "ntheo@spaceapp.dev" ? "ntheo@spaceapp.dev is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
+        if (account === "operator-dev@gmail.example") return thread(account, `att-${mail.read.mock.calls.length}`);
+        throw new Error(account === "owner@spaceapp.example" ? "owner@spaceapp.example is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
       }),
-      accounts: vi.fn(async () => ["op@example.com", "spaceappdv@gmail.com"]),
+      accounts: vi.fn(async () => ["op@example.com", "operator-dev@gmail.example"]),
       attachmentText: vi.fn(async (_owner: string, _account: string, _message: string, attachmentId: string) => {
         if (attachmentId === "att-stale") throw new Error("Gmail no longer has that message or thread.");
         return { status: "FULL", reason: null, text: "Total 40 EUR" };
@@ -381,24 +381,24 @@ describe("Nous Council and mail tools", () => {
     // A thread id of another connected account is read there, and the answer says where.
     const moved = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t10" }, ctx);
     expect(moved).toMatchObject({ ok: true });
-    expect(moved.result).toMatch(/^\(Thread t10 is in spaceappdv@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/);
+    expect(moved.result).toMatch(/^\(Thread t10 is in operator-dev@gmail.example, not op@example\.com: read it there\.\)\nSubject: Invoice/);
     // An alias the owner forwards is read in the account that received mail to it.
-    const alias = await nous.execute("space_mail_read", { account: "ntheo@spaceapp.dev", threadId: "t10" }, ctx);
-    expect(alias.result).toMatch(/^\(ntheo@spaceapp\.dev is not a connected account; its mail arrives in spaceappdv@gmail\.com: read it there\.\)/);
+    const alias = await nous.execute("space_mail_read", { account: "owner@spaceapp.example", threadId: "t10" }, ctx);
+    expect(alias.result).toMatch(/^\(owner@spaceapp.example is not a connected account; its mail arrives in operator-dev@gmail.example: read it there\.\)/);
     // 5-7/12 step log: {thread} with no account was refused 3 times; the connected accounts are looked through.
     const noAccount = await nous.execute("space_mail_read", { thread: "t10" }, ctx);
-    expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in spaceappdv@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
+    expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in operator-dev@gmail.example, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
     // Gmail's attachment ids change per fetch: a stale one is looked up again by file name once.
     mail.read.mockImplementationOnce(async () => { throw new Error("op@example.com: Gmail no longer has that message or thread."); });
-    mail.read.mockImplementationOnce(async () => thread("spaceappdv@gmail.com", "att-stale"));
+    mail.read.mockImplementationOnce(async () => thread("operator-dev@gmail.example", "att-stale"));
     const text = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
     expect(text).toMatchObject({ ok: true, display: 'Read the attachment "invoice.pdf"' });
-    expect(mail.attachmentText).toHaveBeenLastCalledWith(owner, "spaceappdv@gmail.com", "m10", expect.stringMatching(/^att-\d+$/), "invoice.pdf");
+    expect(mail.attachmentText).toHaveBeenLastCalledWith(owner, "operator-dev@gmail.example", "m10", expect.stringMatching(/^att-\d+$/), "invoice.pdf");
     // The same attachment failing again within 10 minutes is a hold, not another Gmail call.
     mail.attachmentText.mockImplementation(async () => { throw new Error("Gmail no longer has that message or thread."); });
-    expect(await nous.execute("space_mail_read", { account: "spaceappdv@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NOT_FOUND" } });
+    expect(await nous.execute("space_mail_read", { account: "operator-dev@gmail.example", threadId: "t10", attachment: "invoice.pdf" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NOT_FOUND" } });
     const calls = mail.attachmentText.mock.calls.length;
-    const held = await nous.execute("space_mail_read", { account: "spaceappdv@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
+    const held = await nous.execute("space_mail_read", { account: "operator-dev@gmail.example", threadId: "t10", attachment: "invoice.pdf" }, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, meta: { mailCode: "HELD" } });
     expect(held.result).toMatch(/^Reading invoice\.pdf failed at \d\d:\d\d UTC; do not retry it before \d\d:\d\d UTC/);
     expect(mail.attachmentText.mock.calls.length).toBe(calls);
@@ -515,7 +515,7 @@ describe("Nous reads Space Gateway detail (space_ops_gateway)", () => {
       listApiKeys: vi.fn(async () => ({ data: [{ name: "space-design", keyPrefix: "sgk_abcd", isActive: true, trafficClass: "BACKGROUND", enforcedModel: "gpt-image", allowedModels: [], limits: [], lastUsedAt: null }] })),
       listRequestLogs: vi.fn(async () => ({ data: [{ requestedAt: "2026-10-19T10:00:00.000Z", provider: "claude", model: "claude-haiku-5-5", status: "OK", errorCode: null, inputTokens: 1200, outputTokens: 80, costUsd: 0.01, latencyMs: 900 }] })),
       report: vi.fn(async () => ({ days: [], fallbacks: [], lost: { totals: { lostTokens: 0 } } })), anthropicBilling: vi.fn(async () => ({ days: [] })),
-      lostTokens: vi.fn(async () => ({ windows: [{ label: "ops@spaceapp.dev", lostPercent: 31, lostTokens: 2978524453, lostCostUsd: 1634.32 }] }))
+      lostTokens: vi.fn(async () => ({ windows: [{ label: "ops@spaceapp.example", lostPercent: 31, lostTokens: 2978524453, lostCostUsd: 1634.32 }] }))
     };
     const deps = { gatewayAdmin: admin as never };
     expect(await nousOpsGatewayText(deps, { view: "accounts" })).toContain("claude · Claude 1 <a@example.com> · ACTIVE");
@@ -525,7 +525,7 @@ describe("Nous reads Space Gateway detail (space_ops_gateway)", () => {
     // The report carries every statistic; lost reads every past week by default (the 90-day history period).
     expect(JSON.parse(await nousOpsGatewayText(deps, { view: "report", days: 28 }))).toMatchObject({ fallbacks: [], lost: { totals: { lostTokens: 0 } } });
     expect(admin.report.mock.calls[0]).toEqual([expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), new Date().toISOString().slice(0, 10)]);
-    expect(JSON.parse(await nousOpsGatewayText(deps, { view: "lost" })).windows[0]).toMatchObject({ label: "ops@spaceapp.dev", lostTokens: 2978524453, lostCostUsd: 1634.32 });
+    expect(JSON.parse(await nousOpsGatewayText(deps, { view: "lost" })).windows[0]).toMatchObject({ label: "ops@spaceapp.example", lostTokens: 2978524453, lostCostUsd: 1634.32 });
     const [since] = admin.lostTokens.mock.calls[0] as unknown as [string];
     expect(Math.floor((Date.now() - Date.parse(since)) / 86_400_000)).toBe(90); // since is a UTC day: 90 to 91 days back, so not rounded
     await nousOpsGatewayText(deps, { view: "billing", days: 3 });

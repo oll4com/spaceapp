@@ -113,10 +113,10 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(await f.needsYou()).toEqual([card.id]);
   });
 
-  it("never holds an example.invalid customer reply for Nous: it is the operator's Needs you card (operator 3/12, mailrev:dkRjZDkFA39c)", async () => {
+  it("never holds an example.invalid customer reply for Nous: it is the operator's Needs you card (operator 3/12, mailrev:exampleRev30)", async () => {
     const f = fixture();
-    const card = await f.review({ source: "MAIL_COPILOT", title: "Review a reply to order #160003", dedupeKey: "mail-copilot:review:mailrev:dkRjZDkFA39c",
-      link: { target: "review:mailrev:dkRjZDkFA39c" }, payload: { reviewId: "mailrev:dkRjZDkFA39c", operatorReads: "example.invalid" } });
+    const card = await f.review({ source: "MAIL_COPILOT", title: "Review a reply to order #160003", dedupeKey: "mail-copilot:review:mailrev:exampleRev30",
+      link: { target: "review:mailrev:exampleRev30" }, payload: { reviewId: "mailrev:exampleRev30", operatorReads: "example.invalid" } });
     expect(isNousApproval(card)).toBe(false);
     await f.sweep();
     expect((await f.service.get(owner, card.id))?.payload.heldForNous).toBeUndefined();
@@ -209,8 +209,8 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
   it("lets Nous read every mail of a campaign and approve it only while May send is on", async () => {
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const mail = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
-    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "oll4", footerAddress: "brand.example",
-      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
+    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "owner@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "owner@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
     await mail.checkSender(owner, sender.id);
     const { template } = await mail.createTemplate(owner, mailTemplateCreateSchema.parse({ name: "T", language: "en", subject: "For {{domain}}", preheader: "p", text: `${"Real text. ".repeat(30)} {{domain}}`, variables: [{ name: "domain", required: true }] }), { by: "OPERATOR" }, null);
     const list = await mail.createList(owner, { name: "Shops", description: "", source: "CSV", consentBasis: "B2B" });
@@ -320,8 +320,8 @@ describe("every producer's approval card is held at creation under May send", ()
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const mail = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns,
       ownMailboxes: async () => [], notify: f.service, mailPane: async () => ({ id: kate.id, roomId: room.id }) } as never });
-    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "oll4", footerAddress: "brand.example",
-      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
+    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "owner@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "owner@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
     await mail.checkSender(owner, sender.id);
     const { template } = await mail.createTemplate(owner, mailTemplateCreateSchema.parse({ name: "T", language: "en", subject: "For {{domain}}", preheader: "p", text: `${"Real text. ".repeat(30)} {{domain}}`, variables: [{ name: "domain", required: true }] }), { by: "OPERATOR" }, null);
     const list = await mail.createList(owner, { name: "Shops", description: "", source: "CSV", consentBasis: "B2B" });

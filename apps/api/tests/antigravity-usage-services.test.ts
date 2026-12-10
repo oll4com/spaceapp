@@ -19,8 +19,8 @@ describe("antigravity usage services", () => {
     expect(extractEmailFromIdToken(fakeJwt)).toBe("user@example.com");
     expect(extractEmailFromIdToken("invalid.token")).toBe(null);
     expect(extractEmailFromIdToken(null)).toBe(null);
-    expect(extractEmailFromIdToken(undefined, "ntheogr@gmail.com")).toBe("ntheogr@gmail.com");
-    expect(extractEmailFromIdToken("invalid.token", "mesgnud@gmail.com")).toBe("mesgnud@gmail.com");
+    expect(extractEmailFromIdToken(undefined, "operator@gmail.example")).toBe("operator@gmail.example");
+    expect(extractEmailFromIdToken("invalid.token", "account-e@gmail.example")).toBe("account-e@gmail.example");
   });
 
   it("parses quota summary into Gemini and Claude model groups", () => {
@@ -122,7 +122,7 @@ describe("antigravity usage services", () => {
             refresh_token: "mock-refresh"
           },
           auth_method: "GOOGLE_LOGIN",
-          id_token_email: "indgmopai1@gmail.com"
+          id_token_email: "account-b1@gmail.example"
         }),
         "utf8"
       );
@@ -223,7 +223,7 @@ describe("antigravity usage services", () => {
     }, (acc) => {
       expect(acc.id).toBe("in1");
       expect(acc.label).toBe("Indgmopai 1");
-      expect(acc.email).toBe("indgmopai1@gmail.com");
+      expect(acc.email).toBe("account-b1@gmail.example");
       expect(acc.status).toBe("CONNECTED");
       expect(acc.tier).toBe("Google AI Pro");
       expect(acc.gemini.fiveHourRemainingPercent).toBe(99.9);
@@ -271,8 +271,8 @@ describe("antigravity usage services", () => {
     await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc, list) => {
       expect(acc).toBeUndefined();
       expect(list.outOfRotation?.[0]?.gatewayStatus).toBe("PAUSED");
-    }, async () => [paused("INDGMOPAI1@gmail.com")]);
-    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("indgmopai1@gmail.com"), async () => [paused("someone-else@example.com")]);
+    }, async () => [paused("account-b1@gmail.example")]);
+    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("account-b1@gmail.example"), async () => [paused("someone-else@example.com")]);
   });
 
   it("returns the actual Gateway pool and current group windows even without any readable local profile", async () => {

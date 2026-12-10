@@ -44,17 +44,17 @@ const STATUS_WAIT_MAX_S = 50;
  */
 export const RELEASE_KEYS = Object.freeze({
   "com.oll4.spaceapp.nous": Object.freeze({
-    alias: "nous", keystoreKeyId: "vault_key:lK-K-GFyXteytsctAr7kyw", passwordKeyId: "vault_key:6vZtwHs6cXbc42kr3sQhAw",
+    alias: "nous", keystoreKeyId: "vault_key:exampleVaultKey0000009", passwordKeyId: "vault_key:exampleVaultKey0000003",
     certSha256: "fd4581c014540252394c80a0584404b02846d2379562aafd1e3e3c9fe314beb6"
   }),
   // SpaceApp Android 0.2.0+ (plan clipboard:wcFCHovvfVmA): 0.1.25's key, so it installs over 0.1.25 as an update.
   "com.oll4.spaceapp": Object.freeze({
-    alias: "spaceapp", keystoreKeyId: "vault_key:CfpjWwpVHMG7xqm6o45ZOg", passwordKeyId: "vault_key:lTd-LoasZrVGQkW71mPbzA",
+    alias: "spaceapp", keystoreKeyId: "vault_key:exampleVaultKey0000004", passwordKeyId: "vault_key:exampleVaultKey0000010",
     certSha256: "3a05ad527f584885b0a20f622c4dbbda912cd5d590a33de28a59c7d250b7192e"
   }),
   // Nepsis, Orthodox prayer lock (plan clipboard:7ZnOYezmkbMi #5, operator nous_decision:dce9024f): Play upload key, Play App Signing holds the app key.
   "com.oll4.nepsis": Object.freeze({
-    alias: "nepsis", keystoreKeyId: "vault_key:FcdFnIllWEjSyzFrW0vcTw", passwordKeyId: "vault_key:6KYhDRqZDe96yOj1I2kXiA", // Vault handles, not secrets; gitleaks:allow
+    alias: "nepsis", keystoreKeyId: "vault_key:exampleVaultKey0000005", passwordKeyId: "vault_key:exampleVaultKey0000002", // Vault handles, not secrets; gitleaks:allow
     certSha256: "336dd4c388aa71fa7248400eeae2dbae86e2f7238cc6a94fd67bb131e9c7f612"
   })
 });

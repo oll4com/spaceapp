@@ -72,12 +72,15 @@ describe("Space provider: ids, classes and efforts", () => {
     expect(spaceAttempts({ model: "auto", effort: "high", operatorPools: ["ZAI"] }, routes).attempts.map((attempt) => attempt.route)).not.toContain("INCEPTION");
     // A declared route with no room for Nous still goes before the pools (operator 7/12 evening).
     expect(spaceAttempts({ model: "auto-light", effort: "high", free: true, noRoom: ["claude"] }, routes).attempts.map((attempt) => attempt.route))
-      .toEqual(["CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "INCEPTION"]);
+      .toEqual(["CODEX", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "CLAUDE_OPENCODE", "INCEPTION"]);
   });
 
   it("tries the routes of a pool with no room for Nous after those that have room (operator 8/11)", () => {
     expect(spaceAttempts({ model: "auto", effort: "high", noRoom: ["claude", "codex"] }, ROUTES).attempts.map((attempt) => attempt.route))
-      .toEqual(["CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "CODEX"]);
+      .toEqual(["ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "CODEX", "CLAUDE_OPENCODE"]);
+    // Operator 10/12: the paid Claude API key is held with Claude (12-05 06:08 it ran ahead of Max while Max served panes).
+    expect(spaceAttempts({ model: "auto", effort: "high", noRoom: ["claude"] }, ROUTES).attempts.map((attempt) => attempt.route))
+      .toEqual(["CODEX", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "CLAUDE_OPENCODE"]);
     // An explicit model keeps its route.
     expect(spaceAttempts({ model: "claude:claude-opus-5-5", effort: "high", noRoom: ["claude"] }, ROUTES).attempts.map((attempt) => attempt.route)).toEqual(["CLAUDE"]);
   });

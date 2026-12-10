@@ -659,6 +659,13 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     expect(partial).toContain(`"2026-11-16 04:3x" is no whole timestamp with time zone: write the date with hours and minutes ('2026-11-16 04:00') or ISO 8601`);
   });
 
+  it("ILIKE ~ (a LIKE joined to a regex) runs as ~* (queue.md 9/12 REVIEW, 42725)", async () => {
+    const both = await createNousDb({ pool }).query({ sql: "SELECT x FROM (VALUES ('my DOB here'), ('dobby')) v(x) WHERE x ILIKE ~ '.*\\mdob\\M.*' AND x NOT LIKE ~ 'zz'" });
+    expect(both).toContain("Corrected and run: SELECT x FROM (VALUES ('my DOB here'), ('dobby')) v(x) WHERE x ~* '.*\\mdob\\M.*' AND x !~ 'zz'");
+    expect(both).toContain("(code 42725)");
+    expect(both).toContain('1 row; columns: x\n{"x":"my DOB here"}');
+  });
+
   it("R52-2/3/4 (3/11): a column of no Space table, a value that does not cast, and Space Control's items name what to do", async () => {
     const db = createNousDb({ pool });
     const catalog = await db.query({ sql: "SELECT id FROM generate_series(1, 2) g" }).catch((error: Error) => error.message);

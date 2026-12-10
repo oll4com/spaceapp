@@ -11,6 +11,7 @@ const panes: Record<string, { id: string; roomId: string; mode: string; terminal
   "pane:cli": { id: "pane:cli", roomId: "room:one", mode: "TERMINAL", terminalRuntimeId: "cli:codex" },
   "pane:browser": { id: "pane:browser", roomId: "room:one", mode: "BROWSER" },
   "pane:shell": { id: "pane:shell", roomId: "room:one", mode: "TERMINAL" },
+  "pane:away": { id: "pane:away", roomId: "room:two", mode: "BROWSER" },
   "pane:closed": { id: "pane:closed", roomId: "room:one", mode: "BROWSER", title: "CLI Browser", isClosed: true }
 };
 
@@ -85,6 +86,12 @@ describe("Space Control integration", () => {
       await run({ operation: "panes.move", id: "pane:shell", input: { targetRoomId } });
       expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes/pane%3Ashell/move", { targetRoomId: resolved });
     }
+  });
+
+  it("names the room a pane from another room is in (9/12 REVIEW, panes.move 'Pane is outside this room.')", async () => {
+    const { run, controlInvoke } = fixture();
+    await expect(run({ operation: "panes.move", id: "pane:away", input: { targetRoomId: "room:one" } })).rejects.toThrow("Pane is outside this room: it is in room:two; send room room:two with this action.");
+    expect(controlInvoke).not.toHaveBeenCalled();
   });
 
   it("answers a move of a closed pane as a no-op naming why, without calling the move route (Daily Nous errors 22/11)", async () => {

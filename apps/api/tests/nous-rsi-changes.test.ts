@@ -124,6 +124,17 @@ describe("Nous RSI change ledger", () => {
     expect(lineMetric(reopened[0]!)).toBe("tool:space_db_query");
   });
 
+  it("a ledger that forgot its rows does not append a WORSE line queue.md already holds (4539 ×115, 8-10/12)", async () => {
+    const facts = [turn(deployed - DAY, failed(3)), turn(deployed + DAY, failed(40))];
+    let queue = QUEUE.split("\n")[0]!;
+    const reopened: string[] = [];
+    const tick = () => createNousChanges({ repository: new InMemoryNousChangesRepository(), queueText: async () => queue, onStable: async () => true, turnFacts: async () => facts,
+      now: () => deployed + 20 * DAY, reopen: async (line) => { reopened.push(line); queue += `\n${line}\n`; } }).tick(owner);
+    await tick();
+    await tick();
+    expect(reopened.length).toBe(1);
+  });
+
   it("a second fix of the same metric that did not lower it goes back once, naming both (plan step 11)", async () => {
     const repository = new InMemoryNousChangesRepository();
     const line = (ticket: string) => `- DONE x ${ticket} REVIEW: columns guessed; metric:tool:space_db_query; evidence: 9; fix: something`;

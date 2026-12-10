@@ -12,14 +12,14 @@ describe("Mail Copilot report vs the live INBOX (nous_msg:66a235d1)", () => {
     expect(claimedLeft("Inbox: 0 αρχειοθετήθηκαν, 1 έμεινε για σένα: Microsoft Support")).toBe(1);
     expect(claimedLeft("Inbox: 0 αρχειοθετήθηκαν, 1 κρατήθηκε για εσάς: info@example.invalid")).toBe(1);
     // "INBOX now (Gmail): ... (N in all)" without "left for you" is still checked; explicit "left for you" wins when both appear.
-    expect(claimedLeft("INBOX now (Gmail): info@example.invalid 14, ntheogr@gmail.com 8 (22 in all).")).toBe(22);
+    expect(claimedLeft("INBOX now (Gmail): info@example.invalid 14, operator@gmail.example 8 (22 in all).")).toBe(22);
     expect(claimedLeft("INBOX now (Gmail): info@example.invalid 14 (14 in all). 0 left for you.")).toBe(0);
     // 6/12 pane reports in Greek: «σύνολο» and «Εισερχόμενα».
-    expect(claimedLeft("Inbox τώρα (Gmail): info@example.invalid 15, ntheogr@gmail.com 7, operator@example.invalid 3, spaceappdv@gmail.com 13 (38 σύνολο).")).toBe(38);
-    expect(claimedLeft("Εισερχόμενα τώρα (Gmail): info@example.invalid 15, spaceappdv@gmail.com 12 (37 σύνολο). Από αυτό το πέρασμα: αρχειοθετήθηκαν 9.")).toBe(37);
+    expect(claimedLeft("Inbox τώρα (Gmail): info@example.invalid 15, operator@gmail.example 7, operator@example.invalid 3, operator-dev@gmail.example 13 (38 σύνολο).")).toBe(38);
+    expect(claimedLeft("Εισερχόμενα τώρα (Gmail): info@example.invalid 15, operator-dev@gmail.example 12 (37 σύνολο). Από αυτό το πέρασμα: αρχειοθετήθηκαν 9.")).toBe(37);
     // 8/12 engproj:1eQejTWdGtt4: a report that starts with the run's report line is judged on Gmail's total, not on this run's own «2 έμειναν».
-    const line = inboxReport([{ account: "info@example.invalid", threads: 18, error: null }, { account: "spaceappdv@gmail.com", threads: 39, error: null }],
-      { failed: [], listed: { "info@example.invalid": 18, "spaceappdv@gmail.com": 39 }, kept: {} }).text;
+    const line = inboxReport([{ account: "info@example.invalid", threads: 18, error: null }, { account: "operator-dev@gmail.example", threads: 39, error: null }],
+      { failed: [], listed: { "info@example.invalid": 18, "operator-dev@gmail.example": 39 }, kept: {} }).text;
     expect(claimedLeft(`${line} Αυτή η εκτέλεση: 3 αρχειοθετήθηκαν, 2 έμειναν για εσάς: Skroutz.`)).toBe(57);
     // No count of what is left: not judged.
     expect(claimedLeft("1 stayed in Spam, 3 archived")).toBeNull();

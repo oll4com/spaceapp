@@ -133,7 +133,7 @@ const REVIEW_QUERY = "always or must or πάντα or παντα";
 const MAIL_WORDS = new Set("mail mails email emails message messages thread threads exception".split(" "));
 const stem = (word: string) => word.length > 4 ? word.replace(/s$/, "") : word;
 /**
- * 21/11 lessons-1121-investor-review-autosent (mailrev:nH4I_tSo5hnu "Follow-up to Metavallon VC … deck/demo" went out under maySend): the
+ * 21/11 lessons-1121-investor-review-autosent (mailrev:exampleRev35 "Follow-up to Metavallon VC … deck/demo" went out under maySend): the
  * funding rule names "funding / startup program / credits", the mail said "VC". A funding-kind mail carries the family's words, so a rule
  * naming any of them requires its review. Read folded; "VC" has two letters, below contentWords' three.
  */
@@ -150,7 +150,7 @@ const scopedElsewhere = (text: string, own: Scope) => { const scope = namedScope
 /**
  * Whether a sentence of the memory requires a review for mail of a kind the item names (one shared word, plurals folded). With `own`, that
  * sentence must not name other items' ids or addresses (funding-review-auto-sent 13/11 17:23Z: mailmem:SLvZ9IZgCRc4's "first case: Turso …
- * pat@turso.example … mailrev:T56R0JPCPzGG" sentence scoped its rule for all funding mail to Turso, so a Google review went out unread).
+ * pat@turso.example … mailrev:exampleRev26" sentence scoped its rule for all funding mail to Turso, so a Google review went out unread).
  */
 function requiresReview(text: string, words: Set<string>, own?: Scope): boolean {
   const item = new Set([...words].map(stem));
@@ -164,7 +164,7 @@ function requiresReview(text: string, words: Set<string>, own?: Scope): boolean 
 }
 
 /**
- * 15/11 (mailrev:L4KcChb7M_P9, a plain "Yes" to an invitation, refused by mailmem:j6H55OdbjIyR «Ποτέ μην αφήνεις πρόχειρο … που λέει ότι έχει
+ * 15/11 (mailrev:exampleRev24, a plain "Yes" to an invitation, refused by mailmem:j6H55OdbjIyR «Ποτέ μην αφήνεις πρόχειρο … που λέει ότι έχει
  * συνημμένο … χωρίς να το έχει»; same class as WIM 2/11): a rule about a draft claiming an attachment it lacks forbids only such a draft.
  * Both read folded.
  */
@@ -226,7 +226,7 @@ export async function reviewRequiringMemories<T extends RuleMemory>(list: (query
 }
 
 /**
- * R12-5 (29/10 09:16 BKK: review mailrev:zTKfA_IVEmwC, a Telnyx thank-you, reached Needs you while mailmem:HkyoywEn0sDc said "no draft, no
+ * R12-5 (29/10 09:16 BKK: review mailrev:exampleRev41, a Telnyx thank-you, reached Needs you while mailmem:HkyoywEn0sDc said "no draft, no
  * review request, no question, never a notification"): the copilot's own memory that forbids raising this item, or null. A memory forbids
  * when it says never/no + reply, draft, review, question or notification and shares a word with the item (two words when it is not
  * scoped to the item's correspondent, channel or company). `list` is the copilot's memory search; `scoped` tells a scoped memory;

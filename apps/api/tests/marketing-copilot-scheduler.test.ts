@@ -86,6 +86,30 @@ describe("a closed Marketing pane with posts due (queue item 44)", () => {
   });
 });
 
+describe("briefs that wait (review 10/12)", () => {
+  // 30/11-10/12: a brief waited 10 days on Bruno's closed Marketing pane (only due posts reopened it) and nobody heard.
+  it("reopens a closed pane for a waiting brief alone, and tells Nous once when briefs wait an hour untaken", async () => {
+    let at = Date.parse("2026-12-10T08:00:00.000Z");
+    const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository(), now: () => new Date(at).toISOString() });
+    const bruno = { ...pane("pane:mktbrun01"), paneName: "Bruno", isClosed: true, updatedAt: "2026-11-29T16:41:00.000Z" } as Pane;
+    await service.createBrief(owner, bruno, { text: "Queue one X post." });
+    const reopened: string[] = [];
+    const notices: string[] = [];
+    const scheduler = createMarketingCopilotScheduler({
+      service, log: { warn: vi.fn() }, store: { listRooms: () => [{ ...room, name: "Bruno" } as Room], listPanes: () => [bruno] },
+      hasAgent: async () => true, hasActiveRun: async () => false, startRun: vi.fn(async () => {}), notifyDue: vi.fn(async () => {}),
+      reopen: { reopen: async (_owner, target) => { reopened.push(target.id); }, notice: (_owner, key) => { notices.push(key); }, now: () => at }
+    });
+    await scheduler.tick();
+    expect(reopened).toEqual([bruno.id]);
+    at += 61 * 60_000;
+    await scheduler.tick();
+    at += 10 * 60_000;
+    await scheduler.tick();
+    expect(notices.filter((key) => key.startsWith("copilot-briefs-wait:"))).toEqual([`copilot-briefs-wait:${bruno.id}`]);
+  });
+});
+
 describe("marketing copilot scheduler", () => {
   it("starts a run for due posts when the pane's agent runs, else notifies once per pane; paused, busy and not-due panes wait", async () => {
     const service = createMarketingCopilotService({ repository: new InMemoryMarketingCopilotRepository() });

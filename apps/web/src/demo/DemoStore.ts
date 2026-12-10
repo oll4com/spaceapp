@@ -1096,8 +1096,8 @@ export class DemoStore {
       case "toolbarAntigravityUsageAccounts": return Promise.resolve(structuredClone({ ...this.fixture.antigravityUsageAccounts, checkedAt: new Date().toISOString(), data: this.fixture.antigravityUsageAccounts.data.map(account => ({ ...account, sampledAt: new Date().toISOString() })) }));
       case "toolbarClaudeUsageAccounts": return Promise.resolve({
         data: [
-          { id: "main", label: "Main account", email: "demo@spaceapp.dev", plan: "Team · Max 5x", status: "CONNECTED" as const, fiveHourRemainingPercent: 62, fiveHourResetAt: "2026-08-02T18:00:00.000Z", weeklyRemainingPercent: 91, weeklyResetAt: "2026-08-08T18:00:00.000Z", weeklyScope: "Opus", sampledAt: new Date().toISOString() },
-          { id: "lab", label: "lab", email: "demo-lab@spaceapp.dev", plan: "Team · Max 5x", status: "CONNECTED" as const, fiveHourRemainingPercent: 100, fiveHourResetAt: "2026-08-02T19:00:00.000Z", weeklyRemainingPercent: 99, weeklyResetAt: "2026-08-08T19:00:00.000Z", weeklyScope: "Opus", sampledAt: new Date().toISOString() },
+          { id: "main", label: "Main account", email: "demo@spaceapp.example", plan: "Team · Max 5x", status: "CONNECTED" as const, fiveHourRemainingPercent: 62, fiveHourResetAt: "2026-08-02T18:00:00.000Z", weeklyRemainingPercent: 91, weeklyResetAt: "2026-08-08T18:00:00.000Z", weeklyScope: "Opus", sampledAt: new Date().toISOString() },
+          { id: "lab", label: "lab", email: "demo-lab@spaceapp.example", plan: "Team · Max 5x", status: "CONNECTED" as const, fiveHourRemainingPercent: 100, fiveHourResetAt: "2026-08-02T19:00:00.000Z", weeklyRemainingPercent: 99, weeklyResetAt: "2026-08-08T19:00:00.000Z", weeklyScope: "Opus", sampledAt: new Date().toISOString() },
           { id: "api", label: "api", email: null, plan: null, status: "NOT_CONNECTED" as const, fiveHourRemainingPercent: null, fiveHourResetAt: null, weeklyRemainingPercent: null, weeklyResetAt: null, weeklyScope: null, sampledAt: new Date().toISOString() }
         ],
         pagination: { page: 1, pageSize: 100, totalItems: 3, totalPages: 1 },
@@ -1110,7 +1110,7 @@ export class DemoStore {
         data: [
           { id: "deepseek", providerId: "deepseek", label: "DeepSeek", status: "CONNECTED" as const, balance: "$0.19", currency: "USD", detail: "Topped up: $0.19", sampledAt: new Date().toISOString() },
           { id: "openrouter", providerId: "openrouter", label: "OpenRouter", status: "CONNECTED" as const, balance: "$0.00", currency: "USD", usage: "$15.23", limit: "$15.00", detail: "Credits: $15.00 · Used: $15.23 · Free: 907/1000 daily", sampledAt: new Date().toISOString() },
-          { id: "vercel-gateway", providerId: "vercel-gateway", label: "Vercel AI Gateway", status: "CONNECTED" as const, balance: "$0.20", currency: "USD", usage: "$4.80", limit: "$5.00", remainingPercent: 4, detail: "Credits: $5.00 · Used: $4.80 · Account: demo@spaceapp.dev", sampledAt: new Date().toISOString() },
+          { id: "vercel-gateway", providerId: "vercel-gateway", label: "Vercel AI Gateway", status: "CONNECTED" as const, balance: "$0.20", currency: "USD", usage: "$4.80", limit: "$5.00", remainingPercent: 4, detail: "Credits: $5.00 · Used: $4.80 · Account: demo@spaceapp.example", sampledAt: new Date().toISOString() },
           { id: "google-gemini", providerId: "google", label: "Google Gemini (WebSocket / API)", status: "CONNECTED" as const, balance: "Pay-as-you-go", currency: "USD", usage: "Gemini 3.8 Live · Aoede", limit: "Standard Tier", remainingPercent: 100, detail: "Gemini 3.8 Live (Aoede) · Realtime WebSocket & Generative API (50 models · Pay-as-you-go)", sampledAt: new Date().toISOString() },
           { id: "openai", providerId: "openai", label: "OpenAI", status: "CONNECTED" as const, balance: "Configured", currency: null, usage: "gpt-realtime-2.1", limit: "Pay-as-you-go", detail: "Voice & Realtime API key configured", sampledAt: new Date().toISOString() }
         ],

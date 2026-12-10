@@ -92,16 +92,16 @@ describe("Daily Nous errors 13/11: residual tool failures", () => {
 
   it("holds a card asking the operator to put a key into the Vault when a Vault key has its tail (13/11 13:24 Stripe ...mFuf)", async () => {
     const call = vi.fn(async ({ path, body }: { path: string; body: { q?: string } }) => path === "key-list"
-      ? { status: "LISTED", auditId: null, keys: body.q === "mFuf" ? [{ id: "vault_key:LFoT7bmzb7sx9ptuvffoPQ", label: "Stripe sk_live example.invalid 1006 mFuf 13/11", savedBy: "pane:sW4WhTxOJJwG" }] : [] } // opaque Vault key handle, not a secret; gitleaks:allow
+      ? { status: "LISTED", auditId: null, keys: body.q === "mFuf" ? [{ id: "vault_key:exampleVaultKey0000006", label: "Stripe sk_live example.invalid 1006 mFuf 13/11", savedBy: "pane:sW4WhTxOJJwG" }] : [] } // opaque Vault key handle, not a secret; gitleaks:allow
       : { status: "LISTED", auditId: null, items: [] });
     const f = tools({ vault: { agent: { call } } as never });
     const card = (checked: string[]) => ({ room: "Felix", pane: "Andy", title: "New Stripe key in the Vault by 20:49",
       items: [{ text: "Copy the new Stripe key ...mFuf (copy icon on the page) into Vault > Passwords & keys, label «Stripe sk_live 1006 mFuf»." }], checked });
     const held = await f.execute("space_notify_operator", card(["Bob: the old Vault copy gets 401"]) as never, ctx);
-    expect(held).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("the Vault already holds the key ending mFuf: «Stripe sk_live example.invalid 1006 mFuf 13/11» (vault_key:LFoT7bmzb7sx9ptuvffoPQ, saved by pane:sW4WhTxOJJwG)") }); // opaque Vault key handle, not a secret; gitleaks:allow
+    expect(held).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("the Vault already holds the key ending mFuf: «Stripe sk_live example.invalid 1006 mFuf 13/11» (vault_key:exampleVaultKey0000006, saved by pane:sW4WhTxOJJwG)") }); // opaque Vault key handle, not a secret; gitleaks:allow
     expect(call).toHaveBeenCalledWith(expect.objectContaining({ path: "key-list", body: { q: "mFuf" } }));
     // Naming the key's id in `checked` (looked at, and why it does not do) passes; a key no Vault label carries is never held.
-    const named = await f.execute("space_notify_operator", card(["vault_key:LFoT7bmzb7sx9ptuvffoPQ gets 401 at Stripe"]) as never, ctx); // opaque Vault key handle, not a secret; gitleaks:allow
+    const named = await f.execute("space_notify_operator", card(["vault_key:exampleVaultKey0000006 gets 401 at Stripe"]) as never, ctx); // opaque Vault key handle, not a secret; gitleaks:allow
     expect(named.result ?? "").not.toContain("the Vault already holds");
     const other = await tools({ vault: { agent: { call } } as never }).execute("space_notify_operator",
       { ...card(["Bob: no key yet"]), items: [{ text: "Copy the new Stripe key ...z2k0 into the Vault." }] } as never, ctx);
@@ -134,14 +134,14 @@ describe("Daily Nous errors 13/11 evening: failures after the 17:30/17:47 promot
     expect(nousNetCheckArgsSchema.parse({ host: "example.invalid" }).check).toBe("http");
   });
 
-  it("leaves a record id out of refs.files and says so; a Mail review's id stays for its draft (17:26 refs.files [\"mailrev:li-3ZsjmTXFb\"], 14/11)", async () => {
+  it("leaves a record id out of refs.files and says so; a Mail review's id stays for its draft (17:26 refs.files [\"mailrev:exampleRev34\"], 14/11)", async () => {
     const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:new00001", status: "OPEN", title: input.title }));
     const decisionFiles = vi.fn(async (_owner: string, refs: string[]) => refs.map((ref) => ({ ref, text: "To: maria@example.com\n\nHello Maria", total: 30, truncated: false })));
     const f = tools({ ask: ask as never, decisions: async () => [], files: { decisionFiles, fileHashes: async () => [] } as never });
     const asked = await f.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the reply to Maria", body: "The reply waits in Mail.", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
-      refs: { files: ["mailrev:li-3ZsjmTXFb", "nous_decision:old00001"] }, checked: ["Mail Copilot: the review is open"] } as never, ctx);
+      refs: { files: ["mailrev:exampleRev34", "nous_decision:old00001"] }, checked: ["Mail Copilot: the review is open"] } as never, ctx);
     expect(asked).toMatchObject({ ok: true, result: expect.stringContaining("nous_decision:old00001: the id of a Space record, not files, so left out of refs.files.") });
-    expect(decisionFiles).toHaveBeenCalledWith(owner, ["mailrev:li-3ZsjmTXFb"]);
+    expect(decisionFiles).toHaveBeenCalledWith(owner, ["mailrev:exampleRev34"]);
   });
 
   it("holds a close the scheduled-post guard refuses (17:31 Cody's Marketing Copilot, a dev.to post due 19/11)", async () => {

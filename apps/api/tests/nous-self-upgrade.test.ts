@@ -406,14 +406,14 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("refuses a copilot decision that would fail on the operator's yes, naming the decisions it takes (queue item 25: nous_decision:a88d2538)", async () => {
     const ask = vi.fn(async (question: { title: string }) => ({ id: "nous_decision:new0001", status: "OPEN", title: question.title }));
-    const items = [{ copilot: "MAIL", kind: "REVIEW", id: "mailrev:VbwprEA-1HTw", paneId: null, title: "Reply to the cancellation", detail: "" },
+    const items = [{ copilot: "MAIL", kind: "REVIEW", id: "mailrev:exampleRev27", paneId: null, title: "Reply to the cancellation", detail: "" },
       { copilot: "MAIL", kind: "RULE", id: "mailrule:abc000001", paneId: null, title: "Archive receipts", detail: "" }, { copilot: "JOB", kind: "QUESTION", id: "jobq:x", paneId: null, title: "Postal code?", detail: "" }];
     const f = tools({ ask: ask as never, copilots: { items: async () => items } as never });
     const card = (decision: string, copilot = "MAIL", item = "REVIEW") => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Decline the cancellation reply?",
-      body: "Order #160001 was cancelled on 16/10.", recommendation: "Yes Πρόβλεψη: ναι (80%)", action: { type: "COPILOT", copilot, item, itemId: "mailrev:VbwprEA-1HTw", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
+      body: "Order #160001 was cancelled on 16/10.", recommendation: "Yes Πρόβλεψη: ναι (80%)", action: { type: "COPILOT", copilot, item, itemId: "mailrev:exampleRev27", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
     // R11-2 (4): the refusal lists what that copilot has waiting, with ids and the decisions each takes.
     expect(await card("postpone")).toMatchObject({ ok: false, refused: true, result: '"postpone" is not a decision a mail copilot\'s review takes: use approve, edit, reject. Waiting in the mail copilot now: '
-      + 'REVIEW mailrev:VbwprEA-1HTw "Reply to the cancellation" (approve, edit, reject); RULE mailrule:abc000001 "Archive receipts" (approve, reject, retire).' });
+      + 'REVIEW mailrev:exampleRev27 "Reply to the cancellation" (approve, edit, reject); RULE mailrule:abc000001 "Archive receipts" (approve, reject, retire).' });
     expect(await card("approve", "DESIGN", "REVIEW")).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("cannot decide a design copilot's review") });
     expect(ask).not.toHaveBeenCalled();
     expect(await card("REJECT")).toMatchObject({ ok: true, result: expect.stringContaining("Asked (nous_decision:new0001)") });
@@ -1022,8 +1022,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // 3/11: 4 operator corrections, among them a Hetzner reply briefed as u/mesienikola and an Azure sign-in as another account.
     const f = tools({
       siteSignins: { list: async () => [{ site: "azure.com", username: "ops@example.invalid", googleAccountEmail: null }, { site: "a.team", username: "work@example.invalid", googleAccountEmail: null },
-        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "ntheogr@gmail.com" },
-        { site: "z.ai", username: "spaceappdv@gmail.com", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
+        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "operator@gmail.example" },
+        { site: "z.ai", username: "operator-dev@gmail.example", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
       mail: { accounts: async () => ["info@example.invalid"] } as never,
       operatorRules: async () => [{ id: "space_memory:r1", title: "Hetzner replies on Reddit", body: "Every r/hetzner reply goes from u/Consistent_Piano4250." },
         { id: "space_memory:r2", title: "Unrelated", body: "Mail goes from info@example.invalid." }]
@@ -1042,7 +1042,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Write to info@example.org about the invoice.")).ok).toBe(true);
     // 5/11 (25 holds, 11 for a.team): the article "a", "live" in lower case and an address's own domain name no site; the domain or the name does.
     expect((await send("Write a reply to info@example.invalid and say the fix is live.")).ok).toBe(true);
-    expect((await send("Mail the summary to ntheo@example.invalid.")).ok).toBe(true);
+    expect((await send("Mail the summary to owner@example.invalid.")).ok).toBe(true);
     // 25/11: systemd template unit names (@*.service, .timer, .socket, etc.) are not email addresses.
     expect((await send("Check backup-blob@backup.service and sync@daily.timer on azure.com.")).ok).toBe(true);
     // 5/12: an SSH target is not an email address (held as spaceapp-user@192.0.2.1 against Google's sign-ins).
@@ -1052,7 +1052,7 @@ describe("U4: the top tool failures of 19/10", () => {
     // 7/12 (8 of 88 holds 5-7/12): a counterpart's address at a domain none of ours use is who to write to, not our account.
     expect((await send("Reply on Z.ai's thread to pat@z.example with the startup details.")).ok).toBe(true);
     expect(await send("Sign in to Z.ai as operator@example.invalid and write to pat@z.example.")).toMatchObject({ ok: false,
-      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use spaceappdv@gmail\.com\. Nothing sent/) });
+      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use operator-dev@gmail.example\. Nothing sent/) });
     // R62: a space_execute pane prompt is checked the same way, before it can wait for a calm server.
     const prompt = (text: string) => f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:bob00001"], state: "OPEN" }, text }] }, ctx);
     const calls = f.roomTool.mock.calls.length;
@@ -1078,7 +1078,7 @@ describe("U4: the top tool failures of 19/10", () => {
     ] });
     const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
     expect((await send("Register unboxexpert.com in the partner program using browser profile 3.")).ok).toBe(true);
-    expect((await send("Enroll nousapp.dev using founders@nousapp.dev.")).ok).toBe(true);
+    expect((await send("Enroll nousapp.dev using founders@nousapp.example.")).ok).toBe(true);
     // An address for another site in the same rule cannot authorize this company's application.
     expect(await send("Apply for oll4.com with ops@example.com.")).toMatchObject({ ok: false, refused: true,
       result: expect.stringContaining("names lab@example.invalid. Nothing sent.") });

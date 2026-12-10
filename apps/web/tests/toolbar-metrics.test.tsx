@@ -836,7 +836,7 @@ describe("model stats MDL badge", () => {
     };
     client.claudeAccounts = vi.fn(async () => ({
       data: [
-        { ...claudeAccount, id: "main", label: "ntheo", email: "ntheo@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 0, fiveHourResetAt: at(47), weeklyRemainingPercent: 97, weeklyResetAt: at(4 * 24 * 60) },
+        { ...claudeAccount, id: "main", label: "ntheo", email: "owner@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 0, fiveHourResetAt: at(47), weeklyRemainingPercent: 97, weeklyResetAt: at(4 * 24 * 60) },
         { ...claudeAccount, id: "lab", label: "lab", email: "lab@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 20, weeklyRemainingPercent: 92 },
         { ...claudeAccount, id: "dev", label: "dev", email: "dev@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 100, weeklyRemainingPercent: 0, weeklyResetAt: at(3 * 24 * 60) },
         { ...claudeAccount, id: "ops", label: "ops", email: "ops@example.test", status: "EXPIRED" as const, fiveHourRemainingPercent: null, weeklyRemainingPercent: null },

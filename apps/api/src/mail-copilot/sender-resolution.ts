@@ -24,11 +24,11 @@ export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION
 
 /** Strongest kind wins; within it the newest (a later registration is the changed address); the others stay named in the reason. */
 export function resolveSender(all: SenderEvidence[], recipients: string[] = []): SenderResolution {
-  // Temu seller mail to someone@example.invalid (8/12) was refused for partners@unboxexpert.com, the Temu affiliate programs' account: a program matched only by its
+  // Temu seller mail to someone@example.invalid (8/12) was refused for partners@unboxexpert.example, the Temu affiliate programs' account: a program matched only by its
   // page's domain says nothing about a recipient we already wrote to from a corporate address, so that correspondence decides for them.
   const exact = new Set(recipients.map(addressOf));
   const written = all.some((row) => row.kind === "CORRESPONDENCE" && !SHARED_MAIL_DOMAIN.test(row.address) && row.to?.some((address) => exact.has(address)));
-  // Operator 3/12 (the Pharos reply went out from spaceappdv@gmail.com, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
+  // Operator 3/12 (the Pharos reply went out from operator-dev@gmail.example, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
   const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address) && !(written && row.byPage));
   if (!evidence.length) return { from: null, reason: "No application, registration or earlier mail with this counterpart names our address.", candidates: [] };
   const top = Math.max(...evidence.map((row) => RANK[row.kind]));

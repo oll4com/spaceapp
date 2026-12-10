@@ -63,7 +63,9 @@ export function createMarketingCopilotScheduler(deps: MarketingCopilotSchedulerD
         for (const pane of open) {
           try {
             if (deps.version) await deps.service.proposeReleaseCampaign(owner, pane, deps.version);
-            if (deps.service.settingsOf(pane).paused || active.has(pane.id)) continue;
+            if (deps.service.settingsOf(pane).paused) continue;
+            await reopener.briefsWait(owner, "Marketing Copilot", room, pane, await deps.service.pendingBriefs(owner, pane));
+            if (active.has(pane.id)) continue;
             const due = await deps.service.duePosts(owner, pane);
             const measure = !due.length && !measuring.has(owner) && (await deps.service.postsToMeasure(owner)).length > 0;
             // 31/10 (operator: idle panes with waiting briefs): a brief waiting after the agent ended its run starts one too, not only due posts.
@@ -82,14 +84,18 @@ export function createMarketingCopilotScheduler(deps: MarketingCopilotSchedulerD
           }
         }
       }
-      // Queue item 44: due posts and no open Marketing pane: the owner's newest closed one reopens (its run starts on a later tick).
-      if (deps.reopen) for (const { owner, room, pane } of panes.candidates()) {
+      // Queue item 44: due posts or waiting briefs and no open Marketing pane: the owner's newest closed one reopens (its run starts on a later tick).
+      // Review 10/12: a brief waited 10 days on Bruno's closed pane, as only due posts reopened it.
+      for (const { owner, room, pane } of panes.candidates()) {
         try {
           if (deps.service.settingsOf(pane).paused) continue;
           const due = await deps.service.duePosts(owner, pane);
-          if (!due.length) continue;
-          const reopened = await reopener.reopen(owner, room, pane, `${due.length} approved post${due.length === 1 ? " is" : "s are"} due`);
-          if (reopened === "FAILED") { await deps.notifyDue(owner, room, pane, due); notified += 1; }
+          const briefs = await deps.service.pendingBriefs(owner, pane);
+          await reopener.briefsWait(owner, "Marketing Copilot", room, pane, briefs);
+          if (!deps.reopen || (!due.length && !briefs)) continue;
+          const what = [due.length ? `${due.length} approved post${due.length === 1 ? " is" : "s are"} due` : "", briefs ? `${briefs} brief${briefs === 1 ? " waits" : "s wait"}` : ""].filter(Boolean).join(", ");
+          const reopened = await reopener.reopen(owner, room, pane, what);
+          if (reopened === "FAILED" && due.length) { await deps.notifyDue(owner, room, pane, due); notified += 1; }
         } catch (error) {
           deps.log.warn({ err: error, paneId: pane.id }, "Marketing Copilot scheduler could not reopen a pane");
         }

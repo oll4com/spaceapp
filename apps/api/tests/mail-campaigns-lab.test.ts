@@ -58,7 +58,7 @@ describe("lab checks", () => {
   });
   it("checks the built message (plan vxtgxdSGE586 step 7b): one-click unsubscribe, and no shared host in a domain's own mail", () => {
     const content = { subject: "Νέα κιτ", preheader: "Τιμή χονδρικής", html: `<p>${"Περιγραφή του προϊόντος. ".repeat(20)}</p>`, text: "Περιγραφή του προϊόντος. ".repeat(20) };
-    const mime = (footerAddress: string, unsubscribeUrl: string | null) => mimeText(buildCampaignMime({ from: "partners@unboxexpert.com", fromName: "UnboxExpert", to: "a@shop.example",
+    const mime = (footerAddress: string, unsubscribeUrl: string | null) => mimeText(buildCampaignMime({ from: "partners@unboxexpert.example", fromName: "UnboxExpert", to: "a@shop.example",
       replyTo: null, ...content, language: "el", campaignId: "mcamp:abcdefgh", contactId: "mcontact:ijklmnop", senderDomain: "unboxexpert.com", footerAddress,
       listId: "mlist:news1234", senderId: "msender:partners", unsubscribeUrl: unsubscribeUrl }).raw);
     const clean = mime("UnboxExpert, Αθήνα", "https://unboxexpert.com/u/?t=tok");

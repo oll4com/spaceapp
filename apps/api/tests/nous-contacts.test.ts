@@ -16,7 +16,7 @@ import { createMailCopilotService } from "../src/mail-copilot/service.js";
 const owner = "user:operator";
 interface Mail { id: string; thread: string; from: string; to: string; cc?: string; subject: string; at: string; labels: string[] }
 const crew = "crew@spaceapp.dev";
-const lab = "lab@nousapp.dev";
+const lab = "lab@nousapp.example";
 
 /** A mailbox that answers only the reader's calls; `added` mail arrives through history after the first round. */
 function mailbox(account: string, mails: Mail[], aliases: string[] = []) {
@@ -102,7 +102,7 @@ const programs: NousProgram[] = [
 function setup() {
   const errors: unknown[] = [];
   const repository = new InMemoryNousContactsRepository();
-  const boxes = { [crew]: mailbox(crew, anthropicMails.map((mail) => ({ ...mail })), ["hello@spaceapp.dev"]), [lab]: mailbox(lab, labMails.map((mail) => ({ ...mail }))) };
+  const boxes = { [crew]: mailbox(crew, anthropicMails.map((mail) => ({ ...mail })), ["hello@spaceapp.example"]), [lab]: mailbox(lab, labMails.map((mail) => ({ ...mail }))) };
   const originalThread = boxes[lab].reader.thread;
   boxes[lab].reader.thread = async (id, headers) => {
     const thread = await originalThread(id, headers);

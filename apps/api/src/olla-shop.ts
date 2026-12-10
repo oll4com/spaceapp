@@ -36,7 +36,7 @@ const COMMITS = /\border|\bpa(?:y|id)|\bdeposit|\brefund|\breturn|\bship|\bdeliv
  * Operator 5/12 nous_msg:0b844c99 («τέτοια τύπου μήνυμα θέλω να τα απαντάς εσυ», a thank-you to an example.invalid buyer): a reply whose own words
  * (quoted history and the thread's subject aside) name no order, payment, refund, return, shipping, price, offer or complaint is a courtesy reply, Nous's under "May send".
  */
-// The subject is the thread's (mailrev:wmOY5O8eiytF: «RE: Τελική παρτίδα αποθέματος…» on a pure thank-you), so only the reply's own words count.
+// The subject is the thread's (mailrev:exampleRev40: «RE: Τελική παρτίδα αποθέματος…» on a pure thank-you), so only the reply's own words count.
 export const courtesyReply = (draft: Draft) => !COMMITS.test(mailQuoteSplit(draft.text).text) && !needsPaymentCheck(draft);
 
 /** A Skroutz order to accept (its new-order mail, or an ask to accept one). */

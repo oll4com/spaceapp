@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { coercedScalarArgs, flatPlanStep } from "../src/nous/arg-coercion.js";
+import { schemas } from "../src/nous/tool-definitions.js";
 
 // Findings 9/12: numbers and booleans written as text were refused (272 of 970 refusals).
 const schema = z.object({ max: z.number().int().optional(), force: z.boolean().optional(), when: z.number().nullable().optional(),
@@ -14,6 +15,27 @@ describe("coercedScalarArgs", () => {
   it("leaves every other mismatch to be refused", () => {
     expect(fix({ max: "twenty", force: "yes", name: 3 })).toBeNull();
     expect(schema.safeParse(fix({ max: "2.5" })).success).toBe(false);
+  });
+});
+
+describe("coercedScalarArgs on the Nous tool schemas", () => {
+  const real = (tool: keyof typeof schemas, raw: Record<string, unknown>) => {
+    const parsed = schemas[tool].safeParse(raw); if (parsed.success) return parsed.data;
+    const coerced = coercedScalarArgs(raw, parsed.error.issues); return coerced ? schemas[tool].safeParse(coerced) : parsed;
+  };
+  it("takes the review-turn scalars sent as text (days, duplicates)", () => {
+    expect(real("space_nous_decisions", { days: "3" })).toMatchObject({ success: true, data: { days: 3 } });
+    expect(real("space_lessons", { duplicates: "true" })).toMatchObject({ success: true, data: { duplicates: true } });
+  });
+  it("takes an object or array sent as JSON text (step, waitsOn behind its preprocess, merge)", () => {
+    const plan = "clipboard:abcdef12";
+    expect(real("space_plan_update", { plan, step: '{"step": 3, "status": "COMPLETED"}' })).toMatchObject({ success: true, data: { step: { step: 3, status: "COMPLETED" } } });
+    expect(real("space_plan_update", { plan, waitsOn: '{"kind": "PROMOTE", "what": "the dev ticket"}' })).toMatchObject({ success: true, data: { waitsOn: { kind: "PROMOTE" } } });
+    expect(real("space_lessons", { merge: '{"into": "lessons-a", "from": ["lessons-b"]}' })).toMatchObject({ success: true, data: { merge: { into: "lessons-a" } } });
+  });
+  it("still refuses text that is not JSON of an object or array", () => {
+    expect(real("space_lessons", { merge: "lessons-a lessons-b" }).success).toBe(false);
+    expect(real("space_lessons", { merge: "{not json" }).success).toBe(false);
   });
 });
 

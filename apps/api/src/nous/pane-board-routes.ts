@@ -262,7 +262,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       // Each copilot's own word for no: campaigns are cancelled, held Security and Monitoring changes declined, the rest rejected.
       const no = target.item === "CAMPAIGN" ? "cancel" : copilot === "SECURITY" || copilot === "MONITORING" ? "decline" : "reject";
       const item = target.item, itemId = target.itemId;
-      // R20-9 (operator P1 30/10 21:15 BKK: "Approve: <another reply>" on Mail review mailrev:AJYxemplyr0e sent the old draft unchanged): an
+      // R20-9 (operator P1 30/10 21:15 BKK: "Approve: <another reply>" on Mail review mailrev:exampleRev19 sent the old draft unchanged): an
       // Approve whose note runs past a few words on a Mail, Marketing or Freelance review is a redraft: nothing is sent, the review is rejected
       // with the note, and the note goes back to the copilot (Mail: Send to AI on its thread; Marketing, Freelance: a brief), which drafts anew.
       const redraft = input.option === "Approve" && item === "REVIEW" && ["MAIL", "MARKETING", "FREELANCE"].includes(copilot)

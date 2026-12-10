@@ -8,6 +8,8 @@ import type { Pane, Room } from "@space/contracts";
  * an archived room never; a pane the operator deleted is no longer listed. A refused reopen leaves the scheduler's own "due" card.
  */
 export const COPILOT_REOPEN_GAP_MS = 10 * 60_000;
+/** Review 10/12 (26 Monitoring briefs waited a day on Alex/Paul, a Marketing brief 10 days on a closed pane): briefs PENDING this long are one Nous inbox line. */
+export const COPILOT_BRIEFS_WAIT_MS = 60 * 60_000;
 
 export interface CopilotReopenDeps {
   reopen(owner: string, pane: Pane): Promise<unknown>;
@@ -20,6 +22,8 @@ export interface CopilotReopenDeps {
 export function createCopilotPaneReopen(deps: CopilotReopenDeps | undefined) {
   const last = new Map<string, number>();
   const told = new Set<string>();
+  // shortcut: in memory, so an API restart starts the hour again; persist it if briefs wait across restarts.
+  const waiting = new Map<string, { since: number; told: boolean }>();
   const now = deps?.now ?? Date.now;
   return {
     /** 30/11 (report 20261129-nous-stall): a copilot left with no open pane told no one. One Nous inbox line per owner until a pane is open again. */
@@ -29,6 +33,16 @@ export function createCopilotPaneReopen(deps: CopilotReopenDeps | undefined) {
       await Promise.resolve(deps.notice(owner, `copilot-no-pane:${copilot}`, `${copilot} has no open pane: ${detail}`)).catch(() => undefined);
     },
     paneOpen(owner: string) { told.delete(owner); },
+    /** Briefs PENDING on a pane for COPILOT_BRIEFS_WAIT_MS (counted from the first pass that saw them): one inbox line, again only after they clear. */
+    async briefsWait(owner: string, copilot: string, room: Room, pane: Pane, pending: number) {
+      if (!pending) { waiting.delete(pane.id); return; }
+      const entry = waiting.get(pane.id) ?? { since: now(), told: false };
+      waiting.set(pane.id, entry);
+      if (entry.told || now() - entry.since < COPILOT_BRIEFS_WAIT_MS || !deps?.notice) return;
+      entry.told = true;
+      await Promise.resolve(deps.notice(owner, `copilot-briefs-wait:${pane.id}`, `${copilot}: ${pending} brief${pending === 1 ? " has" : "s have"} waited over 1 h untaken on `
+        + `${pane.paneName ?? pane.title} in room ${room.name}${pane.isClosed ? " (closed)" : ""}. Read the pane (a CLI stopped on a usage limit, a busy prompt) and get its agent working, or move the briefs.`)).catch(() => undefined);
+    },
     /** Per owner: whether a pane of the mode is open, and the newest closed one of a live room. */
     collect() {
       const owners = new Map<string, { open: boolean; closed: { room: Room; pane: Pane } | null }>();

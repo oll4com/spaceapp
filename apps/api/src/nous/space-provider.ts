@@ -85,7 +85,9 @@ export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { expl
   }
   // Operator 8/11 (ops's 5-hour window at 4%, Nous still on Opus): a pool past Nous's reserve serves only after the routes that have room.
   // Operator 7/12 evening: the granted/free pools stay last, behind a declared route even when it has no room.
-  const held = (attempt: SpaceAttempt) => attempt.free ? 2 : choice.noRoom?.includes(attempt.provider) ? 1 : 0;
+  // Operator 10/12 (audit 10/12 step 2, rule 17/11): the paid Claude API key is held with Claude, so it runs after Max, never ahead of it.
+  const pool = (attempt: SpaceAttempt) => attempt.route === "CLAUDE_OPENCODE" ? "claude" : attempt.provider;
+  const held = (attempt: SpaceAttempt) => attempt.free ? 2 : choice.noRoom?.includes(pool(attempt)) ? 1 : 0;
   return { explicit: false, attempts: attempts.sort((left, right) => held(left) - held(right)), skipped };
 }
 

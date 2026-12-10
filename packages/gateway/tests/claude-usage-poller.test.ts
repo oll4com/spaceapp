@@ -7,13 +7,13 @@ import { startClaudeUsagePoller } from "../src/providers/claude/usage-refresh.js
 const cipher = createCredentialCipher(Buffer.alloc(32, 5));
 
 describe("Claude usage poller", () => {
-  it("lifts a long limit early when Anthropic's usage shows the limits were reset (dev@spaceapp.dev, 2026-11-11)", async () => {
+  it("lifts a long limit early when Anthropic's usage shows the limits were reset (dev@spaceapp.example, 2026-11-11)", async () => {
     const nowMs = Date.parse("2030-01-10T00:00:00Z");
     const repository = new InMemoryGatewayRepository();
     const id = (index: number) => `gw_account:${String(index).repeat(32)}`;
     for (const index of [1, 2]) {
       const credentials: StoredCredentials = { accessToken: `at-${index}`, refreshToken: "rt", idToken: null, upstreamAccountId: `acct-${index}`, accessExpiresAtMs: null };
-      await repository.upsertAccount({ accountId: id(index), provider: "CLAUDE", label: `c${index}@spaceapp.dev`, email: `c${index}@spaceapp.dev`, externalAccountId: `acct-${index}`,
+      await repository.upsertAccount({ accountId: id(index), provider: "CLAUDE", label: `c${index}@spaceapp.example`, email: `c${index}@spaceapp.example`, externalAccountId: `acct-${index}`,
         planType: "max5x", credentialsEncrypted: cipher.encrypt(JSON.stringify(credentials), id(index)), credentialsExpiresAt: null, source: "OAUTH", sourceRef: null, lastRefreshAt: null });
       // Blocked until the weekly reset, 39 hours out; then the operator reset the limits on Anthropic's page.
       await repository.recordAccountState(id(index), { status: "RATE_LIMITED", statusReason: "This request would exceed your account's rate limit.",

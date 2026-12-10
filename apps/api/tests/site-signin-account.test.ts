@@ -20,8 +20,8 @@ describe('site sign-in account: which Google account a tab uses', () => {
     const signIn = `https://accounts.google.com/v3/signin/identifier?continue=${encodeURIComponent(oauth)}&flowName=GlifWebSignIn`;
     expect(signinTarget(signIn)).toEqual({ site: 'himalayas.app', hintEmail: null, destination: oauth, oauthReturnHost: 'himalayas.app' });
     expect(signinTarget('https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F&Email=NtheoGR%40gmail.com'))
-      .toEqual({ site: 'google.com', hintEmail: 'ntheogr@gmail.com', destination: 'https://mail.google.com/mail/' });
-    expect(signinTarget('https://mail.google.com/mail/u/?authuser=ntheogr@gmail.com')).toMatchObject({ site: 'google.com', hintEmail: 'ntheogr@gmail.com' });
+      .toEqual({ site: 'google.com', hintEmail: 'operator@gmail.example', destination: 'https://mail.google.com/mail/' });
+    expect(signinTarget('https://mail.google.com/mail/u/?authuser=operator@gmail.example')).toMatchObject({ site: 'google.com', hintEmail: 'operator@gmail.example' });
     expect(signinTarget('https://himalayas.app/jobs')).toEqual({ site: 'himalayas.app', hintEmail: null, destination: null });
     expect(signinTarget('about:blank')).toEqual({ site: null, hintEmail: null, destination: null });
     expect(signinTarget(null)).toEqual({ site: null, hintEmail: null, destination: null });
@@ -40,23 +40,23 @@ describe('site sign-in account: which Google account a tab uses', () => {
   it('picks the recipe account, the signed-in profile first, and never the primary account by default', () => {
     const choices = [
       { profileId: 'google_account:primary', email: 'operator@example.invalid', browserStatus: 'CONNECTED' },
-      { profileId: 'google_account:ntheo', email: 'ntheogr@gmail.com', browserStatus: 'NOT_CONNECTED' },
-      { profileId: 'nth', email: 'NtheoGR@gmail.com', browserStatus: 'SIGNED_IN' }
+      { profileId: 'google_account:ntheo', email: 'operator@gmail.example', browserStatus: 'NOT_CONNECTED' },
+      { profileId: 'nth', email: 'operator@gmail.example', browserStatus: 'SIGNED_IN' }
     ];
-    expect(wantedAccount({ googleAccountEmail: 'ntheogr@gmail.com', browserProfileId: null }, null, choices))
-      .toEqual({ email: 'ntheogr@gmail.com', profileId: 'nth', signedIn: true, source: 'recipe' });
+    expect(wantedAccount({ googleAccountEmail: 'operator@gmail.example', browserProfileId: null }, null, choices))
+      .toEqual({ email: 'operator@gmail.example', profileId: 'nth', signedIn: true, source: 'recipe' });
     // The address's own account wins over the recipe.
-    expect(wantedAccount({ googleAccountEmail: 'ntheogr@gmail.com', browserProfileId: null }, 'operator@example.invalid', choices))
+    expect(wantedAccount({ googleAccountEmail: 'operator@gmail.example', browserProfileId: null }, 'operator@example.invalid', choices))
       .toMatchObject({ email: 'operator@example.invalid', profileId: 'google_account:primary', source: 'address' });
     // A stored session profile id maps back to its account; an account Space has no profile for says so.
     expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google-account:google_account:ntheo' }, null, choices))
-      .toEqual({ email: 'ntheogr@gmail.com', profileId: 'google_account:ntheo', signedIn: false, source: 'recipe' });
+      .toEqual({ email: 'operator@gmail.example', profileId: 'google_account:ntheo', signedIn: false, source: 'recipe' });
     expect(wantedAccount({ googleAccountEmail: 'other@example.com', browserProfileId: null }, null, choices))
       .toEqual({ email: 'other@example.com', profileId: null, signedIn: false, source: 'recipe' });
     // The recipe's pinned profile wins among the email's profiles; an address hint still ranks by sign-in.
-    expect(wantedAccount({ googleAccountEmail: 'ntheogr@gmail.com', browserProfileId: 'google-account:google_account:ntheo' }, null, choices))
+    expect(wantedAccount({ googleAccountEmail: 'operator@gmail.example', browserProfileId: 'google-account:google_account:ntheo' }, null, choices))
       .toMatchObject({ profileId: 'google_account:ntheo', signedIn: false, source: 'recipe' });
-    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google_account:ntheo' }, 'ntheogr@gmail.com', choices))
+    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google_account:ntheo' }, 'operator@gmail.example', choices))
       .toMatchObject({ profileId: 'nth', source: 'address' });
     expect(wantedAccount(null, null, choices)).toBeNull();
     expect(wantedAccount({ googleAccountEmail: null, browserProfileId: null }, null, choices)).toBeNull();
@@ -66,11 +66,11 @@ describe('site sign-in account: which Google account a tab uses', () => {
     const base = { site: 'himalayas.app', accounts: [], activePageId: 'page:one', paneProfileId: 'google_account:primary',
       pane: { profileId: 'google_account:primary', email: 'operator@example.invalid', byDefault: true },
       tab: { profileId: 'google_account:primary', email: 'operator@example.invalid', byDefault: true } };
-    const wanted = { email: 'ntheogr@gmail.com', profileId: 'nth', signedIn: false, source: 'recipe' as const };
+    const wanted = { email: 'operator@gmail.example', profileId: 'nth', signedIn: false, source: 'recipe' as const };
     expect(siteAccountLine({ ...base, wanted, matches: false }, false)).toBe(
-      "Google account ntheogr@gmail.com (site sign-in recipe for himalayas.app), NOT signed in; this tab is in operator@example.invalid (the pane's default account), not ntheogr@gmail.com.");
+      "Google account operator@gmail.example (site sign-in recipe for himalayas.app), NOT signed in; this tab is in operator@example.invalid (the pane's default account), not operator@gmail.example.");
     expect(siteAccountLine({ ...base, wanted: { ...wanted, signedIn: true }, matches: false }, true)).toBe(
-      "Google account ntheogr@gmail.com (site sign-in recipe for himalayas.app), signed in; this tab moved into its browser from operator@example.invalid (the pane's default account).");
+      "Google account operator@gmail.example (site sign-in recipe for himalayas.app), signed in; this tab moved into its browser from operator@example.invalid (the pane's default account).");
     expect(siteAccountLine({ ...base, wanted: { ...wanted, profileId: null }, matches: false }, false)).toContain('has no browser profile in Space');
   });
 });
@@ -80,11 +80,11 @@ describe('sign-in cards against the tab\'s Google account', () => {
   const actor = { holderType: 'AGENT' as const, holderId: 'pane:cli' };
   const listing = { selectedProfileId: null, effectiveProfileId: 'primary', profiles: [
     { profileId: 'primary', displayName: 'p', email: 'operator@example.invalid', browserStatus: 'SIGNED_IN' },
-    { profileId: 'nth', displayName: 'n', email: 'ntheogr@gmail.com', browserStatus: 'SIGNED_IN' }] };
+    { profileId: 'nth', displayName: 'n', email: 'operator@gmail.example', browserStatus: 'SIGNED_IN' }] };
   const setup = (tabProfile: string | null, ntheo = 'SIGNED_IN') => {
     const switchTab = vi.fn(async () => ({}));
     const accounts = { list: vi.fn(async () => ({ ...listing, profiles: listing.profiles.map((p) => p.profileId === 'nth' ? { ...p, browserStatus: ntheo } : p) })), switchTab };
-    const listPages = vi.fn(async () => ({ activePageId: 'page:1', pages: [{ pageId: 'page:1', isActive: true, account: tabProfile ? { profileId: tabProfile, label: 'ntheogr@gmail.com' } : null }] }));
+    const listPages = vi.fn(async () => ({ activePageId: 'page:1', pages: [{ pageId: 'page:1', isActive: true, account: tabProfile ? { profileId: tabProfile, label: 'operator@gmail.example' } : null }] }));
     return { deps: { accounts: accounts as never, listPages }, switchTab };
   };
   const ask = (deps: ReturnType<typeof setup>['deps'], text: string, mayMove = true) => signinCardRefusal(deps, 'user:op', pane, null, text, mayMove, 'trace:t', actor);
@@ -92,32 +92,32 @@ describe('sign-in cards against the tab\'s Google account', () => {
   it('names every tab\'s account and marks the primary one nobody chose', async () => {
     const { deps } = setup('nth');
     const listed = await tabGoogleAccounts(deps.accounts, async () => ({ activePageId: 'page:1', pages: [
-      { pageId: 'page:1', isActive: true, account: { profileId: 'nth', label: 'ntheogr@gmail.com' } }, { pageId: 'page:2', isActive: false, account: null }] }), 'user:op', pane);
-    expect(listed.pages.map((page) => page.google)).toEqual(['ntheogr@gmail.com', "operator@example.invalid (the pane's default: no account was chosen)"]);
+      { pageId: 'page:1', isActive: true, account: { profileId: 'nth', label: 'operator@gmail.example' } }, { pageId: 'page:2', isActive: false, account: null }] }), 'user:op', pane);
+    expect(listed.pages.map((page) => page.google)).toEqual(['operator@gmail.example', "operator@example.invalid (the pane's default: no account was chosen)"]);
   });
 
   it('raises no card for an account the tab already runs in and is signed in to', async () => {
     const { deps, switchTab } = setup('nth');
-    expect(await ask(deps, 'Sign in to Himalayas with ntheogr@gmail.com')).toContain('already signed in');
+    expect(await ask(deps, 'Sign in to Himalayas with operator@gmail.example')).toContain('already signed in');
     expect(switchTab).not.toHaveBeenCalled();
   });
 
   it('moves another account\'s tab instead of carding, and refuses when it cannot move', async () => {
     const signedIn = setup(null);
     // The account after the sign-in words is the one asked for, not the tab's account the card mentions first.
-    expect(await ask(signedIn.deps, 'Finn\'s tab is in operator@example.invalid; please sign in to ntheogr@gmail.com')).toContain('this tab moved into its browser');
+    expect(await ask(signedIn.deps, 'Finn\'s tab is in operator@example.invalid; please sign in to operator@gmail.example')).toContain('this tab moved into its browser');
     expect(signedIn.switchTab).toHaveBeenCalledWith('user:op', pane, 'page:1', 'nth', false, 'trace:t', actor, undefined);
-    expect(await ask(setup(null).deps, 'Sign in to ntheogr@gmail.com', false)).toMatch(/^This tab runs in google: operator@example.invalid .*switch the tab to ntheogr@gmail\.com first/);
+    expect(await ask(setup(null).deps, 'Sign in to operator@gmail.example', false)).toMatch(/^This tab runs in google: operator@example.invalid .*switch the tab to operator@gmail.example first/);
     // Not signed in yet: the tab goes to Google's sign-in for that account in its browser, and the card forms.
     const signedOut = setup(null, 'NOT_CONNECTED');
-    expect(await ask(signedOut.deps, 'Log in to ntheogr@gmail.com')).toBeNull();
+    expect(await ask(signedOut.deps, 'Log in to operator@gmail.example')).toBeNull();
     expect(signedOut.switchTab).toHaveBeenCalledWith('user:op', pane, 'page:1', 'nth', false, 'trace:t', actor, expect.stringContaining('Email=ntheogr%40gmail.com'));
   });
 
   it('lets password, code and unrelated cards through', async () => {
     const { deps, switchTab } = setup(null);
-    expect(await ask(deps, 'Sign in to ntheogr@gmail.com: Google asks for the password')).toBeNull();
-    expect(await ask(deps, 'Approve the post for ntheogr@gmail.com')).toBeNull();
+    expect(await ask(deps, 'Sign in to operator@gmail.example: Google asks for the password')).toBeNull();
+    expect(await ask(deps, 'Approve the post for operator@gmail.example')).toBeNull();
     expect(await ask(deps, 'Sign in to other@example.com')).toBeNull();
     expect(switchTab).not.toHaveBeenCalled();
   });

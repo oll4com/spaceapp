@@ -94,7 +94,7 @@ const PROGRAM_MAIL = /\b(?:startup|start-up|accelerator|incubator|affiliate|part
 /** Operator rule mailmem:SLvZ9IZgCRc4 (12/11): funding, program, credits, grant and investor mail always gets a draft and the operator's review. */
 const FUNDING_MAIL = new RegExp(`${PROGRAM_MAIL.source}|\\b(?:funding|investors?|investment|grants?|venture|seed round|pre-seed)\\b`, "i");
 /** Thread events that mean someone is on it: a review or question raised, or the operator's needs-you item. */
-/** 8/12 (mailrev:CCQGY_xoa3bX, Mail Copilot 16: to x@example.com, subject/text/summary "t" reached the operator as an empty Approval): a placeholder is never a review. */
+/** 8/12 (mailrev:exampleRev21, Mail Copilot 16: to x@example.com, subject/text/summary "t" reached the operator as an empty Approval): a placeholder is never a review. */
 const RESERVED_RECIPIENT = /@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|[\w-]+\.invalid)$/i;
 export const placeholderDraft = (draft: Pick<MailComposeInput, "to" | "cc" | "bcc" | "text">, summary: string): string | null => {
   const reserved = [...draft.to, ...(draft.cc ?? []), ...(draft.bcc ?? [])].find((address) => RESERVED_RECIPIENT.test(address));
@@ -428,7 +428,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     const shop = courtesy ? null : shopMailForOperator(draft);
     if (shop) return { id: "olla-shop", text: shop };
     const address = draft?.to[0] ? senderAddress(draft.to[0]).toLowerCase() : undefined;
-    // 22/11 (lessons-1121-investor-review-autosent, mailrev:nH4I_tSo5hnu): include draft body and reasoning so funding/investor rules match.
+    // 22/11 (lessons-1121-investor-review-autosent, mailrev:exampleRev35): include draft body and reasoning so funding/investor rules match.
     const item = [draft?.subject, message.replace(/^Review: /, ""), draft?.text, reasoning].filter(Boolean).join(" ");
     const [memory] = await reviewRequiringMemories((query) => repository.listMemory(owner, { query, kinds: ["FACT", "LESSON", "PREFERENCE"], contactEmail: address,
       domain: address ? senderDomain(address) : undefined }), item,
@@ -492,7 +492,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     return memory && order ? operatorOrderOverride(order, memory.id) : undefined;
   }
   /**
-   * R12-6 (29/10 09:2x BKK: mailrev:tmL-VVdJEC-3 asked "approve only if you or someone will call" while mailmem:ayKBBtka7V3t said what to
+   * R12-6 (29/10 09:2x BKK: mailrev:exampleRev39 asked "approve only if you or someone will call" while mailmem:ayKBBtka7V3t said what to
    * write to example.invalid orders): a reply promising a call, a visit or a payment needs a memory about the recipient or the account that allows
    * it; else it is refused, naming the stored policy for that mail when one exists.
    */
@@ -727,14 +727,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     return { from: header(headers, "From"), subject: header(headers, "Subject"), labelIds: (message.labelIds as string[] | undefined) ?? [], hasAttachment: parts.some((part) => part.filename) };
   }
   /** The message a conversation is about: the newest one someone else sent (the operator's own reply is not the correspondent). */
-  /** The account and every address the owner sends as: never the correspondent (13/11 cbc40ebc: a reply from the send-as alias ntheo@ was logged as the correspondent, so the Score never saw the Vultr send). */
+  /** The account and every address the owner sends as: never the correspondent (13/11 cbc40ebc: a reply from the send-as alias owner@ was logged as the correspondent, so the Score never saw the Vultr send). */
   const mine = async (owner: string, account: string) => new Set([account, ...await ownAddresses(owner)].map((address) => address.toLowerCase()));
   /** The address a reply goes from, and why it may not go at all (corporate rule f5bcfe1b); `send` and `requestReview` ask the same. */
   async function replySender(owner: string, client: GmailClient, input: MailComposeInput, original: GmailJson | null) {
-    // A draft that names its thread but no message answers the thread's newest mail from someone else (mailrev:3s0bBNyEo799: AWS mail written to
-    // ntheo@spaceapp.dev went out from Gmail's default spaceappdv@gmail.com).
+    // A draft that names its thread but no message answers the thread's newest mail from someone else (mailrev:exampleRev15: AWS mail written to
+    // owner@spaceapp.example went out from Gmail's default operator-dev@gmail.example).
     // Our own mail in the thread (Gmail's SENT label, or a From we send as) is never the one answered: its To is a third party, not us
-    // (mailrev:7HMFUwuxnRSJ, 21/11: ntheo@spaceapp.dev's mail to inceptionprogram@nvidia.com was read as written to NVIDIA).
+    // (mailrev:exampleRev18, 21/11: owner@spaceapp.example's mail to inceptionprogram@nvidia.com was read as written to NVIDIA).
     let answered = (original?.payload as { headers?: unknown } | undefined)?.headers;
     let ourFrom: string | null = null;
     const threadId = input.threadId ?? (typeof original?.threadId === "string" ? original.threadId : null);
@@ -778,7 +778,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     return null;
   }
   /**
-   * 3/12 REVIEW (Seedcamp 1/12: mailrev:1ltDk5LZ92KN said "Replaces mailrev:ZIe-8vT4Fm4S"; the short draft's card kept "Approve" 10 h until the operator
+   * 3/12 REVIEW (Seedcamp 1/12: mailrev:exampleRev14 said "Replaces mailrev:exampleRev28"; the short draft's card kept "Approve" 10 h until the operator
    * declined it): an open review the new one names as replaced, on the same thread or to the same recipients, closes as superseded (no ledger answer).
    */
   async function supersedeReplaced(owner: string, pane: Pane, draft: MailComposeInput, text: string, reviewId: string): Promise<void> {
@@ -1728,7 +1728,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         // The card says why this From (operator 3/12, nous_msg:b8dd0b77).
         if (reason) input = { ...input, reasoning: [`From ${sender.from}: ${reason}`, input.reasoning].filter(Boolean).join("\n") };
       } catch (error) { await tellBlocked(owner, input.draft, error); throw error; }
-      // After every gate. Operator 3/12 (Pharos, mailrev:o2XQYnC_PDc1 approved in the Mail pane, then mailrev:cevy37S4GfiU sent the same mail again 81 s later): the same mail is one review.
+      // After every gate. Operator 3/12 (Pharos, mailrev:exampleRev37 approved in the Mail pane, then mailrev:exampleRev29 sent the same mail again 81 s later): the same mail is one review.
       const same = await sameReview(owner, input.draft);
       if (same?.sentAt) throw new SpaceConflictError(`This mail already went out at ${same.sentAt} (${same.reviewId}, approved). No new review was raised and nothing was sent again.`);
       if (same) return { reviewId: same.reviewId };
@@ -1738,7 +1738,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         .some((rule) => rule.action.type === "REPLY" && mailRuleMatches(rule.condition, facts)) ? "RULE" : null;
       const reviewId = `mailrev:${randomBytes(9).toString("base64url")}`;
       const message = `Review: ${input.summary}${overrides ? ` (${overrides})` : ""}${files.length ? ` [attachments: ${files.map((file) => file.filename).join(", ")}]` : ""}`;
-      // Nous 13/11 (mailrev:lddyXCl-tHDS, Akamai credits, held for Nous under "May send" against mailmem:SLvZ9IZgCRc4): a review a rule memory
+      // Nous 13/11 (mailrev:exampleRev33, Akamai credits, held for Nous under "May send" against mailmem:SLvZ9IZgCRc4): a review a rule memory
       // says the operator reads first goes to the operator's Needs you, never held for Nous (isNousApproval reads `operatorReads`).
       // Operator 3/12 (nous_msg:d2349e51): an example.invalid customer reply is the operator's card too, never held for Nous.
       // Operator 5/12 nous_msg:0b844c99: a courtesy reply the copilot flags and whose text commits nothing is Nous's under "May send" like any review.
@@ -1766,7 +1766,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       return { reviewId };
     },
     /**
-     * Nous 13/11 (mailrev:oLB398mFW7pu went out under maySend): the rule memory that requires this review (funding mail: "the operator reads
+     * Nous 13/11 (mailrev:exampleRev38 went out under maySend): the rule memory that requires this review (funding mail: "the operator reads
      * it before it goes out"), read with the words and addresses it was raised with; null when none does or the review is unknown.
      */
     /** The draft a review sends, for a Nous decision's "What it sends" (operator 13/11 21:43 BKK: "show everything" showed nothing); null when unknown or an RSVP. */
@@ -1775,7 +1775,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const draft = review?.payload.draft as MailComposeInput | undefined;
       if (!draft) return null;
       const files = (review!.payload.attachments as Array<{ filename: string }> | undefined) ?? [];
-      // Daily Nous errors 27/11 (decision e561e184, E2B thanks): the card said "From: spaceappdv@gmail.com", the mailbox, while a reply goes from the
+      // Daily Nous errors 27/11 (decision e561e184, E2B thanks): the card said "From: operator-dev@gmail.example", the mailbox, while a reply goes from the
       // Send-as address the thread was written to; the operator declined over it. Show the sender the send uses (replySender), the mailbox only if Gmail is unreachable.
       const from = await (async () => {
         const client = await clientFor(owner, draft.account);
@@ -1922,7 +1922,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         // A rule naming several Job Applications labels leaves the copilot to choose one; on arrival the last won, so every rejection went under Action needed (report audit 8/12).
         const jobIds = approved.some((rule) => (rule.action.labels?.length ?? 0) > 1) ? new Set((await client.labels()).filter((label) => jobLabelIdsOf([label]).length).flatMap((label) => [label.id, label.name])) : new Set<string>();
         const organizeRules = approved.filter((rule) => RULE_THREAD_ACTION[rule.action.type] && (rule.action.labels ?? []).filter((id) => jobIds.has(id)).length <= 1);
-        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (ntheo@spaceapp.dev Bcc spaceappdv, ~68/week) is no news.
+        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (owner@spaceapp.example Bcc spaceappdv, ~68/week) is no news.
         const own = added.size ? await mine(owner, email) : new Set<string>();
         for (const { id, threadId } of added.values()) {
           const seen = await repository.listEvents(owner, { accountEmail: email, threadId, types: ["MAIL_RECEIVED"] });

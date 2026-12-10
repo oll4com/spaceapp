@@ -236,14 +236,14 @@ describe("Nous's gates", () => {
     // 28/10 21:31 BKK: decision 65ad0767's "what it sends" read "is private to the agent that wrote it": Kate wrote the mail 0600.
     const root = await mkdtemp(join(tmpdir(), "nous-r10-15-"));
     try {
-      await writeFile(join(root, "mail-ok.md"), "Dear Mr Filopoulos, ...");
-      await writeFile(join(root, "mail-private.md"), "Dear Mr Filopoulos, ...");
+      await writeFile(join(root, "mail-ok.md"), "Dear Mr Example, ...");
+      await writeFile(join(root, "mail-private.md"), "Dear Mr Example, ...");
       await chmod(join(root, "mail-private.md"), 0o000);
       const files = createNousFiles({ root, artifactRoot: root, rooms: async () => [], listArtifacts: async () => [], getArtifact: async () => { throw new Error("none"); } });
       const ask = vi.fn(async (input: { title: string }) => ({ id: "nous_decision:f", status: "OPEN", title: input.title }));
       const tools = createNousTools({ ask, files, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [] } as unknown as NousToolDeps);
       const ctx = { owner: "user:operator", turnId: "nous_turn:f1", callId: "toolu_f", traceId: "trace:f" };
-      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Filopoulos mail", body: "The mail below.", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
+      const send = (paths: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Example mail", body: "The mail below.", recommendation: "Yes. Πρόβλεψη: ναι (80%)",
         refs: { files: paths }, checked: ["The thread in Gmail: the client asked for the price list."] }, ctx);
       const refused = await send(["mail-ok.md", "mail-private.md"]);
       // Daily errors 13/11: a private file is a refusal, and a missing one (Daily Nous errors 13/11 evening) too, with the nearest names.
@@ -827,7 +827,7 @@ describe("Nous's gates", () => {
     expect(await send("t-held")).toMatchObject({ ok: false, display: "The rail card notification:held0001 is the ask" });
     expect(await send("t-hour")).toMatchObject({ ok: false, display: "The rail card notification:hour0001 is the ask" });
     expect(ask).toHaveBeenCalledTimes(2);
-    // 2/11 15:39 UTC mailrev:Ad2HiP-_y5SI: with "May send" on the card is a covered approval held for Nous ("Nous reviewing"), no ask of the operator's:
+    // 2/11 15:39 UTC mailrev:exampleRev20: with "May send" on the card is a covered approval held for Nous ("Nous reviewing"), no ask of the operator's:
     // Nous's decision on it, the exact call its inbox line names, is asked and "May send" runs it at once. With the allowance off the card stays the ask.
     const decide = () => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Approve the reply to Maria", body: "The reply.", recommendation: "Approve. Πρόβλεψη: ναι (90%)",
       options: ["Approve", "Hold"], checked: ["The thread: Maria asked twice"],
@@ -1156,10 +1156,10 @@ describe("Nous's gates", () => {
     // «Γιατί αναφέρει όλα αυτά τα εμαιλ σε κάθε decisions;»: gmail.com, google.com and spaceapp.dev lines on every EXTERNAL card.
     const threads = vi.fn(async (_owner: string, query: { q?: string }) => ({ threads: [{ account: "operator@example.invalid", subject: query.q!.split(" ")[0]!, receivedAt: "2026-10-29T09:00:00.000Z" }],
       nextPageToken: null, errors: [] }));
-    const mail = createNousMailContext({ threads: threads as never, accounts: async () => ["operator@example.invalid", "ntheo@spaceapp.dev"] });
-    const sites = namedSites(undefined, ["Reply to support@shopflix.gr from ntheo@spaceapp.dev", "Copy operator@example.invalid; sign in at accounts.google.com and app.spaceapp.dev first."]);
+    const mail = createNousMailContext({ threads: threads as never, accounts: async () => ["operator@example.invalid", "owner@spaceapp.example"] });
+    const sites = namedSites(undefined, ["Reply to support@shopflix.gr from owner@spaceapp.example", "Copy operator@example.invalid; sign in at accounts.google.com and app.spaceapp.dev first."]);
     expect(sites).toEqual(["accounts.google.com", "app.spaceapp.dev"]);
-    expect(await mail.lines("user:operator", { recipients: ["support@shopflix.gr", "ntheo@spaceapp.dev"] }, sites)).toEqual(['Mail from shopflix.gr in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:shopflix.gr"']);
+    expect(await mail.lines("user:operator", { recipients: ["support@shopflix.gr", "owner@spaceapp.example"] }, sites)).toEqual(['Mail from shopflix.gr in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:shopflix.gr"']);
     expect(await mail.lines("user:operator", { recipients: ["Someone@gmail.com", "operator@example.invalid"] })).toEqual(['Mail with someone@gmail.com in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:someone@gmail.com"']);
     expect(threads).toHaveBeenCalledTimes(2);
   });
@@ -1315,7 +1315,7 @@ describe("Nous's gates", () => {
 
     it("(2) refuses a sign-in item for a site with a Vault login or a sign-in record unless triedStored says the stored method failed (4/11 X @oll4com)", async () => {
       const siteSignins = new InMemorySiteSigninsRepository();
-      await siteSignins.record("user:operator", { site: "claude.ai", method: "GOOGLE", googleAccountEmail: "ntheogr@gmail.com", outcome: "SUCCESS" }, "test");
+      await siteSignins.record("user:operator", { site: "claude.ai", method: "GOOGLE", googleAccountEmail: "operator@gmail.example", outcome: "SUCCESS" }, "test");
       await siteSignins.record("user:operator", { site: "example.org", method: "OTHER", outcome: "FAILURE", reason: "test" }, "test");
       const call = vi.fn(async (input: { body: { site?: string } }) => ({ status: "LISTED", auditId: null,
         items: !input.body.site || input.body.site === "x.com" ? [{ handle: "vault:x1", label: "X @oll4com", origins: ["https://x.com"] }] : [] }));
@@ -1597,7 +1597,7 @@ describe("Nous's gates", () => {
         steps: ["Open https://app.alignerr.com/persona-reverification", "Scan the ID: its country becomes the payout country (χώρα πληρωμής)", "Take the selfie"] })).ok).toBe(true);
       // Dino/Jack 17:49Z: the Mail review card of thread "Arize AX startup pricing".
       // 2/12 (nous_msg:48a2da9a): a reply's review is a send, so space_ask_operator, never a hands card.
-      expect(await card("Dana", { text: "Review card: the reply to Arize AX startup pricing waits in Mail Copilot", target: "review:mailrev:oLB398mFW7pu",
+      expect(await card("Dana", { text: "Review card: the reply to Arize AX startup pricing waits in Mail Copilot", target: "review:mailrev:exampleRev38",
         ref: "notification:ac6a5788ff164b1d9a141764" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
       // Bruno/Dana ~23:40 BKK: Upwork's Google 2FA card.
       expect((await card("Max", { text: "Upwork Google 2FA card: approve the sign-in prompt on your phone", steps: ["Open the Google prompt on your phone", "Tap Yes"] })).ok).toBe(true);
@@ -1659,19 +1659,19 @@ describe("Nous's gates", () => {
   it("keeps the account facts for Nous's holds, never on asks and cards, and refuses once to create or sign in where Space has the account (R20-ask-1, operator 2/11 09:49 BKK)", async () => {
     // 30/10: three "you could have found it" corrections, all about accounts (a Google business account, a Microsoft account that never existed, a Vault login).
     const siteSignins = new InMemorySiteSigninsRepository();
-    await siteSignins.record("user:operator", { site: "braintrust.com", method: "GOOGLE", googleAccountEmail: "ntheogr@gmail.com", outcome: "SUCCESS" }, "test");
+    await siteSignins.record("user:operator", { site: "braintrust.com", method: "GOOGLE", googleAccountEmail: "operator@gmail.example", outcome: "SUCCESS" }, "test");
     const call = vi.fn(async (input: { body: { site?: string } }) => ({ status: "LISTED", auditId: null, items: input.body.site === "upwork.com"
-      ? [{ handle: "vault:h1", label: "Upwork", origins: ["https://www.upwork.com"], account: "ntheogr@gmail.com" }]
+      ? [{ handle: "vault:h1", label: "Upwork", origins: ["https://www.upwork.com"], account: "operator@gmail.example" }]
       : input.body.site === undefined ? [{ handle: "vault:h2", label: "Shop (shop.owner@example.net)", origins: ["https://shop.example.net"] }] : [] }));
     const ask = vi.fn<(input: { title: string }, options?: object) => Promise<{ id: string; status: string; title: string }>>(async (input) => ({ id: "nous_decision:acc0001", status: "OPEN", title: input.title }));
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
     const andy = { id: "pane:andy0001", roomId: "room:gates1", paneName: "Andy", title: "Andy", mode: "TERMINAL", isClosed: false };
     const tools = createNousTools({ ask, rooms: async () => [{ id: "room:gates1", name: "Main" }], listPanes: async () => [andy], siteSignins, vault: { agent: { call } },
-      mail: { accounts: async () => ["ntheogr@gmail.com"] }, paneNotices: { notify } } as unknown as NousToolDeps);
+      mail: { accounts: async () => ["operator@gmail.example"] }, paneNotices: { notify } } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:acc", callId: "toolu_acc", traceId: "trace:acc" };
     const card = (text: string, checked = ["Space Memory: nothing on it"]) => tools.execute("space_notify_operator", { room: "Main", pane: "Andy", title: "Andy needs you", items: [{ text }], checked }, ctx);
     expect(await card("Create a Google Workspace account for the shop")).toMatchObject({ ok: false, refused: true,
-      result: expect.stringContaining("Not asked: a connected Google account exists (ntheogr@gmail.com): use it instead of a new one.") });
+      result: expect.stringContaining("Not asked: a connected Google account exists (operator@gmail.example): use it instead of a new one.") });
     expect(notify).not.toHaveBeenCalled();
     // What Nous tried, in checked, passes; the card carries no facts.
     expect((await card("Create a Google Workspace account for the shop", ["Connected Google accounts: the operator wants a separate one for the shop",
@@ -1683,31 +1683,31 @@ describe("Nous's gates", () => {
     await tools.execute("space_ask_operator", { category: "DIRECTION", title: "Use the Microsoft account on microsoft.com?", body: "For the Azure trial.", options: ["Yes", "No"],
       recommendation: "Yes. Πρόβλεψη: ναι (60%)", checked: ["Space Memory: nothing"] }, ctx);
     // A slip in Nous's own wording is replaced by the account's kind before it is stored (operator 2/11 09:49 BKK).
-    await tools.execute("space_ask_operator", { category: "DIRECTION", title: "Keep ntheogr@gmail.com for the shop?", body: "Its mail goes to NTheoGR@gmail.com and info@example.invalid.",
-      options: ["Keep ntheogr@gmail.com", "Use a new one"], recommendation: "Keep it.", prediction: { answer: "Keep ntheogr@gmail.com", confidence: 70 }, checked: ["ntheogr@gmail.com: the shop's mails"] }, ctx);
+    await tools.execute("space_ask_operator", { category: "DIRECTION", title: "Keep operator@gmail.example for the shop?", body: "Its mail goes to operator@gmail.example and info@example.invalid.",
+      options: ["Keep operator@gmail.example", "Use a new one"], recommendation: "Keep it.", prediction: { answer: "Keep operator@gmail.example", confidence: 70 }, checked: ["operator@gmail.example: the shop's mails"] }, ctx);
     expect(ask.mock.calls.at(-1)).toEqual([expect.objectContaining({ title: "Keep your Gmail for the shop?", body: "Its mail goes to your Gmail and info@example.invalid.",
       options: ["Keep your Gmail", "Use a new one"], recommendation: expect.stringContaining("Keep your Gmail (70 %)"),
       refs: expect.objectContaining({ prediction: expect.objectContaining({ answer: "Keep your Gmail" }) }) }), expect.objectContaining({ checked: ["your Gmail: the shop's mails"] })]);
-    await card("Check the shop mail in ntheogr@gmail.com and shop.owner@example.net", ["the inbox of ntheogr@gmail.com", "operator order nous_msg:shop0002"]);
+    await card("Check the shop mail in operator@gmail.example and shop.owner@example.net", ["the inbox of operator@gmail.example", "operator order nous_msg:shop0002"]);
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.anything(), expect.objectContaining({ room: "Main", pane: "Andy",
       items: [{ text: "Check the shop mail in your Gmail and your example.net mailbox" }], checked: ["the inbox of your Gmail", "operator order nous_msg:shop0002"] }));
     // No card or decision the operator reads carries his addresses or Space's sign-in records.
     const sent = JSON.stringify([...notify.mock.calls, ...ask.mock.calls]);
-    expect([sent.includes("ntheogr@gmail.com"), sent.includes("Sign-ins for"), sent.includes("Connected Google accounts: n")]).toEqual([false, false, false]);
+    expect([sent.includes("operator@gmail.example"), sent.includes("Sign-ins for"), sent.includes("Connected Google accounts: n")]).toEqual([false, false, false]);
     // A sign-in step keeps the account it signs in with; every other step names its kind.
     await tools.execute("space_notify_operator", { room: "Main", pane: "Andy", title: "Andy needs you", items: [{ text: "Sign in to https://example.org/login for the shop",
-      steps: ["Open https://example.org/login", "Sign in with ntheogr@gmail.com", "Forward the code to ntheogr@gmail.com"] }], checked: ["example.org: no stored sign-in"] }, ctx);
+      steps: ["Open https://example.org/login", "Sign in with operator@gmail.example", "Forward the code to operator@gmail.example"] }], checked: ["example.org: no stored sign-in"] }, ctx);
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.anything(), expect.objectContaining({
-      items: [expect.objectContaining({ steps: ["Open https://example.org/login", "Sign in with ntheogr@gmail.com", "Forward the code to your Gmail"] })] }));
+      items: [expect.objectContaining({ steps: ["Open https://example.org/login", "Sign in with operator@gmail.example", "Forward the code to your Gmail"] })] }));
 
     // R21-asklast-pendings (lessons-1031-do-it-yourself): the pendings list's facts mark what an agent does, and a reply asking for it is held.
     expect(await tools.accountFactLines("user:operator", ["decision \"Sign in to upwork.com\"", "Handoff for the upwork.com sign-in"])).toEqual([
       "Vault login for upwork.com: an agent signs in (space_vault_fill); not the operator's", "Sign-ins for upwork.com: Space never signed in there (do not call it an existing account)",
-      "Connected Google accounts: ntheogr@gmail.com", "Vault: 1 login for upwork.com: Upwork (ntheogr@gmail.com)"]);
+      "Connected Google accounts: operator@gmail.example", "Vault: 1 login for upwork.com: Upwork (operator@gmail.example)"]);
     expect(await tools.accountFactLines("user:operator", ["Please unlock the Vault for the new card"])).toEqual(["Vault unlock: never the operator's (agents and Nous fill with no unlock; a saved login joins at once)"]);
     // A fresh tools instance: the focus ask above already used this hour's hold for upwork.com.
     const replyNow = vi.fn(async () => "SENT" as const);
-    const fresh = createNousTools({ rooms: async () => [], listPanes: async () => [], siteSignins, vault: { agent: { call } }, mail: { accounts: async () => ["ntheogr@gmail.com"] }, replyNow } as unknown as NousToolDeps);
+    const fresh = createNousTools({ rooms: async () => [], listPanes: async () => [], siteSignins, vault: { agent: { call } }, mail: { accounts: async () => ["operator@gmail.example"] }, replyNow } as unknown as NousToolDeps);
     const reply = (text: string, turnId = "nous_turn:reply") => fresh.execute("space_reply_now", { text }, { ...ctx, turnId });
     expect(await reply("Κάνε sign-in στο upwork.com, σου έστειλα handoff")).toMatchObject({ ok: false, refused: true, display: "Not sent: an agent can do it",
       result: expect.stringContaining("the Vault has a login for upwork.com") });
@@ -1738,18 +1738,18 @@ describe("Nous's gates", () => {
     // 29/10 12:46 6dffcd55: an Upwork support message; the account signs in with Google and Upwork's mail sat in a connected mailbox.
     const ask = vi.fn<(input: { title: string }, options?: object) => Promise<{ id: string; status: string; title: string }>>(async (input) => ({ id: "nous_decision:sup0001", status: "OPEN", title: input.title }));
     const call = vi.fn(async (input: { body: { site?: string } }) => ({ status: "LISTED", auditId: null, items: input.body.site === "upwork.com"
-      ? [{ handle: "vault:h1", label: "Upwork", origins: ["https://www.upwork.com"], account: "ntheogr@gmail.com" }] : [] }));
-    const mailContext = vi.fn(async () => ['Mail from upwork.com in 30 days: ntheogr@gmail.com: 4 threads, newest 2026-10-28 "Your account"']);
+      ? [{ handle: "vault:h1", label: "Upwork", origins: ["https://www.upwork.com"], account: "operator@gmail.example" }] : [] }));
+    const mailContext = vi.fn(async () => ['Mail from upwork.com in 30 days: operator@gmail.example: 4 threads, newest 2026-10-28 "Your account"']);
     const tools = createNousTools({ ask, rooms: async () => [], listPanes: async () => [], vault: { agent: { call } }, mailContext } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:s1", callId: "toolu_s", traceId: "trace:s" };
     const support = (checked: string[]) => tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Send the Upwork support message", body: "Ask upwork.com support to reset the locked account.",
       recommendation: "Send it. Πρόβλεψη: ναι (85%)", checked }, ctx);
     const refused = await support(["Upwork: the sign-in page asks for a code"]);
     expect(refused).toMatchObject({ ok: false, refused: true, display: "Try the stored sign-in and the mailbox for upwork.com first",
-      result: expect.stringMatching(/Vault: 1 login for upwork\.com: Upwork \(ntheogr@gmail\.com\).* Mail from upwork\.com in 30 days: ntheogr@gmail\.com: 4 threads/) });
+      result: expect.stringMatching(/Vault: 1 login for upwork\.com: Upwork \(operator@gmail.example\).* Mail from upwork\.com in 30 days: operator@gmail.example: 4 threads/) });
     expect(ask).not.toHaveBeenCalled();
     // Asked again with the mailbox named: asked with the site passed for the mail lines; the Vault line stays Nous's (operator 2/11 09:49 BKK).
-    expect((await support(["Vault: Upwork signs in with Google ntheogr@gmail.com", "ntheogr@gmail.com: Upwork's mail of 28/10 asks for a code"])).ok).toBe(true);
+    expect((await support(["Vault: Upwork signs in with Google operator@gmail.example", "operator@gmail.example: Upwork's mail of 28/10 asks for a code"])).ok).toBe(true);
     expect(ask.mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ sites: ["upwork.com"] }));
     expect(ask.mock.calls.at(-1)?.[1]).not.toHaveProperty("vaultLines");
     // Not a support message: no refusal, the lines still go.

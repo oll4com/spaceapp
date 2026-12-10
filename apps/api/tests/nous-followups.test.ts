@@ -196,8 +196,8 @@ describe("Nous's follow-ups", () => {
     const firstId = /^\[(nous_followup:[^\]]+)\]/.exec(first.result)![1]!;
     const again = await f.followups.run(owner, { op: "add", note: "Did the Temu approval nous_decision:temu12345678 go through?", ticket: "q-20261102-070000-abcd" }, null);
     expect(again).toMatchObject({ ok: false, refused: true, display: `${firstId} already follows nous_decision:temu12345678`, result: expect.stringContaining(firstId) });
-    await f.followups.run(owner, { op: "add", note: "Read mailrev:Ad2HiP-_y5SI's outcome", inMinutes: 20 }, null);
-    expect((await f.followups.run(owner, { op: "add", note: "mailrev:Ad2HiP-_y5SI sent?", pane: "Emma" }, { paneId: "pane:emma0001", paneLabel: "Emma" })).refused).toBe(true);
+    await f.followups.run(owner, { op: "add", note: "Read mailrev:exampleRev20's outcome", inMinutes: 20 }, null);
+    expect((await f.followups.run(owner, { op: "add", note: "mailrev:exampleRev20 sent?", pane: "Emma" }, { paneId: "pane:emma0001", paneLabel: "Emma" })).refused).toBe(true);
     // Another id, or the same id once the first follow-up ended: a new follow-up.
     expect((await f.followups.run(owner, { op: "add", note: "Check mktpost:vibe00000002 published", inMinutes: 30 }, null)).ok).toBe(true);
     await f.followups.run(owner, { op: "cancel", followup: firstId }, null);

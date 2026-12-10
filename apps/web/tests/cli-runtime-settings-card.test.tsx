@@ -77,7 +77,7 @@ function settingsResponse(
   removedProfiles: CliVpnProfileId[] = []
 ): CliRuntimeSettingsResponse {
   const vpnEnabled = selectedRoute !== "direct";
-  const greece = vpnConnection({ egressIpv4: "216.128.13.68" });
+  const greece = vpnConnection({ egressIpv4: "198.51.100.68" });
   const thailand = vpnConnection({ egressIpv4: "203.0.113.66" });
   const mullvad = vpnConnection({
     egressIpv4: "198.51.100.91",
@@ -119,7 +119,7 @@ function settingsResponse(
     egress: {
       supported: true,
       selectedRoute,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles,
       profiles: { greece, thailand, mullvad, nord },
       applications: cliToggleRuntimeIds.map((runtimeId) => ({

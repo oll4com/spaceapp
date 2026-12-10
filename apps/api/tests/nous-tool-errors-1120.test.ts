@@ -151,7 +151,7 @@ describe("Daily Nous errors 20/11", () => {
       ["space_send_to_pane", "Dana is closed and did not reopen ({\"dotId\":\"dot:fb378243c320313db0ffaf09c8d77e02\",\"id\":\"daedc66248ab"],
       ["space_execute", "FAILED panes.open: Room capacity exceeded: room currently has 16 open panes, maximum capacity is 16 panes. No free slots for 1 requested panes."],
       ["space_execute", "FAILED native_command pane:LOvgZAn1duk9: Native state is unknown."],
-      ["space_ask_operator", "\"revise\" is not a decision a mail copilot's review takes: use approve, edit, reject. Waiting in the mail copilot now: REVIEW mailrev:h0kJfzuEGeZu"],
+      ["space_ask_operator", "\"revise\" is not a decision a mail copilot's review takes: use approve, edit, reject. Waiting in the mail copilot now: REVIEW mailrev:exampleRev31"],
       ["space_restart_pane", "UNKNOWN Andy: CLI readiness has not been confirmed."],
       ["space_restart_pane", "UNKNOWN Andy: CLI readiness has not been confirmed.\nRead the pane (space_read_pane): if its CLI is back at a prompt, the restart took"]
     ] as const) expect(historicalToolHold(tool, error), `${tool}: ${error}`).toBe(true);

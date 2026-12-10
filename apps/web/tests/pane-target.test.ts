@@ -7,10 +7,10 @@ const open = (paneId: string, target: string) => window.dispatchEvent(new Custom
 
 describe("Go to pane targets", () => {
   it("hands a target to a pane that mounts after the click, once, and live to a mounted one", () => {
-    open("pane:mail0001", "thread:ntheogr@gmail.com:1a1925b124bb7cb8");
+    open("pane:mail0001", "thread:operator@gmail.example:1a1925b124bb7cb8");
     const late = vi.fn();
     const stop = onPaneTarget("pane:mail0001", late);
-    expect(late).toHaveBeenCalledWith("thread:ntheogr@gmail.com:1a1925b124bb7cb8");
+    expect(late).toHaveBeenCalledWith("thread:operator@gmail.example:1a1925b124bb7cb8");
     open("pane:mail0001", "campaign:mcamp:abc123");
     expect(late).toHaveBeenLastCalledWith("campaign:mcamp:abc123");
     stop();

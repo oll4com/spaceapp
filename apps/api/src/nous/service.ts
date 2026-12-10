@@ -834,6 +834,8 @@ interface LiveTurn { turnId: string; startedAt: string; reason: TurnReason; cont
    */
   attempt: number;
   calls: Array<{ attempt: number; key: string; name: string; args: Record<string, unknown>; outcome: NousToolOutcome }>;
+  /** Queue.md 9/12 REVIEW (step log 9-10/12: 66 helper reads repeated word for word): each helper's own calls, keyed by its id, for repeat-read.ts only. */
+  helperReads?: Array<{ key: string; outcome: NousToolOutcome }>;
   /** Step 1: the held copilot questions this turn showed (pinned), as hold A items; `outcomeHeld` once space_nous_outcome was held for them. */
   questions: NousTurnItem[];
   /** The item keys its own lines (or standing text) carried. */
@@ -1984,7 +1986,7 @@ export function createNousService(deps: NousServiceDeps) {
   }
 
   /** Rule SLvZ9IZgCRc4 (16/11): a funding, credits or program send stays the operator's to read, whatever maySend says. */
-  /** 3/12 (mailrev:dkRjZDkFA39c): a Mail review approve/edit's mailbox and From, read from its record; null when unreadable (held), undefined otherwise. */
+  /** 3/12 (mailrev:exampleRev30): a Mail review approve/edit's mailbox and From, read from its record; null when unreadable (held), undefined otherwise. */
   const sendersOf = async (owner: string, decision: Pick<NousDecision, "action">): Promise<string[] | null | undefined> => {
     const review = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL" && decision.action.item === "REVIEW"
       && /^(?:approve|edit)$/i.test(decision.action.decision) ? decision.action : null;
@@ -2306,13 +2308,14 @@ export function createNousService(deps: NousServiceDeps) {
               ? [`\n"${clip(request.summary, 120)}" is the open request of ${request.id}, so it covers that message, not these.`] : []).join("") }
         : autonomyHeld ? { ok: false, refused: true, display: "Held: the person's autonomy level", result: autonomyHeld }
         : repeated ? { ...repeated.outcome, display: `${repeated.outcome.display} (done by the earlier attempt; not run again)` }
-        : withMemoryNote(sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
+        : withMemoryNote(sameReadAnswer(helper ? running?.helperReads : running?.calls, name, helper ? `${helper.subagentId} ${key}` : key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
           // Operator 10/12 (space_memory:7e946cdd): no rules, only memory; an unproven claim or a late answer rides on the result, the call runs.
           claim ? `"${clip(claim.sentence, 200)}" says ${claim.says}, and this turn ${claim.missing}. ${claim.rule} Do it now, or tell the operator what is still to do.`
             : holdForReply ? "The operator waits for an answer: answer them now (space_reply_now)." : "");
       running?.openTools.delete(row.id);
       step(owner, "tool", { turnId, name, ...(helper ? { helper: helper.title } : {}), args, status: outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED", ms: now() - began, display: outcome.display, result: outcome.result });
       if (!helper && running && !repeated && !open.length && !dispatched.length && !unreported.length) running.calls.push({ attempt: running.attempt, key, name, args, outcome });
+      if (helper && running) (running.helperReads ??= []).push({ key: `${helper.subagentId} ${key}`, outcome });
       // R19-2 (48 h to 30/10: about 60 failed rows read only "… failed", "… FAILED" or "Goal not updated"): a row that did not run names its cause.
       const cause = outcome.ok ? "" : toolFailureCause(outcome.result);
       if (running) {
@@ -2595,10 +2598,10 @@ export function createNousService(deps: NousServiceDeps) {
       if (same) return served(same);
       // Queue.md 1219 (decisions e9aea0da 23/11, 7763df63 26/11 approved and then failed): a Mail review approve or edit the send would refuse
       // raises no card; the pane that asked is told the route to add.
-      // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from spaceappdv on a thread written to founders@nousapp.dev is checked the same.
+      // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from spaceappdv on a thread written to founders@nousapp.example is checked the same.
       const mailSend = input.action?.type === "MAIL_SEND" || (input.action?.type === "COPILOT" && input.action.copilot === "MAIL" && input.action.item === "REVIEW" && input.action.decision !== "reject") ? input.action : null;
       // An unreadable mailbox leaves a review to the send's own check. Operator nous_msg:1d430271: a MAIL_SEND whose From check fails raises nothing
-      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from ntheo@spaceapp.dev, no Gmail account, be raised and then fail).
+      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from owner@spaceapp.example, no Gmail account, be raised and then fail).
       const unsendable = mailSend && deps.reviewUnsendable ? await deps.reviewUnsendable(input.ownerUserId, mailSend).catch((error: unknown) => {
         if (mailSend.type !== "MAIL_SEND") return null;
         throw new SpaceConflictError(`Could not check that ${mailSend.mail.account} can send this mail (${error instanceof Error ? error.message : String(error)}). No decision was raised; ask again.`);
@@ -2626,8 +2629,8 @@ export function createNousService(deps: NousServiceDeps) {
       const texts = maySendKind(input) ? await sendTextsOf(input.ownerUserId, input).catch(() => null) : null;
       const prices = texts ? pricesLine(priceTokens(texts)) : null;
       const coveredKind = !standing && settings.maySend ? maySendKind(input) : null;
-      // Nous 13/11 (mailrev:oLB398mFW7pu went out at 18:56Z on an inferred kind): a review approve or edit a rule memory requires the operator
-      // to read never runs under maySend, with or without refs.sendKind; it stays his card. lessons-mail-review-preempt (mailrev:70yml4x5icYO
+      // Nous 13/11 (mailrev:exampleRev38 went out at 18:56Z on an inferred kind): a review approve or edit a rule memory requires the operator
+      // to read never runs under maySend, with or without refs.sendKind; it stays his card. lessons-mail-review-preempt (mailrev:exampleRev17
       // rejected under maySend 13/11 13:37Z, the operator sent it 13:42Z): a reject is held the same, and so is anything on an item an open decision asks about.
       const item = coveredKind && input.action?.type === "COPILOT" ? input.action : null;
       const review = item?.item === "REVIEW" ? item : null;

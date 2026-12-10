@@ -492,9 +492,9 @@ describe("nousScore", () => {
       ["space_nous_share_file", "No Agent File KzndPmwLS2_k in your rooms: only the operator's Agent Files are shared.", true],
       ["space_subagents", "Give tasks to start helpers, or the runId of a run you started to read it; not both.", true],
       ["space_nous_followup", "Give exactly one trigger: at or inMinutes, ticket, or room and pane.", true],
-      ["space_codex_reset_redeem", "ntheogr@gmail.com is back by itself Sat 14 Nov, 02:16 Asia/Bangkok, within 6 hours: a credit now would be wasted. Nothing spent.", true],
+      ["space_codex_reset_redeem", "operator@gmail.example is back by itself Sat 14 Nov, 02:16 Asia/Bangkok, within 6 hours: a credit now would be wasted. Nothing spent.", true],
       ["space_mail_read", "info@example.invalid: info@example.invalid: Gmail no longer has that message or thread. Connected Gmail accounts: info@example.invalid. Next: find it with space_mail_search.", true],
-      ["space_mail_read", "ntheogr@gmail.com: ntheogr@gmail.com: Gmail request failed (400): invalidArgument: Invalid id value. Next: read it once more; if it fails the same way, report the error.", true],
+      ["space_mail_read", "operator@gmail.example: operator@gmail.example: Gmail request failed (400): invalidArgument: Invalid id value. Next: read it once more; if it fails the same way, report the error.", true],
       ["space_mail_search", "crew@spaceapp.dev is not a mail account of this pane.", true],
       ["space_mail_modify", "Not moved out of the inbox: the operator brought mail from example.invalid shaped \"vzdump backup status (pve): backup failed\" back 2 times (UNARCHIVE 2026-12-03, UNARCHIVE 2026-12-03). Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.", true],
       // 14/11 slice 11: answers that name the next call (another pane, a key, a pane kind, a field) or a state Space holds today.

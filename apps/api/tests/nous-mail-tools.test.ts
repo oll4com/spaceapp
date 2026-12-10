@@ -46,75 +46,75 @@ describe("Nous mail tools", () => {
 
   it("a From that is no connected mailbox is refused, never changed; a known company identity is composed for public-host Exim (queue.md 4/12; operator nous_msg:1d430271)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-sender-ids-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "founders@nousapp.dev", role: "nousapp.dev founders identity" }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "founders@nousapp.example", role: "nousapp.dev founders identity" }] }));
     const { mail } = deps();
     const tools = mailToolHandlers({ mail, rooms: async () => [] }, file);
     const compose = (account: string) => tools.space_mail_compose(schemas.space_mail_compose.parse({ account, to: ["supportmail@techsupport.microsoft.com"], subject: "Re: Case 1", text: "Hi.", threadId: "t1", saveDraft: true }), ctx);
-    const known = await compose("founders@nousapp.dev");
+    const known = await compose("founders@nousapp.example");
     expect(known.ok).toBe(true);
-    expect(known.result).toContain("From: founders@nousapp.dev (public-host Exim, copy to spaceappdv@gmail.com)\nTo: supportmail@techsupport.microsoft.com");
-    expect(known.result).toContain("No Gmail draft: founders@nousapp.dev has no Gmail account.");
-    expect(known.result).toContain('"action": {"type":"MAIL_SEND","mail":{"account":"founders@nousapp.dev"');
-    const unknown = await compose("ntheo@spaceapp.dev");
+    expect(known.result).toContain("From: founders@nousapp.example (public-host Exim, copy to operator-dev@gmail.example)\nTo: supportmail@techsupport.microsoft.com");
+    expect(known.result).toContain("No Gmail draft: founders@nousapp.example has no Gmail account.");
+    expect(known.result).toContain('"action": {"type":"MAIL_SEND","mail":{"account":"founders@nousapp.example"');
+    const unknown = await compose("owner@spaceapp.example");
     expect(unknown.ok).toBe(false);
-    expect(unknown.result).toContain("ntheo@spaceapp.dev is not a connected Gmail account (Gmail sends only from me@gmail.com), and Nous never changes a From. Nothing written: no draft, no decision.");
-    expect(unknown.result).toContain("ntheo@spaceapp.dev is not in it) and send through the public-host Exim route");
+    expect(unknown.result).toContain("owner@spaceapp.example is not a connected Gmail account (Gmail sends only from me@gmail.com), and Nous never changes a From. Nothing written: no draft, no decision.");
+    expect(unknown.result).toContain("owner@spaceapp.example is not in it) and send through the public-host Exim route");
     expect((await mailToolHandlers({ mail, rooms: async () => [] }, join(file, "missing")).space_mail_compose(schemas.space_mail_compose.parse({ account: "lab@example.invalid", to: ["a@b.co"], subject: "", text: "x" }), ctx)).result).toContain("(it could not be read)");
     expect(mail.draft).not.toHaveBeenCalled();
     expect(unknown.result).toContain("(resolveSender could not be asked.)");
   });
 
-  it("the refusal names the sender resolveSender chose for that counterpart (queue.md 4/12: founders@nousapp.dev refused 3/12, 1 of 2 failed)", async () => {
+  it("the refusal names the sender resolveSender chose for that counterpart (queue.md 4/12: founders@nousapp.example refused 3/12, 1 of 2 failed)", async () => {
     const { mail } = deps();
     const pick = vi.fn(async (): Promise<{ from: string | null; reason: string; candidates: string[] }> => ({ from: "ME@gmail.com", reason: "correspondence: Case 1 (2026-12-01)", candidates: ["ME@gmail.com"] }));
     const file = join(await mkdtemp(join(tmpdir(), "nous-sender-ids-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "ntheo@spaceapp.dev", role: "SpaceApp founder identity" }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "owner@spaceapp.example", role: "SpaceApp founder identity" }] }));
     const tools = mailToolHandlers({ mail: { ...mail, sender: pick }, rooms: async () => [] }, file);
-    const compose = () => tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "founders@nousapp.dev", to: ["supportmail@techsupport.microsoft.com"], subject: "Re: Case 1", text: "Hi.", threadId: "t1" }), ctx);
+    const compose = () => tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "founders@nousapp.example", to: ["supportmail@techsupport.microsoft.com"], subject: "Re: Case 1", text: "Hi.", threadId: "t1" }), ctx);
     // Daily Nous errors 4/12 13:53Z: an answer naming the From that goes (connected or a known identity) is a gate, not a failed call.
     const connected = await compose();
     expect(connected).toMatchObject({ ok: false, refused: true });
     expect(connected.result).toContain('For supportmail@techsupport.microsoft.com resolveSender chose ME@gmail.com (correspondence: Case 1 (2026-12-01)): compose again with account "me@gmail.com".');
-    pick.mockResolvedValueOnce({ from: "ntheo@spaceapp.dev", reason: "application: program huawei-cloud-spark", candidates: ["ntheo@spaceapp.dev"] });
-    expect(await compose()).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("use ntheo@spaceapp.dev, not founders@nousapp.dev.") });
-    expect(pick).toHaveBeenCalledWith("user:o", expect.objectContaining({ account: "founders@nousapp.dev", to: ["supportmail@techsupport.microsoft.com"], threadId: "t1" }));
-    pick.mockResolvedValueOnce({ from: "support@spaceapp.dev", reason: "application: Program X", candidates: ["support@spaceapp.dev"] });
+    pick.mockResolvedValueOnce({ from: "owner@spaceapp.example", reason: "application: program huawei-cloud-spark", candidates: ["owner@spaceapp.example"] });
+    expect(await compose()).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("use owner@spaceapp.example, not founders@nousapp.example.") });
+    expect(pick).toHaveBeenCalledWith("user:o", expect.objectContaining({ account: "founders@nousapp.example", to: ["supportmail@techsupport.microsoft.com"], threadId: "t1" }));
+    pick.mockResolvedValueOnce({ from: "support@spaceapp.example", reason: "application: Program X", candidates: ["support@spaceapp.example"] });
     const unknown = await compose();
-    expect(unknown.result).toContain("resolveSender chose support@spaceapp.dev (application: Program X): use support@spaceapp.dev, not founders@nousapp.dev.");
+    expect(unknown.result).toContain("resolveSender chose support@spaceapp.example (application: Program X): use support@spaceapp.example, not founders@nousapp.example.");
     expect(unknown.refused).toBeUndefined();
     pick.mockResolvedValueOnce({ from: null, reason: "Equally recent registration evidence names a@x.dev and b@x.dev: p; q.", candidates: ["a@x.dev", "b@x.dev"] });
     expect((await compose()).result).toContain("resolveSender chose no sender: Equally recent registration evidence names a@x.dev and b@x.dev: p; q. Candidates: a@x.dev, b@x.dev.");
     expect(mail.draft).not.toHaveBeenCalled();
   });
 
-  it("a known alias refused for another pick names its own sending path in one line (8/12 scorecard: ntheo@nousapp.dev 4/12 13:52Z, civo.com 6/12 04:22Z)", async () => {
+  it("a known alias refused for another pick names its own sending path in one line (8/12 scorecard: owner@nousapp.example 4/12 13:52Z, civo.com 6/12 04:22Z)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-sender-ids-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "ntheo@spaceapp.dev", role: "SpaceApp founder identity" }, { address: "ntheo@nousapp.dev", role: "nousapp.dev name address" }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "owner@spaceapp.example", role: "SpaceApp founder identity" }, { address: "owner@nousapp.example", role: "nousapp.dev name address" }] }));
     const { mail } = deps();
-    mail.accounts.mockResolvedValue(["info@example.invalid", "ntheogr@gmail.com", "operator@example.invalid", "spaceappdv@gmail.com"]);
-    const sender = vi.fn(async () => ({ from: "ntheo@spaceapp.dev" as string | null, reason: "application: program huawei-cloud-spark", candidates: ["ntheo@spaceapp.dev"] }));
-    const why = "ntheo@spaceapp.dev is the address this counterpart knows us by (registration: site sign-in civo.com (main) (2026-12-02)), and ntheogr@gmail.com cannot send as it. Add the route: add ntheo@spaceapp.dev under Gmail's \"Send mail as\" for ntheogr@gmail.com, or send from ntheo@spaceapp.dev's own account.";
-    const sendsFrom = vi.fn(async () => ({ from: "ntheogr@gmail.com", unsendable: why as string | null, need: "ntheo@spaceapp.dev" as string | undefined }));
+    mail.accounts.mockResolvedValue(["info@example.invalid", "operator@gmail.example", "operator@example.invalid", "operator-dev@gmail.example"]);
+    const sender = vi.fn(async () => ({ from: "owner@spaceapp.example" as string | null, reason: "application: program huawei-cloud-spark", candidates: ["owner@spaceapp.example"] }));
+    const why = "owner@spaceapp.example is the address this counterpart knows us by (registration: site sign-in civo.com (main) (2026-12-02)), and operator@gmail.example cannot send as it. Add the route: add owner@spaceapp.example under Gmail's \"Send mail as\" for operator@gmail.example, or send from owner@spaceapp.example's own account.";
+    const sendsFrom = vi.fn(async () => ({ from: "operator@gmail.example", unsendable: why as string | null, need: "owner@spaceapp.example" as string | undefined }));
     const tools = mailToolHandlers({ mail: { ...mail, sender, sendsFrom }, rooms: async () => [] }, file);
-    const alias = await tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "ntheo@nousapp.dev", to: ["huawei@example.com"], subject: "Hi", text: "x" }), ctx);
+    const alias = await tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "owner@nousapp.example", to: ["huawei@example.com"], subject: "Hi", text: "x" }), ctx);
     expect(alias).toMatchObject({ ok: false, refused: true });
-    expect(alias.result).toContain("ntheo@nousapp.dev is not a connected Gmail account (Gmail sends only from info@example.invalid, ntheogr@gmail.com, operator@example.invalid, spaceappdv@gmail.com), and Nous never changes a From. Nothing written: no draft, no decision.");
-    expect(alias.result).toContain("use ntheo@spaceapp.dev, not ntheo@nousapp.dev.");
-    expect(alias.result).toContain("ntheo@nousapp.dev itself sends only through public-host Exim (nousapp.dev name address in sender-identities.json), to a counterpart that knows us by it.");
-    const civo = await tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "ntheogr@gmail.com", to: ["support@civo.com"], subject: "Hi", text: "x" }), ctx);
+    expect(alias.result).toContain("owner@nousapp.example is not a connected Gmail account (Gmail sends only from info@example.invalid, operator@gmail.example, operator@example.invalid, operator-dev@gmail.example), and Nous never changes a From. Nothing written: no draft, no decision.");
+    expect(alias.result).toContain("use owner@spaceapp.example, not owner@nousapp.example.");
+    expect(alias.result).toContain("owner@nousapp.example itself sends only through public-host Exim (nousapp.dev name address in sender-identities.json), to a counterpart that knows us by it.");
+    const civo = await tools.space_mail_compose(schemas.space_mail_compose.parse({ account: "operator@gmail.example", to: ["support@civo.com"], subject: "Hi", text: "x" }), ctx);
     expect(civo).toMatchObject({ ok: false, refused: true });
-    expect(civo.result).toContain(`${why} Nothing written: no draft, no decision. ntheo@spaceapp.dev is a known identity`);
-    expect(civo.result).toContain('Next step: compose it again with account "ntheo@spaceapp.dev"; on the operator\'s yes Space sends it through public-host Exim.');
+    expect(civo.result).toContain(`${why} Nothing written: no draft, no decision. owner@spaceapp.example is a known identity`);
+    expect(civo.result).toContain('Next step: compose it again with account "owner@spaceapp.example"; on the operator\'s yes Space sends it through public-host Exim.');
     expect(mail.draft).not.toHaveBeenCalled();
   });
 
   it("compose shows the From the send uses and refuses a mail it cannot send before any draft (queue.md 3/12, metric:tool:space_mail_compose)", async () => {
     const { mail } = deps();
-    const sendsFrom = vi.fn(async () => ({ from: "partners@unboxexpert.com", unsendable: null as string | null }));
+    const sendsFrom = vi.fn(async () => ({ from: "partners@unboxexpert.example", unsendable: null as string | null }));
     const tools = mailToolHandlers({ mail: { ...mail, sendsFrom }, rooms: async () => [] });
     const args = schemas.space_mail_compose.parse({ account: "me@gmail.com", to: ["anna@acme.com"], subject: "Hi", text: "x", saveDraft: true });
-    expect((await tools.space_mail_compose(args, ctx)).result).toContain("From: partners@unboxexpert.com (Send mail as of me@gmail.com)\n");
-    sendsFrom.mockResolvedValueOnce({ from: "me@gmail.com", unsendable: "ntheo@spaceapp.dev is the address this counterpart knows us by (application), and me@gmail.com cannot send as it. Add the route: add it." });
+    expect((await tools.space_mail_compose(args, ctx)).result).toContain("From: partners@unboxexpert.example (Send mail as of me@gmail.com)\n");
+    sendsFrom.mockResolvedValueOnce({ from: "me@gmail.com", unsendable: "owner@spaceapp.example is the address this counterpart knows us by (application), and me@gmail.com cannot send as it. Add the route: add it." });
     const unsendable = await tools.space_mail_compose(args, ctx);
     expect(unsendable).toMatchObject({ ok: false, result: expect.stringMatching(/cannot send as it\. .*Nothing written: no draft, no decision\./) });
     expect(unsendable.refused).toBeUndefined();
@@ -123,7 +123,7 @@ describe("Nous mail tools", () => {
 
   it("an unsendable company From names the connected account that is it, else its public-host Exim step (queue.md 3/12 REVIEW, metric:tool:space_mail_compose)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-sender-ids-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "ntheo@spaceapp.dev", role: "spaceapp.dev founder" }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "owner@spaceapp.example", role: "spaceapp.dev founder" }] }));
     const { mail } = deps();
     mail.accounts.mockResolvedValue(["me@gmail.com", "Lab@example.invalid"]);
     const why = (need: string) => `${need} is the address this counterpart knows us by (application), and me@gmail.com cannot send as it. Add the route: add it.`;
@@ -132,12 +132,12 @@ describe("Nous mail tools", () => {
     const args = schemas.space_mail_compose.parse({ account: "me@gmail.com", to: ["anna@acme.com"], subject: "Hi", text: "x", saveDraft: true });
     // Daily Nous errors 6/12: an answer that names a From able to send is a gate (refused), not a failed call.
     expect(await tools.space_mail_compose(args, ctx)).toMatchObject({ refused: true, result: expect.stringContaining('Nothing written: no draft, no decision. Lab@example.invalid is a connected account: compose again with account "Lab@example.invalid".') });
-    sendsFrom.mockResolvedValueOnce({ from: "me@gmail.com", unsendable: why("ntheo@spaceapp.dev"), need: "ntheo@spaceapp.dev" });
+    sendsFrom.mockResolvedValueOnce({ from: "me@gmail.com", unsendable: why("owner@spaceapp.example"), need: "owner@spaceapp.example" });
     const outcome = await tools.space_mail_compose(args, ctx);
     expect(outcome.refused).toBe(true);
     const exim = outcome.result;
-    expect(exim).toContain("ntheo@spaceapp.dev is a known identity in ~/agent-workspace/nous/mail/sender-identities.json (spaceapp.dev founder)");
-    expect(exim).toContain('Next step: compose it again with account "ntheo@spaceapp.dev"; on the operator\'s yes Space sends it through public-host Exim.');
+    expect(exim).toContain("owner@spaceapp.example is a known identity in ~/agent-workspace/nous/mail/sender-identities.json (spaceapp.dev founder)");
+    expect(exim).toContain('Next step: compose it again with account "owner@spaceapp.example"; on the operator\'s yes Space sends it through public-host Exim.');
     expect(exim).not.toContain("MAIL_SEND");
     expect(mail.draft).not.toHaveBeenCalled();
   });
@@ -158,31 +158,31 @@ describe("Nous mail tools", () => {
 
   it("an approved MAIL_SEND from a company identity with no Gmail account goes once through public-host Exim, verified by its Gmail copy (operator nous_msg:1d430271)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-exim-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "ntheo@spaceapp.dev", role: "SpaceApp founder identity", vm110: { forwardsTo: ["spaceappdv@gmail.com"] } }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "owner@spaceapp.example", role: "SpaceApp founder identity", vm110: { forwardsTo: ["operator-dev@gmail.example"] } }] }));
     const deliver = vi.fn(async () => undefined);
     const route = { identitiesFile: file, deliver, pause: async () => undefined };
     const copies = vi.fn(async () => ({ threads: [] as Array<{ threadId: string; labelIds: string[] }>, nextPageToken: null }));
     const answered = { messageId: "g7", rfcMessageId: "<their-7@oss.capital>", references: "<their-6@oss.capital>", labelIds: ["INBOX"] };
-    const mail = { send: vi.fn(), readableAccounts: vi.fn(async () => ["spaceappdv@gmail.com"]), threads: copies,
+    const mail = { send: vi.fn(), readableAccounts: vi.fn(async () => ["operator-dev@gmail.example"]), threads: copies,
       thread: vi.fn(async (_o: string, _p: null, account: string) => ({ threadId: "t9", account, messages: [answered] })),
-      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "ntheo@spaceapp.dev", name: "Alex Example", isDefault: false }] })) };
-    const action = { type: "MAIL_SEND" as const, mail: { account: "ntheo@spaceapp.dev", to: ["hello@oss.capital"], cc: ["cc@oss.capital"], bcc: ["b@oss.capital"], subject: "Re: Deck", text: "Hi OSS Capital team,\n\nThe new deck.", threadId: "t9", inReplyToMessageId: "g7" } };
+      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "owner@spaceapp.example", name: "Alex Example", isDefault: false }] })) };
+    const action = { type: "MAIL_SEND" as const, mail: { account: "owner@spaceapp.example", to: ["hello@oss.capital"], cc: ["cc@oss.capital"], bcc: ["b@oss.capital"], subject: "Re: Deck", text: "Hi OSS Capital team,\n\nThe new deck.", threadId: "t9", inReplyToMessageId: "g7" } };
     copies.mockResolvedValueOnce({ threads: [], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "c1", labelIds: ["SENT"] }], nextPageToken: null });
     const outcome = await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route);
-    expect(outcome).toMatch(/^Sent "Re: Deck" from ntheo@spaceapp\.dev to hello@oss\.capital via public-host Exim \(Message-ID <[\w-]+@spaceapp\.dev>\); its copy in spaceappdv@gmail\.com is listed under SENT \(thread c1\)\.$/);
+    expect(outcome).toMatch(/^Sent "Re: Deck" from owner@spaceapp.example to hello@oss\.capital via public-host Exim \(Message-ID <[\w-]+@spaceapp.example>\); its copy in operator-dev@gmail.example is listed under SENT \(thread c1\)\.$/);
     expect(mail.send).not.toHaveBeenCalled();
     expect(deliver).toHaveBeenCalledTimes(1);
     const [from, recipients, raw] = deliver.mock.calls[0] as unknown as [string, string[], Buffer];
-    expect(from).toBe("ntheo@spaceapp.dev");
-    expect(recipients).toEqual(["hello@oss.capital", "cc@oss.capital", "b@oss.capital", "spaceappdv@gmail.com"]);
+    expect(from).toBe("owner@spaceapp.example");
+    expect(recipients).toEqual(["hello@oss.capital", "cc@oss.capital", "b@oss.capital", "operator-dev@gmail.example"]);
     const text = raw.toString("utf8");
-    expect(text).toContain('From: "Alex Example" <ntheo@spaceapp.dev>\r\nTo: hello@oss.capital\r\nCc: cc@oss.capital\r\nSubject: Re: Deck\r\n');
+    expect(text).toContain('From: "Alex Example" <owner@spaceapp.example>\r\nTo: hello@oss.capital\r\nCc: cc@oss.capital\r\nSubject: Re: Deck\r\n');
     expect(text).toContain("In-Reply-To: <their-7@oss.capital>\r\nReferences: <their-6@oss.capital> <their-7@oss.capital>");
     expect(text).toMatch(/\r\nDate: \w{3}, \d{2} \w{3} \d{4} /);
     expect(text).not.toContain("Bcc:");
     expect(Buffer.from(/base64\r\n\r\n([^-]+)\r\n--/.exec(text)![1]!.replace(/\r\n/g, ""), "base64").toString("utf8")).toBe(action.mail.text);
     const messageId = /^Message-ID: <(.+)>$/m.exec(text)![1];
-    expect(copies).toHaveBeenLastCalledWith("user:o", null, { account: "spaceappdv@gmail.com", labelId: "ALL", q: `rfc822msgid:${messageId}`, max: 1 });
+    expect(copies).toHaveBeenLastCalledWith("user:o", null, { account: "operator-dev@gmail.example", labelId: "ALL", q: `rfc822msgid:${messageId}`, max: 1 });
     // A retry of the same decision delivers nothing.
     expect(await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route)).toMatch(/^Not sent again: decision nous_decision:9529ec6c already went to public-host Exim \(.*delivered\)/);
     expect(deliver).toHaveBeenCalledTimes(1);
@@ -192,7 +192,7 @@ describe("Nous mail tools", () => {
     // Findings 9/12: the relayed copy filed under INBOX, with no bounce naming it, verifies the send; a bounce fails it; a retry verifies, never resends.
     const inbox = { ...other, mail: { ...other.mail, subject: "Inbox copy" } };
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX", "UNREAD"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
-    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Sent "Inbox copy" .*; its copy reached spaceappdv@gmail\.com through the relay \(thread c2, filed under INBOX, UNREAD\), and no bounce names it\.$/);
+    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Sent "Inbox copy" .*; its copy reached operator-dev@gmail.example through the relay \(thread c2, filed under INBOX, UNREAD\), and no bounce names it\.$/);
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
     expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Not sent again: decision nous_decision:inbox already went to public-host Exim \(Message-ID <.+>\); its copy reached/);
     copies.mockResolvedValueOnce({ threads: [{ threadId: "c3", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "b1", labelIds: ["INBOX"] }], nextPageToken: null });
@@ -204,18 +204,18 @@ describe("Nous mail tools", () => {
     expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).toMatch(/^Not sent again: .*failed: public-host Exim did not take it/);
     expect(deliver).toHaveBeenCalledTimes(5);
     // An unknown From with no Gmail account is never delivered.
-    await expect(sendApprovedMail(mail as never, "user:o", { ...other, mail: { ...other.mail, account: "who@spaceapp.dev" } }, "nous_decision:x", route)).rejects.toThrow("who@spaceapp.dev is neither a connected Gmail account nor a company identity");
+    await expect(sendApprovedMail(mail as never, "user:o", { ...other, mail: { ...other.mail, account: "who@spaceapp.example" } }, "nous_decision:x", route)).rejects.toThrow("who@spaceapp.example is neither a connected Gmail account nor a company identity");
     expect(deliver).toHaveBeenCalledTimes(5);
   });
 
   it("asking a MAIL_SEND: an unknown From with no Gmail account is refused, a known company identity may be asked (operator nous_msg:1d430271)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-exim-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "ntheo@spaceapp.dev" }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "owner@spaceapp.example" }] }));
     const mail = { readableAccounts: vi.fn(async () => ["me@gmail.com"]), draftUnsendable: vi.fn(async () => null) };
     const draft = (account: string) => ({ account, to: ["a@b.co"], cc: [], bcc: [], subject: "Hi", text: "x" });
-    expect(await approvedMailUnsendable(mail as never, "user:o", draft("ntheo@spaceapp.dev"), file)).toBeNull();
-    expect(await approvedMailUnsendable(mail as never, "user:o", draft("who@spaceapp.dev"), file)).toBe("who@spaceapp.dev is no connected Gmail account and no company identity in ~/agent-workspace/nous/mail/sender-identities.json, so nothing could send it.");
-    expect(await approvedMailUnsendable(mail as never, "user:o", draft("ntheo@spaceapp.dev"), join(file, "missing"))).toContain("sender-identities.json could not be read");
+    expect(await approvedMailUnsendable(mail as never, "user:o", draft("owner@spaceapp.example"), file)).toBeNull();
+    expect(await approvedMailUnsendable(mail as never, "user:o", draft("who@spaceapp.example"), file)).toBe("who@spaceapp.example is no connected Gmail account and no company identity in ~/agent-workspace/nous/mail/sender-identities.json, so nothing could send it.");
+    expect(await approvedMailUnsendable(mail as never, "user:o", draft("owner@spaceapp.example"), join(file, "missing"))).toContain("sender-identities.json could not be read");
     expect(mail.draftUnsendable).not.toHaveBeenCalled();
     expect(await approvedMailUnsendable(mail as never, "user:o", draft("Me@gmail.com"), file)).toBeNull();
     expect(mail.draftUnsendable).toHaveBeenCalledTimes(1);

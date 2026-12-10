@@ -22,23 +22,23 @@ describe("Gateway API key from the Vault", () => {
     const used = vi.fn(async () => undefined);
     const vaultKey = vi.fn(async () => ({ value: key, used }));
     const { app, addOpenAiApiKey, recordAudit } = await setup(vaultKey, { status: "CONNECTED", account: { id: "gw_account:1", provider: "AMD_TOKEN_LAB", label: `AMD …${key}` } as never });
-    const answer = await add(app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:-BQyIyriDiE49Vslrdwmtw" }); // gitleaks:allow
+    const answer = await add(app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:exampleVaultKey0000001" }); // gitleaks:allow
     expect(answer.statusCode).toBe(200);
     expect(answer.body).not.toContain(key);
-    expect(vaultKey).toHaveBeenCalledWith(expect.anything(), "vault_key:-BQyIyriDiE49Vslrdwmtw"); // gitleaks:allow
+    expect(vaultKey).toHaveBeenCalledWith(expect.anything(), "vault_key:exampleVaultKey0000001"); // gitleaks:allow
     expect(addOpenAiApiKey).toHaveBeenCalledWith({ provider: "AMD_TOKEN_LAB", apiKey: key });
     expect(used).toHaveBeenCalledOnce();
-    expect(recordAudit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ metadata: { provider: "AMD_TOKEN_LAB", method: "vault-key", vaultKeyId: "vault_key:-BQyIyriDiE49Vslrdwmtw" } })); // gitleaks:allow
+    expect(recordAudit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ metadata: { provider: "AMD_TOKEN_LAB", method: "vault-key", vaultKeyId: "vault_key:exampleVaultKey0000001" } })); // gitleaks:allow
   });
 
   it("refuses when the Vault does not hand the key over, without calling the gateway", async () => {
     const { app, addOpenAiApiKey } = await setup(async () => ({ reason: "AGENT_ACCESS_OFF" }));
-    const answer = await add(app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:-BQyIyriDiE49Vslrdwmtw" }); // gitleaks:allow
+    const answer = await add(app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:exampleVaultKey0000001" }); // gitleaks:allow
     expect([answer.statusCode, answer.json().error.code]).toEqual([409, "VAULT_KEY_UNAVAILABLE"]);
     expect(answer.body).toContain("AGENT_ACCESS_OFF");
     expect(addOpenAiApiKey).not.toHaveBeenCalled();
     const noVault = await setup(undefined);
-    expect((await add(noVault.app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:-BQyIyriDiE49Vslrdwmtw" })).statusCode).toBe(409); // gitleaks:allow
+    expect((await add(noVault.app, { provider: "AMD_TOKEN_LAB", vaultKeyId: "vault_key:exampleVaultKey0000001" })).statusCode).toBe(409); // gitleaks:allow
   });
 
   it("reads the key through the Vault agent's own key-take, as pane space-admin-action, and marks it used only when asked", async () => {
@@ -67,7 +67,7 @@ describe("Anthropic Admin key from the Vault", () => {
     await app.ready();
     return { gatewayAdmin, recordAudit, put: (payload: object) => app.inject({ method: "PUT", url: "/api/admin/gateway/anthropic-admin", payload }) };
   }
-  const id = "vault_key:hn8QsGDpPfvZmsb3qiEj1A"; // gitleaks:allow
+  const id = "vault_key:exampleVaultKey0000008"; // gitleaks:allow
 
   it("saves the kept key the Vault hands over, marks it used and never returns it", async () => {
     const key = `sk-ant-admin01-${"k".repeat(40)}abcd`;

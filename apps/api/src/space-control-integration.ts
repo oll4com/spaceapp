@@ -50,7 +50,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       if(action.operation==="access.cli")return controlInvoke(actor.id,"POST","/api/control/v1/grant",{roomId,enabled:z.boolean().parse(action.input.enabled)});
       if(action.operation==="panes.split"){
         const pane=await store.getPane(z.string().min(1).parse(action.id));
-        if(pane.roomId!==roomId)throw new SpaceConflictError("Pane is outside this room.");
+        if(pane.roomId!==roomId)throw new SpaceConflictError(`Pane is outside this room: it is in ${pane.roomId}; send room ${pane.roomId} with this action.`);
         const input=z.object({direction:z.enum(["horizontal","vertical"])}).strict().parse(action.input);
         return controlInvoke(actor.id,"POST","/api/panes",{roomId,title:pane.title,mode:pane.mode,
           terminalRuntimeId:pane.terminalRuntimeId,providerId:pane.providerId,modelId:pane.modelId,vncTarget:pane.vncTarget,
@@ -58,7 +58,7 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       }
       if(["browser.back","browser.forward","browser.reload","browser.content"].includes(action.operation)){
         const pane=await store.getPane(z.string().min(1).parse(action.id));
-        if(pane.roomId!==roomId)throw new SpaceConflictError("Pane is outside this room.");
+        if(pane.roomId!==roomId)throw new SpaceConflictError(`Pane is outside this room: it is in ${pane.roomId}; send room ${pane.roomId} with this action.`);
         assertBrowserPaneCompatible(pane);
         const context={holderType:"OPERATOR" as const,holderId:actor.id};
         if(action.operation==="browser.content"){
@@ -158,7 +158,8 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
       if(route.path.includes(":id")&&!effectiveId)throw new SpaceConflictError(`${action.operation} needs id: the ${route.scope === "artifact" ? "artifact id (artifact:...), not a file path (space_files_read reads a path)" : route.scope === "pane" ? "pane id, as id or input.paneId (inspect STATE or space_room_status lists each pane's id)" : "resource id"}.`);
       if(route.scope==="pane"){
         const pane=await store.getPane(effectiveId!);
-        if(pane.roomId!==roomId)throw new SpaceConflictError("Pane is outside this room.");
+        // 9/12 REVIEW (panes.move "Pane is outside this room." 8/12): name the pane's room so the retry sends that room.
+        if(pane.roomId!==roomId)throw new SpaceConflictError(`Pane is outside this room: it is in ${pane.roomId}; send room ${pane.roomId} with this action.`);
         // Move, split and update are layout/metadata ops that never drive the CLI: a shell pane (no runtime) moves too (22/11).
         // Daily Nous errors (22/11 ×3, "already closed and cannot be moved"): a closed pane has no place to leave; a no-op naming why, for every caller.
         if(action.operation==="panes.move"&&pane.isClosed)return {ok:true,noop:`Pane ${pane.title} is closed: nothing moved. A closed pane needs no move; to have it in the other room, reopen it (space_execute {kind:"pane",operation:"reopen"}) and move it then.`};

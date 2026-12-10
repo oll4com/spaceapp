@@ -897,6 +897,10 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
         total.guardian += result.guardian;
         const open = panes.filter((pane) => !pane.isClosed);
         for (const pane of open) if (await kickBrief(owner, pane).catch(() => false) || await kick(owner, pane).catch(() => false)) total.kicked += 1;
+        for (const { room, pane } of entries) if (!settingsOf(pane).paused && (!pane.isClosed || pane === entries[0]!.pane)) {
+          const pending = await repository.listEvents(owner, pane.id, { types: ["BRIEF"], status: ["PENDING"] }).catch(() => []);
+          await reopener.briefsWait(owner, "Monitoring Copilot", room, pane, pending.length);
+        }
         if (!open.length && await reopenFor(owner, entries[0]!).catch(() => false)) total.reopened += 1;
         // The watch runs on a closed pane's settings, but no agent works its alerts: Nous hears it once (a pane the operator paused stays quiet).
         else if (!open.length && !settingsOf(entries[0]!.pane).paused) await reopener.noPane(owner, "Monitoring Copilot", `its newest pane ${entries[0]!.pane.paneName ?? entries[0]!.pane.title} in room ${entries[0]!.room.name} is closed: alerts are recorded but no agent works them. Reopen it (or open one) if the operator wants its agent running.`);

@@ -19,7 +19,7 @@ const ORDER = "Ο πελάτης της παραγγελίας #160003 του e-
 describe("example.invalid courtesy replies (operator 5/12 nous_msg:0b844c99)", () => {
   it("knows a thank-you that commits nothing from a reply about an order, money, shipping, price, offer, stock or a complaint", () => {
     const reply = (text: string, subject = "RE: Τελική παρτίδα αποθέματος αξεσουάρ και ανταλλακτικών κινητών") => ({ account: "info@example.invalid", to: ["manolis@example.gr"], subject, text });
-    // mailrev:wmOY5O8eiytF: the thread's subject names stock; the reply's own words are a pure thank-you.
+    // mailrev:exampleRev40: the thread's subject names stock; the reply's own words are a pure thank-you.
     expect(courtesyReply(reply("Καλησπέρα,\n\nΣας ευχαριστούμε πολύ για τα καλά σας λόγια και τις ευχές. Σας ευχόμαστε κι εμείς υγεία και κάθε επιτυχία στη συνέχεια.\n\nOlla Team"))).toBe(true);
     expect(courtesyReply(reply("Thank you, all the best!\n\nOn Fri, 5 Dec 2026, Manos wrote:\n> What is your price for the lot?"))).toBe(true);
     for (const text of ["Ευχαριστούμε! Η τιμή ισχύει μέχρι την Παρασκευή.", "Ευχαριστούμε, η παραγγελία σας φεύγει αύριο.", "Thanks! We can offer 10% off.", "Ευχαριστούμε, η επιστροφή χρημάτων έγινε.",
