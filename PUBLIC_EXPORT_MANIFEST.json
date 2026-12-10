@@ -1,7 +1,7 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "a854b7d73d8f628296122ebc35726e2eb70aeae3",
+  "sourceCommit": "5dcbde6cc7178fbccf4b96121c0510a9c34e5258",
   "fileCount": 6798,
   "transformations": 1044,
   "files": [
@@ -12679,8 +12679,8 @@
     },
     {
       "path": "apps/api/src/nous/pane-notices.ts",
-      "sourceObjectId": "bd5c4f2c30376200d12ab8ab09d2f72a954605bf",
-      "sha256": "c0c8973e597d70cbbb2d411a9039ba25be3cb7566ac5491ed17958d4d461d5fe",
+      "sourceObjectId": "b2da151a1d7ced627bd53a95b0a8958d944b6b22",
+      "sha256": "61196e06340fe537921db3eb0882f6e6eda305e7ea957583a78b20c1cd48da01",
       "size": 90517
     },
     {
@@ -17251,8 +17251,8 @@
     },
     {
       "path": "apps/api/tests/mail-copilot.test.ts",
-      "sourceObjectId": "40842f0c91bac03ee2160d2e07b594993f2bfa19",
-      "sha256": "c73c6a777fa0539ed84a8dbf926ace0aa819200e8c33e92bea3f8deb30ebcb91",
+      "sourceObjectId": "f2bd6f2c7def19eb73db3f47943174960b9e7d0a",
+      "sha256": "4120661d5af4acdf49643e4196cb75fd903b44a8357d87bfb8e393a495da274c",
       "size": 58863
     },
     {
@@ -17581,9 +17581,9 @@
     },
     {
       "path": "apps/api/tests/notifications.test.ts",
-      "sourceObjectId": "ab02722f11b084d14987c80e0495b63908e3dccb",
-      "sha256": "f80a35e38e146028aa8e092e3b42f035b456307a53b1b64d0a002aa6868d69ec",
-      "size": 37436
+      "sourceObjectId": "cd62a5b28e9295e500a1f2f7e086e1b589c68834",
+      "sha256": "73123ebfbe2cebed205d7937d155117fd28d91018dce981e9480eafd3ef731e6",
+      "size": 37400
     },
     {
       "path": "apps/api/tests/nous-access.test.ts",
@@ -18313,8 +18313,8 @@
     },
     {
       "path": "apps/api/tests/nous-pane-notices.test.ts",
-      "sourceObjectId": "4170f0a5b286c1c7a8dcc15010e156699cd1ac21",
-      "sha256": "7f9affa31ba2e2faa92b711f8ad65304858ead9c453ef84eeca10aefd63be153",
+      "sourceObjectId": "6bbb20ebbb168efb80d567cf15ea764ea22f9de2",
+      "sha256": "0a63206df55d7abb728eab0d76ea11b3ce88fed9e46345b1f3bc449e0191d9ba",
       "size": 133578
     },
     {
@@ -18451,8 +18451,8 @@
     },
     {
       "path": "apps/api/tests/nous-requests-waiting.test.ts",
-      "sourceObjectId": "f345256c66ab5d4d6222d0d214b73c2e40ec9f10",
-      "sha256": "0c05622ac841fffa1baaeb39356fc152c211b680c27a48594c0385c922d8381a",
+      "sourceObjectId": "feca1ffacb1049d1542e1b73147e7bbd30da8a0f",
+      "sha256": "578201fa6b33b3fe45e3a7f8a6aa5c135d843dea6008b6a09a4a89ce0d921bd5",
       "size": 16908
     },
     {
@@ -18889,8 +18889,8 @@
     },
     {
       "path": "apps/api/tests/nous-workbench.test.ts",
-      "sourceObjectId": "cdabc6345fb9528ac03349ab3dd62858b37cede2",
-      "sha256": "6f7298cb97e3f27d4a339a0756d42d284aba69407e8892af517320df27f826b0",
+      "sourceObjectId": "eee8351c324207c618f3133de233b2c6dc656b08",
+      "sha256": "4e83c121da508c95b258be1fa73f141d029eb896977077eb31fcd07f2d57b3ad",
       "size": 86619
     },
     {
@@ -18937,8 +18937,8 @@
     },
     {
       "path": "apps/api/tests/lumora-shop-guard.test.ts",
-      "sourceObjectId": "bf89b0eac526b0ec31c008587b41e394b59d9ad9",
-      "sha256": "1218fa63d4432dccddcc58386eb16d6f729949b26760afb9670c58a84f35e462",
+      "sourceObjectId": "bb1aae37874b157f8f6cd715ffb5008b21e68bfd",
+      "sha256": "84a5d90fae8ba641efee80a34401acc04ed38d2f856dc9cd85f590a0a6a523a2",
       "size": 15773
     },
     {
@@ -32707,8 +32707,8 @@
     },
     {
       "path": "packages/contracts/tests/mail-copilot.test.ts",
-      "sourceObjectId": "22a4aab05eee637152d2eb21a6c77b845cd063cf",
-      "sha256": "132b912f3fcaae632c97e30a3e694f92f87e7e1a6d9b1cdd6558daadd0c7e9f1",
+      "sourceObjectId": "7d064524d104eb6f565b038fed6ac30ec2b75376",
+      "sha256": "8729a283b245c595f0002694f9b2a686e23c29e2bdf0f3cffe3ea8d514bfefde",
       "size": 10047
     },
     {

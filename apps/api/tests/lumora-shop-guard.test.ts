@@ -104,7 +104,7 @@ describe("example.invalid shop cards are Nous's to close (operator 5/12 nous_msg
     const f = fixture();
     const one = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 260000-0000005 (Air Fryer) έως 15:00;", "t1"), { realert: true });
     const two = await f.notifications.raise(f.card("Να αποστείλεις την παραγγελία Skroutz 260000-0000005 (Air Fryer) έως 07/12;", "t2"), { realert: true });
-    const other = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 261203-0650999 (Κουβέρτα);", "t3"), { realert: true });
+    const other = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 261203-2345678 (Κουβέρτα);", "t3"), { realert: true });
     expect(two.id).toBe(one.id);
     expect(other.id).not.toBe(one.id);
     expect(await f.notifications.resolve(owner, one.dedupeKey!, "accepted")).toBe(1);

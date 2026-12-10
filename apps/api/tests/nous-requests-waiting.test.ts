@@ -172,7 +172,7 @@ describe("queue 3/12 REVIEW: a request waits on the operator's card or decision 
     [{ id: "notification:d798e5ef3be345fab5a8297c", payload: { files: [{ artifactId: "artifact:CARDfile0001", name: "x.md" }] } }],
     [{ id: "nous_decision:11a554c2a18e4757bf24f769", refs: { notificationId: "notification:a3f4191b06ed42e988c0f90a", files: ["artifact:LM1EY5ByelrZ"] } }]);
   it("by full id, 8+ hex short id or a file the card shows; never by an unrelated id", () => {
-    expect(operatorWaitOf("NBG 160236 check not done: waits on operator card d798e5ef (unlock or statement). Not Done.", waits)).toBe("notification:d798e5ef3be345fab5a8297c");
+    expect(operatorWaitOf("NBG 161234 check not done: waits on operator card d798e5ef (unlock or statement). Not Done.", waits)).toBe("notification:d798e5ef3be345fab5a8297c");
     expect(operatorWaitOf("Waits on notification:d798e5ef3be345fab5a8297c.", waits)).toBe("notification:d798e5ef3be345fab5a8297c");
     expect(operatorWaitOf("HeyGen email v2 written, artifact:LM1EY5ByelrZ shared in the Nous app; not sent, waits on the operator", waits)).toBe("nous_decision:11a554c2a18e4757bf24f769");
     expect(operatorWaitOf("Decision 11a554c2 is with the operator", waits)).toBe("nous_decision:11a554c2a18e4757bf24f769");
