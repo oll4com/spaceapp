@@ -36,16 +36,16 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(programEvidence(programs, ["other.example"]).map((entry) => entry.address)).toEqual(["lab@example.invalid"]);
   });
 
-  // 8/12: Temu seller mail to will.zhu@temu.com was refused for partners@unboxexpert.com, the account of the Temu affiliate programs whose page is on temu.com.
+  // 8/12: Temu seller mail to someone@example.invalid was refused for partners@unboxexpert.com, the account of the Temu affiliate programs whose page is on temu.com.
   it("lets our corporate mail to the very recipient outrank a program matched only by its page's domain, never one matched by contact", () => {
     const program = (id: string, fields: Partial<NousProgram>) => ({ id, program: id, account: "partners@unboxexpert.com", appliedAt: "2026-11-15T12:55:00Z", createdAt: "2026-11-15T00:00:00Z", contacts: [], mails: [], url: null, ...fields }) as unknown as NousProgram;
     const byPage = programEvidence([program("temu-affiliate", { url: "https://www.temu.com/affiliate.html" })], ["temu.com"]);
-    const sent: SenderEvidence = { address: "info@example.invalid", kind: "CORRESPONDENCE", source: "info@example.invalid mail", at: "2026-11-23T00:08:58Z", to: ["will.zhu@temu.com"] };
+    const sent: SenderEvidence = { address: "info@example.invalid", kind: "CORRESPONDENCE", source: "info@example.invalid mail", at: "2026-11-23T00:08:58Z", to: ["someone@example.invalid"] };
     expect(byPage).toMatchObject([{ address: "partners@unboxexpert.com", byPage: true }]);
-    expect(resolveSender([...byPage, sent], ["Will <Will.Zhu@temu.com>"]).from).toBe("info@example.invalid");
-    expect(resolveSender([...byPage, sent], ["affiliate@temu.com"]).from).toBe("partners@unboxexpert.com");
-    const byContact = programEvidence([program("temu-contact", { contacts: ["will.zhu@temu.com"] })], ["temu.com"]);
-    expect(resolveSender([...byContact, sent], ["will.zhu@temu.com"]).from).toBe("partners@unboxexpert.com");
+    expect(resolveSender([...byPage, sent], ["Someone <Someone@example.invalid>"]).from).toBe("info@example.invalid");
+    expect(resolveSender([...byPage, sent], ["affiliate@example.invalid"]).from).toBe("partners@unboxexpert.com");
+    const byContact = programEvidence([program("temu-contact", { contacts: ["someone@example.invalid"] })], ["example.invalid"]);
+    expect(resolveSender([...byContact, sent], ["someone@example.invalid"]).from).toBe("partners@unboxexpert.com");
   });
 
   it("counts our corporate sends and their registration mail to us, the thread's own mail as inbound, and never a past free-mail send", async () => {

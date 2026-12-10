@@ -147,7 +147,7 @@ export function goalProgressDays(goal: Pick<NousGoal, "id" | "planIds">, events:
 const emptyDay = (day: string): NousScoreDayErrors => ({ day, calls: 0, failed: 0, refused: 0, corrections: 0, lessons: 0, declined: 0, predictionMisses: 0, couldHaveDecided: 0, chatErrors: 0, decisionsFailed: 0 });
 
 /**
- * 14/11 slice 13: pve-az was shut down twice for its resize on 12/11 (its guests stopped 05:33-05:35Z and again by 05:43:46Z, back at 05:45:04Z;
+ * 14/11 slice 13: hypervisor was shut down twice for its resize on 12/11 (its guests stopped 05:33-05:35Z and again by 05:43:46Z, back at 05:45:04Z;
  * the gateway logged nothing 05:41:54-05:46:08Z). The two Claude turns cut there (05:33:00, 05:42:04) failed with a fragment of their own stream
  * (the reader was fixed in 0e2bc46d9d): Space's own host going down, held like spaceFailedUnderTurn. Only a FAILED turn ending in these windows.
  */

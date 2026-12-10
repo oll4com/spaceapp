@@ -75,7 +75,7 @@ describe("Space agent bootstrap", () => {
   it("instructs CLI agents to run a live egress IP check in their network namespace instead of quoting static host IPs", () => {
     const cliMarkdown = buildCliAgentBootstrapMarkdown();
     expect(cliMarkdown).toContain("curl -4 -s --max-time 5 https://api.ipify.org");
-    expect(cliMarkdown).toContain("NEVER quote static host IPs (such as Proxmox `20.240.192.253`)");
+    expect(cliMarkdown).toContain("NEVER quote static host IPs (such as Proxmox `192.0.2.253`)");
     expect(buildSpaceAgentBootstrapPrompt({ channel: "WEB_CHAT" })).not.toContain("https://api.ipify.org");
   });
 

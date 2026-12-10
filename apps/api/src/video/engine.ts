@@ -105,7 +105,7 @@ export function createVideoEngine(options: VideoEngineOptions = {}): VideoEngine
       // Murf's credits are prepaid and Cartesia's overages are off (both refuse once the credits are spent, no card is billed): a failure falls back to the local voice.
       const result = await run(job).catch((error) => job.op === "tts" && (job.engine === "murf" || job.engine === "cartesia") ? run(localNarration(job)) : Promise.reject(error));
       if (speaks && job.engine === "livekit") {
-        await liveKit.record(job.op === "tts" ? { source: "video", kind: "tts", model: "cartesia/sonic-3", characters: String(job.text ?? "").length }
+        await liveKit.record(job.op === "tts" ? { source: "video", kind: "tts", model: "cartesia/sonic-3.6", characters: String(job.text ?? "").length }
           : { source: "video", kind: "stt", model: "deepgram/nova-3", seconds: Number(result.durationSec) || 0 })
           .catch((error) => console.warn("[video] LiveKit Inference use not metered", error));
       }

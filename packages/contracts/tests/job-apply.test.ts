@@ -48,7 +48,7 @@ describe("job applications pane contracts", () => {
   });
 
   it("keeps an optional postal address on the candidate profile", () => {
-    expect(jobApplyCandidateSchema.parse({ fullName: "Nikolaos Theodoropoulos" }).address).toBeNull();
+    expect(jobApplyCandidateSchema.parse({ fullName: "Alex Example" }).address).toBeNull();
     const address = { line1: "99 Sukhumvit Road", city: "Bangkok", postalCode: "10110", country: "Thailand" };
     expect(jobApplyCandidateSchema.parse({ address }).address).toEqual({ ...address, line2: null, region: null });
     expect(jobApplyCandidateSchema.safeParse({ address: { ...address, apartment: "4B" } }).success).toBe(false);

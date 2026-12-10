@@ -47,6 +47,8 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "gateway-anthropic-billing": ["GET /api/admin/gateway/anthropic-billing"],
   "gateway-anthropic-admin-key": ["PUT /api/admin/gateway/anthropic-admin"],
   "claude-usage-accounts": ["GET /api/admin/claude-usage-accounts"],
+  // Read-only (2026-12-10, plan clipboard:lHZi5JKlblPk): the API page's provider balance rows, so an agent can check a balance shown.
+  "api-provider-accounts": ["GET /api/admin/api-provider-accounts"],
   "codex-reset-credits": ["GET /api/admin/gateway/accounts"],
   "token-usage": ["GET /api/admin/system-analytics/models"],
   "gateway-report": ["GET /api/admin/gateway/reports"],

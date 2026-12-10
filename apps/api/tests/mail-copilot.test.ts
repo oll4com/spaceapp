@@ -566,7 +566,7 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
 });
 
 describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored agent archives 147 times in 30 d)", () => {
-  const order = { id: "m-order", threadId: "t-order", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία 1662852 για το κατάστημά σας!", minutesAgo: 10, labelIds: ["INBOX"], plain: "Νέα παραγγελία." };
+  const order = { id: "m-order", threadId: "t-order", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία 1600004 για το κατάστημά σας!", minutesAgo: 10, labelIds: ["INBOX"], plain: "Νέα παραγγελία." };
   const news = { id: "m-news", threadId: "t-news", from: "Skroutz <noreply@skroutz.gr>", subject: "Newsletter Δεκεμβρίου", minutesAgo: 20, labelIds: ["INBOX"], plain: "Προσφορές." };
   const setup = () => {
     const gmail = fakeGmail("token-me", [order, news]);

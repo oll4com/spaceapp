@@ -1065,7 +1065,9 @@ export const gatewayApiKeyListSchema = z.object({ data: z.array(gatewayApiKeySch
  */
 export interface GatewayFreeGrant { amount: number | null; unit: "tokens" | "usd"; since: string; validUntil?: string; program?: string; note: string;
   /** A dollar grant whose provider reports no cost: its list price per million tokens, so "left" is an estimate (said so) instead of unknown. */
-  pricePerMillion?: { input: number; output: number } }
+  pricePerMillion?: { input: number; output: number };
+  /** amount is only Space Gateway's own spend stop inside a provider-wide credit of this many dollars (Azure's $5,000, nous_msg:e5dcac0f). */
+  sharedUsd?: number }
 export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGrant>> = {
   INCEPTION: { amount: 100_000_000, unit: "tokens", since: "2026-11-06", program: "inception-labs-free-tokens", note: "Mercury models (chat)" },
   JINA: { amount: 10_000_000, unit: "tokens", since: "2026-11-06", program: "jina-ai-free-tokens", note: "embeddings and rerank" },
@@ -1073,10 +1075,12 @@ export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGra
   ADAPTION: { amount: 1_500, unit: "usd", since: "2026-11-06", note: "1,500 credits (1 credit = $1), never expire" },
   AGENTROUTER: { amount: 149.78, unit: "usd", since: "2026-11-06", program: "agentrouter-free-credits", note: "third-party relay that sees prompts" },
   MIXEDBREAD: { amount: 5, unit: "usd", since: "2026-11-06", program: "mixedbread-starter-credits", note: "embeddings" },
-  AZURE_OPENAI: { amount: 200, unit: "usd", since: "2026-11-07", validUntil: "2027-08-04", note: "Azure credit; a card is behind it, the pool stops on 4 Aug 2027 at 04:44 UTC",
+  // No separate $200 grant (10/12): the pool spends the $5,000 Microsoft for Startups credit of the whole billing profile; $200 is Space Gateway's own stop.
+  AZURE_OPENAI: { amount: 200, sharedUsd: 5_000, unit: "usd", since: "2026-11-07", validUntil: "2027-08-04", note: "Azure credit; a card is behind it, the pool stops on 4 Aug 2027 at 04:44 UTC",
     // Its one deployment, gpt-5-mini, at Azure's list price (Global Standard, 7/11).
     pricePerMillion: { input: 0.25, output: 2 } },
-  AMD_TOKEN_LAB: { amount: null, unit: "usd", since: "2026-11-06", program: "amd-ventures-startups", note: "granted points (amount not stated)" },
+  // The access period ended on 6/12 (403 access_expired) with about 9.77 of 10 points unused; more points requested 7/12.
+  AMD_TOKEN_LAB: { amount: null, unit: "usd", since: "2026-11-06", validUntil: "2026-12-06", program: "amd-ventures-startups", note: "granted points (amount not stated)" },
   BEDROCK: { amount: 10_000, unit: "usd", since: "2026-12-01", validUntil: "2028-12-31", program: "nvidia-partner-aws-10k",
     note: "AWS Activate $10,000 credit 10072225223 (Billing > Credits 8/12, account 009688440186); stops at 90% so card is never charged" },
   ZAI: { amount: 300, unit: "usd", since: "2026-12-06", validUntil: "2027-01-05", program: "zai-startup-program",
@@ -1089,12 +1093,19 @@ export const GATEWAY_FREE_TIERS: Partial<Record<GatewayProvider, string>> = {
   OPENROUTER: "only the :free models (no credit spent)", ZAI: "free GLM Flash models; paid GLM on the startup credit", SILICONFLOW: "free models only (needs a non-negative balance)",
   OVH: "anonymous access: 2 requests a minute", MISTRAL: "La Plateforme free tier: every model, rate limited (about 1 request a second)"
 };
+/**
+ * A provider-wide balance read from the provider's own billing, beside a pool's own estimate (nous_msg:d6183c9a): Azure's sponsorship credit
+ * is shared by every Azure service on the billing profile, so it is never the pool's own "left". stale: the reading missed its daily refresh.
+ */
+export const gatewaySharedCreditSchema = z.object({ left: z.number(), granted: z.number().positive(), currency: z.string().max(10), readAt: z.string().max(40),
+  scope: z.string().max(200), source: z.string().max(200), stale: z.boolean() }).strict();
+export type GatewaySharedCredit = z.infer<typeof gatewaySharedCreditSchema>;
 export const gatewayFreeLedgerRowSchema = z.object({
   provider: gatewayProviderSchema,
   label: z.string().max(120),
   kind: z.enum(["GRANT", "FREE_TIER"]),
   /** The grant (null amount: not stated); null for a free tier. */
-  granted: z.object({ amount: z.number().nonnegative().nullable(), unit: z.enum(["tokens", "usd"]) }).strict().nullable(),
+  granted: z.object({ amount: z.number().nonnegative().nullable(), unit: z.enum(["tokens", "usd"]), /** GatewayFreeGrant.sharedUsd */ sharedUsd: z.number().positive().optional() }).strict().nullable(),
   since: z.string().max(10).nullable(),
   validUntil: z.string().max(10).nullable(),
   /** Since the grant began (a free tier: the last 30 days), from the gateway's daily sums. */
@@ -1109,7 +1120,9 @@ export const gatewayFreeLedgerRowSchema = z.object({
   /** ACTIVE accounts serving it now. */
   accounts: z.number().int().nonnegative(),
   models: z.array(z.string().max(200)).max(200),
-  note: z.string().max(300)
+  note: z.string().max(300),
+  /** The real shared balance from the provider's billing (Azure only), separate from the estimate in left. */
+  sharedCredit: gatewaySharedCreditSchema.optional()
 }).strict();
 export type GatewayFreeLedgerRow = z.infer<typeof gatewayFreeLedgerRowSchema>;
 export const gatewayFreeLedgerSchema = z.object({ rows: z.array(gatewayFreeLedgerRowSchema).max(60), at: z.string().max(40) }).strict();
@@ -1123,10 +1136,20 @@ export function gatewayFreeLedgerLine(row: GatewayFreeLedgerRow): string {
   const used = row.spent.tokens ? `${compactNumber(row.spent.tokens)} tokens${row.spent.costUsd > 0 ? ` (${row.spent.estimated ? "about " : ""}${dollars(row.spent.costUsd)})` : ""}` : "nothing";
   const last = row.lastUsedAt ? ` · last used ${row.lastUsedAt.slice(0, 10)}` : "";
   if (row.kind === "FREE_TIER") return `Free tier · ${used} used in 30 days${last} · ${row.note}`;
-  const grant = row.granted?.amount == null ? "granted (amount not stated)" : row.granted.unit === "tokens" ? `${compactNumber(row.granted.amount)} tokens granted` : `${dollars(row.granted.amount)} granted`;
+  const grant = row.granted?.amount == null ? "granted (amount not stated)" : row.granted.unit === "tokens" ? `${compactNumber(row.granted.amount)} tokens granted`
+    : row.granted.sharedUsd ? `${dollars(row.granted.amount)} Space Gateway stop on the shared ${dollars(row.granted.sharedUsd)} credit` : `${dollars(row.granted.amount)} granted`;
   const left = row.left === null ? (row.granted?.unit === "usd" && row.granted.amount !== null ? " · left: the provider reports no cost" : "")
-    : ` · ${row.granted?.unit === "tokens" ? `${compactNumber(row.left)} tokens` : `${row.spent.estimated ? "about " : ""}${dollars(row.left)}`} left${row.leftPercent !== null ? ` (${Math.round(row.leftPercent)}%)` : ""}`;
-  return `${grant} · ${used} used${left}${row.validUntil ? ` · until ${row.validUntil}` : ""}${last}`;
+    : ` · ${row.granted?.unit === "tokens" ? `${compactNumber(row.left)} tokens` : `${row.spent.estimated ? "about " : ""}${dollars(row.left)}`} left${row.leftPercent !== null ? ` (${Math.round(row.leftPercent)}%)` : ""}${row.spent.estimated ? " (estimate)" : ""}`;
+  const own = `${grant} · ${used} used${left}${row.validUntil ? ` · until ${row.validUntil}` : ""}${last}`;
+  // Operator 10/12 (nous_msg:d6183c9a): the real billing balance leads; the pool's own record follows, named an estimate.
+  return row.sharedCredit ? `${gatewaySharedCreditLine(row.sharedCredit)} · Space Gateway API use (estimate): ${own}` : own;
+}
+/** "Shared sponsorship credit: $3,548.90 USD left of $5,000.00 (71%), read 2026-12-10 02:21 UTC (...)": the provider's real balance, never the pool's estimate. */
+export function gatewaySharedCreditLine(credit: GatewaySharedCredit): string {
+  const amount = credit.left.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const at = Number.isNaN(Date.parse(credit.readAt)) ? credit.readAt : `${new Date(credit.readAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const granted = credit.granted.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `Shared sponsorship credit: $${amount} ${credit.currency} left of $${granted} (${Math.round((credit.left / credit.granted) * 100)}%), read ${at}${credit.stale ? " (stale: the daily read is overdue)" : ""} (${credit.scope})`;
 }
 
 export type GatewayProvider = z.infer<typeof gatewayProviderSchema>;

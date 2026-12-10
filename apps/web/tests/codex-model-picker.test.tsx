@@ -137,6 +137,26 @@ describe("CLI quick model picker", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("exposes XHigh and Max above High in the Azure Astra compact slider", async () => {
+    const id = "gpt-6.2-astra";
+    const settings: PaneCliModelSettings = { ...quickSettings(), current: { modelId: id, reasoningEffort: "high" }, models: [
+      { id, displayName: "GPT-6.2 Astra (Azure credits)", isDefault: true, defaultReasoningEffort: "high",
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"] }
+    ] };
+    const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
+    render(<CodexModelPicker compact settings={settings} onSwitch={onSwitch} />);
+    fireEvent.click(screen.getByRole("button", { name: /change model and reasoning/i }));
+    const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+    expect(Array.from(screen.getByRole("dialog").querySelectorAll(".terminal-quick-effort-labels span"), label => label.textContent))
+      .toEqual(["Low", "Medium", "High", "XHigh", "Max"]);
+    for (const [value, effort] of [["3", "xhigh"], ["4", "max"]]) {
+      fireEvent.change(slider, { target: { value } });
+      fireEvent.keyUp(slider, { key: "ArrowRight" });
+      await waitFor(() => expect(onSwitch).toHaveBeenLastCalledWith(id, effort, null));
+      await waitFor(() => expect(screen.queryByText("Applying selection…")).toBeNull());
+    }
+  });
+
   it("switches models directly using the new model's supported default effort", async () => {
     const onSwitch = vi.fn(async (modelId: string, reasoningEffort: string) => ({ current: { modelId, reasoningEffort }, message: null }));
     render(<CodexModelPicker compact settings={quickSettings()} onSwitch={onSwitch} />);

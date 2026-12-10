@@ -368,17 +368,18 @@ export async function openGoogleGeminiConversationSession(
 
   callbacks.onStatusChange?.("connecting");
 
-  const targetModel = options.model?.trim() || "gemini-3.8-live";
+  const targetModel = options.model?.trim() || "gemini-4-live";
   let actualGoogleModel = targetModel;
   if (
     !actualGoogleModel.includes("gemini-") ||
     actualGoogleModel === "google" ||
     actualGoogleModel === "default"
   ) {
-    actualGoogleModel = "gemini-3.8-live";
+    actualGoogleModel = "gemini-4-live";
   }
+  // gemini-2.0-flash-exp is shut down and gemini-2.5-flash now routes to a text model.
   if (actualGoogleModel === "gemini-2.5-flash" || actualGoogleModel === "gemini-2.0-flash-exp") {
-    actualGoogleModel = "gemini-2.5-flash-native-audio-latest";
+    actualGoogleModel = "gemini-4-live";
   }
   const voice = options.voice || "Aoede";
   const ctx = await buildLiveSessionContext(options);
@@ -1302,7 +1303,9 @@ export async function openAmazonNovaConversationSession(
 
   callbacks.onStatusChange?.("connecting");
 
-  const targetModel = options.model?.trim() || "amazon.nova-2-sonic-v1:0";
+  const requestedNova = options.model?.trim();
+  // amazon.nova-sonic-v1:0 reached end of life on 2026-09-14; saved settings may still name it.
+  const targetModel = !requestedNova || requestedNova === "amazon.nova-sonic-v1:0" ? "amazon.nova-2-5-sonic" : requestedNova;
   const voice = options.voice || "en-US-Jenny";
   const roomPrompt = (await buildLiveSessionContext(options)).combinedPrompt;
   let combinedPrompt = roomPrompt;
@@ -1665,7 +1668,7 @@ const CASCADE_CLOSE_REASONS: Record<string, string> = {
 };
 
 /**
- * Fish Audio (Drama 3) and the startup voice grants (LiveKit Inference, Cartesia, Murf AI, AssemblyAI): the provider hears
+ * Fish Audio (S3 Pro) and the startup voice grants (LiveKit Inference, Cartesia, Murf AI, AssemblyAI): the provider hears
  * the operator and decides when a turn ends, Space's voice delegate answers or picks a Live tool, and the provider's voice
  * speaks the answer. Space's bridge (`/api/voice/ws-proxy`) holds the keys.
  */
@@ -7774,7 +7777,7 @@ export async function openOpenAiVoiceConversationSession(
     const tools = ctx.tools;
 
     const realtimeCallPayload = {
-      model: (options.model as VoiceTranscriptionModel) || "gpt-live-1",
+      model: (options.model as VoiceTranscriptionModel) || "gpt-live-1.1",
       language: options.language || "auto",
       delay: options.delay || "minimal",
       voice: (options.voice as VoiceModelVoice) || "gleam",

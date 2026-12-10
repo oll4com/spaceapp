@@ -767,14 +767,14 @@ describe("voice provider readiness and cleanup", () => {
   });
 });
 
-describe("Fish Audio (Drama 3) provider", () => {
-  it("answers a heard turn through the delegate and a tool, speaks it with Drama 3 and stops on barge-in", async () => {
+describe("Fish Audio (S3 Pro) provider", () => {
+  it("answers a heard turn through the delegate and a tool, speaks it with S3 Pro and stops on barge-in", async () => {
     const h = harness("fish-cascade");
     h.delegateVoiceIntent
       .mockResolvedValueOnce({ toolCall: { name: "space_plan_mission", args: { action: "status" } }, message: null })
       .mockResolvedValueOnce({ toolCall: null, message: "Η αποστολή προχωράει." });
     const statuses: string[] = [];
-    const session = await openLiveConversationSession({ provider: "fish", model: "drama-3", getCommandRoom: () => "room:a" },
+    const session = await openLiveConversationSession({ provider: "fish", model: "s3-pro", getCommandRoom: () => "room:a" },
       { onStatusChange: (status) => statuses.push(status) });
     const sent = () => h.sockets[0]!.send.mock.calls.map(([data]) => data);
     const json = () => sent().filter((data): data is string => typeof data === "string").map((data) => JSON.parse(data));
@@ -832,7 +832,7 @@ describe("startup voice grant providers", () => {
     h.createVoiceRealtimeCall.mockRejectedValueOnce(new Error("Space stopped using the LiveKit Inference grant"));
     const session = await openLiveConversationSession({ provider: "livekit", model: "livekit/rime-arcana", voice: "celeste", getCommandRoom: () => "room:a" }, { onLogEvent });
     try {
-      expect(h.createVoiceRealtimeCall.mock.calls.map(([request]) => [request.provider, request.model])).toEqual([["livekit", "livekit/rime-arcana"], ["openai", "gpt-live-1"]]);
+      expect(h.createVoiceRealtimeCall.mock.calls.map(([request]) => [request.provider, request.model])).toEqual([["livekit", "livekit/rime-arcana"], ["openai", "gpt-live-1.1"]]);
       expect(onLogEvent).toHaveBeenCalledWith("livekit-fallback", { reason: "Space stopped using the LiveKit Inference grant" });
     } finally { session.close(); }
   });

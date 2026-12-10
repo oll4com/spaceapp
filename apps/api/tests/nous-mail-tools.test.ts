@@ -165,7 +165,7 @@ describe("Nous mail tools", () => {
     const answered = { messageId: "g7", rfcMessageId: "<their-7@oss.capital>", references: "<their-6@oss.capital>", labelIds: ["INBOX"] };
     const mail = { send: vi.fn(), readableAccounts: vi.fn(async () => ["spaceappdv@gmail.com"]), threads: copies,
       thread: vi.fn(async (_o: string, _p: null, account: string) => ({ threadId: "t9", account, messages: [answered] })),
-      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "ntheo@spaceapp.dev", name: "Nikolaos Theodoropoulos", isDefault: false }] })) };
+      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "ntheo@spaceapp.dev", name: "Alex Example", isDefault: false }] })) };
     const action = { type: "MAIL_SEND" as const, mail: { account: "ntheo@spaceapp.dev", to: ["hello@oss.capital"], cc: ["cc@oss.capital"], bcc: ["b@oss.capital"], subject: "Re: Deck", text: "Hi OSS Capital team,\n\nThe new deck.", threadId: "t9", inReplyToMessageId: "g7" } };
     copies.mockResolvedValueOnce({ threads: [], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "c1", labelIds: ["SENT"] }], nextPageToken: null });
     const outcome = await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route);
@@ -176,7 +176,7 @@ describe("Nous mail tools", () => {
     expect(from).toBe("ntheo@spaceapp.dev");
     expect(recipients).toEqual(["hello@oss.capital", "cc@oss.capital", "b@oss.capital", "spaceappdv@gmail.com"]);
     const text = raw.toString("utf8");
-    expect(text).toContain('From: "Nikolaos Theodoropoulos" <ntheo@spaceapp.dev>\r\nTo: hello@oss.capital\r\nCc: cc@oss.capital\r\nSubject: Re: Deck\r\n');
+    expect(text).toContain('From: "Alex Example" <ntheo@spaceapp.dev>\r\nTo: hello@oss.capital\r\nCc: cc@oss.capital\r\nSubject: Re: Deck\r\n');
     expect(text).toContain("In-Reply-To: <their-7@oss.capital>\r\nReferences: <their-6@oss.capital> <their-7@oss.capital>");
     expect(text).toMatch(/\r\nDate: \w{3}, \d{2} \w{3} \d{4} /);
     expect(text).not.toContain("Bcc:");

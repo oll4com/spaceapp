@@ -283,7 +283,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       // Operator 9/12 (8 operator turns "out of tokens" 08:34-10:11 UTC while Z.AI served): the operator's turn takes Z.AI last; decision turns and the other pools do not.
       const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn, ...(reason === "OPERATOR" ? { operatorPools: ["ZAI"] as NousFreePool[] } : {}) };
       const served = await space.run(choice, (attempt, extra) => run(workerRoute(attempt),
-        routeLabel(attempt), extra, () => space.first(choice)), { signal, onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
+        routeLabel(attempt), extra, () => space.first(choice)), { signal, acted, onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
       const ran = continued ?? served.attempt;
       return { ...served, model: ran.id, effort: ran.effort };
     };

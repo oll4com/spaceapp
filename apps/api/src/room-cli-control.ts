@@ -18,6 +18,7 @@ import { isCliPane } from "./pane-guards.js";
 import { selectRoomCliMenuRow } from "./room-cli-menu.js";
 import type { RoomCommandAction, RoomPaneObservation } from "./room-pane-control.js";
 import { claudeRoomState, roomOpenCodeTerminalState, roomPromptFingerprint, roomTerminalCommands, roomTerminalMode, roomTerminalState, styledRunsFor, type TerminalRun } from "./room-terminal-screen.js";
+import { CLAUDE_GATEWAY_PROFILE } from "./claude-limit-move.js";
 
 type PaneModelReader = (pane: Pane, session: PaneCliSession, traceId: string) => Promise<{ settings: Pick<PaneCliModelSettings, "models" | "current" | "isTurnActive"> }>;
 
@@ -234,8 +235,10 @@ export function createRoomCliControl(options: {
     if (session.runtimeId === "cli:qoder") base.modes = ["yolo", "auto mode", "don't ask", "default", "accept edits", "plan"];
     base.modelId = await inspectedNativeModelId(session, readPaneNativeModelSettings, cliTerminalManager) ?? base.modelId;
     base.nativeMode = roomTerminalMode(session.runtimeId, screen.text, base.modes);
-    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt)
-      || (!claudeNative && Boolean(gatewayQuotaStop) && cliUsageLimited("", { rateLimit: await gatewayQuotaStop!(pane.id).catch(() => null) }, session.startedAt));
+    // Report audit 10/12: a Claude pane on Space Gateway shows a pool's 'no_accounts' as an API error, never as a native limit, so its kick needs the row.
+    const gatewayStop = gatewayQuotaStop && (!claudeNative || session.accountProfileId === CLAUDE_GATEWAY_PROFILE) ? await gatewayQuotaStop(pane.id).catch(() => null) : null;
+    base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt));
+    base.gatewayStopAt = gatewayStop && !(session.startedAt && Date.parse(gatewayStop.at) < Date.parse(session.startedAt)) ? gatewayStop.at : null;
     if (claudeNative) base.paceHold = claudeNative.paceHold ?? null;
     roomCliObservationCache.set(pane.id, { expires: Date.now() + 15_000, data: base });
     return freshness?.styled ? { ...base, ...styledRunsFor(base.text ?? "", screen.runs) } : base;

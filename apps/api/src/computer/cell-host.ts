@@ -9,8 +9,8 @@ import { createCellRelays, RELAY_MODEL_PREFIX, RELAY_VSOCK_PORT } from "./cell-r
 import { childProcessEnv } from "../child-process-env.js";
 import { CELL_NET, cellId, cellJailerArgs, type CellHostPort } from "./firecracker-cell-driver.js";
 
-// Step 20: the real CellHostPort, run as root on the cells host (nc-cells on pve-az; K3 lab layout: base images, jail and cells on one
-// filesystem so a hard link shares one inode). Snapshots go cold to a plain directory (pve-az vmcold); no bucket is bought.
+// Step 20: the real CellHostPort, run as root on the cells host (nc-cells on hypervisor; K3 lab layout: base images, jail and cells on one
+// filesystem so a hard link shares one inode). Snapshots go cold to a plain directory (hypervisor vmcold); no bucket is bought.
 // Step 7 network: a cell's netns holds only tap0 (CELL_NET) and the listening socket of its own space-cell-proxy; nothing routes. The
 // proxy connects out from the host's netns as the cell's uid, where cellEgressRuleset() is the only way out (runner start applies it).
 

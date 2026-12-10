@@ -31,14 +31,14 @@ describe("a question only the operator's own person can answer is never held (27
     for (const text of [ID_ME, "Complete your KYC with a passport photo and a selfie", "Your Crosschq interview is on Friday", "Take the online coding test by Monday", "Κλείσε τη συνέντευξη"]) {
       expect(needsOperatorHandsText(text)).toBe(true);
     }
-    for (const text of ["Hetzner invoice 085001365346 is due", "Sign in to NBG Business", "Example newsletter from Exampleco"]) expect(needsOperatorHandsText(text)).toBe(false);
+    for (const text of ["Hetzner invoice 080000000001 is due", "Sign in to NBG Business", "Example newsletter from Exampleco"]) expect(needsOperatorHandsText(text)).toBe(false);
   });
 
   it("shows a copilot NEEDS_USER identity check in Needs you at once; an ordinary mail question still waits for Nous", async () => {
     const f = fixture();
     const idme = await f.notifications.raise(f.mail(ID_ME), { realert: true });
     expect(idme.payload.heldForNous).toBeUndefined();
-    const plain = await f.notifications.raise(f.mail("Hetzner sent invoice 085001365346 for 129,50 €."), { realert: true });
+    const plain = await f.notifications.raise(f.mail("Hetzner sent invoice 080000000001 for 129,50 €."), { realert: true });
     expect(plain.payload.heldForNous).toBeTruthy();
     expect(await f.shown()).toEqual([idme.id]);
     // A refresh of a question held before this fix leaves the hold once its words are an identity check.
@@ -149,6 +149,6 @@ describe("a question only the operator's own person can answer is never held (27
 
   it("takes an identity check as the operator's act, however the card words it (the ID.me card took 3 tries)", () => {
     expect(noQuestionRefusal(cardAsk({ title: "Crosschq identity check", body: null, payload: { items: [{ text: "Crosschq: the ID.me identity verification for the hiring check is still pending, link in the mail" }] } }))).toBeNull();
-    expect(noQuestionRefusal(cardAsk({ title: "Hetzner invoice", body: null, payload: { items: [{ text: "Hetzner invoice 085001365346 arrived" }] } }))).toContain("no question and no act");
+    expect(noQuestionRefusal(cardAsk({ title: "Hetzner invoice", body: null, payload: { items: [{ text: "Hetzner invoice 080000000001 arrived" }] } }))).toContain("no question and no act");
   });
 });

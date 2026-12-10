@@ -280,7 +280,7 @@ describe("BrowserPane", () => {
   });
   it("shows each route's exit IP and follows the VPNs added or removed in Settings each time it opens (operator 11/11)", async () => {
     const vpn = (egressIpv4: string | null, profileConfigured = true) => ({ profileConfigured, status: profileConfigured ? "CONNECTED" : "NOT_CONFIGURED", egressIpv4 });
-    const egress = (removed: string[]) => ({ supported: true, directEgressIpv4: "20.240.192.253", removedProfiles: removed,
+    const egress = (removed: string[]) => ({ supported: true, directEgressIpv4: "192.0.2.253", removedProfiles: removed,
       profiles: { greece: vpn("145.224.119.228"), thailand: vpn("186.247.190.76"), mullvad: vpn(null, !removed.includes("mullvad")), nord: vpn("45.150.175.247") } });
     apiMock.browserRoute.mockResolvedValue({ route: "direct" });
     apiMock.cliGlobalEgress.mockResolvedValue(egress(["mullvad"]));
@@ -292,7 +292,7 @@ describe("BrowserPane", () => {
     let group = await openGroup();
     await waitFor(() => expect(within(group).getAllByRole("radio").map((radio) => radio.getAttribute("aria-label"))).toEqual(["This server", "Greece WireGuard", "Thailand", "NordVPN"]));
     expect(within(group).getByRole("radio", { name: "Greece WireGuard" }).textContent).toContain("145.224.119.228");
-    expect(within(group).getByRole("radio", { name: "This server" }).textContent).toContain("20.240.192.253");
+    expect(within(group).getByRole("radio", { name: "This server" }).textContent).toContain("192.0.2.253");
     await chooseBrowserAction("Network route Research Browser");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Network route Research Browser" })).toBeNull());
     apiMock.cliGlobalEgress.mockResolvedValue(egress([]));

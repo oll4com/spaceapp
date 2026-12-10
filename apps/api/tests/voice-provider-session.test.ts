@@ -22,13 +22,13 @@ describe("Voice Provider Session Routing and Credentials", () => {
     expect(openai).toBeDefined();
     expect(openai?.displayName).toBe("OpenAI");
     expect(openai?.transport).toBe("webrtc");
-    expect(openai?.defaultModel).toBe("gpt-live-1");
+    expect(openai?.defaultModel).toBe("gpt-live-1.1");
 
     const google = status.providers.find((p) => p.id === "google");
     expect(google).toBeDefined();
     expect(google?.displayName).toBe("Google Gemini");
     expect(google?.transport).toBe("websocket");
-    expect(google?.defaultModel).toBe("gemini-3.8-live");
+    expect(google?.defaultModel).toBe("gemini-4-live");
     expect(google?.configured).toBe(false);
     expect(google?.missingReason).toContain("SPACE_GOOGLE_VOICE_KEY_FILE or GEMINI_API_KEY");
 
@@ -36,7 +36,7 @@ describe("Voice Provider Session Routing and Credentials", () => {
     expect(amazon).toBeDefined();
     expect(amazon?.displayName).toBe("Amazon Nova");
     expect(amazon?.transport).toBe("websocket");
-    expect(amazon?.defaultModel).toBe("amazon.nova-2-sonic-v1:0");
+    expect(amazon?.defaultModel).toBe("amazon.nova-2-5-sonic");
     expect(amazon?.configured).toBe(false);
     expect(amazon?.missingReason).toContain("AWS_ACCESS_KEY_ID");
 
@@ -44,7 +44,7 @@ describe("Voice Provider Session Routing and Credentials", () => {
     expect(vercel).toBeDefined();
     expect(vercel?.displayName).toBe("Vercel AI Gateway");
     expect(vercel?.transport).toBe("websocket");
-    expect(vercel?.defaultModel).toBe("openai/gpt-live-1");
+    expect(vercel?.defaultModel).toBe("openai/gpt-live-1.1");
   });
 
   it("routes local SenseVoice to this server's daemon, and fails with a clear message when it is down", async () => {
@@ -115,6 +115,8 @@ describe("Voice Provider Session Routing and Credentials", () => {
     expect(session.model).toBe("amazon.nova-2-sonic-v1:0");
     expect(session.websocketUrl).toContain("bedrock-runtime.us-west-2.amazonaws.com");
     expect(session.sessionId).toMatch(/^nova_live_/);
+    const retired = await createVoiceRealtimeCall(config, { provider: "amazon", model: "amazon.nova-sonic-v1:0", language: "el" });
+    expect(retired.model).toBe("amazon.nova-2-5-sonic");
   });
 
   it("preserves full OpenAI WebRTC SDP offer-answer flow", async () => {

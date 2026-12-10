@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_PROVIDER_GATEWAY, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, type GatewayApiBudgetPace, type GatewayProviderOrder, type NousRoute,
+import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_PROVIDER_GATEWAY, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, nousModelLabel, type GatewayApiBudgetPace, type GatewayProviderOrder, type NousRoute,
   type GatewayProviderRoute, type NousProvider, type NousProviderModel, type NousProviderOption } from "@space/contracts";
 import type { SpaceRoute } from "./space-provider.js";
 import { CODEX_LB_BASE_URL, codexAuthHeaders } from "../asteroids-arena/providers.js";
@@ -29,6 +29,8 @@ export interface NousProviderCatalogOptions {
   cooling?: (route: NousRoute) => { until: string; reason: string } | null;
   /** The free pools in order with their models (the daily ranking, @space/gateway nous-model-ranking.ts); default NOUS_FREE_POOLS' own. */
   freePools?: () => Promise<RankedFreePool[]>;
+  /** Nous's Bedrock tokens this UTC day and its daily cap (settings `bedrockDailyTokens`); unread, the Gateway's own Bedrock day cap still stops spend. */
+  bedrockToday?: () => Promise<{ used: number; cap: number }>;
   fetchImpl?: typeof fetch;
   authHeaders?: () => Promise<Record<string, string>>;
   readFileImpl?: (path: string) => Promise<string>;
@@ -45,12 +47,11 @@ const ROUTE_PROVIDER: Partial<Record<GatewayProviderRoute, CatalogProvider>> = {
   CLAUDE: "claude", CODEX: "codex", CLAUDE_OPENCODE: "claude", AZURE_OPENAI: "azure", ANTIGRAVITY: "gemini", ANTIGRAVITY_FLASH: "gemini", ANTIGRAVITY_CLAUDE: "gemini",
   BEDROCK: "claude"
 };
-// The models the Bedrock pool serves (key-pools/cloud-claude.ts BEDROCK_MODELS); the route filters the Claude catalog to these.
-// The Claude API may return date-suffixed ids (claude-haiku-4-5-20251001) so the match is prefix-based.
-const BEDROCK_CLAUDE_MODELS = ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-5-5", "claude-sonnet-5-5"] as const;
-const isBedrockModel = (id: string) => BEDROCK_CLAUDE_MODELS.some((prefix) => id === prefix || id.startsWith(`${prefix}-`));
 // The thinking budgets the OpenCode runner maps (scripts/space-opencode-nous-turn.mjs).
 const OPENCODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// Operator 8/12 (nous_msg:cafa6e87): Nous on Bedrock runs Opus 4.6 (auto's top class) and Sonnet 4.6 (balanced and light), its own list, not the Claude catalog's.
+// shortcut: 5.5 left out while AWS holds it at quota 0 (gateway-bedrock-reserve.md), add it here once AWS serves it.
+const BEDROCK_NOUS_MODELS: NousProviderModel[] = ["claude-opus-4-6", "claude-sonnet-4-6"].map((id) => ({ id, label: nousModelLabel(id), efforts: OPENCODE_EFFORTS }));
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/;
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const GEMINI_MODELS_FILE = `${SPACE_INSTALL_ROOT}/var/gemini-models.last-good.json`;
@@ -254,6 +255,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
       // from the Claude API key once Max is out, so an active key account keeps it available.
       const definition = own === "azure" ? AZURE : PROVIDERS.find((item) => item.id === own)!;
       let option: Pick<NousProviderOption, "available" | "reason" | "models"> = await providerOption(definition, view, true, route === "CLAUDE_OPENCODE");
+      let capResetAt: string | null = null;
       // "No … model" only when the provider itself is up: an unavailable one keeps its own reason (no account, quota, catalog down).
       if (route === "ANTIGRAVITY") {
         const argonGroup = (a: (typeof accounts.accounts)[number]) => a.quotaGroups?.find((g) => g.key === "argon");
@@ -274,14 +276,17 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         option = { ...option, models: claude, available: option.available && claude.length > 0,
           reason: claude.length || !option.available ? option.reason : "No Claude model in the Antigravity catalog." };
       } else if (route === "BEDROCK") {
-        // Bedrock has its own pool accounts and a fixed model list; override the Claude catalog's availability check.
+        // Bedrock has its own pool accounts and model list; override the Claude catalog's availability check.
         const bedrockActive = accounts.accounts.some((a) => a.provider === "BEDROCK" && quotaState(a).eligible);
-        const models = option.models.filter((m) => isBedrockModel(m.id));
-        option = { ...option, models, available: bedrockActive && models.length > 0,
+        const today = bedrockActive ? await options.bedrockToday?.().catch(() => null) ?? null : null;
+        const spent = today !== null && today.used >= today.cap;
+        const millions = (tokens: number) => `${(tokens / 1e6).toFixed(1)}M`;
+        if (spent) { const day = new Date(now()); capResetAt = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1)).toISOString(); }
+        option = { ...option, models: BEDROCK_NOUS_MODELS, available: bedrockActive && !spent,
           reason: !bedrockActive
             ? (accounts.accounts.some((a) => a.provider === "BEDROCK") ? "Its Space Gateway accounts are paused or out of quota."
               : "No active Bedrock account in Space Gateway. Add one under Space Gateway → Accounts.")
-            : models.length ? null : "No Bedrock-supported Claude model in the catalog." };
+            : today ? `${spent ? "Nous's daily Bedrock token cap reached" : "Nous today"}: ${millions(today.used)} of ${millions(today.cap)} tokens` : null };
       }
       const pool = accounts.accounts.filter((account) => account.provider === definition.gateway
         && (route !== "CLAUDE" || account.planType?.toLowerCase() !== "api"));
@@ -291,7 +296,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         key: JSON.stringify(pool.map((account) => [account.id, account.status, account.primaryWindow, account.secondaryWindow, quotaState(account)]).sort())
       } : undefined;
       const cool = options.cooling?.(route);
-      const resetAt = cool?.until ?? (route === "CLAUDE_OPENCODE" ? null : poolReset(view.accounts, definition.gateway));
+      const resetAt = cool?.until ?? (route === "BEDROCK" ? capResetAt : route === "CLAUDE_OPENCODE" ? null : poolReset(view.accounts, definition.gateway));
       return { ...base, ...option, name: meta.name, quota, reason: option.available && cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : option.reason, resetAt: option.available && !cool ? null : resetAt };
     })).then(async (own) => {
       // The granted and free pools after every declared route (operator 7/12 evening: GLM after Claude, OpenCode, Codex), in the daily ranking's

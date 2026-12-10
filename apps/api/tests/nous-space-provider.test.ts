@@ -291,6 +291,62 @@ describe("Space provider router", () => {
     expect(router.cooling("CLAUDE")).toBeNull();
   });
 
+  it("asks a route that said 'try again in 9s' once more after the wait when every other route is spent; a longer wait or a turn that acted is not (stable 10/12)", async () => {
+    let time = Date.parse("2026-12-10T05:21:00Z");
+    const waits: number[] = [];
+    const router = createSpaceRouter({ now: () => time, sleep: async (ms) => { waits.push(ms); time += ms; }, routes: async () => ROUTES.slice(0, 2) });
+    let codexWait = "9s";
+    const calls: string[] = [];
+    const call = async (attempt: { route: string; id: string }) => {
+      calls.push(attempt.route);
+      if (attempt.route === "CLAUDE") return { text: "Claude: quota exhausted (Space Gateway 402 credit_spent).", isError: true };
+      return calls.filter((entry) => entry === "CODEX").length === 1 ? { text: `rate limited (Space Gateway 429 rate_limit_exceeded); try again in ${codexWait}.`, isError: true } : ok(attempt);
+    };
+    expect((await router.run({ model: "auto", effort: "high" }, call)).attempt.route).toBe("CODEX");
+    expect(calls).toEqual(["CLAUDE", "CODEX", "CODEX"]);
+    expect(waits).toEqual([9_000]);
+    // A minute's wait fails the turn as before, and so does a turn that already acted.
+    for (const [wait, mayFailOver] of [["60s", true], ["9s", false]] as const) {
+      const fresh = createSpaceRouter({ now: () => time, sleep: async (ms) => { waits.push(ms); }, routes: async () => ROUTES.slice(0, 2) });
+      calls.length = 0; codexWait = wait;
+      await expect(fresh.run({ model: "auto", effort: "high" }, call, { mayFailOver: () => mayFailOver })).rejects.toThrow(SpaceRouteError);
+      expect(calls).toEqual(mayFailOver ? ["CLAUDE", "CODEX"] : ["CLAUDE"]);
+    }
+    expect(waits).toEqual([9_000]);
+  });
+
+  it("asks a throttle back within 30 s twice when the turn has not acted, once when it has (plan OtJmfz3Ja-WN step 2, stable 10/12 10:41Z)", async () => {
+    for (const [acted, expected] of [[false, ["CODEX", "CODEX", "CODEX"]], [true, ["CODEX", "CODEX"]]] as const) {
+      let time = Date.parse("2026-12-10T10:41:00Z");
+      const router = createSpaceRouter({ now: () => time, sleep: async (ms) => { time += ms; }, routes: async () => [{ ...ROUTES[0]!, available: false, reason: "No room." }, ROUTES[1]!] });
+      const calls: string[] = [];
+      const call = async (attempt: { route: string; id: string }) => {
+        calls.push(attempt.route);
+        return calls.length < 3 ? { text: "rate limited (Space Gateway 429 rate_limit_exceeded); try again in 7s.", isError: true } : ok(attempt);
+      };
+      const run = router.run({ model: "auto", effort: "high" }, call, { acted: () => acted });
+      if (acted) await expect(run).rejects.toThrow(SpaceRouteError); else expect((await run).attempt.route).toBe("CODEX");
+      expect(calls).toEqual(expected);
+    }
+  });
+
+  it("asks a Claude route that had no room at the turn's start and has room now before the turn fails, never after an attempt that acted", async () => {
+    let claudeBack = false;
+    const routes = async () => [{ ...ROUTES[0]!, available: claudeBack, ...(claudeBack ? {} : { reason: "No room." }) }, ROUTES[1]!];
+    const calls: string[] = [];
+    const call = async (attempt: { route: string; id: string }) => {
+      calls.push(attempt.route);
+      if (attempt.route === "CLAUDE") return ok(attempt);
+      claudeBack = true;
+      return { text: "Codex: quota exhausted (Space Gateway 402 usage_limit_reached).", isError: true };
+    };
+    expect((await createSpaceRouter({ routes }).run({ model: "auto", effort: "high" }, call)).attempt.route).toBe("CLAUDE");
+    expect(calls).toEqual(["CODEX", "CLAUDE"]);
+    claudeBack = false; calls.length = 0;
+    await expect(createSpaceRouter({ routes }).run({ model: "auto", effort: "high" }, call, { mayFailOver: () => false })).rejects.toThrow(SpaceRouteError);
+    expect(calls).toEqual(["CODEX"]);
+  });
+
   it("rests a spent credit grant 6 hours and a pool with no accounts 5 minutes (10/12: Z.AI credit_spent probed every 5 min, 11 turns failed)", async () => {
     let time = Date.parse("2026-12-10T05:08:00Z");
     const router = createSpaceRouter({ now: () => time, routes: async () => ROUTES.slice(0, 2) });

@@ -15,7 +15,7 @@ describe("voice provider fallback", () => {
 
   it("uses OpenAI with its default model while Google has no credits, then tries Google again", () => {
     noteVoiceRelayClose("google", "provider_quota_exhausted", 0);
-    expect(resolveVoiceProvider(google, ["google", "openai"], 1)).toEqual({ provider: "openai", model: "gpt-live-1", voice: "gleam", fallbackFrom: "google" });
+    expect(resolveVoiceProvider(google, ["google", "openai"], 1)).toEqual({ provider: "openai", model: "gpt-live-1.1", voice: "gleam", fallbackFrom: "google" });
     expect(voiceProviderUnavailable("google", VOICE_PROVIDER_RECHECK_MS + 1)).toBe(false);
     expect(resolveVoiceProvider(google, ["google", "openai"], VOICE_PROVIDER_RECHECK_MS + 1)).toEqual({ ...google, fallbackFrom: null });
   });

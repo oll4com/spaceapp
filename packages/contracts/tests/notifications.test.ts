@@ -18,7 +18,7 @@ describe("Space notifications contracts", () => {
   });
   it("8/12 needs-you audit: a Mail flag answers Yes / No only when it asks yes or no", () => {
     for (const yes of ["Να στείλετε την πληρωμένη παραγγελία του Γ. Πετράκη (example.invalid) τώρα που την επιβεβαίωσε;", "Να πληρωθεί ο λογαριασμός Vodafone 77,84 € έως 28/12;", "Αναγνωρίζεις τη σύνδεση στο lab@example.invalid από την IP 150.228.1.2;", "Ship it now?"]) expect(mailFlagAsksYesNo(yes)).toBe(true);
-    for (const open of ["Ποια ήταν η (περίπου) ημερομηνία υποβολής της φόρμας;", "Τι απαντάμε στη Χρυσή Ευαγγέλου (παραγγελία #160341);", "Θέλετε να απορρίψω ευγενικά τη χορηγία ή να ζητήσω δωρεάν;",
+    for (const open of ["Ποια ήταν η (περίπου) ημερομηνία υποβολής της φόρμας;", "Τι απαντάμε στη Χρυσή Ευαγγέλου (παραγγελία #160002);", "Θέλετε να απορρίψω ευγενικά τη χορηγία ή να ζητήσω δωρεάν;",
       "\"Payment declined\" is a billing failure. Will you handle it, or tell the copilot what to do?", "What date was it sent?", "Ενημέρωσε την κάρτα πληρωμής."]) expect(mailFlagAsksYesNo(open)).toBe(false);
   });
 

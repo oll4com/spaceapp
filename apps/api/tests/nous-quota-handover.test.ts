@@ -67,8 +67,8 @@ describe("no-room guard", () => {
     expect(blocked).not.toContain("Gemini (Antigravity) 100% left now");
     expect(blocked).toContain("research → none has room: waits for a reset;");
     expect(blocked).not.toContain("pane type gemini");
-    expect(await wait("Gemini")).toMatchObject({ ok: true });
-    expect(await wait("Claude")).toMatchObject({ ok: true });
+    expect(await wait("Gemini")).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await wait("Claude")).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     expect(run).toHaveBeenCalledTimes(2);
 
     paneQuota = true;
@@ -78,9 +78,9 @@ describe("no-room guard", () => {
     expect(available).toMatch(/use now [^;]*Gemini \(Antigravity\)/);
     expect(available).toContain("Gemini (Antigravity) 100% left now");
     expect(available).toContain("research → Gemini 4 Neon (gemini-4-neon)");
-    expect(await wait("Gemini")).toMatchObject({ refused: true, result: expect.stringContaining("Run it now: Gemini (Antigravity) has room now") });
-    expect(await wait("Claude")).toMatchObject({ refused: true, result: expect.stringContaining("Move it now: Gemini (Antigravity) has room now") });
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(await wait("Gemini")).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Gemini (Antigravity) has room now") });
+    expect(await wait("Claude")).toMatchObject({ ok: true, result: expect.stringContaining("Move it now: Gemini (Antigravity) has room now") });
+    expect(run).toHaveBeenCalledTimes(4);
   });
 
   it("audit r2 6/12 (13 'Gemini has room now' refusals after 19:40Z): a code wait or a ruled-out Gemini never moves to Gemini", async () => {
@@ -88,11 +88,12 @@ describe("no-room guard", () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ providerRooms: async () => pools, followups: { run } as never });
     const wait = (note: string, reason?: string) => f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60, ...(reason ? { reason } : {}) }, ctx);
-    expect(await wait("After Codex 15:17 reset: switch pane to gpt-6-astra and fix Nous errors")).toMatchObject({ ok: true });
-    expect(await wait("Codex quota reset: continue the research")).toMatchObject({ refused: true, result: expect.stringContaining("Move it now: Gemini") });
-    expect(await wait("Continue the research after the quota reset", "Codex quota reset; space_open_panes refused Gemini")).toMatchObject({ ok: true });
-    expect(await wait("Continue the research after the quota reset", "Codex quota reset, Gemini barred")).toMatchObject({ ok: true });
-    expect(run).toHaveBeenCalledTimes(3);
+    const clean = { ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) };
+    expect(await wait("After Codex 15:17 reset: switch pane to gpt-6-astra and fix Nous errors")).toMatchObject(clean);
+    expect(await wait("Codex quota reset: continue the research")).toMatchObject({ ok: true, result: expect.stringContaining("Move it now: Gemini") });
+    expect(await wait("Continue the research after the quota reset", "Codex quota reset; space_open_panes refused Gemini")).toMatchObject(clean);
+    expect(await wait("Continue the research after the quota reset", "Codex quota reset, Gemini barred")).toMatchObject(clean);
+    expect(run).toHaveBeenCalledTimes(4);
   });
 
   it("opens Codex despite a Gemini local-account refusal, and reports the partial batch without retrying either type", async () => {

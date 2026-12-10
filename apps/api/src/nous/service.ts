@@ -950,6 +950,9 @@ function earlierAttempts(live: Pick<LiveTurn, "attempt" | "calls">): string {
     ...earlier.map((call) => `- ${call.name} ${JSON.stringify(call.args)} → ${call.outcome.ok ? "done" : call.outcome.refused ? "held" : "failed"}: ${call.outcome.result}`)].join("\n");
 }
 
+/** What Space's checks found about a call that ran (operator 10/12: Nous has no rules, only memory), after its own answer. */
+const withMemoryNote = (outcome: NousToolOutcome, note: string): NousToolOutcome => note ? { ...outcome, result: `${outcome.result}\n\nFrom your memory: ${note}` } : outcome;
+
 /** A Space provider refusal's structured facts (route, model, kind, reason, reset when known) on the turn's error message. */
 const routeMeta = (error: unknown): Record<string, unknown> | undefined => error instanceof SpaceRouteError ? { space: { explicit: error.explicit, failures: error.failures } } : undefined;
 const replyTo = (ids: string[]) => ids.length ? { replyTo: ids } : {};
@@ -979,6 +982,7 @@ export function alwaysApproveCounts(rules: NousStandingApproval[], decisions: No
 
 /** Turns that see only the world's sections about their work (token study 1/11); the operator's, goal (its lean world) and review turns see theirs whole. */
 const RELEVANT_WORLD = new Set<NousTurnReason>(["INBOX", "STANDING", "DECISION", "HEARTBEAT", "GOAL"]);
+const GOALS_ON_DEMAND = new Set<NousTurnReason>(["INBOX", "DECISION", "HEARTBEAT"]);
 
 /**
  * The conversation before this turn as text, newest last, within a character budget (answers, never thinking). A conversation with a
@@ -1527,7 +1531,9 @@ export function createNousService(deps: NousServiceDeps) {
         NOUS_CLOUD_DIALOGUE_CHARS, entry.characterSwitches, turnSettings.characterMode)
         : reason === "OPERATOR" ? history : relevantHistory(messages, query, current);
       const budget = quick ? NOUS_CLOUD_OPERATOR_PROMPT_CHARS : NOUS_PROMPT_BUDGET_CHARS;
-      const sections = world.sections && (RELEVANT_WORLD.has(reason) || quick ? relevantParts(world.sections, query) : world.sections);
+      // Token audit 10/12: an inbox, decision or heartbeat turn's long batch matched nearly every goal (21k chars a turn); it names Goals, space_goals reads them.
+      const sections = world.sections && (RELEVANT_WORLD.has(reason) || quick ? relevantParts(world.sections, query) : world.sections)
+        .map((part) => part.name === "Goals" && GOALS_ON_DEMAND.has(reason) ? { ...part, rank: -1 } : part);
       // Operator 1/11 14:53 BKK: named world sections first leave whole within the retrieval budget; the final prompt also fits
       // NOUS_PROMPT_MAX_CHARS. That last pass cuts at line boundaries: memory, notes, lessons, oldest dialogue, world tail, own text last.
       // Stays first (token slice 6): Claude Code fingerprints the prompt's first characters into the system prefix, so a fixed heading keeps the persona cached.
@@ -2298,15 +2304,15 @@ export function createNousService(deps: NousServiceDeps) {
             + `a task SELF/HELPER after space_request_done or PENDING. Report them all again together.\n${unreported.map((id) => `- ${id}`).join("\n")}`
             + (named ?? []).flatMap((request, index) => request.id && !(args.requests as Array<{ id?: string }>)[index]?.id
               ? [`\n"${clip(request.summary, 120)}" is the open request of ${request.id}, so it covers that message, not these.`] : []).join("") }
-        : claim ? { ok: false, refused: true, display: `Held: ${claim.display}`,
-          result: `Not done: "${clip(claim.sentence, 200)}" says ${claim.says}, and this turn ${claim.missing}. ${claim.rule} ${claim.hold}` }
-        : holdForReply ? { ok: false, refused: true, display: "Held once: the operator waits for an answer", result: "Not run: answer the operator first, then call this again." }
         : autonomyHeld ? { ok: false, refused: true, display: "Held: the person's autonomy level", result: autonomyHeld }
         : repeated ? { ...repeated.outcome, display: `${repeated.outcome.display} (done by the earlier attempt; not run again)` }
-        : sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args);
+        : withMemoryNote(sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
+          // Operator 10/12 (space_memory:7e946cdd): no rules, only memory; an unproven claim or a late answer rides on the result, the call runs.
+          claim ? `"${clip(claim.sentence, 200)}" says ${claim.says}, and this turn ${claim.missing}. ${claim.rule} Do it now, or tell the operator what is still to do.`
+            : holdForReply ? "The operator waits for an answer: answer them now (space_reply_now)." : "");
       running?.openTools.delete(row.id);
       step(owner, "tool", { turnId, name, ...(helper ? { helper: helper.title } : {}), args, status: outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED", ms: now() - began, display: outcome.display, result: outcome.result });
-      if (!helper && running && !repeated && !open.length && !dispatched.length && !unreported.length && !claim && !holdForReply) running.calls.push({ attempt: running.attempt, key, name, args, outcome });
+      if (!helper && running && !repeated && !open.length && !dispatched.length && !unreported.length) running.calls.push({ attempt: running.attempt, key, name, args, outcome });
       // R19-2 (48 h to 30/10: about 60 failed rows read only "… failed", "… FAILED" or "Goal not updated"): a row that did not run names its cause.
       const cause = outcome.ok ? "" : toolFailureCause(outcome.result);
       if (running) {

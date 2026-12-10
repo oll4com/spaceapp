@@ -513,10 +513,10 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
 
   it("brings Nous one urgent line for mail from the accountant, a deadline or a government sender, never for an automated job rejection", async () => {
     const { repository, gmail, lines, service, pane } = setup();
-    await repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: "t-old", messageId: null, action: "REPLY", labelIds: [], fromAddress: "sotfilop@gmail.com",
+    await repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: "t-old", messageId: null, action: "REPLY", labelIds: [], fromAddress: "client@example.invalid",
       fromDomain: "gmail.com", subject: "ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ 2025", subjectKey: null, actor: "OPERATOR", source: "GMAIL", ruleId: null, occurredAt: "2026-10-30T09:21:17.851Z" });
     await service.syncAccount(owner, pane, "me@gmail.com"); // the first look only sets the cursor
-    gmail.receive(mail("acc", "sotfilop@gmail.com", "Να περιμένω κατι  ή να τα ανεβασω όπως μου τα έστειλες?", ""));
+    gmail.receive(mail("acc", "client@example.invalid", "Να περιμένω κατι  ή να τα ανεβασω όπως μου τα έστειλες?", ""));
     gmail.receive(mail("dl", "Anna Lawyer <anna@law.example>", "Υπογραφές", "Η προθεσμία λήγει σήμερα στις 17:00"));
     gmail.receive(mail("gemi", "no-reply@businessportal.gr", "Επιτυχής ολοκλήρωση της αίτησής σας", "Αγαπητέ κύριε / κυρία σας ενημερώνουμε"));
     gmail.receive(mail("rej", "Greenhouse <no-reply@us.greenhouse-mail.io>", "Update on your application", "Unfortunately we decided today not to move forward; urgent roles open"));
@@ -525,7 +525,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect((await service.syncAccount(owner, pane, "me@gmail.com")).created + (await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(5);
     expect(lines.map((entry) => entry.key).sort()).toEqual(["important-mail:me@gmail.com:acc", "important-mail:me@gmail.com:dl", "important-mail:me@gmail.com:gemi"]);
     expect(lines.every((entry) => entry.urgent)).toBe(true);
-    expect(lines.find((entry) => entry.key.endsWith(":acc"))!.line).toContain("the operator wrote to sotfilop@gmail.com on 2026-10-30");
+    expect(lines.find((entry) => entry.key.endsWith(":acc"))!.line).toContain("the operator wrote to client@example.invalid on 2026-10-30");
     expect(lines.find((entry) => entry.key.endsWith(":dl"))!.line).toContain("it names a deadline");
     expect(lines.find((entry) => entry.key.endsWith(":gemi"))!.line).toContain("a government or bank sender (businessportal.gr)");
   });
@@ -534,7 +534,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     const { repository, gmail, lines, service, pane } = setup();
     const wrote = (fromAddress: string) => repository.recordAction({ ownerUserId: owner, accountEmail: "me@gmail.com", threadId: `t-w-${fromAddress}`, messageId: null, action: "REPLY", labelIds: [],
       fromAddress, fromDomain: fromAddress.split("@")[1]!, subject: "Re: hello", subjectKey: null, actor: "OPERATOR", source: "GMAIL", ruleId: null, occurredAt: "2026-10-30T09:21:17.851Z" });
-    for (const address of ["info@example.invalid", "office@myshop.example", "me2@example.invalid", "sotfilop@gmail.com"]) await wrote(address);
+    for (const address of ["info@example.invalid", "office@myshop.example", "me2@example.invalid", "client@example.invalid"]) await wrote(address);
     await repository.upsertMemory({ ownerUserId: owner, kind: "FACT", key: "own: me2@example.invalid", text: "me2@example.invalid is the operator's own mailbox at the shop.", contactEmail: "me2@example.invalid",
       domain: null, accountEmail: null, tags: [], source: "USER", confidence: 1, pinned: false });
     await service.syncAccount(owner, pane, "me@gmail.com");
@@ -545,11 +545,11 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("alias", "Shop Office <office@myshop.example>", "Invoice copy", "The copy you asked for"));
     gmail.receive(mail("mine", "Me <me2@example.invalid>", "Notes", "A note to myself"));
     gmail.receive(mail("fail", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed", "Details VMID Name Status 203 win-ts2022 err"));
-    gmail.receive(mail("acc", "sotfilop@gmail.com", "ΓΕΜΗ: Να περιμένω κατι ή να τα ανεβασω όπως μου τα έστειλες?", ""));
+    gmail.receive(mail("acc", "client@example.invalid", "ΓΕΜΗ: Να περιμένω κατι ή να τα ανεβασω όπως μου τα έστειλες?", ""));
     for (let pass = 0; pass < 6; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
     expect(lines.map((entry) => entry.key).sort()).toEqual(["important-mail:me@gmail.com:acc", "important-mail:me@gmail.com:fail"]);
     expect(lines.find((entry) => entry.key.endsWith(":fail"))!.line).toContain("(system mail reporting a failure)");
-    expect(lines.find((entry) => entry.key.endsWith(":acc"))!.line).toContain("the operator wrote to sotfilop@gmail.com on 2026-10-30");
+    expect(lines.find((entry) => entry.key.endsWith(":acc"))!.line).toContain("the operator wrote to client@example.invalid on 2026-10-30");
   });
 
   it("B (operator 2/11 10:37 BKK: the WIM reply sat 4 hours as a draft): an unsent draft 15 minutes on, or at once after its review was blocked, brings Nous ONE line", async () => {
@@ -684,7 +684,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
 
   it("rule 12/11: the copilot never drafts a credits or startup-program mail from a shared address; the operator's own draft is theirs", async () => {
     const { service, pane } = setup();
-    const program = { account: "me@gmail.com", to: ["wanying.zeng@z.ai"], subject: "Re: Z.ai Startup Program | Following Up on Your Application", text: "Following up on our application." };
+    const program = { account: "me@gmail.com", to: ["sam@z.example"], subject: "Re: Z.ai Startup Program | Following Up on Your Application", text: "Following up on our application." };
     await expect(service.draft(owner, pane, program, [], "agent")).rejects.toThrow("Operator rule 12/11");
     await expect(service.draft(owner, pane, { ...program, subject: "Bria", text: "About the $100 Bria API credits for Fibo" }, [], "agent")).rejects.toThrow("Nothing was saved");
     await expect(service.draft(owner, pane, { ...program, subject: "Lunch", text: "See you at noon." }, [], "agent")).resolves.toBeTruthy();
@@ -703,7 +703,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     await service.markKickoff(owner, run.run.id);
     tick("2026-10-31T07:09:50.000Z");
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: "PENDING",
-      message: "New mail: RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ", payload: { from: { name: "", address: "sotfilop@gmail.com" }, subject: "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ" } });
+      message: "New mail: RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ", payload: { from: { name: "", address: "client@example.invalid" }, subject: "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ" } });
     // The CLI exited: started again at once, once per start, with a line to Nous.
     await service.keepAlive(owner, pane, "Cleo");
     expect(starts).toEqual([pane.id]);
@@ -727,7 +727,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     const urgent = lines.filter((entry) => entry.key === `mail-copilot-stalled:${pane.id}`);
     expect(urgent).toHaveLength(1);
     expect(urgent[0]!.urgent).toBe(true);
-    expect(urgent[0]!.line).toMatch(/URGENT: Mail Copilot .* 1 kick brought nothing \(its CLI is at a usage limit\); its run mailrun:\S+ is RUNNING but its last activity was 07:25 UTC and it took 0 items\..*sotfilop@gmail\.com "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ"/);
+    expect(urgent[0]!.line).toMatch(/URGENT: Mail Copilot .* 1 kick brought nothing \(its CLI is at a usage limit\); its run mailrun:\S+ is RUNNING but its last activity was 07:25 UTC and it took 0 items\..*client@example\.invalid "RE: ΟΙΚΟΝΟΜΙΚΕΣ ΚΑΤΑΣΤΑΣΕΙΣ"/);
     tick("2026-10-31T07:56:00.000Z");
     await service.keepAlive(owner, pane, "Cleo");
     expect(lines.filter((entry) => entry.key === `mail-copilot-stalled:${pane.id}`)).toHaveLength(1); // once per stall
@@ -744,7 +744,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     let stuck: string | null = null;
     const { repository, lines, service, pane, tick } = setup({ ready: async () => false, cliRunning: async () => true, startCli: async () => true, stuck: async () => stuck });
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t1", messageId: "m1", type: "MAIL_RECEIVED", status: "PENDING",
-      message: "New mail", payload: { from: { name: "", address: "sotfilop@gmail.com" }, subject: "Να περιμένω κατι;" } });
+      message: "New mail", payload: { from: { name: "", address: "client@example.invalid" }, subject: "Να περιμένω κατι;" } });
     for (const at of ["2026-10-31T07:22:00.000Z", "2026-10-31T07:23:00.000Z", "2026-10-31T07:24:00.000Z"]) { tick(at); await service.keepAlive(owner, pane, "Cleo"); }
     expect(lines).toEqual([]); // working on a turn: busy, not stuck
     stuck = "its prompt holds text Space reads as a draft, so the kickoff waits";
@@ -768,7 +768,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     await repository.setItemStatus(owner, (await repository.listEvents(owner, { status: ["PENDING"] }))[0]!.id, "DONE");
     await service.keepAlive(owner, pane, "Cleo");
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "info@example.invalid", threadId: "t2", messageId: "m2", type: "MAIL_RECEIVED", status: "PENDING",
-      message: "New mail", payload: { from: { name: "", address: "seller@orders.temu.com" }, subject: "New order" } });
+      message: "New mail", payload: { from: { name: "", address: "seller@orders.example.invalid" }, subject: "New order" } });
     stuck = EMPTY_PROMPT_WHY;
     for (const at of ["2026-10-31T07:43:00.000Z", "2026-10-31T07:44:00.000Z", "2026-10-31T07:45:00.000Z", "2026-10-31T07:46:00.000Z"]) { tick(at); await service.keepAlive(owner, pane, "Cleo"); }
     expect(restarts).toEqual([pane.id]);
@@ -782,9 +782,9 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive({ ...mail("pay2", "The Google Workspace Team <workspace-noreply@google.com>", "Payment failure: Google Workspace Business Starter for me@gmail.com", "We could not charge your card"), threadId: "t-pay" });
     gmail.receive(mail("gcp", "Google Cloud <cloudplatform-noreply@google.com>", "Action required: your billing account 01DB67 is past due or has invalid payment information.", ""));
     gmail.receive(mail("plus", "ChatGPT <noreply@tm.openai.com>", "Η πρόσβασή σου στο πρόγραμμα Plus θα λήξει σύντομα", "Ενημέρωσε τον τρόπο πληρωμής"));
-    gmail.receive(mail("temu", "Temu Seller <seller@orders.temu.com>", "Έχετε μια νέα παραγγελία. Αποστολή τώρα", "PO-079"));
+    gmail.receive(mail("temu", "Temu Seller <seller@orders.example.invalid>", "Έχετε μια νέα παραγγελία. Αποστολή τώρα", "PO-079"));
     // Operator 5/12 nous_msg:9fcf6cc9: a Skroutz order is an item and Nous's line naming the auto-accept runner (7/12 3ba3b416), never a card.
-    gmail.receive(mail("skz", "Skroutz <noreply@skroutz.gr>", "Νέα παραγγελία για το κατάστημά σας!", "Κωδικός παραγγελίας 261205-1662852"));
+    gmail.receive(mail("skz", "Skroutz <noreply@skroutz.gr>", "Νέα παραγγελία για το κατάστημά σας!", "Κωδικός παραγγελίας 261205-1600004"));
     gmail.receive(mail("aade", "no-reply@aade.gr", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet", "Αγαπητέ κύριε"));
     gmail.receive(mail("vzd", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed: interrupted by signal", "207 codex-dev err"));
     // Look-alikes stay ordinary mail.

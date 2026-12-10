@@ -10,7 +10,7 @@ import type { NewNousDecision } from "@space/db";
 import { publicPaths } from "../src/api-request-classes.js";
 import { isCliBridgeRoutePath } from "../src/cli-bridge-paths.js";
 import { cliPublicSitesPath } from "../src/public-sites-routes.js";
-import { createPublicSitesService, InMemoryPublicSitesRepository, publicSiteUrl, safeSitePath } from "../src/public-sites-service.js";
+import { createPublicSitesService, InMemoryPublicSitesRepository, publicSitesDomain, publicSiteUrl, safeSitePath } from "../src/public-sites-service.js";
 
 const run = promisify(execFile);
 const repoRoot = new URL("../../../", import.meta.url);
@@ -38,6 +38,12 @@ async function setup() {
 }
 
 describe("public sites service", () => {
+  it("takes the sites host from SPACE_PUBLIC_SITES_DOMAIN, else the loopback default", () => {
+    expect(publicSitesDomain({ SPACE_PUBLIC_SITES_DOMAIN: " Sites.Example.org. " })).toBe("sites.example.org");
+    for (const bad of [undefined, "", "evil.com/x", "a..b", "-x.org", "sites"]) expect(publicSitesDomain({ SPACE_PUBLIC_SITES_DOMAIN: bad })).toBe("sites.localhost");
+    expect(readFileSync(new URL("apps/api/src/public-sites-service.ts", repoRoot), "utf8")).not.toMatch(/oll4/);
+  });
+
   it("stages PENDING, asks the operator, and goes LIVE with one rename on the yes", async () => {
     const { root, service, asked, stage } = await setup();
     const site = await stage();

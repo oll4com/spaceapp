@@ -108,17 +108,9 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
         throw new SpaceFeatureDisabledError("VOICE_TRANSCRIPTION_DISABLED", settings.statusReason);
       }
     }
-    const defaultModel = provider === "google"
-      ? "gemini-3.8-live"
-      : provider === "amazon"
-        ? "amazon.nova-2-sonic-v1:0"
-        : provider === "local"
-          ? "local-qwen3-greek"
-          : provider === "fish"
-            ? "drama-3"
-            : isGrantLiveProvider(provider)
-              ? getLiveAudioProvider(provider).defaultModel
-              : config.voiceTranscriptionModel || "gpt-live-1";
+    const defaultModel = provider === "openai" || provider === "vercel"
+      ? config.voiceTranscriptionModel || getLiveAudioProvider("openai").defaultModel
+      : getLiveAudioProvider(provider).defaultModel;
     const model = input.model?.trim() || defaultModel;
     try {
       const result = await setupOwnerVoiceRuntime.call(request.user.id, {
@@ -154,7 +146,8 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
           wsUrl: result.websocketUrl,
           token: result.token,
           subprotocols: provider === "vercel" && result.token ? ["ai-gateway-realtime.v1", `ai-gateway-auth.${result.token}`] : undefined,
-          provider: senseVoice ? "local-sensevoice" : provider
+          provider: senseVoice ? "local-sensevoice" : provider,
+          model: result.model
         });
         result.websocketUrl = `/api/voice/ws-proxy/${proxySessionId}`;
         // These credentials are only needed by the server-side relay.
@@ -274,7 +267,7 @@ export function registerVoiceRoutes(app: FastifyInstance, options: {
       return;
     }
     if (session.provider === "fish") {
-      const stop = bridgeFishVoice(clientSocket, { apiKey: session.token ?? "", onClose: (metadata) => {
+      const stop = bridgeFishVoice(clientSocket, { apiKey: session.token ?? "", model: session.model, onClose: (metadata) => {
         activeVoiceProxies.delete(stop);
         request.log.info({ sessionId, provider: session.provider, ...metadata, event: "voice_ws_proxy_closed" }, "Voice relay closed");
       } });

@@ -1160,7 +1160,7 @@ describe("Nous's gates", () => {
     const sites = namedSites(undefined, ["Reply to support@shopflix.gr from ntheo@spaceapp.dev", "Copy operator@example.invalid; sign in at accounts.google.com and app.spaceapp.dev first."]);
     expect(sites).toEqual(["accounts.google.com", "app.spaceapp.dev"]);
     expect(await mail.lines("user:operator", { recipients: ["support@shopflix.gr", "ntheo@spaceapp.dev"] }, sites)).toEqual(['Mail from shopflix.gr in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:shopflix.gr"']);
-    expect(await mail.lines("user:operator", { recipients: ["Maria.K@gmail.com", "operator@example.invalid"] })).toEqual(['Mail with maria.k@gmail.com in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:maria.k@gmail.com"']);
+    expect(await mail.lines("user:operator", { recipients: ["Someone@gmail.com", "operator@example.invalid"] })).toEqual(['Mail with someone@gmail.com in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:someone@gmail.com"']);
     expect(threads).toHaveBeenCalledTimes(2);
   });
 
@@ -1202,9 +1202,9 @@ describe("Nous's gates", () => {
       cardMemory: async () => memory, copilotMemory } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:r65", callId: "toolu_r65", traceId: "trace:r65" };
     // 3/11 12:19 BKK Alex/Dana asked what he had answered on 2/11 («Όχι ακόμα»); he answered «δεν θα πληρώσω τώρα, έχουμε περιθώριο».
-    const hetzner = { text: "Hetzner: πλήρωσες το 129,50 € (085001365346);", question: "Πλήρωσες το τιμολόγιο 085001365346 (129,50 €);", options: ["Το πλήρωσα", "Όχι ακόμα"], recommended: "Το πλήρωσα" };
+    const hetzner = { text: "Hetzner: πλήρωσες το 129,50 € (080000000001);", question: "Πλήρωσες το τιμολόγιο 080000000001 (129,50 €);", options: ["Το πλήρωσα", "Όχι ακόμα"], recommended: "Το πλήρωσα" };
     const card = (item: Record<string, unknown>) => tools.execute("space_notify_operator", { room: "Alex", pane: "Dana", title: "Hetzner invoice", items: [item],
-      checked: ["Hetzner robot: invoice 085001365346 open, due 15/11"] }, ctx);
+      checked: ["Hetzner robot: invoice 080000000001 open, due 15/11"] }, ctx);
     expect(await card(hetzner)).toMatchObject({ ok: false, refused: true, display: "Your rule already answers this",
       result: expect.stringContaining("earlier answer [space_memory:ab1542c4]") });
     // 3/11 20:16 BKK: the DAC7 item asked a company fact; a focus request goes through the same check.
@@ -1225,7 +1225,7 @@ describe("Nous's gates", () => {
     // ruleDiffers lets the item through and the card says how it differs.
     // 2/12 (nous_msg:48a2da9a): past the rule, whether the operator paid is Nous's to read, not a hands card.
     expect(await card({ ...hetzner, ruleDiffers: "A dunning notice now names suspension on 6/11" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
-    expect(await card({ ...hetzner, text: "Hetzner: sign in to robot.hetzner.com, invoice 085001365346 (129,50 €)",
+    expect(await card({ ...hetzner, text: "Hetzner: sign in to robot.hetzner.com, invoice 080000000001 (129,50 €)",
       ruleDiffers: "A dunning notice now names suspension on 6/11" })).toMatchObject({ ok: true });
     expect(notify).toHaveBeenLastCalledWith("user:operator", expect.anything(), expect.objectContaining({ id: "pane:dana0001" }),
       expect.objectContaining({ items: [expect.objectContaining({ ruleDiffers: "A dunning notice now names suspension on 6/11" })] }));
@@ -1252,15 +1252,15 @@ describe("Nous's gates", () => {
 
     it("(1) answers a phone question from Space Memory or Live memory: «τηλέφωνο» is no call, and the number's memory shares one word of the question (the 4/11 +66 miss)", async () => {
       // R65 let it through: CARD_HANDS read «τηλέφωνο» as a call, and holdsFact needs three of the question's stems where the memory shares one.
-      const memory = [entry("space_memory:e9810832", "Startup programs: OVHcloud and the other forms 30/10", "Phone +66 82 558 4972 (the operator's) and Industry \"Technology\".")];
+      const memory = [entry("space_memory:e9810832", "Startup programs: OVHcloud and the other forms 30/10", "Phone +66 80 000 0000 (the operator's) and Industry \"Technology\".")];
       const phoneItem = { text: "Hetzner Form A: το τηλέφωνο του αιτούντος", question: "Ποιο τηλέφωνο γράφω ως αιτών στο Form A της Hetzner;" };
       const { card, notify } = setup({ cardMemory: async () => memory });
       expect(await card("Max", phoneItem)).toMatchObject({ ok: false, refused: true, display: "Space already holds this",
-        result: expect.stringContaining("+66 82 558 4972 (Space Memory [space_memory:e9810832])") });
+        result: expect.stringContaining("+66 80 000 0000 (Space Memory [space_memory:e9810832])") });
       // Live personal memory alone answers it too (copilotMemory reads it); a masked number is no value.
       const live = setup({ cardMemory: async () => [entry("space_memory:mask0001", "Bank OTP", "codes go to the operator's Thai phone +66 ..72 only")],
-        copilotMemory: async () => [{ source: "Live personal memory", id: "livemem:phone", key: "phone", text: "+66 82 558 4972", updatedAt: "2026-11-01T00:00:00.000Z" }] });
-      expect(await live.card("Max", phoneItem)).toMatchObject({ refused: true, result: expect.stringContaining("+66 82 558 4972 (Live personal memory livemem:phone)") });
+        copilotMemory: async () => [{ source: "Live personal memory", id: "livemem:phone", key: "phone", text: "+66 80 000 0000", updatedAt: "2026-11-01T00:00:00.000Z" }] });
+      expect(await live.card("Max", phoneItem)).toMatchObject({ refused: true, result: expect.stringContaining("+66 80 000 0000 (Live personal memory livemem:phone)") });
       // A call, or a code to the phone, is still the operator's.
       expect((await card("Max", { text: "Call Hetzner support by phone about the claim", steps: ["Open https://www.hetzner.com/support", "Call the number shown"] })).ok).toBe(true);
       expect((await card("Max", { text: "Read the SMS code on your phone for Piraeus", question: "Which SMS code did your phone get?", code: true })).ok).toBe(true);
@@ -1272,7 +1272,7 @@ describe("Nous's gates", () => {
       "Test Browser + Teleport on your real box, from your phone",
       "Τεστ Browser + Teleport στο πραγματικό σου box, από το κινητό"
     ])("operator 4/12, 5/12: tests are SpaceApp's and Nous's alone, never the operator's card: %s", async (text) => {
-      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 80 000 0000")] });
       expect(await card("Max", { text, question: text })).toMatchObject({ refused: true, display: "Nous answers this itself", result: expect.stringContaining("lab public-host") });
       // Not even the operator's order makes a test their card (operator 5/12).
       expect(await card("Max", { text, question: text }, ["operator order nous_msg:test0001"])).toMatchObject({ refused: true, result: expect.stringContaining("SpaceApp's and Nous's alone") });
@@ -1280,7 +1280,7 @@ describe("Nous's gates", () => {
     });
 
     it("does not answer a handset question with a stored phone number: Does Teleport respond to touch on your mobile?", async () => {
-      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 80 000 0000")] });
       const text = "Does Teleport respond to touch on your mobile?";
       expect(await card("Max", { text, question: text })).toMatchObject({ ok: true });
       expect(notify).toHaveBeenCalledOnce();
@@ -1292,19 +1292,20 @@ describe("Nous's gates", () => {
       "Ποιο τηλέφωνο γράφω ως αιτών στο Form A;",
       "Ποιος είναι ο αριθμός του κινητού σου;"
     ])("still uses stored numbers for an actual number request: %s", async (question) => {
-      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 82 558 4972")] });
+      const { card, notify } = setup({ cardMemory: async () => [entry("space_memory:phone1130", "Contact details", "Phone +66 80 000 0000")] });
       expect(await card("Max", { text: "Applicant contact details", question })).toMatchObject({ ok: false, refused: true, display: "Space already holds this" });
       expect(notify).not.toHaveBeenCalled();
     });
 
     it("(1b) refuses a hands card to run a command on a host Space Memory holds access to, unless triedStored says it failed (10/11 B2 root-on-pve)", async () => {
-      const memory = [entry("memory_ref:3f9a0dbc", "Proxmox Host Access & Root Access (canonical)", "Agents reach pve as root over ssh (example.invalid); pve-az the same way."),
+      const memory = [entry("memory_ref:3f9a0dbc", "Proxmox Host Access & Root Access (canonical)", "Agents reach pve as root over ssh (example.invalid); pve-lab the same way."),
         entry("space_memory:pkg00001", "Release notes", "package.json version bump as root of the repo")];
       const { card, notify } = setup({ cardMemory: async () => memory });
       const b2 = { text: "B2: run the rclone sync as root on pve", steps: ["ssh root@pve", "rclone sync /backups b2:space"] };
       expect(await card("Max", b2)).toMatchObject({ ok: false, refused: true, display: "An agent has access to this host",
         result: expect.stringContaining("Space Memory [memory_ref:3f9a0dbc]") });
-      expect(await card("Max", { text: "Τρέξε την εντολή στο pve-az για το B2" })).toMatchObject({ refused: true, display: "An agent has access to this host" });
+      // pve-lab, not hypervisor: the public export rewrites hypervisor to "hypervisor", which names no host.
+      expect(await card("Max", { text: "Τρέξε την εντολή στο pve-lab για το B2" })).toMatchObject({ refused: true, display: "An agent has access to this host" });
       // A host no memory holds access to, a file name, or a stored access that failed: the card goes.
       expect((await card("Max", { text: "Run the installer on hetzner-box.example.net" })).ok).toBe(true);
       expect(await card("Max", { text: "Run npm install after editing package.json" })).toMatchObject({ refused: true, display: "Nous answers this itself" });
@@ -1407,20 +1408,20 @@ describe("Nous's gates", () => {
         ? [{ key: "lessons-prediction-misses", text: "The operator keeps Vault entries; recommend Keep.", updatedAt: "", similarity: 0.8, shared: [] }] : []);
       const { card, notify } = setup({ lessons: { recall } } as unknown as Partial<NousToolDeps>);
       const item = { text: "Old Vault login for the closed Toggl account", question: "What should happen to it?", options: ["Keep", "Delete it"], recommended: "Delete it" };
-      expect(await card("Dana", item)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("recommend Keep") });
-      expect(notify).not.toHaveBeenCalled();
+      expect(await card("Dana", item)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*recommend Keep/) });
+      expect(notify).toHaveBeenCalledOnce();
     });
 
-    it("(4d) 1056: a card or decision recommending against a saved principle rule is held once (keep over delete)", async () => {
+    it("(4d) 1056: a card or decision recommending against a saved principle rule brings the rule on its result once (keep over delete)", async () => {
       const operatorRules = async () => [{ id: "space_memory:keep0001", title: "Records", body: "Keep old entries over deleting them." }];
-      const { card, notify, tools } = setup({ operatorRules } as Partial<NousToolDeps>);
+      const { card, notify, tools } = setup({ operatorRules, ask: async (input: { title: string }) => ({ id: "nous_decision:keep", status: "OPEN", title: input.title }) } as unknown as Partial<NousToolDeps>);
       const item = { text: "Old Vault login for the closed Toggl account", question: "What should happen to it?", options: ["Keep", "Delete it"], recommended: "Delete it" };
-      expect(await card("Dana", item)).toMatchObject({ refused: true, result: expect.stringContaining("\"Delete it\" goes against \"keep over delete\" (operator rule [space_memory:keep0001]") });
-      expect((await card("Dana", item)).ok).toBe(true);
+      expect(await card("Dana", item)).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: \"Delete it\" goes against \"keep over delete\" (operator rule [space_memory:keep0001]") });
+      expect(await card("Dana", item)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
       expect((await card("Max", { ...item, ruleDiffers: "The login leaks a shared password" })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledTimes(3);
       expect(await tools.execute("space_ask_operator", { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes. Prediction: yes (70%)",
-        checked: ["Disk: 2 GB of Toggl backups"] }, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("keep over delete") });
+        checked: ["Disk: 2 GB of Toggl backups"] }, ctx)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*keep over delete/) });
     });
 
     it("1/12 c596bec3: checks the executable deletion hidden behind an affirmative option before asking", async () => {
@@ -1434,9 +1435,7 @@ describe("Nous's gates", () => {
       const input = { category: "EXTERNAL", title: "Run a temporary Azure Win11 lab for the sandbox?", body: "Test 1.2.5 on credits, then destroy the lab.",
         recommendation: "Yes: test on credits.", options: [yes, no], prediction: { answer: yes, confidence: 55 }, action, checked: ["Finn: the old lab is gone"] };
       const { tools } = setup(deps);
-      expect(await tools.execute("space_ask_operator", input, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("keep over delete") });
-      expect(ask).not.toHaveBeenCalled();
-      expect((await tools.execute("space_ask_operator", input, ctx)).ok).toBe(true);
+      expect(await tools.execute("space_ask_operator", input, ctx)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*keep over delete/) });
       expect(ask).toHaveBeenCalledOnce();
       for (const change of [
         { recommendation: "No: leave it partial.", prediction: { answer: no, confidence: 55 } },
@@ -1450,16 +1449,17 @@ describe("Nous's gates", () => {
       }
     });
 
-    it("(4d') Daily Nous errors 30/11: a lesson and a principle rule on the same card or ask are one hold, so the retry passes", async () => {
+    it("(4d') Daily Nous errors 30/11: a lesson and a principle rule on the same card or ask are one note, and the retry brings neither again", async () => {
       const operatorRules = async () => [{ id: "space_memory:keep0001", title: "Records", body: "Keep old entries over deleting them." }];
       const recall = vi.fn(async () => [{ key: "lessons-vault-keep", text: "Check the Vault entry is unused first.", updatedAt: "", similarity: 0.8, shared: [] }]);
-      const { card, notify, tools } = setup({ operatorRules, lessons: { recall } } as unknown as Partial<NousToolDeps>);
+      const { card, notify, tools } = setup({ operatorRules, lessons: { recall }, ask: async (input: { title: string }) => ({ id: "nous_decision:keep", status: "OPEN", title: input.title }) } as unknown as Partial<NousToolDeps>);
       const item = { text: "Old Vault login for the closed Toggl account", question: "What should happen to it?", options: ["Keep", "Delete it"], recommended: "Delete it" };
       const held = await card("Dana", item);
-      expect(held).toMatchObject({ refused: true, result: expect.stringContaining("Check the Vault entry is unused first.") });
+      expect(held).toMatchObject({ ok: true, result: expect.stringContaining("Check the Vault entry is unused first.") });
+      expect(held.result).toContain("From your memory:");
       expect(held.result).toContain("goes against \"keep over delete\"");
-      expect((await card("Dana", item)).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await card("Dana", item)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
+      expect(notify).toHaveBeenCalledTimes(2);
       const ask = { category: "DESTRUCTIVE", title: "Delete the old Toggl backups?", body: "They take 2 GB.", recommendation: "Yes. Prediction: yes (70%)", checked: ["Disk: 2 GB of Toggl backups"] };
       const next = { ...ctx, turnId: "nous_turn:next" };
       const askHeld = await tools.execute("space_ask_operator", ask, next);
@@ -1468,14 +1468,14 @@ describe("Nous's gates", () => {
       expect(await tools.execute("space_ask_operator", ask, next)).not.toMatchObject({ result: expect.stringContaining("keep over delete") });
     });
 
-    it("(4e) 1155: a card asking a step the operator already said cannot work is held once with the rule (18/11 REVIEW: Azure account cards)", async () => {
+    it("(4e) 1155: a card asking a step the operator already said cannot work brings the rule on its result once (18/11 REVIEW: Azure account cards)", async () => {
       const operatorRules = async () => [{ id: "space_memory:az01", title: "Operator: Azure account", body: "Το Azure account δεν γίνεται με την κάρτα." }];
       const { card, notify } = setup({ operatorRules } as Partial<NousToolDeps>);
       const item = { text: "Open an Azure account with the saved card", question: "Go ahead?", options: ["Yes", "No"], recommended: "Yes" };
-      expect(await card("Dana", item)).toMatchObject({ refused: true, result: expect.stringContaining("the operator already said this cannot work: operator rule [space_memory:az01]") });
+      expect(await card("Dana", item)).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*the operator already said this cannot work: operator rule \[space_memory:az01\]/) });
       expect((await card("Dana", item)).ok).toBe(true);
       expect((await card("Max", { ...item, ruleDiffers: "A new card was added on 20/11" })).ok).toBe(true);
-      expect(notify).toHaveBeenCalledTimes(2);
+      expect(notify).toHaveBeenCalledTimes(3);
     });
 
     it("(4b) refuses an item a card closed in the last 2 hours already asked, on any pane (13/11 REVIEW: one npm 2FA link on 3 cards)", async () => {

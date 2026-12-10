@@ -28,7 +28,7 @@ export function VoiceSettingsCard() {
 
   const languageOptions = serverSettings?.languageOptions ?? ["auto", "el", "en"];
   const providerModelIds = providerDescriptor?.models.map((m) => m.id);
-  const modelOptions = providerModelIds && providerModelIds.length > 0 ? providerModelIds : (serverSettings?.modelOptions ?? ["gemini-3.8-live"]);
+  const modelOptions = providerModelIds && providerModelIds.length > 0 ? providerModelIds : (serverSettings?.modelOptions ?? ["gemini-4-live"]);
 
   const providerVoiceIds = providerDescriptor?.voices.map((v) => v.id);
   const voiceOptions = providerVoiceIds && providerVoiceIds.length > 0 ? providerVoiceIds : (serverSettings?.voiceOptions ?? ["Aoede"]);
@@ -102,7 +102,7 @@ export function VoiceSettingsCard() {
             const desc = LIVE_AUDIO_PROVIDERS[provider];
             updateVoiceSettings({
               provider,
-              model: desc?.defaultModel || (provider === "google" ? "gemini-3.8-live" : "gpt-transcribe"),
+              model: desc?.defaultModel || (provider === "google" ? "gemini-4-live" : "gpt-transcribe"),
               voice: desc?.defaultVoice || (provider === "google" ? "Aoede" : "alloy")
             });
           }}

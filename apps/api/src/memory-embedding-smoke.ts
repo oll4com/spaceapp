@@ -12,6 +12,15 @@ interface EmbeddingSmokeResponse {
 type EmbeddingFetchLike = (url: string, init: RequestInit) => Promise<EmbeddingSmokeResponse>;
 type MemoryEmbeddingProvider = "openai" | "codex-lb";
 
+/** A gateway reload drains the old worker: a keep-alive request landing on it then gets a 503 (stable 10/12 08:29:06), so ask once more. */
+const askAgainAfterRestart503 = (fetchImpl: EmbeddingFetchLike): EmbeddingFetchLike => async (url, init) => {
+  const response = await fetchImpl(url, init);
+  if (response.status !== 503) return response;
+  await Promise.resolve().then(() => response.json()).catch(() => null); // frees the connection
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return fetchImpl(url, init);
+};
+
 export interface MemoryEmbeddingSmokeOptions {
   now?: Date;
   pgvectorReady?: boolean;
@@ -396,7 +405,7 @@ export async function createMemoryEmbedding(
   if (!credential) {
     throw new Error("Embedding credential file is empty.");
   }
-  const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
+  const fetchImpl = askAgainAfterRestart503(options.fetchImpl ?? ((url, init) => fetch(url, init)));
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), config.memoryEmbeddingTimeoutMs);
   try {
@@ -470,7 +479,7 @@ export async function createMemoryEmbeddings(
   if (!credential) {
     throw new Error("Embedding credential file is empty.");
   }
-  const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
+  const fetchImpl = askAgainAfterRestart503(options.fetchImpl ?? ((url, init) => fetch(url, init)));
   const abort = new AbortController();
   // The local model takes about a second a text on the CPU: each two texts of a batch get the whole timeout.
   const timeout = setTimeout(() => abort.abort(), config.memoryEmbeddingTimeoutMs * Math.ceil(input.length / 2));

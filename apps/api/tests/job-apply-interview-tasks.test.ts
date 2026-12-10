@@ -15,7 +15,7 @@ const bangkokStore = () => {
   store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" } });
   return store;
 };
-const hackerRank = "Hi Nikolaos,\nYou have been invited to attend the challenge.\nStart Login Date/Time: 27 Oct 2026 09:31 AM IST (Asia - Kolkata)\nEnd Login Date/Time: 3 Nov 2026 09:31 AM IST (Asia - Kolkata)\nGood luck!";
+const hackerRank = "Hi Alex,\nYou have been invited to attend the challenge.\nStart Login Date/Time: 27 Oct 2026 09:31 AM IST (Asia - Kolkata)\nEnd Login Date/Time: 3 Nov 2026 09:31 AM IST (Asia - Kolkata)\nGood luck!";
 const request = (overrides: Partial<InterviewRequest> = {}): InterviewRequest => ({
   account: "ntheogr@gmail.com", threadId: "1a17b854ae8ffb10", subject: "[Due 7 days] Your HackerRank Agoda's Technical Assessment (Back End) - Software Engineering Invitation",
   from: "HackerRank <support@hackerrankforwork.com>", text: hackerRank, sentAt: "2026-10-27T04:01:00.000Z", application: null, ...overrides
@@ -101,17 +101,17 @@ describe("test and interview tasks", () => {
     const finn = { id: "jobapp:finn", company: "FINN", role: "Lead Frontend Engineer" };
     const invite = request({ threadId: "1a17703e474931dc", subject: "FINN Frontend Engineer - React Assessment - Remote at Ewa Services", from: "Ewa Services Hiring Team <support@hackerrankforwork.com>",
       text: "You have been invited to take the test. Interview Duration: 65 minutes", sentAt: "2026-10-26T07:01:10.000Z", application: finn });
-    const recruiter: PassMail = { threadId: "1a177036652c1ee9", company: "FINN", sentAt: "2026-10-26T07:01:00.000Z", from: "sohail.k@ewa-services.com",
+    const recruiter: PassMail = { threadId: "1a177036652c1ee9", company: "FINN", sentAt: "2026-10-26T07:01:00.000Z", from: "recruiter@ewa-services.example",
       subject: "Your FINN interview journey starts here, 15", text: "Look for an email from HackerRank Chakra, please complete it within: 7 days" };
     const sibling = siblingDeadline(invite, [recruiter]);
-    expect(sibling).toEqual({ dueAt: "2026-11-02T07:01:00.000Z", from: "sohail.k@ewa-services.com", threadId: "1a177036652c1ee9" });
+    expect(sibling).toEqual({ dueAt: "2026-11-02T07:01:00.000Z", from: "recruiter@ewa-services.example", threadId: "1a177036652c1ee9" });
     // Another company, another hour, or the invite's own thread do not count.
     expect(siblingDeadline(invite, [{ ...recruiter, company: "Agoda" }])).toBeNull();
     expect(siblingDeadline(invite, [{ ...recruiter, sentAt: "2026-10-26T09:30:00.000Z" }])).toBeNull();
     expect(siblingDeadline(invite, [{ ...recruiter, threadId: invite.threadId }])).toBeNull();
     const task = await recordInterviewTask(store, owner, invite, sibling);
     expect(task.title).toBe("Test: FINN Frontend Engineer - React Assessment - Remote at Ewa Services, due Mon 2 Nov 14:01 GMT+7");
-    expect(task.objective).toContain("Deadline stated in: sohail.k@ewa-services.com (thread 1a177036652c1ee9); this mail states none.");
+    expect(task.objective).toContain("Deadline stated in: recruiter@ewa-services.example (thread 1a177036652c1ee9); this mail states none.");
     // The deadline belongs to the invite's thread only: the recruiter's thread has no task of its own.
     expect((await store.listTaskItems(owner, { q: "1a177036652c1ee9 (", page: 1, pageSize: 5 })).items).toHaveLength(0);
     const corrected = await setInterviewDeadline(store, owner, invite.threadId, "2026-11-02T18:00:00+07:00");
@@ -121,10 +121,10 @@ describe("test and interview tasks", () => {
   it("takes Flosum's deadline from the Hireflix invite of the pass, in the operator's zone", async () => {
     const store = bangkokStore();
     const flosum = { id: "jobapp:flosum", company: "Flosum", role: "Senior Node.js Developer" };
-    const resend = request({ threadId: "1a19f9ebbd072df4", subject: "Re: Senior Node.js Developer (Romania) - Flosum", from: "Nicole Suico <nicole@flosum.com>",
+    const resend = request({ threadId: "1a19f9ebbd072df4", subject: "Re: Senior Node.js Developer (Romania) - Flosum", from: "Pat Recruiter <pat@flosum.example>",
       text: "I've just resent the Hireflix video interview invitation to your email.", sentAt: "2026-11-05T13:39:59.000Z", application: flosum });
     const hireflix: PassMail = { threadId: "1a1abf22d07df18f", company: "Flosum", sentAt: "2026-11-05T13:42:00.000Z", from: "Flosum via Hireflix <users@hireflix.com>",
-      subject: "Nikolaos, great news! You're moving forward to the next step", text: "The next step is a short video interview. Please note the link is valid for 48 hours." };
+      subject: "Alex, great news! You're moving forward to the next step", text: "The next step is a short video interview. Please note the link is valid for 48 hours." };
     const task = await recordInterviewTask(store, owner, resend, siblingDeadline(resend, [hireflix]));
     expect(taskDeadline(task)).toBe("2026-11-07T13:42:00.000Z");
     expect(task.title).toBe("Interview: Re: Senior Node.js Developer (Romania) - Flosum, Sat 7 Nov 20:42 GMT+7");

@@ -15,10 +15,15 @@ export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
 export { GLM_HELPER_MODEL, glmOpening, withGlmModel } from "./glm-helper.js";
 
 /** A pane on a GLM model takes no code work (CODE_MODEL_RULE, operator 7/12 nous_msg:09ea03ad), as a Flash or Antigravity pane. */
+// engproj:qRxuPWOAVF-S: Nous marks browser, sign-in, form or screenshot work "Non-code task:"; nouns like code, build or repository then pass, real code steps never.
+const NON_CODE_MARK = /^\s*non-code task\s*:/i;
+const HARD_CODE_WORK = /\b(?:worktree|merge[- ]queue|space-queue\s+submit|test:deploy|apk|engineer[- ]copilot|git\s+(?:commit|push|merge|rebase|checkout|add|apply)|npm\s+(?:run|test|install|ci)|code change|change the code|write (?:the )?code)\b/i;
 export function glmCodeGuard(panes: Pane[], text: string): { held: Pane[]; text: string } | null {
-  const held = CODE_WORK.test(text) ? panes.filter(glmPane) : [];
+  const code = NON_CODE_MARK.test(text) ? HARD_CODE_WORK.test(text) : CODE_WORK.test(text);
+  const held = code ? panes.filter(glmPane) : [];
   return held.length ? { held, text: `Not sent to ${held.map((pane) => `${paneLabel(pane)} (${pane.modelId})`).join(", ")}: a GLM pane takes non-code work only; `
-    + "code goes to Claude Opus (type claude) or GPT-6 Astra (type codex) (CODE_MODEL_RULE)." } : null;
+    + "code goes to Claude Opus (type claude) or GPT-6 Astra (type codex) (CODE_MODEL_RULE). Browser, sign-in, form or screenshot work with no code change, git command, "
+    + "build or test run: send it again starting with \"Non-code task:\"." } : null;
 }
 
 /**

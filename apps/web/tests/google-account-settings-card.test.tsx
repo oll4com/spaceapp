@@ -12,7 +12,7 @@ afterEach(() => {
 
 describe("GoogleAccountSettingsCard and email masking", () => {
   it("correctly masks email addresses of various formats", () => {
-    expect(maskEmail("jordanlee7@gmail.com")).toBe("jo***e7@g***l.com");
+    expect(maskEmail("jordan77@example.invalid")).toBe("jo***77@e***e.invalid");
     expect(maskEmail("alex@example.org")).toBe("a***x@e***e.org");
     expect(maskEmail("me@test.co.uk")).toBe("m***@t***t.co.uk");
     expect(maskEmail("invalid-email")).toBe("***");
@@ -23,7 +23,7 @@ describe("GoogleAccountSettingsCard and email masking", () => {
     const auth: AuthMe = {
       user: {
         id: "user:operator",
-        email: "jordanlee7@gmail.com",
+        email: "jordan77@example.invalid",
         role: "ADMIN"
       },
       isAuthenticated: true,
@@ -34,10 +34,10 @@ describe("GoogleAccountSettingsCard and email masking", () => {
     render(<GoogleAccountSettingsCard auth={auth} onAuthRefresh={vi.fn()} />);
 
     // Masked email should be rendered initially
-    expect(screen.getByText("jo***e7@g***l.com")).toBeTruthy();
-    expect(screen.queryByText("jordanlee7@gmail.com")).toBeNull();
+    expect(screen.getByText("jo***77@e***e.invalid")).toBeTruthy();
+    expect(screen.queryByText("jordan77@example.invalid")).toBeNull();
 
-    const maskedElement = screen.getByText("jo***e7@g***l.com");
+    const maskedElement = screen.getByText("jo***77@e***e.invalid");
     expect(maskedElement.getAttribute("data-sensitive-masked")).toBe("manual");
   });
 
@@ -45,7 +45,7 @@ describe("GoogleAccountSettingsCard and email masking", () => {
     const auth: AuthMe = {
       user: {
         id: "user:operator",
-        email: "jordanlee7@gmail.com",
+        email: "jordan77@example.invalid",
         role: "ADMIN"
       },
       isAuthenticated: true,
@@ -59,15 +59,15 @@ describe("GoogleAccountSettingsCard and email masking", () => {
     fireEvent.click(revealBtn);
 
     // Full email should now be visible
-    expect(screen.getByText("jordanlee7@gmail.com")).toBeTruthy();
-    expect(screen.queryByText("jo***e7@g***l.com")).toBeNull();
+    expect(screen.getByText("jordan77@example.invalid")).toBeTruthy();
+    expect(screen.queryByText("jo***77@e***e.invalid")).toBeNull();
 
     const hideBtn = screen.getByRole("button", { name: "Hide email" });
     fireEvent.click(hideBtn);
 
     // Email should be masked again
-    expect(screen.getByText("jo***e7@g***l.com")).toBeTruthy();
-    expect(screen.queryByText("jordanlee7@gmail.com")).toBeNull();
+    expect(screen.getByText("jo***77@e***e.invalid")).toBeTruthy();
+    expect(screen.queryByText("jordan77@example.invalid")).toBeNull();
   });
 
   it("enables Google Account Link when googleAuthEnabled is true", () => {

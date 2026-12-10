@@ -149,7 +149,8 @@ export function historicalToolHold(name: string, error: string): boolean {
       if (name === "space_mail_read" && /^No message \S+ in thread \S+\. Its messages: /.test(error)) return true;
       // 4/12 14:13Z: an attachment read on Gmail's per-user rate limit waits it out (mailFailed) like a thread read, so no longer fails.
       if (name === "space_mail_read" && /Gmail rate limit reached \(/.test(error)) return true;
-      return /is not a mail account of this pane\.|: Gmail no longer has that message or thread\.|Attachment was not found\./.test(error);
+      // 10/12: a malformed thread id (Gmail 400 "Invalid id value") is refused with the search to find it, no longer "read it once more".
+      return /is not a mail account of this pane\.|: Gmail no longer has that message or thread\.|Attachment was not found\.|Gmail request failed \(400\): invalidArgument: Invalid id value/.test(error);
     // 5/12: mail-copilot refuseRestoredShape (10 of 16 failures 5/12) refuses an archive of a shape the operator restored; held since.
     case "space_mail_modify": return /^Not moved out of the inbox: the operator brought mail from /.test(error);
     case "space_look":

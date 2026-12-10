@@ -8,7 +8,7 @@ import { errorCause } from "../src/room-agent-tools.js";
 const card = { id: "nous_msg:card0001", kind: "OPERATOR", ownerUserId: "user:operator", meta: { person: true },
   content: "[Dino · Emma] My answer to \"Outlier: να συνεχίσω;\": ναι" };
 const real = { id: "nous_msg:real0001", kind: "OPERATOR", ownerUserId: "user:operator", meta: { person: true },
-  content: "Λάθος, το B2 είναι κλειστό μόνο στο pve-az" };
+  content: "Λάθος, το B2 είναι κλειστό μόνο στο hypervisor" };
 describe("space_nous_outcome corrections", () => {
   const tools = createNousTools({ listConversation: async () => [card, real] } as unknown as NousToolDeps);
   const ctx = (replyTo: string[]) => ({ owner: "user:operator", turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1",
@@ -52,7 +52,7 @@ describe("space_nous_outcome corrections", () => {
     const at = "2026-11-16T13:56:00.000Z";
     const open = [{ key: "k1", messageId: "nous_msg:first001", summary: "Only very big free programs", correction: true, turnId: "nous_turn:t0", openedAt: at, reportedAt: at },
       { key: "k2", messageId: "nous_msg:plain001", summary: "Check the backup", turnId: "nous_turn:t0", openedAt: at, reportedAt: at },
-      { key: "k3", messageId: real.id, summary: "B2 only on pve-az", correction: true, turnId: "nous_turn:t0", openedAt: at, reportedAt: at }];
+      { key: "k3", messageId: real.id, summary: "B2 only on hypervisor", correction: true, turnId: "nous_turn:t0", openedAt: at, reportedAt: at }];
     const reported = vi.fn(async () => undefined);
     const withOpen = createNousTools({ listConversation: async () => [card, real],
       requestDone: { named: async (_owner: string, requests: unknown[]) => requests, openList: async () => open, reported } } as unknown as NousToolDeps);

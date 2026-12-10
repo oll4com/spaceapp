@@ -357,7 +357,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         // (6,275 read Mail Copilot notices for each of its questions).
         const open = await Promise.all([deps.repository.list(parsed.ownerUserId, { status: "WAITING", source: parsed.source, dedupeKey: parsed.dedupeKey, limit: 1 }),
           everyRecord(parsed.ownerUserId, { status: "WAITING", source: parsed.source, kind: parsed.kind })]).then((found) => found.flat()).catch(() => [] as SpaceNotification[]);
-        // A shop card merges only with one naming the same order number (5/12 nous_msg:9fcf6cc9, three cards for 261205-1662852); never by topic
+        // A shop card merges only with one naming the same order number (5/12 nous_msg:9fcf6cc9, three cards for 261205-1600004); never by topic
         // (3/12 c99efdc4: a Skroutz order card closed through an older thread's merged key).
         const text = `${parsed.title}\n${parsed.body ?? ""}`, orders = ollaShopCard(text) ? shopOrderIds(text) : null;
         prior = open.find((item) => item.dedupeKey === parsed.dedupeKey) ?? (orders

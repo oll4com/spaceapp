@@ -336,7 +336,7 @@ async function openGoogleVoiceSession(
   try {
     session = await api.createVoiceRealtimeCall({
       provider: "google",
-      model: options.model || "gemini-3.8-live",
+      model: options.model || "gemini-4-live",
       language: options.language,
       voice: (options.voice as VoiceModelVoice) || "Aoede",
       opening: options.opening,
@@ -377,7 +377,7 @@ async function openGoogleVoiceSession(
     openSocket.send(
       JSON.stringify({
         setup: {
-          model: `models/${options.model || "gemini-3.8-live"}`,
+          model: `models/${options.model || "gemini-4-live"}`,
           generationConfig: {
             responseModalities: ["AUDIO"]
           },

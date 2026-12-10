@@ -7,6 +7,7 @@ import { cookieName, verifySession, type AuthConfig } from "./auth.js";
 import { createPriceCatalogLoader } from "./auto-route-facts.js";
 import { createSlackClient, parseSlackEnvelope, verifySlackSignature } from "./channel-slack.js";
 import { createTelegramChannel } from "./channel-telegram.js";
+import { createDiscordChannel } from "./channel-discord.js";
 import type { ConnectorCrypto } from "./dot-connectors.js";
 import { createBotFrameworkVerifier, createTeamsClient, parseTeamsActivity } from "./channel-teams.js";
 import { createWhatsAppClient, parseWhatsAppWebhook, verifyWhatsAppSignature, whatsAppChallenge } from "./channel-whatsapp.js";
@@ -60,15 +61,19 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
     handle: (message): Promise<void> => dotChannelService!.handleInbound(message),
     reservedBotIds: async () => store instanceof PostgresSpaceStore ? [(await store.createTelegramPersistence().getIntegration()).botUserId] : [],
     log: (message, error) => app.log.warn({ err: error }, message) }) : null;
+  // Plan coWUp step 9β: each user's own Discord bot, through the Gateway (outbound WebSocket, no inbound port).
+  const discordChannel = channelsOn ? createDiscordChannel({ repo: channelsRepository, crypto: connectorCrypto,
+    handle: (message): Promise<void> => dotChannelService!.handleInbound(message), log: (message, error) => app.log.warn({ err: error }, message) }) : null;
   const dotChannelService = channelsOn ? createDotChannelService({
-    repo: channelsRepository, slack: slackClient, teams: teamsClient, whatsapp: whatsappClient, telegram: telegramChannel,
+    repo: channelsRepository, slack: slackClient, teams: teamsClient, whatsapp: whatsappClient, telegram: telegramChannel, discord: discordChannel,
     providers: [
       { provider: "SLACK", configured: Boolean(slackClient), reason: slackClient ? null : "Slack needs an app on this server (SPACE_SLACK_SIGNING_SECRET and SPACE_SLACK_BOT_TOKEN).",
         appUrl: slackClient ? slackAppUrl(process.env.SPACE_SLACK_APP_ID) : null },
       { provider: "TEAMS", configured: Boolean(teamsClient), reason: teamsClient ? null : "Teams needs a bot registration on this server (SPACE_TEAMS_APP_ID and SPACE_TEAMS_APP_PASSWORD)." },
       { provider: "WHATSAPP", configured: Boolean(whatsappClient), reason: whatsappClient ? null
         : "WhatsApp needs a Meta Business app on this server (SPACE_WHATSAPP_APP_SECRET, SPACE_WHATSAPP_VERIFY_TOKEN, SPACE_WHATSAPP_ACCESS_TOKEN and SPACE_WHATSAPP_PHONE_NUMBER_ID)." },
-      { provider: "TELEGRAM", configured: true, reason: null }
+      { provider: "TELEGRAM", configured: true, reason: null },
+      { provider: "DISCORD", configured: true, reason: null }
     ],
     store, dots: dotsRepository,
     pickRoom: async (owner) => {
@@ -114,7 +119,7 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
     whatsapp: whatsappClient && whatsappAppSecret && whatsappVerifyToken ? { parse: parseWhatsAppWebhook,
       verify: (rawBody, signature) => verifyWhatsAppSignature({ rawBody, signature, appSecret: whatsappAppSecret }),
       challenge: (query) => whatsAppChallenge(query, whatsappVerifyToken) } : null,
-    telegram: telegramChannel,
+    telegram: telegramChannel, discord: discordChannel,
     log: (message, error) => app.log.warn({ err: error }, message)
   });
   const { dotEvalsRepository } = registerDotLiveAndEvals(app, { store, config, options, eventBus, defaultRouteRateLimitOptions, dotsAuthenticatedOwner,
@@ -163,7 +168,7 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
       dotChannelTimer = setInterval(() => void dotChannelService.sweep().catch((error) => app.log.warn({ err: error }, "Channel sweep failed.")), 15_000);
       dotChannelTimer.unref();
       // Each connected Telegram bot is long-polled here only, so two instances never read one bot.
-      telegramChannel?.start();
+      telegramChannel?.start(); discordChannel?.start();
     }
     if (dotDelegationService) {
       // Delegated Goals report their outcome to the delegating conversation; a busy conversation is retried.
@@ -180,7 +185,7 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
     }
   });
   app.addHook("onClose", async () => { if (dotScheduleTimer) clearInterval(dotScheduleTimer); if (dotGoalReconcileTimer) clearInterval(dotGoalReconcileTimer);
-    if (dotDelegationTimer) clearInterval(dotDelegationTimer); if (dotChannelTimer) clearInterval(dotChannelTimer); telegramChannel?.stop();
+    if (dotDelegationTimer) clearInterval(dotDelegationTimer); if (dotChannelTimer) clearInterval(dotChannelTimer); telegramChannel?.stop(); discordChannel?.stop();
     if (dotProactiveTimer) clearInterval(dotProactiveTimer); });
   return { dotChannelService, dotEvalsRepository };
 }

@@ -19,6 +19,10 @@ export const isStopOrder = (text: string) => STOP.test(fold(text));
 /** Strip Space's appended text and card-answer prefix so only the operator's own words remain (same pattern as work-claims.ts ownWords). */
 const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone)[\s\S]*$/, "");
 /** A message the operator typed (pane relays carry meta.person false), with the Nous message it replied to (meta.quote). */
+/** The operator's own words minus what they pasted: <pasted_content> blocks, "> " quotes, and a pasted lesson/report block (a "## " header or
+ * "- [id]" bullet line up to the next blank line), so a stop quoted inside pasted text is not their stop (9/12 refusals on nous_msg:89c7cf6b). */
+const ownStopWords = (content: string) => ownWords(content).replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/gi, "")
+  .replace(/^(?:>|#{1,6} |- \[)[^\n]*(?:\n(?!\s*\n)[^\n]*)*/gm, "");
 const typed = (message: NousMessage) => message.kind === "OPERATOR" && message.meta?.person !== false;
 const subjectOf = (message: NousMessage) => {
   const quote = message.meta?.quote as { text?: unknown } | undefined;
@@ -29,7 +33,7 @@ const subjectOf = (message: NousMessage) => {
 export function stopOrderRefusal(messages: readonly NousMessage[], text: string): string | null {
   if (RELAYS_STOP.test(fold(text.split(/[.!?](?:\s|$)|\n/)[0]!))) return null;
   const operator = messages.filter(typed);
-  if (!operator.some((message) => isStopOrder(ownWords(message.content)))) return null;
+  if (!operator.some((message) => isStopOrder(ownStopWords(message.content)))) return null;
   // The send's subject: its own words and those of the operator messages it cites (an order cited as nous_msg:50ef21af).
   const cited = [...text.matchAll(/nous_msg:([A-Za-z0-9]{8,})/g)].map((match) => `nous_msg:${match[1]}`);
   const isCited = (message: NousMessage) => cited.some((id) => message.id.startsWith(id));
@@ -37,14 +41,15 @@ export function stopOrderRefusal(messages: readonly NousMessage[], text: string)
   // The newest of the other operator messages about this send (rankByWords: rare shared words weigh most, ≥0.3 of the best); a cited one
   // would only match itself. A cited order newer than the stop is the operator's own newer word.
   const stop = rankByWords(operator.filter((message) => !isCited(message)), subjectOf, subject).map((match) => match.doc).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  if (!stop || !isStopOrder(ownWords(stop.content)) || operator.some((message) => isCited(message) && message.createdAt > stop.createdAt)) return null;
+  if (!stop || !isStopOrder(ownStopWords(stop.content)) || operator.some((message) => isCited(message) && message.createdAt > stop.createdAt)) return null;
   // At least three shared words, one of them rare in the conversation, so a weak best match does not stop unrelated work.
   const words = new Set(foldWords(subject));
   const shared = [...new Set(foldWords(subjectOf(stop)))].filter((word) => words.has(word));
   const df = (word: string) => messages.filter((message) => foldWords(subjectOf(message)).includes(word)).length;
   if (shared.length < 3 || !shared.some((word) => (messages.length + 1) / (df(word) + 1) >= RARE)) return null;
-  const quote = stop.content.replace(/\s+/g, " ").trim();
-  return `Not sent: the operator's newest message on this (${stop.id}, ${stop.createdAt.slice(0, 16).replace("T", " ")} UTC: «${quote.length > 300 ? `…${quote.slice(-300)}` : quote}») `
+  const quote = ownStopWords(stop.content).replace(/\s+/g, " ").trim();
+  return `Rule matched: the operator's stop order (stop-order.ts; stop words «${STOP.exec(fold(quote))![0]}» in ${stop.id}). `
+    + `Not sent: the operator's newest message on this (${stop.id}, ${stop.createdAt.slice(0, 16).replace("T", " ")} UTC: «${quote.length > 300 ? `…${quote.slice(-300)}` : quote}») `
     + `is a stop, newer than the order you are carrying out (shared words: ${shared.join(", ")}). Nothing about it goes to a pane until the operator lifts `
     + "the stop in their own words; answer them instead. If this send is about something else, send it without those words.";
 }

@@ -507,7 +507,8 @@ export const schemas = {
     track: z.boolean().optional().describe("Open tracking: each recipient's mail gets its own 1x1 pixel at send time (opens show in Mail Copilot → Campaigns → Opens).")
   }),
   space_mail_campaign_lab: z.object({ campaign: z.string().trim().regex(/^mcamp:[A-Za-z0-9_-]{6,80}$/) }),
-  space_mail_campaign_submit: z.object({ campaign: z.string().trim().regex(/^mcamp:[A-Za-z0-9_-]{6,80}$/) }),
+  space_mail_campaign_submit: z.object({ campaign: z.string().trim().regex(/^mcamp:[A-Za-z0-9_-]{6,80}$/),
+    seedAllowance: z.string().trim().min(10).max(500).optional().describe("Your reason to let a SEED FAIL with Spam on fewer than half the copies reach review, for this campaign as it is now (an edit voids it); every other FAIL still blocks, and the approval stays separate.") }),
   space_mail_sender: z.object({
     sender: z.string().trim().regex(/^msender:[A-Za-z0-9_-]{6,80}$/),
     caps: mailSenderUpdateSchema.shape.caps.describe("perMinute 1-60, perDay 1-100000; with the warm-up stage, the lower daily figure wins. providerPerMinute {gmail, microsoft, yahoo}: each provider's share of the minute (defaults 6, 4, 3), at most perMinute; left out it stays as set, {} restores the defaults."),

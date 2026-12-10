@@ -47,7 +47,7 @@ describe("a Nous turn's output, read the same in the worker and from the CLI con
 
   it("never quotes the turn's own stream-json when the CLI was killed mid-stream", () => {
     // 12/11 05:37Z: a host restart killed Claude Code inside a tool call; the chat showed this cut line.
-    const cut = `${delta("n- The resize restarts pve-az.")}\n{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":", \\"pane`;
+    const cut = `${delta("n- The resize restarts hypervisor.")}\n{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":", \\"pane`;
     const killed = (code: number | null, stderr = "", signal: string | null = null) => {
       const reader = createNousTurnReader(true);
       reader.push(cut);

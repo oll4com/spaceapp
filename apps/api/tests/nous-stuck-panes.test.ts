@@ -122,7 +122,7 @@ describe("R35-1: a CLI pane frozen on a spinner, or never taking a queued text, 
     expect(standing).toHaveBeenCalledTimes(2);
   });
 
-  it("refuses a verdict that hides a stuck pane (frozen Emma was checked ok working and waiting date)", async () => {
+  it("brings a stuck pane on the result of a verdict that would hide it (frozen Emma was checked ok working and waiting date)", async () => {
     const room = { id: "room:alex0001", name: "Alex", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null, order: 1 } as unknown as Room;
     const emma = { id: "pane:kDGQgEZG1Ws1", roomId: room.id, paneName: "Emma", title: "Emma", mode: "TERMINAL", isClosed: false, terminalRuntimeId: "cli:claude" } as unknown as Pane;
     const watch = createNousPaneWatch({ repository: new InMemoryNousPaneChecksRepository(), now: () => T0 });
@@ -130,9 +130,9 @@ describe("R35-1: a CLI pane frozen on a spinner, or never taking a queued text, 
       stuckPane: (paneId: string) => paneId === emma.id ? "STUCK: screen and CLI state unchanged 40 min" : null } as never);
     const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
     for (const verdict of ["OK_WORKING", "WAITING_DATE"]) {
-      expect(await tools.execute("space_pane_checked", { room: "Alex", pane: "Emma", verdict, nextCheckInMinutes: 30 }, ctx)).toMatchObject({ ok: false, refused: true,
-        result: `Emma: STUCK: screen and CLI state unchanged 40 min. A ${verdict} verdict would hide it; act on it, or record NEEDS_ACTION or BLOCKED.` });
+      expect(await tools.execute("space_pane_checked", { room: "Alex", pane: "Emma", verdict, nextCheckInMinutes: 30 }, ctx)).toMatchObject({ ok: true,
+        result: expect.stringContaining(`From your memory: Emma: STUCK: screen and CLI state unchanged 40 min. A ${verdict} verdict would hide it; act on it, or record NEEDS_ACTION or BLOCKED.`) });
     }
-    expect((await tools.execute("space_pane_checked", { room: "Alex", pane: "Emma", verdict: "NEEDS_ACTION", note: "restarting it" }, ctx)).ok).toBe(true);
+    expect((await tools.execute("space_pane_checked", { room: "Alex", pane: "Emma", verdict: "NEEDS_ACTION", note: "restarting it" }, ctx))).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
   });
 });

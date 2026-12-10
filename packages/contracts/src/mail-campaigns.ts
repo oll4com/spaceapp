@@ -594,7 +594,7 @@ export const mailDeliveryReportSchema = z.discriminatedUnion("kind", [
 export type MailDeliveryReport = z.infer<typeof mailDeliveryReportSchema>;
 
 export const MAIL_CAMPAIGN_EVENT_TYPES = ["CREATED", "UPDATED", "TEST_SENT", "LAB", "REVIEW_REQUESTED", "APPROVED", "DECLINED", "BACK_TO_REVIEW",
-  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE", "ROUTE"] as const;
+  "STARTED", "PAUSED", "RESUMED", "STOPPED", "DONE", "AUTO_PAUSED", "SENDER", "LIST", "IMPORT", "SUPPRESSION", "HEALTH", "NOTE", "ROUTE", "SEED_ALLOWED"] as const;
 export const mailCampaignEventTypeSchema = z.enum(MAIL_CAMPAIGN_EVENT_TYPES);
 export type MailCampaignEventType = z.infer<typeof mailCampaignEventTypeSchema>;
 export const mailCampaignEventSchema = z.object({

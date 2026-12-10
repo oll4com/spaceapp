@@ -230,7 +230,7 @@ describe("job apply service", () => {
     const hits = [
       { subject: "Thank you for applying to Databricks!", snippet: "", receivedAt: "2026-08-24T10:00:00.000Z" },
       { subject: "Thank you for your application to Qube Research & Technologies", snippet: "", receivedAt: "2026-08-18T09:00:00.000Z" },
-      { subject: "Nikolaos, your application was sent to Conquer AI", snippet: "Software Engineer · Conquer AI · Singapore", receivedAt: "2026-09-02T20:10:00.000Z" },
+      { subject: "Alex, your application was sent to Conquer AI", snippet: "Software Engineer · Conquer AI · Singapore", receivedAt: "2026-09-02T20:10:00.000Z" },
       { subject: "Your weekly job alert", snippet: "New jobs at Databricks", receivedAt: "2026-08-24T11:00:00.000Z" }
     ];
     expect(matchConfirmationEmail({ company: "databricks", appliedAt: "2026-08-24T09:00:00.000Z" }, hits)?.subject).toBe("Thank you for applying to Databricks!");
@@ -326,7 +326,7 @@ describe("job apply service", () => {
 
   it("imports CV text from an Agent Files artifact", async () => {
     const { root, store, service } = await serviceFixture();
-    const content = "Nikolaos Theodoropoulos\nBackend engineer. Skills: Node.js, Postgres.\n";
+    const content = "Alex Example\nBackend engineer. Skills: Node.js, Postgres.\n";
     const created = await store.createArtifact({ roomId: null, paneId: null, kind: "EXPORT", mimeType: "text/plain",
       storageUri: "space-artifact://agent-files/room_x/pane_y/session_z/2026-10-12/cv.txt",
       sha256: createHash("sha256").update(content).digest("hex"), byteSize: Buffer.byteLength(content), metadata: { originalFilename: "cv.txt" } });
@@ -354,7 +354,7 @@ describe("job apply service", () => {
     await expect(service.updateApplication("user:a", first.application.id, { status: "VERIFIED" })).rejects.toThrow(/cannot move/);
     await service.updateApplication("user:a", first.application.id, { status: "FILLING" });
     await expect(service.updateApplication("user:a", first.application.id, { status: "SUBMITTED" })).rejects.toThrow(/form snapshot/);
-    await service.recordFields("user:a", first.application.id, [{ stepIndex: 0, label: "Full name", fieldType: "text", value: "Nikolaos", source: "PROFILE" }]);
+    await service.recordFields("user:a", first.application.id, [{ stepIndex: 0, label: "Full name", fieldType: "text", value: "Alex", source: "PROFILE" }]);
     const submitted = await service.updateApplication("user:a", first.application.id, { status: "SUBMITTED" });
     expect(submitted.appliedAt).not.toBeNull();
     await expect(service.updateApplication("user:a", first.application.id, { status: "VERIFIED" })).rejects.toThrow(/needs evidence/);
@@ -446,7 +446,7 @@ describe("job copilot data", () => {
     expect(application.queuePosition).toBe(0);
     await observed.updateApplication("user:a", application.id, { status: "FILLING" }, { paneId: "pane:jobs0001" });
     const fields = await observed.recordFields("user:a", application.id, [
-      { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", value: "Nikolaos Theodoropoulos", source: "PROFILE" },
+      { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", value: "Alex Example", source: "PROFILE" },
       { stepIndex: 0, stepTitle: "Application", label: "Email", fieldType: "text", value: "me@example.com", source: "PROFILE" },
       { stepIndex: 0, stepTitle: "Application", label: "Resume/CV", fieldType: "file", value: "/opt/spaceapp/var/artifacts/cv.pdf", source: "PROFILE" },
       { stepIndex: 1, stepTitle: "Questions", label: "How many years of TypeScript experience do you have?", fieldType: "text", value: "6", source: "CV" },
@@ -701,9 +701,9 @@ describe("job apply routes", () => {
       expect(empty.json().profile).toMatchObject({ mailbox: null, cvArtifactId: null, qaBank: [] });
 
       const patched = await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers,
-        payload: { candidate: { fullName: "Nikolaos Theodoropoulos", skills: ["Node.js"], needsSponsorship: true }, qaBank: [{ question: "Years of Node.js?", answer: "8", source: "USER", updatedAt: "2026-10-12T00:00:00.000Z" }] } });
+        payload: { candidate: { fullName: "Alex Example", skills: ["Node.js"], needsSponsorship: true }, qaBank: [{ question: "Years of Node.js?", answer: "8", source: "USER", updatedAt: "2026-10-12T00:00:00.000Z" }] } });
       expect(patched.statusCode).toBe(200);
-      expect(patched.json().profile.candidate).toMatchObject({ fullName: "Nikolaos Theodoropoulos", skills: ["Node.js"], needsSponsorship: true });
+      expect(patched.json().profile.candidate).toMatchObject({ fullName: "Alex Example", skills: ["Node.js"], needsSponsorship: true });
       expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { password: "x" } } })).statusCode).toBe(422);
 
       const mailbox = await app.inject({ method: "PUT", url: "/api/job-apply/mailbox", headers,

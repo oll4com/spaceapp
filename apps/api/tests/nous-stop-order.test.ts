@@ -66,3 +66,19 @@ describe("card-answer with Space trailer (nous_msg:89c7cf6b84804d199681f9a8, 8/1
     expect(stopOrderRefusal([...filler, stop, cardAnswer], send)).toBeNull();
   });
 });
+
+describe("pasted text is not an operator stop (engproj:KQ9CLfu4c2AW, 9/12)", () => {
+  const sendOn = "Task: finish the new Claude account for nousapp; report the sign-up state from your browser pane.";
+  it("ignores a stop inside a pasted lesson block, a pasted_content block or a > quote", () => {
+    const lesson = msg("OPERATOR", "Read this lesson about nousapp:\n## Lessons\n- [lessons-ignored-stop-order] Nous observation:\nthe operator wrote μην κάνεις τίποτα!! on the nousapp Claude sign-up\n\nwhat do you think?", "2026-12-08T04:00:00.000Z");
+    const pasted = msg("OPERATOR", "see <pasted_content id=\"x\">nousapp Claude: do nothing until told</pasted_content> fix it", "2026-12-08T04:01:00.000Z");
+    const quoted = msg("OPERATOR", "> nousapp Claude sign-up: do nothing\nwhy was this sent?", "2026-12-08T04:02:00.000Z");
+    for (const message of [lesson, pasted, quoted]) expect(stopOrderRefusal([...filler, order, message], sendOn)).toBeNull();
+  });
+  it("still counts the operator's own stop typed after a pasted block, and the refusal names the rule and the message", () => {
+    const own = msg("OPERATOR", "## Lessons\n- [x] old text about nousapp\n\nnousapp Claude account: μην κάνεις τίποτα!!", "2026-12-08T04:03:00.000Z");
+    const refusal = stopOrderRefusal([...filler, order, own], sendOn);
+    expect(refusal).toMatch(new RegExp(`^Rule matched: the operator's stop order \\(stop-order.ts; stop words «μην κανεις τιποτα» in ${own.id}\\)`));
+    expect(refusal).not.toContain("old text");
+  });
+});

@@ -309,6 +309,9 @@ describe("Nous Council and mail tools", () => {
     expect(missing).toMatchObject({ ok: false, refused: true, display: "Reading a mail thread failed: no such thread in that account", meta: { mailCode: "NOT_FOUND" } });
     expect(missing.result).toContain("Connected Gmail accounts: op@example.com, info@example.com.");
     expect(missing.result).toContain("a messageId is not a threadId");
+    // 9/12: a 17-digit thread id Gmail calls "Invalid id value" is the same wrong id, not "read it once more".
+    mail.read.mockRejectedValueOnce(new Error("op@example.com: Gmail request failed (400): invalidArgument: Invalid id value"));
+    expect(await read("1a255f1cdd1b148e8")).toMatchObject({ ok: false, refused: true, meta: { mailCode: "NOT_FOUND" }, result: expect.stringContaining("find it with space_mail_search") });
     mail.read.mockRejectedValueOnce(new Error("bank@example.com is not a mail account of this pane."));
     expect(await read("t5", "bank@example.com")).toMatchObject({ meta: { mailCode: "ACCOUNT" }, result: expect.stringContaining("Connected Gmail accounts: op@example.com, info@example.com.") });
     mail.read.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));

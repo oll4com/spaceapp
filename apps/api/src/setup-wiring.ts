@@ -21,6 +21,7 @@ import { checkNativeSetupFreeModel, nativeFreeModelSelectionSupported, selectNat
 import { SetupOwnerVoiceRuntime } from "./setup-owner-voice-runtime.js";
 import { createSetupRoomAgentCheck } from "./setup-room-agent-check.js";
 import { registerSetupRoutes } from "./setup-routes.js";
+import type { FanoutPromptDeps } from "./pane-fanout-prompt.js";
 import { createSetupSelectedServiceAdapters } from "./setup-selected-services.js";
 import { SetupVoiceCredentials } from "./setup-voice-credentials.js";
 import { registerSetupVoiceRoutes } from "./setup-voice-routes.js";
@@ -52,7 +53,7 @@ export async function registerFirstSetup(app: FastifyInstance, deps: {
   readSystemHealth: () => Promise<unknown>; streamingService: StreamingService;
   sourceControlService: Pick<SourceControlService, "bindings">; browserSessionManager: BrowserSessionManagerWithHostHealth;
   visibleCliRuntimeIds: () => Promise<string[]>; agentSessionHistoryService: Pick<AgentSessionHistoryService, "list">;
-  onOwnerClaimed: () => void;
+  onOwnerClaimed: () => void; firstQuestion?: FanoutPromptDeps;
 }) {
   const { options, config, store, auth, publicCredentialHost, streamingService } = deps;
   const setupVoiceCredentials = new SetupVoiceCredentials(join(config.demoProjectsVarRoot, "..", "voice-secrets"), config);
@@ -125,7 +126,8 @@ export async function registerFirstSetup(app: FastifyInstance, deps: {
       memoryRoot: options.setupMemoryRoot, handoffRoot: options.setupHandoffRoot,
       liveReauthorize: options.setupLiveVoice?.reauthorize ?? ((ownerId) => setupVoiceVerification.reauthorize(ownerId)) },
     auth, store, setupConnections: deps.setupConnections, setupConnectionCheckRuns: deps.setupConnectionCheckRuns,
-    routeOptions: deps.routeOptions, optionalModules: [...config.optionalModules], onOwnerClaimed: deps.onOwnerClaimed
+    routeOptions: deps.routeOptions, optionalModules: [...config.optionalModules], onOwnerClaimed: deps.onOwnerClaimed,
+    firstQuestion: deps.firstQuestion
   });
   return { setupOwnerVoiceRuntime, setupVoiceCredentials };
 }

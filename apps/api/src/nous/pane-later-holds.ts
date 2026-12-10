@@ -1,6 +1,6 @@
 import type { Pane, TaskItem } from "@space/contracts";
 import type { NousToolDeps } from "./tool-deps.js";
-import type { CloseoutSkip } from "./save-request.js";
+import { CLOSEOUT_NEXT, type CloseoutSkip } from "./save-request.js";
 import { boundTaskClaim, firstClaim, waitsLaterClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import { clipText } from "./tool-definitions.js";
 import { TASK_SOON_MS } from "./tool-guards.js";
@@ -15,8 +15,22 @@ export const benchmarkClaim = (note: string) => firstClaim(note, /(?<!\p{L})(?:b
 
 /** A closeout skip that holds the pane open whatever Nous does now (its save is refused too); fresh, board-check and keep-open still save and close. */
 export const closeoutKeepsOpen = (skip: CloseoutSkip | null) => skip !== null && skip !== "fresh" && skip !== "board-check" && skip !== "keep-open";
-const keptOpenBySpace = async (pane: Pane, read: { deps?: Pick<NousToolDeps, "closeouts">; owner?: string }) =>
-  closeoutKeepsOpen((await read.deps?.closeouts?.roomCloseouts?.(read.owner ?? "", pane.roomId).catch(() => null))?.find((entry) => entry.pane.id === pane.id)?.skip ?? null);
+const closeoutSkip = async (pane: Pane, read: { deps?: Pick<NousToolDeps, "closeouts">; owner?: string }) =>
+  (await read.deps?.closeouts?.roomCloseouts?.(read.owner ?? "", pane.roomId).catch(() => null))?.find((entry) => entry.pane.id === pane.id)?.skip ?? null;
+const keptOpenBySpace = async (pane: Pane, read: { deps?: Pick<NousToolDeps, "closeouts">; owner?: string }) => closeoutKeepsOpen(await closeoutSkip(pane, read));
+
+/**
+ * Why space_close_pane keeps this pane open, null when it may close: its due task (dueTasks, close_pane's own task rule), a closeout skip that
+ * holds it (closeReadyGuard's rule: a prompt typed, queued or held, an operator card...) or its copilot run with briefs open.
+ * space_pane_checked reads it so its notes never say "close it" for a pane the close refuses (engproj:VrLm7dDFstL7).
+ */
+export async function spaceKeepsPane(pane: Pane, dueTasks: () => Promise<TaskItem[]>, read: { deps?: Pick<NousToolDeps, "closeouts" | "copilotRunOn">; owner?: string }): Promise<string | null> {
+  const [task] = await dueTasks().catch(() => []);
+  if (task) return `its task "${task.title}" [${task.id}] is due`;
+  const skip = await closeoutSkip(pane, read);
+  if (closeoutKeepsOpen(skip)) return `${skip}: ${CLOSEOUT_NEXT[skip!]}`;
+  return await read.deps?.copilotRunOn?.(read.owner ?? "", pane).catch(() => false) ? "its copilot run is on with briefs open" : null;
+}
 
 /**
  * space_pane_checked: a KEEP_OPEN, WAITING_DATE or BLOCKED note on an open work pane that waits for something the pane does not act on now; null lets the check through.
@@ -38,7 +52,8 @@ export async function paneLaterHold(args: { verdict: string; note?: string | nul
   // queue 3/12 REVIEW (idle-panes: "task done; Claude Max has no room until 09:00"): a finished pane kept for a quota it did not stop on; Space saves a no-room pane's report on close.
   const quota = pane.isClosed || waitsOnOperatorClaim(args.note ?? "") ? null : quotaClaim(args.note ?? "");
   const quotaWait = async () => read.deps?.quotaWaits ? (await read.deps.quotaWaits(pane.roomId).catch(() => null))?.some((wait) => wait.paneId === pane.id && !wait.handedOver) ?? null : null;
-  if (quota && await quotaWait() === false) return { display: "is not waiting on its quota", result: `Your note ("${clipText(quota, 120)}") keeps it for its provider's quota, `
+  // C (Bruno/Emma task:aAf9ejJEwBT3 overdue on a provider with no room): a pane close_pane keeps for its due task keeps its quota wait.
+  if (quota && await quotaWait() === false && !(pane.isClosed ? [] : await dueTasks()).length) return { display: "is not waiting on its quota", result: `Your note ("${clipText(quota, 120)}") keeps it for its provider's quota, `
     + "but its turn did not stop on a usage limit: it finished at its prompt. Close it now with space_close_pane: when its provider has no room, Space saves its newest report "
     + `to Space Memory before the close; when it has room, ${(await closeStep()).replace(/^./, (first) => first.toLowerCase())}. Work still to do goes to a task or a pane with room.` };
   if (args.verdict === "BLOCKED") return null;
@@ -56,7 +71,8 @@ export async function paneLaterHold(args: { verdict: string; note?: string | nul
   if (!taskNote) return null;
   if (!due.length) due.push(...await dueTasks());
   // A due task still holds the pane (13/11 MSfS: a close undoes the scheduler's reopen), but one over TASK_SOON_MS late never typed: waiting will not run it.
-  const stalled = due.find((task) => task.status !== "RUNNING" && at - Date.parse(task.schedule?.nextRunAt ?? "") >= TASK_SOON_MS);
+  // C: a task its provider's quota holds back waits with the pane; a restart would not type it either.
+  const stalled = quota ? undefined : due.find((task) => task.status !== "RUNNING" && at - Date.parse(task.schedule?.nextRunAt ?? "") >= TASK_SOON_MS);
   if (stalled) return { display: "has a task that never typed", result: `Your note ("${clipText(taskNote, 120)}") waits for "${stalled.title}" [${stalled.id}], `
     + `due ${stalled.schedule!.nextRunAt} and still untyped on this pane: waiting will not run it. Read the pane (space_read_pane), clear a draft (space_clear_pane_draft) `
     + "or restart the pane (space_restart_pane) so the scheduler can type it, then record the check." };

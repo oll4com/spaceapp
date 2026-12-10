@@ -45,7 +45,7 @@ export interface CampaignEngineDeps {
 
 /** The receiving side's verdict on a seed copy: authentication, ARC and spam headers, nothing about the mail's content or route. */
 const SEED_VERDICT_HEADER = /^(authentication-results|arc-authentication-results|received-spf|x-spam[\w-]*|x-gm-spam|x-gm-phishy)$/i;
-/** The mailbox a seed address lands in: a plus-address (a seed list's operator7+seed@gmail.com) is read in its base mailbox. */
+/** The mailbox a seed address lands in: a plus-address (a seed list's someone+seed@example.invalid) is read in its base mailbox. */
 export const seedMailbox = (address: string) => address.toLowerCase().replace(/\+[^@]*@/, "@");
 /** SPF, DKIM and DMARC from the topmost Authentication-Results, the one the seed's own provider added. */
 export function seedAuth(headers: Array<{ name: string; value: string }>) {
@@ -203,7 +203,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     for (const check of await repository.listChecks(owner, { campaignId: id })) if (check.fingerprint === fingerprint && !latest.has(check.kind)) latest.set(check.kind, check);
     return [...latest.values()];
   }
-  async function reviewBody(owner: string, row: MailCampaign, audience: Awaited<ReturnType<MailCampaignsRepository["audience"]>>) {
+  async function reviewBody(owner: string, row: MailCampaign, audience: Awaited<ReturnType<MailCampaignsRepository["audience"]>>, allowance: { by: string; reason: string } | null = null) {
     const { version, sender, lists } = await parts(owner, row);
     const checks = await latestChecks(owner, row.id, row.fingerprint);
     const flagged = lists.filter((list) => list.consentBasis === "B2B" || list.consentBasis === "IMPORTED");
@@ -217,7 +217,15 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       ...(deps.unsubscribeBase ? [] : ["Unsubscribe: mailto only (no public one-click endpoint yet)"]),
       ...(row.track ? ["Open tracking: on (a 1x1 pixel per recipient, added at send time; links are not wrapped)"] : []),
       `Checks: ${checks.length ? checks.map((check) => `${check.kind} ${check.status}${check.score === null ? "" : ` ${check.score}`}`).join(", ") : "none run"}`,
+      ...(allowance ? [`Seed FAIL let through to review by ${allowance.by}: ${allowance.reason}`] : []),
       `Fingerprint: ${row.fingerprint?.slice(0, 12)}`].join("\n");
+  }
+  /** Nous's one-campaign exception (plan clipboard:gOeW-GAtCN5T step 3): a SEED FAIL with Spam on fewer than half the copies, allowed for this exact fingerprint. */
+  async function seedAllowance(owner: string, id: string, fingerprint: string, check: MailCampaignCheck) {
+    const placements = (check.details.placements ?? []) as Array<{ where: string }>;
+    if (check.kind !== "SEED" || 2 * placements.filter((placement) => placement.where === "SPAM").length >= placements.length) return null;
+    const event = (await repository.listEvents(owner, { campaignId: id })).find((entry) => entry.type === "SEED_ALLOWED" && entry.payload.fingerprint === fingerprint);
+    return event ? { by: String(event.payload.by), reason: String(event.payload.reason) } : null;
   }
   async function submit(owner: string, id: string, again = false) {
     const row = await campaign(owner, id);
@@ -232,10 +240,12 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     // The server's checks run for every fingerprint that goes to review, so the card always shows them.
     if (!(await repository.listChecks(owner, { campaignId: id })).some((check) => check.fingerprint === fingerprint && check.kind === "LINT")) await serverLab(owner, row);
     const failed = (await latestChecks(owner, id, fingerprint)).filter((check) => check.status === "FAIL");
-    if (failed.length) throw new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`);
+    const allowance = failed.length === 1 ? await seedAllowance(owner, id, fingerprint, failed[0]!) : null;
+    if (failed.length && !allowance) throw new SpaceConflictError(`Fix the failed checks first: ${failed.map((check) => check.kind).join(", ")}.`);
     const updated = (await repository.updateCampaign(owner, id, { status: "IN_REVIEW", fingerprint, approval: null }))!;
-    await card(owner, updated, await reviewBody(owner, updated, audience));
-    await deps.event(owner, "REVIEW_REQUESTED", `"${row.name}" waits for the operator's approval: ${audience.recipients.length} recipients.`, { fingerprint, eligible: audience.recipients.length }, id);
+    await card(owner, updated, await reviewBody(owner, updated, audience, allowance));
+    await deps.event(owner, "REVIEW_REQUESTED", `"${row.name}" waits for the operator's approval: ${audience.recipients.length} recipients.${allowance ? ` Seed check FAIL let through by ${allowance.by}: ${allowance.reason}` : ""}`,
+      { fingerprint, eligible: audience.recipients.length, ...(allowance ? { seedAllowance: allowance } : {}) }, id);
     return updated;
   }
 
@@ -647,6 +657,12 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       return check;
     },
     /** Where the last test copies and the campaign's own mail to the owner's Gmail landed (inbox, promotions, spam, not found), with the receiving side's verdict headers. */
+    /** Only Nous's space_mail_campaign_submit calls this (CLI routes never do): it lets a minority-Spam seed result reach review, never approval. */
+    async allowSeed(owner: string, id: string, by: string, reason: string) {
+      const row = await campaign(owner, id);
+      const { fingerprint } = await fingerprintOf(owner, row);
+      await deps.event(owner, "SEED_ALLOWED", `${by} lets "${row.name}" reach review with a minority-Spam seed result: ${reason}`, { fingerprint, by, reason }, id);
+    },
     async seedPlacement(owner: string, id: string) {
       const row = await campaign(owner, id);
       const { sender } = await parts(owner, row);

@@ -39,16 +39,16 @@ function setup(plan: GrantVoicePlan, fetchImpl?: typeof fetch, meter?: (use: unk
 describe("startup voice grants", () => {
   it("plans each grant model from the keys it has and names the one it misses", () => {
     expect(grantVoicePlan("livekit", "livekit/rime-arcana", keys, "el").plan).toMatchObject({
-      stt: { engine: "livekit", model: "deepgram/nova-3" }, tts: { engine: "livekit", model: "rime/arcana" }, language: "el" });
+      stt: { engine: "livekit", model: "deepgram/nova-3" }, tts: { engine: "livekit", model: "rime/coda" }, language: "el" });
     expect(grantVoicePlan("murf", undefined, keys).plan).toMatchObject({ stt: { engine: "assemblyai" }, tts: { engine: "murf" } });
-    expect(grantVoicePlan("assemblyai", "assemblyai/universal-streaming-sonic", keys).plan?.tts).toMatchObject({ engine: "livekit", model: "cartesia/sonic-3" });
+    expect(grantVoicePlan("assemblyai", "assemblyai/universal-streaming-sonic", keys).plan?.tts).toMatchObject({ engine: "livekit", model: "cartesia/sonic-3.6" });
     expect(grantVoicePlan("assemblyai", "assemblyai/universal-streaming-sonic", { ...keys, cartesia: "c" }).plan?.tts).toMatchObject({ engine: "cartesia" });
     expect(grantVoicePlan("cartesia", undefined, keys).missing).toMatch(/Cartesia/);
     // The Live pane's "auto" is no hint (both STTs refuse it); with no hint Cartesia Ink listens when its key is there.
     expect(grantVoicePlan("livekit", undefined, keys, "auto").plan).toMatchObject({ stt: { engine: "livekit", model: "deepgram/nova-3" } });
     expect(grantVoicePlan("livekit", undefined, keys, "auto").plan).not.toHaveProperty("language");
     expect(grantVoicePlan("livekit", undefined, { ...keys, cartesia: "c" }, "auto").plan).toMatchObject({
-      stt: { engine: "cartesia", model: "ink-whisper" }, tts: { engine: "livekit", model: "cartesia/sonic-3" } });
+      stt: { engine: "cartesia", model: "ink-whisper" }, tts: { engine: "livekit", model: "cartesia/sonic-3.6" } });
     expect(grantVoicePlan("livekit", undefined, { ...keys, cartesia: "c" }, "el").plan?.stt).toMatchObject({ engine: "livekit" });
     expect(grantVoicePlan("murf", undefined, { murf: "m" }).missing).toMatch(/AssemblyAI or LiveKit/);
   });
@@ -72,7 +72,7 @@ describe("startup voice grants", () => {
     const { client, upstreams, json, say } = setup(plan);
     const stt = upstreams[0]!;
     expect(stt.url.startsWith(`${ASSEMBLYAI_STREAM_URL}?`)).toBe(true);
-    expect(stt.url).toContain("speech_model=universal-streaming-multilingual");
+    expect(stt.url).toContain("speech_model=assemblyai-stt-3-7-realtime");
     expect(stt.headers).toEqual({ Authorization: "aai-key" });
     stt.socket.open();
     stt.socket.receive({ type: "Begin" });
@@ -84,7 +84,7 @@ describe("startup voice grants", () => {
 
     say("Hello", "not-a-uuid");
     const tts = upstreams[1]!;
-    expect(tts.url).toBe("wss://agent-gateway.livekit.cloud/v1/tts?model=cartesia%2Fsonic-3");
+    expect(tts.url).toBe("wss://agent-gateway.livekit.cloud/v1/tts?model=cartesia%2Fsonic-3.6");
     expect(tts.headers.Authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
     tts.socket.open();
     const sent = tts.socket.sent.map((item) => JSON.parse(item.data as string));
@@ -106,7 +106,7 @@ describe("startup voice grants", () => {
     client.emit("message", Buffer.alloc(16_000), true);
     say("Hello there");
     client.emit("close");
-    expect(uses).toEqual([{ kind: "tts", model: "cartesia/sonic-3", characters: 11 }]);
+    expect(uses).toEqual([{ kind: "tts", model: "cartesia/sonic-3.6", characters: 11 }]);
   });
 
   it("meters LiveKit Inference: the characters it speaks and the seconds of speech it hears", () => {
@@ -116,7 +116,7 @@ describe("startup voice grants", () => {
     client.emit("message", Buffer.alloc(16_000), true);
     say("Hello there");
     client.emit("close");
-    expect(uses).toEqual([{ kind: "tts", model: "cartesia/sonic-3", characters: 11 }, { kind: "stt", model: "deepgram/nova-3", seconds: 0.5 }]);
+    expect(uses).toEqual([{ kind: "tts", model: "cartesia/sonic-3.6", characters: 11 }, { kind: "stt", model: "deepgram/nova-3", seconds: 0.5 }]);
   });
 
   it("ends the session with AssemblyAI's error code, never its text", () => {
@@ -141,7 +141,7 @@ describe("startup voice grants", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(calls[0]!.url).toBe(MURF_STREAM_URL);
     expect((calls[0]!.init.headers as Record<string, string>)["api-key"]).toBe("murf-key");
-    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ text: "Καλημέρα", voiceId: "el-GR-stavros", format: "PCM", sampleRate: 24000 });
+    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ text: "Καλημέρα", voiceId: "el-GR-stavros", model: "falcon-2.1", format: "PCM", sampleRate: 24000 });
     expect(client.sent.find((item) => item.binary)?.data).toEqual(Buffer.from([3, 0, 4, 0]));
     status = 402;
     say("again");

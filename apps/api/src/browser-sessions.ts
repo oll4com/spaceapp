@@ -46,6 +46,7 @@ import {
 import type { BrowserSelectState, VaultHostFillResult, VaultHostTarget } from "@space/contracts";
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
+import { maskQrCodes } from "./browser-qr-mask.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
 import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
@@ -643,7 +644,7 @@ export async function capturePairingMasked(send: <T = unknown>(method: string, p
       if (attempt === 3) throw new SpaceConflictError("The screenshot could not blur the phone pairing code on the page.");
       await sleep(100);
     }
-    return (await send<{ data: string }>("Page.captureScreenshot", params)).data;
+    return maskQrCodes((await send<{ data: string }>("Page.captureScreenshot", params)).data);
   } finally {
     await send("Runtime.evaluate", { expression: PAIRING_MASK_REMOVE }).catch(() => undefined);
   }
@@ -678,7 +679,7 @@ export async function captureMaskedScreenshot(send: <T = unknown>(method: string
         if (index === 0 || (page && sessionId !== page.sessionId)) throw new SpaceConflictError(`The masked screenshot could not mask the page: ${error instanceof Error ? error.message : "unknown"}.`);
       }
     }
-    return (await send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })).data;
+    return maskQrCodes((await send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })).data);
   } finally {
     for (const { contextId, sessionId } of masks) await sendIn(sessionId, "Runtime.evaluate", { contextId, expression: VAULT_MASK_REMOVE }).catch(() => undefined);
     for (const sessionId of attached) await page!.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
@@ -4059,7 +4060,8 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
 
   async function runScreenshotCapture(job: BrowserCaptureJob, session: PaneBrowserSession, runtime: BrowserRuntime): Promise<string[]> {
     if (job.options.kind !== "SCREENSHOT") return [];
-    const format = job.options.format.toLowerCase() as "png" | "jpeg" | "webp";
+    // Always PNG: only a PNG can have its QR codes blacked out (maskQrCodes); a JPEG or WebP request gets a PNG.
+    const format = "png";
     let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
     if (job.options.target === "FULL_PAGE") {
       const metrics = await runtime.client.send<{ contentSize?: { x?: number; y?: number; width?: number; height?: number } }>(
@@ -4078,13 +4080,12 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     }
     const screenshot = await capturePairingMasked((method, params) => runtime.client.send(method, params, runtime.cdpSessionId), {
       format,
-      ...(format !== "png" && job.options.quality ? { quality: job.options.quality } : {}),
       captureBeyondViewport: job.options.target !== "VIEWPORT",
       ...(clip ? { clip } : {})
     });
     const segment = sanitizeSegment(job.jobId);
     const directory = join(config.browserEvidenceArtifactRoot, "browser-evidence", segment);
-    const filename = `screenshot.${format === "jpeg" ? "jpg" : format}`;
+    const filename = "screenshot.png";
     const filePath = join(directory, filename);
     await mkdir(directory, { recursive: true, mode: 0o750 });
     await writeFile(filePath, Buffer.from(screenshot, "base64"), { mode: 0o640 });
@@ -4095,7 +4096,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
         filePath,
         filename,
         kind: "SCREENSHOT",
-        mimeType: `image/${format}`
+        mimeType: "image/png"
       })
     ];
   }

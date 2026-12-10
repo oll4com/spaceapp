@@ -3821,19 +3821,8 @@ export class InMemorySpaceStore implements SpaceStore {
           completedAt: updatedStatus === "COMPLETED" ? new Date().toISOString() : (status && status !== "COMPLETED" ? null : current.completedAt)
         };
       } else {
-        const newOrder = typeof stepIdOrOrder === "number" ? stepIdOrOrder : steps.length + 1;
-        steps.push({
-          id: String(stepIdOrOrder),
-          order: newOrder,
-          title: `Step ${newOrder}`,
-          status: status ?? "PENDING",
-          progress: progress ?? (status === "COMPLETED" ? 100 : 0),
-          agent: agent ?? null,
-          notes: notes ?? null,
-          proof: proof ?? null,
-          startedAt: status === "IN_PROGRESS" ? new Date().toISOString() : null,
-          completedAt: status === "COMPLETED" ? new Date().toISOString() : null
-        });
+        // An unknown reference used to append a junk "Step N" (plan clipboard:8KybGR6f9Ms5, 10/12): new steps go only through a full steps list (addSteps).
+        throw new SpaceConflictError(`The plan has no step ${JSON.stringify(stepIdOrOrder)}; its steps are ${steps.map((s) => `${s.order} (id ${s.id})`).join(", ") || "none"}. Add new steps with addSteps.`);
       }
     }
     // Report audit 8/12: a plan with steps reports their percentage; only an explicit 100 (closing the plan) overrides them.

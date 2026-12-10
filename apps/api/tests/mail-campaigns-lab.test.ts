@@ -124,6 +124,49 @@ describe("the lab on a campaign", () => {
     expect(await service.seedPlacement(owner, campaign.id)).toMatchObject({ kind: "SEED", status: "PASS", details: { placements: [{ seed: "operator@gmail.com", where: "PROMOTIONS" }] } });
     expect((await service.submit(owner, campaign.id)).status).toBe("IN_REVIEW");
   });
+  it("lets a minority-Spam SEED FAIL reach review only with Nous's allowance for that fingerprint; half Spam or any other FAIL still blocks", async () => {
+    const seeds = ["a@gmail.com", "b@gmail.com", "c@gmail.com"];
+    let spam = new Set(["c@gmail.com"]);
+    let labDns: LabDns = passingDns;
+    const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
+    const switching: LabDns = { txt: (n) => labDns.txt(n), mx: (n) => labDns.mx(n), a: (n) => labDns.a(n), ptr: (ip) => labDns.ptr(ip), publicA: (n) => (labDns.publicA ?? labDns.a)(n) };
+    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32, 3), unsubscribeBase: null, dns: switching,
+      ownMailboxes: async () => seeds, seedMessage: async (_owner, mailbox) => ({ labels: spam.has(mailbox) ? ["SPAM"] : ["INBOX"], headers: [] }) } });
+    const owner = "user:o";
+    const sender = await service.createSender(owner, mailSenderCreateSchema.parse({ address: "offers@brand.example", displayName: "oll4", footerAddress: "oll4.com, Athens",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "offers@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
+    await service.checkSender(owner, sender.id);
+    const { template } = await service.createTemplate(owner, mailTemplateCreateSchema.parse({ name: "T", language: "en", subject: "Hello", preheader: "Hi", html: `<p>${"Real text. ".repeat(30)}</p>`, text: "Real text. ".repeat(30) }), { by: "OPERATOR" }, null);
+    const list = await service.createList(owner, { name: "L", description: "", source: "MANUAL", consentBasis: "CONSENT" });
+    await service.importContacts(owner, list.id, { text: "a@shop.example" }, "t");
+    const campaign = await service.createCampaign(owner, mailCampaignCreateSchema.parse({ name: "C", templateId: template.id, senderId: sender.id, listIds: [list.id], testSeeds: seeds }), "t", null);
+    await service.testCampaign(owner, campaign.id);
+    expect((await service.seedPlacement(owner, campaign.id)).status).toBe("FAIL");
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/Fix the failed checks first: SEED\./);
+    await service.allowSeed(owner, campaign.id, "Nous", "Gmail recovery send to past clickers");
+    // An edit gives a new fingerprint: the allowance (and the seed result) no longer count.
+    await service.updateCampaign(owner, campaign.id, { pacing: { perMinute: 1, perDay: 200 } });
+    await service.testCampaign(owner, campaign.id);
+    await service.seedPlacement(owner, campaign.id);
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/SEED/);
+    // Half the copies in Spam is no minority: allowed or not, it stays out.
+    spam = new Set(["b@gmail.com", "c@gmail.com"]);
+    await service.seedPlacement(owner, campaign.id);
+    await service.allowSeed(owner, campaign.id, "Nous", "Gmail recovery send to past clickers");
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/SEED/);
+    // Another failed check still blocks even with the allowance.
+    spam = new Set(["c@gmail.com"]);
+    await service.seedPlacement(owner, campaign.id);
+    labDns = dns({});
+    await service.runLab(owner, campaign.id);
+    await expect(service.submit(owner, campaign.id)).rejects.toThrow(/DNS/);
+    labDns = passingDns;
+    await service.runLab(owner, campaign.id);
+    const asked = await service.submit(owner, campaign.id);
+    expect(asked.status).toBe("IN_REVIEW");
+    const events = await service.events(owner, { campaignId: campaign.id });
+    expect(events.find((event) => event.type === "REVIEW_REQUESTED")).toMatchObject({ payload: { seedAllowance: { by: "Nous", reason: "Gmail recovery send to past clickers" } } });
+  });
   it("fails the seed check when a copy lands in spam", async () => {
     const { service, owner, campaign } = await setup(passingDns, ["SPAM"]);
     await service.testCampaign(owner, campaign.id);

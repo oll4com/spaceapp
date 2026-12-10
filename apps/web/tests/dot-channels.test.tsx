@@ -43,6 +43,22 @@ describe("Slack and Teams section", () => {
     expect(await screen.findByText("Slack and Teams unavailable.")).toBeTruthy();
   });
 
+  it("connects a Discord bot with its own guide and shows its problem code", async () => {
+    const providers = [{ provider: "DISCORD" as const, configured: true, reason: null }];
+    let bot: ChannelsStatus["bots"] = [];
+    const discord = {
+      connectDiscordBot: vi.fn(async () => { bot = [{ provider: "DISCORD" as const, username: "orbit", senderMode: "OWNER" as const, connectedAt: "2026-12-10T09:00:00.000Z", lastError: "DISCORD_CLOSE_4004" }]; return bot[0]!; }),
+      testDiscordBot: vi.fn(), setDiscordSenderMode: vi.fn(), disconnectDiscordBot: vi.fn()
+    };
+    render(<DotChannels read={async () => status({ providers, bots: bot })} createCode={vi.fn()} unlink={vi.fn()} discord={discord} />);
+    expect(await screen.findByText(/Discord Developer Portal/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Bot token"), { target: { value: "MTIz.discord-secret-token-value" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("Discord reported a problem: DISCORD_CLOSE_4004")).toBeTruthy();
+    expect(discord.connectDiscordBot).toHaveBeenCalledWith("MTIz.discord-secret-token-value");
+    expect(document.body.textContent).not.toContain("discord-secret-token-value");
+  });
+
   it("connects a Telegram bot with a guide, never shows the token again, tests it, sets who may use it and disconnects after confirmation", async () => {
     const providers = [{ provider: "TELEGRAM" as const, configured: true, reason: null }];
     let bot: ChannelsStatus["bots"] = [];

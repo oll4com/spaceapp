@@ -327,7 +327,7 @@ export function createNousGoals(deps: NousGoalsDeps) {
     /** The world's "## Goals" section: the operator's purpose, in priority order, near the top of every turn. */
     async worldText(owner: string): Promise<string> {
       const goals = await deps.repository.list(owner, { statuses: ["ACTIVE", "PAUSED"] });
-      return renderGoals(goals, await deps.plans(owner).catch(() => []), now(), await deps.timeZone(owner).catch(() => "UTC"));
+      return renderGoals(goals, now(), await deps.timeZone(owner).catch(() => "UTC"));
     },
 
     /** Telegram's /goals and the chat's /goal alone: the list in a few lines. */
@@ -380,13 +380,18 @@ export function goalBlock(goal: NousGoal, plans: ReadonlyArray<ClipboardItem>, n
     `Last worked ${when(goal.lastWorkedAt, now)}${goal.note ? `: "${goal.note.replace(/\s+/g, " ").trim()}"` : ""}${due}`].join("\n");
 }
 
-/** The world's "## Goals": every ACTIVE goal in priority order, then the PAUSED ones, each whole (the world never cuts this section). */
-export function renderGoals(goals: NousGoal[], plans: ReadonlyArray<ClipboardItem>, now: number, zone = "UTC"): string {
+/**
+ * The world's "## Goals": every ACTIVE goal in priority order, then the PAUSED ones, the operator's words whole.
+ * Token audit 10/12: criteria, limit, plans and notes (21k of 24k characters a turn) are read whole with space_goals and shown in each goal's own turn.
+ */
+export function renderGoals(goals: NousGoal[], now: number, zone = "UTC"): string {
   const active = goals.filter((goal) => goal.status === "ACTIVE");
   const paused = goals.filter((goal) => goal.status === "PAUSED");
-  return ["## Goals (the operator's standing objectives, in priority order: your purpose; every turn serves them; their words are whole here)",
+  return ["## Goals (the operator's standing objectives, in priority order: your purpose; every turn serves them; their words are whole here; space_goals reads each goal's criteria, limit, plans and notes)",
     ...(active.length ? [] : ["- no active goal (the operator sets one with /goal)"]),
-    ...[...active, ...paused].map((goal) => goalBlock(goal, plans, now, zone))].join("\n");
+    ...[...active, ...paused].map((goal) => [`### [${goal.id}] ${goal.status} ${goalPercent(goal)}· priority ${goal.priority}${goal.limit && limitAsk(goal, now) ? ` · limit ${goalLimitText(goal.limit, zone)}${limitAsk(goal, now)}` : ""}`,
+      `"""\n${goal.text.trim()}\n"""`,
+      ...(goal.waitsOn ? [`Waits on ${goal.waitsOn.kind}: ${goal.waitsOn.what}${goal.waitsOn.until ? ` until ${goal.waitsOn.until.slice(0, 16)}` : ""}`] : [])].join("\n"))].join("\n");
 }
 
 /** Where a goal turn's fixed orders start: the same words for every goal, so the turn's relevance query stops before them (token audit 30/11). */

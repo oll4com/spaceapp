@@ -17,6 +17,8 @@ import { setupSettingsMatch } from "./setup-production-actions.js";
 import { planSetupSettings, setupLiveDefaults } from "./setup-settings.js";
 import { type SetupConnectionsService, summarizeSetupConnections } from "./setup-connections.js";
 import { formatSseMessage, startSseHeartbeat } from "./sse.js";
+import { askSetupFirstQuestion } from "./setup-first-question.js";
+import type { FanoutPromptDeps } from "./pane-fanout-prompt.js";
 
 const setupConnectionCheckRunParamSchema = z.object({ runId: idSchema }).strict();
 
@@ -51,6 +53,8 @@ export function registerSetupRoutes(app: FastifyInstance, options: {
   routeOptions: Pick<RouteShorthandOptions, "config">;
   optionalModules?: string[];
   onOwnerClaimed?: () => void;
+  /** The starter pane's prompt control; with it, the first finish types the Getting Started question (plan coWUp step 8). */
+  firstQuestion?: FanoutPromptDeps;
   /** First Setup: finishing needs the owner's current run, its plan and fresh receipts for every selected task. */
   execution: {
     coordinator: () => SetupExecutionCoordinator;
@@ -478,6 +482,13 @@ export function registerSetupRoutes(app: FastifyInstance, options: {
         targetId: request.user!.id,
         metadata: { onboardingVersion: onboarding.onboardingVersion }
       });
+      const roomId = onboarding.starterRoomId;
+      if (!currentOnboarding.isComplete && roomId && options.firstQuestion) {
+        void askSetupFirstQuestion({ ...options.firstQuestion, listPanes: (id) => store.listPanes(id) }, roomId, request.requestIdForSpace)
+          .then((seconds) => seconds === null ? undefined : recordAudit(store, request, { action: "setup.first_answer", targetType: "room",
+            targetId: roomId, metadata: { secondsSinceSetupFinish: seconds } }))
+          .catch((error: unknown) => app.log.warn({ err: error, roomId }, "Getting Started question was not sent."));
+      }
     }
     return setupOverviewSchema.parse({
       ...onboarding,

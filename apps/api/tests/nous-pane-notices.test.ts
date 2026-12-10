@@ -47,6 +47,14 @@ describe("Nous's cards to the operator", () => {
     expect((await notify("The suspension moved to 5/11")).display).toMatch(/^Updated/);
   });
 
+  it("10/12 (Cleo/Cody): a sign-in hold's refusal shows its own reason, never a fixed Google-account label", async () => {
+    const f = fixture();
+    const reason = "Not raised: The Vault holds the login for example.invalid and it was not tried since its last reset. Nothing raised.";
+    const notices = createNousPaneNotices({ notifications: f.service, signinCard: async () => `${reason}\nMore detail` });
+    expect(await notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Andy needs you", checked: ["Vault: one Hetzner login"], items: [{ text: "Pay the Hetzner invoice", ruleDiffers: "A dunning notice names suspension" }] }))
+      .toMatchObject({ ok: false, refused: true, display: reason, result: `${reason}\nMore detail` });
+  });
+
   it("operator 13/11 15:37 BKK (card 9ef2254f): a plan's card carries its plan's open pane, and a plan's question without options is refused", async () => {
     const f = fixture();
     const notices = createNousPaneNotices({ notifications: f.service, planPane: async (_owner, planId) => planId === "clipboard:S6PyXKwpBrit" ? { roomId: room.id, paneId: andy.id } : null });
@@ -426,7 +434,7 @@ describe("Nous's cards to the operator", () => {
     const seen: Array<[string | undefined, string]> = [];
     const notices = createNousPaneNotices({ notifications: fixture().service, now: () => at, paneReportAt: async () => reportAt,
       codePageOpen: async (_owner, _pane, target, text) => { seen.push([target, text]); return tabOpen; } });
-    const code = { text: "Shopify Partners: phone verification code for +66 82 558 4972", question: "The code Shopify sent by SMS", code: true as const,
+    const code = { text: "Shopify Partners: phone verification code for +66 80 000 0000", question: "The code Shopify sent by SMS", code: true as const,
       target: "url:https://partners.shopify.com/signup" };
     const card = (on: Pane) => notices.notify(owner, room, on, { room: "Dino", pane: on.paneName!, title: "Bob needs you", items: [code] });
     expect(await card(bob)).toMatchObject({ ok: false, refused: true, display: "Reopen the page and request the code first", result: expect.stringContaining("no tab at its site is open") });
@@ -1100,7 +1108,7 @@ describe("1056: a recommendation against a saved principle rule (13/11 REVIEW: V
     expect(principleConflicts("Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)", context, order)).toEqual(hit);
     expect(principleConflicts("Yes: a temporary AWS EC2 instance", "", order)).toEqual(hit);
     expect(principleConflicts("Όχι, άφησέ το μερικό", context, order)).toEqual([]);
-    expect(principleConflicts("Win11 lab on civo-hz2 Proxmox", context, order)).toEqual([]);
+    expect(principleConflicts("Win11 lab on civo-host2 Proxmox", context, order)).toEqual([]);
     expect(principleConflicts("Deallocate the Azure VM win121", "", order)).toEqual([]);
     expect(principleConflicts("Ναι, επιλογή A (προσωρινή Azure Win11, 1.2.5)", context, [rule("space_memory:x", "Mail", "Archive what is done.")])).toEqual([]);
   });

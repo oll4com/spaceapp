@@ -55,7 +55,7 @@ export const defaultVoiceComposerSettings: VoiceComposerSettings = {
   enabled: true,
   engine: "browser",
   provider: "google",
-  model: "gemini-3.8-live",
+  model: "gemini-4-live",
   voice: "Aoede",
   language: "auto",
   insertMode: "append",
@@ -103,7 +103,7 @@ export function readVoiceComposerSettings(options?: { strict?: boolean }): Voice
       // The public demo never captures the microphone: it stays on the relay, which the demo refuses (voice-realtime.ts).
       engine: parsed.engine === "relay" || getSpaceRuntime().kind === "demo" ? "relay" : "browser",
       provider,
-      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : (provider === "google" ? "gemini-3.8-live" : defaultVoiceComposerSettings.model),
+      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : (provider === "google" ? "gemini-4-live" : defaultVoiceComposerSettings.model),
       voice: typeof parsed.voice === "string" && parsed.voice.trim() ? parsed.voice.trim() : (provider === "google" ? "Aoede" : defaultVoiceComposerSettings.voice),
       language: parsed.language && voiceLanguages.has(parsed.language) ? parsed.language : defaultVoiceComposerSettings.language,
       insertMode: parsed.insertMode && voiceInsertModes.has(parsed.insertMode) ? parsed.insertMode : defaultVoiceComposerSettings.insertMode,

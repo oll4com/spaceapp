@@ -6,7 +6,7 @@ import type { AccountPool, StoredCredentials } from "../accounts/account-pool.js
 import type { CredentialCipher } from "../credential-cipher.js";
 import { CLAUDE_API_KEY_PATTERN, CLAUDE_API_KEY_PLAN, checkClaudeApiKey } from "../providers/claude/api-key.js";
 import { checkGoogleAiKey, GOOGLE_AI_KEY_PATTERN } from "../providers/google-ai/embeddings.js";
-import { checkPoolKey, keyPoolProviders, keyPoolSlugFor, type KeyPoolProvider } from "../providers/key-pools/key-pools.js";
+import { accessExpired, checkPoolKey, keyPoolProviders, keyPoolSlugFor, type KeyPoolProvider } from "../providers/key-pools/key-pools.js";
 import { createAdminGuard, publicAccountSummary, type ProviderAccountActions } from "./codex-sign-in.js";
 
 /** A provider whose API keys become gateway accounts: the key's shape, its free check, and the plan it is filed under. */
@@ -124,6 +124,8 @@ export function apiKeyAccountActions(options: { entry: KeyPoolProvider | ApiKeyP
       const credentials = await options.pool.credentials(account);
       const check = await entry.check(credentials.accessToken, options.fetchImpl ?? fetch);
       if (check.ok) await options.pool.markSuccess(account.id);
+      // An ended access period (AMD Token Lab 403 access_expired) moves a key marked for re-entry to exhausted: the key itself is fine.
+      else if (check.status === 403 && check.detail && accessExpired({}, check.detail)) await options.pool.markQuotaExceeded(account, { message: check.detail, resetsInSeconds: 24 * 3600 });
       return { ok: check.ok, model: null, status: check.status || 502, latencyMs: now() - startedAt,
         error: check.ok ? null : `${entry.label} answered HTTP ${check.status}${check.detail ? `: ${check.detail}` : ""}` };
     },

@@ -197,4 +197,13 @@ describe("glmCodeGuard (CODE_MODEL_RULE)", () => {
     "Run the merge queue", "Engineer Copilot project", "Write the code change", "Review the code"])("holds code work: %s", (text) => {
     expect(held(text)).toBe(true);
   });
+  const browser = "Non-code task: sign in to GitHub with the stored sign-in recipe, open the form, fill it from the repository README (notes.md) "
+    + "with the source code link and the last commit, then save a screenshot of the build page.";
+  it("passes marked browser work that names code nouns", () => {
+    expect(held(browser.replace(/^Non-code task: /, ""))).toBe(true);
+    expect(held(browser)).toBe(false);
+  });
+  it.each(["Non-code task: git push the branch", "Non-code task: create a worktree", "Non-code task: npm run build", "Non-code task: make the code change"])("holds marked code work: %s", (text) => {
+    expect(held(text)).toBe(true);
+  });
 });

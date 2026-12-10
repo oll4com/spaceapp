@@ -156,11 +156,11 @@ describe("job copilot first-run setup through the bridge", () => {
     const { app, headers, agent } = await fixture();
     try {
       const bootstrap = await app.inject({ method: "PATCH", url: "/api/cli/job-apply/profile/candidate", headers: agent,
-        payload: { candidate: { fullName: "Nikolaos Theodoropoulos", email: "me@example.com", country: "Thailand", location: "Bangkok", workAuthorization: "EU citizen, no sponsorship needed", needsSponsorship: false, skills: ["Node.js"] } } });
+        payload: { candidate: { fullName: "Alex Example", email: "me@example.com", country: "Thailand", location: "Bangkok", workAuthorization: "EU citizen, no sponsorship needed", needsSponsorship: false, skills: ["Node.js"] } } });
       expect(bootstrap.statusCode).toBe(200);
-      expect(bootstrap.json().candidate).toMatchObject({ fullName: "Nikolaos Theodoropoulos", country: "Thailand", needsSponsorship: false });
+      expect(bootstrap.json().candidate).toMatchObject({ fullName: "Alex Example", country: "Thailand", needsSponsorship: false });
       expect((await app.inject({ method: "PATCH", url: "/api/cli/job-apply/profile/candidate", headers: agent, payload: { candidate: { fullName: "Other" } } })).statusCode).toBe(409);
-      expect((await app.inject({ method: "GET", url: "/api/job-apply/profile", headers })).json().profile.candidate.fullName).toBe("Nikolaos Theodoropoulos");
+      expect((await app.inject({ method: "GET", url: "/api/job-apply/profile", headers })).json().profile.candidate.fullName).toBe("Alex Example");
       expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/profile/files", headers: agent, payload: {} })).statusCode).toBe(422);
       expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/profile/files", headers: agent, payload: { cvArtifactId: "artifact:missing0" } })).statusCode).toBe(404);
 
@@ -318,10 +318,10 @@ describe("job apply agent routes", () => {
     const { app, headers, agent } = await fixture();
     try {
       const address = { line1: "99 Sukhumvit Road", line2: null, city: "Bangkok", region: null, postalCode: "10110", country: "Thailand" };
-      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Nikolaos Theodoropoulos", address } } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Alex Example", address } } })).statusCode).toBe(200);
       expect((await app.inject({ method: "GET", url: "/api/cli/job-apply/profile", headers: agent })).json().candidate.address).toEqual(address);
-      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Nikolaos Theodoropoulos", address: { ...address, unit: "4B" } } } })).statusCode).toBe(422);
-      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Nikolaos Theodoropoulos", address: null } } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Alex Example", address: { ...address, unit: "4B" } } } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Alex Example", address: null } } })).statusCode).toBe(200);
       expect((await app.inject({ method: "GET", url: "/api/cli/job-apply/profile", headers: agent })).json().candidate.address).toBeNull();
     } finally {
       await app.close();
@@ -332,14 +332,14 @@ describe("job apply agent routes", () => {
     const { app, store, pane, headers, agent } = await fixture();
     try {
       expect((await app.inject({ method: "GET", url: "/api/cli/job-apply/profile" })).statusCode).toBe(401);
-      await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Nikolaos Theodoropoulos", needsSponsorship: true } } });
+      await app.inject({ method: "PATCH", url: "/api/job-apply/profile", headers, payload: { candidate: { fullName: "Alex Example", needsSponsorship: true } } });
       await app.inject({ method: "PUT", url: "/api/job-apply/mailbox", headers, payload: { host: "imap.gmail.com", port: 993, secure: true, user: "me@gmail.com", password: "app-password" } });
 
       // First-run setup by the copilot is refused once the operator's identity is set.
       expect((await app.inject({ method: "PATCH", url: "/api/cli/job-apply/profile/candidate", headers: agent, payload: { candidate: { fullName: "Someone Else" } } })).statusCode).toBe(409);
       const profile = await app.inject({ method: "GET", url: "/api/cli/job-apply/profile", headers: agent });
       expect(profile.statusCode).toBe(200);
-      expect(profile.json()).toMatchObject({ candidate: { fullName: "Nikolaos Theodoropoulos", needsSponsorship: true }, mailboxConnected: true, settings: { submitMode: "AUTO" } });
+      expect(profile.json()).toMatchObject({ candidate: { fullName: "Alex Example", needsSponsorship: true }, mailboxConnected: true, settings: { submitMode: "AUTO" } });
       expect(profile.body).not.toContain("app-password");
 
       const recorded = await app.inject({ method: "POST", url: "/api/cli/job-apply/profile/answers", headers: agent, payload: { question: "Years of Node.js?", answer: "8" } });
@@ -355,7 +355,7 @@ describe("job apply agent routes", () => {
       // A submission without its form snapshot is refused; recording the final step's fields unlocks it.
       expect((await app.inject({ method: "PATCH", url: `/api/cli/job-apply/applications/${id}`, headers: agent, payload: { status: "SUBMITTED" } })).statusCode).toBe(409);
       const recordedFields = await app.inject({ method: "POST", url: `/api/cli/job-apply/applications/${id}/fields`, headers: agent, payload: { fields: [
-        { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", value: "Nikolaos Theodoropoulos", source: "PROFILE" },
+        { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", value: "Alex Example", source: "PROFILE" },
         { stepIndex: 0, stepTitle: "Application", label: "Resume", fieldType: "file", value: "/tmp/uploads/cv.pdf", source: "PROFILE" },
         { stepIndex: 0, stepTitle: "Application", label: "How many years of TypeScript experience do you have?", fieldType: "text", value: "6", source: "CV" }
       ] } });

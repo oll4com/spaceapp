@@ -1,6 +1,6 @@
 // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή — έχουν χαθεί τα Need you που αφορούσαν το example.invalid»): Nous closed
-// held example.invalid cards ("the pane takes it", 0bf9e46b after 90 s), a merged Skroutz card closed through another key (c99efdc4), and maySend sent #160372.
-// Operator 5/12 nous_msg:9fcf6cc9 (three cards for Skroutz 261205-1662852): the payment check stays; shop cards are Nous's to close and one per order.
+// held example.invalid cards ("the pane takes it", 0bf9e46b after 90 s), a merged Skroutz card closed through another key (c99efdc4), and maySend sent #160003.
+// Operator 5/12 nous_msg:9fcf6cc9 (three cards for Skroutz 261205-1600004): the payment check stays; shop cards are Nous's to close and one per order.
 import { describe, expect, it, vi } from "vitest";
 import { eventSchema, makeNeedsYouAsk, type NotificationRaiseInput, type Pane, type Room } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
@@ -14,7 +14,7 @@ const owner = "user:operator";
 const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
 const room = { id: "room:main", name: "Main", kind: "WORKSPACE", ownerUserId: owner } as Room;
 const pane = { id: "pane:mail0001", roomId: room.id, title: "Mail Copilot", paneName: "Mail Copilot", mode: "MAIL_COPILOT", isClosed: false } as unknown as Pane;
-const ORDER = "Ο πελάτης της παραγγελίας #160372 του e-shop Olla ζητά παράδοση ή επιστροφή χρημάτων.";
+const ORDER = "Ο πελάτης της παραγγελίας #160003 του e-shop Olla ζητά παράδοση ή επιστροφή χρημάτων.";
 
 describe("example.invalid courtesy replies (operator 5/12 nous_msg:0b844c99)", () => {
   it("knows a thank-you that commits nothing from a reply about an order, money, shipping, price, offer, stock or a complaint", () => {
@@ -26,20 +26,20 @@ describe("example.invalid courtesy replies (operator 5/12 nous_msg:0b844c99)", (
       "Thanks, the refund is on its way.", "Ευχαριστούμε, στέλνουμε με courier.", "Λυπούμαστε για το παράπονό σας.", "Thanks, 40 € it is.", "Ευχαριστούμε, το απόθεμα τελείωσε."]) {
       expect(courtesyReply(reply(text)), text).toBe(false);
     }
-    expect(courtesyReply(reply("Ευχαριστούμε πολύ!", "Re: Πληρωμή παραγγελίας #160372"))).toBe(false);
+    expect(courtesyReply(reply("Ευχαριστούμε πολύ!", "Re: Πληρωμή παραγγελίας #160003"))).toBe(false);
   });
 });
 
 describe("example.invalid shop words", () => {
   it("knows a shop card, a mail that is the operator's, a reply that needs the bank check, a Skroutz order and its number", () => {
     expect(ollaShopCard(ORDER)).toBe(true);
-    expect(ollaShopCard("Να αποδεχτείς την παραγγελία Skroutz 261203-0650246 (Air Fryer);")).toBe(true);
+    expect(ollaShopCard("Να αποδεχτείς την παραγγελία Skroutz 260000-0000005 (Air Fryer);")).toBe(true);
     // 4/12: the mailbox in "Checked first" alone is no shop card (a Roku recruiter or Hugging Face card read in info@example.invalid).
     expect(ollaShopCard("Checked first:\n• Thread: info@example.invalid 1a23a8")).toBe(false);
     expect(ollaShopCard("Πώς θέλεις να απαντήσω στον recruiter της Roku;\n\nChecked first:\n• Thread: info@example.invalid 1a23d6")).toBe(false);
     expect(ollaShopCard("Να αποσταλούν οι 2 παραγγελίες του Temu (κατάστημα ollagr);\n\nChecked first:\n• Thread: info@example.invalid 1a23c5")).toBe(true);
     expect(ollaShopCard("Your example.invalid domain expires on 20/11: renew it")).toBe(false);
-    expect(ollaShopCard("Hetzner sent invoice 085001365346")).toBe(false);
+    expect(ollaShopCard("Hetzner sent invoice 080000000001")).toBe(false);
     const mail = (account: string, to: string, subject: string, text: string) => ({ account, to: [to], subject, text });
     expect(shopMailForOperator(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Ευχαριστούμε!"))).toContain("info@example.invalid to a customer");
     expect(shopMailForOperator(mail("info@example.invalid", "Ops <ops@example.invalid>", "Re: Ερώτηση", "Ευχαριστούμε!"))).toBeNull();
@@ -47,21 +47,21 @@ describe("example.invalid shop words", () => {
     // 5/12: a routine order or shipping mail from another mailbox goes under the usual rules.
     expect(shopMailForOperator(mail("me@gmail.com", "x@acme.io", "Your order 4411", "Your order ships tomorrow."))).toBeNull();
     expect(shopMailForOperator(mail("me@gmail.com", "x@acme.io", "Intro", "Happy to talk in order to plan the pilot."))).toBeNull();
-    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: #160372", "Η παράδοση γίνεται αύριο."))).toBe(true);
+    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Η παράδοση γίνεται αύριο."))).toBe(true);
     expect(needsPaymentCheck(mail("me@gmail.com", "x@acme.io", "Refund", "Your refund for the Skroutz order is sent."))).toBe(true);
     expect(needsPaymentCheck(mail("me@gmail.com", "x@acme.io", "Refund", "Your SaaS refund is sent."))).toBe(false);
     // 4/12: every reply about an order is checked against the bank, not only one naming the payment.
-    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Η παραγγελία σας #160372 είναι έτοιμη."))).toBe(true);
+    expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Η παραγγελία σας #160003 είναι έτοιμη."))).toBe(true);
     expect(needsPaymentCheck(mail("info@example.invalid", "client@example.gr", "Re: Ερώτηση", "Ευχαριστούμε!"))).toBe(false);
     const notFound = { status: "NOT_FOUND" as const, source: "Eurobank 4/12" };
-    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160372", "Λάβαμε την κατάθεσή σας."), notFound)).toBe(true);
-    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160372", "Your payment has been received."), notFound)).toBe(true);
-    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160372", "Ελέγχουμε την κατάθεσή σας και επανερχόμαστε."), notFound)).toBe(false);
-    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160372", "Λάβαμε την κατάθεσή σας."), { ...notFound, status: "FOUND" })).toBe(false);
+    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Λάβαμε την κατάθεσή σας."), notFound)).toBe(true);
+    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Your payment has been received."), notFound)).toBe(true);
+    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Ελέγχουμε την κατάθεσή σας και επανερχόμαστε."), notFound)).toBe(false);
+    expect(paidClaimWithoutPayment(mail("info@example.invalid", "client@example.gr", "Re: #160003", "Λάβαμε την κατάθεσή σας."), { ...notFound, status: "FOUND" })).toBe(false);
     expect(skroutzOrder("noreply@skroutz.gr\nΝέα παραγγελία για το κατάστημά σας!")).toBe(true);
-    expect(skroutzOrder("Να γίνει αποδοχή της παραγγελίας Skroutz 261205-1662852 έως 07/12 15:00;")).toBe(true);
+    expect(skroutzOrder("Να γίνει αποδοχή της παραγγελίας Skroutz 261205-1600004 έως 07/12 15:00;")).toBe(true);
     expect(skroutzOrder("Temu Seller: Έχετε μια νέα παραγγελία")).toBe(false);
-    expect([...shopOrderIds("Skroutz 261205-1662852 και olla #160372, τηλ. 2101234567")]).toEqual(["261205-1662852", "#160372"]);
+    expect([...shopOrderIds("Skroutz 261205-1600004 και olla #160003, τηλ. 2101234567")]).toEqual(["261205-1600004", "#160003"]);
   });
 });
 
@@ -102,8 +102,8 @@ describe("example.invalid shop cards are Nous's to close (operator 5/12 nous_msg
 
   it("merges shop cards naming the same order number into one; other orders stay their own card (c99efdc4)", async () => {
     const f = fixture();
-    const one = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 261203-0650246 (Air Fryer) έως 15:00;", "t1"), { realert: true });
-    const two = await f.notifications.raise(f.card("Να αποστείλεις την παραγγελία Skroutz 261203-0650246 (Air Fryer) έως 07/12;", "t2"), { realert: true });
+    const one = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 260000-0000005 (Air Fryer) έως 15:00;", "t1"), { realert: true });
+    const two = await f.notifications.raise(f.card("Να αποστείλεις την παραγγελία Skroutz 260000-0000005 (Air Fryer) έως 07/12;", "t2"), { realert: true });
     const other = await f.notifications.raise(f.card("Να αποδεχτείς την παραγγελία Skroutz 261203-0650999 (Κουβέρτα);", "t3"), { realert: true });
     expect(two.id).toBe(one.id);
     expect(other.id).not.toBe(one.id);
@@ -142,8 +142,8 @@ describe("example.invalid shop cards are Nous's to close (operator 5/12 nous_msg
     await gone();
     expect((await f.notifications.get(owner, shop.id))!.status).toBe("RESOLVED");
     const nous = await f.notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION",
-      title: "example.invalid: refund #160372?", body: "Refund?", link: {}, dedupeKey: "nous:test:withdrawn", telegram: null, payload: {} });
-    const onNous = await f.notifications.raise(f.card(ORDER.replace("160372", "160999"), "t2"), { realert: true });
+      title: "example.invalid: refund #160003?", body: "Refund?", link: {}, dedupeKey: "nous:test:withdrawn", telegram: null, payload: {} });
+    const onNous = await f.notifications.raise(f.card(ORDER.replace("160003", "160999"), "t2"), { realert: true });
     await f.notifications.addPayload(owner, onNous.id, { heldForNous: { ...(onNous.payload.heldForNous as object), card: nous.id } });
     await f.notifications.resolve(owner, nous.dedupeKey!, "withdrawn by Nous");
     await sweep(true);

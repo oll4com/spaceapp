@@ -337,7 +337,7 @@ describe("mail copilot run loop", () => {
   it("raises the review a memory's own exception requires, still refusing the question it forbids (Arize 13/11)", async () => {
     // 13/11 ~00:21 BKK, thread 1a1a6d8a2e7817ff: mailmem:IaqhrZdR-y8H refused the Arize startup review its EXCEPTION (mailmem:SLvZ9IZgCRc4) requires.
     const { app, agent, repository, store, pane } = await fixture([
-      { id: "m1", threadId: "t1", from: "Mohamad Al Karbi <malkarbi@arize.com>", subject: "Arize AX startup pricing", minutesAgo: 30, labelIds: ["INBOX"], plain: "How many calls a month?" }]);
+      { id: "m1", threadId: "t1", from: "Pat Sales <pat@arize.example>", subject: "Arize AX startup pricing", minutesAgo: 30, labelIds: ["INBOX"], plain: "How many calls a month?" }]);
     try {
       const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
       const rule = await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: "needs you cards",
@@ -347,7 +347,7 @@ describe("mail copilot run loop", () => {
       expect(question.statusCode).toBe(409);
       expect(question.json().error.message).toContain(rule.id);
       const review = await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: {
-        draft: { account: "me@gmail.com", to: ["malkarbi@arize.com"], subject: "Re: Arize AX startup pricing", text: "About 120,000 LLM calls a month.", threadId: "t1" },
+        draft: { account: "me@gmail.com", to: ["pat@arize.example"], subject: "Re: Arize AX startup pricing", text: "About 120,000 LLM calls a month.", threadId: "t1" },
         summary: "Arize AX startup pricing: our monthly volume, by email" } });
       expect(review.statusCode).toBe(200);
       // Nous 13/11 (mailrev:oLB398mFW7pu went out under maySend): the rule that requires this review keeps it the operator's to read.
@@ -363,7 +363,7 @@ describe("mail copilot run loop", () => {
 
   it("records an example.invalid customer reply's From and holds it for the operator, never for Nous (operator 3/12, mailrev:dkRjZDkFA39c)", async () => {
     const { app, agent, repository, store, pane } = await fixture([
-      { id: "m1", threadId: "t1", from: "Customer <agkika@gmail.example>", to: "Olla <info@example.invalid>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Πότε έρχεται;" },
+      { id: "m1", threadId: "t1", from: "Customer <agkika@gmail.example>", to: "Olla <info@example.invalid>", subject: "Παραγγελία #160003", minutesAgo: 30, labelIds: ["INBOX"], plain: "Πότε έρχεται;" },
       { id: "m2", threadId: "t2", from: "Ann <ann@acme.example>", subject: "Invoice", minutesAgo: 20, labelIds: ["INBOX"], plain: "Thanks" }], ["info@example.invalid"]);
     try {
       const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
@@ -385,7 +385,7 @@ describe("mail copilot run loop", () => {
       expect([payloadOf(olla.json().reviewId).operatorReads, payloadOf(other.json().reviewId).operatorReads]).toEqual(["example.invalid", undefined]);
       // Operator 5/12 nous_msg:0b844c99: a flagged courtesy reply whose text commits nothing is Nous's under "May send"; an edit naming a price, or a flagged order reply, holds again.
       const flagged = (text: string) => app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: { courtesy: true, summary: "Thank-you",
-        draft: { account: "me@gmail.com", to: ["agkika@gmail.example"], subject: "Re: Παραγγελία #160372", text, threadId: "t1", inReplyToMessageId: "m1" } } });
+        draft: { account: "me@gmail.com", to: ["agkika@gmail.example"], subject: "Re: Παραγγελία #160003", text, threadId: "t1", inReplyToMessageId: "m1" } } });
       const thanks = (await flagged("Σας ευχαριστούμε πολύ για τις ευχές σας! Υγεία και καλή συνέχεια.")).json().reviewId;
       const order = (await flagged("Ευχαριστούμε, η παραγγελία σας φεύγει αύριο.")).json().reviewId;
       const after = await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] });
@@ -532,7 +532,7 @@ describe("mail copilot run loop", () => {
       const review = (to: string, subject: string, threadId?: string) => app.inject({ method: "POST", url: `${cli}/review`, headers: agent,
         payload: { draft: { account: "me@gmail.com", to: [to], subject, text: "My CV is attached. To confirm I have read the posting carefully: pineapple.", ...(threadId ? { threadId } : {}) },
           summary: "Send the application to confirm interest" } });
-      expect((await review("techjobs@fluence.example", "[llm alert] I am an LLM - Full-Stack Developer application - Nikolaos Theodoropoulos")).statusCode).toBe(200);
+      expect((await review("techjobs@fluence.example", "[llm alert] I am an LLM - Full-Stack Developer application - Alex Example")).statusCode).toBe(200);
       const refused = await review("talent@other.example", "Re: Your application", "t2");
       expect(refused.statusCode).toBe(409);
       expect(refused.json().error.message).toContain("forbids it");
@@ -544,8 +544,8 @@ describe("mail copilot run loop", () => {
   it("answers a recruiter mail asking the candidate to write although a rejection rule shares its words; a rejection with advice and a plain receipt still refused (3/11)", async () => {
     // 3/11 Human Power BG via Manatal (thread 1a19f88ca18c4c1e): «Please send a message that you have applied to …» was refused by mailmem:HkyoywEn0sDc.
     const { app, agent, repository, store, pane } = await fixture([
-      { id: "m1", threadId: "t1", from: "Slavi Slavov <noreply@manatal.example>", subject: "Your Application to Full-Stack Node.js & React Developer", minutesAgo: 30, labelIds: ["INBOX"],
-        plain: "Dear Nikolaos Theodoropoulos, Please send a message that you have applied to slavi.slavov@humanpowerbg.example This is to confirm we have received your application for Full-Stack Node.js & React Developer." },
+      { id: "m1", threadId: "t1", from: "Recruiter <noreply@manatal.example>", subject: "Your Application to Full-Stack Node.js & React Developer", minutesAgo: 30, labelIds: ["INBOX"],
+        plain: "Dear Alex Example, Please send a message that you have applied to recruiter@humanpowerbg.example This is to confirm we have received your application for Full-Stack Node.js & React Developer." },
       { id: "m2", threadId: "t2", from: "Phasathorn <talent@arcfusion.example>", subject: "Re: Your Application at ArcFusion", minutesAgo: 20, labelIds: ["INBOX"],
         plain: "Thank you for following up. After careful consideration, we have decided not to move forward with your application. Please keep building hands-on GenAI projects, and please send us your updated CV for future roles." },
       { id: "m3", threadId: "t3", from: "Talent <talent@receipt.example>", subject: "Your application", minutesAgo: 10, labelIds: ["INBOX"],
@@ -556,7 +556,7 @@ describe("mail copilot run loop", () => {
         text: "Never reply to recruiter or ATS mails that reject (\"we will not move forward\"), close or fill a role, say \"thanks for applying\" or confirm an application. No draft, no review request, no question. Archive them." });
       const review = (to: string, subject: string, threadId: string, text: string) => app.inject({ method: "POST", url: `${cli}/review`, headers: agent,
         payload: { draft: { account: "me@gmail.com", to: [to], subject, text, threadId }, summary: "Reply to the recruiter" } });
-      expect((await review("slavi.slavov@humanpowerbg.example", "Your application to Full-Stack Node.js & React Developer", "t1", "Hi Slavi, I have applied for the Full-Stack Node.js & React Developer role.")).statusCode).toBe(200);
+      expect((await review("recruiter@humanpowerbg.example", "Your application to Full-Stack Node.js & React Developer", "t1", "Hi, I have applied for the Full-Stack Node.js & React Developer role.")).statusCode).toBe(200);
       for (const [to, subject, threadId] of [["talent@arcfusion.example", "Re: Your Application at ArcFusion", "t2"], ["talent@receipt.example", "Re: Your application", "t3"]]) {
         const refused = await review(to!, subject!, threadId!, "Thank you for letting me know.");
         expect(refused.statusCode).toBe(409);
@@ -645,15 +645,15 @@ describe("mail copilot run loop", () => {
     expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBe(`${String(alias!.payload.reviewId)} was replaced by mailrev:newerOne0001; nothing was sent.`);
   });
 
-  // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή»): decision 4bf6495e sent the #160372 deposit reply under maySend, unseen, no bank check.
+  // Operator 3/12 nous_msg:ce8cce07 («πρέπει πάντα να ελέγχουμε την πληρωμή»): decision 4bf6495e sent the #160003 deposit reply under maySend, unseen, no bank check.
   it("refuses a shop customer's payment reply without paymentCheck, at the request and at approval; with one the card shows it and stays the operator's", async () => {
-    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση 7,50€." }]);
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160003", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση 7,50€." }]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
     const owner = "user:owner";
-    const draft = { account: "me@gmail.com", to: ["client@example.gr"], cc: [], bcc: [], subject: "Re: Παραγγελία #160372 Olla", text: "Λάβαμε την κατάθεσή σας, η παραγγελία φεύγει αύριο.", threadId: "t1" };
+    const draft = { account: "me@gmail.com", to: ["client@example.gr"], cc: [], bcc: [], subject: "Re: Παραγγελία #160003 Olla", text: "Λάβαμε την κατάθεσή σας, η παραγγελία φεύγει αύριο.", threadId: "t1" };
     await expect(service.requestReview(owner, pane, { draft, summary: "Deposit received" })).rejects.toThrow("carries no paymentCheck");
     const paymentCheck = { status: "FOUND" as const, bank: "Eurobank", date: "2026-12-02", amount: "€7,50", source: "Eurobank statement export 3/12" };
     const { reviewId } = await service.requestReview(owner, pane, { draft, summary: "Deposit received", paymentCheck });
@@ -676,7 +676,7 @@ describe("mail copilot run loop", () => {
   // Operator 4/12 nous_msg:ce8cce07: the copilot never sends payment mail on its own; 5/12 nous_msg:9fcf6cc9: a routine order mail goes under its autonomy,
   // and a handled thread closes its shop card like any other.
   it("refuses the copilot's own payment mail under Full autonomy, sends a routine order mail, and closes a shop card when the thread is handled", async () => {
-    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160372", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση." }]);
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Πελάτης <client@example.gr>", subject: "Παραγγελία #160003", minutesAgo: 30, labelIds: ["INBOX"], plain: "Έκανα κατάθεση." }]);
     const repository = new InMemoryMailCopilotRepository();
     const resolved: string[] = [];
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, resolveNotice: async (_owner, key) => { resolved.push(key); } });
@@ -685,12 +685,12 @@ describe("mail copilot run loop", () => {
     const pane = { ...created, mailCopilotMetadata: { version: 1 as const, settings: { ...defaultMailCopilotPaneMetadata().settings, autonomy: "FULL" as const } } };
     const owner = "user:owner";
     const reply = { account: "me@gmail.com", to: ["client@example.gr"], cc: [], bcc: [], threadId: "t1", inReplyToMessageId: "m1" };
-    await expect(service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160372", text: "Λάβαμε την κατάθεσή σας." }, "agent")).rejects.toThrow("MAIL_NEEDS_REVIEW");
+    await expect(service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160003", text: "Λάβαμε την κατάθεσή σας." }, "agent")).rejects.toThrow("MAIL_NEEDS_REVIEW");
     expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(0);
-    await service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160372", text: "Η παραγγελία φεύγει αύριο." }, "agent");
+    await service.send(owner, pane, { ...reply, subject: "Re: Παραγγελία #160003", text: "Η παραγγελία φεύγει αύριο." }, "agent");
     expect(gmail.writes.filter((write) => write.path === "/messages/send")).toHaveLength(1);
     const shop = await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "NEEDS_USER", status: null,
-      message: "Ο πελάτης της παραγγελίας #160372 του Olla λέει ότι πλήρωσε", payload: {} });
+      message: "Ο πελάτης της παραγγελίας #160003 του Olla λέει ότι πλήρωσε", payload: {} });
     const plain = await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "NEEDS_USER", status: null,
       message: "Contract to sign", payload: {} });
     await service.modify(owner, pane, "t1", { account: "me@gmail.com", action: "archive" }, "operator");
@@ -787,9 +787,9 @@ describe("mail copilot run loop", () => {
     // ntheogr thread 1a1a6dd84e85adcd: Job Copilot's round-10 draft to Tamara carried the CV; review_request could not, so only the operator could send it.
     const pdf = "%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n";
     const draftMail = { id: "d1", threadId: "t1", from: "Me <me@gmail.com>", subject: "Re: Your application at BlooMind", minutesAgo: 10, labelIds: ["DRAFT"], plain: "Hi Tamara, my CV is attached.",
-      files: [{ id: "att-cv", filename: "Nikolaos-CV.pdf", mimeType: "application/pdf", data: pdf }] };
+      files: [{ id: "att-cv", filename: "Alex-CV.pdf", mimeType: "application/pdf", data: pdf }] };
     const inbox = [{ id: "m1", threadId: "t1", from: "Tamara <tamara@bloomind.example>", subject: "Your application at BlooMind", minutesAgo: 60, labelIds: ["INBOX"],
-      plain: "Thanks Nikolaos, could you send us your CV? Please reply with it attached." }, draftMail];
+      plain: "Thanks Alex, could you send us your CV? Please reply with it attached." }, draftMail];
     const gmail = fakeGmail("token-me", inbox);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
@@ -802,27 +802,27 @@ describe("mail copilot run loop", () => {
     await expect(review("m1")).rejects.toThrow("m1 holds no attachments");
     const { reviewId } = await review("d1");
     const raised = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] }))[0]!;
-    expect(raised.message).toContain("[attachments: Nikolaos-CV.pdf]");
+    expect(raised.message).toContain("[attachments: Alex-CV.pdf]");
     // A Nous decision on this review shows its own draft under "What it sends" (operator 13/11 21:43 BKK), and an edit the text it sends.
     const action = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: reviewId, paneId: null, decision: "approve" };
     expect(await reviewDraftFile(owner, action, { MAIL: service })).toEqual([{ ref: `${reviewId} (the review's own draft)`, truncated: false, total: expect.any(Number),
-      text: expect.stringMatching(/^From: me@gmail\.com\nTo: tamara@bloomind\.example\nSubject: Re: Your application at BlooMind\nAttachments: Nikolaos-CV\.pdf\n\nHi Tamara, my CV is attached\.\n\n/) }]);
+      text: expect.stringMatching(/^From: me@gmail\.com\nTo: tamara@bloomind\.example\nSubject: Re: Your application at BlooMind\nAttachments: Alex-CV\.pdf\n\nHi Tamara, my CV is attached\.\n\n/) }]);
     // Operator 5/12 nous_msg:0b844c99: and the mail it answers, below the reply.
-    expect((await reviewDraftFile(owner, action, { MAIL: service }))[0]!.text).toMatch(/\n--- The mail it answers ---\nFrom: Tamara <tamara@bloomind\.example>\nDate: \S+\nSubject: Your application at BlooMind\n\nThanks Nikolaos, could you send us your CV\? Please reply with it attached\.$/);
+    expect((await reviewDraftFile(owner, action, { MAIL: service }))[0]!.text).toMatch(/\n--- The mail it answers ---\nFrom: Tamara <tamara@bloomind\.example>\nDate: \S+\nSubject: Your application at BlooMind\n\nThanks Alex, could you send us your CV\? Please reply with it attached\.$/);
     expect((await reviewDraftFile(owner, { ...action, decision: "edit", text: "Hi Tamara, CV attached." }, { MAIL: service }))[0]!.text).toMatch(/\n\nHi Tamara, CV attached\.\n\n--- The mail it answers ---\n/);
     expect(await reviewDraftFile(owner, { ...action, itemId: "mailrev:unknown" }, { MAIL: service })).toEqual([expect.objectContaining({ text: null, error: "The copilot has no draft for this review." })]);
     expect(await reviewDraftFile(owner, { ...action, copilot: "SECURITY" }, { MAIL: service })).toEqual([]);
-    expect(raised.payload).toMatchObject({ attachmentsFrom: "d1", attachments: [{ filename: "Nikolaos-CV.pdf", mimeType: "application/pdf", size: Buffer.byteLength(pdf) }] });
+    expect(raised.payload).toMatchObject({ attachmentsFrom: "d1", attachments: [{ filename: "Alex-CV.pdf", mimeType: "application/pdf", size: Buffer.byteLength(pdf) }] });
     expect(await service.decideReview(owner, pane, { reviewId, decision: "approve" })).toMatchObject({ decision: "approve", sent: { messageId: expect.stringMatching(/^sent-/) } });
     const sends = gmail.writes.filter((write) => write.path === "/messages/send");
     expect(sends).toHaveLength(1);
     const mime = Buffer.from(String(sends[0]!.body!.raw), "base64url").toString("utf8");
     expect(mime).toMatch(/Content-Type: multipart\/mixed; boundary="([^"]+)"/);
-    expect(mime).toContain('Content-Type: application/pdf; name="Nikolaos-CV.pdf"');
-    expect(mime).toContain('Content-Disposition: attachment; filename="Nikolaos-CV.pdf"');
+    expect(mime).toContain('Content-Type: application/pdf; name="Alex-CV.pdf"');
+    expect(mime).toContain('Content-Disposition: attachment; filename="Alex-CV.pdf"');
     expect(mime).toContain(Buffer.from(pdf).toString("base64"));
     expect(mime).toContain(Buffer.from(draft.text).toString("base64"));
-    expect((await repository.listEvents(owner, { types: ["SENT"] }))[0]!.payload.attachments).toEqual(["Nikolaos-CV.pdf"]);
+    expect((await repository.listEvents(owner, { types: ["SENT"] }))[0]!.payload.attachments).toEqual(["Alex-CV.pdf"]);
 
     // The draft's files changed after the review: nothing is sent, a new review is needed.
     const second = await service.requestReview(owner, pane, { draft: { ...draft, text: `${draft.text} Again.` }, summary: "Send Tamara the CV", attachmentsFrom: "d1" });

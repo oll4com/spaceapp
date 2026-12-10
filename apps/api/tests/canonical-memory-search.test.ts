@@ -94,6 +94,12 @@ describe('embedding batch transport',()=>{
   const vectors=await createMemoryEmbeddings(config,['first','second'],{readFileImpl:async()=> 'fake-key',fetchImpl:async()=>({ok:true,status:200,json:async()=>({data:[{index:1,embedding:Array(1536).fill(2)},{index:0,embedding:Array(1536).fill(1)}]})})});
   expect(vectors[0]?.[0]).toBe(1);expect(vectors[1]?.[0]).toBe(2);
  });
+ it('asks once more after a 503 from a draining gateway worker (stable 10/12 08:29:06 reload)',async()=>{
+  const statuses=[503,200];
+  const fetchImpl=vi.fn(async()=>{const status=statuses.shift()!;return {ok:status===200,status,json:async()=>(status===200?{data:[{index:0,embedding:Array(1536).fill(1)}]}:{error:'Service Unavailable'})};});
+  await expect(createMemoryEmbeddings(config,['first'],{readFileImpl:async()=> 'fake-key',fetchImpl})).resolves.toHaveLength(1);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+ });
  it('says why the gateway refused and keeps the outcome for the health check (bge-m3 missing on stable 11-30/11)',async()=>{
   const refused=async()=>({ok:false,status:503,json:async()=>({error:{message:'The local embedding model bge-m3 is not available on this server. sk-live-abc123'}})});
   await expect(createMemoryEmbeddings(config,['first'],{readFileImpl:async()=> 'fake-key',fetchImpl:refused})).rejects.toThrow('HTTP 503. The local embedding model bge-m3 is not available on this server. [key]');

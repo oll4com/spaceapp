@@ -6,6 +6,7 @@ import {
   getVoicesForModel,
   getVoicesForProvider,
   inferProviderFromModel,
+  fishModelParts,
   validateLiveAudioConfig,
   voiceRealtimeSessionRequestSchema,
   voiceRealtimeSessionResponseSchema,
@@ -21,7 +22,7 @@ describe("Live Audio Registry and Schemas", () => {
     expect(openai.displayName).toBe("OpenAI");
     expect(openai.transport).toBe("webrtc");
     expect(openai.supportsWebRtc).toBe(true);
-    expect(openai.defaultModel).toBe("gpt-live-1");
+    expect(openai.defaultModel).toBe("gpt-live-1.1");
     expect(openai.defaultVoice).toBe("gleam");
 
     const google = getLiveAudioProvider("google");
@@ -29,7 +30,7 @@ describe("Live Audio Registry and Schemas", () => {
     expect(google.transport).toBe("websocket");
     expect(google.supportsWebRtc).toBe(false);
     expect(google.supportsWebSocket).toBe(true);
-    expect(google.defaultModel).toBe("gemini-3.8-live");
+    expect(google.defaultModel).toBe("gemini-4-live");
     expect(google.defaultVoice).toBe("Aoede");
 
     const amazon = getLiveAudioProvider("amazon");
@@ -37,7 +38,7 @@ describe("Live Audio Registry and Schemas", () => {
     expect(amazon.transport).toBe("websocket");
     expect(amazon.supportsWebRtc).toBe(false);
     expect(amazon.supportsWebSocket).toBe(true);
-    expect(amazon.defaultModel).toBe("amazon.nova-2-sonic-v1:0");
+    expect(amazon.defaultModel).toBe("amazon.nova-2-5-sonic");
     expect(amazon.defaultVoice).toBe("en-US-Jenny");
 
     const local = getLiveAudioProvider("local");
@@ -49,13 +50,17 @@ describe("Live Audio Registry and Schemas", () => {
     expect(vercel.transport).toBe("websocket");
     expect(vercel.supportsWebRtc).toBe(false);
     expect(vercel.supportsWebSocket).toBe(true);
-    expect(vercel.defaultModel).toBe("openai/gpt-live-1");
+    expect(vercel.defaultModel).toBe("openai/gpt-live-1.1");
     expect(vercel.defaultVoice).toBe("gleam");
 
     const fish = getLiveAudioProvider("fish");
-    expect(fish.defaultModel).toBe("drama-3");
+    expect(fish.defaultModel).toBe("s3-pro");
     expect(fish.voices.map((v) => v.id)).toContain(fish.defaultVoice);
-    expect(inferProviderFromModel("drama-3")).toBe("fish");
+    expect(fish.models).toHaveLength(12);
+    expect(fishModelParts("s3-pro")).toEqual({ tts: "s3-pro", asr: "transcribe-stream-2" });
+    expect(fishModelParts("drama-3+transcribe-stream-1")).toEqual({ tts: "drama-3", asr: "transcribe-stream-1" });
+    for (const bad of ["s3", "drama-3+transcribe-1", "s1+transcribe-stream-1+x", "", null]) expect(fishModelParts(bad)).toBeNull();
+    for (const model of fish.models) expect(inferProviderFromModel(model.id)).toBe("fish");
 
     for (const id of ["livekit", "cartesia", "murf", "assemblyai"] as const) {
       const grant = getLiveAudioProvider(id);
@@ -69,19 +74,23 @@ describe("Live Audio Registry and Schemas", () => {
   it("lists verified model IDs for each provider", () => {
     const openaiModels = getModelsForProvider("openai").map((m) => m.id);
     expect(openaiModels).toContain("gpt-live-1");
-    expect(openaiModels).toContain("gpt-4o-realtime-preview");
+    expect(openaiModels).toContain("gpt-live-1.1");
+    expect(openaiModels).toContain("gpt-realtime-2.1-mini");
+    expect(openaiModels).not.toContain("gpt-4o-realtime-preview");
     expect(openaiModels).toContain("gpt-realtime-2.1");
 
     const googleModels = getModelsForProvider("google").map((m) => m.id);
     expect(googleModels).toContain("gemini-3.8-live");
+    expect(googleModels).toContain("gemini-4-live");
     expect(googleModels).toContain("gemini-3.8-live-extended-thinking");
     expect(googleModels).toContain("gemini-3.1-flash-live-preview");
     expect(googleModels).toContain("gemini-2.5-flash-native-audio-latest");
-    expect(googleModels).toContain("gemini-2.0-flash-exp");
+    expect(googleModels).not.toContain("gemini-2.0-flash-exp");
 
     const amazonModels = getModelsForProvider("amazon").map((m) => m.id);
     expect(amazonModels).toContain("amazon.nova-2-sonic-v1:0");
-    expect(amazonModels).toContain("amazon.nova-sonic-v1:0");
+    expect(amazonModels).not.toContain("amazon.nova-sonic-v1:0");
+    expect(amazonModels).toContain("amazon.nova-2-5-sonic");
 
     const localModels = getModelsForProvider("local").map((m) => m.id);
     expect(localModels).toContain("local-qwen3-greek");

@@ -1305,7 +1305,7 @@ describe("Desktop Float Widgets", () => {
           },
           {
             id: "3",
-            label: "mesienikolas@gmail.com",
+            label: "codex-b@example.invalid",
             planType: "plus",
             fiveHourRemainingPercent: 0,
             weeklyRemainingPercent: 0,

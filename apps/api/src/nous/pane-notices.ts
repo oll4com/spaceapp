@@ -744,7 +744,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         payload: { items: args.items, checked: args.checked, ...(args.plan ? { planId: args.plan } : {}), ...(args.items.some((item) => item.files) ? { files: [...new Set(args.items.flatMap((item) => item.files ?? []))] } : {}), alertAt: new Date(now()).toISOString(), ...(ask ? { ask } : {}) }
       };
       const signinRefused = await deps.signinCard?.(raise).catch(() => null);
-      if (signinRefused) return { ok: false, refused: true, display: signinRefused.startsWith("Not raised: nothing shows an account") ? "No account shows at that site yet" : signinRefused.startsWith("Not raised: a bot check comes last") ? "Fill the page first" : signinRefused.includes("nous_msg:83c0acb8") ? "Not needed: focus only when needed" : "The tab runs in another Google account", result: signinRefused };
+      if (signinRefused) return { ok: false, refused: true, display: signinRefused.startsWith("Not raised: nothing shows an account") ? "No account shows at that site yet" : signinRefused.startsWith("Not raised: a bot check comes last") ? "Fill the page first" : signinRefused.includes("nous_msg:83c0acb8") ? "Not needed: focus only when needed" : signinRefused.split("\n")[0]!, result: signinRefused };
       const card = await deps.notifications.raise(raise, { realert: Boolean(current) });
       for (const ref of held.keys()) await deps.notifications.addPayload?.(owner, ref, { heldForNous: { until: new Date(now() + 30 * 86_400_000).toISOString(), card: card.id } }).catch(() => null);
       return { ok: true, display: `${current ? "Updated" : "Sent"} the operator's card for ${where} (${args.items.length} item${args.items.length === 1 ? "" : "s"})`,

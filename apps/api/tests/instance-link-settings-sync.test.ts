@@ -66,7 +66,7 @@ describe("settings and memory over a Space Link, the receiving side", () => {
 
   it("takes A's sign-in recipes with their Google account by address, never A's browser profile, and unpins its own when the account changes", async () => {
     const { app, signins } = await linked(["sync"], {});
-    await signins.record(owner, { site: "upwork.com", outcome: "SUCCESS", method: "GOOGLE", googleAccountEmail: "pirnniramon@gmail.com", browserProfileId: "google_account:b-1" }, "pane:b");
+    await signins.record(owner, { site: "upwork.com", outcome: "SUCCESS", method: "GOOGLE", googleAccountEmail: "second-account@example.invalid", browserProfileId: "google_account:b-1" }, "pane:b");
     await signins.record(owner, { site: "github.com", outcome: "SUCCESS", method: "GITHUB", browserProfileId: "google_account:b-2" }, "pane:b");
     const push = (rows: unknown[]) => app.inject({ method: "POST", url: "/api/instance-link/sync", payload: { commit: "c0ffee", signins: rows } });
     const answer = await push([

@@ -43,7 +43,7 @@ describe("signature stamping", () => {
     const original = await pdf(3);
     const before = createHash("sha256").update(original).digest("hex");
     const signed = await stampSignature(original, png(), [{ page: 1, x: 100, y: 80, width: 150 }, { page: 3, x: 300, y: 120, width: 120 }],
-      signatureFieldTexts([{ page: 2, x: 50, y: 700, kind: "PHONE", label: "Phone", size: 10 }], undefined, { phone: "+66 82 558 4972", today: "04.11.2026" }));
+      signatureFieldTexts([{ page: 2, x: 50, y: 700, kind: "PHONE", label: "Phone", size: 10 }], undefined, { phone: "+66 80 000 0000", today: "04.11.2026" }));
     expect(createHash("sha256").update(original).digest("hex")).toBe(before);
     expect(await resources(signed)).toEqual([{ images: true, fonts: false }, { images: false, fonts: true }, { images: true, fonts: false }]);
     await expect(stampSignature(original, png(), [{ page: 4, x: 0, y: 0, width: 10 }])).rejects.toThrow("Page 4 does not exist: the PDF has 3 pages.");
@@ -52,7 +52,7 @@ describe("signature stamping", () => {
   it("fills a field with what the owner confirmed, else the agent's value, else the saved phone or today's date", () => {
     const fields = [{ page: 1, x: 1, y: 1, kind: "PHONE" as const, label: "Phone", size: 10 }, { page: 1, x: 1, y: 1, kind: "DATE" as const, label: "Date", size: 10 },
       { page: 1, x: 1, y: 1, kind: "TEXT" as const, label: "Place", value: "Bangkok", size: 10 }];
-    expect(signatureFieldTexts(fields, undefined, { phone: "+66 82 558 4972", today: "04.11.2026" }).map((item) => item.text)).toEqual(["+66 82 558 4972", "04.11.2026", "Bangkok"]);
+    expect(signatureFieldTexts(fields, undefined, { phone: "+66 80 000 0000", today: "04.11.2026" }).map((item) => item.text)).toEqual(["+66 80 000 0000", "04.11.2026", "Bangkok"]);
     expect(signatureFieldTexts(fields, ["+30 690 000 0000", "05.11.2026", "Athens"], { phone: null, today: "x" }).map((item) => item.text)).toEqual(["+30 690 000 0000", "05.11.2026", "Athens"]);
   });
 });

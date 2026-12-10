@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  NOUS_LOW_SPEND_KINDS, quotaResetCreditsText, NOUS_PROVIDER_NAMES, nousProvider, nousCheaperModel, nousModelLabel, nousSettingsWithProvider, NOUS_TURN_KINDS, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousGoalsSettingsSchema, nousStandingOrdersSettingsSchema,
+  NOUS_BEDROCK_DAILY_TOKENS, NOUS_LOW_SPEND_KINDS, quotaResetCreditsText, NOUS_PROVIDER_NAMES, nousProvider, nousCheaperModel, nousModelLabel, nousSettingsWithProvider, NOUS_TURN_KINDS, nousLowSpendSettingsSchema, nousModelsSettingsSchema, nousPaneBoardSettingsSchema, nousGoalsSettingsSchema, nousStandingOrdersSettingsSchema,
   type NousProvider, type NousProviderOption, type NousProviderModel, type NousAway, type NousAwayGrant, type NousLowSpendSettings, type NousModelChoice, type NousModelsSettings, type NousPaneBoardSettings, type NousSettings, type NousGoalsSettings, type NousStandingOrdersSettings, type NousTurnKind
 } from "@space/contracts";
 import { api } from "../../api.js";
@@ -310,6 +310,8 @@ function NousModelsRows({ settings, providers, loading, pending, onChange, class
         </li>)}
       </ol>
     </div>}
+    {provider === "space" && settings && <PaneBoardNumber label="Bedrock tokens per day (millions)" help="Nous's daily limit on Claude on Amazon Bedrock (input with cache reads, plus output, per UTC day). Once reached, Nous skips Bedrock until 00:00 UTC. 0 keeps Nous off Bedrock. Today's use shows on the Bedrock route above."
+      value={Math.round((settings.bedrockDailyTokens ?? NOUS_BEDROCK_DAILY_TOKENS) / 1e6)} min={0} max={1000} onSave={(millions) => onChange({ bedrockDailyTokens: millions * 1_000_000 })} />}
     {NOUS_TURN_KINDS.map((kind) => <div key={kind} className={className}>
       <SettingsLabel label={TURN_KIND_LABELS[kind].label} help={TURN_KIND_LABELS[kind].help} />
       <NousModelFields choice={models[kind]} models={catalog} label={`Nous model for ${kind} turns`} disabled={!settings || pending || (!selected?.available && !catalog.length)} loading={loading}

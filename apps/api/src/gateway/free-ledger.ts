@@ -1,6 +1,7 @@
 import { GATEWAY_FREE_GRANTS, GATEWAY_FREE_TIERS, gatewayPoolModelFree, type GatewayFreeLedger, type GatewayFreeLedgerRow, type GatewayPoolModels,
-  type GatewayProvider } from "@space/contracts";
+  type GatewayProvider, type GatewaySharedCredit } from "@space/contracts";
 import type { GatewayProviderDailyUsage, GatewayRepository } from "@space/db";
+import { readAzureCredit, type AzureCreditReading } from "../azure-credit-reading.js";
 
 /**
  * The free-token ledger (operator 7/11, nous_msg:d9b67550: "what we were given, what is spent, what is left"): one row per free or granted
@@ -16,8 +17,14 @@ export const GATEWAY_FREE_POOL_NAMES: Partial<Record<GatewayProvider, string>> =
 const TIER_DAYS = 30;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+// The MSfS check reads Azure Billing once a day; a reading past a day and a half missed one run.
+const AZURE_CREDIT_STALE_MS = 36 * 3_600_000;
+const sharedAzureCredit = (reading: AzureCreditReading, granted: number, now: number): GatewaySharedCredit => ({ left: reading.leftUsd, granted, currency: "USD", readAt: reading.readAt,
+  scope: "Azure sponsorship credit shared by every Azure service on the billing profile, not Azure OpenAI alone",
+  source: "Azure Billing balance summary (MSfS daily Azure check)", stale: !(now - Date.parse(reading.readAt) <= AZURE_CREDIT_STALE_MS) });
+
 export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProvider; status: string }>; usage: GatewayProviderDailyUsage[];
-  poolModels: GatewayPoolModels | null; now: number }): GatewayFreeLedger {
+  poolModels: GatewayPoolModels | null; now: number; azureCredit?: AzureCreditReading | null }): GatewayFreeLedger {
   const tierSince = day(input.now - (TIER_DAYS - 1) * 86_400_000);
   const providers = Object.keys(GATEWAY_FREE_POOL_NAMES) as GatewayProvider[];
   const rows = providers.flatMap((provider): GatewayFreeLedgerRow[] => {
@@ -44,18 +51,21 @@ export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProv
     const models = listed.filter((id) => gatewayPoolModelFree(provider, id) !== false && (provider !== "OPENROUTER" || id.endsWith(":free"))).slice(0, 200);
     const lastDay = days.filter((row) => row.requests > 0).map((row) => row.day).sort().at(-1) ?? null;
     return [{ provider, label: GATEWAY_FREE_POOL_NAMES[provider]!, kind: grant ? "GRANT" : "FREE_TIER",
-      granted: grant ? { amount: grant.amount, unit: grant.unit } : null, since: grant ? grant.since : null, validUntil: grant?.validUntil ?? null,
+      granted: grant ? { amount: grant.amount, unit: grant.unit, ...(grant.sharedUsd ? { sharedUsd: grant.sharedUsd } : {}) } : null, since: grant ? grant.since : null, validUntil: grant?.validUntil ?? null,
       spent, left, ...(grant?.unit === "usd" ? { todayUsd: Math.round(days.filter((row) => row.day === day(input.now)).reduce((total, row) => total + row.costUsd, 0) * 100) / 100 } : {}),
       leftPercent: left !== null && grant?.amount ? Math.max(0, Math.min(100, Math.round((left / grant.amount) * 1000) / 10)) : null,
       lastUsedAt: lastDay, accounts: own.filter((account) => account.status === "ACTIVE" || account.status === "RATE_LIMITED").length, models,
-      note: (grant?.note ?? tier ?? "").slice(0, 300) }];
+      note: (grant?.note ?? tier ?? "").slice(0, 300),
+      ...(provider === "AZURE_OPENAI" && grant?.sharedUsd && input.azureCredit ? { sharedCredit: sharedAzureCredit(input.azureCredit, grant.sharedUsd, input.now) } : {}) }];
   });
   return { rows, at: new Date(input.now).toISOString() };
 }
 
 export async function loadFreeLedger(repository: Pick<GatewayRepository, "listAccounts" | "providerDailyUsage">, poolModels: () => Promise<GatewayPoolModels>,
-  now = Date.now()): Promise<GatewayFreeLedger> {
+  now = Date.now(), azureCredit: () => Promise<AzureCreditReading | null> = readAzureCredit): Promise<GatewayFreeLedger> {
   const earliest = [day(now - (TIER_DAYS - 1) * 86_400_000), ...Object.values(GATEWAY_FREE_GRANTS).map((grant) => grant!.since)].sort()[0]!;
-  const [accounts, usage, models] = await Promise.all([repository.listAccounts(), repository.providerDailyUsage(earliest), poolModels().catch(() => null)]);
-  return buildFreeLedger({ accounts, usage, poolModels: models, now });
+  // An unreadable daily reading leaves the shared line out; the pool's own row still shows.
+  const [accounts, usage, models, credit] = await Promise.all([repository.listAccounts(), repository.providerDailyUsage(earliest), poolModels().catch(() => null),
+    azureCredit().catch(() => null)]);
+  return buildFreeLedger({ accounts, usage, poolModels: models, now, azureCredit: credit });
 }

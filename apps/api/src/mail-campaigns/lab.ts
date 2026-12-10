@@ -25,7 +25,7 @@ const ROUTE_AUTH: Record<MailSender["config"]["route"], { selector: string; spf:
 export function systemDns(timeoutMs = 5_000): LabDns {
   const resolver = new Resolver({ timeout: timeoutMs, tries: 2 });
   const quiet = async <T>(lookup: () => Promise<T[]>) => lookup().catch(() => [] as T[]);
-  // The API host's resolver answers example.invalid from /etc/hosts (192.0.2.110, SMTP over wg-hz2 since 3/12); receivers ask public DNS.
+  // The API host's resolver answers example.invalid from /etc/hosts (192.0.2.110, SMTP over wg-host2 since 3/12); receivers ask public DNS.
   const publicResolver = new Resolver({ timeout: timeoutMs, tries: 2 });
   publicResolver.setServers(["1.1.1.1", "8.8.8.8"]);
   return {

@@ -55,6 +55,30 @@ describe("Nous and the Engineer Copilot", () => {
     expect(state.projects.map((each: { id: string }) => each.id)).toEqual(expect.arrayContaining([project.id, held.project.id]));
   });
 
+  it("drops a worker's NEEDS_DECISION once its newest question is answered, and lists it again when it asks anew", async () => {
+    let tick = Date.parse("2026-12-10T02:45:00Z");
+    const repository = new InMemoryEngineerCopilotRepository(() => new Date(tick += 1000).toISOString());
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Cleo", initialPaneCount: 0 }, "trace:room", OWNER);
+    const engineer = createEngineerCopilotService({ repository, store });
+    const deps = copilotDeps({ copilots: { engineer }, store } as never, async () => [])!;
+    const { project } = await engineer.submit(OWNER, { kind: "FIX", title: "Triage PRs", brief: "b", source: "NOUS", areas: ["scripts/space-queue*"] });
+    const pane = store.updateEngineerCopilotMetadata(store.createPane({ roomId: room.id, title: "Finn", mode: "TERMINAL", terminalRuntimeId: "cli:claude" }).id,
+      engineerCopilotPaneMetadataSchema.parse({ version: 1, role: "WORKER", projectId: project.id }));
+    await engineer.lease(OWNER, { parallelLimit: 10, model: "claude:opus", claudeShut: false });
+    await engineer.next(OWNER, pane);
+    await engineer.report(OWNER, pane, { status: "NEEDS_DECISION", message: "Merged; post thank-you replies?" });
+    const { question } = await engineer.ask(OWNER, pane, "Post 2 thank-you replies?");
+    const waits = async () => (await deps.items(OWNER)).filter((item) => item.paneId === pane.id).map((item) => item.kind);
+    expect(await waits()).toEqual(["QUESTION", "NEEDS_DECISION"]);
+    // Stable before cf0b2b9f7e recorded the answer but left the project at NEEDS_DECISION (engproj:O8A6p1Bm76Eu, 10/12 02:56 UTC).
+    await repository.createEvent({ ownerUserId: OWNER, projectId: project.id, paneId: null, type: "ANSWER", message: "Yes to both.", payload: { questionId: question.id, by: "NOUS" } });
+    expect((await engineer.projects(OWNER)).find((each) => each.id === project.id)?.status).toBe("NEEDS_DECISION");
+    expect(await waits()).toEqual([]);
+    await engineer.ask(OWNER, pane, "And the workflow file?");
+    expect(await waits()).toEqual(["QUESTION", "NEEDS_DECISION"]);
+  });
+
   it("keeps space_copilot_brief's project fields optional and closed", () => {
     const schema = nousToolArgSchemas.space_copilot_brief;
     expect(schema.safeParse({ room: "Engineer", pane: "Engineer Copilot", text: "Fix it" }).success).toBe(true);

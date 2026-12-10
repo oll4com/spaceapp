@@ -15,12 +15,20 @@ type EngineerService = NonNullable<NousWiringOptions["copilots"]["engineer"]>;
 async function engineerItems(engineer: EngineerService, owner: string): Promise<NousCopilotItem[]> {
   const [waiting, open, events] = await Promise.all([engineer.projects(owner, ["BLOCKED", "NEEDS_DECISION"]),
     engineer.projects(owner, ["QUEUED", "READY", "LEASED", "RUNNING", "WAITING_QUEUE", "BLOCKED", "NEEDS_DECISION"]), engineer.events(owner, { types: ["QUESTION", "ANSWER"] })]);
-  const answered = new Set(events.filter((event) => event.type === "ANSWER").map((event) => String(event.payload.questionId ?? "")));
+  const answers = new Map(events.filter((event) => event.type === "ANSWER").map((event) => [String(event.payload.questionId ?? ""), event.createdAt]));
+  const answered = new Set(answers.keys());
   const live = new Set(open.map((project) => project.id));
+  const newestQuestion = new Map<string, { id: string; createdAt: string }>();
+  for (const event of events) if (event.type === "QUESTION" && event.projectId && !(Date.parse(newestQuestion.get(event.projectId)?.createdAt ?? "") >= Date.parse(event.createdAt))) newestQuestion.set(event.projectId, event);
+  // 10/12 Cleo/Finn: a worker's NEEDS_DECISION whose newest question was answered after it stopped waits on no one, so it holds no pane open.
+  const settled = (project: { id: string; paneId: string | null; status: string; updatedAt: string }) => {
+    const at = project.status === "NEEDS_DECISION" && project.paneId ? answers.get(newestQuestion.get(project.id)?.id ?? "") : undefined;
+    return at !== undefined && Date.parse(at) >= Date.parse(project.updatedAt);
+  };
   return [
     ...events.filter((event) => event.type === "QUESTION" && !answered.has(event.id) && event.projectId && live.has(event.projectId)).map((event) => ({
       copilot: "ENGINEER" as const, kind: "QUESTION", id: event.id, paneId: event.paneId, title: oneLine(event.message), detail: `project ${event.projectId}`, createdAt: event.createdAt })),
-    ...waiting.map((project) => ({ copilot: "ENGINEER" as const, kind: project.status, id: project.id, paneId: project.paneId, title: oneLine(project.title),
+    ...waiting.filter((project) => !settled(project)).map((project) => ({ copilot: "ENGINEER" as const, kind: project.status, id: project.id, paneId: project.paneId, title: oneLine(project.title),
       detail: oneLine(project.status === "NEEDS_DECISION" ? `${project.blockedReason ?? ""} ${project.paneId ? "Its worker pane waits: space_copilot_answer with this id reaches it (the operator's own decisions still go through space_ask_operator)." : "The operator releases it, or Nous via space_copilot_answer when the warm allowance is on."}` : project.blockedReason ?? ""), createdAt: project.updatedAt }))
   ];
 }

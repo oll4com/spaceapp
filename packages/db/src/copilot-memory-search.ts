@@ -150,7 +150,7 @@ const scopedElsewhere = (text: string, own: Scope) => { const scope = namedScope
 /**
  * Whether a sentence of the memory requires a review for mail of a kind the item names (one shared word, plurals folded). With `own`, that
  * sentence must not name other items' ids or addresses (funding-review-auto-sent 13/11 17:23Z: mailmem:SLvZ9IZgCRc4's "first case: Turso …
- * jeff@turso.tech … mailrev:T56R0JPCPzGG" sentence scoped its rule for all funding mail to Turso, so a Google review went out unread).
+ * pat@turso.example … mailrev:T56R0JPCPzGG" sentence scoped its rule for all funding mail to Turso, so a Google review went out unread).
  */
 function requiresReview(text: string, words: Set<string>, own?: Scope): boolean {
   const item = new Set([...words].map(stem));

@@ -54,8 +54,9 @@ export async function readGrantKeys(env: NodeJS.ProcessEnv = process.env): Promi
   return keys;
 }
 
+// Space model ids stay as stored in settings; the upstream ids are the newest (Rime Arcana and Inworld TTS 1 retired, 10/12 audit).
 const LIVEKIT_TTS_MODELS: Record<string, string> = {
-  "livekit/cartesia-sonic-3": "cartesia/sonic-3", "livekit/rime-arcana": "rime/arcana", "livekit/inworld-tts-1": "inworld/inworld-tts-1"
+  "livekit/cartesia-sonic-3": "cartesia/sonic-3.6", "livekit/rime-arcana": "rime/coda", "livekit/inworld-tts-1": "inworld/inworld-tts-2"
 };
 const need = (...labels: string[]) => `Needs the ${labels.join(" or ")} key on Space (${SPACE_INSTALL_ROOT}/secrets).`;
 
@@ -70,10 +71,10 @@ export function grantVoicePlan(provider: LiveAudioProviderId, model: string | un
     ({ plan: { stt, tts: { ...tts, voice: entry.defaultVoice }, keys, ...(hint ? { language: hint } : {}) } });
   const lkStt = { engine: "livekit" as const, model: "deepgram/nova-3" };
   const ink = { engine: "cartesia" as const, model: "ink-whisper" };
-  const sonic = keys.cartesia ? { engine: "cartesia" as const, model: "sonic-3" } : { engine: "livekit" as const, model: "cartesia/sonic-3" };
+  const sonic = keys.cartesia ? { engine: "cartesia" as const, model: "sonic-3.6" } : { engine: "livekit" as const, model: "cartesia/sonic-3.6" };
   // With no hint Deepgram hears no Greek while Cartesia Ink gives its meaning (in English): Ink listens and spends the Cartesia grant.
-  if (provider === "livekit") return keys.livekit ? plan(keys.cartesia && !hint ? ink : lkStt, { engine: "livekit", model: LIVEKIT_TTS_MODELS[entry.id] ?? "cartesia/sonic-3" }) : { missing: need("LiveKit") };
-  if (provider === "cartesia") return keys.cartesia ? plan(ink, { engine: "cartesia", model: "sonic-3" }) : { missing: need("Cartesia") };
+  if (provider === "livekit") return keys.livekit ? plan(keys.cartesia && !hint ? ink : lkStt, { engine: "livekit", model: LIVEKIT_TTS_MODELS[entry.id] ?? "cartesia/sonic-3.6" }) : { missing: need("LiveKit") };
+  if (provider === "cartesia") return keys.cartesia ? plan(ink, { engine: "cartesia", model: "sonic-3.6" }) : { missing: need("Cartesia") };
   if (provider === "murf") {
     if (!keys.murf) return { missing: need("Murf AI") };
     if (keys.assemblyai) return plan({ engine: "assemblyai" }, { engine: "murf" });

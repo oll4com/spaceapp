@@ -133,9 +133,9 @@ describe("May send in the decision flow", () => {
     expect((await back.service.ask({ ...ask({}, "Send back the Arize reply?"), refs, action: { ...review, decision: "reject" } })).status).toBe("OPEN");
     expect(held).toHaveBeenCalledTimes(1);
     expect(back.executeAction).not.toHaveBeenCalled();
-    // Operator 3/12 nous_msg:ce8cce07 (decision 4bf6495e sent the example.invalid #160372 reply unseen): a shop or money mail is his card, its reason in plain words.
+    // Operator 3/12 nous_msg:ce8cce07 (decision 4bf6495e sent the example.invalid #160003 reply unseen): a shop or money mail is his card, its reason in plain words.
     const shop = fixture(true, null, async () => ({ id: "olla-shop", text: "a reply from info@example.invalid to a customer is yours to read" }));
-    const olla = await shop.service.ask({ ...ask({}, "Send the reply to the #160372 customer?"), refs, action: review });
+    const olla = await shop.service.ask({ ...ask({}, "Send the reply to the #160003 customer?"), refs, action: review });
     expect(olla.status).toBe("OPEN");
     expect(olla.body).toMatch(/^Not covered by "May send to third parties": a reply from info@example.invalid to a customer is yours to read\.\n/);
     expect(shop.executeAction).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe("May send in the decision flow", () => {
   it("correction bcd69f4e (21/11): a send replacing an open card with a file that card never showed stays the operator's card", async () => {
     const draft = { ref: "active/20261121-moonstone-614/no3-reply-draft.md", sha256: "0f488f6c".padEnd(64, "0"), size: 5212 };
     const final = { ref: "nous/moonstone-614/20261121-reply-No3-final.md", sha256: "b1ab5435".padEnd(64, "0"), size: 9704 };
-    const refs = { sendKind: "mail-reply", recipients: ["moonstoneresidence@gmail.com"] };
+    const refs = { sendKind: "mail-reply", recipients: ["guest@example.invalid"] };
     const run = async (sent: typeof draft) => {
       const f = fixture(false, null);
       const shown = await f.service.ask(ask({ ...refs, files: [draft.ref], fileHashes: [draft] } as never, "Moon Stone 614: send reply No3? Read it first"));
@@ -321,7 +321,7 @@ describe("May send in the decision flow", () => {
     const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });
     const { sendKind: _kind, ...noKind } = ask({ files: [] }).refs;
     // Nous's wording names no example.invalid: the account comes from the review record.
-    const without = await f.service.ask({ ...ask({}, "Reply to the order #160372 customer (read the text first)"), refs: noKind, action: review("mailrev:olla0000001") });
+    const without = await f.service.ask({ ...ask({}, "Reply to the order #160003 customer (read the text first)"), refs: noKind, action: review("mailrev:olla0000001") });
     const withKind = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Reply about the order"), action: { ...review("mailrev:olla0000002", "edit"), text: "Καλησπέρα," } });
     const unreadable = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Reply to the customer"), action: review("mailrev:broken00001") });
     for (const held of [without, withKind, unreadable]) expect(held.status).toBe("OPEN");

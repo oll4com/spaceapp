@@ -1,7 +1,7 @@
 import { mailQuoteSplit } from "@space/contracts";
 /**
  * Operator 3/12 nous_msg:ce8cce07df3b475983dbd94c («πρέπει πάντα να ελέγχουμε την πληρωμή», the example.invalid Needs you cards were lost; the
- * #160372 reply went out under maySend unseen): a customer reply about money carries a payment check. 5/12 nous_msg:9fcf6cc9: shop cards are Nous's
+ * #160003 reply went out under maySend unseen): a customer reply about money carries a payment check. 5/12 nous_msg:9fcf6cc9: shop cards are Nous's
  * to close like any other card, and Skroutz orders are accepted without an operator card.
  */
 export const OLLA_MAILBOX = "info@example.invalid";
@@ -50,7 +50,7 @@ export const SKROUTZ_ORDER_NOTE = "A Skroutz order is no operator card and never
   + "then one card per order, for the technical failure only.";
 
 const ORDER_ID = /\b\d{6}-\d{6,8}\b|#\s?\d{5,7}\b/g;
-/** The order numbers a card names (Skroutz 261205-1662852, example.invalid #160372): two shop cards naming one are one card. */
+/** The order numbers a card names (Skroutz 261205-1600004, example.invalid #160003): two shop cards naming one are one card. */
 export const shopOrderIds = (text: string) => new Set((text.match(ORDER_ID) ?? []).map((id) => id.replace(/\s/g, "")));
 
 /** A reply to a shop customer about an order's payment, deposit, delivery or refund: it needs a paymentCheck before approval. */
@@ -60,7 +60,7 @@ export function needsPaymentCheck(draft: Draft | undefined): boolean {
   return ((fromShop(draft.account) && external(draft.to)) || SHOP.test(text)) && (PAYMENT_TOPIC.test(text) || ORDER_TOPIC.test(text) || PAY_REFUND.test(text));
 }
 
-// «Payment received» in a reply: never with a bank check that found nothing (4/12 nous_msg:ce8cce07, #160372 «Λάβαμε την κατάθεσή σας»).
+// «Payment received» in a reply: never with a bank check that found nothing (4/12 nous_msg:ce8cce07, #160003 «Λάβαμε την κατάθεσή σας»).
 const PAID_CLAIM = /\b(?:received|got|confirm(?:ed)?)\s+(?:your\s+)?(?:payment|deposit|transfer)|\b(?:payment|deposit|transfer)\s+(?:(?:has|have)\s+been\s+|was\s+|is\s+)?(?:received|confirmed|credited)|(?:λ[αά]βαμε|[εέ]λαβα|παραλ[αά]βαμε)\s+(?:την|τη)\s+(?:πληρ[ωώ]μ|κατ[αά]θεσ)|(?:πληρ[ωώ]μ|κατ[αά]θεσ)\p{L}*\s+(?:σας\s+)?(?:[εέ]χει\s+)?(?:ληφθε[ιί]|ελ[ηή]φθη|παραληφθε[ιί]|επιβεβαι[ωώ]θηκε|πιστ[ωώ]θηκε)/iu;
 export const PAID_CLAIM_NOT_FOUND = "This reply tells the customer their payment arrived, but the paymentCheck found no payment (NOT_FOUND). "
   + "Nothing was raised: never confirm a payment the bank does not show (operator nous_msg:ce8cce07); write that it is being checked, or check the bank again.";

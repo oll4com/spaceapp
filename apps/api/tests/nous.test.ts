@@ -469,9 +469,9 @@ describe("Nous's world", () => {
   it("gives new work to a pane whose only open item is a copilot review and still holds a CLI pane with its own open question", async () => {
     const f = toolFixture();
     f.deps.listPanes = async (roomId) => roomId === "room:main0001" ? [pane("pane:andy0001", roomId, "Andy"), pane("pane:bob00001", roomId, "Bob")] : [];
-    // 4/12: Nous's own card on Mail Copilot 2 (the #160372 decision) waits in Needs you, not at its prompt, so it holds no work either (as questionOpen).
+    // 4/12: Nous's own card on Mail Copilot 2 (the #160003 decision) waits in Needs you, not at its prompt, so it holds no work either (as questionOpen).
     f.deps.paneNeeds = async () => [{ paneId: "pane:bob00001", id: "notification:r1", title: "Mail review", source: "MAIL_COPILOT", kind: "REVIEW_REQUESTED" },
-      { paneId: "pane:bob00001", id: "notification:n1", title: "Order #160372: which way?", source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:bob00001" },
+      { paneId: "pane:bob00001", id: "notification:n1", title: "Order #160003: which way?", source: "NOUS", kind: "NEEDS_HANDS", dedupeKey: "nous:pane:pane:bob00001" },
       { paneId: "pane:andy0001", id: "notification:a1", title: "Andy needs you", source: "AGENT", kind: "NEEDS_YOU" }] as never;
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const sent = await createNousTools(f.deps).execute("space_send_to_pane", { room: "Main", panes: ["Andy", "Bob"], text: "Redraft the Banggood mails" }, ctx);
@@ -2156,6 +2156,20 @@ describe("Nous's turns", () => {
     expect((await f.repository.listMessages(owner, 10)).at(-1)).toMatchObject({ kind: "ANSWER", content: "ok" });
   });
 
+  it("token audit 10/12: an inbox turn names Goals instead of carrying them; the operator's turn keeps them", async () => {
+    const sections = [{ name: "Goals", rank: 9, text: "## Goals\n- Grow the Andy pane's sales", readWith: "space_goals" }];
+    const world = async () => ({ text: sections[0]!.text, overview: { plans: [], needsHands: [], trains: "", planMap: null }, sections });
+    const f = serviceFixture([async () => ({ text: "ok", isError: false }), async () => ({ text: "ok", isError: false })], { world });
+    await f.service.send(owner, "πώς πάνε οι πωλήσεις του Andy;");
+    await f.service.idle(owner);
+    expect(f.requests[0]!.prompt).toContain("## Goals");
+    await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED sales report");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    await f.service.idle(owner);
+    expect(f.requests[1]!.prompt).not.toContain("## Goals");
+    expect(f.requests[1]!.prompt).toMatch(/- Goals \(\d+ characters\): space_goals/);
+  });
+
   it("on a Nous Cloud box gives the operator's turn the quick prompt and holds inbox lines until it ends (28/11: 52–80k input tokens a step, ~150 s answers)", async () => {
     const big = (name: string, rank: number | null, size: number) => ({ name, rank, text: `## ${name}\n${"x".repeat(size)}` });
     const sections = [big("Tokens", null, 300), big("Rooms and panes", 9, 40_000), big("Open plans", 7, 60_000), big("Your notes", 6, 30_000)];
@@ -2936,11 +2950,11 @@ describe("Nous's turns", () => {
   });
 
   it("posts no paragraph already said in the last hour: a background restatement posts nothing, the operator's final keeps one (operator 9/11 12:56 BKK)", async () => {
-    const status = "Η Vodafone δεν έχει απαντήσει ακόμα επί της ουσίας, και το πλάνο για το 6975876000 ισχύει όπως το είπαμε.";
+    const status = "Η Vodafone δεν έχει απαντήσει ακόμα επί της ουσίας, και το πλάνο για το 6900000000 ισχύει όπως το είπαμε.";
     const waits = "- Ο Finn ελέγχει την κάρτα στο Azure και γράφει τι βρήκε στο pane του.";
     const f = serviceFixture([
       async (input, service) => { expect(await service.replyNow(owner, input.turnId, status)).toBe("SENT"); return { text: `${status}\n\n${waits}`, isError: false }; },
-      async () => ({ text: `Το πλάνο για το 6975876000 ισχύει, η Vodafone δεν έχει απαντήσει ακόμα επί της ουσίας.\n\n${waits}`, isError: false }),
+      async () => ({ text: `Το πλάνο για το 6900000000 ισχύει, η Vodafone δεν έχει απαντήσει ακόμα επί της ουσίας.\n\n${waits}`, isError: false }),
       async () => ({ text: `${status}\n\nΝέο: ο Finn άνοιξε τη σελίδα πληρωμής της Azure και περιμένει τον κωδικό SMS.\n\n\`\`\`text\n${waits}\n\`\`\``, isError: false }),
       async () => ({ text: status, isError: false })]);
     await f.service.send(owner, "στάλθηκε το email;");
@@ -3046,7 +3060,7 @@ describe("Nous's turns", () => {
     expect(f.requests[1]!.prompt).toContain("carry it out in full now");
   }, 15_000);
 
-  it("C (operator 2/11 10:37 BKK): says a mail was sent only after a mail read of that turn; the claim is held or brings one line", async () => {
+  it("C (operator 2/11 10:37 BKK): says a mail was sent only after a mail read of that turn; the claim brings its note on the result or one line", async () => {
     expect(NOUS_PERSONA).toContain("Sent means seen");
     // Today's words: the WIM reply sat as a draft, the Anthropic letter had bounced.
     expect(mailSentClaim("Είχες δίκιο.\n  - Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00 και περιμένουμε το Teams invite.")).toBe("- Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00 και περιμένουμε το Teams invite.");
@@ -3073,13 +3087,13 @@ describe("Nous's turns", () => {
       "Το μήνυμα για το δίπλωμα οδήγησης στάλθηκε στον Γιώργο.", "The message was sent twice to Anna.", "Η απάντηση στάλθηκε δύο φορές στον Γιώργο.",
       "Έγραψα την απάντηση για την Anna. Στάλθηκε στις 10:05. Την έλεγξα δύο φορές.", "Η απάντηση στάλθηκε δύο φορές στη Μαρία."]) expect(mailSentClaim(text)).not.toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Η απάντηση στη McArthur στάλθηκε." }, "c1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("no mail read") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Η απάντηση στη McArthur στάλθηκε." }, "c1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no mail/) });
       return { text: "Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.", isError: false };
     }, async () => ({ text: "NOTHING_NEW", isError: false })]);
     await f.service.send(owner, "απαντήσαμε στο WIM;");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
-    expect(f.execute).not.toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
+    expect(f.execute).toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
     expect(f.requests[1]!.prompt).toContain("Your answer told the operator a mail went out (\"Στο WIM έχουμε ήδη απαντήσει: Τετάρτη 4/11 στις 12:00.\"), and that turn read no mail.");
     // A turn that read the thread may say it: nothing held, no line.
     const proven = serviceFixture([async (input, service) => {
@@ -3114,7 +3128,7 @@ describe("Nous's turns", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("lessons 6-12/11: says a pane was told or a card comes only after this turn did it; reply_now is held, the answer brings one line", async () => {
+  it("lessons 6-12/11: says a pane was told or a card comes only after this turn did it; reply_now brings its note, the answer one line", async () => {
     // The 9/11 answer (set-pane-model lesson) and other ways to say it.
     expect(paneToldClaim("Άλλαξα τα μοντέλα. Οι οδηγίες έχουν σταλεί και τα panes ξεκινούν τώρα.")).toBe("Οι οδηγίες έχουν σταλεί και τα panes ξεκινούν τώρα.");
     for (const text of ["Είπα στον Bob να ξαναστήσει το build.", "Ανέθεσα το fix στην Iris.", "I've briefed Cleo on the cutover.", "The brief was sent to Emma."])
@@ -3172,16 +3186,16 @@ describe("Nous's turns", () => {
     expect(NOUS_PERSONA).toContain("at most one promote an hour");
     expect(NOUS_PERSONA).not.toContain("once every two hours");
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Γύρω στις 13:00 ο Jack θα σου δώσει focus στην κάρτα." }, "p0")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("operator's focus for a time") });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το promote γίνεται γύρω στις 12:50, μετά τις συνεντεύξεις σου." }, "p0b")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("promote for a time") });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Οι οδηγίες στάλθηκαν στον Bob." }, "p1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("nothing sent to a pane") });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Θα σου στείλω απόφαση για το UpCloud." }, "p2")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("decision, card or focus") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Γύρω στις 13:00 ο Jack θα σου δώσει focus στην κάρτα." }, "p0")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*focus comes at a time of day/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το promote γίνεται γύρω στις 12:50, μετά τις συνεντεύξεις σου." }, "p0b")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*a promote waits for a time of day/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Οι οδηγίες στάλθηκαν στον Bob." }, "p1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*sent nothing to any pane/) });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: "Θα σου στείλω απόφαση για το UpCloud." }, "p2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*raised no decision, card or focus/) });
       return { text: "Είπα στον Bob να ξαναστήσει το build.", isError: false };
     }, async () => ({ text: "NOTHING_NEW", isError: false })]);
     await f.service.send(owner, "τι έγινε με τον Bob;");
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
-    expect(f.execute).not.toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
+    expect(f.execute).toHaveBeenCalledWith("space_reply_now", expect.anything(), expect.anything());
     expect(f.requests[1]!.prompt).toContain("Your answer told the operator a pane was told or sent its work (\"Είπα στον Bob να ξαναστήσει το build.\"), and that turn sent nothing to any pane.");
     // A turn that sent and raised it may say both: nothing held, no line.
     const proven = serviceFixture([async (input, service) => {
@@ -3202,7 +3216,7 @@ describe("Nous's turns", () => {
     for (const text of ["- Ένας πιθανός κίνδυνος: το κουτάκι συναίνεσης μάλλον έμεινε τσεκαρισμένο.", "**Risk:** two Job Copilots may pick the same postings."]) expect(riskLineSentence(text)).toBe(text);
     for (const text of ["Δεν υπάρχει κίνδυνος για τα δεδομένα.", "No risk: the backup is verified.", "Ο κίνδυνος πέρασε."]) expect(riskLineSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("risk this turn did not act on") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*neither acted on it nor asked the operator/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "free /srv/disk2 to 85%" }, "r2");
@@ -3242,7 +3256,7 @@ describe("Nous's turns", () => {
     for (const text of ["Δεν έχω δει ακόμα αν το slider της Aliyun δέχεται τη νέα κίνηση.", "Δεν έλεγξα γιατί χάλασε ο browser του Finn.", "Το εφάρμοσα, γιατί το ζήτησες.",
       "Μένει ένα βήμα: το DNS.", "I have not checked it yet."]) expect(heldStepSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "h1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("holds a step back") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "h1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*neither sent it to a pane that clears the reason/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:kate", text: "delete the upgrade.example.invalid copy" }, "h2");
@@ -3261,7 +3275,7 @@ describe("Nous's turns", () => {
     for (const text of ["Το σφάλμα 400 το παρακάμπταμε κάθε φορά.", "It is a known issue with the Vault fill.", "Bob uses the usual workaround."]) expect(knownFaultSentence(text)).toBe(text);
     for (const text of ["Δεν είναι γνωστό σφάλμα.", "Not a known issue.", "Ο Bob διόρθωσε το σφάλμα 400.", "Άγνωστο σφάλμα 500 στο Stripe."]) expect(knownFaultSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "k1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("known or worked around") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "k1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*a fault is known or worked around/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_send_to_pane", { paneId: "pane:bob", text: "fix the Vault fill 400 at its root" }, "k2");
@@ -3281,7 +3295,7 @@ describe("Nous's turns", () => {
       "Οι κάρτες απορρίφθηκαν από το Space.", "Space refused to close the pane.", "The close guard would not let me close Bob."]) expect(spaceRefusalSentence(text)).toBe(text);
     for (const text of ["Το Space δεν αρνήθηκε τίποτα.", "Γιατί το Space απέρριψε τη μεταφορά;", "Έκλεισα τα panes στο Space.", "Space did not refuse it.", "Disk space did not run out overnight."]) expect(spaceRefusalSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("relays a Space refusal") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*Space refused an act/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       // A send that names no fix is no fix: still held.
@@ -3304,7 +3318,7 @@ describe("Nous's turns", () => {
       "Skipped: I sent no new work to idle panes.", "I did not hand out any new work this round."]) expect(noNewWorkSentence(text)).toBe(text);
     for (const text of ["Έδωσα νέα δουλειά στον Bob.", "Δεν έστειλα save στα τελειωμένα panes.", "Δεν έστειλα ακόμα την αίτηση εργασίας στην Acme, περιμένει την έγκρισή σου.", "Δεν έστειλα την αίτηση για τη δουλειά στη Stripe.", "Sent new work to Kate and Andy.", "Δεν έχει δουλειά ο Bob."]) expect(noNewWorkSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "w1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("no new work went to the free panes") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "w1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*no new work went to the free panes/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       // A save request is no work: still held.
@@ -3328,7 +3342,7 @@ describe("Nous's turns", () => {
       "Η κάρτα θα πάρει τα αρχεία μόλις αναφέρει.", "Έστειλα το PDF στην Estelle.",
       "I'll read the attachment to see what it says.", "Iris opens the PDF which covers the API next."]) expect(fileContentClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "p1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("what a file contains") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "p1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*opened no file/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_files_read", { path: "outscale-project-proposal.pdf" }, "p2");
@@ -3352,7 +3366,7 @@ describe("Nous's turns", () => {
     for (const text of ["The gateway is reachable over the WireGuard peer.", "Το Gateway δεν θα είναι απρόσιτο μετά το restart.", "Is the gateway unreachable from Thailand?",
       "The accounts are ACTIVE; HELD is only a daily-allowance label.", "Space holds the send until 09:00.", "Δεν φτάνει ένα pane.", "Δεν φαίνεται από τα logs ότι έτρεξε το backup."]) expect(downClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "d1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("unreachable or held") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "d1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*is unreachable or held/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_net_check", { check: "tls", host: "gateway.example" }, "d2");
@@ -3388,7 +3402,7 @@ describe("Nous's turns", () => {
     for (const text of ["Η αγγελία στο car.gr εγκρίθηκε και είναι online.", "Η αγγελία ανανεώνεται αυτόματα κάθε εβδομάδα.", "Ανέβασα χειροκίνητα την αγγελία στο xe.gr.",
       "The listing has automatic renewal on.", "Το κιβώτιο είναι χειροκίνητο.", "Γράφει η αγγελία αυτόματο κιβώτιο;", "Δεν έχω ελέγξει ακόμα τι κιβώτιο γράφει η αγγελία."]) expect(listingSpecClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "l1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("listing's spec") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "l1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no live listing/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_web_read", { url: "https://www.car.gr/58462399" }, "l2");
@@ -3408,7 +3422,7 @@ describe("Nous's turns", () => {
     for (const text of ["Δεν θα ξαναβγάλω την απόφαση.", "Να ξαναβγάλω την απόφαση;", "Σου στέλνω νέα απόφαση.", "Ξαναβγάζω το build στο dev.", "I resent the mail to Moonstone."]) expect(reissueClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
       expect(await service.callTool(owner, input.turnId, "space_ask_operator", { title: "Moonstone: send with CCTV" }, "r1")).toMatchObject({ ok: true });
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r2")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("old one stays open") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "r2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*left the old card open/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_ask_operator", { title: "Moonstone: send with CCTV", replaces: "nous_decision:old" }, "r3");
@@ -3430,7 +3444,7 @@ describe("Nous's turns", () => {
     for (const text of ["Η Microsoft δεν μπλοκάρει πια την εγγραφή από τον server.", "Does Microsoft block sign-ups from the server?", "Ο Bob μπλοκάρισε το spam στο Mail.",
       "Space blocks the send until 09:00."]) expect(serverBlockedClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: serverBlockedClaim(answer)! }, "b1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("blocks the server") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: serverBlockedClaim(answer)! }, "b1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*tried no other route/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       // An unrelated successful send (or selecting the server's direct route) tried no alternate route.
@@ -3452,8 +3466,9 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     expect(f.requests[1]!.prompt).toContain("and that turn tried no other route. Blocked means retry on another route");
     expect(replies).toHaveLength(5);
-    expect(replies.slice(0, 4)).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ ok: false, refused: true })));
+    expect(replies.slice(0, 4)).toEqual(Array.from({ length: 4 }, () => expect.objectContaining({ ok: true, result: expect.stringContaining("From your memory:") })));
     expect(replies[4]).toMatchObject({ ok: true });
+    expect(replies[4]!.result).not.toContain("From your memory:");
   }, 20_000);
 
   it("corrections 17/11 efe9585f, 20/11 e3d9b230, 21/11 bcd69f4e: says something is fixed or done only in a turn that checked it live", async () => {
@@ -3464,7 +3479,7 @@ describe("Nous's turns", () => {
     for (const text of ["Μόλις ολοκληρωθεί το swap, σου γράφω.", "The swap is not done yet.", "Δεν ολοκληρώθηκε ακόμα.", "Is the restart loop fixed?",
       "The fix will be done by Bob."]) expect(fixedClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "x1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("fixed or done") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "x1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*something is fixed, done or complete/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_read_pane", { paneId: "pane:emma" }, "x2");
@@ -3489,7 +3504,7 @@ describe("Nous's turns", () => {
     expect(closesCover(answer, [{ name: "space_execute", args: { actions: [{ kind: "pane", operation: "close", target: { state: "STOPPED" } }] }, ok: true, subjects: [] }])).toBe(true);
     const f = serviceFixture([async (input, service) => {
       await service.callTool(owner, input.turnId, "space_close_pane", { room: "Work", panes: ["Andy", "Bob"] }, "c1");
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "c2")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("panes were closed") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "c2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*closed fewer panes than that/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_execute", { room: "Work", actions: [{ kind: "pane", operation: "close", target: { state: "STOPPED" } }] }, "c3");
@@ -3509,7 +3524,7 @@ describe("Nous's turns", () => {
     for (const text of ["Δεν θα σου πω ότι στάλθηκε πριν το δω.", "Σου γράφω τι βρήκα.", "Θα σου έρθει απόφαση για το UpCloud."]) expect(reportPromiseSentence(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
       await service.callTool(owner, input.turnId, "space_nous_followup", { op: "list" }, "f0");
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "f1")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("later update with no follow-up") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "f1")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*set no follow-up to bring it back/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_nous_followup", { op: "add", note: "tell the operator where the UpCloud build got", room: "room:cleo", pane: "pane:bob" }, "f2");
@@ -3523,7 +3538,7 @@ describe("Nous's turns", () => {
     expect(f.requests[1]!.prompt).toContain("and that turn set no follow-up to bring it back. Promised later means a follow-up");
   }, 20_000);
 
-  it("lesson promise-without-dispatch 14/11 (nous_msg:8ed13dbf): saying the work runs now with nothing dispatched holds the outcome once and brings one line", async () => {
+  it("lesson promise-without-dispatch 14/11 (nous_msg:8ed13dbf): saying the work runs now with nothing dispatched brings its note on the outcome once and one line", async () => {
     const said = "Εντάξει, επαναφέρω τώρα όλα τα panes που κλείσαμε.";
     for (const text of [said, "I am restoring them now.", "Εντάξει, το ανεβάζω τώρα.", "Ξεκινώ άμεσα με τον Bob.", "Το ξεκίνησα."]) expect(workClaimSentence(text)).toBe(text);
     for (const text of ["Θα το ξεκινήσω.", "Ο Cody τρέχει τώρα το build.", "Εξετάζω τα logs για να το διορθώσω.", "Δεν το ξεκίνησα ακόμα.", "I will restore them now."])
@@ -3541,11 +3556,12 @@ describe("Nous's turns", () => {
     await vi.waitFor(() => expect(f.requests.map((request) => request.reason)).toEqual(["OPERATOR", "INBOX"]), { timeout: 8_000 });
     await f.service.idle(owner);
     expect(results[0]!.ok).toBe(true);
-    expect(results[1]).toMatchObject({ ok: false, result: expect.stringContaining("Not done: \"Εντάξει, επαναφέρω τώρα") });
+    expect(results[1]).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: \"Εντάξει, επαναφέρω τώρα") });
     expect(results[1]!.result).toContain("Doing means dispatched");
-    // Held once: the second report is recorded as it is.
+    // Once: the second report carries no note.
     expect(results[2]!.ok).toBe(true);
-    expect(execute.mock.calls.filter(([name]) => name === "space_nous_outcome")).toHaveLength(1);
+    expect(results[2]!.result).not.toContain("From your memory:");
+    expect(execute.mock.calls.filter(([name]) => name === "space_nous_outcome")).toHaveLength(2);
     expect(f.requests[1]!.prompt).toContain("Your answer told the operator the work runs now (\"Εντάξει, επαναφέρω τώρα");
     expect(f.requests[1]!.prompt).toContain("and that turn dispatched it to no pane, plan or helper.");
 
@@ -3571,7 +3587,7 @@ describe("Nous's turns", () => {
       expect(paneModelClaim(text)).toBeNull();
     // Operator 5/12: a pane about to open, or a model this turn set, is the plan, not a claim (model-claim-1205 tests in nous-tool-errors-1205.test.ts).
     const f = serviceFixture([async (input, service) => {
-      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "m2")).toMatchObject({ ok: false, refused: true, display: expect.stringContaining("pane's model with no pane read") });
+      expect(await service.callTool(owner, input.turnId, "space_reply_now", { text: answer }, "m2")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: [^]*read no pane's screen/) });
       return { text: answer, isError: false };
     }, async (input, service) => {
       await service.callTool(owner, input.turnId, "space_read_pane", { room: "room:alex", pane: "pane:andy" }, "m3");
@@ -3890,7 +3906,7 @@ describe("Nous's turns", () => {
     expect(operatorMessagesToAnswer(await g.repository.listMessages(owner, 20))).toEqual([]);
   });
 
-  it("Score 13/11: past a minute with no answer, an operator turn's first call is held once and its tool answers remind it to reply now, until it does", async () => {
+  it("Score 13/11: past a minute with no answer, an operator turn's first call brings a reply-now note once and its tool answers remind it to reply now, until it does", async () => {
     let clock = Date.parse("2026-11-13T01:00:00.000Z");
     const results: string[] = [];
     const f = serviceFixture([async (input, service) => {
@@ -3906,15 +3922,15 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     const nudge = "The operator has waited 61 s with no answer: call space_reply_now now with the short answer (what you found or will do), then go on with the work.";
     expect(results[0]).toBe("result of space_world");
-    // 0ff4c64b: 80 s of acts went by with this reminder; the first call past the minute does not run.
-    expect(results[1]).toBe(`Not run: answer the operator first, then call this again.\n\n${nudge}`);
+    // 0ff4c64b: 80 s of acts went by with this reminder; the first call past the minute runs and brings the note from memory.
+    expect(results[1]).toBe(`result of space_send_to_pane\n\nFrom your memory: The operator waits for an answer: answer them now (space_reply_now).\n\n${nudge}`);
     expect(results[2]).toBe(`result of space_send_to_pane\n\n${nudge}`);
-    expect(f.execute.mock.calls.filter(([name]) => name === "space_send_to_pane")).toHaveLength(1);
+    expect(f.execute.mock.calls.filter(([name]) => name === "space_send_to_pane")).toHaveLength(2);
     expect(results[3]).not.toContain("has waited");
     expect(results[4]).toBe("result of space_world");
   });
 
-  it("Response time 18/11 #3 (c9c457f2, 324 s): past the nudge, the pane read a held model claim asks for is not held for the answer it proves", async () => {
+  it("Response time 18/11 #3 (c9c457f2, 324 s): past the nudge, the pane read a noted model claim asks for is not held for the answer it proves", async () => {
     let clock = Date.parse("2026-11-18T05:07:22.000Z");
     const results: Array<{ ok: boolean; result: string }> = [];
     const answer = "Το Alex/Andy τρέχει σε Opus.";
@@ -3927,12 +3943,13 @@ describe("Nous's turns", () => {
     }], { now: () => clock });
     await f.service.send(owner, "σε τι μοντέλο τρέχει το Andy;");
     await f.service.idle(owner);
-    expect(results[0]).toMatchObject({ ok: false, refused: true });
+    expect(results[0]).toMatchObject({ ok: true, result: expect.stringContaining("From your memory:") });
     expect(results[1]!.result).toMatch(/^result of space_read_pane/);
+    expect(results[1]!.result).not.toContain("From your memory:");
     expect(results[2]!.ok).toBe(true);
   });
 
-  it("Response time 14/11 (381fe2d6, 159 s): the wait counts from the operator's message, so a turn rerun 75 s later holds its first call", async () => {
+  it("Response time 14/11 (381fe2d6, 159 s): the wait counts from the operator's message, so a turn rerun 75 s later notes its first call", async () => {
     // The in-memory repository stamps messages with the real clock; the service's clock starts 75 s later, as after a restart.
     const clock = Date.now() + 75_000;
     const results: string[] = [];
@@ -3943,8 +3960,8 @@ describe("Nous's turns", () => {
     }], { now: () => clock });
     await f.service.send(owner, "τι τρέχει;");
     await f.service.idle(owner);
-    expect(results[0]).toMatch(/^Not run: answer the operator first, then call this again\.\n\nThe operator has waited 7\d s with no answer/);
-    expect(f.execute.mock.calls.filter(([name]) => name === "space_world")).toHaveLength(0);
+    expect(results[0]).toMatch(/^result of space_world\n\nFrom your memory: The operator waits for an answer[^]*The operator has waited 7\d s with no answer/);
+    expect(f.execute.mock.calls.filter(([name]) => name === "space_world")).toHaveLength(1);
     expect(results[1]).not.toContain("has waited");
   });
 
@@ -3961,7 +3978,7 @@ describe("Nous's turns", () => {
     expect(answers.filter((message) => message.meta.ack)).toEqual([]);
   });
 
-  it("Response time 14/11 (220b3272, 93 s): a message carried in after the turn's space_reply_now waits for its own answer, held once past 30 s", async () => {
+  it("Response time 14/11 (220b3272, 93 s): a message carried in after the turn's space_reply_now waits for its own answer, noted once past 30 s", async () => {
     let clock = Date.now();
     let replied!: () => void;
     const answered = new Promise<void>((resolve) => { replied = resolve; });
@@ -3986,9 +4003,9 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     expect(results[0]).toContain(": second");
     expect(results[0]).not.toContain("has waited");
-    expect(results[1]).toMatch(/^Not run: answer the operator first, then call this again\.\n\nThe operator has waited 3\d s with no answer/);
+    expect(results[1]).toMatch(/^result of space_send_to_pane\n\nFrom your memory: The operator waits for an answer[^]*The operator has waited 3\d s with no answer/);
     expect(results[3]).toBe("result of space_send_to_pane");
-    expect(f.execute.mock.calls.filter(([name]) => name === "space_send_to_pane")).toHaveLength(1);
+    expect(f.execute.mock.calls.filter(([name]) => name === "space_send_to_pane")).toHaveLength(2);
   });
 
   it("Response time 14/11 (2091b4de, 89 s): an operator turn's space_subagents waits for its first space_reply_now, since helpers answer only after up to 45 s", async () => {
@@ -4002,9 +4019,9 @@ describe("Nous's turns", () => {
     }]);
     await f.service.send(owner, "έλεγξε το pane");
     await f.service.idle(owner);
-    expect(results[0]).toBe("Not run: answer the operator first, then call this again.");
+    expect(results[0]).toBe("result of space_subagents\n\nFrom your memory: The operator waits for an answer: answer them now (space_reply_now).");
     expect(results[2]).toBe("result of space_subagents");
-    expect(f.execute.mock.calls.filter(([name]) => name === "space_subagents")).toHaveLength(1);
+    expect(f.execute.mock.calls.filter(([name]) => name === "space_subagents")).toHaveLength(2);
   });
 
   it("Response time 27/11 (f08eb3b1, 134 s): an operator turn that sent its work to a pane before any answer is told to reply at once, before the 30 s hold", async () => {

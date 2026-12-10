@@ -409,7 +409,7 @@ describe("Video agent bridge", () => {
     expect(await engine({ ...base, op: "tts", engine: "cartesia", text: "Hello", language: "en" } as VideoEngineJob)).not.toMatchObject({ engine: "cartesia" });
     expect(await engine({ ...base, op: "tts", engine: "livekit", text: "Hello" } as VideoEngineJob)).toMatchObject({ engine: "livekit" });
     expect(await engine({ ...base, op: "transcribe", engine: "livekit" } as VideoEngineJob)).toMatchObject({ engine: "livekit" });
-    expect(recorded).toEqual([{ source: "video", kind: "tts", model: "cartesia/sonic-3", characters: 5 }, { source: "video", kind: "stt", model: "deepgram/nova-3", seconds: 30 }]);
+    expect(recorded).toEqual([{ source: "video", kind: "tts", model: "cartesia/sonic-3.6", characters: 5 }, { source: "video", kind: "stt", model: "deepgram/nova-3", seconds: 30 }]);
     open = false;
     expect(await engine({ ...base, op: "transcribe", engine: "livekit" } as VideoEngineJob)).toMatchObject({ engine: "whisper" });
     expect(recorded).toHaveLength(2);

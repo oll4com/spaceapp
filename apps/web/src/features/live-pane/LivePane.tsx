@@ -222,7 +222,7 @@ export function LivePane({ pane, workspaceTextSize = 14, mobile = false, onActio
     cfg.provider ?? (cfg.voiceModel ? inferProviderFromModel(cfg.voiceModel) : "openai");
   const [provider, setProvider] = useState<LiveAudioProviderId>(initialProvider);
   const assistantName = provider === "google" ? "Gemini Live" : provider === "amazon" ? "Nova Sonic" : provider === "local" ? "Local Qwen"
-    : provider === "vercel" ? "GPT-Live (Vercel)" : provider === "fish" ? "Drama 3"
+    : provider === "vercel" ? "GPT-Live (Vercel)"
     : CASCADE_LIVE_PROVIDERS.has(provider) ? getAllLiveAudioProviders().find((item) => item.id === provider)?.displayName ?? provider : "GPT-Live";
   const [voiceModel, setVoiceModel] = useState(
     cfg.voiceModel ?? getDefaultModelForProvider(initialProvider)

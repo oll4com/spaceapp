@@ -163,20 +163,22 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     expect(big.endsWith(`y [Space cut this inbox line at ${NOUS_MESSAGE_MAX_CHARS} chars; it is Space's own text, not the operator's]`)).toBe(true);
   });
 
-  it("holds an ask once with its lessons, then lets the same call through in that turn", async () => {
+  it("brings an ask its lessons on the result once, then not again in that turn", async () => {
     const repository = await seeded();
-    const tools = createNousTools({ lessons: createNousLessons({ notes: (who) => repository.listNotes(who) }), setNote: (who, key, text) => repository.setNote(who, key, text) } as unknown as NousToolDeps);
+    const tools = createNousTools({ lessons: createNousLessons({ notes: (who) => repository.listNotes(who) }), setNote: (who, key, text) => repository.setNote(who, key, text),
+      ask: async (input: { title: string }) => ({ id: "nous_decision:less01", status: "OPEN", title: input.title }) } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "turn:lessons01", callId: "call:1", traceId: "trace:1", turn: { reason: "OPERATOR", operatorMessage: null } } as never;
     const ask = { category: "DIRECTION", title: "Upwork: which postal code for the address?", body: "The Upwork profile asks for the postal code of the residence address.",
       recommendation: "Use the stored one.", options: ["10558", "Other"], checked: ["space_memory_recall postal: nothing"], prediction: { answer: "10558", confidence: 70 } };
     const first = await tools.execute("space_ask_operator", ask, ctx);
-    expect(first).toMatchObject({ ok: false, refused: true, display: "Held once: a lesson is about this" });
+    expect(first.display).not.toMatch(/^Held once/);
+    expect(first.result).toContain("From your memory: the operator corrected you on this before.");
     expect(first.result).toContain(OLD_LESSON);
-    // In the same turn the call passes the lesson check (it then meets the ask's own gates, here an unconfigured decision store).
-    expect((await tools.execute("space_ask_operator", ask, ctx)).display).not.toMatch(/^Held once/);
+    // In the same turn the lessons are not shown again.
+    expect((await tools.execute("space_ask_operator", ask, ctx)).result).not.toContain(OLD_LESSON);
   });
 
-  it("Score 13/11: an operator turn's first space_reply_now goes out at once with its lessons; a later done claim after a plain first answer, or an inbox turn's, is held once", async () => {
+  it("Score 13/11: an operator turn's first space_reply_now goes out at once with its lessons; a later done claim after a plain first answer, or an inbox turn's, brings its lessons on the result", async () => {
     const match = (key: string) => ({ key, text: `${key} says check what the operator sees.`, updatedAt: "", similarity: 0.8, shared: [] });
     const recall = vi.fn(async (_owner: string, text: string) => [match(text.includes("deploy") ? "lessons-1031-deployed-claim" : "lessons-1031-fixed-claim")]);
     const replyNow = vi.fn(async () => "SENT" as const);
@@ -191,11 +193,11 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done." }, ctx("turn:s1"))).toMatchObject({ ok: true });
     // A turn whose first answer claimed nothing: its later done claim meets its lessons first, as before.
     expect(await tools.execute("space_reply_now", { text: "Looking at it now." }, ctx("turn:s3"))).toMatchObject({ ok: true });
-    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done." }, ctx("turn:s3"))).toMatchObject({ ok: false, refused: true, display: "Held once: a lesson is about this" });
-    expect(replyNow).toHaveBeenCalledTimes(3);
-    // An inbox turn's reply answers no waiting operator: held once, as before.
-    expect(await tools.execute("space_reply_now", { text: "Fixed: the pane opens again." }, ctx("turn:s2", "INBOX"))).toMatchObject({ ok: false, refused: true });
-    expect(replyNow).toHaveBeenCalledTimes(3);
+    expect(await tools.execute("space_reply_now", { text: "Deployed to dev, done." }, ctx("turn:s3"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim says check what the operator sees/) });
+    expect(replyNow).toHaveBeenCalledTimes(4);
+    // An inbox turn's reply answers no waiting operator: its lessons ride on the result, as before.
+    expect(await tools.execute("space_reply_now", { text: "Fixed: the pane opens again." }, ctx("turn:s2", "INBOX"))).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1031-fixed-claim/) });
+    expect(replyNow).toHaveBeenCalledTimes(5);
   });
 
   it("Daily Nous errors 20/11: an order to a pane, an answer for it and a close of a Needs you item meet their lessons once (orders in their result)", async () => {
@@ -210,9 +212,8 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
       roomTool: async () => ({ ok: true, display: "Sent", result: "sent" }),
       notifications: { list: async () => [notification], get: async () => notification, resolve }, paneNeeds: async () => [] } as unknown as NousToolDeps);
     const ctx = (turnId: string) => ({ owner, turnId, callId: "call:g1", traceId: "trace:g1", turn: { reason: "INBOX", operatorMessage: null } }) as never;
-    expect(await tools.execute("space_resolve_notification", { notification: notification.id }, ctx("turn:g1"))).toMatchObject({ ok: false, refused: true, display: "Held once: a lesson is about this" });
-    expect(resolve).not.toHaveBeenCalled();
-    expect(await tools.execute("space_resolve_notification", { notification: notification.id }, ctx("turn:g1"))).toMatchObject({ ok: true, display: "Closed a notification" });
+    expect(await tools.execute("space_resolve_notification", { notification: notification.id }, ctx("turn:g1"))).toMatchObject({ ok: true, display: "Closed a notification",
+      result: expect.stringMatching(new RegExp(`From your memory:[\\s\\S]*${match.text}`)) });
     // Slice 4: an item already closed is a no-op, before any gate (21/11: the same closed ask retried 8 times).
     notification.status = "RESOLVED";
     expect(await tools.execute("space_resolve_notification", { notification: notification.id }, ctx("turn:g9"))).toMatchObject({ ok: true, display: "Already closed" });
@@ -260,23 +261,23 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     expect((await tools.execute("space_send_to_pane", toMax, ctx("turn:o2", "call:o5"))).display).not.toMatch(/^Held once/);
   });
 
-  it("holds a call once per turn and subject, even when its rewrite matches other lessons (R42)", async () => {
+  it("brings a call its lessons once per turn and subject, even when its rewrite matches other lessons (R42)", async () => {
     // 2/11 02:10:14 then 02:10:35: one ask held with lessons-1028-bounty-money, rewritten, then held again with lessons-1031-country-per-case.
     const match = (key: string) => ({ key, text: `${key} says what to do.`, updatedAt: "", similarity: 0.8, shared: [] });
     const recall = vi.fn(async (_owner: string, text: string) => [match(text.includes("Thailand") ? "lessons-1031-country-per-case" : "lessons-1028-bounty-money")]);
-    const tools = createNousTools({ lessons: { recall } } as unknown as NousToolDeps);
+    const tools = createNousTools({ lessons: { recall }, ask: async (input: { title: string }) => ({ id: "nous_decision:r42", status: "OPEN", title: input.title }) } as unknown as NousToolDeps);
     const ctx = (turnId: string) => ({ owner, turnId, callId: "call:r42", traceId: "trace:r42", turn: { reason: "OPERATOR", operatorMessage: null } }) as never;
     const ask = (body: string, planId?: string) => ({ category: "DIRECTION", title: "GitHub Sponsors payout", body, recommendation: "Personal account.", options: ["Personal", "Company"],
       checked: ["The Sponsors page: payout unset"], prediction: { answer: "Personal", confidence: 70 }, ...(planId ? { refs: { planId } } : {}) });
-    expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42a"))).display).toBe("Held once: a lesson is about this");
+    expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42a"))).result).toMatch(/From your memory:[\s\S]*lessons-1028-bounty-money/);
     // The rewrite matches another lesson: the same call subject in the same turn passes the lesson check.
-    expect((await tools.execute("space_ask_operator", ask("Payout in Thailand."), ctx("turn:r42a"))).display).not.toMatch(/^Held once/);
+    expect((await tools.execute("space_ask_operator", ask("Payout in Thailand."), ctx("turn:r42a"))).result).not.toContain("From your memory:");
     // Another subject in that turn, or the same call in a new turn, meets its lessons.
-    expect((await tools.execute("space_ask_operator", ask("Payout in Thailand.", "clipboard:plan0001"), ctx("turn:r42a"))).display).toBe("Held once: a lesson is about this");
-    expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42b"))).display).toBe("Held once: a lesson is about this");
+    expect((await tools.execute("space_ask_operator", ask("Payout in Thailand.", "clipboard:plan0001"), ctx("turn:r42a"))).result).toMatch(/From your memory:[\s\S]*lessons-1031-country-per-case/);
+    expect((await tools.execute("space_ask_operator", ask("Bounty money goes to you."), ctx("turn:r42b"))).result).toMatch(/From your memory:[\s\S]*lessons-1028-bounty-money/);
   });
 
-  it("refuses a twin ask before showing its lessons, so the unchanged retry meets no second refusal (queue.md 3/12 REVIEW: 13 asks held twice)", async () => {
+  it("refuses a twin ask before showing its lessons, so they ride on the call that goes (queue.md 3/12 REVIEW: 13 asks held twice)", async () => {
     const recall = vi.fn(async () => [{ key: "lessons-1203-twin", text: "lessons-1203-twin says what to do.", updatedAt: "", similarity: 0.8, shared: [] }]); // a note name, not a credential; gitleaks:allow
     const twin = { id: "nous_decision:twin0001", ownerUserId: owner, category: "DIRECTION", title: "GitHub Sponsors payout account", body: "", options: [], recommendation: null,
       refs: {}, action: null, status: "OPEN", answer: null, outcome: null, createdAt: new Date().toISOString(), answeredAt: null };
@@ -287,10 +288,9 @@ describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
     const call = () => tools.execute("space_ask_operator", { category: "DIRECTION", title: "GitHub Sponsors payout account", body: "Which account gets the payout?",
       recommendation: "Personal.", options: ["Personal", "Company"], checked: ["The Sponsors page: payout unset"], prediction: { answer: "Personal", confidence: 70 } }, ctx);
     expect((await call()).display).toBe("nous_decision:twin0001 already asks this");
-    // The twin answered meanwhile: the lessons were never shown, so they hold once now, and the same call then goes.
+    // The twin answered meanwhile: the lessons were never shown, so they ride on the call that goes now.
     decisions = [];
-    expect((await call()).display).toBe("Held once: a lesson is about this");
-    expect((await call()).ok).toBe(true);
+    expect(await call()).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory:[\s\S]*lessons-1203-twin says what to do\./) });
     expect(ask).toHaveBeenCalledTimes(1);
   });
 

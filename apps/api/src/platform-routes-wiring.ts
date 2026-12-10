@@ -23,7 +23,7 @@ type D<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>
 type Health = D<typeof registerHealthRoutes>; type AuthSession = D<typeof registerAuthSessionRoutes>; type Setup = D<typeof registerFirstSetup>;
 type PlatformRoutesDeps = Omit<Health, "routeOptions"> & Pick<AuthSession, "auth" | "userRoleCache">
   & Pick<Setup, "options" | "publicCredentialHost" | "setupConnections" | "setupConnectionCheckRuns" | "streamingService" | "sourceControlService"
-    | "visibleCliRuntimeIds" | "agentSessionHistoryService">
+    | "visibleCliRuntimeIds" | "agentSessionHistoryService" | "firstQuestion">
   & Pick<D<typeof registerActivityLogRoutes>, "activityLogService">
   & {
     defaultRouteRateLimitOptions: AuthSession["routeOptions"] & Health["routeOptions"] & Record<string, unknown>;
@@ -41,7 +41,7 @@ type PlatformRoutesDeps = Omit<Health, "routeOptions"> & Pick<AuthSession, "auth
 export async function registerPlatformRoutes(app: FastifyInstance, deps: PlatformRoutesDeps) {
   const { apiStartedAt, config, appVersionReader, store, appDiagnosticsService, browserSessionManager, workerReadinessChecker, cliTerminalManager,
     defaultRouteRateLimitOptions, observability, auth, userRoleCache, options, publicCredentialHost, setupConnections, setupConnectionCheckRuns,
-    streamingService, sourceControlService, visibleCliRuntimeIds, agentSessionHistoryService, healthMonitor, toolbarUsageProvider, antigravityUsageProvider,
+    streamingService, sourceControlService, visibleCliRuntimeIds, agentSessionHistoryService, firstQuestion, healthMonitor, toolbarUsageProvider, antigravityUsageProvider,
     apiProviderAccountsProvider, installTelemetry, activityLogService, accountLifecycle, accountAiKeys } = deps;
   if (config.headless && accountLifecycle) {
     registerAccountRoutes(app, { store, lifecycle: accountLifecycle, aiKeys: accountAiKeys, routeOptions: defaultRouteRateLimitOptions });
@@ -81,7 +81,7 @@ export async function registerPlatformRoutes(app: FastifyInstance, deps: Platfor
     setupConnections, setupConnectionCheckRuns, routeOptions: defaultRouteRateLimitOptions, streamingService, sourceControlService,
     browserSessionManager, visibleCliRuntimeIds, agentSessionHistoryService, readSystemHealth: () => healthMonitor.snapshot(),
     quotaProviders: { codex: toolbarUsageProvider, antigravity: antigravityUsageProvider, api: apiProviderAccountsProvider },
-    onOwnerClaimed: () => installTelemetry.setupCompleted.observe() });
+    onOwnerClaimed: () => installTelemetry.setupCompleted.observe(), firstQuestion });
 
   if (config.optionalModules.has("waitlist")) registerPublicWaitlistRoute(app, { store });
 

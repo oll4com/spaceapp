@@ -57,10 +57,10 @@ export interface LiveAudioProviderDescriptor {
 const OPENAI_REALTIME_VOICE_IDS = ["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "marin", "cedar"];
 // Voices checked against the live APIs on 2026-11-08 (Sonic voices are Cartesia ids; their names are not published here).
 const SONIC_VOICES: Omit<LiveAudioVoice, "providerId">[] = [
-  { id: "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", label: "Sonic voice 1", gender: "female", description: "Cartesia Sonic 3" },
-  { id: "794f9389-aac1-45b6-b726-9d9369183238", label: "Sonic voice 2", gender: "female", description: "Cartesia Sonic 3" },
-  { id: "a167e0f3-df7e-4d52-a9c3-f949145efdab", label: "Sonic voice 3", gender: "male", description: "Cartesia Sonic 3" },
-  { id: "f786b574-daa5-4673-aa0c-cbe3e8534c02", label: "Sonic voice 4", gender: "male", description: "Cartesia Sonic 3" }
+  { id: "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc", label: "Sonic voice 1", gender: "female", description: "Cartesia Sonic 3.6" },
+  { id: "794f9389-aac1-45b6-b726-9d9369183238", label: "Sonic voice 2", gender: "female", description: "Cartesia Sonic 3.6" },
+  { id: "a167e0f3-df7e-4d52-a9c3-f949145efdab", label: "Sonic voice 3", gender: "male", description: "Cartesia Sonic 3.6" },
+  { id: "f786b574-daa5-4673-aa0c-cbe3e8534c02", label: "Sonic voice 4", gender: "male", description: "Cartesia Sonic 3.6" }
 ];
 const RIME_VOICES = [["celeste", "female"], ["luna", "female"], ["astra", "female"], ["orion", "male"]] as const;
 const INWORLD_VOICES = [["Ashley", "female"], ["Olivia", "female"], ["Dennis", "male"], ["Alex", "male"]] as const;
@@ -83,13 +83,24 @@ function grantProvider(id: LiveAudioProviderId, displayName: string, description
   };
 }
 
+// Fish Audio models (docs.fish.audio, 2026-12): the first speech to text model is the default and needs no id suffix.
+const FISH_TTS_MODELS = [["s3-pro", "S3 Pro"], ["s3-pro-free", "S3 Pro Free"], ["drama-3", "Drama 3"], ["s2.1-pro", "S2.1 Pro"], ["s2-pro", "S2 Pro"], ["s1", "S1"]] as const;
+const FISH_ASR_MODELS = [["transcribe-stream-2", "Transcribe Stream 2"], ["transcribe-stream-1", "Transcribe Stream 1"]] as const;
+
+/** A Fish model id ("s3-pro", "drama-3+transcribe-stream-1") as the Fish text to speech and speech to text model ids; null when it is not one. */
+export function fishModelParts(modelId?: string | null): { tts: string; asr: string } | null {
+  const [tts, asr = FISH_ASR_MODELS[0][0], extra] = String(modelId ?? "").trim().split("+");
+  if (extra !== undefined || !FISH_TTS_MODELS.some(([id]) => id === tts) || !FISH_ASR_MODELS.some(([id]) => id === asr)) return null;
+  return { tts: tts!, asr };
+}
+
 export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProviderDescriptor> = {
   openai: {
     id: "openai",
     displayName: "OpenAI",
     description: "OpenAI Realtime voice conversation via WebRTC",
     transport: "webrtc",
-    defaultModel: "gpt-live-1",
+    defaultModel: "gpt-live-1.1",
     defaultVoice: "gleam",
     supportsWebRtc: true,
     supportsWebSocket: true,
@@ -99,6 +110,21 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
     credentialEnvVars: ["SPACE_VOICE_TRANSCRIPTION_KEY_FILE", "OPENAI_API_KEY"],
     credentialKeyFiles: [`${SPACE_INSTALL_ROOT}/secrets/space-openai-voice.key`],
     models: [
+      {
+        id: "gpt-live-1.1",
+        label: "gpt-live-1.1",
+        description: "Newest OpenAI Live WebRTC duplex audio model",
+        providerId: "openai",
+        defaultVoice: "gleam",
+        nativeAudio: true,
+        capabilities: {
+          bidirectionalAudio: true,
+          speechToSpeech: true,
+          interruption: true,
+          tools: true,
+          vision: true
+        }
+      },
       {
         id: "gpt-live-1",
         label: "gpt-live-1",
@@ -115,9 +141,9 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         }
       },
       {
-        id: "gpt-4o-realtime-preview",
-        label: "GPT-4o Realtime Preview",
-        description: "OpenAI multimodal realtime preview",
+        id: "gpt-realtime-2.1",
+        label: "GPT-Realtime 2.1",
+        description: "Next-generation OpenAI Realtime speech model",
         providerId: "openai",
         defaultVoice: "alloy",
         voiceIds: OPENAI_REALTIME_VOICE_IDS,
@@ -131,9 +157,9 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         }
       },
       {
-        id: "gpt-realtime-2.1",
-        label: "GPT-Realtime 2.1",
-        description: "Next-generation OpenAI Realtime speech model",
+        id: "gpt-realtime-2.1-mini",
+        label: "GPT-Realtime 2.1 Mini",
+        description: "Fast lightweight OpenAI Realtime speech model",
         providerId: "openai",
         defaultVoice: "alloy",
         voiceIds: OPENAI_REALTIME_VOICE_IDS,
@@ -182,9 +208,9 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
   google: {
     id: "google",
     displayName: "Google Gemini",
-    description: "Google Gemini 3.8 / 3.1 & 2.5 Live bidirectional voice streaming",
+    description: "Google Gemini 4 / 3.8 / 3.1 & 2.5 Live bidirectional voice streaming",
     transport: "websocket",
-    defaultModel: "gemini-3.8-live",
+    defaultModel: "gemini-4-live",
     defaultVoice: "Aoede",
     supportsWebRtc: false,
     supportsWebSocket: true,
@@ -202,6 +228,21 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
       `${SPACE_INSTALL_ROOT}/secrets/space-gemini-voice.key`
     ],
     models: [
+      {
+        id: "gemini-4-live",
+        label: "Gemini 4 Live",
+        description: "Newest Gemini Live real-time voice model",
+        providerId: "google",
+        defaultVoice: "Aoede",
+        nativeAudio: true,
+        capabilities: {
+          bidirectionalAudio: true,
+          speechToSpeech: true,
+          interruption: true,
+          tools: true,
+          vision: true
+        }
+      },
       {
         id: "gemini-3.8-live",
         label: "Gemini 3.8 Live",
@@ -276,21 +317,6 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
           tools: true,
           vision: true
         }
-      },
-      {
-        id: "gemini-2.0-flash-exp",
-        label: "Gemini 2.0 Flash Live",
-        description: "Multimodal Live API experimental preview",
-        providerId: "google",
-        defaultVoice: "Aoede",
-        nativeAudio: true,
-        capabilities: {
-          bidirectionalAudio: true,
-          speechToSpeech: true,
-          interruption: true,
-          tools: true,
-          vision: true
-        }
       }
     ],
     voices: [
@@ -306,7 +332,7 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
     displayName: "Amazon Nova",
     description: "Amazon Nova 2 Sonic real-time speech-to-speech via Bedrock",
     transport: "websocket",
-    defaultModel: "amazon.nova-2-sonic-v1:0",
+    defaultModel: "amazon.nova-2-5-sonic",
     defaultVoice: "en-US-Jenny",
     supportsWebRtc: false,
     supportsWebSocket: true,
@@ -323,9 +349,9 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
     ],
     models: [
       {
-        id: "amazon.nova-2-sonic-v1:0",
-        label: "Amazon Nova 2 Sonic",
-        description: "Second-generation real-time speech-to-speech foundation model",
+        id: "amazon.nova-2-5-sonic",
+        label: "Nova 2.5 Sonic",
+        description: "Newest Nova Sonic speech-to-speech model (us-east-1, us-west-2, eu-north-1, ap-northeast-1)",
         providerId: "amazon",
         defaultVoice: "en-US-Jenny",
         nativeAudio: true,
@@ -338,9 +364,9 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
         }
       },
       {
-        id: "amazon.nova-sonic-v1:0",
-        label: "Amazon Nova Sonic",
-        description: "First-generation Nova Sonic speech-to-speech model",
+        id: "amazon.nova-2-sonic-v1:0",
+        label: "Amazon Nova 2 Sonic",
+        description: "Second-generation real-time speech-to-speech foundation model",
         providerId: "amazon",
         defaultVoice: "en-US-Jenny",
         nativeAudio: true,
@@ -409,10 +435,10 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
   },
   fish: {
     id: "fish",
-    displayName: "Fish Audio (Drama 3)",
-    description: "Fish Audio realtime speech to text, Space's voice delegate with tools, and Drama 3 text to speech",
+    displayName: "Fish Audio",
+    description: "Fish Audio realtime speech to text, Space's voice delegate with tools, and Fish Audio text to speech",
     transport: "websocket",
-    defaultModel: "drama-3",
+    defaultModel: "s3-pro",
     defaultVoice: "c70cfb98867a4bfb9ae20d2401257b92",
     supportsWebRtc: false,
     supportsWebSocket: true,
@@ -421,23 +447,16 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
     supportsInterruption: true,
     credentialEnvVars: [],
     credentialKeyFiles: [`${SPACE_INSTALL_ROOT}/secrets/space-fish-audio.key`],
-    models: [
-      {
-        id: "drama-3",
-        label: "Drama 3",
-        description: "Expressive Fish Audio text to speech behind realtime speech to text (transcribe-stream-1)",
-        providerId: "fish",
-        defaultVoice: "c70cfb98867a4bfb9ae20d2401257b92",
-        nativeAudio: false,
-        capabilities: {
-          bidirectionalAudio: true,
-          speechToSpeech: true,
-          interruption: true,
-          tools: true,
-          vision: false
-        }
-      }
-    ],
+    // Every text to speech model Fish's live socket takes, each over either realtime speech to text model.
+    models: FISH_ASR_MODELS.flatMap(([asr, asrLabel], i) => FISH_TTS_MODELS.map(([tts, ttsLabel]) => ({
+      id: i ? `${tts}+${asr}` : tts,
+      label: i ? `${ttsLabel} · ${asrLabel}` : ttsLabel,
+      description: `Fish Audio ${ttsLabel} text to speech behind realtime speech to text (${asr})`,
+      providerId: "fish" as const,
+      defaultVoice: "c70cfb98867a4bfb9ae20d2401257b92",
+      nativeAudio: false,
+      capabilities: { bidirectionalAudio: true, speechToSpeech: true, interruption: true, tools: true, vision: false }
+    }))),
     // Fish Audio's public Drama 3 voices (model ids); the operator's own Fish voices can be added here.
     voices: [
       { id: "c70cfb98867a4bfb9ae20d2401257b92", label: "Delia", providerId: "fish", gender: "female", description: "EN-US, female" },
@@ -447,37 +466,37 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
   },
   // Startup grants (operator 2026-11-08, plan clipboard:dwUAko_YB9yG): cascades through Space's grant bridge
   // (apps/api/src/grant-voice-bridge.ts): the grant's speech to text, Space's voice delegate with tools, the grant's voice.
-  livekit: grantProvider("livekit", "LiveKit Inference", "LiveKit Inference speech to text (Deepgram Nova 3), Space's voice delegate with tools, and LiveKit Inference voices",
+  livekit: grantProvider("livekit", "LiveKit Inference", "LiveKit Inference speech to text (Deepgram Nova 3), Space's voice delegate with tools, and LiveKit Inference voices (Sonic 3.6, Rime Coda, Inworld TTS 2)",
     [`${SPACE_INSTALL_ROOT}/secrets/space-livekit.env`], ["SPACE_LIVEKIT_ENV_FILE"], [
-      ["livekit/cartesia-sonic-3", "Sonic 3 (LiveKit)", "Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)],
-      ["livekit/rime-arcana", "Rime Arcana (LiveKit)", "Rime Arcana through LiveKit Inference", "celeste", RIME_VOICES.map(([id]) => id)],
-      ["livekit/inworld-tts-1", "Inworld TTS 1 (LiveKit)", "Inworld TTS 1 through LiveKit Inference", "Ashley", INWORLD_VOICES.map(([id]) => id)]
+      ["livekit/cartesia-sonic-3", "Sonic 3.6 (LiveKit)", "Cartesia Sonic 3.6 through LiveKit Inference", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)],
+      ["livekit/rime-arcana", "Rime Coda (LiveKit)", "Rime Coda through LiveKit Inference", "celeste", RIME_VOICES.map(([id]) => id)],
+      ["livekit/inworld-tts-1", "Inworld TTS 2 (LiveKit)", "Inworld TTS 2 through LiveKit Inference", "Ashley", INWORLD_VOICES.map(([id]) => id)]
     ], [
       ...SONIC_VOICES.map((voice) => ({ ...voice, providerId: "livekit" as const })),
       ...RIME_VOICES.map(([id, gender]) =>
-        ({ id, label: `Rime ${id[0]!.toUpperCase()}${id.slice(1)}`, providerId: "livekit" as const, gender, description: "Rime Arcana" })),
+        ({ id, label: `Rime ${id[0]!.toUpperCase()}${id.slice(1)}`, providerId: "livekit" as const, gender, description: "Rime Coda" })),
       ...INWORLD_VOICES.map(([id, gender]) =>
-        ({ id, label: `Inworld ${id}`, providerId: "livekit" as const, gender, description: "Inworld TTS 1" }))
+        ({ id, label: `Inworld ${id}`, providerId: "livekit" as const, gender, description: "Inworld TTS 2" }))
     ]),
-  cartesia: grantProvider("cartesia", "Cartesia (Ink + Sonic 3)", "Cartesia Ink speech to text, Space's voice delegate with tools, and Cartesia Sonic 3",
+  cartesia: grantProvider("cartesia", "Cartesia (Ink + Sonic 3.6)", "Cartesia Ink speech to text, Space's voice delegate with tools, and Cartesia Sonic 3.6",
     [`${SPACE_INSTALL_ROOT}/secrets/space-cartesia.key`], ["SPACE_CARTESIA_KEY_FILE", "CARTESIA_API_KEY"], [
-      ["cartesia/sonic-3", "Sonic 3", "Cartesia Sonic 3 behind Cartesia Ink speech to text", SONIC_VOICES[0]!.id]
+      ["cartesia/sonic-3", "Sonic 3.6", "Cartesia Sonic 3.6 behind Cartesia Ink speech to text", SONIC_VOICES[0]!.id]
     ], SONIC_VOICES.map((voice) => ({ ...voice, providerId: "cartesia" as const }))),
   murf: grantProvider("murf", "Murf AI (Falcon)", "AssemblyAI (or LiveKit) speech to text, Space's voice delegate with tools, and Murf Falcon streaming voices",
     [`${SPACE_INSTALL_ROOT}/secrets/space-murf.key`], ["SPACE_MURF_KEY_FILE", "MURF_API_KEY"], [
-      ["murf/falcon", "Falcon", "Murf Falcon streaming text to speech", MURF_VOICES[0]!.id]
+      ["murf/falcon", "Falcon 2.1", "Murf Falcon 2.1 streaming text to speech", MURF_VOICES[0]!.id]
     ], MURF_VOICES.map((voice) => ({ ...voice, providerId: "murf" as const }))),
-  assemblyai: grantProvider("assemblyai", "AssemblyAI Universal-Streaming", "AssemblyAI Universal-Streaming speech to text, Space's voice delegate with tools, and a Murf or Sonic 3 voice",
+  assemblyai: grantProvider("assemblyai", "AssemblyAI Universal-Streaming", "AssemblyAI STT 3.7 Realtime speech to text, Space's voice delegate with tools, and a Murf or Sonic 3.6 voice",
     [`${SPACE_INSTALL_ROOT}/secrets/space-assemblyai.key`], ["SPACE_ASSEMBLYAI_KEY_FILE", "ASSEMBLYAI_API_KEY"], [
       ["assemblyai/universal-streaming-murf", "Universal-Streaming + Murf Falcon", "AssemblyAI speech to text with a Murf Falcon voice", MURF_VOICES[0]!.id, MURF_VOICES.map((voice) => voice.id)],
-      ["assemblyai/universal-streaming-sonic", "Universal-Streaming + Sonic 3", "AssemblyAI speech to text with Cartesia Sonic 3 through LiveKit Inference", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)]
+      ["assemblyai/universal-streaming-sonic", "Universal-Streaming + Sonic 3.6", "AssemblyAI speech to text with Cartesia Sonic 3.6", SONIC_VOICES[0]!.id, SONIC_VOICES.map((voice) => voice.id)]
     ], [...MURF_VOICES, ...SONIC_VOICES].map((voice) => ({ ...voice, providerId: "assemblyai" as const }))),
   vercel: {
     id: "vercel",
     displayName: "Vercel AI Gateway",
     description: "Vercel AI Gateway GPT-Live voice conversation via WebSocket",
     transport: "websocket",
-    defaultModel: "openai/gpt-live-1",
+    defaultModel: "openai/gpt-live-1.1",
     defaultVoice: "gleam",
     supportsWebRtc: false,
     supportsWebSocket: true,
@@ -495,6 +514,21 @@ export const LIVE_AUDIO_PROVIDERS: Record<LiveAudioProviderId, LiveAudioProvider
       `${SPACE_INSTALL_ROOT}/secrets/space-vercel-ai-gateway.key`
     ],
     models: [
+      {
+        id: "openai/gpt-live-1.1",
+        label: "gpt-live-1.1 (Vercel)",
+        description: "Newest OpenAI Live duplex audio model routed via Vercel AI Gateway",
+        providerId: "vercel",
+        defaultVoice: "gleam",
+        nativeAudio: true,
+        capabilities: {
+          bidirectionalAudio: true,
+          speechToSpeech: true,
+          interruption: true,
+          tools: true,
+          vision: true
+        }
+      },
       {
         id: "openai/gpt-live-1",
         label: "gpt-live-1 (Vercel)",
@@ -607,7 +641,7 @@ export function inferProviderFromModel(modelId?: string | null): LiveAudioProvid
   if (trimmed.startsWith("gemini-")) return "google";
   if (trimmed.startsWith("amazon.nova") || trimmed.startsWith("nova-")) return "amazon";
   if (trimmed === "local-qwen3-greek" || trimmed.startsWith("local-")) return "local";
-  if (trimmed === "drama-3") return "fish";
+  if (fishModelParts(trimmed)) return "fish";
   for (const grant of ["livekit", "cartesia", "murf", "assemblyai"] as const) if (trimmed.startsWith(`${grant}/`)) return grant;
   if (trimmed.startsWith("openai/") || trimmed.includes("(Vercel)") || trimmed.startsWith("vercel/")) return "vercel";
   return "openai";

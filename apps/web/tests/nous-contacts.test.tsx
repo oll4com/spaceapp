@@ -19,12 +19,12 @@ const acme: NousContactCompany = { ...anthropic, id: "domain:acme.io", name: "Ac
   messagesIn: 0, messagesOut: 1, lastAt: "2026-11-10T09:00:00.000Z" };
 const address = (row: Partial<NousContactAddress> & { address: string }): NousContactAddress => ({ name: null, role: null, note: null, companyId: anthropic.id, automatic: false,
   manual: false, messagesIn: 1, messagesOut: 1, firstAt: "2026-12-02T10:00:00.000Z", lastAt: "2026-12-02T19:36:00.000Z", ...row });
-const addresses = [address({ address: "johnr@anthropic.com", name: "John Robison", messagesIn: 1, messagesOut: 2, lastAt: "2026-12-03T05:47:00.000Z" }),
+const addresses = [address({ address: "pat@anthropic.com", name: "Pat Example", messagesIn: 1, messagesOut: 2, lastAt: "2026-12-03T05:47:00.000Z" }),
   address({ address: "startups@anthropic.com" }), address({ address: "no-reply-abc123@mail.anthropic.com", name: "Anthropic", automatic: true, messagesOut: 0 })];
-const johnr: NousContactMessage[] = [
+const pat: NousContactMessage[] = [
   { account: crew, threadId: "1a23a7170f2538d4", messageId: "m4", direction: "OUT", subject: "Update: SpaceApp on Claude", from: `Crew <${crew}>`, sentAt: "2026-12-03T05:47:00.000Z" },
   { account: crew, threadId: "1a235f0a0e57ecf5", messageId: "m3", direction: "OUT", subject: "Re: OpenRouter credits", from: `Crew <${crew}>`, sentAt: "2026-12-03T04:55:00.000Z" },
-  { account: crew, threadId: "1a235f0a0e57ecf5", messageId: "m2", direction: "IN", subject: "Re: OpenRouter credits", from: "John Robison <johnr@anthropic.com>", sentAt: "2026-12-02T19:36:00.000Z" }
+  { account: crew, threadId: "1a235f0a0e57ecf5", messageId: "m2", direction: "IN", subject: "Re: OpenRouter credits", from: "Pat Example <pat@anthropic.com>", sentAt: "2026-12-02T19:36:00.000Z" }
 ];
 
 function serve() {
@@ -37,7 +37,7 @@ function serve() {
     if (url.startsWith("/api/csrf")) return Response.json({ token: "t" });
     if (url.startsWith("/api/nous/contacts/companies/registry%3Aanthropic") && method === "PATCH") { pinned = true; return Response.json({ company: { ...anthropic, pinned } }); }
     if (url.startsWith("/api/nous/contacts/companies/registry%3Aanthropic")) return Response.json({ company: { ...anthropic, pinned }, addresses });
-    if (url.startsWith("/api/nous/contacts/messages")) return Response.json({ messages: johnr, next: null });
+    if (url.startsWith("/api/nous/contacts/messages")) return Response.json({ messages: pat, next: null });
     if (url.startsWith("/api/nous/contacts?") || url === "/api/nous/contacts") {
       const q = new URL(url, "http://x").searchParams.get("q") ?? "";
       return Response.json({ companies: [anthropic, acme].filter((company) => company.name.toLowerCase().includes(q.toLowerCase())),
@@ -63,7 +63,7 @@ it("goes company → people → mail newest first → the thread's preview, and 
 
   fireEvent.click(screen.getByRole("button", { name: /Anthropic/ }));
   const people = await screen.findByRole("region", { name: "People" });
-  expect(within(people).getAllByRole("button").map((button) => button.querySelector(".nous-program-name")?.firstChild?.textContent)).toEqual(["John Robison", "startups@anthropic.com"]);
+  expect(within(people).getAllByRole("button").map((button) => button.querySelector(".nous-program-name")?.firstChild?.textContent)).toEqual(["Pat Example", "startups@anthropic.com"]);
   // The automatic sender is folded under «Automatic», apart from people.
   expect(screen.getByText("Automatic").closest("details")?.textContent).toContain("no-reply-abc123@mail.anthropic.com");
 
@@ -71,11 +71,11 @@ it("goes company → people → mail newest first → the thread's preview, and 
   await waitFor(() => expect(screen.getByRole("button", { name: "Unpin" })).toBeTruthy());
   expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([{ pinned: true }]);
 
-  fireEvent.click(within(people).getByRole("button", { name: /John Robison/ }));
+  fireEvent.click(within(people).getByRole("button", { name: /Pat Example/ }));
   const mails = await screen.findAllByRole("button", { name: /Sent|Received/ });
   expect(mails.map((button) => button.querySelector(".nous-program-mail-subject")?.textContent)).toEqual(["Update: SpaceApp on Claude", "Re: OpenRouter credits", "Re: OpenRouter credits"]);
   expect(mails.map((button) => button.closest("li")?.className)).toEqual(["is-sent", "is-sent", "is-received"]);
-  expect(calls.some((call) => call.url === "/api/nous/contacts/messages?address=johnr%40anthropic.com")).toBe(true);
+  expect(calls.some((call) => call.url === "/api/nous/contacts/messages?address=pat%40anthropic.com")).toBe(true);
   fireEvent.click(mails[2]!);
   expect((await screen.findByRole("dialog", { name: "Mail preview" })).textContent).toBe(`${crew} 1a235f0a0e57ecf5 Re: OpenRouter credits`);
   // Reading never writes: the only write was the pin.

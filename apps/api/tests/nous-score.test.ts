@@ -494,6 +494,7 @@ describe("nousScore", () => {
       ["space_nous_followup", "Give exactly one trigger: at or inMinutes, ticket, or room and pane.", true],
       ["space_codex_reset_redeem", "ntheogr@gmail.com is back by itself Sat 14 Nov, 02:16 Asia/Bangkok, within 6 hours: a credit now would be wasted. Nothing spent.", true],
       ["space_mail_read", "info@example.invalid: info@example.invalid: Gmail no longer has that message or thread. Connected Gmail accounts: info@example.invalid. Next: find it with space_mail_search.", true],
+      ["space_mail_read", "ntheogr@gmail.com: ntheogr@gmail.com: Gmail request failed (400): invalidArgument: Invalid id value. Next: read it once more; if it fails the same way, report the error.", true],
       ["space_mail_search", "crew@spaceapp.dev is not a mail account of this pane.", true],
       ["space_mail_modify", "Not moved out of the inbox: the operator brought mail from example.invalid shaped \"vzdump backup status (pve): backup failed\" back 2 times (UNARCHIVE 2026-12-03, UNARCHIVE 2026-12-03). Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.", true],
       // 14/11 slice 11: answers that name the next call (another pane, a key, a pane kind, a field) or a state Space holds today.
@@ -595,7 +596,7 @@ describe("nousScore", () => {
     expect(nousScoreErrors({ now: NOW, timeZone: 'UTC', facts, decisions: [], lessons: [] })).toMatchObject([{ chatErrors: charged.length + 1 }]);
   });
 
-  it("holds a turn the pve-az resize shutdowns of 12/11 cut (05:33:00, 05:42:04 UTC), never a turn that failed outside them or a timeout in them", () => {
+  it("holds a turn the hypervisor resize shutdowns of 12/11 cut (05:33:00, 05:42:04 UTC), never a turn that failed outside them or a timeout in them", () => {
     const now = Date.parse("2026-11-14T00:00:00Z");
     const fact = (turnId: string, endedAt: string, status = "FAILED") => nousTurnFactsSchema.parse({ turnId, ownerUserId: owner, reason: "OPERATOR", status, startedAt: endedAt,
       endedAt, planPoints: 0, tools: {}, outcomes: [], error: 'Claude Opus 5.5 · Claude: "input_json_delta","partial_json":", \\"pane"}}' });

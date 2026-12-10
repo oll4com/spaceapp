@@ -36,9 +36,9 @@ describe("job report", () => {
     { ...mail("REJECTION", "dup", "x"), payload: { category: "REJECTION", messageId: "m1", subject: "dup" } },
     { ...mail("REJECTION", "", "Archived 1 email under Job Applications/Rejections"), payload: { category: "REJECTION", count: 1 } },
     mail("ACTION_NEEDED", "Thanks for applying to Upstream", "Action needed: Thanks for applying to Upstream from Workable", { from: "noreply@workablemail.com", threadId: "t-up" }),
-    mail("ACTION_NEEDED", "Interview with Snyk | Luke", "Action needed: Interview with Snyk | Luke from Luke Baker", { from: "luke@gmail.com", threadId: "t-snyk1" })
+    mail("ACTION_NEEDED", "Interview with Snyk | Luke", "Action needed: Interview with Snyk | Luke from Pat Recruiter", { from: "luke@gmail.com", threadId: "t-snyk1" })
   ];
-  const tasks = [task("task:s1", "Interview", "Interview with Snyk | Luke", "Luke Baker <luke@gmail.com>", "t-snyk1", "OPEN", "2026-11-05T12:00:00.000Z (Thu 5 Nov 19:00 GMT+7)"),
+  const tasks = [task("task:s1", "Interview", "Interview with Snyk | Luke", "Pat Recruiter <luke@gmail.com>", "t-snyk1", "OPEN", "2026-11-05T12:00:00.000Z (Thu 5 Nov 19:00 GMT+7)"),
     task("task:s0", "Test", "Snyk coding test", "Snyk <talent@snyk.io>", "t-snyk0", "DONE"),
     task("task:s0r", "Test", "Reminder: Snyk coding test", "Snyk <talent@snyk.io>", "t-snyk0b", "DONE"),
     task("task:h1", "Test", "Your participant badge", "HackerRank <a@hackerrank.com>", "t-hr"),
@@ -119,7 +119,7 @@ describe("job report", () => {
   it("counts one step mailed several times once, and a title's 'Remote' names no company", () => {
     // Stable 3/11: Snyk's invitation, calendar invite and appointment read "passed stage 2"; FINN's assessment "- Remote at Ewa Services" invited Remote.
     const steps = buildJobReport({ applications: [app("jobapp:snyk01", "Snyk"), app("jobapp:remot1", "Remote"), app("jobapp:finn01", "FINN")], events: [],
-      tasks: [task("task:a", "Interview", "You're invited to an interview at Snyk!", "Luke <luke@snyk.io>", "t-a"), task("task:b", "Interview", "Invitation: Interview with Snyk", "Luke <luke@snyk.io>", "t-b"),
+      tasks: [task("task:a", "Interview", "You're invited to an interview at Snyk!", "Pat <pat@snyk.example>", "t-a"), task("task:b", "Interview", "Invitation: Interview with Snyk", "Pat <pat@snyk.example>", "t-b"),
         task("task:f", "Test", "FINN Frontend Engineer - React Assessment - Remote at Ewa Services", "Ewa Services <support@hackerrankforwork.com>", "t-f")],
       appointments: [{ id: "appt:s", ownerUserId: "user:operator", title: "Snyk: recruiter call", startsAt: "2026-10-27T05:00:00.000Z", endsAt: null, timeZone: "Asia/Bangkok", kind: "INTERVIEW",
         location: null, notes: null, sourceRef: "manual", status: "UPCOMING", remindersSent: [], createdAt: "2026-10-25T00:00:00.000Z", updatedAt: "2026-10-25T00:00:00.000Z" } as Appointment],

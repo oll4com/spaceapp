@@ -69,10 +69,10 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
   });
 
   it("keeps the copilot's Google account across other profile updates and clears it on request", async () => {
-    expect((await repository.upsertProfile(owner, { candidate: { fullName: "Nikolaos" } })).googleEmail).toBeNull();
+    expect((await repository.upsertProfile(owner, { candidate: { fullName: "Alex" } })).googleEmail).toBeNull();
     expect((await repository.upsertProfile(owner, { googleEmail: "me@gmail.com" })).googleEmail).toBe("me@gmail.com");
     const later = await repository.upsertProfile(owner, { mailbox: null, mailboxPasswordEncrypted: null, mailboxVerifiedAt: null });
-    expect(later).toMatchObject({ googleEmail: "me@gmail.com", candidate: { fullName: "Nikolaos" } });
+    expect(later).toMatchObject({ googleEmail: "me@gmail.com", candidate: { fullName: "Alex" } });
     expect((await repository.getProfile(owner))?.googleEmail).toBe("me@gmail.com");
     expect((await repository.upsertProfile(owner, { googleEmail: null })).googleEmail).toBeNull();
     await repository.upsertProfile(owner, { candidate: {} });
@@ -80,7 +80,7 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
 
   it("keeps the daily target across other profile updates and records each day's target misses once, in order", async () => {
     expect((await repository.upsertProfile(owner, { dailyTarget: 200 })).dailyTarget).toBe(200);
-    expect((await repository.upsertProfile(owner, { candidate: { fullName: "Nikolaos" } })).dailyTarget).toBe(200);
+    expect((await repository.upsertProfile(owner, { candidate: { fullName: "Alex" } })).dailyTarget).toBe(200);
     await repository.addTargetMiss(owner, "2026-11-13", "QUEUE_DEFERRED");
     await Promise.all([repository.addTargetMiss(owner, "2026-11-13", "CLI_BUSY"), repository.addTargetMiss(owner, "2026-11-13", "QUEUE_DEFERRED")]);
     await repository.addTargetMiss(owner, "2026-11-14", "QUEUE_EMPTY");
@@ -122,14 +122,14 @@ describe.skipIf(unavailable !== null)(`job apply repository on PostgreSQL${unava
   it("stores fields per step idempotently, events in order and runs with a single active one per pane", async () => {
     const application = await repository.createApplication({ ownerUserId: owner, paneId: "pane:jobs0001", company: "Acme", role: "Backend", ats: "greenhouse", url: "https://boards.greenhouse.io/acme/jobs/1", status: "QUEUED", notes: null, queuePosition: 0 });
     const first = await repository.upsertFields(owner, application.id, [
-      { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", refHint: "e12", value: "Nikolaos", source: "PROFILE", verifiedAt: null },
+      { stepIndex: 0, stepTitle: "Application", label: "Full name", fieldType: "text", refHint: "e12", value: "Alex", source: "PROFILE", verifiedAt: null },
       { stepIndex: 0, stepTitle: "Application", label: "Resume", fieldType: "file", refHint: null, value: "cv.pdf", source: "PROFILE", verifiedAt: null }
     ], "2026-10-12T10:00:00.000Z");
     const second = await repository.upsertFields(owner, application.id, [
-      { stepIndex: 0, stepTitle: null, label: "Full name", fieldType: "text", refHint: null, value: "Nikolaos Theodoropoulos", source: "USER", verifiedAt: "2026-10-12T10:05:00.000Z" }
+      { stepIndex: 0, stepTitle: null, label: "Full name", fieldType: "text", refHint: null, value: "Alex Example", source: "USER", verifiedAt: "2026-10-12T10:05:00.000Z" }
     ], "2026-10-12T10:05:00.000Z");
     expect(second[0]!.id).toBe(first[0]!.id);
-    expect(second[0]).toMatchObject({ value: "Nikolaos Theodoropoulos", source: "USER", stepTitle: "Application", refHint: "e12", verifiedAt: "2026-10-12T10:05:00.000Z" });
+    expect(second[0]).toMatchObject({ value: "Alex Example", source: "USER", stepTitle: "Application", refHint: "e12", verifiedAt: "2026-10-12T10:05:00.000Z" });
     expect((await repository.listFields(owner, application.id)).map((field) => field.label)).toEqual(["Full name", "Resume"]);
     expect(await repository.countFields(owner, application.id)).toBe(2);
     expect(await repository.updateField(owner, first[1]!.id, { value: "cv-2026.pdf" })).toMatchObject({ value: "cv-2026.pdf" });

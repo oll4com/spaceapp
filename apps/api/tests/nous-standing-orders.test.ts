@@ -330,7 +330,7 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
     expect(operatorPromptedLast(pane)).toBe(false);
   });
 
-  it("ends an OK_WORKING verdict on a done report, and space_pane_checked refuses OK_WORKING on a pane idle after its done report", async () => {
+  it("ends an OK_WORKING verdict on a done report, and space_pane_checked brings a pane idle after its done report on the result of OK_WORKING", async () => {
     const { InMemoryNousPaneChecksRepository } = await import("@space/db");
     const { createNousPaneWatch } = await import("../src/nous/pane-watch.js");
     const { createNousTools } = await import("../src/nous/tools.js");
@@ -346,7 +346,7 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
       paneLastReport: async () => ({ status: "DONE", source: "AGENT", at: iso(T0 - MIN), summary: "Finished the task." }) } as never);
     const ctx = { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" };
     const refused = await tools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx);
-    expect(refused).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^Andy reported done at 09:59 UTC \("Finished the task\."\) and sits idle at its prompt \(IDLE\), so OK_WORKING would hide a finished pane\. Send it exactly "save to memory" and close it once the save shows/) });
+    expect(refused).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: Andy reported done at 09:59 UTC \("Finished the task\."\) and sits idle at its prompt \(IDLE\), so OK_WORKING would hide a finished pane\. Send it exactly "save to memory" and close it once the save shows/) });
     // Plan clipboard:CTVaL1V3kAFM step 9: the save is proposed only when its own guard lets it through; else its refusal says what comes first.
     const kept = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], paneWatch: watch, inspectPane: async () => ({ state: "IDLE" }),
       paneLastReport: async () => ({ status: "DONE", source: "AGENT", at: iso(T0 - MIN), summary: "Finished the task." }),
@@ -354,24 +354,24 @@ describe("a pane that reports it finished comes at once (operator 28/10 14:59 BK
     expect((await kept.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx)).result).toMatch(
       /Its "save to memory" is refused now: Andy is kept open \(plan-open: .*\(space_plan_update\)\).* Once that is cleared, send it exactly "save to memory" and close it once the save shows/);
     state = "RUNNING";
-    expect((await tools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx)).ok).toBe(true);
+    expect((await tools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx))).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
     // 1/12 Zoe (opened with no prompt, checked "ok working"): no report and idle 2 min after opening is no work; RUNNING, or just opened, passes.
     const unused = (age: number, now: string) => createNousTools({ rooms: async () => [room], listPanes: async () => [{ ...andy, createdAt: new Date(Date.now() - age).toISOString() }],
       paneWatch: watch, inspectPane: async () => ({ state: now }), paneLastReport: async () => null } as never).execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx);
-    expect(await unused(5 * MIN, "IDLE")).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/^Andy has no report and sits idle at its prompt since it opened: it has no work\./) });
-    expect((await unused(5 * MIN, "RUNNING")).ok).toBe(true);
-    expect((await unused(MIN, "IDLE")).ok).toBe(true);
+    expect(await unused(5 * MIN, "IDLE")).toMatchObject({ ok: true, result: expect.stringMatching(/From your memory: Andy has no report and sits idle at its prompt since it opened: it has no work\./) });
+    expect(await unused(5 * MIN, "RUNNING")).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
+    expect(await unused(MIN, "IDLE")).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
     // R21-appstudio-kick (c): a brief-taking pane idle with briefs waiting is not working either.
     let briefState = "IDLE";
     const briefTools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], paneWatch: watch, inspectPane: async () => ({ state: briefState }),
       briefsWaiting: (paneId: string) => paneId === andy.id ? "3 briefs waiting since 17:38 UTC" : null } as never);
     const held = await briefTools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx);
-    expect(held).toMatchObject({ ok: false, refused: true,
-      result: expect.stringMatching(/^Andy sits idle at its prompt with 3 briefs waiting since 17:38 UTC, so OK_WORKING would hide it\./) });
+    expect(held).toMatchObject({ ok: true,
+      result: expect.stringMatching(/From your memory: Andy sits idle at its prompt with 3 briefs waiting since 17:38 UTC, so OK_WORKING would hide it\./) });
     // 5/11: the hold names the calls that work when the run already reads RUNNING; a pane RUNNING now (just kicked off) is working.
     expect(held.result).toContain("space_send_to_pane (the next brief) or space_restart_pane; space_copilot_control start only when its run is off");
     briefState = "RUNNING";
-    expect((await briefTools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx)).ok).toBe(true);
+    expect((await briefTools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING" }, ctx))).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
     briefState = "IDLE";
     expect((await briefTools.execute("space_pane_checked", { room: "Main", pane: "Andy", verdict: "KEEP_OPEN", nextCheckInMinutes: 30, note: "briefs wait for the next batch" }, ctx)).ok).toBe(true);
   });
@@ -1597,7 +1597,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     // 14/11 REVIEW item 6: a plan or goal wait an hour or less ahead is a check like a follow-up; another job owning the slot is a running job's hold.
     expect(deferralLines([
       { at, kind: "PLAN", id: "clipboard:bpqbhztxAFG3", until: "2026-11-01T23:00:00.000Z", what: "public-host emulator slot: Bob's battery measurement owns it until ~22:57 UTC" },
-      { at, kind: "FOLLOWUP", id: "nous_followup:vm105", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once pve-az public-host restic/vzdump backup finishes (~04:15 UTC)" },
+      { at, kind: "FOLLOWUP", id: "nous_followup:vm105", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)" },
       { at, kind: "GOAL", id: "nous_goal:7365014c", until: "2026-11-01T21:45:00.000Z", what: "morning batch" }], "2026-11-01T20:00:00.000Z"))
       .toEqual([expect.stringContaining("→ justified (a running job's ETA)"), expect.stringContaining("→ justified (a running job's ETA)"), "- Could have run today: 0 of 2"]);
     // 6/12 REVIEW (7 of 71 were inMinutes 60): the row is written ms before `until`, so a 60-minute check is no deferral; 61 minutes is.
@@ -1625,13 +1625,13 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     expect((await wait()).result).toContain('This wait holds the whole plan and no pane works on it now; still open: step 2 "Measure".');
     state = "RUNNING";
     expect((await wait()).result).not.toContain("This wait holds the whole plan");
-    // 15/11 correction 57d56dcf: without a reason, a third-party wait on open steps no pane works on is held until they are sent.
+    // 15/11 correction 57d56dcf, operator 10/12 space_memory:7e946cdd: without a reason, a third-party wait on open steps no pane works on is set with the memory note to send them.
     state = "IDLE";
     const bare = () => tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "THIRD_PARTY", what: "IONOS reply" } }, ctx);
-    expect(await bare()).toMatchObject({ ok: false, result: expect.stringContaining('still open: step 2 "Measure"') });
+    expect(await bare()).toMatchObject({ ok: true, result: expect.stringContaining('From your memory: this THIRD_PARTY wait holds the whole plan and no pane works on it now; still open: step 2 "Measure"') });
     expect((await tools.execute("space_plan_update", { plan: plan.id, waitsOn: { kind: "OPERATOR", what: "Your answer", ask: { question: "Your answer?", answer: "TEXT" } } }, ctx)).ok).toBe(true);
     state = "RUNNING";
-    expect((await bare()).ok).toBe(true);
+    expect((await bare()).result).not.toContain("From your memory");
   });
 });
 

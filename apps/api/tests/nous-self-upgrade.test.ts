@@ -410,7 +410,7 @@ describe("U4: the top tool failures of 19/10", () => {
       { copilot: "MAIL", kind: "RULE", id: "mailrule:abc000001", paneId: null, title: "Archive receipts", detail: "" }, { copilot: "JOB", kind: "QUESTION", id: "jobq:x", paneId: null, title: "Postal code?", detail: "" }];
     const f = tools({ ask: ask as never, copilots: { items: async () => items } as never });
     const card = (decision: string, copilot = "MAIL", item = "REVIEW") => f.tools.execute("space_ask_operator", { category: "EXTERNAL", title: "Decline the cancellation reply?",
-      body: "Order #160197 was cancelled on 16/10.", recommendation: "Yes Πρόβλεψη: ναι (80%)", action: { type: "COPILOT", copilot, item, itemId: "mailrev:VbwprEA-1HTw", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
+      body: "Order #160001 was cancelled on 16/10.", recommendation: "Yes Πρόβλεψη: ναι (80%)", action: { type: "COPILOT", copilot, item, itemId: "mailrev:VbwprEA-1HTw", paneId: null, decision }, checked: ["The mail rail: the review waits"] }, ctx);
     // R11-2 (4): the refusal lists what that copilot has waiting, with ids and the decisions each takes.
     expect(await card("postpone")).toMatchObject({ ok: false, refused: true, result: '"postpone" is not a decision a mail copilot\'s review takes: use approve, edit, reject. Waiting in the mail copilot now: '
       + 'REVIEW mailrev:VbwprEA-1HTw "Reply to the cancellation" (approve, edit, reject); RULE mailrule:abc000001 "Archive receipts" (approve, reject, retire).' });
@@ -1036,8 +1036,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // Token audit 21/11: the retry goes even reworded; it names the same account.
     expect((await send("Please reply on r/hetzner from u/mesienikola.")).ok).toBe(true);
     expect((await send("Reply on r/hetzner as u/Consistent_Piano4250.")).ok).toBe(true);
-    const azure = await f.tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Sign in to azure.com as operator7@outlook.com." }, ctx);
-    expect(azure).toMatchObject({ ok: false, result: expect.stringMatching(/^The text names operator7@outlook\.com, but Space's sign-ins for azure\.com use ops@example.invalid\. Nothing sent/) });
+    const azure = await f.tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Sign in to azure.com as me@outlook.com." }, ctx);
+    expect(azure).toMatchObject({ ok: false, result: expect.stringMatching(/^The text names me@outlook\.com, but Space's sign-ins for azure\.com use ops@example.invalid\. Nothing sent/) });
     // No site named, or an address the rules never pair with a site: nothing held.
     expect((await send("Write to info@example.org about the invoice.")).ok).toBe(true);
     // 5/11 (25 holds, 11 for a.team): the article "a", "live" in lower case and an address's own domain name no site; the domain or the name does.
@@ -1050,8 +1050,8 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(await send("Sign in to A.Team as info@example.invalid.")).toMatchObject({ ok: false, result: expect.stringMatching(/^The text names info@example.invalid, but Space's sign-ins for a\.team use work@example.invalid\. Nothing sent/) });
     expect(await send("Open Live with info@example.invalid.")).toMatchObject({ ok: false, result: expect.stringContaining("Space's sign-ins for live.com use me@outlook.com") });
     // 7/12 (8 of 88 holds 5-7/12): a counterpart's address at a domain none of ours use is who to write to, not our account.
-    expect((await send("Reply on Z.ai's thread to jiali.wu@z.ai with the startup details.")).ok).toBe(true);
-    expect(await send("Sign in to Z.ai as operator@example.invalid and write to jiali.wu@z.ai.")).toMatchObject({ ok: false,
+    expect((await send("Reply on Z.ai's thread to pat@z.example with the startup details.")).ok).toBe(true);
+    expect(await send("Sign in to Z.ai as operator@example.invalid and write to pat@z.example.")).toMatchObject({ ok: false,
       result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use spaceappdv@gmail\.com\. Nothing sent/) });
     // R62: a space_execute pane prompt is checked the same way, before it can wait for a calm server.
     const prompt = (text: string) => f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:bob00001"], state: "OPEN" }, text }] }, ctx);
@@ -2511,32 +2511,33 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(outcome.result).toContain("On this browser account now: Dana in Dino on route nord (pane:dana0001). Set this pane to route nord (space_browser_set_route route \"nord\"), give that pane this route, or close it (space_close_pane)");
   });
 
-  it("refuses a wait on a Claude or Codex reset while that pool has room now (6 «Claude reset 01:00 BKK» follow-ups), and keeps it when the pool is used up or a reason is given", async () => {
+  it("notes on a wait on a Claude or Codex reset that the pool has room now (6 «Claude reset 01:00 BKK» follow-ups), and keeps it when the pool is used up or a reason is given", async () => {
     let claudeLeft = 11;
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never, providerRooms: async () => [{ key: "claude", name: "Claude Max", provider: "claude", accounts: 5, nowLeft: claudeLeft, bestAccount: "Max 3", atReset: null, pace: null, points: null }] });
     const note = "Claude reset 01:00 BKK: Cleo/Finn sends the Qualco §1 reply";
-    const refused = await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx);
-    expect(refused.result).toContain("Run it now: Claude Max has room now (account Max 3: 11% of a window left)");
-    expect(run).not.toHaveBeenCalled();
+    const noted = await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx);
+    expect(noted).toMatchObject({ ok: true, result: expect.stringContaining("Run it now: Claude Max has room now (account Max 3: 11% of a window left)") });
+    expect(run).toHaveBeenCalledTimes(1);
     // No pool named (a site's daily cap) or a reason: as before.
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, reason: "the reply needs the lab account's own week" }, ctx)).ok).toBe(true);
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180, reason: "the reply needs the lab account's own week" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // 2026-11-07 REVIEW (6/11 15:06 UTC, a 43-minute goal wait): a wait shorter than an hour and one written in Greek are read against the pool too.
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 45 }, ctx)).result).toContain("Run it now: Claude Max has room now");
     const greek = "Επαναφορά του Claude Max dev για το fix του Bruno/Emma (Gemini panes κολλημένα σε RUNNING)";
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).result).toContain("Run it now: Claude Max has room now");
     claudeLeft = 0;
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).ok).toBe(true);
-    expect(run).toHaveBeenCalledTimes(4);
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: greek, inMinutes: 43 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(run).toHaveBeenCalledTimes(7);
   });
 
   it("22/11 corrections ×6: a wait on a used-up pool is moved to another pool with room, by words or reason; kept when none has room or the operator holds it", async () => {
     let codexLeft = 50;
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const pool = (key: string, name: string, nowLeft: number) => ({ key, name, provider: key, accounts: 2, nowLeft, bestAccount: null, atReset: null, pace: null, points: null });
-    const f = tools({ followups: { run } as never, providerRooms: async () => [pool("claude", "Claude Max", 0), pool("codex", "Codex", codexLeft)] });
+    const f = tools({ followups: { run } as never, providerRooms: async () => [pool("claude", "Claude Max", 0), pool("codex", "Codex", codexLeft)],
+      plans: { get: async () => null, list: async () => [], update: async (_who: string, id: string, input: object) => ({ id, source: "PLAN", title: "Opus", steps: [], ...input }) } as never });
     const moved = "Move it now: Codex has room now (50% of a window left on its best account)";
     // e1bcd1d9 (words), db5f61ca (reason), efe9585f (a plan's wait on Opus): each would have waited ~2 h on Claude.
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150 }, ctx)).result).toContain(moved);
@@ -2544,22 +2545,22 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect((await f.tools.execute("space_plan_update", { plan: "clipboard:abcdefgh", waitsOn: { kind: "DATE", what: "Opus pane opens after the Opus quota reset 13:07 BKK", until: new Date(Date.now() + 150 * 60_000).toISOString() } }, ctx)).result)
       .toContain(moved);
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "open the fix pane for Finn", inMinutes: 120, reason: "no provider room now" }, ctx)).result).toContain(moved);
-    expect(run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(3);
     // The operator's hands, a site's own cap, or a reason that only this pool can do it: as before.
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "send the brief to Bruno/Dana", inMinutes: 135, reason: "the operator approves it after the Claude reset" }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, reason: "the brief needs Finn's own Claude session" }, ctx)).ok).toBe(true);
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the brief to Bruno/Dana", inMinutes: 135, reason: "the operator approves it after the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Reddit daily cap resets 07:00 BKK: next reply slot", inMinutes: 180 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the brief", inMinutes: 150, reason: "the brief needs Finn's own Claude session" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // DEV3D-056: the reason the refusal asks for, naming the reset it waits on, and a host's room (no pool): as before.
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "run the full suite when the hz host has room", inMinutes: 45 }, ctx)).ok).toBe(true);
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: the Opus review", inMinutes: 150, reason: "only Opus can do this review, so it waits for the Claude reset" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "run the full suite when the hz host has room", inMinutes: 45 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
     // No other pool with room: the wait stands.
     codexLeft = 5;
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150 }, ctx)).ok).toBe(true);
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, reason: "Claude Max has no room (noRoomGuard)" }, ctx)).ok).toBe(true);
-    expect(run).toHaveBeenCalledTimes(7);
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "Claude reset 13:00 BKK: send the dock brief to Bruno/Andy", inMinutes: 150 }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(await f.tools.execute("space_nous_followup", { op: "add", note: "send the reset brief to Bruno/Dana", inMinutes: 135, reason: "Claude Max has no room (noRoomGuard)" }, ctx)).toMatchObject({ ok: true, result: expect.not.stringMatching(/(Run|Move) it now/) });
+    expect(run).toHaveBeenCalledTimes(10);
   });
 
-  it("refuses a reminder on a notification that waits on no one (19/11 REVIEW: nous_followup:6fc3a737 on GoOpti's confirmed notification:c8c75085)", async () => {
+  it("sets a reminder on a notification that waits on no one with the memory note to act now (19/11 REVIEW: nous_followup:6fc3a737; operator 10/12 space_memory:7e946cdd)", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const card = (extra: Partial<SpaceNotification>) => ({ id: "notification:c8c75085", ownerUserId: owner, source: "AGENT", kind: "INFO", severity: "INFO", status: "OPEN",
       title: "GoOpti booking confirmed", body: "", paneId: null, roomId: null, dedupeKey: null, payload: {}, createdAt: "2026-11-18T02:55:00.000Z", ...extra }) as unknown as SpaceNotification;
@@ -2567,32 +2568,32 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     const f = tools({ followups: { run } as never, notifications: { list: async () => [], resolve: async () => true, get: async () => item } });
     const note = "Close GoOpti notification:c8c75085 once the transfer is confirmed";
     expect(await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60 }, ctx))
-      .toMatchObject({ refused: true, display: "Run it now", result: expect.stringContaining("close it now (space_resolve_notification)") });
+      .toMatchObject({ ok: true, result: expect.stringContaining("From your memory: notification:c8c75085 (\"GoOpti booking confirmed\") waits on no operator answer: if it is handled, close it now (space_resolve_notification)") });
     item = card({ status: "RESOLVED" });
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60 }, ctx)).result).toContain("is already resolved");
-    expect(run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(2);
     // An operator ask still unanswered, or a reason, keeps the wait.
     item = card({ kind: "NEEDS_YOU", paneId: "pane:andy0001", roomId: "room:main0001", dedupeKey: "agent-needs-you:pane:andy0001" });
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60 }, ctx)).ok).toBe(true);
     item = card({});
-    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60, reason: "GoOpti confirms by mail at 04:00Z" }, ctx)).ok).toBe(true);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 60, reason: "GoOpti confirms by mail at 04:00Z" }, ctx)).result).toBe("Set");
+    expect(run).toHaveBeenCalledTimes(4);
   });
 
-  it("10/11 REVIEW: a clock follow-up on something with no known time is refused; a timer or scheduled run at a clock time counts as a fixed time", async () => {
+  it("10/11 REVIEW: a clock follow-up on something with no known time is set with the memory note to check it now; a timer or scheduled run at a clock time counts as a fixed time", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never });
     const note = "verify X post once Marketing Copilot resumes";
     for (const args of [{ op: "add", note, inMinutes: 240 }, { op: "add", note, inMinutes: 240, reason: "it is paused" }, { op: "add", note, inMinutes: 30 }]) {
-      const refused = await f.tools.execute("space_nous_followup", args, ctx);
-      expect(refused.result).toContain("waits on something with no known time");
-      expect(refused.refused).toBe(true);
+      const set = await f.tools.execute("space_nous_followup", args, ctx);
+      expect(set.result).toContain("From your memory: \"verify X post once Marketing Copilot resumes\" waits on something with no known time");
+      expect(set.ok).toBe(true);
     }
     // A time it names (an ETA, a reset, the reason's own time) or a fixed wait: as before.
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "check the restore once the backup finishes (~04:15 UTC)", inMinutes: 240 }, ctx)).ok).toBe(true);
     expect((await f.tools.execute("space_nous_followup", { op: "add", note, inMinutes: 240, reason: "its quota resets 18:00 BKK" }, ctx)).ok).toBe(true);
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Read the night batch result", inMinutes: 30 }, ctx)).ok).toBe(true);
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenCalledTimes(6);
     expect(deferralHold("Re-check the Gmail labels after the space-task timer runs at 03:40 BKK")).toBe("a scheduled time");
     expect(deferralHold("the 04:00 cron sweeps it first")).toBe("a scheduled time");
     expect(deferralHold("check the labels later")).toBeUndefined();
@@ -2633,19 +2634,19 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it("7/12 (Alex/Nik held 4 times in one turn): 'Read it now' holds once per turn and pane; a repeat with a time passes, one without a time does not", async () => {
+  it("7/12 (Alex/Nik held 4 times in one turn): 'Read it now' holds a pane wait without a time (it never fires); with a time it is set with the memory note", async () => {
     const run = vi.fn(async () => ({ ok: true, display: "Set", result: "Set" }));
     const f = tools({ followups: { run } as never, inspectPane: async () => ({ text: "", state: "IDLE", sessionId: "session:7-12-nik", tasks: [] } as never),
       paneLastReport: async () => ({ status: "TURN_END", source: "AGENT", at: new Date(Date.now() - 600_000).toISOString(), summary: "CI run 4777 is in progress. I'll report when it finishes." }) });
     const timed = { op: "add", room: "Main", pane: "Andy", note: "Check CI run 4777; if green settle the decision", inMinutes: 20 };
     expect((await f.tools.execute("space_nous_followup", { op: "add", room: "Main", pane: "Andy", note: "Read Andy" }, ctx)).result).toContain("make the call again with that time");
     expect((await f.tools.execute("space_nous_followup", { op: "add", room: "Main", pane: "Andy", note: "Read Andy" }, ctx)).result).toContain("sits idle with nothing sent since");
-    expect((await f.tools.execute("space_nous_followup", timed, ctx)).result).toContain("sits idle with nothing sent since");
-    expect((await f.tools.execute("space_nous_followup", timed, ctx)).ok).toBe(true);
+    expect(await f.tools.execute("space_nous_followup", timed, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("From your memory: Andy reported turn end") });
+    expect((await f.tools.execute("space_nous_followup", timed, ctx)).result).not.toContain("From your memory");
     expect((await f.tools.execute("space_nous_followup", { op: "add", note: "Check CI run 4777, then save and close Main/Andy", inMinutes: 20 }, ctx)).ok).toBe(true);
     // Another turn reads it first again.
     expect((await f.tools.execute("space_nous_followup", timed, { ...ctx, turnId: "nous_turn:t2" })).result).toContain("sits idle with nothing sent since");
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(4);
   });
 
   it("30/11 REVIEW: a short time wait whose note names a pane reads a finished one now and wakes on a working one's turn end", async () => {
@@ -2655,9 +2656,9 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     const f = tools({ followups: { run } as never, inspectPane: async (pane) => ({ text: "", state: pane.id === "pane:bob00001" ? "RUNNING" : state, sessionId: "session:30-11-review", tasks: [] } as never),
       paneLastReport: async () => ({ status, source: "AGENT", at: new Date(Date.now() - 600_000).toISOString(), summary: "APK published" }) });
     const add = { op: "add", note: "Read Main/Andy report (publish APK)", inMinutes: 60 };
-    const refused = await f.tools.execute("space_nous_followup", add, ctx);
-    expect(refused.result).toContain('Andy reported done at');
-    expect(run).not.toHaveBeenCalled();
+    const noted = await f.tools.execute("space_nous_followup", add, ctx);
+    expect(noted.result).toContain("From your memory: Andy reported done at");
+    expect(run).toHaveBeenCalledTimes(1);
     // 6/12 REVIEW: the DONE's own TURN_END (or a HEARTBEAT) row is the newest; a note naming two panes reads the idle one; under 2 h; a pane waiting on someone keeps its time (7/12: a new turn, as a held pane passes on its repeat in the same one).
     status = "TURN_END";
     expect((await f.tools.execute("space_nous_followup", { ...add, note: "Read Main/Bob report; read Main/Andy report", inMinutes: 100 }, { ...ctx, turnId: "nous_turn:t2" })).result).toContain("Andy reported turn end at");

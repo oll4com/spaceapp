@@ -103,7 +103,8 @@ describe("Dots stages 6-8 wiring", () => {
       { provider: "TEAMS", configured: false, reason: expect.stringContaining("SPACE_TEAMS_APP_ID") },
       { provider: "WHATSAPP", configured: false, reason: expect.stringContaining("SPACE_WHATSAPP_APP_SECRET") },
       // Each user connects their own Telegram bot: nothing to set up on the server (plan coWUp step 9α).
-      { provider: "TELEGRAM", configured: true, reason: null }
+      { provider: "TELEGRAM", configured: true, reason: null },
+      { provider: "DISCORD", configured: true, reason: null }
     ]);
     expect(captured.channelRoutes.at(-1)?.options.whatsapp).toBeNull();
     vi.stubEnv("SPACE_SLACK_SIGNING_SECRET", "signing"); vi.stubEnv("SPACE_SLACK_BOT_TOKEN", "xoxb-1"); vi.stubEnv("SPACE_SLACK_APP_ID", "A0123456");
@@ -116,7 +117,8 @@ describe("Dots stages 6-8 wiring", () => {
       { provider: "TEAMS", configured: true, reason: null },
       { provider: "WHATSAPP", configured: true, reason: null },
       // Each user connects their own Telegram bot: nothing to set up on the server (plan coWUp step 9α).
-      { provider: "TELEGRAM", configured: true, reason: null }
+      { provider: "TELEGRAM", configured: true, reason: null },
+      { provider: "DISCORD", configured: true, reason: null }
     ]);
     const whatsapp = captured.channelRoutes.at(-1)?.options.whatsapp as { verify(raw: string, sig: string): boolean; challenge(q: Record<string, unknown>): string | null };
     expect(whatsapp.verify("{}", "sha256=bad")).toBe(false);

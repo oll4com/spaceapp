@@ -152,7 +152,7 @@ export function predictedAnswer(given: string, options: readonly string[]): stri
 // Nous errors 24/11 (ledger: Microsoft SR mail review, predicted APPROVE, answered «θελω να μου εξηγησεις … δεν εχω καταλαβει!!!»): words
 // with no yes or no that ask back (a question, "explain", "I don't understand") answer nothing yet; the re-ask is scored on its own.
 const ASKS_BACK = /[?;]\s*$|(?<!\p{L})(?:εξηγ|explain|καταλαβ|understand)/u;
-// Daily Nous errors 4/12 (olla #160341 «ελενξε αν η πελατισα εχει κανει λαθος … και ενημερωσε με», CV v9 «Θελω να μου αναφέρει σε ενα MD file
+// Daily Nous errors 4/12 (olla #160002 «ελενξε αν η πελατισα εχει κανει λαθος … και ενημερωσε με», CV v9 «Θελω να μου αναφέρει σε ενα MD file
 // όλες τις αλλαγές»): words that send Nous to check or report first, forbidding nothing, answer nothing yet either.
 const ASKS_FIRST = /(?<!\p{L})(?:(?:ελεγξε|ελενξε|check)\s+(?:αν|εαν|if|whether)|ενημερωσε\s+με|let me know|μου\s+αναφερ|αναφερ\p{L}*\s+μου|report back)/u;
 const FORBIDS = /(?<!\p{L})(?:μην|δεν|don'?t|do not|never)(?!\p{L})/u;
