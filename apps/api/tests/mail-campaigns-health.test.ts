@@ -147,7 +147,7 @@ describe("signals applied to a sent campaign", () => {
     // Outlook's DSN for a mailbox the address forwards to: Final-Recipient is the full forward target, the returned original carries Gmail's id.
     const outlook = (to: string, messageId: string) => `From: postmaster@outlook.com\r\nTo: info@example.invalid\r\nSubject: Undeliverable: Stock lot\r\n`
       + `Content-Type: multipart/report; report-type=delivery-status; boundary="o"\r\n\r\n--o\r\nContent-Type: text/plain\r\n\r\nDelivery has failed.\r\n`
-      + `--o\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns;outlook.com\r\n\r\nFinal-Recipient: rfc822;salesupdated@hotmail.com\r\nAction: failed\r\nStatus: 5.2.2\r\n\r\n`
+      + `--o\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns;outlook.com\r\n\r\nFinal-Recipient: rfc822;bounced@example.invalid\r\nAction: failed\r\nStatus: 5.2.2\r\n\r\n`
       + `--o\r\nContent-Type: message/rfc822\r\n\r\nFrom: example.invalid <info@example.invalid>\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\nSubject: Stock lot\r\n\r\nHi\r\n--o--\r\n`;
     const answer = `From: Carol <carol@shop.gr>\r\nTo: info@example.invalid\r\nSubject: Re: Stock lot\r\nIn-Reply-To: ${idOf("carol@shop.gr")}\r\nReferences: ${idOf("carol@shop.gr")}\r\n\r\nThanks, this is not for us.\r\n`;
     expect(await service.signals(owner, [outlook("bob@shop.gr", idOf("bob@shop.gr")), answer].map((raw) => Buffer.from(raw)), "mailbox info@example.invalid")).toMatchObject({ applied: 2 });
@@ -156,7 +156,7 @@ describe("signals applied to a sent campaign", () => {
     // A send logged before the fix (our id kept, Gmail's quoted): the forward target's DSN still reaches the address we mailed.
     expect(await service.signals(owner, [Buffer.from(outlook("alice@shop.gr", "<CA+before@mail.gmail.com>"))], "mailbox info@example.invalid")).toMatchObject({ applied: 1 });
     expect(await service.contact(owner, "alice@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
-    expect(await service.contact(owner, "salesupdated@hotmail.com").catch(() => null)).toBeNull();
+    expect(await service.contact(owner, "bounced@example.invalid").catch(() => null)).toBeNull();
   });
 
   it("counts a delay once by the notice's own id, also after a restart, and a second distinct delay makes the contact INVALID", async () => {

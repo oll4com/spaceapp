@@ -1,4 +1,4 @@
-import { NOUS_CLAUDE_MODELS, nousModelLabel } from "@space/contracts";
+import { NOUS_BEDROCK_DAILY_TOKENS, NOUS_CLAUDE_MODELS, nousModelLabel, tokenUsageTotal } from "@space/contracts";
 import { rankedFreePools } from "@space/gateway";
 import { managedBox } from "../app-version.js";
 import { CLAUDE_CLI_WRAPPER } from "../cli-auth-transfer.js";
@@ -7,7 +7,12 @@ import { createSpaceRouter, type SpaceRouter } from "./space-provider.js";
 import { publicHost } from "./turn-runner.js";
 import type { NousWiringOptions } from "./wiring-options.js";
 
-export function createNousProviderRouting({ config, ops }: Pick<NousWiringOptions, "config" | "ops">) {
+/** `bedrockCaps`: the read owners' settings `bedrockDailyTokens`; Bedrock use counts for the whole instance, so the lowest holds (one owner in practice). */
+export function createNousProviderRouting({ config, ops }: Pick<NousWiringOptions, "config" | "ops">, bedrockCaps: () => Array<number | undefined> = () => []) {
+  const bedrockCap = () => {
+    const caps = bedrockCaps().map((cap) => cap ?? NOUS_BEDROCK_DAILY_TOKENS);
+    return caps.length ? Math.min(...caps) : NOUS_BEDROCK_DAILY_TOKENS;
+  };
   const providerHost = publicHost(config);
   const admin = ops?.gatewayAdmin;
   // Keep the Claude budget and provider order on the same short-lived Gateway status read.
@@ -18,6 +23,18 @@ export function createNousProviderRouting({ config, ops }: Pick<NousWiringOption
     }
     return gatewayStatus.value;
   };
+  // Nous's own Bedrock requests (project nous, nous-operator, nous-helper) since 00:00 UTC, read at most once a minute.
+  let bedrockUsed: { at: number; value: Promise<number> } | null = null;
+  const projectUsage = admin?.projectUsage;
+  const bedrockToday = projectUsage && !providerHost ? async () => {
+    if (!bedrockUsed || Date.now() - bedrockUsed.at > 60_000) {
+      const since = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+      bedrockUsed = { at: Date.now(), value: projectUsage(since, new Date(Date.now() + 60_000).toISOString(), "UTC")
+        .then((rows) => rows.filter((row) => row.provider === "BEDROCK" && /^nous(?:-|$)/.test(row.project)).reduce((sum, row) => sum + tokenUsageTotal(row), 0)) };
+      bedrockUsed.value.catch(() => { bedrockUsed = null; });
+    }
+    return { used: await bedrockUsed.value, cap: bedrockCap() };
+  } : undefined;
   const providerCatalog = createNousProviderCatalog({
     ...(ops?.gateway && !providerHost ? {
       providerOrder: async () => {
@@ -29,6 +46,7 @@ export function createNousProviderRouting({ config, ops }: Pick<NousWiringOption
       freePools: () => rankedFreePools()
     } : {}),
     cooling: (route) => spaceRouter.cooling(route),
+    bedrockToday,
     listAccounts: providerHost ? async () => ({ data: await providerHost.status(CLAUDE_CLI_WRAPPER).then((status) => status === "READY"
       ? [{ provider: "CLAUDE", status: "ACTIVE", planType: "public" }] : [], () => []) })
       : admin ? () => admin.listAccounts() : undefined,

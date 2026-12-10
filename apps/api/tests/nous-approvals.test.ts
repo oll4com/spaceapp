@@ -100,7 +100,7 @@ describe("audit 6/11 rule 4: a booking", () => {
   it("is done when the recipient's invitation or confirmation arrived after the approval (0f222670, Sonk)", async () => {
     const received = [
       { id: "mailevt:sonk", accountEmail: "space_mailbox_1@gmail.com", threadId: "1a1a133553bfbc1d", messageId: "1a1a133553bfbc1d", type: "MAIL_RECEIVED", createdAt: "2026-11-03T11:37:00.000Z",
-        payload: { from: { name: "Luke Baker", address: "Luke.Baker@sonk.example" }, subject: "Invitation from an unknown sender: Interview with Sonk | Luke Baker" } },
+        payload: { from: { name: "Pat Recruiter", address: "Pat.Recruiter@sonk.example" }, subject: "Invitation from an unknown sender: Interview with Sonk | Pat Recruiter" } },
       { id: "mailevt:acme", accountEmail: "space_mailbox_1@gmail.com", threadId: "t-acme", messageId: "m-acme", type: "MAIL_RECEIVED", createdAt: "2026-11-03T12:00:00.000Z",
         payload: { from: { address: "recruiter@acme.io" }, subject: "Thanks, talk soon" } }
     ];
@@ -108,10 +108,10 @@ describe("audit 6/11 rule 4: a booking", () => {
     const stores: ApprovalStores = { mail: { sendsReader: async () => ({ sentTo: () => null, threadSend, decided: () => undefined }), listEvents: async () => received, listRules: async () => [] } as never };
     const booking = (id: string, recipients: string[]) => decision(id, { answeredAt: "2026-11-03T11:34:50.666Z",
       refs: { mailThread: { account: "space_mailbox_1@gmail.com", threadId: "1a1a11f961c9e544" }, sendKind: "interview-booking", recipients } as never });
-    const { settled } = await approvalStates("user:o", [booking("nous_decision:0f222670", ["luke.baker@sonk.example"]), booking("nous_decision:acme", ["recruiter@acme.io"])],
+    const { settled } = await approvalStates("user:o", [booking("nous_decision:0f222670", ["pat.recruiter@sonk.example"]), booking("nous_decision:acme", ["recruiter@acme.io"])],
       Date.parse("2026-11-01T00:00:00.000Z"), stores);
     expect(settled).toEqual({ "nous_decision:0f222670": { state: "DONE",
-      proof: "space_mailbox_1@gmail.com message 1a1a133553bfbc1d: Invitation from an unknown sender: Interview with Sonk | Luke Baker" } });
+      proof: "space_mailbox_1@gmail.com message 1a1a133553bfbc1d: Invitation from an unknown sender: Interview with Sonk | Pat Recruiter" } });
     // A mail from the recipient that confirms nothing leaves the booking to the send checks.
     expect(threadSend).toHaveBeenCalledTimes(1);
   });

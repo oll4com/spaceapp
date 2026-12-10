@@ -1,6 +1,6 @@
 // Nous › Contacts (plan clipboard:D-VJNPQKyV41): companies from the mail we sent and the registry, their addresses («Αυτόματα» apart),
 // and the mail exchanged with one address newest first, read through a metadata-only Gmail reader. The Anthropic seed of the operator's
-// brief (20261203-nous-contacts-tab.md) is the acceptance case: johnr@anthropic.com shows its three mails of 2-3/12 in order.
+// brief (20261203-nous-contacts-tab.md) is the acceptance case: pat@anthropic.com shows its three mails of 2-3/12 in order.
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryMailCopilotRepository, InMemoryNousContactsRepository, nousContactCursor } from "@space/db";
@@ -69,9 +69,9 @@ function mailbox(account: string, mails: Mail[], aliases: string[] = []) {
 
 const anthropicMails: Mail[] = [
   { id: "m1", thread: "1a235f0a0e57ecf5", from: `Crew <${crew}>`, to: "startups@anthropic.com", subject: "OpenRouter credits for Claude for Startups", at: "2026-12-02T10:00:00Z", labels: ["SENT"] },
-  { id: "m2", thread: "1a235f0a0e57ecf5", from: "John Robison <johnr@anthropic.com>", to: `Crew <${crew}>`, cc: "startups@anthropic.com", subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-02T19:36:00Z", labels: ["INBOX"] },
-  { id: "m3", thread: "1a235f0a0e57ecf5", from: `Crew <${crew}>`, to: "John Robison <johnr@anthropic.com>", cc: "startups@anthropic.com", subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-03T04:55:00Z", labels: ["SENT"] },
-  { id: "m4", thread: "1a23a7170f2538d4", from: `Crew <${crew}>`, to: "johnr@anthropic.com", subject: "Update: SpaceApp on Claude", at: "2026-12-03T05:47:00Z", labels: ["SENT"] },
+  { id: "m2", thread: "1a235f0a0e57ecf5", from: "Pat Example <pat@anthropic.com>", to: `Crew <${crew}>`, cc: "startups@anthropic.com", subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-02T19:36:00Z", labels: ["INBOX"] },
+  { id: "m3", thread: "1a235f0a0e57ecf5", from: `Crew <${crew}>`, to: "Pat Example <pat@anthropic.com>", cc: "startups@anthropic.com", subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-03T04:55:00Z", labels: ["SENT"] },
+  { id: "m4", thread: "1a23a7170f2538d4", from: `Crew <${crew}>`, to: "pat@anthropic.com", subject: "Update: SpaceApp on Claude", at: "2026-12-03T05:47:00Z", labels: ["SENT"] },
   { id: "m5", thread: "1a19a6aadce6f0e6", from: "Fin <support@mail.anthropic.com>", to: crew, subject: "Your support request", at: "2026-11-02T09:00:00Z", labels: ["INBOX"] },
   { id: "m6", thread: "t-signin", from: "Anthropic <no-reply-abc123@mail.anthropic.com>", to: crew, subject: "Your sign-in link", at: "2026-11-20T09:00:00Z", labels: ["INBOX"] },
   { id: "m7", thread: "1a1e735bff1992a1", from: "Claude Startups <claudestartups@mail.anthropic.com>", to: crew, subject: "Welcome to Claude for Startups", at: "2026-11-16T09:00:00Z", labels: ["INBOX"] },
@@ -84,7 +84,7 @@ const anthropicMails: Mail[] = [
 ];
 const labMails: Mail[] = [
   // The same reply seen from a second account (Cc): one message, counted once.
-  { id: "lab-m2", thread: "lab-t1", from: "John Robison <johnr@anthropic.com>", to: crew, cc: lab, subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-02T19:36:00Z", labels: ["INBOX"] }
+  { id: "lab-m2", thread: "lab-t1", from: "Pat Example <pat@anthropic.com>", to: crew, cc: lab, subject: "Re: OpenRouter credits for Claude for Startups", at: "2026-12-02T19:36:00Z", labels: ["INBOX"] }
 ];
 // lab-m2 carries m2's RFC Message-ID, as Gmail shows one message in both mailboxes.
 const program = (id: string, parent: string, url: string | null, contacts: string[] = [], page: NousProgram["page"] = "startup") =>
@@ -128,12 +128,12 @@ describe("Nous contacts helpers", () => {
     for (const address of ["no-reply-abc123@mail.anthropic.com", "noreply@x.com", "do-not-reply@x.com", "mailer-daemon@x.com", "notifications@github.com", "bounce+123@x.com"]) {
       expect(nousContactAutomatic(address), address).toBe(true);
     }
-    for (const address of ["johnr@anthropic.com", "support@mail.anthropic.com", "invoice+statements@mail.anthropic.com", "noreen@x.com"]) expect(nousContactAutomatic(address), address).toBe(false);
+    for (const address of ["pat@anthropic.com", "support@mail.anthropic.com", "invoice+statements@mail.anthropic.com", "noreen@x.com"]) expect(nousContactAutomatic(address), address).toBe(false);
   });
 });
 
 describe("Nous contacts sync and views", () => {
-  it("builds Anthropic from the registry and the mail, with johnr's three mails of 2-3/12 newest first", async () => {
+  it("builds Anthropic from the registry and the mail, with pat's three mails of 2-3/12 newest first", async () => {
     const { contacts, errors } = setup();
     // Before the first round the readable accounts show as being read, not as no account.
     expect((await contacts.syncStatus(owner)).accounts).toEqual([crew, lab].map((account) => ({ account, lastSyncedAt: null, error: null, catchingUp: true })));
@@ -155,14 +155,14 @@ describe("Nous contacts sync and views", () => {
     expect(anthropic.domains).toEqual(["anthropic.com", "claude.com"]);
     const { addresses } = await contacts.company(owner, anthropic.id);
     // People by their newest mail, then the automatic ones («Αυτόματα»).
-    expect(addresses.map((entry) => entry.address)).toEqual(["johnr@anthropic.com", "startups@anthropic.com", "partners@claude.com",
+    expect(addresses.map((entry) => entry.address)).toEqual(["pat@anthropic.com", "startups@anthropic.com", "partners@claude.com",
       "claudestartups@mail.anthropic.com", "support@mail.anthropic.com", "no-reply-abc123@mail.anthropic.com"]);
-    const johnr = addresses.find((entry) => entry.address === "johnr@anthropic.com")!;
-    expect(johnr).toMatchObject({ name: "John Robison", messagesIn: 1, messagesOut: 2, automatic: false, firstAt: "2026-12-02T19:36:00.000Z", lastAt: "2026-12-03T05:47:00.000Z" });
+    const pat = addresses.find((entry) => entry.address === "pat@anthropic.com")!;
+    expect(pat).toMatchObject({ name: "Pat Example", messagesIn: 1, messagesOut: 2, automatic: false, firstAt: "2026-12-02T19:36:00.000Z", lastAt: "2026-12-03T05:47:00.000Z" });
     expect(addresses.find((entry) => entry.address === "no-reply-abc123@mail.anthropic.com")).toMatchObject({ automatic: true });
     expect(anthropic.automatic).toBe(1);
 
-    const page = await contacts.messages(owner, "johnr@anthropic.com");
+    const page = await contacts.messages(owner, "pat@anthropic.com");
     expect(page.messages.map((message) => [message.sentAt, message.direction, message.threadId])).toEqual([
       ["2026-12-03T05:47:00.000Z", "OUT", "1a23a7170f2538d4"],
       ["2026-12-03T04:55:00.000Z", "OUT", "1a235f0a0e57ecf5"],
@@ -180,11 +180,11 @@ describe("Nous contacts sync and views", () => {
     expect(boxes[crew].calls.filter((call) => call === "listThreads SENT").length).toBe(3);
 
     boxes[crew].calls.length = 0;
-    boxes[crew].receive({ id: "m20", thread: "1a23a7170f2538d4", from: "John Robison <johnr@anthropic.com>", to: crew, subject: "Re: Update: SpaceApp on Claude", at: "2026-12-03T09:00:00Z", labels: ["INBOX"] });
+    boxes[crew].receive({ id: "m20", thread: "1a23a7170f2538d4", from: "Pat Example <pat@anthropic.com>", to: crew, subject: "Re: Update: SpaceApp on Claude", at: "2026-12-03T09:00:00Z", labels: ["INBOX"] });
     await contacts.sync(owner);
     expect(boxes[crew].calls.filter((call) => call.startsWith("listThreads"))).toEqual([]);
     expect(boxes[crew].calls).toContain("message m20");
-    expect((await contacts.messages(owner, "johnr@anthropic.com")).messages[0]).toMatchObject({ messageId: "m20", direction: "IN", sentAt: "2026-12-03T09:00:00.000Z" });
+    expect((await contacts.messages(owner, "pat@anthropic.com")).messages[0]).toMatchObject({ messageId: "m20", direction: "IN", sentAt: "2026-12-03T09:00:00.000Z" });
 
     // An expired history id lists the gap after the last sync instead of failing.
     boxes[crew].expire();
@@ -221,7 +221,7 @@ describe("Nous contacts sync and views", () => {
       // SENT has three pages: the resumed listing reads only pages two and three.
       expect(boxes[crew].calls.filter((call) => call === "listThreads SENT")).toHaveLength(2);
       expect((await repository.backfills(owner, crew)).find((row) => row.target === "sent")).toMatchObject({ done: true });
-      expect((await contacts.messages(owner, "johnr@anthropic.com")).messages).toHaveLength(3);
+      expect((await contacts.messages(owner, "pat@anthropic.com")).messages).toHaveLength(3);
       expect(errors).toEqual([]);
     } finally {
       vi.useRealTimers();
@@ -264,14 +264,14 @@ describe("Nous contacts sync and views", () => {
     await contacts.sync(owner);
     readable.splice(readable.indexOf(crew), 1);
     const { addresses } = await contacts.company(owner, "registry:anthropic");
-    expect(addresses.find((entry) => entry.address === "johnr@anthropic.com")).toMatchObject({ messagesIn: 1, messagesOut: 0 });
+    expect(addresses.find((entry) => entry.address === "pat@anthropic.com")).toMatchObject({ messagesIn: 1, messagesOut: 0 });
     expect(addresses.find((entry) => entry.address === "partners@claude.com")).toBeUndefined();
-    expect((await contacts.messages(owner, "johnr@anthropic.com")).messages.map((message) => [message.account, message.messageId])).toEqual([[lab, "lab-m2"]]);
+    expect((await contacts.messages(owner, "pat@anthropic.com")).messages.map((message) => [message.account, message.messageId])).toEqual([[lab, "lab-m2"]]);
     expect((await contacts.syncStatus(owner)).accounts.map((row) => row.account)).toEqual([lab]);
     const tool = contactToolHandlers({ contacts }).space_contacts;
-    expect((await tool({ address: "johnr@anthropic.com" }, { owner } as Parameters<typeof tool>[1])).result).not.toContain("1a23a7170f2538d4");
+    expect((await tool({ address: "pat@anthropic.com" }, { owner } as Parameters<typeof tool>[1])).result).not.toContain("1a23a7170f2538d4");
     readable.length = 0;
-    expect((await contacts.messages(owner, "johnr@anthropic.com")).messages).toEqual([]);
+    expect((await contacts.messages(owner, "pat@anthropic.com")).messages).toEqual([]);
     expect((await contacts.list(owner, { q: "anthropic" })).companies[0]).toMatchObject({ messagesIn: 0, messagesOut: 0 });
   });
 
@@ -297,20 +297,20 @@ describe("Nous contacts sync and views", () => {
     const repository = new InMemoryNousContactsRepository();
     const account = `${"a".repeat(60)}@${"b".repeat(60)}.example.com`;
     const at = "2026-12-03T05:47:00.000Z";
-    const rows = Array.from({ length: 5 }, (_, index) => ({ account: index % 2 ? account : crew, messageId: `m${index}`, threadId: `t${index}`, address: "johnr@anthropic.com",
-      direction: "IN" as const, subject: "Same time", from: "johnr@anthropic.com", rfcMessageId: null, sentAt: at }));
+    const rows = Array.from({ length: 5 }, (_, index) => ({ account: index % 2 ? account : crew, messageId: `m${index}`, threadId: `t${index}`, address: "pat@anthropic.com",
+      direction: "IN" as const, subject: "Same time", from: "pat@anthropic.com", rfcMessageId: null, sentAt: at }));
     await repository.addMessages(owner, rows);
     const seen: string[] = [];
     let before: string | undefined;
     for (let page = 0; page < 10; page += 1) {
-      const chunk = await repository.messages(owner, "johnr@anthropic.com", [crew, account], before, 2);
+      const chunk = await repository.messages(owner, "pat@anthropic.com", [crew, account], before, 2);
       seen.push(...chunk.map((row) => row.messageId));
       if (chunk.length < 2) break;
       before = nousContactCursor(chunk.at(-1)!);
-      expect(nousContactMessagesQuerySchema.safeParse({ address: "johnr@anthropic.com", before }).success).toBe(true);
+      expect(nousContactMessagesQuerySchema.safeParse({ address: "pat@anthropic.com", before }).success).toBe(true);
     }
     expect(seen.sort()).toEqual(["m0", "m1", "m2", "m3", "m4"]);
-    expect(await repository.messages(owner, "johnr@anthropic.com", [crew, account], "not a cursor")).toHaveLength(5);
+    expect(await repository.messages(owner, "pat@anthropic.com", [crew, account], "not a cursor")).toHaveLength(5);
   });
 
   it("answers Nous: companies, one company's addresses and one address's mail", async () => {
@@ -321,11 +321,11 @@ describe("Nous contacts sync and views", () => {
     const ctx = { owner } as Parameters<typeof tool>[1];
     expect((await tool({}, ctx)).result).toContain("Anthropic [registry:anthropic]");
     const company = await tool({ company: "Anthropic" }, ctx);
-    expect(company.result).toContain("John Robison <johnr@anthropic.com>");
+    expect(company.result).toContain("Pat Example <pat@anthropic.com>");
     expect(company.result).toMatch(/Automatic \(«Αυτόματα»\):\n- Anthropic <no-reply-abc123@mail\.anthropic\.com>/);
-    expect((await tool({ company: "registry:anthropic" }, ctx)).result).toContain("John Robison <johnr@anthropic.com>");
+    expect((await tool({ company: "registry:anthropic" }, ctx)).result).toContain("Pat Example <pat@anthropic.com>");
     expect(await tool({ company: "registry:nowhere" }, ctx)).toMatchObject({ ok: true, display: "No such company" });
-    const mail = await tool({ address: "JohnR@anthropic.com" }, ctx);
+    const mail = await tool({ address: "Pat@anthropic.com" }, ctx);
     expect(mail.ok).toBe(true);
     expect(mail.result.split("\n").slice(1).map((line) => line.slice(2, 19))).toEqual(["2026-12-03 05:47Z", "2026-12-03 04:55Z", "2026-12-02 19:36Z"]);
     expect(mail.result).toContain("thread 1a23a7170f2538d4");
@@ -342,9 +342,9 @@ describe("Nous contacts sync and views", () => {
     try {
       const listing = (await app.inject("/api/nous/contacts?q=anthropic")).json();
       expect(listing.companies[0]).toMatchObject({ id: "registry:anthropic", name: "Anthropic" });
-      expect((await app.inject("/api/nous/contacts/companies/registry:anthropic")).json().addresses.map((row: { address: string }) => row.address)).toContain("johnr@anthropic.com");
+      expect((await app.inject("/api/nous/contacts/companies/registry:anthropic")).json().addresses.map((row: { address: string }) => row.address)).toContain("pat@anthropic.com");
       expect((await app.inject("/api/nous/contacts/companies/missing")).statusCode).toBe(404);
-      const mail = (await app.inject("/api/nous/contacts/messages?address=johnr%40anthropic.com")).json();
+      const mail = (await app.inject("/api/nous/contacts/messages?address=pat%40anthropic.com")).json();
       expect(mail.messages.map((row: { threadId: string }) => row.threadId)).toEqual(["1a23a7170f2538d4", "1a235f0a0e57ecf5", "1a235f0a0e57ecf5"]);
       person = false;
       expect((await app.inject({ method: "PATCH", url: "/api/nous/contacts/companies/registry:anthropic", payload: { pinned: true } })).statusCode).toBe(403);

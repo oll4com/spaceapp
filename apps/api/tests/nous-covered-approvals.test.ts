@@ -115,7 +115,7 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
 
   it("never holds an example.invalid customer reply for Nous: it is the operator's Needs you card (operator 3/12, mailrev:exampleRev30)", async () => {
     const f = fixture();
-    const card = await f.review({ source: "MAIL_COPILOT", title: "Review a reply to order #160372", dedupeKey: "mail-copilot:review:mailrev:exampleRev30",
+    const card = await f.review({ source: "MAIL_COPILOT", title: "Review a reply to order #160003", dedupeKey: "mail-copilot:review:mailrev:exampleRev30",
       link: { target: "review:mailrev:exampleRev30" }, payload: { reviewId: "mailrev:exampleRev30", operatorReads: "example.invalid" } });
     expect(isNousApproval(card)).toBe(false);
     await f.sweep();

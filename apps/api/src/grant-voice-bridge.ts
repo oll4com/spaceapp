@@ -50,7 +50,7 @@ function openSpeech(plan: GrantVoicePlan, connect: GrantConnect, on: Events): Sp
   const { engine } = plan.stt;
   if (engine === "assemblyai") {
     const query = new URLSearchParams({ sample_rate: "16000", encoding: "pcm_s16le", format_turns: "true",
-      speech_model: language === "en" ? "universal-streaming-english" : "universal-streaming-multilingual" });
+      speech_model: "assemblyai-stt-3-7-realtime" });
     const socket = connect(`${ASSEMBLYAI_STREAM_URL}?${query}`, { Authorization: plan.keys.assemblyai ?? "" });
     socket.on("message", (data: RawData) => {
       const message = parse(data);
@@ -93,7 +93,7 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
   const language = baseLanguage(plan.language);
   const { engine } = plan.tts;
   if (engine === "livekit") {
-    const model = plan.tts.model ?? "cartesia/sonic-3";
+    const model = plan.tts.model ?? "cartesia/sonic-3.6";
     const socket = deps.connect(`${LIVEKIT_INFERENCE_WS}/tts?model=${encodeURIComponent(model)}`, { Authorization: `Bearer ${liveKitInferenceToken(plan.keys.livekit!)}` });
     const config = { model, voice, ...(language ? { language } : {}) };
     socket.on("open", () => {
@@ -114,9 +114,9 @@ function speak(plan: GrantVoicePlan, text: string, voice: string, deps: { connec
   const controller = new AbortController();
   const request = engine === "murf"
     ? { url: MURF_STREAM_URL, headers: <Record<string, string>>{ "api-key": plan.keys.murf ?? "" },
-      body: { text, voiceId: voice, model: "FALCON", format: "PCM", sampleRate: 24000, channelType: "MONO" } }
+      body: { text, voiceId: voice, model: "falcon-2.1", format: "PCM", sampleRate: 24000, channelType: "MONO" } }
     : { url: CARTESIA_TTS_URL, headers: <Record<string, string>>{ "X-API-Key": plan.keys.cartesia ?? "", "Cartesia-Version": CARTESIA_VERSION },
-      body: { model_id: plan.tts.model ?? "sonic-3", transcript: text, voice: { mode: "id", id: voice }, ...(language ? { language } : {}),
+      body: { model_id: plan.tts.model ?? "sonic-3.6", transcript: text, voice: { mode: "id", id: voice }, ...(language ? { language } : {}),
         output_format: { container: "raw", encoding: "pcm_s16le", sample_rate: 24000 } } };
   void (async () => {
     const response = await deps.fetch(request.url, { method: "POST", signal: controller.signal,
@@ -168,7 +168,7 @@ export function bridgeGrantVoice(client: WebSocket, options: {
   const say = (text: string, voice: string) => {
     endReply();
     replies += 1;
-    if (plan.tts.engine === "livekit") options.meter?.({ kind: "tts", model: plan.tts.model ?? "cartesia/sonic-3", characters: text.length });
+    if (plan.tts.engine === "livekit") options.meter?.({ kind: "tts", model: plan.tts.model ?? "cartesia/sonic-3.6", characters: text.length });
     let finished = false;
     const cancel = speak(plan, text, voice, deps, (pcm) => { if (!finished && cancelReply === cancel) toClient(pcm); }, (reason) => {
       if (finished || cancelReply !== cancel) return;

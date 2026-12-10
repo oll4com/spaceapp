@@ -13,6 +13,7 @@ import type { createPaneCliModel } from "./pane-cli-model.js";
 import type { createRoomCliControl } from "./room-cli-control.js";
 import { notePanePrompted, notePaneReached } from "./room-agent-monitor.js";
 import type { SpaceAgentAdapter } from "./space-agent.js";
+import type { FanoutPromptDeps } from "./pane-fanout-prompt.js";
 
 type SpaceControlPaneActionDeps = {
   store: SpaceStore;
@@ -22,6 +23,7 @@ type SpaceControlPaneActionDeps = {
   dashboardAgentsCache: { delete(roomId: string): unknown };
   nousRef: { readonly current: Pick<NousWiring, "service" | "holdPanePrompt"> | null };
   roomOwner: (roomId: string) => Promise<string | null>;
+  startPane: (pane: Pane, traceId: string) => Promise<unknown>;
 } & Pick<ReturnType<typeof createRoomCliControl>, "inspectRoomCli" | "roomCliSession" | "roomCliObservationCache">
   & Pick<ReturnType<typeof createPaneCliModel>, "readPaneCliModelSettings">
   & Pick<ReturnType<typeof createOpenCodeServerControlResolver>, "resolveOpenCodeServerControl">;
@@ -183,5 +185,8 @@ export function createSpaceControlPaneActions(deps: SpaceControlPaneActionDeps) 
       dashboardAgentsCache.delete(pane.roomId);
     }
   };
-  return { controlQuota, controlSend };
+  /** A prompt typed once a pane's CLI is at its prompt: the fan-out and the Getting Started question (pane-fanout-prompt.ts). */
+  const fanoutPrompt: FanoutPromptDeps = { hasSession: async (pane) => !!(await store.getActivePaneCliSession(pane.id)), start: deps.startPane,
+    inspect: (pane) => inspectRoomCli(pane, { fresh: true }), send: (pane, text, traceId) => controlSend(pane, text, traceId) };
+  return { controlQuota, controlSend, fanoutPrompt };
 }

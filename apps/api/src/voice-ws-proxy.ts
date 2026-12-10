@@ -17,6 +17,8 @@ export interface VoiceProxyTicket {
   origin: string;
   wsUrl: string;
   provider: string;
+  /** The model the relay itself uses (Fish picks its models in headers). */
+  model?: string;
   subprotocols?: string[];
   token?: string;
 }

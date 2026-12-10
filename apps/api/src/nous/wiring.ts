@@ -35,7 +35,7 @@ import { createGoalHistory } from "./goal-history.js";
 import { allNotifications, baseRateRecommendation, cardMemoryEntries, createNousPaneNotices, principleAgainst, principlePick, reportNoticeKey } from "./pane-notices.js";
 import { closePlanWaitOnAnswer, createPlanNeedsYou, operatorWait, planOpen, titleOf as planTitleOf, unblockPlanWait } from "./plan-needs-you.js";
 import { CHALLENGE_ATTEMPT_ACTION, focusNeedHold, type ChallengeAttempt } from "./focus-need.js";
-import { copilotPaneKept, copilotPanesWithWork } from "./copilot-queue.js";
+import { briefSources, copilotPaneKept, copilotPanesWithWork, copilotRunWorks } from "./copilot-queue.js";
 import { COPILOT_SOURCE_OF, heldCardLine, heldQuestionItem, heldQuestionRecall, sweepCopilotQuestions } from "./copilot-questions.js";
 import { createWaitLineGate } from "./wait-lines.js";
 import { predictionAccuracy } from "./predictions.js";
@@ -74,7 +74,7 @@ import { createMemoryEmbeddings } from "../memory-embedding-smoke.js";
 import type { SpaceApiConfig } from "../config.js";
 import { createNousAppParityWatch } from "./app-parity.js";
 import { createNousResetCredits } from "./reset-credits.js";
-import { briefsWaitingText, createCopilotBriefWatch, type BriefWatchSource, type WaitingBrief } from "../copilot-brief-watch.js";
+import { briefsWaitingText, createCopilotBriefWatch } from "../copilot-brief-watch.js";
 import { isBrowserPane, isCliPane } from "../pane-guards.js";
 import { signinCardRefusal } from "../site-signin-account.js";
 import { registerNousRoutes } from "./routes.js";
@@ -264,30 +264,6 @@ function assertPerson(options: NousWiringOptions, request: FastifyRequest): void
 
 /** Builds Nous, registers its routes and returns the hooks the monitor, the notifications and the auto-answer call. */
 /** Every brief-taking copilot's waiting briefs (Design and Video: their requests) and what holds its kickoff, for the brief watch (31/10). */
-function briefSources(copilots: NousWiringOptions["copilots"]): Partial<Record<Pane["mode"], BriefWatchSource>> {
-  const { appStudio, security, monitoring, marketing, freelance, design, video } = copilots;
-  const briefs = (events: Array<{ id: string; type: string; status: string | null; createdAt: string; updatedAt?: string }>): WaitingBrief[] =>
-    events.filter((event) => event.type === "BRIEF").map(({ id, status, createdAt, updatedAt }) => ({ id, status, createdAt, updatedAt }));
-  const held = (paused: boolean, run: string) => paused ? "the pane is paused" : run === "PAUSED" || run === "STOPPED" ? `its run is ${run.toLowerCase()}` : null;
-  const requests = (list: Array<{ id: string; status: string; createdAt: string; updatedAt: string }>): WaitingBrief[] => list.map(({ id, status, createdAt, updatedAt }) => ({ id, status, createdAt, updatedAt }));
-  const open = ["QUEUED", "TAKEN", "IN_PROGRESS"] as const;
-  return {
-    ...(appStudio ? { APP_STUDIO: { briefs: async (owner, pane) => briefs(await appStudio.briefs(owner, pane)),
-      held: async (owner, pane) => held(appStudio.settingsOf(pane).paused, await appStudio.runStatus(owner, pane)) } } : {}),
-    ...(security ? { SECURITY_COPILOT: { briefs: async (owner, pane) => briefs(await security.briefs(owner, pane)),
-      held: async (owner, pane) => held(security.settingsOf(pane).paused, await security.runStatus(owner, pane)) } } : {}),
-    ...(monitoring ? { MONITORING_COPILOT: { briefs: async (owner, pane) => briefs(await monitoring.briefs(owner, pane)),
-      held: async (owner, pane) => held(monitoring.settingsOf(pane).paused, await monitoring.runStatus(owner, pane)) } } : {}),
-    ...(marketing ? { MARKETING_COPILOT: { briefs: async (owner, pane) => briefs(await marketing.listEvents(owner, { paneId: pane.id, types: ["BRIEF"] })),
-      held: async (owner, pane) => held(marketing.settingsOf(pane).paused, (await marketing.runView(owner, pane)).status) } } : {}),
-    ...(freelance ? { FREELANCE_COPILOT: { briefs: async (owner, pane) => briefs(await freelance.listEvents(owner, { paneId: pane.id, types: ["BRIEF"] })),
-      held: async (owner, pane) => held(freelance.settingsOf(pane).paused, (await freelance.runView(owner, pane)).status) } } : {}),
-    ...(design ? { DESIGN: { briefs: async (owner, pane) => requests(await design.listRequests(owner, { designPaneId: pane.id, status: [...open] })),
-      held: async (_owner, pane) => design.settingsOf(pane).paused ? "the pane is paused" : null } } : {}),
-    ...(video ? { VIDEO: { briefs: async (owner, pane) => requests(await video.listRequests(owner, { videoPaneId: pane.id, status: [...open] })),
-      held: async (_owner, pane) => video.settingsOf(pane).paused ? "the pane is paused" : null } } : {})
-  };
-}
 
 export function registerNous(app: FastifyInstance, options: NousWiringOptions): NousWiring {
   const { store } = options;
@@ -520,7 +496,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const tokens = (owner: string) => tokenMonitor.read(owner);
   // Pace cap emergency: Nous opens Space Gateway's pace cap for some panes or all background work; only the instance that sends the gateway its list (stable) tells it, dev keeps the note to itself.
   const paceCapEmergency = createPaceCapEmergency({ notes: repository, push: () => options.priorityPanesJob ? pushPriorityPanes() : Promise.resolve() });
-  const { providerCatalog, spaceRouter, readGatewayStatus } = createNousProviderRouting(options);
+  const { providerCatalog, spaceRouter, readGatewayStatus } = createNousProviderRouting(options, () => [...settingsCache.values()].map((entry) => entry.value.bedrockDailyTokens));
   // The fallback (Settings, "none" by default) never names the turn's own model.
   const pickModel: ModelPicker = async (owner, reason, escalate) => {
     const saved = await settings(owner);
@@ -1089,7 +1065,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       const closed = plan.isCompleted || plan.executionStatus === "COMPLETED" || plan.progressPercentage >= 100;
       // A new open step keeps a plan whose steps were all completed from closing again.
       await Promise.resolve().then(() => store.updateClipboardItemProgress(owner, plan.id, closed ? { waitsOn, executionStatus: "IN_PROGRESS", progressPercentage: 99,
-        ...(plan.steps.length ? { stepUpdate: { stepIdOrOrder: plan.steps.length + 1, status: "PENDING" as const, notes: `Waits on the operator: ${what}` } } : {}) } : { waitsOn }))
+        ...(plan.steps.length ? { steps: [...plan.steps, planStepSchema.parse({ title: "Waits on the operator", order: Math.max(...plan.steps.map((step) => step.order)) + 1, notes: `Waits on the operator: ${what}` })] } : {}) } : { waitsOn }))
         // A managed plan's progress belongs to its execution: it still gets the wait.
         .catch(() => store.updateClipboardItemProgress(owner, plan.id, { waitsOn }));
       // A wait set again after the operator answered it is asked again.
@@ -1496,6 +1472,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     pendingWorktreePaths: (panes) => panePendingWorktreePaths(panes),
     paneSince: async (roomId: string, paneId: string) => (await options.readActivity(roomId)).details[paneId]?.since ?? null,
     briefsWaiting: (paneId: string) => { const waiting = briefWatch.waiting(paneId); return waiting ? briefsWaitingText(waiting) : null; },
+    copilotRunOn: (owner: string, pane: Pane) => copilotRunWorks(briefSources(options.copilots)[pane.mode], owner, pane),
     stuckPane: (paneId: string) => stuckPanes.get(paneId)?.line ?? null,
     cliSessionPane: async (sessionId: string) => (await Promise.resolve(store.getPaneCliSession(sessionId)))?.paneId ?? null,
     paneMovedFrom: async (roomId: string, name: string) => {
@@ -2746,7 +2723,7 @@ import { createRequestFollowUp, type RequestFollowUp } from "./request-follow-up
 import { loadPreviewRequests, previewHold } from "./preview-first.js";
 import { registerInboxRoutes } from "../inbox/routes.js";
 import { createAskLive } from "../inbox/ask-live.js";
-import { CLI_PANE_TYPES, SPACE_INSTALL_ROOT, nousAutonomyRank, notificationListQuerySchema } from "@space/contracts";
+import { CLI_PANE_TYPES, SPACE_INSTALL_ROOT, nousAutonomyRank, notificationListQuerySchema, planStepSchema } from "@space/contracts";
 import { readSiteVisits } from "../site-visits.js";
 import { INSTALL_PINGS_PATH, summarizeInstallPings } from "../install-telemetry-routes.js";
 import { handoffActive } from "../notifications/browser-handoff.js";

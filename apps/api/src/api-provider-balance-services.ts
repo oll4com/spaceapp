@@ -774,14 +774,14 @@ async function queryGoogleGemini(
     }
 
     const selectedModels = [
-      "gemini-3.8-live",
+      "gemini-4-live",
       "gemini-3.8-flash",
       "gemini-3.6-flash",
       "gemini-2.5-pro"
     ];
 
     let balanceStr = "Pay-as-you-go";
-    let usageStr = "Gemini 3.8 Live · Aoede";
+    let usageStr = "Gemini 4 Live · Aoede";
     let limitStr = "Standard Tier";
     let currency: string | null = "USD";
     let detailStr = `Gemini 3.8 Live (Aoede) · Realtime WebSocket & Generative API (${modelCount} models · Pay-as-you-go)`;
@@ -896,10 +896,10 @@ async function queryOpenAiKey(apiKey: string): Promise<ApiProviderAccount> {
         status: "CONNECTED",
         balance: "Configured",
         currency: null,
-        usage: "gpt-4o-realtime-preview",
+        usage: "gpt-realtime-2.1",
         limit: "Pay-as-you-go",
         detail: `Voice & Realtime API key configured (${count} models verified)`,
-        models: ["gpt-4o", "gpt-4o-realtime-preview", "gpt-4o-mini"],
+        models: ["gpt-4o", "gpt-realtime-2.1", "gpt-4o-mini"],
         sampledAt
       };
     }
@@ -1080,13 +1080,21 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
     const spent = !serving && of.includes("QUOTA_EXCEEDED");
     const row = ledger?.rows.find((entry) => entry.provider === provider);
     const usd = row?.granted?.unit === "usd" && row.granted.amount !== null;
-    const meter = row ? { balance: usd && row.left !== null ? `$${row.left.toFixed(2)}` : null, currency: usd ? "USD" : null,
+    const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const meter = row ? { balance: usd && row.left !== null ? `$${row.left.toFixed(2)}${row.spent.estimated ? " (estimate)" : ""}` : null, currency: usd ? "USD" : null,
       usage: row.spent.tokens ? `${row.spent.tokens} tokens` : null,
       limit: row.granted?.amount != null ? (usd ? `$${row.granted.amount.toFixed(2)}` : `${row.granted.amount} tokens`) : null,
-      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models.slice(0, 30) } : {}) } : { balance: null, currency: null };
+      remainingPercent: row.leftPercent, ...(row.models.length ? { models: row.models.slice(0, 30) } : {}),
+      // The real billing balance of the whole shared credit is the card (nous_msg:d6183c9a, e5dcac0f); the pool's own $200 stop stays in the detail.
+      ...(row.sharedCredit ? { sharedBalance: row.sharedCredit, currency: row.sharedCredit.currency, balance: money(row.sharedCredit.left),
+        usage: money(Math.max(0, row.sharedCredit.granted - row.sharedCredit.left)), limit: money(row.sharedCredit.granted),
+        remainingPercent: Math.max(0, Math.min(100, Math.round((row.sharedCredit.left / row.sharedCredit.granted) * 1000) / 10)) } : {}) } : { balance: null, currency: null };
     // The provider's own words beside ours (7/12: Inception said "Free tier limit reached" while the 100M grant ledger showed 89M left).
     const said = reasons.get(provider) ? ` (provider said: ${reasons.get(provider)})` : "";
-    const state = serving ? "" : spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`;
+    // AMD Token Lab's 403 access_expired (6/12): the key is fine, the access period ended (key-pools.ts keeps it QUOTA_EXCEEDED).
+    const ended = spent && /access_expired|access period has ended/i.test(reasons.get(provider) ?? "")
+      ? ` · Access period ended${row?.validUntil ? ` (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))})` : ""}, waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
+    const state = serving ? "" : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
       status: serving ? (row?.left === 0 ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
       detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500), sampledAt };

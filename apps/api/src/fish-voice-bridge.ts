@@ -1,16 +1,19 @@
 import { WebSocket as WsClient, type RawData, type WebSocket } from "ws";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, fishModelParts } from "@space/contracts";
 
 /**
- * Fish Audio Live provider (operator request 2026-10-22): Fish's realtime speech to text and Drama 3 text to speech
+ * Fish Audio Live provider (operator request 2026-10-22): Fish's realtime speech to text and text to speech
  * take the API key in an Authorization header and speak MessagePack, so the browser talks to this bridge instead:
- * binary frames are microphone PCM (16 kHz) in and Drama 3 PCM (24 kHz) out, text frames are small JSON events.
+ * binary frames are microphone PCM (16 kHz) in and Fish PCM (24 kHz) out, text frames are small JSON events.
  * The key never leaves the server; provider texts are never copied into logs or close reasons.
  */
 export const FISH_AUDIO_KEY_FILE = `${SPACE_INSTALL_ROOT}/secrets/space-fish-audio.key`;
 export const FISH_ASR_URL = "wss://api.fish.audio/v1/asr/realtime";
 export const FISH_TTS_URL = "wss://api.fish.audio/v1/tts/live";
 export const FISH_TTS_SAMPLE_RATE = 24000;
+// S3 Pro and transcribe-stream-2 since 2026-12-10 (Greek checked); set these env vars to drama-3 / transcribe-stream-1 to go back.
+export const fishTtsModel = () => process.env.SPACE_FISH_TTS_MODEL?.trim() || "s3-pro";
+export const fishAsrModel = () => process.env.SPACE_FISH_ASR_MODEL?.trim() || "transcribe-stream-2";
 const FISH_VOICE_ID = /^[0-9a-f]{32}$/;
 const MAX_CLIENT_FRAME = 64 * 1024;
 const MAX_BUFFERED = 1024 * 1024;
@@ -117,14 +120,17 @@ const failureCode = (error: unknown) => {
   return status ? `fish_${status}` : "fish_unreachable";
 };
 
-/** Bridges one browser socket to Fish speech to text (for the session) and Drama 3 (one connection per reply). */
+/** Bridges one browser socket to Fish speech to text (for the session) and text to speech (one connection per reply). */
 export function bridgeFishVoice(client: WebSocket, options: {
   apiKey: string;
+  /** A Fish registry model id; anything else gets the SPACE_FISH_* env models. */
+  model?: string;
   connect?: FishConnect;
   onClose?: (metadata: { reason: string; replies: number }) => void;
 }): () => void {
   const connect = options.connect ?? connectFish;
   const auth = { Authorization: `Bearer ${options.apiKey}` };
+  const models = fishModelParts(options.model) ?? { tts: fishTtsModel(), asr: fishAsrModel() };
   let stopped = false;
   let replies = 0;
   let tts: WebSocket | null = null;
@@ -149,7 +155,7 @@ export function bridgeFishVoice(client: WebSocket, options: {
   };
   const say = (text: string, voice: string) => {
     endTts();
-    const socket = connect(FISH_TTS_URL, { ...auth, model: "drama-3" });
+    const socket = connect(FISH_TTS_URL, { ...auth, model: models.tts });
     tts = socket;
     replies += 1;
     let finished = false;
@@ -176,7 +182,7 @@ export function bridgeFishVoice(client: WebSocket, options: {
     socket.on("close", () => done("error"));
   };
 
-  const asr = connect(FISH_ASR_URL, { ...auth, model: "transcribe-stream-1" });
+  const asr = connect(FISH_ASR_URL, { ...auth, model: models.asr });
   asr.on("open", () => {
     if (!stopped) asr.send(packMsg({ type: "config", audio: { format: "pcm_s16le", sample_rate: 16000, channels: 1 }, results: { diarize: false } }));
   });

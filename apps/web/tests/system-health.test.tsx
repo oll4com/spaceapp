@@ -179,7 +179,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "mesie",
-          label: "mesienikolas@gmail.com",
+          label: "codex-b@example.invalid",
           fiveHourRemainingPercent: 2,
           weeklyRemainingPercent: 34,
           fiveHourResetAt: "2026-09-13T12:53:00Z",
@@ -249,7 +249,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "mesie",
-          label: "mesienikolas@gmail.com",
+          label: "codex-b@example.invalid",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 84,
           fiveHourResetAt: reset11m,
@@ -279,7 +279,7 @@ describe("codex cooldown calculation", () => {
       minutesRemaining: 11,
       secondsRemaining: 660,
       formatted: "11m",
-      accountLabel: "mesienikolas@gmail.com",
+      accountLabel: "codex-b@example.invalid",
       resetAt: reset11m,
     });
 
@@ -605,7 +605,7 @@ describe("shared health UI", () => {
       data: [
         {
           id: "account:mesie",
-          label: "mesienikolas@gmail.com",
+          label: "codex-b@example.invalid",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 84,
           fiveHourResetAt: resetTime,
@@ -634,7 +634,7 @@ describe("shared health UI", () => {
     // Click it to open Resources dialog
     fireEvent.click(resetButton);
     expect(screen.getByRole("dialog", { name: "Resources" })).toBeTruthy();
-    expect(screen.getByText(/Next Codex account available: mesienikolas@gmail.com in 11m/)).toBeTruthy();
+    expect(screen.getByText(/Next Codex account available: codex-b@example.invalid in 11m/)).toBeTruthy();
 
     // Close Resources dialog
     fireEvent.click(screen.getByRole("button", { name: "Close Resources" }));
@@ -644,7 +644,7 @@ describe("shared health UI", () => {
       data: [
         {
           id: "account:mesie",
-          label: "mesienikolas@gmail.com",
+          label: "codex-b@example.invalid",
           fiveHourRemainingPercent: 100,
           weeklyRemainingPercent: 84,
           fiveHourResetAt: new Date(Date.now() + 5 * 3600_000).toISOString(),

@@ -95,7 +95,7 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("renders with OpenAI as default provider, gpt-live-1 model, and Talk to GPT-Live title", () => {
+  it("renders with OpenAI as default provider, gpt-live-1.1 model, and Talk to GPT-Live title", () => {
     const { container } = render(<LivePane pane={mockPane} />);
 
     expect(screen.getByText("Talk to GPT-Live")).toBeDefined();
@@ -106,7 +106,7 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
 
     const modelSelect = container.querySelector("#live-voice-model-select") as HTMLSelectElement;
     expect(modelSelect).not.toBeNull();
-    expect(modelSelect.value).toBe("gpt-live-1");
+    expect(modelSelect.value).toBe("gpt-live-1.1");
 
     const options = Array.from(providerSelect.options).map((o) => o.value);
     expect(options).toContain("openai");
@@ -153,14 +153,14 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     expect(screen.getByText("Talk to Gemini Live")).toBeDefined();
 
     const modelSelect = container.querySelector("#live-voice-model-select") as HTMLSelectElement;
-    expect(modelSelect.value).toBe("gemini-3.8-live");
+    expect(modelSelect.value).toBe("gemini-4-live");
 
     const modelOptions = Array.from(modelSelect.options).map((o) => o.value);
-    expect(modelOptions).toContain("gemini-3.8-live");
+    expect(modelOptions).toContain("gemini-4-live");
     expect(modelOptions).toContain("gemini-3.8-live-extended-thinking");
     expect(modelOptions).toContain("gemini-3.1-flash-live-preview");
     expect(modelOptions).toContain("gemini-2.5-flash-native-audio-latest");
-    expect(modelOptions).toContain("gemini-2.0-flash-exp");
+    expect(modelOptions).not.toContain("gemini-2.0-flash-exp");
 
     const voiceSelect = container.querySelector("#live-voice-select") as HTMLSelectElement;
     expect(voiceSelect.value).toBe("Aoede");
@@ -182,7 +182,7 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     expect(screen.getByText("Talk to Nova Sonic")).toBeDefined();
 
     const modelSelect = container.querySelector("#live-voice-model-select") as HTMLSelectElement;
-    expect(modelSelect.value).toBe("amazon.nova-2-sonic-v1:0");
+    expect(modelSelect.value).toBe("amazon.nova-2-5-sonic");
 
     const voiceSelect = container.querySelector("#live-voice-select") as HTMLSelectElement;
     expect(voiceSelect.value).toBe("en-US-Jenny");
@@ -219,10 +219,10 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
     expect(screen.getByText("Talk to GPT-Live (Vercel)")).toBeDefined();
 
     const modelSelect = container.querySelector("#live-voice-model-select") as HTMLSelectElement;
-    expect(modelSelect.value).toBe("openai/gpt-live-1");
+    expect(modelSelect.value).toBe("openai/gpt-live-1.1");
 
     const modelOptions = Array.from(modelSelect.options).map((o) => o.value);
-    expect(modelOptions).toContain("openai/gpt-live-1");
+    expect(modelOptions).toContain("openai/gpt-live-1.1");
     expect(modelOptions).toContain("openai/gpt-realtime-2.1");
 
     const voiceSelect = container.querySelector("#live-voice-select") as HTMLSelectElement;
@@ -261,7 +261,7 @@ describe("LivePane Provider Selection & Dynamic Config", () => {
 
     expect(capturedOptions).toBeDefined();
     expect(capturedOptions?.provider).toBe("google");
-    expect(capturedOptions?.model).toBe("gemini-3.8-live");
+    expect(capturedOptions?.model).toBe("gemini-4-live");
     expect(capturedOptions?.voice).toBe("Aoede");
   });
 });

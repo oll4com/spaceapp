@@ -35,8 +35,8 @@ export function buildVoiceTranscriptionSettings(config: SpaceApiConfig, senseVoi
   ) + (senseVoiceRunning === false ? " Local SenseVoice (offline) is not running." : "");
 
   const defaultModel = defaultProvider === "google"
-    ? "gemini-3.8-live"
-    : (config.voiceTranscriptionModel || "gpt-live-1");
+    ? "gemini-4-live"
+    : (config.voiceTranscriptionModel || "gpt-live-1.1");
   const defaultVoice = defaultProvider === "google"
     ? "Aoede"
     : config.voiceTranscriptionVoice;

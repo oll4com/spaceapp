@@ -269,6 +269,8 @@ export interface NousToolDeps {
   providerRooms?(owner: string): Promise<NousProviderRoom[]>;
   /** R21-appstudio-kick (c): "N briefs waiting since HH:MM UTC" while a brief-taking pane sits idle at its prompt (copilot-brief-watch.ts), else null. */
   briefsWaiting?(paneId: string): string | null;
+  /** A copilot pane's run is not paused or stopped and has a brief open (pane-later-holds.ts copilotRunWorks). */
+  copilotRunOn?(owner: string, pane: Pane): Promise<boolean>;
   /** R35-1 (stuck-panes.ts): the STUCK line of a CLI pane frozen on a spinner or never taking a queued text, else null. */
   stuckPane?(paneId: string): string | null;
   /** The pane a CLI session ran in (pane_cli_sessions), for refs that name a session (operator 28/10 14:57 BKK). */
@@ -330,7 +332,7 @@ export interface NousToolDeps {
   tokenUsage?(owner: string, period: TokenUsagePeriod): Promise<TokenUsageBreakdown>;
   /** Design requests with Nous as the requester (a Design pane opens in the room when none is open). */
   design?: Pick<DesignService, "createRequest" | "request">;
-  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "campaign" | "results" | "tracking" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume" | "removeSuppression">;
+  mailCampaigns?: Pick<MailCampaignsService, "campaigns" | "campaign" | "results" | "tracking" | "preview" | "labResults" | "lists" | "senders" | "templates" | "runLab" | "allowSeed" | "submit" | "createCampaign" | "updateCampaign" | "updateSender" | "setSenderWarmup" | "setSenderBulk" | "mailTexts" | "decide" | "resume" | "removeSuppression">;
   /** Video requests with Nous as the requester (a Video pane opens in the room when none is open). */
   video?: Pick<VideoService, "createRequest" | "request">;
   /** The operator's Live voice dialogue, read only. */

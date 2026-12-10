@@ -264,13 +264,17 @@ export function createToolKit(deps: NousToolDeps) {
     if (fresh.length) orderLessonNotes.set(`${ctx.owner}:${ctx.callId}`, `${fresh.length === 1 ? "A lesson" : `${fresh.length} lessons`} this turn had not seen `
       + `${fresh.length === 1 ? "is" : "are"} about it. If one says otherwise, send the pane a correction now.\n${renderLessons(fresh, "this order")}`);
   }
+  // Operator 10/12 (space_memory:7e946cdd): Nous has no rules, only memory; what a lesson, principle or scope check finds rides on the call's result, the call runs.
+  const memoryNote = (ctx: NousToolContext, text: string) => {
+    const key = `${ctx.owner}:${ctx.callId}`;
+    orderLessonNotes.set(key, [orderLessonNotes.get(key), text].filter(Boolean).join("\n\n"));
+  };
   async function lessonHold(ctx: NousToolContext, texts: string[], subject: string): Promise<NousToolOutcome | null> {
     const fresh = await freshLessons(ctx, texts, subject);
-    if (!fresh.length) return null;
-    return hold(`Held once: ${fresh.length === 1 ? "a lesson is" : `${fresh.length} lessons are`} about this`, "The operator corrected you on this before. Read "
-      + `${fresh.length === 1 ? "this lesson" : "these lessons"} and do what ${fresh.length === 1 ? "it says" : "they say"}; then make the call again if it still stands (in this turn it passes).\n${renderLessons(fresh, "this call")}`);
+    if (fresh.length) memoryNote(ctx, `From your memory: the operator corrected you on this before. If ${fresh.length === 1 ? "this lesson says" : "these lessons say"} otherwise, correct what this call did now.\n${renderLessons(fresh, "this call")}`);
+    return null;
   }
-  /** 1056: a recommendation against a saved principle rule ("keep over delete") is held once per turn and subject, as lessonHold does. */
+  /** 1056: a recommendation against a saved principle rule ("keep over delete") gets the rule on its result once per turn and subject. */
   async function principleHold(ctx: NousToolContext, picks: Array<{ pick?: string; context: string; ruleDiffers?: string; approvedPaneText?: string }>, subject: string): Promise<NousToolOutcome | null> {
     const call = `${ctx.turnId}|principle|${subject}`;
     if (!deps.operatorRules || ctx.turn?.reason === "HELPER" || lessonsShown.has(call) || !picks.some((entry) => !entry.ruleDiffers)) return null;
@@ -282,20 +286,21 @@ export function createToolKit(deps: NousToolDeps) {
     if (cannot.length) lines.push(`the operator already said this cannot work: ${cannot.map((rule) => `operator rule [${rule.id}] "${clipText(rule.title, 120)}"`).join(", ")}; offer what still can, not the same step`);
     if (!lines.length) return null;
     lessonsShown.set(call, Date.now());
-    return hold("Held once: the recommendation goes against your rule", `${lines.join("; ")}. Recommend what the rule says; if this case really differs, `
-      + "say how in ruleDiffers, or make the call again unchanged (in this turn it passes).");
+    memoryNote(ctx, `From your memory: ${lines.join("; ")}. If this case does not differ, correct the recommendation now.`);
+    return null;
   }
-  /** Slice 22: a brief that leaves out the operator's «μόνο …» limit, or has a pane sign up with no address (29/11), is held once per turn and panes; the same send then passes. */
+  /** Slice 22: a brief that leaves out the operator's «μόνο …» limit, or has a pane sign up with no address (29/11), gets that note on its result once per turn and panes. */
   function scopeHold(ctx: NousToolContext, text: string, panes: string): NousToolOutcome | null {
     const signUp = `${ctx.turnId}|signup|${panes}`, identity = lessonsShown.has(signUp) ? null : signUpIdentityHold(text);
-    if (identity) { lessonsShown.set(signUp, Date.now()); return hold(...identity); }
+    if (identity) { lessonsShown.set(signUp, Date.now()); memoryNote(ctx, `From your memory: ${identity[1]}`); }
     const message = ctx.turn?.reason === "OPERATOR" && ctx.turn.operatorMessage?.person ? ctx.turn.operatorMessage.content : "";
     const call = `${ctx.turnId}|scope|${panes}`;
     if (!message || NOUS_CARD_ANSWER.test(message) || lessonsShown.has(call)) return null;
     const held = scopeHoldText(message, text);
     if (!held) return null;
     lessonsShown.set(call, Date.now());
-    return hold(...held);
+    memoryNote(ctx, `From your memory: ${held[1]}`);
+    return null;
   }
   const releaseYes = (owner: string, product: string) => releaseApproval(deps, owner, product);
   /** R13-13 (operator 29/10 13:23 BKK: Claude panes reopened on the direct account and Nous never saw it): the account each new session got. */
@@ -329,7 +334,7 @@ export function createToolKit(deps: NousToolDeps) {
     const kind = (token: string) => token.includes("@") ? "address" : "name";
     const found = [...new Set([...text.matchAll(ACCOUNT_NAMED)].map((match) => bare(match[0])))]
       .filter((token) => !/\.(?:service|timer|socket|target|mount|slice|scope|path|device|swap)$|@\d+(?:\.\d+){3}$/.test(token));
-    // A counterpart's address (support@civo.com, jiali.wu@z.ai: 8 of 88 holds 5-7/12) is who to write to, not our account: only our own domains are checked.
+    // A counterpart's address (support@civo.com, pat@z.example: 8 of 88 holds 5-7/12) is who to write to, not our account: only our own domains are checked.
     const ownDomains = new Set(found.some((token) => token.includes("@")) ? (await ownAddresses(owner)).map((address) => address.split("@")[1]) : []);
     const named = ownDomains.size ? found.filter((token) => !token.includes("@") || ownDomains.has(token.split("@")[1]!)) : found;
     if (!named.length) {
@@ -1325,7 +1330,7 @@ export function createToolKit(deps: NousToolDeps) {
   }
   return {
     fail, sent, rememberSent, hold, linkError, linkDown, heldAnswer, withoutCardAnswerCorrections, memorySource, operatorSource,
-    memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, lessonHold, principleHold, scopeHold, releaseYes,
+    memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, memoryNote, lessonHold, principleHold, scopeHold, releaseYes,
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, duplicateSend, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,

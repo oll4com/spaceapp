@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { NOUS_EFFORTS, NOUS_FREE_POOLS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousRouteModel, nousSpaceModel,
   type GatewayProviderRoute, type NousFreePool, type NousRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
 
@@ -163,11 +164,19 @@ export interface SpaceRunHooks {
   onAttempt?(attempt: SpaceAttempt, index: number, after: SpaceRouteFailure | null): Promise<string> | string;
   /** False when the failed attempt already acted and nothing guards a repeat (a helper's tool calls): then its failure is the answer. */
   mayFailOver?(): boolean;
+  /** True once the turn called a tool on any attempt: its throttled route is then asked again only once. */
+  acted?(): boolean;
   signal?: AbortSignal;
 }
 
-export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?: () => number }) {
+/** Stable 10/12: 10 of 22 failed Nous turns had Azure Sol's per-minute token limit ("try again in 1s/9s/22s") before spent routes; a wait this short is asked again,
+ * twice for a turn that has not acted (plan OtJmfz3Ja-WN step 2: 10:41-11:28Z the one retry met the same minute's limit). */
+const THROTTLE_WAIT_MS = 30_000;
+const THROTTLE_RETRIES = 2;
+
+export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?: () => number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> }) {
   const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number, signal?: AbortSignal) => delay(ms, undefined, { signal }).catch(() => undefined));
   // Per route, never one lock for all: a route cooling down only skips itself.
   const cooling = new Map<NousRoute, { until: number; kind: SpaceFailureKind; reason: string; quotaKey?: string }>();
   const coolingOf = (route: NousRoute) => {
@@ -256,6 +265,41 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
         // each operator turn before Claude, which served; an operator turn goes on past any route's own refusal and stops only on its own failure.
         const stops = choice.lastResort ? TURN_OWN_FAILURE.test(text) : !attempt.free && (last.kind === "auth" || last.kind === "other");
         if (plan.explicit || stops || hooks.mayFailOver?.() === false) break;
+      }
+      const retry = async (attempt: SpaceAttempt): Promise<(T & { attempt: SpaceAttempt; failures: SpaceRouteFailure[] }) | null> => {
+        let result: T;
+        try {
+          result = await call(attempt, await hooks.onAttempt?.(attempt, plan.attempts.indexOf(attempt), last) ?? "");
+        } catch (error) {
+          if (hooks.signal?.aborted) throw error;
+          result = { text: error instanceof Error ? error.message : String(error), isError: true } as T;
+        }
+        if (!result.isError) {
+          cooling.delete(attempt.route);
+          return { ...result, attempt, failures };
+        }
+        last = failed(attempt, result.text || "The provider stopped.", routes.find((route) => route.route === attempt.route));
+        failures.push(last);
+        return null;
+      };
+      const goesOn = () => !plan.explicit && !(last && (last.kind === "auth" || last.kind === "other")) && hooks.mayFailOver?.() !== false;
+      // Every route spent and one throttle said it is back within seconds: wait for it and ask that route again, unless the turn acted or stopped itself.
+      for (let round = 0; round < THROTTLE_RETRIES && last && goesOn() && !(round > 0 && hooks.acted?.()); round++) {
+        const soon = failures.findLast((failure) => failure.kind === "throttle" && failure.resetAt && Date.parse(failure.resetAt) - now() <= THROTTLE_WAIT_MS);
+        const again = soon && plan.attempts.find((attempt) => attempt.route === soon.route && attempt.model === soon.model);
+        if (!soon || !again) break;
+        await sleep(Math.max(0, Date.parse(soon.resetAt!) - now()), hooks.signal);
+        if (hooks.signal?.aborted) throw new SpaceRouteError(`${describe(last)} — stopped while waiting for ${soon.name}.`, failures, false);
+        const served = await retry(again);
+        if (served) return served;
+      }
+      // Plan OtJmfz3Ja-WN step 2: before the turn fails, a Claude route that had no room at its start and has room now is asked once; the order stays.
+      if (goesOn()) {
+        const tried = new Set(failures.filter((failure) => failure.kind !== "skipped").map((failure) => failure.route));
+        const claude = spaceAttempts(choice, await deps.routes().catch(() => [])).attempts
+          .find((attempt) => attempt.model.startsWith("claude-") && !tried.has(attempt.route) && !coolingOf(attempt.route) && !paceHeldApiKey(attempt));
+        const served = claude ? await retry(claude) : null;
+        if (served) return served;
       }
       const kinds = new Set(failures.map((failure) => failure.kind));
       const list = failures.map(describe).join("; ");

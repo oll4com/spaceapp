@@ -1,5 +1,6 @@
 import type { SiteSignin } from "./site-signins.js";
 import { dotIdSchema } from "./dots.js";
+import { gatewaySharedCreditSchema } from "./gateway.js";
 import { DOT_SCHEDULE_GRACE_MS, dotScheduleRecurrenceSchema, isValidTimeZone, nextDotScheduleRun } from "./dot-schedules.js";
 import { agentRunLedgerSchema, agentRunEvaluationSchema, agentRunMeasuredUsageSchema, agentRunCostSchema } from "./agent-run-ledger.js";
 import { autoRouteShadowSchema } from "./auto-routing.js";
@@ -4338,18 +4339,22 @@ export const voiceTranscriptionModelSchema = z.enum([
   "gpt-live-transcribe",
   "gpt-4o-transcribe",
   "gpt-4o-mini-transcribe",
+  "gpt-live-1.1",
   "gpt-live-1",
   "gpt-live-1-mini",
   "gpt-realtime-whisper",
   "whisper-1",
   "local-qwen3-greek",
   "local-sensevoice-small",
+  "gemini-4-live",
   "gemini-3.8-live",
   "gemini-3.8-live-extended-thinking",
   "gemini-3.1-flash-live-preview",
   "gemini-2.5-flash-native-audio-latest",
   "gemini-2.5-flash",
+  // gemini-2.0-flash-exp and amazon.nova-sonic-v1:0 are retired upstream; kept so saved settings still parse.
   "gemini-2.0-flash-exp",
+  "amazon.nova-2-5-sonic",
   "amazon.nova-2-sonic-v1:0",
   "amazon.nova-sonic-v1:0"
 ]);
@@ -5044,6 +5049,8 @@ export const apiProviderAccountSchema = z
     remainingPercent: nullableToolbarPercentSchema.optional(),
     detail: z.string().max(500).nullable().optional(),
     models: z.array(z.string()).optional(),
+    /** A provider-wide balance from its own billing (Azure's shared sponsorship credit), never the row's own estimated balance. */
+    sharedBalance: gatewaySharedCreditSchema.optional(),
     sampledAt: isoDateTimeSchema.nullable()
   })
   .strict();
@@ -8788,7 +8795,7 @@ export const voiceComposerSettingsSchema = z.object({
   // "browser": the browser's own free speech recognition (operator 31/10); "relay": Space's paid voice providers, chosen explicitly.
   engine: z.enum(["browser", "relay"]).default("browser"),
   provider: liveAudioProviderIdSchema.optional().default("google"),
-  model: z.string().default("gemini-3.8-live"),
+  model: z.string().default("gemini-4-live"),
   voice: z.string().default("Aoede"),
   language: voiceTranscriptionLanguageSchema.default("auto"),
   insertMode: z.enum(["append", "replace"]).default("append"),

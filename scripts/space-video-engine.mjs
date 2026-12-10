@@ -689,7 +689,7 @@ async function cartesiaSpeak(text, voice, language, path) {
   progress(5, "Cartesia Sonic 3");
   const response = await okOrFail(await fetch("https://api.cartesia.ai/tts/bytes", {
     method: "POST", signal: AbortSignal.timeout(TIMEOUTS_MS.tts - 5000), headers: { ...UA, "content-type": "application/json", "X-API-Key": key, "Cartesia-Version": CARTESIA_VERSION },
-    body: JSON.stringify({ model_id: "sonic-3", transcript: text, voice: { mode: "id", id: UUID.test(voice) ? voice : SONIC_VOICE }, language: language.split("-")[0],
+    body: JSON.stringify({ model_id: "sonic-3.6", transcript: text, voice: { mode: "id", id: UUID.test(voice) ? voice : SONIC_VOICE }, language: language.split("-")[0],
       output_format: { container: "wav", encoding: "pcm_s16le", sample_rate: 24000 } })
   }), "Cartesia");
   await writeFile(path, Buffer.from(await response.arrayBuffer()));
@@ -710,7 +710,7 @@ async function livekitSpeak(text, voice, language, path) {
   const values = await livekitKeys("TTS_ENGINE_MISSING");
   progress(5, "LiveKit Inference (Sonic 3)");
   const { WebSocket } = await import("ws");
-  const model = "cartesia/sonic-3", config = { model, voice: UUID.test(voice) ? voice : SONIC_VOICE, language: language.split("-")[0] };
+  const model = "cartesia/sonic-3.6", config = { model, voice: UUID.test(voice) ? voice : SONIC_VOICE, language: language.split("-")[0] };
   const frames = [];
   await new Promise((resolve, reject) => {
     const socket = new WebSocket(`${LIVEKIT_INFERENCE_WS}/tts?model=${encodeURIComponent(model)}`, { headers: { ...UA, Authorization: `Bearer ${livekitToken(values)}` }, handshakeTimeout: 15_000 });
@@ -763,7 +763,7 @@ async function cloudTranscribe(engine, ctx, src, language) {
     progress(15, "Uploading to AssemblyAI");
     const upload = await (await okOrFail(await fetch("https://api.assemblyai.com/v2/upload", { method: "POST", signal, headers, body: audio }), "AssemblyAI")).json();
     const created = await (await okOrFail(await fetch("https://api.assemblyai.com/v2/transcript", { method: "POST", signal, headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ audio_url: upload.upload_url, speech_models: ["universal-3-5-pro", "universal-2"], ...(language ? { language_code: language.split("-")[0] } : { language_detection: true }) }) }), "AssemblyAI")).json();
+      body: JSON.stringify({ audio_url: upload.upload_url, speech_models: ["assemblyai-stt-3-7", "universal-2"], ...(language ? { language_code: language.split("-")[0] } : { language_detection: true }) }) }), "AssemblyAI")).json();
     let answer = created;
     // AssemblyAI transcribes in the background: ask every 3 s until it is done (the job's own timeout bounds the wait).
     while (answer.status !== "completed" && answer.status !== "error") {

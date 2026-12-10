@@ -96,7 +96,7 @@ const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
   // Step log 8/12 03:03Z ("Timer task … at 13:00Z" refused): a UTC "Z" suffix is still a clock time.
   ["a scheduled time", /\b(?:timers?|cron|scheduled|space-task)\b[^.\n]{0,60}?\b\d{1,2}:\d{2}Z?\b|\b\d{1,2}:\d{2}Z?\b[^.\n]{0,40}?\b(?:timers?|cron)\b/i],
   // 14/11 REVIEW item 6 (plan bpqbhztxAFG3: "Bob's battery measurement owns it until ~19:57 UTC"): another job holding the slot is one too.
-  // 14/11 02:51 (refused: "once pve-az public-host restic/vzdump backup finishes (~04:15 UTC)"): an approximate time after the verb is an ETA too.
+  // 14/11 02:51 (refused: "once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)"): an approximate time after the verb is an ETA too.
   [RUNNING_JOB_HOLD, /\beta\b|\b(?:finish|complet|end)(?:es|s)? (?:(?:at|by|around)\b|\(?~\s*\d)|still running|\b(?:owns|holds|occupies) (?:it|the \w+) until\b|\bbusy until\b/i],
   // 5/11 (3 of 5 refusals: a goal's next pendings list at its own «ανά 3 ώρες» rhythm): a set cadence is a real hold.
   ["a set cadence", /\bevery \d+ (?:min|hour|day|week)|(?:ανά|κάθε) \d+ (?:λεπτ|ώρ|μέρ|ημέρ|εβδομ)/i]

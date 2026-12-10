@@ -20,7 +20,7 @@ async function setup() {
   const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(now), transports, now, campaigns: { unsubscribeKey: Buffer.alloc(32, 9), unsubscribeBase: null, dns: passingDns,
     ownMailboxes: async () => [], notify: { raise: async (input) => { cards.push(input); }, resolve: async () => undefined }, mailPane: async () => ({ id: "pane:mail00001", roomId: "room:room00001" }) } });
   const owner = "user:o";
-  const sender = await service.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "Νικόλαος Θεοδωρόπουλος | oll4.com", footerAddress: "oll4.com, Αθήνα",
+  const sender = await service.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "Alex Example | oll4.com", footerAddress: "oll4.com, Αθήνα",
     config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 1, perDay: 500 } }), "t");
   await service.checkSender(owner, sender.id);
   // A plain-text template: the HTML part comes from the text.
@@ -43,7 +43,7 @@ describe("reading every mail before approving", () => {
       ["z@shop-z.gr", 0, "Τεχνική παρατήρηση για το shop-z.gr"], ["a@shop-a.gr", 1, "Τεχνική παρατήρηση για το shop-a.gr"], ["b@shop-b.gr", 1, "Τεχνική παρατήρηση για το shop-b.gr"]]);
     expect((await service.preview(owner, campaign.id, { q: "SHOP-B", offset: 0, limit: 50 })).items.map((item) => item.address)).toEqual(["b@shop-b.gr"]);
     const first = await service.previewMail(owner, campaign.id, list.items[0]!.contactId);
-    expect(first).toMatchObject({ index: 0, total: 3, previous: null, next: list.items[1]!.contactId, to: "z@shop-z.gr", from: "Νικόλαος Θεοδωρόπουλος | oll4.com <ntheo@brand.example>", fingerprint: list.fingerprint });
+    expect(first).toMatchObject({ index: 0, total: 3, previous: null, next: list.items[1]!.contactId, to: "z@shop-z.gr", from: "Alex Example | oll4.com <ntheo@brand.example>", fingerprint: list.fingerprint });
     expect(first.text).toContain("Σε έναν έλεγχο του shop-z.gr είδαμε ότι αργεί η σελίδα.");
     expect(first.text).toContain("ntheo@brand.example"); // the server's footer
     expect(first.html).toContain("white-space:pre-wrap");

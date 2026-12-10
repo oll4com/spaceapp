@@ -6,9 +6,13 @@ import type { NousDecision } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 
 // Plan clipboard:coWUp-NOwDb6 step 10: static sites an agent publishes after the operator's yes, served by nginx from
-// <root>/<slug>/ on <slug>.example.invalid (deploy/nginx/space-sites.conf); nothing here is ever served by the Space origin.
-// shortcut: one domain for every install, read it from config when a second install publishes sites.
-export const PUBLIC_SITES_DOMAIN = "example.invalid";
+// <root>/<slug>/ on <slug>.<SPACE_PUBLIC_SITES_DOMAIN> (deploy/nginx/space-sites.conf); nothing here is ever served by the Space origin.
+const HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// The install's sites host from the env; a missing or malformed value falls back to sites.localhost (loopback, never someone else's host).
+export function publicSitesDomain(env: NodeJS.ProcessEnv = process.env) {
+  const value = env.SPACE_PUBLIC_SITES_DOMAIN?.trim().toLowerCase().replace(/^\.+|\.+$/g, "") ?? "";
+  return HOSTNAME.test(value) ? value : "sites.localhost";
+}
 export const PUBLIC_SITE_DEFAULT_DAYS = 30;
 // Technical bounds (one upload request, disk): a bigger site goes as Agent Files instead.
 export const PUBLIC_SITE_MAX_FILES = 500;
@@ -49,7 +53,7 @@ export function publicSiteSlug(title: string): string {
   return `${words || "site"}-${randomBytes(4).toString("hex")}`;
 }
 
-export const publicSiteUrl = (slug: string) => `https://${slug}.${PUBLIC_SITES_DOMAIN}/`;
+export const publicSiteUrl = (slug: string) => `https://${slug}.${publicSitesDomain()}/`;
 
 const COLUMNS = "id, slug, owner_id, title, source_path, status, decision_id, file_count, byte_size, expires_at, created_at, published_at";
 const iso = (value: unknown) => value == null ? null : new Date(value as string).toISOString();

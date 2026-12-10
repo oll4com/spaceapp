@@ -24,7 +24,7 @@ const items = [
   { index: 1, contactId: "mcontact:bbbbbbbb", address: "a@shop-a.gr", name: "A", priority: 1, subject: "Τεχνική παρατήρηση για το shop-a.gr" }
 ];
 const mailFor = (index: number, print = fingerprint) => ({ fingerprint: print, index, total: 2, previous: index ? items[0]!.contactId : null, next: index ? null : items[1]!.contactId,
-  contactId: items[index]!.contactId, to: items[index]!.address, name: items[index]!.name, priority: items[index]!.priority, from: "Νικόλαος Θεοδωρόπουλος | oll4.com <ntheo@example.invalid>",
+  contactId: items[index]!.contactId, to: items[index]!.address, name: items[index]!.name, priority: items[index]!.priority, from: "Alex Example | oll4.com <ntheo@example.invalid>",
   replyTo: null, subject: items[index]!.subject, preheader: "", html: "<p>html</p>", text: `Καλημέρα, ${items[index]!.address}`, renderHash: "h" });
 
 beforeEach(() => {

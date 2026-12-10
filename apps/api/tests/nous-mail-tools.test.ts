@@ -165,7 +165,7 @@ describe("Nous mail tools", () => {
     const answered = { messageId: "g7", rfcMessageId: "<their-7@grainfund.example>", references: "<their-6@grainfund.example>", labelIds: ["INBOX"] };
     const mail = { send: vi.fn(), readableAccounts: vi.fn(async () => ["space_mailbox_2@gmail.com"]), threads: copies,
       thread: vi.fn(async (_o: string, _p: null, account: string) => ({ threadId: "t9", account, messages: [answered] })),
-      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "ntheo@spaceapp.dev", name: "Alexander Theodoropoulos", isDefault: false }] })) };
+      readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "ntheo@spaceapp.dev", name: "Alex Example", isDefault: false }] })) };
     const action = { type: "MAIL_SEND" as const, mail: { account: "ntheo@spaceapp.dev", to: ["hello@grainfund.example"], cc: ["cc@grainfund.example"], bcc: ["b@grainfund.example"], subject: "Re: Deck", text: "Hi Grain Fund team,\n\nThe new deck.", threadId: "t9", inReplyToMessageId: "g7" } };
     copies.mockResolvedValueOnce({ threads: [], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "c1", labelIds: ["SENT"] }], nextPageToken: null });
     const outcome = await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route);
@@ -176,7 +176,7 @@ describe("Nous mail tools", () => {
     expect(from).toBe("ntheo@spaceapp.dev");
     expect(recipients).toEqual(["hello@grainfund.example", "cc@grainfund.example", "b@grainfund.example", "space_mailbox_2@gmail.com"]);
     const text = raw.toString("utf8");
-    expect(text).toContain('From: "Alexander Theodoropoulos" <ntheo@spaceapp.dev>\r\nTo: hello@grainfund.example\r\nCc: cc@grainfund.example\r\nSubject: Re: Deck\r\n');
+    expect(text).toContain('From: "Alex Example" <ntheo@spaceapp.dev>\r\nTo: hello@grainfund.example\r\nCc: cc@grainfund.example\r\nSubject: Re: Deck\r\n');
     expect(text).toContain("In-Reply-To: <their-7@grainfund.example>\r\nReferences: <their-6@grainfund.example> <their-7@grainfund.example>");
     expect(text).toMatch(/\r\nDate: \w{3}, \d{2} \w{3} \d{4} /);
     expect(text).not.toContain("Bcc:");
