@@ -149,8 +149,8 @@ function serve(overrides: {
         badge: operator.length + updates.length, attention: operator.length > 0 });
     }
     if (url.startsWith("/api/notifications?status=NEEDS_YOU")) return Response.json({ notifications: overrides.needs?.() ?? [] });
-    if (url.startsWith("/api/mail-copilot/threads/")) return Response.json({ thread: { account: "operator@gmail.example", threadId: "1a1925b124bb7cb8", subject: "Your Zinc check is ready",
-      messages: [{ from: { name: "Mercor", address: "team@mercor.com" }, to: [{ name: "", address: "operator@gmail.example" }], cc: [], subject: "Your Zinc check is ready",
+    if (url.startsWith("/api/mail-copilot/threads/")) return Response.json({ thread: { account: "space_mailbox_1@gmail.com", threadId: "1a1925b124bb7cb8", subject: "Your Zinc check is ready",
+      messages: [{ from: { name: "Mercor", address: "team@mercor.com" }, to: [{ name: "", address: "space_mailbox_1@gmail.com" }], cc: [], subject: "Your Zinc check is ready",
         receivedAt: "2026-11-01T03:40:00.000Z", text: "Hi, your Zinc check is ready.", attachments: [{ filename: "zinc.pdf" }] }] } });
     if (url.startsWith("/api/artifacts/artifact%3A") && url.endsWith("/metadata")) {
       const id = decodeURIComponent(url.split("/")[3]!);
@@ -897,7 +897,7 @@ describe("Nous dock", () => {
   it("says what a card is about on Details, reading the mail only then: the mail, the plan it unblocks with its date, its links (operator 1/11 11:58 BKK)", async () => {
     const card = { id: "notification:needs000009", ownerUserId: "user:operator", roomId: "room:work000001", paneId: "pane:andy0000001", source: "NOUS", kind: "NEEDS_HANDS",
       severity: "ATTENTION", title: "Mercor mail", body: "• Complete the Zinc check(s) link: https://app.zinc.work/checks/42", status: "OPEN", createdAt: at, updatedAt: at, readAt: null, resolvedAt: null,
-      link: { roomId: "room:work000001", paneId: "pane:andy0000001", target: "thread:operator@gmail.example:1a1925b124bb7cb8" }, dedupeKey: "nous:pane:pane:andy0000001",
+      link: { roomId: "room:work000001", paneId: "pane:andy0000001", target: "thread:space_mailbox_1@gmail.com:1a1925b124bb7cb8" }, dedupeKey: "nous:pane:pane:andy0000001",
       payload: { planId: "clipboard:planZinc0001", ask: { question: "Have you completed the Zinc check?", options: ["Done", "Need links/steps"], recommended: "Need links/steps", answer: { kind: "NOUS" } } } };
     const calls = serve({ needs: () => [card], decisions: [],
       plans: [{ id: "clipboard:planZinc0001", title: "Mercor application", progress: 60, status: "IN_PROGRESS", room: "Work", pane: null, nextStep: null, dueAt: "2026-11-03T09:00:00.000Z" }] });
@@ -914,11 +914,11 @@ describe("Nous dock", () => {
     // The mail itself, read in the card (operator 12/11 23:19 BKK), under More (plan clipboard:va__qa_eBMYr).
     const mail = await within(article).findByRole("region", { name: "Mail" });
     expect(within(mail).getByText("From").nextElementSibling?.textContent).toBe("Mercor <team@mercor.com>");
-    expect(within(mail).getByText("To").nextElementSibling?.textContent).toBe("operator@gmail.example");
+    expect(within(mail).getByText("To").nextElementSibling?.textContent).toBe("space_mailbox_1@gmail.com");
     expect(within(mail).getByText("Subject").nextElementSibling?.textContent).toBe("Your Zinc check is ready");
     expect(within(mail).getByText("Attachments").nextElementSibling?.textContent).toBe("zinc.pdf");
     expect(within(mail).getByText("Hi, your Zinc check is ready.")).toBeTruthy();
-    expect(calls.some((call) => call.url.startsWith("/api/mail-copilot/threads/1a1925b124bb7cb8?") && call.url.includes("account=space-mailbox-1%40gmail.com"))).toBe(true);
+    expect(calls.some((call) => call.url.startsWith("/api/mail-copilot/threads/1a1925b124bb7cb8?") && call.url.includes("account=space_mailbox_1%40gmail.com"))).toBe(true);
     expect(await within(article).findByText("Mercor application")).toBeTruthy();
     expect(within(article).getByText("Deadline").nextElementSibling?.textContent).toMatch(/\S/);
     const facts = article.querySelector(".ny-folded > .ny-facts")!;

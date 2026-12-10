@@ -165,13 +165,13 @@ describe("account selection (codex-lb parity)", () => {
 // Operator rule 2026-10-27 (plan clipboard:nUloPOH3blDT): every account's week used, none run out before its reset.
 describe("weekly pace first (Space fork)", () => {
   const week = 7 * 86_400;
-  // Gateway, 27/10: space-mailbox-1 used 45% of its week with 19% of it passed (+26, ahead); space-mailbox-6 8% at 14% (-6).
-  const space-mailbox-1 = () => account("space-mailbox-1", { planType: "plus", usedPercent: 61, secondaryUsedPercent: 45, secondaryResetAt: now + 0.81 * week });
-  const space-mailbox-6 = () => account("space-mailbox-6", { planType: "prolite", usedPercent: null, secondaryUsedPercent: 8, secondaryResetAt: now + 0.86 * week });
+  // Gateway, 27/10: space_mailbox_1 used 45% of its week with 19% of it passed (+26, ahead); space_mailbox_6 8% at 14% (-6).
+  const space_mailbox_1 = () => account("space_mailbox_1", { planType: "plus", usedPercent: 61, secondaryUsedPercent: 45, secondaryResetAt: now + 0.81 * week });
+  const space_mailbox_6 = () => account("space_mailbox_6", { planType: "prolite", usedPercent: null, secondaryUsedPercent: 8, secondaryResetAt: now + 0.86 * week });
 
   it("serves new work from the account furthest under its weekly pace, over the plan tiers, ahead-of-pace accounts last", () => {
-    expect(pick([space-mailbox-1(), space-mailbox-6()], { planPriority: ["plus", "prolite", "pro"] })).toBe("space-mailbox-1");
-    expect(pick([space-mailbox-1(), space-mailbox-6()], { planPriority: ["plus", "prolite", "pro"], weeklyPace: true })).toBe("space-mailbox-6");
+    expect(pick([space_mailbox_1(), space_mailbox_6()], { planPriority: ["plus", "prolite", "pro"] })).toBe("space_mailbox_1");
+    expect(pick([space_mailbox_1(), space_mailbox_6()], { planPriority: ["plus", "prolite", "pro"], weeklyPace: true })).toBe("space_mailbox_6");
     // Claude Max: lab 39% at 67% of its week (-28) is further under pace than ntheo 54% at 79% (-25).
     const ntheo = account("ntheo", { usedPercent: 36, secondaryUsedPercent: 54, secondaryResetAt: now + 0.21 * week });
     const lab = account("lab", { usedPercent: 18, secondaryUsedPercent: 39, secondaryResetAt: now + 0.33 * week });

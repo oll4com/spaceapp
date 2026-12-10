@@ -53,7 +53,7 @@ function window(value: unknown): CodexUsageWindow | null {
 
 /**
  * A plan with only a weekly limit (prolite) reports it as the primary window; it goes in the weekly (secondary) slot, so routing
- * and displays never read the week as five hours (space-mailbox-6, 2026-10-27).
+ * and displays never read the week as five hours (space_mailbox_6, 2026-10-27).
  */
 export const codexLoneWeek = (primaryMinutes: number | null | undefined, hasSecondary: boolean): boolean => !hasSecondary && (primaryMinutes ?? 0) >= 24 * 60;
 

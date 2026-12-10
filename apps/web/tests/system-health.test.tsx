@@ -161,7 +161,7 @@ describe("codex cooldown calculation", () => {
       data: [
         {
           id: "flp",
-          label: "account-a@gmail.example",
+          label: "space_mailbox_3@gmail.com",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 35,
           fiveHourResetAt: reset2h,
@@ -170,7 +170,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "ind",
-          label: "account-b@gmail.example",
+          label: "space_mailbox_5@gmail.com",
           fiveHourRemainingPercent: 1,
           weeklyRemainingPercent: 30,
           fiveHourResetAt: "2026-09-13T12:54:00Z",
@@ -196,7 +196,7 @@ describe("codex cooldown calculation", () => {
 
     const cooldown = computeCodexCooldown(accounts, null, baseTime);
     expect(cooldown).not.toBeNull();
-    expect(cooldown?.accountLabel).toBe("account-a@gmail.example");
+    expect(cooldown?.accountLabel).toBe("space_mailbox_3@gmail.com");
     // 1 hour or more -> formatted in hours without minutes
     expect(cooldown?.formatted).toBe("2h");
 
@@ -240,7 +240,7 @@ describe("codex cooldown calculation", () => {
       data: [
         {
           id: "flpg",
-          label: "account-a@gmail.example",
+          label: "space_mailbox_3@gmail.com",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 10,
           fiveHourResetAt: reset1h,
@@ -258,7 +258,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "nigg",
-          label: "account-c@gmail.example",
+          label: "space_mailbox_6@gmail.com",
           fiveHourRemainingPercent: 100,
           weeklyRemainingPercent: 0, // weekly exceeded!
           fiveHourResetAt: null,
@@ -283,12 +283,12 @@ describe("codex cooldown calculation", () => {
       resetAt: reset11m,
     });
 
-    // Test scenario from screenshots: space-mailbox-5 has 5h reset in 40m, space-mailbox-3 in 47m, space-mailbox-6 weekly in 5d
+    // Test scenario from screenshots: space_mailbox_5 has 5h reset in 40m, space_mailbox_3 in 47m, space_mailbox_6 weekly in 5d
     const multiExhausted = {
       data: [
         {
           id: "flp",
-          label: "account-a@gmail.example",
+          label: "space_mailbox_3@gmail.com",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 10,
           fiveHourResetAt: new Date(baseTime + 47 * 60_000).toISOString(),
@@ -297,7 +297,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "ind",
-          label: "account-b@gmail.example",
+          label: "space_mailbox_5@gmail.com",
           fiveHourRemainingPercent: 0,
           weeklyRemainingPercent: 40,
           fiveHourResetAt: new Date(baseTime + 40 * 60_000).toISOString(),
@@ -306,7 +306,7 @@ describe("codex cooldown calculation", () => {
         },
         {
           id: "nigg",
-          label: "account-c@gmail.example",
+          label: "space_mailbox_6@gmail.com",
           fiveHourRemainingPercent: 100,
           weeklyRemainingPercent: 0,
           fiveHourResetAt: null,
@@ -323,7 +323,7 @@ describe("codex cooldown calculation", () => {
 
     const multiCooldown = computeCodexCooldown(multiExhausted, null, baseTime);
     expect(multiCooldown?.formatted).toBe("40m");
-    expect(multiCooldown?.accountLabel).toBe("account-b@gmail.example");
+    expect(multiCooldown?.accountLabel).toBe("space_mailbox_5@gmail.com");
   });
 
   it("formats cooldown under a minute and past reset properly", () => {
@@ -719,7 +719,7 @@ describe("shared health UI", () => {
         {
           id: "account:8",
           label: "Profile 8",
-          email: "account-d@gmail.example",
+          email: "space_mailbox_8@gmail.com",
           tier: null,
           status: "UNLICENSED",
           error: "SUBSCRIPTION_REQUIRED",
@@ -750,7 +750,7 @@ describe("shared health UI", () => {
       data: [
         {
           id: "account:codex-1",
-          label: "account-a@gmail.example",
+          label: "space_mailbox_3@gmail.com",
           fiveHourRemainingPercent: 75,
           weeklyRemainingPercent: 60,
           fiveHourResetAt: resetTime,
@@ -791,12 +791,12 @@ describe("shared health UI", () => {
 
     // Verify Unlicensed account
     expect(screen.getByText("Profile 8")).toBeTruthy();
-    expect(screen.getByText("account-d@gmail.example")).toBeTruthy();
+    expect(screen.getByText("space_mailbox_8@gmail.com")).toBeTruthy();
     expect(screen.getByText("Unlicensed")).toBeTruthy();
     expect(screen.getByText("No quota allocation for this profile.")).toBeTruthy();
 
     // Verify Codex details (75% renders as a healthy window above 30%)
-    const codexCard = screen.getByText("account-a@gmail.example").closest("li");
+    const codexCard = screen.getByText("space_mailbox_3@gmail.com").closest("li");
     expect(codexCard).toBeTruthy();
     const codexPill = within(codexCard as HTMLElement).getByText("75% left");
     expect(codexPill.closest(".account-quota-cell")?.classList.contains("is-healthy")).toBe(true);
@@ -805,12 +805,12 @@ describe("shared health UI", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Antigravity (Google)" }));
     expect(screen.getAllByText("Antigravity (Google)")[0]).toBeTruthy();
     expect(document.querySelector('.toolbar-metric-provider-section[data-provider="codex"]')).toBeNull();
-    expect(screen.queryByText("account-a@gmail.example")).toBeNull();
+    expect(screen.queryByText("space_mailbox_3@gmail.com")).toBeNull();
 
     // Filter to Codex only
     fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
     expect(screen.queryByText("Profile in1")).toBeNull();
-    expect(screen.getByText("account-a@gmail.example")).toBeTruthy();
+    expect(screen.getByText("space_mailbox_3@gmail.com")).toBeTruthy();
 
     // Switch back to all providers
     fireEvent.click(screen.getByRole("tab", { name: "All Providers" }));

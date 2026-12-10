@@ -65,7 +65,7 @@ export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: st
   return `NOT verified as sent: Gmail accepted ${what} but does not list it under SENT${thread ? "" : " (the thread could not be read)"}. Do not send it again; read the thread with space_mail_read before telling the operator it was sent.`;
 }
 /** send.py's envelope copy, for an identity whose catalog entry names no public-host forward. */
-const EXIM_COPY = "operator-dev@gmail.example";
+const EXIM_COPY = "space_mailbox_2@gmail.com";
 /** Waits before each look for the Gmail copy under SENT (Exim → postfix-out → Gmail takes seconds); after the last the outcome says NOT verified. */
 const COPY_LOOKS_MS = [2_000, 4_000, 8_000, 16_000];
 // The helper hands the recipients to a remote shell on vm110: plain addresses only.
@@ -217,7 +217,7 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
         const own = route.need ? accounts?.find((email) => email.toLowerCase() === route.need!.toLowerCase() && email !== account) : undefined;
         const next = own ? ` ${own} is a connected account: compose again with account "${own}".` : route.need ? ` ${await companyRoute(route.need, args, identitiesFile)}` : "";
         const refusal = fail(`${account} cannot send this mail`, `${route.unsendable} Nothing written: no draft, no decision.${next}`);
-        // Daily Nous errors 6/12 04:22Z (civo.com via operator@gmail.example, composed next from owner@spaceapp.example): an answer naming the From that goes is a gate.
+        // Daily Nous errors 6/12 04:22Z (civo.com via space_mailbox_1@gmail.com, composed next from owner@spaceapp.example): an answer naming the From that goes is a gate.
         return own || (route.need && await companyIdentity(route.need, identitiesFile)) ? { ...refusal, refused: true } : refusal;
       }
       const from = route?.from ?? account;

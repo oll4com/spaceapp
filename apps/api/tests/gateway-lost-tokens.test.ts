@@ -28,7 +28,7 @@ describe("weeklyLostTokens", () => {
 
   it("prices an unused week at the nearest measured week, leaves an account without traffic unpriced and splits quota groups by model", () => {
     const ntheo = account(2, "owner@spaceapp.example", "CLAUDE");
-    const antigravity = account(3, "operator-dev@gmail.example", "ANTIGRAVITY", { planType: "free", secondaryWindow: window(null),
+    const antigravity = account(3, "space_mailbox_2@gmail.com", "ANTIGRAVITY", { planType: "free", secondaryWindow: window(null),
       quotaGroups: [{ key: "claude", primaryWindow: window(0), secondaryWindow: window(11) }, { key: "gemini", primaryWindow: window(0), secondaryWindow: window(0) }] });
     const lost = weeklyLostTokens({ from: "2026-10-01", to: "2026-11-05", now, accounts: [ntheo, antigravity],
       peaks: [peak(ntheo.id, "2026-10-22T02:00:00.000Z", 26), peak(ntheo.id, "2026-10-29T02:00:00.000Z", 0),
@@ -40,8 +40,8 @@ describe("weeklyLostTokens", () => {
     expect(byReset["owner@spaceapp.example//2026-10-22"]).toMatchObject({ lostPercent: 74, tokensPerPercent: 100_000_000, rateFrom: "own", lostTokens: 7_400_000_000, lostCostUsd: 2960 });
     expect(byReset["owner@spaceapp.example//2026-10-29"]).toMatchObject({ usedPercent: 0, lostPercent: 100, rateFrom: "nearest", lostTokens: 10_000_000_000, lostCostUsd: 4000 });
     // Gemini models draw on the gemini quota only (outside its 7 days here), never on the claude quota whose 7 days they fall in.
-    expect(byReset["operator-dev@gmail.example/claude/2026-11-04"]).toMatchObject({ lostPercent: 89, rateFrom: null, lostTokens: null, lostCostUsd: null });
-    expect(byReset["operator-dev@gmail.example/gemini/2026-10-20"]).toMatchObject({ lostPercent: 95, rateFrom: null });
+    expect(byReset["space_mailbox_2@gmail.com/claude/2026-11-04"]).toMatchObject({ lostPercent: 89, rateFrom: null, lostTokens: null, lostCostUsd: null });
+    expect(byReset["space_mailbox_2@gmail.com/gemini/2026-10-20"]).toMatchObject({ lostPercent: 95, rateFrom: null });
     expect(lost.totals).toEqual({ windows: 4, lostPercent: 358, lostTokens: 17_400_000_000, lostCostUsd: 6960, unpriced: 2, unobserved: 0 });
     expect(lost.weeks.map((row) => `${row.week} ${row.provider} ${row.windows}`)).toEqual(["2026-10-19 ANTIGRAVITY 1", "2026-10-19 CLAUDE 1", "2026-10-26 CLAUDE 1",
       "2026-11-02 ANTIGRAVITY 1"]);

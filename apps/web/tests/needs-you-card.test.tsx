@@ -237,7 +237,7 @@ describe("NeedsYouCard", () => {
     try {
       render(<NeedsYouCard variant="row" open item={card({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", roomId: "room:work000001", paneId: "pane:iris0000001",
         link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "tab:page-google" },
-        payload: { site: "accounts.google.com", codePane: "pane:cli00000001", ask: { question: "Enter the sign-in code on accounts.google.com (operator@gmail.example)", code: true, answer: { kind: "PANE" } } } })} />);
+        payload: { site: "accounts.google.com", codePane: "pane:cli00000001", ask: { question: "Enter the sign-in code on accounts.google.com (space_mailbox_1@gmail.com)", code: true, answer: { kind: "PANE" } } } })} />);
       expect(screen.getByRole("textbox", { name: "One-time code" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /^Teleport/ }));
       expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", float: true })]);
@@ -479,8 +479,8 @@ describe("NeedsYouCard", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       asked.push(url);
-      if (url.startsWith("/api/mail-copilot/events?")) return Response.json({ events: [{ id: "mailevt:1", type: "REVIEW_REQUESTED", accountEmail: "operator-dev@gmail.example", threadId: "1a1d07d30f3b989e",
-        payload: { reviewId, draft: { account: "operator-dev@gmail.example", to: ["support@turso.tech"], cc: [], bcc: [], subject: "Re: Your Turso database", text: body, threadId: "1a1d07d30f3b989e" },
+      if (url.startsWith("/api/mail-copilot/events?")) return Response.json({ events: [{ id: "mailevt:1", type: "REVIEW_REQUESTED", accountEmail: "space_mailbox_2@gmail.com", threadId: "1a1d07d30f3b989e",
+        payload: { reviewId, draft: { account: "space_mailbox_2@gmail.com", to: ["support@turso.tech"], cc: [], bcc: [], subject: "Re: Your Turso database", text: body, threadId: "1a1d07d30f3b989e" },
           attachments: [{ filename: "invoice.pdf", mimeType: "application/pdf", size: 10 }], reasoning: "They asked for the invoice." } }] });
       return Response.json({ notifications: [] });
     }));
@@ -493,7 +493,7 @@ describe("NeedsYouCard", () => {
       fireEvent.click(await screen.findByRole("button", { name: "More" }));
       const mail = await screen.findByRole("region", { name: "Mail" });
       expect(asked).toContain(`/api/mail-copilot/events?reviewId=${encodeURIComponent(reviewId)}`);
-      expect(within(mail).getByText("From").nextElementSibling?.textContent).toBe("operator-dev@gmail.example");
+      expect(within(mail).getByText("From").nextElementSibling?.textContent).toBe("space_mailbox_2@gmail.com");
       expect(within(mail).getByText("To").nextElementSibling?.textContent).toBe("support@turso.tech");
       expect(within(mail).getByText("Subject").nextElementSibling?.textContent).toBe("Re: Your Turso database");
       expect(within(mail).getByText("Attachments").nextElementSibling?.textContent).toBe("invoice.pdf");
@@ -637,10 +637,10 @@ describe("NeedsYouCard", () => {
     const track = (n: number) => `https://link.email.upwork.com/ls/click?upn=u001.${"Qx7".repeat(160)}${n}`;
     const text = `View your message and send a reply.\n\u200c \n \n\n\n\nFind Work ( ${track(1)} )\n\nUnread message from Israel G. about Rate AI code-review answers\n\n\n`
       + `Uma\u2122 ( ${track(2)} ) | Ad Products ( ${track(3)} )\nOr open ${track(4)}.\n`;
-    const message = { id: "m1", threadId: "1a1f09f7711a8773", from: { name: "Upwork", address: "donotreply@upwork.com" }, to: [{ name: null, address: "operator-dev@gmail.example" }], cc: [], replyTo: [],
+    const message = { id: "m1", threadId: "1a1f09f7711a8773", from: { name: "Upwork", address: "donotreply@upwork.com" }, to: [{ name: null, address: "space_mailbox_2@gmail.com" }], cc: [], replyTo: [],
       subject: "You have unread messages", receivedAt: at, rfcMessageId: null, references: null, labelIds: [], unread: true, starred: false, text, html: null, blockedImages: false, attachments: [] };
-    vi.spyOn(liveRuntime.api, "mailThread").mockResolvedValue({ thread: { account: "operator-dev@gmail.example", threadId: "1a1f09f7711a8773", subject: message.subject, messages: [message] } } as never);
-    render(<NeedsYouCard variant="row" open item={card({ source: "NOUS", title: "Bob needs you", body: "Accept the paid 1h Upwork trial?", link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "thread:operator-dev@gmail.example:1a1f09f7711a8773" } })} />);
+    vi.spyOn(liveRuntime.api, "mailThread").mockResolvedValue({ thread: { account: "space_mailbox_2@gmail.com", threadId: "1a1f09f7711a8773", subject: message.subject, messages: [message] } } as never);
+    render(<NeedsYouCard variant="row" open item={card({ source: "NOUS", title: "Bob needs you", body: "Accept the paid 1h Upwork trial?", link: { roomId: "room:work000001", paneId: "pane:iris0000001", target: "thread:space_mailbox_2@gmail.com:1a1f09f7711a8773" } })} />);
     fireEvent.click(await screen.findByRole("button", { name: "More" }));
     const body = (await screen.findByRole("region", { name: "Mail" })).querySelector(".ny-mail-body")!;
     expect(body.textContent!.match(/\S{61,}/g)).toBeNull();
