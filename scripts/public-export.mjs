@@ -48,6 +48,8 @@ const rootFiles = new Set([
   "README.md",
   "SECURITY.md",
   "SUPPORT.md",
+  // The one-command installer (public-owned); packages/run-spaceapp/tests/install-sh.test.mjs runs it.
+  "install.sh",
   "THIRD_PARTY_NOTICES.md",
   // Configuration for the root `npm run lint` script.
   "eslint.config.mjs",
@@ -200,7 +202,9 @@ const publicScripts = new Set([
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
-  "scripts/lib/mcp-result.mjs"
+  "scripts/lib/mcp-result.mjs",
+  // Public-owned: signs install.sh's launcher manifest; install-sh.test.mjs imports it.
+  "scripts/launcher-manifest.mjs"
 ]);
 
 // Root package.json scripts may name only files in the public tree: exported

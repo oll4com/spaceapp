@@ -4,10 +4,13 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildManifest, signManifest } from "../../../scripts/launcher-manifest.mjs";
 
-const repoRoot = new URL("../../../", import.meta.url).pathname;
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+// The sandbox links the Linux host's sh, setsid and nproc; macOS and Windows runners have no such set.
+const linuxOnly = { skip: process.platform !== "linux" && "install.sh sandbox needs Linux tools" };
 const shipped = readFileSync(join(repoRoot, "install.sh"), "utf8");
 // The only commands the sandbox PATH offers, so a host docker or qrencode never leaks into the test.
 const TOOLS = ["sh", "setsid", "tar", "gzip", "awk", "sha256sum", "openssl", "base64", "cp", "basename", "mktemp", "rm", "mkdir",
@@ -59,7 +62,7 @@ function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = tru
   return { run, launched: () => existsSync(join(home, "spaceapp", "launcher-args.json")), home };
 }
 
-test("install.sh runs the verified launcher unattended and prints the claim code", () => {
+test("install.sh runs the verified launcher unattended and prints the claim code", linuxOnly, () => {
   const box = sandbox();
   const result = box.run();
   assert.equal(result.status, 0, result.stderr);
@@ -71,7 +74,7 @@ test("install.sh runs the verified launcher unattended and prints the claim code
   assert.match(result.stdout, /ssh -N -L 4911:127\.0\.0\.1:4911/);
 });
 
-test("install.sh refuses a launcher whose checksum differs from the manifest", () => {
+test("install.sh refuses a launcher whose checksum differs from the manifest", linuxOnly, () => {
   const box = sandbox({ tamperLauncher: true });
   const result = box.run();
   assert.notEqual(result.status, 0);
@@ -79,7 +82,7 @@ test("install.sh refuses a launcher whose checksum differs from the manifest", (
   assert.equal(box.launched(), false);
 });
 
-test("install.sh refuses a manifest whose signature does not verify", () => {
+test("install.sh refuses a manifest whose signature does not verify", linuxOnly, () => {
   const box = sandbox({ tamperManifest: true });
   const result = box.run();
   assert.notEqual(result.status, 0);
@@ -87,7 +90,7 @@ test("install.sh refuses a manifest whose signature does not verify", () => {
   assert.equal(box.launched(), false);
 });
 
-test("the shipped install.sh refuses a manifest not signed by the release key", () => {
+test("the shipped install.sh refuses a manifest not signed by the release key", linuxOnly, () => {
   const box = sandbox({ withKey: false });
   const result = box.run();
   assert.notEqual(result.status, 0);
@@ -95,7 +98,7 @@ test("the shipped install.sh refuses a manifest not signed by the release key", 
   assert.equal(box.launched(), false);
 });
 
-test("install.sh never installs Docker without a yes on the terminal", () => {
+test("install.sh never installs Docker without a yes on the terminal", linuxOnly, () => {
   const box = sandbox({ withDocker: false });
   const result = box.run();
   assert.notEqual(result.status, 0);
