@@ -34,6 +34,7 @@ function fixture(options: { control?: unknown; session?: unknown; rateLimits?: u
     dashboardAgentsCache: { delete: (roomId: string) => cleared.push(roomId) },
     nousRef: { current: options.holdPanePrompt ? { holdPanePrompt: options.holdPanePrompt } as never : null },
     roomOwner: async () => "user:operator",
+    startPane: async () => undefined,
     inspectRoomCli: async () => ({ state: "IDLE", ...options.observed }) as never,
     roomCliSession: async () => (options.session ?? { sessionId: "cli:one", runtimeId: "cli:claude" }) as never,
     roomCliObservationCache: observationCache,

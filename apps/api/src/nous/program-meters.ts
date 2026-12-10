@@ -1,6 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { SPACE_AGENT_HOME } from "@space/contracts";
+import { AZURE_DAILY_DIR, readAzureCredit } from "../azure-credit-reading.js";
 import { readGrantKeys, type GrantKeys } from "../voice-grants.js";
 import { LIVEKIT_GRANT_VALID_UNTIL, LIVEKIT_INFERENCE_GRANT_USD, LIVEKIT_STOP_SHARE, liveKitMeter } from "../livekit-meter.js";
 
@@ -11,8 +9,6 @@ import { LIVEKIT_GRANT_VALID_UNTIL, LIVEKIT_INFERENCE_GRANT_USD, LIVEKIT_STOP_SH
  * no LiveKit API reports Inference spend (its Analytics API lists room sessions only, and Space joins no room). Cartesia's comes from its usage
  * API with the admin key (`space-cartesia-admin.key`).
  */
-/** The MSfS daily Azure check's readings (plan clipboard:dkmX-VVYx-SX): `daily/<day>.json` with the credit left from Azure's balance summary. */
-export const AZURE_DAILY_DIR = `${SPACE_AGENT_HOME}/agent-workspace/nous/msfs-150k/daily`;
 // shortcut: Microsoft's $5,000 unlocked on 7/11, and Murf's $1,500 counted from the 50,333,143 characters it reported on 13/11 before Space spent
 // any ($0.03 per 1,000); read the credit lots' and Murf's own start amounts once Microsoft unlocks M3 or Murf reports a start.
 const AZURE_CREDIT_USD = 5_000, MURF_GRANT_USD = 1_500, MURF_START_CHARACTERS = 50_333_143, MURF_USD_PER_CHARACTER = 0.03 / 1_000;
@@ -31,14 +27,10 @@ const credit = (what: string, total: number, used: number, usageAt: string, vali
 export type ProgramMeterDocument = { generatedAt: string; entries: Array<{ id: string; benefits: Array<ReturnType<typeof credit>> }> };
 
 async function azure(dir: string) {
-  const day = (await readdir(dir).catch(() => [] as string[])).filter((name) => /^\d{4}-\d{2}-\d{2}\.json$/.test(name)).sort().at(-1);
-  if (!day) return null;
-  const reading = JSON.parse(await readFile(join(dir, day), "utf8")) as { readAt?: string;
-    credit?: { leftUsd?: number; expires?: string; burnEurPerDay?: number; runsOutOn?: string | null; outlastsExpiry?: boolean } };
-  const left = reading.credit;
-  if (typeof left?.leftUsd !== "number" || !reading.readAt || !left.expires) throw new Error(`Azure daily check ${day} has no credit left in USD.`);
+  const left = await readAzureCredit(dir);
+  if (!left) return null;
   const pace = left.runsOutOn && left.outlastsExpiry === false ? `At €${left.burnEurPerDay} a day it runs out on ${left.runsOutOn}, before it expires.` : null;
-  return { id: "microsoft-for-startups", benefits: [credit("Azure credits", AZURE_CREDIT_USD, AZURE_CREDIT_USD - left.leftUsd, reading.readAt, left.expires,
+  return { id: "microsoft-for-startups", benefits: [credit("Azure credits", AZURE_CREDIT_USD, AZURE_CREDIT_USD - left.leftUsd, left.readAt, left.expires,
     "Azure balance summary (MSfS daily Azure check, plan clipboard:dkmX-VVYx-SX)", pace)] };
 }
 

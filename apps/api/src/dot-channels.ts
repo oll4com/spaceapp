@@ -11,6 +11,7 @@ import type { SlackClient } from "./channel-slack.js";
 import type { TeamsClient } from "./channel-teams.js";
 import type { WhatsAppClient } from "./channel-whatsapp.js";
 import { TelegramChannelError, type TelegramChannel } from "./channel-telegram.js";
+import { DiscordChannelError, type DiscordChannel } from "./channel-discord.js";
 
 /**
  * Space Dots Stage 6: Slack and Teams conversations with a user's Dots.
@@ -40,6 +41,8 @@ export interface DotChannelDeps {
   whatsapp?: WhatsAppClient | null;
   /** Each user's own Telegram bot (channel-telegram.ts); `botId` is the bot's Telegram id (the thread's tenant). */
   telegram?: { post(input: { botId: string; chatId: string; text: string; topic: string | null }): Promise<void>; bots(owner: string): Promise<ChannelBotSummary[]> } | null;
+  /** Each user's own Discord bot (channel-discord.ts, plan coWUp step 9β); `botId` is the bot's Discord id (the thread's tenant). */
+  discord?: { post(input: { botId: string; channelId?: string; userId?: string; text: string }): Promise<void>; bots(owner: string): Promise<ChannelBotSummary[]> } | null;
   providers: ChannelProviderStatus[];
   store: Pick<SpaceStore, "getSpaceAgentSession" | "getLatestSpaceAgentRun" | "listSpaceAgentMessages" | "getSpaceAgentSubmission">;
   dots: Pick<DotsRepository, "list">;
@@ -68,6 +71,8 @@ export function createDotChannelService(deps: DotChannelDeps) {
       await deps.whatsapp.post({ to: message.replyAddress, text });
     } else if (message.provider === "TELEGRAM" && deps.telegram) {
       await deps.telegram.post({ botId: message.tenantId, chatId: message.conversationId, text, topic: telegramTopic(message.threadKey) });
+    } else if (message.provider === "DISCORD" && deps.discord) {
+      await deps.discord.post({ botId: message.tenantId, channelId: message.conversationId, text });
     }
   }
   const unknownReplied = new Map<string, number>();
@@ -244,6 +249,11 @@ export function createDotChannelService(deps: DotChannelDeps) {
         : { botId: thread.tenantId, chatId: identity.replyAddress, text, topic: null });
       return;
     }
+    if (thread.provider === "DISCORD") {
+      if (!deps.discord) throw new Error("Discord is not configured.");
+      await deps.discord.post(target === "THREAD" ? { botId: thread.tenantId, channelId: thread.conversationId, text } : { botId: thread.tenantId, userId: identity.replyAddress, text });
+      return;
+    }
     // WhatsApp chats are one-to-one: the thread and the direct conversation are the same number.
     if (thread.provider === "WHATSAPP") {
       if (!deps.whatsapp) throw new Error("WhatsApp is not configured.");
@@ -346,8 +356,8 @@ export function createDotChannelService(deps: DotChannelDeps) {
   }
 
   async function status(owner: string): Promise<ChannelsStatus> {
-    const [identities, threads, bots] = await Promise.all([deps.repo.identities(owner), deps.repo.threads(owner), deps.telegram?.bots(owner) ?? []]);
-    return { providers: deps.providers, bots,
+    const [identities, threads, ...bots] = await Promise.all([deps.repo.identities(owner), deps.repo.threads(owner), deps.telegram?.bots(owner) ?? [], deps.discord?.bots(owner) ?? []]);
+    return { providers: deps.providers, bots: bots.flat(),
       identities: identities.map((item) => ({ identityId: item.identityId, provider: item.provider, tenantId: item.tenantId, displayName: item.displayName, linkedAt: item.createdAt })),
       threads: threads.map((item) => ({ threadId: item.threadId, provider: item.provider, conversationKind: item.conversationKind, dotId: item.dotId,
         replyInThread: item.replyInThread, updatedAt: item.updatedAt })) };
@@ -360,7 +370,7 @@ export function createDotChannelService(deps: DotChannelDeps) {
   /** `channel.<provider>.send`: a direct message to the owner, or a post in the thread linked to this conversation. */
   async function toolSend(session: { sessionId: string }, owner: string, toolId: string, args: Record<string, unknown>):
     Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string }> {
-    const provider = ({ "channel.teams.send": "TEAMS", "channel.telegram.send": "TELEGRAM" } as Record<string, ChannelProvider>)[toolId] ?? "SLACK";
+    const provider = ({ "channel.teams.send": "TEAMS", "channel.telegram.send": "TELEGRAM", "channel.discord.send": "DISCORD" } as Record<string, ChannelProvider>)[toolId] ?? "SLACK";
     const parsed = z.object({ text: z.string().trim().min(1).max(8000), where: z.enum(["direct", "thread"]).default("direct") }).strict().safeParse(args);
     if (!parsed.success) return { status: "BLOCKED", statusReason: `${toolId} needs text (up to 8,000 characters) and optional where: direct or thread.` };
     const identities = (await deps.repo.identities(owner)).filter((item) => item.provider === provider);
@@ -411,6 +421,8 @@ export function registerDotChannelRoutes(app: FastifyInstance, service: DotChann
     challenge(query: Record<string, unknown>): string | null } | null;
   /** Each user's own Telegram bot; null without the database. */
   telegram?: TelegramChannel | null;
+  /** Each user's own Discord bot; null without the database. */
+  discord?: DiscordChannel | null;
   log(message: string, error?: unknown): void;
 }) {
   const unavailable = (reply: FastifyReply) => reply.code(404).send({ error: { code: "CHANNEL_UNAVAILABLE", message: "This channel is not configured." } });
@@ -478,38 +490,41 @@ export function registerDotChannelRoutes(app: FastifyInstance, service: DotChann
     const owner = await ready(request, reply);
     return owner ? reply.code(201).send(await service!.linkCode(owner)) : reply;
   });
-  // Plan coWUp step 9α: the owner's own Telegram bot. The token goes in once and never comes back out.
-  const telegramReady = async (request: FastifyRequest, reply: FastifyReply) => {
+  // Plan coWUp steps 9α/9β: the owner's own Telegram or Discord bot. The token goes in once and never comes back out.
+  const botLabel = { telegram: "Telegram", discord: "Discord" } as const;
+  const botReady = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { provider } = z.object({ provider: z.enum(["telegram", "discord"]) }).parse(request.params);
     const owner = await ready(request, reply);
-    if (owner && !options.telegram) { await reply.code(503).send({ error: { code: "CHANNELS_UNAVAILABLE", message: "Telegram needs the database." } }); return null; }
-    return owner;
+    const channel = options[provider];
+    if (owner && !channel) { await reply.code(503).send({ error: { code: "CHANNELS_UNAVAILABLE", message: `${botLabel[provider]} needs the database.` } }); return null; }
+    return owner && channel ? { owner, channel, label: botLabel[provider] } : null;
   };
-  app.post("/api/channels/telegram/bot", options.routeOptions, async (request, reply) => {
-    const owner = await telegramReady(request, reply);
-    if (!owner) return reply;
+  app.post("/api/channels/:provider/bot", options.routeOptions, async (request, reply) => {
+    const bot = await botReady(request, reply);
+    if (!bot) return reply;
     const { token } = z.object({ token: z.string().trim().min(20).max(200) }).strict().parse(request.body);
-    try { return reply.code(201).send(await options.telegram!.connect(owner, token)); }
+    try { return reply.code(201).send(await bot.channel.connect(bot.owner, token)); }
     catch (error) {
-      if (error instanceof TelegramChannelError) return reply.code(error.status).send({ error: { code: "CHANNEL_BOT_REFUSED", message: error.message } });
+      if (error instanceof TelegramChannelError || error instanceof DiscordChannelError) return reply.code(error.status).send({ error: { code: "CHANNEL_BOT_REFUSED", message: error.message } });
       throw error;
     }
   });
-  app.post("/api/channels/telegram/bot/test", options.routeOptions, async (request, reply) => {
-    const owner = await telegramReady(request, reply);
-    return owner ? options.telegram!.test(owner) : reply;
+  app.post("/api/channels/:provider/bot/test", options.routeOptions, async (request, reply) => {
+    const bot = await botReady(request, reply);
+    return bot ? bot.channel.test(bot.owner) : reply;
   });
-  app.patch("/api/channels/telegram/bot", options.routeOptions, async (request, reply) => {
-    const owner = await telegramReady(request, reply);
-    if (!owner) return reply;
+  app.patch("/api/channels/:provider/bot", options.routeOptions, async (request, reply) => {
+    const bot = await botReady(request, reply);
+    if (!bot) return reply;
     const { senderMode } = z.object({ senderMode: z.enum(["OWNER", "LINKED"]) }).strict().parse(request.body);
-    return await options.telegram!.setSenderMode(owner, senderMode)
-      ?? reply.code(404).send({ error: { code: "CHANNEL_BOT_NOT_FOUND", message: "No Telegram bot is connected." } });
+    return await bot.channel.setSenderMode(bot.owner, senderMode)
+      ?? reply.code(404).send({ error: { code: "CHANNEL_BOT_NOT_FOUND", message: `No ${bot.label} bot is connected.` } });
   });
-  app.delete("/api/channels/telegram/bot", options.routeOptions, async (request, reply) => {
-    const owner = await telegramReady(request, reply);
-    if (!owner) return reply;
-    return await options.telegram!.disconnect(owner) ? { disconnected: true }
-      : reply.code(404).send({ error: { code: "CHANNEL_BOT_NOT_FOUND", message: "No Telegram bot is connected." } });
+  app.delete("/api/channels/:provider/bot", options.routeOptions, async (request, reply) => {
+    const bot = await botReady(request, reply);
+    if (!bot) return reply;
+    return await bot.channel.disconnect(bot.owner) ? { disconnected: true }
+      : reply.code(404).send({ error: { code: "CHANNEL_BOT_NOT_FOUND", message: `No ${bot.label} bot is connected.` } });
   });
   app.delete("/api/channels/identities/:identityId", options.routeOptions, async (request, reply) => {
     const owner = await ready(request, reply);

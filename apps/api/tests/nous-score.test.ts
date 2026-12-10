@@ -494,6 +494,7 @@ describe("nousScore", () => {
       ["space_nous_followup", "Give exactly one trigger: at or inMinutes, ticket, or room and pane.", true],
       ["space_codex_reset_redeem", "space_mailbox_1@gmail.com is back by itself Sat 14 Nov, 02:16 Asia/Jakarta, within 6 hours: a credit now would be wasted. Nothing spent.", true],
       ["space_mail_read", "info@example.invalid: info@example.invalid: Gmail no longer has that message or thread. Connected Gmail accounts: info@example.invalid. Next: find it with space_mail_search.", true],
+      ["space_mail_read", "space_mailbox_1@gmail.com: space_mailbox_1@gmail.com: Gmail request failed (400): invalidArgument: Invalid id value. Next: read it once more; if it fails the same way, report the error.", true],
       ["space_mail_search", "crew@spaceapp.dev is not a mail account of this pane.", true],
       ["space_mail_modify", "Not moved out of the inbox: the operator brought mail from example.invalid shaped \"vzdump backup status (pve): backup failed\" back 2 times (UNARCHIVE 2026-12-03, UNARCHIVE 2026-12-03). Leave it in the inbox; report needs_user if it waits on the operator. Nothing was changed.", true],
       // 14/11 slice 11: answers that name the next call (another pane, a key, a pane kind, a field) or a state Space holds today.

@@ -658,6 +658,8 @@ const nousCharacterModeSchema = z.enum(["default", "friendly", "professional", "
 export const NOUS_AUTONOMY_LEVELS = ["observe", "propose", "small", "category"] as const;
 export type NousAutonomy = typeof NOUS_AUTONOMY_LEVELS[number];
 export const nousAutonomyRank = (level: NousAutonomy | undefined) => NOUS_AUTONOMY_LEVELS.indexOf(level ?? "small");
+/** ~$50 a day at Nous's Bedrock mix (9-10/12: 0.8M tokens cost $1.89), below the Gateway's $150 Bedrock day cap. */
+export const NOUS_BEDROCK_DAILY_TOKENS = 20_000_000;
 export const nousSettingsSchema = z.object({
   /** Missing tabs stay on. Conversation is always visible and cannot be switched off. */
   dockTabs: z.object({
@@ -682,6 +684,8 @@ export const nousSettingsSchema = z.object({
   autonomy: z.enum(NOUS_AUTONOMY_LEVELS).optional().catch(undefined),
   enabled: z.boolean().default(false),
   maxTurnsPerHour: z.number().int().min(1).max(120).default(20),
+  /** Operator 8/12 (nous_msg:cafa6e87): Nous's Bedrock tokens (input, cache reads included, + output) per UTC day; reached, Bedrock is skipped until 00:00 UTC; unset is NOUS_BEDROCK_DAILY_TOKENS. */
+  bedrockDailyTokens: z.number().int().min(0).max(1_000_000_000).optional(),
   /** Deprecated JSON field from the first dev slice; lowSpend.mode now controls the policy. */
   lowTokenAutomatic: z.boolean().default(true),
   lowSpend: nousLowSpendSettingsSchema.default(() => nousLowSpendSettingsSchema.parse({})),

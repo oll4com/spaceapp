@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 // the first fallback that succeeds is used. A failed selection is retried after
 // FAILURE_TTL_MS, so it returns as soon as it works again.
 export const DELEGATED_FALLBACK_MODELS = ["gpt-5.5", "gpt-5.4-mini", "gpt-5-mini"];
-// gpt-live-1 first, then the GA Realtime models, newest first.
-export const VOICE_FALLBACK_MODELS = ["gpt-live-1", "gpt-realtime-2.1", "gpt-realtime-2", "gpt-realtime"];
+// GPT-Live first (newest first), then the GA Realtime models, newest first.
+export const VOICE_FALLBACK_MODELS = ["gpt-live-1.1", "gpt-live-1", "gpt-realtime-2.1", "gpt-realtime-2", "gpt-realtime"];
 // Realtime models reject the GPT-Live-only voices (gleam, bossa, tempo).
 const REALTIME_VOICES = new Set(["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"]);
 const REALTIME_FALLBACK_VOICE = "marin";

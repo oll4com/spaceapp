@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bridgeFishVoice, FISH_ASR_URL, FISH_TTS_URL, packMsg, unpackMsg } from "../src/fish-voice-bridge.js";
 
 class FakeSocket extends EventEmitter {
@@ -15,13 +15,14 @@ class FakeSocket extends EventEmitter {
   receive(message: unknown) { this.emit("message", packMsg(message), true); }
 }
 
-function setup() {
+function setup(model?: string) {
   const client = new FakeSocket();
   client.readyState = 1;
   const upstreams: Array<{ url: string; headers: Record<string, string>; socket: FakeSocket }> = [];
   const closes: string[] = [];
   bridgeFishVoice(client as unknown as WebSocket, {
     apiKey: "fish-test-key",
+    model,
     connect: (url, headers) => { const socket = new FakeSocket(); upstreams.push({ url, headers, socket }); return socket as unknown as WebSocket; },
     onClose: ({ reason }) => closes.push(reason)
   });
@@ -47,7 +48,7 @@ describe("Fish Audio voice bridge", () => {
   it("relays microphone audio and only the agent's speech-to-text events", () => {
     const { client, asr, json } = setup();
     expect(asr.url).toBe(FISH_ASR_URL);
-    expect(asr.headers).toEqual({ Authorization: "Bearer fish-test-key", model: "transcribe-stream-1" });
+    expect(asr.headers).toEqual({ Authorization: "Bearer fish-test-key", model: "transcribe-stream-2" });
     expect(unpackMsg(asr.socket.sent[0]!.data as Buffer)).toMatchObject({ type: "config", audio: { format: "pcm_s16le", sample_rate: 16000, channels: 1 } });
     client.emit("message", Buffer.from([7, 8]), true);
     const audio = unpackMsg(asr.socket.sent[1]!.data as Buffer) as { type: string; data: Uint8Array };
@@ -60,8 +61,9 @@ describe("Fish Audio voice bridge", () => {
     expect(unpackMsg(asr.socket.sent[2]!.data as Buffer)).toEqual({ type: "agent_speaking", speaking: true });
   });
 
-  it("speaks a reply with Drama 3 and stops it on barge-in", () => {
-    const { client, upstreams, json } = setup();
+  it("speaks a reply with the chosen models and stops it on barge-in", () => {
+    const { client, upstreams, json, asr } = setup("drama-3+transcribe-stream-1");
+    expect(asr.headers.model).toBe("transcribe-stream-1");
     const voice = "c70cfb98867a4bfb9ae20d2401257b92";
     client.emit("message", Buffer.from(JSON.stringify({ type: "say", text: "Hello there", voice })), false);
     const tts = upstreams[1]!;
@@ -97,5 +99,16 @@ describe("Fish Audio voice bridge", () => {
     second.asr.socket.emit("error", new Error("Unexpected server response: 402"));
     expect(second.client.closed).toEqual({ code: 1011, reason: "fish_402" });
     expect(second.closes).toEqual(["fish_402"]);
+  });
+
+  it("falls back to the old Fish models when the env names them", () => {
+    vi.stubEnv("SPACE_FISH_TTS_MODEL", "drama-3");
+    vi.stubEnv("SPACE_FISH_ASR_MODEL", "transcribe-stream-1");
+    try {
+      const { client, upstreams, asr } = setup();
+      expect(asr.headers.model).toBe("transcribe-stream-1");
+      client.emit("message", Buffer.from(JSON.stringify({ type: "say", text: "hi", voice: "c70cfb98867a4bfb9ae20d2401257b92" })), false);
+      expect(upstreams[1]!.headers.model).toBe("drama-3");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

@@ -13,6 +13,7 @@ import type {
 import { SpaceFeatureDisabledError, makeSpaceId, nowIso, redactArtifactMetadata, redactMemoryText } from "@space/runtime";
 import { childProcessEnv } from "./child-process-env.js";
 import { chromeSandboxCheck } from "./browser-sandbox.js";
+import { maskQrCodes } from "./browser-qr-mask.js";
 
 export interface BrowserEvidenceCaptureInput extends CreateBrowserEvidenceInput {
   targetUrl: string;
@@ -463,7 +464,7 @@ export function createBrowserEvidenceCapture(config: BrowserEvidenceCaptureConfi
       };
 
       const artifacts = await Promise.all([
-        writeEvidenceArtifact(captureDir, captureId, "screenshot.png", Buffer.from(screenshot.data, "base64"), {
+        writeEvidenceArtifact(captureDir, captureId, "screenshot.png", Buffer.from(maskQrCodes(screenshot.data), "base64"), {
           kind: "SCREENSHOT",
           mimeType: "image/png",
           metadata: { ...commonMetadata, channel: "screenshot" }

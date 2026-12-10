@@ -72,13 +72,15 @@ function fixture(options: { busy?: boolean; slack?: boolean } = {}) {
   const whatsapp = { post: vi.fn<(input: { to: string; text: string }) => Promise<undefined>>(async () => undefined) };
   const telegram = { post: vi.fn<(input: { botId: string; chatId: string; text: string; topic: string | null }) => Promise<undefined>>(async () => undefined),
     bots: vi.fn(async () => []) };
+  const discord = { post: vi.fn<(input: { botId: string; channelId?: string; userId?: string; text: string }) => Promise<undefined>>(async () => undefined),
+    bots: vi.fn(async () => []) };
   const finishRun = (requestKey: string, content: string, status = "COMPLETED") => {
     const run = runs.get(requestKey)!; run.status = status;
     const sessionId = memory.threads[0]!.sessionId!;
     messages.set(sessionId, [...(messages.get(sessionId) ?? []), { messageId: run.responseMessageId, content }]);
   };
   const deps = {
-    repo: memory.repo, slack: options.slack === false ? null : slack, teams: null, whatsapp, telegram,
+    repo: memory.repo, slack: options.slack === false ? null : slack, teams: null, whatsapp, telegram, discord,
     providers: [{ provider: "SLACK" as const, configured: true, reason: null }, { provider: "TEAMS" as const, configured: false, reason: "Not configured." }],
     store: {
       getSpaceAgentSession: vi.fn(async (sessionId: string) => ({ sessionId, isActive: true })),
@@ -100,7 +102,7 @@ function fixture(options: { busy?: boolean; slack?: boolean } = {}) {
     appOrigin: "https://space.example",
     log: vi.fn()
   };
-  return { service: createDotChannelService(deps), deps, memory, slack, whatsapp, telegram, runs, messages, finishRun };
+  return { service: createDotChannelService(deps), deps, memory, slack, whatsapp, telegram, discord, runs, messages, finishRun };
 }
 const message = (extra: Partial<ChannelInboundMessage> = {}): ChannelInboundMessage => ({ provider: "SLACK", tenantId: "T1", eventId: `Ev${Math.random()}`,
   conversationId: "D1", threadKey: "direct", conversationKind: "DIRECT", externalUserId: "U1", replyAddress: "U1", displayName: "Maria", text: "hello", serviceUrl: null, ...extra });
@@ -346,5 +348,16 @@ describe("Telegram with Dots (plan coWUp step 9α)", () => {
     await expect(f.service.toolSend({ sessionId: "session:x" }, "user:1", "channel.telegram.send", { text: "x", where: "thread" }))
       .resolves.toMatchObject({ status: "BLOCKED" });
   });
-});
 
+  it("Discord: a linked DM drives the Dot and channel.discord.send reaches the owner's DM, never a server thread without approval", async () => {
+    const f = fixture();
+    const dc = { provider: "DISCORD" as const, tenantId: "900", conversationId: "dm-42", externalUserId: "42", replyAddress: "42", onlyOwner: "user:1" };
+    await linked(f, dc);
+    expect(f.memory.identities).toMatchObject([{ provider: "DISCORD", tenantId: "900", ownerUserId: "user:1" }]);
+    await expect(f.service.toolSend({ sessionId: "session:x" }, "user:1", "channel.discord.send", { text: "Report ready" }))
+      .resolves.toEqual({ status: "COMPLETED", result: { sent: true, provider: "DISCORD", where: "direct" } });
+    expect(f.discord.post).toHaveBeenLastCalledWith({ botId: "900", userId: "42", text: "Report ready" });
+    await expect(f.service.toolSend({ sessionId: "session:x" }, "user:1", "channel.discord.send", { text: "x", where: "thread" }))
+      .resolves.toMatchObject({ status: "BLOCKED" });
+  });
+});

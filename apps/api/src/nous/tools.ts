@@ -66,14 +66,14 @@ import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
 import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
-import { answerWithoutCliHold, approvalAnsweredSince } from "./approved-pane-delivery.js";
+import { answerWithoutCliHold, approvalAnsweredSince, noAiCliPane } from "./approved-pane-delivery.js";
 import { autoWaitReport, awaitsOperator, type CloseoutSkip, NOUS_SAVE_NO_ROOM, NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, nousMemoryOnly, reportSettled, staleAutoQuestion } from "./save-request.js";
 import { PREDICTION_AGAINST_RECOMMENDATION, predictedAnswer, predictionAgainstRecommendation, textPrediction } from "./predictions.js";
 import { SECURITY_OWN_HOST_KINDS } from "../security-copilot/service.js";
 import { MONITORING_OWN_HOST_KINDS } from "../monitoring-copilot/service.js";
 import { foldText, isNousCard, sameCardSubject, NOUS_PREDICTION_RULE, actItemsMissingLink, handsItemsMissingLink, NOUS_ACT_LINK_RULE, NOUS_HANDS_RULE, ruleRecommendation, titleWords } from "./pane-notices.js";
 import { labTestHold, namesShortId, unpanedCardHint, waitsOnOperatorClaim } from "./pane-watch.js";
-import { paneLaterHold } from "./pane-later-holds.js";
+import { paneLaterHold, spaceKeepsPane } from "./pane-later-holds.js";
 import { nousOpsGatewayText, nousOpsNousCloudText, nousOpsServicesText, nousOpsUsageText } from "./ops-views.js";
 import { nousProgressText } from "./progress.js";
 import { historicalToolHold, PLAN_MAP_ANSWER, WEB_READ_SITE_DOWN } from "./tool-holds.js";
@@ -109,7 +109,7 @@ import { redactMemoryText, SpaceConflictError, SpaceFeatureDisabledError } from 
 export function createNousTools(deps: NousToolDeps) {
   const {
     fail, sent, rememberSent, hold, linkError, linkDown, heldAnswer, withoutCardAnswerCorrections, memorySource, operatorSource,
-    memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, lessonHold, principleHold, scopeHold, releaseYes,
+    memorySourceRequired, lessonsShown, freshLessons, orderLessonNotes, orderLessons, memoryNote, lessonHold, principleHold, scopeHold, releaseYes,
     accountNote, supportRefused, ownAddresses, cardWithoutOwnAddresses, sendOrderHold, accountCheck, accountFacts, vaultCodeHold,
     mailCodeHold, checkoutHold, paneSends, workTargets, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
@@ -359,7 +359,7 @@ export function createNousTools(deps: NousToolDeps) {
         return { ...sent, result: `${note}\n${sent.result}` };
       }
       // A pane with no AI CLI (a shell terminal, or no CLI at all) is held, since native controls fail there and the send was only retried (R42).
-      const shell = panes.find((pane) => pane.mode === "TERMINAL" ? !(cliToggleRuntimeIds as readonly string[]).includes(pane.terminalRuntimeId ?? "") : !isCliPane(pane));
+      const shell = panes.find(noAiCliPane);
       if (shell) {
         // Queue item 45b: name the tools that fit, and the room's CLI panes, so the next call is the right one.
         const cliPanes = (await openPanes(room.id)).filter((pane) => pane.mode === "TERMINAL" && (cliToggleRuntimeIds as readonly string[]).includes(pane.terminalRuntimeId ?? ""));
@@ -1492,7 +1492,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (update.status && !(update.order && await memorySource(update.order, ctx))) return hold("Goal status unchanged", "Only the operator's own order pauses or resumes a goal: "
         + "give its message id in order (space_conversation lists it). Without one, tell the operator which goals to pause or resume in the Goals view. Nothing changed.");
       const runNow = update.waitsOn?.kind === "DATE" ? await deferralProblem(ctx.owner, update.waitsOn.what, update.waitsOn.until, reason) : null;
-      if (runNow) return hold("Run it now", runNow);
+      if (runNow) memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`);
       if (reason && update.waitsOn) update.waitsOn = { ...update.waitsOn, what: `${update.waitsOn.what} (reason: ${reason})` };
       const outcome = await deps.goals.recordUpdate(ctx.owner, update, ctx.turnId);
       if ("problem" in outcome) return fail("Goal not updated", outcome.problem);
@@ -1512,7 +1512,7 @@ export function createNousTools(deps: NousToolDeps) {
     },
     async space_plan_update(args, ctx) {
       const runNow = args.waitsOn?.kind === "DATE" ? await deferralProblem(ctx.owner, args.waitsOn.what, args.waitsOn.until, args.reason) : null;
-      if (runNow) return hold("Run it now", runNow);
+      if (runNow) memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`);
       // A wait or park that holds the plan on a freeze needs the operator's order; an OPERATOR wait or condition asks the operator, so it holds nothing by Nous's word.
       const holds = (args.waitsOn && args.waitsOn.kind !== "OPERATOR") || args.park?.conditions.some((condition) => condition.who !== "OPERATOR");
       const freeze = holds ? [args.reason, args.waitsOn?.what, args.park?.reason, ...(args.park?.conditions ?? []).map((condition) => condition.what)]
@@ -1565,9 +1565,9 @@ export function createNousTools(deps: NousToolDeps) {
       // A non-operator wait no longer parks open steps no pane works on unless its reason says why they need it.
       if (args.waitsOn && args.waitsOn.kind !== "OPERATOR" && !args.reason && !args.link && !closing && openSteps.length && before) {
         const pane = before.roomId && before.paneId ? (await deps.listPanes(before.roomId).catch(() => [])).find((entry) => entry.id === before.paneId && !entry.isClosed) : undefined;
-        if (!pane || (await deps.inspectPane(pane).catch(() => null))?.state !== "RUNNING") return hold("Send the open steps first",
-          `This ${args.waitsOn.kind} wait would hold the whole plan and no pane works on it now; still open: ${openSteps.map((step) => `step ${step.order} "${step.title}"`).join(", ")}. `
-          + "Send each one that does not need this wait to a pane now (link), then set the wait; if every open step needs it, say why in reason. Nothing changed.");
+        if (!pane || (await deps.inspectPane(pane).catch(() => null))?.state !== "RUNNING") memoryNote(ctx,
+          `From your memory: this ${args.waitsOn.kind} wait holds the whole plan and no pane works on it now; still open: ${openSteps.map((step) => `step ${step.order} "${step.title}"`).join(", ")}. `
+          + "Send each one that does not need this wait to a pane now (link); if every open step needs it, say why in reason.");
       }
       const input: UpdatePlanProgressRequest = {
         ...(args.executionStatus ? { executionStatus: args.executionStatus } : {}),
@@ -2673,43 +2673,43 @@ export function createNousTools(deps: NousToolDeps) {
         const held = await saveToMemoryGuard(ctx.owner, found.pane!.roomId, [found.pane!]);
         return held ? `Its "save to memory" is refused now: ${held.result} Once that is cleared, send it exactly "save to memory"` : "Send it exactly \"save to memory\"";
       };
+      const advice: string[] = [], advise = (_display: string, result: string) => advice.push(result); // operator 10/12 space_memory:7e946cdd: no rules, only memory
       // Operator 28/10 (finished panes at once): idle after its done or failed report is not working; 1/12 Zoe: nor idle 2 min after opening with no report (7/12 23:49 Bruno: KEEP_OPEN neither).
       if ((args.verdict === "OK_WORKING" || args.verdict === "KEEP_OPEN") && deps.paneLastReport) {
         const last = await deps.paneLastReport(ctx.owner, found.pane.id).catch(() => null), unused = !last && Date.now() - Date.parse(found.pane.createdAt) > 120_000;
         const state = unused || (args.verdict === "OK_WORKING" && last && (last.status === "DONE" || last.status === "FAILED")) ? (await deps.inspectPane(found.pane).catch(() => null))?.state : null;
-        if (state && state !== "RUNNING" && (last || state === "IDLE")) {
-          return hold(`${paneLabel(found.pane)} is not working`, last ? `${paneLabel(found.pane)} reported ${last.status.toLowerCase()} at ${last.at.slice(11, 16)} UTC ("${last.summary}") and sits idle at its prompt (${state}), `
+        if (state && state !== "RUNNING" && (last || (state === "IDLE" && !await spaceKeepsPane(found.pane, () => dueTasks(ctx.owner, [found.pane!.id]), { deps, owner: ctx.owner })))) {
+          advise(`${paneLabel(found.pane)} is not working`, last ? `${paneLabel(found.pane)} reported ${last.status.toLowerCase()} at ${last.at.slice(11, 16)} UTC ("${last.summary}") and sits idle at its prompt (${state}), `
             + `so OK_WORKING would hide a finished pane. ${await saveStep()} and close it once the save shows, or record KEEP_OPEN with the reason and nextCheckInMinutes.` : `${paneLabel(found.pane)} has no report and sits idle at its prompt since it opened: it has no work. ${args.verdict} is refused: close it (space_close_pane; nothing to save) or send its task (space_send_to_pane).`);
         }
       }
       // R35-1 (2/11: frozen Alex/Emma was checked "ok working" at 19:41 and "waiting date" at 21:26 UTC): a stuck pane needs an act, not a verdict.
       const stuck = ["OK_WORKING", "WAITING_OPERATOR", "WAITING_DATE", "KEEP_OPEN"].includes(args.verdict) ? deps.stuckPane?.(found.pane.id) : null;
-      if (stuck) return hold(`${paneLabel(found.pane)} is stuck`, `${paneLabel(found.pane)}: ${stuck}. A ${args.verdict} verdict would hide it; act on it, or record NEEDS_ACTION or BLOCKED.`);
+      if (stuck) advise(`${paneLabel(found.pane)} is stuck`, `${paneLabel(found.pane)}: ${stuck}. A ${args.verdict} verdict would hide it; act on it, or record NEEDS_ACTION or BLOCKED.`);
       // Operator 8/11 (nous_msg:67c4b21b) and 3/12 («δεν μου εχει ερθει κανενα need you»): a pane kept for the operator, or WAITING_OPERATOR, has their card or decision behind it.
-      const labNote = args.verdict === "OK_WORKING" ? null : labTestHold([args.note ?? ""], `Send ${paneLabel(found.pane)} its test now (space_send_to_pane) and record OK_WORKING.`);
-      if (labNote) return hold(...labNote);
+      const labNote = args.verdict === "OK_WORKING" ? null : labTestHold([args.note ?? ""], `Send ${paneLabel(found.pane)} its test now (space_send_to_pane) and record OK_WORKING.`); if (labNote) advise(...labNote);
       if (args.verdict === "WAITING_OPERATOR" || (args.verdict === "KEEP_OPEN" && waitsOnOperatorClaim(args.note ?? ""))) {
         const paneId = found.pane.id, named = (id: string) => namesShortId(args.note ?? "", id), cards = await deps.paneNeeds?.(ctx.owner).catch(() => []) ?? [];
         const carded = cards.some((item) => item.paneId === paneId || named(item.id))
           || (await deps.decisions?.(ctx.owner, undefined, ["OPEN"]).catch(() => []) ?? []).some((decision) => decision.refs.paneId === paneId || named(decision.id))
           // Operator 8/12 («δεν βλέπω όλα αυτά σε needs you»): an Engineer item shows only in its pane, so it needs Nous's decision (space_ask_operator); other copilot items reach Needs you.
           || (await deps.copilots?.items(ctx.owner).catch(() => []) ?? []).some((item) => item.copilot !== "ENGINEER" && (item.paneId === paneId || named(item.id)));
-        if (!carded) return hold(`${paneLabel(found.pane)} has no card for the operator`, `Your note says ${paneLabel(found.pane)} waits for the operator, and they have no Needs you `
+        if (!carded) advise(`${paneLabel(found.pane)} has no card for the operator`, `Your note says ${paneLabel(found.pane)} waits for the operator, and they have no Needs you `
           + "card, open decision or copilot item on it (an Engineer project's NEEDS_DECISION or question needs your space_ask_operator naming it). Raise the card first (space_notify_operator) or give another reason." + unpanedCardHint(cards, found.pane.roomId));
       }
       const later = await paneLaterHold(args, found.pane, () => dueTasks(ctx.owner, [found.pane!.id]), saveStep, undefined, { deps, owner: ctx.owner, saveRefused: async () => Boolean(await saveToMemoryGuard(ctx.owner, found.pane!.roomId, [found.pane!])) });
-      if (later) return hold(`${paneLabel(found.pane)} ${later.display}`, later.result);
+      if (later) advise(`${paneLabel(found.pane)} ${later.display}`, later.result);
       // R21-appstudio-kick (c) (Alex/Emma idle 18:18-01:11 UTC 30/10 with three briefs waiting, read as working).
       const briefs = args.verdict === "OK_WORKING" ? deps.briefsWaiting?.(found.pane.id) : null;
       // 5/11 (8 holds in 6 h): the watch's snapshot outlives a kickoff (Kate held 5 s after "its agent got the kickoff"): a pane RUNNING now works.
       if (briefs && (await deps.inspectPane(found.pane).catch(() => null))?.state !== "RUNNING") {
         // Oscar 5/11: 14 briefs since 08:20 while space_copilot_control answered "already running": a run that reads RUNNING is no working agent.
-        return hold(`${paneLabel(found.pane)} is not working`, `${paneLabel(found.pane)} sits idle at its prompt with ${briefs}, so OK_WORKING would hide it. `
+        advise(`${paneLabel(found.pane)} is not working`, `${paneLabel(found.pane)} sits idle at its prompt with ${briefs}, so OK_WORKING would hide it. `
           + "Its copilot run may read RUNNING while its agent waits: read it (space_read_pane) and get it going with space_send_to_pane (the next brief) or "
           + "space_restart_pane; space_copilot_control start only when its run is off; or record WAITING_* with what it waits for and nextCheckInMinutes.");
       }
       const checked = await deps.paneWatch.checked(ctx.owner, only?.room ?? room, found.pane, args);
-      return moved ? { ...checked, result: `${moved}${checked.result}` } : checked;
+      return { ...checked, result: `${moved}${checked.result}${advice.length ? `\n\nFrom your memory: ${advice.join("\n")}` : ""}` };
     },
     async space_pane_reports(args, ctx) {
       if (!deps.paneReports) return fail("Pane reports are unavailable");
@@ -2941,7 +2941,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (!deps.mailCampaigns) return fail("Mail Campaigns are unavailable");
       try {
         // Daily Nous errors 1/12 08:27Z: a campaign already IN_REVIEW is asked (a change re-asks it by itself), so submitting it again is no error.
-        const mail = deps.mailCampaigns, asked = await mail.campaign(ctx.owner, args.campaign).then((row) => row.status === "IN_REVIEW" ? row : mail.submit(ctx.owner, args.campaign));
+        const mail = deps.mailCampaigns, asked = await mail.campaign(ctx.owner, args.campaign).then(async (row) => row.status === "IN_REVIEW" ? row : (args.seedAllowance && await mail.allowSeed(ctx.owner, row.id, "Nous", args.seedAllowance), mail.submit(ctx.owner, row.id)));
         if (await deps.coversApproval?.(ctx.owner).catch(() => false)) {
           return { ok: true, display: `Put ${asked.name} in review (yours: "May send" is on)`, result: `${asked.id} waits for you, never the operator: read every mail with space_mail_campaigns {"campaign":"${asked.id}","offset":0}, then space_mail_campaign_approve with its fingerprint, or decline it (space_ask_operator COPILOT MAIL CAMPAIGN cancel).` };
         }
@@ -3441,8 +3441,9 @@ export function createNousTools(deps: NousToolDeps) {
         const found = await findPane(room, args.pane);
         if (!found.pane) return fail(`Could not find ${args.pane}`, found.problem!);
         pane = { paneId: found.pane.id, paneLabel: paneLabel(found.pane) };
-        const finished = reason ? null : await paneWaits.finished(ctx.owner, found.pane, args.at !== undefined || args.inMinutes !== undefined ? ctx.turnId : undefined);
-        if (finished) return hold("Read it now", finished);
+        const timed = args.at !== undefined || args.inMinutes !== undefined, finished = reason ? null : await paneWaits.finished(ctx.owner, found.pane, timed ? ctx.turnId : undefined);
+        // A pane wait on an idle finished pane never fires (a fact, held); with a time it is advice from memory (operator 10/12 space_memory:7e946cdd).
+        if (finished) { if (!timed) return hold("Read it now", finished); memoryNote(ctx, `From your memory: ${finished.replace(/ Nothing was set;.*$/s, "")}`); }
       }
       // 29/11 (22 of 33 "Give exactly one trigger" in 7 days, 13 of 19 retries kept the time): a time with room and pane means "look at that pane then".
       const about = pane && !followup.ticket && (followup.at !== undefined || followup.inMinutes !== undefined) ? pane : null;
@@ -3450,29 +3451,28 @@ export function createNousTools(deps: NousToolDeps) {
       // 30/11 REVIEW: a short time wait to read a pane its note names reads a finished one now and wakes on a working one's turn end.
       const near = followup.op === "add" && !about && !reason && !followup.ticket && !pane && followup.note ? await paneWaits.forNote(ctx.owner, followup.note,
         followup.at !== undefined ? Date.parse(followup.at) - Date.now() : (followup.inMinutes ?? 0) * 60_000, ctx.turnId) : null;
-      if (near && "readNow" in near) return hold("Read it now", near.readNow);
-      if (near) { pane = near.pane; delete followup.at; delete followup.inMinutes; }
+      if (near && "readNow" in near) memoryNote(ctx, `From your memory: ${near.readNow.replace(/ Nothing was set;.*$/s, "")}`);
+      else if (near) { pane = near.pane; delete followup.at; delete followup.inMinutes; }
       // Queue items 846 + 915: only a time trigger is weighed; a ticket or a pane is a real event to wait for.
       if (followup.op === "add" && !followup.ticket && !pane) {
         const words = `${followup.note ?? ""} ${reason ?? ""}`;
-        if (OPEN_ENDED_WAIT.test(words) && !deferralHold(words)) return hold("No time to wait for", `"${clipText(followup.note ?? "", 160)}" waits on something with no known time, `
-          + "so a clock follow-up only guesses. Check it now; to be woken when a pane's turn ends give room and pane, for a ticket give ticket; "
-          + "or name the time it really happens (a date, a reset, an ETA). Nothing was set.");
+        if (OPEN_ENDED_WAIT.test(words) && !deferralHold(words)) memoryNote(ctx, `From your memory: "${clipText(followup.note ?? "", 160)}" waits on something with no known time, `
+          + "so a clock follow-up only guesses. Check it now; to be woken when a pane's turn ends give room and pane, for a ticket give ticket; or name the time it really happens (a date, a reset, an ETA).");
         const runNow = await deferralProblem(ctx.owner, followup.note ?? "", followup.at ?? (followup.inMinutes ? new Date(Date.now() + followup.inMinutes * 60_000).toISOString() : null), reason);
-        if (runNow) return hold("Run it now", runNow);
+        if (runNow) memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`);
         // A notification that waits on no one (closed already, or no operator ask still open) is resolved now, not reminded of.
         if (!reason && deps.notifications?.get) for (const id of new Set(followup.note?.match(/\bnotification:[A-Za-z0-9_-]{6,80}/g) ?? [])) {
           const item = await deps.notifications.get!(ctx.owner, id).catch(() => null);
           if (!item) continue;
-          if (item.status === "ACKED" || item.status === "RESOLVED") return hold("Run it now", `${id} ("${clipText(item.title, 80)}") is already ${item.status.toLowerCase()}: `
-            + "nothing waits on it. Continue its work in this turn; if something else holds it, give reason. Nothing was set.");
-          if (!(await operatorAskStays(ctx.owner, item, undefined))) return hold("Run it now", `${id} ("${clipText(item.title, 80)}") waits on no operator answer: `
-            + "if it is handled, close it now (space_resolve_notification); if not, do it in this turn. If something else holds it, give reason. Nothing was set.");
+          if (item.status === "ACKED" || item.status === "RESOLVED") memoryNote(ctx, `From your memory: ${id} ("${clipText(item.title, 80)}") is already ${item.status.toLowerCase()}: `
+            + "nothing waits on it. Continue its work in this turn.");
+          else if (!(await operatorAskStays(ctx.owner, item, undefined))) memoryNote(ctx, `From your memory: ${id} ("${clipText(item.title, 80)}") waits on no operator answer: `
+            + "if it is handled, close it now (space_resolve_notification); if not, do it in this turn.");
         }
       }
       const set = await deps.followups.run(ctx.owner, reason && followup.note ? { ...followup, note: `${followup.note} (wait reason: ${reason})` } : followup, pane);
       return about && set.ok ? { ...set, result: `${set.result} The time is its trigger: it does not fire when ${about.paneLabel} finishes (for that give room and pane with no time).` }
-        : near && set.ok ? { ...set, result: `${set.result}${near.said}` } : set;
+        : near && "said" in near && set.ok ? { ...set, result: `${set.result}${near.said}` } : set;
     },
     async space_ops_nous_cloud(args) {
       if (!deps.ops) return fail("Ops views are unavailable");

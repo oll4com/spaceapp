@@ -16,7 +16,7 @@ import {
   inferProviderFromModel
 } from "@space/contracts";
 import type { SpaceApiConfig } from "./config.js";
-import { FISH_ASR_URL, FISH_AUDIO_KEY_FILE } from "./fish-voice-bridge.js";
+import { FISH_ASR_URL, FISH_AUDIO_KEY_FILE, fishTtsModel } from "./fish-voice-bridge.js";
 import { grantVoicePlan, isGrantLiveProvider, readGrantKeys, type GrantKeys } from "./voice-grants.js";
 import { configuredDelegateModel, estimateLiveCost } from "./live-model-policy.js";
 import { isGptLiveModel, resolveDelegatedModel, voiceForModel, voiceModelCandidates, voiceModelUnavailable, type LiveModelFallback } from "./live-openai-model-fallback.js";
@@ -26,12 +26,13 @@ import { LIVEKIT_GRANT_CLOSED, liveKitMeter } from "./livekit-meter.js";
 export { delegatedReasoningEffort } from "./live-openai-model-fallback.js";
 
 export const voiceTranscriptionModelOptions: VoiceTranscriptionModel[] = [
+  "gemini-4-live",
   "gemini-3.8-live",
   "gemini-3.8-live-extended-thinking",
   "gemini-3.1-flash-live-preview",
   "gemini-2.5-flash-native-audio-latest",
   "gemini-2.5-flash",
-  "gemini-2.0-flash-exp",
+  "gpt-live-1.1",
   "gpt-live-1",
   "gpt-transcribe",
   "gpt-live-transcribe",
@@ -409,7 +410,7 @@ export function normalizeVoiceTranscriptionModel(model: VoiceTranscriptionModel 
   if (model && voiceTranscriptionModelSchema.safeParse(model).success) {
     return model as VoiceTranscriptionModel;
   }
-  return "gpt-live-1";
+  return "gpt-live-1.1";
 }
 
 export function sanitizeOfferSdp(sdp: string): string {
@@ -579,7 +580,7 @@ export async function createVoiceRealtimeCall(
     if (!cred.configured || !cred.apiKey) {
       throw new Error(cred.missingReason || "Google Gemini Live credentials not configured on Space.");
     }
-    const targetModel = input.model?.trim() || "gemini-3.8-live";
+    const targetModel = input.model?.trim() || "gemini-4-live";
     const wsBase = config.googleVoiceBaseUrl.replace(/^http/, "ws").replace(/\/+$/, "");
     const websocketUrl = `${wsBase}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${cred.apiKey}`;
     return voiceRealtimeSessionResponseSchema.parse({
@@ -597,7 +598,9 @@ export async function createVoiceRealtimeCall(
     if (!cred.configured || !cred.apiKey) {
       throw new Error(cred.missingReason || "Amazon Nova 2 Sonic credentials not configured on Space.");
     }
-    const targetModel = input.model?.trim() || "amazon.nova-2-sonic-v1:0";
+    const requestedNova = input.model?.trim();
+    // amazon.nova-sonic-v1:0 reached end of life on 2026-09-14; saved settings may still name it.
+    const targetModel = !requestedNova || requestedNova === "amazon.nova-sonic-v1:0" ? "amazon.nova-2-5-sonic" : requestedNova;
     const region = ownerCredential?.region || config.awsRegion || "us-east-1";
     const websocketUrl = `wss://bedrock-runtime.${region}.amazonaws.com/model/${targetModel}/invoke-with-bidirectional-stream`;
     return voiceRealtimeSessionResponseSchema.parse({
@@ -707,7 +710,8 @@ export async function createVoiceRealtimeCall(
     return voiceRealtimeSessionResponseSchema.parse({
       provider: "fish",
       protocol: "fish-cascade",
-      model: "drama-3",
+      // The bridge checks it against the registry before it reaches Fish.
+      model: input.model?.trim() || fishTtsModel(),
       websocketUrl: FISH_ASR_URL,
       token: cred.apiKey,
       sessionId: `fish_live_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
@@ -742,7 +746,7 @@ export async function createVoiceRealtimeCall(
   const baseUrl = normalizedBaseUrl(config.voiceTranscriptionBaseUrl);
   const normalizedModel = normalizeVoiceTranscriptionModel(input.model);
   const sanitizedSdp = sanitizeOfferSdp(input.offerSdp!);
-  const requestedModel = input.model?.trim() || config.voiceTranscriptionModel || "gpt-live-1";
+  const requestedModel = input.model?.trim() || config.voiceTranscriptionModel || "gpt-live-1.1";
   const requestedIsRealtime = /^gpt-(?:realtime(?:-|$)|4o(?:-mini)?-realtime)/.test(requestedModel) && requestedModel !== "gpt-realtime-whisper";
   const isTranscription = ["gpt-transcribe", "gpt-live-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].includes(requestedModel);
   if (!isGptLiveModel(requestedModel) && !requestedIsRealtime && !isTranscription) {

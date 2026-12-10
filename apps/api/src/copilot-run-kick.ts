@@ -151,7 +151,10 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
               await wait(room.ownerUserId, pane, unavailable ? "MODEL_UNAVAILABLE" : !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR" ? "NO_CLI" : "CLI_BUSY");
               continue;
             }
-            waits.delete(pane.id);
+            // Report audit 10/12 (jobrun:P4WdU6I3-Yx4 read RUNNING 14:30-17:12Z, no reason): every kick's turn met Space Gateway's 'no_accounts'.
+            // A turn the pool refused keeps the wait (and its 30-minute notice) running; the kickoff still goes out as the probe that sees the pool back.
+            if (before && observed.gatewayStopAt && Date.parse(observed.gatewayStopAt) >= before.at) await wait(room.ownerUserId, pane, "MODEL_UNAVAILABLE");
+            else waits.delete(pane.id);
             if (before?.started === false) deps.log.warn({ paneId: pane.id, typedAt: new Date(before.at).toISOString(), misses }, "Copilot run kickoff started no turn; typing it again");
             // The last kick for this same work started a turn (or cannot tell) and the work is unchanged: it made no progress.
             const idle = before?.key === key && !starting

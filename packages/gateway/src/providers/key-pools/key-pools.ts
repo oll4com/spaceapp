@@ -274,9 +274,13 @@ export type KeyPoolSlug = keyof typeof keyPoolProviders;
 /** A provider error saying the key has no credit (OpenAI: code credit_balance_exhausted or insufficient_quota, type insufficient_quota). */
 const outOfCredit = (error: { code?: unknown; type?: unknown } | undefined) =>
   Boolean(error) && (["insufficient_quota", "credit_balance_exhausted"].includes(String(error!.code)) || error!.type === "insufficient_quota");
-/** Azure deployments that take a model's overflow at its TPM limit (10/12): Global's 250K is the whole subscription's, the EU Data Zone's 100K apart. */
+/** A 403 saying the account's access period ended (AMD Token Lab: code access_expired, "Token Lab access period has ended"), not a bad key. */
+export const accessExpired = (error: { code?: unknown; type?: unknown }, text: string) =>
+  error.code === "access_expired" || error.type === "access_expired" || /access_expired|access period has ended/i.test(text);
+/** Azure deployments that take a model's overflow at its TPM limit (10/12): Global's 250K is the whole subscription's, the EU Data Zone's 100K apart.
+ *  Sol stays on Global Standard only (operator 10/12: the EU Data Zone deployment gpt-6.2-sol-eu has its own lower TPM and hit 429 under load). */
 export const AZURE_OVERFLOW: Record<string, string> = {
-  "gpt-6.2-astra": "gpt-6.2-astra-eu", "gpt-6.2-sol": "gpt-6.2-sol-eu", "gpt-6.1-terra": "gpt-6.1-terra-eu", "gpt-6-luna": "gpt-6-luna-eu"
+  "gpt-6.2-astra": "gpt-6.2-astra-eu", "gpt-6.1-terra": "gpt-6.1-terra-eu", "gpt-6-luna": "gpt-6-luna-eu"
 };
 // OpenCode keeps Sol on Global Standard, using the next Sol generation's independent capacity on a 429.
 const AZURE_GLOBAL_SOL = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"];
@@ -454,6 +458,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const message = typeof error.message === "string" ? error.message.slice(0, 300) : `HTTP ${status}`;
     // A rejected key leaves rotation until it is added again; a 403 can be about one model, so the key stays usable.
     if (status === 401) { await pool.refreshRejectedToken(account, "token_invalidated"); return true; }
+    // AMD Token Lab's 403 access_expired (6/12): the account's access period ended, the key is fine; out until the provider adds points.
+    if (status === 403 && accessExpired(error, text)) { await pool.markQuotaExceeded(account, { message, resetsInSeconds: 24 * 3600 }); return true; }
     if (status === 403) { await pool.markPermanentFailure(account, "token_invalidated", false); return true; }
     if (status === 402 || outOfCredit(error)) {
       // Out of credit: the key stays out of rotation for a day, or until the operator tops it up and tests it.

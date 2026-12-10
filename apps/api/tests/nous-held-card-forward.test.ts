@@ -70,7 +70,7 @@ describe("Nous forwarding a pane agent's card held for it", () => {
       dedupeKey: `agent:needs-you:${pane.id}`, telegram: false, payload: { ask: { question: "Sign in to NBG Business in Bob's browser", options: ["Done"], answer: { kind: "PANE" } } } });
     const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [pane], notifications: service,
       paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
-    const forward = { room: "Felix", pane: "Bob", reason: "Sign in to NBG Business as INTRAT239800002 in Bob's browser", ref: card.id, checked: ["Vault: ibank item has USERNAME+PASSWORD"] };
+    const forward = { room: "Felix", pane: "Bob", reason: "Sign in to NBG Business as INTRAT000000001 in Bob's browser", ref: card.id, checked: ["Vault: ibank item has USERNAME+PASSWORD"] };
     const held = await nous.execute("space_focus_pane", forward, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, display: "The pane's held card stays held" });
     expect(held.result).toMatch(/Vault fill gap.*sealed-fill\.ts/);

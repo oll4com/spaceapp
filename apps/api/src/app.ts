@@ -1197,11 +1197,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     return body;
   }
   const controlCliRooms = new WeakMap<FastifyRequest,string>();
-  const { controlQuota, controlSend } = createSpaceControlPaneActions({ store, cliTerminalManager, spaceAgentAdapter, antigravityUsageProvider, inspectRoomCli,
+  const { controlQuota, controlSend, fanoutPrompt } = createSpaceControlPaneActions({ store, cliTerminalManager, spaceAgentAdapter, antigravityUsageProvider, inspectRoomCli,
     roomCliSession, roomCliObservationCache, readPaneCliModelSettings, resolveOpenCodeServerControl,
     // Declared further down; the actions read them only when they run.
     dashboardAgentsCache: { delete: (roomId) => dashboardAgents.invalidate(roomId) }, nousRef: { get current() { return nousRef.current; } },
-    roomOwner: (roomId) => roomOwner(roomId) });
+    roomOwner: (roomId) => roomOwner(roomId), startPane: (pane, traceId) => roomPaneController.start(pane, traceId) });
   const { openControlPanes } = createSpaceControlPanesOpen({ store, cliTerminalManager, cliRuntimeRegistryCache, cliRuntimeVisibility, gatewayCliAccounts,
     antigravityUsageProvider, roomPaneCommands, controlSend,
     // Declared further down; panes.open saves a YouTube pane's video only when it runs.
@@ -1856,7 +1856,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // The platform routes: health, desktop releases, metrics, auth session, first setup, waitlist, app diagnostics settings, activity log (platform-routes-wiring.ts).
   const { setupOwnerVoiceRuntime, setupVoiceCredentials } = await registerPlatformRoutes(app, { apiStartedAt, config, appVersionReader, store, appDiagnosticsService,
     browserSessionManager, workerReadinessChecker, cliTerminalManager, defaultRouteRateLimitOptions, observability, auth, userRoleCache, options, publicCredentialHost,
-    setupConnections, setupConnectionCheckRuns, streamingService, sourceControlService, visibleCliRuntimeIds, agentSessionHistoryService, healthMonitor,
+    setupConnections, setupConnectionCheckRuns, streamingService, sourceControlService, visibleCliRuntimeIds, agentSessionHistoryService, firstQuestion: fanoutPrompt, healthMonitor,
     toolbarUsageProvider, antigravityUsageProvider, apiProviderAccountsProvider, installTelemetry, activityLogService, accountLifecycle: options.accountLifecycle, accountAiKeys: options.accountAiKeys });
 
   // The workspace tool routes: demo projects, T3 Code, games, Dots and Dot Home, plugins, source control, worktrees, Harness, files, databases (workspace-routes-wiring.ts).
@@ -1897,7 +1897,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     taskTitleRepository, taskTitleProviders, taskTitles, roomPaneCommands, spaceControl, roomAgentService, assertRootAdmin, defaultRouteRateLimitOptions,
     defaultWebsocketRateLimitOptions, assertRoomAccess, youtubePlaybackStore, readDeepSeekHarnessMaintenanceStatus, roomShares, cliPaneReopener,
     resumePreviousJobCopilotSession, nousRef, readClaudeLiveTurns, youtubeAccountStore, browserAccountStore, readCachedCliAccountIdentity,
-    googleAccountBrowserStatuses, assertPaneMayClose, fanoutPrompt: { hasSession: async (pane) => !!(await store.getActivePaneCliSession(pane.id)), start: (pane, traceId) => roomPaneController.start(pane, traceId), inspect: (pane) => inspectRoomCli(pane, { fresh: true }), send: (pane, text, traceId) => controlSend(pane, text, traceId) } });
+    googleAccountBrowserStatuses, assertPaneMayClose, fanoutPrompt });
 
   // The notification and copilot pane routes: Job and Mail Copilot, the notification routes and watches, the copilot-style panes (copilot-pane-routes-wiring.ts).
   const { jobApplyRepository, jobApplyService, mailCopilotService, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService,

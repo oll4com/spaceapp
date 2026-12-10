@@ -285,7 +285,7 @@ describe("VoiceInputProvider", () => {
       callbacks[0]?.onError?.("Google Gemini Live is unavailable: the credits of Space's voice key are used up.");
     });
     await waitFor(() => expect(realtime.open).toHaveBeenCalledTimes(2));
-    expect(realtime.open.mock.calls[1]?.[0]).toMatchObject({ provider: "openai", model: "gpt-live-1", voice: "gleam" });
+    expect(realtime.open.mock.calls[1]?.[0]).toMatchObject({ provider: "openai", model: "gpt-live-1.1", voice: "gleam" });
     expect(realtime.open.mock.calls[1]?.[2]).toBeUndefined();
     await waitFor(() => expect(screen.getByTestId("voice-state").textContent).toBe("a:recording"));
     expect(screen.getByTestId("voice-preview").textContent).toBe("Google Gemini Live has no voice credits; using OpenAI.");

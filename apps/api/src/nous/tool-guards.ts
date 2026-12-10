@@ -808,8 +808,8 @@ export function vaultFillGapRefusal(texts: readonly string[]): string | null {
     + "Nothing was shown. Only if the operator must act despite it, raise the item again with ruleDiffers saying why.";
 }
 /** A sign-in or password card for a site whose login the Vault holds waits for the agent's fill and masked readout (signin-readback.ts) (nous_msg:fcea1c9e). */
-/** A site's "was this sign-in you?" security alert: it mentions a sign-in but asks none (notification:97bab974, Apify 8/12). */
-const SIGNIN_ALERT = /\bwas (?:it|this|that) you\b|\bnew (?:sign[- ]?in|log[- ]?in|login)\b|\b(?:unrecogni[sz]ed|suspicious|unusual|unknown)\b[^.\n]{0,20}\b(?:sign[- ]?in|log[- ]?in|login)|νέα σύνδεση|ήσουν εσύ/i;
+/** A site's "was this sign-in you?" security alert: it mentions a sign-in but asks none (notification:97bab974, Apify 8/12; Cloudflare 10/12 «ήταν δική σου;»). */
+const SIGNIN_ALERT = /\bwas (?:it|this|that) you\b|\bnew (?:sign[- ]?in|log[- ]?in|login)\b|\b(?:unrecogni[sz]ed|suspicious|unusual|unknown)\b[^.\n]{0,20}\b(?:sign[- ]?in|log[- ]?in|login)|\b(?:sign[- ]?in|log[- ]?in|login)\b[^?\n]{0,40}\byours\b|\b(?:sign[- ]?in|log[- ]?in|login)\b[^.\n]{0,30}\bnew (?:ip|device|location|browser|country)\b|\bsecurity alert\b|νέα σύνδεση|ήσουν εσύ|ήταν δικ(?:ή|ό|ός) σ(?:ου|ας)/i;
 /** An outright ask to sign in or enter a password, which keeps even an alert card held. */
 const SIGNIN_IMPERATIVE = /(?:^|[.:;!?\n]\s*|\bplease\s+)(?:sign|log)[- ]?in\b|\benter\b[^.\n]{0,30}\bpassword|συνδέσου|συνδεθείτε/im;
 export async function vaultReadBackHold(evidence: { signins?: Pick<SiteSigninsRepository, "list">; vaultLogins(owner: string, site: string): Promise<number | null> },
@@ -1068,7 +1068,8 @@ export function nousDbFailureMeta(message: string): Record<string, string> {
 /** A failed mail read's cause from the Mail Copilot and Gmail layer's words, as the tool row's `mailCode`, instead of a bare failure (R17-6). */
 export function nousMailFailure(message: string): { code: "RATE_LIMIT" | "NOT_FOUND" | "ACCOUNT" | "TIMEOUT" | "OTHER"; cause: string; next: string } {
   if (/rate limit/i.test(message)) return { code: "RATE_LIMIT", cause: "Gmail's rate limit", next: "read it again after the retry time Gmail gave." };
-  if (/no longer has that message or thread|was not found|\b404\b/i.test(message)) {
+  // 9/12 19:45-20:05Z (3 failures): Gmail's 400 "Invalid id value" is a malformed id (17 hex digits), never fixed by reading again.
+  if (/no longer has that message or thread|was not found|\b404\b|Invalid id value/i.test(message)) {
     return { code: "NOT_FOUND", cause: "no such thread in that account", next: "find it with space_mail_search: a threadId belongs to the account the search named (a messageId is not a threadId)." };
   }
   if (/not a mail account|not allowed|has not allowed|expired|\b401\b|invalid_grant|full Gmail access|Google access is unavailable/i.test(message)) {

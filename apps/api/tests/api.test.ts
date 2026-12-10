@@ -1665,15 +1665,16 @@ describe("Space API", () => {
     expect(settings.statusCode).toBe(200);
     expect(settings.json()).toMatchObject({
       enabled: false,
-      defaultModel: "gemini-3.8-live",
+      defaultModel: "gemini-4-live",
       defaultLanguage: "auto",
       modelOptions: [
+        "gemini-4-live",
         "gemini-3.8-live",
         "gemini-3.8-live-extended-thinking",
         "gemini-3.1-flash-live-preview",
         "gemini-2.5-flash-native-audio-latest",
         "gemini-2.5-flash",
-        "gemini-2.0-flash-exp",
+        "gpt-live-1.1",
         "gpt-live-1",
         "gpt-transcribe",
         "gpt-live-transcribe",
@@ -7128,6 +7129,14 @@ describe("Space API", () => {
     expect(completed.statusCode).toBe(200);
     expect(completed.json()).toMatchObject({ id: clearCandidate.json().id, isCompleted: true });
 
+    // A step update names an existing step: an unknown one is refused, never appended.
+    const stepAdded = await app.inject({
+      method: "PATCH",
+      url: `/api/clipboard-items/${encodeURIComponent(deleteCandidate.json().id)}/progress`,
+      headers: { cookie: brokerCookie, [csrfHeaderName]: brokerCsrf },
+      payload: { steps: [{ id: "step-1", order: 1, title: "Step 1" }] }
+    });
+    expect(stepAdded.statusCode).toBe(200);
     const progressUpdate = await app.inject({
       method: "PATCH",
       url: `/api/clipboard-items/${encodeURIComponent(deleteCandidate.json().id)}/progress`,

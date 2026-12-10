@@ -161,6 +161,19 @@ describe("clipboard store", () => {
     expect(store.listClipboardItems("user:one", { unfinished: true, page: 1, pageSize: 25 }).items.map((item) => item.id)).toEqual([left.id]);
   });
 
+  it("refuses an unknown step reference instead of appending a junk step (plan clipboard:8KybGR6f9Ms5, 10/12)", () => {
+    const store = new InMemorySpaceStore();
+    const steps = [1, 2, 3, 4, 5].map((order) => ({ id: `s${order}`, order, title: `Step ${order}`, status: "PENDING" as const, progress: 0, agent: null, notes: null, proof: null, startedAt: null, completedAt: null }));
+    const plan = store.upsertClipboardItem({ ownerUserId: "user:one", text: "five steps", source: "PLAN", title: "five steps", minimumModel: "gpt-5.6-sol" });
+    store.updateClipboardItemProgress("user:one", plan.id, { steps });
+    for (const ref of ['{"status": "COMPLETED", "step": "5"}', 9, "nope"]) {
+      expect(() => store.updateClipboardItemProgress("user:one", plan.id, { stepUpdate: { stepIdOrOrder: ref, status: "COMPLETED" } }))
+        .toThrow(/has no step .*its steps are 1 \(id s1\), .*5 \(id s5\)\. Add new steps with addSteps/);
+    }
+    expect(store.getClipboardItem("user:one", plan.id)?.steps?.map((step) => step.status)).toEqual(["PENDING", "PENDING", "PENDING", "PENDING", "PENDING"]);
+    expect(store.updateClipboardItemProgress("user:one", plan.id, { stepUpdate: { stepIdOrOrder: "5", status: "COMPLETED" } }).steps?.[4]?.status).toBe("COMPLETED");
+  });
+
   it("closes the open steps of a plan that closes, unless the plan is parked", () => {
     const store = new InMemorySpaceStore();
     const plan = (text: string) => store.upsertClipboardItem({ ownerUserId: "user:one", text, source: "PLAN", title: text, minimumModel: "gpt-5.6-sol" });

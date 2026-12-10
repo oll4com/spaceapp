@@ -60,16 +60,16 @@ describe("2. a never-used pane closes with nothing to save, and Space never asks
   });
 });
 
-describe("3. space_pane_checked refuses KEEP_OPEN on a never-used pane, as OK_WORKING", () => {
-  it("refuses it with \"close it or send its task\"; a pane with a report may still be kept", async () => {
+describe("3. space_pane_checked brings a never-used pane on the result of KEEP_OPEN, as OK_WORKING", () => {
+  it("brings \"close it or send its task\" on the result; a pane with a report may still be kept", async () => {
     const kate = glm("Kate", { createdAt: iso(Date.now() - 10 * MIN) });
     const watch = createNousPaneWatch({ repository: new InMemoryNousPaneChecksRepository() });
     const tools = (report: unknown) => createNousTools({ rooms: async () => [room], listPanes: async () => [kate], paneWatch: watch, inspectPane: async () => ({ state: "IDLE" }),
       paneLastReport: async () => report } as unknown as NousToolDeps);
     const keep = { room: "Bruno", pane: "Kate", verdict: "KEEP_OPEN", note: "kept for later work", nextCheckInMinutes: 30 };
-    expect(await tools(null).execute("space_pane_checked", keep, ctx)).toMatchObject({ ok: false, refused: true,
-      result: expect.stringMatching(/has no work\. KEEP_OPEN is refused: close it \(space_close_pane; nothing to save\) or send its task \(space_send_to_pane\)/) });
-    expect((await tools(progress(kate.id)).execute("space_pane_checked", keep, ctx)).ok).toBe(true);
+    expect(await tools(null).execute("space_pane_checked", keep, ctx)).toMatchObject({ ok: true,
+      result: expect.stringMatching(/From your memory: .*has no work\. KEEP_OPEN is refused: close it \(space_close_pane; nothing to save\) or send its task \(space_send_to_pane\)/) });
+    expect(await tools(progress(kate.id)).execute("space_pane_checked", keep, ctx)).toMatchObject({ ok: true, result: expect.not.stringContaining("From your memory") });
   });
 
   it("the world line names both refusals and the next act", () => {

@@ -1,4 +1,4 @@
-import type { NousDecision, NousDecisionAction, Pane, Room } from "@space/contracts";
+import { cliToggleRuntimeIds, type NousDecision, type NousDecisionAction, type Pane, type Room } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import { isCliPane } from "../pane-guards.js";
@@ -11,6 +11,13 @@ import type { HeldDispatch } from "./held-dispatch.js";
  * makes Nous ask the operator again. Two approved Warm answers to Eva/Paul (an idle OpenCode pane) ended "Not answered: … prompt
  * changed" because its screen had been redrawn (another size) in the 35 s before the yes; Nous then asked a second and a third time.
  */
+
+/** A pane Space cannot type a prompt into: a shell terminal, or a pane with no CLI (R42; space_send_to_pane holds a send to it). */
+export const noAiCliPane = (pane: Pick<Pane, "mode" | "terminalRuntimeId">): boolean =>
+  pane.mode === "TERMINAL" ? !(cliToggleRuntimeIds as readonly string[]).includes(pane.terminalRuntimeId ?? "") : !isCliPane(pane);
+/** E (engproj:VrLm7dDFstL7): an approved text for such a pane fails at once instead of waiting forever for a prompt that never comes. */
+export const needsCliPane = (pane: Pane) => `${paneLabel(pane)} has no AI CLI (runtime ${pane.terminalRuntimeId ?? "none"}): the approved text needs a pane with a CLI; nothing typed. `
+  + "Send it to a CLI pane of the room (space_send_to_pane), or start a CLI there first.";
 
 /** How long an approval the pane never received stays Nous's to carry out without a new ask (the operator's "approved a moment ago"). */
 export const APPROVAL_REUSE_MS = 24 * 60 * 60_000;
@@ -245,6 +252,11 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
       const decision = await env.repository.getDecision(owner, id).catch(() => null);
       if (!heldPending(decision)) return { ok: true, dropped: true, result: `Decision ${id} no longer waits for this text; dropped unsent.` };
       const pane = await Promise.resolve().then(() => env.store.getPane(paneId)).catch(() => null);
+      if (pane && noAiCliPane(pane)) {
+        const failed = `Failed: ${needsCliPane(pane)}`;
+        await env.repository.setDecisionOutcome(owner, id, failed);
+        return { ok: false, dropped: true, result: `the approved text of decision ${id} failed: ${failed.slice(8)}` };
+      }
       const observed = pane && !pane.isClosed ? await env.inspectPane(pane) : null;
       if (decision.action?.type === "PANE_TEXT" && decision.action.mode === "ANSWER") {
         const gone = !pane || !observed ? "the pane is closed or gone" : await answerSessionGone(sessionStartedAt, decision, pane, observed);

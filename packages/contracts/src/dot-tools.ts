@@ -363,8 +363,8 @@ export function buildDotToolCatalog(context: DotToolCatalogContext): DotToolEntr
         : !connected ? { availability: "NEEDS_CONNECTION" as const, statusReason: "Connect a Google or Microsoft account with this permission in the Tools view." } : {}),
       inputSchema: { type: "object", properties: { ...properties, ...accountProperty }, required, additionalProperties: false } });
   }
-  for (const provider of ["SLACK", "TEAMS", "TELEGRAM"] as const) {
-    const label = { SLACK: "Slack", TEAMS: "Teams", TELEGRAM: "Telegram" }[provider];
+  for (const provider of ["SLACK", "TEAMS", "TELEGRAM", "DISCORD"] as const) {
+    const label = { SLACK: "Slack", TEAMS: "Teams", TELEGRAM: "Telegram", DISCORD: "Discord" }[provider];
     const channel = context.channels?.find((entry) => entry.provider === provider);
     add({ id: `channel.${provider.toLowerCase()}.send`, title: `Send on ${label}`, source: "CONNECTOR", risk: "WRITE",
       description: `Send the user a message on ${label}: directly to them, or into the ${label} thread linked to this conversation. Posting where others can read it waits for the user's approval.`,

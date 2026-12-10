@@ -2740,6 +2740,12 @@ export const api = {
   setTelegramSenderMode: (senderMode: import("@space/contracts").ChannelSenderMode) =>
     request<import("@space/contracts").ChannelBotSummary>("/api/channels/telegram/bot", { method: "PATCH", body: JSON.stringify({ senderMode }) }),
   disconnectTelegramBot: () => request<{ disconnected: boolean }>("/api/channels/telegram/bot", { method: "DELETE" }),
+  /** Plan coWUp step 9β: the user's own Discord bot, the same way. */
+  connectDiscordBot: (token: string) => request<import("@space/contracts").ChannelBotSummary>("/api/channels/discord/bot", { method: "POST", body: JSON.stringify({ token }) }),
+  testDiscordBot: () => request<{ ok: boolean; username: string | null; error: string | null }>("/api/channels/discord/bot/test", { method: "POST", body: "{}" }),
+  setDiscordSenderMode: (senderMode: import("@space/contracts").ChannelSenderMode) =>
+    request<import("@space/contracts").ChannelBotSummary>("/api/channels/discord/bot", { method: "PATCH", body: JSON.stringify({ senderMode }) }),
+  disconnectDiscordBot: () => request<{ disconnected: boolean }>("/api/channels/discord/bot", { method: "DELETE" }),
   /** A one-use consent URL (10 minutes) for another browser, from a `/api/connectors/:provider/start` URL with a login hint. */
   connectorConsentLink: (startUrl: string) => request<{ url: string; expiresAt: string }>(`${startUrl}&link=1`, { cache: "no-store" }),
   disconnectConnector: (accountId: string) =>

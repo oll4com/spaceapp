@@ -26,6 +26,8 @@ export interface RoomPaneObservation {
   promptFingerprint?: string;
   /** The CLI stopped at its account's usage limit (cliUsageLimited); nothing is typed into it until that changes. */
   usageLimited?: boolean;
+  /** The pane's newest Space Gateway answer in this session was a pool refusal (usage limit, no accounts), at this time; any later answer clears it. */
+  gatewayStopAt?: string | null;
   /** Claude's latest turn was refused by Space Gateway's pace hold (429 PACE_CAP) and waits for `resumesAt` (claude-native-turns.ts). */
   paceHold?: { taskId: string; at: string | null; resumesAt: string } | null;
   configuredModelId?: string | null;

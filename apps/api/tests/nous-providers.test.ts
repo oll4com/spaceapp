@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, nousRouteModel } from "@space/contracts";
 import { createNousProviderCatalog, NOUS_CLOUD_NO_CLAUDE, NOUS_PUBLIC_NO_CLAUDE } from "../src/nous/providers.js";
+import { spaceAttempts } from "../src/nous/space-provider.js";
 
 const active = (provider: string, planType = "subscription") => ({ provider, status: "ACTIVE", planType });
 const astra = { id: "gpt-6-astra", label: "GPT-6 Astra", efforts: ["low", "high", "xhigh"] };
@@ -81,7 +83,6 @@ describe("Nous provider catalog", () => {
   });
 
   it("offers Bedrock with an active Bedrock account, only its pool's models, before the GLM and free pools", async () => {
-    // The route reads the Claude catalog, so it needs a Claude account for its model list (see engproj:grj5HOyj-uD_).
     const claude = vi.fn(async () => [{ id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["high"] }, { id: "claude-sonnet-4-6", label: "Sonnet 4.6", efforts: ["high"] }, { id: "claude-fable-5-2", label: "Fable", efforts: ["high"] }]);
     const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("CLAUDE"), active("BEDROCK", "api"), active("ZAI", "api")), modelLoaders: { claude },
       freePools: async () => [{ pool: "ZAI" as const, model: "glm-5.4" }] });
@@ -93,18 +94,29 @@ describe("Nous provider catalog", () => {
     expect(routes.find((route) => route.route === "BEDROCK")?.models.map((model) => model.id)).toEqual(["claude-opus-4-6", "claude-sonnet-4-6"]);
   });
 
-  it("matches date-suffixed Claude catalog IDs to Bedrock pool models", async () => {
-    // The Claude API returns date-suffixed ids (claude-haiku-4-5-20251001); the Bedrock filter uses prefix matching.
-    const claude = vi.fn(async () => [
-      { id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["high"] },
-      { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", efforts: ["high"] },
-      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: ["high"] },
-      { id: "claude-fable-5-2", label: "Fable", efforts: ["high"] }
-    ]);
-    const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("CLAUDE"), active("BEDROCK", "api")), modelLoaders: { claude } });
-    const routes = await catalog.routes();
-    const bedrock = routes.find((route) => route.route === "BEDROCK");
-    expect(bedrock?.models.map((model) => model.id)).toEqual(["claude-opus-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-5-5"]);
+  it("serves Nous on Bedrock with Opus 4.6 for the top class and Sonnet 4.6 below, without a Claude account, under a daily token cap", async () => {
+    let now = Date.parse("2026-12-10T23:30:00Z");
+    let used = 5_000_000;
+    const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("BEDROCK", "api"), active("ZAI", "api")), now: () => now,
+      providerOrder: async () => GATEWAY_DEFAULT_PROVIDER_ORDER.map((entry) => ({ ...entry, enabled: entry.route === "BEDROCK" })),
+      bedrockToday: async () => ({ used, cap: 20_000_000 }), freePools: async () => [{ pool: "ZAI" as const, model: "glm-5.4" }] });
+    let routes = await catalog.routes();
+    const bedrock = () => routes.find((route) => route.route === "BEDROCK")!;
+    expect(bedrock()).toMatchObject({ available: true, reason: "Nous today: 5.0M of 20.0M tokens", resetAt: null });
+    expect(nousRouteModel(bedrock().models, 3)?.id).toBe("claude-opus-4-6");
+    expect(nousRouteModel(bedrock().models, 2)?.id).toBe("claude-sonnet-4-6");
+    expect(nousRouteModel(bedrock().models, 1)?.id).toBe("claude-sonnet-4-6");
+    expect(spaceAttempts({ model: "auto", effort: "auto", free: true }, routes).attempts.map((attempt) => attempt.id)).toEqual(["bedrock:claude-opus-4-6", "zai:glm-5.4"]);
+    // The cap reached: Bedrock is skipped until 00:00 UTC and auto falls through to GLM.
+    used = 20_000_000;
+    routes = await catalog.routes();
+    expect(bedrock()).toMatchObject({ available: false, reason: "Nous's daily Bedrock token cap reached: 20.0M of 20.0M tokens", resetAt: "2026-12-11T00:00:00.000Z" });
+    expect(spaceAttempts({ model: "auto-balanced", effort: "auto", free: true }, routes).attempts.map((attempt) => attempt.id)).toEqual(["zai:glm-5.4"]);
+    // The next UTC day counts from zero again.
+    now = Date.parse("2026-12-11T00:05:00Z");
+    used = 0;
+    routes = await catalog.routes();
+    expect(spaceAttempts({ model: "auto-balanced", effort: "auto", free: true }, routes).attempts.map((attempt) => attempt.id)).toEqual(["bedrock:claude-sonnet-4-6", "zai:glm-5.4"]);
   });
 
   it("marks Claude via OpenCode unavailable when the Claude API monthly budget is reached", async () => {

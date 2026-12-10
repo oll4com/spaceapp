@@ -128,7 +128,7 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
   // Operator 2/12 (nous_msg:48a2da9a): Mail Copilot's SK885776 stock and price question skipped Nous because the operator had answered that pane minutes before.
   it("keeps a copilot's next question held for Nous after the operator answered its pane; only an agent's next ask shows at once", async () => {
     const f = fixture();
-    const first = await f.notifications.raise(f.card({ body: "Hetzner sent invoice 085001365346 for 129,50 €." }), { realert: true });
+    const first = await f.notifications.raise(f.card({ body: "Hetzner sent invoice 080000000001 for 129,50 €." }), { realert: true });
     expect(first.payload.heldForNous).toBeTruthy();
     await f.notifications.setStatus(owner, first.id, "ACKED", { answer: { text: "Ignore it", at: new Date().toISOString(), routed: "NOUS" } });
     const stock = await f.notifications.raise(f.card({ title: "Υπάρχει σε απόθεμα ο SK885776, σε ποια τιμή και με ποιον χρόνο παράδοσης να απαντήσω στην πελάτισσα;",
