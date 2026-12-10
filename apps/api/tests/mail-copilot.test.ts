@@ -566,7 +566,7 @@ describe("offered next step in program mail (operator 2/12, nous_msg:bf44f2bd, S
 });
 
 describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored agent archives 147 times in 30 d)", () => {
-  const order = { id: "m-order", threadId: "t-order", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία 1600004 για το κατάστημά σας!", minutesAgo: 10, labelIds: ["INBOX"], plain: "Νέα παραγγελία." };
+  const order = { id: "m-order", threadId: "t-order", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία 1601234 για το κατάστημά σας!", minutesAgo: 10, labelIds: ["INBOX"], plain: "Νέα παραγγελία." };
   const news = { id: "m-news", threadId: "t-news", from: "Skroutz <noreply@skroutz.gr>", subject: "Newsletter Δεκεμβρίου", minutesAgo: 20, labelIds: ["INBOX"], plain: "Προσφορές." };
   const setup = () => {
     const gmail = fakeGmail("token-me", [order, news]);
@@ -579,10 +579,10 @@ describe("restore guard (plan clipboard:7CXNVWatGSsd C8: the operator restored a
 
   it("refuses the agent's archive or trash of a shape the operator restored twice; one restore, another shape, a star or the operator still act", async () => {
     const { service, restore, owner, moved } = setup();
-    await restore("UNARCHIVE", "Νέα παραγγελία 1650001 για το κατάστημά σας!");
+    await restore("UNARCHIVE", "Νέα παραγγελία 1652345 για το κατάστημά σας!");
     await service.modify(owner, null, "t-news", { account: "me@gmail.com", action: "archive" }, "agent");
     expect(moved("t-news")).toBe(true);
-    await restore("NOT_SPAM", "Νέα παραγγελία 1655555 για το κατάστημά σας!");
+    await restore("NOT_SPAM", "Νέα παραγγελία 1653456 για το κατάστημά σας!");
     await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "archive" }, "agent")).rejects.toThrow(/Not moved out of the inbox: .*skroutz\.gr .*back 2 times .*UNARCHIVE/s);
     await expect(service.modify(owner, null, "t-order", { account: "me@gmail.com", action: "trash" }, "agent")).rejects.toThrow(/Nothing was changed/);
     expect(moved("t-order")).toBe(false);

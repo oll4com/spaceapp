@@ -1193,8 +1193,8 @@ describe("2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an 
   it("refuses a guessed fact and a slot of Nous's own inside the hours given; the operator's own words go", async () => {
     const notices = createNousPaneNotices({ notifications: fixture().service });
     const ask = (item: Record<string, unknown>, checked = ["Gmail thread read now: our reply is sent"]) => notices.notify(owner, room, andy,
-      { room: "Freelance", pane: "Andy", title: "Andy needs you", checked, items: [{ about: "A customer of the e-shop asked for a refund of order 160236.", ...item }] as never });
-    const refund = { text: "Order 160236: confirm the 14.12 EUR transfer is credited", question: "Was the 14.12 EUR transfer credited, and do we refund it?",
+      { room: "Freelance", pane: "Andy", title: "Andy needs you", checked, items: [{ about: "A customer of the e-shop asked for a refund of order 161234.", ...item }] as never });
+    const refund = { text: "Order 161234: confirm the 14.12 EUR transfer is credited", question: "Was the 14.12 EUR transfer credited, and do we refund it?",
       options: ["Credited, refund it", "Not credited, no refund", "An agent checks the bank first"] };
     expect(await ask({ ...refund, recommended: "Credited, refund it" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("guesses a fact only a check shows") });
     expect(await ask({ text: "Η απάντηση στο Upwork", question: "Στάλθηκε η απάντηση;", options: ["Στάλθηκε", "Όχι ακόμα"], recommended: "Στάλθηκε" })).toMatchObject({ refused: true });

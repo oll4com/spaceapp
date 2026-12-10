@@ -80,7 +80,7 @@ describe("Mail Copilot contracts", () => {
     const { mailSubjectKey, mailSubjectKeyPattern, mailThreadActionLabels } = await import("../src/index.js");
     const key = mailSubjectKey("Re: Fwd: [Olla] [Ticket - #34470872] - Έχετε ένα νέο ticket");
     expect(key).toBe("[olla] [ticket - #0] - έχετε ένα νέο ticket");
-    expect(mailSubjectKey("ΑΠ: Παραγγελία 261010-5983736 ακυρώθηκε")).toBe("παραγγελία 0-0 ακυρώθηκε");
+    expect(mailSubjectKey("ΑΠ: Παραγγελία 261010-1234567 ακυρώθηκε")).toBe("παραγγελία 0-0 ακυρώθηκε");
     const pattern = mailSubjectKeyPattern(key);
     expect(pattern.length).toBeLessThanOrEqual(300);
     const subject = (text: string) => ({ from: "x@y.com", subject: text, labelIds: [], hasAttachment: false });
