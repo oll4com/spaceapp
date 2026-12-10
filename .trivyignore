@@ -25,9 +25,15 @@ CVE-2026-140249 exp:2027-02-01
 CVE-2026-140250 exp:2027-02-01
 CVE-2026-140251 exp:2027-02-01
 CVE-2026-140252 exp:2027-02-01
+# Same tar 7.5.24 in npm 11.21.1, found 2026-12-10 (fa4576f image scans); also fixed only in tar 8.0.0.
+CVE-2026-140118 exp:2027-02-01
+CVE-2026-140119 exp:2027-02-01
+CVE-2026-140229 exp:2027-02-01
 
 # glob 13.0.7 bundled inside npm 11.21.1 (npm requires glob ^13); CVE-2026-137196 is fixed only in glob 14.0.6.
 CVE-2026-137196 exp:2027-02-01
+# Same glob 13.0.7, found 2026-12-10: CVE-2026-144291 is also fixed only in glob 14.0.6.
+CVE-2026-144291 exp:2027-02-01
 
 # minimatch 10.2.5 bundled inside npm 11.21.1 (npm requires minimatch ^10); fixed only in minimatch 11.0.1 and 11.0.8.
 CVE-2026-118764 exp:2027-02-01
