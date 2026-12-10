@@ -590,7 +590,7 @@ export const mailDeliveryReportSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tls"), org: reportText, id: reportText.min(1),
     policies: z.array(z.object({ domain: reportText, ok: z.number().int().min(0), failed: z.number().int().min(0),
       failures: z.array(z.object({ result: reportText, mx: reportText, sessions: z.number().int().min(0) }).strict()).max(1000) }).strict()).max(100) }).strict()
-]);   // Technical: request body size (a report lists each sending IP once; Google's daily report for unboxexpert.com has 1-5)
+]);   // Technical: request body size (a report lists each sending IP once; Google's daily report for unboxexpert.example has 1-5)
 export type MailDeliveryReport = z.infer<typeof mailDeliveryReportSchema>;
 
 export const MAIL_CAMPAIGN_EVENT_TYPES = ["CREATED", "UPDATED", "TEST_SENT", "LAB", "REVIEW_REQUESTED", "APPROVED", "DECLINED", "BACK_TO_REVIEW",

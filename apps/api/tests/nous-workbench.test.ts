@@ -757,7 +757,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       "545 paid orders never shipped, no refund recorded: €19,659.52 order totals.",
       "Today is Hetzner's Payment Warning deadline (invoice 080000000002, EUR 45.67).",
       "fair@example.invalid keeps its own From: add it as \"Send mail as\" on info@example.invalid the same way.",
-      "Check the pre-send checks it runs: one test mail to itself shows From owner@example.invalid."
+      "Check the pre-send checks it runs: one test mail to itself shows From space_owner@example.invalid."
     ]) expect(classifyNousOutgoing(text), text).toBeNull();
     for (const [text, reason] of [
       ["Run scripts/space-deploy-commit.sh 3e0cb20a49 now.", "a direct deploy"], ["`bash scripts/space-deploy-commit.sh abc`", "a direct deploy"],

@@ -258,7 +258,7 @@ describe("Claude profile usage reader", () => {
 
 describe("Claude usage account provider", () => {
   const profiles = [
-    { profileId: "main", displayName: "ntheo" },
+    { profileId: "main", displayName: "owner" },
     { profileId: "api", displayName: "api" }
   ];
 
@@ -290,7 +290,7 @@ describe("Claude usage account provider", () => {
     expect(list.data).toEqual([
       {
         id: "main",
-        label: "ntheo",
+        label: "owner",
         email: "main@example.com",
         plan: "Team · Max 5x",
         status: "CONNECTED",
@@ -477,16 +477,16 @@ describe("Claude usage account provider", () => {
       ["solo", "CONNECTED", null, null, null, null, null, null],
       ["anon", "CONNECTED", null, null, null, null, null, null]
     ]);
-    expect(list.data[0]).toMatchObject({ email: "crew@spaceapp.dev", plan: "Team · Max 5x" });
+    expect(list.data[0]).toMatchObject({ email: "crew@spaceapp.example", plan: "Team · Max 5x" });
     expect(gatewayAccounts).toHaveBeenCalledTimes(1);
     expect(list.data.some((account) => "pool" in account)).toBe(false);
   });
 
   it("shows a profile with no sign-in of its own with the gateway's sample of the account it names, still not signed in", async () => {
     const provider = createClaudeUsageAccountProvider({
-      listProfiles: async () => [{ profileId: "main", displayName: "ntheo" }, { profileId: "solo", displayName: "solo" }],
+      listProfiles: async () => [{ profileId: "main", displayName: "owner" }, { profileId: "solo", displayName: "solo" }],
       readUsage: async (profileId) => ({ ...idle(profileId === "main" ? "owner@spaceapp.example" : "solo@spaceapp.example"), status: "NOT_CONNECTED" as const, plan: null }),
-      gatewayAccounts: async () => [record("ntheo", { status: "RATE_LIMITED", blockedUntil: "2026-10-12T02:00:00.000Z",
+      gatewayAccounts: async () => [record("owner", { status: "RATE_LIMITED", blockedUntil: "2026-10-12T02:00:00.000Z",
         secondaryWindow: window(100, "2026-10-12T02:00:00.000Z") })],
       now: () => now
     });
@@ -527,7 +527,7 @@ describe("Claude usage account provider", () => {
     const gatewayAccountUsage = vi.fn(async (accountId: string) => ({ requests: accountId === keyAccount.id ? 3 : 99, costUsd: 0.4321, lastRequest }));
     const provider = createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "api", displayName: "api" }, { profileId: "crew", displayName: "crew" }],
-      readUsage: async (profileId) => profileId === "api" ? { ...idle(null), status: "API_KEY" as const, plan: null, apiKeyVerified: true } : idle("crew@spaceapp.dev"),
+      readUsage: async (profileId) => profileId === "api" ? { ...idle(null), status: "API_KEY" as const, plan: null, apiKeyVerified: true } : idle("crew@spaceapp.example"),
       gatewayAccounts: async () => [record("crew", { primaryWindow: window(20, "2026-10-11T04:00:00.000Z") }), keyAccount],
       gatewaySettings: async () => ({ claudeApiKeyFallback: true }), gatewayAccountUsage, now: () => now
     });
@@ -566,7 +566,7 @@ describe("Claude usage account provider", () => {
     const keyAccount = record("key", { email: null, label: "Claude API key …kkkk", planType: "api", source: "API_KEY" });
     const make = (anthropicMonthlyBudgetUsd: number | null, spent: number | null) => createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "api", displayName: "api" }, { profileId: "crew", displayName: "crew" }],
-      readUsage: async (profileId) => profileId === "api" ? { ...idle(null), status: "API_KEY" as const, plan: null, apiKeyVerified: true } : idle("crew@spaceapp.dev"),
+      readUsage: async (profileId) => profileId === "api" ? { ...idle(null), status: "API_KEY" as const, plan: null, apiKeyVerified: true } : idle("crew@spaceapp.example"),
       gatewayAccounts: async () => [keyAccount], gatewaySettings: async () => ({ claudeApiKeyFallback: true, anthropicMonthlyBudgetUsd }),
       anthropicMonthUsd: async () => spent, now: () => now
     });
@@ -592,7 +592,7 @@ describe("Claude usage account provider", () => {
     let fiveHourUsedPercent = 10;
     const readUsage = vi.fn(async () => {
       if (clock !== now.getTime()) await new Promise<void>((resolve) => { release = resolve; });
-      return { ...idle("crew@spaceapp.dev"), status: "CONNECTED" as const, fiveHourUsedPercent, fiveHourResetAt: "2026-10-11T04:00:00.000Z" };
+      return { ...idle("crew@spaceapp.example"), status: "CONNECTED" as const, fiveHourUsedPercent, fiveHourResetAt: "2026-10-11T04:00:00.000Z" };
     });
     const provider = createClaudeUsageAccountProvider({ listProfiles: async () => [{ profileId: "crew", displayName: "crew" }], readUsage, now: () => new Date(clock) });
     expect((await provider()).data[0]).toMatchObject({ fiveHourRemainingPercent: 90 });

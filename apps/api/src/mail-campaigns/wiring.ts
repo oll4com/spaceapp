@@ -63,8 +63,8 @@ function unsubscribeBase(value: string | null | undefined): string | null {
   if (url.protocol !== "https:" || url.hash || !(/\/$/.test(url.toString()) || /\?t=$/.test(url.toString()))) throw new Error("SPACE_MAIL_UNSUBSCRIBE_BASE_URL must be an https URL ending in / or ?t=.");
   return url.toString();
 }
-/** A domain with its own endpoint, so its mail never names oll4.com (operator 23/11: unboxexpert.com without oll4.com anywhere). */
-export const DEFAULT_UNSUBSCRIBE_BASES = "unboxexpert.com=https://unboxexpert.com/u/?t=";
+/** A domain with its own endpoint, so its mail never names oll4.com (operator 23/11: unboxexpert.example without oll4.com anywhere). */
+export const DEFAULT_UNSUBSCRIBE_BASES = "unboxexpert.example=https://unboxexpert.example/u/?t=";
 export function unsubscribeBases(value: string | undefined): Record<string, string> {
   return Object.fromEntries((value || DEFAULT_UNSUBSCRIBE_BASES).split(",").filter((entry) => entry.trim()).map((entry) => {
     const [domain, url] = [entry.slice(0, entry.indexOf("=")).trim(), entry.slice(entry.indexOf("=") + 1).trim()];
@@ -143,7 +143,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   registerMailSiteFeed(app, service, repository, deps.unsubscribeSecret);
   registerMailSiteOptin(app, service, repository, deps.unsubscribeSecret);
   const tracking = deps.mailTracker;
-  // A From domain with its own relay gets its pixel there, as campaigns do (operator 23/11: unboxexpert.com mail never names oll4.com).
+  // A From domain with its own relay gets its pixel there, as campaigns do (operator 23/11: unboxexpert.example mail never names oll4.com).
   if (tracking?.relay) tracking.current = async (owner, { from, ...input }) =>
     (await trackedMailHtml(repository, tracking.relays?.[from?.split("@")[1]?.toLowerCase() ?? ""] ?? tracking.relay!, { ownerUserId: owner, ...input })).html;
   if (deps.senderJob) {

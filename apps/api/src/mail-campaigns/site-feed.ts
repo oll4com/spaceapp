@@ -10,7 +10,7 @@ import { MAIL_TRACKING_RELAY_IP } from "./open-tracking.js";
  * Only public-host (the site's server) asks, with the site's key in x-space-site-key: public-host hosts other sites too, so the IP alone is not enough.
  */
 export const MAIL_SITE_FEED_ROUTE = "/api/public/mail/site-feed";
-export const MAIL_SITE_FEED_SITE = "unboxexpert.com";
+export const MAIL_SITE_FEED_SITE = "unboxexpert.example";
 export const MAIL_UNSUBSCRIBE_ROUTE = "/api/public/mail/unsubscribe";
 export const MAIL_WEB_ROUTE = "/api/public/mail/web";
 const isSiteSender = (sender: { address: string }) => sender.address.toLowerCase().endsWith(`@${MAIL_SITE_FEED_SITE}`);

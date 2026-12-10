@@ -35,9 +35,9 @@ describe("mail site feed", () => {
       const list = await repository.createList({ ownerUserId: owner, name: "example.invalid customers", description: "", source: "CSV", consentBasis: "CUSTOMER" });
       const contacts = await repository.upsertContacts(owner, Array.from({ length: 205 }, (_, index) => ({ address: `buyer${index}@shop.gr`, name: "", attributes: {} })));
       await repository.addMembers(owner, list.id, contacts.map((row) => row.id), "test");
-      // No sender writes from unboxexpert.com yet: nothing to show.
+      // No sender writes from unboxexpert.example yet: nothing to show.
       expect((await feed(key)).statusCode).toBe(404);
-      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+      await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
         config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "SETUP", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
 
@@ -85,13 +85,13 @@ describe("mail site feed", () => {
         placements: [{ seed: "seed@gmail.com", kind: "TEST", where: "PROMOTIONS", auth: { spf: "pass", dkim: "pass", dmarc: "pass" } }] });
       expect("headers" in (await feed(key)).json().campaigns[0].seeds.placements[0]).toBe(false);
       // Delivery (plan vxtgxdSGE586 step 6a/6b): DMARC and TLS-RPT reports as space-mail-dmarc.mjs --save hands them over, each kept once; the feed
-      // carries only those about unboxexpert.com.
+      // carries only those about unboxexpert.example.
       const reports = [
-        { kind: "dmarc", org: "google.com", id: "r1", domain: "unboxexpert.com", begin: 1794096000, end: 1794182399, records: [
-          { ip: "192.0.2.110", count: 5, disposition: "none", dkim: "pass", spf: "pass", headerFrom: "unboxexpert.com" },
-          { ip: "203.0.113.9", count: 2, disposition: "quarantine", dkim: "fail", spf: "fail", headerFrom: "unboxexpert.com" }] },
+        { kind: "dmarc", org: "google.com", id: "r1", domain: "unboxexpert.example", begin: 1794096000, end: 1794182399, records: [
+          { ip: "192.0.2.110", count: 5, disposition: "none", dkim: "pass", spf: "pass", headerFrom: "unboxexpert.example" },
+          { ip: "203.0.113.9", count: 2, disposition: "quarantine", dkim: "fail", spf: "fail", headerFrom: "unboxexpert.example" }] },
         { kind: "dmarc", org: "yahoo.com", id: "r2", domain: "oll4.com", begin: 1794096000, end: 1794182399, records: [{ ip: "192.0.2.110", count: 1, disposition: "none", dkim: "pass", spf: "fail", headerFrom: "oll4.com" }] },
-        { kind: "tls", org: "Google Inc.", id: "t1", policies: [{ domain: "unboxexpert.com", ok: 9, failed: 0, failures: [] }] }
+        { kind: "tls", org: "Google Inc.", id: "t1", policies: [{ domain: "unboxexpert.example", ok: 9, failed: 0, failures: [] }] }
       ].map((report) => mailDeliveryReportSchema.parse(report));
       expect(() => mailDeliveryReportSchema.parse({ ...reports[0], id: "" })).toThrow();
       const service = createMailCampaignsService({ repository, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null } });
@@ -144,7 +144,7 @@ describe("mail site feed", () => {
     try {
       const owner = "user:operator";
       const [contact] = await repository.upsertContacts(owner, [{ address: "reader@shop.gr", name: "", attributes: {} }]);
-      const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+      const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
         config: { route: "GMAIL_DELEGATED", subject: "info@unboxexpert.example", vaultKeyId: "vault_key:delegation1" }, replyTo: null, footerAddress: "UnboxExpert",
         status: "ACTIVE", warmup: { stage: 0, since: "2026-11-23T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
       const template = (await repository.createTemplate({ ownerUserId: owner, name: "t", language: "el", paneId: null, fingerprint: "t", madeBy: { by: "OPERATOR" },
@@ -179,7 +179,7 @@ describe("mail site feed", () => {
       await repository.updateSend(owner, campaign.id, contact!.id, { status: "SENT", sentAt: "2026-11-23T10:00:00.000Z" });
       const page = await web(token);
       expect([page.statusCode, page.headers["cache-control"], page.headers["x-robots-tag"], page.headers["content-type"]]).toEqual([200, "no-store", "noindex", "text/html; charset=utf-8"]);
-      expect(page.body).toContain("https://unboxexpert.com/m/v/");
+      expect(page.body).toContain("https://unboxexpert.example/m/v/");
       expect(page.body).not.toContain("oll4.com");
     } finally {
       await app.close();

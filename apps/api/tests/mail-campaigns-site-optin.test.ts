@@ -18,7 +18,7 @@ async function setup() {
   const transports = { for: () => ({ check: async () => "ok", send: async (raw: Buffer) => { sent.push(raw); return { providerId: "x" }; } }) } as unknown as MailTransports;
   const service = createMailCampaignsService({ repository, transports });
   const list = await repository.createList({ ownerUserId: owner, name: "UnboxExpert newsletter subscribers", description: "", source: "MANUAL", consentBasis: "CONSENT" });
-  const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.com",
+  const sender = await repository.createSender({ ownerUserId: owner, address: "info@unboxexpert.example", displayName: "UnboxExpert", domain: "unboxexpert.example",
     config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@unboxexpert.example", vaultKeyId: "vault_key:abcdef12" }, replyTo: null, footerAddress: "UnboxExpert",
     status: "ACTIVE", warmup: { stage: 0, since: "2026-12-01T00:00:00.000Z" }, caps: { perMinute: 1, perDay: 500 }, bulk: true, bulkNote: null, createdBy: "test" });
   await repository.upsertContacts(owner, [{ address: "someone@brand.example", name: "", attributes: {} }]); // the owner is found through its contacts
@@ -27,7 +27,7 @@ async function setup() {
   const headers = { "x-space-site-key": mailSiteFeedKey(secret) };
   let ip = 0;
   const subscribe = (address: string, extra: Record<string, unknown> = {}, h: Record<string, string> = headers, remoteAddress = "192.0.2.110") => app.inject({ method: "POST", url: "/api/public/mail/subscribe",
-    remoteAddress, headers: h, payload: { address, source: "unboxexpert.com/el/newsletter", textVersion: "nl-1", locale: "el", ipHash: `${(ip++).toString(16).padStart(16, "0")}`, ...extra } });
+    remoteAddress, headers: h, payload: { address, source: "unboxexpert.example/el/newsletter", textVersion: "nl-1", locale: "el", ipHash: `${(ip++).toString(16).padStart(16, "0")}`, ...extra } });
   const confirm = (token: string) => app.inject({ method: "POST", url: "/api/public/mail/confirm", remoteAddress: "192.0.2.110", headers, payload: { token } });
   const members = () => [...(repository as unknown as { members: Map<string, { listId: string; contactId: string; source: string; addedAt: string }> }).members.values()].filter((row) => row.listId === list.id);
   const tokenOf = (raw: Buffer) => {
@@ -54,16 +54,16 @@ describe("UnboxExpert double opt-in", () => {
     const text = Buffer.from(raw.split("\r\n\r\n")[1]!.replace(/\r\n/g, ""), "base64").toString("utf8");
     expect(text).toContain("Αν δεν το ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα");
     expect(text).toContain("Ιωάννη Διακίδη 136, Περιβόλα, 26335 Πάτρα");
-    expect(text).toContain("https://unboxexpert.com/el/newsletter/confirm/?t=");
+    expect(text).toContain("https://unboxexpert.example/el/newsletter/confirm/?t=");
 
     const token = t.tokenOf(t.sent[0]!);
     expect((await t.confirm(`${token}x`)).statusCode).toBe(400);
     expect((await t.confirm(token)).json()).toEqual({ ok: true });
     expect((await t.confirm(token)).json()).toEqual({ ok: true, already: true });
     expect(t.members()).toHaveLength(1);
-    expect(t.members()[0]).toMatchObject({ source: "double opt-in: unboxexpert.com/el/newsletter" });
+    expect(t.members()[0]).toMatchObject({ source: "double opt-in: unboxexpert.example/el/newsletter" });
     expect(t.members()[0]!.addedAt).toBeTruthy();
-    expect((await t.repository.getContact(owner, "new@brand.example"))!.attributes).toMatchObject({ optin_source: "unboxexpert.com/el/newsletter", optin_text: "nl-1" });
+    expect((await t.repository.getContact(owner, "new@brand.example"))!.attributes).toMatchObject({ optin_source: "unboxexpert.example/el/newsletter", optin_text: "nl-1" });
   });
 
   it("answers the same for every address but mails only those that may get one, at most once a day, three per IP an hour", async () => {
@@ -90,7 +90,7 @@ describe("UnboxExpert double opt-in", () => {
     expect((await t.repository.getContact(owner, "left@brand.example"))!.health).toBe("UNKNOWN");
 
     const key = Buffer.from(hkdfSync("sha256", Buffer.from(secret, "utf8"), Buffer.from("space-mail-campaigns"), Buffer.from("optin-confirm"), 32));
-    const forged = (a: string, e: number) => optinToken(key, { a, s: "unboxexpert.com/newsletter", v: "nl-1", l: "en", e });
+    const forged = (a: string, e: number) => optinToken(key, { a, s: "unboxexpert.example/newsletter", v: "nl-1", l: "en", e });
     expect((await t.confirm(forged("bounced@brand.example", Date.now() + 60_000))).statusCode).toBe(409);
     expect((await t.confirm(forged("late@brand.example", Date.now() - 1))).statusCode).toBe(400);
     expect(t.members()).toHaveLength(1);

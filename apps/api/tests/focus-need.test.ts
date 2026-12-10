@@ -116,7 +116,7 @@ describe("focusNeedHold", () => {
     // The act itself, a decision and a data question pass.
     expect(await hold(agentCard("Enter the card at the Cartesia checkout: everything else is filled.", {}, { checked: ["at the card form: Stripe card fields open, $0"] }))).toBeNull();
     expect(await hold(nousCard([{ text: "Hoot.ae: δέχεσαι την πρόταση (Auth0 Organizations + PostgreSQL RLS) για το κείμενο προς Fares;" }]))).toBeNull();
-    expect(await hold(nousCard([{ text: "Ποιο λογότυπο κρατάμε για το unboxexpert.com;" }]))).toBeNull();
+    expect(await hold(nousCard([{ text: "Ποιο λογότυπο κρατάμε για το unboxexpert.example;" }]))).toBeNull();
     expect(await hold(nousCard([{ text: "When should the launch mail go out?" }]))).toBeNull();
     expect(await hold(nousCard([{ text: "Πότε να σταλεί το mail της κυκλοφορίας;" }]))).toBeNull();
     expect(await hold(nousCard([{ text: "Will you submit the YC application now?" }], ["operator order nous_msg:83c0acb8abc"]))).toBeNull();

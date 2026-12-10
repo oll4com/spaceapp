@@ -2601,7 +2601,7 @@ export function createNousService(deps: NousServiceDeps) {
       // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from space_mailbox_2 on a thread written to founders@nousapp.example is checked the same.
       const mailSend = input.action?.type === "MAIL_SEND" || (input.action?.type === "COPILOT" && input.action.copilot === "MAIL" && input.action.item === "REVIEW" && input.action.decision !== "reject") ? input.action : null;
       // An unreadable mailbox leaves a review to the send's own check. Operator nous_msg:1d430271: a MAIL_SEND whose From check fails raises nothing
-      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from owner@spaceapp.example, no Gmail account, be raised and then fail).
+      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from space_owner@spaceapp.example, no Gmail account, be raised and then fail).
       const unsendable = mailSend && deps.reviewUnsendable ? await deps.reviewUnsendable(input.ownerUserId, mailSend).catch((error: unknown) => {
         if (mailSend.type !== "MAIL_SEND") return null;
         throw new SpaceConflictError(`Could not check that ${mailSend.mail.account} can send this mail (${error instanceof Error ? error.message : String(error)}). No decision was raised; ask again.`);

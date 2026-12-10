@@ -113,7 +113,7 @@ export function mimeText(raw: Buffer): string {
     .replace(/(Content-Transfer-Encoding: base64\r\n(?:[^\r\n]+\r\n)*\r\n)((?:[A-Za-z0-9+/=]+\r\n)+)/gi, (_, head: string, body: string) => head + Buffer.from(body.replace(/\r\n/g, ""), "base64").toString("utf8"));
 }
 /** The template version's content and, with `sent` (plan vxtgxdSGE586 step 7b), the built message: one-click unsubscribe and no host of the
- * shared endpoints in mail from a domain with its own (operator 23/11: unboxexpert.com mail never names oll4.com). Authentication and ARC are
+ * shared endpoints in mail from a domain with its own (operator 23/11: unboxexpert.example mail never names oll4.com). Authentication and ARC are
  * the DNS check and the seed verdict. */
 export function lintCheck(content: Pick<MailTemplateContent, "subject" | "preheader" | "html" | "text">, senderDomain: string, sent?: { text: string; foreignHosts: string[] }): LabCheck {
   const findings: string[] = []; const fixes: string[] = []; let fails = 0; let warns = 0;

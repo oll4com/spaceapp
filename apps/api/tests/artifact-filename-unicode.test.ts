@@ -3,7 +3,7 @@ import { safeCliFilename, safeOriginalFilename } from "../src/artifact-storage.j
 
 describe("safeOriginalFilename", () => {
   it("keeps Greek and other Unicode names intact", () => {
-    const greek = "Ανάλυση 15 Μεγαλύτερων Ανταγωνιστών unboxexpert.com.md";
+    const greek = "Ανάλυση 15 Μεγαλύτερων Ανταγωνιστών unboxexpert.example.md";
     expect(safeOriginalFilename(greek)).toBe(greek);
     expect(safeOriginalFilename("報告 – résumé (v2).pdf")).toBe("報告 – résumé (v2).pdf");
   });

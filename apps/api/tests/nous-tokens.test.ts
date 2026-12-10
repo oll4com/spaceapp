@@ -93,13 +93,13 @@ describe("Nous automatic low-spend policy", () => {
     expect(compute([account("a", 10, week(null)), account("b", 10, week(80))]).mode).toBe("NORMAL");
   });
 
-  // Operator 19/11 14:46 BKK (nous_msg:e5325de1): four weeks spent (dev and lab reset within 24 h), ntheo 16% used 3% into its week; the advice said
-  // 0% at the reset, yet ntheo's week room and dev/lab's spent weeks resetting soon kept the pool NORMAL. A weekly reset credit is a fresh week.
-  // Operator 29/11 23:30 BKK: that pace no longer makes LOW; ntheo's 84% left keeps the pool NORMAL.
+  // Operator 19/11 14:46 BKK (nous_msg:e5325de1): four weeks spent (dev and lab reset within 24 h), space_owner 16% used 3% into its week; the advice said
+  // 0% at the reset, yet space_owner's week room and dev/lab's spent weeks resetting soon kept the pool NORMAL. A weekly reset credit is a fresh week.
+  // Operator 29/11 23:30 BKK: that pace no longer makes LOW; space_owner's 84% left keeps the pool NORMAL.
   it("stays NORMAL when the Claude pool's week runs out before its reset while an account has 3% left", () => {
     const week = (usedPercent: number, hours: number) => ({ secondaryWindow: { usedPercent, resetAt: new Date(now + hours * 3_600_000).toISOString(), windowMinutes: 10080 } });
     const accounts = [account("crew", 0, week(100, 72)), account("dev", 0, week(100, 12)), account("lab", 0, week(100, 20)), account("ops", 0, week(100, 96)),
-      account("ntheo", 10, week(16, 163))];
+      account("space_owner", 10, week(16, 163))];
     expect(nousProviderRooms(accounts, null, now).find((room) => room.key === "claude")?.atReset?.percent).toBe(0);
     expect(compute(accounts)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
     // Operator 28/11 (nous_msg:0ee535e0): a reset credit, weekly or Fable, is no room until the operator spends it.
@@ -157,13 +157,13 @@ describe("Nous automatic low-spend policy", () => {
       secondaryWindow: { usedPercent: null, resetAt: null, windowMinutes: null } });
     const plus = account("space_mailbox_1", 49, { provider: "CODEX", planType: "plus", ...week(80) });
     const paused = account("free", 0, { provider: "CODEX", planType: "free", status: "PAUSED" });
-    const state = compute([account("ntheo", 10, week(54)), prolite, plus, paused]);
+    const state = compute([account("space_owner", 10, week(54)), prolite, plus, paused]);
     const text = renderNousTokens(state, "Asia/Bangkok", now);
     expect(text).toContain("Codex 5-hour space_mailbox_6 none, space_mailbox_1 49%;");
-    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00; Codex space_mailbox_6 8%/71% -63 UNDER 26 Oct, 16:00, space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00;");
+    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude space_owner 54%/71% -17 UNDER 26 Oct, 16:00; Codex space_mailbox_6 8%/71% -63 UNDER 26 Oct, 16:00, space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00;");
     expect(text).toContain("- CODEX space_mailbox_6 · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
     expect(text).not.toContain("space_mailbox_6 · ACTIVE: 5-hour");
-    expect(text).toContain("- CLAUDE ntheo · ACTIVE: 5-hour: 10% used; reset 24 Oct 2026, 17:00 Asia/Bangkok; 7-day: 54% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -17 UNDER");
+    expect(text).toContain("- CLAUDE space_owner · ACTIVE: 5-hour: 10% used; reset 24 Oct 2026, 17:00 Asia/Bangkok; 7-day: 54% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -17 UNDER");
     // After Gateway moved space_mailbox_6's week to the weekly slot, PostgreSQL keeps the blanked 5-hour slot's length: it is no window.
     const moved = account("space_mailbox_6", 8, { provider: "CODEX", planType: "prolite", primaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 10080 },
       secondaryWindow: { usedPercent: 8, resetAt: inTwoDays, windowMinutes: 10080 } });
@@ -176,8 +176,8 @@ describe("Nous automatic low-spend policy", () => {
   it("shows each account's use today against today's allowance, \"over\" once it is used, never HELD (the pace cap is off)", () => {
     const inTwoDays = new Date(now + 2 * 86_400_000).toISOString();
     const week = (usedPercent: number, startedAt: number) => ({ secondaryWindow: { usedPercent, resetAt: inTwoDays, windowMinutes: 10080 }, paceDayStart: { at: now, usedPercent: startedAt } });
-    const text = renderNousTokens(compute([account("ntheo", 10, week(54, 50)), account("space_mailbox_1", 49, { provider: "CODEX", planType: "plus", ...week(80, 40) })]), "Asia/Bangkok", now);
-    expect(text).toContain("Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00 today 4%/25%; Codex space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00 today 40%/30% over;");
+    const text = renderNousTokens(compute([account("space_owner", 10, week(54, 50)), account("space_mailbox_1", 49, { provider: "CODEX", planType: "plus", ...week(80, 40) })]), "Asia/Bangkok", now);
+    expect(text).toContain("Claude space_owner 54%/71% -17 UNDER 26 Oct, 16:00 today 4%/25%; Codex space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00 today 40%/30% over;");
     expect(text).toContain("week passed 71%, pace +9 AHEAD; today used/allowance 40%/30% over");
     expect(text).not.toContain("HELD");
   });
@@ -379,8 +379,8 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     primaryWindow: { usedPercent: fiveHour, resetAt: fiveHourReset, windowMinutes: 300 }, secondaryWindow: { usedPercent: week, resetAt: weekReset, windowMinutes: 10080 } });
   const unsampled = { usedPercent: null, resetAt: null, windowMinutes: null };
   // The stable sample of 4/11 18:20 BKK; `weeks` replaces the weekly figures.
-  const sample = (weeks: Partial<Record<"ntheo" | "lab" | "dev" | "crew" | "ops", number>> = {}) => [
-    max("ntheo", 15, "2026-11-04T14:30:00Z", weeks.ntheo ?? 95, "2026-11-05T02:00:00Z"),
+  const sample = (weeks: Partial<Record<"space_owner" | "lab" | "dev" | "crew" | "ops", number>> = {}) => [
+    max("space_owner", 15, "2026-11-04T14:30:00Z", weeks.space_owner ?? 95, "2026-11-05T02:00:00Z"),
     max("lab", 99, "2026-11-04T12:10:00Z", weeks.lab ?? 93, "2026-11-05T21:00:00Z"),
     max("dev", 97, "2026-11-04T13:30:00Z", weeks.dev ?? 92, "2026-11-05T23:00:00Z"),
     max("crew", 57, "2026-11-04T13:20:00Z", weeks.crew ?? 60, "2026-11-08T19:00:00Z"),
@@ -421,39 +421,39 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
   });
 
   // 5/11 (operator 10:17 BKK, nothing ran all night): LOW at 05:19 and 10:05 BKK on "0% at the weekly reset 12 Nov". ops' 165% and
-  // crew's 140% projections erased ntheo's empty week, and lab's and dev's fresh weeks of 6/11 counted nothing. Stable's sample of 03:20 UTC.
+  // crew's 140% projections erased space_owner's empty week, and lab's and dev's fresh weeks of 6/11 counted nothing. Stable's sample of 03:20 UTC.
   it("counts each account at most used up and the fresh weeks before the pool's last reset: NORMAL on 5/11's pool", () => {
     const now5 = Date.parse("2026-11-05T03:20:00Z");
     const accounts = [
       max("crew", 0, "2026-11-05T01:00:00Z", 67, "2026-11-08T18:59:59.911Z"),
       max("dev", 28, "2026-11-05T07:00:00Z", 98, "2026-11-05T23:00:00Z"),
       { ...max("lab", 2, "2026-11-05T07:00:00Z", 100, "2026-11-05T21:00:00.406Z"), status: "RATE_LIMITED" as const },
-      max("ntheo", 0, "2026-11-05T08:00:00Z", 0, "2026-11-12T02:00:00.812Z"),
+      max("space_owner", 0, "2026-11-05T08:00:00Z", 0, "2026-11-12T02:00:00.812Z"),
       max("ops", 0, "2026-11-05T01:00:00Z", 88, "2026-11-08T10:00:00.102Z")
     ];
     const claude = nousProviderRooms(accounts, null, now5).find((room) => room.key === "claude")!;
     // Not 0: lab's and dev's fresh weeks count. 30 at each account's own pace; the pool's whole pace (7/11, nous_msg:e768734b: the spent
-    // accounts' load moves to the ones with room) fills ntheo's empty week and the fresh weeks too, and leaves 5.
+    // accounts' load moves to the ones with room) fills space_owner's empty week and the fresh weeks too, and leaves 5.
     expect(claude.atReset).toEqual({ percent: 5, resetAt: "2026-11-12T02:00:00.812Z" });
     expect(nousProviderAdvice([claude]).avoid.map(({ why }) => why)).not.toContain("runs out before its reset");
     const state = (provider: "claude" | "space") => computeNousTokens({ accounts, profiles, settings: config, now: now5, provider, spaceProviders: ["claude", "codex", "gemini"] });
     // Operator 5/11 (nous_msg:3723fc28): dev's last 2% count as room, since lab's week resets in 18 h, before the pool's room runs out.
     expect(state("claude")).toMatchObject({ mode: "NORMAL", max: { withRoom: 4, total: 5 } });
     expect(state("space").mode).toBe("NORMAL");
-    // The same pool with every week resetting on 12/11 has no fresh week coming: the pool's pace empties ntheo's week too.
+    // The same pool with every week resetting on 12/11 has no fresh week coming: the pool's pace empties space_owner's week too.
     const together = accounts.map((entry) => ({ ...entry, secondaryWindow: { ...entry.secondaryWindow, resetAt: "2026-11-12T02:00:00.812Z" } }));
     expect(nousProviderRooms(together, null, now5).find((room) => room.key === "claude")!.atReset!.percent).toBe(0);
     // No reset for days: each week keeps its 10% (roomRemainingPercent), so dev's 2% are no room.
     expect(computeNousTokens({ accounts: together, profiles, settings: config, now: now5, provider: "claude" }).max).toEqual({ withRoom: 3, total: 5 });
   });
 
-  // Operator 13/11 23:03 BKK: LOW 21:30-22:59 BKK on full 5-hour windows (lab 100%, ntheo 100% blocked, dev 99%) while dev had 52% and lab 60% of
+  // Operator 13/11 23:03 BKK: LOW 21:30-22:59 BKK on full 5-hour windows (lab 100%, space_owner 100% blocked, dev 99%) while dev had 52% and lab 60% of
   // their weeks and Codex 40% plus a reset credit. A full 5-hour window is a wait for that window or another pool, never a hold.
   it("is not LOW when the 5-hour windows are full but the pool still has week room", () => {
     const at13 = Date.parse("2026-11-13T14:30:00Z");
     const accounts = [
       max("lab", 100, "2026-11-13T15:59:00Z", 40, "2026-11-17T10:00:00Z"),
-      { ...max("ntheo", 100, "2026-11-13T16:30:00Z", 70, "2026-11-18T02:00:00Z"), status: "QUOTA_EXCEEDED" as const },
+      { ...max("space_owner", 100, "2026-11-13T16:30:00Z", 70, "2026-11-18T02:00:00Z"), status: "QUOTA_EXCEEDED" as const },
       max("dev", 85, "2026-11-13T16:00:00Z", 48, "2026-11-16T23:00:00Z"),
       account("codex", 30, { provider: "CODEX", planType: "pro", resetCreditsAvailable: 1, primaryWindow: { usedPercent: 30, resetAt: "2026-11-13T16:00:00Z", windowMinutes: 300 },
         secondaryWindow: { usedPercent: 60, resetAt: "2026-11-17T00:00:00Z", windowMinutes: 10080 } })
@@ -475,7 +475,7 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
   it("is LOW on AUTO while Claude Max and Codex both have no room, NORMAL again once either has", () => {
     const at1 = Date.parse("2026-12-01T12:43:00Z");
     const claude = [max("crew", 100, "2026-12-01T13:10:00Z", 75, "2026-12-06T19:00:00Z"), max("ops", 30, "2026-12-01T16:00:00Z", 100, "2026-12-06T10:00:00Z"),
-      max("ntheo", 0, "2026-12-01T15:00:00Z", 100, "2026-12-03T02:00:00Z")];
+      max("space_owner", 0, "2026-12-01T15:00:00Z", 100, "2026-12-03T02:00:00Z")];
     const codex = account("codex", 100, { provider: "CODEX", planType: "pro", primaryWindow: { usedPercent: 100, resetAt: "2026-12-01T14:00:00Z", windowMinutes: 300 },
       secondaryWindow: { usedPercent: 83, resetAt: "2026-12-07T09:00:00Z", windowMinutes: 10080 } });
     const gemini = account("agy", 0, { provider: "ANTIGRAVITY", planType: "google-ai-pro", primaryWindow: unsampled, secondaryWindow: unsampled, quotaGroups: [{ key: "gemini",
@@ -491,33 +491,33 @@ describe("Nous low-spend mode and the Claude Max pool's weekly pace", () => {
     expect(state([...claude, codex, gemini], { ...config, mode: "OFF" }).mode).toBe("NORMAL");
   });
 
-  // Daily token check 6/11: LOW 6/11 01:30-04:30 BKK on "1 of 5 with room" while ntheo had 52% of its week left and lab's fresh week came
+  // Daily token check 6/11: LOW 6/11 01:30-04:30 BKK on "1 of 5 with room" while space_owner had 52% of its week left and lab's fresh week came
   // at 04:00. Operator 5/11 (nous_msg:3723fc28): fewer accounts with room hold LOW only while the pool's room runs short before a reset.
-  // 7/11 (nous_msg:e768734b): the 4 spent accounts' pace moves to ntheo and the fresh weeks, so this pool's week runs out before 12/11
+  // 7/11 (nous_msg:e768734b): the 4 spent accounts' pace moves to space_owner and the fresh weeks, so this pool's week runs out before 12/11
   // (0% at reset, as 7/11 bore out: 3 of 5 spent): LOW by the Provider advice's figure (goal d844e0cc), whatever the count says.
-  // Operator 29/11 23:30 BKK: the pace no longer makes LOW; ntheo's 48% left keeps this pool NORMAL.
+  // Operator 29/11 23:30 BKK: the pace no longer makes LOW; space_owner's 48% left keeps this pool NORMAL.
   it("stays NORMAL when the pool's whole pace runs out before its last reset while an account has 3% left", () => {
     const at5 = Date.parse("2026-11-05T18:30:00Z");
     const accounts = [
       { ...max("crew", 100, "2026-11-05T19:59:00Z", 100, "2026-11-08T19:00:00Z"), status: "RATE_LIMITED" as const },
       max("dev", 0, "2026-11-05T22:00:00Z", 100, "2026-11-05T23:00:00Z"),
       max("lab", 0, "2026-11-05T22:00:00Z", 100, "2026-11-05T21:00:00Z"),
-      max("ntheo", 52, "2026-11-05T19:10:00Z", 48, "2026-11-12T02:00:00Z"),
+      max("space_owner", 52, "2026-11-05T19:10:00Z", 48, "2026-11-12T02:00:00Z"),
       { ...max("ops", 0, "2026-11-05T22:00:00Z", 100, "2026-11-08T10:00:00Z"), status: "RATE_LIMITED" as const }
     ];
     const mode = (pool: GatewayAccount[]) => computeNousTokens({ accounts: pool, profiles, settings: config, now: at5, provider: "claude" });
     expect(nousProviderRooms(accounts, null, at5).find((room) => room.key === "claude")!.atReset!.percent).toBe(0);
     expect(mode(accounts)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
-    const hot = accounts.map((entry) => entry.id === "ntheo" ? { ...entry, primaryWindow: { ...entry.primaryWindow, usedPercent: 90 } } : entry);
+    const hot = accounts.map((entry) => entry.id === "space_owner" ? { ...entry, primaryWindow: { ...entry.primaryWindow, usedPercent: 90 } } : entry);
     expect(mode(hot)).toMatchObject({ mode: "NORMAL", max: { withRoom: 1, total: 5 } });
-    // ntheo at 85% of its week used has 15% left: still NORMAL.
+    // space_owner at 85% of its week used has 15% left: still NORMAL.
     const spent = accounts.map((entry) => ({ ...entry, secondaryWindow: { ...entry.secondaryWindow, usedPercent: Math.max(85, entry.secondaryWindow.usedPercent ?? 0), resetAt: "2026-11-12T02:00:00Z" } }));
     expect(mode(spent).mode).toBe("NORMAL");
   });
 
   it("stays NORMAL while the Claude Max pool is on pace", () => {
     // About three points under the share of each account's week that has passed.
-    const accounts = sample({ ntheo: 88, lab: 77, dev: 76, crew: 35, ops: 40 });
+    const accounts = sample({ space_owner: 88, lab: 77, dev: 76, crew: 35, ops: 40 });
     const claude = nousProviderRooms(accounts, null, at).find((room) => room.key === "claude")!;
     expect(claude.pace).toBe("ON");
     expect(claude.atReset!.percent).toBeGreaterThanOrEqual(1);

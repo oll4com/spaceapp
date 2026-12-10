@@ -17,7 +17,7 @@ import { mailSiteFeedKey } from "./site-feed.js";
 export const MAIL_SUBSCRIBE_ROUTE = "/api/public/mail/subscribe";
 export const MAIL_CONFIRM_ROUTE = "/api/public/mail/confirm";
 export const UNBOXEXPERT_OPTIN = { listId: "mlist:zayEj9KgxGxT", senderId: "msender:xSCl6N3IieNN" };
-const SOURCES = ["unboxexpert.com/newsletter", "unboxexpert.com/el/newsletter", "unboxexpert.com/footer", "unboxexpert.com/el/footer"] as const;
+const SOURCES = ["unboxexpert.example/newsletter", "unboxexpert.example/el/newsletter", "unboxexpert.example/footer", "unboxexpert.example/el/footer"] as const;
 /** The consent sentence shown next to the form, by version: a member's optin_text names which one they agreed to. */
 export const OPTIN_TEXTS = {
   "nl-1": {
@@ -114,7 +114,7 @@ export function registerMailSiteOptin(app: FastifyInstance, service: MailCampaig
     if (address.endsWith("@example.invalid") || blocked || health.health === "INVALID") return { ok: true };
     if (!allow(`to:${createHash("sha256").update(address).digest("hex")}`, 1, 24 * HOUR, now)) return { ok: true };
     const token = optinToken(tokenKey, { a: address, s: source, v: textVersion, l: locale, e: now + TOKEN_TTL_MS });
-    const mail = confirmMail(locale, `https://unboxexpert.com${locale === "el" ? "/el" : ""}/newsletter/confirm/?t=${token}`);
+    const mail = confirmMail(locale, `https://unboxexpert.example${locale === "el" ? "/el" : ""}/newsletter/confirm/?t=${token}`);
     // Not awaited: a send's duration would tell which addresses got a mail.
     void service.sendTransactional(siteOwner, target.senderId, { to: address, ...mail, fromName: "UnboxExpert", utf8: true })
       .catch((error: unknown) => request.log.warn({ err: error }, "Newsletter confirmation mail failed."));

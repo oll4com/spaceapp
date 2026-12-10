@@ -43,7 +43,7 @@ export function trackingRelay(config: { instance: SpaceInstance; publicDistribut
   return url.toString();
 }
 
-const DEFAULT_RELAYS = "unboxexpert.com=https://unboxexpert.com/m/";
+const DEFAULT_RELAYS = "unboxexpert.example=https://unboxexpert.example/m/";
 /** A sender domain's own relay (SPACE_MAIL_TRACKING_RELAYS "domain=url,…"; public-host public_html/m/index.php on that site), so a campaign mail names only its own site; other domains use `trackingRelay`. */
 export function trackingRelays(config: { instance: SpaceInstance; publicDistribution?: boolean }, env = process.env): Record<string, string> {
   if (config.publicDistribution && !env.SPACE_MAIL_TRACKING_RELAYS) return {};

@@ -1,9 +1,9 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "a32e175562dabae292973b20bc84ad755bc9168a",
+  "sourceCommit": "d7e3691a0573f9694a877bd55d4f8f46519fff54",
   "fileCount": 6798,
-  "transformations": 605,
+  "transformations": 612,
   "files": [
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -11438,8 +11438,8 @@
     {
       "path": "apps/api/src/mail-campaigns/campaigns.ts",
       "sourceObjectId": "29423b2315b50fd9b01ace34e10dfb6742ea624a",
-      "sha256": "1df73b91b5f1382c9e587e7eea6a4266cb71d14941b4d963b922bb39185a5c61",
-      "size": 75539
+      "sha256": "270fd17ab9b2784270378424741818449f35eb9608a8fc33ca10756a64f5f732",
+      "size": 75549
     },
     {
       "path": "apps/api/src/mail-campaigns/dkim.ts",
@@ -11462,8 +11462,8 @@
     {
       "path": "apps/api/src/mail-campaigns/lab.ts",
       "sourceObjectId": "ab1c99777d805c12f7c121c9547b10b6e369e879",
-      "sha256": "269028136ff86bcdf3e65f6a3a2b7356b544aab616aa373f3a5ebb51bb2221f0",
-      "size": 14207
+      "sha256": "df9e948f41ee3b758516b02206ac0a20c0d2743a2b0589e72b36768eab478b55",
+      "size": 14211
     },
     {
       "path": "apps/api/src/mail-campaigns/mime.ts",
@@ -11474,8 +11474,8 @@
     {
       "path": "apps/api/src/mail-campaigns/open-tracking.ts",
       "sourceObjectId": "23949069b89799d1412ab8ce1e05231bbf3df6e1",
-      "sha256": "5de642f0f60617e9a82d0cc47be8be122d969e601b17554a425b7faa7945375e",
-      "size": 11077
+      "sha256": "ce89e6e7673dd3e0c0b7242acad4c19fa308f8a5df956483989482c449d58bb8",
+      "size": 11085
     },
     {
       "path": "apps/api/src/mail-campaigns/routes.ts",
@@ -11498,14 +11498,14 @@
     {
       "path": "apps/api/src/mail-campaigns/site-feed.ts",
       "sourceObjectId": "08ab8c49be816489acccf23de3dbbee31e75beb2",
-      "sha256": "f30d487de9f0401715dc37878a04628d5fc797db5799eb96bd8b5d644747329a",
-      "size": 10622
+      "sha256": "ddb832a7d29e0c385a5621b8d278074d7f905b3f469ad3e994f9690d3eb14930",
+      "size": 10626
     },
     {
       "path": "apps/api/src/mail-campaigns/site-optin.ts",
       "sourceObjectId": "7642c150daaca98d002a8049b0dabf04f06f2bbf",
-      "sha256": "6099f312d3edcc5122014abf57ac162b8b77e7f3b9f51bbca05e45a778491a68",
-      "size": 10722
+      "sha256": "f3812b3e9cc41d29cbfb49c39face1a3723f49218865b8585c1c0437b6c31a97",
+      "size": 10742
     },
     {
       "path": "apps/api/src/mail-campaigns/site.ts",
@@ -11534,8 +11534,8 @@
     {
       "path": "apps/api/src/mail-campaigns/wiring.ts",
       "sourceObjectId": "442b1468ca904c98408bc53bc5bde20ef8ed6311",
-      "sha256": "7204bf340ef5e952b890c6146297131ba945a725df8382311f85d92a991918d8",
-      "size": 11833
+      "sha256": "8087b992196b105ec36361a5dcb0c8c7a0134288d1cc28ffcdda65dd48ed908e",
+      "size": 11849
     },
     {
       "path": "apps/api/src/mail-copilot/agent-routes.ts",
@@ -11618,8 +11618,8 @@
     {
       "path": "apps/api/src/mail-copilot/service.ts",
       "sourceObjectId": "d04bd9e3b16f3b7fca9b6777df5b855cc95a7f24",
-      "sha256": "458c04d4f6defc2b6208052269be49da126b36ab97b946283b0f66dddd16f15f",
-      "size": 220840
+      "sha256": "7e7d3c1258767d73f98235f84ee9113dfeac0f225155e69d44863d994f286070",
+      "size": 220864
     },
     {
       "path": "apps/api/src/mail-copilot/sync.ts",
@@ -12212,7 +12212,7 @@
     {
       "path": "apps/api/src/nous/copilot-actions.ts",
       "sourceObjectId": "112cf8c9b6136eec509cb9f10940a3a5fda14a1c",
-      "sha256": "fe37f4ac3e121641b3ab396e44c31a4753cdfd58ede4a57a29a8d3290a633bf2",
+      "sha256": "2023496a473f85440f9246f738229309c4ec639a2bb55795fd83bb29e017e6ea",
       "size": 4389
     },
     {
@@ -12470,8 +12470,8 @@
     {
       "path": "apps/api/src/nous/mail-tools.ts",
       "sourceObjectId": "70cfcf52963312fb9f1aaf3efc6c83745b4d7b28",
-      "sha256": "0d092d58476f84979b6e0ca438ac1d96123beb3198ec31e5964fb31ff7e5391c",
-      "size": 25735
+      "sha256": "9ecb8ef1773acc3b4f8a0f3aa58d9c5d7a86b723a146a84ec4d3ecceb72b4a00",
+      "size": 25759
     },
     {
       "path": "apps/api/src/nous/mail-triggers.ts",
@@ -12986,8 +12986,8 @@
     {
       "path": "apps/api/src/nous/service.ts",
       "sourceObjectId": "030825e2ae3bdb016863c1566836207952cd78b8",
-      "sha256": "10f7309d14f3e778324c61cc6dee8d632c0e7a91a3b3eeb74ee6299c06b1fb85",
-      "size": 327858
+      "sha256": "e3dfd0c73cf7631638f4c7210c1c70f4711c53828a5a15df04cb55a2fef25c1d",
+      "size": 327864
     },
     {
       "path": "apps/api/src/nous/set-pane-model-panes.ts",
@@ -13226,8 +13226,8 @@
     {
       "path": "apps/api/src/nous/utilization.ts",
       "sourceObjectId": "eaa906164d6a974c0c48f07f915e489339b770cd",
-      "sha256": "9d89168cdc2b800e90b9a72873dcefa5416dc89f20f5d06d7bc751f0598d772a",
-      "size": 38061
+      "sha256": "71c5a6ce0926e57029e3ee7566af00fe7a2297b1103df237d74462815c4b95d6",
+      "size": 38067
     },
     {
       "path": "apps/api/src/nous/vault.ts",
@@ -15272,8 +15272,8 @@
     {
       "path": "apps/api/tests/artifact-filename-unicode.test.ts",
       "sourceObjectId": "b55a4c2b7327ee32546dab01f73738cfc16623d5",
-      "sha256": "ec91422a62d911420b6ef928f8d37fc45ae0fdef1000ef878a40b767345c105a",
-      "size": 1336
+      "sha256": "f555456b8e1508dec1a8e09f4b45ced50687bdae2a49b1a91db7e597350840fa",
+      "size": 1340
     },
     {
       "path": "apps/api/tests/artifact-read-routes.test.ts",
@@ -15632,14 +15632,14 @@
     {
       "path": "apps/api/tests/claude-native-turns.test.ts",
       "sourceObjectId": "69fefc78dc49f809b8301e12cbbd61a6cb3e96c4",
-      "sha256": "3c173e499db454e5252b34306d4cd40ea16341c313d572142f92694371972c6b",
-      "size": 22559
+      "sha256": "b76517b8dbd7ec0c6a549a1e34e3f791e5b6543140f6a75c8d3bf92835f2fb41",
+      "size": 22565
     },
     {
       "path": "apps/api/tests/claude-usage.test.ts",
-      "sourceObjectId": "ef05c16bc7a69bbecd91d1825290ab53367101cd",
-      "sha256": "50675037069e71ed16ad5fd62cba341072c9990ee09f46ec9a38c42a13e34a1a",
-      "size": 39530
+      "sourceObjectId": "cf3b6f02abc92d393a11df1f659a50924a19e431",
+      "sha256": "b2566e7fee9002de02d09810ae4dd1a2abf554af602df26dd55300b982e78607",
+      "size": 39546
     },
     {
       "path": "apps/api/tests/cli-account-auto-switch.test.ts",
@@ -16634,8 +16634,8 @@
     {
       "path": "apps/api/tests/focus-need.test.ts",
       "sourceObjectId": "16a82e5638807f3437f3549559a5576a656d9f6f",
-      "sha256": "ff08ae73295212310b5589f54bdabb71c13140e02997cb783170220ecc86f123",
-      "size": 15440
+      "sha256": "328e0657d68ac385c88039315c35adfc00274a2866a6a0a9d3a9fe0186451524",
+      "size": 15444
     },
     {
       "path": "apps/api/tests/freelance-copilot-kickoff.test.ts",
@@ -16676,8 +16676,8 @@
     {
       "path": "apps/api/tests/gateway-codex-services.test.ts",
       "sourceObjectId": "6ba8554792a862fb3d82974a65d8302db02f951d",
-      "sha256": "f55a883c5a566c51626a63099973fc3d5a24ec6b95e48122b5a2d447f7e9a264",
-      "size": 7155
+      "sha256": "23f5e12aa62166afc9df9f4f1668183882a696a6f21c4d2513cafd7550afe4ec",
+      "size": 7161
     },
     {
       "path": "apps/api/tests/gateway-down-watch.test.ts",
@@ -16706,8 +16706,8 @@
     {
       "path": "apps/api/tests/gateway-lost-tokens.test.ts",
       "sourceObjectId": "5eb0b37cb4510efc8870c7386fbe1ecc242fc9c6",
-      "sha256": "8d3e1893be4fe3ca57581e9ccfec29f0ddec9729bcae123224f09589e5304583",
-      "size": 6081
+      "sha256": "a3be2c51ca15fe835aa6d251fe4a1aee4fc56b7183d268f65291c139a220736e",
+      "size": 6129
     },
     {
       "path": "apps/api/tests/gateway-request-id.test.ts",
@@ -16892,8 +16892,8 @@
     {
       "path": "apps/api/tests/inbox-v2.test.ts",
       "sourceObjectId": "61bf62fc1b86fb1086d292381c323f315a3bc2fb",
-      "sha256": "3cca2be16b84cfedbbc17c60c338228c0205b4c5a6111e00baa515e00b748c84",
-      "size": 29980
+      "sha256": "8ecd85ef988722faf10b0e4aa16fb04c6323bcf73c213bf05b9c3f9b5be9e8f2",
+      "size": 29992
     },
     {
       "path": "apps/api/tests/install-telemetry-routes.test.ts",
@@ -17162,8 +17162,8 @@
     {
       "path": "apps/api/tests/mail-campaigns-dkim.test.ts",
       "sourceObjectId": "d39ee3274c4ed0b662a10ef540c5f9b4f9efaaf0",
-      "sha256": "91b6ee693675a73f3f516dd746a260aa0a271bcd55e0e38bffe2be1074f3805d",
-      "size": 10190
+      "sha256": "e3d5ad5fa8d5837b23fb8c006b2e2eda1d4c04afedcf326e348c735745d4afa6",
+      "size": 10220
     },
     {
       "path": "apps/api/tests/mail-campaigns-health.test.ts",
@@ -17174,20 +17174,20 @@
     {
       "path": "apps/api/tests/mail-campaigns-lab.test.ts",
       "sourceObjectId": "8b18ad5ed065ccea6ba26419951046303a4e05e0",
-      "sha256": "1553347d10750a86ef19a41bfc0b216da90e248bfcd6f99d52d263813abbe6d6",
-      "size": 16619
+      "sha256": "40564b908ec2c6ea776c40bce7ae7e338abd4517110fb89628a72417f5793f4c",
+      "size": 16635
     },
     {
       "path": "apps/api/tests/mail-campaigns-review.test.ts",
       "sourceObjectId": "7f8b9543017f0a5b6f9289ddc9ee9fdeef8a61d0",
-      "sha256": "76ea25d03d787d154bbe11b65e000a7093a1b251d36468c04b0dbf0617a4305b",
-      "size": 9415
+      "sha256": "ddc547dc9a094ef59fbfef5464d36afdd073f561059886a273e1fc7e66530dff",
+      "size": 9439
     },
     {
       "path": "apps/api/tests/mail-campaigns-seed-message.test.ts",
       "sourceObjectId": "e3884ce9bd3d996dc5d8de67480fe82bbd4b6cf5",
-      "sha256": "4ea30758b06a25ea83d03f36c7b5c7c229bf590ad220ecb21d3fdbc629d884ee",
-      "size": 2533
+      "sha256": "f23472c609b9774cc9abf4a403345f15407e6b19541c1822ee00f22aa71914b6",
+      "size": 2545
     },
     {
       "path": "apps/api/tests/mail-campaigns-senders.test.ts",
@@ -17198,14 +17198,14 @@
     {
       "path": "apps/api/tests/mail-campaigns-sending.test.ts",
       "sourceObjectId": "76e6283f629d568aeef1434e15e712a996924d19",
-      "sha256": "1077f2b6cc5aea124741e157a8d372ce6061a85f835776b7f2fb633455812c49",
-      "size": 61841
+      "sha256": "d53ab208dac5fa2d24aab194e540dcad8bc16810a5875f3d456f7c22a86d1721",
+      "size": 61863
     },
     {
       "path": "apps/api/tests/mail-campaigns-site-optin.test.ts",
       "sourceObjectId": "109632e0c407605ee207952d32f513bdea64665b",
-      "sha256": "607e1d3424706afdf11b370603c8e108420f9499a71aaa335b15a7e4244bc4c7",
-      "size": 8388
+      "sha256": "3662a4cd06939bf9f8abe7c25749fbf391f73b380871dbfb615e855a7018c8a7",
+      "size": 8412
     },
     {
       "path": "apps/api/tests/mail-campaigns.test.ts",
@@ -17240,14 +17240,14 @@
     {
       "path": "apps/api/tests/mail-copilot-run.test.ts",
       "sourceObjectId": "bfa096126281e041893bf657e5078c1e1ef105b5",
-      "sha256": "fa926cfd527ae137798b4762322cab978a28c8f22a46391be05ece722d851c3d",
-      "size": 148631
+      "sha256": "0c5d42e9fd0b37d81c60b792cd62bf41d6b7af27760465d78fd6a4221ad0682e",
+      "size": 148775
     },
     {
       "path": "apps/api/tests/mail-copilot-sync.test.ts",
       "sourceObjectId": "e3c93c2e4ec6ee58151b125c8b66868676866bfa",
-      "sha256": "d2b30e1199e257a8d8e1b5e8618f640d32254476bd001cab3ee0dde19d299794",
-      "size": 75807
+      "sha256": "014f7ec889fae190ce2fd690cb8387bbe9df77b6286d9323617066d86989f3ab",
+      "size": 75813
     },
     {
       "path": "apps/api/tests/mail-copilot.test.ts",
@@ -17258,8 +17258,8 @@
     {
       "path": "apps/api/tests/mail-open-tracking.test.ts",
       "sourceObjectId": "fa8bcf3241f02b0e57a847722c94eb86e01652b2",
-      "sha256": "0caa5ff50056a3346384e3aa3ef856598f5236724414cb096ec13be861e7d475",
-      "size": 10315
+      "sha256": "1b9a0b45f1b0545a21909ed0b89f970daa76bff218caf180554d19b061009d6b",
+      "size": 10323
     },
     {
       "path": "apps/api/tests/mail-operator-line-order.test.ts",
@@ -17270,14 +17270,14 @@
     {
       "path": "apps/api/tests/mail-sender-resolution.test.ts",
       "sourceObjectId": "ad341470e20e31593887559bb7f58f4b0246491c",
-      "sha256": "1d880ba37e7b6f039739ba37273dec198ddd7b19d45df0223e9bcb66b6f62a04",
-      "size": 11057
+      "sha256": "0c6d353c819ef08ecd36d2861450dfe53521485f16417de71d85456f8800f4ee",
+      "size": 11111
     },
     {
       "path": "apps/api/tests/mail-site-feed.test.ts",
       "sourceObjectId": "fc45a462b6f76651a49499acb2bd349341aa9135",
-      "sha256": "e41557916f94ebf5791d4a667a2ec132421c7c5fc4d17b59ff1e3fff3dc831e7",
-      "size": 18450
+      "sha256": "f0e8c00901763320f2217fcca3082bdfdc68f72e653446db5dd744c44fa906a1",
+      "size": 18486
     },
     {
       "path": "apps/api/tests/maintenance-autopilot.test.ts",
@@ -17588,14 +17588,14 @@
     {
       "path": "apps/api/tests/nous-access.test.ts",
       "sourceObjectId": "af5d3ef0d067121fd7053cf8609f5e10ccda81ef",
-      "sha256": "c5d0e5fbc393d22f332c3c38c2682a9cfe1ae27ed1848217c99a9f4f36c2f89b",
-      "size": 50816
+      "sha256": "29c61de6ebec3de035db25b4f24fb9949bcc93374accb17c6fb96ac8e5fdc6b8",
+      "size": 50852
     },
     {
       "path": "apps/api/tests/nous-allowances.test.ts",
       "sourceObjectId": "4474386b13061ad612175cebe8d5b9fafab9d898",
-      "sha256": "c59df882bb7da8bc5b7edd5f110588cf42ab29bde9afbd2e904eca5d2bf1f63b",
-      "size": 78557
+      "sha256": "c27fab06a49efece84864f4a1eacd52ce6b7b36983c8232229b8fc1fa6bcf2fc",
+      "size": 78563
     },
     {
       "path": "apps/api/tests/nous-alpha-harness.test.ts",
@@ -17888,8 +17888,8 @@
     {
       "path": "apps/api/tests/nous-covered-approvals.test.ts",
       "sourceObjectId": "baef1c3267e9f40d00272e33c08831da396fa2b2",
-      "sha256": "cca280f9419b83f7be8142193d8c1cf4cb3da22c741140e7708fc53e72d16979",
-      "size": 28477
+      "sha256": "3c5373b2b76ec84ad5766e2f49d38eaf73cbd5b844f4f9a4fab47340077ca13f",
+      "size": 28501
     },
     {
       "path": "apps/api/tests/nous-db.test.ts",
@@ -17984,8 +17984,8 @@
     {
       "path": "apps/api/tests/nous-gates.test.ts",
       "sourceObjectId": "0cefbf227e34c7d58497dc592a3587a8eb312e24",
-      "sha256": "08414bd6f7f07321b573ca93ebe817125a5e356db45593c315c9c6dfc988b26b",
-      "size": 193107
+      "sha256": "b50cf5e61a719cb9586c7a7ccd559c95838693228be0748f5d71c860651246e8",
+      "size": 193125
     },
     {
       "path": "apps/api/tests/nous-gateway-fallback.test.ts",
@@ -18152,14 +18152,14 @@
     {
       "path": "apps/api/tests/nous-mail-campaigns.test.ts",
       "sourceObjectId": "2f0d990ca98ab703f18548cbd36736d0fce9c166",
-      "sha256": "963f889b2f192f819ca7143bb4637255dd37f1b7d8750e0b6dc215719ac7ac01",
-      "size": 7513
+      "sha256": "741c099fe8f268e388d9603a395c5c56173d3d944d8ad49e1ebf782c9e902d23",
+      "size": 7543
     },
     {
       "path": "apps/api/tests/nous-mail-tools.test.ts",
       "sourceObjectId": "55ab622ac1afa36ee2641265f65c3eff533493ad",
-      "sha256": "ee4d4c14a1c8325cb04e7bedf907ed06991a9f55cd90abb71fa677b1ca1d5843",
-      "size": 28323
+      "sha256": "8a53bd745c905ec61a8fe672f94648d80ba4a5cfb60cc75b52557245c5e9e572",
+      "size": 28551
     },
     {
       "path": "apps/api/tests/nous-mail-triggers.test.ts",
@@ -18314,8 +18314,8 @@
     {
       "path": "apps/api/tests/nous-pane-notices.test.ts",
       "sourceObjectId": "75fd52ff0cbbae9eb299c8e6c9fa9fc4ecc29998",
-      "sha256": "7780da4f58f6c3c3bd04b370bfd2de63ca7decb3f4879c78e7dc6928b32e1170",
-      "size": 133591
+      "sha256": "58b77a11d93ee0a9895b32eb5b7965b65f2a44a82b4737937679b5c7878f7acf",
+      "size": 133599
     },
     {
       "path": "apps/api/tests/nous-pane-state-matrix.test.ts",
@@ -18362,8 +18362,8 @@
     {
       "path": "apps/api/tests/nous-programs.test.ts",
       "sourceObjectId": "85b9980f229201b07eb5ee4eceafee8aa6b0d7dc",
-      "sha256": "f910b18b987eee8ce63b84e1dffb0212dc9c3848101eb9f1ca147b6e8c8d2592",
-      "size": 65405
+      "sha256": "b6cd1c2bba7c7bc27430d28e32c49828b4f8c8bb8f449c605a9665fee3f961ff",
+      "size": 65435
     },
     {
       "path": "apps/api/tests/nous-progress.test.ts",
@@ -18440,8 +18440,8 @@
     {
       "path": "apps/api/tests/nous-request-done.test.ts",
       "sourceObjectId": "0241cb1a3271e004a9cfea90b99c98cd555e5cf7",
-      "sha256": "d319a4d9cef1a88df0687fd7491a6ece088ab29abdd466cd9d5dfe9d994e9868",
-      "size": 112169
+      "sha256": "9368929812db602233530c333699ded03c12e4ef9e9962dc365f8531c7c535cd",
+      "size": 112181
     },
     {
       "path": "apps/api/tests/nous-request-follow-up.test.ts",
@@ -18602,8 +18602,8 @@
     {
       "path": "apps/api/tests/nous-self-upgrade.test.ts",
       "sourceObjectId": "20f60d7de73951e61a6dbd8c3e1f573eb5016069",
-      "sha256": "d6c10773349a155be5ea3b01dd2b6129385710def3fa2023956ca55f242410ae",
-      "size": 275082
+      "sha256": "e7b44d0aedd274d310d5ff42b312500760703871ab81ca65b189bad49dac16df",
+      "size": 275114
     },
     {
       "path": "apps/api/tests/nous-selftest.test.ts",
@@ -18752,8 +18752,8 @@
     {
       "path": "apps/api/tests/nous-tokens.test.ts",
       "sourceObjectId": "5fbbebdfb63aeec7c00b0f083d0e2b668f9df79f",
-      "sha256": "24d78b5b39be1d2b05c25b56f258991fd3f560bd7a042b849b3ab167b3d036e6",
-      "size": 67350
+      "sha256": "2ebdfe69731b1e10cc62f5ca5b1a2ae5c5eae236000292a183bb5a3e9007ffc1",
+      "size": 67506
     },
     {
       "path": "apps/api/tests/nous-tool-database-down.test.ts",
@@ -18890,8 +18890,8 @@
     {
       "path": "apps/api/tests/nous-workbench.test.ts",
       "sourceObjectId": "e59d3bd0f60e874bf9f389dbef7e323f3cf4c691",
-      "sha256": "6cef40b4a00339b2083f4ba288ad5cf30cc8b95588cf506de28162b705455037",
-      "size": 86599
+      "sha256": "af56f3231fce97e34da39023fddc0fdf3a0e84cef25afbfd10ec49284da79b56",
+      "size": 86605
     },
     {
       "path": "apps/api/tests/nous-worker-trace.test.ts",
@@ -18914,8 +18914,8 @@
     {
       "path": "apps/api/tests/nous.test.ts",
       "sourceObjectId": "a5d707e117e2db1094a50585cd95c0f62cd078db",
-      "sha256": "cc3552f90c5e263cfb60446ccb617babe58b5fef51b3b1d91539aa112aef244b",
-      "size": 504297
+      "sha256": "19daee8b532446c059ac996aa59de8061a0d17939dd380039ca8a1dd1b5f1a66",
+      "size": 504309
     },
     {
       "path": "apps/api/tests/observability-cardinality.test.ts",
@@ -20078,8 +20078,8 @@
     {
       "path": "apps/api/tests/site-signin-account.test.ts",
       "sourceObjectId": "2cc38a9707a58501dacbd537cf5977f0b91e7925",
-      "sha256": "057afe81da34ce5b6bc87d4117164340805186001a32270b415ac4f983e3c8f7",
-      "size": 27688
+      "sha256": "58539f93329489b9a899f8bb6ecd814a78f72b2ab9372877ff4eca4ff0ea9190",
+      "size": 27736
     },
     {
       "path": "apps/api/tests/site-signins.test.ts",
@@ -20534,8 +20534,8 @@
     {
       "path": "apps/api/tests/token-usage-sources.test.ts",
       "sourceObjectId": "9ec8b8a9b0c3b0be142a816068b458c6b6391aff",
-      "sha256": "f709d00881c5c5dbbebb517d88dfeaceb497653ad3b641e28e874e477efe6081",
-      "size": 26028
+      "sha256": "3739ccecd9f43ed1f40e412a9c9dd2a5e1eb37f902b44b401a6415e2afd85203",
+      "size": 26034
     },
     {
       "path": "apps/api/tests/token-usage-sql-aggregate.test.ts",
@@ -20558,8 +20558,8 @@
     {
       "path": "apps/api/tests/toolbar-system-actions.test.ts",
       "sourceObjectId": "df82beab8d0b35382b7175fe447abc2015fe313b",
-      "sha256": "a50e3fa23ccd0f1154c5d2e6aa82780d6d50da687d4d35eff494093be59034ae",
-      "size": 28888
+      "sha256": "f467d52343064688acf2ea3c9f691c246393dc42d6aa1a5f0a0a96e62e2e7bf1",
+      "size": 28900
     },
     {
       "path": "apps/api/tests/toolbar-system-services.test.ts",
@@ -27428,8 +27428,8 @@
     {
       "path": "apps/web/tests/alarm-log-service.test.tsx",
       "sourceObjectId": "89635fecf58ab556007fe6864412b0e31815b147",
-      "sha256": "aa9c4c676e3a000609c214319a65c0fa05a9a2f5443d0ca11f143269d832afb6",
-      "size": 2694
+      "sha256": "83e45c0bb80fa2a7187478515b259cc551879260a6a93c4ad1948fc993e8cf95",
+      "size": 2712
     },
     {
       "path": "apps/web/tests/android-bridge-contract.test.ts",
@@ -27692,8 +27692,8 @@
     {
       "path": "apps/web/tests/claude-account-entries.test.ts",
       "sourceObjectId": "9bf8bccb44e06a0401a2437cbcbd8db574a707cc",
-      "sha256": "71b27d58103b62ca898d6d73448db7e673c623f54207ba97e1c6aacc5ab05a53",
-      "size": 9561
+      "sha256": "e968c10ff5b0233e4a593b995a160d6d76aca7b166c642730949a8ccfe85c38b",
+      "size": 9573
     },
     {
       "path": "apps/web/tests/claude-agent-panel.test.ts",
@@ -27716,8 +27716,8 @@
     {
       "path": "apps/web/tests/cli-account-picker.test.tsx",
       "sourceObjectId": "89b7b1ae0414caa877ebbb08b7c5e23469b0ea55",
-      "sha256": "27c90daf0c0e888def439b3bda6eb12166c02de128b3ec671be47025df75e572",
-      "size": 76923
+      "sha256": "db0e91457c39695ad25566f9165be1a02e393f53cb0ef1997c1273ab4aa65b06",
+      "size": 76929
     },
     {
       "path": "apps/web/tests/cli-build-mode.test.ts",
@@ -27782,8 +27782,8 @@
     {
       "path": "apps/web/tests/cli-runtime-settings-card.test.tsx",
       "sourceObjectId": "a0df83c3409d9dfd41be365d0ddaff9d5eabf230",
-      "sha256": "49f66f168b6564d782829942131c8aa9327dedf981372cca32b0cbc4b76597a3",
-      "size": 56819
+      "sha256": "a17abefe6a53f90532550f6ffa12f74a089ffbcb746e4eb3dda48c8d8051b19b",
+      "size": 56849
     },
     {
       "path": "apps/web/tests/cli-shortcuts-menu.test.tsx",
@@ -28550,8 +28550,8 @@
     {
       "path": "apps/web/tests/mail-campaigns-tab.test.tsx",
       "sourceObjectId": "affee027dc6e1df334d030a115c083bb5dbf7d22",
-      "sha256": "6fb7bf5dfd07c4e15175907f7e8f8093b73e5d46a17d1375cec59c3244731907",
-      "size": 12171
+      "sha256": "e88c41c07e084f3c1aeaa3c17b0e5ff0db35b826db303fb22e5403b6da78b393",
+      "size": 12177
     },
     {
       "path": "apps/web/tests/mail-copilot-client.test.tsx",
@@ -28862,8 +28862,8 @@
     {
       "path": "apps/web/tests/nous-programs.test.tsx",
       "sourceObjectId": "f2c48752be252da9df3d1340a62c6e37b90848f0",
-      "sha256": "8cabef5bd1f5b78fe5641142f0f601c320b98bd4dae2533b14a2b6680d4f0625",
-      "size": 40699
+      "sha256": "87bee0e844780d14b4201600f05d080b9ebc8087d4a9f49bfa8cad582a1a7904",
+      "size": 40723
     },
     {
       "path": "apps/web/tests/nous-quotas-layout.test.ts",
@@ -29462,8 +29462,8 @@
     {
       "path": "apps/web/tests/setup-quota-honesty.test.tsx",
       "sourceObjectId": "4baddf31a5b3d88cdaa7e38d5c1c7006c91809c9",
-      "sha256": "70d2a35879b624de9700f9799f0de4a6a1ee2a00c9e5d2f9b866d8e2283d5a66",
-      "size": 6112
+      "sha256": "a0bb1bb645f8e2a07a207e176a1420158cb01f490fab4dcf478acf1bdc958e4c",
+      "size": 6136
     },
     {
       "path": "apps/web/tests/setup-testing-library.ts",
@@ -29678,8 +29678,8 @@
     {
       "path": "apps/web/tests/system-health.test.tsx",
       "sourceObjectId": "3285d5e31e99e67e373662d4928178b55dcd9441",
-      "sha256": "9643bb86c64aa2ee14475a55499062b04e39f1337174816a60093efd91871371",
-      "size": 56822
+      "sha256": "2df272e5291872c80485f4060246afbbd5a80837f470cd431b1e43980dd2bd84",
+      "size": 56840
     },
     {
       "path": "apps/web/tests/system-services-dialog.test.tsx",
@@ -29966,8 +29966,8 @@
     {
       "path": "apps/web/tests/toolbar-metrics.test.tsx",
       "sourceObjectId": "343f7dbd74cc0ed5ec887556c54d2d5eb42775d9",
-      "sha256": "952f56bdbe94bfdc7d667501ab47d8a9a7e312e536b235383479ccd5d32af19f",
-      "size": 68395
+      "sha256": "27151106d398d93d43e171be8324d7f70ab3f73778cde2e29304c5e606090d6f",
+      "size": 68437
     },
     {
       "path": "apps/web/tests/touch-context-menu.test.tsx",
@@ -31928,8 +31928,8 @@
     {
       "path": "packages/contracts/src/mail-campaigns.ts",
       "sourceObjectId": "25ef51c8d424e10bb0c0474bf09757dfc5bba64a",
-      "sha256": "c14b467dc26340678343c38fd2d7bc738d097e6a96358a91bf4afdf16ff3f262",
-      "size": 39617
+      "sha256": "6ade70027029b9142bcbfaef69550ae7e1613139f6a92ae9e11b96033ddfedb8",
+      "size": 39621
     },
     {
       "path": "packages/contracts/src/mail-copilot.ts",
@@ -32642,8 +32642,8 @@
     {
       "path": "packages/contracts/tests/gateway-capacity.test.ts",
       "sourceObjectId": "270c5f6f5533430ec6a5aee27d2c5d9fba9b44ed",
-      "sha256": "a51fc12852d6a3a46fd248838dd91669cb601127ca19d0e4cf1c2e2b4eaea1b1",
-      "size": 8940
+      "sha256": "e8ba6b5953310464f0244c4b0c581ae89556302996c89d958433b0675c5d82ba",
+      "size": 8964
     },
     {
       "path": "packages/contracts/tests/gateway-provider-order.test.ts",
@@ -36614,8 +36614,8 @@
     {
       "path": "packages/db/tests/mail-hit-verdict.test.ts",
       "sourceObjectId": "3f012b30a59f855e6922560284fc76ef0b4af154",
-      "sha256": "15e7ec92d0c6d1d1ef994eb001bc6b86246ccd50043fff119f713bd439b571e4",
-      "size": 3288
+      "sha256": "6025dd0d00095db805df9187e0ab26e2a85753e49150e653a72ab9cf096c299f",
+      "size": 3296
     },
     {
       "path": "packages/db/tests/marketing-copilot-repository-postgres.test.ts",
@@ -36782,8 +36782,8 @@
     {
       "path": "packages/db/tests/nous-programs-repository-postgres.test.ts",
       "sourceObjectId": "795b591c37fe17611b2f929def3001c902769cd4",
-      "sha256": "305a23e752b9dfb6d64869e168d9b9e372e417e492c7fcb56be0ae5f0f3a927a",
-      "size": 7706
+      "sha256": "4c2ac3762bd93b63e3e60e7142640916993c4130f7c02cb14d5b64fec7d0e5b5",
+      "size": 7724
     },
     {
       "path": "packages/db/tests/nous-repository-postgres.test.ts",
@@ -37982,8 +37982,8 @@
     {
       "path": "packages/gateway/src/router/balancer.ts",
       "sourceObjectId": "9ff702f42446e741140c8bcd3a0a5d2f98c11c85",
-      "sha256": "caeebea3a9649fa7ce91f67fc1c426e3738e464df2d804dcaf4787a670397a76",
-      "size": 60954
+      "sha256": "1e74690ae6afd1295ba98a72d844a8b06ed02bd6e21fccf5913008b383fe2eb9",
+      "size": 60972
     },
     {
       "path": "packages/gateway/src/router/retry.ts",
@@ -38060,14 +38060,14 @@
     {
       "path": "packages/gateway/tests/balancer.test.ts",
       "sourceObjectId": "2973446f8aafb4407c53155ea24c7fd87b187091",
-      "sha256": "c58c6a5a6fa359ccb88f7eb7e209d763babb2241a5a4dfd549186dfe00992a0b",
-      "size": 44540
+      "sha256": "c8aae137b110a96852295866e890bbe2d840cc19cb47c48ef388cb228a6d3de6",
+      "size": 44906
     },
     {
       "path": "packages/gateway/tests/claude-api-key.test.ts",
       "sourceObjectId": "8673b78c1bb0c8e9394bd180d86f5b8bd10d7abd",
-      "sha256": "a3136958778773b91828e5c71a2e6cd6be97d75bacc7db003606536b162617bd",
-      "size": 31297
+      "sha256": "d41f212b81cd3264250af8b0b2a4d49e7cdf59a025f7a7cc2ce24867aad730e5",
+      "size": 31303
     },
     {
       "path": "packages/gateway/tests/claude-oauth.test.ts",

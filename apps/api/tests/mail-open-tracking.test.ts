@@ -15,7 +15,7 @@ describe("mail open tracking", () => {
   it("builds a per-recipient pixel on the relay, leaves the text's links unwrapped, and records the relay's hits for the operator", async () => {
     expect(trackingRelay({ instance: "dev" }, {})).toBe("https://oll4.com/m/?i=dev");
     expect(trackingRelay({ instance: "stable", publicDistribution: true }, {})).toBeNull();
-    expect(trackingRelays({ instance: "dev" }, {})).toEqual({ "unboxexpert.com": "https://unboxexpert.com/m/?i=dev" });
+    expect(trackingRelays({ instance: "dev" }, {})).toEqual({ "unboxexpert.example": "https://unboxexpert.example/m/?i=dev" });
     expect(trackingRelays({ instance: "stable" }, { SPACE_MAIL_TRACKING_RELAYS: "a.example=https://a.example/m/, b.example = https://b.example/t/" }))
       .toEqual({ "a.example": "https://a.example/m/?i=stable", "b.example": "https://b.example/t/?i=stable" });
     expect(trackingRelays({ instance: "stable", publicDistribution: true }, {})).toEqual({});

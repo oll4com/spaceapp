@@ -248,7 +248,7 @@ describe("the campaign gate and the sender job", () => {
     expect(messages.filter((message) => message.recipient === "alice@shop.gr")).toMatchObject([{ token, campaignId: campaign.id }]);
     expect(await repository.trackedMessages(owner, { campaignId: "mcamp:otherxxx" })).toEqual([]);
   });
-  it("tracks a sender domain through its own relay, so its mail names no other site (plan 16ji8NSSApw0 step 2, unboxexpert.com/m/)", async () => {
+  it("tracks a sender domain through its own relay, so its mail names no other site (plan 16ji8NSSApw0 step 2, unboxexpert.example/m/)", async () => {
     // No default relay at all: the domain's own relay is enough to submit and send a tracked campaign.
     const { service, repository, owner, campaign, sent, tick } = await fixture({ trackingRelays: { "brand.example": "https://brand.example/m/?i=dev" }, unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" },
       templateHtml: `<p>Γεια {{firstName}} <a href="https://shop.example/p/1/">p</a> <a href="{{webVersionUrl}}">web</a></p>` });
@@ -317,7 +317,7 @@ describe("the campaign gate and the sender job", () => {
     expect(html).toContain(`https://brand.example/m/c/${token}/0?i=dev`);
     expect(await repository.recordOpen(token, { at: "2026-10-27T08:01:00.000Z", ip: "192.0.2.9", userAgent: "t", link: 0 })).toMatchObject({ url: "https://shop.example/p/1/" });
   });
-  it("links a sender domain with its own endpoint there, header and footer, never to the default (23/11 unboxexpert.com)", async () => {
+  it("links a sender domain with its own endpoint there, header and footer, never to the default (23/11 unboxexpert.example)", async () => {
     const { service, owner, campaign, sent, tick } = await fixture({ unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" } });
     await service.submit(owner, campaign.id);
     await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
@@ -327,7 +327,7 @@ describe("the campaign gate and the sender job", () => {
     const preview = await service.preview(owner, campaign.id, { offset: 0, limit: 1 });
     expect((await service.previewMail(owner, campaign.id, preview.items[0]!.contactId)).text).toContain("https://brand.example/u/?t=");
     expect(unsubscribeBases("a.example=https://a.example/u/?t=, b.example = https://b.example/u/")).toEqual({ "a.example": "https://a.example/u/?t=", "b.example": "https://b.example/u/" });
-    expect(unsubscribeBases(undefined)).toEqual({ "unboxexpert.com": "https://unboxexpert.com/u/?t=" });
+    expect(unsubscribeBases(undefined)).toEqual({ "unboxexpert.example": "https://unboxexpert.example/u/?t=" });
     expect(() => unsubscribeBases("a.example=http://a.example/u/")).toThrow(/https/);
   });
   it("paces, never mails twice, re-checks suppression at send time and finishes", async () => {
@@ -611,7 +611,7 @@ describe("the campaign gate and the sender job", () => {
       + `--Q.1/plesk-host.local\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; plesk-host.local\r\n\r\nFinal-Recipient: rfc822; ${to}\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n`
       + `--Q.1/plesk-host.local\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: oll4 <offers@brand.example>\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\n\r\n--Q.1/plesk-host.local--\r\n`);
     const sends = (await service.results(owner, campaign.id)).recent.filter((send) => send.status === "SENT");
-    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host owner@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
+    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host space_owner@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
     await tick(1);
     expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED" });
     expect(cards.at(-1)).toMatchObject({ kind: "CAMPAIGN_PAUSED", severity: "ATTENTION" });

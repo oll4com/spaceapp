@@ -56,7 +56,7 @@ describe("Space Gateway capacity (codex-lb plan credits)", () => {
   });
 });
 
-// 5/11: Low-spend went LOW all night on "0% free at the weekly reset" while ntheo had an empty week and lab and dev reset within a day.
+// 5/11: Low-spend went LOW all night on "0% free at the weekly reset" while space_owner had an empty week and lab and dev reset within a day.
 describe("quotaLeftAtReset", () => {
   const week = 7 * 86_400_000;
   const at = Date.parse("2026-11-05T03:20:00Z");
@@ -65,7 +65,7 @@ describe("quotaLeftAtReset", () => {
     const pool = [period(33, "2026-11-08T18:59:59.911Z"), period(2, "2026-11-05T23:00:00Z"), period(0, "2026-11-05T21:00:00.406Z"),
       period(100, "2026-11-12T02:00:00.812Z"), period(12, "2026-11-08T10:00:00.102Z")];
     const left = quotaLeftAtReset(pool, at)!;
-    // Not 0: lab and dev's fresh weeks count. 30 at each account's own pace; the pool's ~76 points a day also fill ntheo's empty week.
+    // Not 0: lab and dev's fresh weeks count. 30 at each account's own pace; the pool's ~76 points a day also fill space_owner's empty week.
     expect(Math.round(left.percent)).toBe(5);
     expect(left).toMatchObject({ accounts: 5, resetAt: "2026-11-12T02:00:00.812Z" });
     // One account alone: its own reset is the last one, and a pace past its limit leaves nothing (not less than nothing).
@@ -80,11 +80,11 @@ describe("quotaLeftAtReset", () => {
   // 7/11 (nous_msg:e768734b): the header read «43% free at Fri 06:00» with 3 of the 5 accounts spent; each account kept its own pace.
   it("moves the spent accounts' load to the ones with room and reports the share free now", () => {
     const hours = (count: number) => new Date(at + count * 3_600_000).toISOString();
-    // ops, crew, ntheo at 100% used, lab and dev at 97%.
+    // ops, crew, space_owner at 100% used, lab and dev at 97%.
     const today = [period(0, hours(20.4)), period(0, hours(29.4)), period(0, hours(108.4)), period(3, hours(127.4)), period(3, hours(129.4))];
     const left = quotaLeftAtReset(today, at)!;
     // Each account at its own pace gave 26 + 28 + 65 + 95 + 0 = 214 / 5 ≈ 43; the pool's pace (~8 points an hour) empties ops and
-    // crew's fresh weeks and ntheo's before the last reset, and leaves only lab's 2 fresh hours (~84%).
+    // crew's fresh weeks and space_owner's before the last reset, and leaves only lab's 2 fresh hours (~84%).
     expect(left.percent).toBeLessThan(43);
     expect(Math.round(left.percent)).toBe(17);
     expect(left).toMatchObject({ now: 1.2, accounts: 5, resetAt: hours(129.4) });

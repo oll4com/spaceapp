@@ -24,7 +24,7 @@ export function copilotDecisionFor(copilot: string, item: string, decision: stri
   return mapped.length === 1 ? mapped[0]! : null;
 }
 
-/** Daily Nous errors 30/11 (nous_decision:0c1db0d5 failed): a Mail review named bare ("ELY_zNOIMqgH", as pane reports write it) is "mailrev:exampleRev22". */
+/** Daily Nous errors 30/11 (nous_decision:0c1db0d5 failed): a Mail review named bare ("exampleRev22", as pane reports write it) is "mailrev:exampleRev22". */
 export const copilotItemIdFor = (copilot: string, item: string, itemId: string) =>
   copilot === "MAIL" && item === "REVIEW" && /^[A-Za-z0-9_-]{6,80}$/.test(itemId) ? `mailrev:${itemId}` : itemId;
 

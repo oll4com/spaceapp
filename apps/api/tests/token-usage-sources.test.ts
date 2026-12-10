@@ -37,7 +37,7 @@ async function sources(claude: unknown[] | null, owners: Record<string, string |
   const gateway = new InMemoryGatewayRepository();
   const readClaude = vi.fn(async () => claude === null ? null : {
     schema: 2, generatedAt: now.toISOString(), since: "2027-01-01T00:00:00.000Z",
-    profiles: [{ profileId: "main", email: "owner@spaceapp.example", lastSessionIds: ["claude-session-main"] },
+    profiles: [{ profileId: "main", email: "space_owner@spaceapp.example", lastSessionIds: ["claude-session-main"] },
       { profileId: "lab", email: "LAB@spaceapp.example", lastSessionIds: [] }], messages: claude
   });
   const options: TokenUsageSourceOptions = {

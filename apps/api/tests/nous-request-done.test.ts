@@ -1077,7 +1077,7 @@ describe("An app release is not proof its feature is in it (operator 7/12, nous_
 describe("UI work needs its screenshot (Daily Nous errors 14/11, nous_msg:53161b99)", () => {
   it("knows UI work and its proof", () => {
     expect(uiProofMissing("Fix the unboxexpert product page", "q-20261114-142554-2a63 DEPLOYED")).toBe(true);
-    expect(uiProofMissing("Διόρθωσε τη σελίδα προϊόντος", "space_look https://unboxexpert.com/p/1: the price shows")).toBe(false);
+    expect(uiProofMissing("Διόρθωσε τη σελίδα προϊόντος", "space_look https://unboxexpert.example/p/1: the price shows")).toBe(false);
     expect(uiProofMissing("Fix the product page", "screenshot reports/p.png: the gallery loads")).toBe(false);
     expect(uiProofMissing("Πρόσθεσε Done στο Nous", "q-20261114-142554-2a63 DEPLOYED")).toBe(false);
   });
@@ -1094,8 +1094,8 @@ describe("UI work needs its screenshot (Daily Nous errors 14/11, nous_msg:53161b
     const close = { key: "5".repeat(24), outcome: "SELF" as const, note: "Fixed in q-20261114-142554-2a63", done: true, where: "dev" as const, verified: "q-20261114-142554-2a63 DEPLOYED on dev" };
     expect(await f.tools.execute("space_open_requests", { close: [close] }, ctx)).toMatchObject({ ok: false, refused: true, display: "Not closed: no screenshot" });
     expect(await f.done.openList(owner)).toHaveLength(1);
-    expect((await f.tools.execute("space_open_requests", { close: [{ ...close, verified: "space_look https://unboxexpert.com/p/1: the gallery and price show" }] }, ctx)).result).toMatch(/^Closed 1, 1 recorded in Done\./);
-    expect((await f.tools.execute("space_request_done", { ...ui, verified: "screenshot of https://unboxexpert.com/p/1: the gallery shows" }, ctx)).ok).toBe(true);
+    expect((await f.tools.execute("space_open_requests", { close: [{ ...close, verified: "space_look https://unboxexpert.example/p/1: the gallery and price show" }] }, ctx)).result).toMatch(/^Closed 1, 1 recorded in Done\./);
+    expect((await f.tools.execute("space_request_done", { ...ui, verified: "screenshot of https://unboxexpert.example/p/1: the gallery shows" }, ctx)).ok).toBe(true);
   });
 });
 

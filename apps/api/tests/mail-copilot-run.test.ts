@@ -605,21 +605,21 @@ describe("mail copilot run loop", () => {
 
   it("answers a review drafted with only its thread from the corporate address the mail was written to, or refuses naming it (mailrev:exampleRev15, AWS case 01246620)", async () => {
     const aws = (threadId: string, to: string) => ({ id: `m-${threadId}`, threadId, from: "AWS Activate <aws-activate@amazon.example>", to, subject: "AWS Activate Case: 01246620", minutesAgo: 60, labelIds: ["INBOX"], plain: "Credits do not transfer." });
-    const gmail = fakeGmail("token-me", [aws("t-alias", "owner@corp.example"), aws("t-none", "owner@other.example"),
-      { id: "r1", threadId: "t-alias", from: "Me <me@gmail.com>", to: "aws-activate@amazon.example", subject: "Re: AWS Activate Case: 01246620", minutesAgo: 30, labelIds: ["SENT"], plain: "An earlier answer." }], ["owner@corp.example"]);
+    const gmail = fakeGmail("token-me", [aws("t-alias", "space_owner@corp.example"), aws("t-none", "space_owner@other.example"),
+      { id: "r1", threadId: "t-alias", from: "Me <me@gmail.com>", to: "aws-activate@amazon.example", subject: "Re: AWS Activate Case: 01246620", minutesAgo: 30, labelIds: ["SENT"], plain: "An earlier answer." }], ["space_owner@corp.example"]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository });
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
     const owner = "user:owner";
     const approve = async (threadId: string) => {
-      const { reviewId } = await service.requestReview(owner, pane, { draft: { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "Re: AWS Activate Case: 01246620", text: "Please move the credits. Ntheo, SpaceApp", threadId }, summary: "AWS case" });
+      const { reviewId } = await service.requestReview(owner, pane, { draft: { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "Re: AWS Activate Case: 01246620", text: "Please move the credits. space_owner, SpaceApp", threadId }, summary: "AWS case" });
       return service.decideReview(owner, pane, { reviewId, decision: "approve" }, "nous");
     };
     expect(await approve("t-alias")).toMatchObject({ sent: { threadId: "t-alias" } });
     const sends = () => gmail.writes.filter((write) => write.path === "/messages/send");
-    expect(Buffer.from(String(sends()[0]!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: owner@corp\.example\r\n/);
-    await expect(approve("t-none")).rejects.toThrow("This thread was written to owner@other.example, which me@gmail.com cannot send as; sending from me@gmail.com would break the rule");
+    expect(Buffer.from(String(sends()[0]!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: space_owner@corp\.example\r\n/);
+    await expect(approve("t-none")).rejects.toThrow("This thread was written to space_owner@other.example, which me@gmail.com cannot send as; sending from me@gmail.com would break the rule");
     expect(sends()).toHaveLength(1);
     // 8/12 mailrev:exampleRev21: a placeholder draft (x@example.com, "t") never becomes an empty Approval card.
     const junk = { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "t", text: "t" };
@@ -627,17 +627,17 @@ describe("mail copilot run loop", () => {
     await expect(service.requestReview(owner, pane, { draft: junk, summary: "AWS case" })).rejects.toThrow("the draft's text has no words");
     await expect(service.requestReview(owner, pane, { draft: { ...junk, text: "Hello there" }, summary: "t" })).rejects.toThrow("the summary has no words");
     // 23/11 Banggood, 26/11 Linkwise: the refusal comes when the review is asked, so no card reaches the operator or an allowance to fail on approval.
-    await expect(approve("t-none")).rejects.toThrow("No review was raised: add owner@other.example under Gmail's \"Send mail as\"");
+    await expect(approve("t-none")).rejects.toThrow("No review was raised: add space_owner@other.example under Gmail's \"Send mail as\"");
     expect((await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).map((event) => event.threadId)).toEqual(["t-alias"]);
     // Queue.md 1219 (decision 7763df63): a review raised before that check, or whose route went since, is named before Nous approves it.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-none", messageId: null, type: "REVIEW_REQUESTED", status: null,
       message: "Review: AWS case", payload: { reviewId: "mailrev:oldUnrouted01", draft: { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "Re: AWS Activate Case: 01246620", text: "Please.", threadId: "t-none" } } });
-    expect(await service.reviewUnsendable(owner, "mailrev:oldUnrouted01")).toMatch(/cannot send as; .* Add the route: add owner@other\.example under Gmail's "Send mail as"/);
+    expect(await service.reviewUnsendable(owner, "mailrev:oldUnrouted01")).toMatch(/cannot send as; .* Add the route: add space_owner@other\.example under Gmail's "Send mail as"/);
     const [alias] = (await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).filter((event) => event.threadId === "t-alias");
     expect(await service.reviewUnsendable(owner, String(alias!.payload.reviewId))).toBeNull();
     // Daily Nous errors 27/11 (decision e561e184): the card's From is the address the send uses, never the mailbox it is read in.
-    expect((await service.reviewDraft(owner, String(alias!.payload.reviewId)))!.headers[0]).toEqual(["From", "owner@corp.example"]);
-    expect((await service.reviewDraft(owner, "mailrev:oldUnrouted01"))!.headers[0]![1]).toMatch(/^me@gmail\.com \(cannot send: This thread was written to owner@other\.example/);
+    expect((await service.reviewDraft(owner, String(alias!.payload.reviewId)))!.headers[0]).toEqual(["From", "space_owner@corp.example"]);
+    expect((await service.reviewDraft(owner, "mailrev:oldUnrouted01"))!.headers[0]![1]).toMatch(/^me@gmail\.com \(cannot send: This thread was written to space_owner@other\.example/);
     expect(await service.reviewUnsendable(owner, "mailrev:unknown00001")).toBeNull();
     // Daily Nous errors 05/12 (nous_decision:df5fd93b): a replaced review is named before the ask, so no allowance approves a send that fails.
     await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: null, accountEmail: "me@gmail.com", threadId: "t-alias", messageId: null, type: "REVIEW_DECIDED", status: null,
@@ -737,36 +737,36 @@ describe("mail copilot run loop", () => {
   });
 
   it("answers a thread whose newest mail is our own corporate one from that address, never treating its third-party To as us (mailrev:exampleRev18, NVIDIA 21/11)", async () => {
-    const ours = (id: string, threadId: string, from: string) => ({ id, threadId, from: `Ntheo <${from}>`, to: "NVIDIA Inception <inception@partner.example>", subject: "Inception application", minutesAgo: 30, labelIds: ["SENT"], plain: "Our application." });
-    const gmail = fakeGmail("token-me", [ours("o1", "t-ours", "owner@corp.example"),
-      { id: "a2", threadId: "t-unrouted", from: "AWS Activate <aws-activate@amazon.example>", to: "owner@other.example", subject: "Inception application", minutesAgo: 60, labelIds: ["INBOX"], plain: "Apply to Inception." },
-      ours("o2", "t-unrouted", "owner@other.example")], ["owner@corp.example"]);
+    const ours = (id: string, threadId: string, from: string) => ({ id, threadId, from: `space_owner <${from}>`, to: "NVIDIA Inception <inception@partner.example>", subject: "Inception application", minutesAgo: 30, labelIds: ["SENT"], plain: "Our application." });
+    const gmail = fakeGmail("token-me", [ours("o1", "t-ours", "space_owner@corp.example"),
+      { id: "a2", threadId: "t-unrouted", from: "AWS Activate <aws-activate@amazon.example>", to: "space_owner@other.example", subject: "Inception application", minutesAgo: 60, labelIds: ["INBOX"], plain: "Apply to Inception." },
+      ours("o2", "t-unrouted", "space_owner@other.example")], ["space_owner@corp.example"]);
     const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository: new InMemoryMailCopilotRepository() });
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
     const approve = async (threadId: string, inReplyToMessageId?: string) => {
-      const { reviewId } = await service.requestReview("user:owner", pane, { draft: { account: "me@gmail.com", to: ["inception@partner.example"], cc: [], bcc: [], subject: "Re: Inception application", text: "Following up. Ntheo", threadId, ...(inReplyToMessageId ? { inReplyToMessageId } : {}) }, summary: "Inception follow-up" });
+      const { reviewId } = await service.requestReview("user:owner", pane, { draft: { account: "me@gmail.com", to: ["inception@partner.example"], cc: [], bcc: [], subject: "Re: Inception application", text: "Following up. space_owner", threadId, ...(inReplyToMessageId ? { inReplyToMessageId } : {}) }, summary: "Inception follow-up" });
       return service.decideReview("user:owner", pane, { reviewId, decision: "approve" }, "nous");
     };
     const froms = () => gmail.writes.filter((write) => write.path === "/messages/send").map((write) => /^From: (.*)\r\n/m.exec(Buffer.from(String(write.body!.raw), "base64url").toString("utf8"))?.[1]);
     await approve("t-ours");
     await approve("t-ours", "o1");
-    expect(froms()).toEqual(["owner@corp.example", "owner@corp.example"]);
+    expect(froms()).toEqual(["space_owner@corp.example", "space_owner@corp.example"]);
     // No Send-as for our address: refused naming it, never the third party it wrote to.
     const refused = approve("t-unrouted");
-    await expect(refused).rejects.toThrow("This thread was written from owner@other.example, which me@gmail.com cannot send as");
+    await expect(refused).rejects.toThrow("This thread was written from space_owner@other.example, which me@gmail.com cannot send as");
     await expect(refused).rejects.not.toThrow("partner.example");
     expect(froms()).toHaveLength(2);
   });
 
   it("sends from the address a program was applied with, even when the thread was written to another of ours, and names why on the card (operator 3/12, nous_msg:b8dd0b77)", async () => {
-    const inbound = { id: "j1", threadId: "t-jb", from: "Joybuy Affiliates <affiliates@joybuy.example>", to: "owner@corp.example", subject: "Your publisher terms", minutesAgo: 60, labelIds: ["INBOX"], plain: "Please confirm." };
+    const inbound = { id: "j1", threadId: "t-jb", from: "Joybuy Affiliates <affiliates@joybuy.example>", to: "space_owner@corp.example", subject: "Your publisher terms", minutesAgo: 60, labelIds: ["INBOX"], plain: "Please confirm." };
     const programs = async () => [{ id: "impact-joybuy", program: "Joybuy on Impact", account: "partners@unbox.example (account 8208473)", appliedAt: "2026-11-14T00:43:00.000Z",
       createdAt: "2026-11-14T00:43:00.000Z", contacts: ["affiliates@joybuy.example"], mails: [], url: null }] as unknown as NousProgram[];
     const store = new InMemorySpaceStore();
     const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
-    const draft = { account: "me@gmail.com", to: ["affiliates@joybuy.example"], cc: [], bcc: [], subject: "Re: Your publisher terms", text: "Confirmed. Ntheo", threadId: "t-jb" };
-    const routed = fakeGmail("token-me", [inbound], ["owner@corp.example", "partners@unbox.example"]);
+    const draft = { account: "me@gmail.com", to: ["affiliates@joybuy.example"], cc: [], bcc: [], subject: "Re: Your publisher terms", text: "Confirmed. space_owner", threadId: "t-jb" };
+    const routed = fakeGmail("token-me", [inbound], ["space_owner@corp.example", "partners@unbox.example"]);
     const repository = new InMemoryMailCopilotRepository();
     const service = createMailCopilotService({ google: () => google, gmailFetch: routed.fetchImpl, repository, programs });
     const { reviewId } = await service.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" });
@@ -775,8 +775,8 @@ describe("mail copilot run loop", () => {
     await service.decideReview("user:owner", pane, { reviewId, decision: "approve" }, "nous");
     const sent = routed.writes.find((write) => write.path === "/messages/send");
     expect(Buffer.from(String(sent!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: partners@unbox\.example\r\n/);
-    // No Send-as for the applied address: refused naming it, never sent from the thread's owner@ or the Gmail account.
-    const unrouted = fakeGmail("token-me", [inbound], ["owner@corp.example"]);
+    // No Send-as for the applied address: refused naming it, never sent from the thread's space_owner@ or the Gmail account.
+    const unrouted = fakeGmail("token-me", [inbound], ["space_owner@corp.example"]);
     const strict = createMailCopilotService({ google: () => google, gmailFetch: unrouted.fetchImpl, repository: new InMemoryMailCopilotRepository(), programs });
     await expect(strict.requestReview("user:owner", pane, { draft, summary: "Joybuy terms" })).rejects.toThrow(
       "partners@unbox.example is the address this counterpart knows us by (application: program impact-joybuy");

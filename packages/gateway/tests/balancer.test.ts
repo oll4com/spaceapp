@@ -172,12 +172,12 @@ describe("weekly pace first (Space fork)", () => {
   it("serves new work from the account furthest under its weekly pace, over the plan tiers, ahead-of-pace accounts last", () => {
     expect(pick([space_mailbox_1(), space_mailbox_6()], { planPriority: ["plus", "prolite", "pro"] })).toBe("space_mailbox_1");
     expect(pick([space_mailbox_1(), space_mailbox_6()], { planPriority: ["plus", "prolite", "pro"], weeklyPace: true })).toBe("space_mailbox_6");
-    // Claude Max: lab 39% at 67% of its week (-28) is further under pace than ntheo 54% at 79% (-25).
-    const ntheo = account("ntheo", { usedPercent: 36, secondaryUsedPercent: 54, secondaryResetAt: now + 0.21 * week });
+    // Claude Max: lab 39% at 67% of its week (-28) is further under pace than space_owner 54% at 79% (-25).
+    const space_owner = account("space_owner", { usedPercent: 36, secondaryUsedPercent: 54, secondaryResetAt: now + 0.21 * week });
     const lab = account("lab", { usedPercent: 18, secondaryUsedPercent: 39, secondaryResetAt: now + 0.33 * week });
     const ahead = account("ahead", { usedPercent: 0, secondaryUsedPercent: 90, secondaryResetAt: now + 0.5 * week });
-    expect(pick([ahead, ntheo, lab], { routingStrategy: "CAPACITY_WEIGHTED", weeklyPace: true })).toBe("lab");
-    expect(pick([ahead, ntheo], { weeklyPace: true })).toBe("ntheo");
+    expect(pick([ahead, space_owner, lab], { routingStrategy: "CAPACITY_WEIGHTED", weeklyPace: true })).toBe("lab");
+    expect(pick([ahead, space_owner], { weeklyPace: true })).toBe("space_owner");
     // A limited account still never serves; unknown or reset weeks count as on pace, the plan tier and 5-hour use break ties.
     expect(pick([account("limited", { status: "RATE_LIMITED", resetAt: now + 600, secondaryUsedPercent: 0, secondaryResetAt: now + week }), ahead], { weeklyPace: true })).toBe("ahead");
     expect(pick([account("pro", { planType: "pro", usedPercent: 0 }), account("plus", { planType: "plus", usedPercent: 50, secondaryUsedPercent: 70, secondaryResetAt: now - 1 })],
@@ -186,9 +186,9 @@ describe("weekly pace first (Space fork)", () => {
 
   // Operator 5/11 («μην χάνετε ούτε ένα token»): a week that resets within a day with room left loses it unused, so it serves first.
   it("serves first a week that resets within a day with more than 15% left, even when another is further under its pace", () => {
-    // crew 60% with 19 hours left (-29) against ntheo, a fresh week at 0% (-1): crew's 40% would reset unused.
+    // crew 60% with 19 hours left (-29) against space_owner, a fresh week at 0% (-1): crew's 40% would reset unused.
     const crew = (used: number) => account("crew", { usedPercent: 10, secondaryUsedPercent: used, secondaryResetAt: now + 19 * 3600 });
-    const fresh = account("ntheo", { usedPercent: 0, secondaryUsedPercent: 0, secondaryResetAt: now + 0.99 * week });
+    const fresh = account("space_owner", { usedPercent: 0, secondaryUsedPercent: 0, secondaryResetAt: now + 0.99 * week });
     const under = account("lab", { usedPercent: 0, secondaryUsedPercent: 10, secondaryResetAt: now + 0.3 * week });
     expect(pick([under, fresh, crew(60)], { weeklyPace: true })).toBe("crew");
     // 15% or less left within the day: the weekly pace decides again (lab, -60, before crew, -6).
@@ -207,7 +207,7 @@ describe("weekly pace first (Space fork)", () => {
     expect(pick([lab(90), account("crew", { usedPercent: 92, primaryResetAt: now + 3600, secondaryUsedPercent: 62, secondaryResetAt: now + 0.3 * week })], { weeklyPace: true })).toBe("lab");
   });
 
-  // Goal d844e0cc (28/10: ntheo at 88% of its week, 12 h to its reset, still first): the floor keeps an account off 100%.
+  // Goal d844e0cc (28/10: space_owner at 88% of its week, 12 h to its reset, still first): the floor keeps an account off 100%.
   it("skips an account at the exhaustion floor of its week or 5 hours while another has room", () => {
     const nearlyOut = () => account("out", { usedPercent: 10, secondaryUsedPercent: 98, secondaryResetAt: now + 0.05 * week });
     const busy = () => account("busy", { usedPercent: 20, secondaryUsedPercent: 90, secondaryResetAt: now + 0.5 * week });
@@ -322,22 +322,22 @@ describe("fill first (Space fork)", () => {
     selectAccount(states, { now, weeklyPace: true, fillFirst: { reserve, reservePercent } });
 
   it("drains the earliest weekly reset first, using started windows only for equal-reset ties", () => {
-    // 3/11: ntheo 27% of its week used, 2 days to its reset; lab 40%, 5 days.
-    const ntheo = max("ntheo", null, 27, 2 / 7);
+    // 3/11: space_owner 27% of its week used, 2 days to its reset; lab 40%, 5 days.
+    const space_owner = max("space_owner", null, 27, 2 / 7);
     const lab = max("lab", null, 40, 5 / 7);
-    expect(fill([lab, ntheo]).account?.accountId).toBe("ntheo");
+    expect(fill([lab, space_owner]).account?.accountId).toBe("space_owner");
     // A later-reset started window cannot outrank an earlier-reset fresh window.
-    expect(fill([max("lab", 60, 40, 5 / 7), ntheo]).account?.accountId).toBe("ntheo");
-    expect(fill([max("lab", 60, 40, 5 / 7), max("crew", 85, 50, 4 / 7), ntheo]).account?.accountId).toBe("ntheo");
-    expect(fill([max("lab", 93, 40, 5 / 7), ntheo]).account?.accountId).toBe("ntheo");
+    expect(fill([max("lab", 60, 40, 5 / 7), space_owner]).account?.accountId).toBe("space_owner");
+    expect(fill([max("lab", 60, 40, 5 / 7), max("crew", 85, 50, 4 / 7), space_owner]).account?.accountId).toBe("space_owner");
+    expect(fill([max("lab", 93, 40, 5 / 7), space_owner]).account?.accountId).toBe("space_owner");
     // A window whose reset passed counts as fresh.
     expect(fill([account("lab", { usedPercent: 90, primaryResetAt: now - 1, secondaryUsedPercent: 40, secondaryResetAt: now + week / 2 }), max("crew", 10, 50, 0.5)]).account?.accountId).toBe("crew");
   });
 
-  it("4/11: drains ntheo, lab, dev before future-reset crew/ops, even with their windows started", () => {
+  it("4/11: drains space_owner, lab, dev before future-reset crew/ops, even with their windows started", () => {
     const states = [max("crew", 80, 45, 112 / 168), max("ops", 70, 51, 103 / 168),
-      max("dev", 0, 66, 44 / 168), max("lab", 0, 72, 42 / 168), max("ntheo", 0, 80, 23 / 168)];
-    for (const name of ["ntheo", "lab", "dev"]) {
+      max("dev", 0, 66, 44 / 168), max("lab", 0, 72, 42 / 168), max("space_owner", 0, 80, 23 / 168)];
+    for (const name of ["space_owner", "lab", "dev"]) {
       expect(fill(states).account?.accountId).toBe(name);
       expect(fill(states, "NORMAL").account?.accountId).toBe(name);
       states.find((state) => state.accountId === name)!.usedPercent = 95;
@@ -355,30 +355,30 @@ describe("fill first (Space fork)", () => {
     expect(fill([max("out", 10, 100, 0.1), max("crew", null, 50, 0.6)]).account?.accountId).toBe("crew");
   });
 
-  it("4/11 09:42Z: NORMAL work drains ntheo (week 95%, reset in 16 h) instead of refusing every request", () => {
+  it("4/11 09:42Z: NORMAL work drains space_owner (week 95%, reset in 16 h) instead of refusing every request", () => {
     const at = (iso: string) => Date.parse(iso) / 1000;
     const clock = at("2026-11-04T09:42:00Z");
     const claude = (accountId: string, fiveHour: number, weekUsed: number, weekReset: string) =>
       account(accountId, { usedPercent: fiveHour, primaryResetAt: clock + 3600, secondaryUsedPercent: weekUsed, secondaryResetAt: at(weekReset) });
-    const states = () => [claude("ntheo", 14, 95, "2026-11-05T02:00:00Z"), claude("crew", 80, 58, "2026-11-08T19:00:00Z"),
+    const states = () => [claude("space_owner", 14, 95, "2026-11-05T02:00:00Z"), claude("crew", 80, 58, "2026-11-08T19:00:00Z"),
       claude("dev", 98, 80, "2026-11-05T23:00:00Z"), claude("lab", 97, 93, "2026-11-05T21:00:00Z"), claude("ops", 99, 64, "2026-11-08T10:00:00Z")];
     const pick = (pool: AccountState[]) => selectAccount(pool, { now: clock, weeklyPace: true, fillFirst: { reserve: "NORMAL" } });
-    expect(pick(states())).toMatchObject({ account: { accountId: "ntheo" }, errorMessage: null });
-    // Three days from its reset the weekly cap still holds ntheo back, and the refusal says so instead of "5-hour limit".
+    expect(pick(states())).toMatchObject({ account: { accountId: "space_owner" }, errorMessage: null });
+    // Three days from its reset the weekly cap still holds space_owner back, and the refusal says so instead of "5-hour limit".
     const far = states();
     far[0]!.secondaryResetAt = clock + 3 * 86_400;
-    const refused = selectAccount(far, { now: clock, weeklyPace: true, fillFirst: { reserve: "NORMAL" }, accountNames: { ntheo: "owner@spaceapp.example" } });
+    const refused = selectAccount(far, { now: clock, weeklyPace: true, fillFirst: { reserve: "NORMAL" }, accountNames: { space_owner: "space_owner@spaceapp.example" } });
     expect(refused).toMatchObject({ account: null, errorCode: "usage_limit_reached", reserved: true });
-    expect(refused.errorMessage).toContain("owner@spaceapp.example weekly 95% (cap 95%)");
+    expect(refused.errorMessage).toContain("space_owner@spaceapp.example weekly 95% (cap 95%)");
     expect(refused.errorMessage).toContain("dev 5-hour 98%");
     expect(refused.errorMessage).toContain("the last one with room, crew (5-hour 80%), is kept for Nous's answers to the operator");
   });
 
   it("keeps later-renewing capacity for the operator's turns", () => {
-    const states = () => [max("lab", 60, 40, 5 / 7), max("crew", null, 50, 6 / 7), max("ntheo", null, 27, 2 / 7)];
-    // Normal work fills ntheo; the latest reset, crew, is the reserve.
-    expect(fill(states(), "NORMAL").account?.accountId).toBe("ntheo");
-    expect(fill([max("lab", 93, 40, 5 / 7), ...states().slice(1)], "NORMAL").account?.accountId).toBe("ntheo");
+    const states = () => [max("lab", 60, 40, 5 / 7), max("crew", null, 50, 6 / 7), max("space_owner", null, 27, 2 / 7)];
+    // Normal work fills space_owner; the latest reset, crew, is the reserve.
+    expect(fill(states(), "NORMAL").account?.accountId).toBe("space_owner");
+    expect(fill([max("lab", 93, 40, 5 / 7), ...states().slice(1)], "NORMAL").account?.accountId).toBe("space_owner");
     // Only the reserve has room under the cap while the pool runs short before a reset (lab's 5 hours began 30 min ago): normal work takes
     // accounts past the cap first, then the reserve up to 80% (20% kept for Nous). Lab's 5 hours back within the hour: nothing is kept.
     const lab95 = (resetIn: number) => account("lab", { usedPercent: 95, primaryResetAt: now + resetIn, secondaryUsedPercent: 40, secondaryResetAt: now + (5 / 7) * week });
@@ -413,16 +413,16 @@ describe("fill first (Space fork)", () => {
     expect(fill([crew(10, 4 * hour, 96, 3 * hour), ops]).account?.accountId).toBe("crew");
   });
 
-  // Goal d844e0cc (stable's five Claude Max on 5/11, week used/passed: crew 81/51, dev 100/91, lab 100/92, ntheo 18/4, ops 100/56).
+  // Goal d844e0cc (stable's five Claude Max on 5/11, week used/passed: crew 81/51, dev 100/91, lab 100/92, space_owner 18/4, ops 100/56).
   it("serves an account ahead of its weekly pace last, only when no other has room, and one under its pace first", () => {
     const today = (ntheoFiveHour: number | null) => [max("crew", 20, 81, 0.49), max("dev", null, 100, 0.09), max("lab", null, 100, 0.08),
-      max("ntheo", ntheoFiveHour, 18, 0.96), max("ops", null, 100, 0.44)];
-    // crew +30 and ops +44 are ahead; dev +9, lab +8 and ntheo +14 on pace.
+      max("space_owner", ntheoFiveHour, 18, 0.96), max("ops", null, 100, 0.44)];
+    // crew +30 and ops +44 are ahead; dev +9, lab +8 and space_owner +14 on pace.
     expect(today(10).map((state) => paceRank(state, now))).toEqual([3, 2, 2, 2, 3]);
-    // ntheo serves though crew resets days earlier (fill first alone took crew), with or without the operator's reserve.
-    for (const reserve of [null, "NORMAL", "PRIORITY"] as const) expect(fill(today(10), reserve).account?.accountId).toBe("ntheo");
-    expect(pick(today(10), { weeklyPace: true })).toBe("ntheo");
-    // ntheo past its 5-hour switch point or out of its 5 hours: crew serves; nothing is refused for its pace.
+    // space_owner serves though crew resets days earlier (fill first alone took crew), with or without the operator's reserve.
+    for (const reserve of [null, "NORMAL", "PRIORITY"] as const) expect(fill(today(10), reserve).account?.accountId).toBe("space_owner");
+    expect(pick(today(10), { weeklyPace: true })).toBe("space_owner");
+    // space_owner past its 5-hour switch point or out of its 5 hours: crew serves; nothing is refused for its pace.
     expect(fill(today(95)).account?.accountId).toBe("crew");
     expect(fill(today(100), "NORMAL")).toMatchObject({ account: { accountId: "crew" }, errorMessage: null });
     // Under pace (-19) serves before an on-pace account (-1) that resets earlier.
@@ -510,34 +510,34 @@ describe("pace cap (Space fork)", () => {
     expect(pick([paced("last", 95, day / 2)], { paceCap: true })).toBe("last");
   });
 
-  // Plan clipboard:DotwYXVD2N3n, 6/11 19:00 BKK: ntheo 92% of its week 5.6 days before its reset (used 37% today on an allowance of 7.5%),
-  // dev 37% and lab 39% a week from theirs, under today's allowance; every one ahead of its pace, so fill first chose ntheo, the earliest reset.
+  // Plan clipboard:DotwYXVD2N3n, 6/11 19:00 BKK: space_owner 92% of its week 5.6 days before its reset (used 37% today on an allowance of 7.5%),
+  // dev 37% and lab 39% a week from theirs, under today's allowance; every one ahead of its pace, so fill first chose space_owner, the earliest reset.
   const weekOf = (id: string, used: number, resetIn: number, dayStartUsed: number) => account(id, { usedPercent: 10, secondaryUsedPercent: used,
     secondaryResetAt: now + resetIn, weekDayStart: { at: (now + resetIn - Math.ceil(resetIn / day) * day) * 1000, usedPercent: dayStartUsed } });
-  const sixthOfNovember = () => [weekOf("ntheo", 92, 5.58 * day, 55), weekOf("dev", 37, 6.46 * day, 30), weekOf("lab", 39, 6.38 * day, 30)];
+  const sixthOfNovember = () => [weekOf("space_owner", 92, 5.58 * day, 55), weekOf("dev", 37, 6.46 * day, 30), weekOf("lab", 39, 6.38 * day, 30)];
   const claude = { weeklyPace: true, weekRunway: true } as const;
 
   it("reads a week short when it would not last to its reset, never in its last 24 hours", () => {
-    const [ntheo, dev] = sixthOfNovember();
-    expect([weekShort(ntheo!, now), weekShort(dev!, now)]).toEqual([true, false]);
+    const [space_owner, dev] = sixthOfNovember();
+    expect([weekShort(space_owner!, now), weekShort(dev!, now)]).toEqual([true, false]);
     expect(weekShort(weekOf("x", 95, 2 * day, 95), now)).toBe(true);
     expect(weekShort(weekOf("x", 99, day / 2, 99), now)).toBe(false);
     expect(weekShort(account("unknown"), now)).toBe(false);
   });
 
   it("sets an account short of its week aside while another has room: background, emergency-lifted and operator work alike", () => {
-    expect(pick(sixthOfNovember(), { weeklyPace: true, fillFirst: { reserve: null } })).toBe("ntheo");
+    expect(pick(sixthOfNovember(), { weeklyPace: true, fillFirst: { reserve: null } })).toBe("space_owner");
     for (const paceCap of [true, false] as const) {
       for (const reserve of ["NORMAL", "PRIORITY", null] as const) {
-        expect(pick(sixthOfNovember(), { ...claude, paceCap, fillFirst: { reserve } }), `${paceCap} ${reserve}`).not.toBe("ntheo");
+        expect(pick(sixthOfNovember(), { ...claude, paceCap, fillFirst: { reserve } }), `${paceCap} ${reserve}`).not.toBe("space_owner");
       }
-      expect(pick(sixthOfNovember(), { ...claude, paceCap }), `${paceCap} weekly pace`).not.toBe("ntheo");
+      expect(pick(sixthOfNovember(), { ...claude, paceCap }), `${paceCap} weekly pace`).not.toBe("space_owner");
     }
-    // Under today's allowance, ntheo is still set aside; it serves the work the others refuse.
-    const fresh = () => [weekOf("ntheo", 92, 5.58 * day, 92), weekOf("lab", 39, 6.38 * day, 30)];
+    // Under today's allowance, space_owner is still set aside; it serves the work the others refuse.
+    const fresh = () => [weekOf("space_owner", 92, 5.58 * day, 92), weekOf("lab", 39, 6.38 * day, 30)];
     expect(pick(fresh(), { ...claude, fillFirst: { reserve: "PRIORITY" } })).toBe("lab");
-    const [ntheo, lab] = fresh();
-    expect(pick([ntheo!, { ...lab!, status: "RATE_LIMITED", resetAt: now + 3_600 }], { ...claude, paceCap: true, fillFirst: { reserve: "PRIORITY" } })).toBe("ntheo");
+    const [space_owner, lab] = fresh();
+    expect(pick([space_owner!, { ...lab!, status: "RATE_LIMITED", resetAt: now + 3_600 }], { ...claude, paceCap: true, fillFirst: { reserve: "PRIORITY" } })).toBe("space_owner");
   });
 
   it("holds nothing Nous's pace cap emergency covers, a short account included; only a spent week stops (operator 7/11 19:24 BKK)", () => {
@@ -547,14 +547,14 @@ describe("pace cap (Space fork)", () => {
     expect([paceCapApplies("pane:andy0001", priority), paceCapApplies(null, priority), paceCapApplies("pane:emma0001", priority),
       paceCapApplies("nous", priority), paceCapApplies(NOUS_OPERATOR_PROJECT, priority)]).toEqual([false, false, false, false, false]);
     // dev and lab used today's share too: background work without the emergency is held, with it they serve.
-    const allCapped = () => [weekOf("ntheo", 92, 5.58 * day, 55), weekOf("dev", 37, 6.46 * day, 20), weekOf("lab", 39, 6.38 * day, 20)];
+    const allCapped = () => [weekOf("space_owner", 92, 5.58 * day, 55), weekOf("dev", 37, 6.46 * day, 20), weekOf("lab", 39, 6.38 * day, 20)];
     expect(selectAccount(allCapped(), { now, ...claude, paceCap: true, fillFirst: { reserve: "NORMAL" } }).errorCode).toBe(PACE_CAP);
     expect(pick(allCapped(), { ...claude, paceCap: false, fillFirst: { reserve: "NORMAL" } })).toMatch(/^(dev|lab)$/);
-    // dev and lab at their 5-hour limit: the emergency's work runs on ntheo (short), at 96% of its week too; spent (100%) it is the usage limit's.
-    const limited = () => allCapped().map((state) => state.accountId === "ntheo" ? state : { ...state, status: "RATE_LIMITED" as const, resetAt: now + (state.accountId === "dev" ? 7_200 : 3_600) });
-    const ntheoAt = (used: number) => limited().map((state) => state.accountId === "ntheo" ? { ...state, secondaryUsedPercent: used } : state);
-    expect(pick(limited(), { ...claude, paceCap: false, fillFirst: { reserve: "NORMAL" } })).toBe("ntheo");
-    expect(pick(ntheoAt(96), { ...claude, paceCap: false })).toBe("ntheo");
+    // dev and lab at their 5-hour limit: the emergency's work runs on space_owner (short), at 96% of its week too; spent (100%) it is the usage limit's.
+    const limited = () => allCapped().map((state) => state.accountId === "space_owner" ? state : { ...state, status: "RATE_LIMITED" as const, resetAt: now + (state.accountId === "dev" ? 7_200 : 3_600) });
+    const ntheoAt = (used: number) => limited().map((state) => state.accountId === "space_owner" ? { ...state, secondaryUsedPercent: used } : state);
+    expect(pick(limited(), { ...claude, paceCap: false, fillFirst: { reserve: "NORMAL" } })).toBe("space_owner");
+    expect(pick(ntheoAt(96), { ...claude, paceCap: false })).toBe("space_owner");
     expect(selectAccount(ntheoAt(100), { now, ...claude, paceCap: false }).errorCode).not.toBe(PACE_CAP);
     expect(selectAccount(limited(), { now, ...claude, paceCap: true, fillFirst: { reserve: "NORMAL" } }).errorCode).toBe(PACE_CAP);
     clock += 60_001;
@@ -562,7 +562,7 @@ describe("pace cap (Space fork)", () => {
   });
 
   it("still spends an account's last 24 hours when every account is short of its week", () => {
-    const low = () => [weekOf("ntheo", 92, 5.58 * day, 55), weekOf("ops", 96, 3 * day, 80), weekOf("last", 90, day / 2, 85)];
+    const low = () => [weekOf("space_owner", 92, 5.58 * day, 55), weekOf("ops", 96, 3 * day, 80), weekOf("last", 90, day / 2, 85)];
     for (const paceCap of [true, false] as const) expect(pick(low(), { ...claude, paceCap, fillFirst: { reserve: "NORMAL" } }), String(paceCap)).toBe("last");
     // Every one short and none in its last day: the pace cap still holds background work; the operator's turns and the emergency's run.
     const short = () => low().slice(0, 2);

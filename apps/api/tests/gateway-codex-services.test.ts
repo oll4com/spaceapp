@@ -65,7 +65,7 @@ describe("Codex quotas and reset credits from Space Gateway", () => {
       { accountId: `gw_account:${"2".repeat(32)}`, availableCreditCount: null },
       // Claude's limit resets ride the same route (nous_msg:2cdc2f9a).
       { accountId: `gw_account:${"3".repeat(32)}`, availableCreditCount: null }] });
-    // The live grant on crew@, ops@, lab@ and owner@ (14/11): one Fable reset is no week reset, and the answer names its kind.
+    // The live grant on crew@, ops@, lab@ and space_owner@ (14/11): one Fable reset is no week reset, and the answer names its kind.
     await repository.saveResetCredits(`gw_account:${"3".repeat(32)}`, 1, [{ kind: "fable" as const, left: 1, endsAt: "2027-03-09T07:59:00.000Z" }]);
     expect((await service.availability()).data[2]).toEqual({ accountId: `gw_account:${"3".repeat(32)}`, availableCreditCount: 0, grants: [{ kind: "fable", left: 1 }] });
     const key = "6f9619ff-8b86-4011-b42d-00c04fc964ff";

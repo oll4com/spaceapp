@@ -415,7 +415,7 @@ describe("mail copilot learns from Gmail history", () => {
     }
   });
 
-  it("a reply sent from a send-as alias logs the correspondent, not the alias (13/11 cbc40ebc: the Vultr reply from owner@ never reached the Score's sentTo)", async () => {
+  it("a reply sent from a send-as alias logs the correspondent, not the alias (13/11 cbc40ebc: the Vultr reply from space_owner@ never reached the Score's sentTo)", async () => {
     const { app, gmail, sync, repository, owner } = await fixture();
     try {
       await sync.tick();

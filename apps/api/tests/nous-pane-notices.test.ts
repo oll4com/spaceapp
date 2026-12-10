@@ -370,9 +370,9 @@ describe("Nous's cards to the operator", () => {
       expect(await card(null, text), text).toMatchObject({ ok: false, refused: true, display: "A card needs its link", result: expect.stringContaining("`target` (url:https://") });
     }
     // Its link, its target, or (for a pane) the card on that pane opens it; an item that acts on no site or pane needs none.
-    expect((await card(null, "Open https://unboxexpert.com/product/x and accept the new layout")).ok).toBe(true);
+    expect((await card(null, "Open https://unboxexpert.example/product/x and accept the new layout")).ok).toBe(true);
     expect((await card(andy, "Check the result in this pane")).ok).toBe(true);
-    expect((await card(andy, "Review the product page", { target: "url:https://unboxexpert.com/product/x" })).ok).toBe(true);
+    expect((await card(andy, "Review the product page", { target: "url:https://unboxexpert.example/product/x" })).ok).toBe(true);
     expect((await card(null, "Approve the promote of dev to stable")).ok).toBe(true);
   });
 

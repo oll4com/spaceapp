@@ -229,7 +229,7 @@ describe("toolbar system action API", () => {
 
   it("lists Claude plan usage for every configured profile through the wrapper reader", async () => {
     const store = new InMemorySpaceStore();
-    await store.createCliAccountProfile("cli:claude", { runtimeId: "cli:claude", profileId: "main", displayName: "ntheo" }, "operator:test");
+    await store.createCliAccountProfile("cli:claude", { runtimeId: "cli:claude", profileId: "main", displayName: "space_owner" }, "operator:test");
     await store.createCliAccountProfile("cli:claude", { runtimeId: "cli:claude", profileId: "ops", displayName: "ops" }, "operator:test");
     const readClaudeAccountProfileUsage = vi.fn(async (profileId: string) => ({
       status: profileId === "main" ? "CONNECTED" as const : "EXPIRED" as const,
@@ -254,7 +254,7 @@ describe("toolbar system action API", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ source: "space-claude-profiles", isStale: false, pagination: { totalItems: 2 } });
     expect(response.json().data).toEqual([
-      expect.objectContaining({ id: "main", label: "ntheo", status: "CONNECTED", fiveHourRemainingPercent: 33, weeklyRemainingPercent: 97, weeklyScope: "Fable" }),
+      expect.objectContaining({ id: "main", label: "space_owner", status: "CONNECTED", fiveHourRemainingPercent: 33, weeklyRemainingPercent: 97, weeklyScope: "Fable" }),
       expect.objectContaining({ id: "ops", label: "ops", status: "EXPIRED", fiveHourRemainingPercent: null })
     ]);
     // Plan clipboard:FDitYcI63D9R: the account menus' "free at reset" for the Nous app (connected accounts only), 3% + 1% a day for 4 days.

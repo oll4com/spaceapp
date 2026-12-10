@@ -4,7 +4,7 @@ import { judgeHits } from "../src/mail-hit-verdict.js";
 
 const sent = "2026-12-03T09:00:00.000Z";
 const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
-const hit = (over: Partial<MailOpenHit>): MailOpenHit => ({ kind: "CLICK", at: "2026-12-03T10:00:00.000Z", ip: "2a02:587::1", userAgent: chrome, url: "https://unboxexpert.com/el/p/a/",
+const hit = (over: Partial<MailOpenHit>): MailOpenHit => ({ kind: "CLICK", at: "2026-12-03T10:00:00.000Z", ip: "2a02:587::1", userAgent: chrome, url: "https://unboxexpert.example/el/p/a/",
   method: "GET", client: null, device: null, proxy: null, rdns: null, isp: "AS6799 Ote SA", geo: "Athens, GR", ...over });
 const why = (hits: MailOpenHit[]) => judgeHits(hits, sent).map((one) => one.scanner);
 
@@ -27,7 +27,7 @@ describe("mail hit verdicts", () => {
     expect(why([hit({ kind: "OPEN", url: null, proxy: "Outlook proxy", isp: "AS8075 Microsoft Corporation", at: "2026-12-03T09:00:09.000Z" })])).toEqual(["within 20 s of the send"]);
   });
   it("names a mail's every link followed at once, and one mail clicked from a farm of networks", () => {
-    const burst = ["a", "b", "c"].map((page, index) => hit({ url: `https://unboxexpert.com/p/${page}/`, at: `2026-12-03T10:00:0${index}.000Z` }));
+    const burst = ["a", "b", "c"].map((page, index) => hit({ url: `https://unboxexpert.example/p/${page}/`, at: `2026-12-03T10:00:0${index}.000Z` }));
     expect(why([...burst, hit({ at: "2026-12-03T12:00:00.000Z" })])).toEqual(["3 links within 10 s", "3 links within 10 s", "3 links within 10 s", null]);
     const farm = ["AS7922 Comcast", "AS20115 Charter", "AS701 Verizon", "AS7018 AT&T"].map((isp, index) => hit({ isp, at: `2026-12-03T1${index}:00:00.000Z` }));
     expect(why(farm)).toEqual(Array(4).fill("one mail clicked from 4 networks"));

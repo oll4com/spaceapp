@@ -836,7 +836,7 @@ describe("model stats MDL badge", () => {
     };
     client.claudeAccounts = vi.fn(async () => ({
       data: [
-        { ...claudeAccount, id: "main", label: "ntheo", email: "owner@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 0, fiveHourResetAt: at(47), weeklyRemainingPercent: 97, weeklyResetAt: at(4 * 24 * 60) },
+        { ...claudeAccount, id: "main", label: "space_owner", email: "space_owner@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 0, fiveHourResetAt: at(47), weeklyRemainingPercent: 97, weeklyResetAt: at(4 * 24 * 60) },
         { ...claudeAccount, id: "lab", label: "lab", email: "lab@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 20, weeklyRemainingPercent: 92 },
         { ...claudeAccount, id: "dev", label: "dev", email: "dev@example.test", status: "CONNECTED" as const, fiveHourRemainingPercent: 100, weeklyRemainingPercent: 0, weeklyResetAt: at(3 * 24 * 60) },
         { ...claudeAccount, id: "ops", label: "ops", email: "ops@example.test", status: "EXPIRED" as const, fiveHourRemainingPercent: null, weeklyRemainingPercent: null },
@@ -860,13 +860,13 @@ describe("model stats MDL badge", () => {
     const section = within(panel).getAllByText("Claude").find((el) => el.tagName === "STRONG")!
       .closest(".toolbar-metric-provider-section") as HTMLElement;
     const titles = () => [...section.querySelectorAll(".account-quota-title")].map((title) => title.textContent);
-    expect(titles()).toEqual(["lab", "ntheo", "dev", "api", "ops"]);
+    expect(titles()).toEqual(["lab", "space_owner", "dev", "api", "ops"]);
     const card = (label: string) => within(section).getByText(label, { selector: ".account-quota-title" }).closest("li") as HTMLElement;
     expect(within(card("lab")).getByText("lab@example.test · Team · Max 5x")).toBeTruthy();
     expect(within(card("lab")).getByText("Available")).toBeTruthy();
     expect(within(card("lab")).getByText("Week · Fable")).toBeTruthy();
     expect(within(card("lab")).getByRole("meter", { name: "5h remaining" }).getAttribute("aria-valuenow")).toBe("20");
-    expect(within(card("ntheo")).getByText(/^Back in 47m · \d\d:\d\d$/)).toBeTruthy();
+    expect(within(card("space_owner")).getByText(/^Back in 47m · \d\d:\d\d$/)).toBeTruthy();
     expect(within(card("dev")).getByText("Week exhausted")).toBeTruthy();
     expect(within(card("ops")).getByText("Sign-in expired")).toBeTruthy();
     expect(within(card("api")).getByText("Not signed in")).toBeTruthy();
@@ -886,7 +886,7 @@ describe("model stats MDL badge", () => {
     const claudeList = {
       data: [
         // 12% of the week used with 3 of 7 days passed: 28% used by the reset, 31 points under pace.
-        { ...claude, id: "main", label: "ntheo", status: "CONNECTED" as const, weeklyRemainingPercent: 88, weeklyResetAt: days(4) },
+        { ...claude, id: "main", label: "space_owner", status: "CONNECTED" as const, weeklyRemainingPercent: 88, weeklyResetAt: days(4) },
         { ...claude, id: "dev", label: "dev", status: "CONNECTED" as const, weeklyRemainingPercent: 0, weeklyResetAt: days(3) },
         { ...claude, id: "ops", label: "ops", status: "EXPIRED" as const, fiveHourRemainingPercent: null, weeklyRemainingPercent: null, weeklyResetAt: null },
         { ...claude, id: "space-gateway", label: "Space Gateway (pooled)", status: "GATEWAY" as const, fiveHourRemainingPercent: null, weeklyRemainingPercent: null, weeklyResetAt: null,
@@ -933,8 +933,8 @@ describe("model stats MDL badge", () => {
     expect(within(header("claude")).getByText("68%").style.color).toBe(probe.style.color);
 
     // Each account: the share left now, and its share free at its own reset with its pace.
-    expect(within(card("claude", "ntheo")).getByTitle("Week: Healthy (88% left)")).toBeTruthy();
-    expect(lines(card("claude", "ntheo"))).toEqual(["At reset72% free · under pace"]);
+    expect(within(card("claude", "space_owner")).getByTitle("Week: Healthy (88% left)")).toBeTruthy();
+    expect(lines(card("claude", "space_owner"))).toEqual(["At reset72% free · under pace"]);
     expect(lines(card("claude", "dev"))).toEqual(["At reset0% free · ahead of pace"]);
     // The Space Gateway profile pools the accounts above: no card of its own (operator 7/11).
     expect(within(section("claude")).queryByText("Space Gateway (pooled)", { selector: ".account-quota-title" })).toBeNull();

@@ -315,7 +315,7 @@ describe("May send in the decision flow", () => {
       const id = (action as { itemId: string }).itemId;
       if (id === "mailrev:broken00001") throw new Error("database down");
       // 5/12 nous_msg:0b844c99: a checked courtesy review reads as no sender to hold (mail-copilot reviewSenders).
-      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["space_mailbox_2@gmail.com", "owner@spaceapp.example"];
+      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["space_mailbox_2@gmail.com", "space_owner@spaceapp.example"];
     });
     const f = fixture(true, null, undefined, undefined, undefined, senders);
     const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });

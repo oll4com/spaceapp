@@ -1042,7 +1042,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Write to info@example.org about the invoice.")).ok).toBe(true);
     // 5/11 (25 holds, 11 for a.team): the article "a", "live" in lower case and an address's own domain name no site; the domain or the name does.
     expect((await send("Write a reply to info@example.invalid and say the fix is live.")).ok).toBe(true);
-    expect((await send("Mail the summary to owner@example.invalid.")).ok).toBe(true);
+    expect((await send("Mail the summary to space_owner@example.invalid.")).ok).toBe(true);
     // 25/11: systemd template unit names (@*.service, .timer, .socket, etc.) are not email addresses.
     expect((await send("Check backup-blob@backup.service and sync@daily.timer on azure.com.")).ok).toBe(true);
     // 5/12: an SSH target is not an email address (held as spaceapp-user@192.0.2.1 against Google's sign-ins).
@@ -1065,10 +1065,10 @@ describe("U4: the top tool failures of 19/10", () => {
 
   it("Daily Nous errors: infrastructure and campaign notes do not prescribe a website account", async () => {
     const f = tools({ operatorRules: async () => [
-      { id: "space_memory:smtp", title: "Direct port 25 for unboxexpert.com and nousapp.dev", body:
-        "All unboxexpert.com and nousapp.dev outbound mail goes direct to MX. Bounce notices reach bounce@example.com, which the health job reads." },
-      { id: "space_memory:links", title: "UnboxExpert campaign links open unboxexpert.com pages", body:
-        "Every unboxexpert.com campaign link is checked live. Proof sent to reader@example.com, now on the do-not-mail list." },
+      { id: "space_memory:smtp", title: "Direct port 25 for unboxexpert.example and nousapp.dev", body:
+        "All unboxexpert.example and nousapp.dev outbound mail goes direct to MX. Bounce notices reach bounce@example.com, which the health job reads." },
+      { id: "space_memory:links", title: "UnboxExpert campaign links open unboxexpert.example pages", body:
+        "Every unboxexpert.example campaign link is checked live. Proof sent to reader@example.com, now on the do-not-mail list." },
       { id: "space_memory:accounts", title: "Company account instructions", body:
         "Applications for oll4.com use lab@example.invalid. Sign in to login.example.net with ops@example.com." },
       { id: "space_memory:azure", title: "azure.com account", body:
@@ -1077,7 +1077,7 @@ describe("U4: the top tool failures of 19/10", () => {
       { id: "space_memory:use", title: "example.net", body: "Always use company@example.net for example.net." }
     ] });
     const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
-    expect((await send("Register unboxexpert.com in the partner program using browser profile 3.")).ok).toBe(true);
+    expect((await send("Register unboxexpert.example in the partner program using browser profile 3.")).ok).toBe(true);
     expect((await send("Enroll nousapp.dev using founders@nousapp.example.")).ok).toBe(true);
     // An address for another site in the same rule cannot authorize this company's application.
     expect(await send("Apply for oll4.com with ops@example.com.")).toMatchObject({ ok: false, refused: true,
@@ -1109,7 +1109,7 @@ describe("U4: the top tool failures of 19/10", () => {
     const drafts: Record<string, string> = {
       "/home/u/agent-workspace/nous/drafts/v2.md": "Hi Michael,\nI have built it since [CONFIRM month/year].\nBest,\nNikolaos",
       "~/agent-workspace/nous/drafts/final.md": "# Reply\nThread: https://www.upwork.com/ab/messages/rooms/room_1\n\n---- TEXT TO SEND ----\n\nHi Michael,\n"
-        + "spaceapp.dev names me as founder and links to my LinkedIn (linkedin.com/in/ntheo).\n\n---- SOURCES (not for sending) ----\nhttps://spaceapp.dev/about",
+        + "spaceapp.dev names me as founder and links to my LinkedIn (linkedin.com/in/space_owner).\n\n---- SOURCES (not for sending) ----\nhttps://spaceapp.dev/about",
       "~/agent-workspace/nous/drafts/clean.md": "Notes: https://oll4.com/founder\n---- TEXT TO SEND ----\nHi Michael,\nThe two images are attached.\n---- SOURCES ----\noll4.com"
     };
     const f = tools({ files: { decisionFiles: async (_owner: string, refs: string[]) => refs.map((ref) => ({ ref, text: drafts[ref] ?? null, total: null, truncated: false })) } as never,

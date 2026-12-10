@@ -180,7 +180,7 @@ describe("quota forecast at reset", () => {
   // 7/11 (nous_msg:e768734b): the header read «43% free at Fri 06:00» while 3 of the 5 accounts were spent and 1% of the pool was free.
   it("leads with the share free now and moves the spent accounts' load to the ones with room", () => {
     const week = (id: string, remaining: number, hours: number) => ({ ...claudeAccount(id, 100, remaining), weeklyResetAt: at(hours * 60) });
-    const quota = quotaSample([week("ops", 0, 20.4), week("crew", 0, 29.4), week("ntheo", 0, 108.4), week("lab", 3, 127.4), week("dev", 3, 129.4)]);
+    const quota = quotaSample([week("ops", 0, 20.4), week("crew", 0, 29.4), week("space_owner", 0, 108.4), week("lab", 3, 127.4), week("dev", 3, 129.4)]);
     const [forecast] = cliAccountForecasts("cli:claude", quota, NOW);
     expect(forecast!.percent!).toBeLessThan(43);
     expect(cliAccountForecastText(forecast!)).toMatch(/^1% now · 17% free (at|in) /);

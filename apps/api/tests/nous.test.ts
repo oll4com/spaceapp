@@ -903,7 +903,7 @@ describe("Nous's world", () => {
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ decision: "reject" }) }), expect.anything());
     // Daily Nous errors 30/11 (nous_decision:0c1db0d5): a Mail review named bare failed the yes on mailrev: format; it is that review.
     await f.tools.execute("space_ask_operator", { ...base, category: "EXTERNAL", title: "Reject the twin",
-      action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "ELY_zNOIMqgH", paneId: null, decision: "reject" } }, ctx);
+      action: { type: "COPILOT", copilot: "MAIL", item: "REVIEW", itemId: "exampleRev22", paneId: null, decision: "reject" } }, ctx);
     expect(f.ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ itemId: "mailrev:exampleRev22" }) }), expect.anything());
   });
 
@@ -3362,7 +3362,7 @@ describe("Nous's turns", () => {
       "3 of 5 Claude accounts are HELD.", "Οι λογαριασμοί Claude είναι όλοι κρατημένοι.", "Two held accounts keep the load low.",
       // the real 82e4ccfb and 5ef0bb8b answers the first gate missed
       "**Το εμπόδιο που βρήκα:** αυτή τη στιγμή το Space Gateway δεν φαίνεται από την Ταϊλάνδη.", "Ακούει μόνο μέσα στον server και στο εσωτερικό δίκτυο `192.0.2.x`.",
-      "Στο δημόσιο `spaceapp.example` δεν υπάρχει διαδρομή γι' αυτό.", "- **Λογαριασμοί σε κράτηση:** ο ntheo (Claude) και το Codex είναι σε HELD λόγω του ημερήσιου ορίου."]) expect(downClaim(text)).toBe(text);
+      "Στο δημόσιο `spaceapp.example` δεν υπάρχει διαδρομή γι' αυτό.", "- **Λογαριασμοί σε κράτηση:** ο space_owner (Claude) και το Codex είναι σε HELD λόγω του ημερήσιου ορίου."]) expect(downClaim(text)).toBe(text);
     for (const text of ["The gateway is reachable over the WireGuard peer.", "Το Gateway δεν θα είναι απρόσιτο μετά το restart.", "Is the gateway unreachable from Thailand?",
       "The accounts are ACTIVE; HELD is only a daily-allowance label.", "Space holds the send until 09:00.", "Δεν φτάνει ένα pane.", "Δεν φαίνεται από τα logs ότι έτρεξε το backup."]) expect(downClaim(text)).toBeNull();
     const f = serviceFixture([async (input, service) => {
@@ -4412,7 +4412,7 @@ describe("Nous's turns", () => {
   it("posts nothing red and counts no Daily Nous error when Space Gateway's pace cap holds a background turn (operator 6/11, nous_msg:a0d02e19)", async () => {
     const paceHold = async (): Promise<never> => {
       throw new Error("Claude: API Error: Request rejected (429) · Space Gateway is holding background work: every account used today's share of its week "
-        + "(used today/allowance: lab 16%/14%, ntheo 8%/8%), so none runs out before its weekly reset. The operator's turns still run; background work resumes at 2026-11-06 21:00 UTC.");
+        + "(used today/allowance: lab 16%/14%, space_owner 8%/8%), so none runs out before its weekly reset. The operator's turns still run; background work resumes at 2026-11-06 21:00 UTC.");
     };
     const f = serviceFixture([paceHold], { limits: { inboxDebounceMs: 10, retryMs: 30 } });
     await f.service.notice(owner, "monitor:a", "Room Main pane Andy: FINISHED");

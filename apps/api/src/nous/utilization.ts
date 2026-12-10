@@ -119,7 +119,7 @@ export function renderNousUtilization(summary: NousLoadSummary, quotas: string |
   const head = `Utilization ${Math.round(overall)}% (target ${target}%; avg today ${avgText(averages.today.value)}, yesterday ${avgText(averages.today.previous)}, 7 days ${avgText(averages.week.value)})`;
   const advice: string[] = [];
   const [cpu, load, memory, tokens] = [part("cpu"), part("load"), part("memory"), part("tokens")];
-  if (tokens !== null && tokens >= 85 && Math.max(cpu ?? 0, load ?? 0) < 60) // Operator 21/11 20:00 BKK (nous_msg:eedece6d): Tokens 94% was read as "near their limit" while dev, lab and ntheo ran.
+  if (tokens !== null && tokens >= 85 && Math.max(cpu ?? 0, load ?? 0) < 60) // Operator 21/11 20:00 BKK (nous_msg:eedece6d): Tokens 94% was read as "near their limit" while dev, lab and space_owner ran.
   advice.push("the server has room and Tokens is the room in use, not a stop: every account not RATE_LIMITED or spent still runs, so fill its idle panes (Provider advice for which pool first)");
   if (tokens !== null && tokens < 60 && ((cpu ?? 0) >= 75 || (memory ?? 0) >= 85)) advice.push("the token pools have room but the server is busy: leave heavy builds for later, use helpers for reading and thinking");
   const what = summary.limit ? `: at a limit (${summary.limit}); start nothing new until it clears.`

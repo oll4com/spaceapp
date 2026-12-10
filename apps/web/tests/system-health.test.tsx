@@ -987,7 +987,7 @@ describe("shared health UI", () => {
     const claudeAccount = { plan: "Team · Max 5x", fiveHourResetAt: null, weeklyResetAt: null, weeklyScope: "Fable", sampledAt: nowIso };
     mocks.claudeAccounts.mockResolvedValue({
       data: [
-        { ...claudeAccount, id: "main", label: "ntheo", email: "owner@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
+        { ...claudeAccount, id: "main", label: "space_owner", email: "space_owner@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "dev", label: "dev", email: "dev@example.com", status: "CONNECTED", fiveHourRemainingPercent: 100, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "api", label: "api", email: null, plan: null, status: "NOT_CONNECTED", fiveHourRemainingPercent: null, weeklyRemainingPercent: null, weeklyScope: null },
       ],
@@ -1009,7 +1009,7 @@ describe("shared health UI", () => {
     expect(within(dialog).queryByRole("tablist", { name: "Account providers" })).toBeNull();
     expect(dialog.querySelectorAll(".toolbar-metric-provider-section")).toHaveLength(1);
     expect(dialog.querySelectorAll(".toolbar-metric-account-card")).toHaveLength(3);
-    for (const label of ["ntheo", "dev", "api"]) expect(within(dialog).getByText(label)).toBeTruthy();
+    for (const label of ["space_owner", "dev", "api"]) expect(within(dialog).getByText(label)).toBeTruthy();
     expect(within(dialog).getAllByText("Week · Fable")).toHaveLength(2);
     expect(within(dialog).getAllByText("Available", { selector: ".account-availability-pill" })).toHaveLength(2);
     expect(within(dialog).getByText("Not signed in")).toBeTruthy();

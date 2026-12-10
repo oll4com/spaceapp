@@ -473,7 +473,7 @@ describe("CliRuntimeSettingsCard", () => {
     });
     const profilesByRuntime: Record<string, CliAccountProfile[]> = {
       "cli:gemini": [profileOf("cli:gemini", "main", "Main account"), profileOf("cli:gemini", "pir"), profileOf("cli:gemini", "spc")],
-      "cli:claude": [profileOf("cli:claude", "ntheo"), profileOf("cli:claude", "lab")],
+      "cli:claude": [profileOf("cli:claude", "space_owner"), profileOf("cli:claude", "lab")],
       "cli:copilot": [profileOf("cli:copilot", "ops")],
       "cli:cursor": []
     };
@@ -489,7 +489,7 @@ describe("CliRuntimeSettingsCard", () => {
         identity("cli:gemini", "main", "main@example.test"),
         identity("cli:gemini", "pir", "pir@example.test"),
         identity("cli:gemini", "spc", "MAIN@example.test"),
-        identity("cli:claude", "ntheo", "pir@example.test"),
+        identity("cli:claude", "space_owner", "pir@example.test"),
         identity("cli:claude", "lab", "lab@example.test"),
         identity("cli:copilot", "ops", null)
       ],
@@ -506,13 +506,13 @@ describe("CliRuntimeSettingsCard", () => {
 
     const accounts = await screen.findByLabelText("Gemini account profiles");
     const pir = (await within(accounts).findByText("pir")).closest("li")!;
-    expect(await within(pir).findByRole("button", { name: "Linked: ntheo in Claude Code" })).toBeTruthy();
+    expect(await within(pir).findByRole("button", { name: "Linked: space_owner in Claude Code" })).toBeTruthy();
     expect(within(pir).getByText("pir@example.test")).toBeTruthy();
     const spc = within(accounts).getByText("spc").closest("li")!;
     expect(within(spc).getByText("Same email as Main account")).toBeTruthy();
 
     const suggestions = screen.getByLabelText("Accounts from other CLIs to add to Gemini");
-    // ntheo already exists here through pir's email; ops has no known email, so only lab is offered.
+    // space_owner already exists here through pir's email; ops has no known email, so only lab is offered.
     expect(within(suggestions).getAllByRole("button", { name: /^Add / }).map((button) => button.getAttribute("aria-label")))
       .toEqual(["Add lab to Gemini"]);
     fireEvent.click(within(suggestions).getByRole("button", { name: "Add lab to Gemini" }));
@@ -523,7 +523,7 @@ describe("CliRuntimeSettingsCard", () => {
     }));
     expect(await screen.findByText("lab added from Claude Code. Select it in a Gemini pane to sign in once.")).toBeTruthy();
 
-    fireEvent.click(within(pir).getByRole("button", { name: "Linked: ntheo in Claude Code" }));
+    fireEvent.click(within(pir).getByRole("button", { name: "Linked: space_owner in Claude Code" }));
     expect(await screen.findByLabelText("Claude account profiles")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Claude Code" }).getAttribute("aria-selected")).toBe("true");
   });
