@@ -96,16 +96,19 @@ The universal install command defaults to `--profile auto`:
 | `small` | core, OpenCode, PostgreSQL | 4 | 7 GiB | 6.5 GiB |
 | `medium` | small + Temporal/background integration workers | 4 | 11 GiB | 8 GiB |
 | `large` | medium + managed Chromium, larger resource limits | 8 | 15 GiB | 11 GiB |
+| `light` | medium + managed Chromium; limits from Docker's memory | 4 | 1.7 GiB | 8 GiB |
 
-Auto chooses the largest profile that fits all three resources, then checks
-Docker's allocation. Existing installations preserve their profile during an
-upgrade. `light` and `standard` keep compatibility settings for older installs.
+Auto chooses the largest profile from `large`, `medium`, `small`, then `light`
+that fits all three resources, then checks Docker's allocation; if none fit,
+it falls back to `light`. Existing installations preserve their profile during
+an upgrade, and `standard` keeps compatibility settings for older installs.
 Additional providers and companions install only when requested.
 
 ```bash
 npx --yes run-spaceapp@latest install --profile small
 npx --yes run-spaceapp@latest install --profile medium
 npx --yes run-spaceapp@latest install --profile large
+npx --yes run-spaceapp@latest install --profile light
 ```
 
 Small limits core and CLI to 2 GiB each and PostgreSQL to 768 MiB. Medium adds
