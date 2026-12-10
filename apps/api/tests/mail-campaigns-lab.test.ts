@@ -59,12 +59,12 @@ describe("lab checks", () => {
   it("checks the built message (plan vxtgxdSGE586 step 7b): one-click unsubscribe, and no shared host in a domain's own mail", () => {
     const content = { subject: "Νέα κιτ", preheader: "Τιμή χονδρικής", html: `<p>${"Περιγραφή του προϊόντος. ".repeat(20)}</p>`, text: "Περιγραφή του προϊόντος. ".repeat(20) };
     const mime = (footerAddress: string, unsubscribeUrl: string | null) => mimeText(buildCampaignMime({ from: "partners@examplestore.example", fromName: "ExampleStore", to: "a@shop.example",
-      replyTo: null, ...content, language: "el", campaignId: "mcamp:abcdefgh", contactId: "mcontact:ijklmnop", senderDomain: "examplestore.com", footerAddress,
+      replyTo: null, ...content, language: "el", campaignId: "mcamp:abcdefgh", contactId: "mcontact:ijklmnop", senderDomain: "examplestore.example", footerAddress,
       listId: "mlist:news1234", senderId: "msender:partners", unsubscribeUrl: unsubscribeUrl }).raw);
-    const clean = mime("ExampleStore, Αθήνα", "https://examplestore.com/u/?t=tok");
+    const clean = mime("ExampleStore, Αθήνα", "https://examplestore.example/u/?t=tok");
     expect(clean).toContain("Τιμή χονδρικής");   // the base64 HTML part is decoded
-    expect(lintCheck(content, "examplestore.com", { text: clean, foreignHosts: ["oll4.com"] })).toMatchObject({ status: "PASS" });
-    const leak = lintCheck(content, "examplestore.com", { text: mime("oll4.com, Αθήνα", null), foreignHosts: ["oll4.com"] });
+    expect(lintCheck(content, "examplestore.example", { text: clean, foreignHosts: ["oll4.com"] })).toMatchObject({ status: "PASS" });
+    const leak = lintCheck(content, "examplestore.example", { text: mime("oll4.com, Αθήνα", null), foreignHosts: ["oll4.com"] });
     expect(leak.status).toBe("FAIL");
     expect(leak.details.findings).toEqual(expect.arrayContaining(["the message names oll4.com", "no one-click unsubscribe (mailto only)"]));
   });

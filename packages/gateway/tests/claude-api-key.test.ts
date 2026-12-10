@@ -218,7 +218,7 @@ describe("Claude API key fallback", () => {
     const day = 86_400, now = startMs / 1000;
     let bLimited = false;
     const original = pool.toBalancerState.bind(pool);
-    // a: ntheo on 6/11 (92% of its week 5.6 days before its reset, 37% used today); b: lab, with room.
+    // a: space_owner on 6/11 (92% of its week 5.6 days before its reset, 37% used today); b: lab, with room.
     vi.spyOn(pool, "toBalancerState").mockImplementation((account) => {
       const state = original(account);
       if (account.id === accountA) return { ...state, secondaryUsedPercent: 92, secondaryResetAt: now + 5.58 * day, weekDayStart: { at: (now - 0.42 * day) * 1000, usedPercent: 55 } };

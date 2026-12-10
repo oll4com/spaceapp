@@ -100,7 +100,7 @@ it("records the latest answer's account usage limit (429) with its reset, until 
 it("keeps a turn Space Gateway's pace cap refused out of COMPLETED, with the pace day's opening, until a new prompt runs", () => {
   const paceHold = line({ type: "assistant", timestamp: "2026-11-06T04:14:57.000Z", isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429,
     message: { model: "<synthetic>", content: [{ type: "text", text: "API Error: Request rejected (429) · Space Gateway is holding background work: every account used "
-      + "today's share of its week (used today/allowance: lab 16%/14%, ntheo 8%/8%), so none runs out before its weekly reset. The operator's turns still run; "
+      + "today's share of its week (used today/allowance: lab 16%/14%, space_owner 8%/8%), so none runs out before its weekly reset. The operator's turns still run; "
       + "background work resumes at 2026-11-06 21:00 UTC." }] } });
   const held = [prompt("2026-11-06T04:13:20.000Z", "Targeted job application round"), paceHold, turnDuration("2026-11-06T04:14:58.000Z", 98_000)];
   const timeline = claudeTaskTimeline(held, false, observedAt);

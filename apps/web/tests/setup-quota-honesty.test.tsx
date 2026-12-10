@@ -51,14 +51,14 @@ describe("honest quota presentation", () => {
     const window = { fiveHourResetAt: null, weeklyResetAt: null };
     const claude: ClaudeUsageAccountList = { source: "fixture", isStale: false, error: null, checkedAt: "2026-11-03T12:00:00.000Z",
       pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 1 }, data: [
-        { ...window, id: "main", label: "ntheo", email: "owner@example.com", plan: "Team · Max 5x", status: "CONNECTED",
+        { ...window, id: "main", label: "space_owner", email: "space_owner@example.com", plan: "Team · Max 5x", status: "CONNECTED",
           fiveHourRemainingPercent: 3, weeklyRemainingPercent: 48, weeklyScope: null, sampledAt: null },
         { ...window, id: "gateway", label: "Space Gateway (pooled)", email: null, plan: null, status: "GATEWAY", fiveHourRemainingPercent: null,
           weeklyRemainingPercent: null, weeklyScope: null, sampledAt: null, pool: [
-            { ...window, label: "ntheo", signInRequired: false, fiveHourRemainingPercent: 4, weeklyRemainingPercent: 48 },
+            { ...window, label: "space_owner", signInRequired: false, fiveHourRemainingPercent: 4, weeklyRemainingPercent: 48 },
             { ...window, label: "ops", signInRequired: false, fiveHourRemainingPercent: 98, weeklyRemainingPercent: 63 }] }] };
     const result = computeQuotaAggregates(null, null, null, claude);
-    expect(result.claudeMax.accounts.map((a) => a.label)).toEqual(["ntheo", "ops"]);
+    expect(result.claudeMax.accounts.map((a) => a.label)).toEqual(["space_owner", "ops"]);
     expect(result.claudeMax.percent5h).toBeCloseTo((3 + 63) / 2, 5);
     expect(result.claudeMax.percentWeekly).toBeCloseTo((48 + 63) / 2, 5);
     expect(computeQuotaAggregates(null, null, null, { ...claude, data: [] }).claudeMax.percent5h).toBeNull();

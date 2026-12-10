@@ -145,7 +145,7 @@ export function paceDay(state: AccountState, current: number) {
 /** The room a Claude Max week keeps per day to its reset for the work that must run on it (operator and Nous turns); `weekShort` below it. */
 export const WEEK_RUNWAY_DAILY_PERCENT = 2;
 /**
- * Plan clipboard:DotwYXVD2N3n (6/11 19:00 BKK: ntheo at 92% of its week 5.6 days before its reset served 18,551 requests in a day): an
+ * Plan clipboard:DotwYXVD2N3n (6/11 19:00 BKK: space_owner at 92% of its week 5.6 days before its reset served 18,551 requests in a day): an
  * account whose week would not last to its reset, under `WEEK_RUNWAY_DAILY_PERCENT` per day left or at 95% with more than a day left.
  * Its last 24 hours are never short: what is left would be lost at the reset.
  */
@@ -516,7 +516,7 @@ export function paceRank(state: AccountState, current: number): 0 | 1 | 2 | 3 {
 }
 
 /**
- * Reserves only when needed (operator 5/11 nous_msg:3723fc28; 4/11 09:42Z ntheo, week 95% and 16 h from its reset, held at the weekly cap
+ * Reserves only when needed (operator 5/11 nous_msg:3723fc28; 4/11 09:42Z space_owner, week 95% and 16 h from its reset, held at the weekly cap
  * while every other request was refused): what the pool keeps of a week or of 5 hours for a base, by `neededReservePercent`. An account at
  * or past `weekBase`'s weekly reserve brings nothing back at its 5-hour reset, so only the others' 5-hour windows count.
  */
@@ -549,7 +549,7 @@ export function fillFirstReservedMessage(pool: readonly AccountState[], current:
 
 /**
  * Fill first (operator 4/11, plan nUloPOH3blDT step 12): use an eligible subscription's earliest weekly reset first,
- * so ntheo → lab → dev drain before later-reset crew/ops. A started 5h window breaks equal-reset ties only.
+ * so space_owner → lab → dev drain before later-reset crew/ops. A started 5h window breaks equal-reset ties only.
  * The weekly pace orders before the reset (goal d844e0cc, `paceRank`): an account ahead of its pace serves last, one under it first.
  * Known spent 5h/weekly windows keep their existing caps; unknown/expired weekly reset dates sort last.
  * NORMAL work reserves a later-reset account for the operator, using 5h room to break ties. No in-flight request is moved.

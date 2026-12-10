@@ -40,7 +40,7 @@ describe('site sign-in account: which Google account a tab uses', () => {
   it('picks the recipe account, the signed-in profile first, and never the primary account by default', () => {
     const choices = [
       { profileId: 'google_account:primary', email: 'operator@example.invalid', browserStatus: 'CONNECTED' },
-      { profileId: 'google_account:ntheo', email: 'space_mailbox_1@gmail.com', browserStatus: 'NOT_CONNECTED' },
+      { profileId: 'google_account:space_owner', email: 'space_mailbox_1@gmail.com', browserStatus: 'NOT_CONNECTED' },
       { profileId: 'nth', email: 'space_mailbox_1@gmail.com', browserStatus: 'SIGNED_IN' }
     ];
     expect(wantedAccount({ googleAccountEmail: 'space_mailbox_1@gmail.com', browserProfileId: null }, null, choices))
@@ -49,14 +49,14 @@ describe('site sign-in account: which Google account a tab uses', () => {
     expect(wantedAccount({ googleAccountEmail: 'space_mailbox_1@gmail.com', browserProfileId: null }, 'operator@example.invalid', choices))
       .toMatchObject({ email: 'operator@example.invalid', profileId: 'google_account:primary', source: 'address' });
     // A stored session profile id maps back to its account; an account Space has no profile for says so.
-    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google-account:google_account:ntheo' }, null, choices))
-      .toEqual({ email: 'space_mailbox_1@gmail.com', profileId: 'google_account:ntheo', signedIn: false, source: 'recipe' });
+    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google-account:google_account:space_owner' }, null, choices))
+      .toEqual({ email: 'space_mailbox_1@gmail.com', profileId: 'google_account:space_owner', signedIn: false, source: 'recipe' });
     expect(wantedAccount({ googleAccountEmail: 'other@example.com', browserProfileId: null }, null, choices))
       .toEqual({ email: 'other@example.com', profileId: null, signedIn: false, source: 'recipe' });
     // The recipe's pinned profile wins among the email's profiles; an address hint still ranks by sign-in.
-    expect(wantedAccount({ googleAccountEmail: 'space_mailbox_1@gmail.com', browserProfileId: 'google-account:google_account:ntheo' }, null, choices))
-      .toMatchObject({ profileId: 'google_account:ntheo', signedIn: false, source: 'recipe' });
-    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google_account:ntheo' }, 'space_mailbox_1@gmail.com', choices))
+    expect(wantedAccount({ googleAccountEmail: 'space_mailbox_1@gmail.com', browserProfileId: 'google-account:google_account:space_owner' }, null, choices))
+      .toMatchObject({ profileId: 'google_account:space_owner', signedIn: false, source: 'recipe' });
+    expect(wantedAccount({ googleAccountEmail: null, browserProfileId: 'google_account:space_owner' }, 'space_mailbox_1@gmail.com', choices))
       .toMatchObject({ profileId: 'nth', source: 'address' });
     expect(wantedAccount(null, null, choices)).toBeNull();
     expect(wantedAccount({ googleAccountEmail: null, browserProfileId: null }, null, choices)).toBeNull();
@@ -81,9 +81,9 @@ describe('sign-in cards against the tab\'s Google account', () => {
   const listing = { selectedProfileId: null, effectiveProfileId: 'primary', profiles: [
     { profileId: 'primary', displayName: 'p', email: 'operator@example.invalid', browserStatus: 'SIGNED_IN' },
     { profileId: 'nth', displayName: 'n', email: 'space_mailbox_1@gmail.com', browserStatus: 'SIGNED_IN' }] };
-  const setup = (tabProfile: string | null, ntheo = 'SIGNED_IN') => {
+  const setup = (tabProfile: string | null, space_owner = 'SIGNED_IN') => {
     const switchTab = vi.fn(async () => ({}));
-    const accounts = { list: vi.fn(async () => ({ ...listing, profiles: listing.profiles.map((p) => p.profileId === 'nth' ? { ...p, browserStatus: ntheo } : p) })), switchTab };
+    const accounts = { list: vi.fn(async () => ({ ...listing, profiles: listing.profiles.map((p) => p.profileId === 'nth' ? { ...p, browserStatus: space_owner } : p) })), switchTab };
     const listPages = vi.fn(async () => ({ activePageId: 'page:1', pages: [{ pageId: 'page:1', isActive: true, account: tabProfile ? { profileId: tabProfile, label: 'space_mailbox_1@gmail.com' } : null }] }));
     return { deps: { accounts: accounts as never, listPages }, switchTab };
   };

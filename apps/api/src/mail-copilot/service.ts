@@ -727,14 +727,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     return { from: header(headers, "From"), subject: header(headers, "Subject"), labelIds: (message.labelIds as string[] | undefined) ?? [], hasAttachment: parts.some((part) => part.filename) };
   }
   /** The message a conversation is about: the newest one someone else sent (the operator's own reply is not the correspondent). */
-  /** The account and every address the owner sends as: never the correspondent (13/11 cbc40ebc: a reply from the send-as alias owner@ was logged as the correspondent, so the Score never saw the Vultr send). */
+  /** The account and every address the owner sends as: never the correspondent (13/11 cbc40ebc: a reply from the send-as alias space_owner@ was logged as the correspondent, so the Score never saw the Vultr send). */
   const mine = async (owner: string, account: string) => new Set([account, ...await ownAddresses(owner)].map((address) => address.toLowerCase()));
   /** The address a reply goes from, and why it may not go at all (corporate rule f5bcfe1b); `send` and `requestReview` ask the same. */
   async function replySender(owner: string, client: GmailClient, input: MailComposeInput, original: GmailJson | null) {
     // A draft that names its thread but no message answers the thread's newest mail from someone else (mailrev:exampleRev15: AWS mail written to
-    // owner@spaceapp.example went out from Gmail's default space_mailbox_2@gmail.com).
+    // space_owner@spaceapp.example went out from Gmail's default space_mailbox_2@gmail.com).
     // Our own mail in the thread (Gmail's SENT label, or a From we send as) is never the one answered: its To is a third party, not us
-    // (mailrev:exampleRev18, 21/11: owner@spaceapp.example's mail to inceptionprogram@nvidia.com was read as written to NVIDIA).
+    // (mailrev:exampleRev18, 21/11: space_owner@spaceapp.example's mail to inceptionprogram@nvidia.com was read as written to NVIDIA).
     let answered = (original?.payload as { headers?: unknown } | undefined)?.headers;
     let ourFrom: string | null = null;
     const threadId = input.threadId ?? (typeof original?.threadId === "string" ? original.threadId : null);
@@ -1922,7 +1922,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         // A rule naming several Job Applications labels leaves the copilot to choose one; on arrival the last won, so every rejection went under Action needed (report audit 8/12).
         const jobIds = approved.some((rule) => (rule.action.labels?.length ?? 0) > 1) ? new Set((await client.labels()).filter((label) => jobLabelIdsOf([label]).length).flatMap((label) => [label.id, label.name])) : new Set<string>();
         const organizeRules = approved.filter((rule) => RULE_THREAD_ACTION[rule.action.type] && (rule.action.labels ?? []).filter((id) => jobIds.has(id)).length <= 1);
-        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (owner@spaceapp.example Bcc space_mailbox_2, ~68/week) is no news.
+        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (space_owner@spaceapp.example Bcc space_mailbox_2, ~68/week) is no news.
         const own = added.size ? await mine(owner, email) : new Set<string>();
         for (const { id, threadId } of added.values()) {
           const seen = await repository.listEvents(owner, { accountEmail: email, threadId, types: ["MAIL_RECEIVED"] });

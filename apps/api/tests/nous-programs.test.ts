@@ -20,11 +20,11 @@ let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "nous-programs-")); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-const mail = { date: "2026-10-21T08:00:00Z", direction: "sent", from: "owner@spaceapp.example", to: "inception@nvidia.com", subject: "Inception application",
-  gmailAccount: "owner@spaceapp.example", threadId: "19a0b2c3d4" };
+const mail = { date: "2026-10-21T08:00:00Z", direction: "sent", from: "space_owner@spaceapp.example", to: "inception@nvidia.com", subject: "Inception application",
+  gmailAccount: "space_owner@spaceapp.example", threadId: "19a0b2c3d4" };
 const inception = { id: "nvidia-inception", page: "startup", parent: "NVIDIA", program: "NVIDIA Inception", project: "SpaceApp", url: "https://www.nvidia.com/en-us/startups/",
   status: "APPROVED", statusReason: "", appliedAt: "2026-10-20", decidedAt: "2026-10-22T09:00:00Z", expectedReplyBy: null, validUntil: null,
-  amount: { text: "$10.000 AWS credits", value: 10000, currency: "USD" }, commitments: "Keep the company profile current", account: "owner@spaceapp.example",
+  amount: { text: "$10.000 AWS credits", value: 10000, currency: "USD" }, commitments: "Keep the company profile current", account: "space_owner@spaceapp.example",
   contacts: ["inception@nvidia.com"], mails: [mail], nextAction: "Claim the AWS credits", reapply: { needed: false, why: null, when: null },
   sources: ["space_memory:abc123"], notes: "", whatItIs: "NVIDIA's program for AI startups", howWeUse: "GPU and AWS credits for SpaceApp's models; nothing from you" };
 const google = { id: "google-cloud-startups", page: "startup", parent: "Google", program: "Google for Startups Cloud", status: "REJECTED",
@@ -60,7 +60,7 @@ it("imports the data files by id, idempotently, entry by entry, and never over a
   // Nous changes Google's program after the file was written: the same file again leaves it, adding only a mail it did not have.
   clock = Date.parse("2026-11-03T14:00:00Z");
   await programs.upsert(owner, { id: "google-cloud-startups", status: "APPLIED", statusReason: "Appeal sent" });
-  const reply = { date: "2026-11-02T10:00:00Z", direction: "RECEIVED", from: "cloud-startups@google.com", to: ["owner@spaceapp.example"], subject: "Your application" };
+  const reply = { date: "2026-11-02T10:00:00Z", direction: "RECEIVED", from: "cloud-startups@google.com", to: ["space_owner@spaceapp.example"], subject: "Your application" };
   await programs.importDocument(owner, "startup", { generatedAt: "2026-11-03T12:00:00Z", entries: [{ ...google, mails: [reply] }] }, "2026-11-03T12:00:00Z");
   expect(await programs.get(owner, "google-cloud-startups")).toMatchObject({ status: "APPLIED", statusReason: "Appeal sent", updatedAt: "2026-11-03T14:00:00.000Z",
     mails: [expect.objectContaining({ from: "cloud-startups@google.com", gmailAccount: null, threadId: null })] });
@@ -174,7 +174,7 @@ it("gives Nous space_programs to list with filters, read, upsert and add mails; 
   // Daily Nous errors 14/11 (20:21 ×4 admitad-aliexpress): the one id starting with the guess and a dash is read.
   expect(await tools.execute("space_programs", { action: "read", id: "nvidia" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("[nvidia-inception]") });
   const read = await tools.execute("space_programs", { action: "read", id: "nvidia-inception" }, ctx);
-  expect(read.result).toContain("https://mail.google.com/mail/u/?authuser=owner%40spaceapp.example#all/19a0b2c3d4");
+  expect(read.result).toContain("https://mail.google.com/mail/u/?authuser=space_owner%40spaceapp.example#all/19a0b2c3d4");
   expect(read.result).toContain("Commitments: Keep the company profile current");
   const helper = { ...ctx, turn: { reason: "HELPER" } } as never;
   expect((await tools.execute("space_programs", { action: "read", id: "nvidia-inception" }, helper)).ok).toBe(true);

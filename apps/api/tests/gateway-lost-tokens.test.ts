@@ -27,18 +27,18 @@ describe("weeklyLostTokens", () => {
   });
 
   it("prices an unused week at the nearest measured week, leaves an account without traffic unpriced and splits quota groups by model", () => {
-    const ntheo = account(2, "owner@spaceapp.example", "CLAUDE");
+    const space_owner = account(2, "space_owner@spaceapp.example", "CLAUDE");
     const antigravity = account(3, "space_mailbox_2@gmail.com", "ANTIGRAVITY", { planType: "free", secondaryWindow: window(null),
       quotaGroups: [{ key: "claude", primaryWindow: window(0), secondaryWindow: window(11) }, { key: "gemini", primaryWindow: window(0), secondaryWindow: window(0) }] });
-    const lost = weeklyLostTokens({ from: "2026-10-01", to: "2026-11-05", now, accounts: [ntheo, antigravity],
-      peaks: [peak(ntheo.id, "2026-10-22T02:00:00.000Z", 26), peak(ntheo.id, "2026-10-29T02:00:00.000Z", 0),
+    const lost = weeklyLostTokens({ from: "2026-10-01", to: "2026-11-05", now, accounts: [space_owner, antigravity],
+      peaks: [peak(space_owner.id, "2026-10-22T02:00:00.000Z", 26), peak(space_owner.id, "2026-10-29T02:00:00.000Z", 0),
         peak(antigravity.id, "2026-11-04T15:23:16.000Z", 11, "claude"), peak(antigravity.id, "2026-10-20T10:29:42.000Z", 5, "gemini"),
         peak(id(9), "2026-10-29T02:00:00.000Z", 10)],
-      usage: [...usage(ntheo.id, [["2026-10-15", 2_600_000_000, 1040]]), ...usage(antigravity.id, [["2026-10-30", 1_000_000, 1]], "gemini-3-pro")] });
+      usage: [...usage(space_owner.id, [["2026-10-15", 2_600_000_000, 1040]]), ...usage(antigravity.id, [["2026-10-30", 1_000_000, 1]], "gemini-3-pro")] });
     const byReset = Object.fromEntries(lost.windows.map((row) => [`${row.label}/${row.quotaKey}/${row.resetAt.slice(0, 10)}`, row]));
     expect(Object.keys(byReset)).toHaveLength(4); // the removed account id(9) has nothing to report under
-    expect(byReset["owner@spaceapp.example//2026-10-22"]).toMatchObject({ lostPercent: 74, tokensPerPercent: 100_000_000, rateFrom: "own", lostTokens: 7_400_000_000, lostCostUsd: 2960 });
-    expect(byReset["owner@spaceapp.example//2026-10-29"]).toMatchObject({ usedPercent: 0, lostPercent: 100, rateFrom: "nearest", lostTokens: 10_000_000_000, lostCostUsd: 4000 });
+    expect(byReset["space_owner@spaceapp.example//2026-10-22"]).toMatchObject({ lostPercent: 74, tokensPerPercent: 100_000_000, rateFrom: "own", lostTokens: 7_400_000_000, lostCostUsd: 2960 });
+    expect(byReset["space_owner@spaceapp.example//2026-10-29"]).toMatchObject({ usedPercent: 0, lostPercent: 100, rateFrom: "nearest", lostTokens: 10_000_000_000, lostCostUsd: 4000 });
     // Gemini models draw on the gemini quota only (outside its 7 days here), never on the claude quota whose 7 days they fall in.
     expect(byReset["space_mailbox_2@gmail.com/claude/2026-11-04"]).toMatchObject({ lostPercent: 89, rateFrom: null, lostTokens: null, lostCostUsd: null });
     expect(byReset["space_mailbox_2@gmail.com/gemini/2026-10-20"]).toMatchObject({ lostPercent: 95, rateFrom: null });
