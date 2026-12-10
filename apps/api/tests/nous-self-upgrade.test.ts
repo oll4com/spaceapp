@@ -1042,7 +1042,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Write to info@example.org about the invoice.")).ok).toBe(true);
     // 5/11 (25 holds, 11 for squadron.example): the article "a", "live" in lower case and an address's own domain name no site; the domain or the name does.
     expect((await send("Write a reply to info@example.invalid and say the fix is live.")).ok).toBe(true);
-    expect((await send("Mail the summary to owner@example.invalid.")).ok).toBe(true);
+    expect((await send("Mail the summary to space_owner@example.invalid.")).ok).toBe(true);
     // 25/11: systemd template unit names (@*.service, .timer, .socket, etc.) are not email addresses.
     expect((await send("Check backup-blob@backup.service and sync@daily.timer on azure.com.")).ok).toBe(true);
     // 5/12: an SSH target is not an email address (held as spaceapp-user@192.0.2.1 against Google's sign-ins).

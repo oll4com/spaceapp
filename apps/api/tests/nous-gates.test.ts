@@ -1156,10 +1156,10 @@ describe("Nous's gates", () => {
     // «Γιατί αναφέρει όλα αυτά τα εμαιλ σε κάθε decisions;»: gmail.com, google.com and spaceapp.dev lines on every EXTERNAL card.
     const threads = vi.fn(async (_owner: string, query: { q?: string }) => ({ threads: [{ account: "operator@example.invalid", subject: query.q!.split(" ")[0]!, receivedAt: "2026-10-29T09:00:00.000Z" }],
       nextPageToken: null, errors: [] }));
-    const mail = createNousMailContext({ threads: threads as never, accounts: async () => ["operator@example.invalid", "owner@spaceapp.example"] });
-    const sites = namedSites(undefined, ["Reply to support@shopflix.gr from owner@spaceapp.example", "Copy operator@example.invalid; sign in at accounts.google.com and app.spaceapp.dev first."]);
+    const mail = createNousMailContext({ threads: threads as never, accounts: async () => ["operator@example.invalid", "space_owner@spaceapp.example"] });
+    const sites = namedSites(undefined, ["Reply to support@shopflix.gr from space_owner@spaceapp.example", "Copy operator@example.invalid; sign in at accounts.google.com and app.spaceapp.dev first."]);
     expect(sites).toEqual(["accounts.google.com", "app.spaceapp.dev"]);
-    expect(await mail.lines("user:operator", { recipients: ["support@shopflix.gr", "owner@spaceapp.example"] }, sites)).toEqual(['Mail from shopflix.gr in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:shopflix.gr"']);
+    expect(await mail.lines("user:operator", { recipients: ["support@shopflix.gr", "space_owner@spaceapp.example"] }, sites)).toEqual(['Mail from shopflix.gr in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:shopflix.gr"']);
     expect(await mail.lines("user:operator", { recipients: ["Someone@gmail.com", "operator@example.invalid"] })).toEqual(['Mail with someone@gmail.com in 30 days: operator@example.invalid: 1 thread, newest 2026-10-29 "from:someone@gmail.com"']);
     expect(threads).toHaveBeenCalledTimes(2);
   });

@@ -363,13 +363,13 @@ describe("Nous Council and mail tools", () => {
 
   it("31/10 REVIEW: reads a thread where it is (another account, an alias's receiving account), retries a stale attachment id once and holds a repeat", async () => {
     const thread = (account: string, attachmentId: string) => ({ account, threadId: "t10", subject: "Invoice", messages: [{ messageId: "m10", from: { name: "Shop", address: "billing@shop.example" },
-      to: [{ name: "", address: "owner@spaceapp.example" }], receivedAt: "2026-10-30T08:00:00.000Z", text: "Your invoice is attached.",
+      to: [{ name: "", address: "space_owner@spaceapp.example" }], receivedAt: "2026-10-30T08:00:00.000Z", text: "Your invoice is attached.",
       attachments: [{ attachmentId, filename: "invoice.pdf", mimeType: "application/pdf", size: 20_000, contentId: null }] }] });
     const mail = {
-      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "space_mailbox_2@gmail.com" && input.q === "to:owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
+      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "space_mailbox_2@gmail.com" && input.q === "to:space_owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
       read: vi.fn(async (_owner: string, account: string) => {
         if (account === "space_mailbox_2@gmail.com") return thread(account, `att-${mail.read.mock.calls.length}`);
-        throw new Error(account === "owner@spaceapp.example" ? "owner@spaceapp.example is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
+        throw new Error(account === "space_owner@spaceapp.example" ? "space_owner@spaceapp.example is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
       }),
       accounts: vi.fn(async () => ["op@example.com", "space_mailbox_2@gmail.com"]),
       attachmentText: vi.fn(async (_owner: string, _account: string, _message: string, attachmentId: string) => {
@@ -383,8 +383,8 @@ describe("Nous Council and mail tools", () => {
     expect(moved).toMatchObject({ ok: true });
     expect(moved.result).toMatch(/^\(Thread t10 is in space_mailbox_2@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/);
     // An alias the owner forwards is read in the account that received mail to it.
-    const alias = await nous.execute("space_mail_read", { account: "owner@spaceapp.example", threadId: "t10" }, ctx);
-    expect(alias.result).toMatch(/^\(owner@spaceapp.example is not a connected account; its mail arrives in space_mailbox_2@gmail\.com: read it there\.\)/);
+    const alias = await nous.execute("space_mail_read", { account: "space_owner@spaceapp.example", threadId: "t10" }, ctx);
+    expect(alias.result).toMatch(/^\(space_owner@spaceapp.example is not a connected account; its mail arrives in space_mailbox_2@gmail\.com: read it there\.\)/);
     // 5-7/12 step log: {thread} with no account was refused 3 times; the connected accounts are looked through.
     const noAccount = await nous.execute("space_mail_read", { thread: "t10" }, ctx);
     expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in space_mailbox_2@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/) });

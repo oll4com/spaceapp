@@ -987,7 +987,7 @@ describe("shared health UI", () => {
     const claudeAccount = { plan: "Team · Max 5x", fiveHourResetAt: null, weeklyResetAt: null, weeklyScope: "Fable", sampledAt: nowIso };
     mocks.claudeAccounts.mockResolvedValue({
       data: [
-        { ...claudeAccount, id: "main", label: "space_owner", email: "owner@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
+        { ...claudeAccount, id: "main", label: "space_owner", email: "space_owner@example.com", status: "CONNECTED", fiveHourRemainingPercent: 26, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "dev", label: "dev", email: "dev@example.com", status: "CONNECTED", fiveHourRemainingPercent: 100, weeklyRemainingPercent: 100 },
         { ...claudeAccount, id: "api", label: "api", email: null, plan: null, status: "NOT_CONNECTED", fiveHourRemainingPercent: null, weeklyRemainingPercent: null, weeklyScope: null },
       ],

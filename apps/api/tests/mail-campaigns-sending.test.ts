@@ -611,7 +611,7 @@ describe("the campaign gate and the sender job", () => {
       + `--Q.1/plesk-host.local\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; plesk-host.local\r\n\r\nFinal-Recipient: rfc822; ${to}\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n`
       + `--Q.1/plesk-host.local\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: oll4 <offers@brand.example>\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\n\r\n--Q.1/plesk-host.local--\r\n`);
     const sends = (await service.results(owner, campaign.id)).recent.filter((send) => send.status === "SENT");
-    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host owner@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
+    expect(await service.signals(owner, sends.map((send) => dsn(send.address, send.messageId!)), "public-host space_owner@example.invalid")).toEqual({ read: 2, ours: 2, applied: 2 });
     await tick(1);
     expect(await service.campaign(owner, campaign.id)).toMatchObject({ status: "PAUSED" });
     expect(cards.at(-1)).toMatchObject({ kind: "CAMPAIGN_PAUSED", severity: "ATTENTION" });
