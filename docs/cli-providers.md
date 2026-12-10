@@ -5,7 +5,8 @@ their pinned versions into the CLI service's persistent volume on first use, or
 ahead of time with `npx --yes run-spaceapp@latest provider install <name>`.
 Each npm-installed CLI comes from a lockfile shipped in the image
 (`deploy/docker/provider-locks/`), so its dependencies are pinned with their
-integrity hashes too; the Cursor agent archive is pinned by checksum.
+integrity hashes too; the Cursor agent archive is pinned by checksum (see the
+table below).
 SpaceApp does not bundle provider accounts, API keys, OAuth grants,
 subscriptions, or usage credits.
 
@@ -33,11 +34,13 @@ change.
 | Runtime | Package and pinned version | Normal owner setup |
 | --- | --- | --- |
 | **OpenCode (first)** | `@opencode/cli@2.0.32` (OpenCode 2, in the image) | no login for free models; starter model `opencode/big-pickle`, checked on first launch; `opencode auth login` for other providers |
+| Cursor | Cursor agent archive `2026.07.23-e383d2b` (pinned by SHA-256 checksum) | provider-dependent |
 | Codex CLI | `@openai/codex@0.145.0` | official device-code login or API key |
 | Gemini CLI | `@google/gemini-cli@0.52.0` | official Google OAuth or API key |
 | Qwen Code | `@qwen-code/qwen-code@0.20.1` | official `/auth` provider menu or API key |
 | Kimi Code | `@moonshot-ai/kimi-code@0.29.0` | official Kimi OAuth login |
 | Grok Build | `@xai-official/grok@0.2.111` | official xAI device-code login |
+| GitHub Copilot | `@github/copilot@1.0.78` | provider-dependent |
 | DeepSeek CLI | `run-deepseek-cli@0.1.1` | masked DeepSeek API key setup |
 
 ## Owner-installed Claude Code
