@@ -236,9 +236,17 @@ network.
 
 ## Optional modules
 
-Modules beyond the coding workspace run only when enabled: `games`,
-`job-copilot`, `mail-copilot`, `marketing-copilot`, `channels` (Slack and
-Teams), `telegram`, `waitlist` and `desktop-updates`. Installations created with
+Modules beyond the coding workspace run only when enabled: `games` (chess and
+Asteroids benchmarks), `job-copilot`, `mail-copilot`, `marketing-copilot`,
+`freelance-copilot` (freelance client prospecting and proposals), `design`
+(graphics and brand-kit studio), `app-studio` (mobile app builder with Expo
+previews), `video` (video clipping, captions, and editing studio),
+`security-copilot` (host inventory, vulnerability triage, and patch
+remediation), `monitoring-copilot` (collector alerts, probes, and fleet
+diagnostics), `mail-campaigns` (bulk mail templates, lists, and approved
+campaigns; the Campaigns tab is inside the Mail Copilot pane and requires
+`mail-copilot` to open in the web app), `channels` (Slack and Teams), `telegram`, `waitlist` and
+`desktop-updates` (desktop client release and update routes). Installations created with
 1.1.5 or later start with none of them (`"optionalModules": "none"` in the
 launcher's `config.json`); an installation upgraded from an earlier version has
 no such field and keeps all of them. To change the set, edit the field (`all`,

@@ -43,7 +43,13 @@ outside this registry. Full cross-service configuration coverage remains open.
 
 `SPACE_OPTIONAL_MODULES` turns on modules beyond the coding workspace:
 `games` (chess and Asteroids benchmarks), `job-copilot`, `mail-copilot`,
-`marketing-copilot`, `channels` (Slack and Teams), `telegram`, `waitlist` and
+`marketing-copilot`, `freelance-copilot` (freelance client prospecting and proposals),
+`design` (graphics and brand-kit studio), `app-studio` (mobile app builder with
+Expo previews), `video` (video clipping, captions, and editing studio),
+`security-copilot` (host inventory, vulnerability triage, and patch remediation),
+`monitoring-copilot` (collector alerts, probes, and fleet diagnostics),
+`mail-campaigns` (bulk mail templates, lists, and approved campaigns; the Campaigns tab is inside the Mail Copilot pane and requires `mail-copilot` to open in the web app),
+`channels` (Slack and Teams), `telegram`, `waitlist` and
 `desktop-updates` (desktop client release and update routes). Use `all`, `none`
 or a comma-separated list. Without it, a public install
 (`SPACE_PUBLIC_DISTRIBUTION=true`) starts with none of them and any other
