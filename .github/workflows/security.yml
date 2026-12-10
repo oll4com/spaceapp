@@ -157,7 +157,7 @@ jobs:
     name: CodeQL
     runs-on: ubuntu-latest
     # main's analyze step hit 35 min (#1422, 15/11) while the PR runs took 18; leave room
-    timeout-minutes: 60
+    timeout-minutes: 90 # analyze took 58.5 min on 6773317 and hit 60 on fa4576f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

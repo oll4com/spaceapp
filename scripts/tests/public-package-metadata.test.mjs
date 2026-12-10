@@ -268,7 +268,9 @@ test("temporary vulnerability ignores are narrow, documented, and expiring", asy
   // 11.21.1's bundle fixed only in a next major (tar 8, glob 14, minimatch 11), accepted by operator decision ff9675b6.
   const npmBundle = [
     ...[230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 244, 245, 246, 247, 248, 249, 250, 251, 252].map((n) => `CVE-2026-140${n}`),
-    "CVE-2026-137196", "CVE-2026-118764", "CVE-2026-140006",
+    // 2026-12-10 (fa4576f image scans): three more tar 7.5.24 and one more glob 13.0.7 CVEs of the same kind.
+    "CVE-2026-140118", "CVE-2026-140119", "CVE-2026-140229",
+    "CVE-2026-137196", "CVE-2026-144291", "CVE-2026-118764", "CVE-2026-140006",
   ];
   assert.deepEqual(activeEntries, npmBundle.map((id) => `${id} exp:2027-02-01`));
   assert.match(ignoreFile, /inside npm 11\.21\.1's bundled dependencies/);
