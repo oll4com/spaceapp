@@ -260,6 +260,13 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     // Daily Nous errors 7/12 (22007 still a failed tool): a date with only an hour means that hour's start, so Space completes it and runs it once.
     const hourOnly = datetime && /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}$/.test(datetime[2]!) ? sql.replace(/'(\d{4}-\d{2}-\d{2}[ T]\d{1,2})'/g, "'$1:00'") : sql;
     if (hourOnly !== sql) corrected = { code: "22007", sql: hourOnly };
+    // Queue 9/12 REVIEW (42725 "~ unknown": text ILIKE ~ '\mDOB\M'): LIKE/ILIKE joined to a regex ~ leaves ~ as prefix NOT; the regex operator was meant.
+    const regex = pgError.code === "42725" ? sql.split(/('(?:[^']|'')*')/).map((part, index, parts) => index % 2 || index === parts.length - 1 ? part
+      : part.replace(/\b(not\s+)?(i?)like\s*(~\*?)(?=\s*$)/gi, (_all, not: string | undefined, i: string, op: string) => `${not ? "!" : ""}~${i || op.length > 1 ? "*" : ""}`)).join("") : sql;
+    if (regex !== sql) {
+      corrected = { code: "42725", sql: regex };
+      lines.push("LIKE and ILIKE take a % pattern, ~ and ~* a regex: write one of them, never both (text ~* '\\mDOB\\M').");
+    }
     if (datetime) lines.push(`"${datetime[2]}" is no whole ${datetime[1]}: write the date with hours and minutes ('2026-11-16 04:00') or ISO 8601 ('2026-11-16T04:00:00Z'); for one hour or day compare a range (<column> >= '2026-11-16 04:00' AND <column> < '2026-11-16 05:00').`);
     // Goal 401b115b (9/11: 2201B ×3 in 7 d): a { meant as text starts a repeat; escape it.
     if (pgError.code === "2201B" && !repeats.length && /repetition count/.test(pgError.message ?? "")) lines.push("A { followed by a digit starts a repeat {n} or {n,m} with n ≤ m ≤ 255: to match a brace as text escape it (\\{ and \\}, or [{] and [}]); or compare plain text with ILIKE or position(), where a brace needs no escape.");

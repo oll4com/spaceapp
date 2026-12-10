@@ -134,7 +134,8 @@ export function createNousChanges(deps: NousChangesDeps) {
       const rows = await deps.repository.list(owner);
       const known = new Set(rows.map((row) => `${row.kind}:${row.ref}`));
       const fresh: Array<ReturnType<typeof lessonChanges>[number]> = [];
-      for (const change of queueChanges(await deps.queueText())) if (!known.has(`CODE:${change.ref}`) && await deps.onStable(change.ref).catch(() => false)) fresh.push({ kind: "CODE", ...change });
+      let queue = await deps.queueText();
+      for (const change of queueChanges(queue)) if (!known.has(`CODE:${change.ref}`) && await deps.onStable(change.ref).catch(() => false)) fresh.push({ kind: "CODE", ...change });
       fresh.push(...lessonChanges(await deps.notes?.(owner).catch(() => []) ?? []).filter((change) => !known.has(`LESSON:${change.ref}`)));
       // A module text is live from the moment this process runs with it: its first tick is its deploy time.
       fresh.push(...moduleChanges(deps.predictions ? deps.modules?.() ?? [] : [], new Date(now()).toISOString()).filter((change) => !known.has(`PROMPT:${change.ref}`)));
@@ -165,7 +166,13 @@ export function createNousChanges(deps: NousChangesDeps) {
         const notLowered = row.kind === "CODE" && (verdict === "NO_EFFECT" || verdict === "WORSE");
         const earlier = notLowered ? failed.filter((item) => item.metric === row.metric && item.ref !== row.ref) : [];
         if (notLowered) failed.push(row);
-        if (row.kind !== "LESSON" && (verdict === "WORSE" || earlier.length)) await deps.reopen?.(worseLine(row, after, new Date(now()).toISOString().slice(0, 10), verdict, earlier)).catch(() => undefined);
+        // Once per ref and metric: a ledger that forgets its rows (in-memory, tests on the real paths) re-judged 4539 and appended it 115 times 8-10/12.
+        const said = queue.split("\n").some((line) => line.includes(" RSI: ") && line.includes(row.ref) && line.includes(`metric:${row.metric}`));
+        if (row.kind !== "LESSON" && (verdict === "WORSE" || earlier.length) && !said) {
+          const line = worseLine(row, after, new Date(now()).toISOString().slice(0, 10), verdict, earlier);
+          queue += `\n${line}\n`;
+          await deps.reopen?.(line).catch(() => undefined);
+        }
       }
     }
   };

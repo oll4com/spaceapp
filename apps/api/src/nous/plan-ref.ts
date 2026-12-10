@@ -2,6 +2,7 @@
 import type { ClipboardItem } from "@space/contracts";
 import { editDistance } from "./tool-guards.js";
 import { clipText } from "./tool-definitions.js";
+import { closestId } from "./closest-id.js";
 
 /** A unique start of a plan id (6+ characters, as goal ids), else an id up to two characters off (8+), is the one open plan it fits. */
 export async function planByRef(id: string, openPlans: () => Promise<ClipboardItem[]>): Promise<ClipboardItem | null> {
@@ -22,7 +23,14 @@ export function idKindNote(id: string, cards: Array<{ id: string; title: string 
     : task ? `It is the task ${task.id} ("${clipText(task.title, 80)}"): read it with space_tasks, change it with space_task_update. ` : "";
 }
 
-export const noPlanNote = (id: string, kind: string) => `No plan ${id}. ${kind}Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists.`;
+/** A closed plan one slip off is named in the error, not read: planByRef fits only open plans, since writes go through it too. */
+export async function nearPlan(id: string, allPlans: () => Promise<ClipboardItem[]>): Promise<ClipboardItem | null> {
+  const plans = await allPlans().catch(() => [] as ClipboardItem[]);
+  const near = closestId(id, plans.map((plan) => plan.id));
+  return plans.find((plan) => plan.id === near) ?? null;
+}
+
+export const noPlanNote = (id: string, kind: string, near?: ClipboardItem | null) => `No plan ${id}. ${near ? `Did you mean ${near.id} ("${clipText(near.title ?? "", 80)}", ${near.executionStatus})? ` : ""}${kind}Find a plan with space_plans or space_clipboard (q: words of its title) and use the id it lists.`;
 
 /** Step log 3-6/12: {plan, note} was refused "Nothing to update" 5 times; a note without a step goes on the step under way (IN_PROGRESS, else the first open one). */
 export function planNoteStep(steps: Array<{ order: number; status: string }>, notes: string): { step: number; notes: string } | undefined {
