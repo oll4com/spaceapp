@@ -148,7 +148,7 @@ describe("May send in the decision flow", () => {
   });
 
   it("queue.md 1219 (decision 7763df63 26/11): a Mail review approve the send would refuse raises no card; a reject, or an unreadable mailbox, goes on", async () => {
-    const why = "This thread was written to partners@unboxexpert.example, which operator-dev@gmail.example cannot send as; … Add the route: add partners@unboxexpert.example under Gmail's \"Send mail as\".";
+    const why = "This thread was written to partners@unboxexpert.example, which space_mailbox_2@gmail.com cannot send as; … Add the route: add partners@unboxexpert.example under Gmail's \"Send mail as\".";
     const unsendable = vi.fn(async () => why);
     const review = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev25", paneId: "pane:lmItO4Q9x_RZ", decision: "approve" };
     const refs = { files: [], recipients: ["partners@linkwi.se"] };
@@ -169,15 +169,15 @@ describe("May send in the decision flow", () => {
   });
 
   it("Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from an account that cannot send as the thread's address raises no card", async () => {
-    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.example, which operator-dev@gmail.example cannot send as; …");
-    const send = { type: "MAIL_SEND" as const, mail: { account: "operator-dev@gmail.example", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
+    const unsendable = vi.fn(async () => "This thread was written to founders@nousapp.example, which space_mailbox_2@gmail.com cannot send as; …");
+    const send = { type: "MAIL_SEND" as const, mail: { account: "space_mailbox_2@gmail.com", to: ["supportmail@techsupport.microsoft.com"], cc: [], bcc: [], subject: "RE: credits", text: "Hi", threadId: "1a21caad12b16db3" } };
     const held = fixture(true, null, async () => null, undefined, unsendable);
     await expect(held.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow(/cannot send as.*No decision was raised: compose it again/s);
     expect(unsendable).toHaveBeenCalledWith(owner, send);
     expect(held.raise).not.toHaveBeenCalled();
     // Operator nous_msg:1d430271: a From check that fails is not swallowed into a card the send then refuses.
     const failing = fixture(true, null, async () => null, undefined, async () => { throw new Error("accounts unreadable"); });
-    await expect(failing.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow("Could not check that operator-dev@gmail.example can send this mail (accounts unreadable). No decision was raised");
+    await expect(failing.service.ask({ ...ask({}, "Reply to Microsoft?"), refs: { files: [] }, action: send })).rejects.toThrow("Could not check that space_mailbox_2@gmail.com can send this mail (accounts unreadable). No decision was raised");
     expect(failing.raise).not.toHaveBeenCalled();
   });
 
@@ -315,7 +315,7 @@ describe("May send in the decision flow", () => {
       const id = (action as { itemId: string }).itemId;
       if (id === "mailrev:broken00001") throw new Error("database down");
       // 5/12 nous_msg:0b844c99: a checked courtesy review reads as no sender to hold (mail-copilot reviewSenders).
-      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["operator-dev@gmail.example", "owner@spaceapp.example"];
+      return id.startsWith("mailrev:olla") ? ["info@example.invalid"] : id.startsWith("mailrev:courtesy") ? [] : ["space_mailbox_2@gmail.com", "owner@spaceapp.example"];
     });
     const f = fixture(true, null, undefined, undefined, undefined, senders);
     const review = (itemId: string, decision = "approve") => ({ type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId, paneId: null, decision });

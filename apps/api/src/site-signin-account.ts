@@ -202,7 +202,7 @@ const SECRET_ASK = /password|passcode|κωδικ|\bcode\b|2fa|\bmfa\b|\botp\b|ve
 
 /**
  * A sign-in card (an agent's needs-you, a Nous hands card) that names one of the owner's Google accounts, against the tab it opens
- * (operator nous_msg:05e5af9f81ec45caa1f50f1b: a card asked to sign in to operator@gmail.example on a tab running in another account's browser).
+ * (operator nous_msg:05e5af9f81ec45caa1f50f1b: a card asked to sign in to space_mailbox_1@gmail.com on a tab running in another account's browser).
  * Returns why no card forms, or null when it may: the tab runs in that account and it is signed in, no card; another account's tab moves into
  * that account's browser (onto Google's sign-in for it when it is not signed in, and then the card forms); a tab that cannot move is refused.
  */

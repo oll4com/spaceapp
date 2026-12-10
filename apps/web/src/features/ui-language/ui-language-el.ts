@@ -1616,6 +1616,8 @@ export const EL: Record<string, string> = {
   "Hide sidebar": "Απόκρυψη πλαϊνής στήλης",
   "Show sidebar": "Εμφάνιση πλαϊνής στήλης",
   "Filter files...": "Φίλτρο αρχείων...",
+  "Filter files": "Φίλτρο αρχείων",
+  "Folder path": "Διαδρομή φακέλου",
   "Admin mode": "Λειτουργία διαχειριστή",
   "User mode": "Λειτουργία χρήστη",
   "Admin mode: Full filesystem root & editing unlocked. Click to switch to User mode (Read-only).": "Λειτουργία διαχειριστή: πλήρης ρίζα συστήματος αρχείων και επεξεργασία ξεκλείδωτες. Πάτα για να περάσεις σε λειτουργία χρήστη (μόνο ανάγνωση).",

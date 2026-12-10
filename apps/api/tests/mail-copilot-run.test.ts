@@ -499,7 +499,7 @@ describe("mail copilot run loop", () => {
   });
 
   it("raises the review of our own new application on a thread with no mail from the other side; a rejection still refused (BlooMind 5/11)", async () => {
-    // space-mailbox-1 thread 1a1a6dd84e85adcd (draft 1a1a74d6eb750c32 with the CV): only our application to Tamara, refused by mailmem:HkyoywEn0sDc's words.
+    // space_mailbox_1 thread 1a1a6dd84e85adcd (draft 1a1a74d6eb750c32 with the CV): only our application to Tamara, refused by mailmem:HkyoywEn0sDc's words.
     const { app, agent, repository, store, pane } = await fixture([
       { id: "d1", threadId: "t1", from: "Me <me@gmail.com>", subject: "Your application at BlooMind", minutesAgo: 30, labelIds: ["DRAFT"],
         plain: "Hi Tamara, I applied on LinkedIn and, as the posting asks, I send you my CV directly." },
@@ -784,7 +784,7 @@ describe("mail copilot run loop", () => {
   });
 
   it("sends a review with the attachments of the Gmail draft it names, and refuses when they changed after the review (BlooMind 5/11)", async () => {
-    // space-mailbox-1 thread 1a1a6dd84e85adcd: Job Copilot's round-10 draft to Tamara carried the CV; review_request could not, so only the operator could send it.
+    // space_mailbox_1 thread 1a1a6dd84e85adcd: Job Copilot's round-10 draft to Tamara carried the CV; review_request could not, so only the operator could send it.
     const pdf = "%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n";
     const draftMail = { id: "d1", threadId: "t1", from: "Me <me@gmail.com>", subject: "Re: Your application at BlooMind", minutesAgo: 10, labelIds: ["DRAFT"], plain: "Hi Tamara, my CV is attached.",
       files: [{ id: "att-cv", filename: "Alex-CV.pdf", mimeType: "application/pdf", data: pdf }] };

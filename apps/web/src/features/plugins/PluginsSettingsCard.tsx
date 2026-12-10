@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useId } from "react";
 import {
   Search,
   Sparkles,
@@ -29,6 +29,7 @@ import { isRepositoryProviderId, type PluginWithState } from "@space/contracts";
 import "./plugins-settings.css";
 import { SOURCE_CONTROL_CONNECTION_EVENT } from "../source-control/client.js";
 import { RepositoryProvidersSection } from "../source-control/RepositoryProvidersSection.js";
+import { uiText, useUiLanguage } from "../ui-language/ui-language.js";
 
 const CATEGORIES: Array<{ id: string; label: string }> = [
   { id: "all", label: "All" },
@@ -130,6 +131,8 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
   const [activeCategory, setActiveCategory] = useState("all");
   const [, setLoading] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState<PluginWithState | null>(null);
+  const language = useUiLanguage();
+  const modalTitleId = useId();
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [accountLabel, setAccountLabel] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -341,19 +344,25 @@ export function PluginsSettingsCard({ canManage = true }: { canManage?: boolean 
 
       {selectedPlugin && (
         <div className="plugin-modal-overlay" onClick={handleCloseModal}>
-          <div className="plugin-modal-box" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="plugin-modal-box"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={modalTitleId}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="plugin-modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
                 <div className="plugin-icon-wrap" style={{ width: "2rem", height: "2rem" }}>
                   {getPluginIcon(selectedPlugin.icon)}
                 </div>
-                <h3>
+                <h3 id={modalTitleId}>
                   {selectedPlugin.connection.status === "CONNECTED"
                     ? `${selectedPlugin.displayName} Settings`
                     : `Connect ${selectedPlugin.displayName}`}
                 </h3>
               </div>
-              <button className="plugin-modal-close-btn" onClick={handleCloseModal}>
+              <button type="button" className="plugin-modal-close-btn" aria-label={uiText(language, "Close")} onClick={handleCloseModal}>
                 <X size={18} />
               </button>
             </div>

@@ -622,7 +622,7 @@ export function createToolKit(deps: NousToolDeps) {
     + `read this thread again after ${new Date(until).toISOString().slice(0, 16)}Z (in about ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))} min). Nothing is wrong; do not retry before then.` });
   async function mailFailed(owner: string, account: string, message: string): Promise<NousToolOutcome> {
     const { code, cause, next } = nousMailFailure(message);
-    // Daily Nous errors 4/12 14:13Z (operator-dev@gmail.example attachment read, rateLimitExceeded): every read path, not only the thread read, waits out the limit.
+    // Daily Nous errors 4/12 14:13Z (space_mailbox_2@gmail.com attachment read, rateLimitExceeded): every read path, not only the thread read, waits out the limit.
     if (code === "RATE_LIMIT") {
       const after = Date.parse(/Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(message)?.[1] ?? ""), until = after > Date.now() ? after : Date.now() + 60_000;
       mailRetryAt.set(`${owner}|${account.toLowerCase()}`, until);

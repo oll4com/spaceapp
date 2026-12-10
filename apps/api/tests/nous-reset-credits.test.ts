@@ -13,7 +13,7 @@ const adminScript = new URL("../../../scripts/space-admin-action.mjs", import.me
 // The operator's admin actions are not exported: the public tree checks the API side alone.
 const admin = existsSync(adminScript) ? await import(adminScript.href) : null;
 
-// 2/11 15:38 BKK: space-mailbox-1's week used up (2% left), back Wed 4/11 13:43 BKK, 2 credits.
+// 2/11 15:38 BKK: space_mailbox_1's week used up (2% left), back Wed 4/11 13:43 BKK, 2 credits.
 const now = Date.parse("2026-11-02T09:00:00Z");
 const weekReset = "2026-11-04T06:43:12.345Z";
 const account = (id: string, weekUsed: number, extra: Partial<GatewayAccount> = {}): GatewayAccount => ({
@@ -22,7 +22,7 @@ const account = (id: string, weekUsed: number, extra: Partial<GatewayAccount> = 
   primaryWindow: { usedPercent: 0, resetAt: "2026-11-02T13:00:00.000Z", windowMinutes: 300 },
   secondaryWindow: { usedPercent: weekUsed, resetAt: weekReset, windowMinutes: 10080 }, ...extra
 });
-const used = account(`gw_account:${"a".repeat(32)}`, 98, { label: "operator@gmail.example", email: "operator@gmail.example" });
+const used = account(`gw_account:${"a".repeat(32)}`, 98, { label: "space_mailbox_1@gmail.com", email: "space_mailbox_1@gmail.com" });
 const fresh = account(`gw_account:${"b".repeat(32)}`, 40);
 const time = (iso: string) => iso;
 
@@ -51,7 +51,7 @@ describe("Codex reset credits", () => {
     const listed = await nous.list("user:operator");
     expect(listed.result).toContain("+4 resets (≈ +200% of a week) over 2 Codex and Claude accounts");
     expect(listed.result).toContain("only the operator spends one, with the Resources button; you never spend one or ask anyone to");
-    expect(listed.result).toMatch(/operator@gmail.example .*2 credits; week 2% left.*worth spending now \(the operator's call\)/);
+    expect(listed.result).toMatch(/space_mailbox_1@gmail.com .*2 credits; week 2% left.*worth spending now \(the operator's call\)/);
     expect(listed.result).not.toMatch(/space_codex_reset_redeem|spends them by itself/);
   });
 

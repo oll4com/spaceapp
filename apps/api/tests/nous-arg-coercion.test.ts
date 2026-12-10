@@ -33,6 +33,12 @@ describe("coercedScalarArgs on the Nous tool schemas", () => {
     expect(real("space_plan_update", { plan, waitsOn: '{"kind": "PROMOTE", "what": "the dev ticket"}' })).toMatchObject({ success: true, data: { waitsOn: { kind: "PROMOTE" } } });
     expect(real("space_lessons", { merge: '{"into": "lessons-a", "from": ["lessons-b"]}' })).toMatchObject({ success: true, data: { merge: { into: "lessons-a" } } });
   });
+  it("drops a blank text the schema refuses (10/12: space_ask_operator refs.planId \"\")", () => {
+    const ask = { category: "EXTERNAL", title: "t", body: "b", recommendation: "r", prediction: "yes (90%)", checked: ["Space Memory: nothing on it"] };
+    expect(schemas.space_ask_operator.safeParse({ ...ask, refs: { planId: "" } }).success).toBe(false);
+    expect(real("space_ask_operator", { ...ask, refs: { planId: "" } })).toMatchObject({ success: true, data: { title: "t" } });
+    expect(real("space_ask_operator", { ...ask, title: "" })).toMatchObject({ success: false });
+  });
   it("still refuses text that is not JSON of an object or array", () => {
     expect(real("space_lessons", { merge: "lessons-a lessons-b" }).success).toBe(false);
     expect(real("space_lessons", { merge: "{not json" }).success).toBe(false);

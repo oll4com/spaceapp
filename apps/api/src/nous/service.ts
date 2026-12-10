@@ -2598,7 +2598,7 @@ export function createNousService(deps: NousServiceDeps) {
       if (same) return served(same);
       // Queue.md 1219 (decisions e9aea0da 23/11, 7763df63 26/11 approved and then failed): a Mail review approve or edit the send would refuse
       // raises no card; the pane that asked is told the route to add.
-      // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from space-mailbox-2 on a thread written to founders@nousapp.example is checked the same.
+      // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from space_mailbox_2 on a thread written to founders@nousapp.example is checked the same.
       const mailSend = input.action?.type === "MAIL_SEND" || (input.action?.type === "COPILOT" && input.action.copilot === "MAIL" && input.action.item === "REVIEW" && input.action.decision !== "reject") ? input.action : null;
       // An unreadable mailbox leaves a review to the send's own check. Operator nous_msg:1d430271: a MAIL_SEND whose From check fails raises nothing
       // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from owner@spaceapp.example, no Gmail account, be raised and then fail).

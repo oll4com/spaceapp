@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-// Findings 9/12 (272 of 970 refusals): a number or boolean written as text is that value; any other mismatch is still refused.
+// Findings 9/12 (272 of 970 refusals): a number or boolean written as text is that value, a blank text is no value; any other mismatch is still refused.
 type Issue = z.core.$ZodIssue;
 
 const scalarFromText = (value: unknown, expected: string): unknown => {
@@ -39,6 +39,11 @@ const fixes = (raw: unknown, issues: readonly Issue[], base: PropertyKey[] = [])
   if (issue.code === "invalid_type") {
     const value = scalarFromText(valueAt(raw, path), issue.expected);
     return value === undefined ? [] : [[path, value] as [PropertyKey[], unknown]];
+  }
+  // 10/12 (space_ask_operator refs.planId ""): a blank text where the schema needs one character is no value; a required field is then named as missing.
+  if (issue.code === "too_small" && issue.origin === "string") {
+    const value = valueAt(raw, path);
+    return typeof value === "string" && !value.trim() ? [[path, undefined] as [PropertyKey[], unknown]] : [];
   }
   // A union (e.g. number | null) names its type errors per branch: the first branch that takes the text as a scalar wins.
   if (issue.code === "invalid_union") return issue.errors.map((branch) => fixes(raw, branch, path)).find((found) => found.length) ?? [];

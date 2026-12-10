@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type DragEvent } from "react";
+import { useState, useMemo, useEffect, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import {
   Folder,
@@ -112,6 +112,11 @@ export function FileListView({
 }: FileListViewProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const handleNavigateUpKey = (event: ReactKeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onNavigateUp();
+  };
   const [isDragOver, setIsDragOver] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [sortField, setSortField] = useState<"name" | "size" | "permissions" | "mtime" | "birthtime">("name");
@@ -310,11 +315,11 @@ export function FileListView({
               {canGoUp && (
                 <tr
                   className="fm-row"
+                  role="button"
                   tabIndex={0}
+                  aria-label={t(".. (Parent Directory)")}
                   onDoubleClick={onNavigateUp}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") onNavigateUp();
-                  }}
+                  onKeyDown={handleNavigateUpKey}
                 >
                   <td colSpan={6} style={{ color: "var(--modern-accent, #61d2c3)" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }} onClick={onNavigateUp}>
@@ -463,7 +468,14 @@ export function FileListView({
       ) : (
         <div ref={gridRef} className="fm-grid">
           {canGoUp && (
-            <div className="fm-grid-card" onClick={onNavigateUp}>
+            <div
+              className="fm-grid-card"
+              role="button"
+              tabIndex={0}
+              aria-label={t(".. (Parent Directory)")}
+              onClick={onNavigateUp}
+              onKeyDown={handleNavigateUpKey}
+            >
               <CornerLeftUp size={32} color="var(--modern-accent)" />
               <div className="fm-grid-name">..</div>
               <div className="fm-grid-meta">{t("Parent")}</div>

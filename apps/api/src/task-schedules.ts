@@ -250,14 +250,17 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       // With no pane to take it, the run waits for its provider's reset (never FAILED before it); with no reset known it fails as before.
       const resetAt = limited ? resetsAt : pools.find((entry) => entry.key === pool)?.atReset?.resetAt ?? null;
       const noPane = async (reason: string) => {
-        if (!resetAt || Date.parse(resetAt) <= now()) return waitOrSkip(reason, "FAILED");
-        if (!rerouted.has(occurrence)) {
+        const reset = resetAt && Date.parse(resetAt) > now() ? resetAt : null;
+        const state = reset ? "WAITING" as const : await waitOrSkip(reason, "FAILED");
+        // Goal 53bf54b0 (10/12): 60 no-room runs in 3 days waited silently until FAILED; Nous hears the wait at its start, with or without a known reset.
+        if (state === "WAITING" && !rerouted.has(occurrence)) {
           if (rerouted.size > 1_000) rerouted.clear();
           rerouted.set(occurrence, null);
+          const failAt = new Date(Math.max(windowEnd, firstTried.get(occurrence)! + TASK_RETRY_MS)).toISOString();
           await deps.notice?.(task.ownerUserId, `task-no-room:${task.id}`, `Scheduled task "${task.title}" (${task.id}) due ${dueAt} waits: ${reason}. `
-            + `It runs once a pane in its room has room, or at its provider's reset ${resetAt}.`).catch(() => undefined);
+            + `It runs once a pane in its room has room, ${reset ? `or at its provider's reset ${reset}` : `else it fails at ${failAt} (no reset time known)`}.`).catch(() => undefined);
         }
-        return "WAITING" as const;
+        return state;
       };
       let to = rerouted.get(occurrence) ?? null;
       if (to && !fits(to) && to.terminalRuntimeId !== target?.runtimeId) to = null;

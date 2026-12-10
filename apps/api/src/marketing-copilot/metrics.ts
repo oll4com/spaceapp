@@ -25,8 +25,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
  * Stars that are not marketing (plan clipboard:UoygRDurSshE step 1.5): the project's own accounts and the test accounts that starred
  * on 16/10 07:22-07:31 UTC. The operator edits the list with SPACE_MARKETING_STAR_EXCLUDE (comma-separated GitHub logins), which replaces it.
  */
-export const MARKETING_STAR_EXCLUDE_DEFAULT = ["oll4com", "space-mailbox-2-hub", "space-mailbox-5-dot", "space-mailbox-4-dotcom", "space-mailbox-6-dot", "space-mailbox-3-oss",
-  "christofboris2-ui", "space-mailbox-7", "space-mailbox-8-oss"];
+export const MARKETING_STAR_EXCLUDE_DEFAULT = ["oll4com", "space_mailbox_2-hub", "space_mailbox_5-dot", "space_mailbox_4-dotcom", "space_mailbox_6-dot", "space_mailbox_3-oss",
+  "christofboris2-ui", "space_mailbox_7", "space_mailbox_8-oss"];
 export const marketingStarExclude = (env = process.env.SPACE_MARKETING_STAR_EXCLUDE) =>
   env?.trim() ? env.split(",").map((login) => login.trim()).filter(Boolean) : MARKETING_STAR_EXCLUDE_DEFAULT;
 

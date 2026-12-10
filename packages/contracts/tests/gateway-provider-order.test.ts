@@ -39,7 +39,7 @@ describe("Space Gateway provider order", () => {
     expect(gatewayFreeKeyProviderOf("Jina AI API key (free 10M tokens)")).toBe("JINA");
     // 7/11: a path in a label is not the provider (a Cloudflare admin key "(public-host ~/.gemini)" was offered as a Gemini key).
     expect(gatewayFreeKeyProviderOf("cloudflare GLOBAL API key, example.invalid account full admin (public-host ~/.gemini)")).toBeNull();
-    expect(gatewayFreeKeyProviderOf("Gemini API key space-mailbox-2 AI Studio proj space-gateway free tier")).toBe("GOOGLE_AI");
+    expect(gatewayFreeKeyProviderOf("Gemini API key space_mailbox_2 AI Studio proj space-gateway free tier")).toBe("GOOGLE_AI");
     expect(gatewayFreeKeyProviderOf("AMD Token Lab key")).toBe("AMD_TOKEN_LAB");
     expect(gatewayFreeKeyProviderOf("Groq free tier")).toBe("GROQ");
     expect(gatewayFreeKeyProviderOf("Mixedbread API key ($5)")).toBe("MIXEDBREAD");
@@ -49,7 +49,7 @@ describe("Space Gateway provider order", () => {
     expect(gatewayFreeKeyProviderOf("Gemini free tier key")).toBe("GOOGLE_AI");
     expect(gatewayFreeKeyProviderOf("Z.AI API key (free GLM Flash)")).toBe("ZAI");
     expect(gatewayFreeKeyProviderOf("SiliconFlow key")).toBe("SILICONFLOW");
-    expect(gatewayFreeKeyProviderOf("Mistral API key operator@gmail.example space-gateway (free tier)")).toBe("MISTRAL");
+    expect(gatewayFreeKeyProviderOf("Mistral API key space_mailbox_1@gmail.com space-gateway (free tier)")).toBe("MISTRAL");
     // 7/11: the cloud-credit Claude pools join too; their pools send nothing until the credit is recorded.
     expect(gatewayFreeKeyProviderOf("AWS Bedrock API key (Activate credits)")).toBe("BEDROCK");
     expect(gatewayFreeKeyProviderOf("Vertex AI service account key space-oll4")).toBe("VERTEX");

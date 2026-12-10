@@ -182,14 +182,14 @@ describe("Nous's cards to the operator", () => {
     expect(f.repository.telegram).toHaveLength(1);
 
     await f.notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Upwork needs you",
-      items: [{ text: "Pass the Cloudflare check" }, { text: "Finish the Upwork sign-in", ref: "notification:abc123", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (operator@gmail.example)"] }] });
+      items: [{ text: "Pass the Cloudflare check" }, { text: "Finish the Upwork sign-in", ref: "notification:abc123", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (space_mailbox_1@gmail.com)"] }] });
     const cards = await f.service.list(owner, { status: "ALL", limit: 50 });
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({ id: card!.id, status: "OPEN", body: "• Pass the Cloudflare check\n• A test item the operator has met before\n  Finish the Upwork sign-in\n  1. Open https://www.upwork.com/ab/account-security/login in Andy's browser"
-      + "\n  2. Enter the 6-digit code from Google Authenticator (operator@gmail.example)" });
+      + "\n  2. Enter the 6-digit code from Google Authenticator (space_mailbox_1@gmail.com)" });
     expect(f.repository.telegram).toHaveLength(2);
 
-    await f.notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Sign in to LinkedIn", items: [{ text: "Sign in", steps: ["Open https://www.linkedin.com/login in Bob's browser", "Sign in with Google (operator@gmail.example)"] }] });
+    await f.notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Sign in to LinkedIn", items: [{ text: "Sign in", steps: ["Open https://www.linkedin.com/login in Bob's browser", "Sign in with Google (space_mailbox_1@gmail.com)"] }] });
     await f.notices.notify(owner, room, null, { room: "Freelance", title: "Send the invoice PDF", items: [{ text: "Download it from the bank" }] });
     expect((await f.service.list(owner, { status: "OPEN", limit: 50 })).map((item) => item.dedupeKey).sort())
       .toEqual(["nous:general", "nous:pane:pane:andy0001", "nous:pane:pane:bob00001"]);
@@ -200,10 +200,10 @@ describe("Nous's cards to the operator", () => {
   it("links the card to the item Go to pane opens: an item's target, else the target of the card an item answers (operator 1/11 11:58 BKK)", async () => {
     const f = fixture();
     const mail = await f.service.raise({ ownerUserId: owner, roomId: room.id, paneId: andy.id, source: "MAIL_COPILOT", kind: "NEEDS_USER", severity: "ATTENTION", title: "Mail Copilot needs you",
-      body: "Complete the Zinc check", link: { roomId: room.id, paneId: andy.id, target: "thread:operator@gmail.example:1a1925b124bb7cb8" }, dedupeKey: "mail:zinc", payload: {}, telegram: null });
+      body: "Complete the Zinc check", link: { roomId: room.id, paneId: andy.id, target: "thread:space_mailbox_1@gmail.com:1a1925b124bb7cb8" }, dedupeKey: "mail:zinc", payload: {}, telegram: null });
     await f.notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Mercor mail", items: [{ text: "Complete the Zinc check(s) link", ref: mail.id }] });
     const card = () => f.service.list(owner, { status: "ALL", source: "NOUS", limit: 5 }).then((items) => items[0]!);
-    expect((await card()).link).toEqual({ roomId: room.id, paneId: andy.id, target: "thread:operator@gmail.example:1a1925b124bb7cb8" });
+    expect((await card()).link).toEqual({ roomId: room.id, paneId: andy.id, target: "thread:space_mailbox_1@gmail.com:1a1925b124bb7cb8" });
     // An item's own target wins, and a target alone is a new card (the old link would open the wrong page).
     expect((await f.notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Mercor mail",
       items: [{ text: "Complete the Zinc check(s) link", ref: mail.id, target: "url:https://app.zinc.work/checks" }] })).display).toContain("Updated");
@@ -253,7 +253,7 @@ describe("Nous's cards to the operator", () => {
     expect(card.body).toContain('(Recommended "Skip" by your rule [space_memory:rule0001] "Job applications: optional videos".)');
     // No rule answers this one: the item stays as Nous wrote it.
     await notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Bob asks", checked,
-      items: [{ text: "Two sign-in methods.", question: "Which sign-in should Bob use?", options: ["Google", "Email"], recommended: "Google", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (operator@gmail.example)"] }] });
+      items: [{ text: "Two sign-in methods.", question: "Which sign-in should Bob use?", options: ["Google", "Email"], recommended: "Google", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (space_mailbox_1@gmail.com)"] }] });
     const other = (await service.list(owner, { status: "OPEN", limit: 5 })).find((item) => item.paneId === bob.id)!;
     expect(other.payload.ask).toMatchObject({ recommended: "Google" });
     expect(other.body).not.toContain("by your rule");
@@ -400,7 +400,7 @@ describe("Nous's cards to the operator", () => {
   it("R27-2: a hands item without options asks Go now (recommended) and on a browser pane opens its page; R27-3: a code item asks for the code", async () => {
     // Mercor card 11:52 (1/11) went unscored; the operator answered «open the page and go to the point» 2/2.
     const { service, notices } = fixture();
-    const steps = ["Open https://work.mercor.com/login as operator@gmail.example", "Pass the sign-in check"];
+    const steps = ["Open https://work.mercor.com/login as space_mailbox_1@gmail.com", "Pass the sign-in check"];
     const card = (on: Pane | null, items: Array<Record<string, unknown>>) => notices.notify(owner, room, on, { room: "Freelance", pane: "Andy", title: "Needs you",
       items: items as Parameters<typeof notices.notify>[3]["items"] });
     expect(await card(andy, [{ text: "Sign in to Mercor", steps }])).toMatchObject({ ok: true });
@@ -470,13 +470,13 @@ describe("Nous's cards to the operator", () => {
     const older = { text: "Pick the Upwork profile", question: "Which profile should Finn use?", about: ABOUT, options: ["Agency", "Freelancer"], recommended: "Freelancer",
       target: "url:https://www.upwork.com/freelancers/settings" };
     const login = { text: "LOGIN: Google sign-in for the job site", question: "Sign in to google.com", target: "tab:page-google",
-      steps: ["Open https://accounts.google.com in Finn's browser", "Sign in as operator@gmail.example"] };
+      steps: ["Open https://accounts.google.com in Finn's browser", "Sign in as space_mailbox_1@gmail.com"] };
     expect(await notices.notify(owner, room, finn, { room: "Freelance", pane: "Bob", title: "Finn needs you", items: [older] })).toMatchObject({ ok: true });
     expect(await notices.notify(owner, room, finn, { room: "Freelance", pane: "Bob", title: "Finn needs you", items: [older, login] })).toMatchObject({ ok: true, display: expect.stringContaining("Updated") });
     const [card] = await service.list(owner, { status: "WAITING", limit: 5 });
     expect(card!.link.target).toBe("tab:page-google");
     expect(card!.payload.ask).toEqual({ question: "Sign in to google.com", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } });
-    expect(card!.body).toBe(`• ${ABOUT}\n  Pick the Upwork profile\n• A test item the operator has met before\n  LOGIN: Google sign-in for the job site\n  1. Open https://accounts.google.com in Finn's browser\n  2. Sign in as operator@gmail.example`);
+    expect(card!.body).toBe(`• ${ABOUT}\n  Pick the Upwork profile\n• A test item the operator has met before\n  LOGIN: Google sign-in for the job site\n  1. Open https://accounts.google.com in Finn's browser\n  2. Sign in as space_mailbox_1@gmail.com`);
   });
 
   it("brief 20261103 (goal 7365014c): every item without options stores Go now (recommended), so its answer is scored; a card raised before is not alerted again", async () => {
@@ -524,12 +524,12 @@ describe("Nous's cards to the operator", () => {
   it("R21-3 (REVIEW 1/11: hands cards predicted 30 of 57): an agent does hands work where Space holds the login, and a hands card recommends Done only on the operator's base rate", async () => {
     // 31/10: the NVIDIA sign-in card came back "Need links/steps", Lendable's «Βάλε agent να το κανει».
     const siteSignins = new InMemorySiteSigninsRepository();
-    await siteSignins.record(owner, { site: "nvidia.com", method: "GOOGLE", googleAccountEmail: "operator@gmail.example", outcome: "SUCCESS" }, "test");
+    await siteSignins.record(owner, { site: "nvidia.com", method: "GOOGLE", googleAccountEmail: "space_mailbox_1@gmail.com", outcome: "SUCCESS" }, "test");
     const notify = async () => ({ ok: true, display: "Sent the card", result: "ok" });
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], siteSignins, vault: { agent: { call: async () => ({ status: "LISTED", items: [] }) } },
       paneNotices: { notify } } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "nous_turn:r213", callId: "toolu_r213", traceId: "trace:r213" };
-    const steps = ["Open https://learn.nvidia.com/login in Andy's browser", "Sign in with Google as operator@gmail.example"];
+    const steps = ["Open https://learn.nvidia.com/login in Andy's browser", "Sign in with Google as space_mailbox_1@gmail.com"];
     const card = (checked: string[], triedStored?: string) => tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Andy needs you",
       items: [{ text: "Sign in to NVIDIA DLI", steps, ...(triedStored ? { triedStored } : {}) }], checked }, ctx);
     // Since R66 (5/11) a sign-in item meets the stored sign-in first, whatever `checked` says; R21-3's hold covers the other hands work (R60 below).
@@ -537,12 +537,12 @@ describe("Nous's cards to the operator", () => {
       result: expect.stringContaining("site sign-in record nvidia.com (GOOGLE, 1 successful). Have a pane sign in with it") });
     expect(await card(["Andy tried the stored Google sign-in: Google asks for the code on his phone"])).toMatchObject({ refused: true, display: "Space holds a sign-in for this site" });
     // The stored method failed, with its reason (triedStored): the card goes.
-    expect((await card(["Andy's report: the course page asks to log in"], "Google sign-in as operator@gmail.example: Google asks for the code on his phone")).ok).toBe(true);
+    expect((await card(["Andy's report: the course page asks to log in"], "Google sign-in as space_mailbox_1@gmail.com: Google asks for the code on his phone")).ok).toBe(true);
     // Done is no recommendation for a hands card, not even after 5 "Done" answers (operator 16/11 21:55 BKK: only they say it is done).
     const rows: Array<{ source: string; title: string; answer: string; at: string }> = [];
     const notices = createNousPaneNotices({ notifications: fixture().service, ledger: async () => rows });
     const ask = () => notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Andy needs you", checked: ["Andy's space_look: the billing page shows no linked account"],
-      items: [{ text: "Set up Google billing", steps: ["Open https://console.cloud.google.com/billing as operator@gmail.example", "Link the Space project"], question: "Billing linked?", options: ["Done", "Not yet"], recommended: "Done" }] });
+      items: [{ text: "Set up Google billing", steps: ["Open https://console.cloud.google.com/billing as space_mailbox_1@gmail.com", "Link the Space project"], question: "Billing linked?", options: ["Done", "Not yet"], recommended: "Done" }] });
     expect(await ask()).toMatchObject({ ok: false, refused: true, display: '"Done" is no recommendation for a hands card', result: expect.stringContaining("Need links/steps") });
     // A Greek status too (\b saw no word edge after «Έγινε» before 14/11).
     expect(await notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Andy needs you", checked: ["Andy's space_look: the billing page shows no linked account"],
@@ -605,7 +605,7 @@ describe("Nous's cards to the operator", () => {
 
   it("2/11 (Twitch 2FA, PayPal SMS cards whose codes also come by mail): a code card for a site whose mail reaches a connected mailbox is an agent's", async () => {
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
-    const mailContext = vi.fn(async (_owner: string, _refs: unknown, sites: string[]) => sites.includes("twitch.tv") ? ['Mail from twitch.tv in 30 days: operator-dev@gmail.example: 3 threads'] : []);
+    const mailContext = vi.fn(async (_owner: string, _refs: unknown, sites: string[]) => sites.includes("twitch.tv") ? ['Mail from twitch.tv in 30 days: space_mailbox_2@gmail.com: 3 threads'] : []);
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], vault: { agent: { call: async () => ({ status: "LISTED", items: [] }) } },
       paneNotices: { notify }, mailContext } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "nous_turn:mailcode", callId: "toolu_mailcode", traceId: "trace:mailcode" };
@@ -614,14 +614,14 @@ describe("Nous's cards to the operator", () => {
       result: expect.stringContaining("read the code with space_mail_search / space_mail_read") });
     expect(notify).not.toHaveBeenCalled();
     // Nous read the mailbox and the code is not there, or the site never mails: the card goes up.
-    expect((await card("Twitch asks for the 2FA code to sign in at https://www.twitch.tv/login", ["operator-dev@gmail.example inbox: no Twitch code mail in 10 minutes, Twitch sends it by SMS only"])).ok).toBe(true);
+    expect((await card("Twitch asks for the 2FA code to sign in at https://www.twitch.tv/login", ["space_mailbox_2@gmail.com inbox: no Twitch code mail in 10 minutes, Twitch sends it by SMS only"])).ok).toBe(true);
     expect((await card("Bank asks for the SMS code at https://ebanking.example-bank.gr", ["Andy's report: the bank asks for the code"])).ok).toBe(true);
     expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it("14/11 21:25 BKK (oll4.com/admin TOTP setup QR into the Vault UI, held 3 times): a setup item is no code, and ruleDiffers leaves the mail-code rule", async () => {
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
-    const mailContext = vi.fn(async () => ['Mail from oll4.com in 30 days: operator-dev@gmail.example: 13+ threads']);
+    const mailContext = vi.fn(async () => ['Mail from oll4.com in 30 days: space_mailbox_2@gmail.com: 13+ threads']);
     const tools = createNousTools({ rooms: async () => [room], listPanes: async () => [andy], vault: { agent: { call: async () => ({ status: "LISTED", items: [] }) } },
       paneNotices: { notify }, mailContext } as unknown as NousToolDeps);
     const ctx = { owner, turnId: "nous_turn:totpsetup", callId: "toolu_totpsetup", traceId: "trace:totpsetup" };
@@ -708,7 +708,7 @@ describe("Nous's cards to the operator", () => {
     let quiet = false;
     const notices = createNousPaneNotices({ notifications: service, quiet: async () => quiet });
     const ask = () => notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Andy needs you", checked: ["Andy's report: the sign-in waits"],
-      items: [{ text: "Upwork sign-in.", question: "Hand over the Upwork sign-in now or tomorrow?", options: ["Now, one by one", "Tomorrow morning"], recommended: "Now, one by one", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (operator@gmail.example)"] }] });
+      items: [{ text: "Upwork sign-in.", question: "Hand over the Upwork sign-in now or tomorrow?", options: ["Now, one by one", "Tomorrow morning"], recommended: "Now, one by one", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (space_mailbox_1@gmail.com)"] }] });
     expect(await ask()).toMatchObject({ ok: false, refused: true, display: "Asked when, by day", result: expect.stringContaining("Nothing raised. Do not call it again with this question") });
     expect(await service.list(owner, { status: "OPEN", limit: 5 })).toEqual([]);
     quiet = true;

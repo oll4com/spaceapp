@@ -52,6 +52,7 @@ export function CreateModal({ type, currentPath, onClose, onSubmit }: CreateModa
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label={t("Name")}
             placeholder={type === "directory" ? t("e.g. components") : t("e.g. index.ts")}
           />
         </div>
@@ -114,6 +115,7 @@ export function RenameModal({ entry, onClose, onSubmit }: RenameModalProps) {
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label={t("Name")}
           />
         </div>
 

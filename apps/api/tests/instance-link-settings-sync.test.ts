@@ -70,14 +70,14 @@ describe("settings and memory over a Space Link, the receiving side", () => {
     await signins.record(owner, { site: "github.com", outcome: "SUCCESS", method: "GITHUB", browserProfileId: "google_account:b-2" }, "pane:b");
     const push = (rows: unknown[]) => app.inject({ method: "POST", url: "/api/instance-link/sync", payload: { commit: "c0ffee", signins: rows } });
     const answer = await push([
-      { site: "upwork.com", accountLabel: "main", method: "GOOGLE", googleAccountEmail: "operator@gmail.example", browserProfileId: "google_account:a-9", vaultHandle: null },
+      { site: "upwork.com", accountLabel: "main", method: "GOOGLE", googleAccountEmail: "space_mailbox_1@gmail.com", browserProfileId: "google_account:a-9", vaultHandle: null },
       { site: "github.com", accountLabel: "main", method: "GITHUB", notes: "Use the passkey." },
       { site: "contra.com", accountLabel: "main", method: "VAULT_LOGIN", vaultHandle: "vault_item:abc123" },
       { site: "user:pass@bad", accountLabel: "main" }
     ]);
     expect(answer.json()).toMatchObject({ changed: 3, refused: 1 });
     const upwork = await signins.get(owner, "upwork.com");
-    expect(upwork).toMatchObject({ googleAccountEmail: "operator@gmail.example", browserProfileId: null, successCount: 1 });
+    expect(upwork).toMatchObject({ googleAccountEmail: "space_mailbox_1@gmail.com", browserProfileId: null, successCount: 1 });
     expect(await signins.get(owner, "github.com")).toMatchObject({ notes: "Use the passkey.", browserProfileId: "google_account:b-2" });
     const contra = await signins.get(owner, "contra.com");
     expect(contra).toMatchObject({ method: "VAULT_LOGIN", vaultHandle: "vault_item:abc123" });
@@ -115,7 +115,7 @@ describe("settings and memory over a Space Link, the receiving side", () => {
     await writeFile(join(directory, "space_memory_2026-11.md"), `# Space Memory 2026-11\n${block("mem-a-1", "From A")}`);
     let settings = userSettingsSchema.parse({ uiTheme: "classic" });
     const signins = new InMemorySiteSigninsRepository();
-    await signins.record(owner, { site: "upwork.com", outcome: "SUCCESS", method: "GOOGLE", googleAccountEmail: "operator@gmail.example", browserProfileId: "google_account:a-1" }, "pane:a");
+    await signins.record(owner, { site: "upwork.com", outcome: "SUCCESS", method: "GOOGLE", googleAccountEmail: "space_mailbox_1@gmail.com", browserProfileId: "google_account:a-1" }, "pane:a");
     let failMemory = false;
     const call = vi.fn(async (_link: unknown, method: "GET" | "POST", path: string, body?: unknown) => {
       if (failMemory && path.includes("month=")) return { status: 500, body: null };
@@ -130,7 +130,7 @@ describe("settings and memory over a Space Link, the receiving side", () => {
     expect(state).toMatchObject({ error: null, waiting: false, settings: { same: true }, memory: { same: true }, signins: { same: true } });
     expect(b.settings().uiTheme).toBe("classic");
     expect(await readFile(join(b.directory, "space_memory_2026-11.md"), "utf8")).toContain("From A body.");
-    expect(await b.signins.get(owner, "upwork.com")).toMatchObject({ googleAccountEmail: "operator@gmail.example" });
+    expect(await b.signins.get(owner, "upwork.com")).toMatchObject({ googleAccountEmail: "space_mailbox_1@gmail.com" });
     expect((await b.signins.get(owner, "upwork.com"))?.browserProfileId ?? null).toBeNull();
     expect(a.state(link)).toEqual(state);
     await writeFile(join(directory, "space_memory_2026-11.md"), `# Space Memory 2026-11\n${block("mem-a-1", "From A")}${block("mem-a-2", "Later")}`);

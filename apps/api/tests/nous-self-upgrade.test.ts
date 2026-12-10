@@ -1022,8 +1022,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // 3/11: 4 operator corrections, among them a Hetzner reply briefed as u/mesienikola and an Azure sign-in as another account.
     const f = tools({
       siteSignins: { list: async () => [{ site: "azure.com", username: "ops@example.invalid", googleAccountEmail: null }, { site: "a.team", username: "work@example.invalid", googleAccountEmail: null },
-        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "operator@gmail.example" },
-        { site: "z.ai", username: "operator-dev@gmail.example", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
+        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "space_mailbox_1@gmail.com" },
+        { site: "z.ai", username: "space_mailbox_2@gmail.com", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
       mail: { accounts: async () => ["info@example.invalid"] } as never,
       operatorRules: async () => [{ id: "space_memory:r1", title: "Hetzner replies on Reddit", body: "Every r/hetzner reply goes from u/Consistent_Piano4250." },
         { id: "space_memory:r2", title: "Unrelated", body: "Mail goes from info@example.invalid." }]
@@ -1052,7 +1052,7 @@ describe("U4: the top tool failures of 19/10", () => {
     // 7/12 (8 of 88 holds 5-7/12): a counterpart's address at a domain none of ours use is who to write to, not our account.
     expect((await send("Reply on Z.ai's thread to pat@z.example with the startup details.")).ok).toBe(true);
     expect(await send("Sign in to Z.ai as operator@example.invalid and write to pat@z.example.")).toMatchObject({ ok: false,
-      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use operator-dev@gmail.example\. Nothing sent/) });
+      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use space_mailbox_2@gmail\.com\. Nothing sent/) });
     // R62: a space_execute pane prompt is checked the same way, before it can wait for a calm server.
     const prompt = (text: string) => f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:bob00001"], state: "OPEN" }, text }] }, ctx);
     const calls = f.roomTool.mock.calls.length;
@@ -1394,6 +1394,19 @@ describe("U4: the top tool failures of 19/10", () => {
       expect(f.roomTool).not.toHaveBeenCalled();
     });
 
+    it("Daily Nous errors 10/12 (×5): a bare id one provider's catalogue id ends with is that id, and the API-key guard judges it", async () => {
+      const observed = { state: "IDLE", sessionId: "session:1", modelId: "space-gateway-azure/gpt-6-astra",
+        models: ["space-gateway-claude/claude-sonnet-5-5", "space-gateway-bedrock/claude-sonnet-4-6", "space-gateway-azure/gpt-6-astra"].map((id) => ({ id, supportedReasoningEfforts: [] })) };
+      const f = tools({ inspectPane: async () => observed as never, listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), terminalRuntimeId: "cli:opencode" }] });
+      expect((await f.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-sonnet-5-5" }, ctx)).ok).toBe(true);
+      expect(f.roomTool).toHaveBeenLastCalledWith("set_pane_model", expect.objectContaining({ pane: "pane:andy0001", modelId: "space-gateway-claude/claude-sonnet-5-5" }), expect.anything());
+      const roomy = tools({ inspectPane: async () => observed as never, listPanes: async () => [{ ...pane("pane:andy0001", "Andy"), terminalRuntimeId: "cli:opencode" }],
+        providerRooms: async () => [{ key: "claude", name: "Claude Max", provider: "claude", accounts: 5, nowLeft: 80, bestAccount: "Max 3", atReset: null, pace: null, points: null }] as never });
+      expect(await roomy.tools.execute("space_set_pane_model", { room: "Main", pane: "Andy", modelId: "claude-sonnet-5-5" }, ctx))
+        .toMatchObject({ ok: false, result: expect.stringContaining("space-gateway-claude/claude-sonnet-5-5 bills the paid Claude API key") });
+      expect(roomy.roomTool).not.toHaveBeenCalled();
+    });
+
     it("R65-1: checks the known CLI catalogue before control and holds an unreadable or absent session without trying its menu", async () => {
       const hold = vi.fn(async () => {});
       const observed = { state: "UNKNOWN", sessionId: null as string | null, models: [{ id: "gpt-6-astra", supportedReasoningEfforts: [] }] };
@@ -1403,9 +1416,10 @@ describe("U4: the top tool failures of 19/10", () => {
       expect(await f.tools.execute("space_set_pane_model", change, ctx)).toMatchObject({ ok: false, refused: true,
         result: "This CLI cannot list claude-opus-5-5; open a Claude Code pane. Nothing changed or queued." });
       // Daily Nous errors 14/11 (14/11 06:04 "space-gateway-claude:claude-opus-5-5"): the catalogue's ids sharing the asked id's words.
-      observed.models = [{ id: "space-gateway-claude/claude-opus-5-5", supportedReasoningEfforts: [] }, { id: "gpt-6-astra", supportedReasoningEfforts: [] }];
+      // 10/12: one provider's id is the model itself (next case); two are a choice, still refused with both named.
+      observed.models = [{ id: "space-gateway-claude/claude-opus-5-5", supportedReasoningEfforts: [] }, { id: "space-gateway-bedrock/claude-opus-5-5", supportedReasoningEfforts: [] }, { id: "gpt-6-astra", supportedReasoningEfforts: [] }];
       expect(await f.tools.execute("space_set_pane_model", change, ctx)).toMatchObject({ ok: false, refused: true,
-        result: expect.stringContaining("Its catalogue's ids sharing those words: space-gateway-claude/claude-opus-5-5.") });
+        result: expect.stringMatching(/Its catalogue's ids sharing those words: space-gateway-(claude|bedrock)\/claude-opus-5-5, space-gateway-(claude|bedrock)\/claude-opus-5-5\./) });
       expect(hold).not.toHaveBeenCalled();
       expect(f.roomTool).not.toHaveBeenCalled();
       for (const state of [{ state: "IDLE", sessionId: null }, { state: "UNKNOWN", sessionId: "session:1" }]) {

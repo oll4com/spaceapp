@@ -101,9 +101,9 @@ describe.skipIf(unavailable !== null)(`marketing copilot repository on PostgreSQ
   });
 
   it("keeps bookmarks per owner in the order they were added (migration 0207)", async () => {
-    const x = await repository.createBookmark({ ownerUserId: owner, title: "x.com", url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example" });
+    const x = await repository.createBookmark({ ownerUserId: owner, title: "x.com", url: "https://x.com/home", profileId: "google_account:dev", accountLabel: "space_mailbox_2@gmail.com" });
     const hn = await repository.createBookmark({ ownerUserId: owner, title: "HN", url: "https://news.ycombinator.com/", profileId: null, accountLabel: null });
-    expect(x).toMatchObject({ id: expect.stringMatching(/^mktbm:/), profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example", createdAt: expect.any(String) });
+    expect(x).toMatchObject({ id: expect.stringMatching(/^mktbm:/), profileId: "google_account:dev", accountLabel: "space_mailbox_2@gmail.com", createdAt: expect.any(String) });
     expect((await repository.listBookmarks(owner)).map((bookmark) => bookmark.id)).toEqual([x.id, hn.id]);
     expect(await repository.getBookmark("user:other", x.id)).toBeNull();
     expect(await repository.deleteBookmark(owner, x.id)).toBe(true);

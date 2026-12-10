@@ -106,7 +106,7 @@ describe("plan re-read on token refresh", () => {
     expect(await refused.account()).toMatchObject({ planType: "free", status: "ACTIVE" });
   });
 
-  it("fails the account test when Google asks to verify the account (8/12 space-mailbox-4)", async () => {
+  it("fails the account test when Google asks to verify the account (8/12 space_mailbox_4)", async () => {
     const fetchImpl = (async (url: string) => String(url).includes("loadCodeAssist")
       ? json({ ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] })
       : json({ access_token: "at-2", expires_in: 3600 })) as unknown as typeof fetch;

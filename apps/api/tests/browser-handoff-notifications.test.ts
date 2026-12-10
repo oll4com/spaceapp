@@ -304,7 +304,7 @@ describe("browser handoff notifications", () => {
     expect(mfa.body).toBe("MFA: The page asks for the code from your authenticator app or MFA device. Enter the AWS root code\n1) Open the authenticator\n2) Type the code");
     expect(browserHandoffTitle("MFA: [site:amazon.com] Enter the AWS root code\nSpace: Google account someone@gmail.com")).toBe("Enter the AWS root code");
     // Operator 7/12 («έχω 10 account»): without a stored sign-in, the profile's Google account names it.
-    expect(browserHandoffFocus(null, "MFA: [site:google.com] Enter the SMS code on accounts.google.com\nSpace: Google account operator@gmail.example.").ask.question).toBe("Enter the sign-in code on accounts.google.com (operator@gmail.example)");
+    expect(browserHandoffFocus(null, "MFA: [site:google.com] Enter the SMS code on accounts.google.com\nSpace: Google account space_mailbox_1@gmail.com.").ask.question).toBe("Enter the sign-in code on accounts.google.com (space_mailbox_1@gmail.com)");
     // No open tab of that site: the page itself, as a new tab; without a session the address the reason names; nothing to go to: no target.
     expect(browserHandoffTarget({ currentUrl: "https://www.upwork.com/ab/account-security/login", pages }, null)).toBe("url:https://www.upwork.com/ab/account-security/login");
     expect(browserHandoffTarget({ currentUrl: "https://accounts.google.com/", pages }, null)).toBe("tab:page:google");

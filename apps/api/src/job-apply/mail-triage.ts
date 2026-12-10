@@ -34,7 +34,7 @@ function domainIn(domain: string, list: readonly string[]): boolean {
   return list.some((entry) => domain === entry || domain.endsWith(`.${entry}`));
 }
 
-// Receipts and status mail companies send from their own domain (Datadog, Zscaler, IMC, x.ai: the space-mailbox-1 inbox,
+// Receipts and status mail companies send from their own domain (Datadog, Zscaler, IMC, x.ai: the space_mailbox_1 inbox,
 // 2026-10-27): found by subject, and filed only when the mail is about a job (`isJobReceipt`).
 const RECEIPT_SUBJECT_PHRASES = ["thank you for applying", "thanks for applying", "thank you for your application", "we've received your application",
   "we have received your application", "we've got it", "your application", "application received", "application status"];

@@ -6,6 +6,8 @@ import { liveRuntime } from "../src/live/live-runtime.js";
 import { FilesPane } from "../src/features/files-pane/FilesPane.js";
 import { CreateModal, DeleteModal, RenameModal } from "../src/features/files-pane/FileOperationsModals.js";
 import { FilePermissionsModal } from "../src/features/files-pane/FilePermissionsModal.js";
+import { FileListView } from "../src/features/files-pane/FileListView.js";
+import { FileManagerToolbar } from "../src/features/files-pane/FileManagerToolbar.js";
 
 installSpaceRuntime(liveRuntime);
 
@@ -331,5 +333,34 @@ describe("Files modals accessibility", () => {
     expect(closeButton.getAttribute("type")).toBe("button");
     fireEvent.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the Create and Rename inputs", () => {
+    render(<CreateModal type="file" currentPath="/opt/spaceapp" onClose={noop} onSubmit={noop} />);
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeTruthy();
+    render(<RenameModal entry={file} onClose={noop} onSubmit={noop} />);
+    expect(screen.getAllByRole("textbox", { name: "Name" })).toHaveLength(2);
+  });
+});
+
+describe("Files list keyboard and labels", () => {
+  const noop = () => {};
+
+  it.each(["table", "grid"] as const)("the %s parent entry is a named button that Enter and Space open", (viewMode) => {
+    const onNavigateUp = vi.fn();
+    render(<FileListView entries={[]} currentPath="/opt/spaceapp" canGoUp viewMode={viewMode} mode="user" onOpenEntry={noop} onEditEntry={noop} onPreviewEntry={noop} onRenameEntry={noop} onChmodEntry={noop} onDeleteEntry={noop} onDownloadEntry={noop} onFilesDropped={noop} onNavigateUp={onNavigateUp} />);
+    const parent = screen.getByRole("button", { name: ".. (Parent Directory)" });
+    expect(parent.tabIndex).toBe(0);
+    fireEvent.keyDown(parent, { key: "Enter" });
+    fireEvent.keyDown(parent, { key: " " });
+    fireEvent.keyDown(parent, { key: "a" });
+    expect(onNavigateUp).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the toolbar filter and path inputs", () => {
+    render(<FileManagerToolbar currentPath="/opt/spaceapp" workspaceRoot="/opt/spaceapp" mode="user" isAdminCapable={false} onModeToggle={noop} onNavigate={noop} onRefresh={noop} onNewFile={noop} onNewFolder={noop} onUploadClick={noop} showHidden={false} onToggleHidden={noop} viewMode="table" onToggleViewMode={noop} searchQuery="" onSearchChange={noop} sidebarVisible onToggleSidebar={noop} />);
+    expect(screen.getByRole("textbox", { name: "Filter files" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit Path (Ctrl+L)" }));
+    expect(screen.getByRole("textbox", { name: "Folder path" })).toBeTruthy();
   });
 });

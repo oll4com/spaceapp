@@ -366,12 +366,12 @@ describe("Nous Council and mail tools", () => {
       to: [{ name: "", address: "owner@spaceapp.example" }], receivedAt: "2026-10-30T08:00:00.000Z", text: "Your invoice is attached.",
       attachments: [{ attachmentId, filename: "invoice.pdf", mimeType: "application/pdf", size: 20_000, contentId: null }] }] });
     const mail = {
-      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "operator-dev@gmail.example" && input.q === "to:owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
+      search: vi.fn(async (_owner: string, input: { account: string; q?: string }) => ({ threads: input.account === "space_mailbox_2@gmail.com" && input.q === "to:owner@spaceapp.example" ? [{ threadId: "t10" }] : [], nextPageToken: null, errors: [] })),
       read: vi.fn(async (_owner: string, account: string) => {
-        if (account === "operator-dev@gmail.example") return thread(account, `att-${mail.read.mock.calls.length}`);
+        if (account === "space_mailbox_2@gmail.com") return thread(account, `att-${mail.read.mock.calls.length}`);
         throw new Error(account === "owner@spaceapp.example" ? "owner@spaceapp.example is not a mail account of this pane." : `${account}: Gmail no longer has that message or thread.`);
       }),
-      accounts: vi.fn(async () => ["op@example.com", "operator-dev@gmail.example"]),
+      accounts: vi.fn(async () => ["op@example.com", "space_mailbox_2@gmail.com"]),
       attachmentText: vi.fn(async (_owner: string, _account: string, _message: string, attachmentId: string) => {
         if (attachmentId === "att-stale") throw new Error("Gmail no longer has that message or thread.");
         return { status: "FULL", reason: null, text: "Total 40 EUR" };
@@ -381,24 +381,24 @@ describe("Nous Council and mail tools", () => {
     // A thread id of another connected account is read there, and the answer says where.
     const moved = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t10" }, ctx);
     expect(moved).toMatchObject({ ok: true });
-    expect(moved.result).toMatch(/^\(Thread t10 is in operator-dev@gmail.example, not op@example\.com: read it there\.\)\nSubject: Invoice/);
+    expect(moved.result).toMatch(/^\(Thread t10 is in space_mailbox_2@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/);
     // An alias the owner forwards is read in the account that received mail to it.
     const alias = await nous.execute("space_mail_read", { account: "owner@spaceapp.example", threadId: "t10" }, ctx);
-    expect(alias.result).toMatch(/^\(owner@spaceapp.example is not a connected account; its mail arrives in operator-dev@gmail.example: read it there\.\)/);
+    expect(alias.result).toMatch(/^\(owner@spaceapp.example is not a connected account; its mail arrives in space_mailbox_2@gmail\.com: read it there\.\)/);
     // 5-7/12 step log: {thread} with no account was refused 3 times; the connected accounts are looked through.
     const noAccount = await nous.execute("space_mail_read", { thread: "t10" }, ctx);
-    expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in operator-dev@gmail.example, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
+    expect(noAccount).toMatchObject({ ok: true, result: expect.stringMatching(/^\(Thread t10 is in space_mailbox_2@gmail\.com, not op@example\.com: read it there\.\)\nSubject: Invoice/) });
     // Gmail's attachment ids change per fetch: a stale one is looked up again by file name once.
     mail.read.mockImplementationOnce(async () => { throw new Error("op@example.com: Gmail no longer has that message or thread."); });
-    mail.read.mockImplementationOnce(async () => thread("operator-dev@gmail.example", "att-stale"));
+    mail.read.mockImplementationOnce(async () => thread("space_mailbox_2@gmail.com", "att-stale"));
     const text = await nous.execute("space_mail_read", { account: "op@example.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
     expect(text).toMatchObject({ ok: true, display: 'Read the attachment "invoice.pdf"' });
-    expect(mail.attachmentText).toHaveBeenLastCalledWith(owner, "operator-dev@gmail.example", "m10", expect.stringMatching(/^att-\d+$/), "invoice.pdf");
+    expect(mail.attachmentText).toHaveBeenLastCalledWith(owner, "space_mailbox_2@gmail.com", "m10", expect.stringMatching(/^att-\d+$/), "invoice.pdf");
     // The same attachment failing again within 10 minutes is a hold, not another Gmail call.
     mail.attachmentText.mockImplementation(async () => { throw new Error("Gmail no longer has that message or thread."); });
-    expect(await nous.execute("space_mail_read", { account: "operator-dev@gmail.example", threadId: "t10", attachment: "invoice.pdf" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NOT_FOUND" } });
+    expect(await nous.execute("space_mail_read", { account: "space_mailbox_2@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx)).toMatchObject({ ok: false, meta: { mailCode: "NOT_FOUND" } });
     const calls = mail.attachmentText.mock.calls.length;
-    const held = await nous.execute("space_mail_read", { account: "operator-dev@gmail.example", threadId: "t10", attachment: "invoice.pdf" }, ctx);
+    const held = await nous.execute("space_mail_read", { account: "space_mailbox_2@gmail.com", threadId: "t10", attachment: "invoice.pdf" }, ctx);
     expect(held).toMatchObject({ ok: false, refused: true, meta: { mailCode: "HELD" } });
     expect(held.result).toMatch(/^Reading invoice\.pdf failed at \d\d:\d\d UTC; do not retry it before \d\d:\d\d UTC/);
     expect(mail.attachmentText.mock.calls.length).toBe(calls);

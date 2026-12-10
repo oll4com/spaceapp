@@ -1347,6 +1347,13 @@ export function createNousTools(deps: NousToolDeps) {
       if (!room) return fail(`Could not find ${args.room}`, problem!);
       const found = await findPane(room, args.pane);
       if (!found.pane) return fail(`Could not find ${args.pane}`, found.problem!);
+      // A "now" switch mid-turn waits for the turn itself; resolved first (10/12) so the API-key and quota guards judge the catalogue id the switch uses.
+      const observed = await deps.inspectPane(found.pane).catch(() => null);
+      // Daily Nous errors 18/11 (×2): "claude-opus-5-5-high" asked of a CLI whose catalogue lists claude-opus-5-5 and its efforts.
+      const suffixed = found.pane.mode === "TERMINAL" ? effortSuffixed(args.modelId, observed?.models) : null;
+      if (suffixed) args = { ...args, modelId: suffixed.modelId, reasoningEffort: args.reasoningEffort ?? suffixed.reasoningEffort };
+      const named = found.pane.mode === "TERMINAL" && observed?.models?.length ? catalogueModel(args.modelId, observed.models) : undefined;
+      if (named) args = { ...args, modelId: named.id };
       const route = unsupportedPaneApiRoute(found.pane.terminalRuntimeId, args.modelId); if (route) return route;
       const noRoom = await noRoomGuard(ctx.owner, [quotaPool(found.pane.terminalRuntimeId, args.modelId)], "Nothing changed.", [found.pane.id]);
       if (noRoom) return noRoom;
@@ -1357,13 +1364,6 @@ export function createNousTools(deps: NousToolDeps) {
       if (maxRoom) return hold("Claude Max has room", `${args.modelId} bills the paid Claude API key, and Claude Max still has room (not ${POOL_LOCK_RULE}). `
         + "Open a Claude Code pane (cli:claude) for this work: it runs past the pace hold for an operator request or under space_pace_cap_emergency, "
         + `otherwise it waits for the next pace day. The API key serves panes only when Claude Max has no room (${POOL_LOCK_RULE}). Nothing changed.`);
-      // A "now" switch on a pane mid-turn (OpenCode, or right after space_stop_pane) waits for the turn itself instead of answering "wait for the turn".
-      const observed = await deps.inspectPane(found.pane).catch(() => null);
-      // Daily Nous errors 18/11 (×2): "claude-opus-5-5-high" asked of a CLI whose catalogue lists claude-opus-5-5 and its efforts.
-      const suffixed = found.pane.mode === "TERMINAL" ? effortSuffixed(args.modelId, observed?.models) : null;
-      if (suffixed) args = { ...args, modelId: suffixed.modelId, reasoningEffort: args.reasoningEffort ?? suffixed.reasoningEffort };
-      const named = found.pane.mode === "TERMINAL" && observed?.models?.length ? catalogueModel(args.modelId, observed.models) : undefined;
-      if (named) args = { ...args, modelId: named.id };
       if (found.pane.mode === "TERMINAL" && observed?.models?.length && !observed.models.some((model) => model.id === args.modelId)) {
         const runtime = /^claude-/i.test(args.modelId) ? "Claude Code" : /^gpt-|^o[1-9](?:-|$)/i.test(args.modelId) ? "Codex"
           : /^gemini-/i.test(args.modelId) ? "Gemini" : "CLI whose catalogue lists it";
