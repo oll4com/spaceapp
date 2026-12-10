@@ -1547,6 +1547,7 @@ export const EL: Record<string, string> = {
   "Download file": "Λήψη αρχείου",
   "Delete": "Διαγραφή",
   "Parent": "Γονικός",
+  "Parent folder": "Γονικός φάκελος",
   "Folder": "Φάκελος",
   "Copy Path": "Αντιγραφή διαδρομής",
   "Open Folder": "Άνοιγμα φακέλου",
