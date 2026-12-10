@@ -332,4 +332,29 @@ describe("Files modals accessibility", () => {
     fireEvent.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("exposes accessible labels on create and rename inputs", () => {
+    render(<CreateModal type="file" currentPath="/opt/spaceapp" onClose={noop} onSubmit={noop} />);
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeDefined();
+
+    render(<RenameModal entry={file} onClose={noop} onSubmit={noop} />);
+    expect(screen.getByRole("textbox", { name: "New name" })).toBeDefined();
+  });
+
+  it("exposes accessible labels on Files pane filter and path inputs", async () => {
+    vi.spyOn(liveRuntime.api, "me").mockResolvedValue({ user: { id: "user:1", role: "USER" } } as never);
+    vi.spyOn(liveRuntime.api, "filesList").mockResolvedValue({
+      currentPath: "/opt/spaceapp",
+      parentPath: null,
+      canGoUp: false,
+      workspaceRoot: "/opt/spaceapp",
+      entries: []
+    } as never);
+
+    render(<FilesPane pane={{ id: "pane:a11y", roomId: "room:test", title: "Files", mode: "FILES" } as never} />);
+    expect(await screen.findByRole("textbox", { name: "Filter files" })).toBeDefined();
+
+    fireEvent.click(screen.getByTitle("Edit Path (Ctrl+L)"));
+    expect(screen.getByRole("textbox", { name: "Path" })).toBeDefined();
+  });
 });
