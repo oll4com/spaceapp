@@ -131,6 +131,13 @@ const BOX_WORK = /\bnous cloud\b|\bbox(?:es)?\b|\bapk\b/iu;
 const SERVER_WORK = /\broutes?\b|\bendpoints?\b|\bapi\b|\/api\/|\bserver\b|\bbackend\b|διακομιστ|σερβερ/iu;
 const BOX_PROOF = /rollout\.line|sandbox[ .]?version|\bbox(?:es)?(?:'s)? (?:image|version|bundle)\b|\bfast\.\d+\b/iu;
 export const boxImageProofMissing = (work: string, proof: string): boolean => BOX_WORK.test(work) && SERVER_WORK.test(work) && !BOX_PROOF.test(proof);
+// Operator 7/12 (nous_msg:04acac63): nous_msg:2a248577 reached Done on "v0.6.11 tag on 0672754, APK sha 8c8fbbc5": a release, not the feature seen in it.
+const APP_RELEASE_WORK = /\bapk\b|\bnous[- ]?app\b|\bNOUS_(?:ANDROID|IOS)\b|\bandroid\b|\bios app\b/iu;
+const RELEASE_PROOF = /\bv?\d+\.\d+\.\d+\b|\bapk\b|\btag\b/iu;
+const FEATURE_PROOF = /\b(?:contains|carries|includes)\s+(?:commit\s+)?[0-9a-f]{7,40}\b|--contains|is-ancestor|screen ?shot|space_look|\.(?:png|jpe?g|webp)\b|στιγμιότυπ/iu;
+export const releaseOnlyProof = (work: string, proof: string): boolean => APP_RELEASE_WORK.test(work) && RELEASE_PROOF.test(proof) && !FEATURE_PROOF.test(proof);
+export const RELEASE_PROOF_HINT = "Not recorded in Done: a version, tag or APK hash proves a release, not that the feature is in it. Name the feature's commit the tag contains "
+  + "(\"v0.6.11 contains cfe006a\", git tag --contains / merge-base --is-ancestor) or a screenshot of the feature in the installed app, then record it.";
 export const BOX_IMAGE_HINT = "Not recorded in Done: a Nous Cloud, box or APK feature that needs server routes works for the operator only once their box image carries "
   + "those routes; stable or the emulator is not their box. Read space_ops_nous_cloud (rollout.line: the target and the boxes on it, or the box's sandbox.version), "
   + "check the image there includes the commit or ticket with the routes, and name that in verified (rollout.line, sandbox.version or the fast.N bundle).";
@@ -274,6 +281,8 @@ export function createNousRequestDone(deps: {
   sessionPane?(paneId: string): Promise<string | null>;
   /** The q-… tickets the pane's reports since `since` name (their --ticket or their text). */
   paneTickets?(owner: string, paneId: string, since: string): Promise<string[]>;
+  /** DONE Engineer Copilot projects: their sourceRef (nous_msg:<id>, maybe "#part") and the tickets they shipped. */
+  doneProjects?(owner: string): Promise<Array<{ sourceRef: string | null; tickets: string[] }>>;
   /** The ticket deployed and its commit is on stable's main. */
   ticketOnStable?(ticketId: string): Promise<boolean>;
   /** The operator message since `since` written from `release`'s app at that version or newer ("NOUS_ANDROID 0.5.1 … nous_msg:…"), else null. */
@@ -317,19 +326,26 @@ export function createNousRequestDone(deps: {
   /** Never a delete: the note stays with its data, marked closed. */
   const close = (owner: string, entry: NousOpenRequest, reason: string) => save(owner, { ...entry, closedAt: new Date(now()).toISOString(), closedReason: clipWords(reason, 300) });
   /**
-   * One reported outcome against the open requests: a PENDING one opens (or refreshes the same open request); any other outcome of the
-   * same request closes it (its real end: done, the operator's, a pane's). Only an operator turn's PENDING request bound to an operator
-   * message opens one (31/10: the backfill opened 478, mostly decision, inbox and standing turns'); other turns only refresh or close.
+   * One reported outcome against the open requests: a PENDING one opens (or refreshes the same open request); only a SELF/HELPER that is not
+   * answerOnly removes it (reported() then closes it only with a Done record); OPERATOR and answerOnly refresh it. An operator turn's PENDING bound
+   * to an operator message opens one, another turn's only when it names that message's id (31/10: the backfill opened 478 from bare inbox turns).
    */
   function apply(open: NousOpenRequest[], item: NousReportedOutcome, turnId: string, at: string, operatorTurn: boolean): { write?: NousOpenRequest; remove?: NousOpenRequest } {
     const messageId = item.messageIds?.[0] ?? null;
     const match = open.find((entry) => (messageId === null || entry.messageId === null || entry.messageId === messageId || entry.plan === item.plan) && sameRequest(entry, item));
     if (item.outcome !== "PENDING") {
       if (!match) return {};
+      // Operator 7/12 (nous_msg:04acac63, 46 requests gone): "waits on you" (OPERATOR) and an answer (answerOnly) are not an end; the request stays open.
+      if (item.outcome === "OPERATOR" || item.answerOnly) {
+        const kept = { ...match, reportedAt: at };
+        open[open.indexOf(match)] = kept;
+        return { write: kept };
+      }
       open.splice(open.indexOf(match), 1);
       return { remove: match };
     }
-    if (!match && (!operatorTurn || messageId === null)) return {};
+    // Operator 7/12 (80 PENDING operator messages with no request): a PENDING that names its operator message opens in any turn (an Inbox or goal batch too).
+    if (!match && (messageId === null || (!operatorTurn && !item.id?.startsWith("nous_msg:")))) return {};
     const tickets = [...new Set([...(match?.tickets ?? []), ...(item.tickets ?? [])])];
     const entry: NousOpenRequest = match
       ? { ...match, summary: item.summary, reportedAt: at, ...(item.plan ? { plan: item.plan } : {}), ...(item.pane ? { pane: item.pane } : {}), ...(tickets.length ? { tickets } : {}),
@@ -358,9 +374,12 @@ export function createNousRequestDone(deps: {
     return shipped ?? pane ?? (entry.reportedDone ? `you reported it ${entry.reportedDone} but no Done record names it: check it and record its Done` : null);
   }
   /** Response time 30/11 (6 Dones >6 h): tickets the request's pane reported since it got the work are bound to it, so the first promote carrying one says it looks finished; a plan's proof stays the plan. */
-  async function bindTickets(owner: string, entry: NousOpenRequest): Promise<NousOpenRequest> {
-    if (!entry.pane || entry.plan || !deps.paneTickets) return entry;
-    const reported = await deps.paneTickets(owner, entry.pane, entry.sentAt ?? entry.openedAt).catch(() => []);
+  // Response time 7/12 (Dones >6 h: ab87439e 12.3 h, c8392818 7.8 h): work briefed to the Engineer Copilot shipped from its worker, not the request's
+  // pane, so a DONE project citing the request's message binds its tickets too.
+  async function bindTickets(owner: string, entry: NousOpenRequest, projects: Array<{ sourceRef: string | null; tickets: string[] }>): Promise<NousOpenRequest> {
+    if (entry.plan) return entry;
+    const shipped = projects.filter((project) => entry.messageId && project.sourceRef?.split("#")[0] === entry.messageId).flatMap((project) => project.tickets);
+    const reported = [...shipped, ...entry.pane && deps.paneTickets ? await deps.paneTickets(owner, entry.pane, entry.sentAt ?? entry.openedAt).catch(() => []) : []];
     const fresh = [...new Set(reported)].filter((ticket) => !entry.tickets?.includes(ticket));
     if (!fresh.length) return entry;
     const bound = { ...entry, tickets: [...(entry.tickets ?? []), ...fresh] };
@@ -379,6 +398,8 @@ export function createNousRequestDone(deps: {
       const bound = { ...item, messageIds: item.messageIds ?? (turnMessages.get(turn.turnId) ?? []).slice(0, 1) };
       if (item.outcome === "PENDING" && done.some((record) => doneMatches(record, item))) continue;
       const change = apply(open, bound, turn.turnId, turn.endedAt, turn.reason === "OPERATOR");
+      // Operator 7/12: a SELF/HELPER with no Done record does not close (as reported()).
+      if (change.remove && !done.some((record) => doneMatches(record, item) || doneMatches(record, change.remove!))) { open.push(change.remove); change.write = change.remove; delete change.remove; }
       if (change.write) { writes.set(change.write.key, change.write); removes.delete(change.write.key); }
       if (change.remove) { const opened = writes.delete(change.remove.key); if (!opened) removes.set(change.remove.key, change.remove); }
     }
@@ -444,6 +465,8 @@ export function createNousRequestDone(deps: {
     if (!identity) return { ok: false, display: "The request needs an identity", result: "Give the original request id for a request without a plan." };
     if (args.where !== "no code" && boxImageProofMissing(`${args.request} ${args.summary}`, args.verified ?? ""))
       return { ok: false, refused: true, held: true, display: "Done needs the box image", result: BOX_IMAGE_HINT };
+    if (args.where !== "no code" && releaseOnlyProof(`${args.request} ${args.summary}`, args.verified ?? ""))
+      return { ok: false, refused: true, held: true, display: "Done needs the feature in the build", result: RELEASE_PROOF_HINT };
     const labTest = phoneTestWaitClaim([args.request, args.summary, args.verified].filter(Boolean).join("\n"));
     if (labTest) return { ok: false, refused: true, held: true, display: "Not Done: its test has not run",
       result: `Not recorded in Done: "${clipWords(labTest, 160)}". ${LAB_TEST_RULE} Record Done once it passed.` };
@@ -568,22 +591,18 @@ export function createNousRequestDone(deps: {
           const entry = change.remove;
           if (!entry) continue;
           // 27/11 (nous_msg:583c7629): a SELF/HELPER outcome closed its request with no Done, so its message read Not done forever.
-          // With a matching Done record its message gets a receipt (reads Done); without one the request stays open and comes back.
-          if ((item.outcome === "SELF" || item.outcome === "HELPER") && !item.answerOnly) {
-            records ??= await recent(owner);
-            const own = { summary: entry.summary, ...(entry.requestId ?? entry.messageId ? { id: (entry.requestId ?? entry.messageId)! } : {}), ...(entry.plan ? { plan: entry.plan } : {}) };
-            const record = records.find((candidate) => doneMatches(candidate, item) || doneMatches(candidate, own));
-            if (!record) {
-              const kept = { ...entry, reportedAt: at, reportedDone: `${item.outcome} at ${at}` };
-              open.push(kept);
-              await save(owner, kept);
-              continue;
-            }
-            if (entry.messageId) await deps.notes.setNote(owner, receiptKey(entry.messageId), `recorded in Done ${record.id} (outcome ${item.outcome} at ${at})`);
-            await close(owner, entry, "recorded in Done");
+          // Only a SELF/HELPER that is not answerOnly gets here (apply): with a matching Done record its message gets a receipt (reads Done); without one the request stays open and comes back.
+          records ??= await recent(owner);
+          const own = { summary: entry.summary, ...(entry.requestId ?? entry.messageId ? { id: (entry.requestId ?? entry.messageId)! } : {}), ...(entry.plan ? { plan: entry.plan } : {}) };
+          const record = records.find((candidate) => doneMatches(candidate, item) || doneMatches(candidate, own));
+          if (!record) {
+            const kept = { ...entry, reportedAt: at, reportedDone: `${item.outcome} at ${at}` };
+            open.push(kept);
+            await save(owner, kept);
             continue;
           }
-          await close(owner, entry, `outcome ${item.outcome}`);
+          if (entry.messageId) await deps.notes.setNote(owner, receiptKey(entry.messageId), `recorded in Done ${record.id} (outcome ${item.outcome} at ${at})`);
+          await close(owner, entry, "recorded in Done");
         }
       });
     },
@@ -618,6 +637,8 @@ export function createNousRequestDone(deps: {
           const ref = item.key ?? item.messageId ?? "?";
           if (Boolean(item.key) === Boolean(item.messageId)) { refused(`${ref}: give its key or its messageId (one of them)`); continue; }
           if (item.done && (item.outcome === "OPERATOR" || item.outcome === "DROPPED")) { refused(`${ref}: done takes SELF or HELPER`); continue; }
+          // Operator 7/12 (nous_msg:04acac63): waiting on the operator is not an end; it stays open and reads Waits for you.
+          if (item.outcome === "OPERATOR") { refused(`${ref}: OPERATOR does not close; it stays open as Waits for you (ask them with space_notify_operator); nothing was closed`); continue; }
           if (item.done && !item.where) { refused(`${ref}: done (every SELF or HELPER close records its Done) needs where (stable, dev or no code); nothing was closed`); continue; }
           if (item.done && (item.verified?.trim().length ?? 0) < CLOSE_EVIDENCE_MIN) { refused(`${ref}: done needs verified: what you checked in this turn on the real surface and what it showed (${CLOSE_EVIDENCE_MIN}+ characters); nothing was closed`); continue; }
           if (item.outcome === "DROPPED" && item.note.trim().length < CLOSE_EVIDENCE_MIN) { refused(`${ref}: DROPPED needs a note naming why it is no longer wanted (${CLOSE_EVIDENCE_MIN}+ characters); nothing was closed`); continue; }
@@ -782,7 +803,8 @@ export function createNousRequestDone(deps: {
             async () => { await deps.notes.setNote(owner, key, JSON.stringify({ ...mark, reminded: true })); });
         }
         const open: NousOpenRequest[] = [];
-        for (const entry of openRequestsOf([...notes].map(([key, text]) => ({ key, text })))) open.push(await bindTickets(owner, entry));
+        const projects = await deps.doneProjects?.(owner).catch(() => []) ?? [];
+        for (const entry of openRequestsOf([...notes].map(([key, text]) => ({ key, text })))) open.push(await bindTickets(owner, entry, projects));
         const quiet: NousOpenRequest[] = [];
         // A binding to a session id (written before tools.ts resolved it) moves to that session's pane instead of reading "lost its pane".
         const healed = async (owner: string, entry: NousOpenRequest) => {

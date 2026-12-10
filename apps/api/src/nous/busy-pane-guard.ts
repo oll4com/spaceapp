@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { CLI_PANE_TYPES, type ClipboardItem, type Pane, type TaskItem } from "@space/contracts";
 import type { ControlRepository } from "@space/db";
 import { openOverlapNames } from "../room-agent-monitor.js";
@@ -6,10 +7,19 @@ import { NOUS_SAVE_REQUEST, staleAutoQuestion } from "./save-request.js";
 import { openRequestsOf } from "./request-done.js";
 import { openPlanStep } from "./stalled-plans.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
-import { BRIEF_MODES } from "./tool-guards.js";
-import { freeZenGuard } from "./free-zen-guard.js";
+import { BRIEF_MODES, CODE_WORK } from "./tool-guards.js";
+import { freeZenGuard, freeZenPane } from "./free-zen-guard.js";
+import { GLM_HELPER_MODEL, glmPane } from "./glm-helper.js";
 // tools.ts takes the open and close guards through here (its line budget).
 export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
+export { GLM_HELPER_MODEL, glmOpening, withGlmModel } from "./glm-helper.js";
+
+/** A pane on a GLM model takes no code work (CODE_MODEL_RULE, operator 7/12 nous_msg:09ea03ad), as a Flash or Antigravity pane. */
+export function glmCodeGuard(panes: Pane[], text: string): { held: Pane[]; text: string } | null {
+  const held = CODE_WORK.test(text) ? panes.filter(glmPane) : [];
+  return held.length ? { held, text: `Not sent to ${held.map((pane) => `${paneLabel(pane)} (${pane.modelId})`).join(", ")}: a GLM pane takes non-code work only; `
+    + "code goes to Claude Opus (type claude) or GPT-6 Astra (type codex) (CODE_MODEL_RULE)." } : null;
+}
 
 /**
  * Busy-pane guard (operator 28/11 22:16 BKK, nous_msg:347b005c): a pane whose own task is unfinished takes no other task;
@@ -135,17 +145,28 @@ const ADDRESSED_NEXT = "this text speaks to that pane's own work (a coordination
 
 /** space_send_to_pane's busy branch: free panes and newly opened ones take the text; with none, the guard's refusal (and why no pane opened) holds it. */
 export async function busyHandOff(occupied: { held: Pane[]; text: string; sent?: string }, free: Pane[], room: { name: string }, open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>,
-  send: (paneIds: string[]) => Promise<NousToolOutcome>, noted: (opened: Pane[]) => void, hold: (display: string, result: string) => NousToolOutcome): Promise<NousToolOutcome> {
+  send: (paneIds: string[]) => Promise<NousToolOutcome>, noted: (opened: Pane[]) => void, hold: (display: string, result: string) => NousToolOutcome,
+  close: (paneIds: string[]) => Promise<NousToolOutcome>): Promise<NousToolOutcome> {
   const addressed = ADDRESSED_TO_PANE.test((occupied.sent ?? "").normalize("NFD").replace(/\p{M}/gu, ""));
   if (addressed && !free.length) return hold("Not sent: busy pane", `${occupied.text.replace(BUSY_PANE_NEXT, ADDRESSED_NEXT)} Nothing was sent.`);
-  const fresh = addressed ? { opened: [] as Pane[], note: "" } : await freshPanes(occupied.held, open, list), to = [...free, ...fresh.opened];
+  // 7/12 16:41Z Bruno: the send to a pane this hand-off opened was held again and opened the next, 11 empty panes; one send opens at most one round.
+  const nested = rerouteScope.getStore() === true;
+  const fresh = addressed || nested ? { opened: [] as Pane[], note: nested ? " Space opened a pane for this send already, so it opens no further one." : "" } : await freshPanes(occupied.held, open, list), to = [...free, ...fresh.opened];
   if (!to.length) return hold("Not sent: busy pane", `${occupied.text}${fresh.note} Nothing was sent.`);
-  const sent = await send(to.map((pane) => pane.id));
+  const sent = await rerouteScope.run(true, () => send(to.map((pane) => pane.id)));
+  // A pane opened for this work that did not take it closes at once, never left empty.
+  if (!sent.ok && fresh.opened.length) {
+    const closed = await close(fresh.opened.map((pane) => pane.id)).catch((error: unknown) => fail(String(error)));
+    return { ...sent, result: `${sent.result}\n(${occupied.held.map(paneLabel).join(", ")} busy; ${fresh.opened.map(paneLabel).join(", ")}, opened for this work, did not take it and ${closed.ok ? "was closed again" : `did not close: ${closed.result}`}.)` };
+  }
   // CORE-016 holds a resend of this work for the new pane too, not only for the busy one it was aimed at.
   if (sent.ok) noted(fresh.opened);
   const moved = fresh.opened.length ? `${occupied.held.map(paneLabel).join(", ")} busy, so Space opened ${fresh.opened.map(paneLabel).join(", ")} in ${room.name} for this work.${fresh.note}` : occupied.text;
-  return { ...sent, result: `${moved}\n${sent.result}` };
+  // Daily Nous errors 7/12 14:06Z: a failed send leads with its own cause, so the error sample names it.
+  return { ...sent, result: sent.ok ? `${moved}\n${sent.result}` : `${sent.result}\n(${moved})` };
 }
+
+const rerouteScope = new AsyncLocalStorage<true>();
 
 /** Per tools instance (its deps), owner|turn|pane → when it was held; keys live one hour (a turn ends long before), pruned on write. */
 const heldByDeps = new WeakMap<NousToolDeps, Map<string, number>>();
@@ -161,14 +182,18 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
   const cli = ctx.answering || NOUS_SAVE_REQUEST.test(text) ? [] : panes.filter((pane) => !BRIEF_MODES.has(pane.mode));
   if (!cli.length) return null;
   // Operator 3/12 (nous_msg:711db3e3): an OpenCode pane on a free Zen model takes no work, busy or not (free-zen-guard.ts).
-  const zen = freeZenGuard(cli);
-  if (zen) return zen;
+  // 7/12 16:41Z Bruno/Andy: an OpenCode pane still starting has no model read yet (Space's GLM set waits for its CLI); it is a GLM pane that queues the text, not a held one.
+  const observed = new Map(await Promise.all(cli.map(async (pane) => [pane.id, await read(() => deps.inspectPane(pane))] as const)));
+  const starting = (pane: Pane) => freeZenPane(pane) && !pane.modelId && !observed.get(pane.id)?.modelId && observed.get(pane.id)?.state !== "RUNNING";
+  const view = cli.map((pane) => starting(pane) ? { ...pane, modelId: GLM_HELPER_MODEL } : pane);
+  const zen = freeZenGuard(view) ?? glmCodeGuard(view, text);
+  if (zen) return { ...zen, held: cli.filter((pane) => zen.held.some((entry) => entry.id === pane.id)) };
   const [queued, plans, tasks, notes] = await Promise.all([read(() => deps.queuedPrompts?.(ctx.owner, roomId)), read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner)), read(() => deps.listNotes?.(ctx.owner))]);
   const requests = openRequestsOf(notes ?? []);
   const busy = (await Promise.all(cli.map(async (pane) => {
-    const [work, newest, observed] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id)), read(() => deps.inspectPane(pane))]);
-    const current = staleAutoQuestion(newest, observed?.state) ? null : newest;
-    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: observed?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [work, current],
+    const [work, newest] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id))]);
+    const seen = observed.get(pane.id), current = staleAutoQuestion(newest, seen?.state) ? null : newest;
+    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [work, current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
       tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey,
       // Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb).

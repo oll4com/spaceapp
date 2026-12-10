@@ -85,7 +85,7 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     expect(await repository.get(owner, notification.id)).toBeNull();
   });
 
-  it("counts what needs the user under its pane's current room, never for a closed pane or an INFO notice", async () => {
+  it("counts what needs the user under its pane's current room, a closed pane's too (operator 8/12), never an INFO notice", async () => {
     await repository.raise(raise("pane:moved", "room:a"));
     await repository.raise(raise("pane:closed", "room:a"));
     await repository.raise(raise("pane:open", "room:a", "INFO"));
@@ -97,7 +97,7 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     await pool.query(`INSERT INTO space_notifications(id, owner_user_id, source, kind, severity, title, link)
       VALUES ('notification:room-deleted', $1, 'JOB_COPILOT', 'QUESTION', 'ATTENTION', 'Needs you', '{"roomId":"room:deleted"}')`, [owner]);
     const pending = await repository.pending(owner);
-    expect(pending.byRoom).toEqual({ "room:a": 1, "room:b": 1 });
+    expect(pending.byRoom).toEqual({ "room:a": 2, "room:b": 1 });
     expect(pending.total).toBe(7);
     expect(pending.latest[0]).not.toHaveProperty("currentRoomId");
     // Every owner's unresolved notifications of a source (the browser handoff settle); resolved ones drop out.
@@ -152,7 +152,7 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     expect(pending.latest[0]?.id).toBe("notification:info-500");
   }, 60_000);
 
-  it("lists the needs-you requests still waiting: open or read on an open pane, never INFO, settled, other kinds or a closed pane's", async () => {
+  it("lists the needs-you requests still waiting: open or read on a pane that exists, closed too (operator 8/12), never INFO, settled or other kinds", async () => {
     const person = "user:notify-needs";
     await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", [person, "needs@space.local"]);
     const ask = (paneId: string | null, extra: Partial<NotificationRaiseInput> = {}) => repository.raise({ ...raise(paneId, "room:a"), ownerUserId: person, ...extra });
@@ -160,7 +160,7 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     const notNow = (await ask("pane:moved", { source: "AGENT", kind: "NEEDS_YOU" })).notification;
     await repository.setStatus(person, notNow.id, "READ");
     const designAsk = (await ask("pane:open", { source: "DESIGN", kind: "DESIGN_APPROVAL" })).notification;
-    await ask("pane:closed");
+    const closedAsk = (await ask("pane:closed")).notification;
     await ask("pane:open", { severity: "INFO" });
     await ask("pane:open", { kind: "APPLICATION_FAILED" });
     await ask(null);
@@ -174,10 +174,10 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
     await ask("pane:open", { source: "MARKETING_COPILOT", kind: "REVIEW_REQUESTED", payload: { heldForNous: { until: new Date(Date.now() - 60_000).toISOString(), allowance: "maySend" } } });
     expect((await repository.pending(person)).total).toBe(pendingBefore);
     const listed = await repository.list(person, { status: "NEEDS_YOU", limit: 50 });
-    expect(listed.map((item) => item.id).sort()).toEqual([open.id, notNow.id, designAsk.id, heldOver.id].sort());
+    expect(listed.map((item) => item.id).sort()).toEqual([open.id, notNow.id, designAsk.id, heldOver.id, closedAsk.id].sort());
   }, 60_000);
 
-  it("operator 16/11 21:55 BKK: a needs-you card the operator opened (READ) still counts as pending, in both stores; a read notice or a closed pane's card does not", async () => {
+  it("operator 16/11 21:55 BKK: a needs-you card the operator opened (READ) still counts as pending, in both stores, a closed pane's too (operator 8/12); a read notice does not", async () => {
     const person = "user:notify-read";
     await pool.query("INSERT INTO users(id, email, role) VALUES ($1, $2, 'OPERATOR')", [person, "read@space.local"]);
     for (const store of [repository, new InMemorySpaceNotificationsRepository()]) {
@@ -185,9 +185,12 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
       const card = (await store.raise({ ...raise("pane:open", "room:a"), ownerUserId: person })).notification;
       const read = [card, ...(await Promise.all([{ kind: "APPLICATION_FAILED" }, { severity: "INFO" as const }].map(async (extra) =>
         (await store.raise({ ...raise("pane:open", "room:a"), ownerUserId: person, ...extra })).notification)))];
-      // The in-memory store knows no panes: only PostgreSQL leaves a closed pane's opened card out.
-      if (store === repository) read.push((await store.raise({ ...raise("pane:closed", "room:a"), ownerUserId: person })).notification);
       for (const item of read) await store.setStatus(person, item.id, "READ");
+      // Operator 8/12: a closed pane's opened card still waits (Go reopens the pane).
+      const closed = (await store.raise({ ...raise("pane:closed", "room:a"), ownerUserId: person })).notification;
+      await store.setStatus(person, closed.id, "READ");
+      expect((await store.pending(person)).latest.map((item) => item.id)).toContain(closed.id);
+      await store.setStatus(person, closed.id, "ACKED");
       const pending = await store.pending(person);
       expect(pending.total).toBe(before + 1);
       expect(pending.latest.map((item) => item.id)).toContain(card.id);

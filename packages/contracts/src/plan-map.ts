@@ -101,8 +101,13 @@ export function closeOpenPlanSteps<S extends { status: string; progress: number;
 /** Never report 100% when open steps remain unclosed (for example on a parked plan). */
 export function clampOpenPlanProgress(percentage: number, steps: ReadonlyArray<{ status: string; progress: number }>): number {
   if (percentage < 100 || !steps.some((step) => step.status !== "COMPLETED" && step.status !== "FAILED")) return percentage;
+  return planStepsPercentage(steps);
+}
+
+/** A plan's percentage from its steps (COMPLETED counts 100); task:jtb3OpgyqU99: under 100 until every step is COMPLETED, since 100 closes the plan. */
+export function planStepsPercentage(steps: ReadonlyArray<{ status: string; progress: number }>): number {
   const sum = steps.reduce((acc, step) => acc + (step.status === "COMPLETED" ? 100 : step.progress), 0);
-  return Math.min(99, Math.round(sum / steps.length));
+  return Math.min(steps.every((step) => step.status === "COMPLETED") ? 100 : 99, Math.round(sum / steps.length));
 }
 
 /** Why `planId` may not depend on `dependsOn` (itself, a plan that is not open, a loop); null when it may. */

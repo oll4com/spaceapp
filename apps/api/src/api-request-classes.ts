@@ -60,9 +60,12 @@ export const publicPaths = new Set([
   "/api/desktop/download/:filename",
   "/api/admin/streaming/providers/:provider/oauth/authorize",
   "/api/admin/streaming/providers/:provider/oauth/callback",
-  // Slack and Teams deliveries: verified by their signatures inside the routes.
+  // Slack, Teams and WhatsApp deliveries: verified by their signatures (WhatsApp's GET by its verify token) inside the routes.
   "/api/channels/slack/events",
   "/api/channels/teams/messages",
+  // A task's webhook (task-item-routes.ts): its per-task token is checked inside the route.
+  "/api/task-hooks/:id",
+  "/api/channels/whatsapp/webhook",
   // Nous Cloud boxes' model calls (nous-cloud-routes.ts): a "Nous Cloud" Gateway key is checked inside the routes.
   ...NOUS_CLOUD_GATEWAY_PATHS,
   // Nous Cloud Connections (nous-cloud-social.ts): the key is checked inside; the provider's callback carries only a one-use state.

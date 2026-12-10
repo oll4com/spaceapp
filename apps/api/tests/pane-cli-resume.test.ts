@@ -44,11 +44,12 @@ describe("pane CLI resume", () => {
   });
 
   // EXT-G-6 (2/11 dev): a Gemini pane on space-gateway resumed on main and agy opened another conversation.
-  it("a Gemini task resumes on the account it ran on; other terminals keep the resolver's default", () => {
+  it("resumes Gemini on its account and Codex on its provider", () => {
     const session = { accountProfileId: "space-gateway" };
     expect(resumeAccountSource({ mode: "TERMINAL" }, "cli:gemini", { runtimeId: "cli:gemini", session })).toBe(session);
     expect(resumeAccountSource({ mode: "JOB_APPLY" }, "cli:claude", { runtimeId: "cli:claude", session })).toBe(session);
-    expect(resumeAccountSource({ mode: "TERMINAL" }, "cli:codex", { runtimeId: "cli:codex", session })).toBeNull();
+    const azure = { accountProfileId: "space-gateway-azure" };
+    expect(resumeAccountSource({ mode: "TERMINAL" }, "cli:codex", { runtimeId: "cli:codex", session: azure })).toBe(azure);
     expect(resumeAccountSource({ mode: "TERMINAL" }, "cli:gemini", { runtimeId: "cli:claude", session })).toBeNull();
   });
 });

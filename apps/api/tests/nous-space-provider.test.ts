@@ -1,10 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { GATEWAY_DEFAULT_PROVIDER_ORDER, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSpaceModel } from "@space/contracts";
+import { GATEWAY_DEFAULT_PROVIDER_ORDER, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, NOUS_TURN_REASONS, nousFailureCause, nousModelLabel, nousModelMatchesProvider, nousSpaceModel } from "@space/contracts";
 import { InMemoryNousRepository } from "@space/db";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
+import { rankedFreePools } from "@space/gateway";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
 import { classifySpaceFailure, createSpaceRouter, nearestEffort, refusalResetAt, routeModel, spaceAttempts, SpaceRouteError, type SpaceRoute } from "../src/nous/space-provider.js";
 import { helperRunner, NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
@@ -64,6 +66,13 @@ describe("Space provider: ids, classes and efforts", () => {
     const background = spaceAttempts({ model: "auto-light", effort: "high", free: true }, routes).attempts;
     expect(background.map((attempt) => attempt.route)).toEqual(["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "INCEPTION"]);
     expect(background.at(-1)).toMatchObject({ id: "inception:mercury-3", provider: "opencode", free: true });
+    // Operator 9/12: the operator's turn takes only the pool it names, last, after every declared route.
+    expect(spaceAttempts({ model: "auto", effort: "high", operatorPools: ["INCEPTION" as never] }, routes).attempts.map((attempt) => attempt.route))
+      .toEqual(["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "INCEPTION"]);
+    expect(spaceAttempts({ model: "auto", effort: "high", operatorPools: ["ZAI"] }, routes).attempts.map((attempt) => attempt.route)).not.toContain("INCEPTION");
+    // A declared route with no room for Nous still goes before the pools (operator 7/12 evening).
+    expect(spaceAttempts({ model: "auto-light", effort: "high", free: true, noRoom: ["claude"] }, routes).attempts.map((attempt) => attempt.route))
+      .toEqual(["CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "CLAUDE", "INCEPTION"]);
   });
 
   it("tries the routes of a pool with no room for Nous after those that have room (operator 8/11)", () => {
@@ -282,6 +291,28 @@ describe("Space provider router", () => {
     expect(router.cooling("CLAUDE")).toBeNull();
   });
 
+  it("rests a spent credit grant 6 hours and a pool with no accounts 5 minutes (10/12: Z.AI credit_spent probed every 5 min, 11 turns failed)", async () => {
+    let time = Date.parse("2026-12-10T05:08:00Z");
+    const router = createSpaceRouter({ now: () => time, routes: async () => ROUTES.slice(0, 2) });
+    let refusal = "zai:glm-4.7 via OpenCode: quota exhausted (Space Gateway 402 credit_spent: Z.AI has spent about $271.30 of its $300 credit; Space Gateway stops at 90% so the card is never charged.)";
+    const call = vi.fn(async (attempt: { route: string; id: string }) => attempt.route === "CLAUDE" ? { text: refusal, isError: true } : ok(attempt));
+    await router.run({ model: "auto", effort: "high" }, call);
+    time += 60 * 60_000; call.mockClear();
+    expect((await router.run({ model: "auto", effort: "high" }, call)).attempt.route).toBe("CODEX");
+    expect(call.mock.calls.map(([attempt]) => attempt.route)).toEqual(["CODEX"]);
+    time += 5 * 3_600_000 + 1;
+    refusal = "ovh:gpt-oss-120b via OpenCode: Space Gateway answered 503 no_accounts: No accounts are available in Space Gateway.; provider unavailable.";
+    call.mockClear();
+    await router.run({ model: "auto", effort: "high" }, call);
+    expect(call.mock.calls.map(([attempt]) => attempt.route)).toEqual(["CLAUDE", "CODEX"]);
+    time += 2 * 60_000; call.mockClear();
+    await router.run({ model: "auto", effort: "high" }, call);
+    expect(call.mock.calls.map(([attempt]) => attempt.route)).toEqual(["CODEX"]);
+    time += 3 * 60_000 + 1; call.mockClear();
+    await router.run({ model: "auto", effort: "high" }, call);
+    expect(call.mock.calls.map(([attempt]) => attempt.route)).toEqual(["CLAUDE", "CODEX"]);
+  });
+
   it("rests a route stopped for silence longer than its 5-minute stop, not the 1-minute outage rest (Response time 28/11 02:07Z)", async () => {
     let time = Date.parse("2026-11-28T02:05:01Z");
     const router = createSpaceRouter({ now: () => time, routes: async () => ROUTES.slice(0, 2) });
@@ -340,9 +371,10 @@ describe("Space provider router", () => {
     expect(steps).toHaveBeenCalledTimes(1);
   });
 
-  it("runs background and helper turns on the granted/free pools ahead of the Claude API key, never operator or decision turns (operator 7/12)", async () => {
+  it("runs background and helper turns on the granted/free pools after every declared route, never operator or decision turns (operator 7/12)", async () => {
     const free = route("ADAPTION", "opencode", "adaption", [{ id: "deepseek-v4-flash", label: "deepseek-v4-flash", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
-    const routes = [free, ...ROUTES];
+    // Listed first, the pool still waits behind every declared route; with none available it serves background turns only.
+    const out = ROUTES.map((entry) => ({ ...entry, available: false, models: [], reason: "Out of quota." }));
     const options = { config: { cliApiBaseUrl: "https://space.example:4911" }, apiBaseUrl: "https://space.example:4911", auth: { sessionSecret: "s".repeat(64) } } as never;
     const pick = async () => ({ provider: "space" as const, model: "auto", effort: "auto", fallbackModel: null });
     const first = async (go: (backend: never) => Promise<unknown>) => {
@@ -352,18 +384,42 @@ describe("Space provider router", () => {
     };
     for (const reason of NOUS_TURN_REASONS) {
       const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason, system: "s", prompt: "p", acted: () => false } as never;
-      const ran = await first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => routes }))(turn, new AbortController().signal));
-      if (reason === "OPERATOR" || reason === "DECISION") expect(ran, reason).toMatchObject({ provider: "claude" });
-      else expect(ran, reason).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
+      const run = (routes: unknown[]) => first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => routes as never }))(turn, new AbortController().signal));
+      expect(await run([free, ...ROUTES]), reason).toMatchObject({ provider: "claude" });
+      if (reason !== "OPERATOR" && reason !== "DECISION") expect(await run([free, ...out]), reason).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
     }
-    const helper = await first((backend) => helperRunner(options, backend, pick as never, createSpaceRouter({ routes: async () => routes }))(
+    // Operator 9/12: with every declared route out of quota the operator's own turn answers on Z.AI last; a decision turn and every other pool stay off it.
+    const zai = route("ZAI", "opencode", "zai", [{ id: "glm-5.4", label: "glm-5.4", efforts: ["low", "medium", "high"] }], { free: true });
+    const operatorRun = (routes: unknown[]) => first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => routes as never }))(
+      { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason: "OPERATOR", system: "s", prompt: "p", acted: () => false } as never, new AbortController().signal));
+    expect(await operatorRun([zai, free, ...out])).toMatchObject({ provider: "opencode", model: "zai:glm-5.4" });
+    // A declared route with room still answers the operator before Z.AI.
+    expect(await operatorRun([zai, ...ROUTES])).toMatchObject({ provider: "claude" });
+    for (const reason of ["DECISION"]) {
+      const turn = { owner: "user:operator", turnId: "nous_turn:0123456789abcdef01234567", reason, system: "s", prompt: "p", acted: () => false } as never;
+      await expect(first((backend) => turnRunner(options, backend, pick as never, async () => false, async () => false, createSpaceRouter({ routes: async () => [zai, free, ...out] as never }))(turn, new AbortController().signal)), reason)
+        .rejects.toThrow(/every enabled route/);
+    }
+    const helper = await first((backend) => helperRunner(options, backend, pick as never, createSpaceRouter({ routes: async () => [free, ...out] }))(
       { owner: "user:operator", subagentId: "nous_sub:0123456789abcdef01234567", system: "s", prompt: "p", timeoutMs: 60_000 } as never, new AbortController().signal));
     expect(helper).toMatchObject({ provider: "opencode", model: "adaption:deepseek-v4-flash" });
-    // The catalog puts the pools just ahead of the Claude API key.
+    // The catalog puts the pools after every declared route, the Claude API key too (operator 7/12 evening), Z.AI on glm-5.4 only.
     const catalog = createNousProviderCatalog({ listAccounts: async () => ({ data: [{ provider: "ADAPTION", status: "ACTIVE", planType: "api" }, { provider: "ZAI", status: "ACTIVE", planType: "api" }] }),
       modelLoaders: { claude: async () => claudeModels, codex: async () => codexModels },
       providerOrder: async () => [{ route: "CLAUDE", enabled: true }, { route: "CODEX", enabled: true }, { route: "CLAUDE_OPENCODE", enabled: true }] });
-    expect((await catalog.routes()).map((entry) => entry.route)).toEqual(["CLAUDE", "CODEX", "ADAPTION", "ZAI", "CLAUDE_OPENCODE"]);
+    expect((await catalog.routes()).map((entry) => entry.route)).toEqual(["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ADAPTION", "ZAI"]);
+    expect((await catalog.routes()).find((entry) => entry.route === "ZAI")?.models.map((model) => model.id)).toEqual(["glm-5.4"]);
+    // The daily ranking (operator 8/12) orders the pools and picks each one's model; a missing or empty ranking keeps NOUS_FREE_POOLS'.
+    const ranked = createNousProviderCatalog({ listAccounts: async () => ({ data: [{ provider: "ADAPTION", status: "ACTIVE", planType: "api" }, { provider: "ZAI", status: "ACTIVE", planType: "api" }] }),
+      modelLoaders: { claude: async () => claudeModels, codex: async () => codexModels }, providerOrder: async () => [{ route: "CLAUDE", enabled: true }],
+      freePools: async () => [{ pool: "ZAI", model: "glm-5.3" }, { pool: "GROQ", model: "openai/gpt-oss-120b" }, { pool: "ADAPTION", model: "qwen3.5-397b" }] });
+    expect((await ranked.routes()).filter((entry) => entry.free).map((entry) => [entry.route, entry.models[0]?.id])).toEqual([["ZAI", "glm-5.3"], ["ADAPTION", "qwen3.5-397b"]]);
+    const dir = mkdtempSync(join(tmpdir(), "nous-ranking-"));
+    expect((await rankedFreePools(join(dir, "missing.json"))).map((entry) => entry.pool)).toEqual(Object.keys(NOUS_FREE_POOLS));
+    writeFileSync(join(dir, "ranking.json"), JSON.stringify({ top: [{ id: "groq:openai/gpt-oss-120b" }, { id: "unknown:x" }, { id: "zai:glm-5.4" }] }));
+    expect((await rankedFreePools(join(dir, "ranking.json"))).slice(0, 3)).toEqual([{ pool: "GROQ", model: "openai/gpt-oss-120b" }, { pool: "ZAI", model: "glm-5.4" }, { pool: "ADAPTION", model: "deepseek-v4-flash" }]);
+    expect((await rankedFreePools(join(dir, "ranking.json"))).map((entry) => entry.pool).sort()).toEqual(Object.keys(NOUS_FREE_POOLS).sort());
+    rmSync(dir, { recursive: true, force: true });
     expect(nousModelLabel("google:gemini-3-flash-preview")).toBe("gemini-3-flash-preview · Gemini API (free)");
     expect(nousModelLabel("gemini:gemini-3.8-flash-high")).not.toMatch(/free/);
   });
@@ -384,15 +440,15 @@ describe("Space provider router", () => {
     expect(users.some((file) => file.startsWith("nous/live/"))).toBe(true);
   });
 
-  it("goes on to Claude when a free pool listed first refuses its key or fails (stable 13/11 14:31 BKK, Azure gpt-5-mini 401)", async () => {
+  it("never tries a free pool listed first before Claude (operator 7/12 evening; was stable 13/11 Azure gpt-5-mini 401)", async () => {
     const free = route("AZURE_OPENAI", "opencode", "azure", [{ id: "gpt-5-mini", label: "gpt-5-mini", efforts: ["low", "medium", "high", "xhigh", "max"] }], { free: true });
     for (const refusal of ["authentication refused by Space Gateway (401 invalid_api_key: GPT-5 mini on Azure OpenAI ... Invalid API key)", "The provider stopped.", "Space Gateway answered 503: upstream unavailable."]) {
       const router = createSpaceRouter({ routes: async () => [free, ...ROUTES] });
       const call = vi.fn(async (attempt: { id: string; route: string }) => attempt.route === "AZURE_OPENAI" ? { text: refusal, isError: true } : ok(attempt));
       const served = await router.run({ model: "auto-light", effort: "high", free: true }, call);
       expect(served.attempt.route).toBe("CLAUDE");
-      expect(served.failures).toEqual([expect.objectContaining({ route: "AZURE_OPENAI" })]);
-      expect(call).toHaveBeenCalledTimes(2);
+      expect(served.failures).toEqual([]);
+      expect(call).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -735,6 +791,30 @@ describe("R54-a: an operator turn never dies on one pool or on its step limit (3
     expect(run.mock.calls.map(([request]) => request.provider)).toEqual(["gemini", "claude"]);
     expect((operator as { onAttempt: ReturnType<typeof vi.fn> }).onAttempt).toHaveBeenLastCalledWith(expect.objectContaining({
       label: "Claude Opus 5.5 · Claude (high) on claude, continued after its step limit" }));
+  });
+
+  it("tries Azure fourth in Auto, preserves the Azure model and turn on continuation, and fails over on 429", async () => {
+    const azure = route("AZURE_OPENAI", "opencode", "azure", [{ id: "gpt-6.2-sol", label: "Sol", efforts: ["low", "high"] }]);
+    const space = createSpaceRouter({ routes: async () => [...ROUTES.slice(0, 3), azure, ...ROUTES.slice(3)] });
+    const pick = async () => ({ provider: "space" as const, model: "auto", effort: "max", fallbackModel: null });
+    const refusal = { text: "Azure OpenAI: rate limited (Space Gateway 429 rate_limit_exceeded)", isError: true };
+    const { run, backend } = backendOf([
+      { text: "All Claude accounts reached their usage limit.", isError: true },
+      { text: "Codex: quota exhausted.", isError: true },
+      { text: "Claude via OpenCode: quota exhausted.", isError: true },
+      { text: "OpenCode stopped at the Nous turn limit.", isError: true },
+      refusal,
+      { text: "Finished on Gemini.", isError: false }
+    ]);
+    expect(await turnRunner(options, backend, pick as never, async () => false, async () => false, space)(turn("OPERATOR"), new AbortController().signal))
+      .toMatchObject({ text: "Finished on Gemini.", model: "gemini:gemini-4-argon-high" });
+    expect(run.mock.calls.map(([request]) => request.model)).toEqual([
+      "claude-opus-5-5", "gpt-6-astra", "claude-opus-5-5", "azure:gpt-6.2-sol", "azure:gpt-6.2-sol", "gemini-4-argon-high"
+    ]);
+    for (const [request] of run.mock.calls.slice(3, 5)) expect(request).toMatchObject({ provider: "opencode", effort: "high",
+      turnId: "nous_turn:0123456789abcdef01234567", caller: "nous-operator" });
+    expect(run.mock.calls[4]![0].prompt).toContain("earlier attempts before 4");
+    expect(space.cooling("AZURE_OPENAI")).toMatchObject({ kind: "throttle" });
   });
 
   it("a turn that acted goes on past its route's pool refusal; a Codex 429 the Gateway then shows out of quota is quota (13/11 18:07 UTC)", async () => {

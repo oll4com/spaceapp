@@ -68,6 +68,9 @@
 .ny-text ol, .ny-text ul { padding-left: 20px; }
 .ny-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13px; }
 .ny-facts:empty { display: none; }
+/* Operator 7/12 (text one letter per line): "What it is / Data needed" is a paragraph; .ny-facts is the dt/dd grid. */
+.ny-about { overflow-wrap: anywhere; }
+.ny-card > .ny-about { grid-column: 2 / -1; }
 .ny-facts dt { color: var(--modern-muted, #aaaaaa); }
 .ny-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ny-facts a, .ny-text a { color: var(--modern-accent, #82aaff); }
@@ -216,7 +219,7 @@ button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #
 @container ny-card (max-width: 439px) {
   .ny-answers .dock-kit-button { flex: 1 1 100%; }
   /* What follows the title uses the whole card, not only the column right of the icon. */
-  .ny-actions, .ny-answers, .ny-sent, .ny-error, .ny-details, .ny-field, .ny-files, .ny-live, .ny-more, .ny-folded { grid-column: 1 / -1; }
+  .ny-actions, .ny-answers, .ny-sent, .ny-error, .ny-details, .ny-field, .ny-files, .ny-card > .ny-about, .ny-live, .ny-more, .ny-folded { grid-column: 1 / -1; }
   /* A closed row keeps one meta line (room · pane · time); its kind and source stay for screen readers, the kind on the tile's hover. */
   .ny-card:not(.is-open) .ny-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
   .ny-card:not(.is-open) .ny-meta > :is(.ny-kind, .ny-source) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

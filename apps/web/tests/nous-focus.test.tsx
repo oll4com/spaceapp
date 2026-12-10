@@ -53,6 +53,8 @@ let records: SpaceNotification[] = [];
 let visibility = "visible";
 /** Nous's dock is fullscreen on this screen. */
 let nousFullscreen = false;
+/** The shell's reload after a reopen (PANE_UPDATED): Emma shows open. */
+let reopenEmma: () => void = () => undefined;
 
 function Harness() {
   const [selectedRoomId, setRoom] = useState<string | null>("room:home000001");
@@ -60,6 +62,7 @@ function Harness() {
   const [panes, setPanes] = useState<Pane[]>([pane(HOME_MAX, "room:home000001", "Andy", { isMaximized: true }), pane(EMMA, "room:work000001", "Emma", { mode: emmaMode, isClosed: emmaClosed }),
     pane(CODY, "room:work000001", "Cody", { mode: "BROWSER" })]);
   const [dock, setDock] = useState<{ surface: SideSurface; open: boolean }>({ surface: "nous", open: true });
+  reopenEmma = () => setPanes((current) => current.map((item) => item.id === EMMA ? { ...item, isClosed: false } : item));
   const element = useNousFocus({
     rooms, panes: emmaLoaded ? panes : panes.filter((item) => item.id !== EMMA), selectedRoomId, selectedPaneId,
     selectRoom: async (roomId) => { calls.push(`room ${roomId}`); setRoom(roomId); },
@@ -533,6 +536,25 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(0);
     expect(screen.getByRole("alert").textContent).toContain("no longer available");
     expect(fetched("/notifications/notification:closed/read")).toBe(false);
+  });
+
+  it("operator 8/12: Go on a card whose pane closed opens that pane again and goes there", async () => {
+    emmaClosed = true;
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    const closed = pane(EMMA, "room:work000001", "Emma", { isClosed: true });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("includeClosed")) return Response.json({ data: [closed] });
+      if (init?.method === "PATCH" && url.endsWith(`/panes/${EMMA}`)) { reopenEmma(); return Response.json({ ...closed, ...JSON.parse(String(init.body)) }); }
+      return base(input, init);
+    });
+    render(<Harness />);
+    await takeMeThere();
+    await advance(500);
+    const patch = vi.mocked(fetch).mock.calls.find(([url, init]) => init?.method === "PATCH" && decodeURIComponent(String(url)).endsWith(`/panes/${EMMA}`));
+    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({ isClosed: false });
+    expect(calls).toContain(`select ${EMMA}`);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // Operator nous_msg:4031716d (9/11 13:29 BKK, video: Go now to a pane that was gone, 5 s later his 2FA typing in that room was cut by a jump back).

@@ -70,7 +70,7 @@ export function handoffPostingFor(reason: string, applications: JobApplication[]
 export function runProgress(view: JobApplyRunView | null): { done: number; total: number } | null {
   if (!view?.run || (view.status !== "RUNNING" && view.status !== "PAUSED")) return null;
   const counters = view.run.counters;
-  const done = counters.submitted + counters.failed + counters.needsUser;
+  const done = counters.submitted + counters.failed + counters.needsUser + (counters.skipped ?? 0);
   return { done, total: done + view.queue.length + (view.current ? 1 : 0) };
 }
 

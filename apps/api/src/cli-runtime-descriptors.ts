@@ -63,6 +63,8 @@ export interface CliRuntimeDescriptor {
   launchesDefaultModel?: true;
   credentialVerifiedReason: string;
   loginBootstrapReason: string | null;
+  /** Arguments that start the CLI as an Agent Client Protocol agent on stdio; only runtimes listed here can run as an ACP Chat provider. */
+  acpArgs?: readonly string[];
 }
 
 const proxmoxHome = SPACE_AGENT_HOME;
@@ -123,7 +125,9 @@ export const cliRuntimeDescriptors: readonly CliRuntimeDescriptor[] = [
     // Operator 3/12 (nous_msg:711db3e3, supersedes 2026-10-11 for panes): no pane gets big-pickle from Space; the CLI starts on its own config.
     defaultModelId: null,
     credentialVerifiedReason: "OpenCode is available without credentials. A working free model is checked on first launch.",
-    loginBootstrapReason: null
+    loginBootstrapReason: null,
+    // `opencode acp` answered initialize, session/new and session/prompt through packages/acp-client (7/12).
+    acpArgs: ["acp"]
   },
   {
     key: "codex",

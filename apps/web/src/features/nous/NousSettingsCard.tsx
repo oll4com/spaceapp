@@ -56,6 +56,9 @@ export function NousSettingsToggles({ settings, onChange, className }: {
       <SpaceToggle className={className} label="Never refuse my requests" ariaLabel="Nous never refuses my requests"
         help="Nous carries out every task you ask without refusing, narrowing or questioning it. Security is the exception (secrets, the Vault, sign-ins, your hosts, Space's own gates), and releases, deletes and third parties still come to you as decisions."
         checked={Boolean(settings?.neverRefuse)} disabled={!settings} onChange={(neverRefuse) => onChange({ neverRefuse })} />
+      <SpaceToggle className={className} label="Memory review" ariaLabel="Nous memory review"
+        help="After every 20 of Nous's turns for you (background turns do not count), a cheap model without tools reads them and proposes memories and skills. Nothing is saved until you approve its card in Needs you."
+        checked={settings?.memoryReview ?? true} disabled={!settings} onChange={(memoryReview) => onChange({ memoryReview })} />
       <SpaceToggle className={className} label="Shell" ariaLabel="Nous may use a shell"
         help="Nous runs commands itself as your CLI user, like a pane, never with sudo. Off: it asks a pane to run them."
         checked={Boolean(settings?.shell)} disabled={!settings} onChange={(shell) => onChange({ shell })} />

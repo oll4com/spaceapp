@@ -91,13 +91,16 @@ describe("browser census", () => {
       session("pane:copilot1", "/p/cli-accounts/abc", [{ pageId: "T3", url: "about:blank", title: null, isActive: true }]),
       session("pane:blank0001", "/p/cli-accounts/def", [{ pageId: "T4", url: "about:blank", title: null, isActive: true }]),
       session("pane:closed001", "/p/cli-accounts/ghi", [{ pageId: "T5", url: "https://upwork.com/jobs", title: "Jobs", isActive: true }]),
-      session("pane:driven01", "/p/cli-accounts/jkl", [])
+      session("pane:driven01", "/p/cli-accounts/jkl", []),
+      session("pane:idleopen", "/p/cli-accounts/mno", [{ pageId: "T6", url: "https://example.com/jobs", title: "Jobs", isActive: true }]),
+      session("pane:filled01", "/p/cli-accounts/pqr", [{ pageId: "T7", url: "https://jobs.example.com/apply", title: "Apply", isActive: true }])
     ] as never);
     s.getPane.mockImplementation(async (paneId: string) => ({ id: paneId, paneName: paneId.slice(5), title: "t", mode: "FREELANCE_COPILOT", isClosed: paneId === "pane:closed001" }));
-    const census = await browserCensus({ store: s as never, fencedTargets: async () => [],
+    const census = await browserCensus({ store: s as never, fencedTargets: async (paneId) => paneId === "pane:filled01" ? ["T7"] : [],
       agentOf: async (paneId) => ({ active: paneId === "pane:driven01" }) as never });
-    // browser1: operator lease; copilot1: handoff waiting; driven01: an agent drives it. blank0001 and closed001 are idle.
-    expect(census.restartHolders.map((holder) => holder.paneId)).toEqual(["pane:browser1", "pane:copilot1", "pane:driven01"]);
+    // browser1: operator lease; copilot1: handoff waiting; driven01: an agent drives it; filled01: a filled form waits (fenced).
+    // blank0001, closed001 and idleopen (an open idle pane with a page, 10/12 nous_msg:c28f0c5d) do not hold it.
+    expect(census.restartHolders.map((holder) => holder.paneId)).toEqual(["pane:browser1", "pane:copilot1", "pane:driven01", "pane:filled01"]);
     expect(census.restartHolders[0]).toEqual({ paneId: "pane:browser1", roomId: "room:abcdef", paneName: "browser1", mode: "FREELANCE_COPILOT", tabs: ["https://upwork.com/jobs"] });
   });
 

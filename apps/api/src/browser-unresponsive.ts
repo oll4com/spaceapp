@@ -4,7 +4,7 @@ import { browserProfileLabel } from "./browser-census-routes.js";
 import { vaultFencedTargets } from "./vault/fence-hooks.js";
 
 type Store = Pick<SpaceStore, "getPane" | "getRoom" | "getActiveBrowserHandoffRequest">;
-type Note = (room: Room, pane: Pane, status: "NEEDS_DECISION", summary: string) => Promise<unknown>;
+type Note = (room: Room, pane: Pane, status: "NEEDS_DECISION" | "PROGRESS", summary: string) => Promise<unknown>;
 interface Details { paneId?: unknown; sessionId?: unknown; profilePath?: unknown; otherPanes?: unknown; why?: unknown }
 type Relaunch = (paneIds: string[]) => Promise<unknown>;
 
@@ -73,19 +73,28 @@ export async function relaunchOnReport(deps: { store: Pick<SpaceStore, "getActiv
  * never an operator card (goal 7365014c). Operator 20/11 (nous_msg:b8e674c1, a Job Copilot's Chrome hung 1 h 40 on a careers page): a
  * Chrome still not answering `relaunchAfterMs` later is relaunched in every case, an open handoff, sign-in or Vault fill included, through
  * the route change's stop+start (`relaunch`, PaneBrowserAccountControl.relaunch). An episode ends with the pane's next call that succeeds.
+ * Operator 8/12 (Dino/Max read "needs a decision to restart Chrome" 3 days after Space relaunched it): the end files a PROGRESS report that replaces it.
  */
 export function withUnresponsiveReport<T extends { getActive(pane: Pane): Promise<unknown> }>(manager: T, deps: {
   store: Store; note: () => Note | undefined; warn?: (error: unknown) => void; relaunch?: Relaunch; relaunchAfterMs?: number;
 }): T {
   const reported = new Set<string>();
   const relaunching = new Set<string>();
+  const recovered = (paneId: string, how: string) => {
+    if (!reported.delete(paneId)) return;
+    void (async () => {
+      const note = deps.note();
+      const pane = note && await deps.store.getPane(paneId);
+      if (note && pane) await note(await deps.store.getRoom(pane.roomId), pane, "PROGRESS", `Chrome of pane ${pane.paneName ?? pane.title} (${paneId}) ${how}; no decision needed.`);
+    })().catch((error: unknown) => deps.warn?.(error));
+  };
   // About 30 s: the host's background probe had its chance to clear a Chrome that was only slow; the recheck's own probe decides.
   const recheck = (paneId: string) => setTimeout(() => {
     if (relaunching.has(paneId) || !deps.relaunch) return;
     relaunching.add(paneId);
     // A relaunched Chrome starts a new episode: if it hangs again it is reported and relaunched again.
     void Promise.resolve(deps.store.getPane(paneId)).then((pane) => relaunchIfUnresponsive(manager, pane, deps.relaunch!))
-      .then((relaunched) => { if (relaunched) reported.delete(paneId); })
+      .then((relaunched) => { if (relaunched) recovered(paneId, "was relaunched by Space"); })
       .catch((error: unknown) => deps.warn?.(error)).finally(() => relaunching.delete(paneId));
   }, deps.relaunchAfterMs ?? 30_000).unref?.();
   const paneOf = (target: unknown) => typeof target === "string" ? target
@@ -113,7 +122,7 @@ export function withUnresponsiveReport<T extends { getActive(pane: Pane): Promis
         if (!(result instanceof Promise)) return result;
         return result.then((answer: unknown) => {
           const paneId = paneOf(args[0]);
-          if (typeof paneId === "string") reported.delete(paneId);
+          if (typeof paneId === "string") recovered(paneId, "answers again");
           return answer;
         }, (error: unknown) => {
           const failed = error as { errorCode?: unknown; code?: unknown; details?: Details } | null;

@@ -29,6 +29,7 @@ import {
 import { api } from "../../api.js";
 import { agentFileName } from "./agent-files-api.js";
 import { SignatureRequests, SignButton } from "./SignatureRequests.js";
+import { PublicSites } from "../public-sites/PublicSites.js";
 import { ARTIFACTS_UPDATED_EVENT, dispatchArtifactsUpdated, isArtifactsUpdatedDetail } from "../../artifact-events.js";
 import { setArtifactDragData } from "../artifacts/artifact-drag.js";
 import { FileInfoDialog } from "../file-info/FileInfoDialog.js";
@@ -1758,6 +1759,7 @@ export function AgentFilesDock({ activeRoom, refreshKey = null, paneTitles }: Ag
         {loadError && entries.length ? <DockNotice onDismiss={() => setLoadError(null)}>{loadError}</DockNotice> : null}
         {uploading ? <DockNotice tone="info">Uploading files…</DockNotice> : null}
         <SignatureRequests refreshKey={refreshKey} />
+        <PublicSites refreshKey={refreshKey} />
 
         {!activeRoom ? (
           <DockState kind="empty" icon={AgentFiles} title="Select a room to view its Agent Files." />

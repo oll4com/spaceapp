@@ -83,7 +83,8 @@ const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
   ["the operator's hands", /\boperator\b|\bapprov|χειριστ|έγκρισ/i],
   ["a sign-in", /sign[- ]?in|log[- ]?in|\b(?:2fa|mfa|otp|captcha)\b|hand-?off|verification code|σύνδεσ/i],
   ["a third party", /third[- ]party|\b(?:vendor|client|customer|support|recruiter)s?\b|their (?:reply|answer)|reply from|τρίτ/i],
-  ["quiet hours", /quiet hours|held for the morning|ώρες ησυχίας/i],
+  // Step log 7-8/12 (5 night follow-ups refused, 3 never set): a decision prepared at night for the operator's morning batch waits on quiet hours.
+  ["quiet hours", /quiet hours|held for the morning|ώρες ησυχίας|\bmorning (?:batch|review)\b|\bmorning\b[^.\n]{0,40}?\b(?:0?9:00|decision|card)\b/i],
   // 2026-11-07 REVIEW: «Επαναφορά του Claude Max dev» (Greek for its reset) was read as no hold at all.
   [QUOTA_RESET_HOLD, /\breset|\b(?:daily|weekly|hourly) (?:cap|limit)|\bquota\b|rate[- ]limit|usage limit|low[- ]spend|επαναφορ|μηδενισμ/i],
   // 2026-11-02 REVIEW (20 of 85 "could have run today", most of them follow-ups on the batched promote, rule 04c051fe): a promote or a ticket on its way is a real hold.
@@ -92,7 +93,8 @@ const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
   // Queue items 846 + 915 (goal 35813e48): a fixed window ("reboot window 04:30-05:00") and a running job's ETA are real holds too.
   ["a fixed time window", /\b\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}\b|\b(?:maintenance|reboot|backup|release|change) window\b/i],
   // Queue 10/11 REVIEW (5 "held only by your reason" on scheduled timer waits): a timer, cron or scheduled run at a clock time is a fixed time.
-  ["a scheduled time", /\b(?:timers?|cron|scheduled|space-task)\b[^.\n]{0,60}?\b\d{1,2}:\d{2}\b|\b\d{1,2}:\d{2}\b[^.\n]{0,40}?\b(?:timers?|cron)\b/i],
+  // Step log 8/12 03:03Z ("Timer task … at 13:00Z" refused): a UTC "Z" suffix is still a clock time.
+  ["a scheduled time", /\b(?:timers?|cron|scheduled|space-task)\b[^.\n]{0,60}?\b\d{1,2}:\d{2}Z?\b|\b\d{1,2}:\d{2}Z?\b[^.\n]{0,40}?\b(?:timers?|cron)\b/i],
   // 14/11 REVIEW item 6 (plan bpqbhztxAFG3: "Bob's battery measurement owns it until ~19:57 UTC"): another job holding the slot is one too.
   // 14/11 02:51 (refused: "once pve-az public-host restic/vzdump backup finishes (~04:15 UTC)"): an approximate time after the verb is an ETA too.
   [RUNNING_JOB_HOLD, /\beta\b|\b(?:finish|complet|end)(?:es|s)? (?:(?:at|by|around)\b|\(?~\s*\d)|still running|\b(?:owns|holds|occupies) (?:it|the \w+) until\b|\bbusy until\b/i],

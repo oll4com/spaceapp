@@ -315,6 +315,9 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     const bucket = chargedByPrefix.get(cited.slice(0, cited.indexOf(":") + 9));
     return Boolean(bucket?.some((full) => full.startsWith(cited)));
   });
+  // 8/12 (lessons-ignored-stop-order also added at once to lessons-stale-waits-on-you as "same cause", then saved distinct): an incident
+  // "saved as K" whose lesson K exists is counted once, on K.
+  const lessonKeys = new Set(input.lessons.map((lesson) => lesson.key));
   for (const lesson of input.lessons) {
     if (!/^lessons(?:-|$)/.test(lesson.key)) continue;
     const text = lesson.text ?? "";
@@ -325,7 +328,9 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
     for (const { at, text: part } of parts) {
       // The window first and one parse per part: every part parsed its date twice per charged turn (stable 14/11: 571 turns, 869 ms of main thread per compute).
       const time = Date.parse(at ?? "");
-      if (!at || !(time >= since && time <= input.now) || charged.some(([from, to]) => time >= from && time <= to) || citesCharged(part)) continue;
+      const savedAs = /^--- Incident \([^,)]*, saved as (\S+)\)/.exec(part)?.[1];
+      if (!at || !(time >= since && time <= input.now) || charged.some(([from, to]) => time >= from && time <= to) || citesCharged(part)
+        || (savedAs && savedAs !== lesson.key && lessonKeys.has(savedAs))) continue;
       const day = on(at); if (day) { day.lessons += 1; day.records = [...day.records ?? [], `lesson ${lesson.key} ${at}`]; seen(day, "lessons", at); }
     }
   }

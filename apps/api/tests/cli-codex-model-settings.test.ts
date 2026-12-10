@@ -9,6 +9,7 @@ import { CliHostClient } from "@space/cli-host";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp, type CreateAppOptions } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
+import { buildCliSpawnArgs } from "../src/cli-terminal.js";
 import { createCodexCliModeDefaultsService } from "../src/codex-cli-mode-defaults.js";
 import type { SpaceAgentControl } from "../src/space-agent.js";
 const csrfHeaderName = "x-space-csrf-token";
@@ -131,6 +132,71 @@ async function enabledCliConfig(commandDir: string, extra: NodeJS.ProcessEnv = {
 
 
 describe("Codex model settings", () => {
+  it.each(["stable", "dev"])("on %s, preserves the session on failed preflight, switches providers, and resumes each original Codex thread", async (instance) => {
+    const commandDir = await makeOwnedDirectory(join(tmpdir(), "space-codex-providers-"));
+    const wrapper = join(commandDir, "codex-vscode-parity");
+    const oldLauncher = '#!/bin/sh\n[ "$1" != azure-profile-ready ] || exit 1\necho READY\n';
+    const newLauncher = '#!/bin/sh\nif [ "$1" = azure-profile-ready ]; then echo space-gateway-azure; else echo READY; fi\n';
+    await writeFile(wrapper, oldLauncher, { mode: 0o755 });
+    const store = new InMemorySpaceStore();
+    const room = store.createRoom({ name: "Provider switch", initialPaneCount: 0 });
+    const pane = store.createPane({ roomId: room.id, title: "Codex", mode: "TERMINAL", terminalRuntimeId: "cli:codex", cwd: "/etc" });
+    const gatewayThread = "11111111-1111-4111-8111-111111111111";
+    const azureThread = "22222222-2222-4222-8222-222222222222";
+    const gateway = store.createPaneCliSession({ sessionId: "cli_session:test-gateway", roomId: room.id, paneId: pane.id,
+      providerId: "codex", agentId: "codex", runtimeId: "cli:codex", cwd: "/etc", codexThreadId: gatewayThread,
+      modelId: "gateway-only", reasoningEffort: "high", status: "RUNNING", isActive: true });
+    store.claimPaneCliCodexThread(gateway.sessionId, gatewayThread, "AUTO");
+    const terminate = vi.fn(async () => true);
+    const { app, cookie, csrfToken } = await authedApp({ store, config: await enabledCliConfig(commandDir, { SPACE_INSTANCE: instance }),
+      cliHostClient: { terminate, inspect: async () => null, health: async () => ({ ok: true, sessions: [] }), close: async () => {} } as unknown as CliHostClient,
+      codexCliModeDefaultsService: createCodexCliModeDefaultsService({ control: {
+        listModels: async () => [], readConfiguredModel: async () => ({ model: "gateway-only", reasoningEffort: "high" })
+      } }),
+      findCodexThreadId: async () => null,
+      codexParity: { getHistoryThread: async (id: string) => ({ id }) } as never,
+      codexHistoryAccessCoordinator: { withHistoryAttachment: async (work) => work(), withExclusivePurge: async (work) => work() }
+    });
+    const post = (route: string, payload: Record<string, unknown>) => app.inject({ method: "POST",
+      url: `/api/panes/${encodeURIComponent(pane.id)}/cli/${route}`, headers: { cookie, [csrfHeaderName]: csrfToken }, payload });
+    const switchTo = (expectedSessionId: string, accountProfileId: string | null) => post("session", {
+      runtimeId: "cli:codex", expectedSessionId, accountProfileId, forceRestart: true, reasoningEffort: "xhigh"
+    });
+    const azureProfile = "space-gateway-azure";
+    for (const launcher of [oldLauncher, '#!/bin/sh\necho READY\n']) {
+      await writeFile(wrapper, launcher);
+      const rejected = await switchTo(gateway.sessionId, azureProfile);
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(rejected.body).toContain("current conversation is unchanged");
+      expect(store.getActivePaneCliSession(pane.id)?.sessionId).toBe(gateway.sessionId);
+      expect(terminate).not.toHaveBeenCalled();
+    }
+    await writeFile(wrapper, newLauncher);
+    const toAzure = await switchTo(gateway.sessionId, azureProfile);
+    expect(toAzure.statusCode, toAzure.body).toBe(200);
+    const azure = toAzure.json().session;
+    expect(azure).toMatchObject({ modelId: "gpt-5-mini", reasoningEffort: "medium", accountProfileId: azureProfile });
+    store.claimPaneCliCodexThread(azure.sessionId, azureThread, "AUTO");
+    store.updatePaneCliSession(azure.sessionId, { modelId: "azure-only" });
+    store.updatePane(pane.id, { modelId: "azure-only" });
+    expect((await switchTo(gateway.sessionId, null)).statusCode).toBe(409);
+    const toGateway = await switchTo(azure.sessionId, null);
+    expect(toGateway.statusCode, toGateway.body).toBe(200);
+    if (instance === "dev") {
+      const { session, runtime } = toGateway.json();
+      expect(session).toMatchObject({ modelId: null, accountProfileId: null });
+      expect(store.getPane(pane.id).modelId).toBeNull();
+      expect(buildCliSpawnArgs(runtime, session, { codexChoosesDefaults: true })).toEqual(["--no-alt-screen"]);
+    } else {
+      expect(toGateway.json().session).toMatchObject({ modelId: "gateway-only", reasoningEffort: "high", accountProfileId: null });
+    }
+    for (const [taskId, threadId, profile] of [[azure.cliTaskId, azureThread, azureProfile], [gateway.cliTaskId, gatewayThread, null]]) {
+      const resumed = await post("resume", { taskId });
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toMatchObject({ mode: "NATIVE_RESUME", session: { cliTaskId: taskId, codexThreadId: threadId, accountProfileId: profile } });
+    }
+  });
+
   it("returns persisted model settings for a new Codex pane before its first thread exists", async () => {
     const commandDir = await makeOwnedDirectory(join(tmpdir(), "space-cli-persisted-model-command-"));
     const commandPath = join(commandDir, "codex-vscode-parity");

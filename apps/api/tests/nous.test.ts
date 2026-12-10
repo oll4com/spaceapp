@@ -1153,7 +1153,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       f.store.updatePaneBrowserSession("browser_session:cody", { pages: [{ pageId: "c1", kind: "PAGE", url: "https://www.patreon.com/payouts?step=2", title: "Payouts",
         isActive: true, openerPageId: null, canGoBack: false, canGoForward: false }] } as never);
       const [sent] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Patreon payouts", checked: ["Vault: the login is filled, the bank form waits"],
-        items: [{ text: "Enter the bank details on Patreon payouts", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
+        items: [{ text: "Enter the bank details on Patreon payouts", dataOwner: "PERSONAL", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
       expect(sent).toMatchObject({ ok: true });
       const page = { roomId: f.room.id, paneId: cody, target: "tab:c1" };
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", link: expect.objectContaining({ paneId: f.andy.id }),
@@ -4021,7 +4021,8 @@ describe("Nous's turns", () => {
     }], { now: () => clock });
     await f.service.send(owner, "βγάλε τον περιορισμό");
     await f.service.idle(owner);
-    expect(results[0]).toBe("result of space_world");
+    // Response time 7/12: reminded from 5 s on (the 30 s-only reminder set a 49 s median), never held before 30 s.
+    expect(results[0]).toBe("result of space_world\n\nThe operator has waited 8 s with no answer: call space_reply_now now with the short answer (what you found or will do), then go on with the work.");
     // Not held (it is under 30 s and the reply may now say the pane was told), only reminded.
     expect(results[1]).toBe("result of space_send_to_pane\n\nThe operator has waited 23 s with no answer: call space_reply_now now with the short answer (what you found or will do), then go on with the work.");
     expect(results[3]).toBe("result of space_send_to_pane");
@@ -4286,6 +4287,19 @@ describe("Nous's turns", () => {
     expect(rows.map((message) => message.kind)).toEqual(["ERROR"]);
     expect(rows[0]!.content).toBe("Nous is out of tokens on every account. They come back about 17:00: then I answer what waits by myself. Until then you get no more messages.");
     expect((await f.service.state(owner)).status).toBe("WAITING_QUOTA");
+  });
+
+  it("7/12 (Nous queue 2026-12-08): Gemini's HTTP 503 with Claude and its API key out of quota is the quota hold, not a failed operator turn", async () => {
+    const models = [{ id: "m", label: "M", efforts: ["none"] }];
+    const route = (name: SpaceRoute["route"], provider: SpaceRoute["provider"], extra: Partial<SpaceRoute> = {}): SpaceRoute =>
+      ({ route: name, name, runtime: provider, prefix: name, provider, enabled: true, available: true, reason: null, models, ...extra });
+    const router = createSpaceRouter({ routes: async () => [route("CLAUDE", "claude", { available: false, reason: "No active Claude subscription account.", resetAt: "2026-12-07T10:00:00.000Z" }),
+      route("CLAUDE_OPENCODE", "opencode"), route("ANTIGRAVITY", "gemini")] });
+    const refused = await router.run({ model: "auto", effort: "high" }, async (attempt) => ({ isError: true, text: attempt.route === "ANTIGRAVITY" ? "Gemini returned HTTP 503."
+      : "Claude via OpenCode: Space Gateway answered 400: You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.; provider unavailable." })).catch((error: unknown) => error);
+    expect((refused as SpaceRouteError).message).toMatch(/^Space provider: quota exhausted or unavailable on every enabled route/);
+    // A 5xx alone, or with another route that still has room, is that route's outage.
+    expect(spaceOutOfRoom((refused as SpaceRouteError).failures.slice(2))).toBe(false);
   });
 
   it("6/12 (nous_msg:b09cb0bd): out of tokens the operator hears ONE line per outage with the reset in their zone; background turns and new holds stay silent until a turn answers", async () => {

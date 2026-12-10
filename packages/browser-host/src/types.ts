@@ -189,6 +189,8 @@ export interface BrowserHostRuntime {
   /** Vault (ADR-012): the pane's live top frame for a broker use capability, and the sealed fill itself. */
   vaultTarget?(pane: Pane): Promise<unknown>;
   vaultFill?(pane: Pane, request: unknown, traceId: string): Promise<unknown>;
+  /** The passkey bridge to the operator's own device (apps/api/src/browser-webauthn.ts). */
+  passkey?(pane: Pane, input: unknown): Promise<unknown>;
   checkGoogleAccount?(identity: BrowserHostGoogleAccountIdentity, launch: boolean, context?: BrowserHostActorContext): Promise<BrowserHostGoogleAccountCheck>;
   adoptPaneGoogleProfile?(source: BrowserHostPaneProfileSource, context?: BrowserHostActorContext): Promise<BrowserHostPaneProfileAdoption>;
   startFrameStream?(
@@ -231,6 +233,7 @@ export type BrowserHostMethod =
   | "diagnostics"
   | "vaultTarget"
   | "vaultFill"
+  | "passkey"
   | "checkGoogleAccount"
   | "adoptPaneGoogleProfile"
   | "startFrameStream"

@@ -31,7 +31,7 @@ export const NOUS_VAULT_LIST_DESCRIPTION = "The Vault items the operator lets ag
   + "Logins agents saved, created or changed are listed and fillable at once with the Vault locked: never ask or remind the operator to unlock or open the Vault for them.";
 export const NOUS_VAULT_SAVE_DESCRIPTION = "Save a login you created (site, username or email, the password you chose, a label) into the operator's Vault. "
   + "It is sealed at once and fillable as soon as space_vault_list shows it, without the operator's unlock. A login that reached the operator (a site's mail with their credentials) may be saved too; "
-  + "a password that is not a website login goes to space_vault_key_save. loginPage: the login form's page on the login's own site; {handle, loginPage} alone sets it "
+  + "a password that is not a website login goes to space_vault_key_save. loginPage: the login form's page on the login's own site or its registrable domain (another site answers LOGIN_PAGE_OTHER_SITE: tell the operator); {handle, loginPage} alone sets it "
   + "on a saved login (null clears it), with no value changed and no unlock.";
 export const NOUS_VAULT_KEY_LIST_DESCRIPTION = "The operator's kept passwords and keys for agents (servers, VMs, SSH and admin accounts, API keys): ids and labels, never a value. "
   + "Look here before asking the operator for one; q narrows by words of the label. A pane writes one where it is needed with its space_vault_key_install {id}. BLOCKED while agent access is off.";

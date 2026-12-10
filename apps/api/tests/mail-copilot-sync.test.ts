@@ -40,7 +40,7 @@ function fakeGmail(token: string) {
     const draft = /^\/drafts\/([^/]+)$/.exec(path)?.[1];
     if (draft) return drafts.has(draft) ? Response.json({ id: draft, message: { id: `${draft}-msg` } }) : Response.json({ error: { message: "Requested entity was not found." } }, { status: 404 });
     if (path === "/profile") return Response.json({ emailAddress: "me@gmail.com", historyId: String(historyId) });
-    if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Clients", type: "user" }, { id: "Label_9", name: "Job Applications/Confirmations", type: "user" }] });
+    if (path === "/labels") return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }, { id: "Label_1", name: "Clients", type: "user" }, { id: "Label_9", name: "Job Applications/Confirmations", type: "user" }, { id: "Label_8", name: "Job Applications/Rejections", type: "user" }] });
     if (path === "/labels/INBOX") return Response.json({ id: "INBOX", threadsUnread: 0 });
     if (path === "/settings/sendAs") return Response.json({ sendAs: [{ sendAsEmail: "me@gmail.com", isPrimary: true, isDefault: true }, { sendAsEmail: "Office@MyShop.example", verificationStatus: "accepted" }] });
     if (path === "/history") {
@@ -88,8 +88,9 @@ const full: ConnectorCapability[] = ["MAIL_READ", "MAIL_COMPOSE", "CALENDAR", "M
 const google: MailCopilotGoogleAccess = {
   googleConfigured: true,
   async googleAccounts() { return [{ email: "me@gmail.com", capabilities: full }]; },
-  async googleAccessToken(_owner, email) { if (email !== "me@gmail.com") throw new Error("not allowed"); return "token-me"; }
+  async googleAccessToken(_owner, email) { if (tokenFailure) throw tokenFailure; if (email !== "me@gmail.com") throw new Error("not allowed"); return "token-me"; }
 };
+let tokenFailure: Error | null = null;
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "space-mail-copilot-sync-"));
@@ -123,6 +124,17 @@ async function fixture() {
 }
 
 describe("mail copilot sync poller", () => {
+  it("says an account has not allowed Gmail only for a missing or revoked grant; a token refresh lost to the network keeps its reason (8/12)", async () => {
+    const { app, pane, headers } = await fixture();
+    const modify = async () => (await app.inject({ method: "POST", url: "/api/mail-copilot/threads/t1/modify", headers, payload: { paneId: pane.id, account: "me@gmail.com", action: "archive" } })).json().error?.message as string;
+    try {
+      tokenFailure = new TypeError("fetch failed");
+      expect(await modify()).toBe("Google gave no Gmail token for me@gmail.com (fetch failed); its access is still allowed.");
+      tokenFailure = Object.assign(new Error("me@gmail.com has not allowed this access."), { code: "CONNECTOR_NEEDS_CONNECTION" });
+      expect(await modify()).toContain("me@gmail.com has not allowed full Gmail access for Space");
+    } finally { tokenFailure = null; await app.close(); }
+  });
+
   it("syncs each owner's account once per tick across open Mail Copilot panes, skips rooms without an owner and closed panes, and holds an account after repeated failures", async () => {
     const calls: string[] = [];
     const states: Record<string, { consecutiveFailures: number; updatedAt: string }> = { "u1|held@gmail.com": { consecutiveFailures: 3, updatedAt: new Date().toISOString() } };
@@ -271,6 +283,21 @@ describe("mail copilot learns from Gmail history", () => {
       expect(notices.map((row) => row.link.target)).not.toContain("thread:me@gmail.com:rt3");
       // ...and no work item for the copilot.
       expect(events.find((event) => event.type === "MAIL_RECEIVED" && event.threadId === "rt3")?.status).toBeNull();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("leaves a rule naming several Job Applications labels to the copilot on arrival (report audit 8/12: every rejection went under the last label)", async () => {
+    const { app, headers, gmail, sync, repository, owner } = await fixture();
+    try {
+      await sync.tick();
+      await app.inject({ method: "POST", url: "/api/mail-copilot/rules", headers, payload: { name: "Applications to one of the folders", accountEmail: "me@gmail.com", condition: { subjectPattern: "application" }, action: { type: "MOVE", labels: ["Label_9", "Job Applications/Rejections"] } } });
+      const single = (await app.inject({ method: "POST", url: "/api/mail-copilot/rules", headers, payload: { name: "Receipts", accountEmail: "me@gmail.com", condition: { subjectPattern: "receipt" }, action: { type: "MOVE", labels: ["Label_9", "Label_1"] } } })).json().rule;
+      gmail.receive({ id: "j1", threadId: "jt1", from: "Acme <no-reply@acme.example>", subject: "Your application", labelIds: ["INBOX"], plain: "We will not move forward." });
+      gmail.receive({ id: "j2", threadId: "jt2", from: "Acme <no-reply@acme.example>", subject: "Your receipt", labelIds: ["INBOX"], plain: "Thanks." });
+      await sync.tick();
+      expect((await repository.listActions(owner, { actions: ["MOVE"], limit: 5 })).map((row) => [row.threadId, row.ruleId])).toEqual([["jt2", single.id]]);
     } finally {
       await app.close();
     }
@@ -756,13 +783,13 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     gmail.receive(mail("gcp", "Google Cloud <cloudplatform-noreply@google.com>", "Action required: your billing account 01DB67 is past due or has invalid payment information.", ""));
     gmail.receive(mail("plus", "ChatGPT <noreply@tm.openai.com>", "Η πρόσβασή σου στο πρόγραμμα Plus θα λήξει σύντομα", "Ενημέρωσε τον τρόπο πληρωμής"));
     gmail.receive(mail("temu", "Temu Seller <seller@orders.temu.com>", "Έχετε μια νέα παραγγελία. Αποστολή τώρα", "PO-079"));
-    // Operator 5/12 nous_msg:9fcf6cc9: a Skroutz order is an item and Nous's line with the acceptance steps, never a card.
+    // Operator 5/12 nous_msg:9fcf6cc9: a Skroutz order is an item and Nous's line naming the auto-accept runner (7/12 3ba3b416), never a card.
     gmail.receive(mail("skz", "Skroutz <noreply@skroutz.gr>", "Νέα παραγγελία για το κατάστημά σας!", "Κωδικός παραγγελίας 261205-1662852"));
     gmail.receive(mail("aade", "no-reply@aade.gr", "Ανάρτηση μηνύματος στον προσωπικό σας λογαριασμό στο TaxisNet", "Αγαπητέ κύριε"));
     gmail.receive(mail("vzd", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup failed: interrupted by signal", "207 codex-dev err"));
     // Look-alikes stay ordinary mail.
     gmail.receive(mail("ads", "ADS Solutions <newsletter@ads-solutions.gr>", "Σας προτείνει το ChatGPT στους πελάτες σας;", "Newsletter"));
-    gmail.receive(mail("promo", "Nadia <nadia.li@temu.com>", "TEMU × Η επιχείρησή σας: Προλάβετε την περίοδο της Black Friday", ""));
+    gmail.receive(mail("promo", "Promo <someone@example.com>", "TEMU × Η επιχείρησή σας: Προλάβετε την περίοδο της Black Friday", ""));
     gmail.receive(mail("ok", "Proxmox VE <info@example.invalid>", "vzdump backup status (pve): backup successful", "207 codex-dev ok --notification-mode"));
     for (let pass = 0; pass < 8; pass++) await service.syncAccount(owner, pane, "me@gmail.com");
     const surfaced = ["pay", "pay2", "gcp", "plus", "temu", "skz", "aade", "vzd"];
@@ -776,7 +803,8 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(lines.every((entry) => entry.urgent)).toBe(true);
     expect(lines.find((entry) => entry.key.endsWith(":pay"))!.line).toContain("(a payment or billing failure)");
     expect(lines.find((entry) => entry.key.endsWith(":vzd"))!.line).toContain("(system mail reporting a failure)");
-    expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("accept it if still pending, run the payment check");
+    expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("the automatic API runner accepts it");
+    expect(lines.find((entry) => entry.key.endsWith(":skz"))!.line).toContain("never accept by hand");
     expect(lines.find((entry) => entry.key.endsWith(":temu"))!.line).not.toContain("Skroutz Merchants");
     expect(mustSurfaceSignal("payments-noreply@google.com", "Google Workspace: Payment was declined for example.invalid", "")).toBe("a payment or billing failure");
     expect(mustSurfaceSignal("no-reply@starlink.com", "Starlink Payment Failed", "")).toBe("a payment or billing failure");

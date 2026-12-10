@@ -44,9 +44,14 @@ describe('BROWSER_UNRESPONSIVE report to Nous', () => {
     expect(summary).toContain('Space relaunches it and its other panes on the same page');
     down = false;
     await expect(wrapped.getActive({ id: 'pane:a' })).resolves.toBe('ok');
+    // Operator 8/12: the episode's end replaces the needs-decision report, once.
+    await vi.waitFor(() => expect(note).toHaveBeenCalledTimes(2));
+    expect(note.mock.calls[1]?.[2]).toBe('PROGRESS');
+    expect(note.mock.calls[1]?.[3]).toContain('Huawei form (pane:a) answers again; no decision needed.');
+    await expect(wrapped.getActive({ id: 'pane:a' })).resolves.toBe('ok');
     down = true;
     await expect(wrapped.getActive({ id: 'pane:a' })).rejects.toThrow('not answering');
-    await vi.waitFor(() => expect(note).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(note).toHaveBeenCalledTimes(3));
   });
   it('relaunches a Chrome still not answering with its other panes, handoff and Vault fence open included; not one that answers again', async () => {
     let down = true;

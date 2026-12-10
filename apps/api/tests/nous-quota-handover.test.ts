@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { geminiQuotaHold } from "../src/nous/pane-quota-guard.js";
-import { claudeMaxHasNoRoom, createQuotaHandover, RESUME_TEXT, handoverCovers, handoverTarget, quotaPool, runtimeOfType, withRoomText, type QuotaHandoverDeps, type QuotaHandoverRecord } from "../src/nous/quota-handover.js";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeMaxHasNoRoom, CONVERSATION_MAX, createHandoverSummary, createPaneConversation, createQuotaHandover, SUMMARY_MAX, RESUME_TEXT, handoverCovers, handoverTarget, quotaPool, runtimeOfType, withRoomText, type QuotaHandoverDeps, type QuotaHandoverRecord } from "../src/nous/quota-handover.js";
 import { renderNousProviderAdvice, type NousProviderRoom } from "../src/nous/tokens.js";
 import { ACCOUNT_VERIFICATION_RULE } from "../src/agents-dashboard.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
@@ -150,6 +153,9 @@ describe("no-room guard", () => {
     expect(await gemini.tools.execute("space_execute", { room: "Felix", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: [oscar.id] }, text: "save to memory" }] }, ctx)).not.toMatchObject({ refused: true });
     for (const live of ["claude-opus-4-6", null]) // a live Claude model, or none (stored claude-opus-4-6), is still refused
       expect(await run(live).tools.execute("space_send_to_pane", save, ctx)).toMatchObject({ refused: true, result: expect.stringContaining("Claude · GPT on Antigravity") });
+    // 1-7/12: 25 such refused saves told Nous to give the work elsewhere; a save names the close that saves for the pane, a work prompt does not.
+    expect((await run(null).tools.execute("space_send_to_pane", save, ctx)).result).toContain("close it with space_close_pane and `moved`");
+    expect((await run(null).tools.execute("space_send_to_pane", { ...save, text: "next step" }, ctx)).result).not.toContain("space_close_pane");
   });
 
   // Operator 28/11 22:19 BKK (nous_msg:0ee535e0): Codex at 0% with "+1 reset" took Cody, Hugo and Iris in Bruno into 429s; a credit is no room until the operator spends it.
@@ -319,7 +325,7 @@ describe("quota handover", () => {
     expect(f.roomTool).not.toHaveBeenCalled();
   });
 
-  function harness(opts: { rooms?: NousProviderRoom[]; code?: boolean; idle?: boolean; cap?: number; resetsAt?: string; busy?: QuotaHandoverDeps["busy"]; runtime?: string; modelId?: string; rule?: string; id?: string } = {}) {
+  function harness(opts: { rooms?: NousProviderRoom[]; code?: boolean; idle?: boolean; cap?: number; resetsAt?: string; busy?: QuotaHandoverDeps["busy"]; runtime?: string; modelId?: string; rule?: string; id?: string; summary?: string } = {}) {
     const bob = pane(opts.id ?? "pane:bob00001", "Bob", opts.runtime ?? "cli:codex", { cwd: "/opt/spaceapp/var/worktrees/space/wt-x", taskMetadata: { description: "Fix the parser", steps: ["read", "fix"], planId: "clipboard:plan1" } } as never);
     const andy = pane("pane:andy0001", "Andy", "cli:claude");
     const panes: Pane[] = [bob, ...(opts.idle ? [andy] : [])];
@@ -342,7 +348,7 @@ describe("quota handover", () => {
       listPanes: async () => [...panes], execute, reports: async () => "Bob reported: parser half done", notice,
       record: { get: async (id) => records.get(id) ?? null,
         write: async (_pane, value, expected) => { if ((records.get(_pane.id)?.version ?? 0) !== expected) return false; records.set(_pane.id, { version: expected + 1, value }); return true; } },
-      isCode: () => opts.code ?? true, busy: opts.busy
+      isCode: () => opts.code ?? true, busy: opts.busy, ...(opts.summary !== undefined ? { summary: async () => opts.summary! } : {})
     });
     return { handover, execute, notice, records, bob, closedUnder };
   }
@@ -361,6 +367,35 @@ describe("quota handover", () => {
     h.bob.isClosed = false;
     await h.handover.tick();
     expect(h.execute).toHaveBeenCalledTimes(4);
+  });
+
+  it("gives the successor a bounded summary of the pane's own conversation, newest turns first (plan ProxdWUf5jYV step 2c)", async () => {
+    const h = harness({ summary: "Goal: fix the parser in src/parse.ts; last step: tests for nested quotes" });
+    await h.handover.tick();
+    const text = String((h.execute.mock.calls[2]![2] as { text: string }).text);
+    expect(text).toContain("Where it stopped (a summary of its own conversation):\nGoal: fix the parser in src/parse.ts");
+    expect(text).toContain("parser half done");
+
+    // The conversation: Claude's prompts with their answers, oldest first, cut from the old end at CONVERSATION_MAX.
+    const big = "x".repeat(CONVERSATION_MAX / 2);
+    const conversation = createPaneConversation({ store: { getActivePaneCliSession: async () => ({ sessionId: "s1", purpose: "NORMAL", runtimeId: "cli:claude" }) as never },
+      activeSessionPids: async () => new Map(), claude: async () => ({ tasks: [{ taskId: "t1", title: `old ${big}` }, { taskId: "t2", title: `mid ${big}` }, { taskId: "t3", title: "fix the parser" }],
+        turnResults: [{ taskId: "t3", answer: "Tests added for nested quotes." }] }) as never });
+    const read = (await conversation(h.bob))!;
+    expect(read.startsWith("Prompt: mid ")).toBe(true);
+    expect(read.endsWith("Prompt: fix the parser\nAnswer: Tests added for nested quotes.")).toBe(true);
+    expect(read.length).toBeLessThanOrEqual(CONVERSATION_MAX);
+
+    // The summary goes through Space Gateway's background routes, cut at SUMMARY_MAX; no key or no answer is "" and never blocks the handover.
+    const keyFile = join(await mkdtemp(join(tmpdir(), "handover-")), "key");
+    await writeFile(keyFile, "sk-test\n");
+    const asked: string[] = [];
+    const fetchImpl = (async (_url: string, init?: RequestInit) => { asked.push(String(init?.body));
+      return new Response(JSON.stringify({ choices: [{ message: { content: "y".repeat(SUMMARY_MAX + 50) }, finish_reason: "stop" }] }), { status: 200 }); }) as typeof fetch;
+    const summary = createHandoverSummary({ baseUrl: "http://127.0.0.1:4920", keyFile, conversation, fetchImpl });
+    expect(await summary(h.bob)).toHaveLength(SUMMARY_MAX);
+    expect(asked[0]).toContain("Tests added for nested quotes.");
+    expect(await createHandoverSummary({ baseUrl: "http://127.0.0.1:4920", keyFile: null, conversation, fetchImpl })(h.bob)).toBe("");
   });
 
   // 1/12 step log (Andy, Iris, Hugo handed over twice): a monitor re-check shifting `since` does not start a second handover while nobody prompted the pane; a new prompt after the handover does.

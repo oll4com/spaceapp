@@ -8,6 +8,7 @@ import type { NousScorecard } from "./progress.js";
 import type { NousRequests } from "./requests.js";
 import type { NousGoalHistory } from "./goal-history.js";
 import type { NousService } from "./service.js";
+import { createNousTurnTrace } from "./turn-trace.js";
 import { requestNousClient } from "../request-helpers.js";
 import { registerNousSelftest, type NousSelftestDeps } from "./selftest.js";
 import { acceptLanguages, LINK_APP, NOUS_LINK_DECISION_CATEGORIES, nousLinkAnswerRequestSchema, nousLinkSettingsInputSchema, SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -50,6 +51,8 @@ export interface NousRouteDependencies {
   stepTranslations?(owner: string, messages: NousMessage[], traceId?: string): Promise<NousMessage[]>;
   /** The marked-outcome path (space_settle_decision's, wiring.ts): an APPROVED decision done with proof or void; any other comes back as it is. */
   settleDecision?(owner: string, id: string, settlement: { state: "DONE" | "VOID"; proof: string | null; reason: string }): Promise<NousDecision | null>;
+  /** The Turn trace (plan clipboard:coWUp-NOwDb6 step 4): turns by day and one turn's steps from the step log (turn-trace.ts). */
+  turnTrace?: Parameters<typeof createNousTurnTrace>[0];
 }
 
 const decisionParams = z.object({ id: nousDecisionIdSchema }).strict();
@@ -86,6 +89,22 @@ export function registerNousRoutes(app: FastifyInstance, service: NousService, d
   app.get("/api/nous/turn-costs", routeOptions, async (request) => {
     const { days } = parseQuery(z.object({ days: z.coerce.number().int().min(1).default(7) }).strict(), request.query);
     return { costs: await service.turnCosts(await deps.owner(request), days) };
+  });
+
+  // Turn trace (plan clipboard:coWUp-NOwDb6 step 4): ADMIN only, since the steps carry tool arguments and results.
+  const turnTrace = deps.turnTrace ? createNousTurnTrace(deps.turnTrace) : null;
+  const traceAdminOnly = { error: { code: "ADMIN_REQUIRED", message: "Only an ADMIN reads Nous's turn traces." } };
+  app.get("/api/nous/turns", routeOptions, async (request, reply) => {
+    if (request.user?.role !== "ADMIN") return reply.code(403).send(traceAdminOnly);
+    const { day } = parseQuery(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).strict(), request.query);
+    const shown = day ?? new Date().toISOString().slice(0, 10);
+    return { day: shown, turns: turnTrace ? await turnTrace.day(await deps.owner(request), shown) : [] };
+  });
+  app.get("/api/nous/turns/:turnId/trace", routeOptions, async (request, reply) => {
+    if (request.user?.role !== "ADMIN") return reply.code(403).send(traceAdminOnly);
+    const { turnId } = parseQuery(z.object({ turnId: z.string().min(1).max(120) }).strict(), request.params);
+    const trace = turnTrace ? await turnTrace.trace(await deps.owner(request), turnId) : null;
+    return trace ?? reply.code(404).send({ error: { code: "NOUS_TURN_NOT_FOUND", message: "No step log or facts for this turn." } });
   });
 
   app.get("/api/nous/messages", routeOptions, async (request) => {

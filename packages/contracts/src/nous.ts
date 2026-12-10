@@ -38,6 +38,7 @@ export const NOUS_PROVIDER_GATEWAY: Record<NousProvider, string> = {
 export const NOUS_PROVIDER_NAMES: Record<NousProvider, string> = {
   space: "Space (all providers)", codex: "Codex (OpenAI)", claude: "Claude (Anthropic)", gemini: "Gemini (Antigravity)"
 };
+export const NOUS_AZURE_MODEL = "gpt-6.2-sol";
 /**
  * The Space provider's routes: the prefix of their namespaced model ids ("codex:gpt-6-astra"; a colon,
  * as provider ids such as OpenRouter's carry slashes), the provider and runtime that run them.
@@ -49,24 +50,26 @@ export const NOUS_SPACE_ROUTES: Record<GatewayProviderRoute, { prefix: string; p
   CLAUDE: { prefix: "claude", provider: "claude", name: "Claude", runtime: "Claude Code" },
   CODEX: { prefix: "codex", provider: "codex", name: "Codex", runtime: "Codex" },
   CLAUDE_OPENCODE: { prefix: "opencode-claude", provider: "opencode", name: "Claude via OpenCode", runtime: "OpenCode" },
+  AZURE_OPENAI: { prefix: "azure", provider: "opencode", name: "Azure OpenAI", runtime: "OpenCode" },
   ANTIGRAVITY: { prefix: "gemini", provider: "gemini", name: "Gemini 4 (Antigravity)", runtime: "Gemini (native)" },
   ANTIGRAVITY_FLASH: { prefix: "gemini-flash", provider: "gemini", name: "Gemini Flash (Antigravity)", runtime: "Gemini (native)" },
   // The Claude models Antigravity serves (its "Claude · GPT" quota group), run by the same native Gemini runner (operator 8/11).
   ANTIGRAVITY_CLAUDE: { prefix: "antigravity-claude", provider: "gemini", name: "Claude (Antigravity)", runtime: "Gemini (native)" },
-  BEDROCK: { prefix: "bedrock", provider: null, name: "Claude on Amazon Bedrock (AWS credits)", runtime: "Space Gateway only" },
+  BEDROCK: { prefix: "bedrock", provider: "opencode", name: "Claude on Amazon Bedrock (AWS credits)", runtime: "OpenCode" },
   VERTEX: { prefix: "vertex", provider: null, name: "Claude on Google Vertex AI (Google Cloud credits)", runtime: "Space Gateway only" },
   // No Nous turn runs on it (provider null, operator rule 13/11): Space Gateway clients and the approved internal tasks only.
   LOCAL: { prefix: "local", provider: null, name: "SpaceApp Model (local CPU)", runtime: "Space Gateway only" }
 };
 /**
- * Granted and free pools for Nous's background and helper turns only, in this order ahead of the Claude API key (operator 7/12 usage order,
+ * Granted and free pools for Nous's background and helper turns only, in this order after every declared route (operator 7/12 evening; usage order
  * engproj:SiDVGd-Gsj52; supersedes rule 13/11). Keyed by Space Gateway account provider; OpenCode runs `<prefix>:<model>` on `/pools/<slug>`
  * with the nous-free-pools key. Each model answered a tool call 7/12. Out: Inception (402), AMD (access expired), Cloudflare (`@cf/` ids fail
- * the model id shape), Free.ai, Mistral and AgentRouter (not in the nous-free-pools key's scope).
+ * the model id shape), Free.ai, Mistral and AgentRouter (not in the nous-free-pools key's scope). The daily ranking (apps/api/src/nous/model-ranking.ts)
+ * replaces this order and these models once it has run; they stay the fallback.
  */
 export const NOUS_FREE_POOLS = {
   ADAPTION: { prefix: "adaption", slug: "adaption", name: "Adaption Labs (granted)", model: "deepseek-v4-flash" },
-  ZAI: { prefix: "zai", slug: "zai", name: "Z.AI", model: "glm-4.7" },
+  ZAI: { prefix: "zai", slug: "zai", name: "Z.AI", model: "glm-5.4" },
   NVIDIA: { prefix: "nvidia", slug: "nvidia", name: "NVIDIA (free)", model: "nvidia/nemotron-3.5-lightning-30b-a3b" },
   OVH: { prefix: "ovh", slug: "ovh", name: "OVH (free)", model: "gpt-oss-120b" },
   GOOGLE_AI: { prefix: "google", slug: "gemini", name: "Gemini API (free)", model: "gemini-3-flash-preview" },
@@ -157,6 +160,7 @@ export function nousModelMatchesProvider(model: string, provider: NousProvider):
     if (!parsed || "auto" in parsed) return parsed !== null;
     const runs = NOUS_SPACE_ROUTES[parsed.route].provider;
     if (!runs) return false;
+    if (parsed.route === "AZURE_OPENAI") return parsed.model === NOUS_AZURE_MODEL;
     return runs === "opencode" || parsed.route === "ANTIGRAVITY_CLAUDE" ? parsed.model.startsWith("claude-") : nousModelMatchesProvider(parsed.model, runs);
   }
   return provider === "codex" ? /^(?:gpt-|o[1-9])/.test(model) : nousModelProvider(model) === provider;
@@ -196,6 +200,10 @@ export const withoutNothingNew = (text: string): string => text.replace(/^[ \t*_
 
 export const NOUS_TURN_REASONS = ["OPERATOR", "INBOX", "DECISION", "HEARTBEAT", "STANDING", "REVIEW", "GOAL"] as const;
 export const nousTurnReasonSchema = z.enum(NOUS_TURN_REASONS);
+/** A facts row's reasons: every turn's, and MEMORY_REVIEW (plan coWUp-NOwDb6 step 3), no turn but the row of a background memory review (its cost and cursor). */
+export const NOUS_TURN_FACT_REASONS = [...NOUS_TURN_REASONS, "MEMORY_REVIEW"] as const;
+/** Background reasons: their NOTHING_NEW posts nothing (service.ts), and the memory review counts only the other turns (memory-review.ts). */
+export const NOUS_SILENT_REASONS: ReadonlySet<string> = new Set(["INBOX", "STANDING", "HEARTBEAT", "REVIEW", "MEMORY_REVIEW"]);
 export type NousTurnReason = z.infer<typeof nousTurnReasonSchema>;
 /** The turn kinds the operator sets a model for; HEARTBEAT (the Away round) runs as a standing turn; goal turns' "auto" runs the balanced class (operator 8/11, nousTokenModel). */
 export const NOUS_TURN_KINDS = ["operator", "decision", "inbox", "standing", "helper", "goal"] as const;
@@ -416,7 +424,7 @@ export interface NousScoreHistory { range: NousScoreRange; points: Array<{ at: s
 export const nousTurnFactsSchema = z.object({
   turnId: z.string().min(1).max(120),
   ownerUserId: z.string().min(1).max(200),
-  reason: nousTurnReasonSchema,
+  reason: z.enum(NOUS_TURN_FACT_REASONS),
   status: z.enum(["DONE", "FAILED", "STOPPED", "TIMEOUT"]),
   /** Per tool name: calls, failures, the failures that were a gate holding back (not mistakes), and the turn's mistakes' texts: `error` the first
    * (2/11 REVIEW, rows before 8/11), `errors` up to 3 (8/11, brief tool-error-samples). */
@@ -483,6 +491,12 @@ export type NousCopilot = z.infer<typeof nousCopilotSchema>;
  * What the server runs on the operator's yes. The model proposes it with the question; after the yes the server runs
  * exactly this, so a critical action never depends on what the model says later.
  */
+/** What a memory review proposes (plan coWUp-NOwDb6 step 3); bounds are the tools' own (space_memory_save, space_skill_save). */
+export const nousReviewMemorySchema = z.object({ title: z.string().trim().min(1).max(160), body: z.string().trim().min(1).max(10_000), why: z.string().trim().max(500).default("") }).strict();
+export const nousReviewSkillSchema = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,52}$/), description: z.string().trim().min(1).max(300),
+  steps: z.array(z.string().trim().min(1).max(500)).min(1), why: z.string().trim().max(500).default("") }).strict();
+export const nousMemoryReviewProposalsSchema = z.object({ memories: z.array(nousReviewMemorySchema), skills: z.array(nousReviewSkillSchema) }).strict();
+export type NousMemoryReviewProposals = z.infer<typeof nousMemoryReviewProposalsSchema>;
 export const nousDecisionActionSchema = z.discriminatedUnion("type", [
   /** Text typed into one pane: a prompt answer or an instruction the guardrails held back. */
   z.object({
@@ -503,6 +517,8 @@ export const nousDecisionActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SPACE_CONTROL"), roomId: refId, actions: z.array(z.record(z.string(), z.unknown())).min(1).max(20) }).strict(),
   /** Rebuilds the Vault broker from stable's committed code and restarts it, as root (scripts/space-vault-broker-reinstall.mjs). */
   z.object({ type: z.literal("VAULT_BROKER_REINSTALL") }).strict(),
+  /** Makes a staged agent site public on its *.sites domain (plan coWUp-NOwDb6 step 10, apps/api/src/public-sites-service.ts). */
+  z.object({ type: z.literal("PUBLIC_SITE"), siteId: z.string().regex(/^psite:[A-Za-z0-9_-]{1,40}$/) }).strict(),
   /** One mail Nous wrote, sent as shown on the card from a connected Gmail account (plan pmNfryW0N_6D: Nous Cloud sends mail only on the operator's yes). */
   z.object({ type: z.literal("MAIL_SEND"), mail: mailComposeInputSchema.omit({ track: true }).extend({ text: z.string().max(20_000) }) }).strict()
 ]);
@@ -566,7 +582,8 @@ export const nousDecisionSchema = z.object({
   body: z.string().max(4_000),
   options: z.array(z.string().min(1).max(200)).max(6),
   recommendation: z.string().max(2_000).nullable(),
-  refs: nousDecisionRefsSchema,
+  /** memoryReview: only Space writes it (memory-review.ts), never the ask tool; the yes saves them all, an answer with their numbers those. */
+  refs: nousDecisionRefsSchema.extend({ memoryReview: nousMemoryReviewProposalsSchema.optional() }),
   action: nousDecisionActionSchema.nullable(),
   status: nousDecisionStatusSchema,
   answer: z.string().max(2_000).nullable(),
@@ -702,6 +719,8 @@ export const nousSettingsSchema = z.object({
    * decision is theirs. Security matters are the exception and keep every rule; Space's own gates are unchanged. Off by default; a person only turns it on.
    */
   neverRefuse: z.boolean().default(false),
+  /** Plan coWUp-NOwDb6 step 3: every MEMORY_REVIEW_EVERY_TURNS turns a tool-less review proposes memories and skills for the operator's yes; absent is on. */
+  memoryReview: z.boolean().optional(),
   /** Bash in Nous's own turns, like a CLI pane but never with sudo (operator order 2026-10-24, on by default); helpers have none. */
   shell: z.boolean().default(true),
   /** Kinds of decisions the operator approved with "Always approve" in the dock; a PATCH can only remove them. */

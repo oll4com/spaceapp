@@ -161,6 +161,13 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
   const go = useCallback(async (asked: NousFocusDetail, leave = false) => {
     if (navigating.current) return;
     navigating.current = true;
+    // Operator 8/12 («να μπορει να ανοιξει ξανα το pane ακομα και αν εχει κλεισει, για ολα τα panes»): Go opens a closed pane again (any mode), never "no longer available".
+    const reopen = async (roomId: string, paneId: string) => {
+      const known = paneOf(paneId);
+      if (known && !known.isClosed) return known;
+      const pane = (await api.panes(roomId, { includeClosed: true }).catch(() => null))?.data?.find((entry) => entry.id === paneId);
+      return pane?.isClosed ? api.updatePane(paneId, { isClosed: false, isMinimized: false, status: "IDLE" }) : pane ?? null;
+    };
     const run = ++focusRun.current;
     setError(null);
     setRetry(null);
@@ -176,7 +183,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
     // Operator nous_msg:8596b29a (14/11): in Nous fullscreen he stays there for good; the pane opens in a floating window over it.
     if (!leave && !visitRef.current && (nousFullscreenShown() || asked.float)) {
       try {
-        const pane = paneOf(detail.paneId) ?? (await api.panes(detail.roomId)).data.find((entry) => entry.id === detail.paneId);
+        const pane = await reopen(detail.roomId, detail.paneId);
         if (!pane || pane.isClosed) throw new Error(paneGone);
         markWent(record, gone);
         const page = record && !gone ? needsYouBrowserPage(record) : null;
@@ -201,6 +208,11 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       if (shell.selectedRoomId !== detail.roomId) await shell.selectRoom(detail.roomId);
       // A cold room loads its panes after it is shown.
       for (let tries = 0; tries < 50 && !paneOf(detail.paneId); tries += 1) await wait(100);
+      // A closed one opens again and shows open once the room's panes reload (PANE_UPDATED).
+      // While Space restarts its panes do not load: nothing is reopened (the catch says it is reconnecting).
+      if (paneOf(detail.paneId)?.isClosed !== false && getCoreApiOutage() === null && await reopen(detail.roomId, detail.paneId)) {
+        for (let tries = 0; tries < 50 && paneOf(detail.paneId)?.isClosed !== false; tries += 1) await wait(100);
+      }
       let pane = paneOf(detail.paneId);
       if (!pane || pane.isClosed) throw new Error(paneGone);
       if (pane.isMinimized) { await latest.current.restorePane(pane); pane = paneOf(detail.paneId) ?? pane; }

@@ -3,9 +3,10 @@ import { scoreQuery, scoreHistoryQuery } from "./nous-score-query.js";
 import { NOUS_TEXT_CHANGED_LINE, nousModelLabel, planShownStatus, withoutNothingNew } from "@space/contracts";
 import { openSettingsSection } from "../settings/settings-section-request.js";
 import { NousRemoteMark } from "./NousRemoteMark.js";
+import { cardIdsIn, NousCardRef } from "./NousCardRef.js";
 import { StepUpConfirm } from "../auth/StepUpConfirm.js";
 import { markStepUpResume, type StepUpResume } from "../auth/step-up-resume.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { NEEDS_YOU_CHECKED_HEADER, nousDecisionKind, parseNousGoalCommand, type ClipboardItem, type InboxTab, type NousAttachment, type NousDecision, type NousMessage, type NousOverview, type NousPlanHold, type NousState,
   type NousProgramPage, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api, SpaceApiError } from "../../api.js";
@@ -17,7 +18,7 @@ import { useIsDockActive } from "../docks/dock-active-context.js";
 import { requestNousFocus, useLeaveDuringNousFocus } from "../nous-focus/nous-focus-events.js";
 import { NousAppointments } from "./NousAppointments.js";
 import { clearConversationMatches, findConversationText, paintConversationMatches, searchPlans } from "./nous-search.js";
-import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
+import { Activity, ArrowLeft, Bell, CalendarCheck, ChartSpline, Check, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, ChevronsUp, CircleStop, ClipboardList, FileSymlink, Gauge, Gavel, Briefcase, Handshake, TrendingUp, LayoutGrid, Mail, Maximize2, Megaphone, MessageSquare, Nous, PanelRight, Paperclip, Rocket, ScrollText, Search, Send, Star, Target, Trash2, Users, X } from "../ui-theme/app-icons.js";
 import { NousBrain3D } from "./NousBrain3D.js";
 import { applyCorrection, autocorrect, desktopSpell, undoCorrection, type Correction } from "./nous-autocorrect.js";
 import { NousLiveStats } from "./NousLiveStats.js";
@@ -48,15 +49,18 @@ import { NousQuotas } from "./NousQuotas.js";
 import { NousLoad } from "./NousLoad.js";
 import { NousScore } from "./NousScore.js";
 import { NousTaskRuns } from "./NousTaskRuns.js";
+import { SPACE_NOUS_OPEN_TRACE_EVENT } from "./nous-open-trace.js";
+const NousTurnTrace = lazy(() => import("./NousTurnTrace.js"));
 import { useOptionalVoiceInput } from "../voice-input/VoiceInputProvider.js";
 import { VoiceInputButton } from "../voice-input/VoiceInputButton.js";
 import { isFlag, isIdOrNull, useNousUiIds, useNousUiState } from "./nous-ui-state.js";
 import { useAgentLanguage, useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { clipboardFiles, NousMessageFiles, NousPendingFiles, operatorText, usePendingFiles } from "./NousFiles.js";
 import "./nous.css";
+import "./NousTurnTrace.css";
 import { setClientView } from "../../client-context.js";
 
-type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "quotas" | "load" | "score" | "taskRuns" | "inbox";
+type Tab = "conversation" | "shared" | "overview" | "panes" | "plans" | "goals" | "startup" | "investors" | "contacts" | "affiliate" | "jobs" | "crypto" | "marketing" | "quotas" | "load" | "score" | "taskRuns" | "trace" | "inbox";
 const FAST_POLL_MS = 3_000;
 const NOUS_VOICE_OWNER = "nous-dock";
 const SLOW_POLL_MS = 20_000;
@@ -71,10 +75,10 @@ const REASON_LABELS: Record<NonNullable<NousState["running"]>["reason"], string>
   OPERATOR: "Answering you", INBOX: "Reading news from the rooms", DECISION: "Acting on your answer", HEARTBEAT: "Checking every room", STANDING: "Standing orders: finished panes and stalled plans",
   REVIEW: "Daily self-review", GOAL: "Working on your goals"
 };
-const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", inbox: "Inbox" };
+const VIEW_TITLES: Record<Tab, string> = { conversation: "Conversation", shared: "Shared", overview: "Overview", panes: "Pane board", plans: "Plans", goals: "Goals", startup: "Startup programs", investors: "Investors", contacts: "Contacts", affiliate: "Affiliate", jobs: "Job applications", crypto: "Crypto", marketing: "Marketing", quotas: "Quotas", load: "Load", score: "Score", taskRuns: "Task runs", trace: "Turn trace", inbox: "Inbox" };
 // The maximized rail groups the views (operator 3/11, after the Nous app's grouped tabs): what is his, the work, the system.
 const RAIL_SECTIONS: Array<[string, Tab[]]> = [["Me", ["conversation", "inbox", "shared"]],
-  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "load", "score", "taskRuns"]]];
+  ["Work", ["overview", "panes", "plans", "goals", "startup", "investors", "contacts", "affiliate", "jobs", "crypto", "marketing"]], ["System", ["quotas", "load", "score", "taskRuns", "trace"]]];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && Object.hasOwn(VIEW_TITLES, value);
 // A tab stored on the removed oll4.com funding page (operator 7/11, nous_msg:e9c06cd838de45f4bccda467) opens Startup programs, where its programs went.
 // Needs you, Done, Updates, Requests and Decisions went into the one Inbox (plan clipboard:aE7U1J_gU9OV): a tab stored on one of them opens it.
@@ -133,6 +137,9 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const [overview, setOverview] = useState<NousOverview | null>(null);
   const [storedTab, setTab] = useNousUiState<StoredTab>("tab", "conversation", isStoredTab);
   const tab: Tab = storedTab === "funding" ? "startup" : isTab(storedTab) ? storedTab : "inbox";
+  // The turn the Turn trace tab shows (null: the day's list); a conversation row opens it for an ADMIN.
+  const [traceTurn, setTraceTurn] = useState<string | null>(null);
+  const openTrace = isAdmin ? (turnId: string) => { setTraceTurn(turnId); setPlanView(null); setTab("trace"); } : undefined;
   const [programFocus, setProgramFocus] = useState<NousProgramFocus | null>(null);
   const [everything, setEverything] = useNousUiState("everything", null, isIdOrNull);
   // The typed text lives in the field and this ref: a key re-renders the dock (every message row) only when Send turns on or off
@@ -185,6 +192,13 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     window.addEventListener("space:nous-attach-files", attach);
     return () => window.removeEventListener("space:nous-attach-files", attach);
   }, [addPending]);
+  // A task's run history opens the Turn trace (ADMIN only, as the tab).
+  useEffect(() => {
+    if (!isAdmin) return;
+    const open = () => { setTraceTurn(null); setPlanView(null); setTab("trace"); };
+    window.addEventListener(SPACE_NOUS_OPEN_TRACE_EVENT, open);
+    return () => window.removeEventListener(SPACE_NOUS_OPEN_TRACE_EVENT, open);
+  }, [isAdmin, setPlanView, setTab]);
   const voiceInput = useOptionalVoiceInput();
   const voiceOwned = voiceInput?.ownerId === NOUS_VOICE_OWNER;
   const cancelVoice = voiceInput?.cancel;
@@ -220,7 +234,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const dockTabs = state?.settings.dockTabs;
   const stateLoaded = state !== null;
   useEffect(() => {
-    if (tab !== "conversation" && tab !== "inbox" && (dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
+    if (tab !== "conversation" && tab !== "inbox" && (tab === "trace" ? stateLoaded && !isAdmin : dockTabs?.[tab] === false || (tab === "taskRuns" && stateLoaded && !isAdmin))) {
       setPlanView(null);
       setTab("conversation");
     }
@@ -591,7 +605,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const entries = messages === null ? [] : [
     // An answer that was only Space's NOTHING_NEW token says nothing to the operator (stable 2/11, rows stored before the server dropped it).
     ...messages.filter((entry) => entry.kind !== "ANSWER" || withoutNothingNew(entry.content) || (messageFiles[entry.id]?.length ?? 0) > 0).map((entry) => ({ at: entry.createdAt, fold: entry.kind === "TOOL" || entry.kind === "INBOX" ? entry : null, node: (
-      <NousMessageRow key={entry.id} message={entry} files={messageFiles[entry.id] ?? []} planCard={planCard}
+      <NousMessageRow key={entry.id} message={entry} files={messageFiles[entry.id] ?? []} planCard={planCard} onTrace={openTrace}
         queue={entry.kind === "OPERATOR" ? queueOf(entry) : null} quotes={quotesById.get(entry.id) ?? []} onShowMessage={showMessage} />
     ) })),
     // Every decision sits where Nous asked it; one about a plan carries the plan card that opens it. Clear conversation hides the ones asked
@@ -627,7 +641,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   );
   // Why it cannot run (dev, or Claude Code not connected on a self-hosted install) takes the last problem's place.
   const lastError = state?.unavailable ? <p className="nous-muted nous-last-error">{state.unavailable}</p>
-    : state?.lastError ? <p className="nous-muted nous-last-error">{t("Last problem: {text}", { text: state.lastError })}</p> : null;
+    // Operator 8/12 (nous_msg:4ef125f0): the per-provider dump stays behind a click.
+    : state?.lastError ? <details className="nous-muted nous-last-error"><summary>{t("Last problem")}</summary><p>{state.lastError}</p></details> : null;
   const activeGoals = state?.goals?.active ?? 0;
   // Icon tabs (operator request 2026-10-27), wrapping to a second row in a narrow dock (31/10); the chosen view shows its name, a wide dock every name (nous.css).
   // The one «Εισερχόμενα» (plan clipboard:aE7U1J_gU9OV): Needs you, Done, Updates, Requests and the bell's alerts; its count is the server's badge.
@@ -655,9 +670,11 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     // Operator 3/11 23:11 BKK (plan clipboard:1NF6u6gcCwtj): Nous's performance score, which open plans and requests pull down.
     { id: "score", label: "Score", icon: Star },
     // Every run of the scheduled tasks (plan clipboard:GA__W4qBxSPR): ADMIN only, as its route.
-    ...(isAdmin ? [{ id: "taskRuns" as const, label: "Task runs", icon: CalendarCheck }] : [])
+    ...(isAdmin ? [{ id: "taskRuns" as const, label: "Task runs", icon: CalendarCheck }] : []),
+    // Plan clipboard:coWUp-NOwDb6 step 4: a turn's steps from the step log, ADMIN only as its route.
+    ...(isAdmin ? [{ id: "trace" as const, label: "Turn trace", icon: ScrollText }] : [])
   ];
-  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
+  const shownTabs = tabs.filter(({ id }) => id === "conversation" || id === "inbox" || id === "trace" || state?.settings.dockTabs?.[id] !== false).map((option) => ({ ...option, label: t(option.label) }));
   const goTo = (next: Tab) => { setPlanView(null); setTab(next); };
   const openLinkedProgram = (page: NousProgramPage, id: string) => { setProgramFocus({ id, at: Date.now() }); if (isTab(page)) goTo(page); };
   const openLoad = shownTabs.some((option) => option.id === "load") ? () => goTo("load") : undefined;
@@ -771,6 +788,8 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     <NousScore active={isActive} />
   ) : tab === "taskRuns" && isAdmin ? (
     <NousTaskRuns active={isActive} />
+  ) : tab === "trace" && isAdmin ? (
+    <Suspense fallback={<DockState kind="loading" title={t("Loading the trace…")} />}><NousTurnTrace turnId={traceTurn} onOpen={setTraceTurn} active={isActive} /></Suspense>
   ) : tab === "plans" ? (
     // Operator request 2026-10-25: the plan map (holds, unblock first, dates, dependencies) in any dock size; a row opens the plan.
     <section className="nous-overview" aria-label="Plans">
@@ -792,7 +811,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     const run: NousMessage[] = [];
     while (entries[index]?.fold?.kind === kind) run.push(entries[index++]!.fold!);
     foldedAts.push(entries[index - 1]!.at);
-    folded.push(kind === "TOOL" ? <NousSteps key={run[0]!.id} steps={run} /> : <NousInbox key={run[0]!.id} messages={run} />);
+    folded.push(kind === "TOOL" ? <NousSteps key={run[0]!.id} steps={run} onTrace={openTrace} /> : <NousInbox key={run[0]!.id} messages={run} />);
   }
   // Each folded item is one row of the list, after "Load earlier" and before the draft answer (measureRead maps them from the end).
   readAtsRef.current = foldedAts;
@@ -888,7 +907,7 @@ const stepText = (step: NousMessage, language: UiLanguage): string => {
  * One run of tool steps as a single line (count, helpers and the latest step) that opens to every step; in the agents' language, like
  * everything Nous writes to the operator (operator 2/11 09:51 BKK: «6 steps Checked Cody in Alex: ok working» read English).
  */
-function NousSteps({ steps }: { steps: NousMessage[] }) {
+function NousSteps({ steps, onTrace }: { steps: NousMessage[]; onTrace?(turnId: string): void }) {
   const opened = useNousUiIds("steps");
   const agents = useAgentLanguage();
   const t = (text: string, count?: number) => uiText(agents, text, count === undefined ? undefined : { count });
@@ -912,6 +931,7 @@ function NousSteps({ steps }: { steps: NousMessage[] }) {
         {held ? <span className="nous-steps-held">{held === 1 ? t("1 step held back") : t("{count} steps held back", held)}</span> : null}
       </summary>
       <ol>{steps.map((step) => <li key={step.id} className={`nous-tool is-${step.status.toLowerCase()}${step.meta.subagentId ? " is-helper" : ""}`}>{stepText(step, agents)}</li>)}</ol>
+      {onTrace && steps[0]!.turnId ? <button type="button" className="nous-trace-link" onClick={() => onTrace(steps[0]!.turnId!)}><ScrollText aria-hidden="true" />{t("Turn trace")}</button> : null}
     </details>
   );
 }
@@ -975,10 +995,11 @@ function NousBoard({ overview, openPlan, live, onOpenLoad, onOpenAgents }: {
   );
 }
 
-function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage }: {
-  message: NousMessage; files: NousAttachment[]; planCard(id: string, key: string): ReactNode;
+function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage, onTrace }: {
+  message: NousMessage; files: NousAttachment[]; planCard(id: string, key: string): ReactNode; onTrace?(turnId: string): void;
   queue: "queued" | "answering" | null; quotes: NousMessage[]; onShowMessage(id: string): void;
 }) {
+  const language = useUiLanguage();
   switch (message.kind) {
     case "OPERATOR": {
       const text = operatorText(message.content);
@@ -1001,14 +1022,16 @@ function NousMessageRow({ message, files, planCard, queue, quotes, onShowMessage
         <ChatMarkdown content={withoutNothingNew(message.content)} />
         <NousMessageFiles files={files} />
         {planIdsIn(message.content).map((id) => planCard(id, id))}
+        {cardIdsIn(message.content).map((id) => <NousCardRef key={id} id={id} />)}
         {typeof message.meta.model === "string" && !message.meta.model.startsWith("auto") && <small className="nous-muted nous-message-model"
           title={`${nousModelLabel(message.meta.model)}${typeof message.meta.effort === "string" && message.meta.effort !== "none" ? ` · ${message.meta.effort}` : ""}`}>
           {nousModelLabel(message.meta.model)}</small>}
+        {onTrace && message.turnId ? <button type="button" className="nous-trace-link" onClick={() => onTrace(message.turnId!)}><ScrollText aria-hidden="true" />{uiText(language, "Turn trace")}</button> : null}
       </div>
     );
     case "TOOL": return <div className={`nous-tool is-${message.status.toLowerCase()}`}>{message.content}</div>;
     case "DECISION": return <div className="nous-message is-decision"><p>{message.content}</p></div>;
-    default: return <div className="nous-message is-error" role="alert"><p>{message.content}</p></div>;
+    default: return <div className="nous-message is-error" role="alert"><ProblemText text={message.content} /></div>;
   }
 }
 
@@ -1092,6 +1115,7 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
   const split = decision.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
   const own = (split < 0 ? decision.body : decision.body.slice(0, split)).trim();
   const checked = split < 0 ? "" : decision.body.slice(split + NEEDS_YOU_CHECKED_HEADER.length).trim();
+  const yesNo = Boolean(decision.action) || decision.options.length === 0;
   // The same answers on the card and at the end of "Show everything".
   const answers = (
     <div className="nous-decision-actions">
@@ -1102,14 +1126,17 @@ function NousDecisionCard({ decision, onAnswer, inline = false, plan = null, rem
       {(decision.action ? [] : decision.options).map((option) => (
         <DockButton key={option} disabled={busy} onClick={() => void answer({ answer: "ANSWER", text: option })}>{t(option)}</DockButton>
       ))}
+      {/* Operator 8/12: next to its own options Approve said nothing (no action runs; which option?): it shows only with an action or no options, and Decline says "None of these". */}
+      {yesNo ? <>
       {/* Stable 2026-10-22: a typed "yes" closed the card as answered with its action unrun; since 2026-10-24 the server reads a bare yes/no in words as the decision (nousAnswerIntent), Approve takes a note. */}
       <DockButton tone="primary" icon={Check} disabled={busy} onClick={() => void answer({ answer: "APPROVE", ...(text.trim() ? { text: text.trim() } : {}) })}>{t("Approve")}</DockButton>
       {/* Operator request 2026-10-18: this kind never asks again; Settings → Assistants & AI → Nous removes it. */}
       {kind ? (
         <DockButton disabled={busy} title={t("Approve now and every time Nous asks to {kind}", { kind: kind.label })} onClick={() => void answer({ answer: "APPROVE", always: true })}>{t("Always approve")}</DockButton>
       ) : null}
+      </> : null}
       {/* 29/11 17:07Z (e32de309): inline "Not now" sent DECLINE, so a "later" was recorded and charged as a no; the button says what it does. */}
-      <DockButton icon={X} disabled={busy} onClick={() => void answer({ answer: "DECLINE" })}>{t("Decline")}</DockButton>
+      <DockButton icon={X} disabled={busy} onClick={() => void answer({ answer: "DECLINE" })}>{t(yesNo ? "Decline" : "None of these")}</DockButton>
       <form className="nous-decision-answer" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void answer({ answer: "ANSWER", text: text.trim() }); }}>
         <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} placeholder={t(decision.action ? "Yes/no runs it, or answer in your words" : "Or answer in your words")} aria-label={t("Your answer")} />
         <DockIconButton label={t("Send answer")} icon={Send} type="submit" disabled={busy || !text.trim()} />
@@ -1306,6 +1333,7 @@ function describeAction(language: UiLanguage, action: NonNullable<NousDecision["
   if (action.type === "RELEASE_APPROVE") return t("approve the {product} release at its candidate commit", { product: action.product });
   if (action.type === "SPACE_CONTROL") return t("run in Space Control: {actions}", { actions: action.actions.map((entry) => [entry.kind, entry.operation].filter(Boolean).join(" ")).join(", ") });
   if (action.type === "VAULT_BROKER_REINSTALL") return t("rebuild the Vault broker from stable's code and restart it, as root", {});
+  if (action.type === "PUBLIC_SITE") return t("publish the staged site on its public address", {});
   if (action.type === "MAIL_SEND") return t("send this mail from {account} to {to}: “{subject}” {text}", { account: action.mail.account, to: action.mail.to.join(", "), subject: action.mail.subject, text: action.mail.text });
   return t("{decision} the {copilot} copilot's {item}", { decision: action.decision, copilot: action.copilot.toLowerCase(), item: action.item.toLowerCase() });
 }
@@ -1348,4 +1376,11 @@ function NousOverviewView({ overview, active, onOpenLoad, onOpenAgents }: {
       </section>
     </div>
   );
+}
+
+/** A failed turn reads as one line ("The turn failed"); the provider detail after the first ": " opens on click (operator 8/12, nous_msg:4ef125f0). */
+export function ProblemText({ text }: { text: string }) {
+  const cut = text.indexOf(": ");
+  if (cut <= 0 || cut > 80) return <p>{text}</p>;
+  return <details className="nous-problem"><summary>{text.slice(0, cut)}</summary><p>{text.slice(cut + 2)}</p></details>;
 }

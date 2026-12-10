@@ -33,6 +33,7 @@ import { appointmentHoursOf, appointmentHoursSchema, type AppointmentHours } fro
 import { traceparentSchema } from "./observability.js";
 import { demoProjectIdSchema, demoVariantIdSchema } from "./demo-projects.js";
 import { atLeastOneField, atLeastOneOf } from "./update-rules.js";
+import { taskWorkflowSchema } from "./task-workflow.js";
 import { noRepeatedValues } from "./array-rules.js";
 import { toolIdMatchesAction } from "./tool-id-rules.js";
 import { boundedJsonRecord, jsonFitsWithin } from "./record-rules.js";
@@ -2624,6 +2625,7 @@ export const paneCliCodexThreadOwnershipSchema = z.object({
 
 export const createPaneCliSessionRequestSchema = z.object({
   runtimeId: z.string().trim().min(1).max(160),
+  expectedSessionId: idSchema.optional(),
   accountProfileId: cliAccountProfileIdSchema.nullable().optional(),
   /** AUTO: Space picks the account profile with the most room and moves the pane on when it runs out. */
   accountMode: z.enum(["PROFILE", "AUTO"]).optional(),
@@ -3016,6 +3018,8 @@ export const paneCliModelOptionSchema = codexModelCatalogOptionSchema;
 
 export const paneCliModelSettingsSchema = z.object({
   sessionId: idSchema,
+  codexProvider: z.string().optional(),
+  codexAzureConfigured: z.boolean().optional(),
   threadId: codexThreadIdSchema.nullable(),
   current: z.object({
     modelId: cliModelIdentifierSchema,
@@ -4948,6 +4952,8 @@ export const antigravityUsageAccountListSchema = z
   .object({
     data: z.array(antigravityUsageAccountSchema).max(100),
     outOfRotation: z.array(antigravityUsageAccountSchema).max(100).optional(),
+    // Gateway membership and its per-group readings. Omitted when the inventory could not be read.
+    gatewayAccounts: z.array(antigravityUsageAccountSchema.extend({ profileId: cliAccountProfileIdSchema.optional() })).optional(),
     pagination: paginationSchema,
     source: z.string().min(1).max(160),
     isStale: z.boolean(),
@@ -9670,6 +9676,13 @@ export const taskScheduleSchema = storedTaskScheduleSchema
   })
   .strict();
 
+/** Plan clipboard:ProxdWUf5jYV step 3: what starts a task's run (its schedule, or a POST to its webhook), and whether the operator approves the action first. */
+export const taskTriggerSchema = z.enum(["SCHEDULE", "WEBHOOK"]);
+export const taskApprovalSchema = z.enum(["NONE", "BEFORE_ACTION"]);
+/** Technical: a webhook body larger than this is refused (413); it is kept on the task and goes into the prompt as quoted data. */
+export const TASK_WEBHOOK_MAX_BYTES = 16 * 1024;
+/** Plan clipboard:coWUp-NOwDb6 step 1: how a webhook call proves itself (a Bearer token, or an HMAC signature with the task's sealed secret). */
+export const taskWebhookSigningSchema = z.enum(["BEARER", "STANDARD", "GITHUB", "STRIPE"]);
 export const taskItemSchema = z
   .object({
     id: idSchema,
@@ -9684,7 +9697,14 @@ export const taskItemSchema = z
     characterCount: z.number().int().min(1).max(taskObjectiveMaxCharacters),
     createdAt: isoDateTimeSchema,
     lastUsedAt: isoDateTimeSchema,
-    schedule: taskScheduleSchema.nullable().default(null)
+    schedule: taskScheduleSchema.nullable().default(null),
+    trigger: taskTriggerSchema.default("SCHEDULE"),
+    approval: taskApprovalSchema.default("NONE"),
+    webhookSigning: taskWebhookSigningSchema.default("BEARER"),
+    /** The last webhook call's body (data, never instructions). */
+    triggerPayload: z.string().max(TASK_WEBHOOK_MAX_BYTES).nullable().default(null),
+    /** Plan clipboard:coWUp-NOwDb6 step 6: null is a one-step task (its objective typed into its pane). */
+    workflow: taskWorkflowSchema.nullable().default(null)
   })
   .strict();
 
@@ -9696,7 +9716,9 @@ export const createTaskItemRequestSchema = z
     roomId: idSchema.nullable().optional(),
     paneId: idSchema.nullable().optional(),
     paneTitle: z.string().min(1).max(160).nullable().optional(),
-    schedule: taskScheduleInputSchema.nullable().optional()
+    schedule: taskScheduleInputSchema.nullable().optional(),
+    trigger: taskTriggerSchema.optional(),
+    approval: taskApprovalSchema.optional()
   })
   .strict();
 
@@ -9721,7 +9743,10 @@ export const upsertTaskItemInputSchema = z
     paneId: idSchema.nullable().optional(),
     paneTitle: z.string().min(1).max(160).nullable().optional(),
     /** Omitted keeps the stored schedule; null removes it. */
-    schedule: taskScheduleInputSchema.nullable().optional()
+    schedule: taskScheduleInputSchema.nullable().optional(),
+    /** Omitted keeps the stored trigger and approval. */
+    trigger: taskTriggerSchema.optional(),
+    approval: taskApprovalSchema.optional()
   })
   .strict();
 
@@ -9730,10 +9755,12 @@ export const updateTaskItemInputSchema = z
     title: z.string().trim().min(1).max(taskTitleMaxCharacters).optional(),
     objective: nonBlankExactText(taskObjectiveMaxCharacters).optional(),
     status: taskStatusSchema.optional(),
-    schedule: taskScheduleInputSchema.nullable().optional()
+    schedule: taskScheduleInputSchema.nullable().optional(),
+    trigger: taskTriggerSchema.optional(),
+    approval: taskApprovalSchema.optional()
   })
   .strict()
-  .refine(...atLeastOneOf(["title", "objective", "status", "schedule"], "Task update must include title, objective, status, or schedule."));
+  .refine(...atLeastOneOf(["title", "objective", "status", "schedule", "trigger", "approval"], "Task update must include title, objective, status, schedule, trigger, or approval."));
 
 export const listTaskItemsQuerySchema = z
   .object({
@@ -9751,7 +9778,8 @@ export const taskItemListResponseSchema = paginated(taskItemSchema);
  * Task runs (operator 1/11 03:32 BKK, plan clipboard:GA__W4qBxSPR): one row per handled occurrence of a scheduled task. A typed run
  * is RUNNING until the pane's own report decides it; typed is never success. Kept for good (class A).
  */
-export const TASK_RUN_STATUSES = ["RUNNING", "SUCCEEDED", "FAILED", "WAITING", "NO_REPORT", "SKIPPED", "REMINDER"] as const;
+/** AWAITING_APPROVAL (plan clipboard:ProxdWUf5jYV step 3): an approval task's pane prepared its action; a Nous decision asks the operator. */
+export const TASK_RUN_STATUSES = ["RUNNING", "SUCCEEDED", "FAILED", "WAITING", "NO_REPORT", "SKIPPED", "REMINDER", "AWAITING_APPROVAL"] as const;
 export const taskRunStatusSchema = z.enum(TASK_RUN_STATUSES);
 /** A typed run with no report at all for this long ends NO_REPORT. */
 export const TASK_RUN_NO_REPORT_MS = 6 * 3_600_000;
@@ -9761,7 +9789,7 @@ export function taskRunStatusOfReport(status: string): "SUCCEEDED" | "FAILED" | 
   if (status === "FAILED" || status === "BLOCKED") return "FAILED";
   return status === "NEEDS_YOU" || status === "NEEDS_DECISION" || status === "QUESTION" ? "WAITING" : null;
 }
-export const taskRunSchema = z.object({
+const taskRunFields = z.object({
   id: z.string().regex(/^\d+$/),
   taskId: idSchema,
   taskTitle: z.string(),
@@ -9775,8 +9803,18 @@ export const taskRunSchema = z.object({
   typed: z.boolean(),
   detail: z.string(),
   reportAt: isoDateTimeSchema.nullable(),
-  report: z.string().nullable()
+  report: z.string().nullable(),
+  /** The Nous decision that asks the operator to approve this run's action. */
+  decisionId: z.string().nullable().default(null),
+  /** Workflow runs (plan clipboard:coWUp-NOwDb6 step 6): a step's run names its step and its workflow run; a workflow run with a stepId ran that step only. */
+  stepId: z.string().nullable().default(null),
+  parentRunId: z.string().regex(/^\d+$/).nullable().default(null),
+  /** What a step got from the steps before it, and what it gave the next (a pane's report, the trigger's webhook body). */
+  input: z.string().nullable().default(null),
+  output: z.string().nullable().default(null)
 }).strict();
+/** A workflow run carries its steps' runs, in the order they started. */
+export const taskRunSchema = taskRunFields.extend({ steps: z.array(taskRunFields).default([]) }).strict();
 export const listTaskRunsQuerySchema = z.object({
   before: z.string().regex(/^\d+$/).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -9792,6 +9830,7 @@ export const taskRunListResponseSchema = z.object({
 }).strict();
 export type TaskRunStatus = z.infer<typeof taskRunStatusSchema>;
 export type TaskRun = z.infer<typeof taskRunSchema>;
+export type TaskStepRun = z.infer<typeof taskRunFields>;
 export type ListTaskRunsQuery = z.infer<typeof listTaskRunsQuerySchema>;
 export type TaskRunListResponse = z.infer<typeof taskRunListResponseSchema>;
 

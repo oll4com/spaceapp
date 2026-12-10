@@ -162,6 +162,13 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
         // Move, split and update are layout/metadata ops that never drive the CLI: a shell pane (no runtime) moves too (22/11).
         // Daily Nous errors (22/11 ×3, "already closed and cannot be moved"): a closed pane has no place to leave; a no-op naming why, for every caller.
         if(action.operation==="panes.move"&&pane.isClosed)return {ok:true,noop:`Pane ${pane.title} is closed: nothing moved. A closed pane needs no move; to have it in the other room, reopen it (space_execute {kind:"pane",operation:"reopen"}) and move it then.`};
+        // Daily Nous errors 8/12 07:52–07:56: targetRoomId as the bare id ("7cfQcniiVWiI") or the room's name ("Bruno") failed 3 moves; both name one room.
+        if(action.operation==="panes.move"&&typeof input.targetRoomId==="string"&&!input.targetRoomId.startsWith("room:")){
+          const ref=input.targetRoomId.trim(), rooms=(await store.listRooms()).filter((room)=>!room.archivedAt&&(!room.ownerUserId||room.ownerUserId===actor.id));
+          const named=rooms.filter((room)=>room.name.toLowerCase()===ref.toLowerCase());
+          const match=rooms.find((room)=>room.id===`room:${ref}`)??(named.length===1?named[0]:undefined);
+          if(match)input.targetRoomId=match.id;
+        }
         if(typeof input.terminalRuntimeId==="string"&&!supportsControlRuntime({mode:"TERMINAL",terminalRuntimeId:input.terminalRuntimeId} as Pane))throw new SpaceConflictError("Unsupported CLI runtime.");
       }
       if(route.scope==="artifact"){

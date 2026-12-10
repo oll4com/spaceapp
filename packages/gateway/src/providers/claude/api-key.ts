@@ -37,7 +37,7 @@ export async function checkClaudeApiKey(apiKey: string, fetchImpl: typeof fetch 
 
 /** Anthropic's answer when the organization's prepaid credits are used up (a 400 that names the credit balance) or its monthly API limit is crossed (a 429). */
 export const claudeCreditsExhausted = (status: number, message: string): boolean =>
-  (status === 400 && /credit balance/i.test(message)) || (status === 429 && /reached your API usage limits/i.test(message));
+  (status === 400 && /credit balance/i.test(message)) || ((status === 400 || status === 429) && /reached your (?:specified )?API usage limits/i.test(message));
 
 /** When the monthly-limit answer says access returns ("regain access on 2026-12-01 at 00:00 UTC"), in epoch seconds. */
 export function claudeAccessReturnsAt(message: string): number | undefined {

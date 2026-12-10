@@ -2,6 +2,7 @@ import "./zod-runtime.js";
 export * from "./nous-shared-memory.js";
 export * from "./nous-shared-memory-seed.js";
 export * from "./schemas.js";
+export * from "./task-workflow.js";
 export * from "./history-period.js";
 export * from "./nous-cloud.js";
 export * from "./nous-cloud-mode.js";

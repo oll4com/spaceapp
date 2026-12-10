@@ -422,6 +422,7 @@ describe("AgentFilesDock", () => {
     });
     vi.spyOn(liveRuntime.api, "artifacts").mockResolvedValue(paginated([apk]));
     vi.spyOn(liveRuntime.api, "signatureRequests").mockResolvedValue({ requests: [] });
+    vi.spyOn(liveRuntime.api, "publicSites").mockResolvedValue({ sites: [] });
     const fetchBytes = vi.fn();
     vi.stubGlobal("fetch", fetchBytes);
     const clicked: Array<{ href: string; download: string }> = [];
@@ -443,6 +444,7 @@ describe("AgentFilesDock", () => {
     });
     vi.spyOn(liveRuntime.api, "artifacts").mockResolvedValue(paginated([apk]));
     vi.spyOn(liveRuntime.api, "signatureRequests").mockResolvedValue({ requests: [] });
+    vi.spyOn(liveRuntime.api, "publicSites").mockResolvedValue({ sites: [] });
     const downloadUrl = vi.fn(() => accepted);
     const saveFile = vi.fn();
     vi.stubGlobal("SpaceNative", { downloadUrl, saveFile });

@@ -5,7 +5,7 @@ import { providerHasPaneQuota } from "./provider-pane-quota.js";
  * … δωσε τα σε claude»): serious code goes only to Claude Opus or GPT-6 Astra, even while Claude's 5-hour windows are spent.
  */
 export const CODE_MODEL_RULE = "Code changes in any app (operator 30/11): serious code, security, architecture and Warm only on Claude Opus (Claude Code) or GPT-6 Astra (Codex), "
-  + "also while Claude's 5-hour windows are spent; simple code changes may also use GPT-6 Sol; never Gemini 3.8 Flash or Antigravity (Gemini 4 Neon) for code.";
+  + "also while Claude's 5-hour windows are spent; simple code changes may also use GPT-6 Sol; never Gemini 3.8 Flash, Antigravity (Gemini 4 Neon) or Z.ai GLM for code.";
 
 export interface TaskModel { pool: string; model: string; name: string }
 const OPUS: TaskModel = { pool: "claude", model: "claude-opus-5-5", name: "Claude Opus 5.5" };

@@ -126,10 +126,9 @@ export async function browserCensus(deps: {
           })
     };
   }));
-  // 2026-11-15 REVIEW: an idle closed-pane or blank-only browser (about:blank, no tab) held the guarded Browser Host restart for 9 h.
-  const idle = (row: typeof rows[number]) => !row.control && !row.handoff && !row.agent?.active;
-  const blank = (row: typeof rows[number]) => row.tabs.every((tab) => "url" in tab && (tab.url === null || tab.url === "about:"));
-  const restartHolders = rows.filter((row) => !(idle(row) && (row.paneClosed || blank(row)))).map((row) => ({
+  // 10/12 nous_msg:c28f0c5d: only a browser in use holds the guarded Browser Host restart: a control lease, a handoff, an agent
+  // driving it, or a filled tab (a Vault fill or a handoff fences it until it navigates, e.g. a form waiting for the operator's Submit).
+  const restartHolders = rows.filter((row) => row.control || row.handoff || row.agent?.active || row.fencedTabs > 0).map((row) => ({
     paneId: row.paneId, roomId: row.roomId, paneName: row.paneName, mode: row.mode, tabs: row.tabs.map((tab) => "url" in tab ? tab.url : "fenced")
   }));
   return { capacity: deps.capacity?.() ?? null, sessions: rows, totalTabs: rows.reduce((sum, row) => sum + row.tabs.length, 0), restartHolders };

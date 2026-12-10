@@ -91,6 +91,8 @@ export interface MonitoringCopilotServiceOptions {
   sentry?: { issues(): Promise<SentryIssue[] | null> };
   /** Operator 5/12: Space Memory's health on every watch pass (memory-health.ts); each problem is one card and one brief for the agent. */
   memoryHealth?(): Promise<MemoryProblem[]>;
+  /** Operator 8/12: Nous's own step-log problems (nous-log-health.ts: failed turns and tool calls, a stalled tick), carded and briefed like memory's. */
+  nousHealth?(owner: string): Promise<MemoryProblem[]>;
   /** Every ADMIN's id: told (log error and a card) when the installation's collector has no Monitoring Copilot pane to watch it. */
   admins?(): Promise<string[]>;
   log?: { error(details: unknown, message: string): void };
@@ -363,34 +365,47 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     for (const key of open.keys()) if (!alerting.has(key)) await resolveNotice(owner, key);
     return raised;
   }
-  /** A memory problem raises its card and briefs the agent once while it lasts (also with cards off); the card closes when it clears. */
-  async function ingestMemory(owner: string, pane: Pane): Promise<number> {
-    if (!options.memoryHealth) return 0;
-    const problems = await options.memoryHealth();
-    const open = new Set((await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
-      .filter((card) => card.ownerUserId === owner && card.kind === "MONITORING_MEMORY" && card.dedupeKey).map((card) => card.dedupeKey!));
-    const known = memoryFiring.get(owner) ?? open;
+  /** A memory or Nous problem raises its card and briefs the agent once while it lasts (also with cards off); the card closes when it clears. */
+  const PROBLEM_SOURCES = {
+    memory: { kind: "MONITORING_MEMORY", payload: "memoryCheck", brief: (problem: MemoryProblem) => `Space Memory check failed: ${problem.title}. ${problem.body} Find the cause and fix it (a host change through space_monitoring_action_begin), then close this brief with what you found.` },
+    nous: { kind: "MONITORING_NOUS", payload: "nousCheck", brief: (problem: MemoryProblem) => `Nous problem: ${problem.title}. ${problem.body} Find the cause: fix a host or service cause (through space_monitoring_action_begin), report a code bug to Nous with what you found, then close this brief.` }
+  } as const;
+  async function ingestProblems(owner: string, pane: Pane, source: keyof typeof PROBLEM_SOURCES, problems: MemoryProblem[]): Promise<number> {
+    const spec = PROBLEM_SOURCES[source];
+    const firingKey = `${source}:${owner}`;
+    const cards = (await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
+      .filter((card) => card.ownerUserId === owner && card.kind === spec.kind && card.dedupeKey);
+    const open = new Set(cards.map((card) => card.dedupeKey!));
+    const known = memoryFiring.get(firingKey) ?? open;
     const firing = new Set<string>();
     let raised = 0;
     for (const problem of problems) {
-      const key = `monitoring:memory:${problem.key}`;
+      const key = `monitoring:${source}:${problem.key}`;
       firing.add(key);
-      if (known.has(key)) continue;
-      const event = await record(owner, pane, { type: "ALERT", message: clean(problem.title, 300), payload: { memoryCheck: problem.key, state: "FIRING" } });
+      if (known.has(key)) {
+        // 8/12: the card said "1 Nous turn failed" for 11; an unread card takes the new count in place, an acknowledged one is left alone.
+        const card = cards.find((entry) => entry.dedupeKey === key && (entry.status === "OPEN" || entry.status === "READ"));
+        if (card && card.title !== trimmed(problem.title, 200) && settingsOf(pane).notifications.critical) {
+          await notice(owner, pane, { kind: spec.kind, severity: "ATTENTION", title: problem.title, body: problem.body, dedupeKey: key, target: card.link?.target ?? "" });
+        }
+        continue;
+      }
+      const event = await record(owner, pane, { type: "ALERT", message: clean(problem.title, 300), payload: { [spec.payload]: problem.key, state: "FIRING" } });
       if (settingsOf(pane).notifications.critical) {
-        await notice(owner, pane, { kind: "MONITORING_MEMORY", severity: "ATTENTION", title: problem.title, body: problem.body, dedupeKey: key, target: `event:${event.id}` });
+        await notice(owner, pane, { kind: spec.kind, severity: "ATTENTION", title: problem.title, body: problem.body, dedupeKey: key, target: `event:${event.id}` });
       }
       if (!settingsOf(pane).paused) {
-        await record(owner, pane, { type: "BRIEF", status: "PENDING", payload: { requester: "WATCH", memoryCheck: problem.key },
-          message: `Space Memory check failed: ${problem.title}. ${problem.body} Find the cause and fix it (a host change through space_monitoring_action_begin), then close this brief with what you found.` });
+        await record(owner, pane, { type: "BRIEF", status: "PENDING", payload: { requester: "WATCH", [spec.payload]: problem.key }, message: spec.brief(problem) });
         void kick(owner, pane, true).catch(() => false);
       }
       raised += 1;
     }
     for (const key of new Set([...known, ...open])) if (!firing.has(key)) await resolveNotice(owner, key);
-    memoryFiring.set(owner, firing);
+    memoryFiring.set(firingKey, firing);
     return raised;
   }
+  const ingestMemory = async (owner: string, pane: Pane) => options.memoryHealth ? ingestProblems(owner, pane, "memory", await options.memoryHealth()) : 0;
+  const ingestNous = async (owner: string, pane: Pane) => options.nousHealth ? ingestProblems(owner, pane, "nous", await options.nousHealth(owner)) : 0;
   /**
    * Nous 15/11 (decision 38331): the rooms deleted on 14/11 took the last Monitoring Copilot pane, and hz's pool alerts reached no
    * one for a day. A configured collector that no pane watches is an error in the log and one card for each ADMIN (Nous's inbox),
@@ -416,7 +431,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     const pane = panes[0]!;
     const { collector: urls } = settingsOf(pane);
     // A collector nobody set yet (a fresh public install) is read by no one and raises no card.
-    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0) + await ingestMemory(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
+    if (!urls.alertmanagerUrl) return { fired: await ingestSentry(owner, pane).catch(() => 0) + await ingestMemory(owner, pane).catch(() => 0) + await ingestNous(owner, pane).catch(() => 0), resolved: 0, guardian: 0 };
     const state = collectorState.get(owner) ?? { reachable: null, lastOkAt: null, lastError: null, downSince: null, alerted: false };
     let result = { fired: 0, resolved: 0, guardian: 0 };
     try {
@@ -440,6 +455,7 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     await closeQuietGuardianCards(owner).catch(() => undefined);
     result.fired += await ingestSentry(owner, pane).catch(() => 0);
     result.fired += await ingestMemory(owner, pane).catch(() => 0);
+    result.fired += await ingestNous(owner, pane).catch(() => 0);
     return result;
   }
 

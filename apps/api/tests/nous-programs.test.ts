@@ -161,6 +161,10 @@ it("gives Nous space_programs to list with filters, read, upsert and add mails; 
   expect(all.result.split("\n")).toHaveLength(2);
   const again = await tools.execute("space_programs", { action: "list", reapply: true }, ctx);
   expect(again.result).toBe("- [google-cloud-startups] Google › Google for Startups Cloud · REJECTED · 0 mails · RE-APPLY: Appeal #00317095 open");
+  // 9/12: the MCP client sends the filter as a string.
+  expect((await tools.execute("space_programs", { action: "list", reapply: " TRUE " }, ctx)).result).toBe(again.result);
+  for (const off of [false, "false"]) expect((await tools.execute("space_programs", { action: "list", reapply: off }, ctx)).result).toMatch(/^- \[nvidia-inception\][^\n]*$/);
+  expect(await tools.execute("space_programs", { action: "list", reapply: "yes" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Invalid arguments: reapply: Invalid input: expected boolean, received string") });
   expect((await tools.execute("space_programs", { action: "list", status: "APPROVED", query: "nvidia spaceapp" }, ctx)).result).toContain("[nvidia-inception]");
   expect((await tools.execute("space_programs", { action: "list", query: "microsoft" }, ctx)).result).toBe("No program matches.");
   // R83: a guessed id is answered with the ids sharing its words.

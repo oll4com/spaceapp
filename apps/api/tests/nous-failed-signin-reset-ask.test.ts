@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { failedSigninResetAskHold } from "../src/nous/failed-signin-reset-ask.js";
+import { failedSigninResetAskHold, resetAskHold } from "../src/nous/failed-signin-reset-ask.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 
 // 1/12 nous_decision:a956d38b: Nous asked leave to reset the eBay password although the stored sign-in failed, which the Vault allows with no order.
@@ -31,5 +31,20 @@ describe("failedSigninResetAskHold", () => {
       checked: ["Vault: LTAVx3 and mVgnh9 failed on signin.ebay.com"] }, { owner, turnId: "nous_turn:r", callId: "toolu_r", traceId: "trace:r" }))
       .toMatchObject({ ok: false, refused: true, display: "The Vault may reset this already" });
     expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+// 9/12 14:40 UTC: a RELEASE push to github.com was held as a sign-in ask because its text said «σύνδεση ή κωδικό».
+describe("resetAskHold on a RELEASE decision", () => {
+  const github = { list: async () => [{ site: "github.com", accountLabel: "main", method: "VAULT_LOGIN", vaultHandle: "vault_item:gh", lastSuccessAt: new Date().toISOString(), lastFailureAt: null }] } as never;
+  const push = { title: "Approve git push to github.com/oll4com/agent-spend-guard", text: "git push origin main to github.com/oll4com/agent-spend-guard\nΑν η σελίδα θέλει σύνδεση ή κωδικό, σταματάει εκεί" };
+
+  it("asks the release push whose text asks no sign-in", async () => {
+    expect(await resetAskHold(github, owner, { ...push, category: "RELEASE" })).toBeNull();
+  });
+
+  it("still holds a real sign-in or reset ask at github.com while the stored sign-in works", async () => {
+    expect(await resetAskHold(github, owner, { title: "github.com password", text: "Send a support message about my password to github.com" })).toMatchObject({ display: "The stored sign-in works" });
+    expect(await resetAskHold(github, owner, { ...push, category: "RELEASE", text: `${push.text}\nReset the github.com password first` })).toMatchObject({ display: "The stored sign-in works" });
   });
 });

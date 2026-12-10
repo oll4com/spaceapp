@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_FREE_POOLS, NOUS_PROVIDER_GATEWAY, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, type GatewayApiBudgetPace, type GatewayProviderOrder, type NousFreePool, type NousRoute,
+import { antigravityModelRequiresPaidPlan, GATEWAY_DEFAULT_PROVIDER_ORDER, isGatewayFreePlan, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_PROVIDER_GATEWAY, NOUS_PROVIDER_NAMES, NOUS_SPACE_AUTO, NOUS_SPACE_ROUTES, type GatewayApiBudgetPace, type GatewayProviderOrder, type NousRoute,
   type GatewayProviderRoute, type NousProvider, type NousProviderModel, type NousProviderOption } from "@space/contracts";
 import type { SpaceRoute } from "./space-provider.js";
 import { CODEX_LB_BASE_URL, codexAuthHeaders } from "../asteroids-arena/providers.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { staticFreePools, type RankedFreePool } from "@space/gateway";
 
-type SupportedProvider = Exclude<NousProvider, "space">;
+type CatalogProvider = Exclude<NousProvider, "space"> | "azure";
 type Window = { resetAt?: string | null; usedPercent?: number | null } | null | undefined;
 type CatalogAccount = { id?: string; provider: string; status: string; planType?: string | null; primaryWindow?: Window; secondaryWindow?: Window;
   quotaGroups?: Array<{ key: string; primaryWindow?: Window; secondaryWindow?: Window }> };
@@ -13,17 +14,21 @@ type ModelLoader = () => Promise<NousProviderModel[]>;
 export interface NousProviderCatalogOptions {
   /** Sanitized gateway account metadata, never credentials. Re-read on every selection and validation. */
   listAccounts?: () => Promise<{ data: CatalogAccount[] }>;
+  /** Azure deployments visible to the Nous runner's key. */
+  azureCatalog?: () => Promise<unknown>;
   /** Claude API key monthly budget pace from Space Gateway. */
   apiBudget?: () => Promise<GatewayApiBudgetPace | null>;
   /** Public credential containers currently implement only Claude's Nous tool loop. */
   publicCredentialHost?: boolean;
   /** A Nous Cloud box (managedBox): never offers OpenCode's free model. */
   nousCloudBox?: boolean;
-  modelLoaders?: Partial<Record<SupportedProvider, ModelLoader>>;
+  modelLoaders?: Partial<Record<CatalogProvider, ModelLoader>>;
   /** Space Gateway's provider order (settings `providerOrder`) for the Space provider; default the operator's first order. */
   providerOrder?: () => Promise<GatewayProviderOrder>;
   /** A Space route's cool-down after a refusal (space-provider.ts), shown as its reason. */
   cooling?: (route: NousRoute) => { until: string; reason: string } | null;
+  /** The free pools in order with their models (the daily ranking, @space/gateway nous-model-ranking.ts); default NOUS_FREE_POOLS' own. */
+  freePools?: () => Promise<RankedFreePool[]>;
   fetchImpl?: typeof fetch;
   authHeaders?: () => Promise<Record<string, string>>;
   readFileImpl?: (path: string) => Promise<string>;
@@ -32,12 +37,18 @@ export interface NousProviderCatalogOptions {
 }
 
 const PROVIDERS = (Object.keys(NOUS_PROVIDER_NAMES) as NousProvider[]).map((id) => ({ id, name: NOUS_PROVIDER_NAMES[id], gateway: NOUS_PROVIDER_GATEWAY[id] }));
+const AZURE = { id: "azure", name: NOUS_SPACE_ROUTES.AZURE_OPENAI.name, gateway: "AZURE_OPENAI" } as const;
 /**
  * Each Space route's own provider option; the OpenCode route reads the Claude catalog but runs on the API-key account.
  */
-const ROUTE_PROVIDER: Partial<Record<GatewayProviderRoute, SupportedProvider>> = {
-  CLAUDE: "claude", CODEX: "codex", CLAUDE_OPENCODE: "claude", ANTIGRAVITY: "gemini", ANTIGRAVITY_FLASH: "gemini", ANTIGRAVITY_CLAUDE: "gemini"
+const ROUTE_PROVIDER: Partial<Record<GatewayProviderRoute, CatalogProvider>> = {
+  CLAUDE: "claude", CODEX: "codex", CLAUDE_OPENCODE: "claude", AZURE_OPENAI: "azure", ANTIGRAVITY: "gemini", ANTIGRAVITY_FLASH: "gemini", ANTIGRAVITY_CLAUDE: "gemini",
+  BEDROCK: "claude"
 };
+// The models the Bedrock pool serves (key-pools/cloud-claude.ts BEDROCK_MODELS); the route filters the Claude catalog to these.
+// The Claude API may return date-suffixed ids (claude-haiku-4-5-20251001) so the match is prefix-based.
+const BEDROCK_CLAUDE_MODELS = ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-5-5", "claude-sonnet-5-5"] as const;
+const isBedrockModel = (id: string) => BEDROCK_CLAUDE_MODELS.some((prefix) => id === prefix || id.startsWith(`${prefix}-`));
 // The thinking budgets the OpenCode runner maps (scripts/space-opencode-nous-turn.mjs).
 const OPENCODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,159}$/;
@@ -93,8 +104,8 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
   const read = options.readFileImpl ?? ((path: string) => readFile(path, "utf8"));
   const now = options.now ?? Date.now;
   const cacheMs = options.cacheMs ?? 30_000;
-  const cached = new Map<SupportedProvider, { at: number; models: NousProviderModel[] }>();
-  const pending = new Map<SupportedProvider, Promise<NousProviderModel[]>>();
+  const cached = new Map<CatalogProvider, { at: number; models: NousProviderModel[] }>();
+  const pending = new Map<CatalogProvider, Promise<NousProviderModel[]>>();
 
   async function gateway(path: string, headers: Record<string, string> = {}): Promise<unknown> {
     const response = await fetchImpl(`${CODEX_LB_BASE_URL}${path}`, {
@@ -103,7 +114,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     if (!response.ok) throw new Error("Provider model catalog is unavailable.");
     return response.json();
   }
-  const loaders: Record<SupportedProvider, ModelLoader> = {
+  const loaders: Record<CatalogProvider, ModelLoader> = {
     codex: options.modelLoaders?.codex ?? (async () => {
       try {
         return codexModels(await gateway("/backend-api/codex/models"));
@@ -111,6 +122,8 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         return codexModels(await gateway("/v1/models"));
       }
     }),
+    azure: options.modelLoaders?.azure ?? (async () => codexModels(await options.azureCatalog?.())
+      .filter((model) => model.id === NOUS_AZURE_MODEL).map((model) => ({ ...model, efforts: model.efforts.filter((effort) => OPENCODE_EFFORTS.includes(effort)) }))),
     claude: options.modelLoaders?.claude ?? (async () => claudeModels(await gateway("/v1/models?limit=100", {
       "anthropic-version": "2023-06-01", "user-agent": "claude-code/space-nous-catalog"
     }))),
@@ -135,7 +148,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     })
   };
 
-  function modelsFor(provider: SupportedProvider): Promise<NousProviderModel[]> {
+  function modelsFor(provider: CatalogProvider): Promise<NousProviderModel[]> {
     const recent = cached.get(provider);
     if (recent && now() - recent.at < cacheMs) return Promise.resolve(recent.models);
     const running = pending.get(provider);
@@ -169,7 +182,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
   }
 
   // The Gemini provider itself offers Gemini models only; Antigravity's Claude models are its own Space route (`antigravityClaude`).
-  async function providerOption({ id, name, gateway: provider }: typeof PROVIDERS[number], { accounts, accountsAvailable }: Awaited<ReturnType<typeof accountState>>, antigravityClaude = false, apiKey = false): Promise<NousProviderOption> {
+  async function providerOption({ id, name, gateway: provider }: typeof PROVIDERS[number] | typeof AZURE, { accounts, accountsAvailable }: Awaited<ReturnType<typeof accountState>>, antigravityClaude = false, apiKey = false): Promise<NousProviderOption> {
     const base = { id, name, available: false, models: [] as NousProviderModel[] };
     if (options.publicCredentialHost && id !== "claude") {
       return { ...base, reason: "This installation's credential container does not support this Nous provider yet." };
@@ -179,7 +192,7 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
     const keyBlocked = Boolean(pace?.stop || (typeof pace?.remainingUsd === "number" && pace.remainingUsd <= 0));
     const active = accounts.some((account) => account.provider === provider && quotaState(account).eligible
       && (id !== "claude" || (!keyBlocked && apiKey) || account.planType?.toLowerCase() !== "api"));
-    const catalog = async () => (await modelsFor(id as SupportedProvider)).filter((model) => antigravityClaude || id !== "gemini" || model.id.startsWith("gemini-"));
+    const catalog = async () => (await modelsFor(id as CatalogProvider)).filter((model) => antigravityClaude || id !== "gemini" || model.id.startsWith("gemini-"));
     // A provider out of quota keeps its models here so a saved choice on a Space route still validates; `list` hides them (operator rule 4/12).
     const listed = !active && accounts.some((account) => account.provider === provider) ? await catalog().catch(() => []) : [];
     if (!active) return { ...base, models: listed, reason: id === "claude"
@@ -239,7 +252,8 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
       const view = antigravityView(accounts, route);
       // Operator 17/11 (nous_msg:35d3e36f8d414784bde8e43f): CLAUDE_OPENCODE is a normal route again; the Gateway serves it from Max first and
       // from the Claude API key once Max is out, so an active key account keeps it available.
-      let option: Pick<NousProviderOption, "available" | "reason" | "models"> = await providerOption(PROVIDERS.find((item) => item.id === own)!, view, true, route === "CLAUDE_OPENCODE");
+      const definition = own === "azure" ? AZURE : PROVIDERS.find((item) => item.id === own)!;
+      let option: Pick<NousProviderOption, "available" | "reason" | "models"> = await providerOption(definition, view, true, route === "CLAUDE_OPENCODE");
       // "No … model" only when the provider itself is up: an unavailable one keeps its own reason (no account, quota, catalog down).
       if (route === "ANTIGRAVITY") {
         const argonGroup = (a: (typeof accounts.accounts)[number]) => a.quotaGroups?.find((g) => g.key === "argon");
@@ -259,8 +273,17 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         const claude = option.models.filter((m) => m.id.startsWith("claude-") && (paidActive || !antigravityModelRequiresPaidPlan(m.id)));
         option = { ...option, models: claude, available: option.available && claude.length > 0,
           reason: claude.length || !option.available ? option.reason : "No Claude model in the Antigravity catalog." };
+      } else if (route === "BEDROCK") {
+        // Bedrock has its own pool accounts and a fixed model list; override the Claude catalog's availability check.
+        const bedrockActive = accounts.accounts.some((a) => a.provider === "BEDROCK" && quotaState(a).eligible);
+        const models = option.models.filter((m) => isBedrockModel(m.id));
+        option = { ...option, models, available: bedrockActive && models.length > 0,
+          reason: !bedrockActive
+            ? (accounts.accounts.some((a) => a.provider === "BEDROCK") ? "Its Space Gateway accounts are paused or out of quota."
+              : "No active Bedrock account in Space Gateway. Add one under Space Gateway → Accounts.")
+            : models.length ? null : "No Bedrock-supported Claude model in the catalog." };
       }
-      const pool = accounts.accounts.filter((account) => account.provider === NOUS_PROVIDER_GATEWAY[own]
+      const pool = accounts.accounts.filter((account) => account.provider === definition.gateway
         && (route !== "CLAUDE" || account.planType?.toLowerCase() !== "api"));
       const quota = route === "CLAUDE" || route === "CODEX" ? {
         ready: pool.some((account) => quotaState(account).ready),
@@ -268,21 +291,21 @@ export function createNousProviderCatalog(options: NousProviderCatalogOptions = 
         key: JSON.stringify(pool.map((account) => [account.id, account.status, account.primaryWindow, account.secondaryWindow, quotaState(account)]).sort())
       } : undefined;
       const cool = options.cooling?.(route);
-      const resetAt = cool?.until ?? (route === "CLAUDE_OPENCODE" ? null : poolReset(view.accounts, NOUS_PROVIDER_GATEWAY[own]));
+      const resetAt = cool?.until ?? (route === "CLAUDE_OPENCODE" ? null : poolReset(view.accounts, definition.gateway));
       return { ...base, ...option, name: meta.name, quota, reason: option.available && cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : option.reason, resetAt: option.available && !cool ? null : resetAt };
-    })).then((own) => {
-      // The granted and free pools (operator 7/12), in NOUS_FREE_POOLS' order, just ahead of the Claude API key (or last without it).
-      // Only pools with an active account are listed: the others would only crowd Settings.
-      const free = (options.publicCredentialHost || !accounts.accountsAvailable ? [] : Object.keys(NOUS_FREE_POOLS) as NousFreePool[])
-        .filter((pool) => accounts.accounts.some((account) => account.provider === pool && (account.status === "ACTIVE" || account.status === "RATE_LIMITED")))
-        .map((pool): SpaceRoute => {
-          const { prefix, name, model } = NOUS_FREE_POOLS[pool];
+    })).then(async (own) => {
+      // The granted and free pools after every declared route (operator 7/12 evening: GLM after Claude, OpenCode, Codex), in the daily ranking's
+      // order and models (operator 8/12). Only pools with an active account are listed: the others would only crowd Settings.
+      const ranked = options.publicCredentialHost || !accounts.accountsAvailable ? [] : await (options.freePools ?? (async () => staticFreePools()))().catch(staticFreePools);
+      const free = ranked
+        .filter(({ pool }) => accounts.accounts.some((account) => account.provider === pool && (account.status === "ACTIVE" || account.status === "RATE_LIMITED")))
+        .map(({ pool, model }): SpaceRoute => {
+          const { prefix, name } = NOUS_FREE_POOLS[pool];
           const cool = options.cooling?.(pool);
           return { route: pool, name, runtime: "OpenCode (free pool)", prefix, provider: "opencode", enabled: true, free: true, available: true,
             models: [{ id: model, label: model, efforts: OPENCODE_EFFORTS }], reason: cool ? `Cooling down after a refusal: ${cool.reason.slice(0, 200)}` : null, resetAt: cool?.until ?? null };
         });
-      const apiKey = own.findIndex((route) => route.route === "CLAUDE_OPENCODE");
-      return apiKey < 0 ? [...own, ...free] : [...own.slice(0, apiKey), ...free, ...own.slice(apiKey)];
+      return [...own, ...free];
     });
   }
 

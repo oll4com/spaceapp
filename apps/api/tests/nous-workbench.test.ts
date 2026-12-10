@@ -231,7 +231,17 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     expect((await nous.execute("space_web_read", { url: `http://site.example:${port}/slow` }, ctx)).result).toContain("Late but here.");
     expect(waits).toEqual([5_000]);
     expect(await nous.execute("space_web_read", { url: `http://site.example:${port}/stuck` }, ctx))
-      .toMatchObject({ ok: false, result: expect.stringContaining("did not answer within 0.3 s, twice 5 s apart") });
+      .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("did not answer within 0.3 s, twice 5 s apart") });
+  });
+
+  it("reads a page that timed out twice through sharp-search once, and holds the timeout when that gets nothing too (Daily Nous errors 7/12)", async () => {
+    const asked: string[] = [];
+    const wait = async () => undefined;
+    const read = tools({ web: web({ pageTimeoutMs: 300, wait, readBlocked: async (url) => { asked.push(url); return { url, title: "Down here", text: "Read elsewhere." }; } }) });
+    expect((await read.execute("space_web_read", { url: `http://site.example:${port}/stuck` }, ctx)).result).toContain("Read elsewhere.");
+    expect(asked).toHaveLength(1);
+    const down = tools({ web: web({ pageTimeoutMs: 300, wait, readBlocked: async () => { throw new Error("no page"); } }) });
+    expect(await down.execute("space_web_read", { url: `http://site.example:${port}/stuck` }, ctx)).toMatchObject({ ok: false, refused: true });
   });
 
   it("reads a page its site refused (403) again through sharp-search, and keeps the refusal when that fails too (operator 2/12)", async () => {
@@ -873,6 +883,17 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       .toMatchObject({ ok: false, refused: true, display: "Not an open question", result: expect.stringContaining("[engproj:4zQ8]") });
     expect(await eng.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
       .toMatchObject({ ok: false, refused: true, display: "No such question", result: expect.stringContaining("Open now: [engevt:H7bc]") });
+    // 7/12 step log (8 refusals): a worker that reported NEEDS_DECISION gets the answer as its next prompt; a protected-code hold still refuses.
+    const sends: Array<Record<string, unknown>> = [];
+    const sendTool = vi.fn(async (name: string, args: Record<string, unknown>) => { if (name === "send_to_pane") sends.push(args); return { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" }; });
+    const held = { copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:T6Ty", paneId: andy.id, title: "Compare page: publish?", detail: "Prepared + previewed, not published." };
+    const toWorker = nousFor({ roomTool: sendTool as never, copilots: { items: vi.fn(async () => [held]), answerQuestion: engAnswer } as never });
+    expect(await toWorker.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:T6Ty", answer: "Approved (decision 0f0425ee): it is live, mark the project done." }, ctx))
+      .toMatchObject({ ok: true, result: expect.stringContaining("went to its worker Andy as its next prompt") });
+    expect(sends).toEqual([expect.objectContaining({ panes: [andy.id], text: "Nous answers your NEEDS_DECISION on engproj:T6Ty: Approved (decision 0f0425ee): it is live, mark the project done." })]);
+    const protectedHold = nousFor({ roomTool: sendTool as never, copilots: { items: vi.fn(async () => [{ ...held, detail: "Area x touches User-Protected Code (Warm)" }]), answerQuestion: engAnswer } as never });
+    expect(await protectedHold.execute("space_copilot_answer", { copilot: "ENGINEER", question: "engproj:T6Ty", answer: "Go." }, ctx)).toMatchObject({ ok: false, display: "Not an open question" });
+    expect(sends).toHaveLength(1);
     const engEmpty = nousFor({ copilots: { items: vi.fn(async () => []), answerQuestion: engAnswer } as never });
     expect(await engEmpty.execute("space_copilot_answer", { copilot: "ENGINEER", question: "Create developer apps for X, LinkedIn, Meta", answer: "Do it yourselves." }, ctx))
       .toMatchObject({ ok: true, display: "Nothing open, already handled" });

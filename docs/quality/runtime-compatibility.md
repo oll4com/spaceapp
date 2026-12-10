@@ -170,6 +170,14 @@ its version folder adopted only when its flags pass, else the maintenance result
 `DEGRADED`: the self-updated bytes already run) and `current` keeps its old folder; the Hermes updater runs the canary on
 the updated Hermes before it keeps the update and restores the whole home from its copy on a refusal (`CANARY_FLAGS_FAILED`). Tests: the three canary-gate cases in `scripts/tests/cli-maintenance-updater.test.mjs`.
 
+**Version blocklist and functional smoke (2026-12-08, plan `clipboard:coWUp-NOwDb6` step 2).** After the canary passes,
+the update also reads the candidate check's credential smoke (each wrapper's `credential-smoke`: a real prompt
+"Reply with exactly <nonce>" run on the staged version, `CREDENTIAL_SMOKE_TIMEOUT_MS`) as its functional smoke: a wrong
+reply or a crash removes the staged version and answers `SMOKE_FAILED` (`current` kept); no login, quota or a runtime
+without a smoke (Antigravity) is `PASS_WITH_UNVERIFIED` and activates. The update log shows `SMOKE_PASS`,
+`SMOKE_UNVERIFIED` or `SMOKE_FAILED`. `deploy/cli-version-blocklist.json` lists known-bad versions; see
+`docs/agents/cli-upgrades.md` for its format, the fallback and the rollback of a blocked `current`.
+
 **Installed on public-host on 2026-10-16** (not by a deploy; next run Sunday 04:30 local).
 The first run (`systemctl start space-cli-canary.service`, 16 s) checked the three
 managed CLIs with a newer stable version: Codex `0.163.0` `PASS`, Gemini `1.4.0`

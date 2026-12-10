@@ -56,4 +56,14 @@ describe("CLI session account defaults", () => {
     expect(await fresh.resolve({ ...fresh.input, runtimeId: "cli:gemini" })).toBeNull();
     expect(fresh.newPaneAccountProfileId).not.toHaveBeenCalled();
   });
+
+  it("rejoins the active Codex provider but opens a task from history on its own provider", async () => {
+    const f = setup();
+    const input = { ...f.input, runtimeId: "cli:codex" };
+    const azure = { runtimeId: input.runtimeId, accountProfileId: "space-gateway-azure" };
+    const gateway = { runtimeId: input.runtimeId, accountProfileId: null };
+    expect(await f.resolve({ ...input, previousSession: azure })).toBe(azure.accountProfileId);
+    expect(await f.resolve({ ...input, previousSession: azure, sourceSession: gateway })).toBeNull();
+    expect(await f.resolve({ ...input, previousSession: gateway, sourceSession: azure })).toBe(azure.accountProfileId);
+  });
 });

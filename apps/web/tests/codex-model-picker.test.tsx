@@ -124,6 +124,8 @@ describe("CLI quick model picker", () => {
     fireEvent.click(trigger);
     expect(trigger.classList.contains("is-expanded")).toBe(false);
     const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+    expect(Array.from(screen.getByRole("dialog").querySelectorAll(".terminal-quick-effort-labels span"), label => label.textContent))
+      .toEqual(["Low", "Medium", "High", "Max"]);
     fireEvent.change(slider, { target: { value: "3" } });
     expect(onSwitch).not.toHaveBeenCalled();
     expect(slider.getAttribute("aria-valuetext")).toBe("Max");

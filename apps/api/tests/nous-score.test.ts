@@ -617,6 +617,9 @@ describe("nousScore", () => {
     expect(errors([{ key: "lessons-new", text: "New.", createdAt: at(HOUR), updatedAt: at(HOUR) }, { key: "lessons-legacy", text: "Old.", createdAt: null, updatedAt: at(2 * HOUR) },
       { key: "lessons-legacy2", text: "Old.\n\n--- Incident (2026-11-02, saved as lessons-z):\nZ.", createdAt: null, updatedAt: at(HOUR) }])).toEqual([["2026-11-02", 1], ["2026-11-03", 1]]);
     expect(errors([{ key: "lessons-legacy", text: "Old.", createdAt: null, updatedAt: at(HOUR) }])).toEqual([]);
+    // 8/12: a lesson first added to another as "same cause", then saved distinct, counts once (its own creation), not on both notes.
+    expect(errors([{ key: "lessons-stale", createdAt: at(20 * 24 * HOUR), updatedAt: at(HOUR), text: `Old.\n\n--- Incident (${at(HOUR)}, saved as lessons-stop):\nStop.` },
+      { key: "lessons-stop", text: "Stop.", createdAt: at(HOUR), updatedAt: at(HOUR) }])).toEqual([["2026-11-03", 1]]);
   });
 
   it("does not charge a lesson again in a turn that already costs its cause: the daily REVIEW, or a turn with a correction (decision b6effe98 α)", () => {

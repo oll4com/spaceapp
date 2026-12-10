@@ -746,13 +746,16 @@ describe("CLI browser CDP proxy", () => {
     // Probe 2/12: a service or shared worker's code outlives the page's reload, so a call there latches the pane; a dedicated worker's dies with its page.
     for (const [type, latches] of [["service_worker", true], ["shared_worker", true], ["worker", false]] as const) {
       const workerMarks = createCliBrowserDocumentMarks();
-      const worker = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane:browser4", marks: workerMarks });
+      const onDirty = vi.fn();
+      const worker = createCliBrowserCdpTargetFilter(() => undefined, { paneId: "pane:browser4", marks: workerMarks, onDirty });
       worker.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s9", targetInfo: { targetId: "own", type: "page" } } }));
       worker.fromChrome(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "s-w", targetInfo: { targetId: "w", type } }, sessionId: "s9" }));
       worker.fromClient(JSON.stringify({ id: 1, method: "Runtime.enable", params: {}, sessionId: "s-w" }));
       expect(workerMarks.latchedBy("pane:browser4")).toBeNull();
       worker.fromClient(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: "self.x = 1" }, sessionId: "s-w" }));
       expect(workerMarks.latchedBy("pane:browser4")).toBe(latches ? "Runtime.evaluate" : null);
+      // 8/12 Vendora: the latch's log line names the child's type and its parent's, so the next latch can be traced.
+      if (latches) expect(onDirty).toHaveBeenCalledWith(expect.objectContaining({ scope: "PANE", sessionType: type, parentType: "page", explicit: false }));
     }
     // Review 2 (1/12): an explicit attach, a dedicated worker under a shared one, or a non-flat session's message latch or are refused.
     for (const path of ["explicit", "nested", "non-flat"] as const) {
@@ -1044,7 +1047,8 @@ describe("CLI browser CDP proxy", () => {
     filter.fromClient(JSON.stringify({ id: 3, method: "Page.addScriptToEvaluateOnNewDocument", params: { source: "private init code" }, sessionId: "s-mine" }));
     expect(onDirty.mock.calls).toEqual([
       [{ method: "Runtime.callFunctionOn", sessionId: "s-mine", targetId: "mine", loaderId: "loader", scope: "DOCUMENT" }],
-      [{ method: "Page.addScriptToEvaluateOnNewDocument", sessionId: "s-mine", targetId: "mine", loaderId: null, scope: "PANE" }]
+      [{ method: "Page.addScriptToEvaluateOnNewDocument", sessionId: "s-mine", targetId: "mine", loaderId: null, scope: "PANE",
+        sessionType: "page", parentType: null, explicit: false }]
     ]);
   });
 

@@ -139,6 +139,8 @@ const handler: BrowserHostRequestHandler = {
         return manager.diagnostics?.(params.pane as Pane, Boolean(params.includeNetwork), Number(params.limit)) ?? unavailable(method);
       case "vaultTarget":
         return manager.vaultTarget?.(params.pane as Pane) ?? unavailable(method);
+      case "passkey":
+        return manager.passkey?.(params.pane as Pane, params.input as never) ?? unavailable(method);
       case "vaultFill":
         return manager.vaultFill?.(params.pane as Pane, params.request, String(params.traceId ?? "")) ?? unavailable(method);
       case "adoptPaneGoogleProfile": {

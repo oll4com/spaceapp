@@ -20,7 +20,7 @@ export type SetupStep = "channels" | "autonomy" | "agent";
 /** Where the operator logs in once per channel in the pane browser (the profile keeps the session). */
 const CHANNEL_LOGIN_URL: Partial<Record<MarketingChannel, string>> = {
   X: "https://x.com/login", LINKEDIN: "https://www.linkedin.com/login", REDDIT: "https://www.reddit.com/login", HACKER_NEWS: "https://news.ycombinator.com/login",
-  PRODUCT_HUNT: "https://www.producthunt.com/login", DEVTO: "https://dev.to/enter", YOUTUBE: "https://studio.youtube.com", GITHUB: "https://github.com/login"
+  PRODUCT_HUNT: "https://www.producthunt.com/login", DEVTO: "https://dev.to/enter", YOUTUBE: "https://studio.youtube.com", GITHUB: "https://github.com/login", DISCORD: "https://discord.com/login"
 };
 
 const clamp = (value: string, min: number, max: number, fallback: number) => Math.max(min, Math.min(max, Number.parseInt(value, 10) || fallback));

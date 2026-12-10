@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOption } from "@space/codex-app-server";
 import { reasoningEffortSchema, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
@@ -9,6 +11,8 @@ import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
 import { findRuntime, type createAgentRuntimeRegistryCache } from "./cli-runtimes.js";
 import { codexPrivateAppServerSocketPath, type CliTerminalManager, type CodexThreadFinder } from "./cli-terminal.js";
 import { cliModelReasoningEffortSchema, canonicalCodexAdvertisedModelId } from "./codex-model-settings.js";
+import { createCodexAzureCatalog } from "./codex-azure-catalog.js";
+import { codexAzureProfileId } from "./codex-azure-profile.js";
 import { codexStaleTurnActivity } from "./codex-rollout-diagnostics.js";
 import type { createCodexThreadSettings } from "./codex-thread-settings.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
@@ -23,6 +27,8 @@ import { roomTerminalState } from "./room-terminal-screen.js";
 export function createPaneCliModel(options: {
   store: SpaceStore;
   cliTerminalManager: CliTerminalManager;
+  publicDistribution?: boolean;
+  onUserCliHost?: (paneId: string) => Promise<boolean>;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "readStaleWhileRefreshing">;
   codexSessionSocketProbe: (socketPath: string) => Promise<boolean>;
   codexSocketControlFactory: (socketPath: string) => CodexAppServerSocketControlService;
@@ -33,6 +39,7 @@ export function createPaneCliModel(options: {
   nativeModelCatalogPath?: string;
 }) {
   const { store, cliTerminalManager, cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings } = options;
+  const loadAzureCatalog = createCodexAzureCatalog();
   const loadNativeCliModels = createNativeCliModelCatalog({ keptPath: options.nativeModelCatalogPath });
   /** `mark` names each step's finish for the status route's slow-step log (cliRouteSteps). */
   const readScreenNativeModelSettings = async (session: PaneCliSession, mark?: (step: string) => void, signal?: AbortSignal): Promise<PaneCliModelSettings> => {
@@ -145,6 +152,9 @@ export function createPaneCliModel(options: {
         "Live Codex model control is unavailable; the current CLI session was left unchanged."
       );
     }
+    if (refreshedSession.accountProfileId === codexAzureProfileId && !options.publicDistribution && await options.onUserCliHost?.(pane.id) === false) {
+      models = await loadAzureCatalog(models);
+    }
     if (!models.length) {
       throw new SpaceFeatureDisabledError("CODEX_MODEL_CATALOG_UNAVAILABLE", "Codex did not advertise any selectable models.");
     }
@@ -214,6 +224,8 @@ export function createPaneCliModel(options: {
     return {
       settings: {
         sessionId: refreshedSession.sessionId,
+        codexProvider: nativeSettings?.modelProvider,
+        codexAzureConfigured: !options.publicDistribution && existsSync(join(codexDirectParityCodexHome, "azure.config.toml")) && await options.onUserCliHost?.(pane.id) === false,
         threadId,
         current,
         models,

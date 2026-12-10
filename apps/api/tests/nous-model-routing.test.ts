@@ -18,7 +18,7 @@ describe("operator 30/11: serious code only on Claude Opus or GPT-6 Astra", () =
     expect(taskModelOrder(geminiOnly)["code change"]).toEqual([]);
     expect(renderTaskModels(geminiOnly)).toContain("code change → none has room: waits for a reset;");
     expect(renderTaskModels(geminiOnly)).toContain("research → Gemini 4 Neon (gemini-4-neon)");
-    expect(CODE_MODEL_RULE).toMatch(/never Gemini 3\.8 Flash or Antigravity/);
+    expect(CODE_MODEL_RULE).toMatch(/never Gemini 3\.8 Flash, Antigravity \(Gemini 4 Neon\) or Z\.ai GLM for code/);
     expect(CODE_MODEL_RULE).not.toMatch(/Neon[^;]*when Claude/);
   });
 

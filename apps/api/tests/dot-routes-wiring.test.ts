@@ -57,7 +57,7 @@ describe("Dot routes wiring (ARCH-001 step 82)", () => {
       defaultRouteRateLimitOptions: deps.defaultRouteRateLimitOptions, dotsAuthenticatedOwner: "dots-owner", dotsRepository: "dots", dotGoalsRepository: "goals",
       dotHomeRepository: "home", dotGoalService: "goal-service", dotDelegationService: "delegations", dotScheduleService: "schedules", connectorService: "connectors",
       dotComputerService: "computer", cliRuntimeVisibility: "visibility", roomPaneCommands: "pane-commands", spaceAgentAdapter: "agent", spaceControl: "space-control",
-      controlUser: "control-user" });
+      controlUser: "control-user", connectorCrypto: "crypto" });
   });
 
   it("gives the Dot tool gateway every Dot service and forwards its MCP tool calls to the admin platform's runner", async () => {

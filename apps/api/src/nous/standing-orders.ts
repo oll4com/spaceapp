@@ -14,7 +14,7 @@ import { HARD_HOLDS, stalledHold, type PlanMap } from "./plan-map.js";
 const spaceAppPlan = (text: string | undefined) => /\bSpaceApp\b|\bapps\/(api|web)\/|\bpackages\/(contracts|db)\//i.test(text ?? "");
 
 /** Standing orders (operator 2026-10-21): each tick Space brings finished CLI panes and stalled plans to Nous in a STANDING turn until handled; close-out state lives in nous_pane_closeouts so a restart loses nothing. */
-import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, STALE_WAIT_MS, staleAutoQuestion, workOpen } from "./save-request.js";
+import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, neverUsed, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, STALE_WAIT_MS, staleAutoQuestion, workOpen } from "./save-request.js";
 import { ranOneOff, taskHoldsPane } from "./tool-guards.js";
 import { createUnansweredWaits } from "./unanswered-waits.js";
 import type { NousTurnItem } from "./turn-items.js";
@@ -34,6 +34,8 @@ const MINUTE = 60_000;
 const SETTLE_MS = 2 * MINUTE;
 /** After this without a verified save the pane is Nous's call: read it, ask once more, or keep it open. */
 export const NOUS_SAVE_WAIT_MS = 20 * MINUTE;
+/** A never-used pane is listed for close once idle this long (operator 7/12 23:49: "about 10 minutes"). */
+const NEVER_USED_CLOSE_MS = 10 * MINUTE;
 /** The same pane line is not repeated to Nous more often than this unless its state changed. */
 const RELIST_MS = 30 * MINUTE;
 /** A line that did not change comes back at most 3 times a day (operator nous_msg:ffec6f53). */
@@ -705,6 +707,11 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         const live = standing(row);
         const inFlight = live && (live.state !== "VERIFIED" || covers(live, paneSince)) ? live : undefined;
         const idle = `${input.state} ${durationText(at - Date.parse(paneSince!))}${tabs(input)}`;
+        // Operator 7/12 23:49 (Bruno's 11 empty GLM panes): a never-used pane has nothing to save, so it is listed for close after 10 min, never asked to save.
+        if (savesToMemory(input.pane) && neverUsed(input.pane, input.report, ctx.promptedAt?.(input.pane.id) ?? -Infinity, at)) {
+          if (at - Date.parse(paneSince!) >= NEVER_USED_CLOSE_MS) list(input, "never-used", `- ${where(input)} · ${idle} · never used: no prompt and no report since it opened, nothing to save → close it (space_close_pane), or send its task (space_send_to_pane)`);
+          continue;
+        }
         // A pane whose newest report is not done/failed has open work: its line asks for the act that passes, and Space never closes it itself.
         const last = savesToMemory(input.pane) && (skip !== "fresh" || inFlight) && deps.lastWorkReport ? await deps.lastWorkReport(owner, input.pane.id).catch(() => null) : null;
         if (last && workOpen(last, input.report, paneSince, at, savedAskOf(inFlight ? askAt(inFlight) : undefined, paneSince))) { // SAVE_REQUESTED/RETRIED save turns stay settled before SETTLE_MS (2/12)
@@ -1124,11 +1131,13 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
         const live = row && row.state !== "CLOSED" ? row : null;
         // 28/11 Dino/Cody, Copilots/Oscar: the save saveRepeats calls "saved already … close it" closes past the SAVED_PASSES skips too (step 3: one reading).
         const verified = savesToMemory(input.pane) && covers(live, since);
-        const save = !savesToMemory(input.pane) ? "nothing to save" : verified ? `save verified ${live!.verifiedMemoryId}`
+        // A never-used pane closes with nothing to save, past Nous's own keep-open mark too (operator 7/12 23:49).
+        const unused = savesToMemory(input.pane) && (passes || skip === "keep-open") && neverUsed(input.pane, input.report, ctx.promptedAt?.(input.pane.id) ?? -Infinity, at);
+        const save = unused ? "never used: nothing to save" : !savesToMemory(input.pane) ? "nothing to save" : verified ? `save verified ${live!.verifiedMemoryId}`
           : live?.state === "VERIFIED" ? `save ${live.verifiedMemoryId ?? "verified"} of ${hhmm(live.updatedAt)} predates its last work, not verified since`
           : live ? `save asked ${hhmm(live.retriedAt ?? live.requestedAt)}${standing(live) ? ", not verified" : " predates its last work, not asked since"}` : "save not asked";
         return { pane: input.pane, state: input.state, since, idleMinutes: since ? Math.max(0, Math.round((at - Date.parse(since)) / MINUTE)) : null, save, savedAsk: savedAskOf(verified ? askAt(live!) : undefined, since),
-          closable: passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified, skip };
+          closable: unused || (passes ? !savesToMemory(input.pane) || verified : SAVED_PASSES.has(skip!) && verified), skip };
       }))).sort((left, right) => (left.since ?? "\uffff").localeCompare(right.since ?? "\uffff"));
     },
     /** With no new work since, a verified save is not asked again, nor an unverified one before NOUS_SAVE_WAIT_MS or a third time; returns each pane's refusal line. */

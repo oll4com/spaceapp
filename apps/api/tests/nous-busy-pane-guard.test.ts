@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { createRoomAgentMonitor, openOverlapNames } from "../src/room-agent-monitor.js";
-import { ADDRESSED_TO_PANE, busyPaneReason, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
+import { ADDRESSED_TO_PANE, busyPaneReason, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
@@ -183,5 +183,18 @@ describe("busy-pane guard", () => {
       expect(busyPaneReason(busy, "Overlap: you own /opt/spaceapp/apps/api/src/nous/tools.ts; Max yields.")).toBeNull();
       expect(busyPaneReason(busy, "Max's ticket (q-20261130-021528-ed88) merges first.")).toBeNull();
     } finally { monitor.stop(); }
+  });
+});
+
+describe("glmCodeGuard (CODE_MODEL_RULE)", () => {
+  const glm = { id: "pane:glm", title: "GLM", type: "opencode", modelId: "zai/glm-5" } as unknown as Pane;
+  const held = (text: string) => glmCodeGuard([glm], text) !== null;
+  it.each(["space-queue promote", "space-queue status q-20261208-125812-b15b", "Check the AWS Bedrock quota for Claude Opus and Sonnet",
+    "Compare GPT-6 Astra with astra pricing", "Enter the MFA code from mail", "Fill the one-time code", "Type the verification code"])("passes non-code work: %s", (text) => {
+    expect(held(text)).toBe(false);
+  });
+  it.each(["space-queue submit --worktree /tmp/wt", "Create a worktree from dev", "Fix the login bug", "Patch and build the APK",
+    "Run the merge queue", "Engineer Copilot project", "Write the code change", "Review the code"])("holds code work: %s", (text) => {
+    expect(held(text)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { needsYouAsk, type Pane, type SpaceNotification } from "@space/contracts";
+import { MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouAsk, type Pane, type SpaceNotification } from "@space/contracts";
 
 type MailFix = { account: string; threadId: string; note: string };
 // A NousToolOutcome, kept structural so this file imports no tool deps (dependency cycles).
@@ -20,12 +20,13 @@ export async function mailCardAnswer(id: string, answer: string, act: { get(id: 
   if (!mailFixCard(card)) return null;
   const ask = needsYouAsk(card), target = ask.answer;
   const option = ask.options?.find((each) => each.toLowerCase() === answer.trim().toLowerCase());
-  if (!option) {
+  const yesNo = MAIL_FLAG_YES_NO.some((each) => each === option);
+  if (!option || yesNo) {
     if (!target.account || !target.threadId || !act.fix) return { ok: false, display: "Not answered", result: `${id} cannot take words here (no mail thread or no Mail Copilot): answer with one of its options (${(ask.options ?? []).join(" | ")}). Nothing answered.` };
-    await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: answer });
+    await act.fix(card.paneId!, { account: target.account, threadId: target.threadId, note: option ? mailFlagFixNote(ask.question, option) : answer });
   }
   await act.resolve(card.id, `Nous answered: ${answer}`);
-  return { ok: true, display: "Answered the mail copilot's card", result: option ? `${id} ("${card.title}") answered "${option}"; the card is closed.`
+  return { ok: true, display: "Answered the mail copilot's card", result: option && !yesNo ? `${id} ("${card.title}") answered "${option}"; the card is closed.`
     : `${id} ("${card.title}"): your answer went to the Mail Copilot (${card.paneId}) on thread ${target.threadId} (${target.account}) as a fix to do; the card is closed.` };
 }
 

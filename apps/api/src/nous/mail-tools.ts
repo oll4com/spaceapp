@@ -91,8 +91,14 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
   const lock = join(dirname(route.identitiesFile), "exim-sent", `${decisionId.replace(/[^\w.-]/g, "_")}.lock`);
   await mkdir(dirname(lock), { recursive: true });
   const handle = await open(lock, "wx").catch((error: NodeJS.ErrnoException) => { if (error.code === "EEXIST") return null; throw error; });
-  if (!handle) return `Not sent again: decision ${decisionId} already went to public-host Exim (${(await readFile(lock, "utf8")).trim().replace(/\n/g, "; ")}). `
-    + `Look for its copy in ${copy} before telling the operator it was sent.`;
+  if (!handle) {
+    const log = (await readFile(lock, "utf8")).trim();
+    // A retry of a delivered decision verifies its copy again, never resends (findings 9/12: decisions 042c3c9d, 792ec58d).
+    const earlier = /\sdelivered$/m.test(log) ? /<[^<>\s]+@[^<>\s]+>/.exec(log)?.[0] : undefined;
+    const seen = earlier ? await eximCopySeen(mail, owner, copy, earlier) : null;
+    if (seen) return `Not sent again: decision ${decisionId} already went to public-host Exim (Message-ID ${earlier}); ${seen}`;
+    return `Not sent again: decision ${decisionId} already went to public-host Exim (${log.replace(/\n/g, "; ")}). Look for its copy in ${copy} before telling the operator it was sent.`;
+  }
   const messageId = `<${randomUUID()}@${from.split("@")[1]}>`;
   const what = `"${draft.subject || "(no subject)"}" from ${from} to ${draft.to.join(", ")} via public-host Exim (Message-ID ${messageId})`;
   try {
@@ -110,11 +116,27 @@ async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSen
   }
   for (const wait of COPY_LOOKS_MS) {
     await route.pause(wait);
-    const page = await mail.threads(owner, null, { account: copy, labelId: "SENT", q: `rfc822msgid:${messageId.slice(1, -1)}`, max: 1 }).catch(() => null);
-    if (page?.threads[0]) return `Sent ${what}; its copy in ${copy} is listed under SENT (thread ${page.threads[0].threadId}).`;
+    const seen = await eximCopySeen(mail, owner, copy, messageId);
+    if (seen?.startsWith("bounced")) throw new Error(`public-host Exim took ${what}, but it ${seen}. It is not sent again (decision ${decisionId} is locked).`);
+    if (seen) return `Sent ${what}; ${seen}`;
   }
   return `NOT verified as sent: public-host Exim took ${what}, but its copy in ${copy} is not under SENT yet. Do not send it again (decision ${decisionId} is locked); `
     + `search rfc822msgid:${messageId.slice(1, -1)} in ${copy} before telling the operator it was sent.`;
+}
+/**
+ * The Exim copy of `messageId` in `copy`: under SENT, or delivered under another label (Gmail files a relayed envelope copy in INBOX and no client may add SENT),
+ * which counts once no bounce names that Message-ID. "bounced …" when one does; null when no copy shows yet.
+ */
+async function eximCopySeen(mail: ApprovedMail, owner: string, copy: string, messageId: string): Promise<string | null> {
+  const id = messageId.slice(1, -1);
+  const page = await mail.threads(owner, null, { account: copy, labelId: "ALL", q: `rfc822msgid:${id}`, max: 1 }).catch(() => null);
+  const found = page?.threads[0];
+  if (!found) return null;
+  if (found.labelIds.includes("SENT")) return `its copy in ${copy} is listed under SENT (thread ${found.threadId}).`;
+  const bounce = await mail.threads(owner, null, { account: copy, labelId: "ALL", q: `from:(mailer-daemon OR postmaster) "${id}"`, max: 1 }).catch(() => null);
+  if (bounce?.threads[0]) return `bounced: ${copy} holds a delivery failure naming it (thread ${bounce.threads[0].threadId}).`;
+  if (!bounce) return null;
+  return `its copy reached ${copy} through the relay (thread ${found.threadId}, filed under ${found.labelIds.join(", ") || "no label"}), and no bounce names it.`;
 }
 /** Queue.md 1219 for a MAIL_SEND being asked: a connected account's Send-as check; a From with no Gmail account goes only as a known company identity (public-host Exim). */
 export async function approvedMailUnsendable(mail: Pick<MailCopilotService, "readableAccounts" | "draftUnsendable">, owner: string, draft: MailComposeInput,

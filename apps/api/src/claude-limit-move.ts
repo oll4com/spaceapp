@@ -44,7 +44,16 @@ const MOVED = "hit its Claude usage limit; Space moved it to Space Gateway on th
  */
 export const CLAUDE_LAUNCH_ENV_SINCE = "2026-11-30T13:00:00Z";
 
-export type ClaudeLimitOutcome = "MOVED" | "STAYS" | "NOT_CONTINUED";
+export type ClaudeLimitOutcome = "MOVED" | "MODEL_SWITCHED" | "STAYS" | "NOT_CONTINUED";
+
+/**
+ * Plan clipboard:ProxdWUf5jYV step 2b: a limit of one model family (Claude's "You've hit your Opus limit") leaves the other family open on the
+ * same account, so a pane that cannot move to Space Gateway switches model in its own conversation (/model) and continues. Null for other limits.
+ */
+export function claudeModelLimitFallback(screen: string): "sonnet" | "opus" | null {
+  const family = /\bhit your (opus|sonnet) limit\b/i.exec(screen)?.[1]?.toLowerCase();
+  return family === "opus" ? "sonnet" : family === "sonnet" ? "opus" : null;
+}
 
 /**
  * A Claude pane on Space Gateway whose turn the pace cap refused (429 PACE_CAP, plan clipboard:DotwYXVD2N3n; operator 6/11: Cleo/Finn's three
@@ -104,7 +113,9 @@ export function createClaudeLimitMove(deps: ClaudeLimitMoveDeps) {
   const apiStartedAt = now();
   let relaunchedThisTick = false;
   /** Panes moved to the gateway, waiting for their restarted CLI's empty prompt. */
-  const continuing = new Map<string, { sessionId: string; ticks: number }>();
+  const continuing = new Map<string, { sessionId: string; ticks: number; outcome: ClaudeLimitOutcome; what: string }>();
+  /** The session each pane switched model in: once per session, so two family limits never switch back and forth. */
+  const switchedModel = new Map<string, string>();
   /** The limited session each staying pane was reported for. */
   const reported = new Map<string, string>();
   /** Ticks a limited pane's turn has stayed busy (Claude keeps it running while background agents or shells run). */
@@ -113,20 +124,22 @@ export function createClaudeLimitMove(deps: ClaudeLimitMoveDeps) {
   const toldDirect = new Set<string>();
   let running = false;
 
-  async function continueMoved(pane: Pane, session: PaneCliSession, moved: { sessionId: string; ticks: number }) {
+  async function continueMoved(pane: Pane, session: PaneCliSession, moved: { sessionId: string; ticks: number; outcome: ClaudeLimitOutcome; what: string }) {
     if (++moved.ticks > CONTINUE_TICKS) {
       continuing.delete(pane.id);
-      return deps.record(pane, "NOT_CONTINUED", `${MOVED}, but found no empty prompt to type continue into`);
+      return deps.record(pane, "NOT_CONTINUED", `${moved.what}, but found no empty prompt to type continue into`);
     }
     const observed = await deps.inspect(pane, true);
     if (observed.state === "RUNNING") {
       continuing.delete(pane.id);
-      return deps.record(pane, "MOVED", `${MOVED}; it is working again`);
+      return deps.record(pane, moved.outcome, `${moved.what}; it is working again`);
     }
-    if (session.sessionId !== moved.sessionId || observed.sessionId !== session.sessionId || !atEmptyPrompt(observed)) return;
-    await deps.answer(pane, { expectedSessionId: observed.sessionId, answer: CLAUDE_LIMIT_CONTINUE, submit: true, expectedPromptFingerprint: observed.promptFingerprint });
+    // The limit stays the transcript's latest answer until continue runs, so it does not count against this one typing.
+    const ready = { ...observed, usageLimited: false };
+    if (session.sessionId !== moved.sessionId || observed.sessionId !== session.sessionId || !atEmptyPrompt(ready)) return;
+    await deps.answer(pane, { expectedSessionId: ready.sessionId, answer: CLAUDE_LIMIT_CONTINUE, submit: true, expectedPromptFingerprint: ready.promptFingerprint });
     continuing.delete(pane.id);
-    return deps.record(pane, "MOVED", `${MOVED} and typed continue`);
+    return deps.record(pane, moved.outcome, `${moved.what} and typed continue`);
   }
 
   async function resumePaceHold(pane: Pane, session: PaneCliSession, holds: PaceHoldDeps) {
@@ -192,6 +205,17 @@ export function createClaudeLimitMove(deps: ClaudeLimitMoveDeps) {
     }
     const stays = await deps.pinnedDirect(pane.id) ? "you picked its direct account in the pane"
       : !await deps.gatewayReady() ? "Space Gateway has no ready Claude account" : null;
+    const fallback = stays ? claudeModelLimitFallback(observed.text ?? "") : null;
+    const idle = { ...observed, usageLimited: false };
+    if (fallback && switchedModel.get(pane.id) !== session.sessionId && atEmptyPrompt(idle)) {
+      if (switchedModel.size > 1_000) switchedModel.clear();
+      switchedModel.set(pane.id, session.sessionId);
+      await deps.answer(pane, { expectedSessionId: idle.sessionId, answer: `/model ${fallback}`, submit: true, expectedPromptFingerprint: idle.promptFingerprint });
+      continuing.set(pane.id, { sessionId: session.sessionId, ticks: 0, outcome: "MODEL_SWITCHED",
+        what: `hit its Claude ${fallback === "sonnet" ? "Opus" : "Sonnet"} limit (${stays}); Space switched it to ${fallback} on the same conversation` });
+      deps.log?.("claude_limit.model_switched", { paneId: pane.id, sessionId: session.sessionId, to: fallback });
+      return;
+    }
     if (stays) {
       if (reported.get(pane.id) === session.sessionId) return;
       reported.set(pane.id, session.sessionId);
@@ -211,7 +235,7 @@ export function createClaudeLimitMove(deps: ClaudeLimitMoveDeps) {
     busyTicks.delete(pane.id);
     await deps.switchToGateway(pane, session);
     reported.delete(pane.id);
-    continuing.set(pane.id, { sessionId: (await deps.activeSession(pane.id))?.sessionId ?? "", ticks: 0 });
+    continuing.set(pane.id, { sessionId: (await deps.activeSession(pane.id))?.sessionId ?? "", ticks: 0, outcome: "MOVED", what: MOVED });
     deps.log?.("claude_limit.moved", { paneId: pane.id, from: session.sessionId });
   }
 
@@ -303,13 +327,14 @@ export function claudeLimitMoveDeps(app: Pick<ClaudeLimitMoveDeps, "inspect" | "
       && (await app.gatewayAccounts()).data.some((account) => account.provider === "CLAUDE" && account.status === "ACTIVE" && account.planType !== "api"),
     async record(pane, outcome, text) {
       const line = `${pane.paneName ?? pane.title} ${text}`;
-      const moved = outcome === "MOVED";
+      const moved = outcome === "MOVED" || outcome === "MODEL_SWITCHED";
+      const decision = outcome === "MODEL_SWITCHED" ? "Switched model on the same conversation." : "Moved to Space Gateway.";
       const added = await monitor.addEvent({ roomId: pane.roomId, paneId: pane.id, paneName: pane.paneName ?? null, kind: "USAGE_LIMIT",
         severity: moved ? "INFO" : "ATTENTION", title: line.slice(0, 200), detail: null });
-      const event = moved ? await monitor.updateEvent(added.eventId, { status: "HANDLED", decision: "Moved to Space Gateway." }, ["OPEN"]) ?? added : added;
+      const event = moved ? await monitor.updateEvent(added.eventId, { status: "HANDLED", decision }, ["OPEN"]) ?? added : added;
       // A limit reported earlier (no ready gateway account then) is settled by the move.
       for (const open of moved ? await monitor.listEvents(pane.roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 10 }) : []) {
-        const resolved = open.kind === "USAGE_LIMIT" ? await monitor.updateEvent(open.eventId, { status: "RESOLVED", decision: "Moved to Space Gateway." }, ["OPEN", "ESCALATED"]) : null;
+        const resolved = open.kind === "USAGE_LIMIT" ? await monitor.updateEvent(open.eventId, { status: "RESOLVED", decision }, ["OPEN", "ESCALATED"]) : null;
         if (resolved) await app.onEvent(resolved);
       }
       await app.onEvent(event);

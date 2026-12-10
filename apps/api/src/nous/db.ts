@@ -255,6 +255,12 @@ async function nousDbErrorText(client: pg.PoolClient, error: unknown, sql: strin
     const compared = token ? new RegExp(`(${OPERAND})\\s*(?:=|<>|!=|(?:not\\s+)?in\\s*\\([^)]*?)\\s*'${escapeRegExp(token)}'`, "i").exec(sql)?.[1] : undefined;
     if (compared) lines.push(`${compared} is JSON, so '${token}' is read as JSON, not as text: compare one of its fields (${compared}->>'<field>') or its whole value as text (${compared} #>> '{}').`);
     else if (cast) lines.push(`A value of the column you cast is not ${cast[1]}${cast[2] ? ` ("${cast[2]}")` : ""}: cast only the rows that are, WHERE pg_input_is_valid(<column>, '${cast[1]}'), or compare it as text.`);
+    // queue.md 8/12 (22007: '2026-11-16 04' as timestamptz): a partial date/time literal; say the whole form and the range for an hour or day.
+    const datetime = pgError.code === "22007" ? /invalid input syntax for type ([\w ]+?): "(.*)"$/.exec(pgError.message ?? "") : null;
+    // Daily Nous errors 7/12 (22007 still a failed tool): a date with only an hour means that hour's start, so Space completes it and runs it once.
+    const hourOnly = datetime && /^\d{4}-\d{2}-\d{2}[ T]\d{1,2}$/.test(datetime[2]!) ? sql.replace(/'(\d{4}-\d{2}-\d{2}[ T]\d{1,2})'/g, "'$1:00'") : sql;
+    if (hourOnly !== sql) corrected = { code: "22007", sql: hourOnly };
+    if (datetime) lines.push(`"${datetime[2]}" is no whole ${datetime[1]}: write the date with hours and minutes ('2026-11-16 04:00') or ISO 8601 ('2026-11-16T04:00:00Z'); for one hour or day compare a range (<column> >= '2026-11-16 04:00' AND <column> < '2026-11-16 05:00').`);
     // Goal 401b115b (9/11: 2201B ×3 in 7 d): a { meant as text starts a repeat; escape it.
     if (pgError.code === "2201B" && !repeats.length && /repetition count/.test(pgError.message ?? "")) lines.push("A { followed by a digit starts a repeat {n} or {n,m} with n ≤ m ≤ 255: to match a brace as text escape it (\\{ and \\}, or [{] and [}]); or compare plain text with ILIKE or position(), where a brace needs no escape.");
     if (repeats.length) lines.push(`A regex repeat counts to 255 at most in PostgreSQL (${repeats.map((match) => match[0]).join(", ")} here): compare length(<column>) >= ${repeats[0]![1]} for a length, or split it into repeats of 255 or fewer.`);

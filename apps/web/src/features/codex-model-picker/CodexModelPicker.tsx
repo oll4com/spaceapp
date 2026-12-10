@@ -560,7 +560,7 @@ export function CodexModelPicker({
                     {providerGroups.map(group => {
                       const room = providerRoom(group.key === group.provider.providerId ? group.key : group.key.slice(group.provider.providerId.length + 1));
                       return <option key={group.key} value={group.key} title={room?.description}
-                        disabled={!group.models.length}>{group.label}{room ? ` · ${room.label}` : ""}{!group.models.length ? ` — ${group.provider.statusReason ?? "No models available"}` : ""}</option>;
+                        disabled={!group.models.length}>{group.label}{!group.models.length ? ` — ${group.provider.statusReason ?? "No models available"}` : ""}</option>;
                     })}
                   </select>
                 </label>
@@ -658,8 +658,7 @@ export function CodexModelPicker({
                     }}
                   />
                   <div className="terminal-quick-effort-labels" aria-hidden="true">
-                    <span>{reasoningEffortLabel(activeReasoningOptions[0]!.reasoningEffort)}</span>
-                    <span>{reasoningEffortLabel(activeReasoningOptions[activeReasoningOptions.length - 1]!.reasoningEffort)}</span>
+                    {activeReasoningOptions.map(({ reasoningEffort }) => <span key={reasoningEffort}>{reasoningEffortLabel(reasoningEffort)}</span>)}
                   </div>
                 </div>
               ) : null}

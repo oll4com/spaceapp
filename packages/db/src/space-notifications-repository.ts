@@ -215,13 +215,13 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
   async list(owner: string, query: NotificationListQuery) {
-    // NEEDS_YOU is `needsYou` in SQL (the same kinds pattern) on panes still open: a closed pane's request needs nobody there (a plan's item,
-    // `nous:plan:<id>` in plan-needs-you.ts, has no pane and shows while its plan waits on the operator); a copilot
+    // NEEDS_YOU is `needsYou` in SQL (the same kinds pattern) on panes that still exist, open or closed (operator 8/12: a closed pane's card is
+    // never lost; it reopens the pane): one carried away is resolved (`nous:plan:<id>`/`nous:closed-pane:<id>` show on their own); a copilot
     // question held for Nous (`heldForNous`, Ask Last step 7) waits outside it until Nous puts it on a card or its hour ends.
     const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND ($2::text IS NULL OR status = $2)
       AND ($3::text IS NULL OR source = $3) AND ($4::timestamptz IS NULL OR created_at < $4)
       AND ($6::text IS NULL OR (status IN ('OPEN', 'READ') AND severity <> 'INFO' AND kind ~ $6
-        AND (dedupe_key LIKE 'nous:plan:%' OR dedupe_key LIKE 'nous:closed-pane:%' OR (room_id IS NOT NULL AND EXISTS (SELECT 1 FROM panes p WHERE p.id = space_notifications.pane_id AND NOT p.is_closed)))
+        AND (dedupe_key LIKE 'nous:plan:%' OR dedupe_key LIKE 'nous:closed-pane:%' OR (room_id IS NOT NULL AND EXISTS (SELECT 1 FROM panes p WHERE p.id = space_notifications.pane_id)))
         AND NOT coalesce((payload->'heldForNous'->>'until')::timestamptz > now(), false) AND payload->'heldForNous'->>'allowance' IS NULL))
       AND ($7::text IS NULL OR kind = $7) AND ($8::text IS NULL OR dedupe_key = $8) AND (NOT $9::boolean OR status IN ('OPEN', 'READ'))
       AND ($10::text IS NULL OR pane_id = $10) AND (NOT $11::boolean OR pane_id IS NOT NULL) AND (NOT $12::boolean OR severity <> 'INFO')
@@ -232,14 +232,14 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
     return result.rows.map(fromRow);
   }
   async pending(owner: string) {
-    // A pane moved to another room takes its notifications along; a closed pane's ones mark no room. Rows that need the user come
+    // A pane moved to another room takes its notifications along; a closed pane's ones mark its room too (operator 8/12). Rows that need the user come
     // first: hundreds of open INFO mail notices pushed them past the limit, so rooms lost their "Needs attention". A needs-you card the
     // operator opened (READ) but never answered still waits (`waitsOnOperator`, operator 16/11 21:55 BKK), on an open pane as in NEEDS_YOU;
     // pendingOf leaves out the ones Mark all read stamped (`unreadForOperator`, operator 17/11 14:04 BKK).
     const result = await this.pool.query<Row & { currentRoomId: string | null }>(`SELECT ${columns}, CASE WHEN pane_id IS NULL
-      THEN CASE WHEN link->>'paneId' IS NULL AND link->>'roomId' = room_id THEN room_id END ELSE (SELECT p.room_id FROM panes p WHERE p.id = space_notifications.pane_id AND NOT p.is_closed) END AS "currentRoomId"
+      THEN CASE WHEN link->>'paneId' IS NULL AND link->>'roomId' = room_id THEN room_id END ELSE (SELECT p.room_id FROM panes p WHERE p.id = space_notifications.pane_id) END AS "currentRoomId"
       FROM space_notifications WHERE owner_user_id = $1 AND (status = 'OPEN' OR (status = 'READ' AND severity <> 'INFO' AND kind ~ $2
-        AND (dedupe_key LIKE 'nous:plan:%' OR dedupe_key LIKE 'nous:closed-pane:%' OR (room_id IS NOT NULL AND EXISTS (SELECT 1 FROM panes p WHERE p.id = space_notifications.pane_id AND NOT p.is_closed)))))
+        AND (dedupe_key LIKE 'nous:plan:%' OR dedupe_key LIKE 'nous:closed-pane:%' OR (room_id IS NOT NULL AND EXISTS (SELECT 1 FROM panes p WHERE p.id = space_notifications.pane_id)))))
       ORDER BY severity = 'INFO', created_at DESC, id DESC`, [owner, NEEDS_YOU_KINDS.source]);
     const rooms = new Map(result.rows.map((row) => [row.id, row.currentRoomId]));
     return pendingOf(result.rows.map(({ currentRoomId: _room, ...row }) => fromRow(row)), (item) => rooms.get(item.id) ?? null);

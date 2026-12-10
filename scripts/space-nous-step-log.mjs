@@ -16,6 +16,8 @@ import { roundChecks } from "./space-nous-step-log-rounds.mjs";
 export const DEFAULT_ROOT = "/opt/spaceapp/var/nous-step-log";
 const TROUBLE = new Set(["wait", "pause", "hold", "line.dropped", "lines.dropped"]);
 const short = (text, max = 160) => { const flat = String(text ?? "").replace(/\s+/g, " ").trim(); return flat.length > max ? `${flat.slice(0, max)}…` : flat; };
+// 8/12: Nous sent space_nous_outcome requests as a JSON string twice, the tool took it, and the reader crashed on .filter.
+const listArg = (value) => { if (Array.isArray(value)) return value; try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; } };
 const items = (list) => (list ?? []).map((item) => `${item.kind} ${item.key}`).join(", ");
 
 /** A line cut by a write in progress is skipped. */
@@ -99,7 +101,7 @@ function repeatCounts(events, wasted = false, same = null) {
       // Queue.md 3/12 REVIEW: a repeat that got the same answer read nothing new; a changed one was a needed re-check (a release status after its captain changed).
       // A clipped result (step-log.ts "…[+N chars]") hides its tail, so two clipped ones are never called the same (3/12 queue reads differed past 8,000 chars).
       if (same && (READ.test(event.name) || event.args?.op === "status") && typeof event.result === "string"
-        && (event.result.startsWith("Unchanged:") || (event.result === before.result && !/…\[\+\d+ chars\]$/.test(event.result)))) same.set(event.name, (same.get(event.name) ?? 0) + 1);
+        && (event.result.startsWith("Unchanged:") || event.result.includes(" (your last read ") || (event.result === before.result && !/…\[\+\d+ chars\]$/.test(event.result)))) same.set(event.name, (same.get(event.name) ?? 0) + 1);
     }
     last.set(key, { at, turnId: event.turnId, status: event.status, result: event.result });
   }
@@ -270,7 +272,7 @@ export function dutyChecks(events) {
     .reduce((by, [id, time]) => by.set(id, { first: Math.min(by.get(id)?.first ?? time, time), lines: (by.get(id)?.lines ?? 0) + 1 }), new Map());
   const closed = new Set(of("tool").filter((event) => event.name === "space_request_done" && event.status === "DONE").flatMap((event) => JSON.stringify(event.args ?? {}).match(/nous_msg:[0-9a-f]{8}/g) ?? []));
   // Kept PENDING naming what it waits on (a pane, tickets, a release or a follow-up: 30/11, 9 of 13 such waited on an unpublished APK or a stable FAIL) is a wait, not a miss.
-  const waiting = new Set([...of("tool").filter((event) => event.name === "space_nous_outcome" && event.status === "DONE").flatMap((event) => (event.args?.requests ?? [])
+  const waiting = new Set([...of("tool").filter((event) => event.name === "space_nous_outcome" && event.status === "DONE").flatMap((event) => listArg(event.args?.requests)
     .filter((entry) => entry.outcome === "PENDING" && (entry.pane || entry.tickets?.length || entry.release)).flatMap((entry) => String(entry.id ?? "").match(/nous_msg:[0-9a-f]{8}/g) ?? [])),
     // A follow-up naming it (whole id or the 8 characters, as Nous writes them) holds it off the push lines until it fires (datedHolds, followups.ts).
     ...of("tool").filter((event) => event.name === "space_nous_followup" && event.status === "DONE").flatMap((event) => [...JSON.stringify(event.args ?? {}).matchAll(/\b(?:nous_msg:)?([0-9a-f]{8})/g)].map(([, id]) => `nous_msg:${id}`))]);

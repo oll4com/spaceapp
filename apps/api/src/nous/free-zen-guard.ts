@@ -1,6 +1,7 @@
 import type { Pane } from "@space/contracts";
 import { isFreeZenModel } from "../opencode-free-model.js";
 import { paneLabel } from "./digest.js";
+import { GLM_HELPER_NEXT } from "./glm-helper.js";
 import { runtimeOfType } from "./quota-handover.js";
 import type { NousToolOutcome } from "./tool-deps.js";
 
@@ -10,7 +11,7 @@ import type { NousToolOutcome } from "./tool-deps.js";
  * and goal pieces went to them until "Free usage limit reached". Space opens no OpenCode pane and hands no work to one on a free Zen model.
  */
 export const FREE_ZEN_NEXT = "Use a Claude Code pane (type claude; code: claude-opus-5-5) or an Antigravity pane (type gemini; non-code only, CODE_MODEL_RULE), "
-  + "never OpenCode's free Zen models such as big-pickle (operator 3/12, nous_msg:711db3e3).";
+  + `or ${GLM_HELPER_NEXT}; never OpenCode's free Zen models such as big-pickle (operator 3/12, nous_msg:711db3e3).`;
 
 /** An OpenCode pane on a free Zen model; one with no model yet runs OpenCode's own default, which the free-model picker sets to a free one. */
 export const freeZenPane = (pane: Pick<Pane, "terminalRuntimeId" | "modelId">): boolean =>
@@ -22,9 +23,9 @@ export function freeZenGuard(panes: Pane[]): { held: Pane[]; text: string } | nu
   return held.length ? { held, text: `Not sent to ${held.map((pane) => `${paneLabel(pane)} (OpenCode on ${pane.modelId ?? "its free default model"})`).join(", ")}: ${FREE_ZEN_NEXT}` } : null;
 }
 
-/** space_open_panes / Space Control panes.open: a new OpenCode pane starts on OpenCode's free default, so none is opened. */
-export function freeZenOpenRefusal(types: string[]): NousToolOutcome | null {
-  return types.some((type) => runtimeOfType(type) === "cli:opencode") ? { ok: false, refused: true, display: "No OpenCode pane",
+/** space_open_panes / Space Control panes.open: a new OpenCode pane starts on OpenCode's free default, so none is opened, except where Space sets GLM on it (`glm`). */
+export function freeZenOpenRefusal(types: string[], glm = false): NousToolOutcome | null {
+  return !glm && types.some((type) => runtimeOfType(type) === "cli:opencode") ? { ok: false, refused: true, display: "No OpenCode pane",
     result: `A new OpenCode pane starts on OpenCode's free Zen model (big-pickle), so Space opens none. ${FREE_ZEN_NEXT} Nothing was opened.` } : null;
 }
 

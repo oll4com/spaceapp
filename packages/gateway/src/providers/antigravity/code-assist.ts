@@ -15,6 +15,8 @@ export interface AntigravityAccountInfo {
   project: string | null;
   tierId: string | null;
   planType: string;
+  /** Google's "Verify your account" (ineligibleTiers VALIDATION_REQUIRED): the operator must verify the account in a browser. */
+  verifyRequired?: string;
 }
 
 export interface AntigravityGroupUsage {
@@ -75,7 +77,9 @@ export async function loadCodeAssist(accessToken: string, options: { fetchImpl?:
   const tierId = paidId ?? (typeof current.id === "string" ? current.id : null);
   const tierName = paidId ? paid.name : current.id === "free-tier" ? "free" : current.name;
   const planType = typeof tierName === "string" && tierName.trim() ? tierName.trim().toLowerCase().replace(/\s+/g, "-").slice(0, 40) : "free";
-  return { project: typeof data.cloudaicompanionProject === "string" && data.cloudaicompanionProject ? data.cloudaicompanionProject : null, tierId, planType };
+  const verify = (Array.isArray(data.ineligibleTiers) ? data.ineligibleTiers : []).map(obj).find((tier) => tier.reasonCode === "VALIDATION_REQUIRED");
+  return { project: typeof data.cloudaicompanionProject === "string" && data.cloudaicompanionProject ? data.cloudaicompanionProject : null, tierId, planType,
+    ...(verify ? { verifyRequired: String(verify.validationErrorMessage ?? verify.reasonMessage ?? "Verify your account to continue.") } : {}) };
 }
 
 const usedFromRemaining = (fraction: unknown): number | null =>

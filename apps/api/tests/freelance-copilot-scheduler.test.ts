@@ -228,4 +228,21 @@ describe("freelance copilot scheduler", () => {
     expect((await service.nextItem(owner, target, { waitMs: 0 })).done).toBe(false);
     expect((await service.runView(owner, target)).waiting).toBeNull();
   });
+
+  it("tells Nous once when the mailbox stays unreadable 30 minutes, and once when it reads again (stable 9-10/12: 20 h of IMAP timeouts nobody heard)", async () => {
+    let at = Date.parse("2026-12-09T06:31:00.000Z");
+    let down = true;
+    const notice = vi.fn();
+    const service = { settingsOf: () => ({ paused: false }), pollMail: async () => { if (down) throw new Error("Failed to establish connection in required time"); return 0; },
+      weeklyDigest: async () => undefined, runView: async () => ({ backlog: 0 }), queueHunt: async () => null, closeOrphanBriefs: async () => 0, followUpsDue: async () => [], approvedDue: async () => [] } as never;
+    const scheduler = createFreelanceCopilotScheduler({ service, log: { warn: vi.fn() }, notice, now: () => at, store: { listRooms: () => [room], listPanes: () => [pane("pane:flmail001")] },
+      hasAgent: async () => false, hasActiveRun: async () => false, startRun: vi.fn(async () => {}), notifyBacklog: vi.fn(async () => {}) });
+    for (let tick = 0; tick < 6; tick += 1) { await scheduler.tick(); at += 5 * 60_000; }
+    expect(notice).not.toHaveBeenCalled();
+    await scheduler.tick(); at += 5 * 60_000; await scheduler.tick();
+    expect(notice.mock.calls).toEqual([[owner, "freelance-copilot:mailbox:pane:flmail001",
+      "Freelance Copilot (pane:flmail001) has not read its mailbox since 2026-12-09T06:31Z: Failed to establish connection in required time. Client mail waits until it reads again."]]);
+    down = false; await scheduler.tick(); await scheduler.tick();
+    expect(notice.mock.calls.slice(1)).toEqual([[owner, "freelance-copilot:mailbox:pane:flmail001", "Freelance Copilot (pane:flmail001) reads its mailbox again."]]);
+  });
 });

@@ -21,6 +21,24 @@ function setup(start = "2026-10-14T10:00:00.000Z") {
 const body = "SpaceApp runs many AI coding CLIs side by side in rooms you host yourself.";
 
 describe("Marketing Copilot publication gate", () => {
+  it("Report audit 8/12: a publish whose pane never reported back reads FAILED after 2 hours, not Publishing forever", async () => {
+    const { service, events, advance } = setup();
+    const target = pane();
+    const { post } = await service.createPost(owner, target, { channel: "X", kind: "POST", body, assets: [] });
+    await service.requestReview(owner, target, { postId: post.id });
+    await service.decideReview(owner, target, post.id, { decision: "approve" });
+    await service.beginPublish(owner, target, post.id);
+    advance(60 * 60_000);
+    await service.duePosts(owner, target);
+    expect((await service.getPost(owner, post.id)).status).toBe("PUBLISHING");
+    advance(61 * 60_000);
+    await service.duePosts(owner, target);
+    const failed = await service.getPost(owner, post.id);
+    expect(failed.status).toBe("FAILED");
+    expect(failed.evidence.failure).toMatch(/No URL and no failure came back within 2 hours .* Check X before any retry/);
+    expect(events).toContain("PUBLISH_FAILED");
+  });
+
   it("publishes under Assist only what the operator approved, and records the URL as evidence", async () => {
     const { service, events } = setup();
     const target = pane();

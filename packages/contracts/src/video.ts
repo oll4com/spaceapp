@@ -28,7 +28,7 @@ export const videoFormatRefSchema = z.string().refine((ref) => resolveVideoForma
 });
 /** The format a Marketing Copilot channel's video gets by default; channels that take no video get none. */
 export const MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT: Record<MarketingChannel, string | null> = {
-  X: "x", LINKEDIN: "linkedin", YOUTUBE: "youtube", PRODUCT_HUNT: null, GITHUB: null, DEVTO: null, BLOG: null, REDDIT: null, HACKER_NEWS: null
+  X: "x", LINKEDIN: "linkedin", YOUTUBE: "youtube", PRODUCT_HUNT: null, GITHUB: null, DEVTO: null, BLOG: null, REDDIT: null, HACKER_NEWS: null, DISCORD: null
 };
 
 // ---- editing vocabulary -------------------------------------------------------------------------

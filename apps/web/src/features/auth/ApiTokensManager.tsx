@@ -63,7 +63,7 @@ export function ApiTokensManager() {
             {([30, 90, 365] as const).map((value) => <option key={value} value={value}>{t("{days} days", { days: value })}</option>)}
           </select></label>
         <SpaceToggle checked={sendPrompt} onChange={setSendPrompt} label={t("Allow sending prompts to agent panes")}
-          help="Off by default. With it on, the token can type prompts into your agent panes, and those agents run commands on this server. Turn it on only for a client you trust as much as yourself." />
+          help="Off by default. With it on, the token can type prompts into your agent panes and send messages to Nous, and those agents run commands on this server. Turn it on only for a client you trust as much as yourself." />
       </div>
       <div className="settings-flat-actions">
         <button type="submit" className="button" disabled={busy || !name.trim()}>{t("Create token")}</button>

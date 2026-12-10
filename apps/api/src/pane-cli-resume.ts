@@ -19,6 +19,7 @@ import { getLatestRoomEvent } from "./pane-guards.js";
 import { recordAudit } from "./request-audit.js";
 import type { UnifiedCliTaskRegistry } from "./unified-cli-task-registry.js";
 import { WorktreeService } from "./worktrees/worktree-service.js";
+import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
 
 /**
  * Resumes a Space CLI task in a pane: the exact native task history when the runtime has it (a Codex thread still running in
@@ -29,7 +30,7 @@ import { WorktreeService } from "./worktrees/worktree-service.js";
  * account's store, so `agy --conversation <id>` finds it only there (EXT-G-6, 2/11 dev: a resume on main opened another conversation). */
 export function resumeAccountSource<S>(pane: Pick<Pane, "mode">, runtimeId: string, sourceTask: { runtimeId: string; session: S }): S | null {
   if (sourceTask.runtimeId !== runtimeId) return null;
-  return pane.mode === "JOB_APPLY" || runtimeId === "cli:gemini" ? sourceTask.session : null;
+  return pane.mode === "JOB_APPLY" || runtimeId === "cli:gemini" || runtimeId === "cli:codex" ? sourceTask.session : null;
 }
 
 export function createPaneCliResume(options: {
@@ -43,6 +44,7 @@ export function createPaneCliResume(options: {
   codexParity: CodexParityService;
   codexHistoryAccessCoordinator: Pick<CodexHistoryAccessCoordinator, "withHistoryAttachment">;
   resolveCliSessionAccountProfile: ReturnType<typeof createCliSessionAccounts>["resolveCliSessionAccountProfile"];
+  onUserCliHost?: (paneId: string) => Promise<boolean>;
   assertRoomAccess: (roomId: string, user: AuthUser | null | undefined) => Promise<unknown>;
   findCodexThreadId?: CodexThreadFinder;
 }) {
@@ -131,6 +133,13 @@ export function createPaneCliResume(options: {
           });
         }
       }
+      const accountProfileId = await resolveCliSessionAccountProfile({
+        paneId: pane.id, runtimeId: runtime.id, accountProfileId: input.accountProfileId, previousSession: active,
+        sourceSession: resumeAccountSource(pane, runtime.id, sourceTask)
+      });
+      if (runtime.id === "cli:codex" && accountProfileId === codexAzureProfileId) {
+        await assertCodexAzureReady(runtime.detectedCommandPath, !config.publicDistribution && !await options.onUserCliHost?.(pane.id));
+      }
       if (active) {
         await stopSession(active.sessionId, "CLI session replaced to resume a previous task.");
       }
@@ -142,10 +151,6 @@ export function createPaneCliResume(options: {
       const allocatedAtNs = process.hrtime.bigint();
       const nextSessionId = makeSpaceId("cli_session");
       const copilot = claudeCopilotLaunch(runtime.id, pane);
-      const accountProfileId = await resolveCliSessionAccountProfile({
-        paneId: pane.id, runtimeId: runtime.id, accountProfileId: input.accountProfileId, previousSession: active,
-        sourceSession: resumeAccountSource(pane, runtime.id, sourceTask)
-      });
       const allocatedSession = await store.createPaneCliSession(
         {
           sessionId: nextSessionId,

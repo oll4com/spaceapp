@@ -16,10 +16,11 @@ import type { HeldDispatch } from "./held-dispatch.js";
 export const APPROVAL_REUSE_MS = 24 * 60 * 60_000;
 /**
  * An approved PANE_TEXT whose action did not reach the pane: a failure, the old silent refusal, a run the API restart cut, or a hold for
- * the next empty prompt (the held queue writes the outcome when it delivers or gives the text back). Space Control's own "Held for X's
- * prompt: typed after its turn" is a delivery, not a miss.
+ * the next empty prompt, also after a reopen (the held queue writes "Delivered …" or Failed when it delivers or gives the text back, so a
+ * "Held for" outcome whose item left the queue never arrived; a re-run checks the queue first and sends nothing twice).
  */
-const UNDELIVERED_OUTCOME = /^(?:Failed|Not answered|Not run)\b|^Held for .+ next empty prompt/;
+// 9/12 Bruno/Andy (decision 70a26f8b): "Reopened Andy; Held for …" was not read as held, so the queue dropped the approved text unsent and Nous could not re-run it.
+const UNDELIVERED_OUTCOME = /^(?:Failed|Not answered|Not run)\b|^(?:Reopened [^;]+; )?Held for /;
 /** The failure of an answer whose CLI session is gone: its question went with it, so this approval is never carried out again. */
 export const SESSION_GONE = "the approved question went with that CLI session";
 
@@ -267,5 +268,5 @@ export function createApprovedPaneDelivery(env: ApprovedPaneWiring) {
 /** An approved decision whose text the held queue still carries: not withdrawn, delivered or failed for good (its outcome may not be written yet). */
 export function heldPending(decision: NousDecision | null): decision is NousDecision {
   if (decision?.status !== "APPROVED" || decision.action?.type !== "PANE_TEXT") return false;
-  return decision.outcome === null || ((/^Held for /.test(decision.outcome) || undeliveredOutcome(decision.outcome)) && !decision.outcome.includes(SESSION_GONE));
+  return decision.outcome === null || (undeliveredOutcome(decision.outcome) && !decision.outcome.includes(SESSION_GONE));
 }

@@ -312,6 +312,8 @@ describe("PostgreSQL Performance Tuning & Data Retention", () => {
 
       expect(result.deletedPanes).toBe(2);
       expect(executedQueries.some((q) => q.sql.includes("SELECT p.id") && q.sql.includes("p.is_closed = true"))).toBe(true);
+      // Operator 8/12: a pane a waiting needs-you card asks about (its own or carried from it) is never pruned.
+      expect(executedQueries.find((q) => q.sql.includes("SELECT p.id"))).toMatchObject({ sql: expect.stringContaining("n.payload->'carried'->0->>'paneId' = p.id"), values: [ "24", null, 100, expect.stringContaining("NEEDS_USER") ] });
       expect(executedQueries.some((q) => q.sql.includes("DELETE FROM room_agent_task_runs"))).toBe(true);
       expect(executedQueries.some((q) => q.sql.includes("DELETE FROM panes WHERE id = ANY"))).toBe(true);
     });

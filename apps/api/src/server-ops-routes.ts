@@ -31,7 +31,8 @@ const DEPLOY_REMOTES_UNIT = "space-deploy-remotes.service";
 const DEPLOY_REMOTES_LOG = `${SPACE_INSTALL_ROOT}/var/deploy-remotes.log`;
 const control = (script: string) => `${SPACE_INSTALL_ROOT}/scripts/${script}`;
 /** Each service: its units and the guard each is restarted through. Each guard refuses while any session runs on its host
- * (1/12: the Browser Host one ran with --allow-active-sessions and would have ended a live Press & Hold handoff). */
+ * (1/12: the Browser Host one ran with --allow-active-sessions and would have ended a live Press & Hold handoff), except the
+ * Browser Host's when the census finds no browser in use (10/12 nous_msg:c28f0c5d: open idle panes no longer hold it). */
 const SERVICES = {
   "browser-host": { units: ["space-browser-host.service"], guards: [[control("space-browser-host-control.mjs")]] },
   "pane-hosts": {
@@ -49,6 +50,8 @@ class OpRefusal extends Error {
 
 export function registerServerOpsRoutes(app: FastifyInstance, deps: {
   store: Pick<SpaceStore, "upsertUser" | "recordAuditEvent" | "listRooms" | "listPanes">; managedHere: boolean; queueRoot: string; routeOptions: RouteShorthandOptions; runner?: ServerOpsRunner; deployRemotesLog?: string;
+  /** The browser census (`browser-census-routes.ts`); without it the Browser Host guard refuses on any open session. */
+  browserCensus?: () => Promise<{ capacity: unknown; restartHolders: Array<{ paneId: string; paneName: string | null }> }>;
 }) {
   const { store, managedHere, queueRoot, routeOptions, runner = hostServerOpsRunner, deployRemotesLog = DEPLOY_REMOTES_LOG } = deps;
   const unitState = async (unit: string) => {
@@ -113,9 +116,16 @@ export function registerServerOpsRoutes(app: FastifyInstance, deps: {
     const parsed = z.object({ service: z.enum(Object.keys(SERVICES) as [ServiceId, ...ServiceId[]]) }).safeParse(request.body ?? {});
     if (!parsed.success) throw new OpRefusal(400, "INVALID_SERVICE", `service must be one of ${Object.keys(SERVICES).join(", ")}.`);
     const service = SERVICES[parsed.data.service];
-    // The guard as it is today: any running session refuses the restart.
+    let open: string[] = [];
+    if (parsed.data.service === "browser-host" && deps.browserCensus) {
+      const census = await deps.browserCensus();
+      const live = (census.capacity as { activeLiveWorkloads?: number } | null)?.activeLiveWorkloads ?? 0;
+      const inUse = [...census.restartHolders.map((holder) => holder.paneName ?? holder.paneId), ...(live ? [`${live} live workloads`] : [])];
+      if (inUse.length) throw new OpRefusal(409, "HOST_BUSY", `Not restarted: browsers in use: ${inUse.join(", ")}.`);
+      open = ["--allow-active-sessions"];
+    }
     for (const guard of service.guards) {
-      await runner.run(process.execPath, [guard[0], "assert-restart-safe", "--timeout-ms", "5000", ...guard.slice(1)]).catch((error: { stderr?: string }) => {
+      await runner.run(process.execPath, [guard[0], "assert-restart-safe", "--timeout-ms", "5000", ...guard.slice(1), ...open]).catch((error: { stderr?: string }) => {
         const count = /"activeSessionCount":(\d+)/.exec(String(error.stderr ?? ""))?.[1];
         throw new OpRefusal(409, "HOST_BUSY", count ? `Not restarted: ${count} sessions are running on it.` : "Not restarted: the host's restart guard refused.");
       });
