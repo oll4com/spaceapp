@@ -207,7 +207,8 @@ export async function sweepCopilotQuestions(deps: {
   notifications: Pick<NotificationService, "unresolvedBySource" | "setStatus" | "releaseHeldForNous" | "get" | "addPayload">;
   sources: readonly NotificationSource[];
   openItemIds(owner: string): Promise<Set<string>>;
-  paneOpen(paneId: string): Promise<boolean>;
+  /** Whether the card's pane still exists, open or closed (operator 8/12: a closed pane's card is never lost; it reopens the pane). */
+  paneKept(paneId: string): Promise<boolean>;
   /** R10-13: a held Freelance or Marketing NEEDS_USER card that a later Nous brief to its pane answered (the copilot took it). */
   answeredByNousBrief?(item: SpaceNotification): Promise<boolean>;
   holds(owner: string): Promise<boolean>;
@@ -240,7 +241,7 @@ export async function sweepCopilotQuestions(deps: {
     for (const item of open ? items : items.filter(isNousApproval)) {
       // A Mail NEEDS_USER card has no rail item: the Mail service resolves it when the operator settles the thread; here only its pane and hour count.
       const itemId = isCopilotQuestion(item) ? copilotQuestionItemId(item) : null;
-      if (((itemId && open && !open.has(itemId)) || (item.paneId && !(await deps.paneOpen(item.paneId))))) {
+      if (((itemId && open && !open.has(itemId)) || (item.paneId && !(await deps.paneKept(item.paneId))))) {
         const since = deps.missingSince.get(item.id) ?? now();
         deps.missingSince.set(item.id, since);
         if (now() - since >= NOUS_QUESTION_GONE_MS) {

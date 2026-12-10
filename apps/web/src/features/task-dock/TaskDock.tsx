@@ -6,16 +6,19 @@ import {
   ChevronRight,
   Clock,
   GripVertical,
+  KeyRound,
   List,
   ListTodo,
+  Network,
   Play,
   Plus,
   Trash2,
   UserCheck
 } from "../ui-theme/app-icons.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { AnimatedNumber } from "../ui-controls/AnimatedNumber.js";
+import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import type { CreateTaskItemRequest, TaskItem, TaskScheduleInput, TaskSource } from "@space/contracts";
 import { nextDotScheduleRun, taskObjectiveMaxCharacters, taskTitleMaxCharacters, zonedWallTimeToUtc } from "@space/contracts";
 import { api } from "../../api.js";
@@ -34,6 +37,9 @@ import {
   DATE_TIME_SETTINGS_UPDATED_EVENT
 } from "../date-time-settings/date-time-settings.js";
 import { useIsDockActive } from "../docks/dock-active-context.js";
+import { SPACE_NOUS_OPEN_TRACE_EVENT } from "../nous/nous-open-trace.js";
+
+const TaskWorkflowGraph = lazy(() => import("./TaskWorkflowGraph.js"));
 import {
   DockButton,
   DockChips,
@@ -58,9 +64,18 @@ interface TaskDockProps {
   onInsert: (item: TaskItem) => void;
 }
 
-type Repeat = "NONE" | "ONCE" | "DAILY" | "WEEKLY" | "60" | "120" | "360" | "720";
+type Signing = TaskItem["webhookSigning"];
+/** Plan clipboard:coWUp-NOwDb6 step 1: how a webhook call proves itself, and how its sender signs (shown once with the secret). */
+const signingOptions: Array<{ id: Signing; label: string; how: string }> = [
+  { id: "BEARER", label: "Bearer token", how: "" },
+  { id: "STANDARD", label: "Standard Webhooks", how: "headers webhook-id, webhook-timestamp and webhook-signature: v1,<base64 HMAC-SHA256 of \"id.timestamp.body\"> (Svix, Composio)" },
+  { id: "GITHUB", label: "GitHub", how: "in the repository's webhook settings, Content type application/json; GitHub sends X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>" },
+  { id: "STRIPE", label: "Stripe", how: "Stripe-Signature: t=<unix time>,v1=<hex HMAC-SHA256 of \"t.body\">; Stripe makes its own secret, so paste it as the sender's secret" }
+];
+type Repeat = "NONE" | "ONCE" | "DAILY" | "WEEKLY" | "60" | "120" | "360" | "720" | "WEBHOOK";
 const repeatOptions: Array<{ id: Repeat; label: string }> = [
   { id: "NONE", label: "No time" },
+  { id: "WEBHOOK", label: "When a webhook is called" },
   { id: "ONCE", label: "Does not repeat" },
   { id: "DAILY", label: "Daily" },
   { id: "WEEKLY", label: "Weekly" },
@@ -143,7 +158,7 @@ function todayInput(timeZone: string): string {
 
 /** The schedule the editor describes, or null for a task without a time. */
 export function editorSchedule(repeat: Repeat, date: string, time: string, timeZone: string): TaskScheduleInput | null {
-  if (repeat === "NONE") return null;
+  if (repeat === "NONE" || repeat === "WEBHOOK") return null;
   if (/^\d+$/.test(repeat)) return { recurrence: { kind: "INTERVAL", minutes: Number(repeat) }, timeZone };
   const at = time || "09:00";
   if (repeat === "DAILY") return { recurrence: { kind: "DAILY", time: at }, timeZone };
@@ -171,10 +186,16 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
   const [runIn, setRunIn] = useState<string>("");
+  const [approvalFirst, setApprovalFirst] = useState(false);
+  const [signing, setSigning] = useState<Signing>("BEARER");
+  const [senderSecret, setSenderSecret] = useState("");
+  /** A webhook token or generated secret is shown once, right after it is made (null: the sender's own secret, never shown back). */
+  const [webhookToken, setWebhookToken] = useState<{ title: string; url: string; signing: Signing; token: string | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
   const [owner, setOwner] = useState<Owner>("ALL");
   const [view, setView] = useState<"LIST" | "CALENDAR">("LIST");
@@ -265,6 +286,9 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     setRepeat("NONE");
     setDate("");
     setTime("09:00");
+    setApprovalFirst(false);
+    setSigning("BEARER");
+    setSenderSecret("");
     setIsAdding(false);
   }
 
@@ -273,13 +297,17 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     const schedule = editorSchedule(repeat, date, time, dockTimeZone());
     const request: CreateTaskItemRequest = { title: manualTitle.trim(), objective: manualObjective.trim(), status: "OPEN" };
     if (schedule) request.schedule = schedule;
-    if (schedule && runIn) {
+    const webhook = repeat === "WEBHOOK";
+    if ((schedule || webhook) && runIn) {
       request.paneId = runIn;
       if (activePaneLabel) request.paneTitle = activePaneLabel.slice(0, 160);
+      if (approvalFirst) request.approval = "BEFORE_ACTION";
     }
+    if (webhook) request.trigger = "WEBHOOK";
     try {
       setSaving(true);
-      await api.createTaskItem(request);
+      const item = await api.createTaskItem(request);
+      if (webhook) await newWebhookToken(item, signing, senderSecret.trim() || undefined);
       closeEditor();
       notifyTasksUpdated();
     } catch (err) {
@@ -287,6 +315,11 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
     } finally {
       setSaving(false);
     }
+  }
+
+  async function newWebhookToken(item: TaskItem, mode: Signing = item.webhookSigning, secret?: string) {
+    const made = mode === "BEARER" ? await api.createTaskWebhookToken(item.id) : await api.setTaskWebhookSecret(item.id, { mode, ...(secret ? { secret } : {}) });
+    setWebhookToken({ title: item.title, url: new URL(made.path, window.location.origin).toString(), signing: mode, token: "token" in made ? made.token : made.secret });
   }
 
   async function toggleDone(item: TaskItem) {
@@ -381,6 +414,9 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
                 <Clock aria-hidden="true" />{[when, repeatText].filter(Boolean).join(" · ")}
               </span>
             ) : null}
+            {item.trigger === "WEBHOOK" ? <span className="task-chip">Webhook</span> : null}
+            {item.approval === "BEFORE_ACTION" ? <span className="task-chip" title="Space asks you before the agent performs the action">Approval first</span> : null}
+            {item.workflow ? <span className="task-chip">Workflow · {item.workflow.nodes.length - 1} {item.workflow.nodes.length === 2 ? "step" : "steps"}</span> : null}
             <span className={`task-owner is-${agent ? "agent" : "you"}`} title={agent ? "Added by an agent" : "Added by you"}>
               {agent ? <Bot aria-hidden="true" /> : <UserCheck aria-hidden="true" />}{whoLabel(item)}
             </span>
@@ -397,8 +433,19 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
           }} />
           <DockIconButton label={`Start in ${activePaneLabel ?? "active pane"}`} icon={Play} disabled={!canInsert} onClick={() => onInsert(item)}
             title={canInsert ? `Start in ${activePaneLabel ?? "active pane"}` : "Select a CLI or chat pane to start this task"} />
+          {item.trigger === "WEBHOOK" ? <DockIconButton label={item.webhookSigning === "BEARER" ? "New webhook token" : "New webhook secret"} icon={KeyRound}
+            title={item.webhookSigning === "BEARER" ? "Make a new webhook token (the old one stops working)" : "Make a new signing secret (the old one stops working)"}
+            onClick={() => void newWebhookToken(item).catch((err: unknown) => setError(err instanceof Error ? err.message : "The webhook token could not be made."))} /> : null}
+          <DockIconButton label={workflowId === item.id ? "Close the workflow" : "Workflow"} icon={Network} aria-pressed={workflowId === item.id}
+            onClick={() => setWorkflowId(workflowId === item.id ? null : item.id)} />
           <DockIconButton label="Delete task" icon={Trash2} tone="danger" onClick={() => void deleteItem(item)} />
         </div>
+        {workflowId === item.id ? (
+          <Suspense fallback={<DockState kind="loading" title="Loading the workflow" />}>
+            <TaskWorkflowGraph item={item} onSaved={(saved) => setItems((current) => current.map((entry) => entry.id === saved.id ? saved : entry))}
+              onOpenTrace={() => window.dispatchEvent(new CustomEvent(SPACE_NOUS_OPEN_TRACE_EVENT))} />
+          </Suspense>
+        ) : null}
       </article>
     );
   }
@@ -527,7 +574,24 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
                 </select>
               ) : null}
             </div>
-            {repeat !== "NONE" ? (
+            {repeat !== "NONE" && runIn ? (
+              <SpaceToggle compact className="task-editor-hint" checked={approvalFirst} onChange={setApprovalFirst}
+                label="Ask me before the action (the agent prepares it; it runs after your Approve)" />
+            ) : null}
+            {repeat === "WEBHOOK" ? (
+              <div className="task-editor-when">
+                <select className="dock-kit-select" aria-label="Signature" value={signing} onChange={(event) => setSigning(event.currentTarget.value as Signing)}>
+                  {signingOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                </select>
+                {signing !== "BEARER" ? (
+                  <input className="dock-kit-field" type="password" autoComplete="off" aria-label="Sender's secret" placeholder="Use the sender's secret (empty: generate one)"
+                    value={senderSecret} onChange={(event) => setSenderSecret(event.currentTarget.value)} />
+                ) : null}
+              </div>
+            ) : null}
+            {repeat === "WEBHOOK" ? (
+              <span className="task-editor-hint">Space shows the webhook address and its {signing === "BEARER" ? "token" : "generated secret"} once, after you save.</span>
+            ) : repeat !== "NONE" ? (
               <span className="task-editor-hint">
                 {/^\d+$/.test(repeat) ? "Starts now. " : ""}Times in {timeZone}.{runIn ? " Space types the task into that CLI when it is due, only at an empty prompt; it does not track whether the CLI finishes it." : ""}
               </span>
@@ -546,6 +610,15 @@ export function TaskDock({ canInsert, activePaneLabel, activeCliPaneId = null, o
           <button type="button" className="dock-kit-task-add" onClick={openEditor}><Plus aria-hidden="true" />Add a task</button>
         )}
 
+        {webhookToken ? (
+          <DockNotice onDismiss={() => setWebhookToken(null)}>
+            Webhook for "{webhookToken.title}": POST to <code>{webhookToken.url}</code>{webhookToken.signing === "BEARER"
+              ? <> with the header <code>Authorization: Bearer {webhookToken.token}</code>.</>
+              : <>, signed with {webhookToken.token ? <>the secret <code>{webhookToken.token}</code></> : "the sender's secret"}: {signingOptions.find((option) => option.id === webhookToken.signing)?.how}.
+                {" "}{webhookToken.signing === "GITHUB" ? "A" : "A call older than 5 minutes is refused; a"} resent delivery runs once.</>}
+            {" "}The body (up to 16 KB) reaches the agent as data.{webhookToken.token ? ` This ${webhookToken.signing === "BEARER" ? "token" : "secret"} is shown only now.` : ""}
+          </DockNotice>
+        ) : null}
         {error ? <DockNotice onDismiss={() => setError(null)}>{error}</DockNotice> : null}
         {loadError && items.length ? <DockNotice onDismiss={() => setLoadError(null)}>{loadError}</DockNotice> : null}
 

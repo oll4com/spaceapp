@@ -103,4 +103,28 @@ describe("CLI task bridge", () => {
       await app.close();
     }
   });
+
+  it("runs a workflow task or one step from the pane and reads its last run (plan clipboard:coWUp-NOwDb6 step 6)", async () => {
+    const { app, store, pane, headers, agent } = await fixture();
+    try {
+      const task = (await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: { title: "Brief", objective: "Brief me." } })).json();
+      const url = `/api/cli/task-items/${encodeURIComponent(task.id)}`;
+      expect((await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: {} })).json().error.message).toBe("This task has no workflow.");
+      const workflow = { nodes: [{ id: "t", kind: "TRIGGER" }, { id: "news", kind: "PANE_PROMPT", config: { prompt: "Headlines.", paneId: pane.id } }], edges: [{ from: "t", to: "news" }] };
+      expect((await app.inject({ method: "PUT", url: `/api/task-items/${encodeURIComponent(task.id)}/workflow`, headers, payload: { workflow } })).statusCode).toBe(200);
+      const run = await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: {} });
+      expect(run.statusCode).toBe(202);
+      expect((await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: {} })).statusCode).toBe(409);
+      store.insertTaskStepRun(run.json().runId, { stepId: "news", status: "SUCCEEDED", at: new Date().toISOString(), detail: "Reported.", output: "1. A https://a" });
+      expect((await app.inject({ method: "GET", url: `${url}/runs`, headers: agent })).json().runs).toEqual([
+        expect.objectContaining({ id: run.json().runId, status: "RUNNING", steps: [expect.objectContaining({ stepId: "news", output: "1. A https://a" })] })]);
+      expect((await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: { stepId: "news" } })).statusCode).toBe(409);
+      store.updateTaskRun(run.json().runId, "RUNNING", { status: "SUCCEEDED" });
+      expect((await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: { stepId: "gone" } })).statusCode).toBe(404);
+      expect((await app.inject({ method: "POST", url: `${url}/run`, headers: agent, payload: { stepId: "news" } })).statusCode).toBe(202);
+      expect((await app.inject({ method: "GET", url: "/api/cli/task-items/task:missing/runs", headers: agent })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
 });

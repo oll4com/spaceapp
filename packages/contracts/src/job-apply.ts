@@ -708,7 +708,9 @@ export const jobApplyRunCountersSchema = z.object({
   submitted: z.number().int().min(0).default(0),
   verified: z.number().int().min(0).default(0),
   failed: z.number().int().min(0).default(0),
-  needsUser: z.number().int().min(0).default(0)
+  needsUser: z.number().int().min(0).default(0),
+  // Report audit 8/12: skipped jobs end FAILED or back in the queue; without this count 3 FAILED rows read nowhere in the run.
+  skipped: z.number().int().min(0).optional()
 }).strict();
 export type JobApplyRunCounters = z.infer<typeof jobApplyRunCountersSchema>;
 
@@ -815,7 +817,7 @@ export type JobApplyRunView = z.infer<typeof jobApplyRunViewSchema>;
 
 // Discovery: public ATS job boards (JSON, no auth) searched by board token, and the Himalayas, LinkedIn (guest job search) and Workable
 // (jobs.workable.com) searches by query; results are deduped against the tracker.
-export const JOB_APPLY_DISCOVERY_SITES = ["greenhouse", "lever", "ashby", "himalayas", "linkedin", "workable"] as const;
+export const JOB_APPLY_DISCOVERY_SITES = ["greenhouse", "lever", "ashby", "himalayas", "linkedin", "workable", "remotive", "jobicy", "arbeitnow"] as const;
 export const jobApplyDiscoverySiteSchema = z.enum(JOB_APPLY_DISCOVERY_SITES);
 export type JobApplyDiscoverySite = z.infer<typeof jobApplyDiscoverySiteSchema>;
 

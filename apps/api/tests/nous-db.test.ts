@@ -424,7 +424,7 @@ describe("space_db_query statements", () => {
     expect(await tools.execute("space_db_query", { sql: "SELECT kind FROM security_copilot_events" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" }))
       .toMatchObject({ ok: false, display: "Reading the database failed", meta: { dbCode: "42703", dbGuess: "kind" } });
     // Daily Nous errors 14/11 (18:06 42702, 20:16 21000): the answer says the forms to use, so these are refusals too; a timeout too (slice 19 r2).
-    for (const [error, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", true], ["Postgres: canceling statement due to statement timeout (code 57014)", true]] as const) {
+    for (const [error, refused] of [['Postgres: column reference "status" is ambiguous (code 42702)', true], ["Postgres: more than one row returned by a subquery used as an expression (code 21000)", true], ["Postgres: canceling statement due to statement timeout (code 57014)", true], ['Postgres: invalid input syntax for type timestamp with time zone: "2026-11-16 04:3x" (code 22007)', true]] as const) {
       const failing = createNousTools({ db: { query: async () => { throw new Error(error); } } } as unknown as NousToolDeps);
       expect((await failing.execute("space_db_query", { sql: "SELECT 1" }, { owner: "user:operator", turnId: "t", callId: "c", traceId: "x" })).refused).toBe(refused);
     }
@@ -646,6 +646,17 @@ describe.skipIf(unavailable !== null)(`space_db_query on PostgreSQL${unavailable
     // Goal 401b115b (9/11): a brace meant as text ({3,2} reversed counts) says how to escape it.
     const brace = await createNousDb({ pool }).query({ sql: "SELECT x FROM (VALUES ('a')) v(x) WHERE x ~ 'a{3,2}'" }).catch((error: Error) => error.message);
     expect(brace).toContain("invalid repetition count(s) (code 2201B)\nA { followed by a digit starts a repeat {n} or {n,m} with n ≤ m ≤ 255: to match a brace as text escape it");
+  });
+
+  it("a partial timestamp literal names the whole form and the range for an hour (queue.md 8/12, 22007)", async () => {
+    // Daily Nous errors 7/12: an hour-only literal is completed to the hour's start and run, every such literal at once.
+    const hour = await createNousDb({ pool }).query({ sql: "SELECT '2026-11-16 04:30'::timestamptz BETWEEN '2026-11-16 04' AND '2026-11-16T05' AS inside" });
+    expect(hour).toContain("Corrected and run: SELECT '2026-11-16 04:30'::timestamptz BETWEEN '2026-11-16 04:00' AND '2026-11-16T05:00' AS inside");
+    expect(hour).toContain("(code 22007)");
+    expect(hour).toContain("true");
+    const partial = await createNousDb({ pool }).query({ sql: "SELECT now() > '2026-11-16 04:3x'::timestamptz" }).catch((error: Error) => error.message);
+    expect(partial).toContain("(code 22007)");
+    expect(partial).toContain(`"2026-11-16 04:3x" is no whole timestamp with time zone: write the date with hours and minutes ('2026-11-16 04:00') or ISO 8601`);
   });
 
   it("R52-2/3/4 (3/11): a column of no Space table, a value that does not cast, and Space Control's items name what to do", async () => {

@@ -220,6 +220,16 @@ describe("the held queue's check of an approved item (wiring)", () => {
     expect(closedPrompt.setDecisionOutcome).not.toHaveBeenCalled();
   });
 
+  it("keeps an approved prompt held after a reopen at a CLI not yet idle, lets it go at the idle prompt, and settles it (9/12 Bruno/Andy)", async () => {
+    const reopened = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
+      action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
+    expect(await env(reopened, { state: "STARTING" }).delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toEqual({ ok: false, result: "Waits for an empty prompt: the pane is STARTING now." });
+    const idle = env(reopened, { state: "IDLE" });
+    expect(await idle.delivery.heldCheck("user:operator", reopened.id, "pane:eva00001")).toBeNull();
+    await idle.delivery.heldSettled("user:operator", reopened.id, "Delivered.");
+    expect(idle.setDecisionOutcome).toHaveBeenCalledWith("user:operator", reopened.id, "Delivered.");
+  });
+
   it("writes the held queue's outcome only while the decision still waits for the text", async () => {
     const open = env(waiting, { state: "IDLE" });
     await open.delivery.heldSettled("user:operator", waiting.id, "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).");
@@ -240,10 +250,12 @@ describe("a missed approval is carried out, never asked again (Fix 2)", () => {
     const missed = decision({ outcome: "Not answered: Eva's prompt changed after you decided." });
     expect(undeliveredPaneApproval(want, [missed], now)?.id).toBe(missed.id);
     expect(undeliveredPaneApproval({ ...want, text: "  approved: GO all the way   now. " }, [missed], now)?.id).toBe(missed.id);
+    // A "Held for" outcome the held queue never settled did not arrive (9/12 Bruno/Andy); a re-run checks the queue first.
     for (const outcome of ["Failed: x", "Not run: the API restarted before the approved action finished.", "Held for Eva's next empty prompt: it is working, so …",
+      "Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
       "Failed: closed (re-run on the operator's approval of 2026-12-03 06:26 UTC, no new ask)"]) expect(undeliveredPaneApproval(want, [decision({ outcome })], now)).not.toBeNull();
-    // Delivered, typed after a turn by Space Control, or gone with its CLI session: never again.
-    for (const outcome of ["Answered Eva's prompt in Main.", "Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.",
+    // Delivered or gone with its CLI session: never again.
+    for (const outcome of ["Answered Eva's prompt in Main.", "Delivered to Main/Eva at its next empty prompt (held since 06:30 UTC).",
       "Failed: Eva runs another CLI session than the one the operator saw (started 06:40 UTC, after the ask): nothing typed; the approved question went with that CLI session."]) {
       expect(undeliveredPaneApproval(want, [decision({ outcome })], now)).toBeNull();
     }
@@ -281,6 +293,10 @@ describe("a missed approval is carried out, never asked again (Fix 2)", () => {
     audit.mockImplementationOnce(() => { throw new Error("audit down"); });
     stored = decision({ outcome: "Failed: x" });
     await expect(redeliver("user:operator", stored.id, "trace:5")).resolves.toMatchObject({ outcome: expect.stringMatching(/^Sent to Eva/) });
+    // 9/12 Bruno/Andy: the queue dropped the reopened pane's approved prompt; the decision's own text goes again on that approval.
+    stored = decision({ outcome: "Reopened Eva; Held for Eva's prompt: typed after its turn (3 tries), the decision stays approved.", action: { type: "PANE_TEXT", mode: "PROMPT", roomId: room.id, paneId: "pane:eva00001", text: "Go." } });
+    await expect(redeliver("user:operator", stored.id, "trace:6")).resolves.toMatchObject({ outcome: expect.stringMatching(/^Sent to Eva/) });
+    expect(executeAction).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ text: "Go." }) }), true);
   });
 });
 

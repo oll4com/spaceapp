@@ -772,7 +772,7 @@ export function createDemoFixture(): DemoFixture {
       characterCount: Array.from("Run the guided tour of this demo workspace.").length,
       createdAt: DEMO_FIXED_AT,
       lastUsedAt: DEMO_FIXED_AT,
-      schedule: null
+      schedule: null, trigger: "SCHEDULE", approval: "NONE", webhookSigning: "BEARER", triggerPayload: null, workflow: null
     }, {
       id: "task:demo-verify",
       title: "Verify release",
@@ -786,7 +786,7 @@ export function createDemoFixture(): DemoFixture {
       characterCount: Array.from("Verify the release candidate passes readyz checks.").length,
       createdAt: DEMO_FIXED_AT,
       lastUsedAt: DEMO_FIXED_AT,
-      schedule: null
+      schedule: null, trigger: "SCHEDULE", approval: "NONE", webhookSigning: "BEARER", triggerPayload: null, workflow: null
     }],
     links: [{
       id: "link:demo-space-guide",

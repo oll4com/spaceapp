@@ -18,13 +18,13 @@ export const MARKETING_COPILOT_AUTONOMY_LEVELS = ["ASSIST", "RULES", "FULL"] as 
 export const marketingCopilotAutonomySchema = z.enum(MARKETING_COPILOT_AUTONOMY_LEVELS);
 export type MarketingCopilotAutonomy = z.infer<typeof marketingCopilotAutonomySchema>;
 
-export const MARKETING_CHANNELS = ["X", "LINKEDIN", "REDDIT", "HACKER_NEWS", "PRODUCT_HUNT", "DEVTO", "BLOG", "YOUTUBE", "GITHUB"] as const;
+export const MARKETING_CHANNELS = ["X", "LINKEDIN", "REDDIT", "HACKER_NEWS", "PRODUCT_HUNT", "DEVTO", "BLOG", "YOUTUBE", "GITHUB", "DISCORD"] as const;
 export const marketingChannelSchema = z.enum(MARKETING_CHANNELS);
 export type MarketingChannel = z.infer<typeof marketingChannelSchema>;
 
 export const MARKETING_CHANNEL_LABELS: Record<MarketingChannel, string> = {
   X: "X", LINKEDIN: "LinkedIn", REDDIT: "Reddit", HACKER_NEWS: "Hacker News", PRODUCT_HUNT: "Product Hunt",
-  DEVTO: "dev.to", BLOG: "Blog", YOUTUBE: "YouTube", GITHUB: "GitHub"
+  DEVTO: "dev.to", BLOG: "Blog", YOUTUBE: "YouTube", GITHUB: "GitHub", DISCORD: "Discord"
 };
 
 export const marketingChannelSettingsSchema = z.object({
@@ -47,13 +47,16 @@ export const MARKETING_CHANNEL_DEFAULTS: Record<MarketingChannel, MarketingChann
   DEVTO: { enabled: true, autonomyCap: "FULL", posts: 2, perDays: 7 },
   BLOG: { enabled: true, autonomyCap: "FULL", posts: 2, perDays: 7 },
   YOUTUBE: { enabled: true, autonomyCap: "FULL", posts: 1, perDays: 7 },
-  GITHUB: { enabled: true, autonomyCap: "FULL", posts: 3, perDays: 7 }
+  GITHUB: { enabled: true, autonomyCap: "FULL", posts: 3, perDays: 7 },
+  // Discord bans automated user accounts, so every post and reply is the operator's approved one (operator 8/12).
+  DISCORD: { enabled: true, autonomyCap: "ASSIST", posts: 2, perDays: 7 }
 };
 
 const channel = (id: MarketingChannel) => marketingChannelSettingsSchema.default(() => ({ ...MARKETING_CHANNEL_DEFAULTS[id] }));
 export const marketingChannelsSettingsSchema = z.object({
   X: channel("X"), LINKEDIN: channel("LINKEDIN"), REDDIT: channel("REDDIT"), HACKER_NEWS: channel("HACKER_NEWS"),
-  PRODUCT_HUNT: channel("PRODUCT_HUNT"), DEVTO: channel("DEVTO"), BLOG: channel("BLOG"), YOUTUBE: channel("YOUTUBE"), GITHUB: channel("GITHUB")
+  PRODUCT_HUNT: channel("PRODUCT_HUNT"), DEVTO: channel("DEVTO"), BLOG: channel("BLOG"), YOUTUBE: channel("YOUTUBE"), GITHUB: channel("GITHUB"),
+  DISCORD: channel("DISCORD")
 }).strict();
 export type MarketingChannelsSettings = z.infer<typeof marketingChannelsSettingsSchema>;
 
@@ -106,7 +109,7 @@ export function resolveMarketingCopilotPaneMetadata(metadata: MarketingCopilotPa
 
 /** The autonomy that applies on a channel: the lower of the pane's level and the channel's cap. */
 export function effectiveMarketingAutonomy(settings: MarketingCopilotPaneSettings, channelId: MarketingChannel): MarketingCopilotAutonomy {
-  const cap = settings.channels[channelId].autonomyCap;
+  const cap = channelId === "DISCORD" ? "ASSIST" : settings.channels[channelId].autonomyCap;
   return MARKETING_COPILOT_AUTONOMY_LEVELS[Math.min(MARKETING_COPILOT_AUTONOMY_LEVELS.indexOf(settings.autonomy), MARKETING_COPILOT_AUTONOMY_LEVELS.indexOf(cap))]!;
 }
 
@@ -401,7 +404,8 @@ export function marketingRuleMatches(rule: Pick<MarketingRule, "channel" | "kind
 /** Hosts a published post's URL may be on, per channel (subdomains such as www. or old. included). */
 export const MARKETING_CHANNEL_HOSTS: Record<MarketingChannel, readonly string[]> = {
   X: ["x.com", "twitter.com"], LINKEDIN: ["linkedin.com"], REDDIT: ["reddit.com"], HACKER_NEWS: ["news.ycombinator.com"],
-  PRODUCT_HUNT: ["producthunt.com"], DEVTO: ["dev.to"], BLOG: ["spaceapp.dev"], YOUTUBE: ["youtube.com", "youtu.be"], GITHUB: ["github.com"]
+  PRODUCT_HUNT: ["producthunt.com"], DEVTO: ["dev.to"], BLOG: ["spaceapp.dev"], YOUTUBE: ["youtube.com", "youtu.be"], GITHUB: ["github.com"],
+  DISCORD: ["discord.com"]
 };
 /** Whether a URL is an https page of the channel: the evidence a publication needs. */
 export function marketingUrlMatchesChannel(raw: string, channelId: MarketingChannel): boolean {

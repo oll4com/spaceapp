@@ -469,8 +469,9 @@ export class InMemoryMailCampaignsRepository implements MailCampaignsRepository 
 
   async addCheck(input: MailCheckCreateRecord) { const row: MailCampaignCheck = { ...copy(input), id: newId("mcheck"), createdAt: this.now() }; this.checks.push(row); return copy(row); }
   async listChecks(owner: string, filter: { campaignId?: string; senderId?: string; limit?: number }) {
+    // Ids are random: a same-millisecond tie goes to the later insert (reverse + stable sort), or a re-run's PASS could sort under the FAIL it supersedes.
     return this.checks.filter((row) => row.ownerUserId === owner && (!filter.campaignId || row.campaignId === filter.campaignId) && (!filter.senderId || row.senderId === filter.senderId))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, filter.limit ?? undefined).map(copy);
+      .reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, filter.limit ?? undefined).map(copy);
   }
   async addEvent(input: MailEventCreateRecord) { const row: MailCampaignEvent = { ...copy(input), id: newId("mcevt"), createdAt: this.now() }; this.events.push(row); return copy(row); }
   async listEvents(owner: string, filter: { campaignId?: string; limit?: number }) {

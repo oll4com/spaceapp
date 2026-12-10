@@ -148,6 +148,7 @@ export function createBrowserHostProxy(options: {
     vaultTarget(pane) { return hostCall(async () => vaultHostTargetSchema.parse(await client.vaultTarget(pane))); },
     // Only the fixed result shape crosses back from the host.
     vaultFill(pane, request, traceId) { return hostCall(async () => vaultHostFillResultSchema.parse(await client.vaultFill(pane, request, traceId))); },
+    passkey(pane, input) { return hostCall(() => client.passkey(pane, input)); },
     adoptPaneGoogleProfile(source, context) { return hostCall(() => client.adoptPaneGoogleProfile(source, context)); },
     async checkGoogleAccount(identity, launch, context) {
       return normalizeGoogleBrowserCheckResult(await hostCall(() => client.checkGoogleAccount(identity, launch, context)));

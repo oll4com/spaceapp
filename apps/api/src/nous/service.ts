@@ -3,10 +3,11 @@ import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE } from "../agent-bootstrap.js";
 import { operatorAsksLine } from "./operator-asks.js";
 import { callKey, sameReadAnswer } from "./repeat-read.js";
 import { NOUS_MEMORY_AUTHORITY_RULE } from "./memory-authority.js";
+import { applyMemoryReview, chosenProposals } from "./memory-review.js";
 import { memoryWhen, NEWEST_FIRST_NOTE } from "@space/memory-graph/recency";
 import { randomUUID } from "node:crypto";
 import {
-  NOUS_ATTACHMENTS_MARKER, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
+  NOUS_ATTACHMENTS_MARKER, NOUS_SILENT_REASONS, mailLineForOperator, NOUS_GATEWAY_UNREACHABLE, NOUS_PROMPT_MAX_CHARS, NOUS_QUOTA_EXHAUSTED, NOUS_MESSAGE_MAX_CHARS, needsYouAnswerKind, nousAnswerIntent, nousDecisionKind, nousDecisionRunsWhen, nousDecisionStatusSchema, nousModelFor, nousModelLabel, parseNousGoalCommand,
   type NousExecution, type NousDecision, type NousDecisionAction, type NousDecisionAnswerInput, type NousGoal, type NousGoalEditInput, type NousGoalsView, type NousMessage, type NousOverview, type NousReaction, type NousSettings, mergeNousSettings, type NousSettingsInput, type NousSpendMode, type NousStandingApproval, type SpaceNotification, type NousState, type AgentLanguage, type NousTurnFacts, type NousTurnReason,
   nousGoalsSettingsSchema, nousTurnKindOf, type NousTurnKind, type NousTurnOutcome, describeNousClient, nousClientContextSchema, type NousClientContext,
   withoutNothingNew, nousCloudMode, type UiLanguage,
@@ -64,7 +65,7 @@ export const nousTraceId = (turnId: string) => `trace:${turnId.slice(-24)}`;
 export const NOUS_NOTHING_NEW = "NOTHING_NEW";
 /** The dock's overview poll (NousDock.tsx): an overview built this recently answers it. */
 export const NOUS_OVERVIEW_REUSE_MS = 30_000;
-const SILENT_REASONS: ReadonlySet<string> = new Set(["INBOX", "STANDING", "HEARTBEAT", "REVIEW"]);
+const SILENT_REASONS = NOUS_SILENT_REASONS;
 /** How far back an answer looks for paragraphs already said (withoutSaid). */
 const SAID_MS = 60 * 60_000;
 const nothingNew = (reason: string, text: string) => SILENT_REASONS.has(reason) && (!text.trim() || /^NOTHING_NEW[.!…]*$/.test(text.trim()));
@@ -634,8 +635,10 @@ const defaultLimits: NousLimits = { turnMs: 20 * 60_000, inboxDebounceMs: 10 * 6
   historyMessages: 500, modelPauseMs: 10 * 60_000, deliverMs: 10_000 };
 /** Technical bound (model context): the conversation before the turn, beside the world and the retrieved sections. */
 export const NOUS_HISTORY_MAX_CHARS = 60_000;
-/** Brief 14/11 (Response time −68: first answer within 30 s): past this since the operator wrote, an operator turn with no space_reply_now yet reads a reminder with each tool answer. */
+/** Score 13/11: past this since the operator wrote with no space_reply_now yet, an operator turn's first call is held once (replyHeld). */
 const NOUS_REPLY_NUDGE_MS = 30_000;
+/** Response time 7/12 (engproj:i7m0g0RAW7PC, docs/quality/nous-response-time.md): reminding only past the 30 s hold set the median (49 s); from the first tool answer past this, p50 ~13 s by replay. */
+const NOUS_REPLY_REMIND_MS = 5_000;
 /**
  * Score 13/11 (3 of 3 TIMEOUTs 12-13/11 were busy turns stopped at turnMs that never knew their deadline, operator messages riding on them):
  * this close to the stop every tool answer says so, and new operator messages wait for their own turn instead of riding on this one.
@@ -702,6 +705,8 @@ export interface NousServiceDeps {
   annotate?(owner: string, text: string): Promise<string>;
   /** 1041 (12/11 REVIEW): the notification ids and workspace paths a text names that do not exist (`unknownRefs`). */
   unknownRefs?(owner: string, text: string): Promise<string[]>;
+  /** nous_msg:4035f0c5 (8/12): a text whose "card is open in Needs you" names a card that no longer waits, rewritten (`correctCardClaims`). */
+  cardClaims?(owner: string, text: string): Promise<{ text: string; corrected: string[] }>;
   /** Hold A (plan clipboard:ZWJJdBgHm64Z): the open requests a turn acted on (their notes' keys), for the REVIEW's "no act for 6 h". */
   requestActed?(owner: string, keys: string[]): Promise<void>;
   /** The reported requests, each with no id or plan given the id of the open request it matches (`requestDone.named`). */
@@ -1612,7 +1617,10 @@ export function createNousService(deps: NousServiceDeps) {
       // a turn the operator did not start then posts nothing, an answer to them keeps its first paragraph as the final.
       const fresh = quiet || reason === "GOAL" || nothingNew(reason, said) ? "" : withoutSaid(said, (await deps.repository.listMessages(owner, limits.historyMessages, 0))
         .filter((message) => message.kind === "ANSWER" && now() - Date.parse(message.createdAt) < SAID_MS).map((message) => message.content));
-      const kept = fresh || (reason === "OPERATOR" || reason === "DECISION" ? said.split(/\n\s*\n/)[0]!.trim() || "Done." : "");
+      const told = fresh || (reason === "OPERATOR" || reason === "DECISION" ? said.split(/\n\s*\n/)[0]!.trim() || "Done." : "");
+      const claims = told && deps.cardClaims ? await deps.cardClaims(owner, told).catch(() => null) : null;
+      if (claims?.corrected.length) step(owner, "turn.card-claims", { turnId, corrected: claims.corrected });
+      const kept = claims?.text ?? told;
       const unknown = kept && deps.unknownRefs ? await deps.unknownRefs(owner, kept).catch(() => []) : [];
       const answer = unknown.length ? `${kept}\n\n${unknownRefsLine(unknown)}` : kept;
       const speaking = FAN_OUT(reason) ? operatorTurns(entry).find((other) => !other.controller.signal.aborted) : undefined;
@@ -2340,11 +2348,11 @@ export function createNousService(deps: NousServiceDeps) {
       const wrap = left < NOUS_TURN_WRAP_MS ? `This turn stops in ${Math.max(0, Math.round(left / 1_000))} s: write your final answer now; `
         + "leave what is left to space_nous_followup or the plan's next step." : "";
       const carried = !helper && !wrap && running?.reason === "OPERATOR" && !running.controller.signal.aborted ? takeUndelivered(runtime(owner), running) : [];
-      // Score 13/11 (31 of 70 slow first answers in 7 days came after 8 to 105 tool calls): past NOUS_REPLY_NUDGE_MS, an operator turn with no answer yet is told so.
+      // Score 13/11 (31 of 70 slow first answers in 7 days came after 8 to 105 tool calls): past NOUS_REPLY_REMIND_MS, an operator turn with no answer yet is told so.
       const waiting = !helper && running?.reason === "OPERATOR" && name !== "space_reply_now" && running.waitingSince !== undefined;
       const waited = waiting ? now() - Date.parse(running!.waitingSince!) : 0;
       // 27/11 f08eb3b1 (134 s): the work went to a pane at 23 s, then one 104 s model step before any answer; a turn that sent its work knows its answer.
-      const nudge = waited >= NOUS_REPLY_NUDGE_MS || (waiting && outcome.ok && dispatches({ name, args })) ? `The operator has waited ${Math.round(waited / 1_000)} s with no answer: call space_reply_now now with the short answer `
+      const nudge = waited >= NOUS_REPLY_REMIND_MS || (waiting && outcome.ok && dispatches({ name, args })) ? `The operator has waited ${Math.round(waited / 1_000)} s with no answer: call space_reply_now now with the short answer `
         + "(what you found or will do), then go on with the work." : "";
       const held = !helper && running?.reason === "OPERATOR" ? running.held?.splice(0) ?? [] : [];
       if (!carried.length && !held.length && !nudge && !wrap) return outcome;
@@ -2935,6 +2943,14 @@ export function createNousService(deps: NousServiceDeps) {
       const marked = status === "APPROVED" && sendCovered && (await deps.settings(owner).catch(() => null))?.maySend && !await changedFiles(owner, current)
         ? await deps.repository.setDecisionFeedback(owner, id, true) : null;
       let outcome: string | null = null;
+      // Memory review "Choose": an answer naming proposal numbers ("1, 3") saves only those (memory-review.ts numbers memories, then skills).
+      const review = answered.refs.memoryReview;
+      const proposals = !review ? null : status === "APPROVED" ? review : status === "ANSWERED" ? chosenProposals(review, input.text ?? "") : null;
+      if (proposals) {
+        // Each proposal through its own tool and checks; their displays ("Learned the skill …") are the outcome.
+        outcome = await applyMemoryReview(proposals, (tool, args) => deps.tools.execute(tool, args, { owner, turnId: id, callId: `call:${randomUUID()}`, traceId: nousTraceId(id) })).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
+        await deps.repository.setDecisionOutcome(owner, id, outcome);
+      }
       if (status === "APPROVED" && answered.action) {
         outcome = await deps.executeAction(answered).catch((error: unknown) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
         await deps.repository.setDecisionOutcome(owner, id, outcome);

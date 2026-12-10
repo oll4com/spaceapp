@@ -14,8 +14,8 @@ function memoryRepo() {
   let n = 0;
   const repo: ChannelsRepository = {
     createLinkCode: async (owner, code) => { codes.set(code, { owner, used: false }); },
-    linkIdentity: async (code, identity) => {
-      const entry = codes.get(code); if (!entry || entry.used) return null;
+    linkIdentity: async (code, identity, onlyOwner) => {
+      const entry = codes.get(code); if (!entry || entry.used || (onlyOwner && entry.owner !== onlyOwner)) return null;
       const existing = identities.find((item) => item.provider === identity.provider && item.tenantId === identity.tenantId && item.externalUserId === identity.externalUserId);
       if (existing && existing.ownerUserId !== entry.owner) return "LINKED_ELSEWHERE";
       entry.used = true;
@@ -56,6 +56,7 @@ function memoryRepo() {
     delivered: async (id) => { outbox.find((item) => item.outboxId === id)!.status = "SENT"; },
     retry: async (id, error, max) => { const item = outbox.find((entry) => entry.outboxId === id)!; item.attempts += 1; item.error = error; if (item.attempts >= max) item.status = "FAILED"; },
     pruneEvents: async () => 0,
+    bots: async () => [], saveBot: async () => null, updateBot: async () => undefined, deleteBot: async () => false,
     dispose: async () => undefined
   };
   return { repo, codes, identities, threads, inbox, outbox };
@@ -68,13 +69,16 @@ function fixture(options: { busy?: boolean; slack?: boolean } = {}) {
   const messages = new Map<string, Array<{ messageId: string; content: string }>>();
   let sessions = 0;
   const slack = { post: vi.fn<(input: { channel: string; text: string; threadTs?: string | null }) => Promise<undefined>>(async () => undefined), openDirect: vi.fn(async (user: string) => `D-${user}`) };
+  const whatsapp = { post: vi.fn<(input: { to: string; text: string }) => Promise<undefined>>(async () => undefined) };
+  const telegram = { post: vi.fn<(input: { botId: string; chatId: string; text: string; topic: string | null }) => Promise<undefined>>(async () => undefined),
+    bots: vi.fn(async () => []) };
   const finishRun = (requestKey: string, content: string, status = "COMPLETED") => {
     const run = runs.get(requestKey)!; run.status = status;
     const sessionId = memory.threads[0]!.sessionId!;
     messages.set(sessionId, [...(messages.get(sessionId) ?? []), { messageId: run.responseMessageId, content }]);
   };
   const deps = {
-    repo: memory.repo, slack: options.slack === false ? null : slack, teams: null,
+    repo: memory.repo, slack: options.slack === false ? null : slack, teams: null, whatsapp, telegram,
     providers: [{ provider: "SLACK" as const, configured: true, reason: null }, { provider: "TEAMS" as const, configured: false, reason: "Not configured." }],
     store: {
       getSpaceAgentSession: vi.fn(async (sessionId: string) => ({ sessionId, isActive: true })),
@@ -96,7 +100,7 @@ function fixture(options: { busy?: boolean; slack?: boolean } = {}) {
     appOrigin: "https://space.example",
     log: vi.fn()
   };
-  return { service: createDotChannelService(deps), deps, memory, slack, runs, messages, finishRun };
+  return { service: createDotChannelService(deps), deps, memory, slack, whatsapp, telegram, runs, messages, finishRun };
 }
 const message = (extra: Partial<ChannelInboundMessage> = {}): ChannelInboundMessage => ({ provider: "SLACK", tenantId: "T1", eventId: `Ev${Math.random()}`,
   conversationId: "D1", threadKey: "direct", conversationKind: "DIRECT", externalUserId: "U1", replyAddress: "U1", displayName: "Maria", text: "hello", serviceUrl: null, ...extra });
@@ -108,6 +112,20 @@ async function linked(f: ReturnType<typeof fixture>, extra: Partial<ChannelInbou
 const group = { conversationKind: "GROUP" as const, conversationId: "C1", threadKey: "5.5" };
 
 describe("Slack and Teams with Dots", () => {
+  it("links a WhatsApp number with a code and returns the Dot's answer to that number", async () => {
+    const f = fixture();
+    const wa = { provider: "WHATSAPP" as const, tenantId: "pn-1", conversationId: "306900000000", externalUserId: "306900000000", replyAddress: "306900000000" };
+    await linked(f, wa);
+    expect(f.whatsapp.post).toHaveBeenLastCalledWith({ to: "306900000000", text: expect.stringMatching(/^Linked to your Space account/) });
+    await f.service.handleInbound(message({ ...wa, text: "Orbit: hello", eventId: "wamid.1" }));
+    expect(f.deps.openPane).toHaveBeenCalledWith({ owner: "user:1", roomId: "room:1", title: "Orbit · WhatsApp" });
+    expect(f.deps.send).toHaveBeenCalledWith(expect.objectContaining({ content: "(WhatsApp) hello" }));
+    f.finishRun(f.memory.inbox[0]!.requestKey, "Hi there");
+    await f.service.sweep();
+    expect(f.whatsapp.post).toHaveBeenLastCalledWith({ to: "306900000000", text: "Orbit: Hi there" });
+    expect(f.slack.post).not.toHaveBeenCalled();
+  });
+
   it("links only with a fresh code in a direct message, cancels codes typed in shared chats and never moves a linked account", async () => {
     const f = fixture();
     await f.service.handleInbound(message({ text: "hello" }));
@@ -269,3 +287,64 @@ describe("Slack and Teams with Dots", () => {
     expect(await noApp.service.notifyOwner("user:1", notice)).toBe(false);
   });
 });
+
+describe("Telegram with Dots (plan coWUp step 9α)", () => {
+  const tg = { provider: "TELEGRAM" as const, tenantId: "777", conversationId: "42", externalUserId: "42", replyAddress: "42", onlyOwner: "user:1" };
+  const tgGroup = { ...tg, conversationKind: "GROUP" as const, conversationId: "-100500", threadKey: "main" };
+
+  it("links in a direct message, burns a code typed in a group and answers a group request to the owner directly", async () => {
+    const f = fixture();
+    const exposed = (await f.service.linkCode("user:1")).code;
+    await f.service.handleInbound(message({ ...tgGroup, text: `link ${exposed}` }));
+    expect(f.telegram.post).toHaveBeenLastCalledWith({ botId: "777", chatId: "-100500", text: expect.stringMatching(/cancelled that code/), topic: null });
+    expect(f.memory.codes.get(exposed.replace("-", ""))!.used).toBe(true);
+    await linked(f, tg);
+    expect(f.memory.identities).toMatchObject([{ provider: "TELEGRAM", tenantId: "777", ownerUserId: "user:1" }]);
+    await f.service.handleInbound(message({ ...tgGroup, text: "Orbit: summarize", eventId: "777:1" }));
+    expect(f.deps.send).toHaveBeenCalledWith(expect.objectContaining({ content: "(Telegram, shared conversation) summarize" }));
+    f.finishRun(f.memory.inbox[0]!.requestKey, "Summary");
+    await f.service.sweep();
+    expect(f.telegram.post).toHaveBeenCalledWith({ botId: "777", chatId: "42", text: "Orbit: Summary", topic: null });
+    expect(f.telegram.post).toHaveBeenCalledWith({ botId: "777", chatId: "-100500", text: "Orbit sent the answer to its owner directly.", topic: null });
+  });
+
+  it("ignores unknown senders in groups, tells one in a direct message how to link once, and ignores retries", async () => {
+    const f = fixture();
+    await f.service.handleInbound(message({ ...tgGroup, externalUserId: "9", replyAddress: "9", text: "hi", eventId: "777:2" }));
+    expect(f.telegram.post).not.toHaveBeenCalled();
+    const stranger = { ...tg, conversationId: "9", externalUserId: "9", replyAddress: "9" };
+    await f.service.handleInbound(message({ ...stranger, text: "hi", eventId: "777:3" }));
+    await f.service.handleInbound(message({ ...stranger, text: "hi again", eventId: "777:4" }));
+    expect(f.telegram.post).toHaveBeenCalledTimes(1);
+    expect(f.telegram.post).toHaveBeenLastCalledWith(expect.objectContaining({ chatId: "9", text: expect.stringMatching(/not linked to Space/) }));
+    await linked(f, tg);
+    const request = message({ ...tg, text: "Orbit: hello", eventId: "777:5" });
+    await f.service.handleInbound(request);
+    await f.service.handleInbound(request);
+    expect(f.deps.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("in Only me mode refuses another Space user's code and ignores their linked account", async () => {
+    const f = fixture();
+    const theirs = (await f.service.linkCode("user:2")).code;
+    await f.service.handleInbound(message({ ...tg, text: `link ${theirs}` }));
+    expect(f.memory.identities).toHaveLength(0);
+    expect(f.telegram.post).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringMatching(/not valid or has expired/) }));
+    // Linked while the bot allowed linked members, then switched back to Only me: that account no longer drives Dots.
+    await linked(f, { ...tg, onlyOwner: null, externalUserId: "8", replyAddress: "8", conversationId: "8" });
+    f.memory.identities[0]!.ownerUserId = "user:2";
+    await f.service.handleInbound(message({ ...tg, externalUserId: "8", replyAddress: "8", conversationId: "8", text: "Orbit: hi", eventId: "777:6" }));
+    expect(f.deps.send).not.toHaveBeenCalled();
+  });
+
+  it("channel.telegram.send messages the owner directly", async () => {
+    const f = fixture();
+    await linked(f, tg);
+    await expect(f.service.toolSend({ sessionId: "session:x" }, "user:1", "channel.telegram.send", { text: "Report ready" }))
+      .resolves.toEqual({ status: "COMPLETED", result: { sent: true, provider: "TELEGRAM", where: "direct" } });
+    expect(f.telegram.post).toHaveBeenLastCalledWith({ botId: "777", chatId: "42", text: "Report ready", topic: null });
+    await expect(f.service.toolSend({ sessionId: "session:x" }, "user:1", "channel.telegram.send", { text: "x", where: "thread" }))
+      .resolves.toMatchObject({ status: "BLOCKED" });
+  });
+});
+

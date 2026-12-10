@@ -100,15 +100,27 @@ describe("Dots stages 6-8 wiring", () => {
     wire();
     expect(captured.channel?.providers).toEqual([
       { provider: "SLACK", configured: false, reason: expect.stringContaining("SPACE_SLACK_SIGNING_SECRET"), appUrl: null },
-      { provider: "TEAMS", configured: false, reason: expect.stringContaining("SPACE_TEAMS_APP_ID") }
+      { provider: "TEAMS", configured: false, reason: expect.stringContaining("SPACE_TEAMS_APP_ID") },
+      { provider: "WHATSAPP", configured: false, reason: expect.stringContaining("SPACE_WHATSAPP_APP_SECRET") },
+      // Each user connects their own Telegram bot: nothing to set up on the server (plan coWUp step 9α).
+      { provider: "TELEGRAM", configured: true, reason: null }
     ]);
+    expect(captured.channelRoutes.at(-1)?.options.whatsapp).toBeNull();
     vi.stubEnv("SPACE_SLACK_SIGNING_SECRET", "signing"); vi.stubEnv("SPACE_SLACK_BOT_TOKEN", "xoxb-1"); vi.stubEnv("SPACE_SLACK_APP_ID", "A0123456");
     vi.stubEnv("SPACE_TEAMS_APP_ID", "app-1"); vi.stubEnv("SPACE_TEAMS_APP_PASSWORD", "pw");
+    vi.stubEnv("SPACE_WHATSAPP_APP_SECRET", "wa-secret"); vi.stubEnv("SPACE_WHATSAPP_VERIFY_TOKEN", "wa-verify");
+    vi.stubEnv("SPACE_WHATSAPP_ACCESS_TOKEN", "wa-token"); vi.stubEnv("SPACE_WHATSAPP_PHONE_NUMBER_ID", "pn-1");
     wire();
     expect(captured.channel?.providers).toEqual([
       { provider: "SLACK", configured: true, reason: null, appUrl: "https://slack.com/app_redirect?app=A0123456" },
-      { provider: "TEAMS", configured: true, reason: null }
+      { provider: "TEAMS", configured: true, reason: null },
+      { provider: "WHATSAPP", configured: true, reason: null },
+      // Each user connects their own Telegram bot: nothing to set up on the server (plan coWUp step 9α).
+      { provider: "TELEGRAM", configured: true, reason: null }
     ]);
+    const whatsapp = captured.channelRoutes.at(-1)?.options.whatsapp as { verify(raw: string, sig: string): boolean; challenge(q: Record<string, unknown>): string | null };
+    expect(whatsapp.verify("{}", "sha256=bad")).toBe(false);
+    expect(whatsapp.challenge({ "hub.mode": "subscribe", "hub.verify_token": "wa-verify", "hub.challenge": "42" })).toBe("42");
     expect(captured.channelRoutes.at(-1)?.options).toMatchObject({ verifySlack: expect.any(Function), verifyTeams: expect.any(Function) });
     expect((captured.channelRoutes.at(-1)?.options.verifySlack as (input: unknown) => boolean)({ rawBody: "{}", timestamp: "1", signature: "v0=bad" })).toBe(false);
   });

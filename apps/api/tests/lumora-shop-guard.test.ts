@@ -132,11 +132,11 @@ describe("example.invalid shop cards are Nous's to close (operator 5/12 nous_msg
     const f = fixture();
     const shop = await f.notifications.raise(f.card(ORDER, "t1"), { realert: true });
     let at = Date.now();
-    const sweep = (paneOpen: boolean) => sweepCopilotQuestions({ notifications: f.notifications, sources: ["MAIL_COPILOT"], holds: async () => true, now: () => at, missingSince: new Map(),
-      openItemIds: async () => new Set<string>(), paneOpen: async () => paneOpen });
+    const sweep = (paneKept: boolean) => sweepCopilotQuestions({ notifications: f.notifications, sources: ["MAIL_COPILOT"], holds: async () => true, now: () => at, missingSince: new Map(),
+      openItemIds: async () => new Set<string>(), paneKept: async () => paneKept });
     const missing = new Map<string, number>();
     const gone = () => sweepCopilotQuestions({ notifications: f.notifications, sources: ["MAIL_COPILOT"], holds: async () => true, now: () => at, missingSince: missing,
-      openItemIds: async () => new Set<string>(), paneOpen: async () => false });
+      openItemIds: async () => new Set<string>(), paneKept: async () => false });
     await gone();
     at += 5 * 60_000;
     await gone();

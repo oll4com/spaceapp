@@ -108,7 +108,7 @@ describe("MarketingCopilotPane", () => {
     expect(screen.getByTestId("terminal")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Copilot agent: Claude Code CLI/ })).toBeTruthy();
     expect(await screen.findByText("Idle · Assist")).toBeTruthy();
-    expect(screen.getByText("9/9 channels")).toBeTruthy();
+    expect(screen.getByText("10/10 channels")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("switch", { name: "Paused" })[0]!);
     await waitFor(() => expect(apiMock.updateMarketingCopilotSettings).toHaveBeenCalledWith(pane.id, expect.objectContaining({ settings: expect.objectContaining({ paused: true }) })));
   });
@@ -117,7 +117,7 @@ describe("MarketingCopilotPane", () => {
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
     fireEvent.click(await screen.findByRole("tab", { name: /Setup/ }));
     const list = await screen.findByRole("list", { name: "Channels" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(9);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect((screen.getByRole("combobox", { name: "Hacker News highest autonomy" }) as HTMLSelectElement).value).toBe("ASSIST");
     expect((screen.getByRole("spinbutton", { name: "X posts per period" }) as HTMLInputElement).value).toBe("3");
     fireEvent.click(within(list).getByRole("switch", { name: /^Reddit/ }));

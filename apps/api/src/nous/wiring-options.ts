@@ -146,6 +146,8 @@ export interface NousWiringOptions {
   canonicalMemory?: CanonicalMemoryBridge;
   /** The Vault broker's root reinstall (tests); default the oneshot unit (service-restarts.ts). */
   vaultBrokerReinstall?: () => Promise<string>;
+  /** Agent sites: the PUBLIC_SITE decision action makes the staged site live (public-sites-service.ts). */
+  publicSites?: { approve(owner: string, siteId: string): Promise<string> };
   /** A YouTube pane's saved playback (its updatedAt, ms, moves while a video plays): the standing orders never close a video being watched. */
   youtubePlayback?(paneId: string): Promise<{ updatedAt: number } | null>; youtubeToken?: NousToolDeps["youtubeToken"];
 }

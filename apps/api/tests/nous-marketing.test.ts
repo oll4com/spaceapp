@@ -42,7 +42,7 @@ describe("marketing scoring", () => {
       post("REDDIT", "PUBLISHED", "2026-11-04T10:00:00.000Z", { score: 3, comments: 2 }),
       post("REDDIT", "PUBLISHED", "2026-11-04T11:00:00.000Z", { score: 0 }),
       post("X", "FAILED", "2026-11-03T10:00:00.000Z", {}, { evidence: { failure: "Browser Host unavailable" } }),
-      post("HACKER_NEWS", "PUBLISHED", "2026-11-05T09:00:00.000Z"),
+      post("HACKER_NEWS", "PUBLISHED", "2026-11-05T09:00:00.000Z", {}, { evidence: { failure: "Nothing was posted: browser locked" } }),
       post("X", "DRAFT", "2026-11-05T09:30:00.000Z"),
       post("LINKEDIN", "APPROVED", "2026-11-05T10:00:00.000Z")
     ];
@@ -52,6 +52,8 @@ describe("marketing scoring", () => {
     expect(report.posts.map((row) => row.number)).toEqual([6, 5, 4, 3, 2, 1]);
     expect(report.posts.find((row) => row.status === "FAILED")).toMatchObject({ score: 0, failure: "Browser Host unavailable" });
     expect(report.posts.find((row) => row.channel === "HACKER_NEWS")?.score).toBeNull();
+    // Report audit 8/12: an earlier attempt's failure never shows beside a live post.
+    expect(report.posts.find((row) => row.channel === "HACKER_NEWS")?.failure).toBeNull();
     expect(report.posts.find((row) => row.channel === "LINKEDIN")).toMatchObject({ status: "APPROVED", score: null });
     expect(report.totals).toMatchObject({ posts: 6, published: 4, failed: 1, measured: 3, zeroReach: 1 });
     const reddit = report.platforms.find((platform) => platform.channel === "REDDIT")!;

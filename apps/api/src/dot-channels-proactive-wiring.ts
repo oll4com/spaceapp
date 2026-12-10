@@ -1,12 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { slackAppUrl } from "@space/contracts";
-import { PostgresChannelsRepository, type ChannelsRepository, type PostgresDotHomeRepository } from "@space/db";
+import { PostgresChannelsRepository, PostgresSpaceStore, type ChannelsRepository, type PostgresDotHomeRepository } from "@space/db";
 import { SpaceConflictError, makeSpaceId } from "@space/runtime";
 import type { FastifyInstance } from "fastify";
 import { cookieName, verifySession, type AuthConfig } from "./auth.js";
 import { createPriceCatalogLoader } from "./auto-route-facts.js";
 import { createSlackClient, parseSlackEnvelope, verifySlackSignature } from "./channel-slack.js";
+import { createTelegramChannel } from "./channel-telegram.js";
+import type { ConnectorCrypto } from "./dot-connectors.js";
 import { createBotFrameworkVerifier, createTeamsClient, parseTeamsActivity } from "./channel-teams.js";
+import { createWhatsAppClient, parseWhatsAppWebhook, verifyWhatsAppSignature, whatsAppChallenge } from "./channel-whatsapp.js";
 import type { SpaceApiConfig } from "./config.js";
 import { createDotChannelService, registerDotChannelRoutes } from "./dot-channels.js";
 import { registerDotComputerRoutes } from "./dot-computer.js";
@@ -21,6 +24,7 @@ type DotChannelsProactiveWiringDeps = Omit<Parameters<typeof registerDotLiveAndE
   auth: Pick<AuthConfig, "sessionSecret" | "googleRedirectUri">;
   dotHomeRepository: PostgresDotHomeRepository | null;
   dotComputerService: Parameters<typeof registerDotComputerRoutes>[1];
+  connectorCrypto: ConnectorCrypto;
 };
 
 /**
@@ -32,7 +36,7 @@ type DotChannelsProactiveWiringDeps = Omit<Parameters<typeof registerDotLiveAndE
 export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotChannelsProactiveWiringDeps) {
   const { store, config, options, auth, eventBus, defaultRouteRateLimitOptions, dotsAuthenticatedOwner, dotsRepository, dotGoalsRepository, dotHomeRepository,
     dotGoalService, dotDelegationService, dotScheduleService, connectorService, dotComputerService, cliRuntimeVisibility, roomPaneCommands, spaceAgentAdapter,
-    spaceControl, controlUser } = deps;
+    spaceControl, controlUser, connectorCrypto } = deps;
   // Stage 6: Slack and Teams conversations with Dots. Configured per installation; inbound requests are verified by signature.
   const channelsRepository = options.channelsRepository
     ?? (dotsRepository && dotGoalsRepository && config.databaseUrl ? PostgresChannelsRepository.fromConnectionString(config.databaseUrl) : null);
@@ -42,16 +46,29 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
   const teamsAppId = process.env.SPACE_TEAMS_APP_ID || null;
   const teamsClient = teamsAppId && process.env.SPACE_TEAMS_APP_PASSWORD
     ? createTeamsClient({ appId: teamsAppId, appPassword: process.env.SPACE_TEAMS_APP_PASSWORD, tenant: process.env.SPACE_TEAMS_TENANT || null }) : null;
+  // WhatsApp stays off until all four exist (Meta app secret, webhook verify token, Cloud API token, business phone number id).
+  const whatsappAppSecret = process.env.SPACE_WHATSAPP_APP_SECRET || null, whatsappVerifyToken = process.env.SPACE_WHATSAPP_VERIFY_TOKEN || null;
+  const whatsappClient = whatsappAppSecret && whatsappVerifyToken && process.env.SPACE_WHATSAPP_ACCESS_TOKEN && process.env.SPACE_WHATSAPP_PHONE_NUMBER_ID
+    ? createWhatsAppClient({ accessToken: process.env.SPACE_WHATSAPP_ACCESS_TOKEN, phoneNumberId: process.env.SPACE_WHATSAPP_PHONE_NUMBER_ID }) : null;
   const appOrigin = (() => {
     if (process.env.SPACE_PUBLIC_ORIGIN) return process.env.SPACE_PUBLIC_ORIGIN.replace(/\/$/, "");
     try { return auth.googleRedirectUri ? new URL(auth.googleRedirectUri).origin : null; } catch { return null; }
   })();
-  const dotChannelService = config.optionalModules.has("channels") && channelsRepository && dotsRepository && dotGoalsRepository && dotGoalService ? createDotChannelService({
-    repo: channelsRepository, slack: slackClient, teams: teamsClient,
+  const channelsOn = config.optionalModules.has("channels") && channelsRepository && dotsRepository && dotGoalsRepository && dotGoalService;
+  // Plan coWUp step 9α: each user connects their own Telegram bot; nothing to configure on the server.
+  const telegramChannel = channelsOn ? createTelegramChannel({ repo: channelsRepository, crypto: connectorCrypto,
+    handle: (message): Promise<void> => dotChannelService!.handleInbound(message),
+    reservedBotIds: async () => store instanceof PostgresSpaceStore ? [(await store.createTelegramPersistence().getIntegration()).botUserId] : [],
+    log: (message, error) => app.log.warn({ err: error }, message) }) : null;
+  const dotChannelService = channelsOn ? createDotChannelService({
+    repo: channelsRepository, slack: slackClient, teams: teamsClient, whatsapp: whatsappClient, telegram: telegramChannel,
     providers: [
       { provider: "SLACK", configured: Boolean(slackClient), reason: slackClient ? null : "Slack needs an app on this server (SPACE_SLACK_SIGNING_SECRET and SPACE_SLACK_BOT_TOKEN).",
         appUrl: slackClient ? slackAppUrl(process.env.SPACE_SLACK_APP_ID) : null },
-      { provider: "TEAMS", configured: Boolean(teamsClient), reason: teamsClient ? null : "Teams needs a bot registration on this server (SPACE_TEAMS_APP_ID and SPACE_TEAMS_APP_PASSWORD)." }
+      { provider: "TEAMS", configured: Boolean(teamsClient), reason: teamsClient ? null : "Teams needs a bot registration on this server (SPACE_TEAMS_APP_ID and SPACE_TEAMS_APP_PASSWORD)." },
+      { provider: "WHATSAPP", configured: Boolean(whatsappClient), reason: whatsappClient ? null
+        : "WhatsApp needs a Meta Business app on this server (SPACE_WHATSAPP_APP_SECRET, SPACE_WHATSAPP_VERIFY_TOKEN, SPACE_WHATSAPP_ACCESS_TOKEN and SPACE_WHATSAPP_PHONE_NUMBER_ID)." },
+      { provider: "TELEGRAM", configured: true, reason: null }
     ],
     store, dots: dotsRepository,
     pickRoom: async (owner) => {
@@ -94,6 +111,10 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
     parseSlack: parseSlackEnvelope,
     verifyTeams: teamsAppId && teamsClient ? createBotFrameworkVerifier({ appId: teamsAppId }) : null,
     parseTeams: parseTeamsActivity,
+    whatsapp: whatsappClient && whatsappAppSecret && whatsappVerifyToken ? { parse: parseWhatsAppWebhook,
+      verify: (rawBody, signature) => verifyWhatsAppSignature({ rawBody, signature, appSecret: whatsappAppSecret }),
+      challenge: (query) => whatsAppChallenge(query, whatsappVerifyToken) } : null,
+    telegram: telegramChannel,
     log: (message, error) => app.log.warn({ err: error }, message)
   });
   const { dotEvalsRepository } = registerDotLiveAndEvals(app, { store, config, options, eventBus, defaultRouteRateLimitOptions, dotsAuthenticatedOwner,
@@ -141,6 +162,8 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
       // Slack and Teams: answers, Goal questions and approval notices, and messages that waited for a busy Dot.
       dotChannelTimer = setInterval(() => void dotChannelService.sweep().catch((error) => app.log.warn({ err: error }, "Channel sweep failed.")), 15_000);
       dotChannelTimer.unref();
+      // Each connected Telegram bot is long-polled here only, so two instances never read one bot.
+      telegramChannel?.start();
     }
     if (dotDelegationService) {
       // Delegated Goals report their outcome to the delegating conversation; a busy conversation is retried.
@@ -157,7 +180,7 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
     }
   });
   app.addHook("onClose", async () => { if (dotScheduleTimer) clearInterval(dotScheduleTimer); if (dotGoalReconcileTimer) clearInterval(dotGoalReconcileTimer);
-    if (dotDelegationTimer) clearInterval(dotDelegationTimer); if (dotChannelTimer) clearInterval(dotChannelTimer);
+    if (dotDelegationTimer) clearInterval(dotDelegationTimer); if (dotChannelTimer) clearInterval(dotChannelTimer); telegramChannel?.stop();
     if (dotProactiveTimer) clearInterval(dotProactiveTimer); });
   return { dotChannelService, dotEvalsRepository };
 }

@@ -11,7 +11,7 @@ type RouteDeps = {
 };
 const captured = vi.hoisted(() => ({ service: undefined as Record<string, unknown> | undefined, routes: [] as RouteDeps[], triage: [] as { enabled: boolean }[], prompts: [] as unknown[][], clears: [] as unknown[][] }));
 vi.mock("../src/job-apply/service.js", () => ({
-  createJobApplyService: (options: Record<string, unknown>) => { captured.service = options; return { kind: "service", triageMailForAllOwners: vi.fn() }; },
+  createJobApplyService: (options: Record<string, unknown>) => { captured.service = options; return { kind: "service", triageMailForAllOwners: vi.fn(), targetPace: async () => ({ target: 10, applied: 4, due: 6 }) }; },
   jobApplyNeedsYouAsk: () => ({ ask: { question: "q" } })
 }));
 vi.mock("../src/job-apply/routes.js", () => ({ registerJobApplyRoutes: (_app: unknown, _service: unknown, deps: RouteDeps) => { captured.routes.push(deps); } }));
@@ -204,6 +204,7 @@ describe("Job Copilot wiring", () => {
     expect(live.mutations).toEqual(["cli:2"]);
     expect(captured.prompts[0]).toEqual([expect.anything(), "cli:2", expect.stringContaining("first find new postings"), "job-apply:jobrun:1", expect.stringMatching(/^job-apply:jobrun:1:kickoff:/), { paneId: jobPane().id }]);
     expect(captured.prompts[0]![2]).toContain("Job Copilot run jobrun:1 started");
+    expect(captured.prompts[0]![2]).toContain("today 4 of the 10 target are applied");
     // Plan clipboard:qH5emwVaV6yO step 4: a run with no application in progress starts a fresh session; one resuming an application keeps it.
     expect(captured.clears).toHaveLength(1);
     await live.routes[0]!.kickoff(jobPane(), { ...run, currentApplicationId: "jobapp:1" }, false);

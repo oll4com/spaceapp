@@ -16,6 +16,8 @@ export const FREE_POOLS: readonly GatewayRoute[] = [{ path: "/pools/gemini/v1", 
 export const GRANTED_POOLS: readonly GatewayRoute[] = [{ path: "/pools/adaption/v1", model: "deepseek-v4-flash" }, { path: "/pools/zai/v1", model: "glm-4.7" }];
 // shortcut: a Codex 429 rests Codex 30 minutes because the pool's refusal names no reset; read the reset once Space Gateway sends it.
 const CODEX_REST_MS = 30 * 60_000;
+const POOL_REST_MS = 5 * 60_000;
+const CREDIT_REST_MS = 60 * 60_000;
 /** One rest for every caller: they share the API's key, so a 429 to one is a 429 to all (21/11: the card and step translators each re-asked a spent pool). */
 let codexRestsUntil = 0;
 
@@ -25,14 +27,19 @@ let codexRestsUntil = 0;
  * (the card translator asks it last); the Codex rest is shared by every caller.
  */
 export function createGatewayFallback(fetchImpl?: typeof fetch) {
+  // shortcut: per caller, not shared like Codex's rest, so each caller re-learns a spent pool once; share it if callers multiply.
+  const poolRests = new Map<string, number>();
+  const restKey = (route: GatewayRoute) => `${route.path} ${route.model}`;
   return async (input: { root: string; headers: Record<string, string>; codexModel?: string | null; pools?: readonly GatewayRoute[];
-    body: Record<string, unknown>; timeoutMs: number; signal?: AbortSignal }): Promise<GatewayMessage> => {
+    body: Record<string, unknown>; timeoutMs: number; signal?: AbortSignal; accept?: (content: unknown) => boolean }): Promise<GatewayMessage> => {
     const routes = [...(input.codexModel ? [{ path: "/v1", model: input.codexModel }] : []), ...(input.pools ?? FREE_POOLS)]
       .filter((route) => route.path !== "/v1" || Date.now() >= codexRestsUntil);
+    const open = routes.filter((route) => (poolRests.get(restKey(route)) ?? 0) <= Date.now());
     const refused: string[] = [];
     // Cut at the token cap (stable 7 days to 6/12: 213 groq gpt-oss answers stopped at 3072, the card translator read half a JSON object): the next route is asked, the cut answer kept only if none answers.
     let cut: GatewayMessage | undefined;
-    for (const route of routes) {
+    // Every route resting: all are asked as before, so a pool back early still answers.
+    for (const route of open.length ? open : routes) {
       const isCodex = route.path === "/v1";
       const signal = AbortSignal.timeout(input.timeoutMs);
       const response = await (fetchImpl ?? fetch)(`${input.root}${route.path}/chat/completions`, {
@@ -42,9 +49,16 @@ export function createGatewayFallback(fetchImpl?: typeof fetch) {
       const payload = response?.ok ? (await response.json().catch(() => null)) as { model?: unknown; usage?: unknown; choices?: Array<{ message?: GatewayMessage; finish_reason?: string }> } | null : null;
       const choice = payload?.choices?.[0];
       const message = choice?.message && { ...choice.message, model: payload?.model ?? route.model, usage: payload?.usage };
-      if (message?.content && choice?.finish_reason !== "length") return message;
-      if (message?.content) { cut ??= message; refused.push(`${route.model} cut`); continue; }
+      // An answer its caller cannot use (8/12: the card translator's 4,141 characters that were no JSON object) asks the next route like a cut one.
+      const usable = choice?.finish_reason !== "length" && (input.accept?.(message?.content) ?? true);
+      if (message?.content && usable) return message;
+      if (message?.content) { cut ??= message; refused.push(`${route.model} ${choice?.finish_reason === "length" ? "cut" : "unusable"}`); continue; }
       if (isCodex && response?.status === 429) codexRestsUntil = Date.now() + CODEX_REST_MS;
+      // A pool without room (429, 503 no_accounts, 402 credit) rests: 7 days to 10/12, 9,677 refusals as one caller asked 4 spent pools on every call.
+      if (!isCodex && response && [402, 429, 503].includes(response.status)) {
+        const after = Number(response.headers.get("retry-after"));
+        poolRests.set(restKey(route), Date.now() + (after > 0 ? after * 1000 : response.status === 402 ? CREDIT_REST_MS : POOL_REST_MS));
+      }
       refused.push(`${route.model} ${response ? (response.ok ? "empty" : response.status) : "unreachable"}`);
     }
     if (cut) return cut;

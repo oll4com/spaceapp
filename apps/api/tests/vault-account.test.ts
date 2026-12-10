@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateVaultTransportKey, sealVaultEnvelope, vaultRandomBytes, type Pane, type VaultItemRecord } from "@space/contracts";
 import { createVaultAgent } from "../src/vault/agent.js";
+import { readBackMissing, vaultSigninHold } from "../src/signin-readback.js";
 import { fakeRepository, enrollment, itemRecord } from "./support/vault-fakes.js";
 
 // Chrome imports (plan clipboard:SMcT__jALB6R): logins carry the Google account they came from. Agents and Nous see the account
@@ -11,7 +12,7 @@ const HOME = "google_account:home-1";
 const KEY = "A".repeat(22);
 const BROWSER = { id: "pane:browser0001", roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false } as Pane;
 
-async function harness(paneAccount: string | null, undelegated: Array<"home" | "work" | "plain"> = [], site = { stored: LOGIN, target: LOGIN, delegated: [LOGIN] }) {
+async function harness(paneAccount: string | null, undelegated: Array<"home" | "work" | "plain"> = [], site: { stored: string; target: string; delegated: string[]; label?: string } = { stored: LOGIN, target: LOGIN, delegated: [LOGIN] }) {
   const repository = fakeRepository();
   const { body } = await enrollment((await generateVaultTransportKey()).publicKey, "user:alice");
   const { sealedServerShare: _sealed, ...rest } = body;
@@ -19,7 +20,7 @@ async function harness(paneAccount: string | null, undelegated: Array<"home" | "
   await repository.enableAgentAccess("user:alice");
   const add = async (googleAccountId: string | null, loginKey: string | null) => {
     const record = await itemRecord("user:alice", body.vaultId);
-    const item: VaultItemRecord = { ...record, metadata: { ...record.metadata, origins: [site.stored], googleAccountId, loginKey } };
+    const item: VaultItemRecord = { ...record, metadata: { ...record.metadata, ...(site.label ? { label: site.label } : {}), origins: [site.stored], googleAccountId, loginKey } };
     await repository.saveItem("user:alice", item);
     return item.metadata.id;
   };
@@ -51,6 +52,23 @@ describe("Vault logins mapped to a Google account", () => {
       expect(await denied.call("fill", { handle: denied.items.plain, fields: ["PASSWORD"] })).toMatchObject({ status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" });
       expect(denied.issueUse).not.toHaveBeenCalled();
     }
+  });
+
+  it("counts a fill refused for its origin as tried, and names our own mailbox for a mailbox reset (8/12 Iris)", async () => {
+    const stored = "https://www.origin-refused.example";
+    const target = "https://origin-refused-auth.example";
+    const theirs = await harness(null, [], { stored, target, delegated: [stored], label: "Origin Refused (someone@else.example)" });
+    expect(await vaultSigninHold("user:alice", "origin-refused-auth.example", null, async () => 1)).toContain("space_vault_request_fill");
+    expect(await theirs.call("fill", { handle: theirs.items.plain, fields: ["PASSWORD"] })).toMatchObject({ status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" });
+    expect(readBackMissing("user:alice", target, null)).toBeNull();
+    // Not our mailbox: the card reaches the operator.
+    expect(await vaultSigninHold("user:alice", "origin-refused-auth.example", null, async () => 1)).toBeNull();
+    const ours = await harness(null, [], { stored, target, delegated: [stored], label: "Origin Refused (Work@Example.com)" });
+    await ours.call("fill", { handle: ours.items.plain, fields: ["PASSWORD"] });
+    const step = await vaultSigninHold("user:alice", "origin-refused-auth.example", null, async () => 1);
+    expect(step).toContain("ORIGIN_NOT_DELEGATED");
+    expect(step).toContain("work@example.com");
+    expect(step).toContain("space_vault_save");
   });
 
   it("lists the account's address per handle, and none for a login without one", async () => {

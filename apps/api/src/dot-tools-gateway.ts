@@ -141,7 +141,7 @@ export interface DotToolGatewayDeps {
   /** `computer.browser` (Stage 4): opens or reuses the Dot's own Browser pane in the room. */
   computerBrowser?(session: { sessionId: string; dotId: string; roomId: string }, owner: string, args: Record<string, unknown>):
     Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string }>;
-  /** `channel.slack.send` / `channel.teams.send` (Stage 6): messages the owner or posts into the thread linked to this conversation. */
+  /** `channel.slack.send` / `channel.teams.send` / `channel.telegram.send` (Stage 6, plan coWUp step 9α): messages the owner or posts into the thread linked to this conversation. */
   channelTool?(session: { sessionId: string; dotId: string; roomId: string }, owner: string, toolId: string, args: Record<string, unknown>):
     Promise<{ status: "COMPLETED"; result: unknown } | { status: "BLOCKED"; statusReason: string }>;
   /** Stage 8, Settings → Dots: sending email and creating events wait for the owner's approval (default on). */
@@ -262,7 +262,7 @@ export function describeDotApproval(payload: DotApprovalPayload): string {
     return payload.tool === "mail.send" ? `Send an email to ${to.slice(0, 300)}: “${String(args.subject ?? "").slice(0, 200)}”`
       : payload.tool === "calendar.create" ? `Create the event “${String(args.title ?? "").slice(0, 200)}” on ${String(args.start ?? "").slice(0, 40)}${
         Array.isArray(args.attendees) && args.attendees.length ? ` and invite ${args.attendees.length} people` : ""}`
-      : payload.tool.startsWith("channel.") ? `Send on ${payload.tool.includes("slack") ? "Slack" : "Teams"} ${args.where === "thread" ? "in the linked thread" : "to you"}: “${String(args.text ?? "").slice(0, 300)}”`
+      : payload.tool.startsWith("channel.") ? `Send on ${payload.tool.includes("slack") ? "Slack" : payload.tool.includes("telegram") ? "Telegram" : "Teams"} ${args.where === "thread" ? "in the linked thread" : "to you"}: “${String(args.text ?? "").slice(0, 300)}”`
       : `Run ${payload.tool}`;
   }
   if (payload.kind === "deliverable") return `Publish ${payload.path.slice(0, 300)} from the Dot's workspace to Agent Files`;
@@ -441,7 +441,7 @@ export async function executeDotGatewayCall(deps: DotToolGatewayDeps, request: F
     }
     case "CONNECTOR": {
       if (entry.id.startsWith("channel.")) {
-        if (!deps.channelTool) return blocked(entry.id, "Slack and Teams are unavailable.");
+        if (!deps.channelTool) return blocked(entry.id, "Channels are unavailable.");
         // A direct message reaches only the user; posting into a thread others may read always waits for approval.
         if (needsDotApproval(args.where === "thread" ? "SENSITIVE" : "WRITE", mode)) {
           return parkForApproval(deps, resolved, entry.id, input.invocationId, { kind: "connector", tool: entry.id, arguments: args });

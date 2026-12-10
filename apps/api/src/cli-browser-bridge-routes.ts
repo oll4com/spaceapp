@@ -77,6 +77,9 @@ import type { MonitoringCopilotService } from "./monitoring-copilot/service.js";
 import { registerFreelanceCopilotAgentRoutes } from "./freelance-copilot/agent-routes.js";
 import { registerTaskAgentRoutes } from "./task-agent-routes.js";
 import { registerAppointmentAgentRoutes } from "./appointments.js";
+import { registerMcpAppGrants } from "./mcp-app-grants.js";
+import { registerPublicSitesRoutes } from "./public-sites-routes.js";
+import type { PublicSites } from "./public-sites-service.js";
 import { registerSignatureAgentRoutes } from "./signatures.js";
 import { registerPaneReportRoutes } from "./pane-report-routes.js";
 import { operatorLinesSince, registerQueueOperatorGrantRoute } from "./queue-operator-grants.js";
@@ -152,6 +155,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   idleBrowser?(roomId: string): Promise<string | null>;
   /** A pane's done or failed report releases the browsers it drove last (browser-reaper.ts releaseFor). */
   releaseOwnBrowsers?(paneId: string): Promise<void>;
+  /** Agent sites (deploy/space-publish-site, public-sites-routes.ts). */
+  publicSites?: PublicSites;
 }) {
   const { options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity,
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts } = deps;
@@ -357,6 +362,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   }
   registerSiteSigninAgentRoutes(app, {store, requireBridge: requireCliBrowserBridgeContext});
   registerAppointmentAgentRoutes(app, { store, requireBridge: requireCliBrowserBridgeContext });
+  registerMcpAppGrants(app, { databaseUrl: config.databaseUrl, store, routeOptions: defaultRouteRateLimitOptions, requireBridge: requireCliBrowserBridgeContext,
+    audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "mcp_app", targetId, metadata }) });
   registerSignatureAgentRoutes(app, { store, requireBridge: requireCliBrowserBridgeContext });
   if (deps.vault) registerVaultAgentBridge(app, deps.vault, { store, requireBridge: requireCliBrowserBridgeContext });
   registerTaskAgentRoutes(app, {
@@ -370,6 +377,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
   registerPaneReportRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions, requireBridge: requireCliBrowserBridgeContext, parseBody,
     reports: () => deps.nous?.current?.paneReports ?? null, workEnded: deps.releaseOwnBrowsers });
   registerQueueOperatorGrantRoute(app, { routeOptions: defaultRouteRateLimitOptions, requireBridge: requireCliBrowserBridgeContext });
+  if (deps.publicSites) registerPublicSitesRoutes(app, { service: deps.publicSites.service, root: deps.publicSites.root, store, routeOptions: defaultRouteRateLimitOptions,
+    requireBridge: requireCliAgentFilesContext, audit: (request, action, targetId, metadata) => recordAudit(store, request, { action, targetType: "public_site", targetId, metadata }) });
   async function requireCliAgentFilesContext(request: FastifyRequest, reply: FastifyReply) {
     if (!cliAgentFilesEnabled(config)) {
       await sendApiError(

@@ -14,7 +14,7 @@ export { parseNousTurnOutput, readNousStreamLine, splitNousStreamLines, type Nou
  * runtime namespace -> the provider wrapper as the operator), in the wrapper's agent-tools mode.
  */
 export interface NousTurnInput {
-  /** Omitted by older callers, which continue to use Claude Code. "opencode": Claude on the API-key account run by OpenCode (Space provider's third route). */
+  /** Omitted by older callers, which continue to use Claude Code. "opencode" runs Claude, Azure or free pools through the isolated runner. */
   provider?: "claude" | "codex" | "gemini" | "openai" | "openrouter" | "deepseek" | "opencode";
   model: string;
   effort: string;
@@ -30,10 +30,14 @@ export interface NousTurnInput {
   shell: boolean;
   /** Claude Code's --fallback-model when the main model is overloaded or unavailable; null unless the operator chose one (off by default). */
   fallbackModel: string | null;
+  /** A Gateway pool slug (e.g. "bedrock") when the turn runs through a pool endpoint instead of `/v1/messages`; null for the default Claude API key endpoint. */
+  pool?: string | null;
   /** Stream the answer's text as it is written (stream-json with partial messages); the API shows it in the dock as a draft. */
   stream: boolean;
   /** Who runs it, tagged on its Space Gateway requests (x-space-project) so the request logs tell turns and helpers apart. */
   caller: "nous" | "nous-helper" | "nous-operator";
+  /** The Nous turn (or helper) id, sent as x-space-turn-id so the gateway's request log ties each LLM call to its turn; a correlation id, never auth. */
+  turnId?: string;
 }
 
 const BROKER = `${SPACE_INSTALL_ROOT}/bin/space-cli-vpn-broker`;
@@ -65,6 +69,7 @@ const EFFORT_PATTERN = /^(?:none|minimal|low|medium|high|xhigh|max)$/;
 const CLAUDE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MCP_URL_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/api\/cli\/nous\/mcp$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9._-]{20,512}$/;
+const TURN_ID_PATTERN = /^[A-Za-z0-9:._-]{1,120}$/;
 
 export class NousTurnInputError extends Error {}
 
@@ -92,6 +97,8 @@ export function validateNousTurnInput(raw: unknown): NousTurnInput {
     prompt: text(input.prompt, MAX_PROMPT_CHARS, "prompt"),
     mcpUrl: input.mcpUrl, mcpToken: input.mcpToken, shell: input.shell === true, fallbackModel, stream: input.stream === true,
     caller: input.caller === "nous-helper" || input.caller === "nous-operator" ? input.caller : "nous",
+    ...(typeof input.turnId === "string" && TURN_ID_PATTERN.test(input.turnId) ? { turnId: input.turnId } : {}),
+    ...(typeof input.pool === "string" && /^[a-z0-9-]{1,40}$/.test(input.pool) ? { pool: input.pool } : {}),
     timeoutMs: Math.max(10_000, Math.min(MAX_TIMEOUT_MS, Math.round(Number(input.timeoutMs)) || MAX_TIMEOUT_MS))
   };
 }
@@ -156,6 +163,7 @@ export async function runNousTurn(input: NousTurnInput, signal: AbortSignal, onE
     });
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify({ provider: input.provider ?? "claude", model: input.model, effort: input.effort, timeoutMs: input.timeoutMs, prompt: input.prompt, system: input.system, mcpUrl: input.mcpUrl, mcpToken: input.mcpToken, maxTurns: input.maxTurns, shell: input.shell, caller: input.caller,
-      ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}), ...(input.stream ? { stream: true } : {}) }));
+      ...(input.turnId ? { turnId: input.turnId } : {}),
+      ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}), ...(input.pool ? { pool: input.pool } : {}), ...(input.stream ? { stream: true } : {}) }));
   });
 }

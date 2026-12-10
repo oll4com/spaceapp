@@ -11,6 +11,7 @@ const targets = [
   "packages/contracts/dist",
   "packages/memory-graph/dist",
   "packages/codex-app-server/dist",
+  "packages/acp-client/dist",
   "packages/runtime/dist",
   "packages/db/dist",
   "packages/gateway/dist",

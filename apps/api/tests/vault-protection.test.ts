@@ -11,7 +11,7 @@ import { pageReadout } from "../src/browser-page-readout.js";
 import { captureMaskedScreenshot } from "../src/browser-sessions.js";
 import { issueCliBrowserBridgeToken, cliBrowserBridgeTokenHeader } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
-import { createVaultAgent } from "../src/vault/agent.js";
+import { createVaultAgent, VAULT_PANE_LATCHED_NEXT } from "../src/vault/agent.js";
 import { VaultBrokerRefusedError } from "../src/vault/broker-client.js";
 import { assertVaultBrowserActionAllowed, createVaultProtection, registerVaultFences, vaultFillPageGone, VAULT_BLIND_FENCE, type VaultOpenPage, type VaultProtectionStore } from "../src/vault/protection.js";
 import { fenceCompletedHandoff, vaultFencedTargets } from "../src/vault/fence-hooks.js";
@@ -402,6 +402,7 @@ describe("Vault fill path for agents and Nous", () => {
     /** The CDP proxy's document marks: whether an agent session scripted the document (absent: the host reloads every time). */
     documentDirty?: (paneId: string, targetId: string, document: string | null) => boolean;
     documentDirtiedBy?: (paneId: string, targetId: string, document: string | null) => string | null;
+    paneLatchedBy?: (paneId: string) => Promise<string | null>;
     /** The CDP proxy's opener check (plan clipboard:OdYpBa584LNU step 1). */
     openerDirtiedBy?: (pane: Pane, targetId: string, closeTabs?: string[]) => Promise<string | null>;
     /** Whether the host says it takes freshDocument (default: when the marks are given); an older host never gets the field. */
@@ -465,7 +466,7 @@ describe("Vault fill path for agents and Nous", () => {
       { id: OTHER, roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }, { id: "pane:bobsbrowser", roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false }] as Pane[];
     const siteSignins = new InMemorySiteSigninsRepository();
     const agent = createVaultAgent({ siteSignins, paneAccount: async () => "google:synthetic", repository, broker: { issueUse, signupAutoGrant } as never, protection, browser: { vaultTarget, vaultFill, ...browserTabs }, listPanes: async () => panes,
-      paneOwner: async (paneId) => paneId === "pane:bobsbrowser" ? "user:bob" : "user:alice", documentDirty: options.documentDirty, documentDirtiedBy: options.documentDirtiedBy, openerDirtiedBy: options.openerDirtiedBy });
+      paneOwner: async (paneId) => paneId === "pane:bobsbrowser" ? "user:bob" : "user:alice", documentDirty: options.documentDirty, documentDirtiedBy: options.documentDirtiedBy, paneLatchedBy: options.paneLatchedBy, openerDirtiedBy: options.openerDirtiedBy });
     const vault = { repository, protection, broker: { issueUse }, agent } as unknown as VaultModule;
     const app = Fastify();
     registerVaultAgentBridge(app, vault, { store: { getRoom: () => ({ ownerUserId: "user:alice" }) }, requireBridge: async () => ({ claims: { roomId: "room:vaultroom1", paneId: "pane:cliterminal1", cliSessionId: "cli_session:vault01" } }) });
@@ -736,6 +737,16 @@ describe("Vault fill path for agents and Nous", () => {
     expect((await named.generate("NEW_ACCOUNT")).json()).toEqual({ status: "BLOCKED", auditId: expect.stringMatching(/^vault_audit:/), reason: "FIELD_NOT_FOUND_AFTER_RELOAD",
       dirtiedBy: "Runtime.callFunctionOn" });
     await named.app.close();
+    // 8/12 Vendora: a latched pane makes every page dirty, so a form_submit page refuses; the answer says only a browser restart helps.
+    const resubmit = (latch: string | null) => bridgeApp({ grants: [[LOGIN]], signup: () => ({ status: "BLOCKED", reason: "RELOAD_WOULD_RESUBMIT" }), documentDirty: () => true,
+      documentDirtiedBy: () => "Runtime.evaluate", paneLatchedBy: async () => latch });
+    const latched = await resubmit("Runtime.evaluate");
+    expect((await latched.generate("NEW_ACCOUNT")).json()).toEqual({ status: "BLOCKED", auditId: expect.stringMatching(/^vault_audit:/), reason: "RELOAD_WOULD_RESUBMIT",
+      dirtiedBy: "Runtime.evaluate", next: VAULT_PANE_LATCHED_NEXT });
+    await latched.app.close();
+    const page = await resubmit(null);
+    expect((await page.generate("NEW_ACCOUNT")).json()).not.toHaveProperty("next");
+    await page.app.close();
   });
 
   it("passes a site's stated password rules only to a host that takes them; an older host stops the call with the reason (queue item 37)", async () => {
@@ -839,7 +850,7 @@ describe("Vault fill path for agents and Nous", () => {
     await app.close();
   });
 
-  it("sets a saved login's login page by handle on its own site only, with no unlock, and lists it (nous_msg:cc5aba71)", async () => {
+  it("sets a saved login's login page by handle on its own site or registrable domain only, with no unlock, and lists it (nous_msg:cc5aba71)", async () => {
     const { app, post, repository, handle } = await bridgeApp();
     const before = await repository.getItem("user:alice", handle);
     expect((await post("save", { handle, loginPage: `${LOGIN}/portal-gui/login` })).json()).toMatchObject({ status: "SAVED", reason: null });
@@ -847,7 +858,18 @@ describe("Vault fill path for agents and Nous", () => {
     expect(after!.metadata.loginPage).toBe(`${LOGIN}/portal-gui/login`);
     expect({ dek: after!.dekEnvelope, fields: after!.fields }).toEqual({ dek: before!.dekEnvelope, fields: before!.fields });
     expect((await post("list", {})).json().items).toEqual([expect.objectContaining({ handle, loginPage: `${LOGIN}/portal-gui/login` })]);
-    expect((await post("save", { handle, loginPage: "https://evil.example/login" })).json()).toMatchObject({ status: "BLOCKED", reason: "LOGIN_PAGE_OFF_SITE" });
+    // 10/12 Datadog: another host of the same registrable domain is accepted (it fills there already); another site is refused, naming both.
+    expect((await post("save", { handle, loginPage: "https://app.login.example/signin" })).json()).toMatchObject({ status: "SAVED", reason: null });
+    expect((await repository.getItem("user:alice", handle))!.metadata.loginPage).toBe("https://app.login.example/signin");
+    const other = (await post("save", { handle, loginPage: "https://app.login-eu.example/login" })).json();
+    expect(other).toMatchObject({ status: "BLOCKED", reason: "LOGIN_PAGE_OTHER_SITE" });
+    expect(other.message).toContain("https://app.login-eu.example");
+    expect(other.message).toContain(LOGIN);
+    expect(other.next).toContain("Vault dock");
+    expect((await repository.getItem("user:alice", handle))!.metadata.loginPage).toBe("https://app.login.example/signin");
+    expect((await post("save", { handle, loginPage: "not a page" })).json()).toMatchObject({ status: "BLOCKED", reason: "LOGIN_PAGE_OFF_SITE" });
+    const audit = (await post("audit", { limit: 3 })).json().entries;
+    expect(audit.map((entry: { reason: string | null }) => entry.reason)).toContain("LOGIN_PAGE_OTHER_SITE");
     expect((await post("save", { handle: newVaultHandle("vault_item"), loginPage: `${LOGIN}/login` })).json()).toMatchObject({ status: "BLOCKED", reason: "ITEM_NOT_FOUND" });
     expect((await post("save", { handle, loginPage: null })).json().status).toBe("SAVED");
     expect((await post("list", {})).json().items[0]).not.toHaveProperty("loginPage");

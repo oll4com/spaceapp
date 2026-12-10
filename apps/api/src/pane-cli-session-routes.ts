@@ -1,4 +1,6 @@
 import { mayCreateCliSessionDirectory } from "./project-paths.js";
+import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
+import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
 import { WORKTREES_ROOT, WorktreeService } from "./worktrees/worktree-service.js";
 import type { CliPaneReopener } from "./cli-pane-reopen.js";
 import type {} from "./request-context.js";
@@ -25,7 +27,8 @@ import {
   makeSpaceId, nowIso, pathIsMissing, redactMemoryText, SpaceConflictError, type SpaceEventBus, SpaceFeatureDisabledError,
   SpaceNotFoundError, type SpaceStore
 } from "@space/runtime";
-import { operatorLanguageRule, buildCliAgentBootstrapMarkdown, buildJobCopilotPersonaMarkdown, buildMailCopilotPersonaMarkdown, buildMarketingCopilotPersonaMarkdown, buildFreelanceCopilotPersonaMarkdown, buildDesignPersonaMarkdown, buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, buildEngineerCopilotPersonaMarkdown, paneClaudeSettings } from "./agent-bootstrap.js";
+import { operatorLanguageRule, buildCliAgentBootstrapMarkdown, buildJobCopilotPersonaMarkdown, buildMailCopilotPersonaMarkdown, buildMarketingCopilotPersonaMarkdown, buildFreelanceCopilotPersonaMarkdown, buildDesignPersonaMarkdown, buildAppStudioPersonaMarkdown, buildVideoPersonaMarkdown, buildSecurityCopilotPersonaMarkdown, buildMonitoringCopilotPersonaMarkdown, buildEngineerCopilotPersonaMarkdown, buildCustomAgentPersonaMarkdown, paneClaudeSettings, type CustomAgentPersonaInput } from "./agent-bootstrap.js";
+import type {} from "./custom-agents/routes.js";
 import { pathInside, safeCliFilename, safeOriginalFilename, safeStorageSegment } from "./artifact-storage.js";
 import { isCliPane } from "./pane-guards.js";
 import { safeBrowserObservationUrl } from "./browser-observation.js";
@@ -199,7 +202,7 @@ function buildCliWorkspacePath(input: { workspaceRoot: string; roomId: string; p
 async function writeCliWorkspaceBootstrap(
   sessionCwd: string,
   input: { roomId: string; paneId: string; sessionId: string; runtimeId: string; paneMode?: Pane["mode"] | null;
-    publicMemoryFiles?: { indexPath: string; monthlyPath: string } | null; language?: AgentLanguage }
+    publicMemoryFiles?: { indexPath: string; monthlyPath: string } | null; language?: AgentLanguage; customAgent?: CustomAgentPersonaInput | null }
 ): Promise<void> {
   await writeFile(
     join(sessionCwd, "AGENTS.md"),
@@ -274,6 +277,11 @@ async function writeCliWorkspaceBootstrap(
       buildEngineerCopilotPersonaMarkdown({ roomId: input.roomId, paneId: input.paneId, runtimeId: input.runtimeId }),
       { encoding: "utf8", mode: 0o640 }
     );
+  } else if (input.customAgent) {
+    // Claude Code reads CLAUDE.md; Codex and the other CLIs read AGENTS.md, so the persona goes into both.
+    const persona = buildCustomAgentPersonaMarkdown({ ...input.customAgent, roomId: input.roomId, paneId: input.paneId, runtimeId: input.runtimeId });
+    await writeFile(join(sessionCwd, "CLAUDE.md"), persona, { encoding: "utf8", mode: 0o640 });
+    await appendFile(join(sessionCwd, "AGENTS.md"), `\n\n${persona}`, "utf8");
   }
   const claudeSettings = paneClaudeSettings(input.paneMode);
   if (claudeSettings) {
@@ -396,11 +404,16 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     // Start on a hibernated pane continues its conversation (pane-hibernate-sweep.ts); Restart and Resume keep their own meaning.
     const active = await store.getActivePaneCliSession(pane.id) ?? (!input.forceRestart && !input.resume &&
       await cliTerminalManager.wakeHibernatedPane(pane, request.requestIdForSpace) ? await store.getActivePaneCliSession(pane.id) : null);
+    if (input.expectedSessionId && input.expectedSessionId !== active?.sessionId) {
+      throw new SpaceConflictError("The session changed. Reopen the provider menu and try again.");
+    }
+    // Apps (0.6.11) send Auto for every CLI: on a runtime Space does not balance, Auto means "no account named" (its default).
+    if (input.accountMode === "AUTO" && (!cliAccountBalancer || !isCliBalancedRuntimeId(input.runtimeId))) {
+      input.accountMode = undefined;
+      input.accountProfileId = undefined;
+    }
     const explicitAccount = input.accountProfileId !== undefined || input.accountMode === "AUTO";
-    if (input.accountMode === "AUTO") {
-      if (!cliAccountBalancer || !isCliBalancedRuntimeId(input.runtimeId)) {
-        throw new SpaceConflictError(`Runtime ${input.runtimeId} does not balance accounts.`);
-      }
+    if (input.accountMode === "AUTO" && cliAccountBalancer && isCliBalancedRuntimeId(input.runtimeId)) {
       // A running session keeps its account (Space moves an Auto pane on when that account runs out); a new or
       // restarted session starts on the account with the most room.
       const running = active && active.purpose === "NORMAL" && active.runtimeId === input.runtimeId && active.status !== "EXITED" &&
@@ -440,7 +453,8 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
         status: runtime.status
       });
     }
-    if (!isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
+    const codexAzure = runtime.id === "cli:codex" && input.accountProfileId === codexAzureProfileId;
+    if (!codexAzure && !isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== undefined && input.accountProfileId !== null) {
       throw new SpaceConflictError(`Runtime ${runtime.id} does not support account profiles.`);
     }
     if (isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId) {
@@ -450,7 +464,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
       const profile = await store.getCliAccountProfile(runtime.id, input.accountProfileId);
       if (!profile) throw new SpaceNotFoundError(`CLI account profile ${runtime.id}/${input.accountProfileId} was not found.`);
     }
-    const requestedAccountProfileId = isCliAccountProfileRuntimeId(runtime.id) && input.accountProfileId !== "main"
+    const requestedAccountProfileId = (codexAzure || isCliAccountProfileRuntimeId(runtime.id)) && input.accountProfileId !== "main"
       ? input.accountProfileId ?? null
       : null;
     // The operator's own pick of another Claude account in the pane (its account picker restarts the CLI): a direct one is kept.
@@ -541,6 +555,13 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     // Multi-user: a user's own CLI container sees only its own /workspaces, never the folders this core makes (room
     // and session folders), so the CLI starts in the workspace root unless the pane names one of the user's folders.
     const onUserHost = await onUserCliHost?.(pane.id) === true;
+    const switchingCodexProvider = runtime.id === "cli:codex" && active?.runtimeId === runtime.id && active.accountProfileId !== requestedAccountProfileId;
+    if (switchingCodexProvider && (!input.forceRestart || input.resume || !input.expectedSessionId)) {
+      throw new SpaceConflictError("Choose the provider for a new Codex conversation in this pane.");
+    }
+    if (codexAzure) {
+      await assertCodexAzureReady(runtime.detectedCommandPath, !onUserHost && !config.publicDistribution);
+    }
     if (onUserHost && (!requestedCwd || !pathInside(config.cliWorkspaceRoot, requestedCwd)
       || requestedCwd === publicRoomWorkspacePath(config.cliWorkspaceRoot, pane.roomId))) {
       requestedCwd = config.cliWorkspaceRoot;
@@ -581,16 +602,16 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     const preserveActiveCodex = Boolean(reusableSession && directCodexParity);
     const rollingClientGenericReasoningEcho = input.modelId === undefined && input.reasoningEffort === "medium";
     const codexChoosesDefaults = codexChoosesOwnDefaults(config);
-    const codexBuildDefaults = directCodexParity && !preserveActiveCodex && !codexChoosesDefaults
-      ? await codexCliModeDefaultsService.build()
-      : null;
+    const codexBuildDefaults = codexAzure
+      ? { modelId: switchingCodexProvider ? "gpt-5-mini" : active?.modelId ?? "gpt-5-mini", reasoningEffort: "medium" }
+      : directCodexParity && !preserveActiveCodex && !codexChoosesDefaults ? await codexCliModeDefaultsService.build() : null;
     const resolvedCodexSettings = directCodexParity && !preserveActiveCodex
       ? resolveCodexCliLaunchSettings({
           cliCodexDefaultModel: codexBuildDefaults?.modelId ?? null,
           cliCodexDefaultReasoningEffort: codexBuildDefaults?.reasoningEffort ?? null
-        }, pane, {
-          modelId: input.modelId,
-          reasoningEffort: rollingClientGenericReasoningEcho ? undefined : input.reasoningEffort
+        }, switchingCodexProvider ? { ...pane, modelId: null } : pane, {
+          modelId: switchingCodexProvider ? undefined : input.modelId,
+          reasoningEffort: rollingClientGenericReasoningEcho || switchingCodexProvider ? undefined : input.reasoningEffort
         })
       : null;
     if (directCodexParity && !preserveActiveCodex && !resolvedCodexSettings && !codexChoosesDefaults) {
@@ -683,6 +704,12 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     }
     if (active && !reusableSession) {
       await assertCliHttpMutationControl(request, active);
+      if (switchingCodexProvider) {
+        await assertUnmanagedPlanPane(store, pane.id);
+        if ((await cliTerminalManager.getCurrentTurnActivity(active.sessionId)).status === "RUNNING") {
+          throw new SpaceConflictError("Wait for the current turn to finish before changing the Codex provider.");
+        }
+      }
       notePaneEndIntent(pane.id, { kind: "RESTART", actor: requestPaneEndActor(request), traceId: request.requestIdForSpace });
       await cliTerminalManager.interrupt(active.sessionId, undefined, request.requestIdForSpace);
       await store.updatePaneCliSession(
@@ -711,6 +738,8 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     const nextSessionId = reusableSession?.sessionId ?? makeSpaceId("cli_session");
     // Whoever starts the session: the operator, or on a shared room the pane's own opener (only they type into it).
     const operatorLanguage = async () => request.user?.id ? agentWritingLanguageOf(await Promise.resolve(store.getUserSettings(request.user.id)).catch(() => null)) : "en" as const;
+    // An agent made from one prompt (custom-agents): its approved spec becomes the pane's persona.
+    const customAgent = async () => (await app.customAgents?.forPane(pane.id).catch(() => null))?.spec ?? null;
     let sessionCwd = railTabCarriedCwd ?? (directOperatorParity && !railTabWorkspace
       ? resolveDirectOperatorParityCwd(requestedCwd, config.cliWorkspaceRoot)
       : requestedManagedWorkspace
@@ -762,7 +791,8 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
           runtimeId: runtime.id,
           paneMode: pane.mode,
           publicMemoryFiles,
-          language: await operatorLanguage()
+          language: await operatorLanguage(),
+          customAgent: await customAgent()
         });
       }
     }
@@ -774,7 +804,8 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
         runtimeId: reusableSession.runtimeId,
         paneMode: pane.mode,
         publicMemoryFiles,
-        language: await operatorLanguage()
+        language: await operatorLanguage(),
+        customAgent: await customAgent()
       });
     }
     if (
@@ -791,6 +822,9 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
         },
         request.requestIdForSpace
       );
+    } else if (switchingCodexProvider && !resolvedCodexSettings && pane.modelId) {
+      // Codex will report the Gateway default after launch; don't retain an Azure deployment as the pane's selection.
+      await store.updatePane(pane.id, { modelId: null }, request.requestIdForSpace);
     }
     // A rail-tab pane keeps its own folder: each new session gets a fresh workspace from it.
     if (!reusableSession && sessionCwd && pane.cwd !== sessionCwd && !railTabWorkspace && !railTabCarriedCwd) {

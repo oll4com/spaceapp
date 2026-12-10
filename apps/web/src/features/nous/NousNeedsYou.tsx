@@ -67,6 +67,17 @@ const namesPlan = (plan: PlanTie, ask: Ask) => ask.planIds.includes(plan.id) || 
 export const planUnblocks = (item: SpaceNotification, plans: NousOverview["plans"]) => plans.filter((plan) => namesPlan({ id: plan.id, what: plan.hold?.what }, noticeAsk(item)));
 const asksPlan = (plan: PlanTie, ask: Ask) => namesPlan(plan, ask) || Boolean(plan.paneId && ask.paneId === plan.paneId);
 
+/** Operator 7/12 («Πες μου τι αφορά αυτό;; και αν χρειάζεται τα προσωπικά μου στοιχεία ή της εταιρείας»): what a card is, and whose data it needs. */
+type ItemFacts = { about?: unknown; dataOwner?: unknown; company?: unknown };
+const DATA_OWNERS: Record<string, string> = { PERSONAL: "Personal (yours)", COMPANY: "Company", BOTH: "Personal and company", NONE: "None (a click or a code)" };
+export function needsYouFacts(item: SpaceNotification): { about: string | null; data: string | null; company: string | null } {
+  const items = (Array.isArray(item.payload.items) ? item.payload.items : [item.payload.ask]) as Array<ItemFacts | null | undefined>;
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
+  const owned = items.find((entry) => text(entry?.dataOwner) && DATA_OWNERS[text(entry?.dataOwner)!]);
+  return { about: items.map((entry) => text(entry?.about)).find(Boolean) ?? null,
+    data: owned ? DATA_OWNERS[text(owned.dataOwner)!]! : null, company: owned ? text(owned.company) : null };
+}
+
 type Row = { id: string; at: string; due: string | null; group: NeedsYouGroup; node: ReactNode };
 const GROUP_TITLES: Record<NeedsYouGroup, string> = { OFF_SPACE: "Off Space", QUESTIONS: "Questions", APPROVALS: "Approvals", PANE: "In a pane" };
 
@@ -109,8 +120,13 @@ export function NousNeedsYou({ requests, decisions = [], renderDecision, plans =
       const planIds = planOf(noticeAsk(item));
       const unblocks = plans.filter((plan) => planIds.includes(plan.id));
       const pane = item.paneId ? panes.get(item.paneId) : undefined;
+      const facts = needsYouFacts(item);
       return { id: item.id, at: needsYouAskedAt(item), due: soonestDue(unblocks)?.dueAt ?? null, group: needsYouGroup(item, pane?.mode),
-        node: <NeedsYouCard key={item.id} variant="row" item={item} pane={pane} unblocks={unblocks} open={openId === item.id} onOpenChange={(open) => setOpenId(open ? item.id : null)} onOpenPlan={onOpenPlan} panes={panes} /> };
+        node: <div key={item.id} style={{ display: "contents" }}>
+          <p className="ny-summary ny-about" data-facts-for={item.id}><strong>{t("What it is")}:</strong> {facts.about ?? t("not stated")}<br />
+            <strong>{t("Data needed")}:</strong> {facts.data ? `${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}` : t("not stated")}</p>
+          <NeedsYouCard variant="row" item={item} pane={pane} unblocks={unblocks} open={openId === item.id} onOpenChange={(open) => setOpenId(open ? item.id : null)} onOpenPlan={onOpenPlan} panes={panes} />
+        </div> };
     }),
     ...decisions.map((decision): Row => ({ id: decision.id, at: decision.createdAt, due: null, group: "QUESTIONS",
       node: <div key={decision.id} style={{ display: "contents" }}>{renderDecision?.(decision)}</div> }))

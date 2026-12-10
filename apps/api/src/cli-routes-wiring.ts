@@ -21,7 +21,6 @@ import type { CodexCliModeDefaultsService } from "./codex-cli-mode-defaults.js";
 import { findCodexWriterThreads } from "./codex-thread-writer.js";
 import type { SpaceApiConfig } from "./config.js";
 import { registerInstanceReleaseRoutes } from "./instance-release-routes.js";
-import { defaultReleasesOptions } from "./instance-releases.js";
 import { roomOpenCodeTasks } from "./opencode-room-inspection.js";
 import { registerPaneCliRoutes } from "./pane-cli-route-group.js";
 import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
@@ -29,7 +28,7 @@ import { assertCliPaneCompatible, assertNormalCliSession, getPaneById } from "./
 import { claudePaneManagedTurnDriver, claudePlanTarget } from "./plan-execution-claude-driver.js";
 import { registerPlanExecutionRoutes } from "./plan-execution-routes.js";
 import { recordAudit } from "./request-audit.js";
-import { registerServerOpsRoutes, type ServerOpsRunner } from "./server-ops-routes.js";
+import type { ServerOpsRunner } from "./server-ops-routes.js";
 import type { createRoomCoordination } from "./room-coordination.js";
 import type { createRoomShareAccess } from "./room-shares.js";
 
@@ -93,9 +92,6 @@ export function registerCliRoutes(app: FastifyInstance, deps: CliRoutesWiringDep
   roomCoordination.registerRoutes(app, defaultRouteRateLimitOptions);
   registerInstanceReleaseRoutes(app, { store, releases: options.releasesOptions, managedHere: config.instance === "stable", routeOptions: defaultRouteRateLimitOptions,
     sessionSecret: auth.sessionSecret, grantStateFile: process.env.VITEST === "true" ? null : join(dirname(config.cliAccountBalancerStateFile), "queue-operator-grants.json") });
-  // Hidden on public installs, like cli-update: no route, so the web hides the Operations block on 404.
-  if (!config.publicDistribution) registerServerOpsRoutes(app, { store, managedHere: config.instance === "stable", routeOptions: defaultRouteRateLimitOptions,
-    queueRoot: options.releasesOptions?.stableQueueRoot ?? defaultReleasesOptions.stableQueueRoot, runner: options.serverOpsRunner });
 
   registerAgentToolsLaunchRoutes(app, {
     config, store, cliRuntimeVisibility, cliTerminalManager, routeOptions: defaultRouteRateLimitOptions

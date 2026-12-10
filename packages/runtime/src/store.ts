@@ -2,6 +2,7 @@ import { t3CodePaneMetadataSchema, type FreelanceEgressRoute, type T3CodePaneMet
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import { type PlanExecutionEvent } from "./plan-execution-repository.js";
 import { managedPlanProjection } from "./plan-execution-projection.js";
+import { foldTerminalModes } from "./terminal-modes.js";
 import { InMemoryPlanExecutionRepository, type PlanExecutionRepository } from "./plan-execution-repository.js";
 import type { GoogleAccount, VerifiedGoogleIdentity } from "./google-accounts.js";
 import { setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
@@ -33,6 +34,7 @@ import {
   PLAN_MAP_KEYS,
   keepParkedClock,
   clampOpenPlanProgress,
+  planStepsPercentage,
   closeOpenPlanSteps,
   planIsParked,
   cliMaintenanceAuthHandoffSchema,
@@ -245,6 +247,8 @@ import type {
   TaskRun,
   TaskRunListResponse,
   TaskRunStatus,
+  TaskStepRun,
+  TaskWorkflow,
   ListUserLinksQuery,
   ListImportCandidatesQuery,
   ListMemoryChangeSetsQuery,
@@ -686,9 +690,21 @@ function scheduledSince(nextRunAt: string | null, previous: TaskSchedule | null 
 }
 
 /** paneId/roomId: the pane a RUNNING run was typed into, when not the task's own (a rerouted run). */
-export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string }
-/** A pane report as the task run log reads it (pane_reports). */
-export interface TaskRunReport { paneId: string; at: string; status: string; summary: string }
+/** typed: false for a workflow run (its steps are typed, plan clipboard:coWUp-NOwDb6 step 6); else a RUNNING run was typed. */
+export interface TaskScheduleClaim { nextRunAt: string | null; outcome: string; status: Extract<TaskRunStatus, "RUNNING" | "SKIPPED" | "FAILED" | "REMINDER">; at: string; paneId?: string; roomId?: string; typed?: boolean }
+/** A pane report as the task run log reads it (pane_reports); its summary and body are a workflow step's output. */
+export interface TaskRunReport { paneId: string; at: string; status: string; summary: string; body?: string | null }
+/** Plan clipboard:coWUp-NOwDb6 step 6: a workflow run still RUNNING (stepId: it runs that step only, with `input`) and its steps' runs. */
+export interface ActiveTaskWorkflowRun { id: string; ownerUserId: string; taskId: string; taskTitle: string; at: string; stepId: string | null; input: string | null; steps: TaskStepRun[] }
+export interface NewTaskStepRun { stepId: string; at: string; status: TaskRunStatus; detail: string; typed?: boolean; paneId?: string | null; roomId?: string | null; input?: string | null; output?: string | null }
+export interface TaskRunUpdate { status?: TaskRunStatus; typed?: boolean; at?: string; detail?: string; output?: string; decisionId?: string; paneId?: string; roomId?: string }
+/** An approval task's run whose prepared action waits for the operator (plan clipboard:ProxdWUf5jYV step 3); decisionId null: not asked yet. */
+export interface AwaitingApprovalTaskRun { id: string; ownerUserId: string; taskId: string; taskTitle: string; roomId: string | null; paneId: string | null; report: string | null; decisionId: string | null }
+export interface AwaitingTaskRunUpdate { decisionId?: string; status?: "RUNNING" | "SKIPPED"; detail?: string }
+/** A webhook call: UNAUTHORIZED (no open WEBHOOK task with this token), PENDING (its last call is not run yet), FIRED. */
+export type TaskWebhookFire = "UNAUTHORIZED" | "PENDING" | "FIRED" | "DUPLICATE";
+/** What a webhook call to an OPEN WEBHOOK task is checked against: its token's sha256 (BEARER) or its sealed secret (HMAC modes). */
+export interface TaskWebhookAuth { ownerUserId: string; signing: TaskItem["webhookSigning"]; tokenHash: string | null; secretSealed: string | null }
 
 export interface UserLinkListResult {
   items: UserLink[];
@@ -1043,8 +1059,32 @@ export interface SpaceStore {
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): MaybePromise<boolean>;
   /** Typed runs with no report for TASK_RUN_NO_REPORT_MS end NO_REPORT. */
   settleTaskRuns(nowIso: string): MaybePromise<number>;
-  /** Task runs are a class-B log: each owner's runs older than their history period (history.periodDays) go. */
+  /** Task runs and webhook delivery ids are a class-B log: each owner's rows older than their history period (history.periodDays) go. */
   pruneTaskRuns(nowIso: string): MaybePromise<number>;
+  /** Sets or clears (null) a task's workflow. */
+  setTaskWorkflow(ownerUserId: string, taskItemId: string, workflow: TaskWorkflow | null): MaybePromise<TaskItem>;
+  /** A workflow run started now ("Run now", or "Run step" with stepId and its input); its id. */
+  startTaskWorkflowRun(ownerUserId: string, taskItemId: string, run: { at: string; detail: string; stepId?: string; input?: string | null }): MaybePromise<string>;
+  /** Every workflow run still RUNNING, oldest first, with its steps' runs. */
+  activeTaskWorkflowRuns(): MaybePromise<ActiveTaskWorkflowRun[]>;
+  /** A step's run under a workflow run; its id. */
+  insertTaskStepRun(parentRunId: string, step: NewTaskStepRun): MaybePromise<string>;
+  /** Compare-and-set on the run's status, so a step or workflow run is moved once. */
+  updateTaskRun(runId: string, expectedStatus: TaskRunStatus, update: TaskRunUpdate): MaybePromise<boolean>;
+  /** The newest output of each of these steps of the task (any run), in the order given; a step with none is left out. */
+  lastTaskStepOutputs(ownerUserId: string, taskItemId: string, stepIds: string[]): MaybePromise<string[]>;
+  /** Every run in AWAITING_APPROVAL (a workflow's approval steps excluded: the workflow runner asks those), oldest first. */
+  awaitingApprovalTaskRuns(): MaybePromise<AwaitingApprovalTaskRun[]>;
+  /** Compare-and-set on a run still AWAITING_APPROVAL with this decision (null: none yet), so each run is asked and decided once. */
+  updateAwaitingTaskRun(runId: string, expectedDecisionId: string | null, update: AwaitingTaskRunUpdate): MaybePromise<boolean>;
+  /** Keeps only the sha256 of the task's new webhook token, and makes the task a BEARER WEBHOOK one (any sealed secret goes). */
+  setTaskWebhookTokenHash(ownerUserId: string, taskItemId: string, tokenHash: string): MaybePromise<TaskItem>;
+  /** Makes the task a WEBHOOK one signed with this sealed secret (any token goes). */
+  setTaskWebhookSecret(ownerUserId: string, taskItemId: string, signing: Exclude<TaskItem["webhookSigning"], "BEARER">, secretSealed: string): MaybePromise<TaskItem>;
+  /** null unless the task is an OPEN WEBHOOK one. */
+  taskWebhookAuth(taskItemId: string): MaybePromise<TaskWebhookAuth | null>;
+  /** A checked webhook call makes its task due now with the call's body as its payload; a delivery id the task already took is DUPLICATE. */
+  fireTaskWebhook(taskItemId: string, payload: string, nowIso: string, deliveryId: string | null): MaybePromise<TaskWebhookFire>;
   listUserLinks(ownerUserId: string, query?: ListUserLinksQuery): MaybePromise<UserLinkListResult>;
   createUserLink(input: CreateUserLinkInput): MaybePromise<UserLink>;
   updateUserLink(ownerUserId: string, linkId: string, input: UpdateUserLinkRequest): MaybePromise<UserLink>;
@@ -1303,6 +1343,8 @@ export interface SpaceStore {
   ): MaybePromise<number>;
   getPaneCliHostOutputCursor(sessionId: string, generationId: string): MaybePromise<number>;
   listPaneCliTranscriptChunks(sessionId: string, limit?: number): MaybePromise<PaneCliTranscriptChunk[]>;
+  /** The prefix (`foldTerminalModes`) that restores the DEC modes still open from the output before `beforeSequence`, trimmed rows included. */
+  getPaneCliTerminalModes(sessionId: string, beforeSequence: number): MaybePromise<string>;
   listManagedCodexThreadIds(): MaybePromise<string[]>;
   listActiveManagedCodexThreadIds(): MaybePromise<string[]>;
   createCodexCliTurnMarker(input: CreateCodexCliTurnMarkerInput): MaybePromise<CodexCliTurnMarkerRecord>;
@@ -2538,6 +2580,10 @@ interface InMemoryTaskItemRecord {
   contentHash: string;
   sequence: number;
   item: TaskItem;
+  webhookTokenHash?: string;
+  webhookSecretSealed?: string;
+  /** Delivery id -> received at (class B, pruned with the runs). */
+  webhookDeliveries?: Map<string, string>;
 }
 
 interface InMemoryUserLinkRecord {
@@ -2673,6 +2719,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private cliTaskRevisions = new Map<string, CliTaskRevisionRecord>();
   private hiddenPaneCliTaskIds = new Set<string>();
   private paneCliTranscriptChunks = new Map<string, PaneCliTranscriptChunk>();
+  private paneCliTrimmedTerminalModes = new Map<string, string>();
   private paneCliCodexThreadOwnerships = new Map<string, PaneCliCodexThreadOwnership>();
   private codexCliTurnMarkers = new Map<string, CodexCliTurnMarkerRecord>();
   private paneBrowserSessions = new Map<string, PaneBrowserSession>();
@@ -2716,7 +2763,7 @@ export class InMemorySpaceStore implements SpaceStore {
   private auditChainEntries = new Map<number, AuditChainEntry>();
   private clipboardSequence = 0;
   private taskItems = new Map<string, InMemoryTaskItemRecord>();
-  private taskRuns: Array<Omit<TaskRun, "roomName" | "paneName"> & { ownerUserId: string }> = [];
+  private taskRuns: Array<Omit<TaskRun, "roomName" | "paneName" | "steps"> & { ownerUserId: string }> = [];
   private taskSequence = 0;
   private userLinks = new Map<string, InMemoryUserLinkRecord>();
   private initializedUserLinkLibraries = new Set<string>();
@@ -3789,12 +3836,8 @@ export class InMemorySpaceStore implements SpaceStore {
         });
       }
     }
-    let calculatedPercentage = input.progressPercentage;
-    if (calculatedPercentage === undefined && steps.length > 0) {
-      const sum = steps.reduce((acc, step) => acc + (step.status === "COMPLETED" ? 100 : step.progress), 0);
-      // task:jtb3OpgyqU99: rounding (199 of 200 steps) or an open step at 100% must not derive 100%, which closes the plan.
-      calculatedPercentage = Math.min(steps.every((step) => step.status === "COMPLETED") ? 100 : 99, Math.round(sum / steps.length));
-    }
+    // Report audit 8/12: a plan with steps reports their percentage; only an explicit 100 (closing the plan) overrides them.
+    const calculatedPercentage = steps.length > 0 && input.progressPercentage !== 100 ? planStepsPercentage(steps) : input.progressPercentage;
     const finalPercentage = Math.max(0, Math.min(100, calculatedPercentage ?? record.item.progressPercentage ?? 0));
     let executionStatus = input.executionStatus ?? record.item.executionStatus ?? "PLANNED";
     if (finalPercentage === 100 || (steps.length > 0 && steps.every((s) => s.status === "COMPLETED"))) {
@@ -3805,7 +3848,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const isCompleted = executionStatus === "COMPLETED" || finalPercentage === 100;
     // A step reopened on a plan already closed stays open; only closing the plan (now, or explicitly) closes its steps.
     if (isCompleted && (!record.item.isCompleted || input.executionStatus === "COMPLETED" || input.progressPercentage === 100) && !planIsParked(map)) steps = closeOpenPlanSteps(steps);
-    const persistedPercentage = clampOpenPlanProgress(finalPercentage, steps);
+    const persistedPercentage = clampOpenPlanProgress(steps.length > 0 && finalPercentage < 100 ? planStepsPercentage(steps) : finalPercentage, steps);
     const activeAgent = input.activeAgent !== undefined ? input.activeAgent : record.item.activeAgent;
     if (input.text !== undefined) {
       const contentHash = createHash("sha256").update(input.text).digest("hex");
@@ -3884,10 +3927,15 @@ export class InMemorySpaceStore implements SpaceStore {
       createdAt: existing?.item.createdAt ?? timestamp,
       lastUsedAt: timestamp,
       schedule: schedule ? { ...schedule, nextRunAt, lastRunAt: pending?.lastRunAt ?? null, lastOutcome: pending?.lastOutcome ?? null,
-        scheduledSince: scheduledSince(nextRunAt, existing ? pending : undefined, timestamp) } : null
+        scheduledSince: scheduledSince(nextRunAt, existing ? pending : undefined, timestamp) } : null,
+      trigger: parsed.trigger ?? existing?.item.trigger ?? "SCHEDULE",
+      approval: parsed.approval ?? existing?.item.approval ?? "NONE",
+      triggerPayload: existing?.item.triggerPayload ?? null,
+      workflow: existing?.item.workflow ?? null
     });
     this.taskSequence += 1;
     this.taskItems.set(item.id, {
+      ...existing,
       ownerUserId: parsed.ownerUserId,
       contentHash,
       sequence: this.taskSequence,
@@ -3954,6 +4002,8 @@ export class InMemorySpaceStore implements SpaceStore {
       ...(parsed.title !== undefined ? { title: parsed.title } : {}),
       ...(parsed.objective !== undefined ? { objective: parsed.objective } : {}),
       ...(parsed.status !== undefined ? { status: parsed.status } : {}),
+      ...(parsed.trigger !== undefined ? { trigger: parsed.trigger } : {}),
+      ...(parsed.approval !== undefined ? { approval: parsed.approval } : {}),
       characterCount: parsed.objective !== undefined ? Array.from(parsed.objective).length : record.item.characterCount,
       lastUsedAt: nowIso(),
       schedule: schedule ? { ...schedule, nextRunAt, lastRunAt: pending?.lastRunAt ?? null, lastOutcome: pending?.lastOutcome ?? null,
@@ -3982,17 +4032,22 @@ export class InMemorySpaceStore implements SpaceStore {
     const record = this.taskItems.get(taskItemId);
     const schedule = record?.item.schedule;
     if (!record || !schedule || schedule.nextRunAt !== expectedNextRunAt) return false;
-    const typed = update.status === "RUNNING";
+    const typed = update.status === "RUNNING" && update.typed !== false;
     record.item = taskItemSchema.parse({ ...record.item, schedule: { ...schedule, nextRunAt: update.nextRunAt,
-      lastOutcome: update.outcome.slice(0, 500), lastRunAt: typed ? update.at : schedule.lastRunAt } });
-    const id = String((Number(this.taskRuns.at(-1)?.id ?? 0)) + 1);
-    this.taskRuns.push({ id, ownerUserId: record.ownerUserId, taskId: record.item.id, taskTitle: record.item.title, roomId: update.roomId ?? record.item.roomId,
-      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500), reportAt: null, report: null });
+      lastOutcome: update.outcome.slice(0, 500), lastRunAt: update.status === "RUNNING" ? update.at : schedule.lastRunAt } });
+    this.pushTaskRun({ ownerUserId: record.ownerUserId, taskId: record.item.id, taskTitle: record.item.title, roomId: update.roomId ?? record.item.roomId,
+      paneId: update.paneId ?? record.item.paneId, dueAt: expectedNextRunAt, at: update.at, status: update.status, typed, detail: update.outcome.slice(0, 500) });
     return true;
   }
 
+  private pushTaskRun(run: Pick<TaskRun, "taskId" | "taskTitle" | "roomId" | "paneId" | "dueAt" | "at" | "status" | "typed" | "detail"> & Partial<TaskStepRun> & { ownerUserId: string }): string {
+    const id = String((Number(this.taskRuns.at(-1)?.id ?? 0)) + 1);
+    this.taskRuns.push({ reportAt: null, report: null, decisionId: null, stepId: null, parentRunId: null, input: null, output: null, ...run, id });
+    return id;
+  }
+
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): TaskRunListResponse {
-    const mine = this.taskRuns.filter((run) => run.ownerUserId === ownerUserId && (!query.since || run.at >= query.since)).reverse();
+    const mine = this.taskRuns.filter((run) => run.ownerUserId === ownerUserId && !run.parentRunId && (!query.since || run.at >= query.since)).reverse();
     const ofTask = mine.filter((run) => !query.taskId || run.taskId === query.taskId);
     const page = ofTask.filter((run) => (!query.before || Number(run.id) < Number(query.before)) && (!query.status || run.status === query.status));
     const counts = Object.fromEntries(TASK_RUN_STATUSES.map((status) => [status, ofTask.filter((run) => run.status === status).length])) as TaskRunListResponse["counts"];
@@ -4001,12 +4056,13 @@ export class InMemorySpaceStore implements SpaceStore {
       const task = tasks.get(run.taskId) ?? tasks.set(run.taskId, { taskId: run.taskId, title: run.taskTitle, runs: 0 }).get(run.taskId)!;
       task.runs += 1;
     }
-    const runs = page.slice(0, query.limit).map((stored) => {
+    const named = (stored: (typeof this.taskRuns)[number]) => {
       const run = without(stored, "ownerUserId");
       const pane = run.paneId ? this.panes.get(run.paneId) : undefined;
       const room = this.rooms.get(pane?.roomId ?? run.roomId ?? "");
       return { ...run, roomId: room?.id ?? run.roomId, roomName: room?.name ?? null, paneName: pane ? pane.paneName ?? pane.title : null };
-    });
+    };
+    const runs = page.slice(0, query.limit).map((stored) => ({ ...named(stored), steps: this.taskRuns.filter((step) => step.parentRunId === stored.id).map(named) }));
     return { runs, hasMore: page.length > query.limit, counts, tasks: [...tasks.values()] };
   }
 
@@ -4014,19 +4070,113 @@ export class InMemorySpaceStore implements SpaceStore {
     const run = this.taskRuns.filter((entry) => entry.ownerUserId === ownerUserId && entry.typed && entry.paneId === report.paneId && entry.at <= report.at).at(-1);
     const decided = taskRunStatusOfReport(report.status);
     if (!run || !(decided ? ["RUNNING", "WAITING", "NO_REPORT"].includes(run.status) : run.status === "RUNNING")) return false;
-    Object.assign(run, { status: decided ?? run.status, reportAt: report.at, report: report.summary.slice(0, 500) });
+    const prepared = decided === "WAITING" && run.status === "RUNNING" && run.decisionId === null && this.taskItems.get(run.taskId)?.item.approval === "BEFORE_ACTION";
+    Object.assign(run, { status: prepared ? "AWAITING_APPROVAL" : decided ?? run.status, reportAt: report.at, report: report.summary.slice(0, 500),
+      output: [report.summary, report.body].filter(Boolean).join("\n\n") });
     return true;
+  }
+
+  setTaskWorkflow(ownerUserId: string, taskItemId: string, workflow: TaskWorkflow | null): TaskItem {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.ownerUserId !== ownerUserId) throw new SpaceNotFoundError(`Task item ${taskItemId} was not found.`);
+    record.item = taskItemSchema.parse({ ...record.item, workflow, lastUsedAt: nowIso() });
+    return record.item;
+  }
+
+  startTaskWorkflowRun(ownerUserId: string, taskItemId: string, run: { at: string; detail: string; stepId?: string; input?: string | null }): string {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.ownerUserId !== ownerUserId) throw new SpaceNotFoundError(`Task item ${taskItemId} was not found.`);
+    return this.pushTaskRun({ ownerUserId, taskId: taskItemId, taskTitle: record.item.title, roomId: record.item.roomId, paneId: null, dueAt: run.at, at: run.at,
+      status: "RUNNING", typed: false, detail: run.detail.slice(0, 500), stepId: run.stepId ?? null, input: run.input ?? null });
+  }
+
+  activeTaskWorkflowRuns(): ActiveTaskWorkflowRun[] {
+    return this.taskRuns.filter((run) => run.status === "RUNNING" && !run.typed && !run.parentRunId).map((run) => ({ id: run.id, ownerUserId: run.ownerUserId,
+      taskId: run.taskId, taskTitle: run.taskTitle, at: run.at, stepId: run.stepId, input: run.input,
+      steps: this.taskRuns.filter((step) => step.parentRunId === run.id).map((step) => ({ ...without(step, "ownerUserId"), roomName: null, paneName: null })) }));
+  }
+
+  insertTaskStepRun(parentRunId: string, step: NewTaskStepRun): string {
+    const parent = this.taskRuns.find((run) => run.id === parentRunId);
+    if (!parent) throw new SpaceNotFoundError(`Task run ${parentRunId} was not found.`);
+    return this.pushTaskRun({ ownerUserId: parent.ownerUserId, taskId: parent.taskId, taskTitle: parent.taskTitle, roomId: step.roomId ?? null, paneId: step.paneId ?? null,
+      dueAt: parent.dueAt, at: step.at, status: step.status, typed: step.typed ?? false, detail: step.detail.slice(0, 500), stepId: step.stepId, parentRunId,
+      input: step.input ?? null, output: step.output ?? null });
+  }
+
+  updateTaskRun(runId: string, expectedStatus: TaskRunStatus, update: TaskRunUpdate): boolean {
+    const run = this.taskRuns.find((entry) => entry.id === runId);
+    if (!run || run.status !== expectedStatus) return false;
+    Object.assign(run, Object.fromEntries(Object.entries({ ...update, detail: update.detail?.slice(0, 500) }).filter(([, value]) => value !== undefined)));
+    return true;
+  }
+
+  lastTaskStepOutputs(ownerUserId: string, taskItemId: string, stepIds: string[]): string[] {
+    return stepIds.flatMap((stepId) => this.taskRuns.filter((run) => run.ownerUserId === ownerUserId && run.taskId === taskItemId && run.stepId === stepId
+      && run.status === "SUCCEEDED" && run.output !== null).at(-1)?.output ?? []);
+  }
+
+  awaitingApprovalTaskRuns(): AwaitingApprovalTaskRun[] {
+    return this.taskRuns.filter((run) => run.status === "AWAITING_APPROVAL" && !run.stepId).map(({ id, ownerUserId, taskId, taskTitle, roomId, paneId, report, decisionId }) =>
+      ({ id, ownerUserId, taskId, taskTitle, roomId, paneId, report, decisionId }));
+  }
+
+  updateAwaitingTaskRun(runId: string, expectedDecisionId: string | null, update: AwaitingTaskRunUpdate): boolean {
+    const run = this.taskRuns.find((entry) => entry.id === runId);
+    if (!run || run.status !== "AWAITING_APPROVAL" || run.decisionId !== expectedDecisionId) return false;
+    Object.assign(run, { decisionId: update.decisionId ?? run.decisionId, status: update.status ?? run.status, detail: update.detail?.slice(0, 500) ?? run.detail });
+    return true;
+  }
+
+  setTaskWebhookTokenHash(ownerUserId: string, taskItemId: string, tokenHash: string): TaskItem {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.ownerUserId !== ownerUserId) throw new SpaceNotFoundError(`Task item ${taskItemId} was not found.`);
+    record.webhookTokenHash = tokenHash;
+    delete record.webhookSecretSealed;
+    record.item = taskItemSchema.parse({ ...record.item, trigger: "WEBHOOK", webhookSigning: "BEARER" });
+    return record.item;
+  }
+
+  setTaskWebhookSecret(ownerUserId: string, taskItemId: string, signing: Exclude<TaskItem["webhookSigning"], "BEARER">, secretSealed: string): TaskItem {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.ownerUserId !== ownerUserId) throw new SpaceNotFoundError(`Task item ${taskItemId} was not found.`);
+    delete record.webhookTokenHash;
+    record.webhookSecretSealed = secretSealed;
+    record.item = taskItemSchema.parse({ ...record.item, trigger: "WEBHOOK", webhookSigning: signing });
+    return record.item;
+  }
+
+  taskWebhookAuth(taskItemId: string): TaskWebhookAuth | null {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.item.trigger !== "WEBHOOK" || record.item.status !== "OPEN") return null;
+    return { ownerUserId: record.ownerUserId, signing: record.item.webhookSigning, tokenHash: record.webhookTokenHash ?? null, secretSealed: record.webhookSecretSealed ?? null };
+  }
+
+  fireTaskWebhook(taskItemId: string, payload: string, nowIso: string, deliveryId: string | null): TaskWebhookFire {
+    const record = this.taskItems.get(taskItemId);
+    if (!record || record.item.trigger !== "WEBHOOK" || record.item.status !== "OPEN") return "UNAUTHORIZED";
+    if (deliveryId && record.webhookDeliveries?.has(deliveryId)) return "DUPLICATE";
+    if (record.item.schedule?.nextRunAt) return "PENDING";
+    if (deliveryId) (record.webhookDeliveries ??= new Map()).set(deliveryId, nowIso);
+    const schedule = record.item.schedule;
+    record.item = taskItemSchema.parse({ ...record.item, triggerPayload: payload, lastUsedAt: nowIso, schedule: { recurrence: { kind: "ONCE", at: nowIso },
+      timeZone: schedule?.timeZone ?? "UTC", nextRunAt: nowIso, lastRunAt: schedule?.lastRunAt ?? null, lastOutcome: schedule?.lastOutcome ?? null, scheduledSince: nowIso } });
+    return "FIRED";
   }
 
   pruneTaskRuns(nowIso: string): number {
     const before = this.taskRuns.length;
     this.taskRuns = this.taskRuns.filter((run) => run.at >= historySince(this.getUserSettings(run.ownerUserId), Date.parse(nowIso)));
+    for (const record of this.taskItems.values()) {
+      const since = historySince(this.getUserSettings(record.ownerUserId), Date.parse(nowIso));
+      for (const [id, at] of record.webhookDeliveries ?? []) if (at < since) record.webhookDeliveries!.delete(id);
+    }
     return before - this.taskRuns.length;
   }
 
   settleTaskRuns(nowIso: string): number {
     const before = Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS;
-    const stale = this.taskRuns.filter((run) => run.status === "RUNNING" && Date.parse(run.reportAt ?? run.at) < before);
+    const stale = this.taskRuns.filter((run) => run.status === "RUNNING" && run.typed && Date.parse(run.reportAt ?? run.at) < before);
     for (const run of stale) run.status = "NO_REPORT";
     return stale.length;
   }
@@ -6946,9 +7096,10 @@ export class InMemorySpaceStore implements SpaceStore {
       .sort((left, right) => left.sequence - right.sequence || left.createdAt.localeCompare(right.createdAt));
     const overflow = chunks.length - PANE_CLI_TRANSCRIPT_CHUNK_CAP;
     if (overflow > 0) {
-      for (const stale of chunks.slice(0, overflow)) {
-        this.paneCliTranscriptChunks.delete(stale.chunkId);
-      }
+      const stale = chunks.slice(0, overflow);
+      for (const old of stale) this.paneCliTranscriptChunks.delete(old.chunkId);
+      this.paneCliTrimmedTerminalModes.set(chunk.sessionId, foldTerminalModes(this.paneCliTrimmedTerminalModes.get(chunk.sessionId) ?? "",
+        stale.filter((old) => old.stream === "stdout" || old.stream === "stderr").map((old) => old.content).join("")));
     }
     return chunk;
   }
@@ -7025,6 +7176,12 @@ export class InMemorySpaceStore implements SpaceStore {
       .filter((chunk) => chunk.sessionId === sessionId)
       .sort((left, right) => left.sequence - right.sequence || left.createdAt.localeCompare(right.createdAt));
     return cappedLimit === 0 ? [] : chunks.slice(-cappedLimit);
+  }
+
+  getPaneCliTerminalModes(sessionId: string, beforeSequence: number): string {
+    const older = this.listPaneCliTranscriptChunks(sessionId, Number.MAX_SAFE_INTEGER)
+      .filter((chunk) => chunk.sequence < beforeSequence && (chunk.stream === "stdout" || chunk.stream === "stderr"));
+    return foldTerminalModes(this.paneCliTrimmedTerminalModes.get(sessionId) ?? "", older.map((chunk) => chunk.content).join(""));
   }
 
   pruneExpiredCliTranscriptChunks(input: {

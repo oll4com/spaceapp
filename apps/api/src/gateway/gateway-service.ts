@@ -96,6 +96,8 @@ export interface GatewayAdminService {
   deleteApiKey(keyId: string): Promise<boolean>;
   listRequestLogs(query: GatewayRequestLogQuery): Promise<GatewayRequestLogList>;
   requestLog(id: string): Promise<GatewayRequestLog | null>;
+  /** One Nous turn's request logs (`x-space-turn-id`) between two times, for the Turn trace. */
+  turnRequestLogs(turnId: string, since: string, until: string): Promise<GatewayRequestLog[]>;
   requestLogFacets(range: { from?: string; to?: string }): Promise<GatewayRequestLogFacets>;
   /** Up to 10,000 matching request logs as CSV, newest first. */
   requestLogCsv(filter: GatewayRequestLogFilter): Promise<string>;
@@ -427,6 +429,7 @@ export function createGatewayAdminService(options: {
     },
 
     deleteApiKey: (keyId) => repository.deleteApiKey(keyId),
+    turnRequestLogs: (turnId, since, until) => repository.turnRequestLogs(turnId, since, until),
 
     async listRequestLogs(query) {
       const beforeId = query.cursor && /^\d{1,19}$/.test(query.cursor) ? Number(query.cursor) : null;

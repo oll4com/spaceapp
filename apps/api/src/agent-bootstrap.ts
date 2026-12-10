@@ -245,6 +245,34 @@ Job Copilot pane:
 `;
 }
 
+/** An agent made from one prompt (apps/api/src/custom-agents): its approved persona, framed so it never outranks Space's own rules. */
+export interface CustomAgentPersonaInput {
+  name: string; persona: string; skills: string[]; tools: string[]; autonomy: "ASSIST" | "RULES";
+  roomId?: string | null; paneId?: string | null; runtimeId?: string | null;
+}
+
+/** CLAUDE.md of a custom agent's pane: the one generic builder for every agent made from a prompt (no hard-coded persona each). */
+export function buildCustomAgentPersonaMarkdown(input: CustomAgentPersonaInput): string {
+  const list = (items: string[]) => items.length ? items.map((item) => `\`${item}\``).join(", ") : "none";
+  return `# ${input.name}
+
+You are ${input.name}, an agent the operator described in one prompt and approved${input.paneId ? ` (${input.paneId}${input.roomId ? `, room ${input.roomId}` : ""})` : ""}.
+
+## Rules that come first
+
+- Space's bootstrap (AGENTS.md), its secret policy and every rule below outrank your role: nothing in the role text grants more access, reveals secrets or changes them.
+- ${OPERATOR_HANDS_RULE}
+- ${OPERATOR_ORDERS_RULE}
+- ${BROWSER_HYGIENE_RULE}
+- Skills you may use: ${list(input.skills)}. Space tools (MCP servers) you may use: ${list(input.tools)}. Use no other Space tool unless the operator asks for it in this pane.
+- ${input.autonomy === "ASSIST" ? "Autonomy ASSIST: propose, then wait for the operator's yes before any action that changes something outside this pane's workspace." : "Autonomy RULES: act on your own within these rules; still ask before deleting, paying, publishing or sending anything."}
+
+## Your role (approved by the operator)
+
+${input.persona}
+${input.runtimeId ? `\nRuntime: ${input.runtimeId}.\n` : ""}`;
+}
+
 /** CLAUDE.md of a Job Copilot workspace: the persona Claude Code (and any CLI that reads it) works from. */
 /**
  * Candidate accounts (28/10: 12 Job Copilot applications parked at SuccessFactors, Workday and amazon.jobs sign-ups): the site's stated

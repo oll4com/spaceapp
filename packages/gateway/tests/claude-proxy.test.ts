@@ -5,7 +5,7 @@ import { generateGatewayApiKey } from "../src/api-keys.js";
 import { createCredentialCipher } from "../src/credential-cipher.js";
 import { compressBlock } from "../src/compression/engine.js";
 import { createCompressors, tokenCounter } from "../src/compression/compressors.js";
-import { registerClaudeProxyRoutes } from "../src/providers/claude/claude-proxy.js";
+import { registerClaudeProxyRoutes, type ClaudeProxyOptions } from "../src/providers/claude/claude-proxy.js";
 import { registerCodexModelRoutes } from "../src/providers/codex/models.js";
 import { buildClaudeUpstreamHeaders } from "../src/providers/claude/headers.js";
 import { ClaudeStreamInspector, claudeResponseUsage, readClaudeRateLimitHeaders } from "../src/providers/claude/stream.js";
@@ -37,7 +37,7 @@ function streamResponse(body: string, status = 200, headers: Record<string, stri
 
 async function setup(upstream: (token: string, body: Record<string, unknown>, url: string) => Response,
   compression?: { run: (text: string) => Promise<ReturnType<typeof compressBlock>>; record: (rows: never[]) => Promise<void> },
-  refresher: CredentialRefresher = { needsRefresh: () => false, refresh: vi.fn() }) {
+  refresher: CredentialRefresher = { needsRefresh: () => false, refresh: vi.fn() }, overflow?: ClaudeProxyOptions["overflow"]) {
   const repository = new InMemoryGatewayRepository();
   for (const [accountId, name, used] of [[accountA, "claude-a", 10], [accountB, "claude-b", 50]] as const) {
     const credentials: StoredCredentials = { accessToken: `token-${name}`, refreshToken: "rt", idToken: null, upstreamAccountId: name, accessExpiresAtMs: null };
@@ -68,7 +68,7 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
     routes: (app, helpers) => {
       const claude = registerClaudeProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl, now: () => nowMs,
         upstreamBaseUrl: "https://claude.test", settleKeyUsage: (keyId, usage) => repository.settleApiKeyUsage(keyId, usage), compression: compression as never,
-        priorityPanes });
+        priorityPanes, overflow });
       registerCodexModelRoutes(app, helpers, { pool, fetchImpl, anthropicModels: claude.models });
     } });
   const post = (payload: Record<string, unknown>, headers: Record<string, string> = {}, url = "/v1/messages?beta=true") => server.app.inject({
@@ -203,6 +203,39 @@ describe("Claude proxy", () => {
     // 13/11: a bare 429 had Claude Code retry for ~3 min; the block lasts until the reset, so it is told not to retry.
     expect(response.headers["x-should-retry"]).toBe("false");
     expect(response.headers["retry-after"]).toBe("2400");
+  });
+
+  it("hands Claude Code, and only Claude Code, to the Bedrock reserve once the subscriptions are spent, before or after an upstream 429 (operator YES 8/12)", async () => {
+    let take = true;
+    const overflow = vi.fn(async (_request: unknown, reply: { code(status: number): { send(body: unknown): unknown } }) => {
+      if (!take) return false;
+      reply.code(200).send({ type: "message", content: [{ type: "text", text: "from bedrock" }] });
+      return true;
+    }) as unknown as NonNullable<ClaudeProxyOptions["overflow"]>;
+    const limited = await setup(() => streamResponse(messageStream("never")), undefined, undefined, overflow);
+    for (const accountId of [accountA, accountB]) {
+      const resetAt = new Date(nowMs + 40 * 60_000).toISOString();
+      await limited.repository.saveUsageWindows(accountId, [{ window: "PRIMARY", usedPercent: 100, resetAt, windowMinutes: 300 }]);
+      await limited.repository.recordAccountState(accountId, { status: "RATE_LIMITED", statusReason: "rate limit", blockedUntil: resetAt });
+    }
+    const ask = { model: "claude-opus-5-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
+    const answered = await limited.post(ask);
+    expect([answered.statusCode, answered.json().content[0].text, limited.calls.length]).toEqual([200, "from bedrock", 0]);
+    // Another client follows the provider order instead (Bedrock after Codex): no overflow here.
+    expect((await limited.post(ask, { "user-agent": "opencode/2.2.6", "anthropic-beta": "" })).statusCode).toBe(429);
+    expect(overflow).toHaveBeenCalledTimes(1);
+    // Bedrock off, keyless or at its cap: the usual 429 with its reset.
+    take = false;
+    expect((await limited.post(ask)).statusCode).toBe(429);
+    await limited.server.app.close();
+    take = true;
+    const refused = await setup(() => new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Usage limit reached" } }), {
+      status: 429, headers: { "content-type": "application/json", "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(nowMs / 1000 + 3600) } }),
+      undefined, undefined, overflow);
+    try {
+      const response = await refused.post(ask);
+      expect([refused.calls.length, response.statusCode, response.json().content[0].text]).toEqual([2, 200, "from bedrock"]);
+    } finally { await refused.server.app.close(); }
   });
 
   it("leaves a reset within Claude Code's own retries to them", async () => {

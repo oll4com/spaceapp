@@ -1,7 +1,7 @@
 import { modelUnavailable } from "../model-unavailable.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema,
+  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
   type ClipboardItem, type NousDecision, type NousPaneBoard, type NousPaneBoardPane, type NousPaneBoardSettings, type NousPaneSummary, type NousPaneWaitsOn,
   type Pane, type Room, type SpaceNotification, type TaskItem
 } from "@space/contracts";
@@ -255,10 +255,15 @@ export function parseSummaryAnswer(text: string, asked: ReadonlySet<string>): Ma
   if (start < 0 || end <= start) return null;
   let raw: unknown;
   try { raw = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
-  const parsed = nousPaneSummaryModelAnswerSchema.safeParse(raw);
-  if (!parsed.success) return null;
-  const items = new Map<string, (typeof parsed.data)[number]>();
-  for (const item of parsed.data) if (asked.has(item.paneId) && !items.has(item.paneId)) items.set(item.paneId, item);
+  if (!Array.isArray(raw)) return null;
+  const items = new Map<string, ReturnType<typeof nousPaneSummaryModelItemSchema.parse>>();
+  // Each pane on its own (stable 7/12 19:24Z: a batch lost every line to one item's date-only until "2026-12-14"); a bad until is read as the day or dropped.
+  for (const entry of raw) {
+    const until = (entry as { until?: unknown } | null)?.until;
+    const item = nousPaneSummaryModelItemSchema.safeParse(entry).data ?? nousPaneSummaryModelItemSchema.safeParse({ ...(entry as object),
+      until: typeof until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(until) ? `${until}T00:00:00Z` : null }).data;
+    if (item && asked.has(item.paneId) && !items.has(item.paneId)) items.set(item.paneId, item);
+  }
   return items.size ? items : null;
 }
 

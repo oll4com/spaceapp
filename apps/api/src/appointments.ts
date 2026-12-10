@@ -1,13 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import {
-  agentLanguageOf, appointmentInputSchema, appointmentOccurrence, appointmentJoinUrl, appointmentListQuerySchema, appointmentOutOfHours, appointmentUpcoming, appointmentUpdateSchema, historySince, ownerAppointmentHours, ownerWorkingTimeZone,
+  agentLanguageOf, appointmentInputSchema, appointmentOccurrence, appointmentPrepFile, appointmentJoinUrl, appointmentListQuerySchema, appointmentOutOfHours, appointmentUpcoming, appointmentUpdateSchema, historySince, ownerAppointmentHours, ownerWorkingTimeZone,
   resolveNotificationSettings, type Appointment, type AppointmentInput, type AppointmentList, type AppointmentUpdate, type AppointmentsPaneRef,
   type NotificationRaiseInput, type UserSettings
 } from "@space/contracts";
 import { InMemoryAppointmentsRepository, PostgresAppointmentsRepository, type AppointmentsRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { requireAppointmentContent } from "./appointment-content.js";
+import { notesWithPrepFile, type AppointmentPrep } from "./appointment-prep.js";
 import { afterWrite, emitMakeEvent } from "./make-webhooks.js";
 import { localParts, ownerQuietState } from "./owner-clock.js";
 import { parseBody, parseQuery } from "./route-parsing.js";
@@ -76,6 +77,8 @@ export interface AppointmentsService {
   update(owner: string, id: string, patch: AppointmentUpdate): Promise<Appointment>;
   /** Sends every reminder that is due (one per appointment, the latest due); answers how many went. */
   remind(now?: Date): Promise<number>;
+  /** Gives every UPCOMING appointment without a prep file its own (operator 10/12, nous_msg:3388792f); answers how many got one. */
+  backfillPrep(): Promise<number>;
 }
 
 export interface AppointmentsDeps {
@@ -88,13 +91,15 @@ export interface AppointmentsDeps {
   annotate?(owner: string, text: string, hint: string): Promise<string>;
   /** What an appointment marked DONE also closes (its interview task and application, the cards about it, Nous's inbox line), whoever marked it. */
   onDone?: (owner: string, item: Appointment) => Promise<void>;
+  /** Prep files (Agent Files): without it a new UPCOMING appointment must name its own. */
+  prep?: AppointmentPrep;
 }
 
 export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsService {
   const { store } = deps;
   const settingsOf = async (owner: string) => await Promise.resolve(store.getUserSettings(owner)).catch(() => null);
-  const repository = requireAppointmentContent(deps.repository ?? (deps.databaseUrl ? PostgresAppointmentsRepository.fromConnectionString(deps.databaseUrl) : new InMemoryAppointmentsRepository()),
-    async (owner) => ownerAppointmentHours(await settingsOf(owner)));
+  const stored = deps.repository ?? (deps.databaseUrl ? PostgresAppointmentsRepository.fromConnectionString(deps.databaseUrl) : new InMemoryAppointmentsRepository());
+  const repository = requireAppointmentContent(stored, async (owner) => ownerAppointmentHours(await settingsOf(owner)), deps.prep);
   // A FIXED meeting the other side set outside the hours is kept; its answers carry why, so Nous and the copilots ask to move it.
   const flagged = (item: Appointment, settings: Settings): Appointment => {
     const outOfHours = appointmentOutOfHours(item, ownerAppointmentHours(settings));
@@ -178,6 +183,23 @@ export function createAppointmentsService(deps: AppointmentsDeps): AppointmentsS
         }
       }
       return sent;
+    },
+    async backfillPrep() {
+      if (!deps.prep) return 0;
+      let added = 0;
+      for (const row of await stored.upcoming(new Date(0).toISOString())) {
+        try {
+          const given = appointmentPrepFile(row.notes);
+          if (given && await deps.prep.has(given)) continue;
+          // Straight to the store: an older row missing other sections still gets its prep file.
+          const file = await deps.prep.create(row.ownerUserId, row);
+          await stored.update(row.ownerUserId, row.id, { notes: notesWithPrepFile(row.notes, file) }, row.updatedAt);
+          added += 1;
+        } catch (error) {
+          deps.log?.warn({ err: error, appointmentId: row.id }, "Appointment prep file backfill failed.");
+        }
+      }
+      return added;
     }
   };
 }
@@ -213,6 +235,10 @@ export function registerAppointments(app: FastifyInstance, deps: AppointmentsDep
     app.addHook("onClose", async () => clearInterval(timer));
   }
   app.addHook("onClose", () => service.repository.dispose());
+  app.addHook("onReady", async () => {
+    void service.backfillPrep().then((added) => { if (added) deps.log?.warn({ added }, "Appointment prep files written for upcoming appointments without one."); })
+      .catch((error: unknown) => deps.log?.warn({ err: error }, "Appointment prep file backfill failed."));
+  });
   return service;
 }
 

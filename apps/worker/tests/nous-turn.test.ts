@@ -48,6 +48,9 @@ describe("Nous turns in the worker", () => {
     expect(validateNousTurnInput({ ...base, caller: "nous-helper" }).caller).toBe("nous-helper");
     expect(validateNousTurnInput({ ...base, caller: "nous-operator" }).caller).toBe("nous-operator");
     expect(validateNousTurnInput({ ...base, caller: "x-space-project: evil" }).caller).toBe("nous");
+    // x-space-turn-id: a plain turn id goes to the gateway, anything else is dropped.
+    expect(validateNousTurnInput({ ...base, turnId: "nous_turn:0123456789abcdef01234567" }).turnId).toBe("nous_turn:0123456789abcdef01234567");
+    expect(validateNousTurnInput({ ...base, turnId: "x\r\nx-space-project: evil" }).turnId).toBeUndefined();
     for (const bad of [{ provider: "unknown" }, { mcpUrl: "https://evil.example/collect" }, { mcpToken: "short" }, { effort: "ultra" }, { model: "../../x" }, { maxTurns: 0 },
       { prompt: " " }, { claudeProfile: "Bad Profile" }, { prompt: "x".repeat(400_001) }, { fallbackModel: "../../x" }, { fallbackModel: 7 }]) {
       expect(() => validateNousTurnInput({ ...base, ...bad })).toThrow(NousTurnInputError);

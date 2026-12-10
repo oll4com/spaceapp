@@ -4,6 +4,7 @@ import { redactMemoryText, SpaceNotFoundError, type SpaceStore } from "@space/ru
 import type { NewPaneReport, PaneReport, PaneReportStatus, PaneReportsRepository } from "@space/db";
 import type { NotificationService } from "./notifications/service.js";
 import { withCheckedBlock } from "./nous/pane-notices.js";
+import { typedCodeItem } from "./nous/code-ask-card.js";
 import { waitsOnOperatorClaim } from "./nous/pane-watch.js";
 
 /**
@@ -151,7 +152,7 @@ export interface PaneReportsDeps {
   asksOperator?(text: string): boolean;
   /** A `done` from a pane whose authenticator swap no sign-in proved yet (otpSwapDoneHold): why it is refused, else null. */
   doneHold?(owner: string, paneId: string): Promise<string | null>;
-  /** A done report's numbers against their real source (Mail Copilot: the live Gmail INBOX): the WRONG_REPORT line with both, else null (nous_msg:66a235d1). */
+  /** A done report's numbers against their real source (Mail Copilot: the live Gmail INBOX): the mismatch with both numbers, which refuses the report, else null (nous_msg:66a235d1). */
   wrongReport?(owner: string, pane: Pane, text: string): Promise<string | null>;
   /** The pane's copilot questions that no longer wait, so its card update drops them (step 4 of plan clipboard:7L5KyWp3kQsP). */
   answeredQuestions?(owner: string, paneId: string): Promise<AnsweredQuestion[]>;
@@ -372,12 +373,14 @@ export function createPaneReports(deps: PaneReportsDeps) {
       }
       const held = input.status === "done" ? await deps.doneHold?.(owner, pane.id).catch(() => null) : null;
       if (held) throw Object.assign(new Error(held), { statusCode: 409 });
-      // A wrong count goes to Nous as WRONG_REPORT with both numbers instead of the pane's summary, which stays in the body.
+      // A wrong count is refused with both numbers, so the pane reports again with the real one (8/12: Dana's "38 left for you" stored as
+      // WRONG_REPORT still reached the operator over Gmail's 39; the pane had pasted an older run's line).
       const wrong = input.status === "done" ? await deps.wrongReport?.(owner, pane, `${input.summary}\n${input.report ?? ""}`).catch((error: unknown) => { deps.log?.warn(error, "The report-vs-source check failed."); return null; }) : null;
+      if (wrong) throw Object.assign(new Error(`${wrong}. Nothing reported: report done again with Gmail's numbers (your run's own "INBOX now (Gmail)" line).`), { statusCode: 409 });
       const report = await add(owner, { roomId: room.id, paneId: pane.id, at: new Date(at).toISOString(), source: "AGENT",
-        status: input.status.toUpperCase().replace("-", "_") as PaneReportStatus, summary: cleanText(wrong ? `${WRONG_REPORT} ${wrong}` : input.summary.replace(/\s+/g, " "), PANE_REPORT_SUMMARY_MAX),
+        status: input.status.toUpperCase().replace("-", "_") as PaneReportStatus, summary: cleanText(input.summary.replace(/\s+/g, " "), PANE_REPORT_SUMMARY_MAX),
         planId: input.plan ?? null, step: input.step ?? null, percent: input.percent ?? null, ticket: input.ticket ?? null,
-        next: text(input.next, Infinity), needs: text(input.needs, Infinity), body: wrong ? `${wrong}\n\nThe pane's report: ${input.summary}${input.report ? `\n\n${input.report}` : ""}` : text(input.report, Infinity) });
+        next: text(input.next, Infinity), needs: text(input.needs, Infinity), body: text(input.report, Infinity) });
       // Needs you: only the operator can act or answer here. One notification per pane; a new ask alerts again. Queue item 43 (operator
       // rule e2481906): it stays until the operator answers or acknowledges it, the pane closes, a needs-you says "none", or a done or
       // failed report names the ask; other work the pane reports meanwhile keeps it (28/10 an MIT Solve ask vanished on a `started`).
@@ -418,6 +421,8 @@ export function createPaneReports(deps: PaneReportsDeps) {
         const options = given.length ? given : hands ? [NEEDS_YOU_GO_NOW, ...(verifiedLive ? [] : [NEEDS_YOU_CHECK_AGAIN]), NEEDS_YOU_LATER_TODAY] : [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"];
         const recommended = given.length ? (input.recommended ? cleanText(input.recommended, 80) : null) : NEEDS_YOU_GO_NOW;
         const question = hands ? NEEDS_YOU_START_NOW : askQuestion(needs ?? summary);
+        // Goal 401b115b (7/12 findbusiness.gr card: the SMS code typed in its problem field stayed in the record): a code to type is a code card, typed into this pane.
+        const code = !given.length && !hands && typedCodeItem(`${summary}\n${needs ?? ""}`);
         // The same target asked again within 24 h of its alert is the open card refreshed, not a new ask: no second alert, counted once.
         const open = target ? await deps.openCard?.(owner, agentNeedsYouKey(pane.id)).catch(() => null) : null;
         const priorAlert = typeof open?.payload.alertAt === "string" ? open.payload.alertAt : open?.createdAt;
@@ -431,8 +436,8 @@ export function createPaneReports(deps: PaneReportsDeps) {
           link: { roomId: room.id, paneId: pane.id, ...(target ? { target } : {}) }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null,
           // The question the operator answers from the card; the answer becomes this pane's next prompt.
           // `checked` structured too, like Nous's cards (payload.checked), so a check on the card reads the list, not the body text.
-          payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ask: { question, ...(options.length ? { options } : {}),
-            ...(recommended && options.includes(recommended) ? { recommended } : {}), ...(input.deadline ? { deadline: input.deadline } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
+          payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ask: { question, ...(code ? { code: true } : options.length ? { options } : {}),
+            ...(!code && recommended && options.includes(recommended) ? { recommended } : {}), ...(input.deadline ? { deadline: input.deadline } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be raised."));
       } else if (cleared || ((report.status === "DONE" || report.status === "FAILED") && await namesOpenAsk(owner, pane.id, report) && await seenCard(owner, pane.id))) {
         await deps.notifications?.resolve(owner, agentNeedsYouKey(pane.id), cleared ? "the pane said it no longer needs the operator (needs-you --needs none)"

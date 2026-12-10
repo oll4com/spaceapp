@@ -43,8 +43,7 @@ describe("installation plugin routes", () => {
       post("/api/plugins/context7/connect", "USER", { credentials: {} }),
       post("/api/plugins/upgrade-all", "USER"),
       post("/api/plugins/superpowers/update", "USER"),
-      post("/api/plugins/superpowers/check-update", "USER"),
-      post("/api/plugins/agent/pane:proof", "USER", { enabledPluginIds: [], disabledPluginIds: [] })
+      post("/api/plugins/superpowers/check-update", "USER")
     ];
     for (const response of await Promise.all(attempts)) {
       expect(response.statusCode).toBe(403);

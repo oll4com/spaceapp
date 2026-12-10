@@ -253,4 +253,9 @@ describe("goal 7365014c: only a card that exists to send the operator to a page 
     expect(needsYouPageOnly(card("NOUS", "NEEDS_HANDS", { question: "The code?", code: true }))).toBe(true);
     expect(needsYouPageOnly(card("AGENT", "NEEDS_YOU", { question: "Press Begin and solve the puzzle", options: ["Go now"], recommended: "Go now" }))).toBe(true);
   });
+  it("operator 8/12: a card sent to an address (Leo's 74a2dd1f, url: target) stays open; a handoff on one still closes", () => {
+    const at = (made: never) => ({ ...(made as object), link: { target: "url:http://127.0.0.1:4940" } }) as never;
+    expect(needsYouPageOnly(at(card("AGENT", "NEEDS_YOU", { question: "Start now?", options: ["Go now", "Check again", "Later today"] })))).toBe(false);
+    expect(needsYouPageOnly(at(card("BROWSER_HANDOFF", "BROWSER_HANDOFF_REQUESTED", { question: "Sign in", options: ["Go now"] })))).toBe(true);
+  });
 });

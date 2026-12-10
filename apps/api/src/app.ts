@@ -54,7 +54,7 @@ import { restrictToHeadlessSurface } from "./headless-surface.js";
 import { internalErrorText, registerApiErrorHandler } from "./api-error-handler.js";
 import { localArtifactFilePath } from "./artifact-storage.js";
 export { sweepExpiredBrowserArtifacts, type BrowserArtifactRetentionSweepResult } from "./artifact-storage.js";
-import { createRetentionSweeps } from "./retention-sweeps.js";
+import { createPublicSites, createRetentionSweeps } from "./retention-sweeps.js";
 export { runDatabaseRetentionSweep, type DatabaseRetentionSweepResult } from "./retention-sweeps.js";
 import { createCliDashboardActivityReader, createDashboardAgentsReader, gatewayQuotaStop, readDashboardActivity } from "./agents-dashboard.js";
 import { createRoomAgentSnapshotProvider } from "./room-agent-snapshot.js";
@@ -1072,7 +1072,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     options.serviceRestartCooldownPath ?? join(config.browserEvidenceArtifactRoot, "service-restarts", "core-restart-cooldown.json");
   const { findCodexThreadRuntimeSettings, waitForCodexThreadSettings } =
     createCodexThreadSettings({ store, findCodexThreadResumeSettings: options.findCodexThreadResumeSettings });
-  const { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ store, cliTerminalManager,
+  const { loadNativeCliModels, readPaneNativeModelSettings, applyNativePaneModel, readPaneCliModelSettings } = createPaneCliModel({ store, cliTerminalManager, publicDistribution: config.publicDistribution, onUserCliHost: cliUserHosting.onUserCliHost,
     cliRuntimeRegistryCache, codexSessionSocketProbe, codexSocketControlFactory, findCodexThreadRuntimeSettings,
     findCodexThreadId: options.findCodexThreadId, findCodexModelControlThreads: options.findCodexModelControlThreads, nativeModelCatalogPath: join(config.browserEvidenceArtifactRoot, "cli-model-catalogs", "native.json") });
   const { resolveOpenCodeServerControl } = createOpenCodeServerControlResolver({ opencodeStateRoot: options.opencodeStateRoot });
@@ -1095,7 +1095,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   }
   const roomTaskEvaluator = options.roomTaskEvaluator ?? createRoomTaskEvaluator({ baseUrl: config.codexLbBaseUrl, apiKey: roomTaskEvaluatorKey, model: "gpt-5.6-sol" });
   const { resumePaneCliTask } = createPaneCliResume({ store, eventBus, config, cliTerminalManager, cliRuntimeVisibility, unifiedCliTaskRegistry, visibleCliRuntimeIds,
-    codexParity, codexHistoryAccessCoordinator, resolveCliSessionAccountProfile, findCodexThreadId: options.findCodexThreadId,
+    codexParity, codexHistoryAccessCoordinator, resolveCliSessionAccountProfile, onUserCliHost: cliUserHosting.onUserCliHost, findCodexThreadId: options.findCodexThreadId,
     // assertRoomAccess is declared further down; it is called only at request time.
     assertRoomAccess: (roomId, user) => assertRoomAccess(roomId, user) });
 
@@ -1534,8 +1534,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     }
   }
 
-  const { runArtifactRetentionSweep, runAppDiagnosticsRetentionSweep, executeDatabaseRetentionSweep } =
-    createRetentionSweeps(app, { config, store, appDiagnosticsService });
+  const publicSites = createPublicSites(config, nousRef), { runArtifactRetentionSweep, runAppDiagnosticsRetentionSweep, executeDatabaseRetentionSweep } =
+    createRetentionSweeps(app, { config, store, appDiagnosticsService, publicSites: publicSites.service });
 
   await app.register(cookie);
   await app.register(compress, {
@@ -1835,7 +1835,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
         "App diagnostics automation cannot mutate this resource."
       );
     }
-    if (request.user && requiresSameSiteBrowser(request, routePath) && isOtherSiteBrowserRequest(request, publicBrowserOrigins)) {
+    if (request.user && !request.sessionPrincipal?.startsWith("api-token:") && requiresSameSiteBrowser(request, routePath) && isOtherSiteBrowserRequest(request, publicBrowserOrigins)) {
       // The page that was refused, so a client on an origin the API does not accept can be found (2026-10-19 403 loop).
       request.log.warn({ origin: String(request.headers.origin ?? "").slice(0, 200) || null, secFetchSite: request.headers["sec-fetch-site"] ?? null, route: routePath }, "origin rejected");
       return sendApiError(reply, 403, "ORIGIN_REJECTED", "Requests from another site cannot use this Space session.");
@@ -1869,9 +1869,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     browserSessionManager, persistRevocation, userRoleCache, nousRef, connectorCrypto, eventBus, notificationService, sessionAccess, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, mailCopilotGoogle: options.mailCopilotGoogle, mailCopilotGmailFetch: options.mailCopilotGmailFetch, passwordResetMail: options.passwordResetMail, mailCampaigns: () => mailCampaignsService, vaultKeptKey: vaultKeptKeyReader(() => vault, connectorCrypto, "instance-link"), linkVault: () => vault, linkGateway: { service: resolveGatewayAdminService, keyByHash: (keyHash) => gatewayRepositoryFor().findApiKeyByHash(keyHash) } });
 
   app.addHook("onClose", async () => { await sharedGatewayRepository?.dispose(); });
-  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { store, config, options, auth, nousRef, cliTerminalManager, cliRuntimeVisibility,
+  const { gatewayAdminService, reopenClosedPane, taskBrief } = registerUserToolRoutes(app, { store, config, options, auth, nousRef, connectorCrypto, cliTerminalManager, cliRuntimeVisibility,
     codexParity, unifiedCliTaskRegistry, agentSessionHistoryService, visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry,
-    readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault), notificationService });
+    readDashboardAgents, gatewayRepositoryFor, roomPaneController, commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey: vaultKeyReader(store, () => vault), notificationService, taskMail: () => mailCopilotService });
 
   // The room routes: room access, the room list, shares, proof rooms with their controllers, room management and its account stores (room-routes-wiring.ts).
   const { assertRoomAccess, youtubePlaybackStore, youtubeAccountStore, browserAccountStore } = registerRoomRoutes(app, { config, store, options, eventBus,
@@ -1909,7 +1909,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
     vault: { get repository() { return vault.repository; } } });
   const relaunchBrowsers = paneBrowserRelaunch({ store, roomOwner, accounts: paneBrowserAccounts, log: (details, message) => app.log.warn(details, message) });
   // The browser routes: the Vault, the CLI browser bridge and CDP proxy, the census, pane browsers and their frames, agent actions, pane CLI sessions (browser-routes-wiring.ts).
-  const { vault } = registerBrowserRoutes(app, { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef,
+  const { vault } = registerBrowserRoutes(app, { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, publicSites,
     defaultRouteRateLimitOptions, connectorCrypto, effectivePaneProfileId, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService,
     appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails,
     readGeminiAccountProfileDetails, youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock,
@@ -1979,7 +1979,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
 
   // The conversation routes: the agent pane, voice, Live, the Research Council, Nous (set on nousRef), voice attachments, turns, events (conversation-routes-wiring.ts).
-  registerConversationRoutes(app, { config, store, eventBus, auth, options, nousRef, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController,
+  registerConversationRoutes(app, { config, store, eventBus, auth, options, nousRef, publicSites: publicSites.service, browserSessionManager, cliTerminalManager, cliRuntimeVisibility, roomPaneController,
     commandRoomCli, assertRoomAccess, readDashboardAgents, roomAgentService, roomAgentTools, roomCoordination, roomAgentMonitorRepository, controlRepository, controlInvoke,
     railCli, vault, paneBrowserAccounts, browserControlActivity, cliUpdateAllRunner, telegramPersistence, telegramSecrets, youtubePlaybackStore, connectorServiceRef, notificationService, claudeUsageProvider,
     canonicalMemory, apiProviderAccountsProvider, healthMonitor, systemServicesProvider, systemAnalyticsService, gatewayAdminService, jobApplyRepository, jobApplyService,

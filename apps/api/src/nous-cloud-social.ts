@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, RouteShorthandOptions } from "fastify";
@@ -6,6 +7,7 @@ import { z } from "zod";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT, socialInstanceSchema, socialNetworkSchema, type SocialNetwork } from "@space/contracts";
 import { hashGatewayApiKey, readPresentedApiKey } from "@space/gateway";
 import { activeNousCloudKey, type NousCloudGateway } from "./nous-cloud-routes.js";
+import { isPublicAddress, publicTarget } from "./public-url-fetch.js";
 
 /**
  * Nous Cloud Connections, stable's side (docs/agents/nous-cloud-social-connections.md): a box has no fixed origin and no client
@@ -55,10 +57,15 @@ const tokenRequest = z.discriminatedUnion("grant_type", [
 type Pending = { keyHash: string; network: OAuthNetwork; challenge: string; instance: string | null; client: Client; code?: string; denied?: boolean; expiresAt: number };
 
 export function registerNousCloudSocialRoutes(app: FastifyInstance, options: { routeOptions: Pick<RouteShorthandOptions, "config">; gateway?: NousCloudGateway;
-  /** The sign-in web client: YouTube uses it when the clients file names none. */ google?: Client | null; fetchImpl?: typeof fetch; clientsFile?: string; clientsDir?: string }) {
+  /** The sign-in web client: YouTube uses it when the clients file names none. */ google?: Client | null; fetchImpl?: typeof fetch; clientsFile?: string; clientsDir?: string;
+  /** Tests only: DNS for Mastodon instance names. */ resolver?: (hostname: string) => Promise<Array<{ address: string; family: number }>> }) {
   const gateway = options.gateway;
   if (!gateway) return;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const resolver = options.resolver ?? ((hostname: string) => lookup(hostname, { all: true }));
+  // CodeQL 1376: a box user names the instance, so a public-looking name that resolves to a private address must not be called.
+  // shortcut: the address is checked, not pinned, so a DNS rebind between check and fetch stays open; pin it with an undici dispatcher if Mastodon use grows past a few boxes.
+  const publicInstance = (instance: string) => publicTarget(new URL(`https://${instance}/`), resolver, isPublicAddress).then(() => true, () => false);
   // shortcut: pending sign-ins and Mastodon app registrations live in memory; an API restart means the user taps Connect again.
   const pending = new Map<string, Pending>();
   const mastodonApps = new Map<string, Client>();
@@ -80,6 +87,7 @@ export function registerNousCloudSocialRoutes(app: FastifyInstance, options: { r
   /** The network's token endpoint with the client's credentials in the place it wants them. */
   async function tokenCall(network: OAuthNetwork, client: Client, instance: string | null, params: Record<string, string>) {
     const spec = NETWORKS[network];
+    if (instance && !await publicInstance(instance)) return { status: 400, text: JSON.stringify({ error: "invalid_request", error_description: "Give a public instance host name." }) };
     const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json", "user-agent": USER_AGENT };
     const body = new URLSearchParams(params);
     if (spec.basicAuth) headers.authorization = `Basic ${Buffer.from(`${client.clientId}:${client.clientSecret}`).toString("base64")}`;
@@ -121,6 +129,7 @@ export function registerNousCloudSocialRoutes(app: FastifyInstance, options: { r
     if (!asked.success) return reply.code(400).send({ error: "invalid_request", error_description: asked.error.issues[0]?.message ?? "invalid request" });
     const { network, codeChallenge } = asked.data;
     const instance = asked.data.instance ?? null;
+    if (instance && !await publicInstance(instance)) return reply.code(400).send({ error: "invalid_request", error_description: "Give a public instance host name." });
     const client = network === "MASTODON" ? await mastodonApp(instance!) : (await clients())[network];
     if (!client) return reply.code(503).send({ error: "not_configured", error_description: network === "MASTODON"
       ? `${instance} did not accept Nous Cloud as an app; check the instance name.` : `${network} has no developer app on this SpaceApp yet.` });

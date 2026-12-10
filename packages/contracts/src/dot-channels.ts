@@ -8,7 +8,7 @@ import { z } from "zod";
  * linked owner can drive it. In shared conversations a Dot's answers go to
  * the owner directly unless the owner allows replies in that thread.
  */
-export const channelProviderSchema = z.enum(["SLACK", "TEAMS"]);
+export const channelProviderSchema = z.enum(["SLACK", "TEAMS", "WHATSAPP", "DISCORD", "TELEGRAM"]);
 export type ChannelProvider = z.infer<typeof channelProviderSchema>;
 export const channelConversationKindSchema = z.enum(["DIRECT", "GROUP"]);
 export type ChannelConversationKind = z.infer<typeof channelConversationKindSchema>;
@@ -16,7 +16,7 @@ export type ChannelConversationKind = z.infer<typeof channelConversationKindSche
 /** A message from Slack or Teams after its signature was verified. */
 export interface ChannelInboundMessage {
   provider: ChannelProvider;
-  /** Slack team id or Teams tenant id. */
+  /** Slack team id, Teams tenant id or the WhatsApp business phone number id. */
   tenantId: string;
   /** Provider event or activity id, used to ignore retries. */
   eventId: string;
@@ -31,6 +31,8 @@ export interface ChannelInboundMessage {
   text: string;
   /** Teams only: where replies are sent. */
   serviceUrl: string | null;
+  /** Set by a user's own bot in "Only me" mode: only this Space user links and drives Dots through it. */
+  onlyOwner?: string | null;
 }
 
 /** One-time link codes: eight characters from an unambiguous alphabet, shown as XXXX-XXXX. */
@@ -79,4 +81,11 @@ export interface ChannelIdentitySummary { identityId: string; provider: ChannelP
 export interface ChannelThreadSummary {
   threadId: string; provider: ChannelProvider; conversationKind: ChannelConversationKind; dotId: string; replyInThread: boolean; updatedAt: string;
 }
-export interface ChannelsStatus { providers: ChannelProviderStatus[]; identities: ChannelIdentitySummary[]; threads: ChannelThreadSummary[] }
+/** The owner's own bot of a provider (plan coWUp step 9: no shared bots); its token never leaves the server. */
+export type ChannelSenderMode = "OWNER" | "LINKED";
+export interface ChannelBotSummary {
+  provider: "DISCORD" | "TELEGRAM"; username: string | null; senderMode: ChannelSenderMode; connectedAt: string; lastError: string | null;
+}
+export interface ChannelsStatus {
+  providers: ChannelProviderStatus[]; identities: ChannelIdentitySummary[]; threads: ChannelThreadSummary[]; bots?: ChannelBotSummary[];
+}

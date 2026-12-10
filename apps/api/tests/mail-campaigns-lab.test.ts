@@ -102,6 +102,14 @@ describe("the lab on a campaign", () => {
     await service.runLab(owner, campaign.id);
     expect((await service.submit(owner, campaign.id)).status).toBe("IN_REVIEW");
   });
+  it("lists a check written in the same millisecond as an earlier one first (random ids made this flaky, public #468 CI 7/12)", async () => {
+    const repository = new InMemoryMailCampaignsRepository(() => "2026-12-07T15:00:00.000Z");
+    for (let run = 0; run < 20; run += 1) {
+      for (const status of ["FAIL", "PASS"] as const) await repository.addCheck({ ownerUserId: "u", campaignId: "c", senderId: null, kind: "DNS", status, score: run, details: {}, fingerprint: "f" });
+      const [latest] = await repository.listChecks("u", { campaignId: "c" });
+      expect([latest!.status, latest!.score]).toEqual(["PASS", run]);
+    }
+  });
   it("accepts a SpamAssassin score only for the MIME it handed out, and reads seed placement", async () => {
     const { service, owner, campaign } = await setup(passingDns, ["INBOX", "CATEGORY_PROMOTIONS"]);
     const { sha256, mime } = await service.labMime(owner, campaign.id);

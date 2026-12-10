@@ -16,6 +16,7 @@ import { issueControlToken } from "./space-control-token.js";
 import { projectRoomTerminalRuns, projectRoomTerminalScreen, restoreRoomTerminalGeometry, type TerminalRun } from "./room-terminal-screen.js";
 import { CLAUDE_EFFORT_LEVELS, claudeCopilotLaunch, claudePaneModelFamily } from "./cli-native-model-picker.js";
 import { readRoomHostScreenSnapshot } from "./room-host-screen.js";
+import { terminalModePreamble, trackTerminalModes, type TerminalModeState } from "./terminal-mode-tracker.js";
 import { randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { execFile } from "./safe-child-process.js";
@@ -411,6 +412,8 @@ interface ManagedCliSession {
   socketClients: Map<WebSocket, CliTerminalSocketContext>;
   legacyControllerSocket: WebSocket | null;
   socketReplayBuffers: Map<WebSocket, string[]>;
+  // shortcut: in memory only, so after an API restart a trimmed replay misses modes again until the CLI re-sets them; upgrade by persisting it with the session.
+  terminalModes?: TerminalModeState;
   closed: boolean;
   // The reason the API stopped this session for; the host's later exit event must not overwrite it (a slept pane read as dead).
   stopReason?: string;
@@ -904,6 +907,7 @@ export async function resolveCodexThreadRuntimeSettings(input: {
 }
 
 type CliSpawnSession = Pick<PaneCliSession, "codexThreadId" | "modelId"> & {
+  accountProfileId?: PaneCliSession["accountProfileId"];
   purpose?: PaneCliSession["purpose"];
   reasoningEffort?: PaneCliSession["reasoningEffort"];
   launchMode?: PaneCliSession["launchMode"];
@@ -1307,13 +1311,14 @@ export function buildCliSpawnArgs(
     return [...runtimeDescriptor.nativeResumeArgs];
   }
   if (runtime.id === "cli:codex" || runtime.commandName === "codex") {
+    const profile = session?.accountProfileId === "space-gateway-azure" ? ["--profile", "azure"] : [];
     // A public install pins Codex in its image, so Codex's own "Update available" menu only blocks a pane's start
     // (Codex 0.145.0, 1.1.6 lab); updates come with SpaceApp releases there.
     const pinned = options.publicDistribution ? ["--config", "check_for_update_on_startup=false"] : [];
     const threadId = session?.codexForkThreadId ?? session?.codexThreadId;
     if (threadId) {
       const isFork = Boolean(session?.codexForkThreadId);
-      const args = [isFork ? "fork" : "resume"];
+      const args = [...profile, isFork ? "fork" : "resume"];
       const modelId = isFork
         ? session?.codexResumeModelId ?? session?.modelId
         : session?.codexResumeModelId;
@@ -1346,6 +1351,7 @@ export function buildCliSpawnArgs(
       );
     }
     return [
+      ...profile,
       "--model",
       session.modelId,
       "--config",
@@ -4465,6 +4471,13 @@ export class CliTerminalManager {
     const replayPrerequisite = needsInitialFlush ? initialFlush : managed.persistQueue;
     const transcriptReplay = this.enqueuePersistence(managed, async () => {
       const transcript = transcriptSeed ?? await this.options.store.listPaneCliTranscriptChunks(managed.sessionId);
+      // A CLI sets mouse/alt-screen modes once at start; a tail without that output restores them first (nous_msg:8cc047a3abc64287982d92d5).
+      // The persisted state at the tail's start survives an API restart; the live tracker is the fallback.
+      const firstSequence = transcript[0]?.sequence ?? 0;
+      const openModes = firstSequence > 0
+        ? (await this.options.store.getPaneCliTerminalModes(managed.sessionId, firstSequence)) || terminalModePreamble(managed.terminalModes)
+        : "";
+      if (openModes) this.sendSerialized(socket, this.serialize({ type: "output", stream: "stdout", data: openModes }));
       let framesSinceYield = 0;
       let replayPendingTail = "";
       for (const chunk of transcript) {
@@ -4688,6 +4701,7 @@ export class CliTerminalManager {
     data: string
   ): void {
     if (!data) return;
+    managed.terminalModes = trackTerminalModes(managed.terminalModes, data);
     managed.controlOutput = `${managed.controlOutput}${data}`.slice(-16_000);
     managed.controlOutputRevision += 1;
     // 14/11 10:24 UTC: an attach replayed ~40k chunks of a Gemini pane, each re-scanning all 16 kB, and held the API loop 2.55 s.

@@ -94,6 +94,17 @@ describe("Engineer Copilot service", () => {
     expect((await service.setStatus(OWNER, project.id, "READY", { role: "OPERATOR", paneId: null }, "approved")).status).toBe("READY");
   });
 
+  it("releases a protected project when the warm allowance is on", async () => {
+    const { service, lead } = fixture();
+    const { project } = await service.submit(OWNER, brief("Warm fix", ["apps/web/src/features/pane-card/PaneCard.tsx"]));
+    expect(project.status).toBe("NEEDS_DECISION");
+    // Lead without warmAllowance still fails.
+    await expect(service.setStatus(OWNER, project.id, "READY", { role: "LEAD", paneId: lead.id }, "go")).rejects.toThrow(/operator approves/);
+    // Lead with warmAllowance succeeds.
+    const released = await service.setStatus(OWNER, project.id, "READY", { role: "LEAD", paneId: null, warmAllowance: true }, "Warm approved");
+    expect(released.status).toBe("READY");
+  });
+
   it("runs a worker's own project: start, heartbeat, tickets, a held area, questions and done", async () => {
     const { service, worker, lead } = fixture();
     const { project } = await service.submit(OWNER, brief("Queue verify", ["scripts/space-queue*"]));
@@ -121,6 +132,32 @@ describe("Engineer Copilot service", () => {
     await expect(service.heartbeat(OWNER, pane, null)).rejects.toThrow(/no longer holds/);
     await expect(service.next(OWNER, lead)).rejects.toThrow(/worker pane/);
     expect((await service.remember(OWNER, { kind: "LESSON", key: null, text: "Queue verify needs hz", area: "scripts/**", tags: [], pinned: false }, "AGENT", project.id)).projectId).toBe(project.id);
+  });
+
+  it("resumes a NEEDS_DECISION project once its question is answered, and lets its worker report DONE from there", async () => {
+    const { service, repository, worker, lead, tick } = fixture();
+    const { project } = await service.submit(OWNER, brief("Azure tools", ["apps/api/src/azure/**"]));
+    await service.lease(OWNER, OPUS);
+    const pane = worker(project.id);
+    await service.next(OWNER, pane);
+    const { question } = await service.ask(OWNER, pane, "Promote or hotfix?");
+    expect((await service.report(OWNER, pane, { message: "needs the operator", status: "NEEDS_DECISION" })).project.status).toBe("NEEDS_DECISION");
+    await expect(service.report(OWNER, pane, { message: "done", status: "DONE" })).rejects.toThrow(/waits for an answer/);
+    await expect(service.heartbeat(OWNER, pane, null)).rejects.toThrow(/no longer holds/);
+    await service.answer(OWNER, question.id, "Promote dev", { role: "LEAD", paneId: lead.id });
+    expect(await service.project(OWNER, project.id)).toMatchObject({ status: "RUNNING", paneId: pane.id });
+    expect((await service.heartbeat(OWNER, pane, "resumed")).project.leaseUntil).toBeTruthy();
+    // An answer recorded while the project stayed NEEDS_DECISION (before this fix): the worker's DONE goes through.
+    tick(1);
+    const second = await service.ask(OWNER, pane, "Close it?");
+    await service.report(OWNER, pane, { message: "asking", status: "NEEDS_DECISION" });
+    await repository.createEvent({ ownerUserId: OWNER, projectId: project.id, paneId: lead.id, type: "ANSWER", message: "yes", payload: { questionId: second.question.id } });
+    expect((await service.report(OWNER, pane, { message: "verified on stable", status: "DONE" })).project.status).toBe("DONE");
+    // A protected-code hold has no worker pane: an answer leaves it for the operator.
+    const held = (await service.submit(OWNER, brief("Warm", ["apps/web/src/App.tsx"]))).project;
+    const ask = await repository.createEvent({ ownerUserId: OWNER, projectId: held.id, paneId: null, type: "QUESTION", message: "May I?", payload: {} });
+    await service.answer(OWNER, ask.id, "no", { role: "LEAD", paneId: lead.id });
+    expect((await service.project(OWNER, held.id)).status).toBe("NEEDS_DECISION");
   });
 });
 

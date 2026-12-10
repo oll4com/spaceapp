@@ -71,6 +71,11 @@ const telegramUpdateSchema = z.object({
   message: z.object({
     text: z.string().max(4096).optional(),
     chat: telegramChatSchema,
+    /** The sender (Dot channels, plan coWUp step 9: in groups the chat is not the person). */
+    from: z.object({ id: z.union([z.number().int(), z.string().regex(/^\d+$/)]), is_bot: z.boolean().optional(),
+      first_name: z.string().max(256).optional(), username: z.string().max(64).optional() }).optional(),
+    /** A forum topic in a supergroup. */
+    message_thread_id: z.number().int().optional(),
     /** The message this one replies to (Nous two-way, 2026-10-24: a reply to a decision card answers that decision). */
     reply_to_message: z.object({ text: z.string().max(4096).optional() }).optional()
   }).optional(),
@@ -116,6 +121,10 @@ export interface TelegramUpdate {
     text?: string;
     /** The text of the message this one replies to, when it is a reply. */
     replyToText?: string;
+    /** The sender; absent for channel posts. */
+    from?: { id: string; isBot: boolean; firstName?: string; username?: string };
+    /** A forum topic in a supergroup. */
+    messageThreadId?: string;
     chat: {
       id: string;
       type: "private" | "group" | "supergroup" | "channel";
@@ -232,6 +241,10 @@ export class TelegramBotApiClient implements TelegramBotClient {
         ? {
             ...(update.message.text === undefined ? {} : { text: update.message.text }),
             ...(update.message.reply_to_message?.text === undefined ? {} : { replyToText: update.message.reply_to_message.text }),
+            ...(update.message.from ? { from: { id: String(update.message.from.id), isBot: update.message.from.is_bot === true,
+              ...(update.message.from.first_name === undefined ? {} : { firstName: update.message.from.first_name }),
+              ...(update.message.from.username === undefined ? {} : { username: update.message.from.username }) } } : {}),
+            ...(update.message.message_thread_id === undefined ? {} : { messageThreadId: String(update.message.message_thread_id) }),
             chat: {
               id: String(update.message.chat.id),
               type: update.message.chat.type,
@@ -245,12 +258,13 @@ export class TelegramBotApiClient implements TelegramBotClient {
     }));
   }
 
-  async sendMessage(chatId: string, text: string, options: { replyMarkup?: TelegramInlineKeyboard } = {}): Promise<{ messageId: string }> {
+  async sendMessage(chatId: string, text: string, options: { replyMarkup?: TelegramInlineKeyboard; messageThreadId?: string } = {}): Promise<{ messageId: string }> {
     if (!/^-?\d{1,24}$/.test(chatId)) throw new TelegramApiError("TELEGRAM_CHAT_INVALID", 400, null, true);
     if (!text || Array.from(text).length > 4096) {
       throw new TelegramApiError("TELEGRAM_MESSAGE_INVALID", 400, null, true);
     }
-    const result = await this.request("sendMessage", telegramMessageSchema, { chat_id: chatId, text, ...(options.replyMarkup ? { reply_markup: JSON.stringify(options.replyMarkup) } : {}) });
+    const result = await this.request("sendMessage", telegramMessageSchema, { chat_id: chatId, text, ...(options.replyMarkup ? { reply_markup: JSON.stringify(options.replyMarkup) } : {}),
+      ...(options.messageThreadId && /^\d{1,24}$/.test(options.messageThreadId) ? { message_thread_id: options.messageThreadId } : {}) });
     return { messageId: String(result.message_id) };
   }
 

@@ -18,6 +18,8 @@ export interface RoomPaneObservation {
   checkedAt: string; tasks: NativeTaskExecution[];
   models?: Array<{ id: string; supportedReasoningEfforts: string[]; defaultReasoningEffort?: string }>;
   modes?: string[]; commands?: string[]; text?: string;
+  /** The screen, when `text` is the native transcript instead (OpenCode): composer and draft checks read this. */
+  screenText?: string;
   /** Asked with `styled`: the colour runs of `text`'s lines, or why they were left out. */
   runs?: TerminalRun[][]; runsOmitted?: "TOO_LARGE";
   /** Identifies the question on screen; pass it back as expectedPromptFingerprint when answering. */

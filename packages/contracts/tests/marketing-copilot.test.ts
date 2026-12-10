@@ -9,7 +9,7 @@ describe("Marketing Copilot contracts", () => {
     const metadata = defaultMarketingCopilotPaneMetadata();
     expect(metadata.settings).toMatchObject({ autonomy: "ASSIST", paused: false, releaseCampaigns: true, notifications: { needsYou: true, published: true, telegram: false } });
     expect(Object.keys(metadata.settings.channels)).toEqual([...MARKETING_CHANNELS]);
-    expect(MARKETING_CHANNELS.filter((channel) => metadata.settings.channels[channel].autonomyCap === "ASSIST")).toEqual(["REDDIT", "HACKER_NEWS", "PRODUCT_HUNT"]);
+    expect(MARKETING_CHANNELS.filter((channel) => metadata.settings.channels[channel].autonomyCap === "ASSIST")).toEqual(["REDDIT", "HACKER_NEWS", "PRODUCT_HUNT", "DISCORD"]);
     expect(resolveMarketingCopilotPaneMetadata(null)).toEqual(metadata);
     // Defaults are fresh objects: changing one pane's settings never changes another's.
     metadata.settings.channels.X.posts = 9;
@@ -34,6 +34,9 @@ describe("Marketing Copilot contracts", () => {
     expect(effectiveMarketingAutonomy(settings, "GITHUB")).toBe("RULES");
     expect(effectiveMarketingAutonomy(settings, "HACKER_NEWS")).toBe("ASSIST");
     expect(effectiveMarketingAutonomy({ ...settings, autonomy: "ASSIST" }, "X")).toBe("ASSIST");
+    // Discord stays reviewed even when a stored cap says FULL.
+    const discordFull = { ...settings, channels: { ...settings.channels, DISCORD: { enabled: true, autonomyCap: "FULL" as const, posts: 2, perDays: 7 } } };
+    expect(effectiveMarketingAutonomy(discordFull, "DISCORD")).toBe("ASSIST");
   });
 
   it("creates MARKETING_COPILOT panes with a CLI runtime and an account, like the other copilots", () => {

@@ -45,6 +45,7 @@ const BASE_PROVIDERS: Array<{ id: string; name: string }> = [
   { id: "space-gateway-zai", name: "Space Gateway ZAI" },
   { id: "space-gateway-inception", name: "Space Gateway Inception" },
   { id: "space-gateway-freeai", name: "Space Gateway Free.ai" },
+  { id: "space-gateway-azure", name: "Space Gateway Azure" },
 ];
 
 const MODE_FALLBACK: Record<ArenaMode, { title: string; tests: string; timing: string }> = {

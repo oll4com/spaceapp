@@ -308,7 +308,7 @@ describe("Codex proxy", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const blocked = await post({ model: "gpt-5.6-sol", stream: true, input: "three" });
     expect(blocked.statusCode).toBe(429);
-    expect(blocked.json()).toMatchObject({ error: { code: "rate_limit_exceeded", message: "API key total_tokens daily limit exceeded" } });
+    expect(blocked.json()).toMatchObject({ error: { code: "rate_limit_exceeded", message: expect.stringMatching(/^API key total_tokens daily limit exceeded \(key ".+": \d+ used of its 150 cap; .+\)\. Try again in \d+s$/) } });
     expect(calls).toHaveLength(2);
   });
 

@@ -5,6 +5,7 @@ import {
   openCodeDefaultReasoningEffort,
   type OpenCodeServerControl
 } from "@space/opencode-control";
+import { cliRuntimeDescriptors } from "./cli-runtime-descriptors.js";
 
 export interface ChatProviderCurrentModel {
   providerId: string;
@@ -66,6 +67,7 @@ export function cliChatRuntimeName(runtimeId: string): string {
 export function cliChatProviderRuntimeId(providerId: string): string | null {
   if (providerId === codexChatProviderId) return "cli:codex";
   if (providerId === opencodeChatProviderId) return "cli:opencode";
+  if (providerId.startsWith(acpChatProviderIdPrefix)) return providerId.slice(acpChatProviderIdPrefix.length);
   return providerId.startsWith("cli:") ? providerId : null;
 }
 
@@ -124,6 +126,19 @@ export function cliRuntimeChatProviderAdapter(options: {
       }
     }
   };
+}
+
+export const acpChatProviderIdPrefix = "acp:";
+
+/** One Chat provider per runtime whose descriptor declares acpArgs (the allowlist); the agent's own config picks the model. */
+export function acpChatProviderAdapters(resolveState: CliChatRuntimeStateResolver): ChatProviderAdapter[] {
+  return cliRuntimeDescriptors.flatMap((descriptor) => descriptor.acpArgs
+    ? [cliRuntimeChatProviderAdapter({
+        runtimeId: `${acpChatProviderIdPrefix}${descriptor.id}`,
+        providerName: `${descriptor.providerName} (ACP)`,
+        resolveState: () => resolveState(descriptor.id)
+      })]
+    : []);
 }
 
 export function geminiModelsChatProviderAdapter(options: {

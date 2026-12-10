@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SpaceApp</title>
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 340px; margin: 10px; color: #1b1f24; }
+    label { display: block; margin: 6px 0 2px; font-weight: 600; }
+    input, select, textarea, button { width: 100%; box-sizing: border-box; font: inherit; }
+    textarea { min-height: 70px; resize: vertical; }
+    button { margin-top: 8px; padding: 6px; }
+    #status { min-height: 1.2em; margin-top: 6px; }
+    #needs li { margin-bottom: 6px; }
+    details { margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <section id="send" hidden>
+    <label for="target">Send to</label>
+    <select id="target"><option value="nous">Nous</option></select>
+    <label for="pane" id="paneLabel" hidden>Pane</label>
+    <select id="pane" hidden></select>
+    <label for="message">Message</label>
+    <textarea id="message"></textarea>
+    <button id="sendButton" type="button">Send</button>
+    <h2 style="font-size:13px;margin:12px 0 4px">Needs you</h2>
+    <ul id="needs" style="padding-left:16px;margin:0"></ul>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+  <details id="settings">
+    <summary>Settings</summary>
+    <label for="base">SpaceApp address</label>
+    <input id="base" type="url" placeholder="https://space.example.com" autocomplete="off">
+    <label for="token">API token</label>
+    <input id="token" type="password" placeholder="spaceapp_pat_..." autocomplete="off">
+    <button id="saveButton" type="button">Save</button>
+  </details>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import {
-  inboxActInputSchema, inboxBadge, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
+  inboxActInputSchema, inboxBadge, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxRecentAnswers, NEEDS_YOU_ANSWERED_SHOW_MS, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
   type InboxThread, type InboxThreadView, type NotificationAnswerResult, type NotificationStatus, type NousDecision, type NousDecisionAnswerInput, type SpaceNotification
 } from "@space/contracts";
 import type { InboxRepository } from "@space/db";
@@ -86,10 +86,13 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const openRequest = !thread.closedAt && state.openRequest;
     // Plan clipboard:JD8EbQgQdRls: the Thread's tab and the kind of its news, said once here for every client.
     const tabbed = { ...thread, openRequest, news: state.news };
+    // A request's plan done: its newest progress line's text is the answer (only a done report has one), read on the card first.
+    const answer = events.findLast((event) => event.type === "PROGRESS")?.body;
     const tabs = thread.closedAt ? {} : { tab: inboxTabOf(tabbed), ...(state.news ? { news: state.news } : {}), ...(inboxRequestNews(tabbed) && inboxTabOf(tabbed) === "REQUESTS" ? { requestNews: true } : {}),
       // The Done card's text (summary and its Checked line), so no client reads the Thread's events for it.
-      ...(state.news === "REPORT" ? { report: events.findLast((event) => event.type === "REPORT")!.body } : {}) };
-    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, priority: inboxDeadlinePriority(thread.priority, asks), now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs }) };
+      ...(state.news === "REPORT" ? { report: events.findLast((event) => event.type === "REPORT")!.body } : answer ? { report: answer } : {}) };
+    const answered = inboxRecentAnswers(events, new Set(state.openAsks.flatMap((event) => event.ref ? [event.ref] : [])), Date.now());
+    return { events, state, view: (asks: InboxEvent[]): InboxThreadView => ({ ...thread, priority: inboxDeadlinePriority(thread.priority, asks), now: inboxPlainLine(thread.now), openAsks: asks, ...(held ? { held } : {}), ...(openRequest ? { openRequest } : {}), ...tabs, ...(answered.length ? { answered } : {}) }) };
   }
   async function load(owner: string, thread: InboxThread) {
     return viewFrom(thread, await repository.events(owner, thread.id));
@@ -142,7 +145,10 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
     const [at, id] = cursor?.split("|") ?? [];
     const closed = await repository.closedThreads(owner, { limit, ...(at && id ? { after: { at, id } } : {}), ...(since ? { since } : {}), ...(tab === "UPDATES" ? { holding: "UPDATE" as const } : {}) });
     const last = closed.at(-1);
-    return { ...badge, summary, cursor: closed.length === limit && last ? `${last.lastEventAt}|${last.id}` : null,
+    // Technical: one page of 200 Threads closed inside the Answered window (more than 200 answers in 15 minutes is no person's pace).
+    const answered = cursor ? [] : (await views(owner, await repository.closedThreads(owner, { limit: 200, since: new Date(Date.now() - NEEDS_YOU_ANSWERED_SHOW_MS).toISOString() })))
+      .filter((thread) => thread.answered).map((thread) => ({ ...thread, openAsks: [] }));
+    return { ...badge, summary, cursor: closed.length === limit && last ? `${last.lastEventAt}|${last.id}` : null, ...(answered.length ? { answered } : {}),
       // The open Threads come with the first page; the next pages carry closed ones only.
       threads: [...(cursor ? [] : [...operator, ...unseen, ...working, ...held]), ...closed.map((thread) => ({ ...thread, now: inboxPlainLine(thread.now), openAsks: [] }))] };
   });

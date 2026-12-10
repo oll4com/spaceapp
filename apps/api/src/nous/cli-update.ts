@@ -17,6 +17,9 @@ export type CliUpdateArgs = z.infer<typeof cliUpdateArgsSchema>;
 /** A new major is a reviewed Space change, never the operator's yes. */
 export const CLI_MAJOR_NOTE = "A held major moves only with a reviewed Space change (available.major in scripts/cli-maintenance-adapters.mjs) through the dev queue and a promote: brief a pane for it; never ask the operator.";
 
+/** A blocked version or a failed functional smoke keeps the working version; it is fixed by a reviewed change or the next release, never the operator. */
+export const CLI_BLOCK_NOTE = "VERSION_BLOCKED: a version in deploy/cli-version-blocklist.json (or var/cli-versions/blocklist.local.json) never stays current; SMOKE_FAILED: the staged version failed a real prompt round and current was kept. Both retry at the next update: never ask the operator.";
+
 type Ended = { result: CliUpdateAllResult; error: null } | { result: null; error: string };
 
 function endedText(scope: string, ended: Ended): string {
@@ -27,7 +30,8 @@ function endedText(scope: string, ended: Ended): string {
   return [`CLI update of ${scope}: ${result.overallStatus} (${result.runtimes.length} checked)${failed.length ? `: ${failed.join("; ")}` : ""}.`,
     ...result.runtimes.map((runtime) => `- ${runtime.displayName}: ${runtime.installedVersion ?? "none"}${runtime.availableVersion && runtime.availableVersion !== runtime.installedVersion
       ? ` → ${runtime.availableVersion}` : ""} ${runtime.status} ${runtime.code}: ${runtime.summary}`),
-    ...(result.runtimes.some((runtime) => runtime.code === "MAJOR_VERSION_HELD") ? [CLI_MAJOR_NOTE] : [])].join("\n");
+    ...(result.runtimes.some((runtime) => runtime.code === "MAJOR_VERSION_HELD") ? [CLI_MAJOR_NOTE] : []),
+    ...(result.runtimes.some((runtime) => runtime.code === "VERSION_BLOCKED" || runtime.code === "SMOKE_FAILED") ? [CLI_BLOCK_NOTE] : [])].join("\n");
 }
 
 export type NousCliUpdate = ReturnType<typeof createNousCliUpdate>;

@@ -6,7 +6,6 @@ import { createApiProviderAccountProvider } from "./api-provider-balance-service
 import { anthropicMonthSpendUsd, claudeGatewayApiKeyUsage, createClaudeUsageAccountProvider } from "./claude-usage-services.js";
 import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
-import { emailsOutOfRotation } from "./gateway/account-rotation.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
 import { createHostStatsProvider, type HostStatsProvider } from "./host-stats.js";
 
@@ -60,7 +59,7 @@ export function createUsageProviders(deps: UsageProvidersDeps) {
           return new Map();
         }
       },
-      hiddenEmails: async () => emailsOutOfRotation(await gatewayRepositoryFor().listAccounts(), "ANTIGRAVITY", Date.now())
+      gatewayAccounts: () => gatewayRepositoryFor().listAccounts()
     });
   const claudeUsageProvider = options.claudeUsageProvider ?? createClaudeUsageAccountProvider({
     listProfiles: async () => store.listCliAccountProfiles("cli:claude"),

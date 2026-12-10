@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hostChanges, mergedMigrationCollisions } from "./preflight-merge-checks.mjs";
+import { hostChanges, mergedCompositionOverruns, mergedMigrationCollisions } from "./preflight-merge-checks.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -164,21 +164,7 @@ if (preflight && !liveCheckout) {
   if (host.browser.length) {
     warnings.push({ message: "The queue restarts the Browser Host itself after this deploy, which closes the open pane browsers.", details: host.browser });
   }
-  // 28/11-4/12: composition-root-size failed 9 one-ticket dev batches whose worktree passed it, because dev had grown the same root
-  // since the branch's base. The queue measures the merge, so this does too: dev's lines plus this branch's own change, against dev's budget.
-  const show = (ref, path) => { try { return execFileSync("git", ["-C", repoRoot, "show", `${ref}:${path}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }); } catch { return null; } };
-  const base = (() => { try { return git(["merge-base", "HEAD", target]); } catch { return null; } })();
-  const budgetText = base ? show(target, "docs/quality/composition-root-budget.json") : null;
-  const over = [];
-  for (const [path, maxLines] of Object.entries(budgetText ? JSON.parse(budgetText) : {})) {
-    const [onTarget, atBase] = [show(target, path), show(base, path)];
-    const local = resolve(repoRoot, path);
-    if (onTarget === null || atBase === null || !existsSync(local)) continue;
-    const lines = (text) => text.split("\n").length; // counted as the guard counts
-    const delta = lines(readFileSync(local, "utf8")) - lines(atBase);
-    const merged = lines(onTarget) + delta;
-    if (delta > 0 && merged > maxLines) over.push(`${path}: ${target} has ${lines(onTarget)} lines and this branch adds ${delta}, so the merge has ${merged}; its budget is ${maxLines}.`);
-  }
+  const over = mergedCompositionOverruns(repoRoot, target);
   if (over.length) fail(`A composition root goes over its budget once merged with ${target}; move the new code into a domain module (Nous: its own file under apps/api/src/nous/).`, over);
   const migrationCollisions = await mergedMigrationCollisions(repoRoot, target);
   if (migrationCollisions.length) fail(`A new migration collides with ${target} (migration-identity-gate would fail in the queue).`, migrationCollisions);

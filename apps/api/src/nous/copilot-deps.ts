@@ -21,7 +21,7 @@ async function engineerItems(engineer: EngineerService, owner: string): Promise<
     ...events.filter((event) => event.type === "QUESTION" && !answered.has(event.id) && event.projectId && live.has(event.projectId)).map((event) => ({
       copilot: "ENGINEER" as const, kind: "QUESTION", id: event.id, paneId: event.paneId, title: oneLine(event.message), detail: `project ${event.projectId}`, createdAt: event.createdAt })),
     ...waiting.map((project) => ({ copilot: "ENGINEER" as const, kind: project.status, id: project.id, paneId: project.paneId, title: oneLine(project.title),
-      detail: oneLine(project.status === "NEEDS_DECISION" ? `${project.blockedReason ?? ""} Only the operator releases it (Engineer pane, or space_ask_operator).` : project.blockedReason ?? ""), createdAt: project.updatedAt }))
+      detail: oneLine(project.status === "NEEDS_DECISION" ? `${project.blockedReason ?? ""} ${project.paneId ? "Its worker pane waits: space_copilot_answer with this id reaches it (the operator's own decisions still go through space_ask_operator)." : "The operator releases it, or Nous via space_copilot_answer when the warm allowance is on."}` : project.blockedReason ?? ""), createdAt: project.updatedAt }))
   ];
 }
 /** What the copilots wait on, and Nous's answers to their questions (never their reviews: those reach third parties). */
@@ -225,6 +225,10 @@ export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invok
         return `The Monitoring Copilot has the brief ${created.brief.id}; ${created.kickoffSent ? "its agent got the kickoff" : "its agent takes it when it is at an empty prompt (start it with space_copilot_control start_agent, then run_start)"}.`;
       }
       throw new Error("Only Marketing, Freelance Copilot, App Studio, Security Copilot, Monitoring Copilot, Design and Video panes take briefs; Mail and Job Copilots take answers to their questions.");
-    }
+    },
+    ...(engineer ? { async releaseProject(owner: string, projectId: string, reason: string) {
+      const project = await engineer.setStatus(owner, projectId, "READY", { role: "LEAD", paneId: null, warmAllowance: true }, reason);
+      return `Released ${project.id} to READY (Nous, warm approved): ${oneLine(project.title, 120)}`;
+    } } : {})
   };
 }

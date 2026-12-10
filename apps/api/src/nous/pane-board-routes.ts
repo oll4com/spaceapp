@@ -3,7 +3,8 @@ import { z } from "zod";
 import {
   isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, nousAnswerIntent, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
   type NotificationAnswerResult, type NotificationStatus, type NousCopilot, type NousDecisionAction, type NousMessage, type NousPaneBoardAnswerResult, type Pane, type Room,
-  type NousClientContext, type SpaceNotification
+  type NousClientContext, type SpaceNotification,
+  MAIL_FLAG_YES_NO, mailFlagFixNote
 } from "@space/contracts";
 import type { NewNousLedgerRow } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -280,9 +281,9 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         display = await attempt(() => deps.decideCopilot(owner, { type: "COPILOT", copilot, item, itemId, paneId: record.paneId,
           decision: input.option === "Approve" ? "approve" : no, ...(input.text ? { note: input.text } : {}) }));
       }
-    } else if (target.kind === "MAIL_FIX" && input.text && !input.option) {
+    } else if (target.kind === "MAIL_FIX" && ((input.text && !input.option) || MAIL_FLAG_YES_NO.some((option) => option === input.option))) {
       if (!deps.requestMailFix || !found || !target.account || !target.threadId) throw new SpaceConflictError("Mail Copilot cannot take this mail here: open its pane.");
-      const fix = { account: target.account, threadId: target.threadId, note: input.text };
+      const fix = { account: target.account, threadId: target.threadId, note: input.option ? mailFlagFixNote(ask.question, input.option, input.text) : input.text! };
       await attempt(() => deps.requestMailFix!(owner, found.pane, fix));
       display = "Sent to Mail Copilot: it works on this mail with your note.";
     } else if (by === "HANDLED" && deps.inbox) {

@@ -188,6 +188,11 @@ describe("Nous pane board pieces", () => {
     expect(parseSummaryAnswer("[{\"paneId\":\"pane:a\",\"line\":\"x\",\"waitsOn\":\"SOMEONE\",\"needsOperator\":false}]", asked)).toBeNull();
     expect(parseSummaryAnswer("no json", asked)).toBeNull();
     expect(parseSummaryAnswer("[{\"paneId\":\"pane:z\",\"line\":\"x\",\"waitsOn\":\"NONE\",\"needsOperator\":false}]", asked)).toBeNull();
+    // Stable 7/12 19:24Z: a date-only until and one bad item no longer cost the other panes their lines.
+    const mixed = parseSummaryAnswer(JSON.stringify([{ paneId: "pane:a", line: "x", waitsOn: "DATE", needsOperator: false, until: "2026-12-14" },
+      { paneId: "pane:b", line: "y", waitsOn: "SOMEONE", needsOperator: false }]), asked);
+    expect(mixed?.get("pane:a")?.until).toBe("2026-12-14T00:00:00Z");
+    expect(mixed?.has("pane:b")).toBe(false);
   });
 
   it("derives what a pane waits on from its cards, decisions and Nous's verdict", () => {

@@ -333,7 +333,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
   /** Active space_job_next pollers per pane: a Start with none waiting must send the kickoff prompt again. */
   const nextJobWaiters = new Map<string, number>();
   function summarizeCounters(counters: Record<string, number>): string {
-    return `${counters.submitted ?? 0} submitted, ${counters.verified ?? 0} verified, ${counters.failed ?? 0} failed, ${counters.needsUser ?? 0} need you`;
+    return `${counters.submitted ?? 0} submitted, ${counters.verified ?? 0} verified, ${counters.failed ?? 0} failed, ${counters.needsUser ?? 0} need you${counters.skipped ? `, ${counters.skipped} skipped` : ""}`;
   }
 
   async function rememberAnswerFromField(owner: string, application: JobApplicationRecord, field: JobApplicationFieldInput): Promise<void> {
@@ -1476,6 +1476,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       else if (input.outcome === "submitted") counters.submitted += 1;
       else if (input.outcome === "failed") counters.failed += 1;
       else if (input.outcome === "needs_user") counters.needsUser += 1;
+      else if (input.outcome === "skipped") counters.skipped = (counters.skipped ?? 0) + 1;
       const updated = await repository.updateRun(owner, run.id, { counters, currentApplicationId: run.currentApplicationId === application.id ? null : run.currentApplicationId, lastActivityAt: now() });
       await record(owner, { paneId, runId: run.id, applicationId: application.id, type: "NOTE", message: `Reported ${input.outcome.replace("_", " ")}: ${input.summary}`, payload: { outcome: input.outcome } });
       const remaining = (await repository.listQueue(owner, paneId)).length;

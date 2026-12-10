@@ -1,5 +1,7 @@
 import {
   antigravityAccountGroup,
+  antigravityModelRequiresPaidPlan,
+  isGatewayFreePlan,
   claudeSubscriptionAccounts,
   quotaLeftAtReset,
   quotaResetCreditsText,
@@ -16,6 +18,7 @@ import {
   type CodexUsageAccountList,
 } from "@space/contracts";
 import type { SharedQuotaCache } from "../desktop-widgets/shared-quota-cache.js";
+import { antigravityMenuAccounts } from "./antigravity-menu-quota.js";
 import { availabilityLabel, bestAvailability, classifyQuota, formatUntil, quotaCapacity, type AvailabilityState } from "../toolbar-metrics/account-availability.js";
 import {
   antigravityAccountEntries,
@@ -30,6 +33,7 @@ export type CliAccountRuntimeId = "cli:gemini" | "cli:claude" | "cli:copilot" | 
 // Space Gateway, which picks one for each thread.
 export type CliAccountMenuRuntimeId = CliAccountRuntimeId | "cli:codex";
 export const CODEX_GATEWAY_PROFILE_ID = "space-gateway";
+export const CODEX_AZURE_PROFILE_ID = "space-gateway-azure";
 // Antigravity's Space Gateway profile (the same id Claude and Copilot use).
 const GATEWAY_PROFILE_ID = CODEX_GATEWAY_PROFILE_ID;
 
@@ -46,7 +50,7 @@ export function antigravityGroupLabel(id: string, displayName?: string | null): 
 // The quota groups Google reports for the accounts, in its order: a group no account reports any more is not offered.
 // A list without per-account groups (an older server, the demo) offers the Gemini and Claude · GPT groups it has data for.
 export function antigravityQuotaGroups(agy: AntigravityUsageAccountList | null | undefined): Array<{ id: string; label: string }> {
-  const accounts = [...(agy?.data ?? []), ...(agy?.outOfRotation ?? [])];
+  const accounts = [...(agy?.data ?? []), ...(agy?.outOfRotation ?? []), ...(agy?.gatewayAccounts ?? [])];
   const groups = new Map<string, string>();
   for (const account of accounts) {
     const listed = account.groups ?? (["gemini", "claude"] as const)
@@ -79,6 +83,7 @@ export function antigravityModelGroup(
   const named = groups.find((group) => group.id !== "gemini" && group.id !== "claude" && words(group.label).length > 0
     && words(group.label).every((word) => words(modelId).includes(word)));
   if (named) return named.id;
+  if (/argon|^gemini-(?:3(?:\.1)?-)?pro/i.test(modelId)) return "gemini-argon-wtu";
   if (/gemini/i.test(modelId)) return "gemini";
   if (/claude|sonnet|opus|haiku|gpt/i.test(modelId)) return "claude";
   return null;
@@ -328,7 +333,7 @@ function antigravityEntry(account: AntigravityUsageAccount, clock: number, model
     return { entry: { availability: classifyQuota(group, clock), capacity: quotaCapacity([group]) },
       scope: `For ${antigravityGroupLabel(modelGroup, group.displayName)} models · ` };
   }
-  // 8/11: When the pane's model group has no data, show "Signed in" (unknown) rather than the other group's exhaustion.
+  // When the pane's group has no reading, the other group's quota says nothing about its availability.
   if (modelGroup) {
     return { entry: { availability: { state: "unknown", backAt: null }, capacity: -1, hint: "No quota data reported for this model group." }, scope: "" };
   }
@@ -356,17 +361,25 @@ function antigravityAvailability(
     .map((group) => groupWindow(antigravityGroupLabel(group.id, group.displayName), group))
     .filter((window) => window.percent != null);
   const { entry, scope } = antigravityEntry(account, clock, modelGroup);
-  return fromQuota(entry, windows, clock, scope);
+  const availability = fromQuota(entry, windows, clock, scope);
+  return availability.tone === "neutral" ? { ...availability, label: "Quota unknown" } : availability;
 }
 
 // Space Gateway picks a pooled Google account for each model call, so it is as available as the best of them.
-// shortcut: judges the pool by the Space profiles' quota (every profile's account is in the pool today); read the
-// gateway's own Antigravity accounts if the two ever differ.
-function antigravityGatewayAvailability(accounts: AntigravityUsageAccount[], clock: number, modelGroup: AntigravityModelGroup | null): CliAccountAvailability {
-  const entries = accounts.filter((account) => account.status === "CONNECTED" && !lacksGroup(account, modelGroup))
+function antigravityGatewayAvailability(inventory: AntigravityUsageAccount[] | undefined, clock: number, modelGroup: AntigravityModelGroup | null, modelId?: string | null): CliAccountAvailability {
+  if (!inventory) return { tone: "pending", percent: null, color: CLI_ACCOUNT_PENDING_COLOR, label: "Unknown",
+    description: "Space Gateway account list unavailable", detail: "Pool unknown", windows: [] };
+  const accounts = inventory.filter((account) => !account.gatewayStatus && account.status === "CONNECTED");
+  if (!accounts.length) return { ...blocked("No accounts", "Space Gateway has no Google accounts in rotation"), detail: "No pooled accounts in rotation" };
+  const eligible = antigravityModelRequiresPaidPlan(modelId) ? accounts.filter((account) => !isGatewayFreePlan(account.tier)) : accounts;
+  if (!eligible.length) return { ...blocked("Paid plan required", "No pooled account can serve this paid model"), detail: poolDetail([], accounts.length) };
+  const entries = eligible.filter((account) => !lacksGroup(account, modelGroup))
     .map((account) => antigravityEntry(account, clock, modelGroup).entry);
-  if (!entries.length) return { ...blocked("No accounts", "Not available now · no pooled Google account is signed in"), detail: "No pooled accounts" };
   const states = entries.map((entry) => entry.availability);
+  if (!states.length || (states.some((state) => state.state === "unknown") && !states.some((state) => state.state === "available"))) {
+    const detail = `${accounts.length} pooled ${accounts.length === 1 ? "account" : "accounts"}`;
+    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Quota unknown", description: `${detail} · quota readings do not confirm availability for this group`, detail, windows: [] };
+  }
   const detail = poolDetail(states, accounts.length);
   const entry: QuotaEntry = { availability: bestAvailability(states), capacity: Math.max(-1, ...entries.map((candidate) => candidate.capacity)) };
   return { ...fromQuota(entry, [], clock, detail), detail };
@@ -428,22 +441,29 @@ export function cliAccountAvailability(input: {
   clock: number;
   // Antigravity only: the model group the pane runs.
   modelGroup?: AntigravityModelGroup | null;
+  modelId?: string | null;
   // Copilot, Cursor and Kimi Code: the balance Auto works from.
   balance?: CliAccountBalance | null;
 }): CliAccountAvailability {
   const { runtimeId, profileId, quota, identity, clock } = input;
+  if (runtimeId === "cli:gemini" && profileId === GATEWAY_PROFILE_ID) {
+    return quota ? antigravityGatewayAvailability(quota.agy?.gatewayAccounts, clock, input.modelGroup ?? null, input.modelId) : identityAvailability(null);
+  }
   const claudeAccount = runtimeId === "cli:claude" ? quota?.claude?.data.find((candidate) => candidate.id === profileId) : undefined;
   // An API key, the gateway or a held account has no login of its own; the quota sample says more than the sign-in check.
   if (identity?.authStatus === "NOT_CONNECTED" && (!claudeAccount || claudeAccount.status === "CONNECTED")) return identityAvailability(identity);
   // Claude, Antigravity and Codex report quota; until the first sample arrives the account is still being checked.
+  if (runtimeId === "cli:codex" && profileId === CODEX_AZURE_PROFILE_ID) {
+    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Azure credits", description: "Azure OpenAI deployments", windows: [] };
+  }
   if (!quota && (runtimeId === "cli:claude" || runtimeId === "cli:gemini" || runtimeId === "cli:codex")) return identityAvailability(null);
   if (runtimeId === "cli:codex") return codexGatewayAvailability(quota?.codex ?? null, clock);
   if (claudeAccount) return claudeAvailability(claudeAccount, clock, claudeApiFallback(quota, clock));
   if (runtimeId === "cli:gemini") {
-    if (profileId === GATEWAY_PROFILE_ID && quota?.agy) return antigravityGatewayAvailability(quota.agy.data, clock, input.modelGroup ?? null);
     const account = quota?.agy?.data.find((candidate) => candidate.id === profileId)
       ?? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profileId);
     if (account) return antigravityAvailability(account, clock, input.modelGroup ?? null);
+    if (identity?.authStatus === "CONNECTED") return { ...identityAvailability(identity), label: "Quota unknown" };
   }
   const entry = input.balance?.runtimeId === runtimeId ? input.balance.profiles.find((candidate) => candidate.profileId === profileId) : undefined;
   return (entry ? balanceAvailability(entry, clock) : null) ?? identityAvailability(identity);
@@ -578,8 +598,9 @@ export function cliAccountForecasts(
     if (!quota) return groups.map(({ label }) => checkingForecast(label));
     const agy = quota.agy;
     if (!agy) return groups.map(({ label }) => unknownForecast(noSample, label));
-    const connected = agy.data.filter((account) => account.status === "CONNECTED").length;
-    return groups.flatMap(({ id, label }) => id ? weekly(subscriptionQuotaAtReset("antigravity", agy.data, clock, id),
+    const accounts = antigravityMenuAccounts(agy);
+    const connected = accounts.length;
+    return groups.flatMap(({ id, label }) => id ? weekly(subscriptionQuotaAtReset("antigravity", accounts, clock, id),
       `Google reported no current ${label} weekly limit for the ${accountsText(connected)}`, label)
       : [unknownForecast(`Google reported no quota group for the ${accountsText(connected)}`)]);
   }

@@ -181,10 +181,15 @@ describe("Nous's pane watch", () => {
     expect(hinted.result).not.toContain("notification:other");
     cards = [];
     expect((await named("Waits on nous_decision:58d227c2, answered already")).ok).toBe(false);
-    // 6/12 engproj:4zQ8JNqvghIg: an Engineer NEEDS_DECISION project on this pane holds its save as waiting-operator, so WAITING_OPERATOR passes; another pane's does not.
-    items = [{ copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8JNqvghIg", paneId: bob.id }];
-    expect((await waiting()).ok).toBe(false);
+    // Operator 8/12: an Engineer NEEDS_DECISION project shows only in its pane, so WAITING_OPERATOR needs Nous's decision on it; another copilot's item still counts.
     items = [{ copilot: "ENGINEER", kind: "NEEDS_DECISION", id: "engproj:4zQ8JNqvghIg", paneId: andy.id }];
+    expect(await waiting()).toMatchObject({ ok: false, result: expect.stringContaining("needs your space_ask_operator naming it") });
+    decisions = [{ id: "nous_decision:aa11bb22cc33dd44ee55ff66", status: "OPEN", refs: { paneId: andy.id } }];
+    expect((await waiting()).ok).toBe(true);
+    decisions = [];
+    items = [{ copilot: "MAIL", kind: "REVIEW", id: "mailrev:abc", paneId: bob.id }];
+    expect((await waiting()).ok).toBe(false);
+    items = [{ copilot: "MAIL", kind: "REVIEW", id: "mailrev:abc", paneId: andy.id }];
     expect((await waiting()).ok).toBe(true);
   });
 

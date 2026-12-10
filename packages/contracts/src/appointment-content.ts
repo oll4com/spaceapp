@@ -18,7 +18,9 @@ export const APPOINTMENT_SECTIONS = {
   after: ["AFTER THE CALL", "POST-CALL NOTES", "ΣΗΜΕΙΩΣΕΙΣ ΜΕΤΑ ΤΗΝ ΚΛΗΣΗ"],
   // Operator 26/11 (nous_msg:cfce1783): Set recontact links the two records, each naming the other's date and id; optional.
   recontact: ["RECONTACT", "ΕΠΑΝΕΠΙΚΟΙΝΩΝΙΑ"],
-  recontactOf: ["RECONTACT OF", "ΣΥΝΕΧΕΙΑ ΤΟΥ"]
+  recontactOf: ["RECONTACT OF", "ΣΥΝΕΧΕΙΑ ΤΟΥ"],
+  // Operator 10/12 (nous_msg:3388792f): every upcoming appointment holds its prep file from creation; Space writes one when none is given.
+  prep: ["PREP FILE", "ΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ"]
 } as const;
 export type AppointmentSectionKey = keyof typeof APPOINTMENT_SECTIONS;
 
@@ -27,7 +29,8 @@ export const APPOINTMENT_CONTENT_RULE = "An UPCOMING appointment's notes need th
   + "WHAT IT IS (ΤΙ ΕΙΝΑΙ: company and role or the event, and what kind it is, e.g. not a test), HOW TO JOIN (ΕΙΣΟΔΟΣ: the link or exact place and the account "
   + "to sign in with and how its code arrives, or \"no sign-in\"), WHY IT MATTERS (ΓΙΑΤΙ ΑΞΙΖΕΙ), WHAT YOU NEED (ΤΙ ΧΡΕΙΑΖΕΣΑΙ: what to prepare or bring, "
   + "the prep file's artifact id when there is one), SOURCE (ΠΗΓΗ: the mail thread or task); TIME (ΩΡΑ: with the source time zone, e.g. join 5 min early) "
-  + "and TOPIC (ΘΕΜΑ) when known.";
+  + "and TOPIC (ΘΕΜΑ) when known. Every UPCOMING one holds a prep file, `PREP FILE: <its Agent File id or workspace path>`; without one, Space writes "
+  + "it from these sections at creation and adds the line.";
 
 const REQUIRED: Array<[AppointmentSectionKey, string]> = [
   ["what", "WHAT IT IS (company and role, or the event, and its type)"],
@@ -55,6 +58,15 @@ export function appointmentSections(notes: string | null | undefined): Appointme
     else sections.push({ key: null, heading: null, text: line });
   }
   return sections.map((section) => ({ ...section, text: section.text.trim() })).filter((section) => section.heading || section.text);
+}
+
+/**
+ * The Agent File id on the last PREP FILE (ΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ) line of the notes, also one inside another section ("WHAT YOU NEED: PREP FILE:
+ * artifact:x"); the last, since Space adds a new one below one whose file is gone.
+ */
+export function appointmentPrepFile(notes: string | null | undefined): string | null {
+  const plain = (notes ?? "").normalize("NFD").replace(/\p{M}/gu, "");
+  return [...plain.matchAll(/(?:PREP\s+FILE|ΑΡΧΕΙΟ\s+ΠΡΟΕΤΟΙΜΑΣΙΑΣ)[^\n]*?\b(artifact:[A-Za-z0-9_-]+)/giu)].at(-1)?.[1] ?? null;
 }
 
 /** What an UPCOMING appointment still misses, by the names the refusal gives; none for DONE and CANCELLED ones. */

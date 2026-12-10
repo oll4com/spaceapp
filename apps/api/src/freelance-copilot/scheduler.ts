@@ -17,11 +17,16 @@ export interface FreelanceCopilotSchedulerDeps {
   /** Reopens the owner's closed pane when follow-ups or approved messages are due and none is open (queue item 44). */
   reopen?: CopilotReopenDeps;
   log: { warn(obj: Record<string, unknown>, message: string): void };
+  /** One Nous inbox line (keyed) when a pane's mailbox stays unreadable, and one when it reads again. */
+  notice?(owner: string, key: string, line: string): Promise<unknown> | unknown;
+  now?: () => number;
   intervalMs?: number;
   firstDelayMs?: number;
 }
 
 const DEFAULT_INTERVAL_MS = 5 * 60_000;
+/** Stable 9-10/12: mail.spaceapp.dev:993 timed out 20 h (239 warnings) and nobody heard; past this Nous is told. */
+const MAILBOX_DOWN_TELL_MS = 30 * 60_000;
 
 /**
  * Keeps the copilot working without the operator pressing Start: for every open Freelance Copilot pane that is not
@@ -35,6 +40,8 @@ export function createFreelanceCopilotScheduler(deps: FreelanceCopilotSchedulerD
   let timer: NodeJS.Timeout | null = null;
   let first: NodeJS.Timeout | null = null;
   let running = false;
+  const now = deps.now ?? Date.now;
+  const mailboxDown = new Map<string, { since: number; told: boolean }>();
   async function tick(): Promise<{ started: number; notified: number; mails: number }> {
     if (running) return { started: 0, notified: 0, mails: 0 };
     running = true;
@@ -64,10 +71,22 @@ export function createFreelanceCopilotScheduler(deps: FreelanceCopilotSchedulerD
         for (const pane of freelance.filter((candidate) => !candidate.isClosed)) {
           try {
             if (deps.service.settingsOf(pane).paused) continue;
-            mails += await deps.service.pollMail(owner, pane).catch((error: unknown) => {
+            const key = `freelance-copilot:mailbox:${pane.id}`;
+            const read = await deps.service.pollMail(owner, pane).catch(async (error: unknown) => {
               deps.log.warn({ err: error, paneId: pane.id }, "Freelance Copilot could not read the mailbox");
-              return 0;
+              const down = mailboxDown.get(pane.id) ?? mailboxDown.set(pane.id, { since: now(), told: false }).get(pane.id)!;
+              if (!down.told && now() - down.since >= MAILBOX_DOWN_TELL_MS && deps.notice) {
+                down.told = true;
+                await Promise.resolve(deps.notice(owner, key, `${pane.title} (${pane.id}) has not read its mailbox since ${new Date(down.since).toISOString().slice(0, 16)}Z: `
+                  + `${error instanceof Error ? error.message : String(error)}. Client mail waits until it reads again.`)).catch(() => undefined);
+              }
+              return null;
             });
+            if (read !== null) {
+              if (mailboxDown.get(pane.id)?.told) await Promise.resolve(deps.notice?.(owner, key, `${pane.title} (${pane.id}) reads its mailbox again.`)).catch(() => undefined);
+              mailboxDown.delete(pane.id);
+              mails += read;
+            }
             await deps.service.weeklyDigest(owner, pane);
             if (await deps.hasActiveRun(pane)) continue;
             const { backlog } = await deps.service.runView(owner, pane);

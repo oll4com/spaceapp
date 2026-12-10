@@ -433,6 +433,17 @@ describe("Vault sealed fill (Browser Host)", () => {
     expect(await runSealedFill(formless.page, sub.broker, { ...sub.request("TOTP"), freshDocument: false }, now)).toMatchObject({ status: "SUBMITTED", reason: null, typed: true });
     expect(doc.getElementById("out")!.textContent).toBe("CHANGED");
 
+    // Case 1c: GitHub's Edit authenticator dialog (7/12): Save stays disabled until the page checks the typed code, then the fill presses it.
+    const github = fakePage('<div role="dialog"><form><input id="otp" autocomplete="one-time-code"><button id="save" type="submit" disabled>Save</button></form></div>');
+    const gdoc = github.window.document;
+    github.state.onInsert = () => { setTimeout(() => { (gdoc.getElementById("save") as HTMLButtonElement).disabled = false; }, 150); };
+    expect(await runSealedFill(github.page, sub.broker, { ...sub.request("TOTP"), freshDocument: false }, now)).toMatchObject({ status: "SUBMITTED", reason: null, typed: true });
+    expect(github.state.keys).toEqual(["keyDown Enter", "keyUp Enter"]);
+    // A Save that never opens is left for the agent once the late-field wait runs out, with nothing pressed.
+    const stuck = fakePage('<form><input id="otp" autocomplete="one-time-code"><button type="submit" disabled>Save</button></form>');
+    expect(await runSealedFill(stuck.page, sub.broker, { ...sub.request("TOTP"), freshDocument: false }, now, { lateFieldWaitMs: 200 })).toMatchObject({ status: "FILLED", reason: "NO_SUBMIT_BUTTON", typed: true });
+    expect(stuck.state.keys).toEqual([]);
+
     // Case 2: Unlabeled sole visible input inside [role="dialog"] (plus an unrelated page input outside the dialog).
     const soleModal = fakePage('<input id="other" type="text"><div role="dialog"><input id="c99" type="text"></div>');
     const plain = await harness(["OTP"]);

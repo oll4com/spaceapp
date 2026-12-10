@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Input = Record<string, unknown>;
 type Fn = (...args: never[]) => Promise<unknown>;
-const { captured } = vi.hoisted(() => ({ captured: { built: [] as Array<{ name: string; input: Input }>, rotation: [] as unknown[][] } }));
+const { captured } = vi.hoisted(() => ({ captured: { built: [] as Array<{ name: string; input: Input }> } }));
 vi.mock("../src/host-stats.js", async (orig) => ({ ...await orig<object>(),
   createHostStatsProvider: (input: Input) => { captured.built.push({ name: "host", input }); return "host-stats"; } }));
 vi.mock("../src/antigravity-usage-services.js", async (orig) => ({ ...await orig<object>(),
@@ -13,12 +13,10 @@ vi.mock("../src/claude-usage-services.js", async (orig) => ({ ...await orig<obje
   anthropicMonthSpendUsd: (billing: unknown) => ({ month: billing }) }));
 vi.mock("../src/api-provider-balance-services.js", async (orig) => ({ ...await orig<object>(),
   createApiProviderAccountProvider: (input: Input) => { captured.built.push({ name: "api", input }); return "api-providers"; } }));
-vi.mock("../src/gateway/account-rotation.js", async (orig) => ({ ...await orig<object>(),
-  emailsOutOfRotation: (...args: unknown[]) => { captured.rotation.push(args.slice(0, 2)); return ["hidden@example.com"]; } }));
 
 const { createUsageProviders } = await import("../src/usage-providers-wiring.js");
 
-afterEach(() => { captured.built = []; captured.rotation = []; });
+afterEach(() => { captured.built = []; });
 
 function build(input: { options?: Input; listProfiles?: (runtimeId: string) => unknown; gateway?: () => unknown; admin?: () => unknown } = {}) {
   const reads: string[] = [];
@@ -61,12 +59,11 @@ describe("usage providers wiring (ARCH-001 step 89)", () => {
     expect(await Promise.all(host.cliHosts.map((entry) => entry.health()))).toEqual(["health cli:codex", "health cli:root"]);
   });
 
-  it("labels Antigravity profiles, empty when the store fails, and hides the accounts out of the gateway's rotation", async () => {
+  it("labels Antigravity profiles, empty when the store fails, and hands over the gateway's accounts for the rotation check", async () => {
     const { reads } = build();
     expect(reads).toEqual([]);
     expect(await call("antigravity", "profileLabels")).toEqual(new Map([["p1", "Work"]]));
-    expect(await call("antigravity", "hiddenEmails")).toEqual(["hidden@example.com"]);
-    expect(captured.rotation).toEqual([[["account"], "ANTIGRAVITY"]]);
+    expect(await call("antigravity", "gatewayAccounts")).toEqual(["account"]);
     expect(reads).toEqual(["gateway"]);
     captured.built = [];
     build({ listProfiles: () => { throw new Error("down"); } });

@@ -43,6 +43,8 @@ async function setup(extraEnv: NodeJS.ProcessEnv = {}, gatewayAdminService?: Gat
   const claudeCommand = join(commandRoot, "claude-vscode-parity");
   await writeFile(claudeCommand, "#!/bin/sh\ncase \"$1\" in profile-info) printf '%s\\n' '{\"authStatus\":\"CONNECTED\",\"email\":\"claude@example.com\"}' ;; remove-profile) exit 0 ;; *) exit 0 ;; esac\n", "utf8");
   await chmod(claudeCommand, 0o755);
+  await writeFile(join(commandRoot, "opencode-vscode-parity"), "#!/bin/sh\nexit 0\n", "utf8");
+  await chmod(join(commandRoot, "opencode-vscode-parity"), 0o755);
   const app = await createApp({
     store,
     config: getApiConfig({ SPACE_CLI_ENABLED: "true", SPACE_CLI_COMMAND_PATH: commandRoot, ...extraEnv }),
@@ -509,5 +511,23 @@ describe("CLI account profiles API", () => {
     const autoClaude = await app.inject({ method: "POST", url: `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, headers: authHeaders("ADMIN"),
       payload: { runtimeId: "cli:claude", accountMode: "AUTO", includeTranscript: false } });
     expect(autoClaude.statusCode).toBe(409);
+  });
+  it("opens an Auto pane of a CLI Space does not balance on its default account (Claude: Space Gateway)", async () => {
+    const hostRoot = await mkdtemp(join(cliHostSocketTmpdir, "space-auto-fallback-host-"));
+    temporaryRoots.push(hostRoot);
+    const serves = vi.fn(async () => true);
+    const { app, store } = await setup({ SPACE_CLI_CLAUDE_CREDENTIAL_SMOKE: "true", SPACE_CLI_OPENCODE_CREDENTIAL_SMOKE: "true",
+      SPACE_CLI_HOST_SOCKET: join(hostRoot, "pane-host.sock") },
+      { serves } as unknown as GatewayAdminService);
+    store.createCliAccountProfile("cli:claude", { runtimeId: "cli:claude", profileId: "space-gateway", displayName: "Space Gateway" }, "user:admin");
+    const room = store.createRoom({ name: "Auto fallback", initialPaneCount: 0 });
+    for (const [runtimeId, accountProfileId] of [["cli:claude", "space-gateway"], ["cli:opencode", null]] as const) {
+      const pane = store.createPane({ roomId: room.id, title: runtimeId, mode: "TERMINAL", terminalRuntimeId: runtimeId, cwd: "/etc" });
+      const open = await app.inject({ method: "POST", url: `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, headers: authHeaders("ADMIN"),
+        payload: { runtimeId, accountMode: "AUTO", includeTranscript: false } });
+      expect(open.statusCode, open.body).toBe(200);
+      expect(open.json().session).toMatchObject({ runtimeId, accountProfileId });
+      expect(open.json().accountMode).toBeUndefined();
+    }
   });
 });

@@ -13,7 +13,7 @@ describe("Mail Copilot run report accuracy (6/12 report-vs-reality audit)", () =
     expect(report.text).toContain("(25+ across 3/4 counted; total unknown)");
     expect(report.text).not.toContain("in all");
     expect(claimedLeft(report.text)).toBeNull();
-    expect(inboxReport([{ account: "a@x.com", threads: 10, error: null }], scan()).text).toContain("(10 in all)");
+    expect(inboxReport([{ account: "a@x.com", threads: 10, error: null }], scan()).text).toContain("(10 in all, 10 left for you)");
   });
 
   it("notes the snapshot delta when the kept threads outnumber Gmail's count", () => {

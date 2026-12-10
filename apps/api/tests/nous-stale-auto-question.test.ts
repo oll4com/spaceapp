@@ -50,7 +50,7 @@ function makeTools(overrides: Partial<NousToolDeps> = {}) {
 }
 
 describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pane", () => {
-  it("staleAutoQuestion clears only AUTO QUESTION reports when live state is provably not waiting", () => {
+  it("staleAutoQuestion clears only AUTO waiting reports when live state is provably not waiting", () => {
     expect(staleAutoQuestion(autoQuestion, "IDLE")).toBe(true);
     expect(staleAutoQuestion(autoQuestion, "RUNNING")).toBe(true);
     expect(staleAutoQuestion(autoQuestion, "EXITED")).toBe(true);
@@ -62,7 +62,11 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     expect(staleAutoQuestion(autoQuestion, "UNKNOWN")).toBe(false);
     expect(staleAutoQuestion(autoQuestion, null)).toBe(false);
     expect(staleAutoQuestion({ source: "AGENT", status: "QUESTION" }, "IDLE")).toBe(false);
-    expect(staleAutoQuestion({ source: "AUTO", status: "NEEDS_DECISION" }, "IDLE")).toBe(false);
+    expect(staleAutoQuestion({ source: "AUTO", status: "NEEDS_DECISION" }, "RUNNING")).toBe(true);
+    expect(staleAutoQuestion({ source: "AUTO", status: "BLOCKED" }, "IDLE")).toBe(true);
+    expect(staleAutoQuestion({ source: "AUTO", status: "NEEDS_DECISION" }, "WAITING_FOR_INPUT")).toBe(false);
+    expect(staleAutoQuestion({ source: "AGENT", status: "NEEDS_DECISION" }, "IDLE")).toBe(false);
+    expect(staleAutoQuestion({ source: "AUTO", status: "PROGRESS" }, "IDLE")).toBe(false);
   });
 
   it("space_answer_pane with empty Enter on an IDLE pane is a refusal, not an unrefused failure", async () => {
@@ -139,6 +143,31 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     expect(questionOpen(boardInput("idle"), closeCtx)).toBe(false);
     expect(questionOpen(boardInput("waiting"), closeCtx)).toBe(true);
     expect(closeoutSkipReason(boardInput("waiting"), closeCtx)).toBe("busy");
+  });
+});
+
+describe("8/12 Max: an AUTO needs-decision or blocked report holds new work only while the CLI waits on screen", () => {
+  const send = (report: PaneReport, state: string) => {
+    const roomTool = vi.fn(async () => ({ ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" }));
+    return makeTools({ roomTool, inspectPane: async () => ({ text: "", state, sessionId: "cli_session:1", tasks: [] } as never),
+      paneLastReport: async () => report, paneLastWorkReport: async () => null, paneNeeds: async () => [] })
+      .execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "Next job application" }, ctx);
+  };
+  const decision: PaneReport = { ...autoQuestion, id: "report:d1", at: new Date().toISOString(), status: "NEEDS_DECISION", summary: "Chrome of pane Max lost its DevTools connection" };
+
+  it("sends to an idle pane whose last report is an AUTO NEEDS_DECISION or BLOCKED; a RUNNING one is only busy, not waiting", async () => {
+    expect((await send(decision, "IDLE")).ok).toBe(true);
+    expect((await send({ ...decision, status: "BLOCKED" }, "IDLE")).ok).toBe(true);
+    // Operator 28/11: a running turn still holds another task, but its stale AUTO report no longer reads as an open question.
+    const running = await send(decision, "RUNNING");
+    expect(running).toMatchObject({ ok: false, refused: true, display: "Not sent: busy pane" });
+    expect(running.result).toContain("its turn is running");
+    expect(running.result).not.toContain("needs-decision");
+  });
+
+  it("still holds it while WAITING_FOR_INPUT, and holds an agent-written needs-decision whatever the state", async () => {
+    expect(await send(decision, "WAITING_FOR_INPUT")).toMatchObject({ ok: false, refused: true, display: "Not sent: its question is open" });
+    expect(await send({ ...decision, source: "AGENT" }, "RUNNING")).toMatchObject({ ok: false, refused: true, display: "Not sent: its question is open" });
   });
 });
 

@@ -55,7 +55,14 @@ export function detectProject(headers: FastifyRequest["headers"]): string | null
   return text ? text.slice(0, 128) : null;
 }
 
+/** The Nous turn a request belongs to (`x-space-turn-id`), for the per-turn trace: a correlation id, never trusted for access. */
+export function detectTurnId(headers: FastifyRequest["headers"]): string | null {
+  const raw = headers["x-space-turn-id"];
+  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+  return value && /^[A-Za-z0-9:._-]{1,120}$/.test(value) ? value : null;
+}
+
 /** The log fields every provider route adds. */
-export function requestOrigin(request: FastifyRequest): { clientName: string | null; project: string | null } {
-  return { clientName: detectClient(request.headers), project: detectProject(request.headers) };
+export function requestOrigin(request: FastifyRequest): { clientName: string | null; project: string | null; turnId: string | null } {
+  return { clientName: detectClient(request.headers), project: detectProject(request.headers), turnId: detectTurnId(request.headers) };
 }

@@ -96,6 +96,7 @@ export class BrowserHostClient {
   diagnostics(pane: Pane, includeNetwork: boolean, limit: number): Promise<BrowserHostDiagnostics> { return this.request("diagnostics", { pane, includeNetwork, limit }) as Promise<BrowserHostDiagnostics>; }
   vaultTarget(pane: Pane): Promise<unknown> { return this.request("vaultTarget", { pane }); }
   vaultFill(pane: Pane, request: unknown, traceId: string): Promise<unknown> { return this.request("vaultFill", { pane, request, traceId }); }
+  passkey(pane: Pane, input: unknown): Promise<unknown> { return this.request("passkey", { pane, input }); }
   checkGoogleAccount(identity: BrowserHostGoogleAccountIdentity, launch: boolean, context?: BrowserHostActorContext): Promise<BrowserHostGoogleAccountCheck> {
     return this.request("checkGoogleAccount", { identity, launch, context }) as Promise<BrowserHostGoogleAccountCheck>;
   }

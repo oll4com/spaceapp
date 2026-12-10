@@ -161,13 +161,13 @@ describe("Nous mail tools", () => {
     await writeFile(file, JSON.stringify({ addresses: [{ address: "space_owner@spaceapp.example", role: "SpaceApp founder identity", vm_lab_f: { forwardsTo: ["space_mailbox_2@gmail.com"] } }] }));
     const deliver = vi.fn(async () => undefined);
     const route = { identitiesFile: file, deliver, pause: async () => undefined };
-    const copies = vi.fn(async () => ({ threads: [] as Array<{ threadId: string }>, nextPageToken: null }));
+    const copies = vi.fn(async () => ({ threads: [] as Array<{ threadId: string; labelIds: string[] }>, nextPageToken: null }));
     const answered = { messageId: "g7", rfcMessageId: "<their-7@grainfund.example>", references: "<their-6@grainfund.example>", labelIds: ["INBOX"] };
     const mail = { send: vi.fn(), readableAccounts: vi.fn(async () => ["space_mailbox_2@gmail.com"]), threads: copies,
       thread: vi.fn(async (_o: string, _p: null, account: string) => ({ threadId: "t9", account, messages: [answered] })),
       readMailbox: vi.fn(async () => ({ sendAs: async () => [{ email: "space_owner@spaceapp.example", name: "Alexander Theodoropoulos", isDefault: false }] })) };
     const action = { type: "MAIL_SEND" as const, mail: { account: "space_owner@spaceapp.example", to: ["hello@grainfund.example"], cc: ["cc@grainfund.example"], bcc: ["b@grainfund.example"], subject: "Re: Deck", text: "Hi Grain Fund team,\n\nThe new deck.", threadId: "t9", inReplyToMessageId: "g7" } };
-    copies.mockResolvedValueOnce({ threads: [], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "c1" }], nextPageToken: null });
+    copies.mockResolvedValueOnce({ threads: [], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "c1", labelIds: ["SENT"] }], nextPageToken: null });
     const outcome = await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route);
     expect(outcome).toMatch(/^Sent "Re: Deck" from space_owner@spaceapp.example to hello@grainfund.example via public-host Exim \(Message-ID <[\w-]+@spaceapp.example>\); its copy in space_mailbox_2@gmail\.com is listed under SENT \(thread c1\)\.$/);
     expect(mail.send).not.toHaveBeenCalled();
@@ -182,21 +182,30 @@ describe("Nous mail tools", () => {
     expect(text).not.toContain("Bcc:");
     expect(Buffer.from(/base64\r\n\r\n([^-]+)\r\n--/.exec(text)![1]!.replace(/\r\n/g, ""), "base64").toString("utf8")).toBe(action.mail.text);
     const messageId = /^Message-ID: <(.+)>$/m.exec(text)![1];
-    expect(copies).toHaveBeenLastCalledWith("user:o", null, { account: "space_mailbox_2@gmail.com", labelId: "SENT", q: `rfc822msgid:${messageId}`, max: 1 });
+    expect(copies).toHaveBeenLastCalledWith("user:o", null, { account: "space_mailbox_2@gmail.com", labelId: "ALL", q: `rfc822msgid:${messageId}`, max: 1 });
     // A retry of the same decision delivers nothing.
     expect(await sendApprovedMail(mail as never, "user:o", action, "nous_decision:9529ec6c", route)).toMatch(/^Not sent again: decision nous_decision:9529ec6c already went to public-host Exim \(.*delivered\)/);
     expect(deliver).toHaveBeenCalledTimes(1);
     // No copy under SENT: NOT verified, and still never a second delivery.
     const other = { ...action, mail: { ...action.mail, threadId: undefined, inReplyToMessageId: undefined } };
     expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:other", route)).toMatch(/^NOT verified as sent: public-host Exim took .* Do not send it again/);
+    // Findings 9/12: the relayed copy filed under INBOX, with no bounce naming it, verifies the send; a bounce fails it; a retry verifies, never resends.
+    const inbox = { ...other, mail: { ...other.mail, subject: "Inbox copy" } };
+    copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX", "UNREAD"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
+    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Sent "Inbox copy" .*; its copy reached space_mailbox_2@gmail\.com through the relay \(thread c2, filed under INBOX, UNREAD\), and no bounce names it\.$/);
+    copies.mockResolvedValueOnce({ threads: [{ threadId: "c2", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [], nextPageToken: null });
+    expect(await sendApprovedMail(mail as never, "user:o", inbox, "nous_decision:inbox", route)).toMatch(/^Not sent again: decision nous_decision:inbox already went to public-host Exim \(Message-ID <.+>\); its copy reached/);
+    copies.mockResolvedValueOnce({ threads: [{ threadId: "c3", labelIds: ["INBOX"] }], nextPageToken: null }).mockResolvedValueOnce({ threads: [{ threadId: "b1", labelIds: ["INBOX"] }], nextPageToken: null });
+    await expect(sendApprovedMail(mail as never, "user:o", { ...inbox, mail: { ...inbox.mail, subject: "Bounced" } }, "nous_decision:bounce", route)).rejects.toThrow(/bounced: .*thread b1/);
+    expect(deliver).toHaveBeenCalledTimes(4);
     // A failed delivery keeps the lock: the retry is refused, not resent.
     deliver.mockRejectedValueOnce(new Error("public-host Exim did not take it: ssh: connect to host"));
     await expect(sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).rejects.toThrow(/did not take it.*It is not sent again \(lock /);
     expect(await sendApprovedMail(mail as never, "user:o", other, "nous_decision:failed", route)).toMatch(/^Not sent again: .*failed: public-host Exim did not take it/);
-    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(deliver).toHaveBeenCalledTimes(5);
     // An unknown From with no Gmail account is never delivered.
     await expect(sendApprovedMail(mail as never, "user:o", { ...other, mail: { ...other.mail, account: "who@spaceapp.example" } }, "nous_decision:x", route)).rejects.toThrow("who@spaceapp.example is neither a connected Gmail account nor a company identity");
-    expect(deliver).toHaveBeenCalledTimes(3);
+    expect(deliver).toHaveBeenCalledTimes(5);
   });
 
   it("asking a MAIL_SEND: an unknown From with no Gmail account is refused, a known company identity may be asked (operator nous_msg:1d430271)", async () => {

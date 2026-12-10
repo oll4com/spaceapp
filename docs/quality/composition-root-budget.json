@@ -2,6 +2,6 @@
   "apps/api/src/app.ts": 2009,
   "apps/web/src/App.tsx": 7297,
   "apps/api/src/nous/tools.ts": 3863,
-  "apps/api/src/nous/wiring.ts": 2784,
+  "apps/api/src/nous/wiring.ts": 2760,
   "apps/api/src/nous/standing-orders.ts": 1247
 }

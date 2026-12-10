@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InboxEvent, InboxPage, InboxTab, InboxThreadView, NousDecision, NousOverview, NousPaneBoard, SpaceNotification } from "@space/contracts";
-import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts } from "@space/contracts";
+import { inboxPlainLine, inboxRowTitle, inboxTabOf, inboxThreadCounts, NEEDS_YOU_ANSWERED_SHOW_MS } from "@space/contracts";
 import { api } from "../../api.js";
 import { DockButton, DockChips, DockSearch, DockState, useDockConfirm } from "../dock-kit/DockKit.js";
 import { Bell } from "../ui-theme/app-icons.js";
@@ -129,7 +129,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
     const decision = event.ref ? sources.decisions.find((item) => item.id === event.ref) : undefined;
     if (decision) return <div key={event.id} style={{ display: "contents" }}>{sources.renderDecision(decision)}</div>;
     const card = cardOf(event);
-    if (card) return <NeedsYouCard key={event.id} variant="row" item={card} pane={card.paneId ? sources.panes?.get(card.paneId) : undefined} unblocks={planUnblocks(card, sources.plans ?? [])}
+    if (card) return <NeedsYouCard key={event.id} variant="row" facts item={card} pane={card.paneId ? sources.panes?.get(card.paneId) : undefined} unblocks={planUnblocks(card, sources.plans ?? [])}
       {...(sources.openCard ? { open: sources.openCard.id === card.id, onOpenChange: (open: boolean) => sources.openCard!.set(open ? card.id : null) } : {})}
       onOpenPlan={sources.onOpenPlan} onAnswered={onChanged} panes={sources.panes} live={event.ask?.live}
       {...(single ? { onDismiss: () => act({ verb: "DISMISS" }), history: <InboxThreadHistory thread={thread} own={card.id} /> } : {})} />;
@@ -247,6 +247,35 @@ function InboxThreadHistory({ thread, own }: { thread: InboxThreadView; own?: st
   );
 }
 
+/**
+ * Operator nous_msg:4035f0c5 (8/12): a card he answered stays in Needs you as Answered (his answer, who it went to) for NEEDS_YOU_ANSWERED_SHOW_MS,
+ * then leaves; its Thread keeps it. Each row goes when its own window ends.
+ */
+export function InboxAnswered({ threads, panes }: { threads: InboxThreadView[]; panes?: Map<string, NeedsYouBoardPane> }) {
+  const language = useUiLanguage();
+  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const [now, setNow] = useState(() => Date.now());
+  const rows = threads.flatMap((thread) => (thread.answered ?? []).filter((event) => now - Date.parse(event.at) < NEEDS_YOU_ANSWERED_SHOW_MS).map((event) => ({ thread, event })));
+  const next = Math.min(...rows.map(({ event }) => Date.parse(event.at) + NEEDS_YOU_ANSWERED_SHOW_MS));
+  useEffect(() => {
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [next]);
+  if (!rows.length) return null;
+  return <>{rows.sort((left, right) => right.event.at.localeCompare(left.event.at)).map(({ thread, event }) => (
+    <article key={event.id} className="inbox-thread is-closed is-answered" data-thread-id={thread.id} data-answered-ref={event.ref} aria-label={thread.title}>
+      <div className="inbox-thread-head">
+        <span className="inbox-thread-who">{t("Answered")}</span>
+        <span className="inbox-thread-title">{thread.title}</span>
+        <span className="inbox-thread-meta"><time dateTime={event.at}>{formatUserTime(event.at, { withDate: true })}</time></span>
+      </div>
+      <p className="inbox-thread-report">{t("Your answer: {answer}", { answer: event.title })}</p>
+      <p className="inbox-thread-now">{t("It went to {who}, who takes it from here.", { who: (thread.refs.paneId ? panes?.get(thread.refs.paneId)?.name : undefined) ?? thread.originLabel })}</p>
+    </article>
+  ))}</>;
+}
+
 /** The pane board's panes, for the needs-you cards' place lines; read once while a card is shown. */
 export function useNeedsYouPanes(wanted: boolean): Map<string, NeedsYouBoardPane> | undefined {
   const [board, setBoard] = useState<NousPaneBoard | null>(null);
@@ -313,7 +342,9 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
     const ids = new Set(first.map((thread) => thread.id));
     return [...first, ...(older?.threads ?? []).filter((thread) => !ids.has(thread.id))];
   }, [page, older]);
-  const panes = useNeedsYouPanes(active && threads.some((thread) => thread.openAsks.some((event) => event.ref?.startsWith("notification:"))));
+  // The answered cards still in their window: open Threads carry theirs, closed ones come apart (page.answered).
+  const answered = useMemo(() => [...threads.filter((thread) => !thread.closedAt), ...page?.answered ?? []].filter((thread) => thread.answered?.length), [threads, page]);
+  const panes = useNeedsYouPanes(active && (answered.length > 0 || threads.some((thread) => thread.openAsks.some((event) => event.ref?.startsWith("notification:")))));
   const counts = page?.summary.tabs;
   const countOf = (id: InboxTabChoice) => id === "ARCHIVE" ? 0 : counts?.[id.toLowerCase() as Lowercase<InboxTab>] ?? 0;
   const tab = chosen ?? INBOX_TABS.find((id) => countOf(id) > 0) ?? "NEEDS";
@@ -378,7 +409,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
           <h3 className="nous-inbox-group-title">{t("All requests")}</h3>
           <NousRequests active={active} onOpenPlan={sources.onOpenPlan} />
         </>
-        : <>{tab === "DONE" ? seenAllBar(shown.map((thread) => thread.id)) : null}{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? trailing : null}</>}
+        : <>{tab === "DONE" ? seenAllBar(shown.map((thread) => thread.id)) : null}{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? <><InboxAnswered threads={answered} panes={panes} />{trailing}</> : null}</>}
     </div>
     </AgentFileMentions>
   );

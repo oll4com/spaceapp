@@ -21,7 +21,7 @@ describe("terminal control strip", () => {
     const viewport = pane.indexOf("terminal-viewport ${");
     expect(open).toBeGreaterThan(-1);
     expect(open).toBeLessThan(photos);
-    expect(pane.slice(accounts, viewport)).toMatch(/\/> : null\}\s*<\/div>\s*<div\s+ref=\{transcriptRef\}/);
+    expect(pane.slice(accounts, viewport)).toMatch(/\/>\s*\)? : null\}\s*<\/div>\s*<div\s+ref=\{transcriptRef\}/);
     expect(pane.slice(open, accounts).match(/<CliAccountPicker/g)).toHaveLength(5);
   });
 });

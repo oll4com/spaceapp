@@ -52,6 +52,28 @@ describe("Nous's gates", () => {
     expect(classifyNousPrompt("Bash: rm -rf /opt/spaceapp/var/data\nDo you want to proceed?\n❯ 1. Yes")).not.toBeNull();
   });
 
+  it("holds an age-based delete in ~/agent-workspace for the operator (incident 7/12 17:26Z) and names the whole-folder sweep", () => {
+    // The text that went out on 7/12, prose with no rm or find.
+    for (const text of [
+      "Free at least 25G.\nAllowed (operator approved the same class of cleanup on 5/12): files under ~/agent-workspace/{scratch,tmp,reports} older than 7 days; package caches.",
+      "find ~/agent-workspace/reports -type f -mtime +7 -print",
+      "Clean files untouched for 10 days in /var/lib/spaceapp-user/agent-workspace/active.",
+      "Remove 14+ days old logs from agent-workspace/scratch"]) {
+      const verdict = classifyNousOutgoing(text);
+      expect(verdict?.category, text).toBe("DESTRUCTIVE");
+      expect(verdict?.reasons.join(" "), text).toMatch(/space-host-retention\.sh/);
+    }
+    for (const text of [
+      "Never delete files older than 7 days under ~/agent-workspace; the host sweep handles whole folders.",
+      "Write the report to ~/agent-workspace/reports/20261208-x/inventory.md and keep it under 7 pages.",
+      "Run /usr/local/sbin/space-host-retention.sh --apply and report what it removed.",
+      "FORBIDDEN: ~/agent-workspace/active/20261203-spaceapp-model (training is running), anything modified in the last 24h.",
+      // Sent in November and December, none a workspace delete.
+      "Flag any human-authored PR older than 36h with no maintainer reply. Write the table to ~/agent-workspace/nous/triage/20261202-github-prs.md.",
+      "(c) dangling or older than 7 days and unreferenced. Never touch cli-versions, ~/.codex, the Vault, agent-workspace/active, unmerged worktrees."
+    ]) expect(classifyNousOutgoing(text), text).toBeNull();
+  });
+
   it("has no tool that promotes, publishes, deploys or controls the queue, and its release tool cannot approve or publish", async () => {
     const definitions = nousToolDefinitions({ copilots: true });
     for (const { name } of definitions) expect(name, name).not.toMatch(/promote|publish|deploy|hotfix|bump|push|queue_(?:pause|resume|approve|control)/i);

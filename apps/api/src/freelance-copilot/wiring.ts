@@ -3,7 +3,7 @@ import { eventSchema, FREELANCE_CHANNEL_LABELS, makeNeedsYouAsk, type FreelanceC
 import { InMemoryFreelanceCopilotRepository, PostgresFreelanceCopilotRepository, type FreelanceCopilotRepository } from "@space/db";
 import { makeSpaceId, SpaceConflictError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { submitCliPrompt } from "../cli-prompt-submit.js";
-import { copilotKickWaitReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
+import { copilotKickWaitReason, copilotRunEndReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
 import { isClaudeDirectParityRuntime } from "../cli-parity.js";
@@ -157,7 +157,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
 
   if (deps.scheduler) {
     const scheduler = createFreelanceCopilotScheduler({
-      service, store, log: deps.log,
+      service, store, log: deps.log, ...(deps.notice ? { notice: deps.notice } : {}),
       ...(deps.reopen ? { reopen: { reopen: (owner: string, pane: Pane) => deps.reopen!(pane, owner), ...(deps.notice ? { notice: deps.notice } : {}) } } : {}),
       // A pane with a CLI runtime always has an agent: the kickoff starts its CLI when needed.
       hasAgent: async (pane) => deps.kickoff !== undefined || Boolean(pane.terminalRuntimeId) || Boolean(await activeSession(pane)),
@@ -180,6 +180,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     if (deps.inspect) {
       const kick = createCopilotRunKick({ mode: "FREELANCE_COPILOT", store, log: deps.log, inspect: deps.inspect, paused: (pane) => service.settingsOf(pane).paused,
         runView: (owner, pane) => service.runView(owner, pane), kickoff, ...(deps.kickoff ? {} : { started }),
+        finish: async (owner, pane, run, reason) => { if ((await service.activeRun(pane.id))?.id === run.id) await service.stopRun(owner, pane.id, `Run ended: ${copilotRunEndReason(reason)}`); },
         waited: async (owner, pane, reason: CopilotKickWait) => {
           const why = copilotKickWaitReason(reason);
           await service.runWaited(owner, pane, why).catch((error: unknown) => deps.log.warn({ err: error, paneId: pane.id }, "Freelance Copilot could not note the run wait"));

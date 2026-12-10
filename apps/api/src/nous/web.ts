@@ -142,7 +142,14 @@ export function createNousWeb(deps: NousWebDeps = {}) {
         throw TIMED_OUT.test(again instanceof Error ? again.message : String(again))
           ? new Error(`${url} did not answer within ${timeoutMs / 1_000} s, twice 5 s apart; try later or another page.`) : again;
       });
+    }).catch(async (error: unknown) => {
+      // Daily Nous errors 7/12 12:55Z, 15:25Z (findbusiness.gr ×4): a page that timed out twice is read once by the second reader before the timeout is the answer.
+      const read = deps.readBlocked && /did not answer within/.test(error instanceof Error ? error.message : "") ? await deps.readBlocked(url).catch(() => null) : null;
+      if (read?.text.trim()) return { read };
+      throw error;
     });
+    if ("read" in response) return keep(url, { at: now(), url: response.read.url, status: 200, type: "text/markdown", title: response.read.title.slice(0, 200), text: response.read.text,
+      via: "read by sharp-search after two timeouts" });
     if (deps.readBlocked && (BLOCKED_STATUS.has(response.status) || BOT_CHECK.test(response.text.slice(0, 200_000)))) {
       // Operator 2/12 (nous_msg:4195b46e): a failed second read leaves the site's own refusal as the answer.
       const read = await deps.readBlocked(url).catch(() => null);

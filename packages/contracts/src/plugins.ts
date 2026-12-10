@@ -81,12 +81,6 @@ export const connectPluginInputSchema = z.object({
   accountLabel: z.string().max(160).optional()
 });
 
-export const agentPluginConfigSchema = z.object({
-  paneId: z.string().min(1).max(160),
-  enabledPluginIds: z.array(z.string().min(1).max(80)).default([]),
-  disabledPluginIds: z.array(z.string().min(1).max(80)).default([])
-});
-
 export type PluginCategory = z.infer<typeof pluginCategorySchema>;
 export type PluginAuthType = z.infer<typeof pluginAuthTypeSchema>;
 export type PluginConnectionStatus = z.infer<typeof pluginConnectionStatusSchema>;
@@ -95,4 +89,3 @@ export type PluginCatalogItem = z.infer<typeof pluginCatalogItemSchema>;
 export type PluginConnectionState = z.infer<typeof pluginConnectionStateSchema>;
 export type PluginWithState = z.infer<typeof pluginWithStateSchema>;
 export type ConnectPluginInput = z.infer<typeof connectPluginInputSchema>;
-export type AgentPluginConfig = z.infer<typeof agentPluginConfigSchema>;

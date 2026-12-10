@@ -846,6 +846,40 @@ describe("job copilot discovery", () => {
     expect(keeps("Berlin")).toBe(true);
     expect(keeps(null)).toBe(true);
     expect(keeps("Remote - Spain", undefined, undefined, { location: "spain" })).toBe(true);
+    // Operator 8/12 (relocation): an EU citizen can live in any EU/EEA country or Switzerland.
+    expect(keeps("Remote - Germany")).toBe(true);
+    expect(keeps("Remote (Netherlands only)")).toBe(true);
+    expect(keeps("Remote (USA)")).toBe(false);
+  });
+
+  it("discover searches Remotive, Jobicy (paged by cursor) and Arbeitnow (paged by links.next) worldwide (operator 8/12)", async () => {
+    const posted = new Date(Date.now() - 86_400_000).toISOString();
+    const urls: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      urls.push(url.toString());
+      if (url.hostname === "remotive.com") return new Response(JSON.stringify({ jobs: [
+        { url: "https://remotive.com/remote-jobs/software-dev/backend-engineer-1", title: "Backend Engineer", company_name: "Acme Remote", candidate_required_location: "Worldwide", publication_date: posted.slice(0, 19) },
+        { url: "https://remotive.com/remote-jobs/software-dev/backend-engineer-2", title: "Backend Engineer", company_name: "US Co", candidate_required_location: "USA", publication_date: posted.slice(0, 19) }
+      ] }), { status: 200 });
+      if (url.hostname === "jobicy.com") return new Response(JSON.stringify(url.searchParams.get("cursor")
+        ? { jobs: [{ url: "https://jobicy.com/jobs/2-backend-engineer", jobTitle: "Senior Backend Engineer", companyName: "Beta", jobGeo: "Germany", pubDate: posted }], hasMore: false }
+        : { jobs: [{ url: "https://jobicy.com/jobs/1-backend-engineer", jobTitle: "Backend Engineer", companyName: "Alpha", jobGeo: "Anywhere", pubDate: posted }], hasMore: true, nextCursor: "c2" }), { status: 200 });
+      const page = Number(url.searchParams.get("page"));
+      return new Response(JSON.stringify({ data: [{ url: `https://www.arbeitnow.com/jobs/companies/gamma/backend-engineer-${page}`, title: page === 1 ? "Backend Engineer (m/f/d)" : "Sales Manager",
+        company_name: "Gamma", remote: false, location: "Berlin", created_at: Math.floor(Date.now() / 1000) - 3600 }], links: { next: page === 1 ? "https://www.arbeitnow.com/api/job-board-api?page=2" : null } }), { status: 200 });
+    }) as typeof fetch;
+    const result = await createDiscovery({ fetchImpl, timeoutMs: 2000 }).search({ query: "backend engineer", sites: ["remotive", "jobicy", "arbeitnow"], limit: 50 } as never, [], async () => false);
+    expect(urls.sort()).toEqual([
+      "https://jobicy.com/api/jobs?count=100&tag=backend%20engineer",
+      "https://jobicy.com/api/jobs?count=100&tag=backend%20engineer&cursor=c2",
+      "https://remotive.com/api/remote-jobs?search=backend%20engineer",
+      "https://www.arbeitnow.com/api/job-board-api?page=1",
+      "https://www.arbeitnow.com/api/job-board-api?page=2"
+    ]);
+    expect(result.postings.map((posting) => [posting.ats, posting.company, posting.location, posting.remote]).sort()).toEqual([
+      ["arbeitnow", "Gamma", "Berlin", false], ["jobicy", "Alpha", "Remote", true], ["jobicy", "Beta", "Remote (Germany)", true], ["remotive", "Acme Remote", "Remote", true]
+    ]);
   });
 
   it("discover searches Himalayas by query and keeps only jobs open to Greece/EU by their country list", async () => {
@@ -905,10 +939,10 @@ describe("job copilot discovery", () => {
     }) as typeof fetch;
     const result = await createDiscovery({ fetchImpl, timeoutMs: 2000 }).search({ query: "backend engineer", sites: ["linkedin", "workable"], remote: true, limit: 50 } as never, [], async () => false);
     expect(urls.sort()).toEqual([
-      "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=backend%20engineer&location=Greece&f_WT=2&f_TPR=r2592000&start=0",
-      "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=backend%20engineer&location=Greece&f_WT=2&f_TPR=r2592000&start=10",
-      "https://jobs.workable.com/api/v1/jobs?query=backend%20engineer&location=Greece&workplace=remote",
-      "https://jobs.workable.com/api/v1/jobs?query=backend%20engineer&location=Greece&workplace=remote&pageToken=next"
+      "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=backend%20engineer&location=Worldwide&geoId=92000000&f_WT=2&f_TPR=r2592000&start=0",
+      "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=backend%20engineer&location=Worldwide&geoId=92000000&f_WT=2&f_TPR=r2592000&start=10",
+      "https://jobs.workable.com/api/v1/jobs?query=backend%20engineer&workplace=remote",
+      "https://jobs.workable.com/api/v1/jobs?query=backend%20engineer&workplace=remote&pageToken=next"
     ].sort());
     expect(result.scanned).toEqual([
       { ats: "linkedin", board: "backend engineer", count: 10, error: "HTTP 429" },

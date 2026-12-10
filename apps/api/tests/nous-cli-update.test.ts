@@ -2,7 +2,7 @@
 // update-all itself with space_cli_update; a long update answers at once and its result comes to the inbox as one line.
 import { expect, it } from "vitest";
 import type { CliUpdateAllDetection, CliUpdateAllRequest, CliUpdateAllResult } from "@space/contracts";
-import { CLI_MAJOR_NOTE, createNousCliUpdate } from "../src/nous/cli-update.js";
+import { CLI_BLOCK_NOTE, CLI_MAJOR_NOTE, createNousCliUpdate } from "../src/nous/cli-update.js";
 import { NOUS_PERSONA } from "../src/nous/service.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
@@ -64,6 +64,19 @@ it("answers a long update at once and brings its end to the inbox; a held major 
   expect(f.notices[0]!.key).toMatch(/^cli-update:/);
   expect(f.notices[0]!.line).toContain(CLI_MAJOR_NOTE);
   expect(f.calls).toHaveLength(1);
+});
+
+it("names VERSION_BLOCKED and SMOKE_FAILED (plan coWUp step 2) as routine holds, never an operator question", async () => {
+  const blocked = await fixture(async () => result([runtime("VERSION_BLOCKED", "Claude Code 2.1.305 is blocked (breaks resume); 2.1.300 stays until a release past it ships.", "WARN")]))
+    .tools.execute("space_cli_update", { runtimeId: "claude" }, ctx);
+  expect(blocked.result).toContain("WARN VERSION_BLOCKED: Claude Code 2.1.305 is blocked (breaks resume)");
+  expect(blocked.result).toContain(CLI_BLOCK_NOTE);
+  const smoke = await fixture(async () => result([runtime("SMOKE_FAILED", "Claude Code 2.1.305 was not activated: the functional smoke failed.", "FAIL")]))
+    .tools.execute("space_cli_update", { runtimeId: "claude" }, ctx);
+  expect(smoke).toMatchObject({ ok: false });
+  expect(smoke.result).toContain("Claude Code SMOKE_FAILED");
+  expect(smoke.result).toContain(CLI_BLOCK_NOTE);
+  expect(CLI_BLOCK_NOTE).toContain("never ask the operator");
 });
 
 it("is Nous's own: never a helper's, hidden on public installs, and the persona never asks the operator", async () => {

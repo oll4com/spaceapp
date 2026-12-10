@@ -4,6 +4,7 @@ import {
   type MarketingChannel, type NousDecision, type NousDecisionStatus, type NousOperatorRequest, type SpaceNotification
 } from "@space/contracts";
 import type { InboxEventRow, InboxRepository, PaneReport } from "@space/db";
+import { withoutOwnAddresses } from "../nous/tool-guards.js";
 
 /**
  * Plan clipboard:LkwKdOOh2mXK step 8 (operator 16/11 12:05): «Marketing Copilot needs you (Marketing Copilot 13)» titled reviews Nous held. A question
@@ -35,12 +36,14 @@ export interface InboxServiceDeps {
     get(owner: string, id: string): Promise<NousDecision | null>;
   };
   requests: { page(owner: string, options: { limit: number; before?: string }): Promise<{ requests: NousOperatorRequest[]; hasMore: boolean }> };
-  /** Whether a pane is still open (a needs-you card on a closed pane is nobody's). */
-  paneOpen(paneId: string): Promise<boolean>;
+  /** Whether a pane still exists, open or closed (operator 8/12: a closed pane's card stays the operator's and reopens it). */
+  paneKept(paneId: string): Promise<boolean>;
   /** Each pane's active plan (its newest report's planId). */
   panePlans(owner: string): Promise<Map<string, string>>;
   /** A plan's own title: a plan's Thread is named after it, not after whichever record opened it. */
   planTitle?(owner: string, planId: string): Promise<string | null>;
+  /** The operator's own addresses (ownAddressesOf), kept out of a done report's text shown on its request. */
+  ownAddresses?(owner: string): Promise<string[]>;
   now?: () => number;
   /** A Thread changed live (not in a backfill): the stream tells its owner's clients (step 2). */
   onChange?(owner: string, threadId: string): void;
@@ -128,7 +131,7 @@ export function createInboxService(deps: InboxServiceDeps) {
     return run;
   }
 
-  async function notificationMirror(record: SpaceNotification, paneOpen: (id: string) => Promise<boolean>): Promise<Mirror | null> {
+  async function notificationMirror(record: SpaceNotification, paneKept: (id: string) => Promise<boolean>): Promise<Mirror | null> {
     if (record.dedupeKey?.startsWith("nous:decision:")) return null; // its decision is mirrored instead
     const label = NOTIFICATION_SOURCE_LABELS[record.source] ?? record.source;
     const planId = planOf(record);
@@ -150,7 +153,7 @@ export function createInboxService(deps: InboxServiceDeps) {
       const place = needsYouPlace(record);
       // 17/11 (card 7454e78e): a closed pane's carried card has no pane yet is the operator's, as the pending count and Needs you list say.
       const forOperator = waits(record) && !heldForNous(record, clock()) && (/^nous:(?:plan|closed-pane):/.test(record.dedupeKey ?? "")
-        || (record.paneId ? await paneOpen(record.paneId) : false));
+        || (record.paneId ? await paneKept(record.paneId) : false));
       const ask: InboxAsk = defined({ open: waits(record), forOperator,
         kind: place === "PANE" ? "HANDS" as const : place === "OFF_SPACE" ? "OFF_SPACE" as const : /REVIEW|APPROVAL|PROPOSED/.test(record.kind) ? "APPROVAL" as const : "QUESTION" as const,
         options: asked.options ?? [], recommended: asked.recommended, answerKind: asked.answerKind, fields: asked.fields, deadline: asked.deadline,
@@ -320,11 +323,11 @@ export function createInboxService(deps: InboxServiceDeps) {
 
   function paneCache() {
     const seen = new Map<string, Promise<boolean>>();
-    return (id: string) => seen.get(id) ?? (seen.set(id, deps.paneOpen(id).catch(() => false)), seen.get(id)!);
+    return (id: string) => seen.get(id) ?? (seen.set(id, deps.paneKept(id).catch(() => false)), seen.get(id)!);
   }
   async function notificationMirrors(records: readonly SpaceNotification[]) {
-    const paneOpen = paneCache();
-    return (await Promise.all(records.map((record) => notificationMirror(record, paneOpen)))).filter((mirror): mirror is Mirror => mirror !== null);
+    const paneKept = paneCache();
+    return (await Promise.all(records.map((record) => notificationMirror(record, paneKept)))).filter((mirror): mirror is Mirror => mirror !== null);
   }
 
   /** Each page of a notification query, oldest page last (the list pages by createdAt). */
@@ -421,8 +424,10 @@ export function createInboxService(deps: InboxServiceDeps) {
       return serial(owner, async () => {
         const thread = await repository.threadOfPlan(owner, planId);
         if (!thread?.refs.requestId || thread.closedAt) return;
+        // Operator 8/12 (nous_msg:d5a10172): a done report's full text is the answer to the request, shown with it, not only "Done · 100%".
+        const answer = report.status === "DONE" && report.body?.trim() ? withoutOwnAddresses(report.body.trim(), await deps.ownAddresses?.(owner).catch(() => []) ?? []) : "";
         const event = await repository.append(owner, `pane_report:${report.id}:PROGRESS:0`, { threadId: thread.id, type: "PROGRESS", at: report.at, actor,
-          title: line, body: "", priority: "INFO", ref: `progress:${planId}` });
+          title: line, body: answer, priority: "INFO", ref: `progress:${planId}` });
         if (event) await refresh(owner, thread.id, [], false);
       });
     },

@@ -45,7 +45,8 @@ export function buildFreeLedger(input: { accounts: Array<{ provider: GatewayProv
     const lastDay = days.filter((row) => row.requests > 0).map((row) => row.day).sort().at(-1) ?? null;
     return [{ provider, label: GATEWAY_FREE_POOL_NAMES[provider]!, kind: grant ? "GRANT" : "FREE_TIER",
       granted: grant ? { amount: grant.amount, unit: grant.unit } : null, since: grant ? grant.since : null, validUntil: grant?.validUntil ?? null,
-      spent, left, leftPercent: left !== null && grant?.amount ? Math.max(0, Math.min(100, Math.round((left / grant.amount) * 1000) / 10)) : null,
+      spent, left, ...(grant?.unit === "usd" ? { todayUsd: Math.round(days.filter((row) => row.day === day(input.now)).reduce((total, row) => total + row.costUsd, 0) * 100) / 100 } : {}),
+      leftPercent: left !== null && grant?.amount ? Math.max(0, Math.min(100, Math.round((left / grant.amount) * 1000) / 10)) : null,
       lastUsedAt: lastDay, accounts: own.filter((account) => account.status === "ACTIVE" || account.status === "RATE_LIMITED").length, models,
       note: (grant?.note ?? tier ?? "").slice(0, 300) }];
   });

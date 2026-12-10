@@ -241,10 +241,11 @@ describe("Vault logins agents save (operator decision 2026-10-18)", () => {
 
 describe("Vault login page (nous_msg:cc5aba71)", () => {
   const origins = ["https://shop.example", "https://accounts.example"];
-  it("takes only an address on one of the item's own origins", () => {
+  it("takes only an address on an origin the item fills on", () => {
     expect(vaultLoginPageProblem("https://shop.example/portal-gui/login?next=1", origins)).toBeNull();
     expect(vaultLoginPageProblem("https://accounts.example/signin", origins)).toBeNull();
-    for (const bad of ["https://evil.example/login", "https://sub.shop.example/login", "http://shop.example/login", "https://shop.example:8443/login",
+    expect(vaultLoginPageProblem("https://sub.shop.example/login", origins)).toBeNull();
+    for (const bad of ["https://evil.example/login", "http://shop.example/login", "https://shop.example:8443/login",
       "https://u:p@shop.example/login", "javascript:alert(1)", "/login", "not a url"]) expect(vaultLoginPageProblem(bad, origins), bad).not.toBeNull();
     const item = {
       id: newVaultHandle("vault_item"), label: "Synthetic login", origins, fieldRoles: ["USERNAME", "PASSWORD"],
@@ -253,6 +254,9 @@ describe("Vault login page (nous_msg:cc5aba71)", () => {
     expect(vaultItemMetadataSchema.parse(item).loginPage).toBeNull();
     expect(vaultItemMetadataSchema.safeParse({ ...item, loginPage: "https://shop.example/login" }).success).toBe(true);
     expect(vaultItemMetadataSchema.safeParse({ ...item, loginPage: "https://evil.example/login" }).success).toBe(false);
+    // 10/12 Datadog: a host of the same registrable domain (it fills there already), never another site or plain http.
+    expect(vaultItemMetadataSchema.safeParse({ ...item, loginPage: "https://app.shop.example/login" }).success).toBe(true);
+    expect(vaultItemMetadataSchema.safeParse({ ...item, loginPage: "http://app.shop.example/login" }).success).toBe(false);
   });
 
   it("opens the login page when there is one, else the first origin", () => {

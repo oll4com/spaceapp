@@ -29,8 +29,9 @@ export async function failedSigninResetAskHold(signins: Pick<SiteSigninsReposito
 
 /** space_ask_operator's reset checks in one place: none while the stored sign-in works (nous_msg:fe72e061), none after it failed (above). */
 export async function resetAskHold(signins: Pick<SiteSigninsRepository, "list"> | undefined, owner: string,
-  ask: { title: string; text: string; site?: string; checked?: readonly string[] }): Promise<{ display: string; text: string } | null> {
-  const working = await workingSigninHold(signins, owner, { text: ask.text, ...(ask.site ? { site: ask.site } : {}), ...(ask.checked ? { checked: ask.checked } : {}) });
+  ask: { title: string; text: string; site?: string; checked?: readonly string[]; category?: string }): Promise<{ display: string; text: string } | null> {
+  // 9/12: a RELEASE push whose text only mentions «σύνδεση ή κωδικό» asks no sign-in; only a real reset ask is held there.
+  const working = ask.category === "RELEASE" && !RESET_ASK.test(ask.text) ? null : await workingSigninHold(signins, owner, { text: ask.text, ...(ask.site ? { site: ask.site } : {}), ...(ask.checked ? { checked: ask.checked } : {}) });
   if (working) return { display: "The stored sign-in works", text: working.replace("Nothing raised.", "Nothing asked.") };
   const failed = await failedSigninResetAskHold(signins, owner, ask);
   return failed ? { display: "The Vault may reset this already", text: failed } : null;

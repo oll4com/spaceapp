@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { GatewayAccount, GatewayLanMode, GatewayProviderOrder, GatewayRoutingStrategy, GatewaySettings, GatewaySettingsUpdateRequest, GatewayStatus, GatewayStreamTransport,
+import type { GatewayAccount, GatewayFreeLedger, GatewayLanMode, GatewayProviderOrder, GatewayRoutingStrategy, GatewaySettings, GatewaySettingsUpdateRequest, GatewayStatus, GatewayStreamTransport,
   GatewayWindowChoice } from "@space/contracts";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { errorText, type SpaceGatewayClient } from "./gateway-client.js";
@@ -220,6 +220,35 @@ function ClaudeReserveSection({ settings, client, onSaved }: { settings: Gateway
   );
 }
 
+/** Claude on Bedrock, the reserve after the subscriptions (operator YES 8/12): its daily cap, today's spend and the credit left. */
+function BedrockReserveSection({ settings, client, onSaved }: { settings: GatewaySettings; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void }) {
+  const [cap, setCap] = useState(String(settings.bedrockDailyCapUsd));
+  const [row, setRow] = useState<GatewayFreeLedger["rows"][number] | null>(null);
+  const { saving, message, setMessage, save } = useSettingsSaver(client, onSaved);
+  useEffect(() => { void client.freeLedger?.().then((ledger) => setRow(ledger.rows.find((entry) => entry.provider === "BEDROCK") ?? null)).catch(() => undefined); }, [client]);
+  const on = settings.providerOrder.some((entry) => entry.route === "BEDROCK" && entry.enabled);
+  return (
+    <form className="gw-card" aria-label="Claude on Bedrock reserve" onSubmit={(event) => {
+      event.preventDefault();
+      const dollars = Number(cap);
+      if (!Number.isFinite(dollars) || dollars <= 0 || dollars > 10_000) { setMessage({ tone: "error", text: "The daily cap must be above $0 and at most $10,000." }); return; }
+      void save({ bedrockDailyCapUsd: dollars });
+    }}>
+      <header><h3>Claude on Bedrock reserve</h3></header>
+      <p className="space-gateway-note gw-bedrock-spend" role="status">
+        {on ? "On" : "Off"} in the provider order (Routing) · today {row?.todayUsd !== undefined ? `$${row.todayUsd.toFixed(2)}` : "unknown"} of ${settings.bedrockDailyCapUsd} cap
+        {" "}· credit left {row?.left != null ? `$${row.left.toFixed(2)}` : "unknown"}{row?.validUntil ? ` until ${row.validUntil}` : ""}
+      </p>
+      <label className="space-gateway-field">Daily cap (US$)
+        <input type="number" min={1} max={10000} step={1} value={cap} onChange={(event) => setCap(event.target.value)} />
+        <span>Used only after the Claude and Codex subscriptions are spent; Claude Code reaches it only when the Claude subscriptions are. It stops at 90% of this cap each day (UTC) and at 90% of the AWS credit.</span>
+      </label>
+      <SaveMessage message={message} />
+      <button type="submit" className="space-gateway-button primary" disabled={saving}>Save cap</button>
+    </form>
+  );
+}
+
 /** Each switch saves at once; an off provider stays listed, disabled, in the Live pane and keeps its keys. */
 function LiveProvidersSection({ settings, client, onSaved }: { settings: GatewaySettings; client: SpaceGatewayClient; onSaved: (settings: GatewaySettings) => void }) {
   const { saving, message, save } = useSettingsSaver(client, onSaved);
@@ -253,6 +282,7 @@ export function GatewaySettingsTab({ settings, status, client, onSaved }: {
     <div className="space-gateway-panel">
       <DisplaySection settings={settings} client={client} onSaved={onSaved} />
       <ClaudeReserveSection settings={settings} client={client} onSaved={onSaved} />
+      <BedrockReserveSection settings={settings} client={client} onSaved={onSaved} />
       <WarmupSection settings={settings} client={client} onSaved={onSaved} />
       <PoliciesSection settings={settings} client={client} onSaved={onSaved} />
       <LanSection settings={settings} status={status} client={client} onSaved={onSaved} />
@@ -310,6 +340,7 @@ const providerRouteLabels: Record<GatewayProviderOrder[number]["route"], { name:
   CLAUDE: { name: "Claude", detail: "Claude Max subscription accounts, run by Claude Code" },
   CODEX: { name: "Codex", detail: "Codex subscription accounts, run by Codex" },
   CLAUDE_OPENCODE: { name: "Claude via OpenCode", detail: "Claude API-key account (paid per token, within its daily allowance), run by OpenCode; never Claude Code" },
+  AZURE_OPENAI: { name: "Azure OpenAI", detail: "GPT-6.2 Sol on Microsoft startup credits, run by OpenCode for Nous" },
   ANTIGRAVITY: { name: "Gemini 4 (Antigravity)", detail: "Gemini 4 models (Neon, Hydrogen, Orchestrator; Argon listed only while the catalog has no Neon) on the Antigravity accounts" },
   ANTIGRAVITY_FLASH: { name: "Gemini Flash (Antigravity)", detail: "Gemini Flash models on the Antigravity accounts" },
   ANTIGRAVITY_CLAUDE: { name: "Claude (Antigravity)", detail: "Claude models on the Antigravity accounts (their Claude · GPT quota), run by Nous's Gemini runtime" },

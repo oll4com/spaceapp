@@ -204,8 +204,10 @@ export function createNeedsYouPlaces(deps: PageDeps & { notifications: { addPayl
 
 /** Goal 7365014c (card c154350b closed unanswered 29/11): only a card that exists to send the operator to a page closes when the page is gone (a code
  *  is typed there, a Go now-only card offers nothing else, 74a2b433); any other ask stays open. */
-export function needsYouPageOnly(card: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload">): boolean {
+export function needsYouPageOnly(card: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload"> & { link?: { target?: string } }): boolean {
   const ask = needsYouAsk(card);
+  // Operator 8/12 (Leo's API token and Meta keys card 74a2dd1f closed unanswered): an address is never gone, only a room with no browser to open it.
+  if (card.source !== "BROWSER_HANDOFF" && card.link?.target?.startsWith("url:")) return false;
   return card.source === "BROWSER_HANDOFF" || /HANDOFF|SIGN_IN|LOGIN|CAPTCHA/i.test(card.kind) || ask.question === NEEDS_YOU_START_NOW
     || Boolean((card.payload.ask as { code?: unknown } | undefined)?.code)
     || (ask.options?.length === 1 && ask.options[0] === NEEDS_YOU_GO_NOW && !ask.answerKind);

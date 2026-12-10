@@ -188,10 +188,12 @@ export function vaultFieldScript(role: Role, action: FieldAction, expectLength =
     // Enter does nothing in a form with no submit button (DCMnetwork's "Log In" is an <input type="button"> with an onclick, 13/11):
     // a person clicks its one sign-in button there; none or several is left to the agent.
     const controls = form ? Array.from(form.elements) : Array.from(dialog.querySelectorAll("button, input"));
+    const confirms = (c) => /^\\s*(log ?in|sign ?(in|on|up)|register|create|join|submit|continue|next|save|change|update|confirm|verify|επαλήθευσ|σύνδεσ|είσοδ|εγγραφ)/i.test(c.value || c.textContent || c.getAttribute("aria-label") || "");
     if (dialog || !controls.some((c) => /^(submit|image)$/.test(c.type) && !c.disabled)) {
-      const buttons = controls.filter((c) => (c.type === "button" || (dialog && c.type === "submit")) && usable(c)
-        && /^\\s*(log ?in|sign ?(in|on|up)|register|create|join|submit|continue|next|save|change|update|confirm|verify|επαλήθευσ|σύνδεσ|είσοδ|εγγραφ)/i.test(c.value || c.textContent || c.getAttribute("aria-label") || ""));
-      if (buttons.length !== 1) return { found: true, form: true, button: false };
+      const buttons = controls.filter((c) => (c.type === "button" || (dialog && c.type === "submit")) && usable(c) && confirms(c));
+      // GitHub's Edit authenticator dialog (7/12) enables Save only after it checks the typed code: say so, and the caller waits.
+      const pending = controls.some((c) => c.disabled && (/^(submit|image)$/.test(c.type) || (c.type === "button" && confirms(c))));
+      if (buttons.length !== 1) return { found: true, form: true, button: false, pending };
       buttons[0].click(); return { found: true, form: true, clicked: true }; }
     el.focus(); return { found: true, form: true, focused: focused() === el && document.hasFocus() }; }
   return { found: true, maxLength: el.maxLength > 0 ? el.maxLength : null, minLength: el.minLength > 0 ? el.minLength : null,
@@ -539,7 +541,11 @@ async function typeIn(page: SealedFillPage, at: (role: Role) => Where, roles: Ro
       const live = await sameTarget();
       if (live !== "OK") { await scrub(); return result("ORIGIN_MISMATCH", live, null, typed); }
       const last = filled[filled.length - 1]!;
-      const form = await field(page, at(last), last, "submit");
+      let form = await field(page, at(last), last, "submit");
+      for (const deadline = Date.now() + lateWaitMs; form.button === false && form.pending === true && Date.now() < deadline;) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        form = await field(page, at(last), last, "submit");
+      }
       if (form.form !== true) return result("FILLED", "NO_FORM", sealedGenerated, typed, fields);
       if (form.button === false) return result("FILLED", "NO_SUBMIT_BUTTON", sealedGenerated, typed, fields);
       if (form.clicked === true) return result("SUBMITTED", null, sealedGenerated, typed, fields);

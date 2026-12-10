@@ -54,7 +54,7 @@ export type EngineerProjectStatus = z.infer<typeof engineerProjectStatusSchema>;
 export const ENGINEER_ACTIVE_STATUSES: readonly EngineerProjectStatus[] = ["LEASED", "RUNNING", "WAITING_QUEUE"];
 /** Finished: no longer counts for the duplicate guard. */
 export const ENGINEER_CLOSED_STATUSES: readonly EngineerProjectStatus[] = ["DONE", "FAILED", "CANCELLED"];
-/** Status moves the repository accepts; anything else is refused (null). LEASED→READY is the lease expiry, not a report; RUNNING and WAITING_QUEUE may stay (a report or another ticket); BLOCKED→RUNNING is its own worker resuming once its areas are free. */
+/** Status moves the repository accepts; anything else is refused (null). LEASED→READY is the lease expiry, not a report; RUNNING and WAITING_QUEUE may stay (a report or another ticket); BLOCKED→RUNNING is its own worker resuming once its areas are free; NEEDS_DECISION→RUNNING once its question is answered (the service checks). */
 export const ENGINEER_STATUS_MOVES: Readonly<Record<EngineerProjectStatus, readonly EngineerProjectStatus[]>> = {
   QUEUED: ["READY", "NEEDS_DECISION", "CANCELLED"],
   READY: ["QUEUED", "NEEDS_DECISION", "CANCELLED"],
@@ -62,7 +62,7 @@ export const ENGINEER_STATUS_MOVES: Readonly<Record<EngineerProjectStatus, reado
   RUNNING: ["RUNNING", "WAITING_QUEUE", "BLOCKED", "NEEDS_DECISION", "DONE", "FAILED", "CANCELLED", "READY"],
   WAITING_QUEUE: ["WAITING_QUEUE", "RUNNING", "BLOCKED", "DONE", "FAILED", "CANCELLED", "READY"],
   BLOCKED: ["RUNNING", "READY", "CANCELLED", "FAILED"],
-  NEEDS_DECISION: ["READY", "CANCELLED"],
+  NEEDS_DECISION: ["READY", "RUNNING", "CANCELLED"],
   DONE: [], FAILED: [], CANCELLED: []
 };
 /** 0 urgent (failed stable, live regression), 1 operator order, 2 goal/review/alert, 3 improvement. */

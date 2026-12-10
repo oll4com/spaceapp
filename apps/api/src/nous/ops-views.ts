@@ -15,7 +15,7 @@ export interface NousOpsDeps {
   /** Nous Cloud installs (the ADMIN Resources › Nous Cloud view): never an invite, key or token. */
   nousCloud?: (days: number) => Promise<NousCloudReport>;
   /** Space Gateway's admin reads (gap audit, plan clipboard:ajcJqa3IW6Eh): never a key secret, never a request body. */
-  gatewayAdmin?: Pick<GatewayAdminService, "listAccounts" | "listApiKeys" | "listRequestLogs" | "report" | "lostTokens" | "anthropicBilling"> & Partial<Pick<GatewayAdminService, "getSettings" | "tokenReview" | "projectUsage" | "gatewayAdmin">>;
+  gatewayAdmin?: Pick<GatewayAdminService, "listAccounts" | "listApiKeys" | "listRequestLogs" | "report" | "lostTokens" | "anthropicBilling"> & Partial<Pick<GatewayAdminService, "getSettings" | "tokenReview" | "projectUsage" | "gatewayAdmin" | "turnRequestLogs">>;
 }
 
 export const nousUsageRangeSchema = z.enum(["1h", "24h", "7d", "30d"]);

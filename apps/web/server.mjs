@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { webSentryConfig } from "./sentry-config.mjs";
+import { createSignInBudget, RELAY_SIGN_IN_PATHS, relayRequestCookie, relaySetCookie } from "./web-relay/boundary.mjs";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -139,6 +140,21 @@ function appendForwardedFor(existing, remoteAddress) {
   return `${chain}, ${next}`;
 }
 
+// A browser through the web relay: only the relay's word for its address counts, never a header it sent (docs/agents/web-relay.md).
+// Host is the relay's name, not the browser's Host header; cookies cross only as __Host- (boundary.mjs).
+const relaySockets = new WeakMap();
+let webRelay = null;
+const relaySignIns = createSignInBudget();
+function applyRelayHeaders(request, headers) {
+  const address = relaySockets.get(request.socket);
+  if (!address) return headers;
+  delete headers.cookie;
+  const cookie = relayRequestCookie(request.headers.cookie);
+  if (cookie) headers.cookie = cookie;
+  return Object.assign(headers, { "x-forwarded-host": webRelay?.status().host ?? "", "x-forwarded-for": address,
+    "x-forwarded-proto": "https", "x-forwarded-port": "443" });
+}
+
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -220,6 +236,13 @@ function proxyRequest(request, response, requestUrl) {
   headers["x-forwarded-for"] = appendForwardedFor(request.headers["x-forwarded-for"], request.socket.remoteAddress);
   headers["x-forwarded-port"] = request.headers["x-forwarded-port"] ?? "";
   headers["x-forwarded-proto"] = request.headers["x-forwarded-proto"] ?? "http";
+  applyRelayHeaders(request, headers);
+  const relayed = relaySockets.has(request.socket);
+  if (relayed && request.method === "POST" && RELAY_SIGN_IN_PATHS.has(requestUrl.pathname) && !relaySignIns.take()) {
+    sendJson(response, 429, { error: { code: "RATE_LIMITED", message: "Too many sign-in attempts through the relay. Try again later." } },
+      { "retry-after": String(relaySignIns.retryAfterSeconds()) });
+    return;
+  }
 
   const retryable = retryableProxyMethods.has(request.method ?? "GET");
   const recoveryDeadline = retryable ? Date.now() + apiRecoveryWindowMs : 0;
@@ -249,6 +272,7 @@ function proxyRequest(request, response, requestUrl) {
             responseHeaders[name] = value;
           }
         }
+        if (relayed && responseHeaders["set-cookie"]) responseHeaders["set-cookie"] = relaySetCookie(responseHeaders["set-cookie"]);
         response.writeHead(upstreamResponse.statusCode ?? 502, responseHeaders);
         upstreamResponse.pipe(response);
       }
@@ -297,6 +321,7 @@ function proxyUpgrade(request, socket, head, requestUrl) {
       "x-forwarded-port": request.headers["x-forwarded-port"] ?? "",
       "x-forwarded-proto": request.headers["x-forwarded-proto"] ?? "http"
     };
+    applyRelayHeaders(request, headers);
     const headerLines = Object.entries(headers)
       .filter(([, value]) => value !== undefined)
       .flatMap(([name, value]) => Array.isArray(value) ? value.map((item) => `${name}: ${item}`) : [`${name}: ${value}`]);
@@ -660,6 +685,10 @@ function handleRequest(request, response, requestUrl) {
     response.end();
     return;
   }
+  if (requestUrl.pathname === "/web-relay/status" && request.method === "GET") {
+    sendJson(response, 200, webRelay?.status() ?? { state: "off", host: null, certificateExpires: null }, { "cache-control": "no-store" });
+    return;
+  }
   if (requestUrl.pathname === "/homepage-config.js" && (request.method === "GET" || request.method === "HEAD")) {
     sendHomepageConfig(request, response);
     return;
@@ -744,6 +773,18 @@ server.listen(port, host, () => {
     })
   );
 });
+
+if (process.env.SPACE_WEB_RELAY_URL) {
+  if (!process.env.SPACE_WEB_RELAY_STATE_DIR) throw new Error("SPACE_WEB_RELAY_STATE_DIR is required with SPACE_WEB_RELAY_URL");
+  const { startWebRelay } = await import("./web-relay/client.mjs");
+  webRelay = startWebRelay({
+    url: process.env.SPACE_WEB_RELAY_URL,
+    stateDir: process.env.SPACE_WEB_RELAY_STATE_DIR,
+    acmeDirectory: process.env.SPACE_WEB_RELAY_ACME_DIRECTORY || undefined,
+    server,
+    onSocket: (socket, address) => relaySockets.set(socket, address)
+  });
+}
 
 server.on("upgrade", (request, socket, head) => {
   const requestUrl = parseRequestUrl(request);
