@@ -156,7 +156,7 @@ Start the light profile, wait for `/readyz`, exercise every command exposed by
 `npx --yes run-spaceapp@next help`, the first-owner token flow, CLI host, and
 persistent-state update behavior. Run a separate explicit standard-profile
 cycle for the browser host, then remove the complete temporary installation.
-Never use `/srv/space` for release acceptance.
+Never use the private source checkout for release acceptance.
 
 Before promotion:
 

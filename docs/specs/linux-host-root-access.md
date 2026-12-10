@@ -202,7 +202,7 @@ npm audit --audit-level=high
   add host namespaces, Docker socket, devices, or passwordless sudo.
 - Never: enable host-root implicitly; run host-root on Windows/macOS; expose
   the web application beyond loopback as part of this change; touch
-  `VM207:/srv/space` or `spaceapp.dev`.
+  the private source host or `spaceapp.dev`.
 
 ## Success criteria
 

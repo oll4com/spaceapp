@@ -24,7 +24,7 @@ test('only native explicitly zero-priced tool models are eligible',()=>{
  assert.deepEqual(parseCatalog(catalog(entry('free'),entry('paid',1))).map(x=>x.id),['opencode/free']);
  // A paid tier, a disabled model or another provider is never a free candidate; newest release first.
  const tiered={...entry('tiered'),cost:[{input:0,output:0},{input:1,output:2}]};
- assert.deepEqual(parseCatalog(catalog(entry('older',0,1),tiered,{...entry('off'),enabled:false},{...entry('other'),providerID:'yunwu'},entry('newer',0,2))).map(x=>x.id),
+ assert.deepEqual(parseCatalog(catalog(entry('older',0,1),tiered,{...entry('off'),enabled:false},{...entry('other'),providerID:'yunwu'},entry('newer',0,2))).map(x=>x.id), // leak-scan:allow (third-party provider id)
   ['opencode/newer','opencode/older']);
 });
 test('only a completed read tool call followed by the file token counts as working',()=>{

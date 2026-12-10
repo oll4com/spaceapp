@@ -182,7 +182,7 @@ test("public Compose runs without host Docker access or development credentials"
   assert.match(compose, /exec \/etc\/temporal\/entrypoint\.sh autosetup/);
   assert.match(compose, /cluster health.*&& temporal operator namespace describe --namespace default/);
   assert.doesNotMatch(compose, /space-dev|dev-only|docker\.sock/);
-  assert.doesNotMatch(compose, /\/srv\/space|\/home\/spaceapp-user|\/etc\/docs|olla\.gr|Legacy/i);
+  assert.doesNotMatch(compose, /\/srv\/space|\/home\/spaceapp-user|\/etc\/docs|olla\.gr|Legacy/i); // leak-scan:allow (absence check)
   assert.doesNotMatch(compose, /POSTGRES_PASSWORD:\s*\S+/);
   assert.doesNotMatch(compose, /^name:/m);
 
@@ -325,7 +325,7 @@ test("public CLI wrapper isolates provider state and supports protected DeepSeek
   assert.match(wrapper, /cursor\) \[ -s "\$state_root\/\.config\/cursor\/auth\.json" \]/);
   assert.match(wrapper, /copilot\) \[ -s "\$state_root\/config\.json" \]/);
   assert.doesNotMatch(wrapper, /setup_deepseek_credential|read -r -s/);
-  assert.doesNotMatch(wrapper, /Legacy|\/home\/spaceapp-user|\/srv\/space/i);
+  assert.doesNotMatch(wrapper, /Legacy|\/home\/spaceapp-user|\/srv\/space/i); // leak-scan:allow (absence check)
 });
 
 test("memory-names moves legacy gemini_history memory once and keeps the old names as links (pilot F13)", async () => {
@@ -363,7 +363,7 @@ test("core seeds generic starter memory only when mutable owner memory is absent
   assert.match(core, /space_memory_monthly\.md/);
   assert.doesNotMatch(core, /gemini_history|SPACE_GEMINI_MEMORY/);
   assert.match(starter, /^# SpaceApp Memory/m);
-  assert.doesNotMatch(starter, /\/etc\/docs|\/srv\/space|spaceapp-user|oll4\.com/i);
+  assert.doesNotMatch(starter, /\/etc\/docs|\/srv\/space|spaceapp-user|oll4\.com/i); // leak-scan:allow (absence check)
 });
 
 test("runtime images carry no TypeScript compiler (TypeScript 7's Go binary brought fixable Go stdlib CVEs, 1.2.0)", async () => {
