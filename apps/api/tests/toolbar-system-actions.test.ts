@@ -35,7 +35,7 @@ const usage = {
 const antigravityUsage = {
   data: [{
     id: "in1",
-    label: "Indgmopai 1",
+    label: "space-mailbox-5 1",
     email: "account-b1@gmail.example",
     tier: "Google AI Pro",
     status: "CONNECTED" as const,
