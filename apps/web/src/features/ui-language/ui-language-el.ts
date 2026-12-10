@@ -5389,4 +5389,15 @@ export const EL: Record<string, string> = {
   "Loading… (Gmail asks for a short wait)": "Φόρτωση… (το Gmail ζητά λίγη αναμονή)", "Gmail is busy right now. Try again in a minute.": "Το Gmail είναι απασχολημένο αυτή τη στιγμή. Δοκίμασε ξανά σε ένα λεπτό.",
   "The images could not be loaded.": "Οι εικόνες δεν φορτώθηκαν.",
   "The mail could not be loaded. Gmail may be busy; try again in a minute.": "Το email δεν φορτώθηκε. Το Gmail ίσως είναι απασχολημένο· δοκίμασε ξανά σε ένα λεπτό.",
+  // Date & time settings card (DateTimeSettingsCard.tsx).
+  "Date and time format settings": "Ρυθμίσεις μορφής ημερομηνίας και ώρας",
+  "Reset returns to UTC, 24-hour time and day/month/year.": "Η επαναφορά επιστρέφει σε UTC, 24ωρη ώρα και ημέρα/μήνα/έτος.",
+  "Reset to defaults (UTC, 24-hour & DD/MM/YYYY)": "Επαναφορά στις προεπιλογές (UTC, 24ωρο & ΗΗ/ΜΜ/ΕΕΕΕ)",
+  "Reset date and time settings to defaults": "Επαναφορά ρυθμίσεων ημερομηνίας και ώρας στις προεπιλογές",
+  "Use this browser's time zone ({zone})": "Χρήση της ζώνης ώρας αυτού του browser ({zone})",
+  "Detect": "Εντοπισμός",
+  "All time zones": "Όλες οι ζώνες ώρας",
+  "24-hour (e.g. 17:30:00)": "24ωρο (π.χ. 17:30:00)",
+  "12-hour (e.g. 5:30:00 PM)": "12ωρο (π.χ. 5:30:00 PM)",
+  "Clock preview": "Προεπισκόπηση ρολογιού",
 };
