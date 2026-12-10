@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, InMemoryTelegramPersistence, SpaceEventBus, TelegramIntegrationManager, TelegramSecretStore } from "@space/runtime";
-import type { Event, JobApplyRun, Pane } from "@space/contracts";
+import type { Event, JobApplication, JobApplyRun, Pane } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
-import { createJobApplyRunKick } from "../src/job-apply/routes.js";
+import { createJobApplyRunKick, jobApplyBacklog } from "../src/job-apply/routes.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -146,6 +146,14 @@ describe("job copilot run supervisor", () => {
     } finally {
       await app.close();
     }
+  });
+
+  // Report audit 10/12: Nous's pane board counted the whole queue (166) as waiting for the copilot while none could be taken.
+  it("counts as backlog only postings with no employer hold on a site under its daily cap", async () => {
+    const row = (company: string, ats: string, notBefore: string | null = null) => ({ company, ats, notBefore, status: "QUEUED" }) as JobApplication;
+    const pacing = vi.fn(async (_owner: string, site: string) => ({ nextAllowedAt: site === "linkedin" ? "tomorrow" : null }) as never);
+    const queue = [row("OpenAI", "ashby", "2027-02-24T00:00:00.000Z"), row("openai ", "ashby"), row("Acme", "linkedin"), row("Globex", "greenhouse")];
+    expect(await jobApplyBacklog({ pacing }, "user:1", { jobApplyMetadata: null }, queue, "2026-12-10T22:00:00.000Z")).toBe(1);
   });
 
   it("queues postings, starts a run with a kickoff into the pane CLI, serves job_next, closes with job_report and finishes", async () => {

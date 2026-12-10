@@ -56,7 +56,7 @@ describe("browser census", () => {
   it("names each session's account email from the API's own records, and none for a pane's own profile", async () => {
     const owner = "user:operator";
     const profiles = "/opt/spaceapp/var/artifacts/browser-profiles";
-    const accounts = [{ id: "google_account:good1", email: "ntheogr@example.com" }, { id: "google_account:other2", email: "other@example.com" }];
+    const accounts = [{ id: "google_account:good1", email: "space-mailbox-1@example.com" }, { id: "google_account:other2", email: "other@example.com" }];
     const sessions = [
       session("pane:google01", `${profiles}/google-accounts/aa/bb`, [], "google-account:google_account:good1"),
       session("pane:gemini01", `${profiles}/cli-accounts/cc`, [], `cli-account:${youtubeAccountProfileKey(owner, "gemini-two")}`),
@@ -73,7 +73,7 @@ describe("browser census", () => {
       fencedTargets: async () => [], geminiEmails
     });
     expect(Object.fromEntries(census.sessions.map((row) => [row.paneId, row.accountEmail]))).toEqual({
-      "pane:google01": "ntheogr@example.com", "pane:gemini01": "pirni@example.com", "pane:freela01": "other@example.com",
+      "pane:google01": "space-mailbox-1@example.com", "pane:gemini01": "pirni@example.com", "pane:freela01": "other@example.com",
       "pane:freela02": "pirni@example.com", "pane:ownpro01": null, "pane:unknown1": null, "pane:gone0001": null
     });
     // The Gemini emails are read once per census, through the account menu's own reader.

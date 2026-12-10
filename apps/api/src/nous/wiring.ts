@@ -8,6 +8,7 @@ import { siteSigninsFor } from "../site-signins.js";
 import { otpSwapDoneHold } from "../signin-readback.js";
 import { linkLease } from "../instance-link/lease.js";
 import { instanceLinksFor } from "../instance-link/routes.js";
+import { jobApplyBacklog } from "../job-apply/routes.js";
 import { renderPeers } from "../instance-link/peers.js";
 import { createNousRequestDone, createReleaseShipped, openRequestsOf, reportedTickets, priorityPanesOf, quietRequestsOf, REQUEST_DONE_NOTE_PREFIX } from "./request-done.js";
 import { activePaceCapEmergency, createPaceCapEmergency, emergencyReleases, PACE_CAP_EMERGENCY_NOTE, paceCapEmergencyText, parsePaceCapEmergency } from "./pace-cap-emergency.js";
@@ -1785,7 +1786,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       if (pane.mode === "MARKETING_COPILOT" && marketing) return (await marketing.runView(owner, pane)).backlog;
       if (pane.mode === "FREELANCE_COPILOT" && freelance) return (await freelance.runView(owner, pane)).backlog;
       if (pane.mode === "MAIL_COPILOT" && mail) return (await mail.runView(owner, pane.id)).backlog;
-      if (pane.mode === "JOB_APPLY" && job) return (await job.runView(owner, pane.id)).queue.length;
+      if (pane.mode === "JOB_APPLY" && job) return jobApplyBacklog(job, owner, pane, (await job.runView(owner, pane.id)).queue);
       return 0;
     };
     return Object.fromEntries(await Promise.all(panes.filter((pane) => !pane.isClosed).map(async (pane) => [pane.id, await count(pane).catch(() => 0)] as const)));

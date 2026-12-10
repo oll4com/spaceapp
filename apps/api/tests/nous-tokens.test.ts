@@ -152,23 +152,23 @@ describe("Nous automatic low-spend policy", () => {
     expect(gatewayWeekPace(account("a", 10, week(80)), now)).toMatchObject({ points: 9, pace: "AHEAD" });
     expect(gatewayWeekPace(account("a", 10, week(null)), now)).toMatchObject({ points: null, pace: null });
     expect(gatewayWeekPace(account("a", 10, { secondaryWindow: { usedPercent: 50, resetAt: new Date(now - 1).toISOString(), windowMinutes: 10080 } }), now)).toBeNull();
-    // niggmopai (prolite): Gateway reports only the weekly window, as the primary one.
-    const prolite = account("niggmopai", 8, { provider: "CODEX", planType: "prolite", primaryWindow: { usedPercent: 8, resetAt: inTwoDays, windowMinutes: 10080 },
+    // space-mailbox-6 (prolite): Gateway reports only the weekly window, as the primary one.
+    const prolite = account("space-mailbox-6", 8, { provider: "CODEX", planType: "prolite", primaryWindow: { usedPercent: 8, resetAt: inTwoDays, windowMinutes: 10080 },
       secondaryWindow: { usedPercent: null, resetAt: null, windowMinutes: null } });
-    const plus = account("ntheogr", 49, { provider: "CODEX", planType: "plus", ...week(80) });
+    const plus = account("space-mailbox-1", 49, { provider: "CODEX", planType: "plus", ...week(80) });
     const paused = account("free", 0, { provider: "CODEX", planType: "free", status: "PAUSED" });
     const state = compute([account("ntheo", 10, week(54)), prolite, plus, paused]);
     const text = renderNousTokens(state, "Asia/Bangkok", now);
-    expect(text).toContain("Codex 5-hour niggmopai none, ntheogr 49%;");
-    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00; Codex niggmopai 8%/71% -63 UNDER 26 Oct, 16:00, ntheogr 80%/71% +9 AHEAD 26 Oct, 16:00;");
-    expect(text).toContain("- CODEX niggmopai · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
-    expect(text).not.toContain("niggmopai · ACTIVE: 5-hour");
+    expect(text).toContain("Codex 5-hour space-mailbox-6 none, space-mailbox-1 49%;");
+    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00; Codex space-mailbox-6 8%/71% -63 UNDER 26 Oct, 16:00, space-mailbox-1 80%/71% +9 AHEAD 26 Oct, 16:00;");
+    expect(text).toContain("- CODEX space-mailbox-6 · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
+    expect(text).not.toContain("space-mailbox-6 · ACTIVE: 5-hour");
     expect(text).toContain("- CLAUDE ntheo · ACTIVE: 5-hour: 10% used; reset 24 Oct 2026, 17:00 Asia/Bangkok; 7-day: 54% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -17 UNDER");
-    // After Gateway moved niggmopai's week to the weekly slot, PostgreSQL keeps the blanked 5-hour slot's length: it is no window.
-    const moved = account("niggmopai", 8, { provider: "CODEX", planType: "prolite", primaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 10080 },
+    // After Gateway moved space-mailbox-6's week to the weekly slot, PostgreSQL keeps the blanked 5-hour slot's length: it is no window.
+    const moved = account("space-mailbox-6", 8, { provider: "CODEX", planType: "prolite", primaryWindow: { usedPercent: null, resetAt: null, windowMinutes: 10080 },
       secondaryWindow: { usedPercent: 8, resetAt: inTwoDays, windowMinutes: 10080 } });
     expect(gatewayWeekPace(moved, now)).toMatchObject({ usedPercent: 8, points: -63 });
-    expect(renderNousTokens(compute([moved]), "Asia/Bangkok", now)).toContain("- CODEX niggmopai · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
+    expect(renderNousTokens(compute([moved]), "Asia/Bangkok", now)).toContain("- CODEX space-mailbox-6 · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
     expect(text).not.toMatch(/free · PAUSED[^\n]*pace/);
   });
 
@@ -176,8 +176,8 @@ describe("Nous automatic low-spend policy", () => {
   it("shows each account's use today against today's allowance, \"over\" once it is used, never HELD (the pace cap is off)", () => {
     const inTwoDays = new Date(now + 2 * 86_400_000).toISOString();
     const week = (usedPercent: number, startedAt: number) => ({ secondaryWindow: { usedPercent, resetAt: inTwoDays, windowMinutes: 10080 }, paceDayStart: { at: now, usedPercent: startedAt } });
-    const text = renderNousTokens(compute([account("ntheo", 10, week(54, 50)), account("ntheogr", 49, { provider: "CODEX", planType: "plus", ...week(80, 40) })]), "Asia/Bangkok", now);
-    expect(text).toContain("Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00 today 4%/25%; Codex ntheogr 80%/71% +9 AHEAD 26 Oct, 16:00 today 40%/30% over;");
+    const text = renderNousTokens(compute([account("ntheo", 10, week(54, 50)), account("space-mailbox-1", 49, { provider: "CODEX", planType: "plus", ...week(80, 40) })]), "Asia/Bangkok", now);
+    expect(text).toContain("Claude ntheo 54%/71% -17 UNDER 26 Oct, 16:00 today 4%/25%; Codex space-mailbox-1 80%/71% +9 AHEAD 26 Oct, 16:00 today 40%/30% over;");
     expect(text).toContain("week passed 71%, pace +9 AHEAD; today used/allowance 40%/30% over");
     expect(text).not.toContain("HELD");
   });

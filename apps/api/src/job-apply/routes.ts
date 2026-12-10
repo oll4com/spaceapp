@@ -26,6 +26,7 @@ import {
   jobApplyStatsSchema,
   jobApplicationQueueHolds,
   resolveJobApplyPaneMetadata,
+  type JobApplication,
   type JobApplyRun,
   type Pane
 } from "@space/contracts";
@@ -59,6 +60,18 @@ export interface JobApplyRouteDependencies {
  *  card held 0 applications for 2 days) is the operator's own task off the pane, so it does not. */
 export const askHoldsRunKick = (item: { status: string; payload?: Record<string, unknown> }): boolean =>
   (item.status === "OPEN" || item.status === "READ") && (item.payload?.ask as { answer?: { kind?: unknown } } | undefined)?.answer?.kind !== "NOUS";
+
+/** Queued postings the copilot can take now: no employer hold, site not at its daily cap. The run kick's backlog and Nous's pane board
+ *  (report audit 10/12: the board said "166 waiting for the copilot" while every one was held or capped until 00:00 UTC). */
+export async function jobApplyBacklog(service: Pick<JobApplyService, "pacing">, owner: string, pane: Pick<Pane, "jobApplyMetadata">,
+  queue: JobApplication[], nowIso: string = new Date().toISOString()): Promise<number> {
+  const eligible = jobApplicationQueueHolds(queue, nowIso).eligible;
+  const capped = new Set<string>();
+  for (const site of new Set(eligible.map((row) => row.ats))) {
+    if ((await service.pacing(owner, site, pane.jobApplyMetadata)).nextAllowedAt === "tomorrow") capped.add(site);
+  }
+  return eligible.filter((row) => !capped.has(row.ats)).length;
+}
 
 /** A RUNNING run with no activity this long, whose CLI sits at an empty prompt with postings queued, lost its loop. */
 const RUN_IDLE_MS = 10 * 60_000;
@@ -135,11 +148,7 @@ export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" |
         await service.noteTargetMiss(owner, queue.length ? "QUEUE_DEFERRED" : "QUEUE_EMPTY");
         return { run: null, backlog: 0, start: true };
       }
-      const capped = new Set<string>();
-      for (const site of new Set(eligible.map((row) => row.ats))) {
-        if ((await service.pacing(owner, site, pane.jobApplyMetadata)).nextAllowedAt === "tomorrow") capped.add(site);
-      }
-      return { run, backlog: eligible.filter((row) => !capped.has(row.ats)).length };
+      return { run, backlog: await jobApplyBacklog(service, owner, pane, eligible, new Date(now()).toISOString()) };
     },
     kickoff: async (pane, run) => {
       await deps.kickoff(pane, run, false);

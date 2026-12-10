@@ -918,7 +918,7 @@ describe("Nous dock", () => {
     expect(within(mail).getByText("Subject").nextElementSibling?.textContent).toBe("Your Zinc check is ready");
     expect(within(mail).getByText("Attachments").nextElementSibling?.textContent).toBe("zinc.pdf");
     expect(within(mail).getByText("Hi, your Zinc check is ready.")).toBeTruthy();
-    expect(calls.some((call) => call.url.startsWith("/api/mail-copilot/threads/1a1925b124bb7cb8?") && call.url.includes("account=ntheogr%40gmail.com"))).toBe(true);
+    expect(calls.some((call) => call.url.startsWith("/api/mail-copilot/threads/1a1925b124bb7cb8?") && call.url.includes("account=space-mailbox-1%40gmail.com"))).toBe(true);
     expect(await within(article).findByText("Mercor application")).toBeTruthy();
     expect(within(article).getByText("Deadline").nextElementSibling?.textContent).toMatch(/\S/);
     const facts = article.querySelector(".ny-folded > .ny-facts")!;

@@ -435,17 +435,17 @@ describe("Nous Council and mail tools", () => {
   it("recalls the copilots' and Live memories after Space Memory, marked with source and id, secret keys left out (Ask Last step 6)", async () => {
     const recall = vi.fn(async () => [{ id: "space_memory:a1", createdAt: "2026-10-20T10:00:00.000Z", title: "Bangkok address", body: "Condo in Prakanong." }]);
     const copilotMemory = vi.fn(async () => [
-      { source: "Job Copilot memory", id: "jobmem:i0fm3cR5tOaL", key: "zipcode", text: "10260", updatedAt: "2026-10-13T08:00:00.000Z" },
+      { source: "Job Copilot memory", id: "jobmem:i0fm3cR5tOaL", key: "zipcode", text: "10000", updatedAt: "2026-10-13T08:00:00.000Z" },
       { source: "Mail Copilot memory", id: "mailmem:secret0001", key: "bank password", text: "hunter2", updatedAt: "2026-10-14T08:00:00.000Z" },
-      { source: "Live personal memory", id: "live_memory:x1", key: "home", text: "Sukhumvit 71, Bangkok 10260", updatedAt: "2026-10-01T00:00:00.000Z" }
+      { source: "Live personal memory", id: "live_memory:x1", key: "home", text: "Sukhumvit 71, Bangkok 10000", updatedAt: "2026-10-01T00:00:00.000Z" }
     ]);
     const nous = tools({ memory: { recall } as never, copilotMemory });
     const read = await nous.execute("space_memory_recall", { query: "Bangkok postal zipcode" }, ctx);
     expect(copilotMemory).toHaveBeenCalledWith(owner, "Bangkok postal zipcode");
     expect(read).toMatchObject({ ok: true, display: "Recalled 3 memories" });
     expect(read.result.indexOf("[space_memory:a1]")).toBeLessThan(read.result.indexOf("Job Copilot memory"));
-    expect(read.result).toContain("- Job Copilot memory jobmem:i0fm3cR5tOaL (2026-10-13) zipcode: 10260");
-    expect(read.result).toContain("- Live personal memory live_memory:x1 (2026-10-01) home: Sukhumvit 71, Bangkok 10260");
+    expect(read.result).toContain("- Job Copilot memory jobmem:i0fm3cR5tOaL (2026-10-13) zipcode: 10000");
+    expect(read.result).toContain("- Live personal memory live_memory:x1 (2026-10-01) home: Sukhumvit 71, Bangkok 10000");
     expect(read.result).not.toContain("hunter2");
     // Without Space Memory hits the copilots' memories still answer.
     recall.mockResolvedValueOnce([]);

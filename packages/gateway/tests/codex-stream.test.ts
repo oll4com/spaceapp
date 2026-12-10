@@ -40,7 +40,7 @@ describe("Responses stream inspection", () => {
     expect(readCodexRateLimitHeaders(headers)).toEqual({ primaryUsedPercent: 37.5, secondaryUsedPercent: 12, primaryResetAfterSeconds: 600,
       secondaryResetAfterSeconds: null, primaryWindowMinutes: null, secondaryWindowMinutes: null });
     // A Prolite account (weekly window only) gets its missing window as 0 minutes, 0% and reset 0: read as absent, and its week,
-    // reported as the primary window, lands in the weekly slot (niggmopai, 2026-10-27).
+    // reported as the primary window, lands in the weekly slot (space-mailbox-6, 2026-10-27).
     const prolite = new Headers({ "x-codex-primary-used-percent": "39", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-after-seconds": "600",
       "x-codex-secondary-used-percent": "0", "x-codex-secondary-window-minutes": "0", "x-codex-secondary-reset-after-seconds": "0" });
     expect(readCodexRateLimitHeaders(prolite)).toEqual({ primaryUsedPercent: null, secondaryUsedPercent: 39, primaryResetAfterSeconds: null,

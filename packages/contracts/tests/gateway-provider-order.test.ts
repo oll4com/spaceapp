@@ -39,7 +39,7 @@ describe("Space Gateway provider order", () => {
     expect(gatewayFreeKeyProviderOf("Jina AI API key (free 10M tokens)")).toBe("JINA");
     // 7/11: a path in a label is not the provider (a Cloudflare admin key "(public-host ~/.gemini)" was offered as a Gemini key).
     expect(gatewayFreeKeyProviderOf("cloudflare GLOBAL API key, example.invalid account full admin (public-host ~/.gemini)")).toBeNull();
-    expect(gatewayFreeKeyProviderOf("Gemini API key spaceappdv AI Studio proj space-gateway free tier")).toBe("GOOGLE_AI");
+    expect(gatewayFreeKeyProviderOf("Gemini API key space-mailbox-2 AI Studio proj space-gateway free tier")).toBe("GOOGLE_AI");
     expect(gatewayFreeKeyProviderOf("AMD Token Lab key")).toBe("AMD_TOKEN_LAB");
     expect(gatewayFreeKeyProviderOf("Groq free tier")).toBe("GROQ");
     expect(gatewayFreeKeyProviderOf("Mixedbread API key ($5)")).toBe("MIXEDBREAD");

@@ -283,7 +283,7 @@ describe("codex cooldown calculation", () => {
       resetAt: reset11m,
     });
 
-    // Test scenario from screenshots: indgmopai has 5h reset in 40m, flpgmopai in 47m, niggmopai weekly in 5d
+    // Test scenario from screenshots: space-mailbox-5 has 5h reset in 40m, space-mailbox-3 in 47m, space-mailbox-6 weekly in 5d
     const multiExhausted = {
       data: [
         {

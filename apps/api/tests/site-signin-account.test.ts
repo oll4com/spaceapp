@@ -13,13 +13,13 @@ import type { Pane } from '@space/contracts';
 import { youtubeAccountProfileKey } from '../src/youtube-accounts.js';
 
 // Operator nous_msg:05e5af9f81ec45caa1f50f1b (6/11): the Job Copilot's Gmail tab opened in the primary Google account (operator7)
-// and the card asked him to sign in to ntheogr inside it. The site's sign-in recipe names the account the tab must use.
+// and the card asked him to sign in to space-mailbox-1 inside it. The site's sign-in recipe names the account the tab must use.
 describe('site sign-in account: which Google account a tab uses', () => {
   it('reads the site and the named account through Google sign-in and OAuth addresses', () => {
     const oauth = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https%3A%2F%2Fhimalayas.app%2Fauth%2Fgoogle';
     const signIn = `https://accounts.google.com/v3/signin/identifier?continue=${encodeURIComponent(oauth)}&flowName=GlifWebSignIn`;
     expect(signinTarget(signIn)).toEqual({ site: 'himalayas.app', hintEmail: null, destination: oauth, oauthReturnHost: 'himalayas.app' });
-    expect(signinTarget('https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F&Email=NtheoGR%40gmail.com'))
+    expect(signinTarget('https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmail.google.com%2Fmail%2F&Email=space-mailbox-1%40gmail.com'))
       .toEqual({ site: 'google.com', hintEmail: 'operator@gmail.example', destination: 'https://mail.google.com/mail/' });
     expect(signinTarget('https://mail.google.com/mail/u/?authuser=operator@gmail.example')).toMatchObject({ site: 'google.com', hintEmail: 'operator@gmail.example' });
     expect(signinTarget('https://himalayas.app/jobs')).toEqual({ site: 'himalayas.app', hintEmail: null, destination: null });
@@ -111,7 +111,7 @@ describe('sign-in cards against the tab\'s Google account', () => {
     // Not signed in yet: the tab goes to Google's sign-in for that account in its browser, and the card forms.
     const signedOut = setup(null, 'NOT_CONNECTED');
     expect(await ask(signedOut.deps, 'Log in to operator@gmail.example')).toBeNull();
-    expect(signedOut.switchTab).toHaveBeenCalledWith('user:op', pane, 'page:1', 'nth', false, 'trace:t', actor, expect.stringContaining('Email=ntheogr%40gmail.com'));
+    expect(signedOut.switchTab).toHaveBeenCalledWith('user:op', pane, 'page:1', 'nth', false, 'trace:t', actor, expect.stringContaining('Email=space-mailbox-1%40gmail.com'));
   });
 
   it('lets password, code and unrelated cards through', async () => {

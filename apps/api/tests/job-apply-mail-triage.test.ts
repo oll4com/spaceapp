@@ -100,7 +100,7 @@ describe("mail triage rules", () => {
     ["no offer", "talent@acme.com", "Engineer role", "Thank you for interviewing with us; we will not be extending an offer.", 30, "REJECTION"],
     ["moving ahead with other applicants", "talent@acme.com", "Engineer role", "We are moving ahead with other applicants whose experience is closer to the role.", 30, "REJECTION"],
     ["a receipt saying what happens if they move ahead stays a receipt", "no-reply@ashbyhq.com", "Thanks for applying to Acme", "Thanks for applying to Acme! If we decide to move ahead with your application, we will reach out. If you are not a match for this role, we will keep your details on file.", 30, "CONFIRMATION"],
-    // 3/11, Gmail ntheogr thread 1a19f88ca18c4c1e: filed under Confirmations and archived; the consultant asks the candidate to write to him.
+    // 3/11, Gmail space-mailbox-1 thread 1a19f88ca18c4c1e: filed under Confirmations and archived; the consultant asks the candidate to write to him.
     ["the Human Power BG ask stays in the inbox, never a receipt (3/11)", "Human Power BG <noreply@manatal.com>", "Full-Stack Node.js & React Developer", "Dear Alex Example, Please send a message that you have applied to recruiter@humanpowerbg.example This is to confirm we have received your application for Full-Stack Node.js & React Developer.", 30, "NONE"],
     // 3/11, Gmail thread 1a19fe608e29ac3b: HackerRank's contest badge was filed as a test (Action needed, a task, a notice); 30/10 its sign-up mail.
     ["a contest participant badge is a receipt, not a test (HackerRank Orchestrate, 3/11)", "HackerRank Team <hackers@hackerrank.com>", "Your Orchestrate December’26 participant badge", "HackerRank Hey Alex, You're all set for HackerRank Orchestrate December 2026! We have attached your participant badge. Feel free to share it on your socials and let everyone know you're in.", 30, "CONFIRMATION"],
@@ -191,7 +191,7 @@ describe("mail triage rules", () => {
       "in:inbox newer_than:14d {from:acme}"]);
   });
 
-  // Seen 2026-10-27: ntheogr's inbox kept ~90 receipts since 21/10 because only ATS senders and the 60 newest companies were searched.
+  // Seen 2026-10-27: space-mailbox-1's inbox kept ~90 receipts since 21/10 because only ATS senders and the 60 newest companies were searched.
   it("searches receipt subjects and every tracked company, split within the query length", () => {
     const companies = Array.from({ length: 400 }, (_, index) => `Company${index} Inc`);
     const queries = triageQueries(companies);

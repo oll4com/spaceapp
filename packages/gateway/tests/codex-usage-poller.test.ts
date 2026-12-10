@@ -36,11 +36,11 @@ describe("Codex usage poller", () => {
     expect(first).toMatchObject({ planType: "pro", primaryWindow: { usedPercent: 33, windowMinutes: 300 }, secondaryWindow: { usedPercent: 7 } });
   });
 
-  it("files a weekly-only plan's week in the weekly slot and blanks the 5-hour slot an older parse filled (niggmopai, 2026-10-27)", async () => {
+  it("files a weekly-only plan's week in the weekly slot and blanks the 5-hour slot an older parse filled (space-mailbox-6, 2026-10-27)", async () => {
     const repository = new InMemoryGatewayRepository();
     const id = `gw_account:${"7".repeat(32)}`;
     const credentials: StoredCredentials = { accessToken: "at-7", refreshToken: null, idToken: null, upstreamAccountId: "acct-7", accessExpiresAtMs: null };
-    await repository.upsertAccount({ accountId: id, provider: "CODEX", label: "niggmopai", email: null, externalAccountId: "acct-7", planType: "prolite",
+    await repository.upsertAccount({ accountId: id, provider: "CODEX", label: "space-mailbox-6", email: null, externalAccountId: "acct-7", planType: "prolite",
       credentialsEncrypted: cipher.encrypt(JSON.stringify(credentials), id), credentialsExpiresAt: null, source: "OAUTH", sourceRef: null, lastRefreshAt: null });
     await repository.saveUsageWindows(id, [{ window: "PRIMARY", usedPercent: 8, resetAt: "2030-01-12T00:00:00.000Z", windowMinutes: 10080 }]);
     const pool = new AccountPool({ provider: "CODEX", repository, cipher: () => cipher, refresher: { needsRefresh: () => false, refresh: vi.fn() } });

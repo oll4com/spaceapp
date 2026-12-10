@@ -13,7 +13,7 @@ const adminScript = new URL("../../../scripts/space-admin-action.mjs", import.me
 // The operator's admin actions are not exported: the public tree checks the API side alone.
 const admin = existsSync(adminScript) ? await import(adminScript.href) : null;
 
-// 2/11 15:38 BKK: ntheogr's week used up (2% left), back Wed 4/11 13:43 BKK, 2 credits.
+// 2/11 15:38 BKK: space-mailbox-1's week used up (2% left), back Wed 4/11 13:43 BKK, 2 credits.
 const now = Date.parse("2026-11-02T09:00:00Z");
 const weekReset = "2026-11-04T06:43:12.345Z";
 const account = (id: string, weekUsed: number, extra: Partial<GatewayAccount> = {}): GatewayAccount => ({

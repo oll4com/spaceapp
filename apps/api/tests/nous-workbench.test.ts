@@ -755,7 +755,7 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       "Hetzner: invoice 084000123456 €259.16, card charge failed; SharedLicense invoice $8.00 paid.",
       "Order 159664: replacement instead of refund up to EUR 23.60; is the product code right?",
       "545 paid orders never shipped, no refund recorded: €19,659.52 order totals.",
-      "Today is Hetzner's Payment Warning deadline (invoice 081001234567, EUR 197.43).",
+      "Today is Hetzner's Payment Warning deadline (invoice 080000000002, EUR 45.67).",
       "fair@example.invalid keeps its own From: add it as \"Send mail as\" on info@example.invalid the same way.",
       "Check the pre-send checks it runs: one test mail to itself shows From owner@example.invalid."
     ]) expect(classifyNousOutgoing(text), text).toBeNull();

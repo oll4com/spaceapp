@@ -1922,7 +1922,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         // A rule naming several Job Applications labels leaves the copilot to choose one; on arrival the last won, so every rejection went under Action needed (report audit 8/12).
         const jobIds = approved.some((rule) => (rule.action.labels?.length ?? 0) > 1) ? new Set((await client.labels()).filter((label) => jobLabelIdsOf([label]).length).flatMap((label) => [label.id, label.name])) : new Set<string>();
         const organizeRules = approved.filter((rule) => RULE_THREAD_ACTION[rule.action.type] && (rule.action.labels ?? []).filter((id) => jobIds.has(id)).length <= 1);
-        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (owner@spaceapp.example Bcc spaceappdv, ~68/week) is no news.
+        // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (owner@spaceapp.example Bcc space-mailbox-2, ~68/week) is no news.
         const own = added.size ? await mine(owner, email) : new Set<string>();
         for (const { id, threadId } of added.values()) {
           const seen = await repository.listEvents(owner, { accountEmail: email, threadId, types: ["MAIL_RECEIVED"] });
@@ -1939,7 +1939,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           const organized = organizeRule ? await this.modify(owner, pane, threadId, { account: email, action: RULE_THREAD_ACTION[organizeRule.action.type]!,
             ...(organizeRule.action.labels?.length ? { labelIds: organizeRule.action.labels } : {}) }, "agent", organizeRule.id).then(() => true, () => false) : false;
           if (organized) await repository.updateRule(owner, organizeRule!.id, { appliedCount: (organizeRule!.appliedCount += 1), lastAppliedAt: now() });
-          // Score 6/11: `to` lets sentTo read a Bcc copy of our own SMTP send (crew@ via public-host Exim, Bcc spaceappdv) as that send.
+          // Score 6/11: `to` lets sentTo read a Bcc copy of our own SMTP send (crew@ via public-host Exim, Bcc space-mailbox-2) as that send.
           const to = parseParticipants([header(headersOf(message), "To"), header(headersOf(message), "Cc")].filter(Boolean).join(", ")).map((entry) => entry.address.toLowerCase());
           // C15: our own send copied to another of our accounts is no news and no work item (308 in 30 days, each cost a copilot run only to be skipped).
           const ownCopy = !surface && from.address.toLowerCase() !== email.toLowerCase() && own.has(from.address.toLowerCase());

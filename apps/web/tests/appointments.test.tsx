@@ -521,7 +521,7 @@ it("opens an appointment's whole record from its row: every section, its links, 
     // The prep file opens in Agent Files.
     expect(within(record).getByRole("link", { name: "artifact:E-frcK9DZ_Fv" }).getAttribute("href")).toBe("/api/artifacts/artifact%3AE-frcK9DZ_Fv/download");
     expect(within(record).getByRole("link", { name: "artifact:prepFH0001" }).getAttribute("href")).toBe("/api/artifacts/artifact%3AprepFH0001/download");
-    expect(within(record).getByRole("link", { name: "Open the mail thread" }).getAttribute("href")).toBe("https://mail.google.com/mail/u/spaceappdv%40gmail.com/#all/1a1a19a38e59d852");
+    expect(within(record).getByRole("link", { name: "Open the mail thread" }).getAttribute("href")).toBe("https://mail.google.com/mail/u/space-mailbox-2%40gmail.com/#all/1a1a19a38e59d852");
     fireEvent.click(within(record).getByRole("button", { name: "Edit Future Health workshop" }));
     expect(screen.queryByRole("article")).toBeNull();
     expect((within(screen.getByRole("form", { name: "Edit appointment" })).getByRole("textbox", { name: "Notes" }) as HTMLTextAreaElement).value).toBe(notes);

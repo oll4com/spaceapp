@@ -154,7 +154,7 @@ describe("marketing stats collector", () => {
     expect(postStatsUrl({ channel: "HACKER_NEWS", publishedUrl: "https://news.ycombinator.com/item?id=50365885" })).toBe("https://hacker-news.firebaseio.com/v0/item/50365885.json");
     expect(postStatsUrl({ channel: "DEVTO", publishedUrl: "https://dev.to/space_app_fc7f/nous-one-mind-1cm2" })).toBe("https://dev.to/api/articles/space_app_fc7f/nous-one-mind-1cm2");
     expect(postStatsUrl({ channel: "REDDIT", publishedUrl: "https://www.reddit.com/r/selfhosted/comments/1xmwbwz/" })).toBeNull();
-    expect(parsePostStats("HACKER_NEWS", { by: "ntheogr", descendants: 0, id: 50365885, kids: [50365891], score: 2, type: "story" })).toEqual({ score: 2, comments: 0 });
+    expect(parsePostStats("HACKER_NEWS", { by: "space-mailbox-1", descendants: 0, id: 50365885, kids: [50365891], score: 2, type: "story" })).toEqual({ score: 2, comments: 0 });
     expect(parsePostStats("HACKER_NEWS", { id: 1, dead: true, score: 1 })).toBeNull();
     expect(parsePostStats("DEVTO", { type_of: "article", public_reactions_count: 4, comments_count: 1, page_views_count: null })).toEqual({ reactions: 4, comments: 1 });
     const ga = parseGa4Report({ metricHeaders: [{ name: "activeUsers" }, { name: "sessions" }, { name: "screenPageViews" }],

@@ -170,7 +170,7 @@ describe("antigravity usage services", () => {
       const provider = createAntigravityUsageAccountProvider({
         codexHome: tempDir,
         fetchImpl: mockFetch as unknown as typeof fetch,
-        profileLabels: async () => new Map([["in1", "Indgmopai 1"]]),
+        profileLabels: async () => new Map([["in1", "space-mailbox-5 1"]]),
         gatewayAccounts
       });
 
@@ -222,7 +222,7 @@ describe("antigravity usage services", () => {
       paidTier: { id: "g1-pro-tier", name: "Google AI Pro" }
     }, (acc) => {
       expect(acc.id).toBe("in1");
-      expect(acc.label).toBe("Indgmopai 1");
+      expect(acc.label).toBe("space-mailbox-5 1");
       expect(acc.email).toBe("account-b1@gmail.example");
       expect(acc.status).toBe("CONNECTED");
       expect(acc.tier).toBe("Google AI Pro");
