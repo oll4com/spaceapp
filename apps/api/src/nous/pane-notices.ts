@@ -679,7 +679,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       if (fallback) return { ok: false, refused: true, display: `"${fallback.recommended}" is no recommendation`, result: `"${(fallback.question ?? fallback.text).slice(0, 120)}": `
         + `"${fallback.recommended}" is the fallback the card offers, never a prediction: recommend what the operator will do, or "Need links/steps". Nothing raised.` };
       // 2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an act of the operator's recommends what carries out their earlier words,
-      // not a guessed fact (Refund 160236 «Credited» → «μπες στην τράπεζα και δες»; Upwork «Sent» → «Στείλε το και επιβεβαίωσε») or a slot of Nous's
+      // not a guessed fact (Refund 161234 «Credited» → «μπες στην τράπεζα και δες»; Upwork «Sent» → «Στείλε το και επιβεβαίωσε») or a slot of Nous's
       // own inside the hours they gave (Luca «Πέμ 3/12 στις 14:00» → «στείλε απλά ότι είμαι διαθέσιμος 11.00-17.00»).
       const ownSlot = (item: NotifyOperatorArgs["items"][number]) => item.recommended!.match(CLOCK)?.length === 1 && !HOURS.test(item.recommended!)
         && HOURS.test([item.text, item.about ?? "", ...(args.checked ?? [])].join("\n"));
@@ -687,7 +687,7 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       if (guess) return { ok: false, refused: true, display: `"${guess.recommended}" is no prediction of their answer`, result: `"${(guess.question ?? guess.text).slice(0, 120)}": `
         + `"${guess.recommended}" ${ownSlot(guess) ? "proposes a slot of yours inside the hours they gave" : "guesses a fact only a check shows"}. When an item asks for a fact `
         + "or an act of the operator's, recommend the option that carries out their earlier words: an agent checks it (the bank, the page, the mail) or does "
-        + "what they ordered, their hours as they gave them; never a guessed fact or a new proposal (2/12 REVIEW: Refund 160236, Luca). Nothing raised." };
+        + "what they ordered, their hours as they gave them; never a guessed fact or a new proposal (2/12 REVIEW: Refund 161234, Luca). Nothing raised." };
       // R12-11: a card question with options names the one Nous expects the operator to pick (hands-only items without options need none).
       const unpredicted = args.items.find((item) => item.options?.length && !(item.recommended && item.options.includes(item.recommended)));
       // Daily Nous errors 14/11 (9/11 03:03): the answer names the field to add, like the fallback refusal above.

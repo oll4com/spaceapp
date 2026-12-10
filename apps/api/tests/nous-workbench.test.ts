@@ -752,10 +752,10 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
       "Do not rename any deploy/*.sudoers or binary that scripts/space-deploy-commit.sh validates.",
       "Add them to your steps: (1) scripts/space-deploy-commit.sh around lines 1735 (gateway key copy).",
       "the space_ops full catalog has 6 tools (space_deploy_commit left it on 2026-10-19).",
-      "Hetzner: invoice 084000608594 €259.16, card charge failed; SharedLicense invoice $8.00 paid.",
+      "Hetzner: invoice 084000123456 €259.16, card charge failed; SharedLicense invoice $8.00 paid.",
       "Order 159664: replacement instead of refund up to EUR 23.60; is the product code right?",
       "545 paid orders never shipped, no refund recorded: €19,659.52 order totals.",
-      "Today is Hetzner's Payment Warning deadline (invoice 081001207245, EUR 197.43).",
+      "Today is Hetzner's Payment Warning deadline (invoice 081001234567, EUR 197.43).",
       "fair@example.invalid keeps its own From: add it as \"Send mail as\" on info@example.invalid the same way.",
       "Check the pre-send checks it runs: one test mail to itself shows From owner@example.invalid."
     ]) expect(classifyNousOutgoing(text), text).toBeNull();

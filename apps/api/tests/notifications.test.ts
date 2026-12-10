@@ -377,7 +377,7 @@ describe("Space notifications", () => {
     const root = await mkdtemp(join(tmpdir(), "space-fcm-"));
     temporaryRoots.push(root);
     const keyFile = join(root, "sa.secret");
-    await writeFile(keyFile, JSON.stringify({ type: "service_account", project_id: "spaceapp-mobile", client_email: "fcm@spaceapp-mobile.iam.gserviceaccount.com",
+    await writeFile(keyFile, JSON.stringify({ type: "service_account", project_id: "spaceapp-mobile", client_email: "push-test@example.invalid",
       private_key: privateKey.export({ type: "pkcs8", format: "pem" }) }), { mode: 0o600 });
     const account = await loadFcmServiceAccount(keyFile);
     expect(account?.project_id).toBe("spaceapp-mobile");
@@ -396,7 +396,7 @@ describe("Space notifications", () => {
     const assertion = new URLSearchParams(String(calls[0]!.init.body)).get("assertion")!;
     const [header, claims, signature] = assertion.split(".");
     expect(createVerify("RSA-SHA256").update(`${header}.${claims}`).verify(publicKey, Buffer.from(signature!, "base64url"))).toBe(true);
-    expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toEqual({ iss: "fcm@spaceapp-mobile.iam.gserviceaccount.com", scope: "https://www.googleapis.com/auth/firebase.messaging",
+    expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toEqual({ iss: "push-test@example.invalid", scope: "https://www.googleapis.com/auth/firebase.messaging",
       aud: "https://oauth2.googleapis.com/token", iat: 1_800_000_000, exp: 1_800_003_600 });
     expect((calls[1]!.init.headers as Record<string, string>).authorization).toBe("Bearer access-1");
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ message: { token: "token-1", data: { notificationId: "notification:abc123" }, android: { priority: "HIGH", ttl: "86400s" } } });
