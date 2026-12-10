@@ -1,7 +1,7 @@
 import { jsonFileStore } from "./json-file-store.js";
 import { sentryReleaseLines, sentryReleasesDeployedSince, sentryToken } from "../sentry-api.js";
 import { managedBox } from "../app-version.js";
-import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js";
+import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js"; import { ownAddressesOf } from "./tool-kit.js";
 import { marketingStaleHeld } from "./copilot-actions.js"; import { raisedWaitEnded } from "./unanswered-waits.js";
 import { renderTokenReview } from "./token-review.js";
 import { siteSigninsFor } from "../site-signins.js";
@@ -17,7 +17,7 @@ import { appendFile, copyFile, mkdir, readFile } from "node:fs/promises";
 import { browserHostStaleToldStore, createBrowserHostStaleWatch, onBrowserHostInternalError, paneSchemasChangedAt } from "../browser-host-errors.js";
 import { createUrlLook } from "./url-look.js";
 import { onCodexTurnInterrupted } from "../codex-rollout-diagnostics.js";
-import { onNeedsYouEnded, type NotificationService } from "../notifications/service.js";
+import { logDecisions, onNeedsYouEnded, type NotificationService } from "../notifications/service.js";
 import { createCodePageOpen, createNeedsYouBrowserPages, createPageFor, createNeedsYouPlaceReads, createNeedsYouPlaces, needsYouPageOnly } from "../needs-you-browser-page.js";
 import { browserAgentOf } from "../browser-control-activity.js";
 import { BROWSER_REAPED_ACTION, browserInUse, browserLastUse, scheduledPanes, unusedBrowsers } from "../browser-reaper.js";
@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { sendBytes } from "../artifact-read-routes.js";
-import { eventSchema, inboxThreadState, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, NOUS_CLAUDE_MODELS, nousDecisionRunsWhen, nousModelLabel, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
+import { eventSchema, inboxThreadState, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
 import type { NousNote, RailAnswerBy } from "@space/db";
 import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type PaneReport, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
 import { createNousFollowups, readTicket, ticketMergedOnMain } from "./followups.js";
@@ -53,9 +53,8 @@ import { cookieName, verifySession } from "../auth.js";
 import { isLiveTrain, listReleaseTrains, spaceRepoContains, type ReleaseTrainInput } from "../release-trains.js";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { waitsForQuota } from "../agents-dashboard.js";
-import { controlQuotaHandovers, createQuotaHandover, HANDOVER_TURN, handoverCovers, noBalancePools, noRoomPools, quotaPool } from "./quota-handover.js";
+import { controlQuotaHandovers, createQuotaHandover, HANDOVER_TURN, handoverCovers, noBalancePools, noRoomPools, paneHandoverSummary, quotaPool } from "./quota-handover.js";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
-import { CLAUDE_CLI_WRAPPER } from "../cli-auth-transfer.js";
 import { createWorkerCliMoveRunner } from "../chess/chess-cli.js";
 import { registerNousMcpRoute } from "./mcp.js";
 import { nextPlanStep, paneLabel, renderNousWorldSections } from "./digest.js";
@@ -87,10 +86,9 @@ import { operatorLanguageRule } from "../agent-bootstrap.js";
 import { createNousPaneWatch, paneCheckedText, paneRoundLine, paneWatchEntries, paneVerdictHint, paneWatchOverview, renderPanesNotChecked } from "./pane-watch.js";
 import { nousScorecard, NOUS_SCORECARD_WINDOW_DAYS } from "./progress.js";
 import { createPaneLastAnswer, createPaneSaves, createPaneSaveTurn } from "./last-answer.js";
-import { alwaysApproveCounts, createNousService, type NousService } from "./service.js";
+import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js";
 import type { NousSelectedModel } from "./model-choice.js";
-import { createNousProviderCatalog } from "./providers.js";
-import { createSpaceRouter, type SpaceRouter } from "./space-provider.js";
+import { createNousProviderRouting } from "./provider-routing.js";
 import { createNousSubagents, NOUS_HELPER_SLOTS_SCALE } from "./subagents.js";
 import { createNousChanges } from "./rsi/changes.js";
 import { createNousEvalCases, splitCounts } from "./rsi/eval-cases.js";
@@ -106,7 +104,7 @@ import { approvalStates } from "./approvals.js";
 import { accountHold, asksOperator, handsKind, heldNeedsHands, botCheckHold, cardEntryStepsHold, FAILED_ANSWER, failedRepeatHold, vpnRouteHold, phoneSliderHold, physicalAskHold, vaultReadBackHold, workingSigninHold, confirmedControlBatch, createNousTools, failedFirst, NOUS_MEMORY_PAGE, nousToolDefinitions, queuedPromptsReader, type BrowserTabsRow } from "./tools.js";
 import { createNousFiles, NOUS_FILES_ROOT, NOUS_OWN_LINK, reviewDraftFile } from "./files.js";
 import { createFileMentions, type FileMentions } from "./file-mentions.js";
-import { unknownRefs } from "./named-refs.js";
+import { namedRefChecks } from "./card-claims.js";
 import { createNousSharedFiles, registerNousSharedFileRoutes } from "./shared-files.js";
 import { createNousPrograms, NOUS_PROGRAMS_IMPORT_DIR, NOUS_PROGRAMS_IMPORT_OWNER, registerNousProgramRoutes } from "./programs.js";
 import { createProgramMeters } from "./program-meters.js";
@@ -243,9 +241,9 @@ export function nousFilesRoots(config: NousWiringOptions["config"], artifactRoot
   return { root: shared, ownRoot: shared ? join(shared, NOUS_OWN_LINK) : join(dirname(artifactRoot), "nous-workspace") };
 }
 
-/** The signed-in ADMIN or OPERATOR. */
+/** The signed-in ADMIN or OPERATOR; a personal API token reaches only the Nous routes its scope names (the Chrome extension's send). */
 async function nousOwner(options: NousWiringOptions, request: FastifyRequest): Promise<string> {
-  if (!request.user || !verifySession(request.cookies[cookieName], options.auth.sessionSecret)) {
+  if (!request.user || (!verifySession(request.cookies[cookieName], options.auth.sessionSecret) && !request.sessionPrincipal?.startsWith("api-token:"))) {
     throw Object.assign(new Error("Sign in to use Nous."), { statusCode: 401 });
   }
   if (request.user.role !== "ADMIN" && request.user.role !== "OPERATOR") {
@@ -299,7 +297,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const sharedMemory = createSharedMemory({ repository: sharedRepository, multiUser: options.config.multiUserEnabled === true,
     notice: (owner, key, text, done, discarded) => late.service!.notice(owner, key, text, done, { onDiscard: discarded }) });
   const repository = options.repository ?? (databaseUrl ? PostgresNousRepository.fromConnectionString(databaseUrl) : new InMemoryNousRepository());
-  closePlanWaitOnAnswer(repository, store, options.notifications);
+  logDecisions(repository); closePlanWaitOnAnswer(repository, store, options.notifications);
   // Quiet hours pause while the operator talks to Nous (operator 1/11 23:08 BKK): their newest own message, read once after a start.
   setOperatorActivityReader(async (owner) => (await repository.listOperatorMessages(owner, { limit: 20 })).find((message) => message.meta.person === true)?.createdAt ?? null);
   // When each open plan's percentage last changed (plan clipboard:8s0ZNiO3q5ZT S4).
@@ -522,29 +520,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const tokens = (owner: string) => tokenMonitor.read(owner);
   // Pace cap emergency: Nous opens Space Gateway's pace cap for some panes or all background work; only the instance that sends the gateway its list (stable) tells it, dev keeps the note to itself.
   const paceCapEmergency = createPaceCapEmergency({ notes: repository, push: () => options.priorityPanesJob ? pushPriorityPanes() : Promise.resolve() });
-  const providerHost = publicHost(options.config);
-  // Space Gateway's status names its provider order and the Claude API key's budget pace; read at most every 15 seconds.
-  let gatewayStatus: { at: number; value: Promise<Awaited<ReturnType<NonNullable<NonNullable<NousWiringOptions["ops"]>["gateway"]>>> | null> } | null = null;
-  const readGatewayStatus = () => {
-    if (!gatewayStatus || Date.now() - gatewayStatus.at > 15_000) gatewayStatus = { at: Date.now(), value: options.ops?.gateway?.().catch(() => null) ?? Promise.resolve(null) };
-    return gatewayStatus.value;
-  };
-  const providerCatalog = createNousProviderCatalog({
-    ...(options.ops?.gateway && !providerHost ? {
-      providerOrder: async () => { const status = await readGatewayStatus(); if (!status) throw new Error("Space Gateway status is unavailable."); return status.settings.providerOrder; },
-      apiBudget: async () => (await readGatewayStatus())?.apiBudget ?? null
-    } : {}),
-    // The router is made just below; the catalog reads its cooldowns only when listed.
-    cooling: (route) => spaceRouter.cooling(route),
-    listAccounts: providerHost ? async () => ({ data: await providerHost.status(CLAUDE_CLI_WRAPPER).then((status) => status === "READY"
-      ? [{ provider: "CLAUDE", status: "ACTIVE", planType: "public" }] : [], () => []) })
-      : options.ops?.gatewayAdmin ? () => options.ops!.gatewayAdmin!.listAccounts() : undefined,
-    publicCredentialHost: options.config.publicDistribution === true,
-    nousCloudBox: managedBox(options.config),
-    // The public credential container has no model-list protocol yet; preserve its existing supported Claude choices.
-    ...(providerHost ? { modelLoaders: { claude: async () => NOUS_CLAUDE_MODELS.map((id) => ({ id, label: nousModelLabel(id), efforts: ["low", "medium", "high", "xhigh", "max"] })) } } : {})
-  });
-  const spaceRouter: SpaceRouter = createSpaceRouter({ routes: () => providerCatalog.routes() });
+  const { providerCatalog, spaceRouter, readGatewayStatus } = createNousProviderRouting(options);
   // The fallback (Settings, "none" by default) never names the turn's own model.
   const pickModel: ModelPicker = async (owner, reason, escalate) => {
     const saved = await settings(owner);
@@ -965,7 +941,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       if (!outcome.ok) throw new Error(outcome.refused ?? (outcome.result || outcome.display));
       return `${outcome.display} in ${room.name}.`;
     }
-    if (action.type === "VAULT_BROKER_REINSTALL") return (options.vaultBrokerReinstall ?? reinstallVaultBroker)();
+    if (action.type === "VAULT_BROKER_REINSTALL") return (options.vaultBrokerReinstall ?? reinstallVaultBroker)(); if (action.type === "PUBLIC_SITE") return options.publicSites ? options.publicSites.approve(owner, action.siteId) : Promise.reject(new Error("Public sites are not available."));
     if (action.type === "MAIL_SEND") return sendApprovedMail(options.copilots.mail, owner, action, decision.id);
     if (action.type === "RELEASE_APPROVE") {
       await options.releaseTrain({ op: "approve" as ReleaseTrainInput["op"], product: action.product }, { roomId: "", pane: null, paneSelf: false, operatorApproved: true });
@@ -1076,9 +1052,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const inboxRepository = databaseUrl ? PostgresInboxRepository.fromConnectionString(databaseUrl) : new InMemoryInboxRepository();
   const inbox = createInboxService({ repository: inboxRepository, notifications: options.notifications, requests: nousRequests,
     decisions: { list: (owner, query) => repository.listDecisions(owner, query), get: (owner, id) => repository.getDecision(owner, id) },
-    paneOpen: (id) => Promise.resolve().then(() => store.getPane(id)).then((pane) => !pane.isClosed, () => false),
+    paneKept: (id) => Promise.resolve().then(() => store.getPane(id)).then(() => true, () => false),
     panePlans: async (owner) => new Map((await paneReportsRepository.latest(owner)).flatMap((report) => report.planId ? [[report.paneId, report.planId] as const] : [])),
-    planTitle: async (owner, id) => { const plan = await store.getClipboardItem(owner, id); return plan ? planTitleOf(plan).replace(/^#+\s*/, "") : null; },
+    planTitle: async (owner, id) => { const plan = await store.getClipboardItem(owner, id); return plan ? planTitleOf(plan).replace(/^#+\s*/, "") : null; }, ownAddresses: (owner) => ownAddressesOf({ ...(options.copilots.mail ? { mail: nousMailDeps(options.copilots.mail) } : {}), siteSignins: siteSigninsFor(store), ...(options.vault ? { vault: options.vault } : {}) }, owner),
     // Ids only: the stream is shared; the owner's clients read the Thread and the badge from /api/inbox.
     onChange: (ownerUserId, threadId) => options.eventBus?.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null,
       traceId: makeSpaceId("trace"), type: "INBOX_UPDATED", message: "Inbox updated", payload: { threadId, ownerUserId }, createdAt: new Date().toISOString() })),
@@ -1119,7 +1095,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       // A wait set again after the operator answered it is asked again.
       await planNeedsYou.sync(owner, operatorWait(plan) ? [] : [plan.id]);
     },
-    notice: (owner, key, line, onDone, noticeOptions) => late.service!.notice(owner, key, line, onDone, noticeOptions ?? {}), ticketSummary: async (id) => (await readTicket(id))?.summary ?? null, paneTickets: async (owner, paneId, since) => reportedTickets(await paneReports.list(owner, paneId), since),
+    notice: (owner, key, line, onDone, noticeOptions) => late.service!.notice(owner, key, line, onDone, noticeOptions ?? {}), ticketSummary: async (id) => (await readTicket(id))?.summary ?? null, paneTickets: async (owner, paneId, since) => reportedTickets(await paneReports.list(owner, paneId), since), doneProjects: async (owner) => await options.copilots.engineer?.projects(owner, ["DONE"]) ?? [],
     // An open PENDING request comes back when its pane reports done or failed or its ticket is live on stable; `since` is the latest send naming it (else its opening), so a reused pane's unrelated done won't re-nudge it.
     paneFinished: async (owner, paneId, since) => {
       const report = (await paneReports.list(owner, paneId, 10)).find((entry) => entry.at >= since && (entry.status === "DONE" || entry.status === "FAILED"));
@@ -1682,10 +1658,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     return on.length === 1 ? on[0]! : null;
   };
   const telegram = options.telegram ? createNousTelegram({ ...options.telegram, owner: telegramOwner, service: { send: (owner, text, sendOptions) => late.service!.send(owner, text, sendOptions),
-    answer: (owner, id, input, answerOptions) => late.service!.answer(owner, id, input, answerOptions) }, log: app.log }) : null;
+    answer: (owner, id, input, answerOptions) => late.service!.answer(owner, id, input, answerOptions) }, decision: (owner, id) => repository.getDecision(owner, id), log: app.log }) : null;
   const service = late.service = createNousService({
     repository, runner, tools, world, settings, cloudBox: managedBox(options.config), cloudBrowser: options.config.browserSessionsEnabled === true, welcomeLanguage: async (owner, browserLanguages) => agentWritingLanguageOf(await store.getUserSettings(owner), browserLanguages), annotate: (owner, text) => fileMentions.annotate(owner, text), linkAttachments: (owner, messageId, ids) => late.attachments?.link(owner, messageId, ids) ?? Promise.resolve(),
-    unknownRefs: (owner, text) => unknownRefs(text, async (id) => Boolean(await options.notifications.get(owner, id))),
+    ...namedRefChecks((owner, id) => options.notifications.get(owner, id)),
     onOperatorMessage: (owner, at) => { noteOperatorActive(owner, at); void options.notifications.releaseQuietHeld?.(owner).catch(() => {}); score.changed(owner); }, onAnswer: (owner, message) => late.followUp?.answered(owner, message),
     requestActed: (owner, keys) => requestDone.acted(owner, keys),
     requestsNamed: (owner, requests, replyTo) => requestDone.named(owner, requests, replyTo),
@@ -2140,7 +2116,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     execute: async (owner, tool, args) => { const done = await tools.execute(tool, args, { owner, turnId: HANDOVER_TURN, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
       return { ok: done.ok, result: done.result }; },
     reports: async (owner, pane) => paneReportsText(paneLabel(pane), await paneReports.list(owner, pane.id), await ownerClock(owner)),
-    record: handoverRecords,
+    record: handoverRecords, ...(options.activeSessionPids ? { summary: paneHandoverSummary(options.config, { store, activeSessionPids: options.activeSessionPids }) } : {}),
     notice: (owner, key, text) => service.notice(owner, key, text), ...(options.invoke ? { switchRuntime: switchPaneRuntime(options.invoke) } : {}),
     busy: async (owner, roomId, pane, text) => Boolean(await tools.busyPane(pane, text, { owner, turnId: HANDOVER_TURN, callId: makeSpaceId("call"), traceId: makeSpaceId("trace") }, roomId))
   }) : null;
@@ -2151,7 +2127,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   let programsImport: ReturnType<typeof setInterval> | null = null;
   let planNeedsYouTimer: ReturnType<typeof setInterval> | null = null;
   let inboxTimer: ReturnType<typeof setInterval> | null = null;
-  let followupTick: ReturnType<typeof setInterval> | null = null;
+  let followupTick: ReturnType<typeof setInterval> | null = null; const memoryReview = wireMemoryReview({ repository, memory, settings, tools, service }); // plan coWUp-NOwDb6 step 3
   let heldTimer: ReturnType<typeof setInterval> | null = null;
   let parkedTimer: ReturnType<typeof setInterval> | null = null;
   let changesTimer: ReturnType<typeof setInterval> | null = null;
@@ -2219,8 +2195,8 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     void (async () => {
       for (const owner of await inboxOwners()) {
         await options.notifications.dropCarriedDuplicates?.(owner).catch((error) => warn(error, "Carried card dedupe failed."));
-        const { appended } = await inbox.backfill(owner);
-        app.log.info({ owner, appended, check: await inbox.check(owner) }, "Inbox backfill and shadow check.");
+        const orphans = await planNeedsYou.carryOrphans(owner).catch((error) => (warn(error, "Deleted rooms' needs-you cards could not move."), null)); // plan-needs-you.ts
+        app.log.info({ owner, orphans, appended: (await inbox.backfill(owner)).appended, check: await inbox.check(owner) }, "Inbox backfill and shadow check.");
       }
     })().catch((error) => warn(error, "Inbox backfill failed."));
     (inboxTimer = setInterval(() => void (async () => { for (const owner of await inboxOwners()) await inbox.tick(owner); })()
@@ -2277,7 +2253,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         // 2/11: an agent's needs-you held for Nous goes on after its hour like a copilot's card.
         sources: [...Object.entries(COPILOT_SOURCE_OF).filter(([key]) => options.copilots[key as keyof typeof COPILOT_SOURCE_OF]).map(([, source]) => source), "AGENT"],
         openItemIds: async (owner) => new Set((await copilots.items(owner)).map((item) => item.id)),
-        paneOpen: async (paneId) => Boolean(await Promise.resolve().then(() => store.getPane(paneId)).then((pane) => !pane.isClosed, () => false)),
+        paneKept: async (paneId) => Boolean(await Promise.resolve().then(() => store.getPane(paneId)).then(() => true, () => false)),
         // R10-13: a Freelance or Marketing NEEDS_USER card a Nous brief to that pane answered (the copilot took the brief after the card).
         answeredByNousBrief: async (item) => {
           const copilot = item.source === "FREELANCE_COPILOT" ? options.copilots.freelance : item.source === "MARKETING_COPILOT" ? options.copilots.marketing : undefined;
@@ -2288,7 +2264,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         .catch((error) => app.log.warn({ err: error }, "Nous copilot question sweep failed."));
       void (async () => {
         for (const owner of new Set([...(await store.listRooms()).map(ownerOf), "user:operator"])) {
-          if ((await settings(owner)).enabled) { await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); }
+          if ((await settings(owner)).enabled) { void memoryReview.tick(owner).catch((error) => warn(error, "Nous memory review failed.")); await requestDone.tick(owner); await requestWaitAlerts(owner).catch((error) => warn(error, "Nous request wait check failed.")); await tokens(owner); await service.goalTick(owner); }
         }
         // One shared-memory curation task per team/day, addressed only to an enabled team administrator's Nous.
         for (const admin of (await store.listUsersWithRoomCounts?.() ?? []).filter((user) => user.role === "ADMIN" && !user.disabled).sort((a, b) => a.id.localeCompare(b.id))) {
@@ -2530,7 +2506,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   { routeOptions: options.routeOptions, owner: (request) => nousOwner(options, request), assertPerson: (request) => assertPerson(options, request), parseBody: options.parseBody,
     ...(liveVoice && liveRelay ? { relay: { tickets: liveRelay, websocketRouteOptions: liveVoice.websocketRouteOptions,
       audit: (provider: string, code: number) => app.log.info({ provider, code, event: "nous_live_relay_closed" }, "Nous Live relay closed") } } : {}) });
-  registerNousRoutes(app, service, { routeOptions: options.routeOptions, coversApproval, settleDecision, setNote: (owner, key, text) => repository.setNote(owner, key, text), selftest: { secret: options.auth.sessionSecret, owner: async () => (await store.getOwnerUser?.())?.id ?? null, runner, selectModel: pickModel },
+  registerNousRoutes(app, service, { routeOptions: options.routeOptions, coversApproval, settleDecision, turnTrace: { root: join(dirname(artifactRoot), "nous-step-log"), facts: (owner, since) => repository.listTurnFacts(owner, since), calls: options.ops?.gatewayAdmin?.turnRequestLogs }, setNote: (owner, key, text) => repository.setNote(owner, key, text), selftest: { secret: options.auth.sessionSecret, owner: async () => (await store.getOwnerUser?.())?.id ?? null, runner, selectModel: pickModel },
     stepTranslations: createStepTranslations({ translate: createCardTranslator({ baseUrl: options.config.codexLbBaseUrl ?? null, keyFile: options.config.codexLbKeyFile ?? null }),
       language: async (owner) => agentLanguageOf(await store.getUserSettings(owner)), warn: (error) => app.log.warn({ err: error }, "Nous step translation failed.") }),
     // Each provider names what it has left, as Nous's world does (plan clipboard:mjpENip0ilmC).

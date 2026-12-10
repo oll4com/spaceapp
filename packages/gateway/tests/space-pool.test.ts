@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import { GATEWAY_DEFAULT_PROVIDER_ORDER, type GatewaySettings } from "@space/contracts";
-import { fittedOutput, limitsOf, registerSpacePoolRoutes, spaceRefusalOf } from "../src/providers/space/space-pool.js";
+import { fittedOutput, limitsOf, NOUS_CLOUD_KEY_PREFIX, registerSpacePoolRoutes, spaceRefusalOf, type SpacePoolOptions } from "../src/providers/space/space-pool.js";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -9,7 +9,7 @@ const models = (...ids: string[]) => json({ object: "list", data: ids.map((id) =
 const allOn = GATEWAY_DEFAULT_PROVIDER_ORDER.map((entry) => ({ ...entry, enabled: entry.route !== "ANTIGRAVITY" ? true : entry.enabled }));
 
 type Native = (path: string, headers: Headers, body: Record<string, unknown> | null) => Response | Promise<Response>;
-function setup(native: Native, order = allOn, internalToken: string | null = "internal-secret") {
+function setup(native: Native, order = allOn, internalToken: string | null = "internal-secret", extra: Partial<SpacePoolOptions> & { keyName?: string } = {}) {
   const calls: Array<{ path: string; headers: Headers; body: Record<string, unknown> | null }> = [];
   let inFlight = 0;
   let peak = 0;
@@ -22,7 +22,9 @@ function setup(native: Native, order = allOn, internalToken: string | null = "in
     try { await new Promise((done) => setTimeout(done, 15)); return await native(path, headers, body); } finally { inFlight -= 1; }
   }) as typeof fetch;
   const app = Fastify();
-  registerSpacePoolRoutes(app, { settings: async () => ({ providerOrder: order }) as GatewaySettings, selfBaseUrl: "http://127.0.0.1:4920", internalToken, fetchImpl, now: () => Date.UTC(2026, 10, 3, 10) });
+  // The key record server.ts's auth hook puts on the request.
+  if (extra.keyName) app.addHook("onRequest", async (request) => { (request as { gatewayApiKey?: unknown }).gatewayApiKey = { name: extra.keyName }; });
+  registerSpacePoolRoutes(app, { settings: async () => ({ providerOrder: order }) as GatewaySettings, selfBaseUrl: "http://127.0.0.1:4920", internalToken, fetchImpl, now: () => Date.UTC(2026, 10, 3, 10), ...extra });
   const post = (path: string, payload: Record<string, unknown>, authorization = "Bearer sk-space-test", headers: Record<string, string> = {}) =>
     app.inject({ method: "POST", url: `/pools/space/v1/${path}`, headers: { authorization, ...headers }, payload });
   return { app, calls, post, peak: () => peak };
@@ -115,6 +117,27 @@ describe("Space Gateway /pools/space", () => {
     expect(f.calls.some((call) => call.headers.get("x-space-gateway-route") === "CLAUDE_API_KEY")).toBe(false);
   });
 
+  it("a Nous Cloud key's auto ends on the ranked free pools once every declared route refused; other keys never reach them", async () => {
+    const native: Native = (path) => path.endsWith("/models") ? models("claude-sonnet-5-5", "gpt-6-astra")
+      : path === "/pools/zai/v1/chat/completions" ? json({ error: { code: "1305", message: "overloaded" } }, 429)
+        : path === "/pools/nvidia/v1/chat/completions" ? json({ choices: [{ message: { role: "assistant", content: "free" }, finish_reason: "stop" }] })
+          : json({ error: { code: "usage_limit_reached", message: "spent" } }, 429);
+    const freePools = async () => [{ pool: "ZAI" as const, model: "glm-5.4" }, { pool: "NVIDIA" as const, model: "nvidia/nemotron-x" }];
+    const cloud = setup(native, allOn, "internal-secret", { freePools, keyName: `${NOUS_CLOUD_KEY_PREFIX}abc` });
+    const answer = await cloud.post("messages", { model: "auto", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, "Bearer sk-box", { "anthropic-version": "2023-06-01" });
+    expect(answer.statusCode).toBe(200);
+    expect(answer.headers["x-space-model"]).toBe("nvidia:nvidia/nemotron-x");
+    expect(answer.json()).toMatchObject({ type: "message", content: [{ type: "text", text: "free" }] });
+    const free = cloud.calls.filter((call) => call.path.startsWith("/pools/") && call.path.endsWith("/chat/completions"));
+    expect(free.map((call) => [call.path, call.body?.model])).toEqual([["/pools/zai/v1/chat/completions", "glm-5.4"], ["/pools/nvidia/v1/chat/completions", "nvidia/nemotron-x"]]);
+    expect(free[0]!.headers.get("authorization")).toBe("Bearer sk-box");
+    expect(free[0]!.headers.get("anthropic-version")).toBeNull();
+
+    const other = setup(native, allOn, "internal-secret", { freePools, keyName: "operator" });
+    expect((await other.post("messages", { model: "auto", max_tokens: 10, messages: [{ role: "user", content: "hi" }] })).statusCode).toBe(429);
+    expect(other.calls.some((call) => call.path.startsWith("/pools/zai") || call.path.startsWith("/pools/nvidia"))).toBe(false);
+  });
+
   it("auto stops on a refused key and ends with one exhaustion answer naming each route's kind when every route refused", async () => {
     const denied = setup((path) => path === "/v1/models" ? models("gpt-6-astra") : json({ error: { code: "invalid_api_key", message: "Invalid API key." } }, 401));
     const refused = await denied.post("responses", { model: "auto", input: "hi" });
@@ -127,7 +150,8 @@ describe("Space Gateway /pools/space", () => {
     const exhausted = await spent.post("responses", { model: "auto", input: "hi" });
     expect(exhausted.statusCode).toBe(429);
     expect(exhausted.json()).toMatchObject({ error: { code: "space_routes_exhausted", kind: "exhausted", resets_at: "2026-11-03T10:00:30.000Z",
-      attempts: [{ route: "CODEX", kind: "throttle", scope: "provider_rate", code: "rate_limit_exceeded" }] } });
+      attempts: [{ route: "CODEX", kind: "throttle", scope: "provider_rate", code: "rate_limit_exceeded" },
+        { route: "AZURE_OPENAI", kind: "unavailable", code: "no_model" }] } });
 
     // The client's own key cap applies on every route: auto stops there instead of spending the next route against it.
     const capped = setup((path) => path.endsWith("/models") ? models("gpt-6-astra") : json({ error: { code: "rate_limit_exceeded", message: "API key cost_usd daily limit exceeded" } }, 429));

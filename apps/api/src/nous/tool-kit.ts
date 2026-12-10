@@ -7,6 +7,7 @@ import { longQuotaWait } from "../agents-dashboard.js";
 import { DEVICE_APPROVAL } from "../signin-readback.js";
 import { COPILOT_QUESTION_SOURCES, heldForNous, isTestRoom, NEEDS_YOU_GO_NOW, needsOperatorHandsText } from "@space/contracts";
 import { sendOrderIssue } from "./send-order.js";
+import { stopOrderRefusal } from "./stop-order.js";
 import { cosine, NOUS_LESSON_SAME_CAUSE, renderLessons, type LessonMatch } from "./lessons.js";
 import { z } from "zod";
 import { nousMemoryHasMetadata, operatorSourceText } from "./memory-authority.js";
@@ -37,6 +38,15 @@ import { heldNeedsHands, notHandsRefusal } from "./hands-only.js";
 import { cardFilesNamed } from "./approval-files.js";
 import { redactMemoryText } from "@space/runtime";
 
+/** The operator's own addresses: his connected Gmail accounts, his sign-in records' accounts and his Vault logins' accounts and names. */
+export async function ownAddressesOf(deps: Pick<NousToolDeps, "mail" | "siteSignins" | "vault">, owner: string): Promise<string[]> {
+  const mail = deps.mail?.accounts ? await deps.mail.accounts(owner).catch(() => [] as string[]) : [];
+  const records = deps.siteSignins ? await deps.siteSignins.list(owner).catch(() => []) : [];
+  const listed = deps.vault ? await deps.vault.agent.call({ owner, paneId: "nous", roomId: "", path: "list", body: {}, traceId: "own-addresses" }).catch(() => null) : null;
+  const logins = (listed as { items?: Array<{ label?: string; account?: string }> } | null)?.items ?? [];
+  const texts = [...mail, ...records.flatMap((record) => [record.googleAccountEmail ?? "", record.username ?? ""]), ...logins.flatMap((item) => [item.account ?? "", item.label ?? ""])];
+  return [...new Set(texts.flatMap((text) => text.match(ADDRESS) ?? []).map((address) => address.toLowerCase()))];
+}
 /** The shared helpers, guards and per-process memory of Nous's tools (moved out of createNousTools; its handlers destructure them). */
 export function createToolKit(deps: NousToolDeps) {
   const fail = (display: string, result = display): NousToolOutcome => ({ ok: false, display, result });
@@ -301,15 +311,7 @@ export function createToolKit(deps: NousToolDeps) {
   const supportRefused = new Map<string, number>();
   /** R20-ask-1: account facts for an ask's sites; asking to create an account while Google is connected, or to sign in where the Vault has a login, is refused hourly unless `checked` names the Vault or an address. */
   /** `hold` false: the facts only (the pendings list), never a refusal and nothing remembered. `hands`: a card for the operator's hands (R21-3). */
-  /** The operator's own addresses: his connected Gmail accounts, his sign-in records' accounts and his Vault logins' accounts and names. */
-  async function ownAddresses(owner: string): Promise<string[]> {
-    const mail = deps.mail?.accounts ? await deps.mail.accounts(owner).catch(() => [] as string[]) : [];
-    const records = deps.siteSignins ? await deps.siteSignins.list(owner).catch(() => []) : [];
-    const listed = deps.vault ? await deps.vault.agent.call({ owner, paneId: "nous", roomId: "", path: "list", body: {}, traceId: "own-addresses" }).catch(() => null) : null;
-    const logins = (listed as { items?: Array<{ label?: string; account?: string }> } | null)?.items ?? [];
-    const texts = [...mail, ...records.flatMap((record) => [record.googleAccountEmail ?? "", record.username ?? ""]), ...logins.flatMap((item) => [item.account ?? "", item.label ?? ""])];
-    return [...new Set(texts.flatMap((text) => text.match(ADDRESS) ?? []).map((address) => address.toLowerCase()))];
-  }
+  const ownAddresses = (owner: string) => ownAddressesOf(deps, owner);
   /** A card's args without his addresses; a sign-in step keeps the account it signs in with (Nous 2/11). */
   async function cardWithoutOwnAddresses<T extends { items: Array<{ steps?: string[] }> }>(owner: string, args: T): Promise<T> {
     const own = await ownAddresses(owner);
@@ -317,9 +319,11 @@ export function createToolKit(deps: NousToolDeps) {
     return { ...clean, items: clean.items.map((item) => item.steps ? { ...item, steps: item.steps.map((step) => SIGN_IN_ASK.test(step) ? step : withoutOwnAddresses(step, own)) } : item) } as T;
   }
   /** A text naming an account for a site whose sign-in records or rules list only other accounts is held once an hour; a retry naming the same accounts with the same conflicts goes, reworded or not. */
-  /** An order to send a named draft to a marketplace, held while the draft breaks a checkable operator rule (send-order.ts). */
-  const sendOrderHold = (owner: string, text: string) => deps.files ? sendOrderIssue(text, async (refs) =>
-    (await deps.files!.decisionFiles(owner, refs)).map((file) => ({ ref: file.ref, text: file.binary ? null : file.text }))) : Promise.resolve(null);
+  /** A send while the operator's newest message on its subject is a stop (stop-order.ts), or an order to send a named draft to a marketplace
+   * while the draft breaks a checkable operator rule (send-order.ts). */
+  const sendOrderHold = async (owner: string, text: string) => stopOrderRefusal(deps.listConversation ? await deps.listConversation(owner).catch(() => []) : [], text)
+    ?? (deps.files ? sendOrderIssue(text, async (refs) =>
+      (await deps.files!.decisionFiles(owner, refs)).map((file) => ({ ref: file.ref, text: file.binary ? null : file.text }))) : null);
   async function accountCheck(owner: string, text: string): Promise<string | null> {
     const bare = (token: string) => token.toLowerCase().replace(/^u\//, "");
     const kind = (token: string) => token.includes("@") ? "address" : "name";
@@ -1122,11 +1126,11 @@ export function createToolKit(deps: NousToolDeps) {
     for (const pane of panes) {
       if (!deps.memory) return hold(`${paneLabel(pane)} was not closed`, "Space Memory is unavailable, so its newest report could not be saved; nothing was closed.");
       const last = await deps.paneLastWorkReport?.(ctx.owner, pane.id).catch(() => null) ?? null;
-      const body = `${paneLabel(pane)} (${pane.id}) closed with no room on its provider; ${moved ? `its work moved to: ${moved}` : "it had finished and could not save to memory itself"}\n`
+      const body = `${paneLabel(pane)} (${pane.id}) closed ${moved && paneIdIn(moved) ? "without its own save turn" : "with no room on its provider"}; ${moved ? `its work moved to: ${moved}` : "it had finished and could not save to memory itself"}\n`
         + (last ? `Newest report (${last.status}, ${last.at}): ${last.summary}` : "It sent no report.")
         + (paths?.get(pane.id) ? `\nIts worktree holds uncommitted or unmerged work: ${paths.get(pane.id)}` : "");
       if (nousMemoryHasMetadata(body)) return hold(`${paneLabel(pane)} was not closed`, "Its newest report carries embedded memory metadata, so Space did not save it; nothing was closed.");
-      const saved = await deps.memory.save({ scope: "ROOM", roomId, title: `${paneLabel(pane)}: closed, ${moved ? "work moved" : "finished"} (no room)`.slice(0, 160), body, provenance: `nous:pane-close:${pane.id}` },
+      const saved = await deps.memory.save({ scope: "ROOM", roomId, title: `${paneLabel(pane)}: closed, ${moved ? "work moved" : "finished (no room)"}`.slice(0, 160), body, provenance: `nous:pane-close:${pane.id}` },
         `nous:${ctx.turnId}:${ctx.callId}`.slice(0, 128)).catch(() => null);
       if (!saved) return fail(`${paneLabel(pane)} was not closed`, "Saving its newest report to Space Memory failed; nothing was closed. Try again later.");
     }

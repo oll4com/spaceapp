@@ -30,7 +30,8 @@ function setup(answers: Array<[number, unknown]>, clientsDir = join(tmpdir(), "s
     return Response.json(body, { status });
   }) as unknown as typeof fetch;
   const app = Fastify();
-  registerNousCloudSocialRoutes(app, { routeOptions: {}, fetchImpl, clientsFile, clientsDir, google: { clientId: "g-id", clientSecret: "g-secret" },
+  const resolver = async (hostname: string) => [{ address: hostname.startsWith("rebind.") ? "10.0.0.7" : "93.184.216.34", family: 4 }];
+  registerNousCloudSocialRoutes(app, { routeOptions: {}, fetchImpl, resolver, clientsFile, clientsDir, google: { clientId: "g-id", clientSecret: "g-secret" },
     gateway: { url: "http://127.0.0.1:4920/", keyByHash: async (hash) => keys.get(hash) ?? null } });
   const as = (key: string | null) => (key ? { authorization: `Bearer ${key}` } : {});
   const start = async (network: string, extra: Record<string, unknown> = {}) =>
@@ -132,5 +133,8 @@ it("Mastodon: registers Nous Cloud once per instance and refuses non-public host
   await start("MASTODON", { instance: "mastodon.social" });
   expect(calls.map((c) => c.url)).toEqual(["https://mastodon.social/api/v1/apps"]);
   for (const instance of ["127.0.0.1", "box.internal", "evil.test:8080"]) expect((await start("MASTODON", { instance })).statusCode, instance).toBe(400);
+  // A public-looking name that resolves to a private address is refused before any call to it (CodeQL 1376).
+  expect((await start("MASTODON", { instance: "rebind.example.com" })).statusCode).toBe(400);
+  expect(calls).toHaveLength(1);
   await app.close();
 });

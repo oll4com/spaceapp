@@ -47,7 +47,7 @@ import { startAdminListener } from "./nous/admin.js";
 import { createNgwMetrics } from "./nous/metrics.js";
 import { createSwitchReader, type SwitchReader } from "./nous/switches.js";
 import { randomBytes } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { registerStatsRoute } from "./stats.js";
 import { registerAnthropicAdminRoutes, startAnthropicBillingSync, type AnthropicBillingSync } from "./admin/anthropic-admin.js";
 import { createPriorityPanes, registerPriorityPanesRoute } from "./admin/priority-panes.js";
@@ -122,8 +122,8 @@ async function main() {
   const deepSeekPool = new AccountPool({ provider: "DEEPSEEK", repository, cipher: () => cipher, refresher: apiKeyRefresher });
   const googleAiPool = new AccountPool({ provider: "GOOGLE_AI", repository, cipher: () => cipher, refresher: apiKeyRefresher });
   // The free key pools (operator 5/11 14:34 BKK) and the granted credits of Adaption Labs and AMD Token Lab (6/11), wired like OpenRouter and DeepSeek.
-  const freePools = Object.fromEntries((["nvidia", "groq", "cloudflare", "adaption", "amd", "inception", "jina", "mixedbread", "agentrouter", "freeai", "azure", "zai", "siliconflow", "ovh", "mistral", "bedrock", "vertex", "local"] as const).map((slug) => [slug,
-    new AccountPool({ provider: keyPoolProviders[slug].provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<"groq" | "nvidia" | "cloudflare" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex" | "local", AccountPool>;
+  const freePools = Object.fromEntries((["nvidia", "groq", "cloudflare", "adaption", "amd", "inception", "jina", "mixedbread", "agentrouter", "freeai", "azure", "zai", "siliconflow", "ovh", "mistral", "bedrock", "vertex", "local", "ollama", "lmstudio"] as const).map((slug) => [slug,
+    new AccountPool({ provider: keyPoolProviders[slug].provider, repository, cipher: () => cipher, refresher: apiKeyRefresher })])) as Record<"groq" | "nvidia" | "cloudflare" | "adaption" | "amd" | "inception" | "jina" | "mixedbread" | "agentrouter" | "freeai" | "azure" | "zai" | "siliconflow" | "ovh" | "mistral" | "bedrock" | "vertex" | "local" | "ollama" | "lmstudio", AccountPool>;
   const freeByProvider = Object.entries(freePools).map(([slug, pool]) => ({ entry: keyPoolProviders[slug as keyof typeof freePools], pool }));
   // Their dead models (410/404), loaded before the routes serve and probed daily (model-checks.ts).
   const modelChecks = new ModelChecks(repository);
@@ -183,8 +183,11 @@ async function main() {
       registerPriorityPanesRoute(app, { priorityPanes, internalToken: config.internalToken });
       registerCodexProxyRoutes(app, helpers, { pool: codexPool, logs, settings, settleKeyUsage, compression, modelPlans, speedDefaults,
         sticky: { threads: sticky.codexThreads, continuations: sticky.codexContinuations }, webSockets, priorityPanes });
+      // Bedrock's pool registers below; the Claude route reaches it at request time (operator YES 8/12: Bedrock is the reserve).
+      let claudeOverflow: ((request: FastifyRequest, reply: FastifyReply) => Promise<boolean>) | null = null;
       const claude = registerClaudeProxyRoutes(app, helpers, { pool: claudePool, logs, settings, settleKeyUsage, compression, sticky: sticky.claudeSessions,
-        apiBudget: createApiBudgetPacer({ repository, settings }), internalToken: config.internalToken, priorityPanes });
+        apiBudget: createApiBudgetPacer({ repository, settings }), internalToken: config.internalToken, priorityPanes,
+        overflow: (request, reply) => claudeOverflow?.(request, reply) ?? Promise.resolve(false) });
       clientVersion = registerCodexModelRoutes(app, helpers, { pool: codexPool, anthropicModels: claude.models }).clientVersion;
       registerWeeklyRemainingRoute(app, helpers, { pool: codexPool });
       registerCodexAccountUsageRoute(app, { pool: codexPool, internalToken: config.internalToken });
@@ -203,10 +206,11 @@ async function main() {
       registerSpacePoolRoutes(app, { settings, selfBaseUrl: `http://${selfHost}:${config.port}`, internalToken: config.internalToken,
         isDead: () => false });
       const images = registerImageRoutes(app, helpers, { antigravityPool, codexPool, repository, logs, settings, settleKeyUsage, modelPlans });
-      registerKeyPoolRoutes(app, helpers, { pools: { openai: openAiApiPool, openrouter: openRouterPool, deepseek: deepSeekPool, gemini: googleAiPool, ...freePools }, logs, settings,
+      ({ claudeOverflow } = registerKeyPoolRoutes(app, helpers, { pools: { openai: openAiApiPool, openrouter: openRouterPool, deepseek: deepSeekPool, gemini: googleAiPool, ...freePools }, logs, settings,
         settleKeyUsage, checks: modelChecks, internalToken: config.internalToken, geminiProChat: images.geminiProChat,
+        nousPoolKey: async () => (await repository.listApiKeys()).find((key) => key.name === "nous-free-pools"),
         // The Claude credit pools' spend since their grant began, from the gateway's daily sums.
-        creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0) });
+        creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0) }));
       registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression, settleKeyUsage,
         tenant: tenancy ? helpers : antigravityKeyTenant(helpers) });
       // Make AI (plan clipboard:F1nJVLcoWdd- step 4): off until SPACE_GATEWAY_MAKE_MODEL names the relay's model; never in NGW_MODE.

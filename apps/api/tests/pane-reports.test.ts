@@ -7,6 +7,7 @@ import { asksOperator } from "../src/nous/hands-only.js";
 import { openCodeDashboardActivity } from "../src/agents-dashboard.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { MFA_ASK } from "../src/nous/predictions.js";
 
 // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC), slice 1: automatic turn-end reports, the world line, space_pane_reports.
 const owner = "user:operator";
@@ -124,6 +125,18 @@ describe("pane reports", () => {
     await reports.report(bruno, andy, { status: "needs-you", summary: "Approve the reply", target: "thread:ntheogr@gmail.com:1a1925b124bb7cb8" });
     expect(raise.mock.calls[0]![0]).toMatchObject({ link: { roomId: bruno.id, paneId: andy.id, target: "thread:ntheogr@gmail.com:1a1925b124bb7cb8" } });
     expect(paneProgressSchema.safeParse({ status: "needs-you", summary: "x", target: "the mail" }).success).toBe(false);
+  });
+
+  it("Goal 401b115b (7/12 findbusiness.gr): an agent's needs-you to type an SMS code is a code card, so the code goes into the pane and nowhere else", async () => {
+    const raise = vi.fn(async (input: unknown) => input as never);
+    const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
+      lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
+    await reports.report(bruno, andy, { status: "needs-you", summary: "findbusiness.gr: type here the SMS code just sent to your phone (code only, valid 24 h); I publish listing example.invalid at once", checked: ["Vault: no code"] });
+    const ask = (raise.mock.calls[0]![0] as { payload: { ask: Record<string, unknown> } }).payload.ask;
+    expect(ask).toMatchObject({ code: true, answer: { kind: "PANE" } });
+    expect(ask.options).toBeUndefined();
+    expect(ask.recommended).toBeUndefined();
+    expect(MFA_ASK.test("type here the SMS code")).toBe(true);
   });
 
   it("R37-2: a needs-you without options takes R27-2's Go now / Failed / Need links/steps, Go now recommended where verified, and the page it links as the target", async () => {

@@ -5,10 +5,14 @@ import {
 import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
+import { logNeedsYou } from "./needs-you-log.js";
+export { logDecisions } from "./needs-you-log.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
 import { foldedEntries, foldedOn, foldTargetOf } from "./folded-cards.js";
 import { CARD_TRANSLATOR_VERSION, readsEnglish, translateCard, translateMail, type CardTranslate } from "./translate.js";
+// 8/12 needs-you audit: a default never picks a dismissal, a Decline (CAMPAIGN_REVIEW recommended "Decline") or a Mail flag's Yes / No for the operator.
+const NO_DEFAULT_PICK = /^(?:ignore it|not relevant|decline|yes|no)$/i;
 
 /** A push device's public id: a hash of its FCM token, so the devices list never carries the token itself. */
 export const pushDeviceId = (token: string) => `push_device:${createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
@@ -113,6 +117,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       status: notification.status, roomId: notification.roomId, paneId: notification.paneId };
   }
   async function publish(type: "NOTIFICATION_CREATED" | "NOTIFICATION_UPDATED", notification: SpaceNotification) {
+    if (needsYou(notification)) void logNeedsYou(type === "NOTIFICATION_CREATED" ? "CARD_RAISED" : `CARD_${notification.status}`, notification);
     const base = { roomId: notification.roomId ?? "", paneId: notification.paneId, turnId: null, workflowId: null, traceId: `notification:${notification.id}`, type,
       message: `${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.kind}`.slice(0, 1000), payload: payloadOf(notification) as unknown as Record<string, unknown> };
     try {
@@ -316,9 +321,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           // says it, 16/11 21:55 BKK), marked so "Always answer like this" never stores it; none such: no recommendation.
           // Daily Nous errors 26/11: a "Start now?" card verified live recommends Go now itself; unverified, its page may be done or need a re-check.
           const option = asked.question === NEEDS_YOU_START_NOW ? undefined
-            : asked.options.find((item) => item === NEEDS_YOU_GO_NOW) ?? asked.options.find((item) => !NEEDS_YOU_COMPLETION_OPTION.test(item));
-          deps.log?.warn({ source: parsed.source, kind: parsed.kind, options: asked.options }, "Needs you card with options and no recommended one: a default is recommended.");
-          if (option) parsed = { ...parsed, payload: { ...parsed.payload, ask: { ...asked, recommended: option }, recommendedDefault: true } };
+            : asked.options.find((item) => item === NEEDS_YOU_GO_NOW) ?? asked.options.find((item) => !NEEDS_YOU_COMPLETION_OPTION.test(item) && !NO_DEFAULT_PICK.test(item));
+          // Stable 7-8/12: 26 of 29 such warnings were Mail flags ("I handled it" / "Ignore it") that no default fits by design; only a picked default is news.
+          if (option) {
+            deps.log?.warn({ source: parsed.source, kind: parsed.kind, options: asked.options, recommended: option }, "Needs you card with options and no recommended one: a default is recommended.");
+            parsed = { ...parsed, payload: { ...parsed.payload, ask: { ...asked, recommended: option }, recommendedDefault: true } };
+          }
         }
       }
       // 23/11 REVIEW (Village Global, ledger 1813): an agent's or copilot's pick goes against a saved operator rule; Nous's own cards are held in its tools.
@@ -516,7 +524,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // 17/11 (card 1e91952e closed 7 s after it was raised, no trace of why): each card records what closed it.
       for (const item of before) await deps.repository.addPayload(owner, item.id, { resolvedReason: reason.slice(0, 300) }).catch(() => null);
       let count = await deps.repository.resolveByDedupeKey(owner, dedupeKey);
-      const closed: SpaceNotification[] = count ? before.map((item) => ({ ...item, status: "RESOLVED" as const })) : [];
+      const closed: SpaceNotification[] = count ? before.map((item) => ({ ...item, status: "RESOLVED" as const, payload: { ...item.payload, resolvedReason: reason.slice(0, 300) } })) : [];
       // 2/11: a key merged into another open card (the same topic) closes that card.
       if (!count) for (const item of (await everyRecord(owner, { status: "WAITING", payloadHas: "mergedKeys" })).filter((entry) => Array.isArray(entry.payload.mergedKeys) && entry.payload.mergedKeys.includes(dedupeKey))) {
         await deps.repository.addPayload(owner, item.id, { resolvedReason: reason.slice(0, 300) }).catch(() => null);

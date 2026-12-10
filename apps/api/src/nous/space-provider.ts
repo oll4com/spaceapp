@@ -1,5 +1,5 @@
 import { NOUS_EFFORTS, NOUS_FREE_POOLS, NOUS_GATEWAY_UNREACHABLE, NOUS_QUOTA_EXHAUSTED, NOUS_SPACE_ROUTES, nousAutoEffort, nousModelLabel, nousRouteModel, nousSpaceModel,
-  type GatewayProviderRoute, type NousRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
+  type GatewayProviderRoute, type NousFreePool, type NousRoute, type NousProviderModel, type NousRunProvider, type NousSpaceRouteState } from "@space/contracts";
 
 /**
  * Nous's "Space" provider (operator 3/11 15:03 BKK and nous_msg:6814c9eae, plan clipboard:52W5YTibb65k): every Space Gateway route in the
@@ -53,7 +53,9 @@ export type SpaceChoice = { model: string; effort: string; free?: boolean;
   /** The subscription pools with no room for Nous now (NousTokens.noRoom): an auto model tries their routes after the routes that have room. */
   noRoom?: string[];
   /** The operator's turn: a cooling route is tried last, never skipped (Response time 18/11 #4: Argon cooled while it served an inbox turn). */
-  lastResort?: boolean };
+  lastResort?: boolean;
+  /** The free pools an operator turn takes last, after every declared route (operator 9/12: Z.AI; the other pools and decision turns stay `free` only). */
+  operatorPools?: NousFreePool[] };
 
 /** What a choice tries: an explicit model its route only; an auto model each enabled, available route in order. */
 export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { explicit: boolean; attempts: SpaceAttempt[]; skipped: SpaceRouteFailure[] } {
@@ -75,13 +77,14 @@ export function spaceAttempts(choice: SpaceChoice, routes: SpaceRoute[]): { expl
   const attempts: SpaceAttempt[] = [];
   const skipped: SpaceRouteFailure[] = [];
   for (const route of routes) {
-    if (!route.enabled || (route.free && choice.free !== true)) continue;
+    if (!route.enabled || (route.free && choice.free !== true && !choice.operatorPools?.includes(route.route as NousFreePool))) continue;
     const model = route.available ? routeModel(route.models, parsed.auto) : null;
     if (model) attempts.push(attemptOf(route, model, choice.effort));
     else skipped.push({ route: route.route, name: route.name, model: null, kind: "skipped", reason: route.reason ?? "No model for this turn.", resetAt: route.resetAt ?? null });
   }
   // Operator 8/11 (ops's 5-hour window at 4%, Nous still on Opus): a pool past Nous's reserve serves only after the routes that have room.
-  const held = (attempt: SpaceAttempt) => choice.noRoom?.includes(attempt.provider) ? 1 : 0;
+  // Operator 7/12 evening: the granted/free pools stay last, behind a declared route even when it has no room.
+  const held = (attempt: SpaceAttempt) => attempt.free ? 2 : choice.noRoom?.includes(attempt.provider) ? 1 : 0;
   return { explicit: false, attempts: attempts.sort((left, right) => held(left) - held(right)), skipped };
 }
 
@@ -132,11 +135,17 @@ const TRANSIENT_MS = 60_000;
 // rest each next turn paid it again (Response time 27-28/11: 10 such stops, 22:06/22:22/22:31Z one outage), so it rests three times that.
 const SILENT_MS = 15 * 60_000;
 const SILENT = /sent no reply within/i;
+// 10/12 05:08-06:52Z: Z.AI's 402 credit_spent (the Gateway's own sums, not a stale cache) was probed every 5 min and failed 11 turns; a spent grant comes back only by an operator change.
+const CREDIT_REFUSAL = /\bcredit_(?:spent|expired|not_recorded)\b/;
+const CREDIT_REST_MS = 6 * 3_600_000;
+// A pool with no usable account (Gateway 503 no_accounts, 9 OVH and 2 Groq turns failed 8-10/12) rests like a quota refusal, not the 1-minute outage rest.
+const NO_ACCOUNTS = /\bno_accounts\b/;
 
 /** A route that refused: what, why, and when it is expected back. */
 // 6/12 13:16Z (nous_msg:b09cb0bd): Antigravity's HTTP 403 with every other route out of quota posted "The turn failed" and retried every few seconds.
-const roomless = (failure: SpaceRouteFailure) => failure.kind === "quota" || failure.kind === "skipped" || (failure.kind === "unavailable" && /returned HTTP 403\b/.test(failure.reason));
-/** No route had room: each ran out of quota, was skipped, or refused with HTTP 403 while the others had no room either. */
+// 7/12 08:17-09:59Z (Nous queue 2026-12-08, 28 operator turns failed): Gemini's HTTP 503 while Claude and its API key were out is the same wait.
+const roomless = (failure: SpaceRouteFailure) => failure.kind === "quota" || failure.kind === "skipped" || (failure.kind === "unavailable" && /returned HTTP (?:403|5\d\d)\b/.test(failure.reason));
+/** No route had room: each ran out of quota, was skipped, or refused with HTTP 403 or 5xx while the others had no room either. */
 export const spaceOutOfRoom = (failures: SpaceRouteFailure[]) => failures.length > 0 && failures.every(roomless) && failures.some((failure) => failure.kind !== "unavailable");
 
 export class SpaceRouteError extends Error {
@@ -170,7 +179,9 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
     const kind = classifySpaceFailure(text);
     const reset = refusalResetAt(text, now());
     if (kind === "quota" || kind === "throttle" || kind === "unavailable") {
-      cooling.set(attempt.route, { until: kind === "quota" ? Math.min(reset ?? Infinity, now() + QUOTA_PROBE_MS) : reset ?? now() + (SILENT.test(text) ? SILENT_MS : TRANSIENT_MS), kind, reason: text, quotaKey: route?.quota?.key });
+      const until = kind === "quota" ? (CREDIT_REFUSAL.test(text) ? reset ?? now() + CREDIT_REST_MS : Math.min(reset ?? Infinity, now() + QUOTA_PROBE_MS))
+        : reset ?? now() + (SILENT.test(text) ? SILENT_MS : NO_ACCOUNTS.test(text) ? QUOTA_PROBE_MS : TRANSIENT_MS);
+      cooling.set(attempt.route, { until, kind, reason: text, quotaKey: route?.quota?.key });
     }
     return { route: attempt.route, name: attempt.name, model: attempt.model, kind, reason: text, resetAt: reset === null ? null : new Date(reset).toISOString() };
   }

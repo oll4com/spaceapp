@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  mailFlagAsksYesNo, needsYouLinkedPane, needsYouHasPlace,
   NEEDS_YOU_KINDS, NOTIFICATION_BODY_MORE, PANE_STATE_NOTICE_KINDS, waitsOnOperator,
   defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
   resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
@@ -15,6 +16,12 @@ describe("Space notifications contracts", () => {
     expect(card(["Done", "Do it yourself"], "Do it yourself", "Two identity checks (KYC)")).toMatchObject({ options: ["Done"] });
     expect(card(["Done", "Do it yourself"], "Do it yourself", "Rename the files")).toMatchObject({ options: ["Done", "Do it yourself"], recommended: "Do it yourself" });
   });
+  it("8/12 needs-you audit: a Mail flag answers Yes / No only when it asks yes or no", () => {
+    for (const yes of ["Να στείλετε την πληρωμένη παραγγελία του Γ. Πετράκη (example.invalid) τώρα που την επιβεβαίωσε;", "Να πληρωθεί ο λογαριασμός Vodafone 77,84 € έως 28/12;", "Αναγνωρίζεις τη σύνδεση στο lab@example.invalid από την IP 150.228.1.2;", "Ship it now?"]) expect(mailFlagAsksYesNo(yes)).toBe(true);
+    for (const open of ["Ποια ήταν η (περίπου) ημερομηνία υποβολής της φόρμας;", "Τι απαντάμε στη Χρυσή Ευαγγέλου (παραγγελία #160341);", "Θέλετε να απορρίψω ευγενικά τη χορηγία ή να ζητήσω δωρεάν;",
+      "\"Payment declined\" is a billing failure. Will you handle it, or tell the copilot what to do?", "What date was it sent?", "Ενημέρωσε την κάρτα πληρωμής."]) expect(mailFlagAsksYesNo(open)).toBe(false);
+  });
+
   it("operator 30/11 (nous_msg:81dbd065): fields are boxes of a typed ask only, answered as {label: value}", () => {
     const fields = [{ label: "Weight", type: "number" as const }, { label: "Age", type: "number" as const }];
     expect(needsYouAskSchema.safeParse({ question: "Weight, age", answerKind: "text", fields, answer: { kind: "NOUS" } }).success).toBe(true);
@@ -139,5 +146,16 @@ describe("needsYouAskRisk (Nous Pro security review P1-2)", () => {
     expect(at("review:mailrev:5vC-c2wzYPUf")?.reviewId).toBe("mailrev:5vC-c2wzYPUf");
     expect(at("tab:page-google", {}, "No mail here")).toBeNull();
     expect(at(null, { ask: { answer: { kind: "COPILOT_DECISION", copilot: "SECURITY", item: "REVIEW", itemId: "x" } } })).toBeNull();
+  });
+});
+
+describe("needsYouLinkedPane (operator 8/12: a closed pane's carried card keeps its pane)", () => {
+  it("names the link's pane, else the one its carried asks came from, so Go can reopen it", () => {
+    const carried = { source: "NOUS" as const, paneId: null, link: { roomId: "room:r1" }, payload: { carried: [{ paneId: "pane:gone", dedupeKey: "k", id: "n1" }] } };
+    expect(needsYouLinkedPane(carried)).toBe("pane:gone");
+    expect(needsYouLinkedPane({ link: { paneId: "pane:own" }, payload: carried.payload })).toBe("pane:own");
+    expect(needsYouLinkedPane({ link: {}, payload: {} })).toBeNull();
+    expect(needsYouHasPlace(carried)).toBe(true);
+    expect(needsYouHasPlace({ ...carried, payload: {} })).toBe(false);
   });
 });

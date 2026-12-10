@@ -312,7 +312,7 @@ describe("Nous Cloud telemetry", () => {
 
       const first = (await app.inject({ method: "POST", url, headers: provisioner })).json();
       expect(first).toEqual({ keyId: "gwkey:1", plainKey: "sk-sgw-plain1", path: "/api/nous-cloud/gateway/v1", rotated: false });
-      expect(stored[0]).toMatchObject({ name: "Nous Cloud f91d383f650fc052", trafficClass: "BACKGROUND", allowedProviders: ["claude", "antigravity", "codex"],
+      expect(stored[0]).toMatchObject({ name: "Nous Cloud f91d383f650fc052", trafficClass: "BACKGROUND", allowedProviders: ["claude", "antigravity", "codex", "adaption", "zai", "nvidia", "ovh", "gemini", "groq"],
         limits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }] });
 
       stored[0]!.allowedModels = ["gpt-cheap"];

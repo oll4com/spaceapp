@@ -12,7 +12,7 @@ import "./nous-requests.css";
  * first, with how it ended. A typed run is Running until its pane's own report says done, failed or waits (GET /api/tasks/runs).
  */
 const STATUS_LABELS: Record<TaskRunStatus, string> = {
-  SUCCEEDED: "Succeeded", FAILED: "Failed", WAITING: "Waiting", RUNNING: "Running", NO_REPORT: "No report", SKIPPED: "Skipped", REMINDER: "Reminder"
+  SUCCEEDED: "Succeeded", FAILED: "Failed", WAITING: "Waiting", RUNNING: "Running", NO_REPORT: "No report", SKIPPED: "Skipped", REMINDER: "Reminder", AWAITING_APPROVAL: "Awaiting approval"
 };
 const STATUSES = Object.keys(STATUS_LABELS) as TaskRunStatus[];
 type Filter = { status: TaskRunStatus | "ALL"; taskId: string };

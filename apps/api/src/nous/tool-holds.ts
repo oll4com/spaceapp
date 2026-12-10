@@ -12,6 +12,9 @@ export const toolErrorSamples = (tool: NousToolCounts): string[] => tool.errors 
 /** planDependencyProblem's answers (@space/contracts plan-map.ts): the dependencies a plan update names are not open, itself or a loop. */
 export const PLAN_MAP_ANSWER = /^Plan \S+ is not an open plan\.$|^A plan cannot depend on itself\.$|^The dependency would loop: /;
 
+/** web.ts's answer when a page timed out twice and the second reader got nothing. */
+export const WEB_READ_SITE_DOWN = / did not answer within [\d.]+ s, twice 5 s apart; try later or another page\.$/;
+
 export function historicalToolHold(name: string, error: string): boolean {
   if (/^Invalid arguments:|^No (?:open pane|room) named "/.test(error)) return true;
   if (SPACE_DATABASE_DOWN.test(error) && !/statement timeout|\b57014\b/i.test(error)) return true;
@@ -119,7 +122,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     case "space_browser_set_route": return / is TERMINAL; browser sessions require |^BROWSER_ROUTE: another pane uses this browser account|^Browser navigation target must use http or https\./.test(error);
     // 18/11: a Design pane's run_start (Design and Video have no run routes); copilot-control.ts refuses it before the call since.
     case "space_copilot_control": return /^Protected control failed \(HTTP 404\)\.$| works on requests, not runs: /.test(error);
-    case "space_web_read": return /, not a text page\.$|^Too many redirects\.$/.test(error);
+    // Daily Nous errors 7/12: a site down for both readers is held in tools.ts since.
+    case "space_web_read": return /, not a text page\.$|^Too many redirects\.$/.test(error) || WEB_READ_SITE_DOWN.test(error);
     case "space_mail_campaign_resume": return /^"[^"]*" is [A-Z_]+(?: and not approved)?\.$/.test(error);
     case "space_mail_campaign_submit": return /^Fix the failed checks first:/.test(error);
     case "space_create_room": return /^The operator has no room yet\.$/.test(error);

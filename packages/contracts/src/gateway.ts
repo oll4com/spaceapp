@@ -33,10 +33,12 @@ export const gatewayProviderSchema = z.enum([
   // Make AI on the Make Startup Program's credits through the space-ai-relay scenario (plan clipboard:F1nJVLcoWdd- step 4): BACKGROUND keys only, off until configured.
   "MAKE",
   // SpaceApp Model (plan 20261203-spaceapp-model step 7): llama-server on this host's CPU, keyless, off until the operator adds its account.
-  "LOCAL"
+  "LOCAL",
+  // The user's own Ollama / LM Studio server (plan clipboard:ProxdWUf5jYV step 1α): keyless, the account holds the server's base URL; off until added.
+  "OLLAMA", "LMSTUDIO"
 ]);
 /** The providers whose API keys Space Gateway takes (`POST /api/admin/gateway/api-key/add`). */
-export const GATEWAY_API_KEY_PROVIDERS = ["OPENAI_API", "OPENROUTER", "DEEPSEEK", "NVIDIA", "GROQ", "CLOUDFLARE_AI", "CLAUDE", "GOOGLE_AI", "ADAPTION", "AMD_TOKEN_LAB", "INCEPTION", "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "OVH", "MISTRAL", "BEDROCK", "VERTEX", "LOCAL"] as const;
+export const GATEWAY_API_KEY_PROVIDERS = ["OPENAI_API", "OPENROUTER", "DEEPSEEK", "NVIDIA", "GROQ", "CLOUDFLARE_AI", "CLAUDE", "GOOGLE_AI", "ADAPTION", "AMD_TOKEN_LAB", "INCEPTION", "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "OVH", "MISTRAL", "BEDROCK", "VERTEX", "LOCAL", "OLLAMA", "LMSTUDIO"] as const;
 export type GatewayApiKeyProvider = (typeof GATEWAY_API_KEY_PROVIDERS)[number];
 /**
  * Operator 7/11 10:53 BKK (nous_msg:c1272a0c, «σε όσα έχουμε λάβει tokens ... να μπαίνουν απευθείας στο spaceapp gateway χωρίς να σε ρωτήσω»):
@@ -129,7 +131,7 @@ export const gatewayCompressionProvidersSchema = z.object({
  * (operator rule 27/10: the API budget is only for use outside Claude Code). ANTIGRAVITY is Gemini 4 Neon (Argon only as fallback, operator 22/11 c74c7453), ANTIGRAVITY_FLASH Gemini 3.8 Flash and ANTIGRAVITY_CLAUDE the Claude models of Antigravity (8/11).
  * Inside a route the pool's own account routing (fill-first) still picks the account; this order only says which route a turn tries next when one has no room.
  */
-export const GATEWAY_PROVIDER_ROUTES = ["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "BEDROCK", "VERTEX", "LOCAL"] as const;
+export const GATEWAY_PROVIDER_ROUTES = ["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "AZURE_OPENAI", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "BEDROCK", "VERTEX", "LOCAL"] as const;
 export const gatewayProviderRouteSchema = z.enum(GATEWAY_PROVIDER_ROUTES);
 export type GatewayProviderRoute = z.infer<typeof gatewayProviderRouteSchema>;
 /** The subscription routes. */
@@ -148,11 +150,11 @@ export const gatewayPoolModelFree = (provider: GatewayProvider, id: string): boo
   provider === "OVH" || provider === "MISTRAL" || provider === "LOCAL" ? true : GATEWAY_POOL_FREE_MODELS[provider]?.includes(id) ?? (id.endsWith(":free") || null);
 /** The stored "key" of a pool that needs none (OVH): one account, and no key header is sent. */
 export const GATEWAY_KEYLESS_KEY = "keyless-anonymous-access";
-/** Claude on cloud credits (plan clipboard:qIOxhbvXfHyT step 3): right after the subscriptions, off until a person turns one on, never for Claude Code. */
+/** Claude on cloud credits (plan clipboard:qIOxhbvXfHyT step 3): right after the subscriptions, off until a person turns one on; Claude Code reaches Bedrock only as the Claude route's overflow (operator 8/12). */
 export const CLOUD_CREDIT_ROUTES: ReadonlySet<GatewayProviderRoute> = new Set(["BEDROCK", "VERTEX"]);
 /** Off until a person turns them on: the cloud credits and the local model (operator rule 13/11: no new model without the operator). */
 const OFF_BY_DEFAULT_ROUTES: ReadonlySet<GatewayProviderRoute> = new Set([...CLOUD_CREDIT_ROUTES, "LOCAL"]);
-/** The default provider order: Claude, Codex, Claude via OpenCode, Gemini 4, Gemini Flash and Claude (Antigravity); cloud credits and the local model off. */
+/** Azure is approved at #4; the opt-in cloud credit routes and the local model stay off by default. */
 export const GATEWAY_DEFAULT_PROVIDER_ORDER: Array<{ route: GatewayProviderRoute; enabled: boolean }> = GATEWAY_PROVIDER_ROUTES
   .map((route) => ({ route, enabled: !OFF_BY_DEFAULT_ROUTES.has(route) }));
 export const gatewayProviderOrderSchema = z.array(z.object({ route: gatewayProviderRouteSchema, enabled: z.boolean() }).strict())
@@ -174,8 +176,10 @@ export function gatewayProviderOrderOf(value: unknown): Array<{ route: GatewayPr
   const after = kept.reduce((last, entry, index) => (SUBSCRIPTION_ROUTES.has(entry.route) ? index + 1 : last), 0);
   const missingSubs = missing.filter((route) => SUBSCRIPTION_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
   const missingCredits = missing.filter((route) => OFF_BY_DEFAULT_ROUTES.has(route)).map((route) => ({ route, enabled: false }));
-  const missingOthers = missing.filter((route) => !SUBSCRIPTION_ROUTES.has(route) && !OFF_BY_DEFAULT_ROUTES.has(route)).map((route) => ({ route, enabled: true }));
-  return [...kept.slice(0, after), ...missingSubs, ...missingCredits, ...kept.slice(after), ...missingOthers];
+  const order = [...kept.slice(0, after), ...missingSubs, ...missingCredits, ...kept.slice(after)];
+  // Insert Azure once into saved orders, keeping all existing ranks relative to one another and all on/off choices.
+  if (!seen.has("AZURE_OPENAI")) order.splice(3, 0, { route: "AZURE_OPENAI", enabled: true });
+  return order;
 }
 /** REQUESTS counts settled requests (one each) in the window. */
 export const gatewayLimitTypeSchema = z.enum(["TOTAL_TOKENS", "INPUT_TOKENS", "OUTPUT_TOKENS", "COST_USD", "REQUESTS"]);
@@ -420,6 +424,8 @@ export const gatewaySettingsSchema = z.object({
   /** The limits a new Nous Cloud account key starts with (nousapp.dev admin › Limits); existing keys keep theirs. */
   nousCloudNewKeyLimits: z.array(gatewayApiKeyLimitInputSchema).max(20),
   nousCloudPolicy: nousCloudPolicySchema,
+  /** Claude on Bedrock's daily dollar cap (operator YES 8/12, nous_msg:523e0988): the pool stops at 90% of it, as at 90% of the credit. */
+  bedrockDailyCapUsd: z.number().positive().max(10_000),
   updatedAt: isoSchema
 }).strict();
 
@@ -1071,8 +1077,8 @@ export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGra
     // Its one deployment, gpt-5-mini, at Azure's list price (Global Standard, 7/11).
     pricePerMillion: { input: 0.25, output: 2 } },
   AMD_TOKEN_LAB: { amount: null, unit: "usd", since: "2026-11-06", program: "amd-ventures-startups", note: "granted points (amount not stated)" },
-  BEDROCK: { amount: 10_000, unit: "usd", since: "2026-11-18", validUntil: "2028-11-18", program: "nvidia-partner-aws-10k",
-    note: "AWS Activate $10,000 credit (valid 24 months, account 009688440186); stops at 90% so card is never charged" },
+  BEDROCK: { amount: 10_000, unit: "usd", since: "2026-12-01", validUntil: "2028-12-31", program: "nvidia-partner-aws-10k",
+    note: "AWS Activate $10,000 credit 10072225223 (Billing > Credits 8/12, account 009688440186); stops at 90% so card is never charged" },
   ZAI: { amount: 300, unit: "usd", since: "2026-12-06", validUntil: "2027-01-05", program: "zai-startup-program",
     note: "Z.ai startup credit for paid GLM models (stops at 90% or 5 Jan 2027 12:40 UTC); free Flash models stay free" }
 };
@@ -1097,6 +1103,8 @@ export const gatewayFreeLedgerRowSchema = z.object({
   /** What is left in the grant's unit; null when the grant has no amount or the provider reports no cost for a dollar grant. */
   left: z.number().nullable(),
   leftPercent: z.number().min(0).max(100).nullable(),
+  /** Dollars spent today (UTC), for a dollar grant only: Bedrock's daily cap reads against it. */
+  todayUsd: z.number().nonnegative().optional(),
   lastUsedAt: z.string().max(40).nullable(),
   /** ACTIVE accounts serving it now. */
   accounts: z.number().int().nonnegative(),

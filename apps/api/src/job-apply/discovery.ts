@@ -12,8 +12,8 @@ export interface DiscoveryOptions {
 }
 
 type BoardSite = Exclude<JobApplyDiscoverySite, SearchSite>;
-type SearchSite = "himalayas" | "linkedin" | "workable";
-const SEARCH_SITES: readonly JobApplyDiscoverySite[] = ["himalayas", "linkedin", "workable"];
+type SearchSite = "himalayas" | "linkedin" | "workable" | "remotive" | "jobicy" | "arbeitnow";
+const SEARCH_SITES: readonly JobApplyDiscoverySite[] = ["himalayas", "linkedin", "workable", "remotive", "jobicy", "arbeitnow"];
 type SearchInput = Pick<JobApplyDiscoverRequest, "location" | "remote"> & { query: string };
 
 const BOARD_URL: Record<BoardSite, (token: string) => string> = {
@@ -21,17 +21,34 @@ const BOARD_URL: Record<BoardSite, (token: string) => string> = {
   lever: (token) => `https://api.lever.co/v0/postings/${encodeURIComponent(token)}?mode=json`,
   ashby: (token) => `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(token)}`
 };
-/** Searches by query, page by page (1-based); Greece is the server-side half of the Greece/EU filter unless the caller names a location. */
+/** Searches by query, page by page (1-based). Operator 8/12 («search the whole world, I relocate»): LinkedIn and Workable search worldwide
+ *  unless the caller names a location; Himalayas (remote only) keeps country=Greece, the server-side half of the remote residency filter. */
 const SEARCH_URL: Record<SearchSite, (input: SearchInput, page: number, cursor: string | null) => string> = {
   himalayas: (input, page) => `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(input.query)}&country=Greece&page=${page}`,
   // Guest job search (HTML cards, 10 a page); f_WT=2 is remote, f_TPR=r2592000 the last 30 days (MAX_POSTING_AGE_MS).
   linkedin: (input, page) => `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(input.query)}`
-    + `&location=${encodeURIComponent(input.location ?? "Greece")}${input.remote === true ? "&f_WT=2" : ""}&f_TPR=r2592000&start=${(page - 1) * 10}`,
+    + `&location=${input.location ? encodeURIComponent(input.location) : "Worldwide&geoId=92000000"}${input.remote === true ? "&f_WT=2" : ""}&f_TPR=r2592000&start=${(page - 1) * 10}`,
   workable: (input, _page, cursor) => `https://jobs.workable.com/api/v1/jobs?query=${encodeURIComponent(input.query)}`
-    + `&location=${encodeURIComponent(input.location ?? "Greece")}${input.remote === true ? "&workplace=remote" : ""}${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : ""}`
+    + `${input.location ? `&location=${encodeURIComponent(input.location)}` : ""}${input.remote === true ? "&workplace=remote" : ""}${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : ""}`,
+  // Remote-only boards: Remotive answers every match at once, Jobicy pages by cursor (100 a page).
+  remotive: (input) => `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(input.query)}`,
+  jobicy: (input, _page, cursor) => `https://jobicy.com/api/jobs?count=100&tag=${encodeURIComponent(input.query)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+  // Europe, on-site/hybrid/remote with relocation; it ignores a search term, so every page is read and matchesQuery filters the titles.
+  arbeitnow: (_input, page) => `https://www.arbeitnow.com/api/job-board-api?page=${page}`
 };
-/** Himalayas returns 20 jobs a page and LinkedIn 10 (no cursor): a short page is the last. Workable pages by nextPageToken. */
-const SEARCH_PAGE_SIZE: Record<SearchSite, number> = { himalayas: 20, linkedin: 10, workable: 0 };
+/** Himalayas returns 20 jobs a page and LinkedIn 10 (no cursor): a short page is the last. Workable and Jobicy page by a cursor,
+ *  Arbeitnow by its `links.next`, Remotive answers in one page. */
+function nextPage(site: SearchSite, payload: unknown, parsed: number): { more: boolean; cursor: string | null } {
+  const body = (payload ?? {}) as { jobs?: unknown; nextPageToken?: unknown; nextCursor?: unknown; hasMore?: unknown; links?: { next?: unknown } };
+  if (site === "workable") { const cursor = text(body.nextPageToken); return { more: cursor !== null, cursor }; }
+  if (site === "jobicy") { const cursor = body.hasMore === true ? text(body.nextCursor) : null; return { more: cursor !== null, cursor }; }
+  if (site === "arbeitnow") return { more: text(body.links?.next) !== null, cursor: null };
+  if (site === "himalayas") return { more: (Array.isArray(body.jobs) ? body.jobs.length : 0) >= 20, cursor: null };
+  return { more: site === "linkedin" && parsed >= 10, cursor: null };
+}
+
+/** A remote board's own location text as the residency the role asks for ("Remote (USA)"); geofenced() reads it. */
+const remoteAt = (place: string | null) => place && !/^(?:anywhere|worldwide|remote)$/i.test(place) ? `Remote (${place})` : "Remote";
 
 function titleCase(token: string): string {
   return token.split(/[-_.]+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
@@ -89,6 +106,31 @@ export function parseBoardPayload(ats: JobApplyDiscoverySite, board: string, pay
       const place = [text(entry.location?.city), text(entry.location?.countryName)].filter(Boolean).join(", ") || null;
       return [{ url, ats, board: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120) || "workable", company: name.slice(0, 200), role: role.slice(0, 300),
         location: place, remote: typeof entry.workplace === "string" ? entry.workplace === "remote" : null, postedAt: iso(entry.created) }];
+    });
+  }
+  if (ats === "remotive" || ats === "jobicy") {
+    const jobs = payload && typeof payload === "object" && Array.isArray((payload as { jobs?: unknown }).jobs) ? (payload as { jobs: unknown[] }).jobs : [];
+    return jobs.flatMap((job) => {
+      const entry = job as Record<string, unknown>;
+      const url = text(entry.url); const role = text(ats === "jobicy" ? entry.jobTitle : entry.title);
+      if (!url || !role) return [];
+      const name = text(ats === "jobicy" ? entry.companyName : entry.company_name) ?? company;
+      const published = text(ats === "jobicy" ? entry.pubDate : entry.publication_date);
+      return [{ url, ats, board: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120) || ats, company: name.slice(0, 200), role: role.slice(0, 300),
+        location: remoteAt(text(ats === "jobicy" ? entry.jobGeo : entry.candidate_required_location)), remote: true,
+        // Remotive's publication_date has no zone: it is UTC.
+        postedAt: iso(published && !/[zZ]|[+-]\d\d:?\d\d$/.test(published) ? `${published}Z` : published) }];
+    });
+  }
+  if (ats === "arbeitnow") {
+    const jobs = payload && typeof payload === "object" && Array.isArray((payload as { data?: unknown }).data) ? (payload as { data: unknown[] }).data : [];
+    return jobs.flatMap((job) => {
+      const entry = job as { url?: unknown; title?: unknown; company_name?: unknown; remote?: unknown; location?: unknown; created_at?: unknown };
+      const url = text(entry.url); const role = text(entry.title);
+      if (!url || !role) return [];
+      const name = text(entry.company_name) ?? "Arbeitnow";
+      return [{ url, ats, board: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120) || "arbeitnow", company: name.slice(0, 200), role: role.slice(0, 300),
+        location: text(entry.location), remote: typeof entry.remote === "boolean" ? entry.remote : null, postedAt: typeof entry.created_at === "number" ? iso(entry.created_at * 1000) : null }];
     });
   }
   if (ats === "himalayas") {
@@ -153,7 +195,11 @@ function hasWord(haystack: string, word: string): boolean {
 /** Postings older than this are mostly closed (goal 91e45be1: 15 queued postings from Dec 2025 to Apr 2026 answered 404/410). */
 const MAX_POSTING_AGE_MS = 30 * 86_400_000;
 // shortcut: Greece/EU is the operator's work authorization, hardcoded; read the candidate profile's country when another candidate uses discovery.
-const ELIGIBLE_PLACE = /\b(?:greece|athens|eu|europe|european union|emea|worldwide|anywhere|global(?:ly)?)\b/;
+// Operator 8/12 (relocation): an EU citizen may live in any EU/EEA country or Switzerland, so a remote role open to residents of one is kept.
+const ELIGIBLE_PLACE = new RegExp(`\\b(?:greece|athens|eu|eea|europe|european union|emea|worldwide|anywhere|global(?:ly)?|${["austria", "belgium", "bulgaria",
+  "croatia", "cyprus", "czechia", "czech republic", "denmark", "estonia", "finland", "france", "germany", "hungary", "ireland", "italy", "latvia", "lithuania",
+  "luxembourg", "malta", "netherlands", "poland", "portugal", "romania", "slovakia", "slovenia", "spain", "sweden", "iceland", "liechtenstein", "norway",
+  "switzerland"].join("|")})\\b`);
 /** Words a "remote" location qualifier may carry that name no place ("Remote, fully distributed", "Remote (UTC+2)"). */
 const NOT_A_PLACE = new Set(["remote", "remotely", "fully", "full", "time", "first", "from", "home", "work", "wfh", "distributed", "flexible", "or", "and", "in", "the", "any", "timezone", "timezones", "zone", "zones", "utc", "gmt", "cet", "cest", "eet", "eest"]);
 
@@ -219,10 +265,9 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
       if (error) return { postings, error };
       const parsed = parseBoardPayload(ats, token, payload, Date.now(), input.remote === true);
       postings.push(...parsed.filter(keep));
-      const jobs = site === "himalayas" ? (payload as { jobs?: unknown } | null)?.jobs : null;
-      cursor = site === "workable" ? text((payload as { nextPageToken?: unknown } | null)?.nextPageToken) : null;
-      const more = site === "workable" ? cursor !== null : (site === "himalayas" ? (Array.isArray(jobs) ? jobs.length : 0) : parsed.length) >= SEARCH_PAGE_SIZE[site];
-      if (!more || postings.length > limit) return { postings, error: null };
+      const next = nextPage(site, payload, parsed.length);
+      cursor = next.cursor;
+      if (!next.more || postings.length > limit) return { postings, error: null };
     }
   }
 
@@ -234,7 +279,7 @@ export function createDiscovery(options: DiscoveryOptions = {}) {
       for (const ats of input.sites) if (!SEARCH_SITES.includes(ats)) for (const token of input.tokens) targets.set(`${ats}:${token.toLowerCase()}`, { ats, token: token.toLowerCase() });
       for (const extra of extraTokens) if (input.sites.includes(extra.ats)) targets.set(`${extra.ats}:${extra.token.toLowerCase()}`, { ats: extra.ats, token: extra.token.toLowerCase() });
       const scanned: JobApplyDiscoverResult["scanned"] = [];
-      // Himalayas, LinkedIn and Workable are one search by the query each, not a board per token.
+      // The search sites are one search by the query each, not a board per token.
       for (const ats of SEARCH_SITES) if (input.sites.includes(ats)) {
         if (input.query) targets.set(`${ats}:`, { ats, token: input.query });
         else scanned.push({ ats, board: "search", count: 0, error: "needs a query" });

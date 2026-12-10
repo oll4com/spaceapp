@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { connectPluginInputSchema, agentPluginConfigSchema, isRepositoryProviderId, setRepositoryProviderEnabledSchema } from "@space/contracts";
+import { connectPluginInputSchema, isRepositoryProviderId, setRepositoryProviderEnabledSchema } from "@space/contracts";
 import { pluginsService, type PluginsService } from "./plugins-service.js";
 import type { SourceControlService } from "./source-control/service.js";
 import { GitControlError } from "./source-control/errors.js";
@@ -9,10 +9,6 @@ import type { AuditRecorder } from "./request-audit.js";
 
 const pluginIdParamSchema = z.object({
   id: z.string().min(1).max(80)
-});
-
-const paneIdParamSchema = z.object({
-  paneId: z.string().min(1).max(160)
 });
 
 export function registerPluginRoutes(
@@ -164,38 +160,5 @@ export function registerPluginRoutes(
       const message = err instanceof Error ? err.message : "Failed to check update";
       return reply.code(400).send({ error: "CHECK_UPDATE_FAILED", message });
     }
-  });
-
-  // Get agent plugin config
-  app.get("/api/plugins/agent/:paneId", rateLimitOptions, async (request, reply) => {
-    const params = paneIdParamSchema.safeParse(request.params);
-    if (!params.success) {
-      return reply.code(400).send({ error: "INVALID_PARAM", message: "Invalid pane id" });
-    }
-
-    return await plugins.getAgentConfig(params.data.paneId);
-  });
-
-  // Set agent plugin config
-  app.post("/api/plugins/agent/:paneId", rateLimitOptions, async (request, reply) => {
-    const params = paneIdParamSchema.safeParse(request.params);
-    if (!params.success) {
-      return reply.code(400).send({ error: "INVALID_PARAM", message: "Invalid pane id" });
-    }
-
-    const body = agentPluginConfigSchema.safeParse({
-      ...(request.body as object),
-      paneId: params.data.paneId
-    });
-
-    if (!body.success) {
-      return reply.code(400).send({ error: "INVALID_BODY", message: body.error.message });
-    }
-
-    const denied = installationChangeDenied(request, reply);
-    if (denied) return denied;
-    const config = await plugins.setAgentConfig(body.data);
-    await audit(request, "plugins.agent_config_updated", params.data.paneId);
-    return config;
   });
 }

@@ -144,11 +144,13 @@ describe("Space provider route 3 on a real gateway (plan clipboard:52W5YTibb65k 
       ["CLAUDE", "error", "rate_limit_error", claudeB, "claude-opus-5-5"], ["CLAUDE", "success", null, keyAccount, "claude-opus-5-5"],
       ["CLAUDE", "error", "usage_limit_reached", null, "claude-opus-5-5"], ["CLAUDE", "success", null, keyAccount, "claude-opus-5-5"]]);
 
-    // Codex refuses at the same time: an OpenAI client's auto ends there (the pay-per-token routes are off on stable), naming Codex's quota.
+    // Codex refuses at the same time: an OpenAI client's auto tries Azure OpenAI next (route 4 since 3f55d11aa9; this gateway has no Azure pool,
+    // so it lists no models) and ends there (the pay-per-token routes are off on stable), naming Codex's quota.
     const codex = await gateway.call("/pools/space/v1/responses", { model: "auto", input: "route 3 check" }, "openai");
     expect(codex.status).toBe(429);
     expect(await codex.json()).toMatchObject({ error: { code: "space_routes_exhausted", kind: "exhausted",
-      attempts: [{ route: "CODEX", model: "codex:gpt-6-astra", kind: "quota", scope: "provider_pool", code: "usage_limit_reached" }] } });
+      attempts: [{ route: "CODEX", model: "codex:gpt-6-astra", kind: "quota", scope: "provider_pool", code: "usage_limit_reached" },
+        { route: "AZURE_OPENAI", model: null, code: "models_unavailable" }] } });
     expect((await gateway.logRows()).at(-1)).toMatchObject({ provider: "CODEX", status: "error", errorCode: "usage_limit_reached" });
     // Antigravity, route 4, has no gateway-key protocol: listed as such, never faked.
     const listed = await (await gateway.models()).json() as { routes: Array<{ route: string; available: boolean; reason: string | null }> };

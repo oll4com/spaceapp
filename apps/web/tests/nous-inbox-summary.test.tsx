@@ -46,6 +46,20 @@ describe("Nous › Inbox tabs: no dead controls (plan clipboard:LkwKdOOh2mXK ste
     expect(await screen.findByRole("article", { name: "Old report" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Seen all" })).toBeNull();
   });
+
+  it("operator 8/12 (nous_msg:d5a10172): a request whose plan is done shows its answer on the Updates card, under its progress line", async () => {
+    const answer = "1. Amount: $100k Datadog Pro.\n2. Term: 1 year from activation.";
+    await show({ threads: [thread("datadog", { title: "Datadog for Startups", openRequest: true, requestNews: true, news: "PROGRESS", tab: "REQUESTS", progress: 100,
+      now: "Done · 100%: Plan done: step 6", refs: { requestId: "nous_msg:d5a10172", planId: "clipboard:d8kHUoY_J_ae", requestStatus: "IN_PROGRESS" }, report: answer })],
+      cursor: null, summary: { operator: 0, unseen: 1, working: 1, held: 0, tabs: { needs: 0, done: 0, updates: 1, requests: 1 } }, badge: 1, attention: false });
+    const card = screen.getByRole("article", { name: "Datadog for Startups" });
+    expect(card.classList.contains("is-update")).toBe(true);
+    const shown = card.querySelector(".inbox-thread-report")!;
+    expect(shown.textContent).toBe(answer);
+    // The answer is the card's first block after its heading (the progress line and the bar), before tickets, asks and buttons.
+    expect(shown.previousElementSibling?.matches("progress, .inbox-thread-head")).toBe(true);
+    expect(card.querySelector(".inbox-thread-head")!.textContent).toContain("Done · 100%: Plan done: step 6");
+  });
 });
 
 // Stable 30/11 (PROVE_NEEDS_YOU_TARGET on the real cards): a Thread that IS one card listed the card's own ask under History, so the card said its

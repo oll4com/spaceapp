@@ -44,7 +44,7 @@ function fixture(start = Date.parse("2026-11-02T08:00:00.000Z")) {
     dedupeKey: "marketing-copilot:review:mktpost:8GLHGsG9nGfa", payload: { review: { id: "mktpost:8GLHGsG9nGfa", channel: "REDDIT", text: "Art 10" } }, telegram: true, ...over }, { telegramSend });
   const needsYou = async () => (await service.list(owner, { status: "NEEDS_YOU", limit: 50 })).map((item) => item.id);
   const sweep = () => sweepCopilotQuestions({ notifications: service, sources: ["MARKETING_COPILOT", "MAIL_COPILOT"], holds: async () => false, covers: async () => covers,
-    now: () => at, missingSince: new Map(), openItemIds: async () => new Set(["mktpost:8GLHGsG9nGfa"]), paneOpen: async () => true, rewake: async () => {} });
+    now: () => at, missingSince: new Map(), openItemIds: async () => new Set(["mktpost:8GLHGsG9nGfa"]), paneKept: async () => true, rewake: async () => {} });
   return { service, repository, review, needsYou, sweep, raised, telegramSend, tick: (ms: number) => { at += ms; }, now: () => at, setCovers: (value: boolean) => { covers = value; } };
 }
 
@@ -341,7 +341,7 @@ describe("every producer's approval card is held at creation under May send", ()
     const card = await f.review();
     f.setCovers(true);
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["MARKETING_COPILOT"], holds: async () => false, covers: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => { throw new Error("rail unreadable"); }, paneOpen: async () => true, rewake: async () => {} });
+      openItemIds: async () => { throw new Error("rail unreadable"); }, paneKept: async () => true, rewake: async () => {} });
     expect(await sweep()).toEqual({ resolved: 0, released: 0, rewoken: 1 });
     expect((await f.service.get(owner, card.id))!.payload.heldForNous).toMatchObject({ allowance: "maySend" });
     expect(await f.needsYou()).toEqual([]);

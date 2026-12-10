@@ -21,6 +21,15 @@ describe("operator words in a pane brief", () => {
     expect(withOperatorWords("Fix the caps.", [said])).toBe("Fix the caps.");
   });
 
+  it("keeps a brief with long operator words within send_to_pane's 20,000-character bound (Daily Nous errors 7/12 14:06Z invalid arguments)", () => {
+    const long = { ...said, content: "λ".repeat(19_000) };
+    const clipped = withOperatorWords(`${"x".repeat(5_000)} (nous_msg:2ea8dcda)`, [long]);
+    expect(clipped.length).toBeLessThanOrEqual(20_000);
+    expect(clipped).toContain(`the whole words are ${said.id} in Nous's chat`);
+    const full = `${"x".repeat(19_950)} nous_msg:2ea8dcda`;
+    expect(withOperatorWords(full, [long])).toBe(full);
+  });
+
   it("space_send_to_pane sends the operator's words with a brief that cites them", async () => {
     const room = { id: "room:alpha", name: "Alpha", kind: "WORKSPACE", ownerUserId: owner } as Room;
     const pane = { id: "pane:bob", roomId: room.id, title: "Bob", paneName: "Bob", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false } as unknown as Pane;

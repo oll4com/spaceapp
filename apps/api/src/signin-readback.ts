@@ -10,13 +10,30 @@ export const RESET_WAIT_MS = 15 * 60_000;
 export const VAULT_RESET_REASON = "Vault password reset";
 
 // shortcut: tried and read marks live in this API process; a restart forgets them and the agent fills and reads once more. Persist if that bites.
-const marks = new Map<string, { tried?: number; read?: number }>();
+type OriginRefusal = { at: number; reason: string; origin: string; account: string | null };
+const marks = new Map<string, { tried?: number; read?: number; refused?: OriginRefusal }>();
 const markKey = (owner: string, url: string) => { try { return `${owner}\n${siteSigninDomain(url)}`; } catch { return null; } };
 
 /** "tried": a Vault login was filled into the site; "read": the agent read the page back (space_browser_page_readout). */
 export function markSignin(owner: string, url: string, what: "tried" | "read", at = Date.now()): void {
   const key = markKey(owner, url);
   if (key) marks.set(key, { ...marks.get(key), [what]: at });
+}
+
+/**
+ * 8/12 Iris (engproj:TDUgvyWKiNQf): a Vault fill refused for its origin (ORIGIN_NOT_DELEGATED, ORIGIN_MISMATCH) is the stored login
+ * tried, so the sign-in gate no longer asks to fill it again. `account`: the login's mailbox when it is one of ours (an agent-owned account).
+ */
+export function markOriginRefused(owner: string, url: string, reason: string, account: string | null = null, at = Date.now()): void {
+  const key = markKey(owner, url);
+  if (key) marks.set(key, { ...marks.get(key), refused: { at, reason, origin: url, account } });
+}
+
+/** The origin refusal of the stored login since its last reset and last fill, else null. */
+function originRefusal(owner: string, url: string, signin: SiteSignin | null): OriginRefusal | null {
+  const key = markKey(owner, url);
+  const mark = key ? marks.get(key) : undefined;
+  return mark?.refused && mark.refused.at > lastVaultReset(signin) && mark.refused.at >= (mark.tried ?? 0) ? mark.refused : null;
 }
 
 /**
@@ -49,6 +66,7 @@ export function lastVaultReset(signin: SiteSignin | null): number {
 
 /** What is missing before the stored Vault login counts as tried: FILL it (none since the last reset), READ the page after it, or nothing. */
 export function readBackMissing(owner: string, url: string, signin: SiteSignin | null): "FILL" | "READ" | null {
+  if (originRefusal(owner, url, signin)) return null;
   const key = markKey(owner, url);
   const mark = key ? marks.get(key) : undefined;
   if (!mark?.tried || mark.tried <= lastVaultReset(signin)) return "FILL";
@@ -59,6 +77,14 @@ export function readBackStep(missing: "FILL" | "READ", site: string): string {
   return missing === "FILL"
     ? `The Vault holds the login for ${site} and it was not tried since its last reset: fill it with space_vault_request_fill (submit: true), read the page with space_browser_page_readout (masked path, title and the page's error or success text), and record the outcome. Request the operator only if that readout shows the stored login fails.`
     : `The Vault login for ${site} was filled, but the page after it was never read: call space_browser_page_readout (masked path, title and the page's error or success text), act on what it shows and record the outcome. Request the operator only if it shows the stored login fails.`;
+}
+
+/** The step for a login an agent owns whose Vault item does not cover the real login origin. */
+export function ownAccountResetStep(site: string, refused: { reason: string; origin: string; account: string | null }): string {
+  return `The Vault fill for ${site} was refused at ${refused.origin} (${refused.reason}): the stored login does not cover this login origin. `
+    + `The account is ours (mailbox ${refused.account}), so the operator adds no origin: reset its password with the site's forgot-password page at ${refused.origin}, `
+    + "read the mail with space_mail_search, save the new login with space_vault_save at that real login origin, then sign in with space_vault_request_fill (submit: true) "
+    + "and read the page back with space_browser_page_readout.";
 }
 
 /** A new Vault password reset at a site whose last one is under RESET_WAIT_MS old, or was never tried and read back: the refusal code, else null. */
@@ -105,6 +131,9 @@ export async function vaultSigninHold(owner: string, site: string, signin: SiteS
   const recordAccounts = [signin?.siteAccountEmail, signin?.googleAccountEmail].map((email) => email?.toLowerCase());
   const recorded = Boolean(signin?.vaultHandle) && (!named || recordAccounts.some((email) => email && accounts.includes(email)));
   if (!recorded && logins === 0) return null;
+  // An agent-owned account needs no operator to add an origin: the 8/12 15:18Z fix was a reset through our own mailbox.
+  const refused = originRefusal(owner, site, signin);
+  if (refused) return refused.account ? ownAccountResetStep(site, refused) : null;
   const missing = readBackMissing(owner, site, signin);
   return missing ? readBackStep(missing, site) : null;
 }

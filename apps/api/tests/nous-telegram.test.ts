@@ -44,6 +44,7 @@ function fixture(options: { updates?: TelegramUpdate[][]; record?: Partial<Teleg
     secrets: { read: async () => "123456789:abcdefghijklmnopqrstuvwxyz_ABCDE" },
     owner: async () => (owners.length ? owners.shift()! : owner),
     service: { send, answer } as never,
+    decision: async (_owner, id) => id.endsWith("gone") ? null : ({ ...decision(id, "OPEN", null), options: ["Start now", "Start after the release"], action: null }) as NousDecision,
     clientFactory: () => client,
     now: () => Date.parse("2026-10-24T10:00:00.000Z")
   });
@@ -77,6 +78,17 @@ describe("Nous on Telegram", () => {
     // The answer goes back to the chat in Telegram-sized parts.
     expect(await f.telegram.answer(owner, "x".repeat(NOUS_TELEGRAM_CHUNK + 10))).toBe(true);
     expect(f.sent.map((item) => [item.chatId, item.text.length])).toEqual([["123", NOUS_TELEGRAM_CHUNK], ["123", 10]]);
+  });
+
+  it("operator 8/12: a decision with its own options and no action gets them as buttons and None of these, never Approve; a press answers that option", async () => {
+    const f = fixture({ updates: [[button(30, "nd:abc123def456:o1"), button(31, "nd:abc123gone:o0"), button(32, "nd:abc123def456:o5")]] });
+    const asked = { ...decision("nous_decision:abc123def456", "OPEN", null), options: ["Start now", "Start after the release"], action: null } as NousDecision;
+    await f.telegram.decisionCard(owner, asked, "Nous: When?");
+    expect(f.sent[0]!.markup).toEqual({ inline_keyboard: [[{ text: "Start now", callback_data: "nd:abc123def456:o0" }],
+      [{ text: "Start after the release", callback_data: "nd:abc123def456:o1" }], [{ text: "None of these", callback_data: "nd:abc123def456:d" }]] });
+    await f.telegram.poll();
+    expect(f.answer.mock.calls.map((call) => call[2])).toEqual([{ answer: "ANSWER", text: "Start after the release" }]);
+    expect(f.acknowledged).toEqual([{ id: "q30", text: "Answered: Start after the release" }, { id: "q31", text: "This decision no longer exists." }, { id: "q32", text: "This decision no longer exists." }]);
   });
 
   it("sends a decision card with Approve and Decline buttons bound to the decision, and answers a button press like the dock", async () => {

@@ -411,7 +411,8 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     return {
       openFindings: { P0: by("P0"), P1: by("P1"), P2: by("P2"), P3: by("P3") }, top: findings.slice(0, 8).map(findingView),
       hosts: { total: hosts.length, active: hosts.filter((host) => host.status === "ACTIVE").length, inventoried: hosts.filter((host) => host.status === "ACTIVE" && host.inventoryAt).length,
-        rebootRequired: hosts.filter((host) => host.inventory?.rebootRequired).map((host) => host.label) },
+        // 7/12 audit: STOPPED/UNREACHABLE hosts kept "reboot pending" from October inventories; a stopped VM boots its new kernel anyway.
+        rebootRequired: hosts.filter((host) => host.status === "ACTIVE" && host.inventory?.rebootRequired).map((host) => host.label) },
       recentActions: actions.map((action) => ({ id: action.id, kind: action.kind, summary: action.summary, gate: action.gate, status: action.status, startedAt: action.startedAt })),
       feeds: options.feeds?.state() ?? {}
     };

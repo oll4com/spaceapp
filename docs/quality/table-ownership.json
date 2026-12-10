@@ -44,7 +44,7 @@
     },
     {
       "domain": "copilots",
-      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|engineer_copilot_|app_studio_|design_|video_)"
+      "pattern": "^(job_apply|job_application|site_sign_ins$|mail_copilot_|mail_campaign|mail_open_|marketing_copilot_|freelance_copilot_|security_copilot_|monitoring_copilot_|engineer_copilot_|app_studio_|design_|video_|custom_agents$)"
     },
     {
       "domain": "gateway",
@@ -68,7 +68,7 @@
     },
     {
       "domain": "workspace",
-      "pattern": "^(rooms$|panes$|room_|pane_|clipboard_items$|task_items$|task_runs$|appointments$|alarms$|owner_signatures$|saved_signatures$|signature_requests$|task_title_|events$|activity_log|outbox_events$|event_relay|artifacts$)"
+      "pattern": "^(rooms$|panes$|room_|pane_|clipboard_items$|task_items$|task_runs$|task_webhook_deliveries$|appointments$|alarms$|owner_signatures$|saved_signatures$|signature_requests$|task_title_|events$|activity_log|outbox_events$|event_relay|artifacts$|public_sites$)"
     },
     {
       "domain": "operations",
@@ -97,6 +97,10 @@
         "pane_reports": {
           "kind": "history",
           "why": "Pane progress reports; the repository deletes rows older than 14 days (pane-reports-repository.ts)."
+        },
+        "task_webhook_deliveries": {
+          "kind": "history",
+          "why": "Delivery ids of signed task webhooks (the dedupe guard), pruned with task_runs after the owner's history period; a restore that loses newer ones lets a resent delivery run once more."
         },
         "task_title_attempts": {
           "kind": "disposable",

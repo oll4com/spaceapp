@@ -10,6 +10,8 @@ export const NOUS_SAVE_RETRY_TEXT = `Run ${SPACE_INSTALL_ROOT}/bin/space-memory-
 /** What counts as asking a pane to save: the quick action's exact text, or a text that opens by running the script. A brief that only names the
  * script among its steps is work (4/12: the lab-VM brief to Alex/Emma was refused twice as a save, "not ready to close"). */
 export const NOUS_SAVE_REQUEST = /^\s*save to memory[.!]?\s*$|^\s*(?:please\s+)?(?:run\s+)?\S*space-memory-save\b/i;
+// 1-7/12: 25 saves refused on a pool with no room said "give the work to a provider with room"; about half of those panes then stayed open.
+export const NOUS_SAVE_NO_ROOM = "Its provider has no room, so it cannot run its save: once it is finished, close it with space_close_pane and `moved` (where its work went, or that it finished); Space saves its newest report to Space Memory first.";
 /** A text that only asks a pane to save to, or update its own entry in, Space Memory: it answers nothing on the pane's screen. */
 export const nousMemoryOnly = (text: string): boolean => text.trim() === NOUS_SAVE_RETRY_TEXT
   || /^\s*(?:save (?:it |this )?to (?:space )?memory|update (?:your|its) (?:own )?space memory entry\b[^\n]*)[.!]?\s*$/i.test(text);
@@ -17,6 +19,10 @@ export const nousMemoryOnly = (text: string): boolean => text.trim() === NOUS_SA
 /** Why a pane is not a finished pane to close (standing-orders.ts `closeoutSkipReason`). */
 export type CloseoutSkip = "always-on" | "browser-held" | "busy" | "unknown" | "fresh" | "operator-test" | "keep-open" | "waiting-operator" | "card-check" | "task" | "managed" | "plan-open" | "board-waits" | "board-check" | "awaits-operator" | "scheduled" | "prompted" | "operator-pane" | "pending-deliverables";
 /** The exit of a pane that cannot answer its save, in the refusals and the tick's lines alike. */
+/** Operator 7/12 23:49 (Bruno: 11 GLM panes opened with no task): a CLI pane never prompted and with no report has no work and nothing to save.
+ * Only a pane opened within the 14 days pane reports are kept (pane-reports.ts RETENTION_MS): an older one may have lost its reports, not its work. */
+export const neverUsed = (pane: { createdAt?: string }, report: unknown, promptedAt: number, now: number): boolean =>
+  !report && promptedAt === -Infinity && now - Date.parse(pane.createdAt ?? "") < 14 * 86_400_000;
 export const NOUS_SAVE_YOURSELF = "save its state yourself (space_memory_save naming its pane id or \"Room/Pane\"), then close it";
 /**
  * Plan clipboard:CTVaL1V3kAFM step 9 (a refusal read "kept open (plan-open)" and named no way on): what each reason asks of Nous next, the act
@@ -76,9 +82,12 @@ export const savedAskOf = (ask: number | undefined, since: string | null | undef
 /** A pane's own work is open: its newest work report (`last`) is not done or failed and has not settled. Needs-you and question reports never settle. */
 export const workOpen = (last: MovedReport | null | undefined, newest: MovedReport | null | undefined, since: string | null | undefined, now: number, savedAsk?: number): boolean =>
   Boolean(last) && last!.status !== "DONE" && last!.status !== "FAILED" && !reportSettled(last!, newest, since, now, savedAsk);
-/** Daily Nous errors 30/11 (Cody/Max "Needs input" AUTO QUESTION after CLI returned IDLE): an auto screen-prompt report is gone once live state is provably not waiting. */
+/** An AUTO report that waits for the operator (QUESTION, NEEDS_DECISION, BLOCKED). */
+export const autoWaitReport = (report: { source?: string; status: string } | null | undefined): boolean =>
+  report?.source === "AUTO" && (report.status === "QUESTION" || report.status === "NEEDS_DECISION" || report.status === "BLOCKED");
+/** Daily Nous errors 30/11 (Cody/Max "Needs input" after CLI returned IDLE) & 8/12 Max AUTO NEEDS_DECISION while RUNNING: an auto waiting report is gone once live state is provably not waiting. */
 export const staleAutoQuestion = (report: { source?: string; status: string } | null | undefined, liveState: string | null | undefined): boolean =>
-  report?.source === "AUTO" && report.status === "QUESTION"
+  autoWaitReport(report)
   && (liveState === "IDLE" || liveState === "RUNNING" || liveState === "EXITED" || liveState === "idle" || liveState === "done" || liveState === "working");
 // A question ending the answer ("?", the Greek question mark, or ";" after Greek words: in code ";" ends a statement), or asking words in its last lines.
 const ASK_END = /[?\u037e]\s*$|\p{Script=Greek}[^;]*;\s*$/u;

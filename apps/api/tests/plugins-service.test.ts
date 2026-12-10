@@ -17,8 +17,8 @@ describe("PluginsService & MCP Ecosystem", () => {
     const root = pluginsStorageRoot();
     expect(root).toBe(process.env.SPACE_PLUGINS_DIR);
     expect(root).not.toMatch(/^\/opt\/spaceapp\/var(\/|$)/);
-    await sharedPluginsService.setAgentConfig({ paneId: "pane:plugins-isolation", enabledPluginIds: [], disabledPluginIds: ["context7"] });
-    expect(JSON.parse(await readFile(join(root, "agent-configs.json"), "utf8"))).toEqual([expect.objectContaining({ paneId: "pane:plugins-isolation" })]);
+    await sharedPluginsService.disconnectPlugin("context7");
+    expect(JSON.parse(await readFile(join(root, "connections.json"), "utf8"))).toEqual([expect.objectContaining({ pluginId: "context7" })]);
   });
 
   // The cases that need the install root's agent-skills (/opt/spaceapp or /app) or read the private deploy configs (OpenCode,
@@ -38,24 +38,6 @@ describe("PluginsService & MCP Ecosystem", () => {
         credentials: {}
       })
     ).rejects.toThrow("Missing required field: Personal Access Token");
-  });
-
-  it("supports per-agent plugin configuration overrides", async () => {
-    const paneId = "pane:test-chat-room-1";
-
-    const initialConfig = await pluginsService.getAgentConfig(paneId);
-    expect(initialConfig.paneId).toBe(paneId);
-
-    const updated = await pluginsService.setAgentConfig({
-      paneId,
-      enabledPluginIds: ["context7"],
-      disabledPluginIds: ["github"]
-    });
-
-    expect(updated.disabledPluginIds).toContain("github");
-
-    const reloaded = await pluginsService.getAgentConfig(paneId);
-    expect(reloaded.disabledPluginIds).toEqual(["github"]);
   });
 
   it("shows each built-in skill bundle's pinned upstream commit and its real skill count", async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  isFreeCostTier, isolatedOpenCodeEnvironment, openCodeDefaultFreeModel, orderFreeModelCandidates, parseFreeModelCatalog, probeFreeModel,
+  isFreeCostTier, isolatedOpenCodeEnvironment, listFreeModels, openCodeDefaultFreeModel, orderFreeModelCandidates, parseFreeModelCatalog, probeFreeModel,
   toolCycleSucceeded, type OpenCodeExecute
 } from "../src/index.js";
 
@@ -89,5 +89,16 @@ describe("free OpenCode model checks (operator rule 2026-10-11: working only aft
     const { directory } = await isolatedOpenCodeEnvironment();
     roots.push(directory);
     expect(directory.startsWith(outside)).toBe(false);
+  });
+
+  it("lists the `opencode models` free models when OpenCode 2.4 answers /api/model before its catalog loads (8/12)", async () => {
+    const calls: string[][] = [];
+    const execute: OpenCodeExecute = async (args) => {
+      calls.push(args);
+      return args[0] === "api" ? { code: 0, stdout: '{"data":[]}', stderr: "" }
+        : { code: 0, stdout: "opencode/big-pickle\nopencode/gpt-6\nopencode/hy4-flash-free\nspace-gateway-zai/glm-5.4\n", stderr: "" };
+    };
+    expect(await listFreeModels({ env: {}, cwd: "/w", execute })).toEqual(["opencode/big-pickle", "opencode/hy4-flash-free"]);
+    expect(calls.map((call) => call[0])).toEqual(["api", "models"]);
   });
 });

@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -205,7 +205,8 @@ export function registerNousMcpRoute(app: FastifyInstance, deps: {
         const result = await deps.attachments.callTool(claims.owner, call.data.name, call.data.arguments ?? {});
         return answer({ content: [{ type: "text", text: result.text }, ...result.images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType }))], isError: !result.ok });
       }
-      const callId = typeof call.data._meta?.["claudecode/toolUseId"] === "string" ? String(call.data._meta["claudecode/toolUseId"]).slice(0, 80) : `${Date.now()}`;
+      // Without Claude Code's tool id, parallel calls in one millisecond shared a Space Control request id (7/12 16:08Z "Request ID was reused").
+      const callId = typeof call.data._meta?.["claudecode/toolUseId"] === "string" ? String(call.data._meta["claudecode/toolUseId"]).slice(0, 80) : `${Date.now()}-${randomUUID().slice(0, 8)}`;
       const running = helper
         ? deps.service.callTool(claims.owner, helper.parentTurnId, call.data.name, call.data.arguments ?? {}, callId, { subagentId: claims.turnId, title: helper.title, modelChoice: helper.modelChoice })
         : deps.service.callTool(claims.owner, claims.turnId, call.data.name, call.data.arguments ?? {}, callId);

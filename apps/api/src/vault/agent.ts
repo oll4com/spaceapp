@@ -17,7 +17,7 @@ import { VAULT_BLIND_FENCE, vaultFlowStep, type VaultFlowBrowser, type VaultProt
 import { cliVaultPathPrefix, type VaultStore } from "./routes.js";
 import { handOverPendingLogin, queueWipedKeyItems } from "./handover.js";
 import { runVaultSignup } from "./signup.js";
-import { markSignin, resetHold, resetRefusal, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
+import { markOriginRefused, markSignin, namedAccounts, resetHold, resetRefusal, VAULT_OTP_SWAP_REASON, VAULT_RESET_REASON } from "../signin-readback.js";
 import { SpaceConflictError } from "@space/runtime";
 
 // What agents and Nous may do with the Vault (operator decision 2026-10-18, plan clipboard:Ml8zElMcc4Ac). One switch in the
@@ -33,6 +33,8 @@ const actions: Record<VaultAgentPath, VaultAuditEvent["action"]> = {
   "key-take": "KEY_HANDOFF", "key-used": "KEY_HANDOFF", "key-list": "KEY_HANDOFF", "key-save": "KEY_HANDOFF", "otp-save": "ITEM_SAVE"
 };
 /** The calls that need the delegation to hold every saved login (joinMissing). */
+/** Exported for the test; kept under the result schema's 400 characters. */
+export const VAULT_PANE_LATCHED_NEXT = "This browser pane is latched: dirtiedBy ran in a worker or attached target, so every page here counts scripted, a fresh one too, until this pane's browser restarts. Do not ask the operator for a handoff here: close and reopen the browser pane (or ask Nous), then redo the steps with space_browser_* tools only.";
 const RETRIES_HAND_OVER = new Set<VaultAgentPath>(["status", "list", "fill", "totp-fill", "generate-fill"]);
 
 /**
@@ -77,6 +79,8 @@ export function createVaultAgent(deps: {
   documentDirty?(paneId: string, targetId: string, document: string | null): boolean | Promise<boolean>;
   /** The CDP method that made it dirty, named in a FIELD_NOT_FOUND_AFTER_RELOAD answer (28/10: Job Copilot sign-ups after browser_evaluate). */
   documentDirtiedBy?(paneId: string, targetId: string, document: string | null): string | null | Promise<string | null>;
+  /** 8/12 Vendora: the method that latched the whole pane, so a refusal can say no clean page exists there until its browser restarts. */
+  paneLatchedBy?(paneId: string): Promise<string | null>;
   /** Plan clipboard:OdYpBa584LNU step 1: the marking method of another tab that can script this one (window.opener / open), else null. */
   openerDirtiedBy?(pane: Pane, targetId: string, closeTabs?: string[]): Promise<string | null>;
   /** Opens the API keys the operator handed to agents (sealed by the operator route with the same key). */
@@ -190,7 +194,11 @@ export function createVaultAgent(deps: {
       const reloaded = kept && target.freshDocument && fresh.freshDocument !== false;
       const by = outcome.reason === "FIELD_NOT_FOUND_AFTER_RELOAD" || outcome.reason === "RELOAD_WOULD_RESUBMIT" || reloaded
         ? await Promise.resolve(deps.documentDirtiedBy?.(pane.id, target.targetId, target.document)).catch(() => null) : null;
-      const extra = { ...(reloaded ? { reloaded: true } : {}), ...(by && vaultDirtiedBySchema.safeParse(by).success ? { dirtiedBy: by } : {}) };
+      // 8/12 Vendora: a latched pane made every page dirty, and the agent redid a "clean" login twice; say only a browser restart helps.
+      const latched = by && (outcome.reason === "FIELD_NOT_FOUND_AFTER_RELOAD" || outcome.reason === "RELOAD_WOULD_RESUBMIT")
+        ? await Promise.resolve(deps.paneLatchedBy?.(pane.id)).catch(() => null) : null;
+      const extra = { ...(reloaded ? { reloaded: true } : {}), ...(by && vaultDirtiedBySchema.safeParse(by).success ? { dirtiedBy: by } : {}),
+        ...(latched ? { next: VAULT_PANE_LATCHED_NEXT } : {}) };
       return Object.keys(extra).length ? { ...outcome, extra: { ...outcome.extra, ...extra } } : outcome;
     };
 
@@ -275,7 +283,11 @@ export function createVaultAgent(deps: {
       // A card pays at any merchant, but only on a clean https page (the broker checks the same).
       const site = canonicalVaultOrigin(target.origin);
       if (site?.origin !== target.origin || site.warnings.length > 0) return { status: "ORIGIN_MISMATCH", reason: "CARD_NEEDS_HTTPS", origin: site?.origin };
-    } else if (!vaultOriginCovers(delegated.origins, target.origin)) return { status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" };
+    } else if (!vaultOriginCovers(delegated.origins, target.origin)) {
+      // 8/12 Iris: a login refused here was tried; the sign-in gate says so instead of asking to fill it again.
+      if (path === "fill") markOriginRefused(owner, target.origin, "ORIGIN_NOT_DELEGATED", await ownMailboxOf(owner, label, target.origin).catch(() => null));
+      return { status: "ORIGIN_MISMATCH", reason: "ORIGIN_NOT_DELEGATED" };
+    }
     const resetWait = await resetRefused(target.origin);
     if (resetWait) return resetWait;
     // A generated password is sealed by the Browser Host to the operator's inbox key and joins the delegation at once.
@@ -304,6 +316,14 @@ export function createVaultAgent(deps: {
     return card ? { ...done, origin: target.origin } : done;
   }
 
+  /** The login's mailbox (an address in its label or the site record) when it is one of the owner's own Google mailboxes, else null. */
+  async function ownMailboxOf(owner: string, label: string, origin: string): Promise<string | null> {
+    const own = new Set((await deps.googleAccounts?.(owner) ?? []).map((account) => account.email.toLowerCase()));
+    if (!own.size) return null;
+    const record = siteSigninKeySchema.safeParse({site: origin}).success ? await deps.siteSignins?.get(owner, origin).catch(() => null) : null;
+    return namedAccounts(label, record?.siteAccountEmail).find((email) => own.has(email)) ?? null;
+  }
+
   /**
    * The same site and username saved under several Google accounts (Chrome imports): a fill into a pane browser on account X
    * uses X's login when exactly one such login exists (the browser-made login key says it is the same login).
@@ -329,8 +349,15 @@ export function createVaultAgent(deps: {
     const origins = (await repository.getItem(call.owner, handle))?.metadata.origins
       ?? (await repository.listPending(call.owner)).filter((entry) => entry.handle === handle && entry.kind === "NEW_ACCOUNT").map((entry) => entry.origin);
     if (!origins.length) return blocked("ITEM_NOT_FOUND");
-    if (loginPage && vaultLoginPageProblem(loginPage, origins)) return blocked("LOGIN_PAGE_OFF_SITE");
-    return (await repository.setLoginPage(call.owner, handle, loginPage)) ? { status: "SAVED", reason: null, itemId: handle } : blocked("ITEM_NOT_FOUND");
+    const page = loginPage ? URL.parse(loginPage) : null;
+    if (loginPage && vaultLoginPageProblem(loginPage, origins)) {
+      // 10/12 Datadog (signed up on www.datadoghq.com, logs in on app.datadoghq.eu): another site is never added silently; the operator adds it in the dock.
+      if (!page || page.username || page.password) return blocked("LOGIN_PAGE_OFF_SITE");
+      return { ...blocked("LOGIN_PAGE_OTHER_SITE"), itemId: handle, origin: page.origin, extra: {
+        message: `The login page ${page.origin} is another site than this login's ${origins.join(", ")}; nothing was saved.`,
+        next: `Tell the operator to add ${page.origin} to this login in the Vault dock (Edit, Website address), then save the login page again.` } };
+    }
+    return (await repository.setLoginPage(call.owner, handle, loginPage)) ? { status: "SAVED", reason: null, itemId: handle, origin: page?.origin } : blocked("ITEM_NOT_FOUND");
   }
 
   /** A login the caller created: sealed at once to the operator's inbox key and fillable at once; the dock files it as an item when it is next unlocked. */

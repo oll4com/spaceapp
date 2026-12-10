@@ -4,7 +4,8 @@ import type { MailCampaignsService } from "./mail-campaigns/service.js";
 import { loadClaudeNativeTurns } from "./claude-native-turns.js";
 import { isClaudeDirectParityRuntime } from "./cli-parity.js";
 import type { MailCopilotGoogleAccess } from "./mail-copilot/service.js";
-import { controlExecuteSchema, type Pane } from "@space/contracts";
+import { controlExecuteSchema, mailComposeInputSchema, type Pane } from "@space/contracts";
+import type { MailCopilotService } from "./mail-copilot/service.js";
 import { PostgresSpaceStore } from "@space/db";
 import { makeSpaceId, type GoogleAccount, type SpaceStore } from "@space/runtime";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -50,6 +51,7 @@ import { registerUserLinkRoutes } from "./user-link-routes.js";
 import { createPageTriggers, PAGE_TRIGGER_TICK_MS } from "./nous/page-triggers.js";
 import { createNousWeb } from "./nous/web.js";
 import { notePanePrompted } from "./room-agent-monitor.js";
+import { OPEN_REPORTS } from "./nous/work-claims.js";
 
 type Deps<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type AppSignInDeps = Parameters<typeof registerAppSignIn>[1];
@@ -85,6 +87,9 @@ type UserToolRoutesDeps = Pick<Deps<typeof registerAgentSessionThreadRoutes>, "c
     gatewayVaultKey?: Deps<typeof registerGatewayAdminRoutes>["vaultKey"];
     /** Ε10: a routine's turn that ended wakes the phone. */
     notificationService: Pick<NotificationService, "raise">;
+    /** A workflow MAIL step's review request goes through Mail Copilot, which is created after these routes (undefined until then). */
+    taskMail?: () => Pick<MailCopilotService, "requestReview"> | undefined;
+    connectorCrypto: Deps<typeof registerTaskItemRoutes>["crypto"];
     installTelemetry: Pick<ReturnType<typeof createInstallTelemetry>, "active" | "firstAnswer">;
     readDashboardAgents: Deps<typeof registerFirstAnswerWatch>["readRoom"];
     roomPaneController: Pick<ReturnType<typeof createRoomPaneCliController>, "inspect">;
@@ -166,7 +171,7 @@ export function registerSignInRoutes(app: FastifyInstance, deps: SignInRoutesDep
 export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoutesDeps) {
   const { store, config, options, auth, nousRef, cliTerminalManager, cliRuntimeVisibility, codexParity, unifiedCliTaskRegistry, agentSessionHistoryService,
     visibleCliRuntimeIds, hostStatsProvider, systemServicesProvider, installTelemetry, readDashboardAgents, gatewayRepositoryFor, roomPaneController,
-    commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey, notificationService } = deps;
+    commandRoomCli, spaceControl, controlUser, defaultRouteRateLimitOptions, defaultWebsocketRateLimitOptions, gatewayVaultKey, notificationService, connectorCrypto, taskMail } = deps;
   startMakeWebhooks(store, config.instance);
   /** Briefs a Marketing or Freelance Copilot pane (registerCopilotPaneRoutes sets it once those services exist): scheduled tasks reach them so. */
   const taskBrief: { current: TaskScheduleRunnerDeps["brief"] | null } = { current: null };
@@ -195,19 +200,37 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   });
   const reopenClosedPane = async (pane: Pane, owner: string) => spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId: pane.roomId, requestId: makeSpaceId("task_reopen"), actions: [{ kind: "pane", operation: pane.mode === "TERMINAL" ? "reopen" : "start", target: { paneIds: [pane.id], state: "ALL" }, when: "NOW" }] }));
   // R44-3: a recurring agent task whose pane is gone gets a new Claude Code pane in its room (the pane Space Control's panes.open adds).
-  const openTaskPane = async (roomId: string, owner: string, type = "claude") => {
+  const openTaskPane = async (roomId: string, owner: string, type = "claude", modelId?: string | null) => {
     const before = new Set((await store.listPanes(roomId, true)).map((pane) => pane.id));
     const receipt = await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId, requestId: makeSpaceId("task_open"),
       actions: [{ kind: "resource", operation: "panes.open", input: { counts: { [type]: 1 } } }] }));
     const pane = (await store.listPanes(roomId, false)).find((entry) => !before.has(entry.id));
     if (!pane) throw new Error((receipt as { results?: Array<{ error?: string }> }).results?.find((result) => result.error)?.error ?? "Space Control opened no pane.");
+    // A granted-credit route (task-grant-routes.ts) names its model; the scheduler types the run only once the pane is on it.
+    if (modelId) await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId, requestId: makeSpaceId("task_model"),
+      actions: [{ kind: "configure", target: { paneIds: [pane.id], state: "OPEN" }, modelId, when: "AFTER_TURN" }] }));
     return pane;
   };
-  registerTaskItemRoutes(app, { store, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
+  registerTaskItemRoutes(app, { store, crypto: connectorCrypto, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
     schedules: config.instanceJobs["task-schedules"] ? { inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
       // Operator 4/12 (Bruno/Nik: a 2-min scheduled turn left no turn end, so its pane never settled): the monitor reads the room at once, as for Space Control sends.
       answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane,
       brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone) => { await nousRef.current?.service.notice(owner, key, line, onDone); }, routines: managedBox(config),
+      // Plan clipboard:ProxdWUf5jYV step 3: an approval task's prepared action is a Nous decision; its approved PANE_TEXT types the go-ahead.
+      ask: async (input) => { if (!nousRef.current) throw new Error("Nous is not running here."); return nousRef.current.service.ask(input); },
+      decision: async (owner, id) => (await nousRef.current?.service.decisions(owner))?.find((item) => item.id === id) ?? null,
+      // Plan clipboard:coWUp-NOwDb6 step 6: a workflow's NOTIFY step (Telegram too) and MAIL step (only ever a review in the owner's open Mail Copilot pane).
+      notify: async (owner, input) => { await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "SYSTEM", kind: "TASK_WORKFLOW", severity: "ATTENTION",
+        title: input.title, body: input.body, link: {}, dedupeKey: input.key, payload: {}, telegram: true }); },
+      mailReview: async (owner, input) => {
+        const mail = taskMail?.();
+        if (!mail) throw new Error("Mail Copilot is not available here.");
+        for (const room of (await store.listRooms(owner)).filter((item) => item.kind !== "AGENT_PROOF")) {
+          const pane = (await store.listPanes(room.id)).find((item) => item.mode === "MAIL_COPILOT" && !item.isClosed);
+          if (pane) return mail.requestReview(owner, pane, { draft: mailComposeInputSchema.parse(input.draft), summary: input.summary });
+        }
+        throw new Error("No Mail Copilot pane is open: open one (a Mail pane) to take the review.");
+      },
       routineDone: async (owner, title, key) => { await notificationService.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "NOUS", kind: "ROUTINE_DONE", severity: "ATTENTION",
         title: `${title}: done`, body: "Nous's answer is in the chat.", link: { surface: "nous" }, dedupeKey: key, payload: {}, telegram: null }); },
       // A Mail Copilot's task waits for its current turn (Space Control defers it), never typed into it.
@@ -218,6 +241,11 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
         if (failed) throw new Error(failed.error ?? failed.detail ?? "Space Control did not take the prompt.");
       },
       providerRooms: async (owner) => (await nousRef.current?.providerRooms(owner)) ?? [],
+      // Nous's lastWorkReport: the newest agent report that is not a turn end, todo or heartbeat.
+      paneUnfinished: async (owner, pane) => {
+        const report = (await nousRef.current?.paneReports.list(owner, pane.id) ?? []).find((entry) => entry.source === "AGENT" && !["TURN_END", "TODO", "HEARTBEAT"].includes(entry.status));
+        return report && OPEN_REPORTS.has(report.status) ? `its last report is ${report.status}` : null;
+      },
       contextTokens: async (pane) => {
         const session = await store.getActivePaneCliSession(pane.id);
         if (!session || !isClaudeDirectParityRuntime(session.runtimeId)) return null;

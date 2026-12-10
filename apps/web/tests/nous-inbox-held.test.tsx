@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InboxEvent, InboxPage, InboxThreadView } from "@space/contracts";
+import { NEEDS_YOU_ANSWERED_SHOW_MS, type InboxEvent, type InboxPage, type InboxThreadView } from "@space/contracts";
 import { NousInbox } from "../src/features/nous/NousInbox.js";
 import { resetNotificationStore } from "../src/features/notifications/notification-store.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
@@ -62,5 +62,22 @@ describe("Nous › Inbox: held items and short cards (plan clipboard:LkwKdOOh2mX
     expect(cardNode.querySelector(".inbox-thread-now")).toBeNull();
     fireEvent.click(within(screen.getByRole("group", { name: "Inbox tabs" })).getByRole("button", { name: /^Requests/ }));
     expect(screen.getByRole("article", { name: "Build the inbox" }).querySelector(".inbox-thread-now")!.textContent).toBe("Step 3 of 5");
+  });
+
+  it("operator nous_msg:4035f0c5: a card he answered stays in Needs you as Answered with his answer and who it went to, then leaves when its window ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      resetNotificationStore("user:me");
+      const answer: InboxEvent = { id: "inbox_event:a", threadId: "inbox_thread:done", at: new Date().toISOString(), type: "ANSWER", actor: "You", title: "Use the blue one", body: "", priority: "ATTENTION", ref: "notification:a" };
+      const done = thread("done", { title: "Pick a colour", originLabel: "Iris", closedAt: answer.at, answered: [answer] });
+      apiMock.inbox.mockResolvedValue({ ...page, threads: [card], answered: [done] });
+      render(<NousInbox active focus={null} sources={{ decisions: [], needs: [], renderDecision: () => null, onOpenPlan: () => undefined }} />);
+      const row = await screen.findByRole("article", { name: "Pick a colour" });
+      expect(row.querySelector(".inbox-thread-who")!.textContent).toBe("Answered");
+      expect(row.textContent).toContain("Your answer: Use the blue one");
+      expect(row.textContent).toContain("It went to Iris, who takes it from here.");
+      await vi.advanceTimersByTimeAsync(NEEDS_YOU_ANSWERED_SHOW_MS + 1_000);
+      expect(screen.queryByRole("article", { name: "Pick a colour" })).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 });

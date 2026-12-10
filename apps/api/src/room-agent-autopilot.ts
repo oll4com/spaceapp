@@ -96,8 +96,10 @@ export function promptExcerpt(screen: string): string {
  */
 export function atEmptyPrompt(observed: RoomPaneObservation): observed is RoomPaneObservation & { sessionId: string; promptFingerprint: string } {
   // R11-5: a CLI whose footer marks its model unavailable (OpenCode "(unavailable)") cannot run what is typed: it is not ready.
-  return Boolean(observed.sessionId && observed.promptFingerprint && observed.state === "IDLE" && !observed.usageLimited && roomComposerEmpty(observed.text ?? "")
-    && !cliModelUnavailable(observed.text ?? ""));
+  // 10/12 Bruno/Dana: an OpenCode pane's text is its transcript after its first turn, which has no composer, so every later task read as a draft.
+  const screen = observed.screenText ?? observed.text ?? "";
+  return Boolean(observed.sessionId && observed.promptFingerprint && observed.state === "IDLE" && !observed.usageLimited && roomComposerEmpty(screen)
+    && !cliModelUnavailable(screen));
 }
 
 export function parseAutopilotDecision(raw: string | null): AutopilotDecision | null {

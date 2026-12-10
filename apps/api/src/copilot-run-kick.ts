@@ -16,8 +16,21 @@ const RESTART_MS = 60 * 60_000;
 const UNSTARTED_RETRIES = 3;
 /** cA9, 7-12/11: a run waited 5 days behind a busy CLI and nobody heard. A kick or start that waits this long is reported once. */
 export const COPILOT_KICK_WAIT_NOTICE_MS = 30 * 60_000;
+/**
+ * Report audit 9/12 (operator order nous_msg:66a235d1): a run shown RUNNING must have an agent working on it. A run whose pane was
+ * closed is ended at the next tick; a run with nothing left to take is ended once its CLI has sat at an empty prompt this long (the
+ * agent's own loop ends such a run with "Run finished"; one that lost its loop never did, and the pane read RUNNING for days).
+ */
+export const COPILOT_RUN_END_DELAY_MS = 10 * 60_000;
 /** Why a wanted kick or start was not typed into the pane. */
 export type CopilotKickWait = "NO_CLI" | "MODEL_UNAVAILABLE" | "WAITS_ON_OPERATOR" | "CLI_BUSY";
+
+export type CopilotRunEnd = "PANE_CLOSED" | "NOTHING_LEFT";
+
+export const copilotRunEndReason = (reason: CopilotRunEnd): string => ({
+  PANE_CLOSED: "its pane was closed",
+  NOTHING_LEFT: "nothing was left to take and its agent had stopped"
+})[reason];
 
 export const copilotKickWaitReason = (reason: CopilotKickWait): string => ({
   NO_CLI: "its terminal has no running CLI",
@@ -35,10 +48,12 @@ export const copilotKickWaitReason = (reason: CopilotKickWait): string => ({
  * turn in the CLI (`started`).
  * A pane runView asks to `start` (Job Copilot behind its daily target, operator 13/11) gets a new run the same way, again at most hourly.
  * A pane with an open ask to the operator (`holds`) is never typed into; a wait of 30 minutes is logged and reported (`waited`) once.
+ * A RUNNING run that no agent works on is ended through `finish` (`ended` in the result): on a closed pane at once, on an open pane with
+ * nothing to take once its CLI has been at an empty prompt for COPILOT_RUN_END_DELAY_MS. Later work starts a new run as before.
  */
 export function createCopilotRunKick<R extends { id: string; status: string }>(deps: {
   mode: Pane["mode"];
-  store: { listRooms(): Promise<Room[]> | Room[]; listPanes(roomId: string): Promise<Pane[]> | Pane[] };
+  store: { listRooms(): Promise<Room[]> | Room[]; listPanes(roomId: string, includeClosed?: boolean): Promise<Pane[]> | Pane[] };
   paused(pane: Pane): boolean;
   runView(owner: string, pane: Pane): Promise<{ run: R | null; backlog: number; start?: boolean }>;
   inspect(pane: Pane): Promise<RoomPaneObservation>;
@@ -51,6 +66,8 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
   holds?(owner: string, pane: Pane): Promise<boolean>;
   /** A kick or start has waited COPILOT_KICK_WAIT_NOTICE_MS, once per wait. */
   waited?(owner: string, pane: Pane, reason: CopilotKickWait): Promise<void>;
+  /** Ends a run nobody works on (see COPILOT_RUN_END_DELAY_MS); the run's own "stopped" line is recorded here. */
+  finish?(owner: string, pane: Pane, run: R, reason: CopilotRunEnd): Promise<void>;
   /** Runs at the end of every tick (Job Copilot: an owner behind the target with no open pane). */
   afterTick?(): Promise<void>;
   log: { warn(details: unknown, message: string): void };
@@ -61,6 +78,8 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
   const last = new Map<string, { key: string; at: number; misses: number; idle: number; started?: boolean }>();
   // A pane's current wait: between applications the CLI is busy for a minute or two, so only a long wait is logged and reported.
   const waits = new Map<string, { reason: CopilotKickWait; since: number; told: boolean }>();
+  // A RUNNING run with nothing to take whose CLI sits at an empty prompt: since when, per run.
+  const left = new Map<string, { runId: string; at: number }>();
   async function wait(owner: string, pane: Pane, reason: CopilotKickWait) {
     const entry = waits.get(pane.id) ?? { reason, since: now(), told: false };
     entry.reason = reason;
@@ -76,14 +95,42 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
     if (running) return 0;
     running = true;
     let kicked = 0;
+    let ended = 0;
     try {
       for (const room of await deps.store.listRooms()) {
         if (!room.ownerUserId) continue;
-        for (const pane of (await deps.store.listPanes(room.id)).filter((candidate) => candidate.mode === deps.mode && !candidate.isClosed && !deps.paused(candidate))) {
+        // Closed panes too: nobody works on their run, and without an end it reads RUNNING for good.
+        for (const pane of (await deps.store.listPanes(room.id, true)).filter((candidate) => candidate.mode === deps.mode)) {
           try {
+            if (pane.isClosed) {
+              const { run } = await deps.runView(room.ownerUserId, pane);
+              waits.delete(pane.id);
+              last.delete(pane.id);
+              left.delete(pane.id);
+              if (run?.status !== "RUNNING" || !deps.finish) continue;
+              await deps.finish(room.ownerUserId, pane, run, "PANE_CLOSED");
+              ended += 1;
+              continue;
+            }
+            if (deps.paused(pane)) continue;
             const { run, backlog, start } = await deps.runView(room.ownerUserId, pane);
             const starting = Boolean(start && deps.start) && run?.status !== "RUNNING";
-            if (!starting && (run?.status !== "RUNNING" || !backlog)) { waits.delete(pane.id); continue; }
+            if (!starting && (run?.status !== "RUNNING" || !backlog)) {
+              waits.delete(pane.id);
+              // Nothing to take and the CLI is not working: the agent left its loop without ending the run.
+              if (run?.status === "RUNNING" && deps.finish) {
+                const observed = await deps.inspect(pane);
+                if (atEmptyPrompt(observed)) {
+                  const seen = left.get(pane.id);
+                  if (seen?.runId === run.id && now() - seen.at >= COPILOT_RUN_END_DELAY_MS) {
+                    left.delete(pane.id);
+                    await deps.finish(room.ownerUserId, pane, run, "NOTHING_LEFT");
+                    ended += 1;
+                  } else if (!seen) left.set(pane.id, { runId: run.id, at: now() });
+                }
+              }
+              continue;
+            }
             const key = starting ? "start" : `${run!.id}:${backlog}`;
             const before = last.get(pane.id);
             const spacing = before?.key !== key ? TICK_MS : starting ? RESTART_MS : Math.min(REKICK_MS * 2 ** before.idle, NO_PROGRESS_REKICK_MAX_MS);
@@ -121,7 +168,7 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
     } finally {
       running = false;
     }
-    return kicked;
+    return kicked + ended;
   }
   return {
     tick,

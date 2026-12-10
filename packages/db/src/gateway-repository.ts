@@ -83,7 +83,9 @@ export interface GatewayApiKeyInsert {
 /** Fields a log row may omit; older writers leave them null. */
 type GatewayRequestLogOptional = "planType" | "requestedServiceTier" | "upstreamTransport" | "errorMessage" | "stickyKeySource" | "cacheCreationTokens"
   | "clientName" | "project" | "compressionTokensBefore" | "compressionTokensAfter" | "source" | "cacheBust" | "compressionDetail" | "upstreamRequestId";
-export type GatewayRequestLogInsert = Omit<GatewayRequestLog, "id" | GatewayRequestLogOptional> & Partial<Pick<GatewayRequestLog, GatewayRequestLogOptional>>;
+export type GatewayRequestLogInsert = Omit<GatewayRequestLog, "id" | GatewayRequestLogOptional> & Partial<Pick<GatewayRequestLog, GatewayRequestLogOptional>>
+  /** The Nous turn from `x-space-turn-id` (a correlation id, never auth); stored in turn_id, read back with `turnRequestLogs`. */
+  & { turnId?: string | null };
 
 export interface GatewayClaudeLogKey {
   upstreamRequestId: string | null;
@@ -433,6 +435,8 @@ export interface GatewayRepository {
    * project's rows, by UTC minute ("YYYY-MM-DDTHH:MM" in `day`), to share them among the Nous turns that ran then.
    */
   projectUsage(since: string, until: string, timeZone: string, minutesOf?: string): Promise<GatewayProjectDayUsage[]>;
+  /** One Nous turn's LLM calls (x-space-turn-id) in [since, until), oldest first, for the turn trace; the window keeps it on the requested_at index. */
+  turnRequestLogs(turnId: string, since: string, until: string): Promise<GatewayRequestLog[]>;
   /** Daily rollups of the accounts (not "no account") between two UTC dates (inclusive), by day, account and model. */
   accountDailyUsage(from: string, to: string): Promise<GatewayAccountDayUsage[]>;
   /** Space-pool fallbacks among the requests of two UTC dates (inclusive), by first and last provider. */
@@ -497,7 +501,8 @@ export const defaultGatewaySettings: Omit<GatewaySettings, "updatedAt"> = {
   lanAllowedSources: [],
   disabledLiveProviders: [],
   nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }],
-  nousCloudPolicy: {}
+  nousCloudPolicy: {},
+  bedrockDailyCapUsd: 150
 };
 
 const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> = {
@@ -537,7 +542,8 @@ const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> 
   lanAllowedSources: "lan_allowed_sources",
   disabledLiveProviders: "disabled_live_providers",
   nousCloudNewKeyLimits: "nous_cloud_new_key_limits",
-  nousCloudPolicy: "nous_cloud_policy"
+  nousCloudPolicy: "nous_cloud_policy",
+  bedrockDailyCapUsd: "bedrock_daily_cap_usd"
 };
 
 const iso = (value: unknown): string | null => value === null || value === undefined ? null : new Date(value as string).toISOString();
@@ -613,6 +619,7 @@ function settingsRecord(row: Record<string, unknown>): GatewaySettings {
     nousCloudNewKeyLimits: newKeyLimitsOf(row.nous_cloud_new_key_limits),
     // A database without migration 0432 yet, or an unreadable value, keeps every box on its built-in order.
     nousCloudPolicy: nousCloudPolicySchema.catch({}).parse(row.nous_cloud_policy ?? {}),
+    bedrockDailyCapUsd: row.bedrock_daily_cap_usd == null ? defaultGatewaySettings.bedrockDailyCapUsd : Number(row.bedrock_daily_cap_usd),
     updatedAt: iso(row.updated_at)!
   };
 }
@@ -758,7 +765,7 @@ export function fitRequestLogRow(row: GatewayRequestLogInsert): GatewayRequestLo
     reasoningEffort: fit(row.reasoningEffort, 20), requestedServiceTier: fit(row.requestedServiceTier, 40), serviceTier: fit(row.serviceTier, 40),
     transport: fit(row.transport, 40), upstreamTransport: fit(row.upstreamTransport, 40), status: fit(row.status, 40), errorCode: fit(row.errorCode, 120),
     stickyKeySource: fit(row.stickyKeySource, 40), stickyKind: fit(row.stickyKind, 40), source: fit(row.source, 40),
-    upstreamRequestId: fit(row.upstreamRequestId, 120) };
+    upstreamRequestId: fit(row.upstreamRequestId, 120), turnId: fit(row.turnId, 120) };
 }
 
 export function savingsDailyKey(row: GatewayRequestLogInsert): { key: string; day: string; provider: string; model: string; client: string; project: string } {
@@ -1172,7 +1179,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
       "requested_service_tier", "service_tier", "transport", "upstream_transport", "status", "error_code", "error_message", "latency_ms",
       "first_token_ms", "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "cost_usd", "compression_tokens_saved",
       "sticky_key_source", "sticky_kind", "sticky_key_hash", "cache_creation_tokens", "client_name", "project", "compression_tokens_before",
-      "compression_tokens_after", "source", "cache_bust", "compression_detail", "upstream_request_id"];
+      "compression_tokens_after", "source", "cache_bust", "compression_detail", "upstream_request_id", "turn_id"];
     const values: unknown[] = [];
     const tuples = rows.map((row) => {
       const tuple = [row.requestId, row.requestedAt, row.provider, row.accountId, row.apiKeyId, row.model, row.planType ?? null,
@@ -1181,7 +1188,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
         row.outputTokens, row.reasoningTokens, row.costUsd, row.compressionTokensSaved, row.stickyKeySource ?? null, row.stickyKind,
         row.stickyKeyHash, row.cacheCreationTokens ?? null, row.clientName?.slice(0, 80) ?? null, row.project?.slice(0, 200) ?? null,
         row.compressionTokensBefore ?? null, row.compressionTokensAfter ?? null, row.source ?? null, row.cacheBust ?? null,
-        row.compressionDetail ? JSON.stringify(row.compressionDetail) : null, row.upstreamRequestId ?? null];
+        row.compressionDetail ? JSON.stringify(row.compressionDetail) : null, row.upstreamRequestId ?? null, row.turnId ?? null];
       const placeholders = tuple.map((value) => { values.push(value); return `$${values.length}`; });
       return `(${placeholders.join(",")})`;
     });
@@ -1453,6 +1460,12 @@ export class PostgresGatewayRepository implements GatewayRepository {
       cacheCreationTokens: Number(row.cache_creation_tokens), outputTokens: Number(row.output_tokens), costUsd: Number(row.cost_usd) }));
   }
 
+  async turnRequestLogs(turnId: string, since: string, until: string) {
+    const rows = (await this.pool.query<Record<string, unknown>>(`SELECT * FROM space_gateway_request_logs
+      WHERE requested_at >= $2::timestamptz AND requested_at < $3::timestamptz AND turn_id = $1 ORDER BY requested_at, id`, [turnId, since, until])).rows;
+    return rows.map(requestLogRecord);
+  }
+
   async accountDailyUsage(from: string, to: string) {
     const rows = (await this.pool.query<Record<string, unknown>>(`SELECT to_char(day, 'YYYY-MM-DD') AS day, account_id, model,
         sum(input_tokens + output_tokens) AS tokens, sum(cost_usd) AS cost_usd
@@ -1598,12 +1611,13 @@ export class PostgresGatewayRepository implements GatewayRepository {
 export class InMemoryGatewayRepository implements GatewayRepository {
   settings: GatewaySettings = { ...defaultGatewaySettings, planPriority: [...defaultGatewaySettings.planPriority],
     lanAllowedSources: [...defaultGatewaySettings.lanAllowedSources], compressionProviders: {}, providerOrder: gatewayProviderOrderOf(null),
-    nousCloudNewKeyLimits: defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), nousCloudPolicy: {}, updatedAt: new Date(0).toISOString() };
+    nousCloudNewKeyLimits: defaultGatewaySettings.nousCloudNewKeyLimits.map((limit) => ({ ...limit })), nousCloudPolicy: {}, bedrockDailyCapUsd: defaultGatewaySettings.bedrockDailyCapUsd, updatedAt: new Date(0).toISOString() };
   accounts: GatewayAccountRecord[] = [];
   keys: GatewayApiKeyRecord[] = [];
   logs: GatewayRequestLog[] = [];
   private nextLogId = 1;
   private readonly upstreamRequestIds = new Map<string, string>();
+  private readonly turnIds = new Map<string, string>();
   readonly modelChecks = new Map<string, GatewayModelCheck>();
   async listModelChecks() { return [...this.modelChecks.values()].map((check) => ({ ...check })); }
   async saveModelCheck(check: GatewayModelCheck) { this.modelChecks.set(`${check.provider}\u0000${check.model}`, { ...check }); }
@@ -1838,6 +1852,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     }
     for (const row of rows) {
       if (row.upstreamRequestId) this.upstreamRequestIds.set(String(this.nextLogId), row.upstreamRequestId);
+      if (row.turnId) this.turnIds.set(String(this.nextLogId), row.turnId);
       this.logs.unshift({
         id: String(this.nextLogId++), requestId: row.requestId, requestedAt: row.requestedAt, provider: row.provider, accountId: row.accountId,
         apiKeyId: row.apiKeyId, model: row.model, reasoningEffort: row.reasoningEffort, serviceTier: row.serviceTier, transport: row.transport,
@@ -2015,6 +2030,11 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     }
     return [...peaks.values()].sort((a, b) => a.accountId.localeCompare(b.accountId) || a.quotaKey.localeCompare(b.quotaKey) || a.resetAt.localeCompare(b.resetAt));
   }
+  async turnRequestLogs(turnId: string, since: string, until: string) {
+    return this.logs.filter((log) => this.turnIds.get(log.id) === turnId && log.requestedAt >= since && log.requestedAt < until)
+      .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt) || Number(a.id) - Number(b.id)).map((log) => ({ ...log }));
+  }
+
   async projectUsage(since: string, until: string, timeZone: string, minutesOf?: string) {
     const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
     const usage = new Map<string, GatewayProjectDayUsage>();

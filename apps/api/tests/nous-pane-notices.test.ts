@@ -3,12 +3,17 @@ import { eventSchema, needsYouAnswerKind, type Pane, type Room } from "@space/co
 import { InMemorySiteSigninsRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
-import { baseRateRecommendation, createNousPaneNotices, ledgerRecommendation, NOUS_PREDICTION_RULE, cannotWorkRules, principleAgainst, principleConflicts, principlePick, ruleRecommendation } from "../src/nous/pane-notices.js";
+import { needsYouAsksData } from "@space/contracts";
+import { baseRateRecommendation, createNousPaneNotices as createStrictPaneNotices, needsAbout, ledgerRecommendation, NOUS_PREDICTION_RULE, cannotWorkRules, principleAgainst, principleConflicts, principlePick, ruleRecommendation } from "../src/nous/pane-notices.js";
 import { heldForNousNote, NOUS_QUESTION_REWAKE_MS, sweepCopilotQuestions } from "../src/nous/copilot-questions.js";
 import { heldNeedsHands } from "../src/nous/hands-only.js";
 import { cardTextMatched } from "../src/nous/predictions.js";
 import { createNousTools, nousToolDefinitions, type NousToolDeps } from "../src/nous/tools.js";
 
+/** Operator 7/12: the gates below predate `about` on hands items and `dataOwner`; they get both unless a test asks for the strict tool. */
+const createNousPaneNotices = (...[deps]: Parameters<typeof createStrictPaneNotices>) => { const notices = createStrictPaneNotices(deps);
+  return { ...notices, notify: (...[ownerId, inRoom, onPane, args]: Parameters<typeof notices.notify>) => notices.notify(ownerId, inRoom, onPane, { ...args,
+    items: args.items.map((item) => ({ ...(needsYouAsksData(item) ? { dataOwner: "NONE" as const } : {}), ...(needsAbout(item) ? { about: "A test item the operator has met before" } : {}), ...item })) }) }; };
 // One card per pane for what only the operator's hands can do (plan clipboard:8FfXWclYUfOH).
 /** 2026-11-28 REVIEW: a choice says what it is (`about`). */
 const ABOUT = "A choice the operator has met before (test)";
@@ -85,12 +90,14 @@ describe("Nous's cards to the operator", () => {
   });
 
   it("2026-11-28 REVIEW (Loom card 4e5047eb answered «ποια ειναι η Loom;»): a choice says in one line what it is, shown first on the card", async () => {
-    const f = fixture();
-    const item = { text: "Atlassian Loom (your Gmail): final payment notice, USD 24/month.", question: "Do you want to keep paying for Loom?", options: ["Keep", "Cancel"], recommended: "Cancel" };
+    const f = { ...fixture() }; f.notices = createStrictPaneNotices({ notifications: f.service });
+    const item = { dataOwner: "NONE" as const, text: "Atlassian Loom (your Gmail): final payment notice, USD 24/month.", question: "Do you want to keep paying for Loom?", options: ["Keep", "Cancel"], recommended: "Cancel" };
     const ask = (it: Record<string, unknown>) => f.notices.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Loom payment", checked: ["Mail: final notice"], items: [it as typeof item] });
     expect(await ask(item)).toMatchObject({ ok: false, refused: true, display: "Say what this is" });
-    // Hands work (a sign-in) needs no such line.
-    expect((await f.notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Sign in", items: [{ text: "Sign in to Upwork https://upwork.com/login", question: "Signed in?", options: ["Go now"], recommended: "Go now" }] })).ok).toBe(true);
+    // Operator 7/12 (nous_msg:ed029df6): hands work (a sign-in) says what it is too.
+    const signIn = { text: "Sign in to Upwork https://upwork.com/login", question: "Signed in?", options: ["Go now"], recommended: "Go now" };
+    expect(await f.notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Sign in", checked: ["Vault: no login"], items: [signIn] })).toMatchObject({ ok: false, display: "Say what this is" });
+    expect((await f.notices.notify(owner, room, bob, { room: "Freelance", pane: "Bob", title: "Sign in", checked: ["Vault: no login"], items: [{ ...signIn, about: ABOUT }] })).ok).toBe(true);
     expect((await ask({ ...item, about: "Loom: Atlassian's screen-recording service, billed to your Gmail card; no Space feature uses it" })).ok).toBe(true);
     const card = (await f.service.list(owner, { status: "OPEN", source: "NOUS", limit: 5 })).find((one) => one.paneId === andy.id)!;
     expect(card.body.startsWith("• Loom: Atlassian's screen-recording service, billed to your Gmail card; no Space feature uses it\n  Atlassian Loom")).toBe(true);
@@ -170,7 +177,7 @@ describe("Nous's cards to the operator", () => {
       items: [{ text: "Pass the Cloudflare check" }, { text: "Finish the Upwork sign-in", ref: "notification:abc123", steps: ["Open https://www.upwork.com/ab/account-security/login in Andy's browser", "Enter the 6-digit code from Google Authenticator (ntheogr@gmail.com)"] }] });
     const cards = await f.service.list(owner, { status: "ALL", limit: 50 });
     expect(cards).toHaveLength(1);
-    expect(cards[0]).toMatchObject({ id: card!.id, status: "OPEN", body: "• Pass the Cloudflare check\n• Finish the Upwork sign-in\n  1. Open https://www.upwork.com/ab/account-security/login in Andy's browser"
+    expect(cards[0]).toMatchObject({ id: card!.id, status: "OPEN", body: "• Pass the Cloudflare check\n• A test item the operator has met before\n  Finish the Upwork sign-in\n  1. Open https://www.upwork.com/ab/account-security/login in Andy's browser"
       + "\n  2. Enter the 6-digit code from Google Authenticator (ntheogr@gmail.com)" });
     expect(f.repository.telegram).toHaveLength(2);
 
@@ -461,7 +468,7 @@ describe("Nous's cards to the operator", () => {
     const [card] = await service.list(owner, { status: "WAITING", limit: 5 });
     expect(card!.link.target).toBe("tab:page-google");
     expect(card!.payload.ask).toEqual({ question: "Sign in to google.com", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } });
-    expect(card!.body).toBe(`• ${ABOUT}\n  Pick the Upwork profile\n• LOGIN: Google sign-in for the job site\n  1. Open https://accounts.google.com in Finn's browser\n  2. Sign in as ntheogr@gmail.com`);
+    expect(card!.body).toBe(`• ${ABOUT}\n  Pick the Upwork profile\n• A test item the operator has met before\n  LOGIN: Google sign-in for the job site\n  1. Open https://accounts.google.com in Finn's browser\n  2. Sign in as ntheogr@gmail.com`);
   });
 
   it("brief 20261103 (goal 7365014c): every item without options stores Go now (recommended), so its answer is scored; a card raised before is not alerted again", async () => {
@@ -797,13 +804,13 @@ describe("Nous's cards to the operator", () => {
     // Ask last (goal ee5a573e): a card without what Nous checked first is refused with the rule.
     const unchecked = await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }] }, ctx);
     expect(unchecked).toMatchObject({ ok: false, result: expect.stringContaining("checked: Ask last (operator goal ee5a573e") });
-    expect(await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }], checked }, ctx))
+    expect(await tools.execute("space_notify_operator", { room: "freelance", pane: "andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login", about: ABOUT }], checked }, ctx))
       .toMatchObject({ ok: true, result: expect.stringMatching(/^Notification notification:/) });
     const card = (await f.service.list(owner, { status: "OPEN", limit: 10 }))[0]!;
-    expect(card.body).toBe("• Pass the CAPTCHA at https://www.upwork.com/login\n\nChecked first:\n• Vault: no Upwork login\n• pane reports: Andy waits on a CAPTCHA since 10:02");
+    expect(card.body).toBe(`• ${ABOUT}\n  Pass the CAPTCHA at https://www.upwork.com/login\n\nChecked first:\n• Vault: no Upwork login\n• pane reports: Andy waits on a CAPTCHA since 10:02`);
     expect(card.payload.checked).toEqual(checked);
     // Other wording of what was checked is no new list: no second alert.
-    expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login" }], checked: ["Vault: nothing"] }, ctx)).result).toContain("Unchanged");
+    expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Andy", title: "Upwork needs you", items: [{ text: "Pass the CAPTCHA at https://www.upwork.com/login", about: ABOUT }], checked: ["Vault: nothing"] }, ctx)).result).toContain("Unchanged");
     expect((await tools.execute("space_notify_operator", { room: "Freelance", pane: "Zed", title: "x", items: [{ text: "y" }] }, ctx)).ok).toBe(false);
     // Queue item 36: a card without a pane (nous:general) never reached Needs you or a banner; it is refused, with the tool that fits.
     const general = await tools.execute("space_notify_operator", { room: "Freelance", title: "Send the invoice PDF", items: [{ text: "Download it" }], checked }, ctx);
@@ -847,7 +854,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     expect((await f.service.get(owner, question.id))!.payload.heldForNous).toMatchObject({ card: nousCard.id });
     expect(await f.needsYou()).toEqual([nousCard.id]);
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:s0O3NpRylU1i"]), paneOpen: async () => true });
+      openItemIds: async () => new Set(["jobq:s0O3NpRylU1i"]), paneKept: async () => true });
     f.tick(2 * 60 * 60_000);
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
     await f.service.setStatus(owner, nousCard.id, "ACKED");
@@ -876,7 +883,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     expect(await f.needsYou()).toEqual([]);
     const missingSince = new Map<string, number>();
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["MAIL_COPILOT"], holds: async () => true, now: f.now, missingSince,
-      openItemIds: async () => new Set<string>(), paneOpen: async () => true });
+      openItemIds: async () => new Set<string>(), paneKept: async () => true });
     // No rail item names it (the Mail service resolves it when the thread is settled): minutes pass, it stays held.
     for (let minute = 0; minute < 3; minute += 1) { expect(await sweep()).toEqual({ resolved: 0, released: 0 }); f.tick(60_000); }
     f.tick(60 * 60_000);
@@ -893,7 +900,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     let shown = 0;
     const rewake = vi.fn(async () => {});
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:Tcoa0D_0Vp3t"]), paneOpen: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
+      openItemIds: async () => new Set(["jobq:Tcoa0D_0Vp3t"]), paneKept: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
     // Within its hour nothing moves.
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
     f.tick(61 * 60_000);
@@ -916,7 +923,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     shown = 0;
     f.tick(60 * 60_000 + NOUS_QUESTION_REWAKE_MS);
     const late = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:second0002"]), paneOpen: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
+      openItemIds: async () => new Set(["jobq:second0002"]), paneKept: async () => true, shown: () => shown, rewake, needsHands: heldNeedsHands });
     expect(await late()).toEqual({ resolved: 0, released: 1 });
     expect(await f.needsYou()).toContain(second.id);
   });
@@ -926,7 +933,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     const question = await f.ask("job-apply:question:jobq:noHands0001", { body: "What was your GPA?" });
     const rewake = vi.fn(async () => {});
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set(["jobq:noHands0001"]), paneOpen: async () => true, shown: () => 2, rewake, needsHands: heldNeedsHands });
+      openItemIds: async () => new Set(["jobq:noHands0001"]), paneKept: async () => true, shown: () => 2, rewake, needsHands: heldNeedsHands });
     f.tick(61 * 60_000);
     expect(await sweep()).toEqual({ resolved: 0, released: 0, rewoken: 1 });
     expect((await f.service.get(owner, question.id))!.payload.heldForNous).toMatchObject({ until: new Date(f.now() + NOUS_QUESTION_REWAKE_MS).toISOString() });
@@ -944,7 +951,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     expect(await f.needsYou()).toEqual([]);
     const taken = new Set<string>();
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["FREELANCE_COPILOT", "MARKETING_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set<string>(), paneOpen: async () => true, answeredByNousBrief: async (item) => taken.has(item.id) });
+      openItemIds: async () => new Set<string>(), paneKept: async () => true, answeredByNousBrief: async (item) => taken.has(item.id) });
     f.tick(60_000);
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
     taken.add(freelance.id);
@@ -976,7 +983,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     expect(heldForNousNote(freelance)).toContain('"copilot":"FREELANCE","item":"REVIEW","itemId":"flmsg:proposal001"');
     // Not answered within the hour: the operator gets it, as before.
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["MARKETING_COPILOT", "FREELANCE_COPILOT"], holds: async () => true, now: f.now, missingSince: new Map(),
-      openItemIds: async () => new Set<string>(), paneOpen: async () => true });
+      openItemIds: async () => new Set<string>(), paneKept: async () => true });
     f.tick(10 * 60_000);
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
     f.tick(60 * 60_000);
@@ -1005,7 +1012,7 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     const missingSince = new Map<string, number>();
     let openIds = ["mktq:open000001", "dreq:gone000001"];
     const sweep = () => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT", "MARKETING_COPILOT", "DESIGN"], holds: async () => holds, now: f.now, missingSince,
-      openItemIds: async () => new Set(openIds), paneOpen: async (paneId) => paneId !== "pane:closed001" });
+      openItemIds: async () => new Set(openIds), paneKept: async (paneId) => paneId !== "pane:closed001" });
     let holds = true;
     // Item 35 (28/10 02:31): one read came back without a question that still waited; nothing is resolved on one read.
     expect(await sweep()).toEqual({ resolved: 0, released: 0 });
@@ -1027,12 +1034,12 @@ describe("Copilot questions go to Nous first (Ask Last step 7, 2026-10-27)", () 
     const fresh = await f.ask("job-apply:question:jobq:fresh00001", { paneId: null });
     holds = false;
     const sweepWith = (open: string[]) => sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => holds, now: f.now, missingSince,
-      openItemIds: async () => new Set(open), paneOpen: async () => true });
+      openItemIds: async () => new Set(open), paneKept: async () => true });
     expect(await sweepWith(["jobq:s0O3NpRylU1i", "jobq:fresh00001"])).toEqual({ resolved: 0, released: 1 });
     expect((await f.service.get(owner, fresh.id))!.payload.heldForNous).toBeUndefined();
     // The copilot's own answer resolves it as today; an owner whose items cannot be read is left alone.
     expect(await f.service.resolve(owner, "job-apply:question:jobq:fresh00001")).toBe(1);
-    expect(await sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, paneOpen: async () => true, missingSince,
+    expect(await sweepCopilotQuestions({ notifications: f.service, sources: ["JOB_COPILOT"], holds: async () => true, paneKept: async () => true, missingSince,
       openItemIds: async () => { throw new Error("Job Copilot unavailable"); } })).toEqual({ resolved: 0, released: 0 });
   });
 });
@@ -1191,5 +1198,19 @@ describe("2/12 REVIEW (cards 9 of 23 as predicted): an item asking a fact or an 
     expect(await ask({ ...refund, recommended: "An agent checks the bank first" })).toMatchObject({ ok: true });
     expect(await ask({ ...luca, recommended: "Yes, your hours 11:00-20:00 Bangkok" }, hours)).toMatchObject({ ok: true });
     expect(await ask({ ...luca, recommended: "Yes, Thu 3/12 at 14:00 Bangkok" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("Operator 7/12 (nous_msg:ed029df6): a Needs you item says what it is and whose data it needs", () => {
+  it("refuses a hands item without about and a data item without dataOwner, naming the field; stores both on the item", async () => {
+    const f = fixture();
+    const strict = createStrictPaneNotices({ notifications: f.service });
+    const ask = (item: Record<string, unknown>) => strict.notify(owner, room, andy, { room: "Freelance", pane: "Andy", title: "Andy needs you", checked: ["Vault: no payout account"],
+      items: [{ text: "Enter the payout bank account at https://boostiny.com/payouts", ...item }] as never });
+    expect(await ask({ about: "UnboxExpert's affiliate account at Boostiny" })).toMatchObject({ ok: false, refused: true, display: "Say whose data it needs", result: expect.stringContaining("`dataOwner`") });
+    expect(await ask({ text: "Sign in at https://boostiny.com/login", dataOwner: "NONE" })).toMatchObject({ ok: false, refused: true, display: "Say what this is", result: expect.stringContaining("`about`") });
+    expect(await ask({ about: "UnboxExpert's affiliate account at Boostiny", dataOwner: "COMPANY", company: "INTRATRADE" })).toMatchObject({ ok: true });
+    const card = (await f.service.list(owner, { status: "OPEN", source: "NOUS", limit: 5 }))[0]!;
+    expect((card.payload.items as unknown[])[0]).toMatchObject({ dataOwner: "COMPANY", company: "INTRATRADE", about: "UnboxExpert's affiliate account at Boostiny" });
   });
 });

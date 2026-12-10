@@ -94,6 +94,15 @@ const PROGRAM_MAIL = /\b(?:startup|start-up|accelerator|incubator|affiliate|part
 /** Operator rule mailmem:SLvZ9IZgCRc4 (12/11): funding, program, credits, grant and investor mail always gets a draft and the operator's review. */
 const FUNDING_MAIL = new RegExp(`${PROGRAM_MAIL.source}|\\b(?:funding|investors?|investment|grants?|venture|seed round|pre-seed)\\b`, "i");
 /** Thread events that mean someone is on it: a review or question raised, or the operator's needs-you item. */
+/** 8/12 (mailrev:CCQGY_xoa3bX, Mail Copilot 16: to x@example.com, subject/text/summary "t" reached the operator as an empty Approval): a placeholder is never a review. */
+const RESERVED_RECIPIENT = /@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|[\w-]+\.invalid)$/i;
+export const placeholderDraft = (draft: Pick<MailComposeInput, "to" | "cc" | "bcc" | "text">, summary: string): string | null => {
+  const reserved = [...draft.to, ...(draft.cc ?? []), ...(draft.bcc ?? [])].find((address) => RESERVED_RECIPIENT.test(address));
+  if (reserved) return `${reserved} is a reserved test address (RFC 2606) that no mail reaches`;
+  if (!/\p{L}{2}/u.test(draft.text)) return "the draft's text has no words";
+  if (!/\p{L}{2}/u.test(summary)) return "the summary has no words to say what this mail is";
+  return null;
+};
 const HANDED_OVER: MailCopilotEventType[] = ["REVIEW_REQUESTED", "NEEDS_USER", "QUESTION", "REPLIED", "SENT"];
 const OUT_OF_INBOX = new Set<MailThreadAction["action"]>(["archive", "trash", "move"]);
 const AUTOMATED_SENDER = /(^|[.<@-])(no-?reply|do-?not-?reply|noreply|notifications?|newsletter|mailer-daemon|postmaster|bounce)([.>@-]|$)/i;
@@ -446,7 +455,12 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   async function clientFor(owner: string, email: string, capability: ConnectorCapability = "MAIL_READ", foreground = false): Promise<GmailClient> {
     const google = options.google();
     if (!google?.googleConfigured) throw new SpaceConflictError("Google access is unavailable on this server.");
-    const token = await google.googleAccessToken(owner, email, capability).catch(() => {
+    const token = await google.googleAccessToken(owner, email, capability).catch((error: unknown) => {
+      const code = (error as { code?: unknown } | null)?.code;
+      // Only a missing or revoked grant is the operator's to fix; a token refresh lost to the network (8/12 07:07-07:10) keeps its own reason.
+      if (code !== "CONNECTOR_NEEDS_CONNECTION" && code !== "CONNECTOR_RECONNECT") {
+        throw new SpaceConflictError(`Google gave no Gmail token for ${email} (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}); its access is still allowed.`);
+      }
       throw new SpaceConflictError(`${email} has not allowed ${capability === "MAIL_ORGANIZE" ? "full Gmail access" : "reading its Gmail"} for Space. Allow it in Setup → Accounts.`);
     });
     return createGmailClient({ accessToken: token, fetchImpl: options.gmailFetch, account: email, foreground });
@@ -792,7 +806,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     const history = await mapLimited(accounts, 4, async (account) => historyEvidence(await clientFor(owner, account.email), account.email, ours, targets,
       account.email === input.account ? threadId : undefined).catch(() => []));
     const recorded = catalogEvidence(await options.senderHistory?.().catch(() => null) ?? null, targets);
-    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()]);
+    return resolveSender([...programEvidence(programs, targets, threadId), ...signins.flatMap(signinEvidence), ...recorded, ...history.flat()], input.to);
   }
   /** Why sending this draft would fail at the send (no "Send mail as" route for its thread's corporate address), null when it would go. */
   /** The From a send of `draft` uses (replySender) and why it cannot go, null when it can. */
@@ -1613,7 +1627,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         payload: { itemId: item.id, outcome: input.outcome, memoryIds: input.memoryIds, ...(input.outcome === "needs_user" && input.ask ? { ask: input.ask } : {}), ...(lesson ? { lessonMemoryId: lesson.id } : {}), ...(forJobCopilot ? { forJobCopilot: true } : {}), ...(skroutz ? { skroutzOrder: true } : {}) } });
     },
     // ---- questions and reviews ---------------------------------------------------------------
-    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; accountEmail?: string; threadId?: string; afterMemory?: boolean }) {
+    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; recommended?: string; accountEmail?: string; threadId?: string; afterMemory?: boolean }) {
       // The same question still open in this pane (an agent's retry) is the same card, never a second one.
       const open = (await this.pendingItems(owner, pane.id)).find((item) => item.kind === "QUESTION" && item.payload.question === input.question && item.threadId === (input.threadId ?? null));
       if (open) return { questionId: open.id, answered: false as const };
@@ -1625,7 +1639,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       if (memoryHits.length) return { questionId: null, answered: false as const, memoryHits, note: MEMORY_HITS_NOTE };
       const questionId = `mailq:${randomBytes(9).toString("base64url")}`;
       await record(owner, { paneId: pane.id, type: "QUESTION", accountEmail: input.accountEmail ?? null, threadId: input.threadId ?? null, message: `Needs you: ${input.question}`,
-        payload: { questionId, question: input.question, options: input.options ?? [] } });
+        payload: { questionId, question: input.question, options: input.options ?? [], ...(input.recommended ? { recommended: input.recommended } : {}) } });
       return { questionId, answered: false as const };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
@@ -1686,6 +1700,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     /** The agent's reply waits for the operator: approve (the server sends it), edit (sends the edit, learns the difference) or reject. */
     async requestReview(owner: string, pane: Pane, input: { draft: MailComposeInput; summary: string; reasoning?: string; operatorOrder?: string; attachmentsFrom?: string; paymentCheck?: PaymentCheck; courtesy?: true }) {
       await mailAccounts(owner, pane, input.draft.account);
+      const placeholder = placeholderDraft(input.draft, input.summary);
+      if (placeholder) throw new SpaceConflictError(`Not a review: ${placeholder}. Raise a review only for the real mail you mean to send, with its real recipient, text and a summary of what it is. No review was raised.`);
       if (needsPaymentCheck(input.draft) && !input.paymentCheck) throw new SpaceConflictError(`${PAYMENT_CHECK_MISSING} No review was raised.`);
       if (paidClaimWithoutPayment(input.draft, input.paymentCheck)) throw new SpaceConflictError(PAID_CLAIM_NOT_FOUND);
       // BlooMind 5/11 (thread 1a1a6dd84e85adcd: a Gmail draft with the CV attached): the files of that message go out with the approved reply.
@@ -1903,7 +1919,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         const approved = added.size ? (await repository.listRules(owner, { status: ["APPROVED"], accountEmail: email })).filter((rule) => rule.accountEmail === null || rule.accountEmail === email) : [];
         const fixRules = approved.filter((rule) => rule.action.type === "FIX");
         // 5/12 (plan 7CXNVWatGSsd C1): an approved archive/trash/move/label rule acts on arrival, not at the copilot's next round (the operator cleared ~180 such mails by hand in 30 days).
-        const organizeRules = approved.filter((rule) => RULE_THREAD_ACTION[rule.action.type]);
+        // A rule naming several Job Applications labels leaves the copilot to choose one; on arrival the last won, so every rejection went under Action needed (report audit 8/12).
+        const jobIds = approved.some((rule) => (rule.action.labels?.length ?? 0) > 1) ? new Set((await client.labels()).filter((label) => jobLabelIdsOf([label]).length).flatMap((label) => [label.id, label.name])) : new Set<string>();
+        const organizeRules = approved.filter((rule) => RULE_THREAD_ACTION[rule.action.type] && (rule.action.labels ?? []).filter((id) => jobIds.has(id)).length <= 1);
         // C15 (plan 7CXNVWatGSsd): our own send copied to another of our accounts (ntheo@spaceapp.dev Bcc spaceappdv, ~68/week) is no news.
         const own = added.size ? await mine(owner, email) : new Set<string>();
         for (const { id, threadId } of added.values()) {
@@ -2326,7 +2344,8 @@ export function inboxReport(counts: Array<{ account: string; threads: number | n
   const counted = accounts.filter((entry) => entry.threads !== null);
   const total = counted.reduce((sum, entry) => sum + entry.threads!, 0);
   // 6/12 audit: an account Gmail did not count makes "in all" false; say the total is unknown instead.
-  const totalText = counted.length === accounts.length ? `${total} in all` : `${total}+ across ${counted.length}/${accounts.length} counted; total unknown`;
+  // 8/12 engproj:1eQejTWdGtt4: the judged "N left for you" is Gmail's total, so a report that starts with this line states the real number first.
+  const totalText = counted.length === accounts.length ? `${total} in all, ${total} left for you` : `${total}+ across ${counted.length}/${accounts.length} counted; total unknown`;
   const keptSum = Object.values(scan.kept).reduce((sum, count) => sum + count, 0);
   // Kept is the scan's snapshot, the count is read after it; another pane can move mail in between (audit: kept 42 vs 41 in all).
   const delta = counted.length === accounts.length && keptSum > total ? `; the inbox changed after the scan (it kept ${keptSum}, Gmail counts ${total} now)` : "";

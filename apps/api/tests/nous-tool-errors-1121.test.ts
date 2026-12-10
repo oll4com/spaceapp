@@ -106,3 +106,19 @@ describe("token audit 21/11: first calls that used to be refused", () => {
     expect(state).not.toHaveBeenCalled();
   });
 });
+
+describe("6-7/12: Engineer briefs that named no pane", () => {
+  it("a brief naming the Engineer kind, or carrying a project, goes to the one open Engineer pane; a word priority is its number", async () => {
+    const brief = vi.fn(async () => "briefed");
+    const lead = { ...kate, id: "pane:emma00001", paneName: "Emma", title: "Emma", mode: "ENGINEER_COPILOT" } as unknown as Pane;
+    const nous = tools({ copilots: { brief }, listPanes: async (roomId: string) => roomId === work.id ? [kate, lead] : [kateHome] } as never);
+    for (const args of [{ copilot: "ENGINEER", text: "Fix the pools.", project: { kind: "FIX", priority: "HIGH" } }, { text: "Fix the pools.", project: { kind: "FIX", priority: "HIGH" } }]) {
+      expect(await nous.execute("space_copilot_brief", args, ctx), JSON.stringify(args)).toMatchObject({ ok: true });
+      expect(brief).toHaveBeenLastCalledWith(owner, expect.objectContaining({ id: lead.id }), "Fix the pools.", expect.objectContaining({ priority: 1 }));
+    }
+    brief.mockClear();
+    // Two Design panes: a brief by kind still asks which.
+    expect(await nous.execute("space_copilot_brief", { copilot: "DESIGN", text: "A banner." }, ctx)).toMatchObject({ ok: false, result: expect.stringContaining("room:") });
+    expect(brief).not.toHaveBeenCalled();
+  });
+});

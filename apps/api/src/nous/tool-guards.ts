@@ -123,6 +123,7 @@ export const datedNotes = (notes: Array<{ updatedAt: string }>) => notes.some((n
 
 export { eachPaneModel } from "./set-pane-model-panes.js";
 
+import { literalArgs } from "./literal-args.js";
 type ZodIssue = z.ZodError["issues"][number];
 /** A union's refusal lists the issues of the branch nearest the input (fewest issues, the last on a tie), each with its full path, so the next call is right (R17-4). */
 export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] = []): Array<{ path: string; message: string }> {
@@ -136,6 +137,9 @@ export function nearestIssues(issues: readonly ZodIssue[], path: PropertyKey[] =
 /** On a tool whose schema was not in the prompt, the one key the schema does not know fills the one missing required key, JSON text parsed (R84). */
 export function renamedArgs(schema: unknown, raw: Record<string, unknown>, issues: readonly ZodIssue[]): Record<string, unknown> | null {
   if (!(schema instanceof z.ZodObject)) return null;
+  // Daily audit 10/12: a number or flag written as text is read first (literal-args.ts); the renames then see what is left.
+  const literal = literalArgs(raw, issues);
+  if (literal) { const again = schema.safeParse(literal); return again.success ? literal : renamedArgs(schema, literal, again.error.issues) ?? literal; }
   const top = renamedKeys(schema, raw, issues.filter((issue) => issue.path.length === 1 && raw[issue.path[0] as string] === undefined).map((issue) => String(issue.path[0])));
   // 3/12 (7 days: space_plan_update/space_goal_update waitsOn {reason} ×12, space_nous_outcome items {request, status, note} ×12): the same
   // renames inside each nested object the schema refuses, read from the issues of the top-level result.
@@ -384,7 +388,8 @@ export const QUOTA_POOLS: Array<[string, RegExp]> = [["claude", /\bclaude\b|\bop
 /** A pool the words rule out ("refused Gemini", "no Codex", "Gemini barred"): deferralProblem drops it before naming the waited pool. */
 export const RULED_OUT_POOL = /\b(?:refused|barred|no|not|without|except)\s+(?:the\s+)?(?:gemini|antigravity|claude|codex|opus|sonnet)\b|\b(?:gemini|antigravity|claude|codex|opus|sonnet)(?:\s*\([^)]*\))?\s+(?:is\s+|are\s+)?(?:barred|refused|excluded|not allowed)\b/gi;
 /** Work only Claude or Codex may do (CODE_MODEL_RULE): code, worktrees, the merge queue, builds. */
-export const CODE_WORK = /\b(?:code|coding|fix(?:es)?|worktree|merge[- ]queue|space-queue|opus|gpt-6-astra|astra|apk|build|engineer[- ]copilot|test:deploy)\b/i;
+// engproj:fTcGfVDycY6L: model names, MFA/one-time codes and the ops commands "space-queue promote|status" are not code work.
+export const CODE_WORK = /\b(?:(?<!\b(?:mfa|2fa|otp|one[- ]time|verification|security|login|sign[- ]in|auth(?:entication)?|confirmation|access|backup|recovery)\s)code|coding|fix(?:es)?|worktree|merge[- ]queue|space-queue(?!\s+(?:promote|status)\b)|apk|build|engineer[- ]copilot|test:deploy)\b/i;
 /** A wait on a provider's room that names no reset ("when Claude has room", "no provider room now", noRoomGuard's refusal). */
 export const ROOM_WAIT = /\bno (?:provider )?room\b|\bhas room\b|\bnoRoomGuard\b|\bwithout room\b|χωρίς (?:όριο|χώρο)/i;
 /** A freeze names a period work must not run and only the operator sets one; a freeze with no period (a UI freeze bug) passes. */
@@ -803,9 +808,13 @@ export function vaultFillGapRefusal(texts: readonly string[]): string | null {
     + "Nothing was shown. Only if the operator must act despite it, raise the item again with ruleDiffers saying why.";
 }
 /** A sign-in or password card for a site whose login the Vault holds waits for the agent's fill and masked readout (signin-readback.ts) (nous_msg:fcea1c9e). */
+/** A site's "was this sign-in you?" security alert: it mentions a sign-in but asks none (notification:97bab974, Apify 8/12). */
+const SIGNIN_ALERT = /\bwas (?:it|this|that) you\b|\bnew (?:sign[- ]?in|log[- ]?in|login)\b|\b(?:unrecogni[sz]ed|suspicious|unusual|unknown)\b[^.\n]{0,20}\b(?:sign[- ]?in|log[- ]?in|login)|νέα σύνδεση|ήσουν εσύ/i;
+/** An outright ask to sign in or enter a password, which keeps even an alert card held. */
+const SIGNIN_IMPERATIVE = /(?:^|[.:;!?\n]\s*|\bplease\s+)(?:sign|log)[- ]?in\b|\benter\b[^.\n]{0,30}\bpassword|συνδέσου|συνδεθείτε/im;
 export async function vaultReadBackHold(evidence: { signins?: Pick<SiteSigninsRepository, "list">; vaultLogins(owner: string, site: string): Promise<number | null> },
   owner: string, card: { text: string; target?: string | null }): Promise<string | null> {
-  if (!VAULT_SIGNIN_ASK.test(card.text) || OPERATOR_HANDS.test(card.text)) return null;
+  if (!VAULT_SIGNIN_ASK.test(card.text) || OPERATOR_HANDS.test(card.text) || (SIGNIN_ALERT.test(card.text) && !SIGNIN_IMPERATIVE.test(card.text))) return null;
   const page = card.target?.startsWith("url:") ? card.target.slice(4) : undefined;
   const sites = [...new Set(namedSites(page, page ? [] : [card.text]).flatMap((host) => { try { return [siteSigninDomain(host)]; } catch { return []; } }))];
   const records = sites.length && evidence.signins ? await evidence.signins.list(owner).catch(() => []) : [];

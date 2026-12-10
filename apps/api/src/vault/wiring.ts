@@ -41,6 +41,7 @@ export function registerVault(app: FastifyInstance, deps: {
   /** Whether an agent session scripted this document in the page's own world (the CDP proxy's marks); absent: every fill reloads. */
   documentDirty?(paneId: string, targetId: string, document: string | null): boolean | Promise<boolean>;
   documentDirtiedBy?(paneId: string, targetId: string, document: string | null): string | null | Promise<string | null>;
+  paneLatchedBy?(paneId: string): Promise<string | null>;
   /** Plan clipboard:OdYpBa584LNU step 1: the marking method of another tab that can script this one (window.opener / open), else null. */
   openerDirtiedBy?(pane: Pane, targetId: string, closeTabs?: string[]): Promise<string | null>;
   /** The Browser Host's sealed fill (absent where no Browser Host runs). */
@@ -121,7 +122,7 @@ export function registerVault(app: FastifyInstance, deps: {
     }
   });
   const agent = createVaultAgent({ siteSignins, repository, broker, protection, browser, paneOwner, crypto: deps.crypto, keySaved: deps.keySaved, listPanes: async (roomId) => deps.store.listPanes(roomId), controlActivity: deps.controlActivity,
-    googleAccounts: deps.store.listGoogleAccounts ? async (owner) => deps.store.listGoogleAccounts!(owner) : undefined, paneAccount: deps.paneAccount, documentDirty: deps.documentDirty, documentDirtiedBy: deps.documentDirtiedBy, openerDirtiedBy: deps.openerDirtiedBy });
+    googleAccounts: deps.store.listGoogleAccounts ? async (owner) => deps.store.listGoogleAccounts!(owner) : undefined, paneAccount: deps.paneAccount, documentDirty: deps.documentDirty, documentDirtiedBy: deps.documentDirtiedBy, paneLatchedBy: deps.paneLatchedBy, openerDirtiedBy: deps.openerDirtiedBy });
   return { repository, protection, broker, agent };
 }
 

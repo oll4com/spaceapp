@@ -46,7 +46,8 @@ export function copilotPanes(template: Pane): Pane[] {
 export function copilotTasks(): TaskItem[] {
   const task = (id: string, title: string, objective: string, paneId: string, paneTitle: string, status: TaskItem["status"]): TaskItem => ({
     id, title, objective, status, source: "MANUAL", roomId: COPILOTS_ROOM_ID, paneId, paneTitle, occurrenceCount: 1,
-    characterCount: Array.from(objective).length, createdAt: at, lastUsedAt: at, schedule: null
+    characterCount: Array.from(objective).length, createdAt: at, lastUsedAt: at, schedule: null,
+    trigger: "SCHEDULE", approval: "NONE", webhookSigning: "BEARER", triggerPayload: null, workflow: null
   });
   return [
     task("task:demo-inbox", "Clear the inbox", "Triage the new mail and draft the replies that need me.", MAIL_PANE_ID, "Mail Copilot", "OPEN"),

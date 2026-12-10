@@ -126,7 +126,7 @@ export function paneVerdictHint(pane: Pick<Pane, "mode" | "isClosed" | "createdA
   // 4-5/12 step log: 37 "save to memory" refused as operator-pane in a day, the line had said "save and close it" (operatorCloseHold, as the closeout reads it).
   if (operatorHold) return `the operator's pane (${operatorHold}): "save to memory" and close are refused; only their own close order closes it`;
   if (report?.status === "DONE" || report?.status === "FAILED") return "finished: OK_WORKING is refused; save and close it, or KEEP_OPEN with the reason";
-  return !report && activity === "idle" && now - Date.parse(pane.createdAt) > 120_000 ? "no work since it opened: OK_WORKING is refused; send its task or close it" : null;
+  return !report && activity === "idle" && now - Date.parse(pane.createdAt) > 120_000 ? "no work since it opened: OK_WORKING is refused, KEEP_OPEN too; close it (nothing to save) or send its task" : null;
 }
 
 /** The world's "Panes not checked" section; empty when every open pane is in date. */

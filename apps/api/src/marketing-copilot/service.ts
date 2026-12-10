@@ -36,6 +36,8 @@ const NEXT_POLL_MS = 2_000;
 const NEXT_MAX_WAIT_MS = 120_000;
 /** A brief nobody reported for this long goes back to the queue (a crashed CLI). */
 const TAKEN_STALE_MS = 30 * 60_000;
+/** A publish with no done or failed this long after its begin was abandoned (a captcha handoff takes minutes, not hours). */
+const PUBLISH_STRANDED_MS = 2 * 3_600_000;
 const DAY_MS = 86_400_000;
 
 /**
@@ -549,6 +551,14 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       const settings = settingsOf(pane);
       const at = now();
       // Failed posts are listed too: a stale one (marketingPostStale) goes to Nous like an approved one, and neither is due.
+      // Report audit 8/12 (mktpost:K17VidVh8wV9): its pane closed 3 min after publish_begin, and the post read Publishing for hours with nothing posted.
+      for (const post of await repository.listPosts(owner, { status: ["PUBLISHING"] })) if (Date.parse(at) - Date.parse(post.updatedAt) > PUBLISH_STRANDED_MS) {
+        const reason = `No URL and no failure came back within 2 hours of the publish start (${post.updatedAt.slice(0, 16)} UTC; its pane stopped or closed). `
+          + `Check ${MARKETING_CHANNEL_LABELS[post.channel]} before any retry: it may have gone out.`;
+        const failed = await repository.updatePost(owner, post.id, { status: "FAILED", evidence: { failure: reason, failedAt: at } }, ["PUBLISHING"]);
+        if (failed) await record(owner, { paneId: failed.paneId, postId: failed.id, campaignId: failed.campaignId, type: "PUBLISH_FAILED",
+          message: `Publishing on ${MARKETING_CHANNEL_LABELS[failed.channel]} failed: ${reason}`, payload: { reason } });
+      }
       const fresh: MarketingPost[] = [];
       for (const post of await repository.listPosts(owner, { status: ["APPROVED", "FAILED"] })) if (!await sendStaleToNous(owner, pane, post) && post.status === "APPROVED") fresh.push(post);
       const due = fresh.filter((post) => settings.channels[post.channel].enabled && (!post.scheduledAt || post.scheduledAt <= at))

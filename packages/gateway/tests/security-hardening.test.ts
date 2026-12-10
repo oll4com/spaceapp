@@ -49,6 +49,12 @@ describe("Space Gateway hardening (security addendum step 8)", () => {
     next();
   });
 
+  it("a spent cap names the key, its cap and the wait to its reset (engproj:HRQ5aeD8EpXc)", () => {
+    const spent = keyWith({ name: "opencode-free-pools", limits: [costCap(1_005_581)] });
+    expect(() => checkKeyLimits(spent, null, nowIso)).toThrow(
+      'API key cost_usd daily limit exceeded (key "opencode-free-pools": $1.01 used of its $1.00 cap; an admin raises it in Space Gateway > API keys). Try again in 86400s');
+  });
+
   it("a REQUESTS limit counts settled and running requests (Nous Cloud admin Phase 2)", () => {
     const requests = (currentValue: number) => keyWith({ id: `gw_key:${"e".repeat(32)}`, limits: [{ ...costCap(currentValue), limitType: "REQUESTS", maxValue: 3 }] });
     expect(() => checkKeyLimits(requests(2), null, nowIso)).not.toThrow();

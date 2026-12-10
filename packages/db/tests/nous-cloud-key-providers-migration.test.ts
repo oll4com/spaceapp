@@ -25,4 +25,20 @@ describe.skipIf(unavailable !== null)(`Nous Cloud key providers migration${unava
       });
     } finally { await pool.end(); }
   });
+
+  it("0450 adds the free pools only to Nous Cloud keys on the exact Claude, Antigravity, Codex default (operator 8/12)", async () => {
+    await server.createDatabase("nous_cloud_free_pools");
+    const pool = server.pool("nous_cloud_free_pools", 2);
+    try {
+      await pool.query("CREATE TABLE space_gateway_api_keys (name text PRIMARY KEY, allowed_providers text[] NOT NULL DEFAULT '{}')");
+      await pool.query(`INSERT INTO space_gateway_api_keys VALUES ('Nous Cloud box', '{claude,antigravity,codex}'), ('Nous Cloud narrowed', '{claude}'),
+        ('Other', '{claude,antigravity,codex}'), ('Nous Cloud all', '{}')`);
+      await pool.query(await readFile(new URL("../migrations/0450_nous_cloud_keys_free_pools.sql", import.meta.url), "utf8"));
+      const rows = (await pool.query<{ name: string; allowed_providers: string[] }>("SELECT name, allowed_providers FROM space_gateway_api_keys ORDER BY name")).rows;
+      expect(Object.fromEntries(rows.map((row) => [row.name, row.allowed_providers]))).toEqual({
+        "Nous Cloud all": [], "Nous Cloud box": ["claude", "antigravity", "codex", "adaption", "zai", "nvidia", "ovh", "gemini", "groq"],
+        "Nous Cloud narrowed": ["claude"], Other: ["claude", "antigravity", "codex"]
+      });
+    } finally { await pool.end(); }
+  });
 });

@@ -11,7 +11,7 @@ import type { ConnectorCrypto, createConnectorService } from "./dot-connectors.j
 import { createImapMailboxFactory, type MailboxFactory } from "./job-apply/mailbox.js";
 import { scheduleJobApplyMailTriage } from "./job-apply/mail-triage-timer.js";
 import { InMemoryJobApplyRepository } from "./job-apply/memory-repository.js";
-import { registerJobApplyRoutes } from "./job-apply/routes.js";
+import { askHoldsRunKick, registerJobApplyRoutes } from "./job-apply/routes.js";
 import { createJobApplyService, jobApplyNeedsYouAsk, type JobApplyGoogleAccess, type JobApplyService, type JobApplyServiceOptions } from "./job-apply/service.js";
 import { browserHandoffFocus } from "./notifications/browser-handoff.js";
 import { NOUS_PANE_NOTICE_PREFIX } from "./nous/pane-notices.js";
@@ -142,7 +142,7 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
     holds: async (owner, pane) => {
       const keys = [agentNeedsYouKey(pane.id), `${NOUS_PANE_NOTICE_PREFIX}${pane.id}`];
       const open = await Promise.all(keys.map((dedupeKey) => notificationService.list(owner, { status: "WAITING", dedupeKey, limit: 200 })));
-      return open.flat().some((item) => keys.includes(item.dedupeKey ?? "") && (item.status === "OPEN" || item.status === "READ"));
+      return open.flat().some((item) => keys.includes(item.dedupeKey ?? "") && askHoldsRunKick(item));
     },
     waited: async (owner, pane, reason) => {
       await notificationService.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "JOB_COPILOT", kind: "RUN_WAITING", severity: "INFO",
@@ -156,7 +156,10 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
       if (!session || session.purpose !== "NORMAL" || !session.isActive || session.status === "EXITED" || session.status === "ERROR") {
         throw new SpaceConflictError("Open the copilot's terminal first: the pane has no running CLI session to receive the run.");
       }
-      const prompt = `Job Copilot run ${run.id} started in this pane. Read the space-job-applications skill (SKILL.md), then ${discover ? "first find new postings, because nothing queued can be taken now (the queue is empty or every posting waits for an employer's own limit), so today's application target cannot be reached: follow references/discovery.md (space_job_discover_search with the operator's PREFERENCE filters, sites whose daily limit still has room first, score each against the CV) and queue each one scoring 3 or more that passes the CV's region, work-authorization, seniority and stack rules with space_job_application_start status QUEUED; then " : ""}call space_jobapply space_job_next (again while it answers waiting=true) until it hands you one application or returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); follow the skill's steps for that one application (space_job_memory_recall before asking, space_job_fields_record on every step, evidence before VERIFIED), close it with space_job_report and end your turn: Space starts a fresh session for the next one.`;
+      // Operator 8/12 («find 200 postings today, LinkedIn too»): runs queued 2-6 postings each, so discovery is sized to the day's shortfall.
+      const pace = discover ? await jobApplyService.targetPace(run.ownerUserId) : null;
+      const shortfall = pace?.target ? Math.max(pace.target - pace.applied, 0) : 0;
+      const prompt = `Job Copilot run ${run.id} started in this pane. Read the space-job-applications skill (SKILL.md), then ${discover ? `first find new postings, because nothing queued can be taken now (the queue is empty or every posting waits for an employer's own limit), so today's application target cannot be reached: follow references/discovery.md (space_job_discover_search with the operator's PREFERENCE filters, sites whose daily limit still has room first, score each against the CV) and queue each one scoring 3 or more that passes the CV's region, work-authorization, seniority and stack rules with space_job_application_start status QUEUED${shortfall ? ` (today ${pace!.applied} of the ${pace!.target} target are applied: keep searching with more queries and pages on every site, linkedin and workable included, until ${shortfall} are queued or every site has no more; a LinkedIn authwall or another LinkedIn account is no stop: sign in as the LinkedIn rule memory says, only a CAPTCHA or phone code goes to the operator)` : ""}; then ` : ""}call space_jobapply space_job_next (again while it answers waiting=true) until it hands you one application or returns done=true (without MCP tools in this session, call them on demand: JSON {"serverId","toolName","arguments"} on stdin to space-capability call --compact); follow the skill's steps for that one application (space_job_memory_recall before asking, space_job_fields_record on every step, evidence before VERIFIED), close it with space_job_report and end your turn: Space starts a fresh session for the next one.`;
       const traceId = `job-apply:${run.id}`;
       await cliTerminalManager.runSerializedTerminalMutation(session.sessionId, async () => {
         // A run with no application in progress starts a fresh Claude session (plan clipboard:qH5emwVaV6yO step 4); one application a turn (step 6:

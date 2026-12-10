@@ -3,6 +3,9 @@ import type { SpaceStore } from "@space/runtime";
 import type { AppDiagnosticsService } from "./app-diagnostics.js";
 import { sweepExpiredBrowserArtifacts } from "./artifact-storage.js";
 import type { SpaceApiConfig } from "./config.js";
+import type { PublicSitesService } from "./public-sites-service.js";
+
+export { createPublicSites } from "./public-sites-service.js";
 
 export interface DatabaseRetentionSweepResult {
   deletedChunks: number;
@@ -63,8 +66,9 @@ export function createRetentionSweeps(app: FastifyInstance, options: {
   config: SpaceApiConfig;
   store: SpaceStore;
   appDiagnosticsService: AppDiagnosticsService;
+  publicSites?: PublicSitesService;
 }) {
-  const { config, store, appDiagnosticsService } = options;
+  const { config, store, appDiagnosticsService, publicSites } = options;
   let artifactRetentionSweepRunning = false;
   let appDiagnosticsRetentionSweepRunning = false;
   let dbRetentionSweepRunning = false;
@@ -87,6 +91,13 @@ export function createRetentionSweeps(app: FastifyInstance, options: {
       }
     } catch (error) {
       app.log.error({ err: error }, "Browser artifact retention sweep failed.");
+    }
+    // Agent sites past their expiry (and declined asks) lose their files on the same 15-minute beat.
+    try {
+      const sites = await publicSites?.sweep();
+      if (sites && (sites.expired || sites.declined)) app.log.info(sites, "Public sites retention sweep completed.");
+    } catch (error) {
+      app.log.error({ err: error }, "Public sites retention sweep failed.");
     } finally {
       artifactRetentionSweepRunning = false;
     }

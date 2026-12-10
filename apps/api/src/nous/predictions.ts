@@ -2,7 +2,7 @@ import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, nousAnswerIntent, type NousDec
 import { foldWords } from "./retrieval.js";
 
 // Here, not in tool-guards.ts (which re-exports it): tool-guards → tool-definitions imports this file.
-export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
+export const MFA_ASK = /\b(?:2fa|mfa|t?otp|one[- ]time (?:code|password|passcode)|two[- ]factor|2[- ]step|authenticator|verification code|security code|sign-in code|sms code|passcode)\b|κωδικ\S* (?:επαλήθευσης|επαληθευσης|μίας χρήσης|μιας χρησης|ασφαλείας|ασφαλειας)/i;
 
 type Predicted = Pick<NousDecision, "recommendation" | "body"> & { refs?: { prediction?: { answer: string } } };
 

@@ -46,13 +46,15 @@ export async function paneLaterHold(args: { verdict: string; note?: string | nul
   const outside = waitsLaterClaim(args);
   // 5/12 REVIEW (~12 refusals in an hour on Kate, Bob, Emma, Oscar): a pane Space itself keeps open cannot save and close, so its later wait is recorded.
   if (outside && (await keptOpenBySpace(pane, read) || await saveHeld())) return null;
-  if (outside) return { display: "need not stay open", result: `Your note ("${clipText(outside, 120)}") waits on a promote, a third party or a later time, which the pane `
+  // Findings 9/12 (Bruno/Leo, Bruno/Paul): space_close_pane keeps a pane with a due task open, so its later wait goes to the task check below.
+  const due = outside && !pane.isClosed ? await dueTasks() : [];
+  if (outside && !due.length) return { display: "need not stay open", result: `Your note ("${clipText(outside, 120)}") waits on a promote, a third party or a later time, which the pane `
     + `does not act on now. ${await closeStep()}; a task bound to it (space_task_add with its pane and schedule), the plan step or follow-up reopens a pane with the work. `
     + "Keep it open only for work the pane itself does: record that reason." };
   // queue 3/12 REVIEW (idle-panes: Bruno/Nik, Bruno/Hugo idle 4 h for ONCE tasks due 02:30 that never typed; Bruno/Bob kept for a recurring task due tomorrow).
-  const taskNote = pane.isClosed ? null : boundTaskClaim(args.note ?? "");
+  const taskNote = pane.isClosed ? null : boundTaskClaim(args.note ?? "") ?? (due.length ? outside : null);
   if (!taskNote) return null;
-  const due = await dueTasks();
+  if (!due.length) due.push(...await dueTasks());
   // A due task still holds the pane (13/11 MSfS: a close undoes the scheduler's reopen), but one over TASK_SOON_MS late never typed: waiting will not run it.
   const stalled = due.find((task) => task.status !== "RUNNING" && at - Date.parse(task.schedule?.nextRunAt ?? "") >= TASK_SOON_MS);
   if (stalled) return { display: "has a task that never typed", result: `Your note ("${clipText(taskNote, 120)}") waits for "${stalled.title}" [${stalled.id}], `

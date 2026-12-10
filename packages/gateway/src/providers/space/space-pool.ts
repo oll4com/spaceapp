@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { CLOUD_CREDIT_ROUTES, GATEWAY_FREE_ROUTES, NOUS_SPACE_ROUTES, nousRouteModel, nousSpaceModel, type GatewayProviderRoute, type GatewaySettings } from "@space/contracts";
+import { CLOUD_CREDIT_ROUTES, GATEWAY_FREE_ROUTES, NOUS_AZURE_MODEL, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, nousRouteModel, nousSpaceModel, type GatewayProviderRoute, type GatewaySettings } from "@space/contracts";
 import { PACE_CAP } from "../../router/balancer.js";
 import { isClaudeCodeRequest } from "../claude/api-key.js";
+import { rankedFreePools } from "../../nous-model-ranking.js";
 import { chatRequestOf, messagesResponseOf, messagesStreamOf } from "./messages-to-chat.js";
 
 /**
@@ -19,11 +20,14 @@ export type SpaceRefusalKind = "budget" | "quota" | "throttle" | "key_limit" | "
 export type SpaceLimitScope = "api_budget_daily" | "api_budget_monthly" | "provider_pool" | "provider_credit" | "provider_rate" | "gateway_key" | "gateway_key_rate";
 
 const POOL = "/pools/space/v1";
+/** The name every Nous Cloud account's key starts with (`Nous Cloud <account>`, apps/api nous-cloud-routes.ts). */
+export const NOUS_CLOUD_KEY_PREFIX = "Nous Cloud ";
 /** Each route's native paths by protocol; Antigravity has no gateway-key protocol (it serves Gemini CLI and Nous's own loop). */
 export const SPACE_ROUTE_PATHS: Record<GatewayProviderRoute, Partial<Record<SpaceProtocol | "models", string>>> = {
   CLAUDE: { messages: "/v1/messages", models: "/v1/models" },
   CODEX: { responses: "/v1/responses", chat: "/v1/chat/completions", models: "/v1/models" },
   CLAUDE_OPENCODE: { messages: "/v1/messages", models: "/v1/models" },
+  AZURE_OPENAI: { responses: "/pools/azure/v1/responses", chat: "/pools/azure/v1/chat/completions", models: "/pools/azure/v1/models" },
   ANTIGRAVITY: {},
   ANTIGRAVITY_FLASH: {},
   ANTIGRAVITY_CLAUDE: {},
@@ -73,6 +77,8 @@ const NOT_ALLOWED = "provider_not_allowed";
 const errorCodeOf = (text: string) => { try { const code = (JSON.parse(text) as { error?: { code?: unknown } }).error?.code; return typeof code === "string" ? code : ""; } catch { return ""; } };
 
 export interface SpacePoolOptions {
+  /** The daily-ranked free pools a Nous Cloud key's Auto ends on (default the ranking file, nous-model-ranking.ts). */
+  freePools?: typeof rankedFreePools;
   settings: () => Promise<GatewaySettings>;
   /** This gateway's own loopback listener, e.g. http://127.0.0.1:4920. */
   selfBaseUrl: string;
@@ -132,7 +138,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
   const base = options.selfBaseUrl.replace(/\/+$/, "");
   const modelCache = new Map<string, { at: number; ids: string[]; limits: Record<string, ModelLimits> }>();
 
-  const forwardHeaders = (request: FastifyRequest, route: GatewayProviderRoute) => {
+  const forwardHeaders = (request: FastifyRequest, route: GatewayProviderRoute | null) => {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(request.headers)) {
       if (value === undefined || FORWARDED_OUT.has(name)) continue;
@@ -184,16 +190,16 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       message, resets_at: resetsAt };
   }
 
-  async function send(reply: FastifyReply, response: Response, route: GatewayProviderRoute, model: string, passed: SpaceRefusal[] = [], translated = false) {
+  async function send(reply: FastifyReply, response: Response, route: string, id: string, passed: SpaceRefusal[] = [], translated = false) {
     if (passed.length) reply.header("x-space-fallback", fallbackHeader(passed));
     reply.code(response.status).header("content-type", response.headers.get("content-type") ?? "application/json")
-      .header("x-space-route", route).header("x-space-model", idOf(route, model));
+      .header("x-space-route", route).header("x-space-model", id);
     const requestId = response.headers.get("x-request-id");
     if (requestId) reply.header("x-request-id", requestId);
     if (translated) {
       const streamed = (response.headers.get("content-type") ?? "").includes("text/event-stream");
-      if (streamed && response.body) return reply.header("content-type", "text/event-stream").send(Readable.from(messagesStreamOf(response.body, idOf(route, model))));
-      return reply.header("content-type", "application/json").send(messagesResponseOf(await response.json().catch(() => null), idOf(route, model)));
+      if (streamed && response.body) return reply.header("content-type", "text/event-stream").send(Readable.from(messagesStreamOf(response.body, id)));
+      return reply.header("content-type", "application/json").send(messagesResponseOf(await response.json().catch(() => null), id));
     }
     return reply.send(response.body ? Readable.fromWeb(response.body as import("node:stream/web").ReadableStream) : "");
   }
@@ -241,7 +247,7 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       if (!entry?.enabled) return reply.code(403).send(spaceError(protocol, 403, "route_disabled", `${NOUS_SPACE_ROUTES[route].name} is off in Space Gateway's provider order.`, { route, model: asked }));
       const outcome = await attempt(route, model);
       if (outcome instanceof Response) {
-        if (outcome.ok) return send(reply, outcome, route, model, [], isTranslated(route, protocol));
+        if (outcome.ok) return send(reply, outcome, route, idOf(route, model), [], isTranslated(route, protocol));
         const refused = await refusal(route, model, outcome);
         // An explicit model never changes: the client learns why, in its protocol, with the reset when it is known.
         if (FAILS_OVER.has(refused.kind) || refused.kind === "auth" || refused.kind === "key_limit") return reply.code(refused.status).header("x-space-route", route)
@@ -266,11 +272,12 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
         continue;
       }
       const fixed = SPACE_FREE_AUTO_MODEL[route];
-      const model = fixed && models.ids.includes(fixed) ? fixed : nousRouteModel(models.ids.map((id) => ({ id })), parsed.auto)?.id;
+      const model = route === "AZURE_OPENAI" ? models.ids.find((id) => id === NOUS_AZURE_MODEL)
+        : fixed && models.ids.includes(fixed) ? fixed : nousRouteModel(models.ids.map((id) => ({ id })), parsed.auto)?.id;
       if (!model) { refusals.push({ route, model: null, status: 404, kind: "unavailable", scope: null, code: "no_model", message: "No model on this route for this key.", resets_at: null }); continue; }
       const outcome = await attempt(route, model);
       const translated = isTranslated(route, protocol);
-      if (outcome instanceof Response && outcome.ok) return send(reply, outcome, route, model, refusals, translated);
+      if (outcome instanceof Response && outcome.ok) return send(reply, outcome, route, idOf(route, model), refusals, translated);
       const refused = outcome instanceof Response ? await refusal(route, model, outcome) : outcome;
       if (refused.code === NOT_ALLOWED) continue;
       // Auth and request errors stop here: no other route is used to get around a refused key or a bad request. A translated free route's
@@ -278,6 +285,19 @@ export function registerSpacePoolRoutes(app: FastifyInstance, options: SpacePool
       if (!FAILS_OVER.has(refused.kind) && !(translated && refused.kind === "other")) return reply.code(refused.status).header("x-space-route", route)
         .send(spaceError(protocol, refused.status, refused.code, refused.message, { route, model: refused.model, kind: refused.kind, scope: refused.scope }));
       refusals.push(refused);
+    }
+    // Nous Cloud (operator 8/12, «Nous never stops»): once every declared route refused, the daily-ranked free pools answer a box's turn on its own key.
+    if (protocol !== "responses" && request.gatewayApiKey?.name.startsWith(NOUS_CLOUD_KEY_PREFIX)) {
+      const headers = forwardHeaders(request, null);
+      delete headers["anthropic-version"]; delete headers["anthropic-beta"];
+      for (const { pool, model } of await (options.freePools ?? rankedFreePools)()) {
+        const { slug, prefix } = NOUS_FREE_POOLS[pool];
+        const response = await fetchImpl(`${base}/pools/${slug}/v1/chat/completions`, { method: "POST", headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify(protocol === "messages" ? chatRequestOf({ ...body, model }) : { ...body, model }), signal: controller.signal, redirect: "error" }).catch(() => null);
+        if (response?.ok) return send(reply, response, slug, `${prefix}:${model}`, refusals, protocol === "messages");
+        request.log.warn({ pool: slug, status: response?.status ?? 502 }, "Space auto: a free pool did not take a Nous Cloud turn");
+        await response?.body?.cancel().catch(() => undefined);
+      }
     }
     const status = refusals.some((item) => item.kind !== "unavailable" && item.kind !== "unknown") ? 429 : 503;
     const known = refusals.map((item) => item.resets_at).filter((at): at is string => Boolean(at)).sort();

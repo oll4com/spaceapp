@@ -14,11 +14,15 @@ import { cliNousPathPrefix } from "./nous/mcp.js";
 import { cliVaultPathPrefix } from "./vault/routes.js";
 import { cliProgressPath, cliTestResourcePath } from "./pane-report-routes.js";
 import { queueOperatorGrantPath } from "./queue-operator-grants.js";
+import { cliMcpAppGrantsPath } from "./mcp-app-grants.js";
+import { cliPublicSitesPath } from "./public-sites-routes.js";
 
 // Routes the pane CLIs reach with their pane bridge token instead of a session. The API skips session
 // authentication for them, so every one of these routes verifies the bridge token itself.
 const cliBrowserBridgePaths = new Set([
   "/api/cli/agent-files",
+  cliMcpAppGrantsPath,
+  cliPublicSitesPath,
   "/api/cli/site-signins",
   "/api/cli/appointments",
   "/api/cli/appointments/list",

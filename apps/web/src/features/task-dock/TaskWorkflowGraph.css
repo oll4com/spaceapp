@@ -1,0 +1,28 @@
+/* A task's workflow graph (plan clipboard:coWUp-NOwDb6 step 6), as NousPlanGraph's cards. */
+.task-flow { grid-column: 1 / -1; display: grid; gap: 0.5rem; min-width: 0; padding-top: 0.5rem; }
+.task-flow-palette, .task-flow-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.task-flow-canvas { height: 22rem; min-width: 0; }
+.task-flow-canvas .react-flow { border: 1px solid var(--dock-border); border-radius: 10px; }
+.task-flow-node { box-sizing: border-box; width: 220px; display: grid; gap: 0.2rem; padding: 0.5rem 0.65rem; border: 1px solid var(--dock-border); border-radius: 10px; background: var(--dock-raised); color: var(--dock-text); cursor: grab; }
+.react-flow__node.selected .task-flow-node { border-color: var(--dock-accent); box-shadow: 0 0 0 1px var(--dock-accent); }
+.task-flow-node.is-succeeded { border-color: color-mix(in srgb, var(--dock-success) 70%, transparent); }
+.task-flow-node.is-failed { border-color: color-mix(in srgb, var(--dock-danger) 70%, transparent); }
+.task-flow-node.is-running, .task-flow-node.is-waiting, .task-flow-node.is-awaiting-approval { border-color: color-mix(in srgb, var(--dock-warning) 70%, transparent); }
+.task-flow-node.is-skipped { border-style: dashed; opacity: 0.75; }
+.task-flow-kind, .task-flow-meta, .task-flow-hint { color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.task-flow-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-flow-node .task-flow-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-flow-hint { margin: 0; }
+.task-flow-settings { display: grid; gap: 0.35rem; padding: 0.5rem; border: 1px solid var(--dock-border); border-radius: var(--dock-radius-sm); }
+.task-flow-problems { margin: 0; padding-left: 1.1rem; color: var(--dock-danger); font-size: var(--dock-font-sm); }
+.task-flow-message { color: var(--dock-muted); font-size: var(--dock-font-sm); }
+.task-flow-history { display: grid; gap: 0.3rem; }
+.task-flow-history-head { display: flex; justify-content: space-between; align-items: center; }
+.task-flow-link { border: 0; background: none; padding: 0; color: var(--dock-accent); font: inherit; font-size: var(--dock-font-sm); cursor: pointer; text-decoration: underline; }
+.task-flow-run-head { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.3rem 0; border: 0; background: none; color: var(--dock-text); font: inherit; text-align: left; cursor: pointer; }
+.task-flow-steps { display: grid; gap: 0.35rem; margin: 0 0 0.4rem; padding-left: 1.1rem; }
+.task-flow-status { font-size: var(--dock-font-sm); font-weight: 600; margin-right: 0.35rem; }
+.task-flow-status.is-succeeded { color: var(--dock-success); }
+.task-flow-status.is-failed, .task-flow-status.is-no-report { color: var(--dock-danger); }
+.task-flow-status.is-running, .task-flow-status.is-waiting, .task-flow-status.is-awaiting-approval { color: var(--dock-warning); }
+.task-flow-output { margin: 0.25rem 0 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; font-size: var(--dock-font-sm); background: var(--dock-soft); padding: 0.4rem; border-radius: var(--dock-radius-sm); }

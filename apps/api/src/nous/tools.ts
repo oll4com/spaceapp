@@ -3,7 +3,7 @@ import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel
 import { closeTicketCardsAskedAgain, manualForAutomaticHold, operatorSaidHold, predictedPaneText, releaseApproveChecked, releaseLeavesOutHold, resetAskHold } from "./decision-checks.js";
 // The top-level ask, hold and argument helpers live in tool-guards.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
 export { type AccountEvidence, accountHold, BOT_CHECK_ASK, botCheckHold, cardAsk, cardEntryStepsHold, catalogueModel, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, confirmedControlBatch, controlBatchProblem, type CopilotBriefEvent, councilRunText, DATA_ASK, DOCUMENT_ASK, documentAskMissing, effortSuffixed, FAILED_ANSWER, failedFirst, failedRepeatHold, FOCUS_REFUSED, ignoredArgsNote, isClosedPane, localUntil, missingArgsShape, namedSites, nearestIssues, nightSlotNote, noQuestionRefusal, NOUS_DUPLICATE_SEND_MS, NOUS_LOOK_MAX_BYTES, NOUS_MAIL_CODE_RULE, NOUS_MEMORY_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, operatorAsk, ORDER_ITEM, paneIdIn, parityLines, pendingNousBriefOf, phoneSliderHold, physicalAskHold, renamedArgs, renamedOptionalArg, reportSaysDone, sameDecisionAction, scopeLimitsLost, scopeWidened, securityAsk, sendWorkKeys, stepsOrTimingRefusal, TASK_SOON_MS, taskHoldsPane, timedFocusSentence, timedPromoteSentence, unprovenNowHold, vaultFillGapRefusal, vaultReadBackHold, vpnRouteHold, withoutOwnAddresses, workingSigninHold } from "./tool-guards.js";
-import { approvedReaskHold, operatorAnswerTo, takenOverHold } from "./operator-answered-ask.js";
+import { approvedReaskHold, MOVED_HINT, movedNote, movedTo, operatorAnswerTo, takenOverHold } from "./operator-answered-ask.js";
 import type { NousCopilotItem, NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
 import { createToolKit } from "./tool-kit.js";
 import { withDutySteps } from "./step-log-duties.js";
@@ -42,7 +42,7 @@ import { COPILOT_ACTION_DECISIONS, MARKETING_STALE_REVIEW, copilotActionProblem,
 import { basename } from "node:path"; import { copilotKindPane, copilotPanesHint } from "./copilot-panes-hint.js";
 import { artifactFilename } from "../artifact-storage.js";
 import { z } from "zod";
-import { operatorWordsBrief } from "./operator-words-brief.js";
+import { operatorWordsBrief } from "./operator-words-brief.js"; import { engineerWorkerAnswer } from "./engineer-worker-answer.js";
 import { nousMemoryHasMetadata, operatorCitations, nousMemoryNeedsSource, nousObservation, nousProtectedNote, operatorDeletesNote, operatorMemoryNoteKey, sourcedNoteOutcome } from "./memory-authority.js";
 import { cliToggleRuntimeIds, planIsParked, planParkedSchema, planStepSchema, type PlanParked, type PlanStep, type ClipboardItem, type NousDecision, type Pane, type Room, type SpaceNotification, type NotificationSource, type TaskItem, type UpdatePlanProgressRequest, isNousApproval } from "@space/contracts";
 import { deferralHold, ledgerLines, OPEN_ENDED_WAIT, railDecisionLines } from "./daily-review.js";
@@ -63,11 +63,11 @@ import { roomComposerEmpty, roomComposerHolds } from "../room-terminal-screen.js
 import { spaceTypedTexts } from "../cli-prompt-submit.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "./guardrails.js";
 import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
-import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, openCodeLimitStranded, workingGuard } from "./busy-pane-guard.js";
+import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
 import { answerWithoutCliHold, approvalAnsweredSince } from "./approved-pane-delivery.js";
-import { awaitsOperator, type CloseoutSkip, NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, nousMemoryOnly, reportSettled, staleAutoQuestion } from "./save-request.js";
+import { autoWaitReport, awaitsOperator, type CloseoutSkip, NOUS_SAVE_NO_ROOM, NOUS_SAVE_REQUEST, NOUS_SAVE_RETRY_TEXT, nousMemoryOnly, reportSettled, staleAutoQuestion } from "./save-request.js";
 import { PREDICTION_AGAINST_RECOMMENDATION, predictedAnswer, predictionAgainstRecommendation, textPrediction } from "./predictions.js";
 import { SECURITY_OWN_HOST_KINDS } from "../security-copilot/service.js";
 import { MONITORING_OWN_HOST_KINDS } from "../monitoring-copilot/service.js";
@@ -76,7 +76,7 @@ import { labTestHold, namesShortId, unpanedCardHint, waitsOnOperatorClaim } from
 import { paneLaterHold } from "./pane-later-holds.js";
 import { nousOpsGatewayText, nousOpsNousCloudText, nousOpsServicesText, nousOpsUsageText } from "./ops-views.js";
 import { nousProgressText } from "./progress.js";
-import { historicalToolHold, PLAN_MAP_ANSWER } from "./tool-holds.js";
+import { historicalToolHold, PLAN_MAP_ANSWER, WEB_READ_SITE_DOWN } from "./tool-holds.js";
 import { NOUS_PLAN_DECISIONS_RULE, waitAsksUnlinkedDecisions, waitDecisionIds } from "./plan-needs-you.js";
 import { holdCalmPrompts, holdUnlessAllowed, MODEL_MENU_LACKS } from "./held-dispatch.js";
 import { NOUS_AWAY_GRANTS } from "./away.js";
@@ -101,7 +101,7 @@ import { forcedRestartRefusal, restartAdvice } from "./pane-restart.js";
 import { namedHeldNote, notHandsRefusal, raisedAgainWithFiles, releaseNamedHeld } from "./hands-only.js";
 export { asksOperator, handsKind, heldNeedsHands } from "./hands-only.js";
 import { decisionWithFiles } from "./approval-files.js";
-import { showLook } from "./look-show.js";
+import { showLook } from "./look-show.js"; import { coercedScalarArgs, flatPlanStep } from "./arg-coercion.js";
 import { redactMemoryText, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 
 /** Nous's tools: room actions reuse the Room Agent's tools as the owner, in the owner's rooms only; critical work has no tool, so Nous asks the operator and the server acts on their yes. */
@@ -248,7 +248,7 @@ export function createNousTools(deps: NousToolDeps) {
         panes.push(found.pane ?? closed!);
       }
       const pools = await livePools(panes);
-      const noRoom = await noRoomGuard(ctx.owner, pools, "Nothing was sent.", panes.map((pane) => pane.id));
+      const noRoom = await noRoomGuard(ctx.owner, pools, `Nothing was sent.${NOUS_SAVE_REQUEST.test(args.text) ? ` ${NOUS_SAVE_NO_ROOM}` : ""}`, panes.map((pane) => pane.id));
       if (noRoom) return noRoom;
       const inFlight = await queueInFlight(ctx.owner, args.text);
       if (inFlight) return hold("A queue command is in flight", inFlight);
@@ -297,8 +297,8 @@ export function createNousTools(deps: NousToolDeps) {
           const theirs = saving ? await operatorCloseReason(pane, ctx.owner, deps) : null;
           if (theirs) return { pane, why: theirs };
           const report = deps.paneLastReport ? await deps.paneLastReport(ctx.owner, pane.id).catch(() => null) : null;
-          // Goal 7365014c & 30/11 Cody/Max AUTO QUESTION: with no card open, NEEDS_YOU or an AUTO QUESTION holds only while its CLI really waits on screen.
-          const live = !asks.some((item) => item.paneId === pane.id) && (report?.status === "NEEDS_YOU" || (report?.source === "AUTO" && report.status === "QUESTION")) ? (await deps.inspectPane(pane).catch(() => null))?.state : undefined;
+          // Goal 7365014c & 30/11 Cody/Max AUTO QUESTION, 8/12 Max AUTO NEEDS_DECISION: with no card open, NEEDS_YOU or an AUTO waiting report holds only while its CLI really waits on screen.
+          const live = !asks.some((item) => item.paneId === pane.id) && (report?.status === "NEEDS_YOU" || autoWaitReport(report)) ? (await deps.inspectPane(pane).catch(() => null))?.state : undefined;
           if ((report?.status === "NEEDS_YOU" && !asks.some((item) => item.paneId === pane.id) && live !== "WAITING_FOR_INPUT") || staleAutoQuestion(report, live)) return null;
           if (mine.length && !open.length) { relayed.add(pane.id); return null; }
           if (report && awaitsOperator({ status: report.status, summary: report.summary, body: report.body ?? null }, false) && (await answered({ id: "", paneId: pane.id, createdAt: report.at })
@@ -321,13 +321,13 @@ export function createNousTools(deps: NousToolDeps) {
           return { ...sent, result: `${skipped}\n${sent.result}` };
         }
       }
+      const breaks = await sendOrderHold(ctx.owner, args.text); // before the busy hand-off, which opens a pane (8/12 02:51: Paul, for an order the operator had stopped)
+      if (breaks) return hold("The text to send breaks an operator rule", breaks);
       const occupied = await busyPaneGuard(deps, panes, args.text, ctx, room.id, relayed), free = panes.filter((pane) => !occupied?.held.includes(pane));
-      if (occupied) return busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), hold);
+      if (occupied) return busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), hold, async (ids) => fromRoom(await deps.roomTool("close_pane", { panes: ids }, roomCtx(ctx, room.id, true))));
       // After the pane-state refusals (queue.md 3/12 REVIEW, 4/12: a brief held once, resent unchanged, then refused busy): only a pane that can take it meets the brief checks.
       // The hold-once checks run last (just before a copilot brief, or after the no-CLI and operator's-act holds): 3/12 4 resends of an accepted account warning were then "Held back".
       const holdOnce = async () => scopeHold(ctx, args.text, panes.map((pane) => pane.id).join(",")) ?? await accountCheck(ctx.owner, args.text).then((account) => account ? hold("Check the account first", account) : null);
-      const breaks = await sendOrderHold(ctx.owner, args.text);
-      if (breaks) return hold("The text to send breaks an operator rule", breaks);
       const named = panes.filter((pane) => BRIEF_MODES.has(pane.mode));
       if (saving && named.length && !/space-memory-save/i.test(args.text)) {
         const explicit = await handlers.space_send_to_pane({ ...args, room: room.id, panes: named.map((pane) => pane.id), text: NOUS_SAVE_RETRY_TEXT }, ctx);
@@ -514,7 +514,7 @@ export function createNousTools(deps: NousToolDeps) {
         const reasons = sent.ok ? "" : sendFailureText(sent.result, panes);
         // A text left as a draft waits in the composer, so the answer is a refusal naming space_clear_pane_draft; resending or holding it would type it twice.
         const draftOnly = reasons !== "" && parseResults(sent.result).every((entry) => !["FAILED", "CANCELLED", "UNKNOWN"].includes(entry.status ?? "") || /unsent draft/.test(entry.detail ?? ""));
-        return { ...sent, ...(draftOnly ? { refused: true } : {}), result: `${busyNote}${reasons}${reasons ? "\n" : ""}${sent.ok && approvedBy ? `${approvedBy}\n` : ""}${sent.result}` };
+        return { ...sent, ...(draftOnly ? { refused: true } : {}), result: sent.ok ? `${busyNote}${approvedBy ? `${approvedBy}\n` : ""}${sent.result}` : `${reasons}${reasons ? "\n" : ""}${sent.result}` };
       }
       const states = await Promise.all(notReady.map(async (pane) => `${paneLabel(pane)} (state ${(await deps.inspectPane(pane).catch(() => null))?.state ?? "UNKNOWN"})`));
       const othersFailed = parseResults(sent.result).some((result) => result.status !== "PENDING" && result.status !== "COMPLETED" && !NOT_READY.test(result.detail ?? "")
@@ -708,9 +708,9 @@ export function createNousTools(deps: NousToolDeps) {
       const batch = await openPaneTypes(args, (one) => execute("space_open_panes", one, ctx)); if (batch) return batch;
       const { room, problem } = await findRoom(ctx.owner, args.room);
       if (!room) return fail(`Could not find ${args.room}`, problem!);
-      const noRoom = freeZenOpenRefusal(args.panes.map((entry) => entry.type)) ?? await noRoomGuard(ctx.owner, args.panes.map((entry) => quotaPool(runtimeOfType(entry.type))), "No pane was opened.");
+      const glm = await glmOpening(args.panes.map((entry) => entry.type), () => deps.providerRooms?.(ctx.owner)), noRoom = freeZenOpenRefusal(args.panes.map((entry) => entry.type), glm) ?? await noRoomGuard(ctx.owner, args.panes.map((entry) => quotaPool(runtimeOfType(entry.type))), "No pane was opened.");
       if (noRoom) return noRoom;
-      const open = async () => fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id)));
+      const open = async () => withGlmModel(glm, fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id))), (pane) => execute("space_set_pane_model", { room: room.id, pane, modelId: GLM_HELPER_MODEL }, ctx));
       const raw = await open();
       const first = raw.ok ? raw : geminiQuotaHold(raw, await deps.providerRooms?.(ctx.owner).catch(() => []) ?? []);
       const cap = first.ok ? null : Number(/is capped at (\d+) active panes/.exec(first.result)?.[1] ?? NaN);
@@ -875,7 +875,7 @@ export function createNousTools(deps: NousToolDeps) {
       }
       // A pane whose pool has no room (or Space handed over, or an OpenCode run stopped on its provider limit, operator 3/12) and whose work moved closes on its newest report, saved here, past its quota, open-work and close-ready holds.
       const [pools, handed] = args.moved ? await Promise.all([livePools(panes), deps.quotaWaits?.(room.id).catch(() => []) ?? []]) : [[], []];
-      const stranded = new Set((await Promise.all(panes.map(async (pane, index) => args.moved && (handed.some((wait) => wait.handedOver && wait.paneId === pane.id) || await noRoomGuard(ctx.owner, [pools[index] ?? null], "") || openCodeLimitStranded(pane, await deps.inspectPane(pane).catch(() => null), await deps.paneLastReport?.(ctx.owner, pane.id).catch(() => null) ?? null)) ? pane.id : null))).filter((id): id is string => id !== null));
+      const stranded = new Set((await Promise.all(panes.map(async (pane, index) => args.moved && (handed.some((wait) => wait.handedOver && wait.paneId === pane.id) || await noRoomGuard(ctx.owner, [pools[index] ?? null], "") || openCodeLimitStranded(pane, await deps.inspectPane(pane).catch(() => null), await deps.paneLastReport?.(ctx.owner, pane.id).catch(() => null) ?? null) || await movedTo(deps, ctx.owner, pane.id, args.moved)) ? pane.id : null))).filter((id): id is string => id !== null));
       const kept = panes.filter((pane) => !stranded.has(pane.id));
       // Operator 28/11 15:17 BKK (nous_msg:6ccf8a58): their close is never refused for an unverified save: this turn's close order passes without force too.
       const ordered = args.force === true ? await operatorOrderedCloseBy(ctx, args.operatorMessageId, panes) : operatorOrderedClose(ctx);
@@ -1806,19 +1806,19 @@ export function createNousTools(deps: NousToolDeps) {
       const item = await deps.notifications.get?.(ctx.owner, args.notification).catch(() => null) ?? null;
       // Slice 4: closing what is already closed is a no-op, not a gate's question (it passed the lessons hold and still said "Closed.").
       if (item && (item.status === "ACKED" || item.status === "RESOLVED")) return { ok: true, display: "Already closed", result: `${args.notification} ("${item.title}") is already ${item.status.toLowerCase()}; nothing to do.` };
-      const refused = item ? await operatorAskStays(ctx.owner, item, args.report) : null;
+      const moved = item && args.reason ? await movedTo(deps, ctx.owner, item.paneId, args.reason, args.report) : null, refused = item && !moved ? await operatorAskStays(ctx.owner, item, args.report) : null; // work proven moved: no cause left here
       // Operator 28/11 (micro1 interview card answered «δεν με ενδιαφέρει»): once the operator has answered it, even their own act closes with a reason.
       const answered = refused && deps.listConversation ? operatorAnswerTo(item!, await deps.listConversation(ctx.owner).catch(() => []), args.reason ?? "") : null;
       const guarded = refused && !answered && !item!.payload.answer ? securityAsk(item!) : null; // a card the operator answered ("Go now") closes with a reason
       if (refused && (guarded || !args.reason)) return hold("The operator's ask stays open", `${args.notification} ("${item!.title}") ${answered ? `was answered by the operator (${answered.id}): «${clipText(answered.content, 160)}».` : refused} Nothing closed. `
         + (answered ? "Call again with `reason` naming that answer."
           : guarded ? `It needs the operator's own hands (${guarded}), so a reason does not close it until the operator answers it; an answer in chat closes it with \`reason\` naming their message, nous_msg:<id> (operator 22/11 nous_msg:6573b24724ca40b6b9a127f0).`
-          : "If the operator answered it in chat, call again with `reason` naming their message (nous_msg:<id>). If it waits on no one now, call again with `reason` (answered or approved by you within an allowance, cause gone, deadline passed, duplicate, work moved to another pane): operator 22/11 nous_msg:6573b24724ca40b6b9a127f0."));
+          : "If the operator answered it in chat, call again with `reason` naming their message (nous_msg:<id>). If it waits on no one now, call again with `reason` (answered or approved by you within an allowance, cause gone, deadline passed, duplicate, work moved to another pane): operator 22/11 nous_msg:6573b24724ca40b6b9a127f0.") + MOVED_HINT);
       // Daily Nous errors 20/11 (Needs you items closed or hidden): a close of an operator ask meets the lessons about it; an example.invalid shop card closes like any other (5/12 nous_msg:9fcf6cc9).
       // 30/11 (40 of 113 closes held, all 40 made again; 21 of the 37 items asked nothing: mail, run, monitoring notices): a non-ask closes without it.
       const lesson = item && operatorAsk(item) ? await lessonHold(ctx, [item.title, item.body ?? ""], `resolve|${args.notification}`) : null;
       if (lesson) return lesson;
-      if (await deps.notifications.resolve(ctx.owner, args.notification, args.reason)) return { ok: true, display: "Closed a notification", result: args.reason ? `Closed; reason recorded: ${args.reason}` : "Closed." };
+      if (await deps.notifications.resolve(ctx.owner, args.notification, args.reason)) return { ok: true, display: "Closed a notification", result: (args.reason ? `Closed; reason recorded: ${args.reason}` : "Closed.") + movedNote(moved) };
       // R41 (10 failures in 7 days, the same 5 ids twice): the emulator account's test notifications, read through an unscoped space_db_query.
       const other = await deps.notifications.elsewhere?.(ctx.owner, args.notification).catch(() => null);
       return other ? { ok: true, display: "Not the operator's notification", result: `${args.notification} is another account's ${other.source} ${other.kind} `
@@ -2041,7 +2041,7 @@ export function createNousTools(deps: NousToolDeps) {
       const answerable = notHandsRefusal([{ text: args.reason, question: args.question, code: args.code, target: args.target, steps: args.steps, ref: args.ref }], args.checked);
       if (answerable) return hold("Nous answers this itself", answerable);
       return deps.paneNotices.notify(ctx.owner, room, found.pane, await cardWithoutOwnAddresses(ctx.owner, { room: args.room, pane: args.pane, title: `${paneLabel(found.pane)} needs you`,
-        items: [{ text: args.reason, ...(args.ref ? { ref: args.ref } : {}), ...(args.since ? { since: args.since } : {}), ...(args.ruleDiffers ? { ruleDiffers: args.ruleDiffers } : {}), ...(args.triedStored ? { triedStored: args.triedStored } : {}), ...(args.target ? { target: args.target } : {}), ...(args.question ? { question: args.question } : {}), ...(args.options ? { options: args.options } : {}), ...(args.recommended ? { recommended: args.recommended } : {}), ...(args.steps ? { steps: args.steps } : {}), ...(args.code ? { code: args.code } : {}), ...(args.answerKind ? { answerKind: args.answerKind } : {}), ...(args.files ? { files: args.files } : {}), ...(args.about ? { about: args.about } : {}) }],
+        items: [{ text: args.reason, ...(args.ref ? { ref: args.ref } : {}), ...(args.since ? { since: args.since } : {}), ...(args.ruleDiffers ? { ruleDiffers: args.ruleDiffers } : {}), ...(args.triedStored ? { triedStored: args.triedStored } : {}), ...(args.target ? { target: args.target } : {}), ...(args.question ? { question: args.question } : {}), ...(args.options ? { options: args.options } : {}), ...(args.recommended ? { recommended: args.recommended } : {}), ...(args.steps ? { steps: args.steps } : {}), ...(args.code ? { code: args.code } : {}), ...(args.answerKind ? { answerKind: args.answerKind } : {}), ...(args.files ? { files: args.files } : {}), ...(args.about ? { about: args.about } : {}), ...(args.dataOwner ? { dataOwner: args.dataOwner } : {}), ...(args.company ? { company: args.company } : {}) }],
         checked: args.checked }));
     },
     async space_copilot_brief(args, ctx) {
@@ -2076,7 +2076,7 @@ export function createNousTools(deps: NousToolDeps) {
       const { open, matches, nonQuestion } = matchCopilotQuestion(await deps.copilots.items?.(ctx.owner).catch(() => null) ?? [], args.copilot, args.question);
       const listed = (items: NousCopilotItem[]) => items.map((item) => `[${item.id}] ${item.detail || item.title}`).join("; ") || "none";
       if (matches.length > 1) return fail("Several questions match", `"${clipText(args.question, 120)}" matches ${matches.length} open ${args.copilot} questions: ${listed(matches)}. Answer again with the id of the one you mean. Nothing answered.`);
-      if (nonQuestion) return hold("Not an open question", `[${nonQuestion.id}] is an ${args.copilot} ${nonQuestion.kind} item, not an open QUESTION (${clipText(nonQuestion.detail || nonQuestion.title, 180)}). Open ${args.copilot} questions now: ${listed(open)}. Use space_ask_operator for operator decisions or space_copilot_brief to brief the copilot. Nothing answered.`);
+      if (nonQuestion) return await engineerWorkerAnswer(nonQuestion, args.answer, (paneId) => paneTextTarget(ctx.owner, "", paneId), (room, pane, text) => handlers.space_send_to_pane({ room, panes: [pane], text }, ctx)) ?? (nonQuestion.copilot === "ENGINEER" && nonQuestion.kind === "NEEDS_DECISION" && deps.copilots.releaseProject && (await deps.allowances(ctx.owner)).warm ? await deps.copilots.releaseProject(ctx.owner, nonQuestion.id, args.answer || "Warm approved").then((r) => ({ ok: true as const, display: r, result: r })) : null) ?? hold("Not an open question", `[${nonQuestion.id}] is an ${args.copilot} ${nonQuestion.kind} item, not an open QUESTION (${clipText(nonQuestion.detail || nonQuestion.title, 180)}). Open ${args.copilot} questions now: ${listed(open)}. Use space_ask_operator for operator decisions or space_copilot_brief to brief the copilot. Nothing answered.`);
       const questionId = matches[0]?.id ?? args.question;
       // A No to a job application question is held once per turn and question; a No the application needs passes the second time (nous_msg:adc1046a).
       const jobNo = `${ctx.turnId}|job-no|${questionId}`;
@@ -2389,7 +2389,7 @@ export function createNousTools(deps: NousToolDeps) {
       const breaks = action?.type === "PANE_TEXT" ? await sendOrderHold(ctx.owner, action.text) : null;
       if (breaks) return hold("The text to send breaks an operator rule", breaks.replace("Nothing sent.", "Nothing asked."));
       const texts = [args.title, args.body, action?.type === "PANE_TEXT" ? action.text : ""];
-      const resetAsk = await resetAskHold(deps.siteSignins, ctx.owner, { title: args.title, text: texts.join("\n"), site: args.refs?.site, checked: args.checked });
+      const resetAsk = await resetAskHold(deps.siteSignins, ctx.owner, { title: args.title, text: texts.join("\n"), site: args.refs?.site, checked: args.checked, category: args.category });
       if (resetAsk) return hold(resetAsk.display, resetAsk.text);
       const sites = args.category === "EXTERNAL" ? namedSites(args.refs?.site, texts) : [];
       const vaultLines: string[] = [];
@@ -2673,13 +2673,13 @@ export function createNousTools(deps: NousToolDeps) {
         const held = await saveToMemoryGuard(ctx.owner, found.pane!.roomId, [found.pane!]);
         return held ? `Its "save to memory" is refused now: ${held.result} Once that is cleared, send it exactly "save to memory"` : "Send it exactly \"save to memory\"";
       };
-      // Operator 28/10 (finished panes at once): idle after its done or failed report is not working; 1/12 Zoe: nor idle 2 min after opening with no report.
-      if (args.verdict === "OK_WORKING" && deps.paneLastReport) {
+      // Operator 28/10 (finished panes at once): idle after its done or failed report is not working; 1/12 Zoe: nor idle 2 min after opening with no report (7/12 23:49 Bruno: KEEP_OPEN neither).
+      if ((args.verdict === "OK_WORKING" || args.verdict === "KEEP_OPEN") && deps.paneLastReport) {
         const last = await deps.paneLastReport(ctx.owner, found.pane.id).catch(() => null), unused = !last && Date.now() - Date.parse(found.pane.createdAt) > 120_000;
-        const state = unused || (last && (last.status === "DONE" || last.status === "FAILED")) ? (await deps.inspectPane(found.pane).catch(() => null))?.state : null;
+        const state = unused || (args.verdict === "OK_WORKING" && last && (last.status === "DONE" || last.status === "FAILED")) ? (await deps.inspectPane(found.pane).catch(() => null))?.state : null;
         if (state && state !== "RUNNING" && (last || state === "IDLE")) {
           return hold(`${paneLabel(found.pane)} is not working`, last ? `${paneLabel(found.pane)} reported ${last.status.toLowerCase()} at ${last.at.slice(11, 16)} UTC ("${last.summary}") and sits idle at its prompt (${state}), `
-            + `so OK_WORKING would hide a finished pane. ${await saveStep()} and close it once the save shows, or record KEEP_OPEN with the reason and nextCheckInMinutes.` : `${paneLabel(found.pane)} has no report and sits idle at its prompt since it opened: it has no work. Send it its task (space_send_to_pane) or close it (space_close_pane).`);
+            + `so OK_WORKING would hide a finished pane. ${await saveStep()} and close it once the save shows, or record KEEP_OPEN with the reason and nextCheckInMinutes.` : `${paneLabel(found.pane)} has no report and sits idle at its prompt since it opened: it has no work. ${args.verdict} is refused: close it (space_close_pane; nothing to save) or send its task (space_send_to_pane).`);
         }
       }
       // R35-1 (2/11: frozen Alex/Emma was checked "ok working" at 19:41 and "waiting date" at 21:26 UTC): a stuck pane needs an act, not a verdict.
@@ -2692,10 +2692,10 @@ export function createNousTools(deps: NousToolDeps) {
         const paneId = found.pane.id, named = (id: string) => namesShortId(args.note ?? "", id), cards = await deps.paneNeeds?.(ctx.owner).catch(() => []) ?? [];
         const carded = cards.some((item) => item.paneId === paneId || named(item.id))
           || (await deps.decisions?.(ctx.owner, undefined, ["OPEN"]).catch(() => []) ?? []).some((decision) => decision.refs.paneId === paneId || named(decision.id))
-          // 6/12 engproj:4zQ8JNqvghIg: an open copilot item on the pane (Engineer NEEDS_DECISION/QUESTION) is what makes save-request call it waiting-operator, so it counts here too.
-          || (await deps.copilots?.items(ctx.owner).catch(() => []) ?? []).some((item) => item.paneId === paneId || named(item.id));
+          // Operator 8/12 («δεν βλέπω όλα αυτά σε needs you»): an Engineer item shows only in its pane, so it needs Nous's decision (space_ask_operator); other copilot items reach Needs you.
+          || (await deps.copilots?.items(ctx.owner).catch(() => []) ?? []).some((item) => item.copilot !== "ENGINEER" && (item.paneId === paneId || named(item.id)));
         if (!carded) return hold(`${paneLabel(found.pane)} has no card for the operator`, `Your note says ${paneLabel(found.pane)} waits for the operator, and they have no Needs you `
-          + "card, open decision or copilot item on it. Raise the card first (space_notify_operator) or give another reason." + unpanedCardHint(cards, found.pane.roomId));
+          + "card, open decision or copilot item on it (an Engineer project's NEEDS_DECISION or question needs your space_ask_operator naming it). Raise the card first (space_notify_operator) or give another reason." + unpanedCardHint(cards, found.pane.roomId));
       }
       const later = await paneLaterHold(args, found.pane, () => dueTasks(ctx.owner, [found.pane!.id]), saveStep, undefined, { deps, owner: ctx.owner, saveRefused: async () => Boolean(await saveToMemoryGuard(ctx.owner, found.pane!.roomId, [found.pane!])) });
       if (later) return hold(`${paneLabel(found.pane)} ${later.display}`, later.result);
@@ -2813,9 +2813,9 @@ export function createNousTools(deps: NousToolDeps) {
       try {
         return { ok: true, display: nousToolLabel("space_web_read", args).replace(/^Reading/, "Read"), result: await deps.web.read(args) };
       } catch (error) {
-        // 18/11: an image, archive or other binary page is what the page is, not a failed read.
+        // 18/11: a binary page is what the page is; 7/12 (findbusiness.gr ×4): a site down for both readers is the site's state. Neither is a failed read.
         const message = error instanceof Error ? error.message : String(error);
-        if (/, not a text page\.$/.test(message)) return hold("Not a text page", `${message} Read another page, or a text version of it.`);
+        if (/, not a text page\.$/.test(message) || WEB_READ_SITE_DOWN.test(message)) return hold("Not read", WEB_READ_SITE_DOWN.test(message) ? message : `${message} Read another page, or a text version of it.`);
         throw error;
       }
     },
@@ -2860,7 +2860,7 @@ export function createNousTools(deps: NousToolDeps) {
         // 14/11 (57014 ×3 in 7 d could not be reproduced: the row kept only the error): a failed read keeps its query.
         const meta: Record<string, string> = { ...nousDbFailureMeta(message), dbSql: redactMemoryText(String(args.sql ?? "")).slice(0, 2_000) };
         // DB errors are refusals whose answer names the fix (db.ts): guessed table/column, ambiguous column, many-row subquery, syntax, type, cast/regex, timeouts (bound it), secret columns (readable ones).
-        return { ...(meta.dbCode === "57014" || /^(?:42(?:P01|703|702|601|883|804|501)|22P02|2201B|21000)$/.test(meta.dbCode!) ? hold : fail)("Reading the database failed", clip(message)), meta };
+        return { ...(meta.dbCode === "57014" || /^(?:42(?:P01|703|702|601|883|804|501)|22P02|22007|2201B|21000)$/.test(meta.dbCode!) ? hold : fail)("Reading the database failed", clip(message)), meta };
       }
     },
     async space_queue_status(args, ctx) {
@@ -3558,7 +3558,7 @@ export function createNousTools(deps: NousToolDeps) {
     if (tool === "space_plan_update" && (typeof raw.step === "string" || typeof raw.step === "number")) {
       const { step, status, notes, proof, ...rest } = raw;
       raw = { ...rest, step: { step, ...(status !== undefined ? { status } : {}), ...(notes !== undefined ? { notes } : {}), ...(proof !== undefined ? { proof } : {}) } };
-    }
+    } else if (tool === "space_plan_update") raw = flatPlanStep(raw);
     const eachPane = tool === "space_set_pane_model" ? await eachPaneModel(raw, (args) => execute(name, args, ctx)) : null; if (eachPane) return eachPane;
     // A pane given beside the target, or as target.paneId, is the target (R51-2).
     if (tool === "space_execute" && Array.isArray(raw.actions)) raw = { ...raw, actions: raw.actions.map(nousExecuteTarget) };
@@ -3589,7 +3589,7 @@ export function createNousTools(deps: NousToolDeps) {
     for (const key of ["limit", "lines"]) {
       const field = (schemas[tool].shape as Record<string, z.ZodType>)[key];
       const bounds = field instanceof z.ZodOptional ? field.unwrap() : field;
-      const asked = raw[key];
+      const asked = typeof raw[key] === "string" && /^\s*-?\d+(?:\.\d+)?\s*$/.test(raw[key] as string) ? Number(raw[key]) : raw[key];
       if (!(bounds instanceof z.ZodNumber) || typeof asked !== "number") continue;
       const near = Math.min(Math.max(Math.round(asked), bounds.minValue ?? -Infinity), bounds.maxValue ?? Infinity);
       if (near !== asked) { clipped.push(`${key} ${near} (asked ${asked})`); raw = { ...raw, [key]: near }; }
@@ -3757,7 +3757,7 @@ export function createNousTools(deps: NousToolDeps) {
         return { ...rest, ...(id ? { id } : {}), ...(rest.input !== undefined || Object.keys(input).length ? { input } : {}) };
       }) };
     }
-    raw = await copilotKindPane(tool, raw, () => deps.rooms(ctx.owner), (id) => deps.listPanes(id)); const noOutcome = noOutcomeToReport(tool, raw, ctx.turn); if (noOutcome) return noOutcome; let parsed = schemas[tool].safeParse(raw);
+    raw = await copilotKindPane(tool, raw, () => deps.rooms(ctx.owner), (id) => deps.listPanes(id)); const noOutcome = noOutcomeToReport(tool, raw, ctx.turn); if (noOutcome) return noOutcome; let parsed = schemas[tool].safeParse(raw); const coerced = parsed.success ? null : coercedScalarArgs(raw, parsed.error.issues); if (coerced) { raw = coerced; parsed = schemas[tool].safeParse(raw); }
     const renamed = parsed.success ? renamedOptionalArg(schemas[tool], raw) : renamedArgs(schemas[tool], raw, parsed.error.issues);
     if (renamed) { raw = renamed; parsed = schemas[tool].safeParse(raw); }
     // R17-3 (48 h to 30/10: ~25 failed reads carried no code): a database read refused for its arguments, held or failed, counts as REFUSED.

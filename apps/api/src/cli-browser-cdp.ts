@@ -133,6 +133,8 @@ export interface CliBrowserCdpProxy {
   documentDirty(paneId: string, targetId: string, loaderId: string | null): Promise<boolean>;
   /** The CDP method that first made it dirty, for the fill's answer; null when it is clean. */
   documentDirtiedBy(paneId: string, targetId: string, loaderId: string | null): Promise<string | null>;
+  /** The CDP method that latched the whole pane (every document counts scripted until its Chrome restarts), else null. */
+  paneLatchedBy(paneId: string): Promise<string | null>;
   /** Plan clipboard:OdYpBa584LNU step 1: the marking method of another tab that can script this one (window.opener / open), else null. */
   openerDirtiedBy(pane: Pane, targetId: string, closeTabs?: string[]): Promise<string | null>;
 }
@@ -376,7 +378,8 @@ const SAFE_CDP_METHODS = new Set([
 const CONTEXT_CDP_METHODS = new Set(["Runtime.evaluate", "Runtime.callFunctionOn", "Runtime.compileScript", "Runtime.runScript"]);
 const isUtilityWorld = (name: unknown) => typeof name === "string" && name.startsWith(playwrightUtilityWorld);
 
-type DocumentMarkSource = { method: string; sessionId: string; targetId: string; loaderId: string | null; scope: "DOCUMENT" | "TARGET" | "PANE" };
+type DocumentMarkSource = { method: string; sessionId: string; targetId: string; loaderId: string | null; scope: "DOCUMENT" | "TARGET" | "PANE";
+  sessionType?: string | null; parentType?: string | null; explicit?: boolean };
 export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<string, unknown>) => void, documents?: {
   paneId: string; marks: CliBrowserDocumentMarks; onDirty?(source: DocumentMarkSource): void;
 }) {
@@ -534,7 +537,9 @@ export function createCliBrowserCdpTargetFilter(sendToChrome: (message: Record<s
           const targetId = sessionTargets.get(owningPageSession(session)!)!;
           const previous = documents.marks.latchedBy(documents.paneId);
           documents.marks.latch(documents.paneId, message.method);
-          if (!previous) documents.onDirty?.({ method: message.method, sessionId: session, targetId, loaderId: null, scope: "PANE" });
+          // 8/12 Vendora: which child latched (worker type, explicit attach) was not in the log; the next latch says.
+          if (!previous) documents.onDirty?.({ method: message.method, sessionId: session, targetId, loaderId: null, scope: "PANE",
+            sessionType: sessionTypes.get(session) ?? null, parentType: parent ? pageSessions.has(parent) ? "page" : sessionTypes.get(parent) ?? null : null, explicit: explicitSessions.has(session) });
         }
         else if ((verdict === "dirty" || verdict === "isolated") && session) after = markDocument(session, message.method, verdict === "isolated");
       }
@@ -998,6 +1003,7 @@ export function createCliBrowserCdpProxy(options: CliBrowserCdpProxyOptions): Cl
     },
     documentDirty: async (paneId, targetId, loaderId) => { await expireLatch(paneId); return marks.isDirty(paneId, targetId, loaderId); },
     documentDirtiedBy: async (paneId, targetId, loaderId) => { await expireLatch(paneId); return marks.dirtiedBy(paneId, targetId, loaderId); },
+    paneLatchedBy: async (paneId) => { await expireLatch(paneId); return marks.latchedBy(paneId); },
     // Probe 1/12: a script in tab A reads a same-origin popup B it opened, even after B reloads, so B's own marks are not enough.
     async openerDirtiedBy(pane, targetId, closeTabs) {
       await expireLatch(pane.id);

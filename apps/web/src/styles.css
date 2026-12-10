@@ -21739,6 +21739,8 @@ label input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) {
 
 .terminal-quick-effort-labels {
   display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
   justify-content: space-between;
   color: #c5c5c5;
   font-size: 11px;

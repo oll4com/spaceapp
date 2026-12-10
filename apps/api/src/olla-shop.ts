@@ -41,9 +41,13 @@ export const courtesyReply = (draft: Draft) => !COMMITS.test(mailQuoteSplit(draf
 
 /** A Skroutz order to accept (its new-order mail, or an ask to accept one). */
 export const skroutzOrder = (text: string) => /\bskroutz\b/iu.test(text) && /ν[εέ]α\s+παραγγελ|\bnew\s+order|αποδοχ|\baccept/iu.test(text);
-export const SKROUTZ_ORDER_NOTE = "A Skroutz order is no operator card (operator 5/12 nous_msg:9fcf6cc9): read its status in Skroutz Merchants (API, or the site with "
-  + "space_site_signin_get), accept it if still pending, run the payment check, and keep the result as your report or memory. Ask the operator only on a "
-  + "technical failure (sign-in or API error), one card per order.";
+// Operator 7/12 nous_msg:3ba3b416: the API runner accepts (5/12 67c072c3, 9fcf6cc9: every order, no stock check); Nous opened panes to re-accept.
+export const SKROUTZ_ORDER_NOTE = "A Skroutz order is no operator card and never yours to accept (operator 7/12 nous_msg:3ba3b416): the automatic API runner "
+  + "accepts it (robotstore cron every 10 min on olla-u421-nginx: /var/www/vhosts/example.invalid/skroutz-auto-accept/skroutz-auto-accept.php, log "
+  + "public_html/l@gs/skroutz_auto_accept.log). Check its state in that log or with the read-only GET bin/skroutz-get-orders.php from the "
+  + "olla-stock-master workspace; never accept by hand and never open a pane or agent to accept. Report it as accepted by the automatic system, never by an agent. "
+  + "Act only when the runner's summary shows failed>0 or get_errors>0, or the order is still open over 30 minutes after it entered the bridge: "
+  + "then one card per order, for the technical failure only.";
 
 const ORDER_ID = /\b\d{6}-\d{6,8}\b|#\s?\d{5,7}\b/g;
 /** The order numbers a card names (Skroutz 261205-1662852, example.invalid #160372): two shop cards naming one are one card. */

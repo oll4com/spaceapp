@@ -55,6 +55,11 @@ export interface JobApplyRouteDependencies {
   waited?(owner: string, pane: Pane, reason: CopilotKickWait): Promise<void>;
 }
 
+/** An open ask the pane's CLI waits on holds the run kick; one Nous answers (operator 8/12: the micro1 "take the video interview from a computer"
+ *  card held 0 applications for 2 days) is the operator's own task off the pane, so it does not. */
+export const askHoldsRunKick = (item: { status: string; payload?: Record<string, unknown> }): boolean =>
+  (item.status === "OPEN" || item.status === "READ") && (item.payload?.ask as { answer?: { kind?: unknown } } | undefined)?.answer?.kind !== "NOUS";
+
 /** A RUNNING run with no activity this long, whose CLI sits at an empty prompt with postings queued, lost its loop. */
 const RUN_IDLE_MS = 10 * 60_000;
 /** Between applications the agent ends its turn (one application per Claude session, plan clipboard:qH5emwVaV6yO step 6): kick the next soon. */
@@ -98,6 +103,8 @@ export function createJobApplyRunKick(service: Pick<JobApplyService, "runView" |
   return createCopilotRunKick<JobApplyRun>({ mode: "JOB_APPLY", store: deps.store, log: deps.log, inspect: deps.inspect, now, afterTick: noPane,
     paused: (pane) => resolveJobApplyPaneMetadata(pane.jobApplyMetadata).settings.paused,
     ...(deps.holds ? { holds: deps.holds } : {}),
+    // Report audit 9/12: only a closed pane's run is ended here; an open Job Copilot run keeps its own keeper above (capped sites wait for 00:00 UTC inside it).
+    finish: async (owner, pane, run, reason) => { if (reason === "PANE_CLOSED" && (await service.runView(owner, pane.id)).run?.id === run.id) await service.stopRun(owner, pane.id, true); },
     waited: async (owner, pane, reason) => {
       await service.noteTargetMiss(owner, reason);
       await deps.waited?.(owner, pane, reason);

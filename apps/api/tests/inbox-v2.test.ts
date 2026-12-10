@@ -65,7 +65,7 @@ function setup() {
     },
     decisions: { list: async (_owner, query) => [...decisions.values()].filter((item) => !query.statuses || query.statuses.includes(item.status)), get: async (_owner, id) => decisions.get(id) ?? null },
     requests: { page: async () => ({ requests: [...requests].reverse(), hasMore: false }) },
-    paneOpen: async (id) => open.has(id),
+    paneKept: async (id) => open.has(id),
     panePlans: async () => plans,
     now: () => Date.parse(at(30))
   });

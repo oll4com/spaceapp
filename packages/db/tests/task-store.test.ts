@@ -26,7 +26,7 @@ const taskRow = {
   lastOutcome: null
 };
 const { recurrence: _recurrence, timeZone: _timeZone, nextRunAt: _nextRunAt, lastRunAt: _lastRunAt, lastOutcome: _lastOutcome, ...taskFields } = taskRow;
-const taskItem = { ...taskFields, schedule: null };
+const taskItem = { ...taskFields, schedule: null, trigger: "SCHEDULE", approval: "NONE", webhookSigning: "BEARER", triggerPayload: null, workflow: null };
 
 class TaskPgPool implements PgPoolLike, PgClientLike {
   readonly calls: QueryCall[] = [];

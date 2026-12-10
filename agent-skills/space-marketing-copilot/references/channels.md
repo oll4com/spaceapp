@@ -36,6 +36,17 @@ evidence (`space_marketing_publish_done`). Limits and caps come from `space_mark
   comment on the item page. Never ask anyone to upvote.
 - URL: `https://news.ycombinator.com/item?id=<id>`.
 
+## Discord — kinds POST, REPLY (always reviewed: the server enforces Assist on this channel)
+- Only servers the operator already belongs to, and only channels whose rules allow it (#showcase, #self-promo,
+  #projects, or a help thread where SpaceApp answers the question asked). Read the server's #rules and remember them
+  as CHANNEL_RULE with `<server>/#<channel>` as key; no rule allowing it means no post.
+- Discord bans automated user accounts: never post, react, DM or join a server without the operator's approval of
+  that exact message, never paste the same text in two servers, never mass-mention (@everyone, @here, roles).
+- Under 2000 characters, plain and conversational, one link, "I built this" when it is your own project.
+- Target: `<server name> / #<channel>`. Publish: https://discord.com/channels/@me → the server → the channel (or the
+  message's "Reply"), type, Enter.
+- URL: the message's "Copy Message Link" (`https://discord.com/channels/<server id>/<channel id>/<message id>`).
+
 ## Product Hunt — kind LAUNCH (always reviewed by default)
 - Tagline (60 characters), description, the maker's first comment, gallery images (assets).
 - Publish: https://www.producthunt.com/posts/new; launches are scheduled with the operator (ask for the date).

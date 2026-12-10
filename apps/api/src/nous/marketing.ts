@@ -25,7 +25,7 @@ const KEYS = {
 } as const;
 /** Which platform a referrer host is (GA4 sessionSource, GitHub's referrers). */
 const REFERRERS: Array<[string, RegExp]> = [["X", /^(t\.co|x\.com|(mobile\.)?twitter\.com)$/], ["REDDIT", /(^|\.)reddit\.com$/], ["HACKER_NEWS", /^news\.ycombinator\.com$/],
-  ["DEVTO", /^dev\.to$/], ["LINKEDIN", /((^|\.)linkedin\.com|^lnkd\.in)$/], ["YOUTUBE", /((^|\.)youtube\.com|^youtu\.be)$/], ["PRODUCT_HUNT", /(^|\.)producthunt\.com$/], ["GITHUB", /^github\.com$/]];
+  ["DEVTO", /^dev\.to$/], ["LINKEDIN", /((^|\.)linkedin\.com|^lnkd\.in)$/], ["YOUTUBE", /((^|\.)youtube\.com|^youtu\.be)$/], ["PRODUCT_HUNT", /(^|\.)producthunt\.com$/], ["GITHUB", /^github\.com$/], ["DISCORD", /(^|\.)discord\.(com|gg)$/]];
 export const GA4_NEEDS = "a Google service account JSON key with Viewer on the GA4 properties of spaceapp.dev and oll4.com (SPACE_GA4_CREDENTIALS_FILE) and their property ids (SPACE_GA4_PROPERTIES=spaceapp.dev=<id>,oll4.com=<id>)";
 export const GSC_NEEDS = "the Search Console API turned on in the Google Cloud project of the GA4 service account, and that account added as a user (Restricted is enough) of each Search Console property (SPACE_GSC_SITES, unset: sc-domain:<each GA4 site>)";
 export const GITHUB_TRAFFIC_NEEDS = "a GitHub token with push access to the repository (fine-grained: Administration read) as SPACE_GITHUB_TRAFFIC_TOKEN";
@@ -56,7 +56,8 @@ export function marketingPostRows(posts: MarketingPost[]): NousMarketingPostRow[
     return { number: index + 1, id: post.id, channel: post.channel, kind: post.kind, status: post.status, title: post.title, target: post.target, url: post.publishedUrl,
       at: post.publishedAt ?? post.updatedAt, measuredAt: times.at(-1) ?? null, ...numbers,
       score: post.status === "FAILED" ? 0 : post.status === "PUBLISHED" && measured ? marketingPostScore(numbers) : null,
-      failure: typeof post.evidence.failure === "string" ? post.evidence.failure.slice(0, 500) : null, raw: post.metrics };
+      // Report audit 8/12: 16 PUBLISHED posts kept an earlier attempt's "nothing was posted" beside their live URL.
+      failure: post.status !== "PUBLISHED" && typeof post.evidence.failure === "string" ? post.evidence.failure.slice(0, 500) : null, raw: post.metrics };
   }).reverse();
 }
 

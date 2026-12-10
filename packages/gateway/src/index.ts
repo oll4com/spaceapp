@@ -8,6 +8,8 @@ export { createApiBudgetPacer } from "./providers/claude/api-budget.js";
 export { isClaudeCodeRequest } from "./providers/claude/api-key.js";
 export { lanAccessFromSettings } from "./lan-access.js";
 export { claudeCostUsd, costUsd, geminiCostUsd, inputPrices } from "./pricing/pricing.js";
+export { NOUS_MODEL_RANKING_PATH, rankedFreePools, staticFreePools, type RankedFreePool } from "./nous-model-ranking.js";
+export { NOUS_CLOUD_KEY_PREFIX } from "./providers/space/space-pool.js";
 export { codexUsageWindows } from "./providers/codex/weekly-remaining.js";
 export { quotaGroupForModel } from "./providers/antigravity/code-assist.js";
 export { gcpKmsKeyProvider } from "./nous/kms.js";

@@ -36,6 +36,18 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(programEvidence(programs, ["other.example"]).map((entry) => entry.address)).toEqual(["lab@example.invalid"]);
   });
 
+  // 8/12: Temu seller mail to will.zhu@temu.com was refused for partners@unboxexpert.com, the account of the Temu affiliate programs whose page is on temu.com.
+  it("lets our corporate mail to the very recipient outrank a program matched only by its page's domain, never one matched by contact", () => {
+    const program = (id: string, fields: Partial<NousProgram>) => ({ id, program: id, account: "partners@unboxexpert.com", appliedAt: "2026-11-15T12:55:00Z", createdAt: "2026-11-15T00:00:00Z", contacts: [], mails: [], url: null, ...fields }) as unknown as NousProgram;
+    const byPage = programEvidence([program("temu-affiliate", { url: "https://www.temu.com/affiliate.html" })], ["temu.com"]);
+    const sent: SenderEvidence = { address: "info@example.invalid", kind: "CORRESPONDENCE", source: "info@example.invalid mail", at: "2026-11-23T00:08:58Z", to: ["will.zhu@temu.com"] };
+    expect(byPage).toMatchObject([{ address: "partners@unboxexpert.com", byPage: true }]);
+    expect(resolveSender([...byPage, sent], ["Will <Will.Zhu@temu.com>"]).from).toBe("info@example.invalid");
+    expect(resolveSender([...byPage, sent], ["affiliate@temu.com"]).from).toBe("partners@unboxexpert.com");
+    const byContact = programEvidence([program("temu-contact", { contacts: ["will.zhu@temu.com"] })], ["temu.com"]);
+    expect(resolveSender([...byContact, sent], ["will.zhu@temu.com"]).from).toBe("partners@unboxexpert.com");
+  });
+
   it("counts our corporate sends and their registration mail to us, the thread's own mail as inbound, and never a past free-mail send", async () => {
     const message = (from: string, to: string, subject: string, internalDate: string) => ({ internalDate, payload: { headers: [{ name: "From", value: from }, { name: "To", value: to }, { name: "Subject", value: subject }] } });
     const threads: Record<string, unknown[]> = {
@@ -72,5 +84,26 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(resolveSender(catalogEvidence(catalog, counterparts(["ann@gmail.com"])))).toMatchObject({ from: "lab@example.invalid" });
     expect(catalogEvidence(catalog, counterparts(["bob@gmail.com"]))).toEqual([]);
     expect(catalogEvidence(null, ["joybuy.com"])).toEqual([]);
+  });
+
+  it("reads a catalog row whose to/address is a list or not a string (nous_decision:58acad75)", () => {
+    const catalog = { counterparts: [{ id: "nv", name: "NVIDIA", domains: ["nvidia.com"],
+      evidence: [{ kind: "CORRESP", address: "ops@sender.example", date: "2026-12-01", to: ["A@NVIDIA.com", 7, "b@nvidia.com"] },
+        { kind: "CORRESP", address: 42, date: "2026-12-02", to: { x: 1 } }],
+      inboundEvidence: { sample: [{ date: "2026-11-02", to: ["lab@example.invalid", "ops@example.invalid"] }] } }] };
+    const rows = catalogEvidence(catalog, counterparts(["jo@nvidia.com"]));
+    expect(rows.map((row) => [row.address, row.kind, row.to])).toEqual([["ops@sender.example", "CORRESPONDENCE", ["a@nvidia.com", "b@nvidia.com"]],
+      ["lab@example.invalid", "INBOUND", undefined], ["ops@example.invalid", "INBOUND", undefined]]);
+  });
+
+  it("skips non-string domains and counterpart addresses in a catalog entry", () => {
+    const catalog = { counterparts: [{ id: "nv", domains: [null, "nvidia.com"], counterpartAddresses: [3, "jo@nvidia.com"], evidence: [{ kind: "CORRESP", address: "ops@sender.example", to: ["jo@nvidia.com"] }] },
+      { id: "x", domains: "nvidia.com", counterpartAddresses: { a: 1 }, evidence: [{ kind: "CORRESP", address: "x@sender.example" }] }] };
+    expect(catalogEvidence(catalog, counterparts(["jo@nvidia.com"])).map((row) => row.address)).toEqual(["ops@sender.example", "x@sender.example"]);
+  });
+
+  it("reads a CORRESP `to` the history builder joined into one string", () => {
+    const catalog = { counterparts: [{ id: "nv", domains: ["nvidia.com"], evidence: [{ kind: "CORRESP", address: "ops@sender.example", to: "A@NVIDIA.com, b@nvidia.com" }] }] };
+    expect(catalogEvidence(catalog, ["nvidia.com"])[0]?.to).toEqual(["a@nvidia.com", "b@nvidia.com"]);
   });
 });

@@ -68,6 +68,7 @@ export type ArenaProviderId =
   | "space-gateway-zai"
   | "space-gateway-inception"
   | "space-gateway-freeai"
+  | "space-gateway-azure"
   | (string & {});
 
 /** Requests in flight per provider (the Codex pool queues badly above 4, free tiers rate-limit sooner). */
@@ -92,6 +93,7 @@ export const PROVIDER_CONCURRENCY: Record<string, number> = {
   "space-gateway-zai": 2,
   "space-gateway-inception": 2,
   "space-gateway-freeai": 2,
+  "space-gateway-azure": 2,
 };
 
 export function providerForModel(modelId: string): ArenaProviderId {
@@ -131,6 +133,7 @@ export const PROVIDER_PATHS: Record<string, string> = {
   "space-gateway-zai": "Space Gateway ZAI pool (/pools/zai/v1)",
   "space-gateway-inception": "Space Gateway Inception pool (/pools/inception/v1)",
   "space-gateway-freeai": "Space Gateway Free.ai pool (/pools/freeai/v1)",
+  "space-gateway-azure": "Space Gateway Azure OpenAI pool (/pools/azure/v1)",
 };
 
 export type ProviderFailureKind = "error" | "quota" | "timeout";

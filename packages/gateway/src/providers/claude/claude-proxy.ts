@@ -53,6 +53,8 @@ export interface ClaudeProxyOptions {
   apiBudget?: Pick<ReturnType<typeof createApiBudgetPacer>, "read" | "record">;
   /** /pools/space's "Claude API key" route (opencode-claude:) reaches the API-key account only with this in-process token, from loopback. */
   internalToken?: string | null;
+  /** Operator YES 8/12 (nous_msg:523e0988): a Claude Code request the subscriptions cannot take goes to Bedrock; false when Bedrock cannot take it either. */
+  overflow?: (request: FastifyRequest, reply: FastifyReply) => Promise<boolean>;
 }
 
 type FailureKind = "rate_limit" | "transient" | "permanent" | "surface";
@@ -235,8 +237,11 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
       throw error;
     }
     const bucket = `${key.id}\n${requestOrigin(request).project ?? ""}`;
+    // Only Claude Code overflows here: Nous and other clients follow the provider order, where Bedrock comes after Codex too.
+    const overflow = async () => Boolean(options.overflow && isClaudeCodeRequest(request.headers) && await options.overflow(request, reply));
     const heldUntil = cooldown.heldUntil(bucket);
     if (heldUntil !== null) {
+      if (await overflow()) return reply;
       const waitSeconds = Math.max(1, Math.ceil((heldUntil - now()) / 1000));
       reply.header("x-should-retry", "false").header("retry-after", String(waitSeconds));
       return reply.code(429).send(anthropicError(gatewayError(USAGE_LIMIT_REACHED,
@@ -317,6 +322,8 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
         if (attempt === 0 && result) {
           const budget = result.errorCode === MONTHLY_BUDGET_REACHED || result.errorCode === DAILY_ALLOWANCE_REACHED || result.errorCode === PACE_CAP;
           const limited = budget || result.errorCode === USAGE_LIMIT_REACHED;
+          // The pace cap and API budgets hold on purpose; only a spent subscription pool overflows.
+          if (result.errorCode === USAGE_LIMIT_REACHED && !keyOnly && await overflow()) return reply;
           const status = limited ? 429 : 503;
           const message = budget || result.reserved ? result.errorMessage! : limited ? claudePoolLimitMessage(pooled, result.resetsAt, now() / 1000)
             : result.errorMessage ?? gatewayErrors.noAccounts().error.message;
@@ -475,6 +482,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
       return reply.code(failure.status).header("content-type", "application/json").header("x-request-id", requestId).send(failure.body);
     }
     const status = failure.kind === "rate_limit" ? 429 : failure.status >= 400 ? failure.status : 502;
+    if (status === 429 && !keyOnly && await overflow()) return reply;
     if (status === 429) {
       // 5-6/12: this path dropped the retry headers, and 1,038 haiku 429s in 100 min followed.
       const resetMs = failure.error.resetsAt ? failure.error.resetsAt * 1000

@@ -65,6 +65,17 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
     const area = engineerProtectedArea(found.areas);
     return area ? move(owner, found.id, "NEEDS_DECISION", { blockedReason: protectedReason(area) }, paneId, protectedReason(area)) : found;
   }
+  /** NEEDS_DECISION and BLOCKED hold no areas, so another project may have leased them meanwhile. */
+  async function heldArea(owner: string, found: EngineerProject) {
+    // shortcut: checked outside the pool's owner lock, so a lease in the same instant could overlap; move it into the repository if that ever happens.
+    const active = await repository.listProjects(owner, { statuses: [...ENGINEER_ACTIVE_STATUSES] });
+    return engineerAreaConflict(found.areas, active.map((other) => ({ projectId: other.id, areas: other.areas })));
+  }
+  /** The project's newest question has an answer, so its worker may leave NEEDS_DECISION. */
+  async function answered(owner: string, id: string) {
+    const [question] = await repository.listEvents(owner, { projectId: id, types: ["QUESTION"], limit: 1 });
+    return !!question && (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => item.payload.questionId === question.id);
+  }
   function assertLead(pane: Pane) {
     if (pane.mode !== ENGINEER_COPILOT_PANE_MODE) throw new SpaceConflictError("This belongs to the Engineer Copilot's lead pane.");
   }
@@ -103,12 +114,12 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       await event(owner, id, pane.id, "TRIAGED", `Ready: ${triaged.title}`, { areas: triaged.areas, priority: triaged.priority });
       return holdIfProtected(owner, triaged, pane.id);
     },
-    /** Cancel, retry or requeue (the lead or the operator). Only a person releases a project held for protected code. */
-    async setStatus(owner: string, id: string, to: "READY" | "QUEUED" | "CANCELLED", by: { role: "LEAD" | "OPERATOR"; paneId: string | null }, reason: string) {
+    /** Cancel, retry or requeue (the lead or the operator). Only a person releases a project held for protected code; Nous counts when the warm allowance is on. */
+    async setStatus(owner: string, id: string, to: "READY" | "QUEUED" | "CANCELLED", by: { role: "LEAD" | "OPERATOR"; paneId: string | null; warmAllowance?: boolean }, reason: string) {
       const current = await project(owner, id);
       const area = engineerProtectedArea(current.areas);
-      if (to === "READY" && current.status === "NEEDS_DECISION" && area && by.role !== "OPERATOR") throw new SpaceConflictError(protectedReason(area));
-      return move(owner, id, to, {}, by.paneId, `${by.role === "OPERATOR" ? "Operator" : "Lead"}: ${reason}`);
+      if (to === "READY" && current.status === "NEEDS_DECISION" && area && by.role !== "OPERATOR" && !by.warmAllowance) throw new SpaceConflictError(protectedReason(area));
+      return move(owner, id, to, {}, by.paneId, `${by.role === "OPERATOR" ? "Operator" : by.warmAllowance ? "Nous (warm approved)" : "Lead"}: ${reason}`);
     },
 
     /** The pool's lease: never on a model the pin refuses, never past the parallel limit, never on an area another active project holds. */
@@ -155,12 +166,14 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       const current = await project(owner, id);
       if (current.paneId !== pane.id) throw new SpaceConflictError(`This pane no longer holds Engineer project ${id}.`);
       const to = input.status ?? (input.ticket ? "WAITING_QUEUE" : current.status);
-      if (current.status === "BLOCKED" && to === "RUNNING") {
-        // shortcut: checked outside the pool's owner lock, so a lease in the same instant could overlap; move it into the repository if that ever happens.
-        const active = await repository.listProjects(owner, { statuses: [...ENGINEER_ACTIVE_STATUSES] });
-        const held = engineerAreaConflict(current.areas, active.map((other) => ({ projectId: other.id, areas: other.areas })));
-        if (held) throw new SpaceConflictError(`Area ${held.area} is still held by ${held.projectId}: stay BLOCKED and report RUNNING again once it is free.`);
+      const leavingDecision = current.status === "NEEDS_DECISION" && to !== "NEEDS_DECISION";
+      if (leavingDecision && !(await answered(owner, id))) throw new SpaceConflictError(`Engineer project ${id} waits for an answer to its question: stay NEEDS_DECISION until it is answered.`);
+      if ((current.status === "BLOCKED" && to === "RUNNING") || leavingDecision) {
+        const held = await heldArea(owner, current);
+        if (held) throw new SpaceConflictError(`Area ${held.area} is still held by ${held.projectId}: stay ${current.status} and report RUNNING again once it is free.`);
       }
+      // An answered question resumes the project; a worker that finished meanwhile reports DONE (or any other end) straight from NEEDS_DECISION.
+      if (leavingDecision && to !== "RUNNING") await move(owner, id, "RUNNING", {}, pane.id, "Question answered; resumed.");
       const reported = await move(owner, id, to, { ticket: input.ticket, worktree: input.worktree, branch: input.branch,
         blockedReason: to === "BLOCKED" || to === "NEEDS_DECISION" ? input.message : undefined }, pane.id, input.message);
       if (input.ticket) await event(owner, id, pane.id, "TICKET", input.ticket, { ticket: input.ticket });
@@ -174,7 +187,13 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
     async answer(owner: string, questionId: string, answer: string, by: { role: "LEAD" | "OPERATOR" | "NOUS"; paneId: string | null }) {
       const question = (await repository.listEvents(owner, { types: ["QUESTION"] })).find((item) => item.id === questionId);
       if (!question) throw new SpaceNotFoundError(`Question ${questionId} was not found.`);
-      return { answer: await event(owner, question.projectId, by.paneId, "ANSWER", answer, { questionId, by: by.role }) };
+      const reply = await event(owner, question.projectId, by.paneId, "ANSWER", answer, { questionId, by: by.role });
+      // A worker's project waiting on this answer goes back to RUNNING by itself; a protected-code hold has no pane and waits for setStatus.
+      const found = question.projectId ? await repository.getProject(owner, question.projectId) : null;
+      if (found?.status === "NEEDS_DECISION" && found.paneId && !(await heldArea(owner, found)) && await answered(owner, found.id)) {
+        await move(owner, found.id, "RUNNING", {}, by.paneId, `Question answered; back to RUNNING on ${found.paneId}.`);
+      }
+      return { answer: reply };
     },
     async widenAreas(owner: string, pane: Pane, areas: string[]) {
       const id = workerProject(pane);

@@ -69,15 +69,18 @@ describe("workspace files named in Space's texts go to Agent Files (nous_msg:8e7
 
   it("an appointment's notes keep the id of the file they name, on add and on update; no notes stay no notes", async () => {
     const annotate = vi.fn(async (_owner: string, text: string, hint: string) => `${text} (artifact:prep${hint})`);
-    const service = createAppointmentsService({ store: { getUserSettings: async () => null } as never, annotate });
-    // The sections every upcoming appointment needs (nous_msg:a6016259), the file in its last one.
-    const sections = "ΤΙ ΕΙΝΑΙ: γνωριμία\nΕΙΣΟΔΟΣ: Teams, χωρίς λογαριασμό\nΓΙΑΤΙ ΑΞΙΖΕΙ: στάδιο 1\nΠΗΓΗ: mail\nΤΙ ΧΡΕΙΑΖΕΣΑΙ: ";
+    const prep = { has: vi.fn(async () => true), create: vi.fn() };
+    const service = createAppointmentsService({ store: { getUserSettings: async () => null } as never, annotate, prep });
+    // The sections every upcoming appointment needs (nous_msg:a6016259) and its prep file (nous_msg:3388792f), the file in its last one.
+    const sections = "ΤΙ ΕΙΝΑΙ: γνωριμία\nΕΙΣΟΔΟΣ: Teams, χωρίς λογαριασμό\nΓΙΑΤΙ ΑΞΙΖΕΙ: στάδιο 1\nΠΗΓΗ: mail\nΑΡΧΕΙΟ ΠΡΟΕΤΟΙΜΑΣΙΑΣ: artifact:given01\nΤΙ ΧΡΕΙΑΖΕΣΑΙ: ";
     const item = await service.add("user:operator", { title: "WIM", startsAt: "2026-11-05T05:00:00.000Z", kind: "INTERVIEW", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", location: "https://teams.microsoft.com/l/w",
       notes: `${sections}nous/job/interview-prep/w.md` });
     expect(item.notes).toBe(`${sections}nous/job/interview-prep/w.md (artifact:prepINTERVIEW)`);
     expect((await service.update("user:operator", item.id, { notes: `${sections}nous/a.md` })).notes).toBe(`${sections}nous/a.md (artifact:prep)`);
     expect((await service.update("user:operator", item.id, { title: "WIM 2" })).notes).toBe(`${sections}nous/a.md (artifact:prep)`);
     expect(annotate).toHaveBeenCalledTimes(2);
+    expect(prep.has).toHaveBeenCalledWith("artifact:given01");
+    expect(prep.create).not.toHaveBeenCalled();
   });
 
   it("a card's body and a Done record's summary keep the id of the file they name", async () => {

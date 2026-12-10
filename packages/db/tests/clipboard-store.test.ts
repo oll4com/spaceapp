@@ -344,4 +344,25 @@ describe("PostgresSpaceStore plan map (operator request 2026-10-25)", () => {
     expect(update?.values[2]).toBe("COMPLETED");
     expect(update?.values[3]).toBe(0);
   });
+
+  it("an explicit percentage on a plan with steps follows the steps (report audit 8/12: 95 on a COMPLETED plan, 50 vs 63)", async () => {
+    const step = (order: number, status: string, progress: number) => ({ id: `step-${order}`, order, title: `Step ${order}`, status, progress });
+    const written = async (stepsJson: unknown[], progressPercentage: number) => {
+      const pool = new (class extends ClipboardPgPool {
+        override async query<T = unknown>(sql: string, values: unknown[] = []) {
+          if (sql.includes("SELECT") && sql.includes("FROM clipboard_items")) {
+            this.calls.push({ sql, values });
+            return { rows: [{ ...clipboardRow, source: "PLAN", title: "Plan", stepsJson } as T], rowCount: 1 };
+          }
+          return super.query<T>(sql, values);
+        }
+      })();
+      await new PostgresSpaceStore(pool).updateClipboardItemProgress("user:one", clipboardRow.id, { progressPercentage });
+      return pool.calls.find((call) => call.sql.includes("UPDATE clipboard_items"))!.values;
+    };
+    const done = await written(Array.from({ length: 8 }, (_, i) => step(i + 1, "COMPLETED", 100)), 95);
+    expect(done.slice(2, 4)).toEqual(["COMPLETED", 100]);
+    const open = await written([step(1, "COMPLETED", 100), step(2, "COMPLETED", 100), step(3, "COMPLETED", 100), step(4, "IN_PROGRESS", 80), step(5, "PENDING", 0), step(6, "PENDING", 0)], 50);
+    expect(open.slice(2, 4)).toEqual(["IN_PROGRESS", 63]);
+  });
 });

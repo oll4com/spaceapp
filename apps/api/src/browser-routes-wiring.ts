@@ -16,16 +16,20 @@ import { settleBrowserHandoffNotifications } from "./notifications/browser-hando
 import type { NotificationService } from "./notifications/service.js";
 import { registerPaneBrowserRoutes } from "./pane-browser-routes.js";
 import { registerPaneBrowserTeleportRoutes } from "./pane-browser-teleport.js";
+import { registerBrowserWebAuthnBridgeRoutes } from "./browser-webauthn-bridge-routes.js";
 import { registerPaneCliSessionRoutes } from "./pane-cli-session-routes.js";
 import { getLatestRoomEvent, isBrowserPane } from "./pane-guards.js";
 import { registerPaneBrowserFrameRoutes } from "./pane-stream-routes.js";
 import { recordAudit } from "./request-audit.js";
+import { defaultReleasesOptions } from "./instance-releases.js";
+import { registerServerOpsRoutes } from "./server-ops-routes.js";
+import type { registerCliRoutes } from "./cli-routes-wiring.js";
 import { registerVault } from "./vault/wiring.js";
 
 type D<F extends (app: FastifyInstance, deps: never) => unknown> = Parameters<F>[1];
 type Bridge = D<typeof registerCliBrowserBridgeRoutes>; type PaneBrowser = D<typeof registerPaneBrowserRoutes>; type CliSessions = D<typeof registerPaneCliSessionRoutes>;
 type Vault = D<typeof registerVault>; type Census = D<typeof registerBrowserCensusRoutes>; type AgentActions = D<typeof registerInternalAgentActionRoutes>;
-type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotService" | "freelanceCopilotService" | "designService" | "videoService" | "appStudioService"
+type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "publicSites" | "marketingCopilotService" | "freelanceCopilotService" | "designService" | "videoService" | "appStudioService"
     | "securityCopilotService" | "monitoringCopilotService" | "engineerCopilotService" | "mailCampaignsService">
   & Pick<PaneBrowser, "readGeminiAccountProfileDetails" | "youtubePlaybackStore" | "youtubeAccountStore" | "browserAccountStore" | "youtubeSessionStarts"
     | "youtubeAccountOperations" | "withYouTubeAccountLock" | "youtubeAccountOwner" | "selectedGoogleBrowserAccount" | "paneGoogleAccountSelection"
@@ -35,7 +39,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotS
     | "assertPaneCliRuntimeEnabled" | "cliAccountBalancer" | "cliPaneReopener" | "claudeDirectPins" | "resolveCliSessionAccountProfile" | "loadNativeCliModels">
   & {
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Vault["auth"];
-    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"] };
+    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"] } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
     browserSessionManager: Bridge["browserSessionManager"] & PaneBrowser["browserSessionManager"] & Vault["browser"] & Census["browserSessionManager"];
     cliRuntimeVisibility: Bridge["cliRuntimeVisibility"] & CliSessions["cliRuntimeVisibility"] & AgentActions["cliRuntimeVisibility"];
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
@@ -53,7 +57,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "marketingCopilotS
  * the browser census, the pane browser routes, the internal agent actions, the pane browser frames and the pane CLI session routes, in the order
  * app.ts registered them. Returns the Vault, which later routes and Nous read. */
 export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesDeps) {
-  const { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, defaultRouteRateLimitOptions,
+  const { config, auth, store, eventBus, options, browserSessionManager, cliRuntimeVisibility, browserControlActivity, nousRef, defaultRouteRateLimitOptions, publicSites,
     connectorCrypto, effectivePaneProfileId, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService,
     securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService, mailCopilotService, geminiAccountEmails, readGeminiAccountProfileDetails,
     youtubePlaybackStore, youtubeAccountStore, browserAccountStore, youtubeSessionStarts, youtubeAccountOperations, withYouTubeAccountLock, youtubeAccountOwner,
@@ -64,11 +68,15 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   const vault = registerVault(app, { config, auth, store, browser: browserSessionManager, routeOptions: defaultRouteRateLimitOptions, overrides: options.vault, paneAccount: effectivePaneProfileId, crypto: connectorCrypto, controlActivity: browserControlActivity, keySaved: deps.vaultKeySaved, reconcileKeys: deps.vaultKeysReconcile,
     // The CDP proxy is made below; it is asked only per fill, long after start.
     documentDirty: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirty(paneId, targetId, document), documentDirtiedBy: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirtiedBy(paneId, targetId, document),
+    paneLatchedBy: (paneId) => cliBrowserCdpProxy.paneLatchedBy(paneId),
     openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs) });
   // Operator 5/11 14:47 BKK: unused browsers close by themselves, and an agent browser never refuses the operator's (browser-reaper.ts).
   // The CDP proxy is made below; these read it only per sweep or request, long after start.
-  const census = () => browserCensus({ store, agentOf: (paneId) => browserAgentOf(store, browserControlActivity, paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0) });
+  const census = () => browserCensus({ store, capacity: () => browserSessionManager.status().capacity ?? null, agentOf: (paneId) => browserAgentOf(store, browserControlActivity, paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0) });
   const usedAt = (paneId: string) => browserControlActivity.usedAt(paneId);
+  // Hidden on public installs, like cli-update: no route, so the web hides the Operations block on 404. Here for the census (10/12 nous_msg:c28f0c5d).
+  if (!config.publicDistribution) registerServerOpsRoutes(app, { store, managedHere: config.instance === "stable", routeOptions: defaultRouteRateLimitOptions,
+    queueRoot: options.releasesOptions?.stableQueueRoot ?? defaultReleasesOptions.stableQueueRoot, runner: options.serverOpsRunner, browserCensus: census });
   const release: ReleaseDeps = {
     agentFor: (paneId) => browserControlActivity.agentFor(paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0),
     reports: async (driver) => {
@@ -86,7 +94,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     idleBrowser: async (roomId) => idleRoomBrowser((await census()).sessions, roomId, { store, usedAt, scheduled: await scheduledPanes(store), release }),
     // The reaper is made below; a report reads it long after start.
     releaseOwnBrowsers: (paneId) => reaper.releaseFor(paneId),
-    options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef,
+    options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity: browserControlActivity, vault, nous: nousRef, publicSites,
     dropOtherAgents: (paneId, keep) => { cliBrowserCdpProxy.closeForPane(paneId, "BROWSER_HANDOFF_PENDING", browserHandoffPendingReason, keep); },
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts, marketingCopilotService, freelanceCopilotService, designService, videoService, appStudioService, securityCopilotService, monitoringCopilotService, engineerCopilotService, mailCampaignsService, jobApplyService: config.optionalModules.has("job-copilot") ? jobApplyService : undefined, mailCopilotService: config.optionalModules.has("mail-copilot") ? mailCopilotService : undefined
   });
@@ -119,6 +127,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   });
   cliBrowserCdpProxy.register(app, defaultRouteRateLimitOptions); vault.protection.onProtected((paneId) => cliBrowserCdpProxy.closeForPane(paneId, "VAULT_PROTECTED", "This browser is protected for the Vault."));
 
+  registerBrowserWebAuthnBridgeRoutes(app, { store, browserSessionManager, routeOptions: defaultRouteRateLimitOptions });
   registerBrowserCensusRoutes(app, { store, browserSessionManager, controlActivity: browserControlActivity, cdpConnectionCount: (paneId) => cliBrowserCdpProxy.connectionCount(paneId), geminiEmails: geminiAccountEmails, routeOptions: defaultRouteRateLimitOptions });
   const operatorBrowsers = operatorFirstBrowsers(browserSessionManager, { store, census, usedAt, noteUse: (paneId) => browserControlActivity.noteUse(paneId),
     warn: (error) => app.log.warn({ err: error }, "A browser could not yield to the operator.") });

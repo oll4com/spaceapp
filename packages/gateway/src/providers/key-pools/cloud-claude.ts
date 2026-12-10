@@ -17,6 +17,32 @@ export class UpstreamRefusal extends Error {
 
 /** The models these pools send (dated or `-latest` ids are refused), so every request has an Anthropic list price for the credit cap. */
 export const CLOUD_CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] as const;
+/**
+ * Operator YES 8/12 (nous_msg:523e0988) Opus/Sonnet 5.5, and order 8/12 (engproj:7SpGOg4SqEsu): AWS holds 5.5 at quota 0 (case 179674022400963),
+ * so Opus 4.6, Sonnet 4.6 and Haiku 4.5 serve today; a 5.5 request runs on 5.5 only while Bedrock has not refused it (bedrockModelRefused).
+ */
+export const BEDROCK_MODELS = ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-5-5", "claude-sonnet-5-5"] as const;
+/** Bedrock's global inference profile per model (the Bedrock catalog's ids). */
+const BEDROCK_IDS: Record<string, string> = { "claude-opus-4-6": "global.anthropic.claude-opus-4-6-v1", "claude-sonnet-4-6": "global.anthropic.claude-sonnet-4-6",
+  "claude-haiku-4-5": "global.anthropic.claude-haiku-4-5-20251001-v1:0", "claude-opus-5-5": "global.anthropic.claude-opus-5-5", "claude-sonnet-5-5": "global.anthropic.claude-sonnet-5-5" };
+const BEDROCK_FALLBACK: Record<string, string> = { "claude-opus-5-5": "claude-opus-4-6", "claude-sonnet-5-5": "claude-sonnet-4-6" };
+/** How long a model Bedrock refused for this account runs on its fallback before it is tried again (a refused call costs nothing). */
+const BEDROCK_HOLD_MS = 6 * 3600_000;
+const bedrockHeld = new Map<string, number>();
+/** The model Bedrock is sent for a requested one: its fallback while Bedrock refuses it. */
+export const bedrockModel = (model: string, nowMs = Date.now()) => ((bedrockHeld.get(model) ?? 0) > nowMs ? BEDROCK_FALLBACK[model] ?? model : model);
+/** AWS's AccessDeniedException about a model ("not available for this account", "don't have access to the model"), not about the key. */
+const MODEL_REFUSAL = /not available for this account|access to the model|model access|foundation-model/i;
+/**
+ * A Bedrock 403 about the model, which never takes the key out: "fallback" when the model is now held and the same key retries on its fallback,
+ * "model" when it has none (pass the 403 through), null when the 403 is the key's.
+ */
+export function bedrockModelRefused(model: string, text: string, nowMs = Date.now()): "fallback" | "model" | null {
+  if (!MODEL_REFUSAL.test(text)) return null;
+  if (!BEDROCK_FALLBACK[model] || bedrockModel(model, nowMs) !== model) return "model";
+  bedrockHeld.set(model, nowMs + BEDROCK_HOLD_MS);
+  return "fallback";
+}
 
 const header = (headers: IncomingHttpHeaders, name: string) => { const value = headers[name]; return Array.isArray(value) ? value.join(",") : value; };
 const beta = (headers: IncomingHttpHeaders): Record<string, string> => { const value = header(headers, "anthropic-beta"); return value ? { "anthropic-beta": value } : {}; };
@@ -39,13 +65,16 @@ export function bedrockKeyFrom(pasted: string): string | null {
   return null;
 }
 
-/** Bedrock's Anthropic-native endpoint (Mantle): the Messages API with the key in `x-api-key` and `anthropic.` model ids. */
+/**
+ * Bedrock's Anthropic Messages API on bedrock-runtime, the key in `x-api-key` and the global profile id (BEDROCK_IDS):
+ * Mantle serves Sonnet 5.5 only in GovCloud (AWS model card, 8/12), bedrock-runtime serves every Claude from every Region.
+ */
 export async function bedrockMessages({ apiKey, body, headers }: ClaudePoolRequest): Promise<ClaudePoolUpstream> {
   // shortcut: Bedrock API keys only (no SigV4 signing of IAM access keys), add SigV4 if AWS issues only IAM credentials.
   const at = apiKey.indexOf(":");
-  const model = String(body.model);
-  const modelId = model.startsWith("anthropic.") ? model : `anthropic.${model}`;
-  return { url: `https://bedrock-mantle.${apiKey.slice(0, at)}.api.aws/anthropic/v1/messages`,
+  const model = bedrockModel(String(body.model));
+  const modelId = BEDROCK_IDS[model] ?? (model.startsWith("global.") ? model : `global.${model.startsWith("anthropic.") ? model : `anthropic.${model}`}`);
+  return { url: `https://bedrock-runtime.${apiKey.slice(0, at)}.amazonaws.com/anthropic/v1/messages`,
     headers: { "x-api-key": apiKey.slice(at + 1), "anthropic-version": header(headers, "anthropic-version") ?? "2023-06-01", ...beta(headers) },
     body: JSON.stringify({ ...body, model: modelId }) };
 }

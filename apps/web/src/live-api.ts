@@ -250,6 +250,7 @@ import type {
   NousDecision,
   NousDecisionAnswerInput,
   NousMessage,
+  NousTurnFacts,
   NousOperatorRequest,
   NousRequestStatus,
   TaskRunListResponse,
@@ -525,6 +526,7 @@ import type {
   SwarmTaskRole,
   SwarmTaskStatus,
   TaskItem,
+  TaskWorkflow,
   TaskStatus,
   TaskSource,
   TelegramIntegrationStatus,
@@ -1061,6 +1063,15 @@ async function writeRequestHeaders(): Promise<Record<string, string>> {
   if (client) headers["X-Space-Client"] = client;
   return headers;
 }
+
+/** An agent made from one prompt, as GET /api/custom-agents returns it (apps/api/src/custom-agents/repository.ts). */
+export interface CustomAgentView {
+  id: string; prompt: string; status: "QUESTIONS" | "DRAFT" | "APPROVED"; questions: string[]; paneIds: string[]; updatedAt: string;
+  spec: { name: string; persona: string; runtime: string; model: string | null; skills: string[]; tools: string[]; autonomy: "ASSIST" | "RULES" };
+}
+
+export interface PublicSiteView { id: string; slug: string; url: string; title: string; status: "PENDING" | "LIVE" | "EXPIRED" | "DELETED"; fileCount: number; byteSize: number;
+  expiresAt: string; createdAt: string; publishedAt: string | null }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
@@ -1878,6 +1889,10 @@ export const api = {
   cancelSignatureRequest: (id: string) => request<{ request: SignatureRequest }>(`/api/signature-requests/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
   signAgentFile: (artifactId: string, body: SignatureChoice & { placements: SignaturePlacement[]; fields?: SignatureField[]; fieldValues?: string[] }) =>
     request<{ artifact: Artifact }>(`/api/artifacts/${encodeURIComponent(artifactId)}/sign`, { method: "POST", body: JSON.stringify(body) }),
+  /** Agent-published static sites (plan coWUp-NOwDb6 step 10): newest first; Take down answers 410 at once, Extend adds 30 days. */
+  publicSites: () => request<{ sites: PublicSiteView[] }>("/api/public-sites"),
+  takeDownPublicSite: (id: string) => request<{ site: PublicSiteView }>(`/api/public-sites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  extendPublicSite: (id: string) => request<{ site: PublicSiteView }>(`/api/public-sites/${encodeURIComponent(id)}/extend`, { method: "POST", body: "{}" }),
   /** The operator's appointments (2/11): upcoming soonest first, past newest first, with their working zone and their Appointments pane. */
   appointments: (when: "upcoming" | "past" | "all" = "upcoming") => request<AppointmentList>(`/api/appointments?when=${when}`),
   addAppointment: (input: AppointmentInput) => request<Appointment>("/api/appointments", { method: "POST", body: JSON.stringify(input) }),
@@ -1887,6 +1902,9 @@ export const api = {
     const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString();
     return request<TaskRunListResponse>(`/api/tasks/runs${search ? `?${search}` : ""}`);
   },
+  /** Turn trace (ADMIN, plan clipboard:coWUp-NOwDb6 step 4): one UTC day's turns, newest first, and one turn's steps from the step log. */
+  nousTurns: (day?: string) => request<{ day: string; turns: NousTurnFacts[] }>(`/api/nous/turns${day ? `?day=${encodeURIComponent(day)}` : ""}`),
+  nousTurnTrace: (turnId: string) => request<NousTurnTrace>(`/api/nous/turns/${encodeURIComponent(turnId)}/trace`),
   /** Every operator message, oldest first: "Go to my last message" walks them past the loaded page. */
   nousOperatorIndex: () => request<{ messages: Array<{ id: string; createdAt: string }> }>("/api/nous/messages/operator-index"),
   sendNousMessage: (content: string, attachmentIds: string[] = []) => request<{ message: NousMessage; attachments?: NousAttachment[] }>("/api/nous/messages",
@@ -1979,6 +1997,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input)
     }),
+  /** A new webhook token for the task (shown once; plan clipboard:ProxdWUf5jYV step 3). */
+  createTaskWebhookToken: (taskItemId: string) =>
+    request<{ token: string; path: string; item: TaskItem }>(`/api/task-items/${encodeURIComponent(taskItemId)}/webhook-token`, { method: "POST" }),
+  /** A signed webhook (plan clipboard:coWUp-NOwDb6 step 1): no secret makes one, shown once (`secret`); a sender's secret is kept and never returned. */
+  setTaskWebhookSecret: (taskItemId: string, input: { mode: Exclude<TaskItem["webhookSigning"], "BEARER">; secret?: string }) =>
+    request<{ secret: string | null; path: string; item: TaskItem }>(`/api/task-items/${encodeURIComponent(taskItemId)}/webhook-secret`, { method: "POST", body: JSON.stringify(input) }),
+  /** A task's workflow graph (plan clipboard:coWUp-NOwDb6 step 6); null makes it a one-step task again. */
+  setTaskWorkflow: (taskItemId: string, workflow: TaskWorkflow | null) =>
+    request<TaskItem>(`/api/task-items/${encodeURIComponent(taskItemId)}/workflow`, { method: "PUT", body: JSON.stringify({ workflow }) }),
+  runTask: (taskItemId: string) => request<{ runId: string }>(`/api/task-items/${encodeURIComponent(taskItemId)}/run`, { method: "POST" }),
+  /** One step alone; no input: the last output of the steps before it. */
+  runTaskStep: (taskItemId: string, stepId: string, input?: string) =>
+    request<{ runId: string }>(`/api/task-items/${encodeURIComponent(taskItemId)}/steps/${encodeURIComponent(stepId)}/run`, { method: "POST", body: JSON.stringify(input === undefined ? {} : { input }) }),
   updateTaskItem: (taskItemId: string, input: { title?: string; objective?: string; status?: TaskStatus }) =>
     request<TaskItem>(`/api/task-items/${encodeURIComponent(taskItemId)}`, {
       method: "PATCH",
@@ -2703,6 +2734,12 @@ export const api = {
   createChannelLinkCode: () => request<{ code: string; expiresAt: string }>("/api/channels/link-codes", { method: "POST", body: "{}" }),
   unlinkChannelIdentity: (identityId: string) =>
     request<{ identityId: string; unlinked: boolean }>(`/api/channels/identities/${encodeURIComponent(identityId)}`, { method: "DELETE" }),
+  /** Plan coWUp step 9α: the user's own Telegram bot; the token is sent once and never read back. */
+  connectTelegramBot: (token: string) => request<import("@space/contracts").ChannelBotSummary>("/api/channels/telegram/bot", { method: "POST", body: JSON.stringify({ token }) }),
+  testTelegramBot: () => request<{ ok: boolean; username: string | null; error: string | null }>("/api/channels/telegram/bot/test", { method: "POST", body: "{}" }),
+  setTelegramSenderMode: (senderMode: import("@space/contracts").ChannelSenderMode) =>
+    request<import("@space/contracts").ChannelBotSummary>("/api/channels/telegram/bot", { method: "PATCH", body: JSON.stringify({ senderMode }) }),
+  disconnectTelegramBot: () => request<{ disconnected: boolean }>("/api/channels/telegram/bot", { method: "DELETE" }),
   /** A one-use consent URL (10 minutes) for another browser, from a `/api/connectors/:provider/start` URL with a login hint. */
   connectorConsentLink: (startUrl: string) => request<{ url: string; expiresAt: string }>(`${startUrl}&link=1`, { cache: "no-store" }),
   disconnectConnector: (accountId: string) =>
@@ -3443,6 +3480,17 @@ export const api = {
     request<BrowserControlPayload>(`/api/panes/${encodeURIComponent(paneId)}/browser/control/release`, {
       method: "POST",
       body: JSON.stringify(input)
+    }),
+  /** Passkey bridge (docs/plans/2026-12-07-pane-webauthn-bridge.md): the page's request, its options once, the device's answer. */
+  browserPasskey: (paneId: string) =>
+    request<{ request: { requestId: string; origin: string; kind: "get" | "create" } | null }>(`/api/panes/${encodeURIComponent(paneId)}/browser/passkey`),
+  browserPasskeyOptions: (paneId: string, requestId: string) =>
+    request<{ origin: string; kind: "get" | "create"; options: Record<string, unknown> }>(
+      `/api/panes/${encodeURIComponent(paneId)}/browser/passkey/${encodeURIComponent(requestId)}/options`, { method: "POST", body: "{}" }),
+  browserPasskeyAnswer: (paneId: string, requestId: string, answer: { credential?: unknown; error?: string }) =>
+    request<{ answered: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/browser/passkey/${encodeURIComponent(requestId)}/answer`, {
+      method: "POST",
+      body: JSON.stringify(answer)
     }),
   browserHandoff: (paneId: string) =>
     request<BrowserHandoffRequestResponse>(`/api/panes/${encodeURIComponent(paneId)}/browser/handoff`),
@@ -4420,6 +4468,15 @@ export const api = {
     request<VideoRequestView>(`/api/panes/${encodeURIComponent(paneId)}/video/requests/${encodeURIComponent(requestId)}/answer`, { method: "POST", body: JSON.stringify({ answer }) }),
   videoEvents: (paneId: string, limit = 100) =>
     request<{ events: VideoEvent[] }>(`/api/panes/${encodeURIComponent(paneId)}/video/events?limit=${limit}`, { cache: "no-store" }),
+  // Agents made from one prompt (plan clipboard:ProxdWUf5jYV step 5): list, create, answer, approve, open in a room, delete.
+  customAgents: () => request<{ data: CustomAgentView[] }>("/api/custom-agents", { cache: "no-store" }),
+  createCustomAgent: (prompt: string) => request<{ agent: CustomAgentView }>("/api/custom-agents", { method: "POST", body: JSON.stringify({ prompt }) }),
+  answerCustomAgent: (id: string, answers: string) =>
+    request<{ agent: CustomAgentView }>(`/api/custom-agents/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify({ answers }) }),
+  approveCustomAgent: (id: string) => request<{ agent: CustomAgentView }>(`/api/custom-agents/${encodeURIComponent(id)}/approve`, { method: "POST", body: "{}" }),
+  launchCustomAgent: (id: string, roomId: string) =>
+    request<{ agent: CustomAgentView; paneId: string }>(`/api/custom-agents/${encodeURIComponent(id)}/launch`, { method: "POST", body: JSON.stringify({ roomId }) }),
+  deleteCustomAgent: (id: string) => request<{ deleted: true }>(`/api/custom-agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   // App Studio pane: settings, everything the pane shows in one read, briefs, answers and the run.
   appStudioState: (paneId: string) =>
     request<{ metadata: AppStudioPaneMetadata; run: { status: AppStudioRunStatus; paused: boolean; openQuestions: number; pendingBriefs: number }; previews: AppStudioPreview[]; events: AppStudioEvent[] }>(
@@ -4896,3 +4953,9 @@ export const api = {
 };
 import type { SharedMemoryContent, SharedMemoryEntry, SharedMemoryPolicy } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
+
+/** One Nous turn's steps from the step log (apps/api/src/nous/turn-trace.ts). */
+export interface NousTurnTrace {
+  turnId: string; turn: NousTurnFacts | null; steps: Array<{ at: string; step: string; ms?: number } & Record<string, unknown>>;
+  text: string | null; external: string[]; totals: { tools: number; failed: number; ms: number | null; costUsd: number | null };
+}

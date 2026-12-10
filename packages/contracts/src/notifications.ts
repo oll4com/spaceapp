@@ -52,6 +52,16 @@ export const unreadForOperator = (notification: Parameters<typeof waitsOnOperato
 /** Operator 16/11 21:55 BKK: an option saying the work is done; only the operator gives it: never recommended, defaulted or answered "Always". */
 export const NEEDS_YOU_COMPLETION_OPTION = /^\s*(?:all )?(?:done|finished|completed|installed|resolved|fixed|handled|signed in|logged in|i(?:'ve| have)? (?:handled|done|did|finished|signed|logged|paid|installed|fixed)|έγινε|το έκανα|ολοκληρώθηκε|τελείωσε)(?![\p{L}])/iu;
 
+/**
+ * 8/12 needs-you audit (cards 2a570d68, b6b55289, 54c7dae8: «Να στείλετε την πληρωμένη παραγγελία…;» offered only "I handled it" / "Ignore it"): a
+ * Mail Copilot flag that asks yes or no is answered Yes / No, sent to the copilot as a fix with the question; an open or either/or question keeps words.
+ */
+export const MAIL_FLAG_YES_NO = ["Yes", "No"] as const;
+const OPEN_QUESTION = /^(?:what|which|who|whom|when|where|why|how)\b|^(?:τι|πότε|πού|πώς|γιατί)(?!\p{L})|^(?:ποι|πόσ)|(?:,\s*or|\sor)\s|\sή\s/iu;
+export const mailFlagAsksYesNo = (question: string): boolean => /[?;\u037e]/.test(question) && !OPEN_QUESTION.test(question.trim());
+/** The copilot's note for a Yes / No on its flag, with the operator's own words when given. */
+export const mailFlagFixNote = (question: string, option: string, text?: string): string => `${question} → ${option}${text?.trim() ? `. ${text.trim()}` : ""}`;
+
 /** The copilots whose questions go to Nous first and are swept once answered (Ask Last step 7, 2026-10-27). */
 export const COPILOT_QUESTION_SOURCES: readonly NotificationSource[] = ["JOB_COPILOT", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO",
   "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT", "ENGINEER_COPILOT"];
@@ -222,8 +232,30 @@ export type NeedsYouField = z.infer<typeof needsYouFieldSchema>;
 /** The boxes' answer as one text, {label: value} JSON (the filled boxes only), so every answer path (card, Inbox, phone) sends the same. */
 export const needsYouFieldsAnswer = (fields: readonly NeedsYouField[], values: readonly string[]): string =>
   JSON.stringify(Object.fromEntries(fields.flatMap((field, index) => values[index]?.trim() ? [[field.label, values[index]!.trim()]] : [])));
+/** Operator 7/12 (nous_msg:ed029df6 «αν χρειάζεται τα προσωπικά μου στοιχεία ή της εταιρείας»): whose data an item needs; the card shows it as "Data needed". */
+export const needsYouDataOwnerSchema = z.enum(["PERSONAL", "COMPANY", "BOTH", "NONE"]);
+export const needsYouDataFields = {
+  about: z.string().trim().min(10).max(200).optional(),
+  dataOwner: needsYouDataOwnerSchema.optional(),
+  /** COMPANY or BOTH: which company (INTRATRADE/UnboxExpert, OLL4, SpaceApp, EXAMPLECO, example.invalid); with BOTH, also which part is whose. */
+  company: z.string().trim().min(2).max(120).optional()
+};
+/** An item asking for a value, a document, a bank, a payment, KYC/ID or a phone/SMS step: it must say whose data (dataOwner). */
+const DATA_ASK = /\b(?:bank|iban|swift|payout|payments?|pay|credit card|debit card|invoice|billing|kyc|identity|passport|id card|tax id|vat|document|upload|sms|phone)\b|τράπεζ|πληρωμ|πληρώ|ταυτότητ|ταυτοποίησ|έγγραφ|τηλέφων|ΑΦΜ/iu;
+const DATA_OWNER_LABELS: Record<string, string> = { PERSONAL: "Personal (yours)", COMPANY: "Company", BOTH: "Personal and company", NONE: "None (a click or a code)" };
+/** A card's "What it is" and "Data needed" from its items or its ask; null when not stated (NousNeedsYou.tsx holds the same, Warm-protected, copy). */
+export function needsYouFacts(item: { payload: Record<string, unknown> }): { about: string | null; data: string | null; company: string | null } {
+  const items = (Array.isArray(item.payload.items) ? item.payload.items : [item.payload.ask]) as Array<{ about?: unknown; dataOwner?: unknown; company?: unknown } | null | undefined>;
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
+  const owned = items.find((entry) => DATA_OWNER_LABELS[text(entry?.dataOwner) ?? ""]);
+  return { about: items.map((entry) => text(entry?.about)).find(Boolean) ?? null,
+    data: owned ? DATA_OWNER_LABELS[text(owned.dataOwner)!]! : null, company: owned ? text(owned.company) : null };
+}
+export const needsYouAsksData = (item: { text?: string; question?: string; answerKind?: string }) =>
+  item.answerKind === "text" || DATA_ASK.test(`${item.text ?? ""}\n${item.question ?? ""}`);
 export const needsYouAskSchema = z.object({
   question: z.string().trim().min(1).max(300),
+  ...needsYouDataFields,
   risk: needsYouRiskSchema.optional(),
   options: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
   recommended: z.string().trim().min(1).max(80).optional(),
@@ -313,11 +345,16 @@ const HANDS_PANE_MODES = new Set(["BROWSER", "YOUTUBE", "JOB_APPLY", "MARKETING_
  * card on any other pane with no target (steps on a phone, at a desk) does not: it is answered from the card, and offers no Go. The pane's
  * mode is the caller's, else the one the server stamped when it raised the card (`payload.paneMode`); a card with neither keeps its Go.
  */
+/** Operator 8/12 (a closed pane's cards lost their pane): the pane a card's link names, else the one its carried asks came from (`payload.carried`), so Go reopens it. */
+export const needsYouLinkedPane = (notification: { link?: { paneId?: string | null } | null; payload?: Record<string, unknown> }): string | null => {
+  const carried = Array.isArray(notification.payload?.carried) ? (notification.payload.carried[0] as { paneId?: unknown } | undefined)?.paneId : undefined;
+  return notification.link?.paneId ?? (typeof carried === "string" ? carried : null);
+};
 export function needsYouHasPlace(notification: Pick<SpaceNotification, "source" | "link" | "payload"> & { paneId?: string | null }, paneMode?: string | null): boolean {
   if (notification.link?.target || needsYouBrowserPage(notification)) return true;
   if (notification.source !== "NOUS" && notification.source !== "AGENT") return true;
   // Operator 13/11 nous_msg:0fa7d370: a card on no pane, surface or plan offered "Go to pane", and its click only reopened Needs you.
-  if (!notification.paneId && !notification.link?.paneId && !notification.link?.surface && typeof notification.payload?.planId !== "string") return false;
+  if (!notification.paneId && !needsYouLinkedPane(notification) && !notification.link?.surface && typeof notification.payload?.planId !== "string") return false;
   const mode = paneMode ?? (typeof notification.payload?.paneMode === "string" ? notification.payload.paneMode : null);
   return mode === null || HANDS_PANE_MODES.has(mode);
 }

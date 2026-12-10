@@ -44,8 +44,8 @@ export const googleAiEntry: ApiKeyProviderEntry = {
  */
 export const FREE_POOL_KEY_PROVIDERS: ReadonlySet<GatewayProvider> = new Set(["NVIDIA", "GROQ", "CLOUDFLARE_AI", "ADAPTION", "AMD_TOKEN_LAB", "INCEPTION",
   "JINA", "MIXEDBREAD", "AGENTROUTER", "FREEAI", "AZURE_OPENAI", "ZAI", "SILICONFLOW", "OVH", "MISTRAL", "GOOGLE_AI", "OPENROUTER", "BEDROCK"]);
-/** Never on Nous's `nous-free-pools` key (space-admin-action NOUS_FREE_POOL_PROVIDERS): relays, embedding pools, Mistral's training free tier, cloud credit pools. */
-export const NOUS_FREE_POOL_KEY_EXCLUDED: ReadonlySet<GatewayProvider> = new Set(["AGENTROUTER", "FREEAI", "JINA", "MIXEDBREAD", "MISTRAL", "BEDROCK"]);
+/** Never on Nous's `nous-free-pools` key (space-admin-action NOUS_FREE_POOL_PROVIDERS): relays, embedding pools, Mistral's training free tier; Bedrock joins as the reserve (operator YES 8/12). */
+export const NOUS_FREE_POOL_KEY_EXCLUDED: ReadonlySet<GatewayProvider> = new Set(["AGENTROUTER", "FREEAI", "JINA", "MIXEDBREAD", "MISTRAL"]);
 
 function entryFor(provider: unknown): ApiKeyProviderEntry | null {
   if (provider === "CLAUDE") return claudeEntry;

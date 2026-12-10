@@ -41,6 +41,8 @@ it.skipIf(postgresUnavailable)("stores Space Gateway settings, keys, logs and da
     for (let run = 0; run < 2; run += 1) await pool.query(migrations.find(item => item.id === "0204_token_usage_routes")!.sql);
     // The reset grants' column, which saveResetCredits writes since 14/11.
     await pool.query(migrations.find(item => item.id === "0336_space_gateway_reset_credit_grants")!.sql);
+    // The Nous turn id on each request log row, which appendRequestLog writes since 0449.
+    await pool.query(migrations.find(item => item.id === "0449_gateway_request_log_turn_id")!.sql);
 
     const repository = new PostgresGatewayRepository(pool);
     const settings = await repository.getSettings();

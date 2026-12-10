@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { SpaceConflictError } from "@space/runtime";
 import { withCdpConflict } from "../src/browser-cdp-conflict.js";
 import { authenticatorCodeAsk, FORMS_SCRIPT, mailCodeAsk, maskReadoutPath, maskReadoutText, pageReadout } from "../src/browser-page-readout.js";
-import { DEVICE_APPROVAL, markSignin, namedAccounts, namedSignins, otpSwapDoneHold, VAULT_OTP_SWAP_REASON, readBackMissing, RESET_ASK, RESET_URL, RESET_WAIT_MS, resetHold, resetRefusal, VAULT_RESET_REASON, vaultSigninHold, WORKING_SIGNIN_MS } from "../src/signin-readback.js";
+import { DEVICE_APPROVAL, markOriginRefused, markSignin, namedAccounts, namedSignins, otpSwapDoneHold, VAULT_OTP_SWAP_REASON, readBackMissing, RESET_ASK, RESET_URL, RESET_WAIT_MS, resetHold, resetRefusal, VAULT_RESET_REASON, vaultSigninHold, WORKING_SIGNIN_MS } from "../src/signin-readback.js";
 
 // nous_msg:fcea1c9e1c704703949edd86 (7/11 Oracle): reset after reset, Sign In pressed blind. Synthetic values only.
 const site = "https://signon.oracle.com/";
@@ -27,6 +27,28 @@ describe("resetHold", () => {
     expect(resetHold(owner, site, reset(t0))).toBeNull();
     // A fill before the reset does not count for it.
     expect(readBackMissing(owner, site, reset(t0 + 5))).toBe("FILL");
+  });
+});
+
+// 8/12 Iris (engproj:TDUgvyWKiNQf): a Vault fill refused for its origin was the stored login tried. Synthetic values only.
+describe("a Vault fill refused for its origin", () => {
+  it("counts as tried, passes the card unless the account is ours, and a later reset or fill asks again", async () => {
+    const owner = "user:origin-refused";
+    const t0 = Date.now() - 10_000;
+    expect(readBackMissing(owner, site, null)).toBe("FILL");
+    markOriginRefused(owner, site, "ORIGIN_NOT_DELEGATED", null, t0);
+    expect(readBackMissing(owner, site, null)).toBeNull();
+    expect(await vaultSigninHold(owner, "oracle.com", null, async () => 1)).toBeNull();
+    // A reset since the refusal: the new login is untried again.
+    expect(readBackMissing(owner, site, reset(t0 + 1))).toBe("FILL");
+    // A later fill that went in: the read-back rule holds again.
+    markSignin(owner, site, "tried", t0 + 2);
+    expect(readBackMissing(owner, site, null)).toBe("READ");
+    markOriginRefused(owner, site, "ORIGIN_NOT_DELEGATED", "agent@ours.example", t0 + 3);
+    const step = await vaultSigninHold(owner, "oracle.com", null, async () => 1);
+    expect(step).toContain("ORIGIN_NOT_DELEGATED");
+    expect(step).toContain("agent@ours.example");
+    expect(step).toContain("forgot-password");
   });
 });
 

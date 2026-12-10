@@ -32,6 +32,18 @@ const TRANSLATOR_POOLS = FREE_POOLS.map((route) => route.path === "/pools/groq/v
  * model, so translations leave the Codex week to the operator's panes (plan clipboard:nsWKwUFhUFWA slice 7). A text translated before (the same
  * title, an Approve/Decline pair, a step) comes from a least-recently-used memory and is not asked again.
  */
+/** The JSON object in a model's answer, fenced or with words around it; null when there is none. */
+function objectIn(content: unknown): Record<string, unknown> | null {
+  const text = typeof content === "string" ? content.replace(/^```(?:json)?\s*|\s*```$/g, "") : "";
+  for (const candidate of [text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch { /* the next candidate */ }
+  }
+  return null;
+}
+
 export function createCardTranslator(options: { baseUrl: string | null; keyFile: string | null; model?: string; fetchImpl?: typeof fetch }): CardTranslate {
   const askGateway = createGatewayFallback(options.fetchImpl);
   const cache = new Map<string, string>();
@@ -49,16 +61,10 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
         + "and a mail's subject or a list's name in quotes exactly as they are. Translate labels such as \"Template:\" or \"Sender:\". "
         + "Keep line breaks, bullets and numbering. Answer with only a JSON object with the same keys.";
       const { content } = await askGateway({ root, headers, pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
-        body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] } });
-      const text = typeof content === "string" ? content.replace(/^```(?:json)?\s*|\s*```$/g, "") : "";
-      // A reply with words around its object is still that object.
-      for (const candidate of [text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
-        try {
-          const parsed: unknown = JSON.parse(candidate);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-        } catch { /* the next candidate */ }
-      }
-      throw new Error(`The card translator's answer was not a JSON object (${text.length} characters).`);
+        body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] }, accept: (answer) => objectIn(answer) !== null });
+      const parsed = objectIn(content);
+      if (parsed) return parsed;
+      throw new Error(`The card translator's answer was not a JSON object (${typeof content === "string" ? content.length : 0} characters).`);
     };
     const known = (text: string) => {
       const hit = cache.get(cacheKey(language, text));

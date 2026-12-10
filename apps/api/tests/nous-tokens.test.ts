@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NOUS_TURN_KINDS, gatewayWeekPace, type ApiProviderAccount, nousLowSpendSettingsSchema, nousSettingsSchema, type ClaudeUsageAccountList, type GatewayAccount, type NousSpendMode } from "@space/contracts";
 import { createClaudeUsageAccountProvider } from "../src/claude-usage-services.js";
 import { createApiProviderAccountProvider } from "../src/api-provider-balance-services.js";
-import { computeNousTokens, createNousTokenMonitor, NOUS_MODE_HOLD_MS, type NousHeldMode, nousProviderAdvice, nousProviderRooms, nousProviderRoomText, poolLocked, nousTokenModel, readNousTokens, renderNousTokens, renderNousTokenSummary } from "../src/nous/tokens.js";
+import { computeNousTokens, createNousTokenMonitor, NOUS_MODE_HOLD_MS, type NousHeldMode, nousProviderAdvice, nousProviderRooms, nousProviderRoomText, poolLocked, nousTokenModel, readNousTokens, renderNousProviderAdvice, renderNousTokens, renderNousTokenSummary } from "../src/nous/tokens.js";
 import { CODE_MODEL_RULE } from "../src/nous/model-routing.js";
 import { createNousSubagents } from "../src/nous/subagents.js";
 
@@ -639,6 +639,15 @@ describe("Nous provider room and advice", () => {
     expect(["gateway-adaption", "gateway-amd_token_lab", "gateway-nvidia"].map(text)).toEqual(Array(3).fill("Space Gateway key pool"));
     expect([text("gateway-groq"), text("openai")]).toEqual(["Space Gateway key pool · out of credits", "no balance left"]);
     expect(nousProviderAdvice(rooms).avoid.map((entry) => entry.room.name)).toEqual(["OpenAI API", "Groq"]);
+  });
+
+  // Operator 7/12 (nous_msg:09ea03ad): the Z.ai $300 grant takes non-code work by default while it serves; a spent grant drops back to Antigravity.
+  it("names Z.ai GLM as use now and the non-code default while its grant serves", () => {
+    const zai = (status: ApiProviderAccount["status"]) => nousProviderRooms([], [{ id: "gateway-zai", providerId: "zai", label: "Z.AI", status, balance: null, currency: null, detail: "Granted $300", sampledAt: null }], Date.now());
+    const open = renderNousProviderAdvice(zai("CONNECTED"), (value) => value, "UTC");
+    expect(open).toContain("use now Z.ai GLM (the $300 grant");
+    expect(open).toContain("Non-code work (research, reading, mail drafts, checks, summaries, browser and admin helpers) goes by default to an OpenCode pane on Z.ai GLM");
+    expect(renderNousProviderAdvice(zai("EXHAUSTED"), (value) => value, "UTC")).not.toContain("Z.ai GLM (");
   });
 });
 

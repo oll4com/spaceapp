@@ -42,4 +42,33 @@ describe("Slack and Teams section", () => {
     render(<DotChannels read={async () => { throw new Error("down"); }} createCode={vi.fn()} unlink={vi.fn()} />);
     expect(await screen.findByText("Slack and Teams unavailable.")).toBeTruthy();
   });
+
+  it("connects a Telegram bot with a guide, never shows the token again, tests it, sets who may use it and disconnects after confirmation", async () => {
+    const providers = [{ provider: "TELEGRAM" as const, configured: true, reason: null }];
+    let bot: ChannelsStatus["bots"] = [];
+    const telegram = {
+      connectTelegramBot: vi.fn(async () => { bot = [{ provider: "TELEGRAM" as const, username: "orbit_dots_bot", senderMode: "OWNER" as const, connectedAt: "2026-12-08T09:00:00.000Z", lastError: null }]; return bot[0]!; }),
+      testTelegramBot: vi.fn(async () => ({ ok: true, username: "orbit_dots_bot", error: null })),
+      setTelegramSenderMode: vi.fn(async () => bot![0]!),
+      disconnectTelegramBot: vi.fn(async () => { bot = []; return { disconnected: true }; })
+    };
+    render(<DotChannels read={async () => status({ providers, bots: bot })} createCode={vi.fn()} unlink={vi.fn()} telegram={telegram} />);
+    expect(await screen.findByText(/open @BotFather and send \/newbot/)).toBeTruthy();
+    const field = screen.getByLabelText("Bot token") as HTMLInputElement;
+    expect(field.type).toBe("password");
+    fireEvent.change(field, { target: { value: "123456789:AAH-secret-token-value" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("@orbit_dots_bot")).toBeTruthy();
+    expect(telegram.connectTelegramBot).toHaveBeenCalledWith("123456789:AAH-secret-token-value");
+    expect(document.body.textContent).not.toContain("AAH-secret-token-value");
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText("Telegram answered: the bot works.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Who can use your Dots here"), { target: { value: "LINKED" } });
+    await waitFor(() => expect(telegram.setTelegramSenderMode).toHaveBeenCalledWith("LINKED"));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(telegram.disconnectTelegramBot).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Disconnect" })[0]!);
+    await waitFor(() => expect(telegram.disconnectTelegramBot).toHaveBeenCalled());
+    expect(await screen.findByText("Telegram bot disconnected.")).toBeTruthy();
+  });
 });

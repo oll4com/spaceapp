@@ -63,8 +63,9 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
 3. Close every item with `space_mail_report {eventId, outcome, summary, memoryIds}`. The summary is the honest
    one-line story the operator reads in Activity.
 4. When `space_mail_next` returns `done=true`, write ONE short report of the run: what stayed in the inbox and why,
-   one line each (`node /opt/spaceapp/scripts/space-progress.mjs done "Inbox: N archived, M kept for you: ..."`).
-   Start it with the answer's `report` (Gmail's real INBOX count per account and why those threads stay): never
+   one line each (`node /opt/spaceapp/scripts/space-progress.mjs done "<the answer's report>. This run: N archived, M new that need you: ..."`).
+   Start it with this answer's `report` word for word, never an earlier run's (a different count is refused) (Gmail's real INBOX count per account, "T left for you", and why those threads stay).
+   "left/kept for you" (any language) always means the whole INBOX; this run's own count is "new that need you". Never
    "0 left" while the inbox holds mail (Space checks the number against Gmail and sends Nous a WRONG_REPORT with both when it differs). With `needsAction` (an inbox Gmail did not let the run read) report `failed`, not `done`.
 
 ## Organizing: the inbox is sorted every day (operator 2026-10-27)

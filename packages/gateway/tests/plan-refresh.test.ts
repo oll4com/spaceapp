@@ -106,6 +106,16 @@ describe("plan re-read on token refresh", () => {
     expect(await refused.account()).toMatchObject({ planType: "free", status: "ACTIVE" });
   });
 
+  it("fails the account test when Google asks to verify the account (8/12 indgmopai1)", async () => {
+    const fetchImpl = (async (url: string) => String(url).includes("loadCodeAssist")
+      ? json({ ineligibleTiers: [{ reasonCode: "VALIDATION_REQUIRED", validationErrorMessage: "Verify your account to continue.", tierId: "free-tier" }] })
+      : json({ access_token: "at-2", expires_in: 3600 })) as unknown as typeof fetch;
+    const tested = await pool("ANTIGRAVITY", "free", createAntigravityRefresher({ now: () => nowMs, fetchImpl }));
+    const res = await antigravityAccountActions({ repository: tested.repository, pool: tested.accounts, fetchImpl, now: () => nowMs }).test(await tested.account(), {});
+    expect(res).toMatchObject({ ok: false, status: 403 });
+    expect(res.error).toContain("Google: Verify your account to continue.");
+  });
+
   it("pauses a Claude account whose profile now shows a free plan, and keeps the plan when the profile read fails", async () => {
     const claude = (profile: () => Response) => (async (url: string) => (String(url).includes("/oauth/profile") ? profile()
       : json({ access_token: "at-2", refresh_token: "rt-2", expires_in: 28_800 }))) as unknown as typeof fetch;

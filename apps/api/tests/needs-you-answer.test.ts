@@ -24,7 +24,8 @@ describe("answering a needs-you record from its card", () => {
     const late: { answers?: ReturnType<typeof registerNousPaneBoardRoutes> } = {};
     const always: Array<{ key: string; label: string }> = [];
     const clock = { quiet: false, neverBuy: false };
-    const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+    const warn = vi.fn<(meta: Record<string, unknown>, message: string) => void>();
+    const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never, log: { warn },
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
       nous: { held: async () => false, raised: () => {}, ...(recommend ? { recommend } : {}), autoAnswer: async (record) => (await late.answers!.autoAnswer(record))?.notification ?? null } });
     const deps = {
@@ -55,7 +56,7 @@ describe("answering a needs-you record from its card", () => {
     const raise = async (ask: NeedsYouAsk | null, kind = "NEEDS_YOU", source: "AGENT" | "MAIL_COPILOT" | "FREELANCE_COPILOT" | "NOUS" = "AGENT", link: Record<string, string> = {}) => (await notifications.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source, kind,
       severity: "ATTENTION", title: "Andy needs you", body: "Pick the colour\nNeeds: red or blue", link, dedupeKey: `test:${makeSpaceId("k")}`, payload: ask ? { ask } : {} })).id;
     const answer = (id: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) => app.inject({ method: "POST", url: `/api/notifications/${id}/answer`, payload, headers });
-    return { notifications, deps, raise, answer, always, clock };
+    return { notifications, deps, raise, answer, always, clock, warn };
   }
 
   it("from a paired phone, answers bound for a pane or a copilot question go to Nous and type nothing (Nous Pro 1b-4b, review P1-1)", async () => {
@@ -420,6 +421,10 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.requestMailFix).toHaveBeenCalledWith(owner, pane, { account: "op@example.com", threadId: "t1", note: "Reply that I sign on Monday" });
     expect((await f.answer(await f.raise(mail), { option: "I handled it" })).json()).toMatchObject({ routed: "ACK", display: "Noted: I handled it." });
     expect(f.deps.requestMailFix).toHaveBeenCalledTimes(1);
+    // 8/12 audit: a yes/no flag's Yes goes to the copilot with its question, the operator's words after it.
+    const ship = { ...mail, question: "Ship the paid order now?", options: ["Yes", "No", "I handled it", "Ignore it"] };
+    expect((await f.answer(await f.raise(ship), { option: "Yes", text: "by ACS" })).json()).toMatchObject({ routed: "MAIL_FIX" });
+    expect(f.deps.requestMailFix).toHaveBeenLastCalledWith(owner, pane, { account: "op@example.com", threadId: "t1", note: "Ship the paid order now? → Yes. by ACS" });
 
     expect((await f.answer(await f.raise(null), { text: "Use the staging key" })).json()).toMatchObject({ routed: "NOUS", display: "Sent to Nous about Andy." });
     expect(f.deps.send).toHaveBeenLastCalledWith(owner, "[Alpha · Andy] My answer to \"Pick the colour\": Use the staging key", { person: true, refs: { roomId: room.id, paneId: pane.id }, client: { app: "UNKNOWN" } });
@@ -468,6 +473,13 @@ describe("answering a needs-you record from its card", () => {
     expect((await f.notifications.get(owner, defaultGoNow))?.payload).toMatchObject({ recommendedDefault: true, ask: { recommended: "Go now" } });
     expect((await f.answer(defaultGoNow, { option: "Go now" })).statusCode).toBe(200);
     expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ predicted: null, answer: "Go now", match: null, ref: defaultGoNow }));
+    // 8/12 audit: no default picks a Decline (CAMPAIGN_REVIEW), a dismissal or a Mail flag's Yes / No.
+    const declineOnly = await f.raise({ question: "Approve the campaign in Mail Copilot", options: ["Decline"], answer: { kind: "NOUS" } }, "NEEDS_YOU", "NOUS");
+    expect((await f.notifications.get(owner, declineOnly))?.payload.recommendedDefault).toBeUndefined();
+    const yesNo = await f.raise({ question: "Pay the bill?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } }, "NEEDS_USER", "MAIL_COPILOT");
+    expect((await f.notifications.get(owner, yesNo))?.payload.recommendedDefault).toBeUndefined();
+    // Stable 8/12: the warning names only a default it picked, never a card left without one.
+    expect(f.warn.mock.calls.filter(([, message]) => message.startsWith("Needs you card with options")).map(([meta]) => meta.recommended)).toEqual(["Go now"]);
 
     // Real producer recommended still scores match: true and match: false.
     const realHit = await f.raise({ question: "Ship now?", options: ["Ship", "Wait"], recommended: "Ship", answer: { kind: "NOUS" } }, "NEEDS_YOU", "NOUS");

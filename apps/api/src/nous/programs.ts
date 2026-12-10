@@ -32,7 +32,8 @@ export const programsToolArgsSchema = z.object({
     + "program we take part in or has no source (a Gmail thread read, a Space Memory id or a file showing it)."),
   page: nousProgramPageSchema.optional().describe("list: startup (every startup program, oll4.com projects' ones included), affiliate (every affiliate application and approval) or investors (VC funds, accelerators, angels, pre-seed funds)."),
   status: z.enum(NOUS_PROGRAM_STATUSES).optional().describe("list: only this status."),
-  reapply: z.boolean().optional().describe("list: only the programs flagged to apply again."),
+  // The MCP client delivers booleans as "true"/"false"; z.coerce.boolean would read "false" as true.
+  reapply: z.preprocess((value) => typeof value === "string" && /^\s*(?:true|false)\s*$/i.test(value) ? value.trim().toLowerCase() === "true" : value, z.boolean()).optional().describe("list: only the programs flagged to apply again."),
   company: z.string().trim().min(1).optional().describe("list: only the programs this company applied to (e.g. INTRATRADE, TOP IMPORTS, EXAMPLECO)."),
   query: z.string().trim().min(1).optional().describe("list: words in the parent, program, project, account, contacts or notes."),
   id: z.string().trim().min(1).optional().describe("read, add_mail, delete: the program's id (its slug, e.g. nvidia-inception)."),

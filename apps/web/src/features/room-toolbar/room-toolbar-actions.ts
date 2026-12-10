@@ -713,6 +713,19 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
         disabled: !activeRoom || panes.length >= 16
       }]
     : []),
+  // Plan clipboard:ProxdWUf5jYV step 5: an agent described in one prompt; the dialog loads on first use.
+  {
+    id: "add-custom-agent",
+    label: "New agent from a prompt",
+    title: "Create an agent from one prompt",
+    ariaLabel: "New agent from a prompt",
+    icon: Sparkles,
+    onClick: () => {
+      if (!activeRoom) return;
+      void import("../custom-agents/CustomAgentDialog.js").then(({ openCustomAgentDialog }) => openCustomAgentDialog(activeRoom.id));
+    },
+    disabled: !activeRoom || panes.length >= 16
+  },
   ...(!isPaneHidden("t3code")
     ? [{
         id: "add-t3code",

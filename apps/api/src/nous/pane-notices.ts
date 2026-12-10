@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, needsYouAsksData, needsYouDataFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
 import type { MemoryEntryLite } from "./operator-facts.js";
@@ -41,8 +41,11 @@ const triedStored = z.string().trim().min(3).max(200).optional()
   .describe("A sign-in item at a site where the Vault holds a login or Space signed in before (R66): the stored method the pane tried and why it failed (shown on the card).");
 const askFields = {
   // 2026-11-28 REVIEW (Loom card 4e5047eb answered «ποια ειναι η Loom τι αφορά;;»): a choice names what it is about before it asks.
-  about: z.string().trim().min(10).max(200).optional().describe("Required with options (not hands work): what this is, in one line for an operator who has never heard of it, "
+  about: z.string().trim().min(10).max(200).optional().describe("Required with options and on hands work: what this is and which of our accounts, in one line for an operator who has never heard of it, "
     + "e.g. \"Loom: Atlassian's screen-recording service, billed to your Gmail since March; no Space feature uses it\". The card shows it first."),
+  dataOwner: needsYouDataFields.dataOwner.describe("Whose data it needs (operator 7/12): PERSONAL (their own phone, ID, personal account), COMPANY (name it in `company`), "
+    + "BOTH (`company` says which part is whose) or NONE (only a click or a code). Required when the item asks for a value, a document, a bank, a payment, KYC/ID or a phone/SMS step."),
+  company: needsYouDataFields.company.describe("With COMPANY or BOTH: which company (INTRATRADE/UnboxExpert, OLL4, SpaceApp, EXAMPLECO, example.invalid); with BOTH also which part is whose."),
   question: z.string().trim().min(1).max(300).optional().describe("The ONE question the operator answers from the card, in English (their answer reaches you as their message about this pane)."),
   options: z.array(z.string().trim().min(1).max(80)).min(1).max(6).optional().describe("The answers to pick from, at most 6."),
   recommended: z.string().trim().min(1).max(80).optional().describe("Your recommendation: one of the options; required whenever you give options."),
@@ -430,6 +433,9 @@ const MID_FLOW = /captcha|puzzle|\bsms\b|verification code|passcode|2fa|\bmfa\b|
 const HANDS_WORK = /sign[- ]?in|log[- ]?in|captcha|password|passcode|2fa|\bmfa\b|\botp\b|verification code|\bsms\b|handoff|billing|install|interview|security key|passkey|selfie|identity (?:video|check|verification)|\bpersona\b|link spaceapp|συνέντευξ|ταυτοποίησ/i;
 /** 13/11 (an office ERP invoices card held for its link): work in a tool with no web address, named instead of the link. */
 const OFFLINE_TOOL = /\bERP\b|\bdesktop (?:app|application|program|software|client)\b|\boffline\b|\bPOS\b|cash register|ταμειακ|\bprinter\b|εκτυπωτ/i;
+/** Operator 7/12 (nous_msg:ed029df6): a hands or code item, or a choice opening no page, says what it is (`about`). */
+export const needsAbout = (item: Pick<NotifyOperatorArgs["items"][number], "text" | "question" | "about" | "code" | "options" | "target">) =>
+  !item.about && Boolean(item.code || HANDS_WORK.test(`${item.text} ${item.question ?? ""}`) || (item.options?.length && !item.target));
 export const NOUS_HANDS_RULE = "A card for the operator's hands opens the exact page: its https link or `target` (the tab), and no steps (operator rule 13/11 nous_msg:83c0acb8: "
   + "focus only when needed, at the one step only they can do); work in an offline tool (a desktop ERP) names that tool instead of the link.";
 type LinkedItem = Pick<NotifyOperatorArgs["items"][number], "text"> & Partial<Pick<NotifyOperatorArgs["items"][number], "question" | "steps" | "target" | "code">>;
@@ -615,10 +621,15 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         && approvalWithoutFile(`${item.text}\n${item.question ?? ""}\n${item.about ?? ""}`, item.files));
       if (unread) return { ok: false, refused: true, display: "Attach the document it asks about", result: `"${unread.text.slice(0, 120)}": `
         + `${approvalWithoutFile(`${unread.text}\n${unread.question ?? ""}\n${unread.about ?? ""}`)} Nothing raised.` };
-      const unexplained = args.items.find((item) => item.options?.length && !item.about && !item.code && !item.target && !HANDS_WORK.test(`${item.text} ${item.question ?? ""}`));
-      if (unexplained) return { ok: false, refused: true, display: "Say what this is", result: `"${(unexplained.question ?? unexplained.text).slice(0, 120)}": a choice `
-        + "gives `about`, one line saying what this is for an operator who has never heard of it (the service, the order, the release, and why it reached them), "
+      // Operator 7/12 (nous_msg:ed029df6): a hands item says what it is too, and an item asking for data says whose.
+      const unexplained = args.items.find(needsAbout);
+      if (unexplained) return { ok: false, refused: true, display: "Say what this is", result: `"${(unexplained.question ?? unexplained.text).slice(0, 120)}": a choice or hands item `
+        + "is missing `about`: it gives `about`, one line saying what this is for an operator who has never heard of it (the service, the order, the release, and why it reached them), "
         + "so they answer it instead of asking back (2026-11-28 REVIEW: Loom, the server order). Nothing raised." };
+      const ownerless = args.items.find((item) => !item.dataOwner && needsYouAsksData(item));
+      if (ownerless) return { ok: false, refused: true, display: "Say whose data it needs", result: `"${(ownerless.question ?? ownerless.text).slice(0, 120)}" asks for a value, `
+        + "a document, a bank, a payment, KYC/ID or a phone/SMS step and is missing `dataOwner`: PERSONAL, COMPANY (with `company`), BOTH (with `company` saying "
+        + "which part is whose) or NONE. Nothing raised." };
       const planless = !pane && !args.plan ? args.items.find((item) => item.options?.length) : undefined;
       if (planless) return { ok: false, refused: true, display: "Name the plan the question comes from", result: `"${(planless.question ?? planless.text).slice(0, 120)}": `
         + "a question with options on a card with no pane names its `plan` (clipboard:<id>), so the operator can open why it is asked; a choice that is a decision "

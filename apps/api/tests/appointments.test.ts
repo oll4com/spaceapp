@@ -1,9 +1,13 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appointmentOverdue, DEFAULT_APPOINTMENT_REMINDER_MINUTES, defaultUserSettings, type Appointment, type UserSettings } from "@space/contracts";
-import type { AppointmentsRepository } from "@space/db";
+import { appointmentOverdue, appointmentPrepFile, DEFAULT_APPOINTMENT_REMINDER_MINUTES, defaultUserSettings, type Appointment, type UserSettings } from "@space/contracts";
+import { InMemoryAppointmentsRepository, type AppointmentsRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
-import { appointmentReminderPlan, appointmentReminderText, appointmentsFor, writeAppointment } from "../src/appointments.js";
+import { appointmentPrepMarkdown } from "../src/appointment-prep.js";
+import { appointmentReminderPlan, appointmentReminderText, appointmentsFor, createAppointmentsService, writeAppointment } from "../src/appointments.js";
 import { createCsrfToken, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
 import { closeInterviewTask, recordInterviewTask } from "../src/job-apply/interview-tasks.js";
@@ -48,10 +52,92 @@ describe("appointments routes", () => {
   const sessionSecret = "appointments-route-secret";
   const session = signSession({ id: "user:appts", email: "appts@space.local", role: "ADMIN" }, sessionSecret);
   const headers = { cookie: `space_session=${session}`, "x-space-csrf-token": createCsrfToken(session, sessionSecret)! };
+  // The owner's workspace room keeps each prep file (operator 10/12, nous_msg:3388792f), in a scratch artifact root.
+  const artifactRoot = mkdtempSync(join(tmpdir(), "appointments-prep-"));
+  const appFor = (store: InMemorySpaceStore, room = true) => {
+    if (room) store.createRoom({ name: "Work", initialPaneCount: 0 }, undefined, "user:appts");
+    return createApp({ store, config: getApiConfig({ SPACE_ARTIFACT_ROOT: artifactRoot }), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+  };
+
+  // Operator 10/12 (nous_msg:3388792f0a4844e5a096f381): every appointment holds its prep file from the moment it is created, whoever creates it.
+  it("gives a new appointment its prep file as an Agent File at creation, keeps it on later writes, and refuses one when the file cannot be kept", async () => {
+    const store = new InMemorySpaceStore();
+    const app = await appFor(store);
+    try {
+      expect((await app.inject({ method: "PATCH", url: "/api/user-settings", headers, payload: { dateTime: { timeZone: "Asia/Bangkok" } } })).statusCode).toBe(200);
+      const created = await app.inject({ method: "POST", url: "/api/appointments", headers,
+        payload: { title: "Turing tests", startsAt: "2099-11-04T05:00:00.000Z", kind: "DEADLINE", timeZone: "Europe/Paris", notes: NOTES, ...FIXED } });
+      expect(created.statusCode).toBe(201);
+      const prep = appointmentPrepFile(created.json().notes)!;
+      expect(created.json().notes).toBe(`${NOTES}\nPREP FILE: 20991104-turing-tests-prep.md (${prep})`);
+      const artifact = await store.getArtifact(prep);
+      expect(artifact).toMatchObject({ deletedAt: null, metadata: expect.objectContaining({ folder: "Documents/Reports" }) });
+      // A later write keeps it; notes that drop the line get a new one.
+      const renamed = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { title: "Turing tests (3)" } });
+      expect(renamed.json().notes).toBe(created.json().notes);
+      const rewritten = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { notes: NOTES } });
+      expect(appointmentPrepFile(rewritten.json().notes)).toMatch(/^artifact:/);
+      expect(appointmentPrepFile(rewritten.json().notes)).not.toBe(prep);
+    } finally {
+      await app.close();
+    }
+    // No workspace room to keep the file in: refused, nothing stored.
+    const bare = new InMemorySpaceStore();
+    const roomless = await appFor(bare, false);
+    try {
+      const refused = await roomless.inject({ method: "POST", url: "/api/appointments", headers,
+        payload: { title: "Turing tests", startsAt: "2099-11-04T05:00:00.000Z", kind: "DEADLINE", notes: NOTES, ...FIXED } });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.message).toContain("its prep file could not be stored");
+      expect((await roomless.inject({ method: "GET", url: "/api/appointments?when=all", headers })).json().appointments).toEqual([]);
+    } finally {
+      await roomless.close();
+    }
+  });
+
+  it("writes the prep file from the appointment: what it is, how to join, its time in both zones, why, what to prepare, the source and its briefs", () => {
+    const md = appointmentPrepMarkdown({ title: "OUTSCALE 1st Touch", kind: "CALL", format: "LIVE_HUMAN_VIDEO", timing: "FIXED", startsAt: "2026-12-10T08:30:00.000Z",
+      endsAt: "2026-12-10T09:30:00.000Z", deadlineAt: null, timeZone: "Europe/Paris", location: "https://zoom.test/j/1", sourceRef: "gmail:me@x.test:1a23",
+      notes: "WHAT IT IS: Intro call\nHOW TO JOIN: Zoom, no sign-in\nWHY IT MATTERS: EUR 50,000 in credits\nWHAT YOU NEED: the deck, nous/briefs/b.md (artifact:brief01) and artifact:qanda01\nSOURCE: Gmail thread 1a23" },
+      "Asia/Bangkok", "en");
+    expect(md).toContain("# Prep: OUTSCALE 1st Touch\n");
+    expect(md).toContain("09:30–10:30 (Europe/Paris) · ");
+    expect(md).toContain("15:30–16:30 (Asia/Bangkok)");
+    expect(md).toContain("**Kind:** CALL · LIVE_HUMAN_VIDEO · FIXED");
+    expect(md).toContain("## What it is\n\nIntro call");
+    expect(md).toContain("## How to join\n\nhttps://zoom.test/j/1\n\nZoom, no sign-in");
+    expect(md).toContain("## Why it matters\n\nEUR 50,000 in credits");
+    expect(md).toContain("## What to prepare\n\nthe deck");
+    expect(md).toContain("## Source\n\nGmail thread 1a23\n\nRecord: `gmail:me@x.test:1a23`");
+    expect(md).toContain("## Briefs and files\n\n- nous/briefs/b.md (artifact:brief01)\n- artifact:qanda01");
+    expect(md).not.toContain("## Topic");
+    expect(appointmentPrepMarkdown({ title: "X", kind: "CALL", format: null, timing: null, startsAt: "2026-12-10T08:30:00.000Z", endsAt: null, deadlineAt: null,
+      timeZone: "Asia/Bangkok", location: null, notes: null, sourceRef: null }, "Asia/Bangkok", "el")).toContain("## Γιατί αξίζει\n\nΔεν έχει γραφτεί ακόμα στο ραντεβού.");
+  });
+
+  it("backfills a prep file for every upcoming appointment without one, older rows too; closed ones and ones holding theirs stay", async () => {
+    const repository = new InMemoryAppointmentsRepository();
+    const made: string[] = [];
+    const prep = { has: async (id: string) => id === "artifact:kept01" || id.startsWith("artifact:made"),
+      create: async (_owner: string, item: { title: string }) => { made.push(item.title); return { id: `artifact:made0${made.length}`, name: "x-prep.md" }; } };
+    const service = createAppointmentsService({ store: { getUserSettings: async () => null } as never, repository, prep });
+    const base = { startsAt: "2099-01-01T05:00:00.000Z", kind: "CALL", timeZone: "UTC" } as const;
+    const older = await repository.create("user:a", { ...base, title: "Older row", notes: null });
+    const kept = await repository.create("user:a", { ...base, title: "Kept", notes: "PREP FILE: artifact:kept01" });
+    await repository.create("user:a", { ...base, title: "File deleted", notes: "WHAT: y\nPREP FILE: artifact:gone01" });
+    const done = await repository.create("user:a", { ...base, title: "Done", notes: null });
+    await repository.update("user:a", done.id, { status: "DONE" });
+    expect(await service.backfillPrep()).toBe(2);
+    expect(made.sort()).toEqual(["File deleted", "Older row"]);
+    expect((await repository.get("user:a", older.id))!.notes).toMatch(/^PREP FILE: x-prep\.md \(artifact:made0\d\)$/);
+    expect((await repository.get("user:a", kept.id))!.notes).toBe("PREP FILE: artifact:kept01");
+    expect((await repository.get("user:a", done.id))!.notes).toBeNull();
+    expect(await service.backfillPrep()).toBe(0);
+  });
 
   it("adds, lists upcoming and past, updates, cancels, upserts by source and reminds once per step", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       expect((await app.inject({ method: "PATCH", url: "/api/user-settings", headers, payload: { dateTime: { timeZone: "Asia/Bangkok" }, agentLanguage: "el" } })).statusCode).toBe(200);
       const soon = new Date(Date.now() + 50 * 60_000).toISOString();
@@ -103,7 +189,7 @@ describe("appointments routes", () => {
     expect(NOUS_SUBAGENT_EXCLUDED.has("space_appointment_add")).toBe(true);
     expect(NOUS_SUBAGENT_EXCLUDED.has("space_appointments")).toBe(false);
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       const owner = (await store.upsertUser({ id: "user:appts", email: "appts@space.local", role: "ADMIN" })).id;
       await store.updateUserSettings(owner, { dateTime: { timeZone: "Asia/Bangkok" } });
@@ -118,7 +204,7 @@ describe("appointments routes", () => {
       await service.add(owner, { title: "WIM Engineering quick chat (McArthur)", startsAt: "2099-11-04T05:00:00.000Z", kind: "INTERVIEW", sourceRef: task.id, notes: NOTES, ...FIXED });
       await recordInterviewTask(store, owner, { ...mail, text: "Rescheduled: your interview is now at 1:00 PM GMT+7 on Wednesday, November 4, 2099." });
       expect((await service.list(owner, "all")).appointments).toEqual([expect.objectContaining({ title: "WIM Engineering quick chat (McArthur)",
-        startsAt: "2099-11-04T06:00:00.000Z", notes: NOTES, sourceRef: task.id, status: "UPCOMING" })]);
+        startsAt: "2099-11-04T06:00:00.000Z", notes: expect.stringContaining(`${NOTES}\nPREP FILE: 20991104-wim-engineering-quick-chat-mcarthur-prep.md (artifact:`), sourceRef: task.id, status: "UPCOMING" })]);
       await closeInterviewTask(store, owner, mail.threadId);
       expect((await service.list(owner, "all")).appointments[0]!.status).toBe("DONE");
     } finally {
@@ -128,7 +214,7 @@ describe("appointments routes", () => {
 
   it("keeps a FLEXIBLE appointment past its slot and a FIXED one past its start listed until done or cancelled (operator 7/11, nous_msg:cc777543e99e44e8bcba66db)", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       const service = appointmentsFor(store)!;
       const owner = "user:appts";
@@ -150,7 +236,7 @@ describe("appointments routes", () => {
 
   it("lists a recurring appointment at its next occurrence, rolls the stored row on the reminder tick and is Expired only after its period (operator 26/11, nous_msg:cfce1783)", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       const service = appointmentsFor(store)!;
       const owner = "user:appts";
@@ -175,7 +261,7 @@ describe("appointments routes", () => {
 
   it("adds a past appointment already DONE (5/11: a timeline from mail was refused 3 times)", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       const owner = (await store.upsertUser({ id: "user:appts", email: "appts@space.local", role: "ADMIN" })).id;
       const done = await writeAppointment(appointmentsFor(store)!, owner, { title: "Agoda recruiter screening", startsAt: "2026-08-20T10:00:00.000Z", kind: "INTERVIEW", notes: NOTES, ...FIXED, status: "DONE" });
@@ -187,7 +273,7 @@ describe("appointments routes", () => {
 
   it("refuses an upcoming appointment without every section, naming each missing one; done, cancelled and older rows stay readable", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       const at = new Date(Date.now() + 86_400_000).toISOString();
       const bare = await app.inject({ method: "POST", url: "/api/appointments", headers, payload: { title: "Webinar", startsAt: at, kind: "WEBINAR", notes: "Optional webinar.", ...FIXED } });
@@ -223,7 +309,7 @@ describe("appointments routes", () => {
 
   it("needs format and timing, a FLEXIBLE one's deadline, and a time we choose within the appointment hours, 11:00-20:00 Bangkok (operator 6/11, nous_msg:ea6f0792; 17/11, nous_msg:266ee062)", async () => {
     const store = new InMemorySpaceStore();
-    const app = await createApp({ store, config: getApiConfig({}), auth: { sessionSecret, devLogin: false, secureCookies: false } });
+    const app = await appFor(store);
     try {
       expect((await app.inject({ method: "PATCH", url: "/api/user-settings", headers, payload: { dateTime: { timeZone: "Asia/Bangkok" } } })).statusCode).toBe(200);
       const add = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/appointments", headers, payload: { title: "Recorded interview", notes: NOTES, ...payload } });

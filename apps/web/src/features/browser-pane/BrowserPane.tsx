@@ -103,6 +103,7 @@ import { BrowserRouteMenu } from "./BrowserRouteMenu.js";
 import { relativeTime } from "../job-apply-pane/QueueTab.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
+import { BrowserPasskeyBridge } from "./BrowserPasskeyBridge.js";
 
 // shortcut: widths measured with the widest Live badge and a 13rem account email so the address keeps the 160px the
 // browser proofs require (public-host F6); measure the toolbar's overflow instead if labels grow.
@@ -2878,6 +2879,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           {!observerOnly ? <button type="button" onClick={() => void restartBrowser()} disabled={pending}>{t("Start browser")}</button> : null}
         </div>
       ) : null}
+      {handoff && controlLease?.status === "ACTIVE" ? <BrowserPasskeyBridge paneId={pane.id} t={t} /> : null}
       {audioState === "blocked" ? <button type="button" className="browser-pane-notice" onClick={resumeAudio}>{t("Resume audio")}</button> : null}
       {error ? (
         <div className="browser-pane-error" role="alert">

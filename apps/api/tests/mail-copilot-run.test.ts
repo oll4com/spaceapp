@@ -260,10 +260,11 @@ describe("mail copilot run loop", () => {
       expect(finished.json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY", run: { status: "STOPPED", counters: { taken: 3, replied: 1 } }, inbox: [{ account: "me@gmail.com", threads: 3, listed: 3 }] });
       // engproj:Zpf7yDain9Ld: a replied and a labeled thread still in the INBOX are nobody's: no clean done.
       expect(finished.json().needsAction).toEqual(["2 INBOX threads no open item, review or decision for you accounts for (1 labeled, 1 replied)"]);
-      expect(finished.json().report).toMatch(/^INBOX now \(Gmail\): me@gmail\.com 3 \(3 in all\); kept in the inbox by an earlier decision: (1 [a-z ]+(, )?){3}; NOT HANDLED: 2 INBOX threads/);
-      // nous_msg:66a235d1: a done report whose count differs from Gmail's INBOX reaches Nous as WRONG_REPORT with both numbers.
+      expect(finished.json().report).toMatch(/^INBOX now \(Gmail\): me@gmail\.com 3 \(3 in all, 3 left for you\); kept in the inbox by an earlier decision: (1 [a-z ]+(, )?){3}; NOT HANDLED: 2 INBOX threads/);
+      // nous_msg:66a235d1, 8/12 Dana (38 said, 39 in Gmail): a done report whose count differs from Gmail's INBOX is refused with both numbers.
       const wrong = await app.inject({ method: "POST", url: "/api/cli/progress", headers: agent, payload: { status: "done", summary: "Inbox: 0 archived, 0 left for you" } });
-      expect(wrong.json()).toMatchObject({ status: "DONE", summary: "WRONG_REPORT: Mail Copilot said 0 left for you; Gmail INBOX holds 3 (me@gmail.com 3)" });
+      expect(wrong.statusCode).toBe(409);
+      expect(wrong.json().error.message).toContain("Mail Copilot said 0 left for you; Gmail INBOX holds 3 (me@gmail.com 3). Nothing reported");
       const right = await app.inject({ method: "POST", url: "/api/cli/progress", headers: agent, payload: { status: "done", summary: "Inbox: 0 archived, 3 left for you: Anna, the order, last month's mail" } });
       expect(right.json()).toMatchObject({ summary: "Inbox: 0 archived, 3 left for you: Anna, the order, last month's mail" });
       const events = await app.inject({ method: "GET", url: `/api/mail-copilot/events?paneId=${encodeURIComponent(pane.id)}`, headers });
@@ -620,6 +621,11 @@ describe("mail copilot run loop", () => {
     expect(Buffer.from(String(sends()[0]!.body!.raw), "base64url").toString("utf8")).toMatch(/^From: ntheo@corp\.example\r\n/);
     await expect(approve("t-none")).rejects.toThrow("This thread was written to ntheo@other.example, which me@gmail.com cannot send as; sending from me@gmail.com would break the rule");
     expect(sends()).toHaveLength(1);
+    // 8/12 mailrev:CCQGY_xoa3bX: a placeholder draft (x@example.com, "t") never becomes an empty Approval card.
+    const junk = { account: "me@gmail.com", to: ["aws-activate@amazon.example"], cc: [], bcc: [], subject: "t", text: "t" };
+    await expect(service.requestReview(owner, pane, { draft: { ...junk, to: ["x@example.com"], text: "Hello there" }, summary: "AWS case" })).rejects.toThrow("x@example.com is a reserved test address");
+    await expect(service.requestReview(owner, pane, { draft: junk, summary: "AWS case" })).rejects.toThrow("the draft's text has no words");
+    await expect(service.requestReview(owner, pane, { draft: { ...junk, text: "Hello there" }, summary: "t" })).rejects.toThrow("the summary has no words");
     // 23/11 Banggood, 26/11 Linkwise: the refusal comes when the review is asked, so no card reaches the operator or an allowance to fail on approval.
     await expect(approve("t-none")).rejects.toThrow("No review was raised: add ntheo@other.example under Gmail's \"Send mail as\"");
     expect((await repository.listEvents(owner, { types: ["REVIEW_REQUESTED"] })).map((event) => event.threadId)).toEqual(["t-alias"]);
@@ -1142,7 +1148,7 @@ describe("mail copilot run loop", () => {
       await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.id, outcome: "needs_user", summary: "Only you can sign this form.", ask: "Sign Anna's form?" } });
       const [asked] = await open();
       // "I handled it" is a completion, never the default recommendation (70a0523a19, operator 16/11).
-      expect(asked!.payload.ask).toEqual({ question: "Sign Anna's form?", options: ["I handled it", "Ignore it"], recommended: "Ignore it", answer: { kind: "MAIL_FIX", account: "me@gmail.com", threadId: "t1" } });
+      expect(asked!.payload.ask).toEqual({ question: "Sign Anna's form?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "me@gmail.com", threadId: "t1" } });
       expect((await app.inject({ method: "POST", url: "/api/mail-copilot/threads/t1/modify", headers, payload: { account: "me@gmail.com", action: "archive", paneId: pane.id } })).statusCode).toBe(200);
       expect(await open()).toEqual([]);
     } finally {

@@ -7,6 +7,9 @@ import {
   type AntigravityUsageGroup
 } from "@space/contracts";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
+import type { GatewayAccountRecord } from "@space/db";
+import { emailsOutOfRotation } from "./gateway/account-rotation.js";
+import { antigravityGatewaySample } from "./gateway/antigravity-quota-sample.js";
 
 export const ANTIGRAVITY_CLIENT_ID =
   process.env.ANTIGRAVITY_CLIENT_ID ?? "";
@@ -198,8 +201,7 @@ export interface AntigravityUsageProviderOptions {
   fetchTimeoutMs?: number;
   now?: () => Date;
   profileLabels?: () => Promise<Map<string, string>>;
-  /** Emails Space Gateway keeps out of rotation (paused, deactivated, signed out) with their gateway status: their profiles are left out. */
-  hiddenEmails?: () => Promise<Map<string, string>>;
+  gatewayAccounts?: () => Promise<GatewayAccountRecord[]>;
 }
 
 export function createAntigravityUsageAccountProvider(
@@ -512,14 +514,17 @@ export function createAntigravityUsageAccountProvider(
   // Applied on every read, not cached: pausing an account in Space Gateway hides it at once.
   return async () => {
     const list = await current();
-    const hidden = options.hiddenEmails ? await options.hiddenEmails().catch(() => new Map<string, string>()) : new Map<string, string>();
-    if (hidden.size === 0) return list;
+    const inventory = await options.gatewayAccounts?.().catch(() => null);
+    if (!inventory) return list;
+    const clock = now().getTime();
+    const gatewayAccounts = inventory.filter((account) => account.provider === "ANTIGRAVITY").map((account) => antigravityGatewaySample(account, clock));
+    const hidden = emailsOutOfRotation(inventory, "ANTIGRAVITY", clock);
     const isHidden = (account: AntigravityUsageAccount) => Boolean(account.email && hidden.has(account.email.trim().toLowerCase()));
     const data = list.data.filter((account) => !isHidden(account));
-    if (data.length === list.data.length) return list;
+    if (data.length === list.data.length) return { ...list, gatewayAccounts };
     const outOfRotation = list.data.filter(isHidden).map((account) => ({ ...account, gatewayStatus: hidden.get(account.email!.trim().toLowerCase()) }));
     return antigravityUsageAccountListSchema.parse({
-      ...list, data, outOfRotation, pagination: { ...list.pagination, totalItems: data.length, totalPages: data.length ? 1 : 0 }
+      ...list, data, outOfRotation, gatewayAccounts, pagination: { ...list.pagination, totalItems: data.length, totalPages: data.length ? 1 : 0 }
     });
   };
 }

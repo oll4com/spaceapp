@@ -171,8 +171,13 @@ export function checkKeyLimits(key: GatewayApiKeyRecord | null, model: string | 
     if (limit.resetAt <= nowIso) continue;
     if (limit.currentValue + pendingValue(limit, pending) >= limit.maxValue) {
       const kind = limit.limitType.toLowerCase();
+      const amount = (value: number) => limit.limitType === "COST_USD" ? `$${(value / 1e6).toFixed(2)}` : String(value);
+      // Names key and cap, and the wait in the words gatewayQuotaStop reads, so Space resumes or hands over the stopped pane.
+      const wait = Math.max(1, Math.ceil((Date.parse(limit.resetAt) - Date.parse(nowIso)) / 1000));
       throw new PolicyRejection(429, gatewayError("rate_limit_exceeded",
-        `API key ${kind} ${limit.limitWindow.toLowerCase()} limit exceeded${limit.modelFilter ? ` for model ${limit.modelFilter}` : ""}`, "rate_limit_error"));
+        `API key ${kind} ${limit.limitWindow.toLowerCase()} limit exceeded${limit.modelFilter ? ` for model ${limit.modelFilter}` : ""}`
+        + ` (key "${key.name}": ${amount(limit.currentValue)} used of its ${amount(limit.maxValue)} cap; an admin raises it in Space Gateway > API keys). Try again in ${wait}s`,
+        "rate_limit_error"));
     }
   }
 }

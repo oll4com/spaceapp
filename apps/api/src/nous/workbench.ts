@@ -86,20 +86,30 @@ export function queueReadText(owner: string, turnId: string, queues: Array<{ nam
   const sections = queueSections(queues, now).map((text, index) => {
     const key = `queue\u0000${owner}\u0000:${queues[index]?.name}`;
     const last = lastRead.get(key);
-    return { key, name: queues[index]?.name, text, stood: last?.text === text && last.turnId === turnId ? last.since : null };
+    const unchanged = last?.text === text;
+    return { key, name: queues[index]?.name, report: queues[index]?.report, text, stood: unchanged && last.turnId === turnId ? last.since : null,
+      reread: unchanged && last.turnId !== turnId && now - last.at < REREAD_MS ? last : null };
   });
   // In its turn a queue that stood while another moved is one line; a whole read unchanged stays word for word for repeat-read.ts.
   const moved = sections.some((section) => section.stood === null);
-  return sections.map(({ key, name, text, stood }) => {
+  return sections.map(({ key, name, report, text, stood, reread }) => {
     const read = sinceLastRead(key, turnId, text, when, now);
-    return moved && stood !== null ? `${name} queue: unchanged since ${hhmm(stood)}, as you read it earlier in this turn.` : read;
+    if (moved && stood !== null) return `${name} queue: unchanged since ${hhmm(stood)}, as you read it earlier in this turn.`;
+    // Queue.md 8/12 REVIEW (step log 6/12: 42 later-turn reads within 2 min sent the same 8,000+ characters): a new turn keeps every state and
+    // ticket status but the Recent lines fold to id and status; the ticket argument reads one in full.
+    const recent = report?.recent.map(ticketLine).join("\n") ?? "";
+    if (!reread || !recent || !text.endsWith(recent)) return read;
+    return `${text.slice(0, -recent.length - 1)} unchanged since ${hhmm(reread.since)} (your last read ${hhmm(reread.at)}): `
+      + `${report!.recent.map((ticket) => `${ticket.id} ${ticket.status}`).join(", ")}. space_queue_status {"ticket"} reads one in full.`;
   }).join("\n\n");
 }
-const lastRead = new Map<string, { text: string; since: number; turnId: string }>();
+/** A later turn's identical read this soon after the last one gets the short Recent line (queue.md 8/12 REVIEW). */
+const REREAD_MS = 2 * 60_000;
+const lastRead = new Map<string, { text: string; since: number; turnId: string; at: number }>();
 /** A later turn's read the same as the last says since when nothing moved and what would move it (queue.md 3/12 REVIEW: pane reports too). */
 export function sinceLastRead(key: string, turnId: string, text: string, when: string, now = Date.now()): string {
   const last = lastRead.get(key);
-  lastRead.set(key, { text, since: last?.text === text ? last.since : now, turnId });
+  lastRead.set(key, { text, since: last?.text === text ? last.since : now, turnId, at: now });
   // The same turn's repeat stays word for word, so repeat-read.ts answers it "Unchanged".
   if (last?.text !== text || last.turnId === turnId) return text;
   return `${text}\n(Unchanged since ${hhmm(last.since)}: ${when}.)`;

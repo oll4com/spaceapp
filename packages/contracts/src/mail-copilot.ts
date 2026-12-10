@@ -675,11 +675,13 @@ export const mailCopilotReportRequestSchema = z.object({
 export const mailCopilotQuestionAskSchema = z.object({
   question: z.string().trim().min(1).max(1000),
   options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
+  /** R20-asks-3 parity with Marketing/Freelance: the option the copilot recommends, so the operator's answer can be scored. */
+  recommended: z.string().trim().min(1).max(200).optional(),
   accountEmail: z.string().trim().toLowerCase().email().max(320).optional(),
   threadId: z.string().trim().min(1).max(200).optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
   afterMemory: z.boolean().optional()
-}).strict();
+}).strict().refine((input) => !input.recommended || (input.options ?? []).includes(input.recommended), { message: "recommended must be one of the options", path: ["recommended"] });
 export const mailCopilotQuestionWaitSchema = z.object({ questionId: z.string().regex(/^mailq:[A-Za-z0-9_-]{6,80}$/), waitMs: z.number().int().min(0).max(120_000).default(60_000) }).strict();
 export const mailCopilotQuestionAnswerSchema = z.object({ questionId: z.string().regex(/^mailq:[A-Za-z0-9_-]{6,80}$/), answer: z.string().trim().min(1).max(4000) }).strict();
 

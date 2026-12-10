@@ -24,4 +24,12 @@ describe("Codex update check on public installs", () => {
     expect(buildCliSpawnArgs(codex, { codexThreadId: thread, modelId: null, reasoningEffort: null }))
       .toEqual(["resume", "--no-alt-screen", thread]);
   });
+
+  it("launches fresh and resumed Azure conversations with the Azure profile", () => {
+    const azure = { accountProfileId: "space-gateway-azure", modelId: "gpt-5-mini", reasoningEffort: "medium" };
+    expect(buildCliSpawnArgs(codex, { ...azure, codexThreadId: null }))
+      .toEqual(["--profile", "azure", "--model", "gpt-5-mini", "--config", "model_reasoning_effort=medium", "--no-alt-screen"]);
+    expect(buildCliSpawnArgs(codex, { ...azure, codexThreadId: thread }))
+      .toEqual(["--profile", "azure", "resume", "--no-alt-screen", thread]);
+  });
 });

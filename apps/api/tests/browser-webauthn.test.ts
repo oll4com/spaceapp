@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText } from "../src/browser-webauthn.js";
+import { bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText } from "../src/browser-webauthn.js";
 
 function page() {
   const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
@@ -13,7 +13,9 @@ function page() {
   // The pane's Chrome: a passkey request without an authenticator never settles unless aborted.
   win.eval(`class CredentialsContainer { get(o) { return new Promise((_, reject) => o.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))); }
     create(o) { return Promise.resolve("made"); } }
-    globalThis.CredentialsContainer = CredentialsContainer; globalThis.creds = new CredentialsContainer();`);
+    globalThis.CredentialsContainer = CredentialsContainer; globalThis.creds = new CredentialsContainer();
+    globalThis.PublicKeyCredential = class PublicKeyCredential {}; globalThis.AuthenticatorAssertionResponse = class AuthenticatorAssertionResponse {};
+    globalThis.AuthenticatorAttestationResponse = class AuthenticatorAttestationResponse {};`);
   const original = win.CredentialsContainer.prototype.get;
   win.CredentialsContainer.prototype.get = function (o: { signal: AbortSignal }) { signals.push(o.signal); return original.call(this, o); };
   // The notice's root is closed; the test keeps each root to press the real button.
@@ -50,6 +52,36 @@ describe("pane browser passkey requests", () => {
     expect(reports).toEqual([]);
     await expect(win.creds.create({ publicKey: {} })).resolves.toBe("made");
     expect(reports).toEqual([{ id: 1, kind: "create", state: "start" }, { id: 1, kind: "create", state: "settled" }]);
+  });
+
+  it("bridges a request to the operator's device: options out as JSON, the answer back as a PublicKeyCredential, an error by name", async () => {
+    const { win, names, reports, signals } = page();
+    const request = win.creds.get({ publicKey: { challenge: new Uint8Array([251, 255, 0]), rpId: "facebook.com", allowCredentials: [{ type: "public-key", id: new Uint8Array([1]).buffer }] } });
+    const options = parseBridgedOptions(win.eval(`globalThis[${JSON.stringify(names.key)}].options(1)`));
+    expect(options).toEqual({ challenge: "-_8A", rpId: "facebook.com", allowCredentials: [{ type: "public-key", id: "AQ" }] });
+    const json = { id: "AQ", rawId: "AQ", type: "public-key", response: { clientDataJSON: "e30", authenticatorData: "AA", signature: "AQI", userHandle: null } };
+    expect(win.eval(`globalThis[${JSON.stringify(names.key)}].answer(1, ${JSON.stringify(json)}, null)`)).toBe(true);
+    const credential = await request;
+    expect(credential instanceof win.PublicKeyCredential && credential.response instanceof win.AuthenticatorAssertionResponse).toBe(true);
+    expect([...new Uint8Array(credential.response.signature)]).toEqual([1, 2]);
+    expect(credential.response.userHandle).toBeNull();
+    expect(credential.toJSON()).toEqual(json);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(reports.at(-1)).toEqual({ id: 1, kind: "get", state: "settled" });
+    const second = win.creds.get({ publicKey: { challenge: new Uint8Array(1) } });
+    win.eval(`globalThis[${JSON.stringify(names.key)}].answer(2, null, "TimeoutError")`);
+    await expect(second).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(win.eval(`globalThis[${JSON.stringify(names.key)}].options(2)`)).toBeNull();
+  });
+
+  it("takes only bounded, well-formed bridge data", () => {
+    expect(parseBridgedOptions('{"rpId":"x"}')).toBeNull();
+    expect(parseBridgedOptions(`{"challenge":"${"a".repeat(70_000)}"}`)).toBeNull();
+    expect(parseBridgedOptions({ challenge: "x" })).toBeNull();
+    expect(parseBridgedCredential({ id: "AQ", response: {} })).toEqual({ id: "AQ", response: {} });
+    expect(parseBridgedCredential({ id: "AQ" })).toBeNull();
+    expect(bridgedErrorName("NotAllowedError")).toBe("NotAllowedError");
+    expect(bridgedErrorName("x\"); alert(1); //Error")).toBe("NotAllowedError");
   });
 
   it("speaks the operator's language and tells the agent only the origin, kind and time", () => {

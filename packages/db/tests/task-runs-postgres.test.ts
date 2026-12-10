@@ -203,4 +203,84 @@ describe.skipIf(unavailable !== null)(`Task runs on PostgreSQL${unavailable ? ` 
     expect([await hashOf(dupScheduled.id), await hashOf(dupOld.id)]).toEqual([sha("Dup"), sha("Dup old")]); // one per objective, the scheduled one
     expect([await hashOf(held.id), await hashOf(shadow.id)]).toEqual([sha("Held"), sha("Shadow")]); // another row holds it: no merge
   });
+  it("workflows (plan clipboard:ProxdWUf5jYV step 3): an approval task's needs-you report awaits approval, decided once; a webhook fires once per claim", async () => {
+    const store = new PostgresSpaceStore(pool);
+    const task = await store.upsertTaskItem({ ownerUserId: owner, title: "Approve me", objective: "Prepare the reply.", status: "OPEN", source: "AGENT", paneId: "pane:taskruns01",
+      roomId: "room:taskruns01", schedule: { recurrence: { kind: "INTERVAL", minutes: 120 }, timeZone: "UTC" }, approval: "BEFORE_ACTION" });
+    expect(task).toMatchObject({ approval: "BEFORE_ACTION", trigger: "SCHEDULE", triggerPayload: null });
+    const at = "2031-02-01T10:00:00.000Z";
+    expect(await store.claimTaskSchedule(task.id, task.schedule!.nextRunAt!, { nextRunAt: null, outcome: "Sent.", status: "RUNNING", at })).toBe(true);
+    expect(await store.noteTaskRunReport(owner, { paneId: "pane:taskruns01", at: "2031-02-01T10:05:00.000Z", status: "NEEDS_DECISION", summary: "Send it?" })).toBe(true);
+    const [awaiting] = (await store.awaitingApprovalTaskRuns()).filter((run) => run.taskId === task.id);
+    expect(awaiting).toMatchObject({ ownerUserId: owner, paneId: "pane:taskruns01", report: "Send it?", decisionId: null });
+    expect(await store.updateAwaitingTaskRun(awaiting!.id, null, { decisionId: "nous_decision:abc123" })).toBe(true);
+    expect(await store.updateAwaitingTaskRun(awaiting!.id, null, { decisionId: "nous_decision:other1" })).toBe(false);
+    expect(await store.updateAwaitingTaskRun(awaiting!.id, "nous_decision:abc123", { status: "RUNNING", detail: "Approved." })).toBe(true);
+    expect(await store.updateAwaitingTaskRun(awaiting!.id, "nous_decision:abc123", { status: "SKIPPED" })).toBe(false);
+    expect((await store.listTaskRuns(owner, { limit: 100, taskId: task.id })).runs[0]).toMatchObject({ status: "RUNNING", decisionId: "nous_decision:abc123", detail: "Approved." });
+
+    const hook = await store.upsertTaskItem({ ownerUserId: owner, title: "On push", objective: "Summarize the push.", status: "OPEN", source: "AGENT", trigger: "WEBHOOK" });
+    const hash = "a".repeat(64);
+    expect(await store.taskWebhookAuth(hook.id)).toMatchObject({ ownerUserId: owner, signing: "BEARER", tokenHash: null, secretSealed: null });
+    expect(await store.taskWebhookAuth("task:none")).toBeNull();
+    expect(await store.fireTaskWebhook("task:none", "{}", at, null)).toBe("UNAUTHORIZED");
+    await store.setTaskWebhookTokenHash(owner, hook.id, hash);
+    expect(await store.taskWebhookAuth(hook.id)).toMatchObject({ signing: "BEARER", tokenHash: hash });
+    expect(await store.fireTaskWebhook(hook.id, '{"ref":"main"}', at, null)).toBe("FIRED");
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, null)).toBe("PENDING");
+    const fired = (await store.getTaskItem(owner, hook.id))!;
+    expect(fired).toMatchObject({ triggerPayload: '{"ref":"main"}', schedule: { nextRunAt: at, recurrence: { kind: "ONCE", at } } });
+    // Its SUCCEEDED run never closes a webhook task (an agent's ONCE task would close).
+    expect(await store.claimTaskSchedule(hook.id, at, { nextRunAt: null, outcome: "Sent.", status: "RUNNING", at: "2031-02-01T11:00:00.000Z", paneId: "pane:taskruns01", roomId: "room:taskruns01" })).toBe(true);
+    expect(await store.noteTaskRunReport(owner, { paneId: "pane:taskruns01", at: "2031-02-01T11:05:00.000Z", status: "DONE", summary: "Done." })).toBe(true);
+    expect((await store.getTaskItem(owner, hook.id))!.status).toBe("OPEN");
+    expect(await store.fireTaskWebhook(hook.id, "{}", "2031-02-01T12:00:00.000Z", null)).toBe("FIRED");
+  });
+
+  // Plan clipboard:coWUp-NOwDb6 step 1: a signed webhook's delivery id runs once; a refused (409) one may come again.
+  it("keeps a signed task's sealed secret and runs each delivery id once", async () => {
+    const store = new PostgresSpaceStore(pool);
+    const hook = await store.upsertTaskItem({ ownerUserId: owner, title: "On event", objective: "Read the event.", status: "OPEN", source: "AGENT", trigger: "WEBHOOK" });
+    await store.setTaskWebhookTokenHash(owner, hook.id, "c".repeat(64));
+    expect(await store.setTaskWebhookSecret(owner, hook.id, "GITHUB", "v2.sealed")).toMatchObject({ trigger: "WEBHOOK", webhookSigning: "GITHUB" });
+    expect(await store.taskWebhookAuth(hook.id)).toMatchObject({ signing: "GITHUB", tokenHash: null, secretSealed: "v2.sealed" });
+    const at = "2031-03-01T10:00:00.000Z";
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, "delivery-1")).toBe("FIRED");
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, "delivery-1")).toBe("DUPLICATE");
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, "delivery-2")).toBe("PENDING");
+    expect(await store.claimTaskSchedule(hook.id, at, { nextRunAt: null, outcome: "Sent.", status: "REMINDER", at })).toBe(true);
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, "delivery-1")).toBe("DUPLICATE");
+    expect(await store.fireTaskWebhook(hook.id, "{}", at, "delivery-2")).toBe("FIRED");
+    // Class B: the ids go with the runs, after the owner's history period (90 days by default).
+    await store.pruneTaskRuns("2031-07-01T00:00:00.000Z");
+    expect(await store.claimTaskSchedule(hook.id, at, { nextRunAt: null, outcome: "Sent.", status: "REMINDER", at })).toBe(true);
+    expect(await store.fireTaskWebhook(hook.id, "{}", "2031-07-01T00:00:00.000Z", "delivery-1")).toBe("FIRED");
+    // Back to a Bearer token: the sealed secret goes.
+    expect(await store.setTaskWebhookTokenHash(owner, hook.id, "d".repeat(64))).toMatchObject({ webhookSigning: "BEARER" });
+    expect(await store.taskWebhookAuth(hook.id)).toMatchObject({ signing: "BEARER", secretSealed: null });
+  });
+
+  it("task workflows (plan clipboard:coWUp-NOwDb6 step 6): keeps the graph, runs a parent with step rows, lists steps under it and leaves old tasks alone", async () => {
+    const store = new PostgresSpaceStore(pool);
+    const item = await store.upsertTaskItem({ ownerUserId: owner, title: "Morning brief", objective: "Brief me.", status: "OPEN", source: "MANUAL" });
+    expect(item.workflow).toBeNull();
+    const workflow = { nodes: [{ id: "t", kind: "TRIGGER" as const, config: {} }, { id: "tell", kind: "NOTIFY" as const, config: { channel: "NOUS" as const, text: "" } }], edges: [{ from: "t", to: "tell" }] };
+    expect((await store.setTaskWorkflow(owner, item.id, workflow)).workflow).toEqual(workflow);
+    expect((await store.getTaskItem(owner, item.id))!.workflow).toEqual(workflow);
+    const runId = await store.startTaskWorkflowRun(owner, item.id, { at: "2026-12-08T07:00:00.000Z", detail: "Run now." });
+    expect((await store.activeTaskWorkflowRuns()).map((run) => [run.id, run.taskId, run.steps.length])).toEqual([[runId, item.id, 0]]);
+    const stepId = await store.insertTaskStepRun(runId, { stepId: "tell", status: "RUNNING", at: "2026-12-08T07:00:01.000Z", detail: "Sent.", input: "headlines" });
+    expect(await store.updateTaskRun(stepId, "WAITING", { status: "SUCCEEDED" })).toBe(false);
+    expect(await store.updateTaskRun(stepId, "RUNNING", { status: "SUCCEEDED", output: "headlines" })).toBe(true);
+    expect(await store.lastTaskStepOutputs(owner, item.id, ["tell"])).toEqual(["headlines"]);
+    // A RUNNING workflow parent is not typed, so the 6 h NO_REPORT settle leaves it to the runner.
+    expect(await store.settleTaskRuns("2030-01-01T00:00:00.000Z")).toBe(0);
+    expect(await store.updateTaskRun(runId, "RUNNING", { status: "SUCCEEDED", output: "headlines" })).toBe(true);
+    expect(await store.activeTaskWorkflowRuns()).toEqual([]);
+    const page = await store.listTaskRuns(owner, { limit: 100, taskId: item.id });
+    expect(page.runs).toHaveLength(1);
+    expect(page.runs[0]).toMatchObject({ id: runId, status: "SUCCEEDED", parentRunId: null, output: "headlines",
+      steps: [{ id: stepId, stepId: "tell", parentRunId: runId, status: "SUCCEEDED", input: "headlines", output: "headlines" }] });
+    expect(page.counts).toMatchObject({ SUCCEEDED: 1 });
+  });
 });

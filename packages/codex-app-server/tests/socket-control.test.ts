@@ -183,6 +183,15 @@ describe("Codex App Server Unix-socket control", () => {
     expect(server.messages.at(-1)?.params).toEqual({ includeHidden: true, cursor: null, limit: 100 });
   });
 
+  it("keeps a no-reasoning model selectable without manufacturing a slider option", async () => {
+    const server = await listen(initializedServer(message => message.method !== "model/list" ? undefined : {
+      id: message.id, result: { data: [{ model: "gpt-4.1", displayName: "GPT-4.1", isDefault: false,
+        defaultReasoningEffort: "none", supportedReasoningEfforts: [] }], nextCursor: null }
+    }));
+    expect(await createCodexAppServerSocketControlService({ socketPath: server.socketPath, timeoutMs: 500 }).listModels())
+      .toEqual([expect.objectContaining({ supportedReasoningEfforts: ["none"], reasoningOptions: [] })]);
+  });
+
   it("rejects a provider default that is absent from its advertised reasoning options", async () => {
     const server = await listen(initializedServer((message) => {
       if (message.method !== "model/list") return undefined;
@@ -337,9 +346,9 @@ describe("Codex App Server Unix-socket control", () => {
 
 it("reads native model settings without requesting turns and rejects a different thread", async () => {
   const server = await listen(initializedServer(message => ({ id: message.id,
-    result: { thread: { id: "thread:one", model: "gpt-6-astra", reasoningEffort: "high", cwd: "/etc", status: {type: "active"} } } })));
+    result: { thread: { id: "thread:one", model: "gpt-6-astra", modelProvider: "space-gateway-azure", reasoningEffort: "high", cwd: "/etc", status: {type: "active"} } } })));
   const service = createCodexAppServerSocketControlService({socketPath: server.socketPath, timeoutMs: 500});
-  await expect(service.readThreadSettings!("thread:one")).resolves.toEqual({modelId: "gpt-6-astra", reasoningEffort: "high", cwd: "/etc", isTurnActive: true});
+  await expect(service.readThreadSettings!("thread:one")).resolves.toEqual({modelId: "gpt-6-astra", modelProvider: "space-gateway-azure", reasoningEffort: "high", cwd: "/etc", isTurnActive: true});
   expect(server.messages.filter(message => message.method === "thread/read")).toEqual([{id: 1, method: "thread/read", params: {threadId: "thread:one", includeTurns: false}}]);
   await expect(service.readThreadSettings!("thread:other")).rejects.toThrow("confirm");
 });

@@ -573,7 +573,12 @@ describe("NeedsYouCard", () => {
       fireEvent.click(screen.getByRole("button", { name: "Tell the agent" }));
       await waitFor(() => expect(answers.at(-1)).toEqual({ text: "The page is no longer open: open it again and tell me when it is ready." }));
       cleanup();
-      for (const [state, label] of [["PANE_CLOSED", "Close without answering"], ["MOVED_ON", "It no longer needs me"]] as const) {
+      // Operator 8/12: a closed pane's card leads with opening it again (Go reopens it, NousFocus); closing without answering follows.
+      render(<NeedsYouCard variant="row" item={hands} live={{ state: "PANE_CLOSED", line: "The pane was closed." }} />);
+      fireEvent.click(screen.getByRole("button", { name: "Reopen the pane" }));
+      expect(seen).toHaveLength(2);
+      cleanup();
+      for (const [state, label] of [["MOVED_ON", "It no longer needs me"]] as const) {
         const onDismiss = vi.fn(async () => true);
         render(<NeedsYouCard variant="row" item={hands} onDismiss={onDismiss} live={{ state, line: "pane:iris0000001 reported done" }}
           panes={new Map([["pane:iris0000001", { name: "Cody" }]])} />);
@@ -584,7 +589,7 @@ describe("NeedsYouCard", () => {
         expect(onDismiss).toHaveBeenCalledTimes(1);
         cleanup();
       }
-      expect(seen).toHaveLength(1);
+      expect(seen).toHaveLength(2);
     } finally {
       window.removeEventListener(NOUS_FOCUS_EVENT, onFocus);
     }
@@ -697,4 +702,18 @@ describe("needs-you mail translated when raised", () => {
     expect(mail.querySelector(".ny-mail-body")?.textContent).toBe(original.text);
   });
 });
+});
+
+describe("NeedsYouCard facts (operator 7/12 nous_msg:ed029df6)", () => {
+  it("shows What it is and Data needed on the peek and when asked, from the copilot ask too; a row inside Needs you leaves them to its list", () => {
+    const ask = { ...card({}).payload.ask as object, about: "UnboxExpert's affiliate account at Boostiny", dataOwner: "COMPANY", company: "INTRATRADE" };
+    const { unmount } = render(<NeedsYouCard variant="peek" item={card({ payload: { paneMode: "TERMINAL", ask } })} />);
+    expect(document.querySelector(".ny-about")?.textContent).toBe("What it is: UnboxExpert's affiliate account at BoostinyData needed: Company (INTRATRADE)");
+    unmount();
+    render(<NeedsYouCard variant="row" facts item={card({})} />);
+    expect(document.querySelector(".ny-about")?.textContent).toBe("What it is: not statedData needed: not stated");
+    cleanup();
+    render(<NeedsYouCard variant="row" item={card({})} />);
+    expect(document.querySelector(".ny-about")).toBeNull();
+  });
 });

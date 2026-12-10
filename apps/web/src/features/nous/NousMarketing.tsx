@@ -14,7 +14,7 @@ import { Bar } from "./NousCrypto.js";
 type T = (text: string, vars?: Record<string, string | number>) => string;
 const POLL_MS = 60_000;
 export const CHANNEL_LABELS: Record<string, string> = { X: "X", LINKEDIN: "LinkedIn", REDDIT: "Reddit", HACKER_NEWS: "Hacker News", PRODUCT_HUNT: "Product Hunt",
-  DEVTO: "dev.to", BLOG: "Blog", YOUTUBE: "YouTube", GITHUB: "GitHub" };
+  DEVTO: "dev.to", BLOG: "Blog", YOUTUBE: "YouTube", GITHUB: "GitHub", DISCORD: "Discord" };
 const STATUS: Record<string, [string, string]> = { PUBLISHED: ["Published", "approved"], FAILED: ["Failed", "rejected"], APPROVED: ["Held (approved, not yet out)", "in_progress"],
   PUBLISHING: ["Publishing", "applied"] };
 const channelLabel = (channel: string) => CHANNEL_LABELS[channel] ?? channel;

@@ -6,7 +6,9 @@ import { header, parseParticipants } from "./gmail-mime.js";
  * The address a counterpart knows us by (operator 3/12, nous_msg:b8dd0b77): the one we applied or registered with, even a wrong one,
  * until a newer registration with them shows the change; else the one we wrote to them from; else the one their mail in this thread reached.
  */
-export interface SenderEvidence { address: string; kind: "APPLICATION" | "REGISTRATION" | "CORRESPONDENCE" | "INBOUND"; source: string; at: string }
+export interface SenderEvidence { address: string; kind: "APPLICATION" | "REGISTRATION" | "CORRESPONDENCE" | "INBOUND"; source: string; at: string;
+  /** CORRESPONDENCE: whom that mail of ours went to. */ to?: string[];
+  /** APPLICATION: the program matched only because its page is on the recipient's domain. */ byPage?: boolean }
 export interface SenderResolution { from: string | null; reason: string; candidates: string[] }
 
 const RANK: Record<SenderEvidence["kind"], number> = { APPLICATION: 3, REGISTRATION: 3, CORRESPONDENCE: 2, INBOUND: 1 };
@@ -21,9 +23,13 @@ export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION
     : /\b(?:verify (?:your )?email|confirm (?:your )?(?:email|registration|account)|registration (?:complete|confirmation)|account (?:created|activated))\b/i.test(subject) ? "REGISTRATION" : null;
 
 /** Strongest kind wins; within it the newest (a later registration is the changed address); the others stay named in the reason. */
-export function resolveSender(all: SenderEvidence[]): SenderResolution {
+export function resolveSender(all: SenderEvidence[], recipients: string[] = []): SenderResolution {
+  // Temu seller mail to will.zhu@temu.com (8/12) was refused for partners@unboxexpert.com, the Temu affiliate programs' account: a program matched only by its
+  // page's domain says nothing about a recipient we already wrote to from a corporate address, so that correspondence decides for them.
+  const exact = new Set(recipients.map(addressOf));
+  const written = all.some((row) => row.kind === "CORRESPONDENCE" && !SHARED_MAIL_DOMAIN.test(row.address) && row.to?.some((address) => exact.has(address)));
   // Operator 3/12 (the Pharos reply went out from spaceappdv@gmail.com, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
-  const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address));
+  const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address) && !(written && row.byPage));
   if (!evidence.length) return { from: null, reason: "No application, registration or earlier mail with this counterpart names our address.", candidates: [] };
   const top = Math.max(...evidence.map((row) => RANK[row.kind]));
   const strongest = evidence.filter((row) => RANK[row.kind] === top).sort((left, right) => time(right.at) - time(left.at));
@@ -48,10 +54,11 @@ const reaches = (address: string, targets: string[]) => targets.some((target) =>
 /** The address each matching program was applied with (`account` is free text: every address in it counts). */
 export function programEvidence(programs: NousProgram[], targets: string[], threadId?: string): SenderEvidence[] {
   const host = (url: string | null) => { try { return url ? nousContactRegistrable(new URL(url).hostname) : ""; } catch { return ""; } };
-  return programs.filter((program) => program.account && ((threadId && program.mails.some((mail) => mail.threadId === threadId))
-    || program.contacts.some((contact) => (contact.toLowerCase().match(EMAILS) ?? []).some((address) => reaches(address, targets))) || targets.includes(host(program.url))))
+  const direct = (program: NousProgram) => Boolean(threadId && program.mails.some((mail) => mail.threadId === threadId))
+    || program.contacts.some((contact) => (contact.toLowerCase().match(EMAILS) ?? []).some((address) => reaches(address, targets)));
+  return programs.filter((program) => program.account && (direct(program) || targets.includes(host(program.url))))
     .flatMap((program) => (program.account!.toLowerCase().match(EMAILS) ?? []).map((address) => ({ address, kind: "APPLICATION" as const,
-      source: `program ${program.id} (${program.program}) applied with ${program.account}`, at: program.appliedAt ?? program.createdAt })));
+      source: `program ${program.id} (${program.program}) applied with ${program.account}`, at: program.appliedAt ?? program.createdAt, ...(direct(program) ? {} : { byPage: true }) })));
 }
 
 /** The address a stored site sign-in uses for a recipient's domain. */
@@ -83,7 +90,7 @@ export async function historyEvidence(client: GmailClient, account: string, ours
       const at = new Date(Number(message.internalDate) || Date.parse(header(headers, "Date")) || 0).toISOString();
       const source = `${account} mail "${header(headers, "Subject")}"`;
       // A past send from a free-mail address is a breach of rule f5bcfe1b, never an identity to keep.
-      if (ours.has(from) && !SHARED_MAIL_DOMAIN.test(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets))) evidence.push({ address: from, kind: "CORRESPONDENCE", source, at });
+      if (ours.has(from) && !SHARED_MAIL_DOMAIN.test(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets))) evidence.push({ address: from, kind: "CORRESPONDENCE", source, at, to: list("To", "Cc", "Bcc") });
       else if (reaches(from, targets)) {
         const kind = registrationKind(header(headers, "Subject")) ?? (id === threadId ? "INBOUND" : null);
         if (kind) for (const address of new Set(list("To", "Cc", "Delivered-To", "X-Original-To").filter((address) => ours.has(address)))) evidence.push({ address, kind, source, at });
@@ -95,8 +102,10 @@ export async function historyEvidence(client: GmailClient, account: string, ours
 
 
 /** The recorded mail history (sender-identities.json `counterparts[]`, rebuilt by ~/agent-workspace/reports/20261203-sender-identities/scripts). */
-type CatalogRow = { kind?: string; address?: string; date?: string; ref?: string; subject?: string; to?: string };
-export interface SenderCatalog { counterparts?: Array<{ id?: string; name?: string; domains?: string[]; counterpartAddresses?: string[]; evidence?: CatalogRow[];
+type CatalogRow = { kind?: string; address?: unknown; date?: string; ref?: string; subject?: string; to?: unknown };
+// The catalog is a rebuilt JSON file: `to`/`address` may be a string or a list of strings (nous_decision:58acad75 failed on an array `to`).
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string" && item.trim() !== "");
+export interface SenderCatalog { counterparts?: Array<{ id?: string; name?: string; domains?: unknown; counterpartAddresses?: unknown; evidence?: CatalogRow[];
   inboundEvidence?: { sample?: CatalogRow[] } }> }
 // Registry and sign-in rows are read live (programs, siteSignin); SIGNIN_MAILBOX is the mailbox codes land in and FREE_SENT a breach, neither an identity.
 export const CATALOG_KIND: Record<string, SenderEvidence["kind"]> = { REG_MAIL: "REGISTRATION", CORRESP: "CORRESPONDENCE", INBOUND: "INBOUND" };
@@ -104,11 +113,13 @@ export const CATALOG_KIND: Record<string, SenderEvidence["kind"]> = { REG_MAIL: 
 /** Operator 3/12 (nous_msg:b8dd0b77): our recorded history with a counterpart (Exim sends, older mail, every mailbox) that a live Gmail search can miss. */
 export function catalogEvidence(catalog: SenderCatalog | null, targets: string[], kinds = CATALOG_KIND): SenderEvidence[] {
   const domains = targets.filter((target) => !target.includes("@"));
-  return (catalog?.counterparts ?? []).filter((entry) => (entry.domains ?? []).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
-    || (entry.counterpartAddresses ?? []).some((address) => reaches(address.toLowerCase(), targets)))
+  return (catalog?.counterparts ?? []).filter((entry) => strings(entry.domains).some((domain) => domains.some((target) => domain === target || domain.endsWith(`.${target}`)))
+    || strings(entry.counterpartAddresses).some((address) => reaches(address.toLowerCase(), targets)))
     .flatMap((entry) => [...(entry.evidence ?? []), ...(entry.inboundEvidence?.sample ?? []).map((row) => ({ ...row, kind: "INBOUND", address: row.to }))]
-      .filter((row) => row.address && row.kind && kinds[row.kind])
+      .flatMap((row) => strings(row.address).map((address) => ({ ...row, address })))
+      .filter((row) => row.kind && kinds[row.kind])
       // REG_MAIL is any mail of theirs in an application's thread: only a real registration mail (registrationKind) outranks correspondence.
-      .map((row) => ({ address: row.address!.toLowerCase(), kind: row.kind === "REG_MAIL" ? registrationKind(row.subject ?? "") ?? "INBOUND" : kinds[row.kind!]!, at: row.date ?? "",
+      .map((row) => ({ address: row.address.toLowerCase(), kind: row.kind === "REG_MAIL" ? registrationKind(row.subject ?? "") ?? "INBOUND" : kinds[row.kind!]!, at: row.date ?? "",
+        ...(row.kind === "CORRESP" && strings(row.to).length ? { to: strings(row.to).join(", ").toLowerCase().match(EMAILS) ?? [] } : {}),
         source: `history ${entry.name ?? entry.id} ${row.kind} ${row.ref ?? ""}${row.subject ? ` "${row.subject}"` : ""}`.trim() })));
 }

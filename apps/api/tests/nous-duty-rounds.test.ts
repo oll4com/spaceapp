@@ -26,6 +26,20 @@ describe("Nous's duty rounds", () => {
     expect(later.split("\n\n")[1]).not.toContain("Unchanged");
   });
 
+  it("queue.md 8/12 REVIEW: a later turn's identical read within 2 minutes folds Recent to id and status; later, changed or same-turn reads stay whole", () => {
+    const queue = (status: string) => ({ name: "dev", report: { available: true, daemonRunning: true, paused: null, active: [{ id: "q-act", status: "VERIFYING", summary: "live", branch: "a" }],
+      recent: [{ id: "q-old", status, summary: "a long summary", branch: "b" }] } }) as never;
+    const at = Date.parse("2026-12-06T10:00:00.000Z");
+    const first = queueReadText("user:rr", "t1", [queue("DEPLOYED")], undefined, at);
+    const brief = queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 90_000);
+    expect(brief).toContain("- q-act VERIFYING");
+    expect(brief.endsWith('Recent: unchanged since 10:00 UTC (your last read 10:00 UTC): q-old DEPLOYED. space_queue_status {"ticket"} reads one in full.')).toBe(true);
+    expect(brief).not.toContain("a long summary");
+    expect(queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 100_000)).toBe(first);
+    expect(queueReadText("user:rr", "t3", [queue("DEPLOYED")], undefined, at + 5 * 60_000)).toContain("a long summary");
+    expect(queueReadText("user:rr", "t4", [queue("FAILED")], undefined, at + 5 * 60_000 + 30_000)).toContain("a long summary");
+  });
+
   it("queue.md 3/12 REVIEW: a pane's reports read again in a later turn say since when none came, per pane; a new report clears it", () => {
     const at = Date.parse("2026-12-04T06:00:00.000Z");
     const read = (pane: string, turn: string, text: string, minutes: number) => sinceLastRead(`reports\u0000user:r\u0000${pane}`, turn, text, "after a new report", at + minutes * 60_000);

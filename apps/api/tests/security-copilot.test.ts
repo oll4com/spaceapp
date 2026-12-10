@@ -252,15 +252,16 @@ describe("Security Copilot service", () => {
     const { service, pane, owner, repository } = serviceFixture();
     await service.registerHosts(owner, [
       { alias: "vm100", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "ALMALINUX" },
-      { alias: "vm214", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "DEBIAN" }
+      { alias: "vm214", label: "debian-host", reach: "SSH", status: "ACTIVE", osFamily: "DEBIAN" }
     ]);
     await service.ingestInventory(owner, pane, inventory({ alias: "vm100", pendingSecurity: [] }));
-    await service.ingestInventory(owner, pane, inventory({ alias: "vm214", label: "public-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
-    await service.registerHosts(owner, [{ alias: "vm214", label: "public-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
-    expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1 });
+    await service.ingestInventory(owner, pane, inventory({ alias: "vm214", label: "debian-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
+    await service.registerHosts(owner, [{ alias: "vm214", label: "debian-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
+    expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1, rebootRequired: ["public-host almalinux8-plesk"] });
     await service.watch();
     const [digest] = await repository.listEvents(owner, pane.id, { types: ["DIGEST"], limit: 1 });
-    expect(digest?.message).toContain("1/1 active hosts inventoried");
+    expect(digest?.message).toContain("1/1 active hosts inventoried; reboot pending on public-host almalinux8-plesk");
+    expect(digest?.message).not.toContain("debian-host");
   });
 
   it("asks for a scan of each container image, groups an image's fixable vulnerabilities into one finding and closes it when the image changes", async () => {

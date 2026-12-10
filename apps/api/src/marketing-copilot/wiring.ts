@@ -4,7 +4,7 @@ import { InMemoryMarketingCopilotRepository, PostgresMarketingCopilotRepository,
 import { makeSpaceId, SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { localArtifactFilePath } from "../artifact-storage.js";
 import { submitCliPrompt } from "../cli-prompt-submit.js";
-import { copilotKickWaitReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
+import { copilotKickWaitReason, copilotRunEndReason, createCopilotRunKick, type CopilotKickWait } from "../copilot-run-kick.js";
 import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { CliTerminalManager } from "../cli-terminal.js";
@@ -212,6 +212,7 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     if (deps.inspect) {
       const kick = createCopilotRunKick({ mode: "MARKETING_COPILOT", store, log: deps.log, inspect: deps.inspect, paused: (pane) => service.settingsOf(pane).paused,
         runView: (owner, pane) => service.runView(owner, pane), kickoff, ...(deps.kickoff ? {} : { started }),
+        finish: async (owner, pane, run, reason) => { if ((await service.activeRun(pane.id))?.id === run.id) await service.stopRun(owner, pane.id, `Run ended: ${copilotRunEndReason(reason)}`); },
         waited: async (owner, pane, reason: CopilotKickWait) => {
           const why = copilotKickWaitReason(reason);
           await notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT", kind: "RUN_WAITING", severity: "INFO",

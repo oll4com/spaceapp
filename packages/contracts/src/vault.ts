@@ -138,13 +138,14 @@ const canonicalOrigin = z.string().max(300).refine((value) => canonicalVaultOrig
 
 /**
  * An item's login page (operator 4/11 16:33 BKK, nous_msg:cc5aba71: Shopflix's origin answers 500, its login page is a path): a
- * plain address, never a secret, on one of the item's own origins, so it changes neither where a login fills nor what matches.
+ * plain address, never a secret, on an origin the item already fills on (its own or one of their registrable domain, vaultOriginCovers;
+ * 10/12 Datadog: the login is on another host than the sign-up), so it changes neither where a login fills nor what matches.
  */
 export function vaultLoginPageProblem(loginPage: string, origins: readonly string[]): string | null {
   let url: URL;
   try { url = new URL(loginPage); } catch { return "The login page is not a web address."; }
   if (url.username || url.password) return "The login page must not carry a username or password.";
-  return origins.includes(url.origin) ? null : `The login page must be on the item's own site (${origins.join(", ")}).`;
+  return vaultOriginCovers(origins, url.origin) ? null : `The login page must be on the item's own site (${origins.join(", ")}).`;
 }
 const loginPageField = z.string().trim().min(1).max(2000);
 /** Where the Vault opens an item: its login page when it has one, else its first origin. */

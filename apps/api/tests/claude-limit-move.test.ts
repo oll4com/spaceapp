@@ -6,7 +6,7 @@ import type { Pane, PaneCliSession } from "@space/contracts";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import type { GatewayAccount, RoomAgentEvent, SpaceNotification } from "@space/contracts";
 import { switchClaudePaneAccount, type ClaudeAccountSwitchDeps } from "../src/claude-account-switch.js";
-import { CLAUDE_LAUNCH_ENV_SINCE, CLAUDE_LIMIT_CONTINUE, claudeLimitMoveDeps, controlPaceHolds, createClaudeDirectPins, createClaudeLimitMove, type ClaudeLimitMoveDeps } from "../src/claude-limit-move.js";
+import { CLAUDE_LAUNCH_ENV_SINCE, CLAUDE_LIMIT_CONTINUE, claudeLimitMoveDeps, claudeModelLimitFallback, controlPaceHolds, createClaudeDirectPins, createClaudeLimitMove, type ClaudeLimitMoveDeps } from "../src/claude-limit-move.js";
 import { atEmptyPrompt } from "../src/room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 
@@ -20,7 +20,7 @@ const observation = (sessionId: string, extra: Partial<RoomPaneObservation> = {}
   tasks: [], text: "────\n❯ \n────", promptFingerprint: `fp-${sessionId}`, ...extra });
 
 function fixture(options: { mode?: Pane["mode"]; account?: string | null; ready?: boolean; pinned?: boolean; after?: Partial<RoomPaneObservation>;
-  limitedState?: RoomPaneObservation["state"] } = {}) {
+  limitedState?: RoomPaneObservation["state"]; limitedText?: string } = {}) {
   let active = session("cli_session:direct1", options.account === undefined ? null : options.account);
   const calls: string[] = [];
   const records: Array<{ outcome: string; text: string }> = [];
@@ -28,7 +28,7 @@ function fixture(options: { mode?: Pane["mode"]; account?: string | null; ready?
     listPanes: async () => [pane(options.mode)],
     activeSession: async () => active,
     inspect: async () => active.sessionId === "cli_session:direct1"
-      ? observation(active.sessionId, { usageLimited: true, state: options.limitedState ?? "IDLE" })
+      ? observation(active.sessionId, { usageLimited: true, state: options.limitedState ?? "IDLE", ...(options.limitedText ? { text: options.limitedText } : {}) })
       : observation(active.sessionId, options.after),
     gatewayReady: async () => options.ready ?? true,
     pinnedDirect: async () => options.pinned ?? false,
@@ -108,6 +108,23 @@ describe("Claude panes at a usage limit move to Space Gateway", () => {
     expect(f.calls).toEqual([]);
     expect(f.records).toEqual([{ outcome: "STAYS", text: expect.stringContaining("while its turn still runs (background agents or shells)") }]);
     expect(await f.mover.gatewayReady()).toBe(true);
+  });
+
+  it("switches model on the same conversation at a one-family limit it cannot leave, then continues, once a session (plan ProxdWUf5jYV step 2b)", async () => {
+    const limitedText = "⎿  You've hit your Opus limit · resets 3pm\n────\n❯ \n────";
+    expect(claudeModelLimitFallback(limitedText)).toBe("sonnet");
+    expect(claudeModelLimitFallback("You've hit your Sonnet limit")).toBe("opus");
+    expect(claudeModelLimitFallback("You've hit your session limit")).toBeNull();
+    const f = fixture({ ready: false, limitedText });
+    for (let tick = 0; tick < 4; tick += 1) await f.mover.tick();
+    expect(f.calls).toEqual(["type /model sonnet into cli_session:direct1", `type ${CLAUDE_LIMIT_CONTINUE} into cli_session:direct1`]);
+    expect(f.records).toEqual([{ outcome: "MODEL_SWITCHED", text: expect.stringContaining("switched it to sonnet on the same conversation and typed continue") },
+      // Still limited after continue (here the other family too): it stays and says so, never switching back.
+      { outcome: "STAYS", text: expect.stringContaining("no ready Claude account") }]);
+    // A session-wide limit never switches model.
+    const plain = fixture({ ready: false, limitedText: "You've hit your session limit\n────\n❯ \n────" });
+    await plain.mover.tick();
+    expect(plain.calls).toEqual([]);
   });
 
   it("leaves a pane the operator put on its direct account", async () => {

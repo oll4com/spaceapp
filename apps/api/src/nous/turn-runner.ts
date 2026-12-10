@@ -2,7 +2,7 @@ import { cellTurnBackend } from "../computer/cell-turn.js";
 import { managedBox } from "../app-version.js";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousRunProvider, type NousTurnReason } from "@space/contracts";
+import { nousModelLabel, NOUS_PROMPT_MAX_CHARS, NOUS_SPACE_ROUTES, nousFreePoolOf, nousSpaceModel, type NousFreePool, type NousRunProvider, type NousTurnReason } from "@space/contracts";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { CLAUDE_CLI_WRAPPER, createPublicCredentialHost } from "../cli-auth-transfer.js";
 import { afterRunningInstall, nousCloudGatewaySteps, withModelNote } from "./nous-cloud-turn.js";
@@ -200,6 +200,9 @@ export function withEarlierAttempts(prompt: string, extra: string): string {
 // Operator nous_msg:5ba7a146: effort "none" (Gemini's thinking is in the model id) is never shown.
 const effortSuffix = (effort: string | null | undefined) => effort && effort !== "none" ? ` (${effort})` : "";
 const routeLabel = (attempt: SpaceAttempt) => `${nousModelLabel(attempt.id)}${effortSuffix(attempt.effort)} on ${attempt.runtime}`;
+const workerModel = (attempt: SpaceAttempt) => attempt.free || attempt.route === "AZURE_OPENAI" ? attempt.id : attempt.model;
+/** Claude credit pools use Messages; Azure selects its own Responses path by model prefix. */
+const POOL_ROUTE: Partial<Record<string, string>> = { BEDROCK: "bedrock", VERTEX: "vertex" };
 /** A runner that used its steps (Codex/OpenCode "… stopped at the Nous turn limit.", Claude Code's max turns): the work is unfinished, not refused. */
 export const NOUS_STEP_LIMIT = /turn limit|max(?:imum)?[ _-]?turns/i;
 /** The CLI broker could not start the turn (5/11 05:26 UTC, public-host out of memory and swap: three INBOX turns failed): transient, nothing ran. */
@@ -228,7 +231,8 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
     // The never-refuse note leads the system prompt (2/11: after the persona it lost to the model's own carve-out of the operator's tests).
     const lead = await neverRefuseOn(owner).catch(() => false) ? [NOUS_NEVER_REFUSE_NOTE] : [];
     const notes = [...(shell ? [NOUS_SHELL_NOTE] : []), ...(options.config.publicDistribution ? [NOUS_PUBLIC_NOTE] : []), ...(managedBox(options.config) ? [NOUS_MANAGED_NOTE] : [])];
-    type Route = { provider: NousRunProvider; model: string; effort: string; fallbackModel: string | null };
+    type Route = { provider: NousRunProvider; model: string; effort: string; fallbackModel: string | null; pool?: string | null };
+    const workerRoute = (attempt: SpaceAttempt): Route => ({ provider: attempt.provider, model: workerModel(attempt), effort: attempt.effort, fallbackModel: null, pool: POOL_ROUTE[attempt.route] ?? null });
     // Nous's own turns stream their text to the dock (operator request 2026-10-24); helpers never do (helperRunner).
     const once = async (route: Route & { prompt: string }) => {
       for (let retry = 0; ; retry++) {
@@ -258,6 +262,7 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
     // An operator's or decision turn that used its steps goes on once with the same turn, MCP token and what it did; a direct model stays on its route, an auto model takes the first route with room now (R54-a).
     let continued: SpaceAttempt | null = null;
     const run = async (route: Route, label: string, extra = "", first?: () => Promise<SpaceAttempt | null>) => {
+      continued = null;
       const prefix = (route.provider === "gemini" && /flash/i.test(route.model)) ? "gemini-flash"
         : (route.provider === "gemini" && route.model.startsWith("claude-")) ? NOUS_SPACE_ROUTES.ANTIGRAVITY_CLAUDE.prefix
         : Object.values(NOUS_SPACE_ROUTES).find((entry) => entry.provider === route.provider)?.prefix;
@@ -268,15 +273,16 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       if (!operatorTurn || !result.isError || !NOUS_STEP_LIMIT.test(result.text)) return result;
       continued = await first?.().catch(() => null) ?? null;
       if (continued) onModel?.(continued.id, continued.effort);
-      const next = continued ? { provider: continued.provider, model: continued.model, effort: continued.effort, fallbackModel: null } : route;
+      const next = continued ? workerRoute(continued) : route;
       return once({ ...next, prompt: withEarlierAttempts(prompt, await nextAttempt(`${continued ? routeLabel(continued) : label}, continued after its step limit`, result.text)) });
     };
     // A turn that acted also fails over when its pool refused (quota, throttle, outage; not a refused key or its own failure), guarded by the same turn, MCP token and repeat-call answers.
     const viaSpace = async (asked: { model: string; effort: string }) => {
       if (!space) throw new NousUnavailableError("The Space provider does not run on this installation.");
-      // Operator 7/12: background turns may run on the granted/free pools ahead of the Claude API key; operator and decision turns never.
-      const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn };
-      const served = await space.run(choice, (attempt, extra) => run({ provider: attempt.provider, model: attempt.free ? attempt.id : attempt.model, effort: attempt.effort, fallbackModel: null },
+      // Operator 7/12: background turns may run on the granted/free pools after every declared route; operator and decision turns never.
+      // Operator 9/12 (8 operator turns "out of tokens" 08:34-10:11 UTC while Z.AI served): the operator's turn takes Z.AI last; decision turns and the other pools do not.
+      const choice = { ...asked, noRoom: picked?.noRoom, lastResort: operatorTurn, free: !operatorTurn, ...(reason === "OPERATOR" ? { operatorPools: ["ZAI"] as NousFreePool[] } : {}) };
+      const served = await space.run(choice, (attempt, extra) => run(workerRoute(attempt),
         routeLabel(attempt), extra, () => space.first(choice)), { signal, onAttempt: (attempt, _index, after) => nextAttempt(routeLabel(attempt), after?.reason ?? refused) });
       const ran = continued ?? served.attempt;
       return { ...served, model: ran.id, effort: ran.effort };
@@ -321,7 +327,7 @@ export function helperRunner(options: NousWiringOptions, backend: ReturnType<typ
       let before = calls?.() ?? 0;
       // Operator 7/12: helpers may run on the granted/free pools ahead of the Claude API key.
       return space.run({ model, effort, noRoom, free: true }, (attempt) => helperRunner(options, backend, pick)({ owner, subagentId, system, prompt, timeoutMs,
-        modelChoice: { provider: attempt.provider, model: attempt.free ? attempt.id : attempt.model, effort: attempt.effort as NousSelectedModel["effort"], fallbackModel: null } }, signal),
+        modelChoice: { provider: attempt.provider, model: workerModel(attempt), effort: attempt.effort as NousSelectedModel["effort"], fallbackModel: null } }, signal),
       { signal, onAttempt: () => { before = calls?.() ?? 0; return ""; }, mayFailOver: () => (calls?.() ?? 0) === before });
     }
     const start = calls?.() ?? 0;

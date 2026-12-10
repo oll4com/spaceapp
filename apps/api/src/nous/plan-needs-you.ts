@@ -1,4 +1,4 @@
-import { heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYou, planIsParked, type ClipboardItem, type NeedsYouBrowserPage, type NeedsYouField, type NotificationListQuery, type NotificationRaiseInput, type NousDecision, type PlanResumeCondition, type SpaceNotification } from "@space/contracts";
+import { heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_KINDS, NEEDS_YOU_START_NOW, needsYou, planIsParked, type ClipboardItem, type NeedsYouBrowserPage, type NeedsYouField, type NotificationListQuery, type NotificationRaiseInput, type NousDecision, type PlanResumeCondition, type SpaceNotification } from "@space/contracts";
 import type { NousRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { agentNeedsYouKey } from "../pane-reports.js";
@@ -263,17 +263,18 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
      * card names, else an open plan its items name, else the open plan running in that pane; with no plan, to a room item (`closedPaneNoticeKey`,
      * operator 15/11 nous_msg:9f70dbbe: a forced close never takes an ask out of Needs you). Call before the pane's cards are resolved.
      */
-    async carry(owner: string, paneId: string): Promise<number> {
+    async carry(owner: string, paneId: string, orphaned?: SpaceNotification[]): Promise<number> {
       const cards: SpaceNotification[] = [];
-      const ownKeys = [agentNeedsYouKey(paneId), `${NOUS_PANE_NOTICE_PREFIX}${paneId}`, `browser-handoff:${paneId}`, `job-apply:handoff:${paneId}`];
+      // `orphaned` (carryOrphans): the deleted pane's cards, found by their link; none is left for the caller to close.
+      const ownKeys = orphaned ? [] : [agentNeedsYouKey(paneId), `${NOUS_PANE_NOTICE_PREFIX}${paneId}`, `browser-handoff:${paneId}`, `job-apply:handoff:${paneId}`];
       for (const key of ownKeys) {
         cards.push(...(await allNotifications(notifications.list, owner, { status: "WAITING", dedupeKey: key })).filter(live));
       }
       // Operator 16/11 21:55 BKK: every other unanswered needs-you card of the pane (a copilot's question, a review) moves too, opened (READ) or not;
       // one Nous still holds stays with Nous. They close once moved (below), so a second PANE_CLOSED finds none.
       // shortcut: a moved card with no dedupeKey stays open beside its copy (counted twice, never lost); resolve by id if one shows up.
-      const waiting = (await allNotifications(notifications.list, owner, { status: "WAITING", paneId }))
-        .filter((card) => live(card) && needsYou(card) && !heldForNous(card) && !cards.some((own) => own.id === card.id) && !ownKeys.includes(card.dedupeKey ?? ""));
+      const waiting = (orphaned ?? await allNotifications(notifications.list, owner, { status: "WAITING", paneId }))
+        .filter((card) => live(card) && (Boolean(orphaned) || needsYou(card)) && !heldForNous(card) && !cards.some((own) => own.id === card.id) && !ownKeys.includes(card.dedupeKey ?? ""));
       // Request 1feac683 (28/11 "Andy needs sign-in", a deleted room's CLI, carried and open for hours): a Room Agent card reads the pane's own CLI, so it ends with the pane.
       for (const key of new Set(waiting.filter((card) => card.source === "ROOM_AGENT").map((card) => card.dedupeKey).filter((key): key is string => Boolean(key)))) {
         await notifications.resolve(owner, key, "its pane was closed");
@@ -314,6 +315,26 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
       // The pane's own keys close in the caller (closedPaneNeedsYou, settle); the others here, now that their ask waits on the plan's or room's item.
       for (const key of new Set(others.map((card) => card.dedupeKey).filter((key): key is string => Boolean(key)))) await notifications.resolve(owner, key, "moved: its pane was closed");
       return carriedCount;
+    },
+
+    /**
+     * Operator 8/12: a deleted room's panes took their unanswered cards out of Needs you (pane_id SET NULL, never carried): 66 copilot cards of
+     * 13/10–4/12 stayed READ and unseen. A card with an ask moves like a closed pane's (`carry`); an older one without (October copilot runs, before
+     * cards carried an ask) resolves, kept in history. Run at start.
+     * shortcut: a room deleted between starts hides its asks until the next start (every deploy); sweep on ROOM_DELETED if that wait matters.
+     */
+    async carryOrphans(owner: string): Promise<{ carried: number; resolved: number }> {
+      const orphans = (await allNotifications(notifications.list, owner, { status: "WAITING", aboveInfo: true }))
+        .filter((card) => !card.paneId && card.link?.paneId && live(card) && NEEDS_YOU_KINDS.test(card.kind) && !/^nous:(?:plan|closed-pane):/.test(card.dedupeKey ?? ""));
+      let carried = 0;
+      let resolved = 0;
+      for (const key of new Set(orphans.filter((card) => !card.payload.ask).map((card) => card.dedupeKey).filter((key): key is string => Boolean(key)))) {
+        resolved += await notifications.resolve(owner, key, "its room was deleted before its ask was carried");
+      }
+      const panes = new Map<string, SpaceNotification[]>();
+      for (const card of orphans.filter((entry) => entry.payload.ask)) panes.set(card.link.paneId!, [...(panes.get(card.link.paneId!) ?? []), card]);
+      for (const [paneId, cards] of panes) carried += await this.carry(owner, paneId, cards);
+      return { carried, resolved };
     }
   };
 }

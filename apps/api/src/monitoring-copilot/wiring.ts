@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { dirname, join } from "node:path";
 import { sentryToken, sentryUnresolvedIssues } from "../sentry-api.js";
 import { eventSchema, nousSettingsSchema, type MonitoringCollectorConfig, type MonitoringEvent, type Pane } from "@space/contracts";
 import { InMemoryMonitoringCopilotRepository, PostgresMonitoringCopilotRepository, type MonitoringCopilotRepository } from "@space/db";
@@ -11,6 +12,7 @@ import type { CopilotReopenDeps } from "../copilot-pane-reopen.js";
 import type { NotificationService } from "../notifications/service.js";
 import { createMonitoringCollector, type MonitoringCollector } from "./collector.js";
 import { memoryHealthProblems, type MemoryHealthOptions } from "./memory-health.js";
+import { createNousLogHealth } from "./nous-log-health.js";
 import { registerMonitoringCopilotRoutes, type MonitoringCopilotRouteDependencies } from "./routes.js";
 import { createMonitoringCopilotService, MONITORING_KICKOFF, type MonitoringCopilotService } from "./service.js";
 
@@ -33,6 +35,8 @@ export interface MonitoringCopilotWiring extends Omit<MonitoringCopilotRouteDepe
   watch: boolean;
   /** Space Memory's files, checked on every watch pass. */
   memoryHealth?: MemoryHealthOptions;
+  /** config.browserEvidenceArtifactRoot: the Nous step log sits beside it (nous/wiring.ts), read with memoryHealth on every watch pass. */
+  artifactRoot?: string;
   /** Tests replace the CLI kickoff. */
   kickoff?: (pane: Pane) => Promise<void>;
   /** The pane's terminal as the Room Agent reads it: a kickoff is typed only at an empty prompt. */
@@ -75,6 +79,8 @@ export function registerMonitoringCopilot(app: FastifyInstance, deps: Monitoring
   const service = createMonitoringCopilotService({
     sentry: { issues: async () => { const token = sentryToken("SPACE_SENTRY_READ_TOKEN_FILE"); return token ? sentryUnresolvedIssues(token) : null; } },
     ...(deps.memoryHealth ? { memoryHealth: () => memoryHealthProblems(deps.memoryHealth!) } : {}),
+    ...(deps.memoryHealth && deps.artifactRoot ? { nousHealth: createNousLogHealth({ root: join(dirname(deps.artifactRoot), "nous-step-log"),
+      nous: async (owner) => { const nous = nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}); return { enabled: nous.enabled, tickMinutes: nous.standingOrders.tickMinutes }; } }) } : {}),
     admins: async () => ((await store.listUsersWithRoomCounts?.()) ?? []).filter((user) => user.role === "ADMIN").map((user) => user.id), log: deps.log,
     repository, store, notifications: deps.notifications, collector: deps.collector ?? createMonitoringCollector({ network: deps.collectorConfig?.network }), collectorConfig: deps.collectorConfig,
     askOwnHosts: async (owner) => nousSettingsSchema.parse((await store.getUserSettings(owner)).nous ?? {}).askOwnHostChanges,

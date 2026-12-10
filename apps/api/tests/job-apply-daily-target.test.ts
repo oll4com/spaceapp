@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore } from "@space/runtime";
 import type { JobApplyRun, Pane } from "@space/contracts";
 import { createConnectorCrypto } from "../src/dot-connectors.js";
-import { createJobApplyRunKick } from "../src/job-apply/routes.js";
+import { askHoldsRunKick, createJobApplyRunKick } from "../src/job-apply/routes.js";
 import { InMemoryJobApplyRepository } from "../src/job-apply/memory-repository.js";
 import { createJobApplyService } from "../src/job-apply/service.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
@@ -32,6 +32,13 @@ function fixture() {
 }
 
 describe("Job Copilot daily application target", () => {
+  it("holds the run kick on a pane's own ask, not on an operator task Nous answers", () => {
+    // 5-8/12: Nous's micro1 "take the video interview from a computer" card held Job Copilot 12 at 0 applications for 2 days.
+    expect(askHoldsRunKick({ status: "READ", payload: { ask: { question: "micro1 interview", answer: { kind: "NOUS" } } } })).toBe(false);
+    expect(askHoldsRunKick({ status: "OPEN", payload: { ask: { question: "2FA code", code: true, answer: { kind: "PANE" } } } })).toBe(true);
+    expect(askHoldsRunKick({ status: "OPEN", payload: {} })).toBe(true);
+    expect(askHoldsRunKick({ status: "DONE", payload: {} })).toBe(false);
+  });
   it("keeps the target in the profile, counts today's pace and names a day's misses in the stats", async () => {
     const { service } = fixture();
     expect((await service.getProfile("user:owner")).dailyTarget).toBe(0);

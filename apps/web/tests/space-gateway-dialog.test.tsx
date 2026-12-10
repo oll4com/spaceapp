@@ -18,7 +18,7 @@ const settings: GatewaySettings = {
   displayAccountWindows: "BOTH", displayBurnProjection: true,
   upstreamStreamTransport: "DEFAULT", promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false, warmupWindows: "BOTH",
   warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null, lanMode: "ENV", lanHost: null, lanPort: null,
-  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, updatedAt: "2026-10-11T10:00:00.000Z"
+  lanAllowedSources: [], disabledLiveProviders: [], nousCloudNewKeyLimits: [], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, updatedAt: "2026-10-11T10:00:00.000Z"
 };
 
 const status: GatewayStatus = {
@@ -461,13 +461,13 @@ describe("SpaceGatewayDialog", () => {
     fireEvent.change(screen.getByLabelText("Nous Claude reserve (%)"), { target: { value: "15" } });
     fireEvent.change(screen.getByLabelText(/^Subscription accounts/), { target: { value: "WEEKLY_PACE" } });
     fireEvent.click(screen.getByRole("switch", { name: "Claude API key fallback" }));
-    // Nous's Space provider order: Claude → Codex → Claude via OpenCode → Gemini Neon → Gemini 3.8 Flash → Claude (Antigravity); Codex moved first.
+    // Nous's Space provider order: Claude → Codex → Claude via OpenCode → Azure OpenAI (3f55d11aa9) → Gemini Neon → Gemini 3.8 Flash → Claude (Antigravity); Codex moved first.
     expect(screen.getByRole("button", { name: "Move Claude up" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Move Codex up" }));
     fireEvent.click(screen.getByRole("button", { name: "Save routing" }));
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ routingStrategy: "FILL_FIRST", subscriptionRouting: "WEEKLY_PACE", claudeReservePercent: 15, planPriority: ["plus", "prolite", "pro"],
       claudeApiKeyFallback: true, providerOrder: [{ route: "CODEX", enabled: true }, { route: "CLAUDE", enabled: true }, { route: "CLAUDE_OPENCODE", enabled: true },
-        { route: "ANTIGRAVITY", enabled: true }, { route: "ANTIGRAVITY_CLAUDE", enabled: true }, { route: "ANTIGRAVITY_FLASH", enabled: true }, { route: "BEDROCK", enabled: false }, { route: "VERTEX", enabled: false }, { route: "LOCAL", enabled: false }] })));
+        { route: "AZURE_OPENAI", enabled: true }, { route: "ANTIGRAVITY", enabled: true }, { route: "ANTIGRAVITY_CLAUDE", enabled: true }, { route: "ANTIGRAVITY_FLASH", enabled: true }, { route: "BEDROCK", enabled: false }, { route: "VERTEX", enabled: false }, { route: "LOCAL", enabled: false }] })));
     fireEvent.click(screen.getByRole("tab", { name: "Compression" }));
     fireEvent.click(await screen.findByLabelText("On"));
     // Shadow (measure without sending) is no longer offered anywhere.

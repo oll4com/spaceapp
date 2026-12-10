@@ -115,7 +115,8 @@ describe("mail triage rules", () => {
     ["a Greek feedback-call offer after the position was filled is action needed", "hr@acme.gr", "Θέση Μηχανικού", "Η θέση έχει καλυφθεί. Σας προτείνουμε μια τηλεφωνική συζήτηση την επόμενη εβδομάδα.", 30, "ACTION_NEEDED"],
     ["a plain Greek rejection is a rejection", "hr@acme.gr", "Η αίτησή σας", "Ευχαριστούμε για το ενδιαφέρον. Δυστυχώς η υποψηφιότητά σας δεν επιλέχθηκε. Σας ευχόμαστε καλή επιτυχία.", 30, "REJECTION"],
     ["a Greek receipt with a conditional is no rejection", "hr@acme.gr", "Λάβαμε την αίτησή σας", "Λάβαμε την αίτησή σας. Αν δεν επιλεχθείτε, θα κρατήσουμε το βιογραφικό σας.", 30, "NONE"],
-    ["a receipt offering help stays a receipt", "no-reply@ashbyhq.com", "Thanks for applying to Acme", "We have received your application for the Engineer role. If you have any questions, please contact us at talent@acme.com.", 30, "CONFIRMATION"]
+    ["a receipt offering help stays a receipt", "no-reply@ashbyhq.com", "Thanks for applying to Acme", "We have received your application for the Engineer role. If you have any questions, please contact us at talent@acme.com.", 30, "CONFIRMATION"],
+    ["a product newsletter offering regions to choose for real-time use asks for no interview (Speechmatics, 7/12)", "Product at Speechmatics <product-updates@send.speechmatics.com>", "Introducing Australian Data Residency", "Australia joins our existing Europe (EU) and United States (US) endpoints, giving you three regions to choose from for real-time and batch transcription.", 30, "NONE"]
   ] as const)("%s", (_name, from, subject, text, minutesAgo, expected) => {
     expect(classifyApplicationMail({ from, subject, text, receivedAt: at(minutesAgo) }, now)).toBe(expected);
   });

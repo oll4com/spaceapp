@@ -501,7 +501,9 @@ it("opens an appointment's whole record from its row: every section, its links, 
   // Operator 4/11 14:39 BKK (nous_msg:a60162597d984866b79b9a2f): the card showed one line; the record holds all he needs.
   const notes = ["ΤΙ ΕΙΝΑΙ: Προαιρετικό webinar του Future Health Challenge. ΔΕΝ είναι τεστ ούτε συνέντευξη.", "ΩΡΑ: Τετ 4/11 17:00 Μπανγκόκ (14:00 GST Ντουμπάι), μπες 5 λεπτά νωρίτερα.",
     "ΕΙΣΟΔΟΣ: https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions\nΛογαριασμός: lab@example.invalid.", "ΓΙΑΤΙ ΑΞΙΖΕΙ: επαφή με γιατρό.",
-    "ΤΙ ΧΡΕΙΑΖΕΣΑΙ: Υπολογιστή με ήχο. Προετοιμασία: artifact:E-frcK9DZ_Fv.", "ΠΗΓΗ: mail πρόσκλησης, thread 1a1a19a38e59d852."].join("\n\n");
+    "ΤΙ ΧΡΕΙΑΖΕΣΑΙ: Υπολογιστή με ήχο. Προετοιμασία: artifact:E-frcK9DZ_Fv.", "ΠΗΓΗ: mail πρόσκλησης, thread 1a1a19a38e59d852.",
+    // The prep file Space writes on creation (operator 10/12, nous_msg:3388792f).
+    "PREP FILE: 20261104-future-health-workshop-prep.md (artifact:prepFH0001)"].join("\n\n");
   upcoming.appointments.push(at("2026-11-04T10:00:00.000Z", { id: "appointment:fh", title: "Future Health workshop", kind: "WEBINAR", timeZone: "Asia/Dubai",
     location: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions", notes, sourceRef: "gmail:spaceappdv@gmail.com:1a1a19a38e59d852" }));
   try {
@@ -510,7 +512,7 @@ it("opens an appointment's whole record from its row: every section, its links, 
     fireEvent.click(await screen.findByRole("button", { name: "Future Health workshop: open details" }));
     const record = screen.getByRole("article", { name: "Future Health workshop: details" });
     expect(within(record).getByText(/17:00–?\s*\(Asia\/Bangkok\) · 14:00 Asia\/Dubai/)).toBeTruthy();
-    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ"]);
+    expect([...record.querySelectorAll("dt")].map((item) => item.textContent)).toEqual(["ΤΙ ΕΙΝΑΙ", "ΩΡΑ", "ΕΙΣΟΔΟΣ", "ΓΙΑΤΙ ΑΞΙΖΕΙ", "ΤΙ ΧΡΕΙΑΖΕΣΑΙ", "ΠΗΓΗ", "PREP FILE"]);
     expect(within(record).getByText(/Λογαριασμός: lab@example.invalid/)).toBeTruthy();
     const links = within(record).getAllByRole("link", { name: "https://hack2skill.com/event/futurehealthchallenge/dashboard/interactions" });
     expect(links.length).toBeGreaterThan(1);
@@ -518,6 +520,7 @@ it("opens an appointment's whole record from its row: every section, its links, 
     expect(within(record).getByRole("link", { name: "Open hack2skill.com" })).toBeTruthy();
     // The prep file opens in Agent Files.
     expect(within(record).getByRole("link", { name: "artifact:E-frcK9DZ_Fv" }).getAttribute("href")).toBe("/api/artifacts/artifact%3AE-frcK9DZ_Fv/download");
+    expect(within(record).getByRole("link", { name: "artifact:prepFH0001" }).getAttribute("href")).toBe("/api/artifacts/artifact%3AprepFH0001/download");
     expect(within(record).getByRole("link", { name: "Open the mail thread" }).getAttribute("href")).toBe("https://mail.google.com/mail/u/spaceappdv%40gmail.com/#all/1a1a19a38e59d852");
     fireEvent.click(within(record).getByRole("button", { name: "Edit Future Health workshop" }));
     expect(screen.queryByRole("article")).toBeNull();

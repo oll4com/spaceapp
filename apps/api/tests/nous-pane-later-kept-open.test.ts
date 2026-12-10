@@ -30,3 +30,15 @@ describe("space_pane_checked on a pane kept for a later wait", () => {
     expect((await held(true, true, promote))?.result).toContain("close it now");
   });
 });
+
+// Findings 9/12 (Bruno/Leo, Bruno/Paul): space_close_pane kept the pane open for its due task, then every KEEP_OPEN wording was refused.
+describe("space_pane_checked on a pane close_pane keeps for its due task", () => {
+  const dueTask = { id: "task:abc", title: "Daily report", status: "OPEN", paneId: pane.id, schedule: { nextRunAt: new Date(Date.now() + 3_600_000).toISOString() } };
+  const check = (tasks: unknown[], note: string) => paneLaterHold({ verdict: "KEEP_OPEN", note, nextCheckInMinutes: 600 }, pane, async () => tasks as never, async () => "save", Date.now(),
+    { owner: "user:o", deps: { closeouts: { roomCloseouts: async () => [] } } });
+  it("records a later-time note when a task bound to the pane is due, refuses it when none is", async () => {
+    expect(await check([dueTask], "Space refused the close for its bound task task:abc.")).toBeNull();
+    expect(await check([dueTask], "Space refused the close.")).toBeNull();
+    expect((await check([], "Space refused the close."))?.display).toBe("need not stay open");
+  });
+});

@@ -89,7 +89,7 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
     return {
       paneId: pane.id, settings, siteSignins: await siteSigninsFor(deps.store)?.list(owner) ?? [],
       channels: Object.fromEntries(await Promise.all(MARKETING_CHANNELS.map(async (id) => [id, { ...settings.channels[id], effectiveAutonomy: effectiveMarketingAutonomy(settings, id),
-        signin: await siteSigninFor(deps.store, owner, ({X:"x.com",LINKEDIN:"linkedin.com",REDDIT:"reddit.com",HACKER_NEWS:"news.ycombinator.com",PRODUCT_HUNT:"producthunt.com",DEVTO:"dev.to",YOUTUBE:"youtube.com",GITHUB:"github.com",BLOG:null})[id]) }]))),
+        signin: await siteSigninFor(deps.store, owner, ({X:"x.com",LINKEDIN:"linkedin.com",REDDIT:"reddit.com",HACKER_NEWS:"news.ycombinator.com",PRODUCT_HUNT:"producthunt.com",DEVTO:"dev.to",YOUTUBE:"youtube.com",GITHUB:"github.com",DISCORD:"discord.com",BLOG:null})[id]) }]))),
       run: await service.runView(owner, pane), campaigns: await service.listCampaigns(owner, ["ACTIVE", "PROPOSED"]), bookmarks: await service.listBookmarks(owner)
     };
   });

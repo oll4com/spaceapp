@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
-import { SPACE_INSTALL_ROOT, type NousCloudDay, type NousCloudInstall, type NousCloudModel, type NousCloudReport, type NousCloudRollout } from "@space/contracts";
-import { hashGatewayApiKey, isClaudeCodeRequest, readPresentedApiKey } from "@space/gateway";
+import { NOUS_FREE_POOLS, SPACE_INSTALL_ROOT, type NousCloudDay, type NousCloudInstall, type NousCloudModel, type NousCloudReport, type NousCloudRollout } from "@space/contracts";
+import { hashGatewayApiKey, isClaudeCodeRequest, NOUS_CLOUD_KEY_PREFIX, readPresentedApiKey } from "@space/gateway";
 import { sendApiError } from "./http-errors.js";
 import { chatOnClaude } from "./nous-cloud-chat-claude.js";
 import { searchYouTube } from "./nous/youtube-tools.js";
@@ -173,7 +173,7 @@ export const NOUS_CLOUD_LIVE_VOICE_PATH = `${GATEWAY_PREFIX}/live/voice/:ticket`
 export const NOUS_CLOUD_GATEWAY_PATHS = [...GATEWAY_ROUTES.map(([, path]) => `${GATEWAY_PREFIX}/${path}`), `${GEMINI_PREFIX}/models/:call`, NOUS_CLOUD_GOOGLE_TOKEN_PATH, NOUS_CLOUD_IMAGES_PATH, NOUS_CLOUD_POLICY_PATH, NOUS_CLOUD_YOUTUBE_PATH,
   NOUS_CLOUD_LIVE_SESSION_PATH, NOUS_CLOUD_LIVE_VOICE_PATH, "/api/nous-cloud/accounts/:account/gateway-key"];
 const FORWARD_HEADERS = ["content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta", "user-agent"];
-export const NOUS_CLOUD_KEY_PREFIX = "Nous Cloud ";
+export { NOUS_CLOUD_KEY_PREFIX };
 export type NousCloudGateway = {
   url: string;
   keyByHash: (keyHash: string) => Promise<{ name: string; isActive: boolean; expiresAt: string | null; allowedProviders?: string[] } | null>;
@@ -185,8 +185,9 @@ const PROVISION_KEY_FILE = join(SPACE_INSTALL_ROOT, "secrets", "space-nous-cloud
  * A new account key's defaults; the admin changes each in Space Gateway > Keys. Operator 28/11: Claude (Messages through /pools/space),
  * then the Gemini model the box names (antigravity, the Gemini route); Codex stays for boxes on run-spaceapp 1.2.5, whose turns use the chat API only.
  * Never the paid Claude API key. Its limits come from Gateway settings `nousCloudNewKeyLimits` (default US$5 a day; the nousapp.dev admin sets them).
+ * The free pools serve the key's Auto once every declared route refused (operator 8/12, space-pool.ts; migration 0450 adds them to the older keys).
  */
-const NEW_KEY = { trafficClass: "BACKGROUND", allowedProviders: ["claude", "antigravity", "codex"] } as const;
+const NEW_KEY = { trafficClass: "BACKGROUND", allowedProviders: ["claude", "antigravity", "codex", ...Object.values(NOUS_FREE_POOLS).map((pool) => pool.slug)] } as const;
 /** Code Assist wraps each Gemini answer as {response}; the Gemini API shape is the answer itself. */
 const unwrapCodeAssist = (value: unknown) => (value && typeof value === "object" && "response" in value ? (value as { response: unknown }).response : value);
 /** The same unwrapping per SSE `data:` line, across chunk boundaries. */
@@ -213,7 +214,7 @@ export function unwrapCodeAssistSse(body: ReadableStream<Uint8Array>): ReadableS
 /**
  * Every Gateway refusal of a box reaches it as 403, which no client retries: as a 429 the box's OpenCode retried each step ~110 s before its next
  * model ran (28/11 a spent key budget; 29/11 12:48Z reset box: Claude for a non-Claude-Code caller and Antigravity no_accounts, 3.7 min to "what time is it").
- * A box turn always has a next step (Claude, then Antigravity, then the key's Auto; never a free model), and an exhausted chain retries the turn itself (NOUS_CLOUD_BUSY).
+ * A box turn always has a next step (Claude, then Antigravity, then the key's Auto, whose last steps are the ranked free pools; never OpenCode's free model), and an exhausted chain retries the turn itself (NOUS_CLOUD_BUSY).
  */
 async function relayRefusal(reply: FastifyReply, answer: Response) {
   return reply.code(403).send(await answer.text().catch(() => ""));

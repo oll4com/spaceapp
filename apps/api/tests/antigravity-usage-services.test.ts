@@ -107,7 +107,7 @@ describe("antigravity usage services", () => {
   });
 
   async function collectOne(loadCodeAssist: Record<string, unknown>, check: (acc: Awaited<ReturnType<ReturnType<typeof createAntigravityUsageAccountProvider>>>["data"][number], list: Awaited<ReturnType<ReturnType<typeof createAntigravityUsageAccountProvider>>>) => void,
-    hiddenEmails?: () => Promise<Map<string, string>>) {
+    gatewayAccounts?: () => Promise<GatewayAccountRecord[]>) {
     const tempDir = await mkdtemp(join(tmpdir(), "space-test-gemini-"));
     try {
       const p1Dir = join(tempDir, "space-gemini", "profiles", "in1", "home", ".gemini", "antigravity-cli");
@@ -171,11 +171,11 @@ describe("antigravity usage services", () => {
         codexHome: tempDir,
         fetchImpl: mockFetch as unknown as typeof fetch,
         profileLabels: async () => new Map([["in1", "Indgmopai 1"]]),
-        hiddenEmails
+        gatewayAccounts
       });
 
       const result = await provider();
-      if (hiddenEmails) {
+      if (gatewayAccounts) {
         check(result.data[0]!, result);
         return;
       }
@@ -267,13 +267,23 @@ describe("antigravity usage services", () => {
   });
 
   it("leaves out a profile whose account Space Gateway keeps out of rotation, at once and only that one", async () => {
-    let paused = new Map([["INDGMOPAI1@gmail.com".toLowerCase(), "PAUSED"]]);
+    const paused = (email: string) => ({ id: "gw:paused", label: "Paused", email, provider: "ANTIGRAVITY", status: "PAUSED", planType: "free" }) as GatewayAccountRecord;
     await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc, list) => {
       expect(acc).toBeUndefined();
       expect(list.outOfRotation?.[0]?.gatewayStatus).toBe("PAUSED");
-    }, async () => paused);
-    paused = new Map([["someone-else@example.com", "PAUSED"]]);
-    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("indgmopai1@gmail.com"), async () => paused);
+    }, async () => [paused("INDGMOPAI1@gmail.com")]);
+    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("indgmopai1@gmail.com"), async () => [paused("someone-else@example.com")]);
+  });
+
+  it("returns the actual Gateway pool and current group windows even without any readable local profile", async () => {
+    const window = (usedPercent: number, resetAt: string) => ({ usedPercent, resetAt, windowMinutes: 300 });
+    const member = { id: "gw:one", provider: "ANTIGRAVITY", label: "One", email: "one@example.test", planType: "free", status: "ACTIVE", source: "PROFILE_ADOPTION", sourceRef: "one",
+      quotaGroups: [{ key: "gemini", primaryWindow: window(20, "2026-12-01T12:00:00Z"), secondaryWindow: window(40, "2026-12-05T12:00:00Z") }] } as GatewayAccountRecord;
+    const gatewayAccounts = vi.fn<() => Promise<GatewayAccountRecord[]>>().mockResolvedValueOnce([member]).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("unavailable"));
+    const read = createAntigravityUsageAccountProvider({ codexHome: "/nonexistent", gatewayAccounts, now: () => new Date("2026-12-02T12:00:00Z") });
+    expect(await read()).toMatchObject({ data: [], gatewayAccounts: [{ id: member.id, profileId: "one", gemini: { fiveHourRemainingPercent: null, weeklyRemainingPercent: 60 }, tier: "Free" }] });
+    expect((await read()).gatewayAccounts).toEqual([]);
+    expect((await read()).gatewayAccounts).toBeUndefined();
   });
 
   it("labels an account without a paid tier as Free", async () => {

@@ -1,6 +1,6 @@
 import { requestDoneView, requestPlanView, requestUpdatesView } from "../nous/nous-done-events.js";
 import { useSyncExternalStore } from "react";
-import { needsYou, needsYouBrowserPage, needsYouMail, type InboxThreadView, type NotificationLink, type NotificationsPending, type NotificationStreamPayload, type SpaceNotification } from "@space/contracts";
+import { needsYou, needsYouBrowserPage, needsYouLinkedPane, needsYouMail, type InboxThreadView, type NotificationLink, type NotificationsPending, type NotificationStreamPayload, type SpaceNotification } from "@space/contracts";
 import { api } from "../../api.js";
 import { readHiddenDockIds } from "../docks/use-docks-visibility.js";
 import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
@@ -197,11 +197,12 @@ export function goToNeedsYouPane(notification: SpaceNotification, float = false)
   // A card about a mail opens that mail's review or thread (operator 12/11 23:19 BKK), also one raised without a target; a page target stays.
   const mail = !notification.link.target || /^(?:thread|review):/.test(notification.link.target) ? needsYouMail(notification)?.target : undefined;
   const opened = mail ? { ...notification, link: { ...notification.link, target: mail } } : notification;
+  const linked = needsYouLinkedPane(notification);
   if (notification.roomId && notification.paneId) requestNousFocus({ roomId: notification.roomId, paneId: notification.paneId, immediate: true, notification: opened, ...(float ? { float } : {}) });
   // Operator 13/11 15:37 BKK («παταω go to pane και δεν κανει τιποτα»): a plan's card has no pane of its own: Go takes them to its plan's pane (the
   // link the server stamped; "activity", its default, so a CLI pane counts as a place), else opens the plan. Never a dead click.
-  else if (notification.link.roomId && notification.link.paneId) requestNousFocus({ roomId: notification.link.roomId, paneId: notification.link.paneId, immediate: true,
-    notification: { ...opened, roomId: notification.link.roomId, paneId: notification.link.paneId, link: { ...opened.link, target: opened.link.target ?? "activity" } } });
+  else if (notification.link.roomId && linked) requestNousFocus({ roomId: notification.link.roomId, paneId: linked, immediate: true,
+    notification: { ...opened, roomId: notification.link.roomId, paneId: linked, link: { ...opened.link, paneId: linked, target: opened.link.target ?? "activity" } } });
   else if (typeof notification.payload.planId === "string") { requestPlanView(notification.payload.planId); navigator?.({ surface: "nous" }, notification); }
   else openNeedsYouCard(notification);
 }

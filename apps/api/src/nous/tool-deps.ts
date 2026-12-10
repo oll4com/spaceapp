@@ -97,6 +97,8 @@ export interface NousCopilotDeps {
   control?(owner: string, pane: Pane, action: CopilotControlAction): Promise<string>;
   /** A mail handed to the Mail Copilot of that pane (its card's Send to AI), with Nous's words as the note. */
   mailFix?(owner: string, paneId: string, fix: { account: string; threadId: string; note: string }): Promise<void>;
+  /** Release a NEEDS_DECISION Engineer project to READY (Nous with warm allowance). */
+  releaseProject?(owner: string, projectId: string, reason: string): Promise<string>;
 }
 
 export interface NousToolDeps {

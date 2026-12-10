@@ -5,8 +5,7 @@ import {
   type PluginCatalogItem,
   type PluginConnectionState,
   type PluginWithState,
-  type ConnectPluginInput,
-  type AgentPluginConfig
+  type ConnectPluginInput
 } from "@space/contracts";
 import { parseSkillFrontmatter } from "@space/runtime";
 import { SPACE_AGENT_HOME, SPACE_INSTALL_ROOT } from "@space/contracts";
@@ -610,7 +609,6 @@ export class PluginsService {
   ) {}
   private get root() { return this.storageDirectory ?? pluginsStorageRoot(); }
   private get connectionsFile() { return join(this.root, "connections.json"); }
-  private get agentConfigsFile() { return join(this.root, "agent-configs.json"); }
   private async ensureDir(): Promise<void> {
     if (!existsSync(this.root)) {
       await mkdir(this.root, { recursive: true });
@@ -636,26 +634,6 @@ export class PluginsService {
     const list = Array.from(connections.values()).map(({ pluginId, status, connectedAt, lastHealthCheckAt, accountLabel, error }) =>
       ({ pluginId, status, connectedAt, lastHealthCheckAt, accountLabel, error }));
     await writeFile(this.connectionsFile, JSON.stringify(list, null, 2), "utf-8");
-  }
-
-  private async loadAgentConfigs(): Promise<Map<string, AgentPluginConfig>> {
-    await this.ensureDir();
-    if (!existsSync(this.agentConfigsFile)) {
-      return new Map();
-    }
-    try {
-      const raw = await readFile(this.agentConfigsFile, "utf-8");
-      const list = JSON.parse(raw) as AgentPluginConfig[];
-      return new Map(list.map((c) => [c.paneId, c]));
-    } catch {
-      return new Map();
-    }
-  }
-
-  private async saveAgentConfigs(configs: Map<string, AgentPluginConfig>): Promise<void> {
-    await this.ensureDir();
-    const list = Array.from(configs.values());
-    await writeFile(this.agentConfigsFile, JSON.stringify(list, null, 2), "utf-8");
   }
 
   private static readonly DEFAULT_TOOL_COUNTS: Record<string, number> = {
@@ -897,37 +875,12 @@ export class PluginsService {
     return { ok: true, upgradedCount: 0, upgraded: [], message: "Built-in plugins are pinned and update with SpaceApp releases." };
   }
 
-  async getAgentConfig(paneId: string): Promise<AgentPluginConfig> {
-    const configs = await this.loadAgentConfigs();
-    return configs.get(paneId) ?? {
-      paneId,
-      enabledPluginIds: [],
-      disabledPluginIds: []
-    };
-  }
-
-  async setAgentConfig(config: AgentPluginConfig): Promise<AgentPluginConfig> {
-    const configs = await this.loadAgentConfigs();
-    configs.set(config.paneId, config);
-    await this.saveAgentConfigs(configs);
-    return config;
-  }
-
-  async getConnectedPluginTools(paneId?: string): Promise<Array<{ id: string; name: string; description: string; pluginId: string }>> {
+  // Per-pane access to third-party MCP apps is mcp_app_grants (mcp-app-grants.ts); agent-configs.json was never enforced and is retired.
+  async getConnectedPluginTools(): Promise<Array<{ id: string; name: string; description: string; pluginId: string }>> {
     const plugins = await this.getPlugins();
     const connected = plugins.filter((p) => p.connection.status === "CONNECTED");
-    
-    let allowedPluginIds = connected.map((p) => p.id);
-    if (paneId) {
-      const agentConfig = await this.getAgentConfig(paneId);
-      if (agentConfig.disabledPluginIds.length > 0) {
-        allowedPluginIds = allowedPluginIds.filter((id) => !agentConfig.disabledPluginIds.includes(id));
-      }
-    }
-
     const tools: Array<{ id: string; name: string; description: string; pluginId: string }> = [];
     for (const plugin of connected) {
-      if (!allowedPluginIds.includes(plugin.id)) continue;
       tools.push({
         id: `plugin:${plugin.id}`,
         name: `${plugin.displayName} Tools`,

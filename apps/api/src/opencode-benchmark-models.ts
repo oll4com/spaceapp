@@ -112,6 +112,18 @@ const SPACE_GATEWAY_FALLBACK_MODELS: Record<string, ChessCliModel[]> = {
     { id: "space-gateway-zai/glm-4.5-flash", name: "glm-4.5-flash", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-zai/glm-4.7-flash", name: "glm-4.7-flash", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-zai/glm-4.6v-flash", name: "glm-4.6v-flash", efforts: ["low", "medium", "high"] },
+    // Paid GLM on the Z.ai $300 startup credit (the gateway's paidOnGrant, until 5/1/2027).
+    { id: "space-gateway-zai/glm-4.5", name: "glm-4.5", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-4.5-air", name: "glm-4.5-air", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-4.6", name: "glm-4.6", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-4.7", name: "glm-4.7", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5", name: "glm-5", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.1", name: "glm-5.1", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.2", name: "glm-5.2", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.3", name: "glm-5.3", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.3-flash", name: "glm-5.3-flash", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.3-flashx", name: "glm-5.3-flashx", efforts: ["low", "medium", "high"] },
+    { id: "space-gateway-zai/glm-5.4", name: "glm-5.4", efforts: ["low", "medium", "high"] },
   ],
   "space-gateway-inception": [
     { id: "space-gateway-inception/mercury-3", name: "mercury-3", efforts: ["low", "medium", "high"] },
@@ -122,6 +134,9 @@ const SPACE_GATEWAY_FALLBACK_MODELS: Record<string, ChessCliModel[]> = {
     { id: "space-gateway-freeai/mistral", name: "mistral", efforts: ["default"] },
     { id: "space-gateway-freeai/deepseek-r1-7b", name: "deepseek-r1-7b", efforts: ["low", "medium", "high"] },
     { id: "space-gateway-freeai/deepseek-r1", name: "deepseek-r1", efforts: ["low", "medium", "high"] },
+  ],
+  "space-gateway-azure": [
+    { id: "space-gateway-azure/gpt-5-mini", name: "GPT-5 Mini (Azure credits)", efforts: ["low", "medium", "high"] },
   ],
 };
 

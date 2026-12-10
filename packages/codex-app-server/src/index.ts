@@ -472,7 +472,7 @@ export interface CodexAppServerSocketControlService {
   readCurrentThreadId?(): Promise<string | null | undefined>;
   startManagedTurn?(input: CodexAppServerSocketStartTurnInput): Promise<CodexManagedStartedTurn>;
   readThread?(threadId: string): Promise<CodexNativeThread>;
-  readThreadSettings?(threadId: string): Promise<{ modelId: string; reasoningEffort: string; cwd: string; isTurnActive: boolean }>;
+  readThreadSettings?(threadId: string): Promise<{ modelId: string; modelProvider?: string; reasoningEffort: string; cwd: string; isTurnActive: boolean }>;
   readRateLimits?(): Promise<{source:"NATIVE_ACCOUNT";checkedAt:string;windows:Array<{usedPercent:number;resetsAt:number|null}>;blocked:boolean}>;
   getThreadName?(threadId: string): Promise<string | null>;
   renameThread?(input: {threadId: string; name: string}): Promise<string>;
@@ -2182,13 +2182,15 @@ function parseSocketModelOption(value: unknown): CodexAppServerSocketModelOption
     }
   }
   const reasoningOptions = [...reasoningOptionsById.values()];
+  // Native model/list uses default "none" with an empty list for a model without an effort control.
+  const noEffort = defaultReasoningEffort === "none" && Array.isArray(model?.supportedReasoningEfforts) && !model.supportedReasoningEfforts.length;
   if (
     !id ||
     !codexModelIdentifierPattern.test(id) ||
     !displayName ||
     typeof model?.isDefault !== "boolean" ||
     !defaultReasoningEffort ||
-    !reasoningOptionsById.has(defaultReasoningEffort)
+    (!noEffort && !reasoningOptionsById.has(defaultReasoningEffort))
   ) {
     throw new Error("Codex App Server model/list response was invalid.");
   }
@@ -2198,7 +2200,7 @@ function parseSocketModelOption(value: unknown): CodexAppServerSocketModelOption
     description: boundedProviderText(model?.description, 500),
     isDefault: model.isDefault,
     defaultReasoningEffort,
-    supportedReasoningEfforts: reasoningOptions.map((option) => option.reasoningEffort),
+    supportedReasoningEfforts: noEffort ? ["none"] : reasoningOptions.map((option) => option.reasoningEffort),
     reasoningOptions
   };
 }
@@ -2338,7 +2340,8 @@ export function createCodexAppServerSocketControlService(
       if (thread?.id !== threadId || !modelId || !reasoningEffort || !cwd) {
         throw new Error("Codex did not confirm its native thread settings.");
       }
-      return { modelId, reasoningEffort, cwd, isTurnActive: stringField(asRecord(thread.status), "type") === "active" };
+      const modelProvider = stringField(thread, "modelProvider");
+      return { modelId, ...(modelProvider ? { modelProvider } : {}), reasoningEffort, cwd, isTurnActive: stringField(asRecord(thread.status), "type") === "active" };
     }),
     getThreadName: (id) => runCodexAppServerSocketProtocol(options, async (client) => {
       const threadId = requiredSocketIdentifier(id, "thread id");

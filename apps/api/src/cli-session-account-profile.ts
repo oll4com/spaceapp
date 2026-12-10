@@ -1,5 +1,6 @@
 import type { PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
+import { codexAzureProfileId } from "./codex-azure-profile.js";
 import { isCliAccountProfileRuntimeId } from "./cli-account-profile-runtimes.js";
 import { createGatewayCliAccounts } from "./gateway/gateway-cli-accounts.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
@@ -41,6 +42,10 @@ export function createCliSessionAccountProfileResolver(deps: AccountDependencies
     sourceSession?: PreviousAccount | null;
   }): Promise<string | null> => {
     if (input.accountProfileId !== undefined) return input.accountProfileId;
+    if (input.runtimeId === "cli:codex") {
+      const session = input.sourceSession ?? input.previousSession;
+      return session?.runtimeId === "cli:codex" && session.accountProfileId === codexAzureProfileId ? codexAzureProfileId : null;
+    }
     if (input.runtimeId === "cli:claude") {
       const previous = input.previousSession ?? (await deps.store.listPaneCliSessions(input.paneId, 1))[0];
       const sameRuntime = previous?.runtimeId === input.runtimeId ? previous : null;

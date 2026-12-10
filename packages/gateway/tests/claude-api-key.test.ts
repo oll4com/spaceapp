@@ -103,6 +103,10 @@ describe("Claude API key account", () => {
     const monthly = "You have reached your API usage limits: your organization has crossed its monthly API usage threshold. You will regain access on 2026-12-01 at 00:00 UTC.";
     expect(claudeCreditsExhausted(429, monthly)).toBe(true);
     expect(claudeAccessReturnsAt(monthly)).toBe(Date.parse("2026-12-01T00:00:00Z") / 1000);
+    // 10/12: the organization's own spend limit is a 400 "specified API usage limits"; missed, the key stayed ACTIVE and Nous kept calling it.
+    const specified = "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.";
+    expect(claudeCreditsExhausted(400, specified)).toBe(true);
+    expect(claudeAccessReturnsAt(specified)).toBe(Date.parse("2027-01-01T00:00:00Z") / 1000);
     expect(claudeAccessReturnsAt("Number of request tokens has exceeded your per-minute rate limit")).toBeUndefined();
   });
 

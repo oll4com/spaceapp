@@ -1,6 +1,6 @@
 import { execFile, spawn } from "./safe-child-process.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { accessSync, constants, createReadStream, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -47,7 +47,7 @@ import type { BrowserSelectState, VaultHostFillResult, VaultHostTarget } from "@
 import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { readVaultTarget, runSealedFill, vaultPageFrames, type SealedFillPage } from "./vault/sealed-fill.js";
 import { SpaceConflictError, SpaceFeatureDisabledError, SpaceNotFoundError, makeSpaceId, nowIso, redactMemoryText, type SpaceStore } from "@space/runtime";
-import { parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, type WebAuthnPending } from "./browser-webauthn.js";
+import { WEBAUTHN_BRIDGE_MS, bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, type WebAuthnBridgeInput, type WebAuthnPending } from "./browser-webauthn.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
 import type { SpaceApiConfig } from "./config.js";
 import { challengeFitScript } from "./challenge-fit.js";
@@ -339,7 +339,7 @@ interface BrowserRuntime {
   /** The move off a detached active tab now running (`reactivate`); every use waits for it. */
   reactivating?: Promise<void>;
   /** Open passkey requests of the pane's pages, by page session, context and the page's request number. */
-  webAuthnPending?: Map<string, WebAuthnPending>;
+  webAuthnPending?: Map<string, WebAuthnPending & { client?: CdpClient }>;
 }
 
 /** Another Google account's Chrome (shared with the panes that use that account) holding some of a pane's tabs. */
@@ -464,6 +464,8 @@ export interface BrowserSessionManager {
   /** Vault sealed fill (ADR-012); only the Browser Host process implements them. */
   vaultTarget?(pane: Pane): Promise<VaultHostTarget>;
   vaultFill?(pane: Pane, request: unknown, traceId: string): Promise<VaultHostFillResult>;
+  /** The passkey bridge to the operator's own device (browser-webauthn.ts); the API checks the operator's handoff first. */
+  passkey?(pane: Pane, input: WebAuthnBridgeInput): Promise<unknown>;
   /** Verifies the account's profile with Google; launches it only when `launch` is true and no pane is using it. */
   checkGoogleAccount?(identity: GoogleAccountBrowserIdentity, launch: boolean, context?: BrowserHostActorContext): Promise<GoogleAccountBrowserCheckResult>;
   /**
@@ -3368,9 +3370,11 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     let origin = pending.get(key)?.origin;
     if (report.state !== "start") pending.delete(key);
     else {
-      origin = await client.send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "location.origin", contextId, returnByValue: true }, event.sessionId)
-        .then((answer) => typeof answer.result?.value === "string" ? answer.result.value.slice(0, 200) : "unknown", () => "unknown");
-      pending.set(key, { origin, kind: report.kind, since: nowIso() });
+      // window, top and location are unforgeable, so the page cannot pose as its top frame or another origin.
+      const [read, top] = await client.send<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "[location.origin, window === top]", contextId, returnByValue: true }, event.sessionId)
+        .then((answer) => Array.isArray(answer.result?.value) ? answer.result.value as unknown[] : [], () => []);
+      origin = typeof read === "string" ? read.slice(0, 200) : "unknown";
+      pending.set(key, { origin, kind: report.kind, since: nowIso(), top: top === true, requestId: randomBytes(9).toString("base64url"), client });
       const text = webAuthnText(await operatorSettingsOf(runtime.paneId).catch(() => null));
       await client.send("Runtime.evaluate", { expression: webAuthnShowExpression(webAuthn.key, text), contextId }, event.sessionId).catch(() => undefined);
     }
@@ -4517,6 +4521,35 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     return runSealedFill(vaultPage(pane, runtime), vaultBroker, request);
   }
 
+  /** The passkey bridge (docs/plans/2026-12-07-pane-webauthn-bridge.md): a top-frame https request's options once, its answer within 120 s. */
+  async function passkeyForPane(pane: Pane, input: WebAuthnBridgeInput): Promise<unknown> {
+    const runtime = await ensureRuntime(await requireActiveSession(pane));
+    const pages = new Set(runtime.pageSessions.values());
+    const entry = [...runtime.webAuthnPending ?? []].find(([key, request]) => pages.has(key.split(":")[0]!) && request.top && request.origin.startsWith("https://"));
+    if (input.op === "status") return { request: entry ? { requestId: entry[1].requestId, origin: entry[1].origin, kind: entry[1].kind } : null };
+    if (!entry || entry[1].requestId !== input.requestId) throw new SpaceNotFoundError("The page's passkey request has ended.");
+    const [key, request] = entry;
+    const [sessionId, contextId, id] = key.split(":");
+    const page = `globalThis[${JSON.stringify(webAuthn.key)}]`;
+    const call = (expression: string) => (request.client ?? runtime.client).send<{ result?: { value?: unknown } }>("Runtime.evaluate",
+      { expression, contextId: Number(contextId), returnByValue: true }, sessionId).then((answer) => answer.result?.value);
+    if (input.op === "options") {
+      if (request.optionsAt) throw new SpaceConflictError("This passkey request was already sent to a device.");
+      const options = parseBridgedOptions(await call(`${page}?.options(${Number(id)})`));
+      if (!options) throw new SpaceConflictError("The page's passkey options could not be read.");
+      request.optionsAt = Date.now();
+      setTimeout(() => { if (runtime.webAuthnPending?.get(key) === request) void call(`${page}?.answer(${Number(id)}, null, "TimeoutError")`).catch(() => undefined); }, WEBAUTHN_BRIDGE_MS).unref();
+      return { origin: request.origin, kind: request.kind, options };
+    }
+    if (!request.optionsAt || Date.now() - request.optionsAt > WEBAUTHN_BRIDGE_MS) throw new SpaceConflictError("This passkey request was not sent to a device, or its two minutes ended.");
+    const credential = input.credential === undefined ? null : parseBridgedCredential(input.credential);
+    if (input.credential !== undefined && !credential) throw new SpaceConflictError("The passkey answer is not a valid credential.");
+    const answered = await call(credential
+      ? `${page}?.answer(${Number(id)}, ${JSON.stringify(credential)}, null)`
+      : `${page}?.answer(${Number(id)}, null, ${JSON.stringify(bridgedErrorName(input.error))})`);
+    return { answered: answered === true };
+  }
+
   async function diagnosticsForPane(pane: Pane, includeNetwork: boolean, limit: number) {
     const session = await requireActiveSession(pane);
     const runtime = await ensureRuntime(session);
@@ -4708,6 +4741,7 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
     diagnostics: diagnosticsForPane,
     vaultTarget: vaultTargetForPane,
     vaultFill: (pane, request) => vaultFillForPane(pane, request),
+    passkey: passkeyForPane,
     async adoptPaneGoogleProfile(source, context) {
       if (context && (context.holderType !== "OPERATOR" || context.holderId !== source.ownerUserId)) {
         throw new SpaceConflictError("Only the account owner can move a pane's Google sign-in.");

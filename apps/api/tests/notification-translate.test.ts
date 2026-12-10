@@ -200,7 +200,10 @@ describe("needs-you cards in the operator's language", () => {
     fetchImpl.mockImplementationOnce(async () => new Response(JSON.stringify({ choices: [{ message: { content: "{\"0\": \"Άνοι" }, finish_reason: "length" }] })))
       .mockImplementationOnce(reply("{\"0\": \"Άνοιξε\"}"));
     expect(await translate(["Open it"], "el")).toEqual(["Άνοιξε"]);
-    fetchImpl.mockImplementationOnce(reply("Sorry, here: ["));
+    // An answer with no JSON object asks the next route (stable 8/12 02:12Z: 4,141 characters with no object lost the card's translation).
+    fetchImpl.mockImplementationOnce(reply("Sorry, here: [")).mockImplementationOnce(reply("{\"0\": \"Ξεκίνα\", \"1\": \"Σταμάτα\"}"));
+    expect(await translate(["Start", "Stop"], "el")).toEqual(["Ξεκίνα", "Σταμάτα"]);
+    for (let route = 0; route < 8; route += 1) fetchImpl.mockImplementationOnce(reply("Sorry, here: ["));
     await expect(translate(["Open", "Close"], "el")).rejects.toThrow("not a JSON object");
     for (const status of [429, 503, 503, 429, 503, 503, 429, 503]) fetchImpl.mockImplementationOnce(async () => new Response("held", { status }));
     await expect(translate(["Open", "Close"], "el")).rejects.toThrow("no route with room: deepseek-v4-flash 429, glm-4.7 503, gemini-3-flash-preview 503, gemini-3.5-flash-lite 429, openai/gpt-oss-120b 503, @cf/openai/gpt-oss-120b 503, gemma-4-31b-it 429, gpt-5.6-luna 503");

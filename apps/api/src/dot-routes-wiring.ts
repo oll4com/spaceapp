@@ -27,7 +27,7 @@ export function registerDotRoutes(app: FastifyInstance, deps: DotRoutesDeps) {
   // Dots stages 6-8: Slack and Teams, Live and evaluations, the computer routes, proactive notices and the Dot timers.
   const { dotChannelService, dotEvalsRepository } = registerDotChannelsAndProactive(app, { store, config, options, auth, eventBus, defaultRouteRateLimitOptions,
     dotsAuthenticatedOwner, dotsRepository, dotGoalsRepository, dotHomeRepository, dotGoalService, dotDelegationService, dotScheduleService, connectorService,
-    dotComputerService, cliRuntimeVisibility, roomPaneCommands, spaceAgentAdapter, spaceControl, controlUser });
+    dotComputerService, cliRuntimeVisibility, roomPaneCommands, spaceAgentAdapter, spaceControl, controlUser, connectorCrypto });
   registerDotToolGatewayWiring(app, { store, config, auth, cookieName, defaultRouteRateLimitOptions, dotsRepository, dotHomeRepository, dotEvalsRepository,
     controlUser, spaceControlRoutes, browserSessionManager, vault, spaceAgentAdapter, connectorService, dotChannelService, dotGoalService, dotComputerService,
     dotDelegationService, dotMemoryService, dotDeliverablesService, dotScheduleService, designService, videoService,

@@ -6,12 +6,17 @@ import { taskTitleMaxCharacters } from "@space/contracts";
 const mocks = vi.hoisted(() => ({
   taskItems: vi.fn(),
   createTaskItem: vi.fn(),
+  createTaskWebhookToken: vi.fn(),
+  setTaskWebhookSecret: vi.fn(),
   updateTaskItem: vi.fn(),
   deleteTaskItem: vi.fn(),
   clearTaskItems: vi.fn()
 }));
 
 vi.mock("../src/api.js", () => ({ api: mocks }));
+vi.mock("../src/features/task-dock/TaskWorkflowGraph.js", () => ({
+  default: ({ item, onOpenTrace }: { item: TaskItem; onOpenTrace(): void }) => <div role="group" aria-label={`Workflow of ${item.title}`}><button type="button" onClick={onOpenTrace}>Turn trace</button></div>
+}));
 
 import { SPACE_TASK_ITEM_MIME } from "../src/features/task-dock/task-events.js";
 import { TaskDock, taskOccurrences } from "../src/features/task-dock/TaskDock.js";
@@ -31,7 +36,12 @@ const item: TaskItem = {
   characterCount: 44,
   createdAt: "2026-07-15T11:00:00.000Z",
   lastUsedAt: "2026-07-15T11:18:00.000Z",
-  schedule: null
+  schedule: null,
+  trigger: "SCHEDULE",
+  approval: "NONE",
+  webhookSigning: "BEARER",
+  triggerPayload: null,
+  workflow: null
 };
 
 describe("TaskDock", () => {
@@ -93,6 +103,21 @@ describe("TaskDock", () => {
       page: 1,
       pageSize: 100
     }));
+  });
+
+  it("opens a task's workflow graph lazily, shows its step count, and its Turn trace link asks the Nous dock (plan clipboard:coWUp-NOwDb6 step 6)", async () => {
+    const workflow = { nodes: [{ id: "t", kind: "TRIGGER" as const, config: {} }, { id: "tell", kind: "NOTIFY" as const, config: { channel: "NOUS" as const, text: "" } }], edges: [{ from: "t", to: "tell" }] };
+    mocks.taskItems.mockResolvedValue({ data: [{ ...item, workflow }], pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 } });
+    const opened = vi.fn();
+    window.addEventListener("space:nous-open-trace", opened);
+    render(<TaskDock canInsert activePaneLabel="Model Task" onInsert={vi.fn()} />);
+    expect(await screen.findByText("Workflow · 1 step")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Workflow" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Workflow of Verify fallback" })).getByRole("button", { name: "Turn trace" }));
+    expect(opened).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Close the workflow" }));
+    expect(screen.queryByRole("group", { name: "Workflow of Verify fallback" })).toBeNull();
+    window.removeEventListener("space:nous-open-trace", opened);
   });
 
   it("groups tasks by when they are due, like Google Tasks, with completed ones folded away", async () => {
@@ -252,6 +277,35 @@ describe("TaskDock", () => {
       status: "OPEN",
       schedule: { recurrence: { kind: "ONCE", at: "2026-10-16T06:00:00.000Z" }, timeZone: "Europe/Athens" }
     }));
+  });
+
+  // Plan clipboard:coWUp-NOwDb6 step 1: a signed webhook task; the generated secret shows once, a sender's secret never.
+  it("saves a webhook task with its Signature and shows a generated secret once", async () => {
+    mocks.setTaskWebhookSecret.mockImplementation(async (id: string, input: { mode: TaskItem["webhookSigning"]; secret?: string }) =>
+      ({ secret: input.secret ? null : "whsec_generatedOnce", path: `/api/task-hooks/${id}`, item: { ...item, id, trigger: "WEBHOOK", webhookSigning: input.mode } }));
+    render(<TaskDock canInsert={false} activePaneLabel={null} onInsert={vi.fn()} />);
+    await screen.findByText("Verify the fallback policy before rollout.");
+    const addHook = (mode: string, secret?: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Task title" }), { target: { value: "On event" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Task objective" }), { target: { value: "Read the event." } });
+      fireEvent.change(screen.getByRole("combobox", { name: "Repeat" }), { target: { value: "WEBHOOK" } });
+      fireEvent.change(screen.getByRole("combobox", { name: "Signature" }), { target: { value: mode } });
+      if (secret) fireEvent.change(screen.getByLabelText("Sender's secret"), { target: { value: secret } });
+      fireEvent.click(screen.getByRole("button", { name: "Save task" }));
+    };
+    addHook("STANDARD");
+    await waitFor(() => expect(mocks.setTaskWebhookSecret).toHaveBeenCalledWith("task:manual", { mode: "STANDARD" }));
+    expect(mocks.createTaskWebhookToken).not.toHaveBeenCalled();
+    expect(await screen.findByText("whsec_generatedOnce")).toBeTruthy();
+    expect(screen.getByText(/This secret is shown only now/)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss message" })[0]!);
+    addHook("GITHUB", "gh-sender-secret-0123");
+    await waitFor(() => expect(mocks.setTaskWebhookSecret).toHaveBeenLastCalledWith("task:manual", { mode: "GITHUB", secret: "gh-sender-secret-0123" }));
+    expect(await screen.findByText(/signed with the sender's secret/)).toBeTruthy();
+    expect(screen.queryByText(/gh-sender-secret-0123/)).toBeNull();
+    expect(screen.queryByText("whsec_generatedOnce")).toBeNull();
   });
 
   it("creates tasks and supports completing, delete, clear, and fullscreen", async () => {

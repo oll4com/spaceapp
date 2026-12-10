@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimedLeft } from "../src/mail-copilot/inbox-census.js";
+import { inboxReport } from "../src/mail-copilot/service.js";
 
 describe("Mail Copilot report vs the live INBOX (nous_msg:66a235d1)", () => {
   it("reads the number a done report leaves to the operator, in the agents' own words of 5/12", () => {
@@ -16,6 +17,10 @@ describe("Mail Copilot report vs the live INBOX (nous_msg:66a235d1)", () => {
     // 6/12 pane reports in Greek: «σύνολο» and «Εισερχόμενα».
     expect(claimedLeft("Inbox τώρα (Gmail): info@example.invalid 15, ntheogr@gmail.com 7, operator@example.invalid 3, spaceappdv@gmail.com 13 (38 σύνολο).")).toBe(38);
     expect(claimedLeft("Εισερχόμενα τώρα (Gmail): info@example.invalid 15, spaceappdv@gmail.com 12 (37 σύνολο). Από αυτό το πέρασμα: αρχειοθετήθηκαν 9.")).toBe(37);
+    // 8/12 engproj:1eQejTWdGtt4: a report that starts with the run's report line is judged on Gmail's total, not on this run's own «2 έμειναν».
+    const line = inboxReport([{ account: "info@example.invalid", threads: 18, error: null }, { account: "spaceappdv@gmail.com", threads: 39, error: null }],
+      { failed: [], listed: { "info@example.invalid": 18, "spaceappdv@gmail.com": 39 }, kept: {} }).text;
+    expect(claimedLeft(`${line} Αυτή η εκτέλεση: 3 αρχειοθετήθηκαν, 2 έμειναν για εσάς: Skroutz.`)).toBe(57);
     // No count of what is left: not judged.
     expect(claimedLeft("1 stayed in Spam, 3 archived")).toBeNull();
     expect(claimedLeft("Mail run Fuz6q6CKgmSa: queue empty, 0 items to decide, nothing archived.")).toBeNull();

@@ -94,6 +94,7 @@ export function createRoomCliControl(options: {
         if (inspection) {
           base.tasks = inspection.tasks;
           if (inspection.transcript && inspection.transcript.trim().length > 0) {
+            base.screenText = base.text;
             base.text = redactMemoryText(inspection.transcript);
           }
         }

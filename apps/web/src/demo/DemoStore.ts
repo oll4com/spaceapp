@@ -2175,7 +2175,10 @@ export class DemoStore {
           lastUsedAt: DEMO_FIXED_AT,
           schedule: input.schedule ? { ...input.schedule, timeZone: input.schedule.timeZone ?? "UTC",
             nextRunAt: taskScheduleNextRunAt({ ...input.schedule, timeZone: input.schedule.timeZone ?? "UTC" }, input.status ?? "OPEN", Date.now()),
-            lastRunAt: null, lastOutcome: null } : null
+            lastRunAt: null, lastOutcome: null } : null,
+          trigger: input.trigger ?? "SCHEDULE",
+          approval: input.approval ?? "NONE",
+          triggerPayload: null, webhookSigning: "BEARER", workflow: null
         };
         this.fixture.taskItems.unshift(item);
         return Promise.resolve(structuredClone(item));
@@ -2595,7 +2598,7 @@ export class DemoStore {
     displayBurnProjection: true, upstreamStreamTransport: "DEFAULT" as const, promptCacheTtlSeconds: 1800, importWithoutOverwrite: true, warmupEnabled: false,
     warmupWindows: "BOTH" as const, warmupModel: "auto", warmupPrompt: "Say OK.", warmupCooldownSeconds: 3600, warmupMinAvailablePercent: 100, claudeApiKeyFallback: false, anthropicMonthlyBudgetUsd: null, anthropicCreditsUsd: null,
     lanMode: "ENV" as const, lanHost: null, lanPort: null, lanAllowedSources: [] as string[], disabledLiveProviders: [] as string[],
-    nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], nousCloudPolicy: {}, updatedAt: DEMO_FIXED_AT
+    nousCloudNewKeyLimits: [{ limitType: "COST_USD" as const, limitWindow: "DAILY" as const, maxValue: 5_000_000, modelFilter: null }], nousCloudPolicy: {}, bedrockDailyCapUsd: 150, updatedAt: DEMO_FIXED_AT
   };
 
   private demoHeadroomSession() {

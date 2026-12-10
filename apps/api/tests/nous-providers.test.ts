@@ -51,14 +51,60 @@ describe("Nous provider catalog", () => {
     expect(all[0].routes?.filter((route) => route.available).map((route) => route.route)).toEqual(["CLAUDE_OPENCODE"]);
     // A provider no account can serve lists no model (operator rule 4/12, space_memory:88f3f39e, replaced 24/11 f1fdc799).
     expect(providers.find((provider) => provider.id === "codex")?.models).toEqual([]);
-    // Space routes include only the 6 subscription/native routes: Claude, Codex, Claude OpenCode, Gemini Neon, Gemini 3.8 Flash and Claude (Antigravity).
-    expect(all[0].routes?.map((route) => route.route)).toEqual(["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH"]);
+    // Bedrock remains listed but unavailable without a Bedrock account.
+    expect(all[0].routes?.map((route) => route.route)).toEqual(["CLAUDE", "CODEX", "CLAUDE_OPENCODE", "AZURE_OPENAI", "ANTIGRAVITY", "ANTIGRAVITY_CLAUDE", "ANTIGRAVITY_FLASH", "BEDROCK"]);
+    expect(all[0].routes?.find((route) => route.route === "BEDROCK")).toMatchObject({ available: false, reason: "No active Bedrock account in Space Gateway. Add one under Space Gateway → Accounts." });
     expect(all[0].routes?.find((route) => route.route === "ANTIGRAVITY")?.name).toBe("Gemini 4 (Antigravity)");
     expect(all[0].routes?.find((route) => route.route === "ANTIGRAVITY_FLASH")?.name).toBe("Gemini Flash (Antigravity)");
     expect(all[0].routes?.find((route) => route.route === "ANTIGRAVITY_CLAUDE")?.name).toBe("Claude (Antigravity)");
     // An unavailable provider keeps its own reason on every Antigravity route, not "No … model in provider catalog" (12/11).
     expect(all[0].routes?.filter((route) => route.route.startsWith("ANTIGRAVITY")).map((route) => route.reason))
       .toEqual(Array(3).fill("Its Space Gateway accounts are paused or out of quota."));
+  });
+
+  it("offers Sol and its supported efforts in the fourth route from the scoped Azure catalog", async () => {
+    const azureCatalog = vi.fn()
+      .mockResolvedValueOnce({ models: [] })
+      .mockResolvedValue({ models: [
+        { slug: "gpt-6.2-sol", supported_reasoning_levels: [{ effort: "none" }, { effort: "low" }, { effort: "high" }] },
+        { slug: "gpt-6.2-astra", supported_reasoning_levels: [{ effort: "high" }] }
+      ] });
+    let status = "ACTIVE";
+    const catalog = createNousProviderCatalog({
+      listAccounts: async () => ({ data: [{ ...active("AZURE_OPENAI", "api"), status }] }), azureCatalog, cacheMs: 0
+    });
+    expect((await catalog.routes())[3]).toMatchObject({ route: "AZURE_OPENAI", enabled: true, available: false });
+    expect((await catalog.routes())[3]).toMatchObject({ available: true, provider: "opencode",
+      models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"] }] });
+    status = "PAUSED";
+    expect((await catalog.routes())[3]).toMatchObject({ available: false });
+  });
+
+  it("offers Bedrock with an active Bedrock account, only its pool's models, before the GLM and free pools", async () => {
+    // The route reads the Claude catalog, so it needs a Claude account for its model list (see engproj:grj5HOyj-uD_).
+    const claude = vi.fn(async () => [{ id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["high"] }, { id: "claude-sonnet-4-6", label: "Sonnet 4.6", efforts: ["high"] }, { id: "claude-fable-5-2", label: "Fable", efforts: ["high"] }]);
+    const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("CLAUDE"), active("BEDROCK", "api"), active("ZAI", "api")), modelLoaders: { claude },
+      freePools: async () => [{ pool: "ZAI" as const, model: "glm-5.4" }] });
+    const routes = await catalog.routes();
+    const ids = routes.map((route) => route.route);
+    expect(ids.indexOf("BEDROCK")).toBeGreaterThan(-1);
+    expect(ids.indexOf("BEDROCK")).toBeLessThan(ids.indexOf("ZAI"));
+    expect(routes.find((route) => route.route === "BEDROCK")).toMatchObject({ name: "Claude on Amazon Bedrock (AWS credits)", available: true, reason: null });
+    expect(routes.find((route) => route.route === "BEDROCK")?.models.map((model) => model.id)).toEqual(["claude-opus-4-6", "claude-sonnet-4-6"]);
+  });
+
+  it("matches date-suffixed Claude catalog IDs to Bedrock pool models", async () => {
+    // The Claude API returns date-suffixed ids (claude-haiku-4-5-20251001); the Bedrock filter uses prefix matching.
+    const claude = vi.fn(async () => [
+      { id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["high"] },
+      { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", efforts: ["high"] },
+      { id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: ["high"] },
+      { id: "claude-fable-5-2", label: "Fable", efforts: ["high"] }
+    ]);
+    const catalog = createNousProviderCatalog({ listAccounts: accountReader(active("CLAUDE"), active("BEDROCK", "api")), modelLoaders: { claude } });
+    const routes = await catalog.routes();
+    const bedrock = routes.find((route) => route.route === "BEDROCK");
+    expect(bedrock?.models.map((model) => model.id)).toEqual(["claude-opus-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-5-5"]);
   });
 
   it("marks Claude via OpenCode unavailable when the Claude API monthly budget is reached", async () => {

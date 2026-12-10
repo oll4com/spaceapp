@@ -131,6 +131,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "gateway-key-create": ["GET /api/admin/gateway/keys", "GET /api/admin/gateway/accounts", "POST /api/admin/gateway/keys"],
   "lab-gateway-key-disable": ["GET /api/admin/gateway/keys", "PATCH /api/admin/gateway/keys/:key"],
   "gateway-free-pools-key-sync": ["GET /api/admin/gateway/keys", "GET /api/admin/gateway/accounts", "PATCH /api/admin/gateway/keys/:key"],
+  "gateway-free-pools-key-cap": ["GET /api/admin/gateway/keys", "PATCH /api/admin/gateway/keys/:key"],
   "streaming-bot-status": ["GET /api/admin/streaming/bot/status"],
   "streaming-catalog": ["GET /api/admin/streaming/catalog"],
   "streaming-account-verify": ["POST /api/admin/streaming/accounts/:account/verify"],
@@ -187,8 +188,9 @@ export const uiProofDeniedRoutes: readonly string[] = [
  * lookup (never signed into a cookie: `brokerScopeSchema` refuses it). `read` is every token's; `send_prompt` is opt-in, never implied.
  */
 export const apiTokenScopeRoutes: Readonly<Record<string, readonly string[]>> = {
-  read: ["GET /api/rooms", "GET /api/panes", "GET /api/panes/:pane", "GET /api/rooms/:room/dashboard-agents"],
-  send_prompt: ["POST /api/panes/:pane/cli/prompt"]
+  // The Chrome extension (apps/extension) reads Needs you only; it never answers or dismisses.
+  read: ["GET /api/rooms", "GET /api/panes", "GET /api/panes/:pane", "GET /api/rooms/:room/dashboard-agents", "GET /api/notifications?status=NEEDS_YOU"],
+  send_prompt: ["POST /api/panes/:pane/cli/prompt", "POST /api/nous/messages"]
 };
 export const API_TOKEN_SCOPE_PREFIX = "API_TOKEN:";
 

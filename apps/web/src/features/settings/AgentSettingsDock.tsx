@@ -47,6 +47,7 @@ import { HistoryPeriodSettingsCard } from "../history-period/HistoryPeriodSettin
 import { TaskTitleSettings } from "../task-titles/TaskTitleSettings.js";
 import { PaneHibernateSettingsCard } from "../pane-hibernate/PaneHibernateSettingsCard.js";
 import { UiLanguageSettingsCard } from "../ui-language/UiLanguageSettingsCard.js";
+import { WebRelaySettingsCard } from "./WebRelaySettingsCard.js";
 import { WireGuardFileSettingsCard, desktopWireGuardBridge } from "./WireGuardFileSettingsCard.js";
 import { LoginPasswordSettingsCard } from "./LoginPasswordSettingsCard.js";
 import { TransferSettingsCard } from "./TransferSettingsCard.js";
@@ -563,6 +564,12 @@ export function AgentSettingsDock({
           help="Choose the WireGuard .conf file your Space's admin gave you. SpaceApp keeps its own copy, reconnects through it, and tries your Space directly first. Remove it to connect directly again."
           keywords="wireguard vpn tunnel conf network desktop app connection">
           <WireGuardFileSettingsCard bridge={wireGuardBridge} />
+        </SettingsDisclosure> : null}
+
+        {adminMode ? <SettingsDisclosure sectionKey="web-relay" title="Web relay" description="Reach this Space from anywhere without an open port." scope="Installation" icon={Network}
+          help="Shows whether this Space is connected to the SpaceApp web relay, its https address and its certificate. The relay is set up when SpaceApp is installed; with it off, this Space is reachable on your network only."
+          keywords="web relay remote access internet address https certificate port open tunnel outside network">
+          <WebRelaySettingsCard />
         </SettingsDisclosure> : null}
 
         {canManageSourceControl ? <SettingsDisclosure hidden={!adminMode} title="GitHub & Gitea" description="Let Space publish its own code." scope="Installation" icon={GitBranch}

@@ -1,7 +1,7 @@
 // «Εισερχόμενα» v2 step 2 (plan clipboard:aE7U1J_gU9OV, spec §10): the Threads read, the verbs through the sources' own paths, and the stream.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { eventSchema, type InboxEvent, type InboxPage, type NousDecision, type NousMessage, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
+import { eventSchema, NEEDS_YOU_ANSWERED_SHOW_MS, type InboxEvent, type InboxPage, type NousDecision, type NousMessage, type NousOperatorRequest, type Pane, type Room } from "@space/contracts";
 import { InMemoryInboxRepository, InMemorySpaceNotificationsRepository, type PaneReport } from "@space/db";
 import { makeSpaceId, SpaceConflictError, SpaceEventBus, SpaceNotFoundError } from "@space/runtime";
 import { ZodError } from "zod";
@@ -30,7 +30,7 @@ describe("the v2 inbox routes", () => {
     const requests: NousOperatorRequest[] = [];
     const inbox = createInboxService({ repository, notifications, requests: { page: async () => ({ requests: [...requests], hasMore: false }) },
       decisions: { list: async (_owner, query) => [...decisions.values()].filter((item) => !query.statuses || query.statuses.includes(item.status)), get: async (_owner, id) => decisions.get(id) ?? null },
-      paneOpen: async (id) => id === pane.id, panePlans: async () => new Map(), onChange: changed });
+      paneKept: async (id) => id === pane.id, panePlans: async () => new Map(), onChange: changed, ownAddresses: async () => ["me@gmail.com"] });
     const settle = (id: string, status: NousDecision["status"], answer: string) => { const item = { ...decisions.get(id)!, status, answer }; decisions.set(id, item); return item; };
     const answerDecision = vi.fn(async (_owner: string, id: string, input: { answer: string }) => {
       if (decisions.get(id)!.status !== "OPEN") throw new SpaceConflictError("This decision was already answered.");
@@ -84,6 +84,11 @@ describe("the v2 inbox routes", () => {
     // Operator 29/11 (nous_msg:81dbd065): the answer row says the answer, not the question again.
     const events = (await f.app.inject({ method: "GET", url: `/api/inbox/threads/${encodeURIComponent(cardThread)}` })).json().events as Array<{ type: string; actor: string; title: string }>;
     expect(events.find((event) => event.type === "ANSWER")).toMatchObject({ actor: "You", title: "red" });
+    // Operator nous_msg:4035f0c5: the answered card stays in Needs you as Answered for its window, then leaves.
+    expect((await f.get()).answered?.map((thread) => [thread.id, thread.answered!.map((event) => event.title)])).toEqual([[cardThread, ["red"]]]);
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + NEEDS_YOU_ANSWERED_SHOW_MS + 1_000);
+    expect((await f.get()).answered).toBeUndefined();
+    later.mockRestore();
 
     const approved = await f.act(await f.threadOf("nous_decision:d1"), { verb: "APPROVE", askId: "nous_decision:d1" });
     expect(approved.json()).toMatchObject({ badge: 1, attention: false });
@@ -162,7 +167,7 @@ describe("the v2 inbox routes", () => {
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
     const repository = new InMemoryInboxRepository();
     const deps = { repository, notifications, requests: { page: async () => ({ requests: [], hasMore: false }) }, decisions: { list: async () => [], get: async () => null },
-      paneOpen: async () => true, panePlans: async () => new Map() };
+      paneKept: async () => true, panePlans: async () => new Map() };
     const raise = (planId: string, title: string) => notifications.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "AGENT", kind: "RUN_DONE", severity: "INFO",
       title, body: "", link: {}, dedupeKey: `test:${makeSpaceId("k")}`, payload: { planId }, telegram: false });
     const old = await raise("clipboard:old", "My answer to \"Braintrust 2FA\": Now");
@@ -317,6 +322,15 @@ describe("the v2 inbox routes", () => {
     expect((await f.notifications.get(owner, milestone))!.status).toBe("ACKED");
     await f.inbox.progress(owner, report(5, { status: "BLOCKED", summary: "The queue is paused" }), "Andy");
     expect((await read()).of(live)).toMatchObject({ news: "PROGRESS", requestNews: true, now: "Blocked · 100%: The queue is paused" });
+    expect((await read()).of(live).report).toBeUndefined();
+
+    // Operator 8/12 (nous_msg:d5a10172): the plan's done report carries the answer; the card leads with it (own addresses out), the line stays as `now`.
+    await f.inbox.progress(owner, report(6, { status: "DONE", summary: "Plan done: step 6", percent: 100, body: "1. Amount: $100k Datadog Pro (mail to me@gmail.com).\n2. Term: 1 year." }), "Andy");
+    expect((await read()).of(live)).toMatchObject({ news: "PROGRESS", now: "Done · 100%: Plan done: step 6", report: "1. Amount: $100k Datadog Pro (mail to your Gmail).\n2. Term: 1 year." });
+    expect((await f.repository.events(owner, live)).at(-1)).toMatchObject({ type: "PROGRESS", title: "Done · 100%: Plan done: step 6", body: expect.stringContaining("$100k") });
+    // Work after it, without an answer of its own: the card shows its line only, as before.
+    await f.inbox.progress(owner, report(7, { summary: "Rework" }), "Andy");
+    expect((await read()).of(live).report).toBeUndefined();
 
     // The Updates tab's read ones: only the closed Threads that hold an update of Nous's.
     for (const ref of [update, alert]) await f.act(await f.threadOf(ref), { verb: "DONE" });
@@ -332,7 +346,7 @@ describe("the v2 inbox routes", () => {
       now: () => "2026-11-15T05:00:00.000Z", push: { send: async (_token, data) => { sent.push(data); return "SENT"; } } });
     const repository = new InMemoryInboxRepository();
     const inbox = createInboxService({ repository, notifications, requests: { page: async () => ({ requests: [], hasMore: false }) }, decisions: { list: async () => [], get: async () => null },
-      paneOpen: async () => true, panePlans: async () => new Map(), onCleared: (owner, threadId) => void notifications.clearThreadPush(owner, threadId) });
+      paneKept: async () => true, panePlans: async () => new Map(), onCleared: (owner, threadId) => void notifications.clearThreadPush(owner, threadId) });
     notifications.setThreadOf(async (owner, id) => { await inbox.syncNotification(owner, id); return (await repository.threadOfRef(owner, id))?.id ?? null; });
     await notifications.registerPushDevice(owner, { token: `phone:${"d".repeat(40)}`, platform: "ANDROID", appVersion: null });
     const raise = (severity: "INFO" | "ATTENTION", key: string) => notifications.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "MAIL_COPILOT", kind: "MAIL_RECEIVED",

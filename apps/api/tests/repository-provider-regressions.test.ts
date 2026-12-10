@@ -7,7 +7,6 @@ import { InMemorySpaceStore } from "@space/runtime";
 import { InMemorySourceControlRepository } from "../../../packages/db/src/source-control-repository.js";
 import { DemoCredentialStore } from "../src/demo-projects/credentials.js";
 import { SourceControlService } from "../src/source-control/service.js";
-import { PluginsService } from "../src/plugins-service.js";
 import { SourceControlPublishingManager, type SourceControlBroker } from "../src/source-control-publishing.js";
 
 let root: string;
@@ -107,18 +106,6 @@ describe("phase two repository state regressions", () => {
     expect(await credentials.read(credentialRef)).toEqual({ token: "legacy-fixture" });
   });
 
-  it("keeps personal enablement independent of persisted pane MCP overrides in both directions", async () => {
-    const plugins = new PluginsService(join(root, "plugins"), false);
-    const config = { paneId: "pane:owned-fixture", enabledPluginIds: ["gitlab"], disabledPluginIds: ["github", "gitea"] };
-    await plugins.setAgentConfig(config);
-    expect((await service.providers("user:a")).filter(p => p.enabled).map(p => p.id)).toEqual(["github", "gitea"]);
-    await service.setEnabled("user:a", "github", false);
-    await service.setEnabled("user:a", "forgejo", true);
-    expect(await plugins.getAgentConfig(config.paneId)).toEqual(config);
-    const reloadedPlugins = new PluginsService(join(root, "plugins"), false);
-    expect(await reloadedPlugins.getAgentConfig(config.paneId)).toEqual(config);
-    expect((await makeService().providers("user:a")).filter(p => p.enabled).map(p => p.id)).toEqual(["gitea", "forgejo"]);
-  });
 
   it("never modifies installation publishing credentials when changing personal providers", async () => {
     const store = new InMemorySpaceStore();

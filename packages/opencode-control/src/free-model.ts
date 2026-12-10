@@ -146,11 +146,28 @@ export function openCodeRunText(result: OpenCodeRunResult): string | null {
   return text || null;
 }
 
-/** The free model catalog through OpenCode 2's API; --standalone keeps the per-user background service off. */
+/**
+ * Zen's free models in `opencode models` lines. shortcut: free by Zen's naming (`-free`, Big Pickle), not by price, since that
+ * list carries none; the isolated, signed-out probe cannot run a paid model anyway. Upgrade when OpenCode lists prices again.
+ */
+export const parseFreeModelList = (text: string): string[] =>
+  text.split("\n").map((line) => line.trim()).filter((line) => /^opencode\/(big-pickle|\S+-free)$/.test(line));
+
+/**
+ * The free model catalog through OpenCode 2's API (prices, tools, release order); --standalone keeps the per-user background
+ * service off. OpenCode 2.4 answers /api/model before its catalog loads, so a fresh standalone server gives [] (8/12: the
+ * picker read an empty catalog for days); then the `opencode models` list, which waits for it.
+ */
 export async function listFreeModels(options: { env: NodeJS.ProcessEnv; cwd: string; execute: OpenCodeExecute; timeoutMs?: number; signal?: AbortSignal }) {
-  const listed = await options.execute(["api", "GET", "/api/model", "--standalone"],
-    { env: options.env, cwd: options.cwd, timeoutMs: options.timeoutMs ?? 30_000, signal: options.signal });
-  return listed.code === 0 ? parseFreeModelCatalog(listed.stdout) : [];
+  const run = (args: string[]) => options.execute(args, { env: options.env, cwd: options.cwd, timeoutMs: options.timeoutMs ?? 30_000, signal: options.signal });
+  const listed = await run(["api", "GET", "/api/model", "--standalone"]);
+  if (listed.code !== 0) return [];
+  const catalog = parseFreeModelCatalog(listed.stdout);
+  let loaded = false;
+  try { loaded = JSON.parse(listed.stdout)?.data?.length > 0; } catch { /* not JSON: the list below */ }
+  if (loaded) return catalog;
+  const lines = await run(["models", "--standalone"]);
+  return lines.code === 0 ? parseFreeModelList(lines.stdout) : [];
 }
 
 export async function probeFreeModel(modelId: string, options: { env: NodeJS.ProcessEnv; work: string; execute: OpenCodeExecute; timeoutMs?: number }) {

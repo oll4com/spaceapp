@@ -1,4 +1,4 @@
-import { makeNeedsYouAsk, resolveMailCopilotPaneMetadata, type MailComposeInput, type MailCopilotEvent, type NeedsYouAsk, type Pane } from "@space/contracts";
+import { MAIL_FLAG_YES_NO, makeNeedsYouAsk, mailFlagAsksYesNo, resolveMailCopilotPaneMetadata, type MailComposeInput, type MailCopilotEvent, type NeedsYouAsk, type Pane } from "@space/contracts";
 import type { NotificationService } from "../notifications/service.js";
 import { allNotifications } from "../nous/pane-notices.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
@@ -16,9 +16,25 @@ export const mailCopilotNoticeKey = (key: string) => `mail-copilot:${key}`;
  * One Updates entry for the same subject from the same sender on one day, refreshed by the newest (operator 4/12: Workable x6, Elastic x4).
  * shortcut: a UTC-day bucket, not a rolling 24 h, so mails either side of midnight make two entries; upgrade if that shows up.
  */
-export const sameMailKey = (event: Pick<MailCopilotEvent, "accountEmail" | "messageId" | "id" | "createdAt">, sender: string | undefined, subject: string) => sender
-  ? `mail:${event.accountEmail}:${sender.toLowerCase()}:${event.createdAt.slice(0, 10)}:${subject.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 200)}`
-  : `mail:${event.accountEmail}:${event.messageId ?? event.id}`;
+// The whole key is cut to the notification schema's 200: a long subject after account and sender failed the raise and lost the notice (7/12).
+export const sameMailKey = (event: Pick<MailCopilotEvent, "accountEmail" | "messageId" | "id" | "createdAt">, sender: string | undefined, subject: string) => (sender
+  ? `mail:${event.accountEmail}:${sender.toLowerCase()}:${event.createdAt.slice(0, 10)}:${subject.toLowerCase().replace(/\s+/g, " ").trim()}`
+  : `mail:${event.accountEmail}:${event.messageId ?? event.id}`).slice(0, 200);
+
+const SECURITY_ALERT = /ύποπτ\S* (?:σύνδεσ|δραστηριότ|είσοδ)|ειδοποι\S* (?:ασφαλείας|σύνδεσης)|νέα\S* σύνδεσ|suspicious (?:sign[- ]?in|login|activity)|unusual (?:sign[- ]?in|activity)|security alert|new (?:sign[- ]?in|login)/i;
+const PAYMENT_FAILED = /αποτυχ\S* (?:πληρωμ|χρέωσ)|(?:πληρωμή|χρέωση)[^.·]{0,40}απέτυχε|απέτυχε η (?:χρέωση|πληρωμή)|ληξιπρόθεσμ|χωρίς έγκυρη πληρωμή|payment (?:failed|failure|declined|unsuccessful)|(?:failed|declined|unsuccessful) payment|(?:charge|card)[^.]{0,30}(?:declined|failed)|past due|overdue/i;
+const ALREADY_ASKED = /αντίγραφ|διπλότυπ|ήδη (?:έχει )?(?:τεθεί|ανοιχτ|αναφερθεί)|already (?:asked|open|reported)|duplicate|copy of/i;
+/**
+ * Nous decision 8/12 (audit C21, operator 30/11 split rule kept): a no-ask report of a security alert or a failed payment gets its question card
+ * (7 d before: 92 of 118 reports in a day said "nothing to do", among them a suspicious sign-in and Workspace/LinkedIn payment failures). A copy of
+ * one already asked stays a report.
+ */
+export function mailMustAsk(message: string): string | null {
+  if (ALREADY_ASKED.test(message)) return null;
+  if (SECURITY_ALERT.test(message)) return "Security alert on this account: was it you? If not, secure the account.";
+  if (PAYMENT_FAILED.test(message)) return "A payment failed: update the payment method, or let the service lapse?";
+  return null;
+}
 
 /** Whether a Mail Copilot event may raise or resolve a Space notification (checked before any lookup). */
 export function mailCopilotEventNotifies(event: MailCopilotEvent): boolean {
@@ -55,11 +71,17 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   if (event.type === "NEEDS_USER" && (event.payload.forJobCopilot || event.payload.skroutzOrder)) return;
   const link = { roomId, paneId: pane.id, target: event.threadId && event.accountEmail ? `thread:${event.accountEmail}:${event.threadId}` : `event:${event.id}` };
   if (event.type === "NEEDS_USER") {
-    const question = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
+    const own = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
+    const question = own ?? mailMustAsk(event.message);
+    // Space's own ask is one card per thread, like its report (C20): the copilot reports the same alert every round.
+    const askKey = !own && question && event.accountEmail && event.threadId ? `must-ask:${event.accountEmail}:${event.threadId}` : key;
     // Words on the card hand the mail to the copilot (Send to AI), an option acknowledges.
     await raiseNeedsUserSplit((raised) => notifications.raise(raised), { ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", link, paneTitle: pane.title, eventId: event.id,
-      message: event.message, dedupeKey: mailCopilotNoticeKey(key), checked: mailChecked(event, pane), telegram: telegram === true,
-      ask: question ? makeNeedsYouAsk(question, { kind: "MAIL_FIX", ...(event.accountEmail ? { account: event.accountEmail } : {}), ...(event.threadId ? { threadId: event.threadId } : {}) }, ["I handled it", "Ignore it"]) : null });
+      // Audit 8/12 (plan 7CXNVWatGSsd): 151 of 328 reports in 7 d repeated a thread already reported; one report card per thread, refreshed while unanswered.
+      ...(event.accountEmail && event.threadId ? { reportKey: `mail-copilot:report:${event.accountEmail}:${event.threadId}`.slice(0, 200) } : {}),
+      message: event.message, dedupeKey: mailCopilotNoticeKey(askKey), checked: mailChecked(event, pane), telegram: telegram === true,
+      ask: question ? makeNeedsYouAsk(question, { kind: "MAIL_FIX", ...(event.accountEmail ? { account: event.accountEmail } : {}), ...(event.threadId ? { threadId: event.threadId } : {}) },
+        [...(mailFlagAsksYesNo(question) ? MAIL_FLAG_YES_NO : []), "I handled it", "Ignore it"]) : null });
     return;
   }
   if (FIX_NEWS.has(event.type)) {
@@ -118,7 +140,7 @@ function mailAsk(event: MailCopilotEvent): NeedsYouAsk {
     event.payload.vouched ? "Approve" : null);
   if (event.type === "QUESTION") {
     return makeNeedsYouAsk(event.message, { kind: "COPILOT_QUESTION", copilot: "MAIL", questionId: String(event.payload.questionId) },
-      Array.isArray(event.payload.options) ? event.payload.options.map(String) : []);
+      Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null);
   }
   if (event.type === "REVIEW_REQUESTED") return decide("REVIEW", event.payload.reviewId);
   return decide("RULE", event.payload.ruleId);

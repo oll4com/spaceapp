@@ -855,7 +855,7 @@ export function isRetryableCliReconnectError(error: unknown): boolean {
 export function buildTerminalCliSessionRequest(
   pane: Pick<Pane, "reasoningEffort" | "cwd">,
   runtimeId: string,
-  input: { accountProfileId?: string | null; accountMode?: "AUTO"; modelId?: string | null; reasoningEffort?: Pane["reasoningEffort"]; forceRestart?: boolean; resume?: boolean } = {},
+  input: { expectedSessionId?: string; accountProfileId?: string | null; accountMode?: "AUTO"; modelId?: string | null; reasoningEffort?: Pane["reasoningEffort"]; forceRestart?: boolean; resume?: boolean } = {},
   automaticReconnect = false
 ) {
   return {
@@ -864,6 +864,7 @@ export function buildTerminalCliSessionRequest(
       ? {}
       : {
           ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+          ...(input.expectedSessionId ? { expectedSessionId: input.expectedSessionId } : {}),
           ...(input.accountMode === "AUTO" ? { accountMode: "AUTO" as const }
             : input.accountProfileId !== undefined ? { accountProfileId: input.accountProfileId } : {}),
           reasoningEffort: input.reasoningEffort ?? (runtimeId === "cli:gemini" && (!pane.reasoningEffort || pane.reasoningEffort === "medium") ? "high" : pane.reasoningEffort),
@@ -3010,6 +3011,8 @@ export const TerminalPane = memo(function TerminalPane({
           prev &&
           prev.sessionId === settings.sessionId &&
           prev.threadId === settings.threadId &&
+          prev.codexProvider === settings.codexProvider &&
+          prev.codexAzureConfigured === settings.codexAzureConfigured &&
           prev.isTurnActive === settings.isTurnActive &&
           prev.controlMode === settings.controlMode &&
           prev.current?.modelId === settings.current?.modelId &&
@@ -6001,7 +6004,7 @@ export const TerminalPane = memo(function TerminalPane({
   }
 
   async function requestCliSession(
-    input: { accountProfileId?: string | null; accountMode?: "AUTO"; modelId?: string | null; reasoningEffort?: Pane["reasoningEffort"]; forceRestart?: boolean; resume?: boolean } = {},
+    input: { expectedSessionId?: string; accountProfileId?: string | null; accountMode?: "AUTO"; modelId?: string | null; reasoningEffort?: Pane["reasoningEffort"]; forceRestart?: boolean; resume?: boolean } = {},
     options: { automaticReconnect?: boolean; expectedSocketGeneration?: number } = {}
   ): Promise<PaneCliSessionResponse | null> {
     if (pane.id.startsWith("pane:optimistic-")) return null;
@@ -9136,7 +9139,19 @@ export const TerminalPane = memo(function TerminalPane({
             onSelect={(profileId) => switchCliAccountProfile("cli:claude", profileId)}
           />
         ) : null}
-        {isCodexRuntime ? <CodexAccountPicker paneTitle={pane.title} disabled={pending || observerOnly} /> : null}
+        {isCodexRuntime ? (
+          <CodexAccountPicker
+            paneTitle={pane.title}
+            azureConfigured={modelSettings ? modelSettings.codexAzureConfigured : null}
+            providerId={modelSettings?.codexProvider}
+            disabled={pending || observerOnly || Boolean(modelSettings?.codexProvider && (!terminalControlUsable ||
+              modelSettings.sessionId !== sessionResponse?.session.sessionId || isTurnRunning || terminalPromptDraft.trim() || hasManagedPlan))}
+            onSelect={(id) => {
+              if (!modelSettings || modelSettings.sessionId !== sessionResponseRef.current?.session.sessionId) return;
+              void requestCliSession({ expectedSessionId: modelSettings.sessionId, accountProfileId: id === "space-gateway" ? null : id, forceRestart: true });
+            }}
+          />
+        ) : null}
         </div>
 
         <div

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MailCopilotEvent, Pane } from "@space/contracts";
+import { mailCopilotQuestionAskSchema } from "@space/contracts";
 import { notifyMailCopilotEvent } from "../src/mail-copilot/notify.js";
 import { jobApplyNeedsYouAsk } from "../src/job-apply/service.js";
 
@@ -31,12 +32,15 @@ describe("Mail Copilot's needs-you questions", () => {
   it("asks the copilot's question, its review and rule decisions, and what to do with a mail only the operator handles", async () => {
     expect(await askOf(event("QUESTION", { questionId: "mailq:1", options: ["Yes", "No"] }, "Reply to Anna today?")))
       .toEqual({ question: "Reply to Anna today?", options: ["Yes", "No"], answer: { kind: "COPILOT_QUESTION", copilot: "MAIL", questionId: "mailq:1" } });
+    expect(await askOf(event("QUESTION", { questionId: "mailq:2", options: ["Yes", "No"], recommended: "No" }, "Reply to Bob today?")))
+      .toMatchObject({ options: ["Yes", "No"], recommended: "No" });
+    expect(mailCopilotQuestionAskSchema.safeParse({ question: "Reply?", options: ["Yes", "No"], recommended: "Maybe" }).success).toBe(false);
     expect(await askOf(event("REVIEW_REQUESTED", { reviewId: "mailr:1" }, "Review the reply to Anna")))
       .toEqual({ question: "Review the reply to Anna", options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "REVIEW", itemId: "mailr:1" } });
     expect(await askOf(event("RULE_PROPOSED", { ruleId: "mailrule:1" }, "Archive GitHub digests")))
       .toMatchObject({ answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "RULE", itemId: "mailrule:1" } });
     expect(await askOf(event("NEEDS_USER", { ask: "Sign the bank's form?" }, "The bank asks for a signed form")))
-      .toEqual({ question: "Sign the bank's form?", options: ["I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } });
+      .toEqual({ question: "Sign the bank's form?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } });
   });
 
   it("a NEEDS_USER asks its ask alone; its details are an INFO report, and with no ask the report is all (operator 30/11 nous_msg:0e4208da)", async () => {
@@ -53,6 +57,33 @@ describe("Mail Copilot's needs-you questions", () => {
     await notifyMailCopilotEvent(event("NEEDS_USER", {}, "Left a newsletter question in the inbox."), { roomId: pane.roomId, pane, owner: "user:operator", notifications });
     expect(raise).toHaveBeenCalledOnce();
     expect(raise.mock.calls[0]![0]).toMatchObject({ kind: "REPORT", severity: "INFO", body: "Left a newsletter question in the inbox.\n\nWhat you need to do: nothing" });
+  });
+
+  it("reports on one mail thread share one card, refreshed by the newest; another thread gets its own (audit 8/12: 151 of 328 reports repeated a thread)", async () => {
+    const raise = vi.fn(async (value: { dedupeKey: string }) => value as never);
+    const notifications = { raise, resolve: vi.fn(async () => 0) };
+    await notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, "Temu order waits."), id: "mailevt:a" }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
+    await notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, "Temu order still waits."), id: "mailevt:b" }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
+    await notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, "Other mail."), id: "mailevt:c", threadId: "t2" }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
+    expect(raise.mock.calls.map(([value]) => value.dedupeKey)).toEqual(["mail-copilot:report:op@example.com:t1", "mail-copilot:report:op@example.com:t1", "mail-copilot:report:op@example.com:t2"]);
+  });
+
+  it("a no-ask report of a security alert or a failed payment gets its question card, one per thread; a copy and other reports stay reports (Nous 8/12, audit C21)", async () => {
+    const raise = vi.fn(async (value: { kind: string; title: string; dedupeKey: string }) => value as never);
+    const notifications = { raise, resolve: vi.fn(async () => 0) };
+    const send = (message: string, threadId = "t1") => notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, message), id: `mailevt:${raise.mock.calls.length}`, threadId }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
+    await send("Google Workspace Alerts: ύποπτη σύνδεση για lab@example.invalid από IP 150.228.63.115. Δεν μπορώ να την επιβεβαιώσω.");
+    await send("Google Workspace Alerts: ύποπτη σύνδεση για lab@example.invalid, ίδιο alert.");
+    await send("LinkedIn Premium Career: αποτυχία πληρωμής· χρειάζεται ενημέρωση κάρτας.", "t2");
+    await send("Hetzner: payment failed for invoice 0870.", "t3");
+    const asks = raise.mock.calls.map(([value]) => value).filter((value) => value.kind === "NEEDS_USER");
+    expect(asks.map((value) => [value.title.slice(0, 16), value.dedupeKey])).toEqual([["Security alert o", "mail-copilot:must-ask:op@example.com:t1"],
+      ["Security alert o", "mail-copilot:must-ask:op@example.com:t1"], ["A payment failed", "mail-copilot:must-ask:op@example.com:t2"], ["A payment failed", "mail-copilot:must-ask:op@example.com:t3"]]);
+    raise.mockClear();
+    await send("Google Workspace example.invalid: αντίγραφο της ίδιας αποτυχίας πληρωμής (ήδη ανοιχτό στο info@example.invalid).", "t4");
+    await send("Vodafone eBill: λογαριασμός 77,84 €, πληρωμή έως 28/12.", "t5");
+    await send("Proxmox vzdump: το backup απέτυχε στις 2/12.", "t6");
+    expect(raise.mock.calls.map(([value]) => value.kind)).toEqual(["REPORT", "REPORT", "REPORT"]);
   });
 
   it("a decided review closes the agent card that asks only for it (27/11 card 9f8d98b7), not one that also asks for another review", async () => {

@@ -16,6 +16,12 @@ export interface ChannelOutboxRecord {
   outboxId: string; threadId: string | null; identityId: string | null; sourceKey: string; kind: "RESULT" | "QUESTION" | "APPROVAL" | "NOTICE";
   target: "THREAD" | "DIRECT"; body: string; attempts: number;
 }
+/** A user's own bot (Telegram now, Discord in plan coWUp step 9β); the token stays sealed here and is opened only to call the provider. */
+export interface ChannelBotRecord {
+  botId: string; ownerUserId: string; provider: "DISCORD" | "TELEGRAM"; externalBotId: string; username: string | null; sealedToken: string;
+  /** OWNER (default): only the bot's owner drives Dots through it; LINKED: every Space user who linked an account through it. */
+  senderMode: "OWNER" | "LINKED"; pollingOffset: number; lastError: string | null; createdAt: string; updatedAt: string;
+}
 export interface ChannelsRepository {
   /** Stores a one-time link code (only its hash) valid until `expiresAt`. */
   createLinkCode(owner: string, code: string, expiresAt: string): Promise<void>;
@@ -23,7 +29,7 @@ export interface ChannelsRepository {
    * Uses a code once and links the external user. Null when the code is unknown, used or expired;
    * "LINKED_ELSEWHERE" when that account already belongs to another Space user (the code stays unused).
    */
-  linkIdentity(code: string, identity: Omit<ChannelIdentityRecord, "identityId" | "ownerUserId" | "createdAt">): Promise<ChannelIdentityRecord | "LINKED_ELSEWHERE" | null>;
+  linkIdentity(code: string, identity: Omit<ChannelIdentityRecord, "identityId" | "ownerUserId" | "createdAt">, onlyOwner?: string | null): Promise<ChannelIdentityRecord | "LINKED_ELSEWHERE" | null>;
   /** Invalidates a code that was exposed, for example typed where others can read it. */
   burnLinkCode(code: string): Promise<void>;
   identity(provider: ChannelProvider, tenantId: string, externalUserId: string): Promise<ChannelIdentityRecord | null>;
@@ -59,6 +65,12 @@ export interface ChannelsRepository {
   retry(outboxId: string, error: string, maxAttempts: number): Promise<void>;
   /** Removes event ids older than the provider retry window. */
   pruneEvents(olderThanHours: number): Promise<number>;
+  /** Every bot of one provider (the pollers read them all; owners are filtered by the caller). */
+  bots(provider: ChannelBotRecord["provider"]): Promise<ChannelBotRecord[]>;
+  /** Connects or replaces the owner's bot of that provider; null when another Space user already connected that bot. */
+  saveBot(input: Pick<ChannelBotRecord, "ownerUserId" | "provider" | "externalBotId" | "username"> & { seal(botId: string): string }): Promise<ChannelBotRecord | null>;
+  updateBot(botId: string, patch: Partial<Pick<ChannelBotRecord, "senderMode" | "pollingOffset" | "lastError">>): Promise<void>;
+  deleteBot(owner: string, provider: ChannelBotRecord["provider"]): Promise<boolean>;
   dispose(): Promise<void>;
 }
 
@@ -71,6 +83,9 @@ const threadColumns = `thread_id AS "threadId", provider, provider_tenant_id AS 
   conversation_kind AS "conversationKind", identity_id AS "identityId", owner_user_id AS "ownerUserId", dot_id AS "dotId", session_id AS "sessionId",
   pane_id AS "paneId", service_url AS "serviceUrl", reply_in_thread AS "replyInThread", last_delivered_run_id AS "lastDeliveredRunId",
   created_at AS "createdAt", updated_at AS "updatedAt"`;
+const botColumns = `bot_id AS "botId", owner_user_id AS "ownerUserId", provider, external_bot_id AS "externalBotId", username, sealed_token AS "sealedToken",
+  sender_mode AS "senderMode", polling_offset AS "pollingOffset", last_error AS "lastError", created_at AS "createdAt", updated_at AS "updatedAt"`;
+const mapBot = (row: ChannelBotRecord) => ({ ...row, pollingOffset: Number(row.pollingOffset), createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) });
 const mapIdentity = (row: ChannelIdentityRecord) => ({ ...row, createdAt: iso(row.createdAt) });
 const mapThread = (row: ChannelThreadRecord) => ({ ...row, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) });
 
@@ -80,9 +95,9 @@ export class PostgresChannelsRepository implements ChannelsRepository {
   async createLinkCode(owner: string, code: string, expiresAt: string) {
     await this.pool.query(`INSERT INTO channel_link_codes(code_hash, owner_user_id, expires_at) VALUES ($1,$2,$3)`, [hash(code), owner, expiresAt]);
   }
-  async linkIdentity(code: string, identity: Parameters<ChannelsRepository["linkIdentity"]>[1]) {
+  async linkIdentity(code: string, identity: Parameters<ChannelsRepository["linkIdentity"]>[1], onlyOwner?: string | null) {
     const pending = (await this.pool.query<{ owner: string }>(`SELECT owner_user_id AS owner FROM channel_link_codes
-      WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now()`, [hash(code)])).rows[0];
+      WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now() AND ($2::text IS NULL OR owner_user_id=$2)`, [hash(code), onlyOwner ?? null])).rows[0];
     if (!pending) return null;
     const existing = await this.identity(identity.provider, identity.tenantId, identity.externalUserId);
     // An account linked to another Space user is never moved by a code; that user unlinks it first.
@@ -204,6 +219,39 @@ export class PostgresChannelsRepository implements ChannelsRepository {
   async pruneEvents(olderThanHours: number) {
     return (await this.pool.query(`DELETE FROM channel_events WHERE received_at < now() - make_interval(hours => $1) RETURNING event_id`,
       [Math.max(1, Math.floor(olderThanHours))])).rows.length;
+  }
+  async bots(provider: ChannelBotRecord["provider"]) {
+    return (await this.pool.query<ChannelBotRecord>(`SELECT ${botColumns} FROM channel_bots WHERE provider=$1 ORDER BY created_at`, [provider])).rows.map(mapBot);
+  }
+  async saveBot(input: Parameters<ChannelsRepository["saveBot"]>[0]) {
+    // The id is kept on replace, so the token is sealed for the row it lands in.
+    const existing = (await this.pool.query<{ botId: string }>(`SELECT bot_id AS "botId" FROM channel_bots WHERE owner_user_id=$1 AND provider=$2`,
+      [input.ownerUserId, input.provider])).rows[0];
+    const botId = existing?.botId ?? id("channel_bot");
+    try {
+      const row = (await this.pool.query<ChannelBotRecord>(`INSERT INTO channel_bots(bot_id, owner_user_id, provider, external_bot_id, username, sealed_token)
+        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_user_id, provider) DO UPDATE SET external_bot_id=EXCLUDED.external_bot_id, username=EXCLUDED.username,
+        sealed_token=EXCLUDED.sealed_token, polling_offset=CASE WHEN channel_bots.external_bot_id=EXCLUDED.external_bot_id THEN channel_bots.polling_offset ELSE 0 END,
+        last_error=NULL, updated_at=now() RETURNING ${botColumns}`,
+        [botId, input.ownerUserId, input.provider, input.externalBotId, input.username?.slice(0, 200) ?? null, input.seal(botId)])).rows[0];
+      return row ? mapBot(row) : null;
+    } catch (error) {
+      // UNIQUE (provider, external_bot_id): another Space user already connected this bot.
+      if ((error as { code?: string }).code === "23505") return null;
+      throw error;
+    }
+  }
+  async updateBot(botId: string, patch: Parameters<ChannelsRepository["updateBot"]>[1]) {
+    const sets: string[] = [], values: unknown[] = [botId];
+    const set = (column: string, value: unknown) => { values.push(value); sets.push(`${column}=$${values.length}`); };
+    if (patch.senderMode !== undefined) set("sender_mode", patch.senderMode);
+    if (patch.pollingOffset !== undefined) set("polling_offset", patch.pollingOffset);
+    if (patch.lastError !== undefined) set("last_error", patch.lastError?.slice(0, 300) ?? null);
+    if (!sets.length) return;
+    await this.pool.query(`UPDATE channel_bots SET ${sets.join(", ")}, updated_at=now() WHERE bot_id=$1`, values);
+  }
+  async deleteBot(owner: string, provider: ChannelBotRecord["provider"]) {
+    return (await this.pool.query(`DELETE FROM channel_bots WHERE owner_user_id=$1 AND provider=$2 RETURNING bot_id`, [owner, provider])).rows.length === 1;
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }
 }

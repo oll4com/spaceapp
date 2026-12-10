@@ -285,6 +285,10 @@ const apiKeyProviders = {
     note: "Free anonymous access, no key and no account: 2 requests a minute per server IP, at /pools/ovh/v1 (and ovh: models of /pools/space/v1)." },
   LOCAL: { title: "Add SpaceApp Model (local)", placeholder: "", keyless: true,
     note: "A small model on this server's CPU (llama.cpp), installed with node scripts/space-local-model-setup.mjs. Adding it turns on /pools/local/v1 (and local: models of /pools/space/v1 once on in Routing); it never runs Nous turns and auto never picks it." },
+  OLLAMA: { title: "Add an Ollama server", placeholder: "http://127.0.0.1:11434", server: true,
+    note: "Your own Ollama server, no key: its OpenAI API at <server>/v1 serves /pools/ollama/v1. Each server added is one account; none added keeps it off. Link-local and cloud metadata addresses are refused and redirects are never followed." },
+  LMSTUDIO: { title: "Add an LM Studio server", placeholder: "http://127.0.0.1:1234", server: true,
+    note: "Your own LM Studio server, no key: its OpenAI API at <server>/v1 serves /pools/lmstudio/v1. Each server added is one account; none added keeps it off. Link-local and cloud metadata addresses are refused and redirects are never followed." },
   AGENTROUTER: { title: "Add an AgentRouter API key", placeholder: "sk-…",
     note: "Granted credits. AgentRouter is a third-party relay that sees prompts: its keys form a key pool at /pools/agentrouter/v1 (and agentrouter: models of /pools/space/v1), the last of the free routes. The key is checked with a free request and stored encrypted." },
   FREEAI: { title: "Add a Free.ai API key", placeholder: "Free.ai API key",
@@ -307,7 +311,7 @@ function AddOpenAiApiKey({ client, onConnected, provider = "OPENAI_API", title, 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
-  async function add(input: { apiKey?: string; useSpaceKey?: boolean }) {
+  async function add(input: { apiKey?: string; useSpaceKey?: boolean; label?: string }) {
     setBusy(true);
     setMessage(null);
     try {
@@ -326,13 +330,16 @@ function AddOpenAiApiKey({ client, onConnected, provider = "OPENAI_API", title, 
     <section className="space-gateway-add" aria-label={text.title}>
       <h3>{text.title}</h3>
       <p className="space-gateway-note">{text.note}</p>
-      <form className="space-gateway-signin" onSubmit={(event) => { event.preventDefault(); void add({ apiKey: apiKey.trim() }); }}>
-        {"keyless" in text ? null : <label className="space-gateway-field">API key
+      <form className="space-gateway-signin" onSubmit={(event) => { event.preventDefault(); void add({ apiKey: apiKey.trim(), ...("server" in text ? { label: `${text.title.replace(/^Add an? /, "")} ${apiKey.trim()}` } : {}) }); }}>
+        {"server" in text ? <label className="space-gateway-field">Server URL
+          <input type="url" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={text.placeholder} autoComplete="off" spellCheck={false} />
+        </label> : "keyless" in text ? null : <label className="space-gateway-field">API key
           <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={text.placeholder} autoComplete="off" spellCheck={false} />
         </label>}
         <div className="space-gateway-toolbar">
           {"keyless" in text
             ? <button type="button" className="space-gateway-button primary" disabled={busy} onClick={() => void add({ apiKey: GATEWAY_KEYLESS_KEY })}>Add without a key</button>
+            : "server" in text ? <button type="submit" className="space-gateway-button primary" disabled={busy || !apiKey.trim()}>Add server</button>
             : <button type="submit" className="space-gateway-button primary" disabled={busy || apiKey.trim().length < 20}>Add key</button>}
           {spaceKeyButtons[provider]
             ? <button type="button" className="space-gateway-button" disabled={busy} onClick={() => void add({ useSpaceKey: true })}>{spaceKeyButtons[provider]}</button>
@@ -355,7 +362,7 @@ export function AddAccount({ client, onConnected, initialProvider = "CODEX", ini
       <div className="filter-tabs" role="tablist" aria-label="Provider to add">
         {([["CODEX", "ChatGPT (Codex)"], ["CLAUDE", "Claude"], ["ANTIGRAVITY", "Antigravity"], ["OPENAI_API", "OpenAI API"], ["OPENROUTER", "OpenRouter"],
           ["DEEPSEEK", "DeepSeek"], ["NVIDIA", "NVIDIA"], ["GROQ", "Groq"], ["CLOUDFLARE_AI", "Cloudflare Workers AI"],
-          ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["ZAI", "Z.AI"], ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["LOCAL", "SpaceApp Model"], ["MISTRAL", "Mistral"], ["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"], ["JINA", "Jina AI"], ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"], ["GOOGLE_AI", "Google AI"]] as const).map(([id, label]) => (
+          ["ADAPTION", "Adaption Labs"], ["AMD_TOKEN_LAB", "AMD Token Lab"], ["INCEPTION", "Inception Labs"], ["ZAI", "Z.AI"], ["SILICONFLOW", "SiliconFlow"], ["OVH", "OVHcloud AI"], ["LOCAL", "SpaceApp Model"], ["OLLAMA", "Ollama"], ["LMSTUDIO", "LM Studio"], ["MISTRAL", "Mistral"], ["AZURE_OPENAI", "Azure OpenAI"], ["BEDROCK", "Claude on Bedrock"], ["VERTEX", "Claude on Vertex AI"], ["JINA", "Jina AI"], ["MIXEDBREAD", "Mixedbread"], ["AGENTROUTER", "AgentRouter"], ["FREEAI", "Free.ai"], ["GOOGLE_AI", "Google AI"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={provider === id} className={`filter-tab${provider === id ? " active" : ""}`}
             onClick={() => setProvider(id)}>{label}</button>
         ))}

@@ -10,7 +10,7 @@ const cases = [
   { name: "updatePaneCliTerminalControlLeaseInputSchema", schema: contracts.updatePaneCliTerminalControlLeaseInputSchema, none: { expectedStatus: "ACTIVE" }, one: { expectedStatus: "ACTIVE", ttlSeconds: 30 }, message: "CLI terminal control lease update must include a status or heartbeat lifetime." },
   { name: "spaceAgentTaskUpdateActionSchema", schema: contracts.spaceAgentTaskUpdateActionSchema, none: { type: "update", taskItemId: "task:item0001" }, one: { type: "update", taskItemId: "task:item0001", status: "DONE" }, message: "Task update must include status or objective." },
   { name: "updateCodexGoalTaskInputSchema", schema: contracts.updateCodexGoalTaskInputSchema, none: {}, one: { objective: "Ship it" }, message: "Codex goal update must include status or objective." },
-  { name: "updateTaskItemInputSchema", schema: contracts.updateTaskItemInputSchema, none: {}, one: { schedule: null }, message: "Task update must include title, objective, status, or schedule." }
+  { name: "updateTaskItemInputSchema", schema: contracts.updateTaskItemInputSchema, none: {}, one: { schedule: null }, message: "Task update must include title, objective, status, schedule, trigger, or approval." }
 ] as const;
 
 describe("update schemas that need one of their named fields", () => {

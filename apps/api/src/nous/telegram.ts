@@ -21,8 +21,8 @@ const sendWhole = async (client: NousTelegramClient, chatId: string, text: strin
   for (let at = 0; at < text.length; at += NOUS_TELEGRAM_CHUNK) await client.sendMessage(chatId, text.slice(at, at + NOUS_TELEGRAM_CHUNK));
 };
 const DECISION_TAIL = /Decision (nous_decision:[A-Za-z0-9_-]{6,80})\s*$/;
-/** A button's data stays under Telegram's 64 bytes: the decision id without its prefix and one letter. */
-const BUTTON = /^nd:([A-Za-z0-9_-]{6,80}):(a|d)$/;
+/** A button's data stays under Telegram's 64 bytes: the decision id without its prefix and one letter (`o<n>`: its n-th option). */
+const BUTTON = /^nd:([A-Za-z0-9_-]{6,80}):(a|d|o[0-5])$/;
 
 export type NousTelegramClient = Pick<TelegramBotApiClient, "getUpdates" | "sendMessage" | "answerCallbackQuery" | "editMessageText">;
 
@@ -32,6 +32,8 @@ export interface NousTelegramDeps {
   /** The owner whose Nous takes Telegram (its setting on): one per paired chat, null when none or more than one. */
   owner(): Promise<string | null>;
   service: Pick<NousService, "send" | "answer">;
+  /** The decision an option button names (its options); absent: option buttons say the decision is gone. */
+  decision?(owner: string, id: string): Promise<NousDecision | null>;
   clientFactory?(botToken: string): NousTelegramClient;
   log?: { warn(details: Record<string, unknown>, message: string): void; info?(details: Record<string, unknown>, message: string): void };
   now?: () => number;
@@ -63,9 +65,11 @@ export function createNousTelegram(deps: NousTelegramDeps) {
       const id = `nous_decision:${button[1]}`;
       let notice: string;
       try {
-        const answered = await deps.service.answer(owner, id, { answer: button[2] === "a" ? "APPROVE" : "DECLINE" }, { via: "TELEGRAM" });
+        const option = button[2]!.startsWith("o") ? (await deps.decision?.(owner, id))?.options[Number(button[2]!.slice(1))] : undefined;
+        if (button[2]!.startsWith("o") && !option) throw new SpaceNotFoundError("This decision no longer exists.");
+        const answered = await deps.service.answer(owner, id, option ? { answer: "ANSWER", text: option } : { answer: button[2] === "a" ? "APPROVE" : "DECLINE" }, { via: "TELEGRAM" });
         // Technical: a callback notice holds 200 characters (Bot API answerCallbackQuery); the outcome is whole in the dock.
-        notice = answered.status === "APPROVED" ? `Approved${answered.outcome ? `: ${answered.outcome.slice(0, 150)}` : "."}` : "Declined.";
+        notice = answered.status === "APPROVED" ? `Approved${answered.outcome ? `: ${answered.outcome.slice(0, 150)}` : "."}` : answered.status === "DECLINED" ? "Declined." : `Answered: ${(option ?? "").slice(0, 150)}`;
       } catch (error) {
         notice = error instanceof SpaceConflictError ? "Already answered." : error instanceof SpaceNotFoundError ? "This decision no longer exists." : "That did not work; answer it in the Nous dock.";
       }
@@ -159,8 +163,11 @@ export function createNousTelegram(deps: NousTelegramDeps) {
       const room = NOUS_TELEGRAM_CHUNK - tail.length;
       const split = Math.max(0, text.length - room);
       if (split) await sendWhole(live.client, live.chatId, text.slice(0, split));
-      const sent = await live.client.sendMessage(live.chatId, `${text.slice(split)}${tail}`,
-        { replyMarkup: { inline_keyboard: [[{ text: "Approve", callback_data: `nd:${id}:a` }, { text: "Decline", callback_data: `nd:${id}:d` }]] } });
+      // Operator 8/12 (as the dock): beside its own options Approve said nothing; they are its buttons, and Decline reads "None of these".
+      const yesNo = Boolean(decision.action) || !decision.options?.length;
+      const keyboard = yesNo ? [[{ text: "Approve", callback_data: `nd:${id}:a` }, { text: "Decline", callback_data: `nd:${id}:d` }]]
+        : [...decision.options.map((option, index) => [{ text: option, callback_data: `nd:${id}:o${index}` }]), [{ text: "None of these", callback_data: `nd:${id}:d` }]];
+      const sent = await live.client.sendMessage(live.chatId, `${text.slice(split)}${tail}`, { replyMarkup: { inline_keyboard: keyboard } });
       return sent.messageId;
     },
 

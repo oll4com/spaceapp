@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ConnectorCapability } from "./dot-connectors.js";
+import type { ChannelProvider } from "./dot-channels.js";
 import { dotIdSchema } from "./dots.js";
 import { controlResourceOperations, controlToolDescriptions, controlToolSchemas } from "./space-control.js";
 import { nativeAgentServerDenial } from "./tool-routing.js";
@@ -169,7 +170,7 @@ export interface DotToolCatalogContext {
   connectorAccounts?: ReadonlyArray<{ provider: "GOOGLE" | "MICROSOFT"; email: string; capabilities: ReadonlyArray<ConnectorCapability> }>;
   connectorProviders?: { google: boolean; microsoft: boolean };
   /** Stage 6: Slack and Teams, whether this server can reach them and whether the owner linked an account. */
-  channels?: ReadonlyArray<{ provider: "SLACK" | "TEAMS"; configured: boolean; linked: boolean }>;
+  channels?: ReadonlyArray<{ provider: ChannelProvider; configured: boolean; linked: boolean }>;
 }
 
 function jsonSchema(schema: z.ZodType, omit: readonly string[] = []): Record<string, unknown> {
@@ -362,8 +363,8 @@ export function buildDotToolCatalog(context: DotToolCatalogContext): DotToolEntr
         : !connected ? { availability: "NEEDS_CONNECTION" as const, statusReason: "Connect a Google or Microsoft account with this permission in the Tools view." } : {}),
       inputSchema: { type: "object", properties: { ...properties, ...accountProperty }, required, additionalProperties: false } });
   }
-  for (const provider of ["SLACK", "TEAMS"] as const) {
-    const label = provider === "SLACK" ? "Slack" : "Teams";
+  for (const provider of ["SLACK", "TEAMS", "TELEGRAM"] as const) {
+    const label = { SLACK: "Slack", TEAMS: "Teams", TELEGRAM: "Telegram" }[provider];
     const channel = context.channels?.find((entry) => entry.provider === provider);
     add({ id: `channel.${provider.toLowerCase()}.send`, title: `Send on ${label}`, source: "CONNECTOR", risk: "WRITE",
       description: `Send the user a message on ${label}: directly to them, or into the ${label} thread linked to this conversation. Posting where others can read it waits for the user's approval.`,

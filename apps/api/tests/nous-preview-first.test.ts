@@ -15,6 +15,11 @@ describe("preview-first (3/12 REVIEW, metric:tool:space_ask_operator)", () => {
     expect(recipientNames(["startups@elevenlabs.io", "john.smith@gmail.com", "a@shop.co.uk", "x@ab.io"])).toEqual(["elevenlabs", "john", "shop"]);
   });
 
+  it("matches a hyphenated recipient name without throwing (census-labs.com, 9/12)", () => {
+    const request = { message: message("nous_msg:c", "OPERATOR", "Show me the Census-Labs mail before it goes", 20), replies: [] };
+    expect(previewAskedFor({ requests: [request], orders: [], approved: [] }, { title: "Reply", body: "", recipients: ["team@census-labs.com"] })).toBe("nous_msg:c");
+  });
+
   it("holds a send whose preview the operator asked for, by a reply naming the recipient, until the operator's own yes or order", () => {
     // ElevenLabs 2/12 17:20Z: the operator's words name nothing; Nous's answer to them names the recipient.
     const request = { message: message("nous_msg:ask", "OPERATOR", "Να δω το κείμενο πριν σταλεί", 20), replies: [message("nous_msg:r1", "ANSWER", "I will draft the ElevenLabs reply first.", 21, ["nous_msg:ask"])] };

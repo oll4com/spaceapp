@@ -75,6 +75,9 @@ export function antigravityAccountActions(options: { repository: GatewayReposito
       const credentials = await options.pool.credentials(account, { allowFreePlan: true });
       try {
         const info = await loadCodeAssist(credentials.accessToken, { fetchImpl: options.fetchImpl });
+        // 8/12 indgmopai1: loadCodeAssist answers 200 while Google refuses the account's quota and CLI until it is verified.
+        if (info.verifyRequired) return { ok: false, model: null, status: 403, latencyMs: now() - startedAt,
+          error: `Google: ${info.verifyRequired} Sign in to ${account.email ?? "this account"} at accounts.google.com and complete Google's verification.` };
         await options.pool.recordPlanType(account, info.planType);
         if (!isGatewayFreePlan(info.planType)) {
           await fetchQuotaSummary(credentials.accessToken, info.project ?? credentials.upstreamAccountId, { fetchImpl: options.fetchImpl })

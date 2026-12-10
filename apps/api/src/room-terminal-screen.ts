@@ -371,7 +371,7 @@ function openCodeComposerEmpty(tail: string): boolean {
 /** The rows of OpenCode 2's input box, top down, trimmed; none without its status row. */
 function openCodeBox(tail: string): string[] {
   const lines = tail.split("\n");
-  const status = lines.findLastIndex((line) => /^[ \t\u00a0]*┃[ \t\u00a0]+(?:Build|Plan)\b[^\n]* · /.test(line));
+  const status = lines.findLastIndex((line) => /^[ \t\u00a0]*┃[ \t\u00a0]+(?:Build|Plan)\b(?:[^\n]* · |[ \t\u00a0]{2,}\S)/.test(line));
   const box: string[] = [];
   for (let at = status - 1; at >= 0 && /^[ \t\u00a0]*┃/.test(lines[at]!); at--) box.unshift(lines[at]!.replace(/^[ \t\u00a0]*┃/, "").trim());
   return box;

@@ -66,7 +66,8 @@ export function recipientNames(addresses: readonly string[]): string[] {
   }))];
 }
 
-const named = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")}`, "u").test(foldText(text));
+// "\-" is an invalid escape under the u flag (space_ask_operator FAILED on census-labs, 9/12); a hyphen outside a class needs none.
+const named = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(foldText(text));
 
 /**
  * The operator message that asked to see this send first and still holds it, or null. It is about the send when it or Nous's answers to it

@@ -1093,6 +1093,18 @@ describe("U4: the top tool failures of 19/10", () => {
       result: expect.stringContaining("names company@example.net") });
   });
 
+  it("lessons-ignored-stop-order 8/12: a send the operator's newer stop covers is refused before any pane is opened or prompted", async () => {
+    const at = (minute: number) => new Date(Date.now() - (60 - minute) * 60_000).toISOString();
+    const row = (id: string, kind: "OPERATOR" | "INBOX", content: string, createdAt: string) => ({ id, ownerUserId: owner, turnId: null, kind, status: "DONE", content, meta: { person: true }, createdAt, updatedAt: createdAt });
+    const conversation = [...Array.from({ length: 60 }, (_, i) => row(`nous_msg:fill${String(i).padStart(4, "0")}aaaaaaaaaaaaaaaa`, "INBOX", `Pane Cody reported code check ${i}`, at(0))),
+      row("nous_msg:50ef21afd9674afa90778bb5", "OPERATOR", "νεο claude account για το nousapp.dev", at(1)),
+      row("nous_msg:41de12d2f798463ca36117e1", "OPERATOR", "Finn (νέος λογαριασμός Claude για το nousapp): το pane αρνείται ---' μην κάνεις τίποτα!!", at(50))];
+    const f = tools({ listConversation: async () => conversation as never });
+    const sent = await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Task (operator order, nous_msg:50ef21af): sign up a new Claude account for nousapp from your pane." }, ctx);
+    expect(sent).toMatchObject({ ok: false, refused: true, display: "The text to send breaks an operator rule", result: expect.stringContaining("nous_msg:41de12d2f798463ca36117e1") });
+    expect(f.roomTool).not.toHaveBeenCalled();
+  });
+
   it("corrections 26/11: an order to send a marketplace draft is held while its text to send has a placeholder or off-platform contact", async () => {
     const drafts: Record<string, string> = {
       "/home/u/agent-workspace/nous/drafts/v2.md": "Hi Michael,\nI have built it since [CONFIRM month/year].\nBest,\nNikolaos",
@@ -2584,6 +2596,12 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(deferralHold("Re-check the Gmail labels after the space-task timer runs at 03:40 BKK")).toBe("a scheduled time");
     expect(deferralHold("the 04:00 cron sweeps it first")).toBe("a scheduled time");
     expect(deferralHold("check the labels later")).toBeUndefined();
+    // Step log 7-8/12: a UTC "Z" time on a timer, and a decision held for the operator's morning batch.
+    expect(deferralHold("Timer task B9FBd-TZsmxh runs the 7-day comparison (step 6) at 13:00Z")).toBe("a scheduled time");
+    expect(deferralHold("Morning batch for nous_msg:a16a9942 (plan ProxdWUf5jYV step 4)")).toBe("quiet hours");
+    expect(deferralHold("Morning (09:00 BKK): requests nous_msg:2a248577 wait on nous-app 0.6.12")).toBe("quiet hours");
+    expect(deferralHold("Morning: bring ONE EXTERNAL decision (sendKind) for the Deepgram follow-up")).toBe("quiet hours");
+    expect(deferralHold("Read the morning news digest")).toBeUndefined();
   });
 
   it("5/11 REVIEW item 5: a follow-up on a pane that reported done and sits idle with nothing sent since is refused, its result is read now", async () => {

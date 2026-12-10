@@ -40,6 +40,13 @@ export function registerApiTokenRoutes(app: FastifyInstance, deps: { store: Toke
     }
     return (await store.upsertUser(user)).id; // the owner's row id, the way recordAudit names the actor
   };
+  // Every message a token sends to Nous is audited like its pane prompts (room-routes-wiring.ts); the text stays in the Nous thread.
+  app.addHook("onResponse", async (request, reply) => {
+    if (request.method !== "POST" || request.routeOptions.url !== "/api/nous/messages" || reply.statusCode >= 300 || !request.sessionPrincipal?.startsWith("api-token:")) return;
+    const content = (request.body as { content?: unknown } | undefined)?.content;
+    await recordAudit(store, request, { action: "api_token.send_nous", targetType: "nous", metadata: { chars: typeof content === "string" ? content.trim().length : 0 } })
+      .catch((error: unknown) => request.log.warn({ err: error }, "api token nous audit failed"));
+  });
   const unavailable = () => Object.assign(new Error("API tokens are not available on this store."), { statusCode: 501 });
 
   app.get("/api/auth/api-tokens", routeOptions, async (request) => {

@@ -389,7 +389,10 @@ describe("job copilot run supervisor", () => {
         payload: { status: "QUEUED", notBefore: until, notes: "limit: candidates may not apply more than 5 times in any 180 day span" } });
       expect(deferred.statusCode).toBe(200);
       expect(deferred.json().application).toMatchObject({ status: "QUEUED", notBefore: until });
-      expect((await app.inject({ method: "POST", url: "/api/cli/job-apply/job/report", headers: agent, payload: { applicationId: acmeGreenhouse!.id, outcome: "skipped", summary: "limit" } })).statusCode).toBe(200);
+      const skipped = await app.inject({ method: "POST", url: "/api/cli/job-apply/job/report", headers: agent, payload: { applicationId: acmeGreenhouse!.id, outcome: "skipped", summary: "limit" } });
+      expect(skipped.statusCode).toBe(200);
+      // Report audit 8/12: a skipped job is counted, so the run's totals add up to the tracker.
+      expect(skipped.json().run.counters).toMatchObject({ skipped: 1 });
 
       // The other Acme posting is held too: job_next serves Globex, and the pacing check names the hold.
       const second = await app.inject({ method: "POST", url: "/api/cli/job-apply/job/next", headers: agent, payload: { waitMs: 0 } });

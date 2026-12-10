@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appointmentContentMissing, appointmentHoursOf, appointmentHoursSchema, appointmentJoinUrl, appointmentOutOfHours, appointmentScheduleMissing, appointmentSections,
+import { appointmentContentMissing, appointmentHoursOf, appointmentHoursSchema, appointmentJoinUrl, appointmentOutOfHours, appointmentPrepFile, appointmentScheduleMissing, appointmentSections,
   appointmentWithinHours } from "../src/appointment-content.js";
 
 const BKK = { start: "11:00", end: "20:00", timeZone: "Asia/Bangkok" };
@@ -75,5 +75,16 @@ describe("appointment content", () => {
     expect(appointmentJoinUrl({ location: "Google Meet", notes: "WHAT IT IS: x\nΕΙΣΟΔΟΣ: Κουμπί στο mail (https://mail.google.com/mail/u/0/#all/19a0).\nWHY: y https://other.test" }))
       .toBe("https://mail.google.com/mail/u/0/#all/19a0");
     expect(appointmentJoinUrl({ location: "Google Meet", notes: "WHY IT MATTERS: https://other.test" })).toBeNull();
+  });
+
+  // Operator 10/12 (nous_msg:3388792f): the prep file every upcoming appointment holds, named on its own line or inside another section.
+  it("reads the prep file's Agent File id from a PREP FILE line, in English or Greek, and never takes another brief's id", () => {
+    expect(appointmentPrepFile("WHAT IT IS: x\nPREP FILE: 20261210-x-prep.md (artifact:qt7gk7ezz77o)")).toBe("artifact:qt7gk7ezz77o");
+    expect(appointmentPrepFile("WHAT YOU NEED: PREP FILE: artifact:qt7gk7ezz77o (nous/prep/x.md (artifact:qt7gk7ezz77o)). Q&A: artifact:rQqNQ5E4dpQJ")).toBe("artifact:qt7gk7ezz77o");
+    expect(appointmentPrepFile("Αρχείο προετοιμασίας: artifact:el_01")).toBe("artifact:el_01");
+    expect(appointmentPrepFile("PREP FILE: artifact:gone01\nPREP FILE: new-prep.md (artifact:new001)")).toBe("artifact:new001");
+    expect(appointmentPrepFile("WHAT YOU NEED: brief artifact:rQqNQ5E4dpQJ\nPREP FILE: nous/prep/x.md")).toBeNull();
+    expect(appointmentPrepFile(null)).toBeNull();
+    expect(appointmentSections("SOURCE: mail\nPREP FILE: x.md (artifact:a1)").map((section) => section.key)).toEqual(["source", "prep"]);
   });
 });

@@ -201,6 +201,21 @@ describe("Plan Needs you", () => {
     expect(await f.needs.carry(owner, "pane:p1")).toBe(0);
   });
 
+  it("operator 8/12: a deleted room's cards (pane_id nulled, never carried) move to Needs you when they ask; older ones without an ask resolve", async () => {
+    const f = fixture([]);
+    const gone = { ownerUserId: owner, roomId: null, paneId: null, source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", severity: "ATTENTION" as const,
+      link: { roomId: "room:gone", paneId: "pane:gone" }, telegram: null };
+    const asks = await f.service.raise({ ...gone, title: "Send the paid order?", body: "G. confirmed", dedupeKey: "mail-copilot:mailevt:a",
+      payload: { ask: { question: "Send the paid order now?", answer: { kind: "NOUS" } } } });
+    const old = await f.service.raise({ ...gone, title: "Mail Copilot needs you", body: "October run", dedupeKey: "mail-copilot:mailevt:b", payload: {} });
+    expect(await f.waiting()).toEqual([]);
+    expect(await f.needs.carryOrphans(owner)).toEqual({ carried: 1, resolved: 1 });
+    expect(await f.service.get(owner, old.id)).toMatchObject({ status: "RESOLVED", payload: { resolvedReason: "its room was deleted before its ask was carried" } });
+    expect((await f.service.get(owner, asks.id))?.status).toBe("RESOLVED");
+    expect(await f.waiting()).toMatchObject([{ dedupeKey: "nous:closed-pane:pane:gone", title: "Send the paid order?" }]);
+    expect(await f.needs.carryOrphans(owner)).toEqual({ carried: 0, resolved: 0 });
+  });
+
   it("request 1feac683 (28/11 \"Andy needs sign-in\" carried from a deleted room): a closing pane's Room Agent card closes with it, its agent's ask still moves", async () => {
     const f = fixture([]);
     const screen = await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:p1", source: "ROOM_AGENT", kind: "SIGN_IN", severity: "ATTENTION", title: "Andy needs sign-in",

@@ -100,7 +100,7 @@ export function resolveDesignFormat(ref: string): DesignFormat | null {
 /** The format a Marketing Copilot channel's graphic gets by default; Hacker News posts carry no image. */
 export const MARKETING_CHANNEL_DEFAULT_FORMAT: Record<MarketingChannel, string | null> = {
   X: "x", LINKEDIN: "linkedin", PRODUCT_HUNT: "ph-gallery", YOUTUBE: "yt-thumb", GITHUB: "github-social",
-  DEVTO: "devto-cover", BLOG: "blog-hero", REDDIT: "og", HACKER_NEWS: null
+  DEVTO: "devto-cover", BLOG: "blog-hero", REDDIT: "og", HACKER_NEWS: null, DISCORD: "og"
 };
 
 // ---- engines ------------------------------------------------------------------------------------

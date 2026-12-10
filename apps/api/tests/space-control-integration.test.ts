@@ -21,6 +21,8 @@ function fixture(fenced = false, root = "/nonexistent") {
   const { controlIntegration } = createSpaceControlIntegration({
     store: {
       getPane: async (id: string) => panes[id],
+      listRooms: async () => [{ id: "room:7cfQcniiVWiI", name: "Dino", ownerUserId: "user:operator", archivedAt: null }, { id: "room:bruno0001", name: "Bruno", ownerUserId: null, archivedAt: null },
+        { id: "room:elsewhere", name: "Elsewhere", ownerUserId: "user:other", archivedAt: null }],
       getArtifact: async (id: string) => ({ id, roomId: id === "artifact:room1" ? "room:one" : "room:other" })
     } as never,
     config: { browserEvidenceArtifactRoot: root },
@@ -75,6 +77,14 @@ describe("Space Control integration", () => {
     await run({ operation: "panes.split", id: "pane:shell", input: { direction: "vertical" } });
     expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes", expect.objectContaining({ mode: "TERMINAL", split: expect.objectContaining({ parentId: "pane:shell" }) }));
     await expect(run({ operation: "panes.update", id: "pane:shell", input: { terminalRuntimeId: "cli:bogus" } })).rejects.toThrow("Unsupported CLI runtime.");
+  });
+
+  it("moves to a room named by its bare id or its name, as Nous sent them (Daily Nous errors 8/12, 3 failed moves)", async () => {
+    const { run, controlInvoke } = fixture();
+    for (const [targetRoomId, resolved] of [["7cfQcniiVWiI", "room:7cfQcniiVWiI"], ["bruno", "room:bruno0001"], ["Elsewhere", "Elsewhere"]]) {
+      await run({ operation: "panes.move", id: "pane:shell", input: { targetRoomId } });
+      expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "POST", "/api/panes/pane%3Ashell/move", { targetRoomId: resolved });
+    }
   });
 
   it("answers a move of a closed pane as a no-op naming why, without calling the move route (Daily Nous errors 22/11)", async () => {

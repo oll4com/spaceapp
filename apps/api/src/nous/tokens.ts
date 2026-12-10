@@ -5,6 +5,7 @@ import { anthropicMonthSpendUsd } from "../claude-usage-services.js";
 import type { GatewayAdminService } from "../gateway/gateway-service.js";
 import { lostAtResetText, type NousLostRow } from "./lost-tokens.js";
 import { CODE_MODEL_RULE, renderTaskModels } from "./model-routing.js";
+import { GLM_HELPER_NEXT, glmGrantOpen } from "./glm-helper.js";
 import { NO_PANE_QUOTA, providerHasPaneQuota } from "./provider-pane-quota.js";
 export { NO_PANE_QUOTA } from "./provider-pane-quota.js";
 
@@ -295,11 +296,14 @@ export function renderNousProviderAdvice(rooms: NousProviderRoom[] | null, time:
   const unused = (room: NousProviderRoom) => `${room.name} (${room.atReset!.percent}% would reset unused ${time(room.atReset!.resetAt)})`;
   // Plan clipboard:ctqx7SPqkWR2 step 5 (1/11: the Antigravity Claude · GPT pool 100% unused while four Max accounts hit their 5 hours).
   const antigravity = use.find((room) => room.key === "antigravity-claude" || room.key === "gemini");
+  // Operator 7/12 (nous_msg:09ea03ad): while the Z.ai $300 grant serves, GLM takes the non-code work Flash 3.8 on Antigravity took.
+  const glm = glmGrantOpen(rooms);
   return `Providers (left now, at this pace at the weekly reset in ${zone}, pace): ${rooms.map((room) => `${room.name} ${nousProviderRoomText(room, time)}`).join("; ")}.\n`
     // Operator 21/11 20:00 BKK (nous_msg:eedece6d): a week ahead of its pace is a guide, never "avoid": only a spent pool or key stops work.
-    + `Provider advice: use now ${use.map(unused).join(", ") || "nothing in particular"}; avoid ${hard.map(({ room, why }) => `${room.name} (${why})`).join(", ") || "none"}. `
+    + `Provider advice: use now ${[...glm ? ["Z.ai GLM (the $300 grant, to 5/1; non-code only)"] : [], ...use.map(unused)].join(", ") || "nothing in particular"}; avoid ${hard.map(({ room, why }) => `${room.name} (${why})`).join(", ") || "none"}. `
     + (pace.length ? `Ahead of its week pace (a guide only: its accounts still run and take panes, helpers and background work): ${pace.map(({ room, why }) => `${room.name} (${why})`).join(", ")}. ` : "")
-    + (antigravity ? `Non-code work (research, reading, mail drafts, checks, summaries) goes by default to a Gemini (Antigravity) pane (pane type gemini${antigravity.key === "antigravity-claude"
+    + (glm ? `Non-code work (research, reading, mail drafts, checks, summaries, browser and admin helpers) goes by default to ${GLM_HELPER_NEXT}, not to Claude Max or Antigravity. `
+      : antigravity ? `Non-code work (research, reading, mail drafts, checks, summaries) goes by default to a Gemini (Antigravity) pane (pane type gemini${antigravity.key === "antigravity-claude"
       ? ", a Claude or GPT model there for the Claude · GPT pool" : ""}), not to Claude Max. ` : "")
     // The free and granted pools (nous_msg:d9b67550): their lines above say granted, used and left; they serve the Space provider after the subscriptions.
     + (rooms.some((room) => room.key.startsWith("gateway-") && room.accounts) ? "Free and granted Space Gateway pools take non-code and background work after the subscriptions (Space provider auto); never code. " : "")

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemorySpaceStore } from "@space/runtime";
@@ -118,5 +118,62 @@ describe("API token scopes in the route gate", () => {
     expect(brokerScopeAllows("API_TOKEN:", "GET", "/api/rooms")).toBe(false);
     expect(brokerScopeAllows("UI_PROOF", "POST", "/api/auth/api-tokens")).toBe(false);
     expect(brokerScopeSchema.safeParse("API_TOKEN:read").success).toBe(false);
+  });
+});
+
+describe("Chrome extension (plan clipboard:ProxdWUf5jYV step 4α)", () => {
+  const extensionDir = join(__dirname, "../../extension");
+  // The extension's own client, its fetch answered by the app with the headers Chrome puts on an extension's cross-site request.
+  const extensionClient = async (app: Awaited<ReturnType<typeof ownerApp>>["app"], token: string) => {
+    const { spaceClient } = await import("../../extension/space-api.js") as typeof import("../../extension/space-api.js");
+    return spaceClient("http://localhost", token, async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+      const answer = await app.inject({ method: init.method as "GET", url: new URL(url).pathname + new URL(url).search, payload: init.body,
+        headers: { ...init.headers, origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop", "sec-fetch-site": "cross-site" } });
+      return new Response(answer.body, { status: answer.statusCode });
+    });
+  };
+
+  it("a read token lists rooms, panes and Needs you, and cannot send to Nous or a pane or read other notifications", async () => {
+    const { app, create, bearer, room, pane } = await ownerApp();
+    try {
+      const { token } = await create(false);
+      const client = await extensionClient(app, token);
+      expect((await client.rooms()).map((entry) => entry.id)).toContain(room.id);
+      expect((await client.panes(room.id)).map((entry) => entry.id)).toEqual([pane.id]);
+      expect(Array.isArray(await client.needsYou())).toBe(true);
+      await expect(client.sendToNous("hi")).rejects.toThrow("This token cannot do that");
+      await expect(client.sendToPane(pane.id, "hi")).rejects.toThrow("This token cannot do that");
+      for (const url of ["/api/notifications", "/api/notifications?status=ALL", "/api/notifications/pending"]) {
+        expect((await app.inject({ method: "GET", url, headers: bearer(token) })).statusCode, url).toBe(403);
+      }
+    } finally { await app.close(); }
+  });
+
+  it("a send_prompt token sends to Nous and a pane from chrome-extension://, and the Nous send is audited", async () => {
+    const { store, app, create, pane } = await ownerApp();
+    try {
+      const { token, apiToken } = await create(true);
+      const client = await extensionClient(app, token);
+      await client.sendToNous("Read this page");
+      // No CLI session runs in the test, so the pane answers 409 after the scope, origin and CSRF gates let the prompt through.
+      await expect(client.sendToPane(pane.id, "hello")).rejects.toThrow("The target CLI session is unavailable or changed.");
+      expect((await store.listAuditEvents()).find((event) => event.action === "api_token.send_prompt")?.targetId).toBe(pane.id);
+      expect((await store.listAuditEvents()).find((event) => event.action === "api_token.send_nous")?.metadata)
+        .toMatchObject({ sessionPrincipal: `api-token:${apiToken.id}`, chars: 14 });
+    } finally { await app.close(); }
+  });
+
+  it("asks only activeTab, scripting and storage plus the one SpaceApp origin later; never cookies or every site", () => {
+    const manifest = JSON.parse(readFileSync(join(extensionDir, "manifest.json"), "utf8")) as Record<string, unknown>;
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.permissions).toEqual(["activeTab", "scripting", "storage"]);
+    expect(manifest.host_permissions).toBeUndefined();
+    expect(JSON.stringify(manifest)).not.toMatch(/cookies|<all_urls>|webRequest|tabs"/);
+  });
+
+  it("quotes the selection and names the page", async () => {
+    const { composeMessage } = await import("../../extension/space-api.js") as typeof import("../../extension/space-api.js");
+    expect(composeMessage({ note: "Look", selection: "a\nb", title: "Page", url: "https://x.test/" })).toBe("Look\n\n> a\n> b\n\nPage\nhttps://x.test/");
+    expect(composeMessage({ title: "Page", url: "https://x.test/" })).toBe("Page\nhttps://x.test/");
   });
 });

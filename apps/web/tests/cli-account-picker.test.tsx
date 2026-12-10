@@ -318,21 +318,28 @@ describe("Antigravity model groups and plans", () => {
   it("judges the Antigravity Space Gateway account by the best pooled account for the pane's model group", () => {
     const clock = NOW;
     // spc is out of Gemini quota, free still has 80%: the gateway serves Gemini models from free.
-    expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "space-gateway", quota, identity: null, clock, modelGroup: "gemini" }))
+    const pooled = { ...quota, agy: { ...page([], "agy"), gatewayAccounts: quota.agy!.data } };
+    expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "space-gateway", quota: pooled, identity: null, clock, modelGroup: "gemini" }))
       .toMatchObject({ tone: "ready", percent: 80, detail: "1 of 2 pooled accounts ready" });
+    expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "space-gateway", quota, identity: null, clock }))
+      .toMatchObject({ tone: "pending", detail: "Pool unknown" });
     // Out-of-rotation Free profiles stay out of the gateway pool count while keeping their own quota and plan in the picker.
     const withPaused: SharedQuotaCache = {
       ...quota,
-      agy: { ...page([agy("pir", "Google AI Pro", group(96, null), group(0, 0))], "agy"), outOfRotation: [agy("spc", "Free", group(null, 0), group(null, 0))] },
+      agy: { ...page([], "agy"), gatewayAccounts: [agy("pir", "Google AI Pro", group(96, null), group(0, 0)), { ...agy("spc", "Free", group(100, 100), group(100, 100)), gatewayStatus: "PAUSED" }], outOfRotation: [agy("spc", "Free", group(null, 0), group(null, 0))] },
     };
     expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "space-gateway", quota: withPaused, identity: null, clock, modelGroup: "gemini" }))
       .toMatchObject({ tone: "ready", percent: 96, detail: "1 of 1 pooled account ready" });
     expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "spc", quota: withPaused, identity: null, clock, modelGroup: "gemini" }))
       .toMatchObject({ tone: "blocked", color: CLI_ACCOUNT_BLOCKED_COLOR });
     expect(cliAccountPlan("cli:gemini", "spc", withPaused)).toBe("Free");
-    const empty = { ...quota, agy: page([agy("spc", null, group(0, 0), group(0, 0))].map((account) => ({ ...account, status: "EXPIRED" as const })), "agy") };
+    const empty = { ...quota, agy: { ...quota.agy!, gatewayAccounts: [] } };
     expect(cliAccountAvailability({ runtimeId: "cli:gemini", profileId: "space-gateway", quota: empty, identity: null, clock }))
       .toMatchObject({ tone: "blocked", label: "No accounts" });
+    const freeOnly = { ...quota, agy: { ...quota.agy!, gatewayAccounts: [agy("free", "Free", group(80, 90), group(null, null))] } };
+    const gateway = { runtimeId: "cli:gemini" as const, profileId: "space-gateway", quota: freeOnly, identity: null, clock };
+    expect(cliAccountAvailability({ ...gateway, modelGroup: "claude" })).toMatchObject({ tone: "neutral", label: "Quota unknown", detail: "1 pooled account" });
+    expect(cliAccountAvailability({ ...gateway, modelGroup: "gemini", modelId: "gemini-4-neon" })).toMatchObject({ tone: "blocked", label: "Paid plan required" });
   });
 
   it("offers every quota group Google reports, in its order, and maps a model to the group named after it", () => {
@@ -343,7 +350,7 @@ describe("Antigravity model groups and plans", () => {
       { id: "gemini-argon-wtu", ...group(null, 40), displayName: "Gemini 4 Argon" },
     ] };
     const free = { ...agy("free", "Free", group(null, 100), group(null, 0)), groups: pro.groups.slice(0, 2) };
-    const withArgon: SharedQuotaCache = { ...quota, agy: page([pro, free], "agy") };
+    const withArgon: SharedQuotaCache = { ...quota, agy: { ...page([pro, free], "agy"), gatewayAccounts: [pro, free] } };
     const groups = antigravityQuotaGroups(withArgon.agy);
     expect(groups).toEqual([{ id: "gemini", label: "Gemini" }, { id: "claude", label: "Claude · GPT" }, { id: "gemini-argon-wtu", label: "Gemini 4 Argon" }]);
     // A group Google stops reporting is no longer offered; the older list without groups offers the groups it has data for.
@@ -617,6 +624,25 @@ describe("CliAccountPicker", () => {
     expect(pir!.querySelector(".cli-account-gateway-status")!.textContent).toBe("Paused");
     expect(pir!.querySelector(".cli-account-gateway-status svg")).toBeTruthy();
     expect(nth!.querySelector(".cli-account-gateway-status")!.textContent).toBe("Deactivated");
+  });
+
+  it("joins a signed-in profile to its Gateway quota by email when local quota files cannot be read", async () => {
+    const group = { displayName: "Gemini", fiveHourRemainingPercent: null, weeklyRemainingPercent: 67, weeklyResetAt: at(3 * 24 * 60) };
+    const member = { id: "gateway-one", profileId: "p1", label: "One", email: "one@example.test", tier: "Free", status: "CONNECTED", gemini: group, claude: group, sampledAt };
+    mocks.agy.mockResolvedValue({ ...page([], "agy"), gatewayAccounts: [member] });
+    mocks.identities.mockResolvedValue({ accounts: ["ONE@example.test", null, "other@example.test"].map((email, index) => ({
+      runtimeId: "cli:gemini", profileId: `p${index}`, displayName: `p${index}`, email, authStatus: "CONNECTED" })), checkedAt: sampledAt });
+    render(<CliAccountPicker runtimeId="cli:gemini" providerLabel="Google" icon={<span />} paneTitle="Gemini pane" modelId="gemini-4-hydrogen"
+      profiles={[profile("p0"), profile("p1"), profile("p2"), profile("space-gateway")]} selectedProfileId="space-gateway" onSelect={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Google account for Gemini pane" }));
+    const menu = await screen.findByRole("menu");
+    const row = (name: string) => within(menu).getByRole("menuitemradio", { name: new RegExp(name) });
+    await waitFor(() => expect(within(row("p0")).getByText("67%")).toBeTruthy());
+    expect(within(row("p1")).getByText("67%")).toBeTruthy();
+    expect(within(row("p2")).getByText("Quota unknown")).toBeTruthy();
+    expect(within(row("space-gateway")).getByText("1 of 1 pooled account ready")).toBeTruthy();
+    expect(within(menu).getByText("3 of 4 available now", { exact: false })).toBeTruthy();
+    expect(within(menu).getByText("67% now").parentElement?.title).toContain("1 subscription account");
   });
 
   it("stays hidden and reads no quota once Settings → CLI pane controls switches the account picker off", () => {
@@ -957,6 +983,40 @@ describe("CodexAccountPicker", () => {
     render(<CodexAccountPicker paneTitle="Kate" />);
     fireEvent.click(screen.getByRole("button", { name: "ChatGPT account for Kate" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "ChatGPT account for Kate" })).toBeNull());
+  });
+
+  it("waits for confirmed native settings before allowing a provider change", () => {
+    const select = vi.fn();
+    render(<CodexAccountPicker paneTitle="Kate" azureConfigured={null} onSelect={select} />);
+    const button = screen.getByRole("button", { name: "Codex provider for Kate" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("keeps Azure available without pooled ChatGPT accounts and confirms a provider change", async () => {
+    mocks.codex.mockResolvedValue(page([], "space-gateway"));
+    const select = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
+      const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
+      fireEvent.click(trigger);
+      await screen.findByText("No pooled accounts");
+      expect(screen.getByTitle(/^Space Gateway: .*unknown/i)).toBeTruthy();
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
+      expect(select).not.toHaveBeenCalled();
+      fireEvent.click(trigger);
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
+      expect(select).toHaveBeenCalledWith("space-gateway-azure");
+      rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);
+      fireEvent.click(trigger);
+      expect(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }).getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByRole("menuitemradio", { name: /Space Gateway/ }).getAttribute("aria-checked")).toBe("false");
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });
 

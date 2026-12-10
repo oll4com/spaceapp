@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { answeredMail, artifactIdsIn, mailQuoteSplit, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { answeredMail, artifactIdsIn, needsYouFacts, mailQuoteSplit, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -225,6 +225,8 @@ export interface NeedsYouCardProps {
   history?: ReactNode;
   /** The pane board's panes by id: a pane id in the card's text reads as the pane's name. */
   panes?: ReadonlyMap<string, { name: string }>;
+  /** "What it is" and "Data needed" on the card (operator 7/12); on by default for the peek, the Needs you list prints them above its rows itself. */
+  facts?: boolean;
 }
 
 // Plan clipboard:va__qa_eBMYr: the generic answers fold under More → Other answers; the card's own answers are numbered.
@@ -235,7 +237,7 @@ const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: "
 interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
 
-export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, history, panes }: NeedsYouCardProps) {
+export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, history, panes, facts: showFacts = variant === "peek" }: NeedsYouCardProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => { if (onOpenChange) onOpenChange(next); else setOwnOpen(next); };
@@ -439,7 +441,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
         run: () => void answer({ text: "I am here now: offer the browser handoff again." }).then((done) => { if (done) go(); }) };
       case "PAGE_GONE": return about.page ? { key: "again", label: say("Open it again"), tone: "recommended", icon: ArrowUpRight, run: go }
         : { key: "tell", label: say("Tell the agent"), tone: "recommended", icon: Send, run: () => void answer({ text: "The page is no longer open: open it again and tell me when it is ready." }) };
-      case "PANE_CLOSED": return { key: "close", label: say("Close without answering"), run: () => void close() };
+      // Operator 8/12: a closed pane opens again from its card (any mode); closing the card without answering follows.
+      case "PANE_CLOSED": return { key: "reopen", label: say("Reopen the pane"), tone: "recommended", icon: ArrowUpRight, run: go };
       case "MOVED_ON": return movedOnPage ? goAnswer : noLongerAnswer;
       default: return goAnswer;
     }
@@ -451,7 +454,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const teleport: Answer | null = first.key === "go" && (pageCard || codePage || Boolean(browserPage))
     ? { key: "teleport", label: say("Teleport"), icon: Zap, run: () => goToNeedsYouPane(item, true) } : null;
   const numberedAnswers: Answer[] = hands
-    ? [first, ...(teleport ? [teleport] : []), ...(movedOnPage ? [noLongerAnswer] : []), ...(completedAnswer ? [{ key: "done", label: say("I already did it"), icon: Check, run: pickCompleted }] : []), ...numbered.map(optionAnswer)]
+    ? [first, ...(teleport ? [teleport] : []), ...(movedOnPage ? [noLongerAnswer] : []),
+      ...(live?.state === "PANE_CLOSED" ? [{ key: "close", label: say("Close without answering"), run: () => void close() }] : []), ...(completedAnswer ? [{ key: "done", label: say("I already did it"), icon: Check, run: pickCompleted }] : []), ...numbered.map(optionAnswer)]
     : ask.code ? (codePage && teleport ? [{ ...goAnswer, tone: undefined, badge: false }, teleport] : []) : numbered.map(optionAnswer);
   // Numbered by a CSS counter (.ny-opt::before), so an answer's name stays its words.
   const answerButton = (entry: Answer) => (
@@ -470,7 +474,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     ...(studio ? [{ key: "studio", label: t(studio.source === "DESIGN" ? "Open in Design" : "Open in Video"), run: () => toPane(studio.roomId, studio.paneId, studio.target) }] : []),
     ...(opens && !(studio && opensPane?.paneId === studio.paneId) ? [{ key: "opens", label: opens, run: () => opensPane && item.roomId && item.paneId ? toPane(item.roomId, item.paneId) : go() }] : []),
     // A code, a value or a review in a pane: its field or answers lead, Go waits here.
-    ...(place === "PANE" && !hands && live?.state !== "PANE_CLOSED" ? [{ key: "go", label: t(goWord), run: go }] : []),
+    ...(place === "PANE" && !hands ? [{ key: "go", label: t(live?.state === "PANE_CLOSED" ? "Reopen the pane" : goWord), run: go }] : []),
   ];
 
   const codeForm = (
@@ -553,6 +557,9 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
           ? <DockIconButton className="ny-corner" label={t("Later")} icon={X} onClick={() => onLater?.()} />
           : <DockIconButton className="ny-corner" label={t(open ? "Less" : "Details")} icon={open ? ChevronUp : ChevronDown} aria-expanded={open} onClick={() => setOpen(!open)} />}
       </div>
+      {showFacts ? (() => { const facts = needsYouFacts(item); return (
+        <p className="ny-summary ny-about"><strong>{t("What it is")}:</strong> {facts.about ?? t("not stated")}<br />
+          <strong>{t("Data needed")}:</strong> {facts.data ? `${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}` : t("not stated")}</p>); })() : null}
       <NeedsYouFiles item={item} fold={!open} />
       {liveLine && live && !sent ? <p className={`ny-live${LIVE_TONE[live.state]}`}><LiveIcon aria-hidden="true" />{liveLine}</p> : null}
       {liveReport && !sent ? <p className="ny-live is-info"><Clock aria-hidden="true" />{liveReport}</p> : null}

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { freeZenPane, openCodeLimitStranded } from "../src/nous/free-zen-guard.js";
+import { GLM_HELPER_MODEL } from "../src/nous/glm-helper.js";
 import { isFreeZenModel } from "../src/opencode-free-model.js";
 import { findCliRuntimeDescriptor } from "../src/cli-runtime-descriptors.js";
 
@@ -89,5 +90,23 @@ describe("free Zen models (never big-pickle)", () => {
     expect(await f.tools.execute("space_close_pane", { room: "Bruno", panes: ["Bob"], moved: "Andy (pane:andy0001) on Claude Opus 5.5" }, ctx)).toMatchObject({ ok: true });
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("Goal piece half done") }), expect.any(String));
     expect(f.roomTool).toHaveBeenCalledWith("close_pane", { panes: [bob.id] }, expect.anything());
+  });
+
+  // Operator 7/12 (nous_msg:09ea03ad): while the Z.ai $300 grant serves, an OpenCode pane opens on GLM for non-code work, never code.
+  it("opens an OpenCode pane on the GLM helper model while the Z.ai grant serves, and sends it no code work", async () => {
+    const zai = { key: "gateway-zai", name: "Z.AI", provider: null, accounts: 1, nowLeft: null, atReset: null, pace: null, points: null, api: { balance: null, percent: null, exhausted: false, pool: "x" } };
+    const f = tools([pane("pane:gus00001", "Gus", "cli:opencode", null)], { providerRooms: async () => [zai] as never });
+    f.roomTool.mockImplementation(async (name: string) => ({ ok: true, display: name, result: name === "open_panes" ? "Opened 1 pane: Gus (pane:gus00001). They connect in a few seconds." : `ran ${name}` }));
+    const opened = await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }] }, ctx);
+    expect(opened).toMatchObject({ ok: true, result: expect.stringContaining(`GLM helper model ${GLM_HELPER_MODEL}`) });
+    expect(f.roomTool).toHaveBeenCalledWith("set_pane_model", expect.objectContaining({ pane: "pane:gus00001", modelId: GLM_HELPER_MODEL }), expect.anything());
+    // A spent grant opens none, as before.
+    const spent = tools([], { providerRooms: async () => [{ ...zai, api: { ...zai.api, exhausted: true } }] as never });
+    expect(await spent.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "opencode", count: 1 }] }, ctx)).toMatchObject({ refused: true });
+    const gus = pane("pane:gus00001", "Gus", "cli:opencode", GLM_HELPER_MODEL);
+    const g = tools([gus]);
+    expect(await g.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Gus"], text: "Fix the login bug in apps/web and open a worktree" }, ctx))
+      .toMatchObject({ refused: true, result: expect.stringContaining("non-code work only") });
+    expect(await g.tools.execute("space_send_to_pane", { room: "Bruno", panes: ["Gus"], text: "Summarize today's Hacker News posts on AI agents in 5 lines" }, ctx)).toMatchObject({ ok: true });
   });
 });

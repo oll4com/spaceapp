@@ -163,6 +163,9 @@ function serve(overrides: {
     if (url === "/api/nous/away") return Response.json({ away: body.away ? { ...away, grant: body.grant ?? [] } : null });
     if (url === "/api/nous/shared-files") return Response.json([]);
     if (url.startsWith("/api/nous/requests")) return Response.json({ requests: [], hasMore: false, counts: { DONE: 0, ANSWERED: 0, IN_PROGRESS: overrides.inProgress?.() ?? 0, WAITS_FOR_YOU: 0, NOT_DONE: overrides.notDone?.() ?? 0, NOT_ANSWERED: 0 } });
+    if (url.startsWith("/api/nous/turns?")) return Response.json({ day: "2026-10-17", turns: [] });
+    if (url.startsWith("/api/nous/turns/")) return Response.json({ turnId: decodeURIComponent(url.split("/")[4]!), turn: null, text: null, external: [],
+      steps: [{ at, step: "tool", name: "space_list_rooms", status: "DONE", ms: 20 }], totals: { tools: 1, failed: 0, ms: null, costUsd: null } });
     if (url.startsWith("/api/tasks/runs")) return Response.json(overrides.taskRuns ?? { runs: [], hasMore: false, tasks: [],
       counts: { RUNNING: 0, SUCCEEDED: 0, FAILED: 0, WAITING: 0, NO_REPORT: 0, SKIPPED: 0, REMINDER: 0 } });
     if (url.startsWith("/api/nous/load")) return Response.json({ at: "2026-10-31T07:00:00.000Z", overall: 42, target: 90, level: "CALM", limit: null, range: "1h", parts: [],
@@ -188,7 +191,7 @@ describe("Nous dock", () => {
     const calls = serve({ persistSettings: true });
     render(<NousDock canRun isAdmin />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox");
+    const optionalTabs = within(views).getAllByRole("button").map((button) => button.querySelector(".dock-kit-chip-label")?.textContent).filter((label) => label !== "Conversation" && label !== "Inbox" && label !== "Turn trace");
     cleanup();
     render(<NousSettingsCard />);
     const group = await screen.findByRole("group", { name: "Dock tabs" });
@@ -333,6 +336,19 @@ describe("Nous dock", () => {
   it("tells other roles that Nous is for administrators and operators", () => {
     render(<NousDock canRun={false} />);
     expect(screen.getByText("Nous is available to administrators and operators")).toBeTruthy();
+  });
+
+  it("folds the provider dump of the last problem and a failed turn behind a click (operator 8/12 nous_msg:4ef125f0)", async () => {
+    const dump = "openai/gpt-oss-20b · Groq (free): Space Gateway answered 503 no_accounts: No accounts are available in Space Gateway.";
+    serve({ state: state({ lastError: dump }), messages: [message("ERROR", `The turn failed: ${dump}`, "e1e2e3e4")] });
+    render(<NousDock canRun />);
+    const last = (await screen.findByText("Last problem")).closest("details")!;
+    expect(last.open).toBe(false);
+    fireEvent.click(screen.getByText("Last problem"));
+    expect(last.open).toBe(true);
+    const failed = (await screen.findByText("The turn failed")).closest("details")!;
+    expect(failed.open).toBe(false);
+    expect(within(failed).getByText(dump)).toBeTruthy();
   });
 
   it("shows the answer as Nous writes it and reads it every 1.5 s while the draft lasts (operator request 2026-10-24)", async () => {
@@ -502,6 +518,21 @@ describe("Nous dock", () => {
     const row = (await screen.findByText("Τι κάνεις;", { selector: "p" })).closest(".nous-message") as HTMLElement;
     expect(within(row).getByText("Nous is answering…")).toBeTruthy();
     expect(within(row).queryByText("Queued: Nous answers it next")).toBeNull();
+  });
+
+  // Plan clipboard:coWUp-NOwDb6 step 4: an ADMIN opens a turn's trace from its folded tool steps; others never see the link.
+  it("opens the Turn trace of a tool run's turn for an ADMIN only", async () => {
+    const calls = serve({ messages: [{ ...message("TOOL", "Listed the rooms", "t0000009"), turnId: "nous_turn:abc" }] });
+    const { container } = render(<NousDock canRun isAdmin />);
+    await screen.findAllByText("Listed the rooms", { exact: false });
+    fireEvent.click(container.querySelector(".nous-trace-link")!);
+    expect((await screen.findAllByText("space_list_rooms")).length).toBeGreaterThan(0);
+    expect(calls.some((call) => call.url === "/api/nous/turns/nous_turn%3Aabc/trace")).toBe(true);
+    cleanup();
+    serve({ messages: [{ ...message("TOOL", "Listed the rooms", "t0000009"), turnId: "nous_turn:abc" }] });
+    render(<NousDock canRun />);
+    await screen.findAllByText("Listed the rooms", { exact: false });
+    expect(document.querySelector(".nous-trace-link")).toBeNull();
   });
 
   it("keeps only the dialogue open: steps and helpers fold, an answer quotes what it answers, a waiting message says it is queued", async () => {
@@ -1345,7 +1376,9 @@ describe("Nous dock", () => {
     const asked = await within(question).findByRole("article", { name: "Plan: Nous dock plans" });
     expect(within(asked).getByText("50%")).toBeTruthy();
     expect(within(asked).getByText("in progress · next: 2. Fullscreen view")).toBeTruthy();
-    expect(within(question).getByRole("button", { name: "Decline" })).toBeTruthy();
+    // Operator 8/12: with its own options and no action, Approve would not say which option; Decline says what it does.
+    expect(within(question).getByRole("button", { name: "None of these" })).toBeTruthy();
+    expect(within(question).queryByRole("button", { name: "Approve" })).toBeNull();
     expect(within(await screen.findByRole("article", { name: "Plan: Named plan" })).getByText("planned · next: 2. Fullscreen view")).toBeTruthy();
     const parked = screen.getByRole("article", { name: "Plan: Parked plan" });
     expect(parked.textContent).toContain("Parked waits on: Synacktiv 25/11 · Why: Waits on the pentest quote.");
@@ -1593,14 +1626,14 @@ describe("Nous dock", () => {
       runs: [run("3", "SUCCEEDED", "Check the Hetzner ticket", { reportAt: "2026-10-31T10:20:00.000Z", report: "No human reply." }),
         run("2", "FAILED", "Check the Hetzner ticket", { typed: false, detail: "Failed 2026-10-31T08:00:00.000Z: the task could not be typed into the CLI (socket closed)." }),
         run("1", "REMINDER", "Stretch", { taskId: "task:stretch0001", roomId: null, roomName: null, paneId: null, paneName: null, typed: false, detail: "Reminder due." })],
-      hasMore: false, counts: { RUNNING: 0, SUCCEEDED: 1, FAILED: 1, WAITING: 0, NO_REPORT: 0, SKIPPED: 0, REMINDER: 1 },
+      hasMore: false, counts: { RUNNING: 0, SUCCEEDED: 1, FAILED: 1, WAITING: 0, NO_REPORT: 0, SKIPPED: 0, REMINDER: 1, AWAITING_APPROVAL: 0 },
       tasks: [{ taskId: "task:hetzner0001", title: "Check the Hetzner ticket", runs: 2 }, { taskId: "task:stretch0001", title: "Stretch", runs: 1 }] } });
     render(<NousDock canRun />);
     expect(within(await screen.findByRole("group", { name: "Nous views" })).queryByRole("button", { name: "Task runs" })).toBeNull();
     cleanup();
     render(<NousDock canRun isAdmin />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    expect(within(views).getAllByRole("button").at(-1)?.getAttribute("title")).toBe("Task runs");
+    expect(within(views).getAllByRole("button").at(-2)?.getAttribute("title")).toBe("Task runs");
     fireEvent.click(within(views).getByRole("button", { name: "Task runs" }));
     const succeeded = await screen.findByRole("article", { name: "Check the Hetzner ticket: Succeeded" });
     expect(within(succeeded).getByText("Succeeded").className).toContain("is-succeeded");
@@ -1612,7 +1645,7 @@ describe("Nous dock", () => {
     expect(within(failed).getByText(/could not be typed into the CLI \(socket closed\)/)).toBeTruthy();
     expect(screen.getByRole("article", { name: "Stretch: Reminder" })).toBeTruthy();
     const status = screen.getByRole("combobox", { name: "Status" }) as HTMLSelectElement;
-    expect([...status.options].map((option) => option.textContent)).toEqual(["All (3)", "Succeeded (1)", "Failed (1)", "Waiting (0)", "Running (0)", "No report (0)", "Skipped (0)", "Reminder (1)"]);
+    expect([...status.options].map((option) => option.textContent)).toEqual(["All (3)", "Succeeded (1)", "Failed (1)", "Waiting (0)", "Running (0)", "No report (0)", "Skipped (0)", "Reminder (1)", "Awaiting approval (0)"]);
     expect([...(screen.getByRole("combobox", { name: "Task" }) as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(["All tasks (2)", "Check the Hetzner ticket (2)", "Stretch (1)"]);
     fireEvent.change(status, { target: { value: "FAILED" } });
     await waitFor(() => expect(calls.some((call) => call.url === "/api/tasks/runs?status=FAILED")).toBe(true));
@@ -1865,7 +1898,7 @@ describe("Nous dock", () => {
     const section = (name: string) => [...within(views).getByRole("group", { name }).querySelectorAll(".dock-kit-chip-label")].map((label) => label.textContent);
     expect(section("Me")).toEqual(["Conversation", "Inbox", "Shared"]);
     expect(section("Work")).toEqual(["Overview", "Panes", "Plans", "Goals", "Startup programs", "Investors", "Contacts", "Affiliate", "Job applications", "Crypto", "Marketing"]);
-    expect(section("System")).toEqual(["Quotas", "Load", "Score", "Task runs"]);
+    expect(section("System")).toEqual(["Quotas", "Load", "Score", "Task runs", "Turn trace"]);
     const inbox = await within(views).findByRole("button", { name: /^Inbox\s*1$/ });
     expect(inbox.querySelector(".dock-kit-chip-count")!.classList.contains("is-attention")).toBe(true);
     const counts = screen.getByRole("group", { name: "Live counts" });

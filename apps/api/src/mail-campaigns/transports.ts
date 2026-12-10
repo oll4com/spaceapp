@@ -80,7 +80,11 @@ export function createMailTransports(deps: MailTransportDeps) {
     if (config.route === "GMAIL_CONNECTOR") {
       const google = deps.google();
       if (!google?.googleConfigured) throw new SpaceConflictError("Google access is unavailable on this server.");
-      const token = await google.googleAccessToken(owner, config.account, "MAIL_ORGANIZE").catch(() => {
+      const token = await google.googleAccessToken(owner, config.account, "MAIL_ORGANIZE").catch((error: unknown) => {
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code !== "CONNECTOR_NEEDS_CONNECTION" && code !== "CONNECTOR_RECONNECT") {
+          throw new SpaceConflictError(`Google gave no Gmail token for ${config.account} (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}); its access is still allowed.`);
+        }
         throw new SpaceConflictError(`${config.account} has not allowed full Gmail access for Space (Mail Copilot → Setup → Accounts).`);
       });
       return createGmailClient({ accessToken: token, fetchImpl: deps.fetchImpl });

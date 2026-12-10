@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { withAntigravityProfileQuotas } from "./antigravity-menu-quota.js";
 import type { CliAccountIdentitiesResponse, CliAccountIdentity } from "@space/contracts";
 import {
   fetchSharedQuotaMetrics,
@@ -45,5 +46,6 @@ export function useCliAccountSignals(
     }).catch(() => undefined);
   }, [identitiesLoader]);
 
-  return { quota, identities, load };
+  const profileQuota = useMemo(() => withAntigravityProfileQuotas(quota, identities), [quota, identities]);
+  return { quota: profileQuota, identities, load };
 }

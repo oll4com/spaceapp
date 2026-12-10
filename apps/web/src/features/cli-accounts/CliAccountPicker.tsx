@@ -27,6 +27,7 @@ interface CliAccountPickerProps {
   runtimeId: CliAccountMenuRuntimeId;
   // "Google", "Claude", "GitHub", "Cursor" or "ChatGPT": names the trigger and the menu.
   providerLabel: string;
+  pickerKind?: "account" | "provider";
   icon: ReactNode;
   paneTitle: string;
   profiles: Array<Pick<CliAccountProfile, "profileId" | "displayName">>;
@@ -60,6 +61,7 @@ export function CliAccountPicker(props: CliAccountPickerProps) {
 function AccountPickerMenu({
   runtimeId,
   providerLabel,
+  pickerKind = "account",
   icon,
   paneTitle,
   profiles,
@@ -83,7 +85,7 @@ function AccountPickerMenu({
     loadBalance();
   };
   const menuId = useId();
-  const label = `${providerLabel} account for ${paneTitle}`;
+  const label = `${providerLabel} ${pickerKind} for ${paneTitle}`;
 
   const clock = open ? Date.now() : Math.floor(Date.now() / 60_000) * 60_000;
   // Antigravity: one tab per quota group Google reports (Gemini, Claude · GPT, Gemini 4 Argon, ...), the pane's model's group first.
@@ -101,9 +103,9 @@ function AccountPickerMenu({
       plan: cliAccountPlan(runtimeId, profile.profileId, quota, balance),
       // Space Gateway keeps this Google account out (operator 30/11: paused accounts showed full quota with no sign).
       gatewayStatus: runtimeId === "cli:gemini" ? quota?.agy?.outOfRotation?.find((candidate) => candidate.id === profile.profileId)?.gatewayStatus ?? null : null,
-      availability: cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, balance }),
+      availability: cliAccountAvailability({ runtimeId, profileId: profile.profileId, quota, identity, clock, modelGroup, modelId: paneGroup === modelGroup ? modelId : null, balance }),
     };
-  }), [balance, clock, identities, modelGroup, profiles, quota, runtimeId]);
+  }), [balance, clock, identities, modelGroup, modelId, paneGroup, profiles, quota, runtimeId]);
   // Codex: the ChatGPT accounts Space Gateway picks from, listed for their quota; they cannot be chosen one by one.
   const pool = useMemo(() => cliAccountPool(runtimeId, quota, clock), [clock, quota, runtimeId]);
   const forecasts = useMemo(() => (open ? cliAccountForecasts(runtimeId, quota, clock, modelGroup, balance) : []), [balance, clock, modelGroup, open, quota, runtimeId]);
@@ -112,13 +114,13 @@ function AccountPickerMenu({
   const hiddenWithout = groupOptions.some((option) => option.id === modelGroup) ? modelGroup : null;
   const shown = useMemo(() => rows.filter((row) => !antigravityAccountLacksGroup(quota, row.profile.profileId, hiddenWithout)), [hiddenWithout, quota, rows]);
   const activeRow = shown.findIndex((row) => row.profile.profileId === selectedProfileId);
-  const active = rows.find((row) => row.profile.profileId === selectedProfileId) ?? rows[0];
+  const active = rows.find((row) => row.profile.profileId === selectedProfileId) ?? (pickerKind === "account" ? rows[0] : undefined);
   // The Auto entry, when offered, comes first in the menu; item refs and keyboard moves count it.
   const offset = auto ? 1 : 0;
   const itemCount = shown.length + offset;
   const activeIndex = auto?.active ? 0 : activeRow < 0 ? -1 : activeRow + offset;
   const focusIndex = Math.max(0, activeIndex);
-  const readyCount = shown.filter((row) => row.availability.tone === "ready" || row.availability.tone === "neutral").length;
+  const readyCount = shown.filter((row) => row.availability.tone === "ready" || (runtimeId !== "cli:gemini" && row.availability.tone === "neutral")).length;
   const autoNext = auto && balance?.runtimeId === runtimeId ? rows.find((row) => row.profile.profileId === balance.next) ?? null : null;
 
   useEffect(() => {
@@ -159,7 +161,7 @@ function AccountPickerMenu({
   }, [open]);
 
   function openMenu() {
-    // Codex signs in through Space Gateway only, so it has no profile identities to fetch.
+    // Codex lists providers rather than individual profile identities.
     const missingIdentity = runtimeId !== "cli:codex" && profiles.some((profile) => !identities?.some((candidate) =>
       candidate.runtimeId === runtimeId && candidate.profileId === profile.profileId));
     load({ forceIdentities: missingIdentity });
@@ -219,7 +221,7 @@ function AccountPickerMenu({
   }
 
   const triggerAvailability: CliAccountAvailability | undefined = active?.availability;
-  const activeName = `${auto?.active ? "Auto, now " : ""}${active?.profile.displayName ?? "Select account"}`;
+  const activeName = `${auto?.active ? "Auto, now " : ""}${active?.profile.displayName ?? `Select ${pickerKind}`}`;
 
   function chooseAuto() {
     if (disabled) return;
@@ -237,7 +239,7 @@ function AccountPickerMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title={`${providerLabel} account: ${activeName}${triggerAvailability ? ` · ${triggerAvailability.description}` : ""}`}
+        title={`${providerLabel} ${pickerKind}: ${activeName}${triggerAvailability ? ` · ${triggerAvailability.description}` : ""}`}
         disabled={disabled}
         onPointerEnter={() => load()}
         onFocus={() => load()}
@@ -263,9 +265,9 @@ function AccountPickerMenu({
           <div className="cli-account-menu-head">
             <span className="cli-account-menu-icon" aria-hidden="true">{icon}</span>
             <span className="cli-account-menu-title">
-              <strong>{providerLabel} account</strong>
+              <strong>{providerLabel} {pickerKind}</strong>
               <small>
-                {pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
+                {pickerKind === "provider" ? "Switching starts a new conversation" : pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
                 {modelGroup ? ` · ${groupOptions.find((option) => option.id === modelGroup)?.label ?? antigravityGroupLabel(modelGroup)} quota` : ""}
               </small>
             </span>
@@ -276,10 +278,10 @@ function AccountPickerMenu({
                 data-known={forecast.percent !== null}
                 data-checking={forecast.checking === true}
                 style={{ color: forecast.color }}
-                title={cliAccountForecastTitle(forecast)}
+                title={`${pickerKind === "provider" ? "Space Gateway: " : ""}${cliAccountForecastTitle(forecast)}`}
               >
                 <strong>{forecast.checking ? "Checking…" : forecast.percent === null ? "Unknown" : `${Math.round(forecast.now ?? 0)}% now`}</strong>
-                <small>{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
+                <small>{pickerKind === "provider" ? "Space Gateway · " : ""}{forecast.scope ? `${forecast.scope} ` : ""}{forecast.percent === null ? "" : `${Math.round(forecast.percent)}% `}free {forecast.resetWhen}{forecast.credits ? ` · ${forecast.credits}` : ""}</small>
               </span>
             ))}
           </div>
@@ -374,7 +376,7 @@ function AccountPickerMenu({
             })}
             {pool?.length ? (
               <div className="cli-account-pool" role="group" aria-label="Accounts Space Gateway picks from">
-                <span className="cli-account-pool-title" aria-hidden="true">Pooled accounts</span>
+                <span className="cli-account-pool-title" aria-hidden="true">{pickerKind === "provider" ? "Space Gateway · ChatGPT accounts" : "Pooled accounts"}</span>
                 {pool.map((member) => (
                   <div
                     key={member.id}

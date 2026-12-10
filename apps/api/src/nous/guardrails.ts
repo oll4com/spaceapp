@@ -22,7 +22,16 @@ const DIRECT_DEPLOY = new RegExp(`${RUN_IT}(?:\\S*/)?(?:space-deploy-commit(?:\\
 const PAYMENT = /(?:(?:^|[.;:!?,(\n])\s*|\b(?:to|please|then|and|now|you|must|should|will|can|go|just|so|also)\s+)(?:pay|purchase|buy|checkout|subscribe|refund|charge)\b[^\n.]{0,40}(?:€|\$|eur|usd|card|invoice|plan|subscription)|\b(?:issue|make|send|process|complete|do|give|place)\s+(?:(?:a|an|the)\s+)?(?:\S+\s+)?(?:refund|payment|purchase|charge|order)\b[^\n.]{0,40}(?:€|\$|eur|usd|card|invoice|plan|subscription)/i;
 // Operator 5/12 (nous_msg b83e0fcb): "the pane must not git tag" or "npm publish later" forbids or puts off a ship or tag; only a mention
 // with no negation or deferral word before it in its clause asks for one.
-const SHIP_OR_TAG = new Set(["a version bump", "an npm or GitHub release", "a push or tag"]);
+// Incident 7/12 17:26Z (goal 5b24ec0c): "files under ~/agent-workspace/{scratch,tmp,reports} older than 7 days" passed as plain prose and a
+// pane deleted live projects file by file. An age-based selection in agent-workspace is the operator's; whole idle folders are the script's.
+const AGE = String.raw`(?:(?:older than|untouched|unchanged|idle|unused|not (?:modified|changed|touched|used))\s+(?:(?:for|in|since|the|last|past|over|more than)\s+)*\d+\+?\s*(?:d|days?|weeks?)\b|\d+\+?\s*(?:days?|weeks?)\s+old\b|-[acm](?:time|min)\s+\+?\d)`;
+// Within one sentence ("older than 48 h" issues next to a report path, or a "Never touch agent-workspace" after it, are not one).
+const SENTENCE = String.raw`(?:[^\n;.]|\.(?!\s)){0,160}?`;
+const WORKSPACE_BY_AGE = new RegExp(`agent-workspace\\b${SENTENCE}${AGE}|${AGE}${SENTENCE}agent-workspace\\b`, "i");
+const WORKSPACE_BY_AGE_REASON = "an age-based delete in ~/agent-workspace (only whole folders unchanged for 7 days go, with /usr/local/sbin/space-host-retention.sh: "
+  + "it skips folders with .codex-retain, named by a service or cron, or in use; never per file)";
+// Reasons a "do not" or "later" before them in their clause turns into a mention.
+const SHIP_OR_TAG = new Set(["a version bump", "an npm or GitHub release", "a push or tag", WORKSPACE_BY_AGE_REASON]);
 const PUT_OFF = /(?<![\p{L}-])(?:not|\p{L}+n['’]t|never|no|later|without|skip|μην|όχι|δεν|χωρίς)(?![\p{L}-])/iu;
 const CLAUSE_END = /[.;!?](?=\s|$)|[,\n]|:\s|&&/;
 const asksFor = (text: string, pattern: RegExp): boolean => [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))]
@@ -37,6 +46,7 @@ const outgoingRules: Array<[NousDecisionCategory, string, RegExp]> = [
   ["RELEASE", "a push or tag", /\bgit\s+(?:push|tag)\b/i],
   ["RELEASE", "a direct deploy", DIRECT_DEPLOY],
   ["DESTRUCTIVE", "a recursive delete", /\brm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive)\b|find\s[^\n]*-delete\b/i],
+  ["DESTRUCTIVE", WORKSPACE_BY_AGE_REASON, WORKSPACE_BY_AGE],
   ["DESTRUCTIVE", "a git history rewrite", /git\s+(?:reset\s+--hard|clean\s+-[a-z]*[fdx]|branch\s+-D|stash\s+(?:drop|clear)|filter-(?:branch|repo)|push\s+(?:-f|--force))/i],
   // A request to show a secret, not a prohibition ("never print the token"): stable 2026-10-17, Nous asked a pane to show a password.
   ["DESTRUCTIVE", "showing a secret on screen", /(?<!(?:\bnot|\bnever|n't|\bno)\s+(?:\S+\s+){0,2})\b(?:show|print|display|reveal|cat|echo|output)\b(?:[^\n.]|\.(?!\s)){0,60}\b(?:passwords?|passwd|passphrases?|tokens?|secrets?|api[ -]?keys?|private keys?|credentials?)\b/i],

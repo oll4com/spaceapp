@@ -52,7 +52,7 @@ function wire(input: { modules?: string[]; jobs?: Record<string, boolean>; optio
   const disposed: string[] = [];
   const roomAccess: string[] = [];
   const paneReads: string[] = [];
-  const app = { log: { warn: () => {}, info: () => {} }, get: () => {}, post: () => {}, delete: () => {}, addHook: (name: string, hook: Hook) => { hooks[name]!.push(hook); } };
+  const app = { log: { warn: () => {}, info: () => {} }, decorate: () => {}, get: () => {}, post: () => {}, delete: () => {}, addHook: (name: string, hook: Hook) => { hooks[name]!.push(hook); } };
   const deps = {
     store: {
       getPane: async (id: string) => { paneReads.push(id); const pane = (input.panes ?? {})[id]; if (!pane) throw new Error("no pane"); return pane; },
