@@ -201,9 +201,14 @@ describe("a fresh Claude session before new copilot work", () => {
     expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
     expect(cli.observeRoomScreenUndimmed).toHaveBeenCalledTimes(5);
   });
+  it("clears an idle Codex prompt the same way", async () => {
+    const cli = terminal(empty, empty, empty);
+    expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:codex" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
+    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
+  });
   it("leaves a draft, a working CLI and other CLIs alone", async () => {
     for (const [session, screen] of [[claude, draft("operator words")], [claude, ["✻ Working… (esc to interrupt)", empty].join("\n")],
-      [{ ...claude, runtimeId: "cli:codex" }, empty]] as const) {
+      [{ ...claude, runtimeId: "cli:opencode" }, empty]] as const) {
       const cli = terminal(screen);
       expect(await clearIdleClaudeSession(cli, session, "trace:f", "k:f", { delayMs: 0 })).toBe(false);
       expect(cli.typed).toEqual([]);

@@ -215,6 +215,9 @@ describe("PluginsSettingsCard", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Superpowers Settings")).toBeTruthy();
+      const dialog = screen.getByRole("dialog", { name: "Superpowers Settings" });
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(dialog.querySelector(".plugin-modal-close-btn")?.getAttribute("aria-label")).toBe("Close");
       // Overview text should be rendered
       expect(screen.getByText(/Core agent engineering toolkit by Jesse Vincent/i)).toBeTruthy();
       // GitHub link should be rendered

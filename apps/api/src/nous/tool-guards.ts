@@ -366,7 +366,11 @@ const EFFORT_SUFFIX = /^(.+)-(minimal|low|medium|high|xhigh|max|ultra)$/i;
 export function catalogueModel<T extends { id: string }>(modelId: string, models: readonly T[]): T | undefined {
   const wanted = modelId.trim().toLowerCase();
   const family = claudePaneModelFamily(wanted) ?? /^(opus|sonnet|haiku|fable)$/.exec(wanted)?.[1];
-  return models.find((entry) => entry.id.toLowerCase() === wanted) ?? (family ? models.find((entry) => entry.id === `${CLAUDE_PANE_MODEL_PREFIX}${family}`) : undefined);
+  const exact = models.find((entry) => entry.id.toLowerCase() === wanted) ?? (family ? models.find((entry) => entry.id === `${CLAUDE_PANE_MODEL_PREFIX}${family}`) : undefined);
+  if (exact) return exact;
+  // Daily Nous errors 10/12 (×5): bare "claude-sonnet-5-5" asked of an OpenCode pane listing "space-gateway-claude/claude-sonnet-5-5"; only one provider's id is that model.
+  const routed = models.filter((entry) => entry.id.toLowerCase().endsWith(`/${wanted}`));
+  return routed.length === 1 ? routed[0] : undefined;
 }
 /** A modelId with a -high/-xhigh/-max suffix moves the suffix into reasoningEffort when the base model id is in the CLI's catalogue. */
 export function effortSuffixed(modelId: string, models?: ReadonlyArray<{ id: string; supportedReasoningEfforts: readonly string[] }>): { modelId: string; reasoningEffort: string } | null {

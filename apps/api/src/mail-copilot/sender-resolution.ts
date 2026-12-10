@@ -28,7 +28,7 @@ export function resolveSender(all: SenderEvidence[], recipients: string[] = []):
   // page's domain says nothing about a recipient we already wrote to from a corporate address, so that correspondence decides for them.
   const exact = new Set(recipients.map(addressOf));
   const written = all.some((row) => row.kind === "CORRESPONDENCE" && !SHARED_MAIL_DOMAIN.test(row.address) && row.to?.some((address) => exact.has(address)));
-  // Operator 3/12 (the Pharos reply went out from operator-dev@gmail.example, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
+  // Operator 3/12 (the Pharos reply went out from space_mailbox_2@gmail.com, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
   const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address) && !(written && row.byPage));
   if (!evidence.length) return { from: null, reason: "No application, registration or earlier mail with this counterpart names our address.", candidates: [] };
   const top = Math.max(...evidence.map((row) => RANK[row.kind]));

@@ -54,10 +54,11 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
  * Plan clipboard:qH5emwVaV6yO step 4: new copilot work (a run, a batch of briefs) starts a fresh Claude Code session; one App Studio session
  * re-sent ~195k tokens on each of 600 requests in 4 h (5/11). Only an idle, empty Claude prompt is cleared (the copilot's state lives in its
  * store, memory and project folder); then waits for the empty prompt again. Returns whether it cleared.
+ * Codex too (its /clear starts a new chat): 10/12 Job Copilot 30 on gpt-6.2-sol never cleared, 88k -> 226k a request in 3 h.
  */
 export async function clearIdleClaudeSession(terminal: PromptTerminal, session: { runtimeId: string; sessionId: string }, traceId: string, key: string,
   options: { delayMs?: number; tries?: number } = {}): Promise<boolean> {
-  if (session.runtimeId !== "cli:claude") return false;
+  if (!COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId)) return false;
   const screen = await terminal.observeRoomScreenUndimmed(session.sessionId);
   if (!roomComposerEmpty(screen) || roomComposerNotReady(screen)) return false;
   await submitCliPrompt(terminal, session.sessionId, "/clear", traceId, `${key}:clear`, options);

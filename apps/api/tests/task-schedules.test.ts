@@ -610,6 +610,22 @@ describe("scheduled tasks", () => {
       expect(await f.runner.tick()).toMatchObject({ SKIPPED: 1 });
       expect(f.store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ status: "FAILED" });
     }
+    // Goal 53bf54b0: with no reset time known the run still waits out its window, and Nous hears it once at the start, not only at the FAILED.
+    vi.setSystemTime(start);
+    const notice = vi.fn<(owner: string, key: string, line: string) => Promise<void>>(async () => {});
+    const noReset = async () => (await rooms()).map((entry) => ({ ...entry, atReset: null }));
+    const f = fixture(emptyPrompt, { providerRooms: noReset, notice });
+    f.panes["pane:ann"] = { ...cliPane, id: "pane:ann", title: "Ann", terminalRuntimeId: "cli:claude" } as Pane;
+    const task = f.add("Fix the build in the worktree.", every2h, "pane:ann");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith(owner, `task-no-room:${task.id}`, expect.stringMatching(/takes code could take it\. It runs once a pane in its room has room, else it fails at \S+Z \(no reset time known\)/));
+    vi.setSystemTime(Date.parse("2026-10-16T10:00:10.000Z"));
+    await f.runner.tick();
+    expect(f.store.listTaskRuns(owner, { limit: 5 }).runs.map((run) => run.status)).toContain("FAILED");
+    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringContaining("takes code"));
   });
 
   it("opens a pane on granted credit for a non-code run when Gemini, Claude and Codex have no room: Bedrock, Azure, GLM last, never code (Nous 10/12, 78190 A)", async () => {

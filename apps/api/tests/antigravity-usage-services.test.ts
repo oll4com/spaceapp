@@ -19,8 +19,8 @@ describe("antigravity usage services", () => {
     expect(extractEmailFromIdToken(fakeJwt)).toBe("user@example.com");
     expect(extractEmailFromIdToken("invalid.token")).toBe(null);
     expect(extractEmailFromIdToken(null)).toBe(null);
-    expect(extractEmailFromIdToken(undefined, "operator@gmail.example")).toBe("operator@gmail.example");
-    expect(extractEmailFromIdToken("invalid.token", "account-e@gmail.example")).toBe("account-e@gmail.example");
+    expect(extractEmailFromIdToken(undefined, "space_mailbox_1@gmail.com")).toBe("space_mailbox_1@gmail.com");
+    expect(extractEmailFromIdToken("invalid.token", "space_mailbox_7@gmail.com")).toBe("space_mailbox_7@gmail.com");
   });
 
   it("parses quota summary into Gemini and Claude model groups", () => {
@@ -122,7 +122,7 @@ describe("antigravity usage services", () => {
             refresh_token: "mock-refresh"
           },
           auth_method: "GOOGLE_LOGIN",
-          id_token_email: "account-b1@gmail.example"
+          id_token_email: "space_mailbox_4@gmail.com"
         }),
         "utf8"
       );
@@ -170,7 +170,7 @@ describe("antigravity usage services", () => {
       const provider = createAntigravityUsageAccountProvider({
         codexHome: tempDir,
         fetchImpl: mockFetch as unknown as typeof fetch,
-        profileLabels: async () => new Map([["in1", "space-mailbox-5 1"]]),
+        profileLabels: async () => new Map([["in1", "space_mailbox_5 1"]]),
         gatewayAccounts
       });
 
@@ -222,8 +222,8 @@ describe("antigravity usage services", () => {
       paidTier: { id: "g1-pro-tier", name: "Google AI Pro" }
     }, (acc) => {
       expect(acc.id).toBe("in1");
-      expect(acc.label).toBe("space-mailbox-5 1");
-      expect(acc.email).toBe("account-b1@gmail.example");
+      expect(acc.label).toBe("space_mailbox_5 1");
+      expect(acc.email).toBe("space_mailbox_4@gmail.com");
       expect(acc.status).toBe("CONNECTED");
       expect(acc.tier).toBe("Google AI Pro");
       expect(acc.gemini.fiveHourRemainingPercent).toBe(99.9);
@@ -271,8 +271,8 @@ describe("antigravity usage services", () => {
     await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc, list) => {
       expect(acc).toBeUndefined();
       expect(list.outOfRotation?.[0]?.gatewayStatus).toBe("PAUSED");
-    }, async () => [paused("account-b1@gmail.example")]);
-    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("account-b1@gmail.example"), async () => [paused("someone-else@example.com")]);
+    }, async () => [paused("space_mailbox_4@gmail.com")]);
+    await collectOne({ currentTier: { id: "free-tier", name: "Antigravity" } }, (acc) => expect(acc?.email).toBe("space_mailbox_4@gmail.com"), async () => [paused("someone-else@example.com")]);
   });
 
   it("returns the actual Gateway pool and current group windows even without any readable local profile", async () => {

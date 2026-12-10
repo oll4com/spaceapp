@@ -1289,7 +1289,7 @@ describe("Desktop Float Widgets", () => {
         data: [
           {
             id: "1",
-            label: "account-a@gmail.example",
+            label: "space_mailbox_3@gmail.com",
             planType: "plus",
             fiveHourRemainingPercent: 56,
             weeklyRemainingPercent: 0,
@@ -1297,7 +1297,7 @@ describe("Desktop Float Widgets", () => {
           },
           {
             id: "2",
-            label: "account-b@gmail.example",
+            label: "space_mailbox_5@gmail.com",
             planType: "plus",
             fiveHourRemainingPercent: 8,
             weeklyRemainingPercent: 0,
@@ -1313,7 +1313,7 @@ describe("Desktop Float Widgets", () => {
           },
           {
             id: "4",
-            label: "account-c@gmail.example",
+            label: "space_mailbox_6@gmail.com",
             planType: "plus",
             fiveHourRemainingPercent: 100,
             weeklyRemainingPercent: 0,
@@ -1321,7 +1321,7 @@ describe("Desktop Float Widgets", () => {
           },
           {
             id: "5",
-            label: "operator@gmail.example",
+            label: "space_mailbox_1@gmail.com",
             planType: "plus",
             fiveHourRemainingPercent: 0,
             weeklyRemainingPercent: 0,

@@ -1246,7 +1246,7 @@ describe("CLI browser CDP proxy", () => {
       const tab = (pageId: string, isActive: boolean, account: { profileId: string; label: string } | null) =>
         ({ pageId, kind: "PAGE" as const, url: "https://x.com/compose/post", title: pageId, isActive, openerPageId: null, canGoBack: false, canGoForward: false, account });
       store.updatePaneBrowserSession(session.sessionId, {
-        pages: [tab("linkedin", false, null), tab("x-main", true, { profileId: "google_account:main", label: "operator-dev@gmail.example" })],
+        pages: [tab("linkedin", false, null), tab("x-main", true, { profileId: "google_account:main", label: "space_mailbox_2@gmail.com" })],
         activePageId: "x-main"
       });
 
@@ -1257,7 +1257,7 @@ describe("CLI browser CDP proxy", () => {
       expect(home.received).toEqual([]);
 
       // The operator or agent brings the pane's own tab back to the front: the client is closed and reconnects at home.
-      store.updatePaneBrowserSession(session.sessionId, { pages: [tab("linkedin", true, null), tab("x-main", false, { profileId: "google_account:main", label: "operator-dev@gmail.example" })], activePageId: "linkedin" });
+      store.updatePaneBrowserSession(session.sessionId, { pages: [tab("linkedin", true, null), tab("x-main", false, { profileId: "google_account:main", label: "space_mailbox_2@gmail.com" })], activePageId: "linkedin" });
       expect(await client.closed).toBe(cliBrowserCdpCloseCodes.ACTIVE_TAB_MOVED);
       const again = await attach(app, jobPane.id, token);
       again.socket.send(JSON.stringify({ id: 2, method: "Browser.getVersion" }));

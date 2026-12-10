@@ -83,8 +83,8 @@ describe("MarketingCopilotPane", () => {
     apiMock.createMarketingCampaign.mockResolvedValue({ campaign: {} });
     apiMock.navigateBrowser.mockResolvedValue({});
     apiMock.browserAccounts.mockResolvedValue({ selectedProfileId: null, effectiveProfileId: "google_account:dev", profiles: [
-      { profileId: "google_account:dev", displayName: "Google account · operator-dev@gmail.example", email: "operator-dev@gmail.example" },
-      { profileId: "google_account:me", displayName: "Google account · operator@gmail.example", email: "operator@gmail.example" }
+      { profileId: "google_account:dev", displayName: "Google account · space_mailbox_2@gmail.com", email: "space_mailbox_2@gmail.com" },
+      { profileId: "google_account:me", displayName: "Google account · space_mailbox_1@gmail.com", email: "space_mailbox_1@gmail.com" }
     ] });
     apiMock.marketingBookmarks.mockResolvedValue({ bookmarks: [] });
     apiMock.openMarketingBookmark.mockResolvedValue({});
@@ -132,7 +132,7 @@ describe("MarketingCopilotPane", () => {
   });
 
   it("saves a bookmark with its Google account, opens it in the pane browser and deletes it", async () => {
-    const saved = { id: "mktbm:abc123", ownerUserId: "user:operator", title: "x.com", url: "https://x.com", profileId: "google_account:me", accountLabel: "operator@gmail.example", createdAt: "2026-10-16T10:00:00.000Z" };
+    const saved = { id: "mktbm:abc123", ownerUserId: "user:operator", title: "x.com", url: "https://x.com", profileId: "google_account:me", accountLabel: "space_mailbox_1@gmail.com", createdAt: "2026-10-16T10:00:00.000Z" };
     apiMock.createMarketingBookmark.mockResolvedValue({ bookmark: saved });
     const tabs = vi.fn();
     window.addEventListener("space:browser-pane-action", tabs);
@@ -146,8 +146,8 @@ describe("MarketingCopilotPane", () => {
     fireEvent.change(account, { target: { value: "google_account:me" } });
     fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "x.com" } });
     fireEvent.click(screen.getByRole("button", { name: /Save bookmark/ }));
-    await waitFor(() => expect(apiMock.createMarketingBookmark).toHaveBeenCalledWith({ url: "https://x.com", profileId: "google_account:me", accountLabel: "operator@gmail.example" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open x.com with operator@gmail.example" }));
+    await waitFor(() => expect(apiMock.createMarketingBookmark).toHaveBeenCalledWith({ url: "https://x.com", profileId: "google_account:me", accountLabel: "space_mailbox_1@gmail.com" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open x.com with space_mailbox_1@gmail.com" }));
     // The form folds away once there is a bookmark; Add bookmark opens it again.
     expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
     expect(screen.getByRole("button", { name: /Add bookmark/ }).getAttribute("aria-expanded")).toBe("false");
@@ -163,13 +163,13 @@ describe("MarketingCopilotPane", () => {
 
   it("lists a bookmark as one card: its title without the unread counter, the site and the account", async () => {
     apiMock.marketingBookmarks.mockResolvedValue({ bookmarks: [
-      { id: "mktbm:abc123", ownerUserId: "user:operator", title: "(1) SpaceApp.dev on X: a long post title", url: "https://www.x.com/spaceapp_dev/status/1", profileId: "google_account:dev", accountLabel: "operator-dev@gmail.example", createdAt: "2026-10-16T10:00:00.000Z" },
+      { id: "mktbm:abc123", ownerUserId: "user:operator", title: "(1) SpaceApp.dev on X: a long post title", url: "https://www.x.com/spaceapp_dev/status/1", profileId: "google_account:dev", accountLabel: "space_mailbox_2@gmail.com", createdAt: "2026-10-16T10:00:00.000Z" },
       { id: "mktbm:def456", ownerUserId: "user:operator", title: "GitHub", url: "https://github.com/oll4com/spaceapp", profileId: null, accountLabel: null, createdAt: "2026-10-16T10:01:00.000Z" }
     ] });
     render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
     fireEvent.click(await screen.findByRole("tab", { name: /Bookmarks/ }));
-    const card = await screen.findByRole("button", { name: "Open SpaceApp.dev on X: a long post title with operator-dev@gmail.example" });
-    expect(card.textContent).toBe("xSpaceApp.dev on X: a long post titlex.comSoperator-dev@gmail.example");
+    const card = await screen.findByRole("button", { name: "Open SpaceApp.dev on X: a long post title with space_mailbox_2@gmail.com" });
+    expect(card.textContent).toBe("xSpaceApp.dev on X: a long post titlex.comSspace_mailbox_2@gmail.com");
     expect(screen.getByRole("button", { name: "Open GitHub" }).textContent).toContain("Pane's account");
     expect(screen.getByText(/^2 bookmarks/).textContent).toBe("2 bookmarks · right-click a browser tab to save it");
     expect(screen.queryByRole("textbox", { name: "Address" })).toBeNull();
