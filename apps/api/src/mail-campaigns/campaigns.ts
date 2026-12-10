@@ -459,7 +459,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     for (const sender of await repository.listSenders(owner)) {
       if (sender.status !== "ACTIVE" || sender.warmup.stage >= MAIL_WARMUP_DAILY.length || at - Date.parse(sender.warmup.since) < 2 * 86_400_000) continue;
       // Two days of SENDING at this stage, not two days since the stage was set: a sender made days before its first campaign starts at
-      // stage 0 (stable 2/11: ntheo@example.invalid, made 29/10, climbed to 100/day 6 ms after its first mail).
+      // stage 0 (stable 2/11: owner@example.invalid, made 29/10, climbed to 100/day 6 ms after its first mail).
       const sendingSince = await repository.sentBySenderSince(owner, sender.id, sender.warmup.since);
       if (sendingSince - await repository.sentBySenderSince(owner, sender.id, new Date(at - 2 * 86_400_000).toISOString()) <= 0) continue;
       await repository.updateSender(owner, sender.id, { warmup: { stage: sender.warmup.stage + 1, since: new Date(at).toISOString() } });

@@ -103,8 +103,15 @@ export function copilotDeps(options: Pick<NousWiringOptions, "copilots" | "invok
       // The pane board's reply box answers as the operator (plan clipboard:Y9cgKVHFaHrr); Nous's tool as Nous.
       const by = input.by ?? "NOUS";
       if (input.copilot === "MAIL") {
-        const panes = await ownerPanes(owner, "MAIL_COPILOT"), pane = panes.find((each) => each.id === input.paneId) ?? panes[0]; // the asking pane (Mail Copilot 2 too)
-        if (!mail || !pane) throw new Error("No Mail Copilot pane is open.");
+        const panes = await ownerPanes(owner, "MAIL_COPILOT");
+        let pane = panes.find((each) => each.id === input.paneId) ?? panes[0]; // the asking pane (Mail Copilot 2 too)
+        if (mail && !pane) {
+          // Review 11/12 (2 of 67 failed): with no Mail pane open the answer goes on the asking pane, kept closed; it reads it on reopening.
+          const asked = (await mail.listEvents(owner, { types: ["QUESTION"] })).find((event) => event.payload.questionId === input.questionId);
+          if (!asked) throw new Error("The question was not found.");
+          pane = asked.paneId ? await Promise.resolve().then(() => options.store.getPane(asked.paneId!)).catch(() => undefined) : undefined;
+        }
+        if (!mail || !pane) throw new Error("No Mail Copilot pane is open and the asking pane is gone: open a Mail pane, then answer again.");
         await mail.answerQuestion(owner, pane, answer, by);
       } else if (input.copilot === "MARKETING") {
         if (!marketing) throw new Error("Marketing Copilot is not available.");

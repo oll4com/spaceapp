@@ -18,6 +18,14 @@ export const nousMemoryOnly = (text: string): boolean => text.trim() === NOUS_SA
 
 /** Why a pane is not a finished pane to close (standing-orders.ts `closeoutSkipReason`). */
 export type CloseoutSkip = "always-on" | "browser-held" | "busy" | "unknown" | "fresh" | "operator-test" | "keep-open" | "waiting-operator" | "card-check" | "task" | "managed" | "plan-open" | "board-waits" | "board-check" | "awaits-operator" | "scheduled" | "prompted" | "operator-pane" | "pending-deliverables";
+/**
+ * A finished pane on a pool with no room that closes on its newest report, which Space saves first (tool-kit.ts `closeReadyGuard`, `saveBeforeClose`): no skip but
+ * fresh or board-check, or "prompted" by a typed prompt (its save ask) the pool cannot run; a prompt queued for it is work to come and holds it (unread: held).
+ * Queue 10/12 REVIEW (idle-panes: 9/12 Hugo, Cody "kept open (prompted)" past 60 min, their save never ran).
+ */
+export const noRoomCloses = (entry: { state: string; closable: boolean; skip: CloseoutSkip | null }, queued: boolean): boolean =>
+  !entry.closable && (entry.state === "done" || entry.state === "idle")
+  && (entry.skip === null || entry.skip === "fresh" || entry.skip === "board-check" || (entry.skip === "prompted" && !queued));
 /** The exit of a pane that cannot answer its save, in the refusals and the tick's lines alike. */
 /** Operator 7/12 23:49 (Bruno: 11 GLM panes opened with no task): a CLI pane never prompted and with no report has no work and nothing to save.
  * Only a pane opened within the 14 days pane reports are kept (pane-reports.ts RETENTION_MS): an older one may have lost its reports, not its work. */

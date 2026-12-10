@@ -37,13 +37,13 @@ async function sources(claude: unknown[] | null, owners: Record<string, string |
   const gateway = new InMemoryGatewayRepository();
   const readClaude = vi.fn(async () => claude === null ? null : {
     schema: 2, generatedAt: now.toISOString(), since: "2027-01-01T00:00:00.000Z",
-    profiles: [{ profileId: "main", email: "ntheo@spaceapp.dev", lastSessionIds: ["claude-session-main"] },
-      { profileId: "lab", email: "LAB@spaceapp.dev", lastSessionIds: [] }], messages: claude
+    profiles: [{ profileId: "main", email: "owner@spaceapp.example", lastSessionIds: ["claude-session-main"] },
+      { profileId: "lab", email: "LAB@spaceapp.example", lastSessionIds: [] }], messages: claude
   });
   const options: TokenUsageSourceOptions = {
     repository, gateway: () => gateway, readClaude, readCodexHistory: async () => null, readDeepseekHistory: async () => null, readQwenHistory: async () => null, readGrokHistory: async () => null, readCopilotHistory: async () => null, readKimiHistory: async () => null, now: () => now,
     gatewayAccounts: async () => [
-      { id: lab, provider: "CLAUDE", email: "lab@spaceapp.dev", label: "lab" },
+      { id: lab, provider: "CLAUDE", email: "lab@spaceapp.example", label: "lab" },
       { id: pooled, provider: "CLAUDE", email: "crew@spaceapp.dev", label: "crew" }
     ],
     claudeSessionOwner: async (sessionId) => sessionId in owners
@@ -148,8 +148,8 @@ describe("token usage sources", () => {
           // Two days of the week left: 71% passed (plan clipboard:nUloPOH3blDT).
           primaryWindow: { usedPercent: 40, resetAt: null, windowMinutes: 300 },
           secondaryWindow: { usedPercent: 54, resetAt: new Date(now.getTime() + 2 * 86_400_000).toISOString(), windowMinutes: 10080 } },
-          { id: lab, provider: "CLAUDE", email: "lab@spaceapp.dev", label: "lab" }],
-        readClaude: async () => ({ schema: 2, generatedAt: now.toISOString(), profiles: [{ profileId: "lab", email: "lab@spaceapp.dev" }],
+          { id: lab, provider: "CLAUDE", email: "lab@spaceapp.example", label: "lab" }],
+        readClaude: async () => ({ schema: 2, generatedAt: now.toISOString(), profiles: [{ profileId: "lab", email: "lab@spaceapp.example" }],
           messages: [message("via_id"), message("direct", { requestId: "req_direct", outputTokens: 20 })] })
       }
     });

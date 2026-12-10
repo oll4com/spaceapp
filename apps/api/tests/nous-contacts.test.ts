@@ -102,7 +102,7 @@ const programs: NousProgram[] = [
 function setup() {
   const errors: unknown[] = [];
   const repository = new InMemoryNousContactsRepository();
-  const boxes = { [crew]: mailbox(crew, anthropicMails.map((mail) => ({ ...mail })), ["hello@spaceapp.dev"]), [lab]: mailbox(lab, labMails.map((mail) => ({ ...mail }))) };
+  const boxes = { [crew]: mailbox(crew, anthropicMails.map((mail) => ({ ...mail })), ["hello@spaceapp.example"]), [lab]: mailbox(lab, labMails.map((mail) => ({ ...mail }))) };
   const originalThread = boxes[lab].reader.thread;
   boxes[lab].reader.thread = async (id, headers) => {
     const thread = await originalThread(id, headers);

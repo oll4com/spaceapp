@@ -8,7 +8,7 @@ export function createCurrentMockFixture(): DemoFixture {
   fixture.auth = {
     isAuthenticated: true, isSetupRequired: false,
     // An operator, like the owner of a self-hosted install, so the Research Council dock can run.
-    user: { id: "user:demo-user", email: "demo@spaceapp.dev", role: "OPERATOR" },
+    user: { id: "user:demo-user", email: "demo@spaceapp.example", role: "OPERATOR" },
     settings: {
       ...structuredClone(defaultUserSettings),
       modernAppearance: "dark",

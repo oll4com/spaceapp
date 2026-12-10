@@ -51,7 +51,7 @@ describe("honest quota presentation", () => {
     const window = { fiveHourResetAt: null, weeklyResetAt: null };
     const claude: ClaudeUsageAccountList = { source: "fixture", isStale: false, error: null, checkedAt: "2026-11-03T12:00:00.000Z",
       pagination: { page: 1, pageSize: 100, totalItems: 2, totalPages: 1 }, data: [
-        { ...window, id: "main", label: "ntheo", email: "ntheo@example.com", plan: "Team · Max 5x", status: "CONNECTED",
+        { ...window, id: "main", label: "ntheo", email: "owner@example.com", plan: "Team · Max 5x", status: "CONNECTED",
           fiveHourRemainingPercent: 3, weeklyRemainingPercent: 48, weeklyScope: null, sampledAt: null },
         { ...window, id: "gateway", label: "Space Gateway (pooled)", email: null, plan: null, status: "GATEWAY", fiveHourRemainingPercent: null,
           weeklyRemainingPercent: null, weeklyScope: null, sampledAt: null, pool: [

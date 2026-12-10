@@ -48,7 +48,7 @@ async function stableGateway(options: { claudeApiKeyFallback: boolean; budget: G
   const repository = new InMemoryGatewayRepository();
   const resetAt = new Date(Date.now() + 40 * 60_000).toISOString();
   const add = async (accountId: string, provider: "CLAUDE" | "CODEX", name: string, credentials: StoredCredentials, extra: { planType: string; source: "OAUTH" | "API_KEY" }) => {
-    await repository.upsertAccount({ accountId, provider, label: name, email: extra.source === "OAUTH" ? `${name}@spaceapp.dev` : null, externalAccountId: name, planType: extra.planType,
+    await repository.upsertAccount({ accountId, provider, label: name, email: extra.source === "OAUTH" ? `${name}@spaceapp.example` : null, externalAccountId: name, planType: extra.planType,
       credentialsEncrypted: cipher.encrypt(JSON.stringify(credentials), accountId), credentialsExpiresAt: null, source: extra.source, sourceRef: null,
       lastRefreshAt: new Date().toISOString() });
   };

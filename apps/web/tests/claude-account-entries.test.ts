@@ -36,7 +36,7 @@ describe("Claude API key card", () => {
   it("shows a profile with no sign-in of its own by Space Gateway's sample of its account, never as an API key", () => {
     const weeklyResetAt = new Date(clock + 3 * 86_400_000).toISOString();
     const [held, bare] = claudeAccountEntries([
-      apiCard({ id: "main", label: "ntheo", email: "ntheo@spaceapp.dev", status: "NOT_CONNECTED", fiveHourRemainingPercent: 0, weeklyRemainingPercent: 0, weeklyResetAt }),
+      apiCard({ id: "main", label: "ntheo", email: "owner@spaceapp.example", status: "NOT_CONNECTED", fiveHourRemainingPercent: 0, weeklyRemainingPercent: 0, weeklyResetAt }),
       apiCard({ id: "solo", label: "solo", status: "NOT_CONNECTED" })
     ], clock, ["this month $500.60"]);
     expect(held).toMatchObject({ availability: { state: "exhausted" }, notes: [expect.stringMatching(/^Not signed in on this profile · quota from Space Gateway/)] });

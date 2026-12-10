@@ -80,7 +80,7 @@ describe("CLI runtime settings contracts", () => {
       vpnSupported: true,
       selectedRoute: "greece",
       connectionStatus: "CONNECTED",
-      egressIpv4: "150.228.63.199",
+      egressIpv4: "203.0.113.199",
       egressIpv6: null,
       relay: null,
       applications: [{
@@ -90,7 +90,7 @@ describe("CLI runtime settings contracts", () => {
         restartRequiredSessionIds: ["cli_session:legacy"]
       }],
       checkedAt: timestamp
-    })).toMatchObject({ selectedRoute: "greece", egressIpv4: "150.228.63.199" });
+    })).toMatchObject({ selectedRoute: "greece", egressIpv4: "203.0.113.199" });
 
     expect(restartCliRuntimeVpnSessionsResultSchema.parse({
       runtimeId: "cli:opencode",
@@ -105,7 +105,7 @@ describe("CLI runtime settings contracts", () => {
         dnsServers: ["10.2.0.1"],
         profileFingerprint: "0123456789abcdef",
         relay: null,
-        egressIpv4: "150.228.63.199",
+        egressIpv4: "203.0.113.199",
         egressIpv6: null,
         lastHandshakeAt: timestamp,
         lastVerifiedAt: timestamp,
@@ -143,7 +143,7 @@ describe("CLI runtime settings contracts", () => {
     const status = cliGlobalEgressStatusSchema.parse({
       supported: true,
       selectedRoute: "thailand",
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: ["mullvad"],
       profiles: { greece: profile, thailand: profile, mullvad: profile, nord: profile },
       applications: cliToggleRuntimeIds.map((runtimeId) => ({
@@ -160,7 +160,7 @@ describe("CLI runtime settings contracts", () => {
     expect(cliGlobalEgressStatusSchema.safeParse({
       supported: true,
       selectedRoute: "direct",
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: { greece: profile, thailand: profile, mullvad: profile, nord: profile },
       applications: [],

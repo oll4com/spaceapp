@@ -21,8 +21,8 @@ describe("Nous tools for Mail Campaigns", () => {
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const repository = new InMemoryMailCampaignsRepository();
     const mail = createMailCampaignsService({ repository, transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
-    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "ntheo@brand.example", displayName: "oll4", footerAddress: "brand.example",
-      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
+    const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "owner@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "owner@brand.example", vaultKeyId: "vault_key:abcdef12" } }), "t");
     await mail.checkSender(owner, sender.id);
     const { template } = await mail.createTemplate(owner, mailTemplateCreateSchema.parse({ name: "T", language: "en", subject: "For {{domain}}", preheader: "p", text: `${"Real text. ".repeat(30)} {{domain}}`, variables: [{ name: "domain", required: true }] }), { by: "OPERATOR" }, null);
     const list = await mail.createList(owner, { name: "Shops", description: "", source: "CSV", consentBasis: "B2B" });
@@ -33,7 +33,7 @@ describe("Nous tools for Mail Campaigns", () => {
     expect(drafted.ok).toBe(true);
     const id = /mcamp:[A-Za-z0-9_-]+/.exec(drafted.result)![0];
     const all = JSON.parse((await nous.execute("space_mail_campaigns", {}, ctx)).result);
-    expect(all).toMatchObject({ campaigns: [{ id, status: "DRAFT" }], lists: [{ name: "Shops", consentBasis: "B2B", members: 1, sendable: 1 }], senders: [{ address: "ntheo@brand.example", route: "SMTP", status: "ACTIVE" }] });
+    expect(all).toMatchObject({ campaigns: [{ id, status: "DRAFT" }], lists: [{ name: "Shops", consentBasis: "B2B", members: 1, sendable: 1 }], senders: [{ address: "owner@brand.example", route: "SMTP", status: "ACTIVE" }] });
     expect(JSON.stringify(all)).not.toContain("a@shop-a.gr");
     expect(JSON.parse((await nous.execute("space_mail_campaign_lab", { campaign: id }, ctx)).result).checks.map((check: { kind: string }) => check.kind)).toEqual(["DNS", "DNSBL", "LINT"]);
     expect((await nous.execute("space_mail_campaign_submit", { campaign: id }, ctx)).result).toContain("waits for the operator");
@@ -55,8 +55,8 @@ describe("Nous tools for Mail Campaigns", () => {
     const changed = await nous.execute("space_mail_sender", { sender: sender.id, caps: { perMinute: 1, perDay: 50 }, warmupStage: 1, bulk: false }, ctx);
     expect(changed.ok).toBe(true);
     expect(JSON.parse(changed.result)).toMatchObject({ caps: { perMinute: 1, perDay: 50 }, warmupStage: 1, bulk: false, sendsADayAtMost: 50 });
-    expect((await mail.events(owner, {})).map((row) => row.message)).toEqual(expect.arrayContaining(["Warm-up of ntheo@brand.example set to stage 1 by nous.",
-      "Bulk turned off for ntheo@brand.example by nous."]));
+    expect((await mail.events(owner, {})).map((row) => row.message)).toEqual(expect.arrayContaining(["Warm-up of owner@brand.example set to stage 1 by nous.",
+      "Bulk turned off for owner@brand.example by nous."]));
     expect((await nous.execute("space_mail_sender", { sender: sender.id }, ctx)).ok).toBe(false);
     // nous_msg:832a500e: a wrong SMTP password is Nous's to fix, bound to the kept key with the right one.
     expect((await nous.execute("space_mail_sender", { sender: sender.id, vaultKeyId: "vault_key:mailboxonly" }, ctx)).ok).toBe(true);

@@ -8,7 +8,7 @@ import type { NousCopilotItem, NousToolContext, NousToolDeps, NousToolOutcome, R
 import { createToolKit } from "./tool-kit.js";
 import { withDutySteps } from "./step-log-duties.js";
 import { objectiveTaken, objectiveTakenText, taskNoFieldText } from "./task-update-holds.js";
-import { idKindNote, noPlanNote, planByRef, planNoteStep } from "./plan-ref.js";
+import { idKindNote, nearPlan, noPlanNote, planByRef, planNoteStep } from "./plan-ref.js";
 // The tools' dependency and outcome types live in tool-deps.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
 export type { BrowserTabsRow, NousCopilotDeps, NousCopilotItem, NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
 import { clipText, closeFileItems, LESSONS_FORMS, NOUS_PUBLIC_HIDDEN, NOUS_TEXT_LIMITS, nousToolLabel, openRequestCloseItem, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
@@ -1502,7 +1502,7 @@ export function createNousTools(deps: NousToolDeps) {
     },
     async space_plan_read(args, ctx) {
       const plan = await planOf(ctx.owner, args.plan);
-      if (!plan || plan.source !== "PLAN") return fail("No such plan", noPlanNote(args.plan, await idKind(ctx.owner, args.plan)));
+      if (!plan || plan.source !== "PLAN") return fail("No such plan", noPlanNote(args.plan, await idKind(ctx.owner, args.plan), await nearPlan(args.plan, () => deps.plans.list(ctx.owner, true))));
       const next = nextPlanStep(plan);
       return { ok: true, display: `Read "${(plan.title ?? "the plan").slice(0, 60)}"`, result: clip([
         `[${plan.id}] "${plan.title ?? ""}" ${plan.executionStatus} ${plan.progressPercentage}%${await planPaneNow(ctx.owner, plan)}${next ? ` · next: ${next}` : ""}${planMapText(plan)}`,

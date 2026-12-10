@@ -834,6 +834,8 @@ interface LiveTurn { turnId: string; startedAt: string; reason: TurnReason; cont
    */
   attempt: number;
   calls: Array<{ attempt: number; key: string; name: string; args: Record<string, unknown>; outcome: NousToolOutcome }>;
+  /** Queue.md 9/12 REVIEW (step log 9-10/12: 66 helper reads repeated word for word): each helper's own calls, keyed by its id, for repeat-read.ts only. */
+  helperReads?: Array<{ key: string; outcome: NousToolOutcome }>;
   /** Step 1: the held copilot questions this turn showed (pinned), as hold A items; `outcomeHeld` once space_nous_outcome was held for them. */
   questions: NousTurnItem[];
   /** The item keys its own lines (or standing text) carried. */
@@ -2306,13 +2308,14 @@ export function createNousService(deps: NousServiceDeps) {
               ? [`\n"${clip(request.summary, 120)}" is the open request of ${request.id}, so it covers that message, not these.`] : []).join("") }
         : autonomyHeld ? { ok: false, refused: true, display: "Held: the person's autonomy level", result: autonomyHeld }
         : repeated ? { ...repeated.outcome, display: `${repeated.outcome.display} (done by the earlier attempt; not run again)` }
-        : withMemoryNote(sameReadAnswer(running?.calls, name, key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
+        : withMemoryNote(sameReadAnswer(helper ? running?.helperReads : running?.calls, name, helper ? `${helper.subagentId} ${key}` : key, await deps.tools.execute(name, args, { owner, turnId, callId, traceId: nousTraceId(turnId), modelChoice, ...(turn ? { turn } : {}) }), args),
           // Operator 10/12 (space_memory:7e946cdd): no rules, only memory; an unproven claim or a late answer rides on the result, the call runs.
           claim ? `"${clip(claim.sentence, 200)}" says ${claim.says}, and this turn ${claim.missing}. ${claim.rule} Do it now, or tell the operator what is still to do.`
             : holdForReply ? "The operator waits for an answer: answer them now (space_reply_now)." : "");
       running?.openTools.delete(row.id);
       step(owner, "tool", { turnId, name, ...(helper ? { helper: helper.title } : {}), args, status: outcome.ok ? "DONE" : outcome.refused ? "REFUSED" : "FAILED", ms: now() - began, display: outcome.display, result: outcome.result });
       if (!helper && running && !repeated && !open.length && !dispatched.length && !unreported.length) running.calls.push({ attempt: running.attempt, key, name, args, outcome });
+      if (helper && running) (running.helperReads ??= []).push({ key: `${helper.subagentId} ${key}`, outcome });
       // R19-2 (48 h to 30/10: about 60 failed rows read only "… failed", "… FAILED" or "Goal not updated"): a row that did not run names its cause.
       const cause = outcome.ok ? "" : toolFailureCause(outcome.result);
       if (running) {
@@ -2598,7 +2601,7 @@ export function createNousService(deps: NousServiceDeps) {
       // Daily Nous errors 01/12 (decision 117fe674): a MAIL_SEND from space_mailbox_2 on a thread written to founders@nouscloud.example is checked the same.
       const mailSend = input.action?.type === "MAIL_SEND" || (input.action?.type === "COPILOT" && input.action.copilot === "MAIL" && input.action.item === "REVIEW" && input.action.decision !== "reject") ? input.action : null;
       // An unreadable mailbox leaves a review to the send's own check. Operator nous_msg:1d430271: a MAIL_SEND whose From check fails raises nothing
-      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from ntheo@spaceapp.dev, no Gmail account, be raised and then fail).
+      // (that error, swallowed here, let decisions 11a554c2 and 9529ec6c from owner@spaceapp.example, no Gmail account, be raised and then fail).
       const unsendable = mailSend && deps.reviewUnsendable ? await deps.reviewUnsendable(input.ownerUserId, mailSend).catch((error: unknown) => {
         if (mailSend.type !== "MAIL_SEND") return null;
         throw new SpaceConflictError(`Could not check that ${mailSend.mail.account} can send this mail (${error instanceof Error ? error.message : String(error)}). No decision was raised; ask again.`);

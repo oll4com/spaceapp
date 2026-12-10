@@ -385,7 +385,9 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         if (misses.size > 1_000) misses.clear();
         misses.set(occurrence, { count: (last?.count ?? 0) + 1, at: now() });
         // 4/12 Bruno/Nik, Hugo: a draft Space did not type outlived pane restarts, and each API restart told Nous again, so Nous restarted them in a loop (05:49, 06:31, 07:43).
-        if (last?.count === 1 && drop) return waitOrSkip(`${reason}; retried once ${TASK_RETRY_MS / 60_000} minutes later and dropped, so clear the draft and run the task again`, status, true);
+        // 10/12 Kate (task:hks0x9BeypaQ): a drop left no trace of what it read, so a false draft could not be told from a real one; it now quotes the screen's last rows (already redacted).
+        const shown = (observed.screenText ?? observed.text ?? "").split("\n").map((line) => line.trim()).filter(Boolean).slice(-3).join(" ⏎ ").slice(-300);
+        if (last?.count === 1 && drop) return waitOrSkip(`${reason}; retried once ${TASK_RETRY_MS / 60_000} minutes later and dropped, so clear the draft and run the task again (its screen ended: "${shown}")`, status, true);
         if (last?.count === 1) await deps.notice?.(task.ownerUserId, `task-waits:${task.id}`, `Scheduled task "${task.title}" (${task.id}, due ${dueAt}) is still untyped `
           + `${Math.round((now() - Date.parse(dueAt)) / 60_000)} minutes later on idle pane ${pane.paneName ?? pane.title}, retried each tick: ${reason}. Read the pane (space_read_pane); `
           + "clear a draft (space_clear_pane_draft) or restart the pane (space_restart_pane) so the task can type.").catch(() => undefined);

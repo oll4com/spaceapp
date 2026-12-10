@@ -37,7 +37,7 @@ function verify(raw: Buffer): { ok: boolean; tags: Record<string, string> } {
   return { ok: createVerify("RSA-SHA256").update(headers + unsigned).verify(publicKey, Buffer.from(tags.b!, "base64")), tags };
 }
 
-const mime = () => buildCampaignMime({ from: "ntheo@example.invalid", fromName: "oll4", to: "buyer@example.gr", replyTo: null, subject: "Νέα προϊόντα", preheader: "",
+const mime = () => buildCampaignMime({ from: "owner@example.invalid", fromName: "oll4", to: "buyer@example.gr", replyTo: null, subject: "Νέα προϊόντα", preheader: "",
   html: "<p>Γεια σας</p>", text: "Γεια σας", language: "el", campaignId: "mcamp:abcdefghijkl", contactId: "mcontact:abcdefghijkl", senderDomain: "oll4.com", listId: "mlist:abcdefghijkl", senderId: "msender:abcdefghijkl",
   footerAddress: "oll4, Athens", unsubscribeUrl: "https://oll4.com/u/?t=abc", test: false }).raw;
 
@@ -60,11 +60,11 @@ describe("DKIM signature of SMTP campaign mail", () => {
     const transports = createMailTransports({ google: () => null, heloName: "example.invalid",
       keptKey: async (_owner, id) => { asked.push(id); return id === "vault_key:dkimkey01" ? vaultValue : "smtp-password"; },
       smtp: { check: async () => "ok", submit: async (_options, _envelope, raw) => { submitted.push(raw); return { providerId: "Q1" }; } } });
-    const sender = (dkim?: { selector: string; vaultKeyId: string }) => ({ domain: "oll4.com", address: "ntheo@example.invalid",
-      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "ntheo@example.invalid", vaultKeyId: "vault_key:smtppass1", ...(dkim ? { dkim } : {}) } }) as Parameters<MailTransports["for"]>[1];
-    await transports.for("user:o", sender()).send(mime(), { from: "ntheo@example.invalid", to: "buyer@example.gr" });
+    const sender = (dkim?: { selector: string; vaultKeyId: string }) => ({ domain: "oll4.com", address: "owner@example.invalid",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "owner@example.invalid", vaultKeyId: "vault_key:smtppass1", ...(dkim ? { dkim } : {}) } }) as Parameters<MailTransports["for"]>[1];
+    await transports.for("user:o", sender()).send(mime(), { from: "owner@example.invalid", to: "buyer@example.gr" });
     expect(submitted[0]!.toString().startsWith("DKIM-Signature")).toBe(false);
-    await transports.for("user:o", sender({ selector: "space", vaultKeyId: "vault_key:dkimkey01" })).send(mime(), { from: "ntheo@example.invalid", to: "buyer@example.gr" });
+    await transports.for("user:o", sender({ selector: "space", vaultKeyId: "vault_key:dkimkey01" })).send(mime(), { from: "owner@example.invalid", to: "buyer@example.gr" });
     expect(verify(submitted[1]!)).toMatchObject({ ok: true, tags: { d: "oll4.com", s: "space" } });
     expect(asked).toContain("vault_key:dkimkey01");
   });

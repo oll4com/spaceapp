@@ -197,7 +197,7 @@ describe("Claude profile usage reader", () => {
     await writeProfile(root, "api", { credentials: false });
     await writeProfile(root, "crew", { credentials: false });
     // main with no sign-in but its last account's name and a key file of its own: still not signed in (the launcher never starts it on a key).
-    await writeProfile(root, "main", { credentials: false, apiKey: true, email: "ntheo@spaceapp.dev" });
+    await writeProfile(root, "main", { credentials: false, apiKey: true, email: "owner@spaceapp.example" });
     const checks: { url: string; headers: Record<string, string> }[] = [];
     let keyStatus = 200;
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
@@ -207,7 +207,7 @@ describe("Claude profile usage reader", () => {
     const read = (profileId: string, keyFile = installationKeyFile) =>
       readClaudeProfileUsage(profileId, { configRoot: root, installationKeyFile: keyFile, fetchImpl, now: () => now });
     await expect(read("api")).resolves.toMatchObject({ status: "API_KEY", apiKeyVerified: true });
-    await expect(read("main")).resolves.toMatchObject({ status: "NOT_CONNECTED", email: "ntheo@spaceapp.dev", apiKeyVerified: null });
+    await expect(read("main")).resolves.toMatchObject({ status: "NOT_CONNECTED", email: "owner@spaceapp.example", apiKeyVerified: null });
     await expect(read("crew")).resolves.toMatchObject({ status: "NOT_CONNECTED", apiKeyVerified: null });
     await expect(read("api", join(root, "missing.key"))).resolves.toMatchObject({ status: "NOT_CONNECTED" });
     // The API account bills its key even when a subscription login is stored next to it.
@@ -363,7 +363,7 @@ describe("Claude usage account provider", () => {
 
   const window = (usedPercent: number | null, resetAt: string | null) => ({ usedPercent, resetAt, windowMinutes: 300 });
   const record = (label: string, patch: Partial<GatewayAccountRecord>): GatewayAccountRecord => ({
-    id: `gw_account:${label}`, provider: "CLAUDE", label: `${label}@spaceapp.dev`, alias: null, email: `${label}@spaceapp.dev`, planType: "max5x",
+    id: `gw_account:${label}`, provider: "CLAUDE", label: `${label}@spaceapp.example`, alias: null, email: `${label}@spaceapp.example`, planType: "max5x",
     status: "ACTIVE", statusReason: null, priority: 100, warmupEnabled: false, resetCreditsAvailable: null,
     primaryWindow: window(null, null), secondaryWindow: window(null, null), lastRefreshAt: null, lastUsedAt: null, createdAt: now.toISOString(),
     externalAccountId: null, credentialsEncrypted: "x", credentialsExpiresAt: null, source: "OAUTH", sourceRef: null, blockedUntil: null, ...patch
@@ -398,7 +398,7 @@ describe("Claude usage account provider", () => {
   it("links a signed-in profile to the gateway account of its e-mail, with that account's week reset credits", async () => {
     const provider = createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "crew", displayName: "crew" }, { profileId: "lab", displayName: "lab" }],
-      readUsage: async (profileId) => ({ status: "CONNECTED" as const, email: `${profileId}@spaceapp.dev`, plan: "Team", fiveHourUsedPercent: 10,
+      readUsage: async (profileId) => ({ status: "CONNECTED" as const, email: `${profileId}@spaceapp.example`, plan: "Team", fiveHourUsedPercent: 10,
         fiveHourResetAt: null, weeklyUsedPercent: 100, weeklyResetAt: null, weeklyScope: null }),
       gatewayAccounts: async () => [record("crew", { resetCreditsAvailable: 4, resetCreditGrants: [
         { kind: "weekly", left: 1, endsAt: null }, { kind: "full", left: 1, endsAt: null }, { kind: "session", left: 1, endsAt: null },
@@ -453,7 +453,7 @@ describe("Claude usage account provider", () => {
     const gatewayAccounts = vi.fn(async () => [
       record("crew", { primaryWindow: window(27, "2026-10-11T02:33:00.000Z"), secondaryWindow: window(29, "2026-10-16T02:00:00.000Z") }),
       // Only the weekly window sampled; the profile's own email differs in case.
-      record("dev", { email: "Dev@SpaceApp.dev", secondaryWindow: window(60, "2026-10-16T02:00:00.000Z") }),
+      record("dev", { email: "Dev@SpaceApp.example", secondaryWindow: window(60, "2026-10-16T02:00:00.000Z") }),
       // Rate limited by the gateway while its sample still shows room: out until the gateway releases it.
       record("lab", { status: "RATE_LIMITED", blockedUntil: "2026-10-11T01:05:00.000Z", primaryWindow: window(40, "2026-10-11T04:00:00.000Z") }),
       record("ops", { status: "REAUTH_REQUIRED" }),
@@ -461,7 +461,7 @@ describe("Claude usage account provider", () => {
     ]);
     const provider = createClaudeUsageAccountProvider({
       listProfiles: async () => ["crew", "dev", "lab", "ops", "paused", "solo", "anon"].map((profileId) => ({ profileId, displayName: profileId })),
-      readUsage: async (profileId) => idle(profileId === "anon" ? null : `${profileId}@spaceapp.dev`),
+      readUsage: async (profileId) => idle(profileId === "anon" ? null : `${profileId}@spaceapp.example`),
       gatewayAccounts,
       now: () => now
     });
@@ -485,13 +485,13 @@ describe("Claude usage account provider", () => {
   it("shows a profile with no sign-in of its own with the gateway's sample of the account it names, still not signed in", async () => {
     const provider = createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "main", displayName: "ntheo" }, { profileId: "solo", displayName: "solo" }],
-      readUsage: async (profileId) => ({ ...idle(profileId === "main" ? "ntheo@spaceapp.dev" : "solo@spaceapp.dev"), status: "NOT_CONNECTED" as const, plan: null }),
+      readUsage: async (profileId) => ({ ...idle(profileId === "main" ? "owner@spaceapp.example" : "solo@spaceapp.example"), status: "NOT_CONNECTED" as const, plan: null }),
       gatewayAccounts: async () => [record("ntheo", { status: "RATE_LIMITED", blockedUntil: "2026-10-12T02:00:00.000Z",
         secondaryWindow: window(100, "2026-10-12T02:00:00.000Z") })],
       now: () => now
     });
     const list = await provider();
-    expect(list.data[0]).toMatchObject({ id: "main", status: "NOT_CONNECTED", email: "ntheo@spaceapp.dev", weeklyRemainingPercent: 0,
+    expect(list.data[0]).toMatchObject({ id: "main", status: "NOT_CONNECTED", email: "owner@spaceapp.example", weeklyRemainingPercent: 0,
       weeklyResetAt: "2026-10-12T02:00:00.000Z", sampledAt: now.toISOString() });
     expect(list.data[0]).not.toHaveProperty("apiKeyMonth");
     // An account the gateway does not hold: nothing to show.
@@ -614,9 +614,9 @@ describe("Claude usage account provider", () => {
     const provider = createClaudeUsageAccountProvider({
       listProfiles: async () => [{ profileId: "lab", displayName: "lab" }],
       readUsage: async () => status === "CONNECTED"
-        ? { ...idle("lab@spaceapp.dev"), status: "CONNECTED" as const, fiveHourUsedPercent: 67, fiveHourResetAt: "2026-10-11T04:49:59.732Z",
+        ? { ...idle("lab@spaceapp.example"), status: "CONNECTED" as const, fiveHourUsedPercent: 67, fiveHourResetAt: "2026-10-11T04:49:59.732Z",
             weeklyUsedPercent: 12, weeklyResetAt: "2026-10-16T02:00:00.000Z", weeklyScope: "Opus" }
-        : idle("lab@spaceapp.dev"),
+        : idle("lab@spaceapp.example"),
       gatewayAccounts,
       now: () => new Date(clock)
     });

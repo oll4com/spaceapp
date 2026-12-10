@@ -231,4 +231,23 @@ describe("Nous's helpers (space_subagents)", () => {
     expect(tool).toMatchObject({ status: "DONE", content: "Check Alex: Looked at everything", meta: { name: "space_world", subagentId: "nous_helper:abc123", parentTurnId: tool.turnId } });
     expect(service.turnContext(owner, tool.turnId!)).toBeNull();
   });
+
+  it("answers a helper's own read repeated word for word in the turn with the Unchanged line, never another helper's (queue.md 9/12 REVIEW)", async () => {
+    const world = "# The world now ".repeat(20);
+    const answers: string[] = [];
+    const runner: NousRunner = async (input) => {
+      for (const subagentId of ["nous_helper:a", "nous_helper:a", "nous_helper:b"])
+        answers.push((await service.callTool(owner, input.turnId, "space_world", {}, "toolu_h", { subagentId, title: "Check" })).result);
+      return { text: "Done.", isError: false };
+    };
+    const service = createNousService({ repository: new InMemoryNousRepository(), runner, tools: { execute: vi.fn(async () => ({ ok: true, display: "Looked", result: world })) } as never,
+      world: async () => ({ text: world, overview: {} as never }),
+      settings: async () => ({ enabled: true, maxTurnsPerHour: 20, mayPromote: false, mayApproveWarm: false }), saveSettings: async (_owner, value) => value,
+      notifications: { raise: vi.fn(async () => ({}) as never), resolve: vi.fn(async () => {}) }, executeAction: vi.fn() });
+    await service.send(owner, "Check every pane", { person: true });
+    await service.idle(owner);
+    expect(answers[0]).toContain("# The world now");
+    expect(answers[1]).toMatch(/^Unchanged: /);
+    expect(answers[2]).toContain("# The world now");
+  });
 });

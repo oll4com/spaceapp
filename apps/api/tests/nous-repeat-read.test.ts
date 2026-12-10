@@ -28,6 +28,17 @@ describe("sameReadAnswer", () => {
     expect(sameReadAnswer(calls, "space_mail_campaigns", "k", read, { campaign: "mcamp:abcdef" }).result).toMatch(/^Unchanged: /);
     expect(sameReadAnswer(calls, "space_mail_campaign_resume", "k", read, { campaign: "mcamp:abcdef" })).toBe(read);
   });
+  it("shortens the reads step log 9-10/12 sent again in full, never an open request close or a helper start (queue.md 9/12 REVIEW)", () => {
+    const read = { ok: true, display: "Read", result: board.result };
+    const calls = [{ key: "k", outcome: read }];
+    for (const name of ["space_mail_search", "space_nous_decisions", "space_copilot_state", "space_ops_gateway", "space_conversation", "space_web_read"])
+      expect(sameReadAnswer(calls, name, "k", read, {}).result).toMatch(/^Unchanged: /);
+    expect(sameReadAnswer(calls, "space_open_requests", "k", read, { offset: 0 }).result).toMatch(/^Unchanged: /);
+    expect(sameReadAnswer(calls, "space_open_requests", "k", read, { close: [{ id: "x" }] })).toBe(read);
+    expect(sameReadAnswer(calls, "space_open_requests", "k", read, { closeFile: "f.jsonl" })).toBe(read);
+    expect(sameReadAnswer(calls, "space_subagents", "k", read, { runId: "nous_helpers:0123456789abcdef0123" }).result).toMatch(/^Unchanged: /);
+    expect(sameReadAnswer(calls, "space_subagents", "k", read, { tasks: [{ title: "t", instructions: "i" }] })).toBe(read);
+  });
   it("never shortens an act, a failure or a short answer", () => {
     const sent = { ok: true, display: "Sent to Cody", result: board.result };
     expect(sameReadAnswer([{ key: "space_send_to_pane {}", outcome: sent }], "space_send_to_pane", "space_send_to_pane {}", sent)).toBe(sent);

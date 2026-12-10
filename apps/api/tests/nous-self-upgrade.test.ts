@@ -1022,8 +1022,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // 3/11: 4 operator corrections, among them a Hetzner reply briefed as u/quietharbor and an Azure sign-in as another account.
     const f = tools({
       siteSignins: { list: async () => [{ site: "azure.com", username: "ops@example.invalid", googleAccountEmail: null }, { site: "squadron.example", username: "work@example.invalid", googleAccountEmail: null },
-        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "space_mailbox_1@gmail.com" },
-        { site: "z.ai", username: "space_mailbox_2@gmail.com", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
+        { site: "live.com", username: "me@outlook.com", googleAccountEmail: null }, { site: "oll4.com", username: null, googleAccountEmail: "operator@gmail.example" },
+        { site: "z.ai", username: "operator-dev@gmail.example", googleAccountEmail: null }] } as never, copilots: { brief: vi.fn(async () => "briefed") } as never,
       mail: { accounts: async () => ["info@example.invalid"] } as never,
       operatorRules: async () => [{ id: "space_memory:r1", title: "Hetzner replies on Reddit", body: "Every r/hetzner reply goes from u/Careful_Violin1234." },
         { id: "space_memory:r2", title: "Unrelated", body: "Mail goes from info@example.invalid." }]
@@ -1042,7 +1042,7 @@ describe("U4: the top tool failures of 19/10", () => {
     expect((await send("Write to info@example.org about the invoice.")).ok).toBe(true);
     // 5/11 (25 holds, 11 for squadron.example): the article "a", "live" in lower case and an address's own domain name no site; the domain or the name does.
     expect((await send("Write a reply to info@example.invalid and say the fix is live.")).ok).toBe(true);
-    expect((await send("Mail the summary to ntheo@example.invalid.")).ok).toBe(true);
+    expect((await send("Mail the summary to owner@example.invalid.")).ok).toBe(true);
     // 25/11: systemd template unit names (@*.service, .timer, .socket, etc.) are not email addresses.
     expect((await send("Check backup-blob@backup.service and sync@daily.timer on azure.com.")).ok).toBe(true);
     // 5/12: an SSH target is not an email address (held as spaceapp-user@192.0.2.1 against Google's sign-ins).
@@ -1052,7 +1052,7 @@ describe("U4: the top tool failures of 19/10", () => {
     // 7/12 (8 of 88 holds 5-7/12): a counterpart's address at a domain none of ours use is who to write to, not our account.
     expect((await send("Reply on Z.ai's thread to pat@z.example with the startup details.")).ok).toBe(true);
     expect(await send("Sign in to Z.ai as operator@example.invalid and write to pat@z.example.")).toMatchObject({ ok: false,
-      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use space_mailbox_2@gmail\.com\. Nothing sent/) });
+      result: expect.stringMatching(/^The text names operator@example.invalid, but Space's sign-ins for z\.ai use operator-dev@gmail.example\. Nothing sent/) });
     // R62: a space_execute pane prompt is checked the same way, before it can wait for a calm server.
     const prompt = (text: string) => f.tools.execute("space_execute", { room: "Main", actions: [{ kind: "pane", operation: "prompt", target: { paneIds: ["pane:bob00001"], state: "OPEN" }, text }] }, ctx);
     const calls = f.roomTool.mock.calls.length;

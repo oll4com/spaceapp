@@ -47,7 +47,7 @@ function connection(overrides: Partial<CliVpnConnection> = {}): CliVpnConnection
 }
 
 function broker(overrides: Partial<CliVpnBroker> = {}): CliVpnBroker {
-  const greece = connection({ egressIpv4: "216.128.13.68" });
+  const greece = connection({ egressIpv4: "198.51.100.68" });
   const thailand = connection({ egressIpv4: "203.0.113.66" });
   const mullvad = connection({ egressIpv4: "198.51.100.91" });
   return {
@@ -92,7 +92,7 @@ function broker(overrides: Partial<CliVpnBroker> = {}): CliVpnBroker {
     inspectRuntimes: vi.fn(async (runtimes) => ({
       connection: greece,
       selectedRoute: "direct" as const,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: { greece, thailand, mullvad, nord: connection({ egressIpv4: "198.51.100.92" }) },
       runtimes: runtimes.map((runtime) => ({
@@ -105,7 +105,7 @@ function broker(overrides: Partial<CliVpnBroker> = {}): CliVpnBroker {
     })),
     setGlobalRoute: vi.fn(async (routeId, runtimes) => ({
       selectedRoute: routeId,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: { greece, thailand, mullvad, nord: connection({ egressIpv4: "198.51.100.92" }) },
       runtimes: runtimes.map((runtime) => ({
@@ -202,18 +202,18 @@ describe("CLI VPN API", () => {
         mode: enabled ? "vpn" as const : "direct" as const,
         isolatedPids: pids,
         legacyPids: [],
-        connection: connection({ egressIpv4: "216.128.13.68" })
+        connection: connection({ egressIpv4: "198.51.100.68" })
       };
     });
     const inspectRuntimes = vi.fn(async (runtimes: Parameters<CliVpnBroker["inspectRuntimes"]>[0]) => {
-      const greece = connection({ egressIpv4: "216.128.13.68" });
+      const greece = connection({ egressIpv4: "198.51.100.68" });
       const thailand = connection({ egressIpv4: "203.0.113.66" });
       const mullvad = connection({ egressIpv4: "198.51.100.91" });
       const nord = connection({ egressIpv4: "198.51.100.92" });
       return {
         connection: greece,
         selectedRoute: "greece" as const,
-        directEgressIpv4: "78.46.128.16",
+        directEgressIpv4: "192.0.2.16",
         removedProfiles: [],
         profiles: { greece, thailand, mullvad, nord },
         runtimes: runtimes.map((runtime) => ({
@@ -418,12 +418,12 @@ describe("CLI VPN API", () => {
     const store = new InMemorySpaceStore();
     const vpnBroker = broker({
       inspectRuntimes: vi.fn(async () => ({
-        connection: connection({ egressIpv4: "216.128.13.68" }),
+        connection: connection({ egressIpv4: "198.51.100.68" }),
         selectedRoute: "direct" as const,
-        directEgressIpv4: "78.46.128.16",
+        directEgressIpv4: "192.0.2.16",
         removedProfiles: ["thailand"],
         profiles: {
-          greece: connection({ egressIpv4: "216.128.13.68" }),
+          greece: connection({ egressIpv4: "198.51.100.68" }),
           thailand: connection({ egressIpv4: "203.0.113.66" }),
           mullvad: connection({ egressIpv4: "198.51.100.91" }),
           nord: connection({ egressIpv4: "198.51.100.92" })
@@ -468,7 +468,7 @@ describe("CLI VPN API", () => {
     const isolated = addActiveSession(store, "cli:opencode", "isolated");
     const legacy = addActiveSession(store, "cli:opencode", "legacy");
     await store.updateCliRuntimeVpnSetting("cli:opencode", { enabled: true }, "user:setup");
-    const greece = connection({ egressIpv4: "216.128.13.68" });
+    const greece = connection({ egressIpv4: "198.51.100.68" });
     const thailand = connection({ egressIpv4: "203.0.113.66" });
     const mullvad = connection({ egressIpv4: "198.51.100.91" });
     let selectedRoute: CliEgressRouteId = "direct";
@@ -476,7 +476,7 @@ describe("CLI VPN API", () => {
       selectedRoute = routeId;
       return {
         selectedRoute: routeId,
-        directEgressIpv4: "78.46.128.16",
+        directEgressIpv4: "192.0.2.16",
         removedProfiles: [],
         profiles: { greece, thailand, mullvad, nord: connection({ egressIpv4: "198.51.100.92" }) },
         runtimes: runtimes.map((runtime) => ({
@@ -490,7 +490,7 @@ describe("CLI VPN API", () => {
     const inspectRuntimes = vi.fn(async (runtimes: Array<{ runtimeId: CliToggleRuntimeId; pids: number[] }>) => ({
       connection: greece,
       selectedRoute,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: { greece, thailand, mullvad, nord: connection({ egressIpv4: "198.51.100.92" }) },
       runtimes: runtimes.map((runtime) => ({
@@ -568,10 +568,10 @@ describe("CLI VPN API", () => {
     await store.updateCliRuntimeVpnSetting("cli:opencode", { enabled: true }, "user:setup");
     const setGlobalRoute = vi.fn(async (routeId: CliEgressRouteId, runtimes: Array<{ runtimeId: CliToggleRuntimeId; pids: number[] }>) => ({
       selectedRoute: routeId,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: {
-        greece: connection({ egressIpv4: "216.128.13.68" }),
+        greece: connection({ egressIpv4: "198.51.100.68" }),
         thailand: connection({ egressIpv4: "203.0.113.66" }),
         mullvad: connection({ egressIpv4: "198.51.100.91" }),
         nord: connection({ egressIpv4: "198.51.100.92" })
@@ -589,12 +589,12 @@ describe("CLI VPN API", () => {
       vpnBroker: broker({
         setGlobalRoute,
         inspectRuntimes: vi.fn(async (runtimes) => ({
-          connection: connection({ egressIpv4: "216.128.13.68" }),
+          connection: connection({ egressIpv4: "198.51.100.68" }),
           selectedRoute: "greece" as const,
-          directEgressIpv4: "78.46.128.16",
+          directEgressIpv4: "192.0.2.16",
           removedProfiles: [],
           profiles: {
-            greece: connection({ egressIpv4: "216.128.13.68" }),
+            greece: connection({ egressIpv4: "198.51.100.68" }),
             thailand: connection({ egressIpv4: "203.0.113.66" }),
             mullvad: connection({ egressIpv4: "198.51.100.91" }),
             nord: connection({ egressIpv4: "198.51.100.92" })
@@ -651,7 +651,7 @@ describe("CLI VPN API", () => {
       vpnBroker: broker({
         inspectRuntimes: vi.fn(async (runtimes) => ({
           connection: connection({
-            egressIpv4: "150.228.63.199",
+            egressIpv4: "203.0.113.199",
             relay: {
               hostname: "gr-ath-wg-001",
               cityCode: "ath",
@@ -661,10 +661,10 @@ describe("CLI VPN API", () => {
             }
           }),
           selectedRoute: "greece" as const,
-          directEgressIpv4: "78.46.128.16",
+          directEgressIpv4: "192.0.2.16",
           removedProfiles: [],
           profiles: {
-            greece: connection({ egressIpv4: "150.228.63.199" }),
+            greece: connection({ egressIpv4: "203.0.113.199" }),
             thailand: connection({ egressIpv4: "203.0.113.66" }),
             mullvad: connection({ egressIpv4: "198.51.100.91" }),
             nord: connection({ egressIpv4: "198.51.100.92" })
@@ -691,7 +691,7 @@ describe("CLI VPN API", () => {
       checkedAt, // the broker's answer time, not the read's
       vpnSupported: true,
       connectionStatus: "CONNECTED",
-      egressIpv4: "150.228.63.199",
+      egressIpv4: "203.0.113.199",
       relay: {
         hostname: "gr-ath-wg-001",
         cityName: "Athens",
@@ -747,12 +747,12 @@ describe("CLI VPN API", () => {
       })),
       vpnBroker: broker({
         inspectRuntimes: vi.fn(async (runtimes) => ({
-          connection: connection({ egressIpv4: "150.228.63.199" }),
+          connection: connection({ egressIpv4: "203.0.113.199" }),
           selectedRoute: "greece" as const,
-          directEgressIpv4: "78.46.128.16",
+          directEgressIpv4: "192.0.2.16",
           removedProfiles: [],
           profiles: {
-            greece: connection({ egressIpv4: "150.228.63.199" }),
+            greece: connection({ egressIpv4: "203.0.113.199" }),
             thailand: connection({ egressIpv4: "203.0.113.66" }),
             mullvad: connection({ egressIpv4: "198.51.100.91" }),
             nord: connection({ egressIpv4: "198.51.100.92" })
@@ -796,7 +796,7 @@ describe("CLI VPN API", () => {
       restartedSessionIds: [legacy.sessionId],
       replacementSessionIds: [expect.stringMatching(/^cli_session:/)],
       failedSessionIds: [],
-      connection: { egressIpv4: "150.228.63.199" },
+      connection: { egressIpv4: "203.0.113.199" },
       application: {
         effectiveMode: "VPN",
         appliedSessionIds: [expect.stringMatching(/^cli_session:/)],
@@ -815,12 +815,12 @@ describe("CLI VPN API", () => {
       pidResolver: async () => new Map([[legacy.sessionId, 4101]]),
       vpnBroker: broker({
         inspectRuntimes: vi.fn(async (runtimes) => ({
-          connection: connection({ egressIpv4: "150.228.63.199" }),
+          connection: connection({ egressIpv4: "203.0.113.199" }),
           selectedRoute: "greece" as const,
-          directEgressIpv4: "78.46.128.16",
+          directEgressIpv4: "192.0.2.16",
           removedProfiles: [],
           profiles: {
-            greece: connection({ egressIpv4: "150.228.63.199" }),
+            greece: connection({ egressIpv4: "203.0.113.199" }),
             thailand: connection({ egressIpv4: "203.0.113.66" }),
             mullvad: connection({ egressIpv4: "198.51.100.91" }),
             nord: connection({ egressIpv4: "198.51.100.92" })
@@ -885,7 +885,7 @@ describe("CLI VPN API", () => {
     const inspectRuntimes = vi.fn(async (runtimes: Array<{ runtimeId: CliToggleRuntimeId; pids: number[] }>) => ({
       connection: mullvad,
       selectedRoute: "mullvad" as const,
-      directEgressIpv4: "78.46.128.16",
+      directEgressIpv4: "192.0.2.16",
       removedProfiles: [],
       profiles: {
         greece: connection(),

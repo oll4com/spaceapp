@@ -47,7 +47,7 @@ describe("cell host", () => {
 
   it("gives the tap its address, closes the netns and starts the cell's proxy before the jailer", async () => {
     const all: string[] = [];
-    const host = createCellHost({ ...opts(), jailerPath: "jailer", hubSubnets: ["95.111.197.127/32"], egressBytesPerSecond: 12_500_000, egressMaxConnections: 256, egressNewHostsPerHour: 300, run: async (cmd, args) => {
+    const host = createCellHost({ ...opts(), jailerPath: "jailer", hubSubnets: ["192.0.2.127/32"], egressBytesPerSecond: 12_500_000, egressMaxConnections: 256, egressNewHostsPerHour: 300, run: async (cmd, args) => {
       all.push([cmd, ...args].join(" "));
       if (cmd === "jailer") await mkdir(join(dir, "jail", "firecracker", id, "root", "run"), { recursive: true }).then(() => writeFile(join(dir, "jail", "firecracker", id, "root", "run", "firecracker.socket"), ""));
     } });
@@ -60,7 +60,7 @@ describe("cell host", () => {
     ]);
     expect(run[2]).toContain("172.16.0.1/30 dev tap0");
     expect(run[5]).toContain(`--netns ${ns} --listen 172.16.0.1:3128`);
-    expect(run[5]).toContain("--deny 95.111.197.127/32 --rate 12500000 --max-conns 256 --new-hosts-per-hour 300");
+    expect(run[5]).toContain("--deny 192.0.2.127/32 --rate 12500000 --max-conns 256 --new-hosts-per-hour 300");
     expect(run[6]).toMatch(/jailer/);
     expect(CELL_NETNS_RULESET).toMatch(/input .*policy drop.*tcp dport 3128 accept/);
     expect(CELL_NETNS_RULESET).toMatch(/forward .*policy drop/);
@@ -118,8 +118,8 @@ describe("cell host", () => {
   });
 
   it("denies private ranges, metadata, the hub and mail; allows only 80/443 out; refuses a bad subnet", () => {
-    const rules = cellEgressRuleset(["95.111.197.127/32"]);
-    for (const net of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "95.111.197.127/32"]) expect(rules).toContain(net);
+    const rules = cellEgressRuleset(["192.0.2.127/32"]);
+    for (const net of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "192.0.2.127/32"]) expect(rules).toContain(net);
     const chain = rules.slice(rules.indexOf("chain cell_proxy"));
     expect(chain.indexOf("@deny")).toBeLessThan(chain.indexOf("dport { 80, 443 } accept"));
     expect(chain).toContain("tcp dport { 25, 465, 587 } counter drop");
@@ -221,7 +221,7 @@ describe("space-vm-agent", () => {
 describe("space-cell-proxy", () => {
   it.skipIf(!existsSync(CELL_PROXY))("refuses private, metadata, hub, non-web ports and bad requests, and logs each one", async () => {
     const log = join(await mkdtemp(join(tmpdir(), "cell-proxy-")), "egress.log");
-    const proc = spawn("python3", ["-I", CELL_PROXY, "--listen", "127.0.0.1:0", "--deny", "95.111.197.127/32", "--log", log]);
+    const proc = spawn("python3", ["-I", CELL_PROXY, "--listen", "127.0.0.1:0", "--deny", "192.0.2.127/32", "--log", log]);
     const port = Number((await new Promise<string>((r) => proc.stdout.once("data", (d) => r(String(d))))).split(" ")[1]);
     const ask = (req: string) => new Promise<string>((resolve) => {
       const c = connect(port, "127.0.0.1", () => c.write(`${req}\r\nHost: x\r\n\r\n`));
@@ -230,7 +230,7 @@ describe("space-cell-proxy", () => {
     });
     try {
       for (const req of ["CONNECT 127.0.0.1:443", "CONNECT 169.254.169.254:80", "CONNECT 10.0.0.1:443", "CONNECT 172.16.0.1:443", "CONNECT 1.1.1.1:25",
-        "CONNECT 1.1.1.1:587", "CONNECT 1.1.1.1:22", "CONNECT 95.111.197.127:443", "GET http://192.168.1.1/"]) {
+        "CONNECT 1.1.1.1:587", "CONNECT 1.1.1.1:22", "CONNECT 192.0.2.127:443", "GET http://192.168.1.1/"]) {
         expect(await ask(`${req} HTTP/1.1`), req).toBe("HTTP/1.1 403 Forbidden");
       }
       expect(await ask("garbage")).toBe("HTTP/1.1 400 Bad Request");

@@ -40,17 +40,17 @@ const pane = { id: "pane:security0001", roomId: "room:security0001", title: "Sec
   split: { parentId: null, direction: null, size: null }, categoryColor: null, vncTarget: null, terminalRuntimeId: "cli:claude", createdAt: at, updatedAt: at } as unknown as Pane;
 const event = (id: string, type: SecurityEvent["type"], status: SecurityEvent["status"], message: string, payload: Record<string, unknown> = {}): SecurityEvent =>
   ({ id, ownerUserId: "user:operator", paneId: pane.id, type, status, message, payload, createdAt: at, updatedAt: at });
-const host = { id: "sechost:vm100abc", ownerUserId: "user:operator", alias: "vm100", label: "public-host almalinux8-plesk", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18",
+const host = { id: "sechost:vm100abc", ownerUserId: "user:operator", alias: "vm100", label: "public-host plesk-host", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18",
   status: "ACTIVE", inventoryAt: at, note: null, createdAt: at, updatedAt: at, packages: 1298, pendingSecurity: 90, rebootRequired: true, openFindings: 2 } as const;
 const finding = (id: string, priority: "P0" | "P2", advisoryId: string, kev: boolean) => ({ id, hostId: host.id, advisoryId, package: "kernel", installedVersion: "4.18.0-553.159", fixedVersion: "4.18.0-553.177",
   priority, status: "NEW" as const, sources: kev ? ["DISTRO", "KEV"] : ["DISTRO"], severity: "HIGH", cvss: null, kev, aliases: ["CVE-2026-1111"], title: "AlmaLinux security update for kernel", references: [], confirmedBy: null, firstSeenAt: at });
 function state(metadata: SecurityCopilotPaneMetadata = defaultSecurityCopilotPaneMetadata()): SecurityCopilotState {
   return {
     metadata, run: { status: "IDLE", paused: false, autonomy: metadata.settings.autonomy, openQuestions: 0, openReviews: 1, pendingBriefs: 0 },
-    summary: { openFindings: { P0: 1, P1: 0, P2: 1, P3: 0 }, hosts: { total: 1, active: 1, inventoried: 1, rebootRequired: ["public-host almalinux8-plesk"] }, feeds: { KEV: { lastOkAt: at, lastError: null } } },
+    summary: { openFindings: { P0: 1, P1: 0, P2: 1, P3: 0 }, hosts: { total: 1, active: 1, inventoried: 1, rebootRequired: ["public-host plesk-host"] }, feeds: { KEV: { lastOkAt: at, lastError: null } } },
     hosts: [host as unknown as SecurityCopilotState["hosts"][number]], actions: [],
     findings: [finding("secfind:kev00001", "P0", "ALSA-2026:70402", true), finding("secfind:plain001", "P2", "ALSA-2026:87375", false)],
-    events: [event("secevt:review001", "REVIEW", "OPEN", "HOST_REBOOT on public-host almalinux8-plesk: reboot into the patched kernel",
+    events: [event("secevt:review001", "REVIEW", "OPEN", "HOST_REBOOT on public-host plesk-host: reboot into the patched kernel",
       { actionId: "secact:reboot01", commands: "reboot", rollback: "boot the previous kernel", reason: "HOST_REBOOT always waits for the operator." })]
   };
 }

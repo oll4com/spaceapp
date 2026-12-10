@@ -269,7 +269,7 @@ describe("Space public demo app", () => {
     fireEvent.click(within(await openWorkspaceMenu()).getByRole("button", { name: "Sign out" }));
     expect(await screen.findByText("Sign in to Space")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "demo@spaceapp.dev" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "demo@spaceapp.example" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "local-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Enter" }));
 
