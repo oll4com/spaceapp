@@ -210,6 +210,24 @@ describe("Claude API key fallback", () => {
     expect(calls.some((call) => call.auth.startsWith("key:"))).toBe(false);
   });
 
+  // Plan clipboard:p-C82oWsZkRi step 2: the account kept for the operator's turns has room, so background work waits instead of spending the key.
+  it("never serves work the fill-first reserve holds back from the key, while the operator's turn runs on the kept account", async () => {
+    const { post, calls, repository } = await setup((call) => message(call.auth.startsWith("key:") ? "msg_key" : "msg_sub"), { fallback: true });
+    await repository.updateSettings({ subscriptionRouting: "FILL_FIRST" });
+    for (const [accountId, used] of [[accountA, 80], [accountB, 99]] as const) {
+      await repository.saveUsageWindows(accountId, [{ window: "PRIMARY", usedPercent: used, resetAt: new Date(startMs + 3_600_000).toISOString(), windowMinutes: 300 }]);
+    }
+    const body = { model: "claude-sonnet-4-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
+    for (const project of ["nous", "nous-helper", "pane:finn0001"]) {
+      const held = await post(body, { "user-agent": "node", "x-space-project": project });
+      expect(held.statusCode, project).toBe(429);
+      expect((held.json() as { error: { message: string } }).error.message, project).toMatch(/kept for Nous's answers to the operator/);
+    }
+    expect(calls).toHaveLength(0);
+    expect((await post(body, { "user-agent": "node", "x-space-project": "nous-operator" })).json()).toMatchObject({ id: "msg_sub" });
+    expect(calls.map((call) => call.auth)).toEqual(["token-claude-a"]);
+  });
+
   // Plan clipboard:DotwYXVD2N3n, 6/11: Nous's emergency spends the account with room, never the one short of its week, and never the key.
   it("never serves Claude Code from the key during the pace cap emergency, while an account short of its week is set aside", async () => {
     const priorityPanes = createPriorityPanes({ now: () => startMs });

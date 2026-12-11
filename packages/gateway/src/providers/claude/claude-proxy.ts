@@ -203,8 +203,8 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
       accountNames: Object.fromEntries(accounts.map((candidate) => [candidate.id, candidate.alias ?? candidate.label])) });
     for (const state of states) options.pool.absorb(state);
     const account = result.account ? accounts.find((candidate) => candidate.id === result.account!.accountId) : undefined;
-    // A pace hold is no shortage: the pay-per-token key never takes the work the subscriptions hold back.
-    if (account || (!keyOnly && !settings.claudeApiKeyFallback) || !keyAllowed || result.errorCode === PACE_CAP) return { account, result, pooled, fallback: false };
+    // A pace or reserve hold is no shortage (operator 27/10, 17/11): the pay-per-token key never takes the work the subscriptions hold back.
+    if (account || (!keyOnly && !settings.claudeApiKeyFallback) || !keyAllowed || result.errorCode === PACE_CAP || result.reserved) return { account, result, pooled, fallback: false };
     const keys = candidates.filter(isClaudeApiKeyAccount);
     const pace = keys.length ? await options.apiBudget?.read() : null;
     if (pace?.stop) return { account: undefined, result: { account: null, errorCode: pace.stop, errorMessage: apiBudgetMessage(pace) } as SelectionResult, pooled, fallback: false };

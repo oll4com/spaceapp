@@ -322,7 +322,7 @@ export function FileListView({
                   onKeyDown={handleNavigateUpKey}
                 >
                   <td colSpan={6} style={{ color: "var(--modern-accent, #61d2c3)" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }} onClick={onNavigateUp}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
                       <CornerLeftUp size={16} />
                       <span style={{ fontWeight: 600 }}>{t(".. (Parent Directory)")}</span>
                     </div>

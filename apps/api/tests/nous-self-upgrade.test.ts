@@ -454,7 +454,8 @@ describe("U4: the top tool failures of 19/10", () => {
     // 2026-10-30 REVIEW (6 "Unknown room in the action" in 24 h): a room and pane named by name or bare id are resolved in that room, and the answer names the ids.
     // R19-2 (29/10 16:07: "room:Alex", the prefix with a name): read as the name too.
     // Daily Nous errors 13/11 11:25 UTC (room "room_d633…", a browser profile folder's name): an unknown room with a pane id is that pane's room.
-    for (const [roomId, paneId] of [["Cleo", "Cody"], ["cleo0001", "cody0001"], ["room:Cleo", "Cody"], ["room_d633cfbe35531583e32c5866a0f2c580", "pane:cody0001"]]) {
+    // Refusals 10/12: so is another room with a pane id (pane:425Jgf0tP9Sm given room Bruno, it was in Alex).
+    for (const [roomId, paneId] of [["Cleo", "Cody"], ["cleo0001", "cody0001"], ["room:Cleo", "Cody"], ["room_d633cfbe35531583e32c5866a0f2c580", "pane:cody0001"], ["Main", "pane:cody0001"], ["room:main0001", "pane:cody0001"]]) {
       expect(await send(roomId!, paneId!)).toMatchObject({ ok: true, result: expect.stringContaining("The action goes to Cody (pane:cody0001) in Cleo (room:cleo0001).") });
       expect(ask).toHaveBeenLastCalledWith(expect.objectContaining({ action: expect.objectContaining({ roomId: "room:cleo0001", paneId: "pane:cody0001" }) }), expect.anything());
     }

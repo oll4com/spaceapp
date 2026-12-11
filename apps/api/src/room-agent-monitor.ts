@@ -26,6 +26,8 @@ export const ROOM_MONITOR_SUPERSEDE_MS = 60_000;
  * overlap that comes back on the same files within the hour is not recorded again; a new file, or a merge conflict, is at once.
  */
 export const ROOM_MONITOR_OVERLAP_REPEAT_MS = 60 * 60_000;
+/** Goal 53bf54b0 (Bob 10/12: 54 "hit a usage limit" in 99 min, 31 escalated): a pane back on its limit within 30 min is the same limit. */
+export const ROOM_MONITOR_LIMIT_REPEAT_MS = 30 * 60_000;
 const OVERLAP_STATUSES: RoomAgentEvent["status"][] = ["OPEN", "ESCALATED", "HANDLED", "ACKED"];
 
 /** Item 29a: a text Nous or the Room Agent sent this long before a wait opened still answered it (Alex/Jack 27/10: 7 s before). */
@@ -135,6 +137,8 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
   const overlapSeen = new Map<string, Map<string, { at: number; files: Set<string> }>>();
   /** W45 step 1: per room, the open OVERLAP events and their panes, settled by an agent's text to one of them (every scan, no read). */
   const overlapOpen = new Map<string, Map<string, OpenOverlap>>();
+  /** Per pane: when its last usage-limit event was recorded. */
+  const limitAnnounced = new Map<string, number>();
   let running = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let lastPrune = 0;
@@ -279,6 +283,8 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
         wait = undefined;
       }
       if (!transition) continue;
+      const repeatLimit = transition.kind === "USAGE_LIMIT" && transition.severity === "ATTENTION";
+      if (repeatLimit && now() - (limitAnnounced.get(pane.id) ?? -Infinity) < ROOM_MONITOR_LIMIT_REPEAT_MS) continue;
       if (transition.severity === "ATTENTION") {
         // One open attention event per pane and question.
         const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 5 });
@@ -288,6 +294,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       const text = roomMonitorEventText(transition.kind, name, item.reason, { title: item.taskTitle, summary: item.taskSummary });
       const event = await options.repository.addEvent({ roomId, paneId: pane.id, paneName: item.paneName, kind: transition.kind,
         severity: transition.severity, title: text.title, detail: text.detail });
+      if (repeatLimit) limitAnnounced.set(pane.id, now());
       if (wait) wait.announced = true;
       await options.onEvent?.(event);
       if (event.severity === "ATTENTION") options.onAttention?.(event);

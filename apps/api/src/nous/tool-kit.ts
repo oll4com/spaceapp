@@ -702,8 +702,10 @@ export function createToolKit(deps: NousToolDeps) {
     const room = rooms.find((entry) => entry.id === roomRef || entry.id === `room:${roomRef}`) ?? rooms.find((entry) => norm(entry.name) === norm(roomRef.replace(/^room:/, "")));
     const panes = room ? await deps.listPanes(room.id).catch(() => [] as Pane[]) : [];
     const pane = matchPane(panes.filter((entry) => !isClosedPane(entry)), paneRef) ?? panes.find((entry) => entry.id === `pane:${paneRef}` || entry.id === paneIdIn(paneRef)) ?? null;
-    if (room) return pane ? { room, pane } : null;
+    if (pane) return { room: room!, pane };
     // Daily Nous errors 13/11 (11:25 UTC: room "room_d633…", a browser profile folder's name, with Dino's pane:_YNyXxx5hhCD): a pane id names its room.
+    // Refusals 10/12 (3 of 7 "Unknown pane in the action"): also when the named room exists but the pane id moved or lives in another room.
+    if (room && !paneIdIn(paneRef)) return null;
     const id = paneIdIn(paneRef) ?? `pane:${paneRef}`;
     for (const other of rooms) {
       const hit = (await deps.listPanes(other.id).catch(() => [] as Pane[])).find((entry) => entry.id === id);
