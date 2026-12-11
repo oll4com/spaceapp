@@ -462,6 +462,21 @@ test("support-bundle command generates a diagnostic bundle", async () => {
   assert.match(stdout.value(), /SpaceApp support bundle generated:/);
 });
 
+test("support-bundle --out writes the bundle to the given file", async () => {
+  const { root, options, stdout } = await installation();
+  const out = join(root, "my-bundle.json");
+  assert.equal(await run(["support-bundle", "--out", out], options), 0);
+  assert.ok(stdout.value().includes(`generated: ${out}`));
+  assert.equal(typeof JSON.parse(await readFile(out, "utf8")), "object");
+});
+
+test("support-bundle rejects a bare --out and unknown arguments with its usage", async () => {
+  for (const args of [["--out"], ["--out", "--force"], ["--force"], ["--out", "a.json", "extra"], ["a.json"]]) {
+    const { options } = await installation();
+    await assert.rejects(() => run(["support-bundle", ...args], options), /Usage: .* support-bundle \[--out <file>\]/);
+  }
+});
+
 test("repair command verifies and reports runtime health", async () => {
   const { root, options, stdout } = await installation();
   const exitCode = await run(["repair", "--dry-run"], options);

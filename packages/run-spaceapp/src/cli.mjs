@@ -486,11 +486,9 @@ export async function run(argv, {
     return doctor({ root, platform, stdout, stderr, execute, stdin, inspectResources, request });
   }
   if (command === "support-bundle") {
-    let outPath = null;
-    const outIdx = args.indexOf("--out");
-    if (outIdx !== -1 && args[outIdx + 1]) {
-      outPath = args[outIdx + 1];
-    }
+    const validOut = args.length === 2 && args[0] === "--out" && args[1] !== "" && !args[1].startsWith("--");
+    if (args.length > 0 && !validOut) throw new Error(`Usage: ${UNIVERSAL_COMMAND} support-bundle [--out <file>]`);
+    const outPath = validOut ? args[1] : null;
     return supportBundleCommand({ root, config, platform, arch, stdout, stderr, execute: runtimeExecute, request, outPath });
   }
   if (command === "repair") {
@@ -2905,7 +2903,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
   up | down | status | logs         Manage the Docker application
   open                              Open the local web application
   doctor [--fix]                    Diagnose; --fix repairs existing config and runtime
-  support-bundle                    Generate a diagnostic bundle JSON for support
+  support-bundle [--out <file>]     Generate a diagnostic bundle JSON for support
   update [version] | rollback       Update or roll back images
   backup | restore                  Back up or restore persistent state
   factory-reset                     Safety backup, purge all volumes/data, and reset

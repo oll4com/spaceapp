@@ -170,6 +170,7 @@ npx --yes run-spaceapp@latest owner rotate-setup-token
 npx --yes run-spaceapp@latest status         # Check container health and port bindings
 npx --yes run-spaceapp@latest logs           # Show recent container log lines
 npx --yes run-spaceapp@latest doctor         # Verify system prerequisites and diagnose Docker
+npx --yes run-spaceapp@latest support-bundle [--out <file>] # Write a diagnostic bundle JSON for support
 npx --yes run-spaceapp@latest up             # Start containers in background
 npx --yes run-spaceapp@latest down           # Stop containers cleanly
 npx --yes run-spaceapp@latest open           # Open web app in default browser
