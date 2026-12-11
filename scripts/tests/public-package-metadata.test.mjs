@@ -32,7 +32,8 @@ const publicTestModules = [
   "reset-owner-password.test.mjs",
   "rotate-owner-setup-token.test.mjs",
   "trivy-report-summary.test.mjs",
-  "verify-export-provenance.test.mjs"
+  "verify-export-provenance.test.mjs",
+  "space-email-guard.test.mjs"
 ];
 
 async function packageFiles(directory) {
