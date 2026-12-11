@@ -218,7 +218,7 @@ esac
 ensure_runtime_dirs
 ensure_optional_provider
 # Interactive Claude Code opens on its first-run screens (theme, folder trust) until .claude.json says they ran; only a login import
-# marked them, so a pane on an API key or an in-container login waited there for a person (1.2.0 lab vm218, 2/11).
+# marked them, so a pane on an API key or an in-container login waited there for a person (1.2.0 lab VM, 2/11).
 if [ "$runtime_name" = claude ] && ! grep -qs '"hasCompletedOnboarding": true' "$HOME/.claude.json"; then
   node /app/deploy/docker/credential-install.mjs --onboarded "$HOME/.claude.json" "${SPACE_CLI_WORKSPACE_ROOT:-/workspaces}" || true
 fi
