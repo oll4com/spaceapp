@@ -38,7 +38,8 @@ describe("EngineerCopilotPane", () => {
         project("engproj:queued01", "Tidy Setup labels", "QUEUED"),
         project("engproj:done0001", "Old fix", "DONE")
       ],
-      events: [event("engevt:question1", "QUESTION", "Keep the 3 minute bound?"), event("engevt:asked0002", "QUESTION", "Answered one"), event("engevt:answer002", "ANSWER", "Yes", { questionId: "engevt:asked0002" })]
+      events: [event("engevt:question1", "QUESTION", "Keep the 3 minute bound?"), event("engevt:asked0002", "QUESTION", "Answered one"), event("engevt:answer002", "ANSWER", "Yes", { questionId: "engevt:asked0002" }),
+        { ...event("engevt:stale0001", "QUESTION", "Asked by a finished project"), projectId: "engproj:done0001" }]
     });
     apiMock.setEngineerProjectStatus.mockResolvedValue({});
     apiMock.answerEngineerQuestion.mockResolvedValue({});
@@ -79,6 +80,20 @@ describe("EngineerCopilotPane", () => {
     expect(within(screen.getByRole("region", { name: "Finished" })).queryByRole("button")).toBeNull();
   });
 
+  it("\"N need you\" lists every counted item by kind and opens where each is answered", async () => {
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
+    fireEvent.click(await screen.findByRole("button", { name: "2 need you" }));
+    const list = screen.getByRole("list", { name: "Waiting for you" });
+    const items = within(list).getAllByRole("button");
+    expect(items.map((item) => item.textContent)).toEqual(["Decision Room switch tweak", "Question Keep the 3 minute bound?"]);
+    fireEvent.click(items[0]!);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-project-id")).toBe("engproj:held0001"));
+    expect(screen.queryByRole("list", { name: "Waiting for you" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Waiting for you" })).getAllByRole("button")[1]!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Your answer" })));
+  });
+
   it("answers only an open worker question and saves a parallel limit above 10", async () => {
     render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
     expect(await screen.findAllByText("Keep the 3 minute bound?")).toHaveLength(2);
@@ -91,5 +106,17 @@ describe("EngineerCopilotPane", () => {
     fireEvent.change(await screen.findByLabelText(/^Parallel projects/), { target: { value: "40" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenCalledWith(pane.id, { paused: false, parallelLimit: 40, autoTriageSmall: true }));
+  });
+
+  it("Stop and Start flip Paused, the need-you list's question opens Activity, and a question names its project", async () => {
+    render(<EngineerCopilotPane pane={pane} isVisible terminal={<div />} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Setup/ }));
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Waiting for you" })).getByRole("button", { name: /^Question/ }));
+    expect(await screen.findByText("A worker asks, for Queue verify bound")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenLastCalledWith(pane.id, expect.objectContaining({ paused: true })));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await waitFor(() => expect(apiMock.updateEngineerCopilotSettings).toHaveBeenLastCalledWith(pane.id, expect.objectContaining({ paused: false })));
   });
 });

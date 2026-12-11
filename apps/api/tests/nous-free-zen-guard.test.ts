@@ -57,7 +57,10 @@ describe("free Zen models (never big-pickle)", () => {
     expect(await f.tools.execute("space_execute", { room: "Bruno", actions: [{ kind: "resource", operation: "panes.open", input: { counts: { opencode: 1 } } }] }, ctx))
       .toMatchObject({ refused: true, result: expect.stringContaining("A new OpenCode pane starts") });
     expect(f.roomTool).not.toHaveBeenCalled();
-    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "claude", count: 1 }, { type: "gemini", count: 1 }] }, ctx)).toMatchObject({ ok: true });
+    // Operator 11/12 (reasoning on Auto): a Claude Code pane opened carries the note to choose its model and effort; a Gemini-only open does not.
+    expect(await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "claude", count: 1 }, { type: "gemini", count: 1 }] }, ctx))
+      .toMatchObject({ ok: true, result: expect.stringContaining("you choose it): a new Claude Code pane starts on Opus at high effort") });
+    expect((await f.tools.execute("space_open_panes", { room: "Bruno", panes: [{ type: "gemini", count: 1 }] }, ctx)).result).not.toContain("space_set_pane_model {modelId, reasoningEffort}");
   });
 
   it("hands no work to an OpenCode pane on a free Zen model; the rest of the send goes, and its save request still goes", async () => {

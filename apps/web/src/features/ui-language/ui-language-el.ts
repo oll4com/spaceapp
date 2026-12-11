@@ -5427,4 +5427,8 @@ export const EL: Record<string, string> = {
   "The log keeps 30 days and the History period may hide older steps.": "Το log κρατά 30 μέρες και η περίοδος Ιστορικού μπορεί να κρύβει παλαιότερα βήματα.",
   "Timeline of {count} steps over {span}": "Χρονολόγιο {count} βημάτων σε {span}", "failed or refused": "απέτυχε ή απορρίφθηκε",
   "LLM calls": "Κλήσεις LLM", "No per-call gateway rows for this turn": "Κανένα αρχείο κλήσης gateway για αυτόν τον γύρο",
+  "Show the questions and decisions waiting for you": "Δείξε τις ερωτήσεις και τις αποφάσεις που σε περιμένουν",
+  "Start: workers open for ready projects again within a minute": "Έναρξη: οι workers ανοίγουν ξανά για τα έτοιμα projects μέσα σε ένα λεπτό",
+  "A worker asks, for {project}": "Ένας worker ρωτά, για το {project}",
+  "Stop: no new worker opens and the lead is not asked to triage; running projects and their tickets go on": "Διακοπή: δεν ανοίγει νέος worker και ο lead δεν καλείται για διαλογή· τα projects που τρέχουν και τα tickets τους συνεχίζουν",
 };

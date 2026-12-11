@@ -14,3 +14,13 @@
 .ec-feed-item { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid var(--jc-border); }
 .ec-question { border-color: color-mix(in srgb, var(--jc-accent) 45%, var(--jc-border)); }
 .ec-question p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ec-pane button.jc-run-needs { border: 0; font: inherit; cursor: pointer; }
+.ec-pane button.jc-run-needs:hover, .ec-pane button.jc-run-needs:focus-visible { background: color-mix(in srgb, var(--jc-warn) 36%, transparent); }
+/* "N need you" opens this list under the bar; each item goes to where it is answered. */
+.ec-pane .jc-bar { position: relative; }
+.ec-needs-list { position: absolute; top: 100%; left: 10px; z-index: 5; display: grid; gap: 2px; width: min(420px, calc(100% - 20px)); max-height: 60vh; overflow: auto;
+  margin: 0; padding: 6px; list-style: none; border: 1px solid var(--jc-border); border-radius: 8px; background: var(--jc-raised); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.ec-needs-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ec-needs-item:hover, .ec-needs-item:focus-visible { background: color-mix(in srgb, var(--jc-accent) 14%, transparent); }
+.ec-needs-item .jc-pill { flex: 0 0 auto; }
+.ec-project:focus { outline: 2px solid var(--jc-accent); outline-offset: 1px; }

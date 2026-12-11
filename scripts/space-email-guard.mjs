@@ -51,6 +51,16 @@ export function scan(root, files, allowed = readAllowlist()) {
   return findings;
 }
 
+// Public CI's quality job runs in a re-export without .git: its manifest lists the files. Neither: it throws (fail closed).
+export function trackedFiles(root) {
+  try {
+    return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })
+      .split("\0").filter(Boolean);
+  } catch {
+    return JSON.parse(readFileSync(join(root, "PUBLIC_EXPORT_MANIFEST.json"), "utf8")).files.map((file) => file.path);
+  }
+}
+
 const PUBLIC_ALLOWLIST = "config/security/email-allowlist.txt";
 
 // The public repo's allow-list: only reviewed entries its tree really carries, never our own mailboxes or private-only contacts.
@@ -67,8 +77,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "-
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const folder = process.argv[2];
   const root = folder ?? process.cwd();
-  const files = folder ? walk(folder).map((path) => relative(folder, path))
-    : execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
+  const files = folder ? walk(folder).map((path) => relative(folder, path)) : trackedFiles(root);
   const findings = scan(root, files);
   for (const { file, line, address } of findings) console.error(`${file}:${line} ${masked(address)}`);
   if (findings.length) {

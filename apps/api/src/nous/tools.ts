@@ -63,7 +63,7 @@ import { roomComposerEmpty, roomComposerHolds } from "../room-terminal-screen.js
 import { spaceTypedTexts } from "../cli-prompt-submit.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "./guardrails.js";
 import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
-import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
+import { busyHandOff, busyPaneGuard, CLAUDE_PANE_EFFORT_NOTE, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
 import { answerWithoutCliHold, approvalAnsweredSince, noAiCliPane } from "./approved-pane-delivery.js";
@@ -711,7 +711,7 @@ export function createNousTools(deps: NousToolDeps) {
       const glm = await glmOpening(args.panes.map((entry) => entry.type), () => deps.providerRooms?.(ctx.owner)), noRoom = freeZenOpenRefusal(args.panes.map((entry) => entry.type), glm) ?? await noRoomGuard(ctx.owner, args.panes.map((entry) => quotaPool(runtimeOfType(entry.type))), "No pane was opened.");
       if (noRoom) return noRoom;
       const open = async () => withGlmModel(glm, fromRoom(await deps.roomTool("open_panes", { panes: args.panes }, roomCtx(ctx, room.id))), (pane) => execute("space_set_pane_model", { room: room.id, pane, modelId: GLM_HELPER_MODEL }, ctx));
-      const raw = await open();
+      const raw = await open(); if (raw.ok && args.panes.some((entry) => runtimeOfType(entry.type) === "cli:claude")) memoryNote(ctx, CLAUDE_PANE_EFFORT_NOTE);
       const first = raw.ok ? raw : geminiQuotaHold(raw, await deps.providerRooms?.(ctx.owner).catch(() => []) ?? []);
       const cap = first.ok ? null : Number(/is capped at (\d+) active panes/.exec(first.result)?.[1] ?? NaN);
       const asking = args.panes.reduce((sum, entry) => sum + entry.count, 0);

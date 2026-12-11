@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryMonitoringCopilotRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, type NotificationRaiseInput } from "@space/contracts";
+import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, notificationRaiseInputSchema, type NotificationRaiseInput } from "@space/contracts";
 import { createMonitoringCollector, seriesOf, type GuardianLine, type MonitoringCollector } from "../src/monitoring-copilot/collector.js";
 import { MONITORING_CHARTS, MONITORING_REFIRE_MS, MONITORING_QUERIES_PER_HOUR, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
 import type { CopilotReopenDeps } from "../src/copilot-pane-reopen.js";
@@ -179,6 +179,23 @@ describe("Monitoring Copilot watch", () => {
     for (const alerts of [[disk(1)], [], [disk(1)]]) { state.alerts = alerts; tick(60_000); await service.watch(); }
     expect(await open()).toEqual([]);
     expect(raised).toHaveLength(before);
+  });
+
+  it("keeps two disks without a device label apart: the second one firing gets its own event and playbook brief; a card on a gone key closes (11/12, vm_lab_j)", async () => {
+    const { service, owner, pane, cards, state, tick } = serviceFixture();
+    await service.remember(owner, { kind: "PLAYBOOK", key: "DiskSpaceHigh", text: "check df first", tags: [], pinned: false }, "AGENT");
+    const disk = (id: string, mountpoint: string) => alert(id, "DiskSpaceHigh", "critical", { instance: "vm_lab_j", mountpoint });
+    const open = async () => (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.status === "OPEN");
+    // A combined card from before the mountpoint key closes on the next pass.
+    await cards.raise(notificationRaiseInputSchema.parse({ ownerUserId: owner, source: "MONITORING_COPILOT", kind: "MONITORING_ALERT", severity: "ATTENTION", title: "DiskSpaceHigh on vm_lab_j", body: "old", dedupeKey: "monitoring:alert:DiskSpaceHigh:vm_lab_j" }));
+    state.alerts = [disk("7777777777777777", "/")];
+    await service.watch();
+    state.alerts.push(disk("8888888888888888", "/srv/disk2"));
+    tick(60_000);
+    await service.watch();
+    const events = await service.events(owner, pane);
+    expect(events.filter((event) => event.type === "BRIEF")).toHaveLength(2);
+    expect((await open()).map((card) => card.dedupeKey).sort()).toEqual(["monitoring:alert:DiskSpaceHigh:vm_lab_j:/", "monitoring:alert:DiskSpaceHigh:vm_lab_j:/srv/disk2"]);
   });
 
   it("counts a re-fire on the acked card instead of raising another: alerts with their Warning twin, guardian, healed (operator 4/12)", async () => {

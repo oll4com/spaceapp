@@ -88,13 +88,14 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
       }
     }
 
+    const settings = service.metadata(lead).settings;
     const queued = [...projects.values()].filter((project) => project.status === "QUEUED").map((project) => project.id).sort();
     if (!queued.length) nudged.delete(lead.id);
-    else if (nudged.get(lead.id) !== queued.join() && await deps.kickoff.ready(lead).catch(() => false)) {
+    // Stopped (paused): the lead is not asked to triage either; the first tick after Start nudges it.
+    else if (!settings.paused && nudged.get(lead.id) !== queued.join() && await deps.kickoff.ready(lead).catch(() => false)) {
       await deps.kickoff.send(lead, engineerLeadNudge(queued)).then(() => nudged.set(lead.id, queued.join()), (error: unknown) => deps.log.warn({ err: error, paneId: lead.id }, "Engineer lead nudge failed"));
     }
 
-    const settings = service.metadata(lead).settings;
     // shortcut: the queue is the instance's one SpaceApp repo, so every owner with a lead gets its tickets; route by the submitter pane's owner if a second owner runs a lead.
     if (deps.queue) for (const input of queueIntake(await deps.queue().catch(() => ({ active: [], recent: [] })), [...projects.values()], Date.now())) {
       await service.submit(owner, input, settings).catch((error: unknown) => deps.log.warn({ err: error, ticket: input.sourceRef }, "Engineer queue intake failed"));

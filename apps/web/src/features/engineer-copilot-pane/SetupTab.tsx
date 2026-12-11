@@ -38,7 +38,7 @@ export function SetupTab({ paneId, metadata, onChange }: { paneId: string; metad
           <small className="jc-muted">{t("How many worker panes run projects at once. Each Engineer room holds 15 workers; more open in the next Engineer room.")}</small>
         </label>
         <button type="submit" className="jc-button primary" disabled={busy || !limitOk || parsed === settings.parallelLimit}>{t("Save")}</button>
-        <SpaceToggle label={t("Paused")} detail={t("No new worker opens while paused; running projects go on.")} checked={settings.paused} disabled={busy} onChange={(checked) => void save(t("Paused"), { paused: checked })} />
+        <SpaceToggle label={t("Paused")} detail={t("No new worker opens and the lead is not asked to triage while paused; running projects go on.")} checked={settings.paused} disabled={busy} onChange={(checked) => void save(t("Paused"), { paused: checked })} />
         <SpaceToggle label={t("Small items skip triage")} detail={t("A small item whose source already names its file areas goes straight to a worker.")} checked={settings.autoTriageSmall} disabled={busy}
           onChange={(checked) => void save(t("Triage"), { autoTriageSmall: checked })} />
       </form>

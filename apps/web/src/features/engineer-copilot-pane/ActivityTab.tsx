@@ -1,17 +1,17 @@
 import { useState } from "react";
-import type { EngineerEvent } from "@space/contracts";
+import type { EngineerEvent, EngineerProject } from "@space/contracts";
 import { api } from "../../api.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { openQuestions } from "./types.js";
 
 /** Activity: workers' open questions to answer, then every project event, newest first. */
-export function ActivityTab({ paneId, events, onChanged }: { paneId: string; events: readonly EngineerEvent[]; onChanged(): void }) {
+export function ActivityTab({ paneId, events, projects, onChanged }: { paneId: string; events: readonly EngineerEvent[]; projects: readonly EngineerProject[]; onChanged(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const questions = openQuestions(events);
+  const questions = openQuestions(events, projects);
 
   async function answer(question: EngineerEvent) {
     const text = answers[question.id]?.trim();
@@ -32,9 +32,9 @@ export function ActivityTab({ paneId, events, onChanged }: { paneId: string; eve
   return (
     <div className="ec-activity" role="tabpanel" id="jc-panel-activity" aria-labelledby="jc-tab-activity">
       {questions.map((question) => (
-        <form key={question.id} className="jc-card ec-question" onSubmit={(event) => { event.preventDefault(); void answer(question); }}>
+        <form key={question.id} className="jc-card ec-question" data-question-id={question.id} onSubmit={(event) => { event.preventDefault(); void answer(question); }}>
+          <p className="jc-muted">{t("A worker asks, for {project}", { project: projects.find((project) => project.id === question.projectId)?.title ?? question.projectId ?? "" })}</p>
           <p>{question.message}</p>
-          <p className="jc-muted">{question.projectId}</p>
           <label className="jc-field"><span>{t("Your answer")}</span>
             <textarea rows={2} maxLength={2000} value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} /></label>
           <button type="submit" className="jc-button" disabled={busy === question.id || !answers[question.id]?.trim()}>{t("Answer")}</button>
