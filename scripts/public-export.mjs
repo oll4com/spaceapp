@@ -98,6 +98,9 @@ const publicScripts = new Set([
   // Maintained here; listed so the CI re-export of this repository keeps them.
   "scripts/public-test-exclusions.json",
   "scripts/verify-export-provenance.mjs",
+  // The mail guard fails CI on a real address; the private sync writes its allow-list (config/security/email-allowlist.txt).
+  "scripts/space-email-guard.mjs",
+  "scripts/tests/space-email-guard.test.mjs",
   "scripts/tests/verify-export-provenance.test.mjs",
   "scripts/publish-npm-candidate.mjs",
   "scripts/tests/publish-npm-candidate.test.mjs",
