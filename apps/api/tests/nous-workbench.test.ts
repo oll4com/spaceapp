@@ -713,6 +713,22 @@ describe("Nous clears its own stuck draft (space_clear_pane_draft)", () => {
     for (const fixture of [own, running, empty]) expect(fixture.pressKeys).not.toHaveBeenCalled();
   });
 
+  it("reads an OpenCode pane's screen, not its transcript (10/12 Bruno/Kate: every clear refused as the operator's draft)", async () => {
+    const screen = (row: string) => `┃\n┃  ${row}\n┃\n┃  Build · GLM-5.4 Space Gateway\n╹▀▀▀▀▀▀▀▀\n /opt/spaceapp   15.6K (1%)  ctrl+p commands`;
+    const transcript = "[Assistant]\nThe evening mail round ran as a scan only.";
+    const fixture = (row: string) => {
+      const pressKeys = vi.fn(async () => undefined);
+      const inspectPane = vi.fn(async () => ({ sessionId: "cli:s1", runtimeId: "cli:opencode", state: "IDLE", text: transcript, screenText: screen(row) }));
+      return { pressKeys, nous: tools({ listPanes: async () => [bob] as never, inspectPane: inspectPane as never, roomTool: vi.fn() as never, pressKeys,
+        allowances: async () => ({ promote: false, warm: false }) }) };
+    };
+    const empty = fixture("");
+    expect((await empty.nous.execute("space_clear_pane_draft", { room: "Alpha", pane: "Bob" }, ctx)).result).toContain("nothing to clear");
+    const own = fixture("my own words for later");
+    expect(await own.nous.execute("space_clear_pane_draft", { room: "Alpha", pane: "Bob" }, ctx)).toMatchObject({ ok: false, refused: true });
+    for (const { pressKeys } of [empty, own]) expect(pressKeys).not.toHaveBeenCalled();
+  });
+
   it("R43-2: clears OpenCode with one Ctrl+C and Antigravity with Ctrl+U and Backspace per line; a CLI with no safe clear is told so", async () => {
     const text = "Run plan step 3\nand report with space-progress";
     const send = async (fixture: ReturnType<typeof setup>) => expect((await fixture.nous.execute("space_send_to_pane", { room: "Alpha", panes: ["Bob"], text }, ctx)).ok).toBe(true);

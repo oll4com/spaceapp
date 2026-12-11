@@ -25,5 +25,5 @@ export async function typeCodeNow(deps: CodeTyper, pane: Pane, text: string, tra
   await deps.pressKeys(seen.sessionId, send, traceId);
   await wait(1500);
   const after = await deps.inspect(pane).catch(() => null);
-  return after?.text && roomComposerHolds(after.text, text) ? "it stayed in the pane's composer" : null;
+  return after && roomComposerHolds(after.screenText ?? after.text ?? "", text) ? "it stayed in the pane's composer" : null;
 }

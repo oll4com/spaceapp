@@ -146,7 +146,7 @@ export function createCopilotRunKick<R extends { id: string; status: string }>(d
             if (await deps.holds?.(room.ownerUserId, pane)) { await wait(room.ownerUserId, pane, "WAITS_ON_OPERATOR"); continue; }
             const observed = await deps.inspect(pane);
             // R11-5: an unavailable model holds the kick, and Nous hears it once per outage.
-            const unavailable = noteModelState(room.ownerUserId, pane, observed.text) || observed.usageLimited;
+            const unavailable = noteModelState(room.ownerUserId, pane, observed.screenText ?? observed.text) || observed.usageLimited;
             if (unavailable || !atEmptyPrompt(observed)) {
               await wait(room.ownerUserId, pane, unavailable ? "MODEL_UNAVAILABLE" : !observed.sessionId || observed.state === "EXITED" || observed.state === "ERROR" ? "NO_CLI" : "CLI_BUSY");
               continue;

@@ -346,9 +346,9 @@ describe("inbox service", () => {
 
 describe("inboxPlainLine (operator 16/11 12:05, plan clipboard:LkwKdOOh2mXK step 1)", () => {
   it("keeps one line without internal ids or the brackets holding them, cut at a word; links and plain brackets stay", () => {
-    const review = "Review: Cold outreach LinkedIn από /in/space_owner (εντολή nous_msg:c248534ab92e4880953bd998, brief mktevt:zdgs3tRGWzCE/wHQWVUc-nWPe). Σημείωση σύνδεσης: Julien Danjou, Co-founder & CEO (technical) @ Mergify (6-11). Γιατί: «I have seven Claude Code terminals open right now». Σήμα: https://julien.danjou.info/blog/the-flow-is-gone/. 11 CLIs (FACT h5jQjgM4LAhz), DM με την κάρτα artifact:1or7Add0cb4O.\nSecond line";
+    const review = "Review: Cold outreach LinkedIn από /in/owner (εντολή nous_msg:c248534ab92e4880953bd998, brief mktevt:zdgs3tRGWzCE/wHQWVUc-nWPe). Σημείωση σύνδεσης: Julien Danjou, Co-founder & CEO (technical) @ Mergify (6-11). Γιατί: «I have seven Claude Code terminals open right now». Σήμα: https://julien.danjou.info/blog/the-flow-is-gone/. 11 CLIs (FACT h5jQjgM4LAhz), DM με την κάρτα artifact:1or7Add0cb4O.\nSecond line";
     const line = inboxPlainLine(review);
-    expect(line.startsWith("Review: Cold outreach LinkedIn από /in/space_owner. Σημείωση σύνδεσης: Julien Danjou, Co-founder & CEO (technical) @ Mergify (6-11).")).toBe(true);
+    expect(line.startsWith("Review: Cold outreach LinkedIn από /in/owner. Σημείωση σύνδεσης: Julien Danjou, Co-founder & CEO (technical) @ Mergify (6-11).")).toBe(true);
     expect(line).not.toMatch(/nous_msg|mktevt|FACT|artifact|Second line/);
     expect(line.length).toBeLessThanOrEqual(161);
     expect(line.endsWith("…")).toBe(true);
