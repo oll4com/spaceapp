@@ -118,14 +118,20 @@ describe("Codex proxy", () => {
     await server.app.close();
   });
 
-  it("never holds background work past today's share of the week: no pace cap (operator 7/11 19:22 BKK, nous_msg:3d047588)", async () => {
+  it("holds new background work at the pace cap (operator 11/12, nous_msg:1dea3f4f), never Nous's runs or a pane on an open operator request", async () => {
     const harness = await setup(() => streamResponse(completed("resp_pace")));
     const day = 86_400, now = nowMs / 1000;
     const original = harness.pool.toBalancerState.bind(harness.pool);
     vi.spyOn(harness.pool, "toBalancerState").mockImplementation((account) => ({ ...original(account), secondaryUsedPercent: account.id === accountA ? 71 : 75,
       secondaryResetAt: now + 3.5 * day, weekDayStart: { at: (now - day / 2) * 1000, usedPercent: 60 } }));
     const ask = (project: string) => harness.post({ model: "gpt-5.6-sol", stream: true, input: "hi" }, { "x-space-project": project });
-    for (const project of ["pane:finn0001", "pane:bruno0001", "nous", "nous-operator"]) expect((await ask(project)).statusCode, project).toBe(200);
+    const held = await ask("pane:finn0001");
+    expect(held.statusCode).toBe(429);
+    expect(held.body).toMatch(/background work resumes at \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+    for (const project of ["nous", "nous-helper", "nous-operator"]) expect((await ask(project)).statusCode, project).toBe(200);
+    harness.priorityPanes.set(["pane:bruno0001"]);
+    expect((await ask("pane:bruno0001")).statusCode).toBe(200);
+    expect((await ask("pane:finn0001")).statusCode).toBe(429);
   });
 
   it("streams a reply from the least-used account and logs usage", async () => {

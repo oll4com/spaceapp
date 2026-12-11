@@ -654,7 +654,7 @@ export const CLI_MOCK_DEFINITIONS: Record<string, CliMockDefinition> = {
     version: "v6.8.12",
     transcript:
       `\x1b[1m# Root Maintenance Shell\x1b[0m \x1b[2m(Simulated public-host environment)\x1b[0m\r\n` +
-      `\x1b[2mLinux space-vm207 6.8.12-1-pve #1 SMP PREEMPT_DYNAMIC\x1b[0m\r\n\r\n` +
+      `\x1b[2mLinux space-vm_lab_i 6.8.12-1-pve #1 SMP PREEMPT_DYNAMIC\x1b[0m\r\n\r\n` +
       `\x1b[1m# systemctl status space-backend --no-pager\x1b[0m\r\n\r\n` +
       `\x1b[32m●\x1b[0m space-backend.service - Space Platform Agent Backend\r\n` +
       `   \x1b[2mLoaded: loaded (/etc/systemd/system/space-backend.service; enabled)\x1b[0m\r\n` +

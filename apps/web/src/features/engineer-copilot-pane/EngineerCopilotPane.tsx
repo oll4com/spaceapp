@@ -10,14 +10,13 @@ import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
 import { onPaneTarget } from "../notifications/pane-target.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-import { Activity, Brain, PanelRight, Settings, Terminal, Wrench } from "../ui-theme/app-icons.js";
+import { Activity, Brain, PanelRight, Play, Settings, Square, Terminal, Wrench } from "../ui-theme/app-icons.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { MemoryTab } from "./MemoryTab.js";
 import { ProjectsView } from "./ProjectsView.js";
 import { SetupTab } from "./SetupTab.js";
-import { engineerCounts, openQuestions } from "./types.js";
+import { engineerCounts, engineerNeedsYou, type EngineerNeedsYouItem } from "./types.js";
 import { useEngineerCopilotData } from "./useEngineerCopilot.js";
 import "../copilot-kit/copilot-pane.css";
 import "./engineer-copilot-pane.css";
@@ -32,6 +31,7 @@ export interface EngineerCopilotPaneProps {
 export type EngineerRailTab = "projects" | "activity" | "memory" | "setup" | "terminal";
 const RAIL_TABS: readonly EngineerRailTab[] = ["activity", "memory", "setup", "terminal"];
 const TAB_LABELS: Record<EngineerRailTab, string> = { projects: "Projects", activity: "Activity", memory: "Memory", setup: "Setup", terminal: "Terminal" };
+const NEEDS_KIND_LABEL: Record<EngineerNeedsYouItem["kind"], string> = { DECISION: "Decision", BLOCKED: "Blocked", QUESTION: "Question" };
 const TAB_ICONS = { projects: Wrench, activity: Activity, memory: Brain, setup: Settings, terminal: Terminal } as const;
 
 /** The tabs a layout offers: the projects board is a tab of its own only when stacked. */
@@ -40,7 +40,7 @@ export function tabsForLayout(layout: "split" | "stacked"): EngineerRailTab[] {
 }
 
 /**
- * The Engineer Copilot lead pane: the projects board (needs you, running, backlog, finished), a command bar (agent, counts, Paused)
+ * The Engineer Copilot lead pane: the projects board (needs you, running, backlog, finished), a command bar (agent, counts, Start/Stop, the needs-you list)
  * and the copilot kit's rail with Activity (workers' questions, events), Memory, Setup and the lead's terminal, which stays mounted.
  */
 export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopilotPaneProps) {
@@ -70,6 +70,19 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
     try { data.setMetadata((await api.updateEngineerCopilotSettings(pane.id, { ...state.metadata.settings, paused })).metadata); } catch { void data.refresh(); }
   }, [data, pane.id, state]);
 
+  const [needsOpen, setNeedsOpen] = useState(false);
+  // A needs-you item opens where it is answered: a held project's card on the board, a worker's question in Activity.
+  const goTo = useCallback((item: EngineerNeedsYouItem) => {
+    setNeedsOpen(false);
+    const question = item.kind === "QUESTION";
+    setRail((current) => question ? { ...current, collapsed: false, tab: "activity" } : layout === "stacked" ? { ...current, tab: "projects" } : current);
+    requestAnimationFrame(() => {
+      const target = paneRef.current?.querySelector<HTMLElement>(question ? `[data-question-id="${item.id}"] textarea` : `[data-project-id="${item.id}"]`);
+      target?.scrollIntoView?.({ block: "nearest" });
+      target?.focus();
+    });
+  }, [layout]);
+
   const selectTab = useCallback((tab: EngineerRailTab) => setRail((current) => ({ ...current, tab, collapsed: false })), []);
   const toggleRail = useCallback(() => setRail((current) => ({ ...current, collapsed: !current.collapsed })), []);
   const onResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -86,8 +99,9 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
   const onResizeEnd = useCallback(() => { resizeRef.current = null; }, []);
 
   const projects = state?.projects ?? [];
-  const { running, waiting, held } = engineerCounts(projects);
-  const needsYou = held + openQuestions(state?.events ?? []).length;
+  const { running, waiting } = engineerCounts(projects);
+  const needsItems = engineerNeedsYou(projects, state?.events ?? []);
+  const needsYou = needsItems.length;
   const paused = state?.metadata.settings.paused ?? false;
   const tabs: CopilotRailTabDefinition<EngineerRailTab>[] = tabsForLayout(layout).map((id) => ({ id, label: TAB_LABELS[id], icon: TAB_ICONS[id],
     badge: id === "activity" ? needsYou || null : id === "projects" ? running || null : null, available: true }));
@@ -104,12 +118,29 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
           <AgentChip kind={ENGINEER_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
           <div className={`jc-run-pill state-${paused ? "paused" : running ? "running" : "idle"}`} role="status" aria-live="polite">
             <span className="jc-run-label">{!state ? t("Loading") : paused ? t("Paused") : t("{running} running · {waiting} waiting", { running, waiting })}</span>
-            {needsYou ? <span className="jc-run-needs" title={t("Questions and decisions waiting for you")}>{needsYou === 1 ? t("{count} needs you", { count: needsYou }) : t("{count} need you", { count: needsYou })}</span> : null}
+            {needsYou ? <button type="button" className="jc-run-needs" aria-expanded={needsOpen} aria-controls={`ec-needs-${pane.id}`} title={t("Show the questions and decisions waiting for you")}
+              onClick={() => setNeedsOpen((open) => !open)}>{needsYou === 1 ? t("{count} needs you", { count: needsYou }) : t("{count} need you", { count: needsYou })}</button> : null}
           </div>
+          {needsOpen && needsYou ? (
+            <ul id={`ec-needs-${pane.id}`} className="jc-list ec-needs-list" aria-label={t("Waiting for you")} onKeyDown={(event) => { if (event.key === "Escape") setNeedsOpen(false); }}>
+              {needsItems.map((item) => (
+                <li key={item.id}><button type="button" className="ec-needs-item" onClick={() => goTo(item)}>
+                  <span className="jc-pill" data-kind={item.kind.toLowerCase()}>{t(NEEDS_KIND_LABEL[item.kind])}</span> <span className="ec-title">{item.title}</span>
+                </button></li>
+              ))}
+            </ul>
+          ) : null}
         </div>
         <div className="jc-bar-row secondary">
+          {/* Start/Stop flip Paused: the pool opens no new worker while stopped; running projects go on. */}
+          <div className="jc-run-controls" role="group" aria-label={t("Run controls")}>
+            {paused ? (
+              <button type="button" className="jc-button primary" disabled={!state} onClick={() => void togglePaused(false)} title={t("Start: workers open for ready projects again within a minute")}><Play aria-hidden="true" /> {t("Start")}</button>
+            ) : (
+              <button type="button" className="jc-button ghost danger" disabled={!state} onClick={() => void togglePaused(true)} title={t("Stop: no new worker opens and the lead is not asked to triage; running projects and their tickets go on")}><Square aria-hidden="true" /> {t("Stop")}</button>
+            )}
+          </div>
           <div className="jc-bar-toggles">
-            <SpaceToggle compact className="jc-toggle" label={t("Paused")} checked={paused} disabled={!state} onChange={(checked) => void togglePaused(checked)} />
             {layout === "split" ? (
               <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the Engineer Copilot rail") : t("Expand the Engineer Copilot rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
                 <PanelRight aria-hidden="true" />
@@ -126,7 +157,7 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
         <div className="jc-rail-handle" role="separator" aria-orientation="vertical" aria-label={t("Resize the Engineer Copilot rail")} aria-hidden={rail.collapsed ? "true" : undefined}
           onPointerDown={onResizeStart} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} onPointerCancel={onResizeEnd} onDoubleClick={() => setRail((current) => ({ ...current, width: RAIL_DEFAULT_WIDTH }))} />
         <CopilotRail firstRead={{ text: notice || data.error, loaded: Boolean(state) }} tabs={tabs} active={activeTab} collapsed={rail.collapsed} layout={layout} onSelect={selectTab}>
-          {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} onChanged={() => void data.refresh()} /> : null}
+          {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} projects={projects} onChanged={() => void data.refresh()} /> : null}
           {railOpen && activeTab === "memory" ? <MemoryTab paneId={pane.id} /> : null}
           {railOpen && activeTab === "setup" && state ? <SetupTab paneId={pane.id} metadata={state.metadata} onChange={data.setMetadata} /> : null}
           <div key={agent.terminalKey} className="jc-panel-terminal" role="tabpanel" id="jc-panel-terminal" aria-labelledby="jc-tab-terminal" data-active={railOpen && activeTab === "terminal" ? "true" : "false"}>

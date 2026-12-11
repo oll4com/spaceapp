@@ -17411,7 +17411,7 @@ export class PostgresSpaceStore implements SpaceStore {
       providerSettings = await this.getProviderSettings();
     } catch { /* keep the defaults */ }
 
-    const instance = process.env.SPACE_INSTANCE_NAME || "vm207";
+    const instance = process.env.SPACE_INSTANCE_NAME || "vm_lab_i";
     const data = sanitizeConfigBundleData({
       userSettings,
       rooms: configRooms,

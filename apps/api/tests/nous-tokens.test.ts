@@ -160,7 +160,7 @@ describe("Nous automatic low-spend policy", () => {
     const state = compute([account("space_owner", 10, week(54)), prolite, plus, paused]);
     const text = renderNousTokens(state, "Asia/Bangkok", now);
     expect(text).toContain("Codex 5-hour space_mailbox_6 none, space_mailbox_1 49%;");
-    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude space_owner 54%/71% -17 UNDER 26 Oct, 16:00; Codex space_mailbox_6 8%/71% -63 UNDER 26 Oct, 16:00, space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00;");
+    expect(text).toContain("weekly pace (7-day used/week passed, points, reset in Asia/Bangkok; today used/allowance; pace cap on: an account over today's allowance takes no new background work, Nous's runs and panes on open operator requests always pass): Claude space_owner 54%/71% -17 UNDER 26 Oct, 16:00; Codex space_mailbox_6 8%/71% -63 UNDER 26 Oct, 16:00, space_mailbox_1 80%/71% +9 AHEAD 26 Oct, 16:00;");
     expect(text).toContain("- CODEX space_mailbox_6 · ACTIVE: 7-day: 8% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -63 UNDER");
     expect(text).not.toContain("space_mailbox_6 · ACTIVE: 5-hour");
     expect(text).toContain("- CLAUDE space_owner · ACTIVE: 5-hour: 10% used; reset 24 Oct 2026, 17:00 Asia/Bangkok; 7-day: 54% used; reset 26 Oct 2026, 16:00 Asia/Bangkok; week passed 71%, pace -17 UNDER");
@@ -173,7 +173,7 @@ describe("Nous automatic low-spend policy", () => {
   });
 
   // Plan clipboard:DotwYXVD2N3n: today's allowance = (100 - used % when the day began) / days left; 2 days left, so the day began now.
-  it("shows each account's use today against today's allowance, \"over\" once it is used, never HELD (the pace cap is off)", () => {
+  it("shows each account's use today against today's allowance, \"over\" once it is used, never HELD (Nous and operator-request panes still pass)", () => {
     const inTwoDays = new Date(now + 2 * 86_400_000).toISOString();
     const week = (usedPercent: number, startedAt: number) => ({ secondaryWindow: { usedPercent, resetAt: inTwoDays, windowMinutes: 10080 }, paceDayStart: { at: now, usedPercent: startedAt } });
     const text = renderNousTokens(compute([account("space_owner", 10, week(54, 50)), account("space_mailbox_1", 49, { provider: "CODEX", planType: "plus", ...week(80, 40) })]), "Asia/Bangkok", now);

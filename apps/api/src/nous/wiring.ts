@@ -1121,7 +1121,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   // R10-17: the recipients' domains' mail of 14 days on EXTERNAL cards (read only, cached 2 minutes).
   /** R13-13: the account profile of a pane's live Claude session ("main" when it names none), or null without one. */
   async function claudeAccount(paneId: string): Promise<string | null> {
-    // R13-13 asks Nous to move a direct pane to space-gateway, a profile a self-hosted install has not (1.2.0 lab vm218 2/11: a goal waited on it).
+    // R13-13 asks Nous to move a direct pane to space-gateway, a profile a self-hosted install has not (1.2.0 lab vm_lab_m 2/11: a goal waited on it).
     if (options.config.publicDistribution) return null;
     const session = await Promise.resolve(store.getActivePaneCliSession(paneId)).catch(() => null);
     return session && session.runtimeId === "cli:claude" && session.isActive ? session.accountProfileId ?? "main" : null;

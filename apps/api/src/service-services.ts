@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile);
 export const SPACE_SERVICE_UNIT_PREFIXES = [
   "space-",
   "codex-",
-  "vm207-",
+  "vm_lab_i-",
   "mc-browser-proxy",
   "promtail",
   "pulseaudio"

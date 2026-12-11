@@ -73,7 +73,7 @@ function pane(overrides: Partial<Pane> = {}): Pane {
 
 function preset(input: Partial<VncPreset> = {}): VncPreset {
   return {
-    id: "vm207-desktop",
+    id: "vm_lab_i-desktop",
     name: "public-host Desktop",
     host: "127.0.0.1",
     port: 5900,
@@ -109,7 +109,7 @@ describe("VncPane", () => {
   it("applies a preset to host and port fields", async () => {
     render(<VncPane pane={pane()} />);
     await waitFor(() => expect(screen.getByRole("option", { name: "public-host Desktop" })).toBeTruthy());
-    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "vm207-desktop" } });
+    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "vm_lab_i-desktop" } });
     expect((screen.getByLabelText("Host") as HTMLInputElement).value).toBe("127.0.0.1");
     expect((screen.getByLabelText("Port") as HTMLInputElement).value).toBe("5900");
   });
@@ -132,7 +132,7 @@ describe("VncPane", () => {
   });
 
   it("auto-connects when the pane carries a stored target", async () => {
-    render(<VncPane pane={pane({ vncTarget: { presetId: "vm207-desktop", host: "127.0.0.1", port: 5900, password: null } })} />);
+    render(<VncPane pane={pane({ vncTarget: { presetId: "vm_lab_i-desktop", host: "127.0.0.1", port: 5900, password: null } })} />);
     await waitFor(() => expect(apiMock.vncStreamWebSocketUrl).toHaveBeenCalledWith("pane:vnc-proof", "127.0.0.1", 5900));
     expect(rfbMock.instances).toHaveLength(1);
     expect(screen.queryByText("VNC connection")).toBeNull();

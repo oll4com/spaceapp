@@ -58,12 +58,16 @@ describe("3 December review: same-task continuation", () => {
     `Continue your existing task ${nativeKey}-other. Read the review evidence and fix the reproducible causes.`,
     `New task for ${goal}: build an unrelated marketing dashboard.`,
     "Continue with a new task: research the Q4 marketing budget.",
-  ])("still holds unrelated or unverifiable assignments: %s", async (text) => {
-    expect(await paneFixture().check(text)).toMatchObject({ held: [pane] });
+  ])("still holds unrelated or unverifiable assignments to a running pane: %s", async (text) => {
+    // 11/12 Emma: an idle pane takes a text addressed to its own task (busy-pane-guard.ts), so identities are checked while it runs.
+    const f = paneFixture();
+    f.deps.inspectPane.mockResolvedValue({ state: "RUNNING" });
+    expect(await f.check(text)).toMatchObject({ held: [pane] });
   });
 
   it("does not reuse an old finished report's goal or queue a second continuation", async () => {
     const f = paneFixture();
+    f.deps.inspectPane.mockResolvedValue({ state: "RUNNING" });
     f.deps.paneLastWorkReport.mockResolvedValue({ ...report, status: "DONE" });
     f.deps.paneLastReport.mockResolvedValue({ ...report, summary: "Working on another task" });
     expect(await f.check(calls.find((call) => call.name === "space_send_to_pane")!.args.text)).not.toBeNull();

@@ -384,7 +384,7 @@ describe("shared health UI", () => {
     mocks.antigravityAccounts.mockResolvedValue({
       data: [],
       pagination: { page: 1, pageSize: 50, totalItems: 0, totalPages: 1 },
-      source: "vm207-antigravity",
+      source: "vm_lab_i-antigravity",
       checkedAt: new Date().toISOString(),
       isStale: false,
       error: null,
@@ -741,7 +741,7 @@ describe("shared health UI", () => {
         },
       ],
       pagination: { page: 1, pageSize: 2, totalItems: 2, totalPages: 1 },
-      source: "vm207-antigravity",
+      source: "vm_lab_i-antigravity",
       isStale: false,
       error: null,
       checkedAt: nowIso,

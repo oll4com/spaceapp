@@ -55,8 +55,8 @@ never call these tools.
 ## Self-healing (the gate)
 
 1. Check before you act: is the alert still firing (`space_monitoring_alerts`), what does the probe say (`space_monitoring_query`),
-   does the playbook's own check fail (e.g. `ssh vm100 systemctl is-active mariadb`, `curl -sS -o /dev/null -w '%{http_code}' http://192.0.2.2`).
-2. `space_monitoring_action_begin` with `target` (`pve`, `qm:100`, an SSH alias such as `vm100`), the firing `alertIds`, `kind`, the exact
+   does the playbook's own check fail (e.g. `ssh vm_lab_b systemctl is-active mariadb`, `curl -sS -o /dev/null -w '%{http_code}' http://192.0.2.2`).
+2. `space_monitoring_action_begin` with `target` (`pve`, `qm:100`, an SSH alias such as `vm_lab_b`), the firing `alertIds`, `kind`, the exact
    `commands`, `backup` (CONFIG_CHANGE: copy the file first) and `rollback`. **GO**: make the change now. **ASK**: a person decides (the
    pane's review card, or Nous's decision card after the operator's yes); wait with `space_monitoring_wait`, then `space_monitoring_next`
    brings the decision; start an approved change with `space_monitoring_action_start`.

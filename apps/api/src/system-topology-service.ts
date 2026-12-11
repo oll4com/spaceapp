@@ -381,8 +381,8 @@ export class SystemTopologyService {
         ],
         subcomponents: [
           { id: "pve-host", name: "Proxmox Hypervisor Host", category: "Hypervisor", status: "active", description: "example.invalid (hypervisor, Azure 192.0.2.253), Gateway 192.0.2.1, hosting virtual machines and network", riskLevel: "Cluster Node", protocol: "PVE API / Port 8006" },
-          { id: "pve-vm207", name: "public-host (Production Node)", category: "Production VM", status: "active", description: "Primary production virtual machine (8 cores, 32GB RAM) executing Space stack", riskLevel: "Production", protocol: "KVM / QEMU" },
-          { id: "pve-vm218", name: "public-host (Sync & Staging Node)", category: "Replication VM", status: "active", description: "Dedicated development and replication sync node mirroring production codebase", riskLevel: "Staging", protocol: "KVM / QEMU" },
+          { id: "pve-vm_lab_i", name: "public-host (Production Node)", category: "Production VM", status: "active", description: "Primary production virtual machine (8 cores, 32GB RAM) executing Space stack", riskLevel: "Production", protocol: "KVM / QEMU" },
+          { id: "pve-vm_lab_m", name: "public-host (Sync & Staging Node)", category: "Replication VM", status: "active", description: "Dedicated development and replication sync node mirroring production codebase", riskLevel: "Staging", protocol: "KVM / QEMU" },
           { id: "pve-qemu-agent", name: "QEMU Guest Agent Daemon", category: "Telemetry Bridge", status: "active", description: "Bridges VM memory stats, network interfaces, and host synchronization events", riskLevel: "R0 - Low", protocol: "VirtIO Serial" },
           { id: "pve-backup", name: "Proxmox Backup Server (PBS) Client", category: "Disaster Recovery", status: "active", description: "Automated snapshot backup client verifying VM cluster state integrity", riskLevel: "R0 - Low", protocol: "PBS Deduplication" },
         ],

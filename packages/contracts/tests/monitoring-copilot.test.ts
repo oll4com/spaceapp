@@ -97,7 +97,7 @@ describe("Monitoring Copilot contracts", () => {
   it("names every self-healing change: where, which alerts, what, how to undo it; reboots, deletes and free-form commands always ask", () => {
     expect(monitoringActionBeginSchema.parse({ target: "qm:100", kind: "GUEST_START", summary: "Start public-host", commands: "ssh pve qm start 100" }))
       .toMatchObject({ alertIds: [], backup: "", rollback: "" });
-    for (const target of ["pve", "local", "pct:210", "vm100", "olla-gr.web"]) expect(monitoringActionBeginSchema.shape.target.safeParse(target).success, target).toBe(true);
+    for (const target of ["pve", "local", "pct:210", "vm_lab_b", "olla-gr.web"]) expect(monitoringActionBeginSchema.shape.target.safeParse(target).success, target).toBe(true);
     for (const target of ["root@pve", "qm:1", "pve; reboot", "-oProxyCommand=x", ""]) expect(monitoringActionBeginSchema.shape.target.safeParse(target).success, target).toBe(false);
     expect(monitoringActionBeginSchema.safeParse({ target: "pve", kind: "REBOOT", summary: "x", commands: "x" }).success).toBe(false);
     expect(monitoringActionFinishSchema.safeParse({ status: "RUNNING", verification: "x" }).success).toBe(false);

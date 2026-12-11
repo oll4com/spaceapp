@@ -46,9 +46,9 @@ one-time code or seed: Space types them into the page and tells you only the res
 - `space_vault_audit {limit?}`: this pane's recent attempts (result codes only).
 - `space_vault_key_list {q?}`: the operator's kept passwords and keys (servers, VMs, SSH and admin accounts, API keys): ids
   (`vault_key:...`) and labels, never a value. Look here before you ask the operator for any password or key; `q` is words of
-  the label (`"vm221 spaceadmin"`).
+  the label (`"vm_lab_o spaceadmin"`).
 - `space_vault_key_save {label, value}`: keep a password or key that reached you (a mail, the operator, a service) in the Vault
-  for every agent; label it with host, account and purpose (`"vm221 macOS spaceadmin password"`). Answer `{status: SAVED, id}`.
+  for every agent; label it with host, account and purpose (`"vm_lab_o macOS spaceadmin password"`). Answer `{status: SAVED, id}`.
   Never put such a value in Space Memory, notes, plans, chat or a file of your own.
 - `space_vault_key_install {id, path, content, mode?}`: write a key or password (an id from `space_vault_key_list`, or one the
   operator handed to you from the Vault dock's Passwords & keys) into the file it belongs in. Pass the absolute path and that

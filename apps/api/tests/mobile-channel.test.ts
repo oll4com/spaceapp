@@ -364,11 +364,11 @@ describe("pairing a phone over the channel", () => {
   // Space Link (ADR-014): another SpaceApp's Nous pairs as a device of app spaceapp-link, held like a phone, then reaches LINK_ROUTE_SCOPES only.
   it("a SpaceApp link pairs as a server, is held until allowed, and reaches Space Control's state and panes, never screens, Nous or the Vault", async () => {
     const qr = await offer();
-    const { paired, phone: pairing, device } = await pair(qr, { deviceName: "SpaceApp vm207", app: LINK_APP, appVersion: "1.3.0", platform: "server", wantScopes: ["read", "act"] });
+    const { paired, phone: pairing, device } = await pair(qr, { deviceName: "SpaceApp vm_lab_i", app: LINK_APP, appVersion: "1.3.0", platform: "server", wantScopes: ["read", "act"] });
     pairing.ws.terminate();
     const deviceId = paired!.deviceId as string;
     expect(paired).toMatchObject({ scopes: ["read"], pending: ["read", "act"] });
-    expect(await cards()).toContainEqual(expect.objectContaining({ title: "New SpaceApp link: SpaceApp vm207", severity: "URGENT", payload: { deviceId } }));
+    expect(await cards()).toContainEqual(expect.objectContaining({ title: "New SpaceApp link: SpaceApp vm_lab_i", severity: "URGENT", payload: { deviceId } }));
     expect((await app.inject({ method: "POST", url: `/api/auth/devices/${deviceId}/allow`, headers: person })).statusCode).toBe(200);
     const link = (await connect(qr, device, { deviceId, appVersion: "1.3.0" })).phone;
     const denied = { status: 403, body: { error: { code: "MOBILE_SCOPE_DENIED" } } }, refused = { status: 400, body: { error: { code: "MOBILE_BODY" } } };

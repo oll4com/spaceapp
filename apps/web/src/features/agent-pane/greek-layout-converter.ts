@@ -180,7 +180,7 @@ export function hasGreekDeadKey(token: string): boolean {
 
 /**
  * Checks whether a token represents a code identifier, path, acronym, or programming token.
- * Examples: "paneId", "CodexComposer", "space-web", "package.json", "MCP", "API", "/usr/local", "v2", "vm207".
+ * Examples: "paneId", "CodexComposer", "space-web", "package.json", "MCP", "API", "/usr/local", "v2", "vm_lab_i".
  */
 export function isCodeOrIdentifier(token: string): boolean {
   if (!token || token.length < 2) return false;
@@ -188,7 +188,7 @@ export function isCodeOrIdentifier(token: string): boolean {
   if (/^[A-Z0-9]{2,}$/.test(token) && /[A-Z]/.test(token)) {
     return true;
   }
-  // Mixed letters and digits: v2, vm207, port4911, h264, utf8, mp4, etc.
+  // Mixed letters and digits: v2, vm_lab_i, port4911, h264, utf8, mp4, etc.
   if (/\d/.test(token) && /[a-zA-Z]/.test(token)) {
     return true;
   }

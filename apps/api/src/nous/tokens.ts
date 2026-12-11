@@ -77,8 +77,8 @@ const windowOf = (account: GatewayAccount, minutes: number): Window | null => wi
 const points = (value: number | null) => value === null ? "?" : value > 0 ? `+${value}` : String(value);
 /** Max accounts Nous can use, and every Codex account in the pool. */
 const paced = (account: GatewayAccount) => (eligible(account) && isMax(account)) || (account.provider === "CODEX" && !["PAUSED", "DEACTIVATED"].includes(account.status));
-/** Today's share of the week (plan clipboard:DotwYXVD2N3n): " today 9%/12%", "over" once it is used. A guide: the pace cap is off since 7/11 and
- * 21/11 12:48Z Nous told the operator Claude was "held" by this tag while idle panes waited. */
+/** Today's share of the week (plan clipboard:DotwYXVD2N3n): " today 9%/12%", "over" once it is used. Pace cap ON again (operator 11/12, nous_msg:1dea3f4f);
+ * "over", not HELD: 21/11 12:48Z Nous read HELD as all of Claude held, yet Nous runs and operator-request panes always pass. */
 const paceToday = (account: GatewayAccount, now: number) => {
   const resetAt = Date.parse(account.secondaryWindow.resetAt ?? "");
   const day = account.paceDayStart ? gatewayPaceDay({ usedPercent: account.secondaryWindow.usedPercent, resetAt: Number.isFinite(resetAt) ? resetAt : null, credits: gatewayWeekResetCredits(account) }, account.paceDayStart, now) : null;
@@ -459,7 +459,7 @@ export function renderNousTokenSummary(tokens: NousTokens, zone: string, now = D
   const asked = tokens.pending ? `; the samples ask ${tokens.pending.mode} since ${time(tokens.pending.since)}, in force once asked ${NOUS_MODE_HOLD_MS / 60_000} minutes` : "";
   const lost = tokens.lost ? `; lost at weekly resets, last 7 days (${zone}): ${lostAtResetText(tokens.lost, short)}` : "";
   return `Low-spend mode: ${tokens.mode} since ${time(tokens.since)}${tokens.mode !== "NORMAL" ? `; normal again ${tokens.control === "ON" ? "when Auto or Off is selected" : `at about ${time(tokens.resetAt)}`}` : ""}${asked} (${tokens.control})${model}.\n`
-    + `Tokens: ${{ space: "Space routes", claude: "Claude Max", codex: "Codex", gemini: "Gemini", openai: "OpenAI API", openrouter: "OpenRouter", deepseek: "DeepSeek" }[tokens.provider ?? "claude"]} ${tokens.max ? `${tokens.max.withRoom}/${tokens.max.total} with room` : "unknown"}; next reset ${time(tokens.nextResetAt)}; API month ${api}; Codex 5-hour ${codex}; weekly pace (7-day used/week passed, points, reset in ${zone}; today used/allowance, a guide only: the pace cap is off, nothing is held by it): Claude ${pace("CLAUDE")}; Codex ${pace("CODEX")}${lost}; Nous last hour ${hour}; serves Nous: ${tokens.serving}. Detail: space_token_state.\n${providers}`;
+    + `Tokens: ${{ space: "Space routes", claude: "Claude Max", codex: "Codex", gemini: "Gemini", openai: "OpenAI API", openrouter: "OpenRouter", deepseek: "DeepSeek" }[tokens.provider ?? "claude"]} ${tokens.max ? `${tokens.max.withRoom}/${tokens.max.total} with room` : "unknown"}; next reset ${time(tokens.nextResetAt)}; API month ${api}; Codex 5-hour ${codex}; weekly pace (7-day used/week passed, points, reset in ${zone}; today used/allowance; pace cap on: an account over today's allowance takes no new background work, Nous's runs and panes on open operator requests always pass): Claude ${pace("CLAUDE")}; Codex ${pace("CODEX")}${lost}; Nous last hour ${hour}; serves Nous: ${tokens.serving}. Detail: space_token_state.\n${providers}`;
 }
 
 export function renderNousTokens(tokens: NousTokens, zone: string, now = Date.now(), context?: TokenModelContext): string {
@@ -473,7 +473,7 @@ export function renderNousTokens(tokens: NousTokens, zone: string, now = Date.no
   };
   return [renderNousTokenSummary(tokens, zone, now, context), `Sample read ${time(tokens.sampledAt)}; percentages are cached Gateway samples.`,
     `Weekly pace: points = 7-day used % minus the share of the week passed; AHEAD (above +${GATEWAY_PACE_BAND}) runs out before the reset, UNDER (below -${GATEWAY_PACE_BAND}) leaves tokens unused, ON is within ${GATEWAY_PACE_BAND}.`,
-    `Today's allowance: (100 × (1 + the account's week reset credits) - the 7-day used % when the day began) / days left to the reset; a guide only: the pace cap is off (operator 7/11), so Space Gateway holds nothing by it; only a spent week (100%) stops an account.`,
+    `Today's allowance: (100 × (1 + the account's week reset credits) - the 7-day used % when the day began) / days left to the reset; the pace cap is on (operator 11/12): an account past it takes no new background work (429 PACE_CAP when every account is past it, never the Claude API key); Nous's runs, panes on open operator requests or the pace cap emergency, sessions already running and an account's last 24 hours are never held; a spent week (100%) stops an account for all work.`,
     ...(context ? [`Cheaper model in low-spend mode: ${context.settings.lowSpend.cheaperModel ? "on" : "off"}. Automatic selections: ${automaticModelLabel(context.settings, tokens.mode)}.`] : []),
     ...(tokens.accounts === null ? ["Gateway account windows unavailable."] : tokens.accounts.filter((entry) => ["CLAUDE", "CODEX"].includes(entry.provider)
       || (entry.provider === "ANTIGRAVITY" && !["PAUSED", "DEACTIVATED"].includes(entry.status))).map((account) =>

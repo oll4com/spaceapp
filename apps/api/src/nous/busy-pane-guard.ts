@@ -13,6 +13,7 @@ import { GLM_HELPER_MODEL, glmPane } from "./glm-helper.js";
 // tools.ts takes the open and close guards through here (its line budget).
 export { freeZenOpenRefusal, openCodeLimitStranded } from "./free-zen-guard.js";
 export { GLM_HELPER_MODEL, glmOpening, withGlmModel } from "./glm-helper.js";
+export { CLAUDE_PANE_EFFORT_NOTE } from "./pane-effort.js";
 
 /** A pane on a GLM model takes no code work (CODE_MODEL_RULE, operator 7/12 nous_msg:09ea03ad), as a Flash or Antigravity pane. */
 // engproj:qRxuPWOAVF-S: Nous marks browser, sign-in, form or screenshot work "Non-code task:"; nouns like code, build or repository then pass, real code steps never.
@@ -65,6 +66,7 @@ const bare = (id: string) => id.replace(/^[a-z_]+:/i, "");
 const namesWhole = (text: string, name: string) => new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-]|\\.\\w)`).test(text);
 
 const FINISHED = new Set(["DONE", "FAILED"]);
+const ASKS = new Set(["NEEDS_DECISION", "NEEDS_YOU", "QUESTION"]);
 /** Commit hashes (hex with a digit and a letter) and merge-queue tickets a text names, lower-cased. */
 const workRefs = (text: string): string[] => Array.from(text.matchAll(/(?<![\w:-])(q-\d{8}-\d{6}-[0-9a-f]{4}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40})(?![\w-])/gi), (match) => match[1]!.toLowerCase());
 /** 7/12 00:07Z: "Goal … / commit 48fdd34408 superseded, stop the probe loop" to Andy, whose report named that commit, opened Iris and Kate; a commit or ticket its reports name is its own work (a short hash matches its full one). */
@@ -99,6 +101,8 @@ export function busyPaneReason(facts: BusyPaneFacts, text: string): string | nul
     || facts.reports.some((report) => report && OPEN_REPORTS.has(report.status) && requestIdsIn(report.summary).some((id) => namesRequest(text, id)))
     || namesReportRef(facts, text);
   const identities = [...new Set(continuationIds(facts))], folded = text.normalize("NFD").replace(/\p{M}/gu, "");
+  // 11/12 Emma: a text addressed to the pane's own task never waits while the pane is idle; refused, no pane could take it (ADDRESSED_NEXT opens none).
+  if (!facts.running && !facts.queued && ADDRESSED_TO_PANE.test(folded) && !NOT_OWN.test(folded)) return null;
   const named = identities.some((id) => namesWhole(text, id));
   const continuation = (SAME_TASK.test(text) || SAME_TASK_GREEK.test(folded)) && named;
   // A one-sentence resume naming its key adds nothing behind a queued prompt (3/12 review); a follow-up with work does (operator 5/12).
@@ -202,7 +206,9 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
   const busy = (await Promise.all(cli.map(async (pane) => {
     const [work, newest] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id))]);
     const seen = observed.get(pane.id), current = staleAutoQuestion(newest, seen?.state) ? null : newest;
-    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [work, current],
+    // 11/12 Emma: a turn end, done or failed after an ask closes it (her old needs-decision held her idle pane); mid-task reports stay open past a turn end (pane state matrix 4, 13).
+    const closed = work && newest && ASKS.has(work.status) && ["TURN_END", ...FINISHED].includes(newest.status) && Date.parse(newest.at) > Date.parse(work.at);
+    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [closed ? null : work, current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
       tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey,
       // Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb).

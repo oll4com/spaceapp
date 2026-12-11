@@ -84,7 +84,7 @@ export function registerMaintenanceAutopilot(app: FastifyInstance, options: {
           }
         },
         minimumReclaimBytes: minimumKernelCacheReclaimBytes,
-        audit: (result, actorId) => recordAutopilotAudit(actorId, "admin.memory.reclaimed", "vm207", {
+        audit: (result, actorId) => recordAutopilotAudit(actorId, "admin.memory.reclaimed", "vm_lab_i", {
           status: result.status,
           killedCliCount: result.stoppedCliCount,
           kernelCacheStatus: result.status,

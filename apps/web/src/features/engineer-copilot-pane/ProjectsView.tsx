@@ -45,11 +45,11 @@ export function ProjectsView({ paneId, projects, onChanged }: { paneId: string; 
         const items = projects.filter((project) => group.statuses.includes(project.status)).sort((a, b) => a.priority - b.priority || b.updatedAt.localeCompare(a.updatedAt));
         if (!items.length) return null;
         return (
-          <section key={group.label} className="ec-group" aria-label={t(group.label)}>
+          <section key={group.label} className="ec-group" data-group={group.label.toLowerCase().replace(" ", "-")} aria-label={t(group.label)}>
             <h3>{t(group.label)} <span className="jc-muted">{items.length}</span></h3>
             <ul className="jc-list ec-project-list">
               {items.map((project) => (
-                <li key={project.id} className="ec-project" data-status={project.status.toLowerCase()}>
+                <li key={project.id} className="ec-project" data-status={project.status.toLowerCase()} data-project-id={project.id} tabIndex={-1}>
                   <div className="jc-row">
                     <span className="jc-pill">{t(STATUS_LABEL[project.status])}</span>
                     <strong className="ec-title">{project.title}</strong>

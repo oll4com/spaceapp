@@ -5,7 +5,7 @@ import {
 } from "../src/index.js";
 
 const inventory = {
-  alias: "vm100", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
+  alias: "vm_lab_b", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
   packages: [{ name: "openssl", version: "1:1.1.1k-14.el8_10", source: "openssl-1.1.1k-14.el8_10.src.rpm" }],
   products: [{ product: "php", version: "7.1.33", path: "/opt/plesk/php/7.1/bin/php" }],
   libraries: [{ ecosystem: "npm", name: "@space/contracts", version: "0.2.9", from: "/opt/spaceapp/package-lock.json" }],
@@ -26,7 +26,7 @@ describe("Security Copilot contracts", () => {
       expect(securityInventorySchema.safeParse({ ...inventory, packages: [{ name: "openssl", version: bad }] }).success).toBe(false);
       expect(securityInventorySchema.safeParse({ ...inventory, packages: [{ name: bad, version: "1.0" }] }).success).toBe(false);
     }
-    expect(securityInventorySchema.safeParse({ ...inventory, alias: "vm100; reboot" }).success).toBe(false);
+    expect(securityInventorySchema.safeParse({ ...inventory, alias: "vm_lab_b; reboot" }).success).toBe(false);
     // Container images and Trivy's results keep the same strict shapes.
     const id = `sha256:${"d".repeat(64)}`;
     const vuln = { id: "CVE-2026-53612", pkg: "bsdutils", installed: "1:2.41-5", fixed: "2.41.5-0+deb13u1", severity: "HIGH" };

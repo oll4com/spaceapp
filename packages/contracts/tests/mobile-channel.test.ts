@@ -145,7 +145,7 @@ describe("what a SpaceApp link may reach", () => {
     expect(mobileBodyProblem("linkSchedule", command([{ kind: "pane", operation: "close", confirm: true }]), manage)).toMatch(/approve here/);
   });
   it("pairs as a server and never asks for decide", () => {
-    const link = { deviceName: "SpaceApp vm207", app: LINK_APP, appVersion: "1.3.0", platform: "server", wantScopes: ["read", "act"] };
+    const link = { deviceName: "SpaceApp vm_lab_i", app: LINK_APP, appVersion: "1.3.0", platform: "server", wantScopes: ["read", "act"] };
     expect(mobilePairRequestSchema.parse(link).app).toBe(LINK_APP);
     expect(() => mobilePairRequestSchema.parse({ ...link, wantScopes: ["read", "decide"] })).toThrow(/never asks for decide/);
     // ADR-014 v2: manage, upgrade and nous come only from a grant on this SpaceApp, never from pairing.

@@ -22,7 +22,7 @@ import { getApiConfig } from "../src/config.js";
 vi.setConfig({ testTimeout: 30_000 });
 const php2shell = async () => parseNvdCve(JSON.parse(await readFile(new URL("./fixtures/nvd-php2shell-cve-2026-109618.json", import.meta.url), "utf8")))!;
 const inventory = (overrides: Partial<SecurityInventory> = {}): SecurityInventory => ({
-  alias: "vm100", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
+  alias: "vm_lab_b", label: "public-host plesk-host", reach: "SSH", os: { family: "ALMALINUX", version: "8.10", kernel: "4.18.0-553.159.1.el8_10.x86_64" },
   packages: [{ name: "kernel", version: "4.18.0-553.159.1.el8_10" }, { name: "openssh-server", version: "8.0p1-25.el8_10" }],
   products: [{ product: "php", version: "7.1.33", path: "/opt/plesk/php/7.1/bin/php" }, { product: "php", version: "7.4.33", path: "/opt/plesk/php/7.4/bin/php" },
     { product: "php", version: "8.4.26", path: "/opt/plesk/php/8.4/bin/php" }, { product: "php", version: "8.4.27", path: "/usr/bin/php" }],
@@ -219,7 +219,7 @@ describe("Security Copilot service", () => {
     await service.ingestInventory(owner, pane, inventory({ pendingSecurity: [] }));
     expect(await service.findings(owner, {})).toEqual([]);
     expect((await repository.listFindings(owner, { hostId: host.id, limit: 5 }))[0]).toMatchObject({ status: "FIXED" });
-    // A closed finding no longer asks anyone: its notification is resolved (stable 24/10 kept "P1 NVD:php on vm500" after the fix).
+    // A closed finding no longer asks anyone: its notification is resolved (stable 24/10 kept "P1 NVD:php on vm_lab_s" after the fix).
     expect(resolved).toEqual([`security:finding:${finding!.id}`]);
     await service.ingestInventory(owner, pane, inventory());
     const [reopened] = await service.findings(owner, {});
@@ -251,12 +251,12 @@ describe("Security Copilot service", () => {
   it("counts only ACTIVE inventoried hosts in summary and DIGEST (report-vs-reality audit)", async () => {
     const { service, pane, owner, repository } = serviceFixture();
     await service.registerHosts(owner, [
-      { alias: "vm100", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "ALMALINUX" },
-      { alias: "vm214", label: "debian-host", reach: "SSH", status: "ACTIVE", osFamily: "DEBIAN" }
+      { alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "ALMALINUX" },
+      { alias: "vm_lab_k", label: "debian-host", reach: "SSH", status: "ACTIVE", osFamily: "DEBIAN" }
     ]);
-    await service.ingestInventory(owner, pane, inventory({ alias: "vm100", pendingSecurity: [] }));
-    await service.ingestInventory(owner, pane, inventory({ alias: "vm214", label: "debian-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
-    await service.registerHosts(owner, [{ alias: "vm214", label: "debian-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
+    await service.ingestInventory(owner, pane, inventory({ alias: "vm_lab_b", pendingSecurity: [] }));
+    await service.ingestInventory(owner, pane, inventory({ alias: "vm_lab_k", label: "debian-host", os: { family: "DEBIAN", version: "12", kernel: "6.1.0" }, pendingSecurity: [], products: [] }));
+    await service.registerHosts(owner, [{ alias: "vm_lab_k", label: "debian-host", reach: "SSH", status: "STOPPED", osFamily: "DEBIAN" }]);
     expect((await service.summary(owner)).hosts).toMatchObject({ total: 2, active: 1, inventoried: 1, rebootRequired: ["public-host plesk-host"] });
     await service.watch();
     const [digest] = await repository.listEvents(owner, pane.id, { types: ["DIGEST"], limit: 1 });
@@ -463,7 +463,7 @@ describe("Security Copilot service", () => {
     };
     const { service, pane, owner, repository, resolved } = serviceFixture({ cveRecord: async (id: string) => records[id] ?? null } as Partial<SecurityFeeds>);
     const packages = [{ name: "apache2", version: "2.4.62-1" }, { name: "httpd", version: "2.4.37-65" }];
-    for (const alias of ["vm100", "vm101", "vm102"]) await service.ingestInventory(owner, pane, inventory({ alias, packages, pendingSecurity: [] }));
+    for (const alias of ["vm_lab_b", "vm_lab_c", "vm_lab_d"]) await service.ingestInventory(owner, pane, inventory({ alias, packages, pendingSecurity: [] }));
     const hosts = await repository.listHosts(owner);
     const lead = async (hostId: string, advisoryId: string, pkg: string) => (await repository.upsertFinding({ ownerUserId: owner, hostId, advisoryId, package: pkg, installedVersion: "2.4.62-1",
       fixedVersion: null, priority: "P1", advisory: { id: advisoryId, aliases: [], sources: ["NEWS"], title: `oss-security: ${advisoryId} names apache`, severity: "CRITICAL",
@@ -503,8 +503,8 @@ describe("Security Copilot service", () => {
     expect(brief).toMatchObject({ type: "BRIEF", brief: { requester: "NOUS" } });
     await service.finishBrief(owner, pane, (brief as { brief: { id: string } }).brief.id, { failed: false, summary: "done" });
     expect(await service.next(owner, pane)).toMatchObject({ type: "DISCOVER" });
-    await service.registerHosts(owner, [{ alias: "vm100", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }, { alias: "vm203", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "WINDOWS" }]);
-    expect(await service.next(owner, pane)).toMatchObject({ type: "INVENTORY", hosts: [{ alias: "vm100" }] });
+    await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }, { alias: "vm_lab_h", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "WINDOWS" }]);
+    expect(await service.next(owner, pane)).toMatchObject({ type: "INVENTORY", hosts: [{ alias: "vm_lab_b" }] });
     await service.ingestInventory(owner, pane, inventory());
     expect(await service.next(owner, pane)).toMatchObject({ type: "FINDINGS", findings: [{ advisoryId: "ALSA-2026:87375" }] });
     expect(await service.next(owner, pane)).toMatchObject({ done: true });
@@ -516,7 +516,7 @@ describe("Security Copilot service", () => {
 
   it("turns a Start with nothing queued into one brief to triage the open findings, those an earlier pass left TRIAGING too (operator 2026-10-28)", async () => {
     const { service, pane, owner, kickoffs } = serviceFixture();
-    await service.registerHosts(owner, [{ alias: "vm100", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);
+    await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);
     await service.ingestInventory(owner, pane, inventory());
     expect(await service.next(owner, pane)).toMatchObject({ type: "FINDINGS" });
     expect(await service.next(owner, pane)).toMatchObject({ done: true });
@@ -530,7 +530,7 @@ describe("Security Copilot service", () => {
 
   it("keeps its own memory with recall by text and host", async () => {
     const { service, owner } = serviceFixture();
-    const rule = await service.remember(owner, { kind: "RULE", key: "vm100 old shop", text: "Never touch the old example.invalid shop on public-host (operator rule 914f72f5)", tags: ["vm100"], pinned: true }, "USER");
+    const rule = await service.remember(owner, { kind: "RULE", key: "vm_lab_b old shop", text: "Never touch the old example.invalid shop on public-host (operator rule 914f72f5)", tags: ["vm_lab_b"], pinned: true }, "USER");
     expect((await service.recall(owner, { query: "old shop" }))[0]!.id).toBe(rule.id);
     await service.forget(owner, rule.id);
     expect(await service.recall(owner, {})).toEqual([]);
@@ -594,7 +594,7 @@ describe("Security Copilot routes", () => {
     expect(decided.statusCode).toBe(200);
     expect(updates).toContain("REVIEWED");
     expect((await app.inject({ method: "POST", url: "/api/cli/security-copilot/advisory", headers: bridge, payload: { url: "https://evil.example/" } })).statusCode).toBe(409);
-    const memory = await app.inject({ method: "POST", url: "/api/cli/security-copilot/memory", headers: bridge, payload: { kind: "HOST", key: "vm100", text: "public-host runs Plesk and the old example.invalid shop" } });
+    const memory = await app.inject({ method: "POST", url: "/api/cli/security-copilot/memory", headers: bridge, payload: { kind: "HOST", key: "vm_lab_b", text: "public-host runs Plesk and the old example.invalid shop" } });
     expect(memory.json().memory.source).toBe("AGENT");
     expect((await app.inject({ method: "GET", url: `${url}/memory`, headers })).json().memories).toHaveLength(1);
     // Engineer Copilot S8: a finding flagged engineer becomes one project while a lead pane exists, and says so when none does.

@@ -243,7 +243,7 @@ describe("Configuration Bundle Export & Import", () => {
         },
         clipboardItems: [{
           ...(await source.upsertClipboardItem({ ownerUserId: userId, text: "Running plan", source: "PLAN", title: "Plan", minimumModel: "gpt-5.6-sol" })),
-          paneId: "pane:gone", roomId: "room:gone", executionStatus: "IN_PROGRESS", activeAgent: "codex@vm207"
+          paneId: "pane:gone", roomId: "room:gone", executionStatus: "IN_PROGRESS", activeAgent: "codex@vm_lab_i"
         }],
         providers: [
           ...exported.data.providers,

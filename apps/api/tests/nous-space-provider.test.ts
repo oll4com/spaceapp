@@ -645,6 +645,14 @@ describe("Space provider router", () => {
     expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["STANDING", "push"], ["STANDING", "push"], ["STANDING", false],
       // The last turn's push was left twice already (unleft), so it carries no item.
       ["STANDING", "push"], ["STANDING", "push"], ["STANDING", false]]);
+    // 11/12 (operator «ναι σε ολα», the Claude Max week): an inbox turn carrying the push stays at medium and escalates nothing.
+    selectModel.mockClear();
+    for (const key of ["push-1", "push-2"]) {
+      await service.notice(owner, key, push.line, undefined, { soonMs: 1, items: [{ ...push, key }] });
+      await vi.waitFor(() => expect(selectModel.mock.calls.length).toBeGreaterThan(key === "push-1" ? 0 : 1));
+      await service.idle(owner);
+    }
+    expect(selectModel.mock.calls.map((call) => (call as unknown[]).slice(1))).toEqual([["INBOX", false], ["INBOX", false]]);
   });
 
   it("keeps the earlier attempt's calls inside the prompt's technical bound", () => {

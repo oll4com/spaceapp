@@ -457,7 +457,7 @@ describe("R27-1: May delete what Nous created covers test VMs/CTs and snapshots 
   const del = (text = text905, testDeletes: NousDecision["refs"]["testDeletes"] = targets): NewNousDecision => ({ ownerUserId: owner, category: "DESTRUCTIVE",
     title: "Delete test VM 905 and its source snapshots?", body: "Throwaway copy test.", options: [], recommendation: "Yes. Πρόβλεψη: ναι (90%)",
     action: { type: "PANE_TEXT", roomId: "room:main0001", paneId: "pane:zoe00001", text, mode: "PROMPT" }, refs: { testDeletes } });
-  const records: TestResourceRecord[] = [{ id: "audit:vm905", host: "pve", vmid: 905, snapshot: null, paneId: "pane:zoe00001" },
+  const records: TestResourceRecord[] = [{ id: "audit:vm_lab_t", host: "pve", vmid: 905, snapshot: null, paneId: "pane:zoe00001" },
     { id: "audit:snap105", host: "pve", vmid: 105, snapshot: "sencopy-20261101", paneId: "pane:zoe00001" }];
   const check = (decision: NewNousDecision, rows = records) => { const result = mayDeleteTestCovers({ decision, records: rows }); return result.covered ? `covered ${result.ids.join(", ")}` : result.reason; };
 
@@ -493,8 +493,8 @@ describe("R27-1: May delete what Nous created covers test VMs/CTs and snapshots 
     const f = testFixture();
     const done = await f.service.ask(del());
     expect([done.status, done.answer, done.outcome]).toEqual(["APPROVED", "Approved by allowance mayDeleteOwn", "Sent to Zoe in Main."]);
-    expect(done.body).toMatch(/^Approved by allowance mayDeleteOwn: test VMs, CTs or snapshots agent panes recorded creating \(records audit:vm905, audit:snap105\)\./);
-    expect(f.deleteOwn.audit).toHaveBeenCalledWith(owner, done.id, ["pve 905", "pve 105@sencopy-20261101"], "records audit:vm905, audit:snap105");
+    expect(done.body).toMatch(/^Approved by allowance mayDeleteOwn: test VMs, CTs or snapshots agent panes recorded creating \(records audit:vm_lab_t, audit:snap105\)\./);
+    expect(f.deleteOwn.audit).toHaveBeenCalledWith(owner, done.id, ["pve 905", "pve 105@sencopy-20261101"], "records audit:vm_lab_t, audit:snap105");
     expect(f.deleteOwn.keep).not.toHaveBeenCalled();
     expect(f.raise).not.toHaveBeenCalled();
     const [row] = await f.repository.listLedger(owner, "2000-01-01T00:00:00.000Z");

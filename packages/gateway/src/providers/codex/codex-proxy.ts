@@ -15,7 +15,7 @@ import { StickyStore } from "../../accounts/sticky-store.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
 import { requestOrigin } from "../../client-detect.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
-import { PACE_CAP, selectAccount, USAGE_LIMIT_REACHED, permanentFailureCodes, type UpstreamError } from "../../router/balancer.js";
+import { PACE_CAP, paceCapApplies, selectAccount, USAGE_LIMIT_REACHED, permanentFailureCodes, type UpstreamError } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, normalizeResponsesRequest, responseToChatCompletion } from "./chat.js";
 import { buildCodexUpstreamHeaders } from "./headers.js";
@@ -346,7 +346,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let retryWith: GatewayAccountRecord | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const { account, none } = retryWith ? { account: retryWith, none: undefined } : await pickAccount(settings, scope, tried, stickyHash, ownerAccountId, policy.model,
-        false);
+        paceCapApplies(origin.project, options.priorityPanes));
       retryWith = null;
       if (!account) {
         if (attempt === 0 && none) {
@@ -559,7 +559,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     let retryWith: GatewayAccountRecord | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const { account, none } = retryWith ? { account: retryWith, none: undefined } : await pickAccount(settings, scope, tried, stickyHash, null, policy.model,
-        false);
+        paceCapApplies(requestOrigin(request).project, options.priorityPanes));
       retryWith = null;
       if (!account) {
         if (attempt === 0 && none) {

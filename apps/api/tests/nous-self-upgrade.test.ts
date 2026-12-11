@@ -2068,7 +2068,7 @@ describe("U4: the top tool failures of 19/10", () => {
       const reason = "Nous approved the Warm test within its allowance";
       // The live case: Dana's (a shell pane) Warm question, already approved by Nous; it cannot post a done report.
       for (const item of [ask({ id: "notification:249554e8f0ae49fb967293e5", title: "Dana needs you", body: "Do you approve the new Mail-only test of the Warm return?" }),
-        ask({ source: "NOUS", kind: "QUESTION", title: "Lend AI accounts to vm207", dedupeKey: "nous:plan:clipboard:TcX66vjNuZDv" })]) {
+        ask({ source: "NOUS", kind: "QUESTION", title: "Lend AI accounts to vm_lab_i", dedupeKey: "nous:plan:clipboard:TcX66vjNuZDv" })]) {
         const f = setup(item);
         expect(await f.close()).toMatchObject({ refused: true, result: expect.stringContaining("call again with `reason`") });
         expect(await f.close({ reason })).toMatchObject({ ok: true, result: `Closed; reason recorded: ${reason}` });
@@ -2077,7 +2077,7 @@ describe("U4: the top tool failures of 19/10", () => {
       for (const [item, label] of [[ask(), "a payment or KYC"], [ask({ title: "Upload your passport for the KYC check" }), "a payment or KYC"],
         [ask({ kind: "SIGN_IN", title: "Sign in to Upwork" }), "a sign-in"], [ask({ kind: "BROWSER_HANDOFF_REQUESTED", title: "Solve the page", dedupeKey: "browser-handoff:pane:andy0001" }), "a sign-in"],
         [ask({ kind: "QUESTION", title: "Code?", payload: { ask: { question: "Code?", code: true } } }), "a one-time code"], [ask({ title: "Type the verification code Braintrust sent" }), "a one-time code"],
-        [ask({ title: "Approve the device pairing of the phone" }), "device pairing"], [ask({ title: "Turn on Sync the Vault for vm207" }), "a Vault change"],
+        [ask({ title: "Approve the device pairing of the phone" }), "device pairing"], [ask({ title: "Turn on Sync the Vault for vm_lab_i" }), "a Vault change"],
         [ask({ title: "Join the Acme interview at 15:00" }), "the operator's own interview or test"], [ask({ title: "Take the HackerRank coding test" }), "the operator's own interview or test"]] as const) {
         const f = setup(item);
         expect(securityAsk(item)).toBe(label);

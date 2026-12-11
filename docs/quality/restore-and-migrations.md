@@ -453,9 +453,9 @@ still unmeasured.
     04:20 local, `deploy/space-db-backup-offsite.{sh,service,timer}`, script installed
     as `/etc/space-db-backup-offsite.sh`) copies every complete run off public-host and checks each dump
     against its manifest SHA-256 before the run counts. Since 2026-11-11 the target is Backblaze B2
-    (`b2:intratrade-pve-offsite/space-vm207/db`, read back after upload, never pruned; root's rclone remote
-    `b2`); until then it was the StorageBox (`/mnt/hetzner-backup/space-vm207/db`, 35 days), retired and
-    wiped that day, its copies moved to `b2:intratrade-pve-offsite/hetzner-storagebox/space-vm207/db`. First StorageBox run: 6 runs copied;
+    (`b2:intratrade-pve-offsite/space-vm_lab_i/db`, read back after upload, never pruned; root's rclone remote
+    `b2`); until then it was the StorageBox (`/mnt/hetzner-backup/space-vm_lab_i/db`, 35 days), retired and
+    wiped that day, its copies moved to `b2:intratrade-pve-offsite/hetzner-storagebox/space-vm_lab_i/db`. First StorageBox run: 6 runs copied;
     second run: 0 copied. Read back from the StorageBox, `space.dump` of
     `20261016T001856Z` lists 1,281 archive entries with `pg_restore --list` in a
     `--network none` container, as its manifest records
@@ -464,7 +464,7 @@ still unmeasured.
     (`pve_backup_safety_hook.sh job-init`) and 2026-09-30, and succeeded on
     2026-10-07 (with one warning).
   - Artifact bytes off the host since 2026-11-15 (DATA-003, Nous decision 37749): the same nightly run
-    (02:40 Asia/Bangkok on public-host, target `b2:intratrade-pve-offsite/space-vm300/artifacts` beside its `db`)
+    (02:40 Asia/Bangkok on public-host, target `b2:intratrade-pve-offsite/space-vm_lab_j/artifacts` beside its `db`)
     copies `/opt/spaceapp/var/artifacts` (Agent Files, uploads, screenshots, CLI workspaces; ~16.4 GB, 28k files)
     with `rclone copy`, never sync, so nothing on B2 is deleted. Browser profiles (`browser-profiles*`) stay on
     the host: they hold the operator's cookies and sign-ins. The copy runs only inside 02:00-05:00 Bangkok

@@ -68,3 +68,19 @@ test("the public allow-list keeps only reviewed entries the public tree carries 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("outside a git checkout (public CI's re-export) the guard reads the export manifest's file list, fail closed without one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "email-guard-"));
+  try {
+    writeFileSync(join(dir, "a.test.ts"), `const to = "${person}";\n`);
+    writeFileSync(join(dir, "untracked.txt"), `${person}\n`);
+    const run = () => spawnSync(process.execPath, [guard], { cwd: dir, encoding: "utf8" });
+    assert.notEqual(run().status, 0, "no git, no manifest");
+    writeFileSync(join(dir, "PUBLIC_EXPORT_MANIFEST.json"), JSON.stringify({ files: [{ path: "a.test.ts" }] }));
+    assert.match(run().stderr, /^a\.test\.ts:1 /m);
+    writeFileSync(join(dir, "a.test.ts"), `const to = "${at("someone", "example.invalid")}";\n`);
+    assert.equal(run().status, 0, run().stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

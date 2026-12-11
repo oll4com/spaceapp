@@ -396,7 +396,7 @@ describe("VaultDock", () => {
   });
 
   it("keeps a server password for every agent by default, with no expiry, and shows who saved and last wrote it (operator request 2026-10-26)", async () => {
-    const key = { id: "vault_key:BBBBBBBBBBBBBBBBBBBBBB", label: "vm221 macOS spaceadmin password", createdAt: "2026-10-26T05:00:00.000Z", expiresAt: null,
+    const key = { id: "vault_key:BBBBBBBBBBBBBBBBBBBBBB", label: "vm_lab_o macOS spaceadmin password", createdAt: "2026-10-26T05:00:00.000Z", expiresAt: null,
       takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null, hasValue: true, kept: true, savedBy: null };
     mocks.vaultState.mockResolvedValue(state({ agentAccess: true, delegatedItems: 1 }));
     mocks.vaultHandoffKeys.mockResolvedValueOnce({ keys: [] }).mockResolvedValue({ keys: [{ ...key, usedAt: "2026-10-26T05:10:00.000Z", usedByPaneId: "pane:agent1" },
@@ -418,7 +418,7 @@ describe("VaultDock", () => {
   });
 
   it("searches kept passwords and keys, shows a value with the unlocked dock's signature and edits it (operator request 2026-11-12)", async () => {
-    const key = { id: "vault_key:BBBBBBBBBBBBBBBBBBBBBB", label: "vm221 macOS spaceadmin password", createdAt: "2026-10-26T05:00:00.000Z", expiresAt: null,
+    const key = { id: "vault_key:BBBBBBBBBBBBBBBBBBBBBB", label: "vm_lab_o macOS spaceadmin password", createdAt: "2026-10-26T05:00:00.000Z", expiresAt: null,
       takenAt: null, takenByPaneId: null, usedAt: null, usedByPaneId: null, hasValue: true, kept: true, savedBy: null };
     mocks.vaultState.mockResolvedValue(state({ agentAccess: true, delegatedItems: 1 }));
     mocks.vaultHandoffKeys.mockResolvedValue({ keys: [key, { ...key, id: "vault_key:CCCCCCCCCCCCCCCCCCCCCC", label: "Mailed DB password" }] });
@@ -442,11 +442,11 @@ describe("VaultDock", () => {
     fireEvent.click(screen.getByRole("button", { name: `Edit ${key.label}` }));
     const form = await screen.findByRole("form", { name: "Edit key" });
     expect((within(form).getByLabelText("Key") as HTMLInputElement).value).toBe("SYNTHETIC-mac-password");
-    fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "vm221 root password" } });
+    fireEvent.change(within(form).getByLabelText("Label"), { target: { value: "vm_lab_o root password" } });
     fireEvent.change(within(form).getByLabelText("Key"), { target: { value: "SYNTHETIC-new" } });
     fireEvent.click(within(form).getByLabelText("Keep it for every agent"));
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(mocks.vaultUpdateHandoffKey).toHaveBeenCalledWith(key.id, { label: "vm221 root password", value: "SYNTHETIC-new", kept: false }));
+    await waitFor(() => expect(mocks.vaultUpdateHandoffKey).toHaveBeenCalledWith(key.id, { label: "vm_lab_o root password", value: "SYNTHETIC-new", kept: false }));
     expect(await screen.findByRole("form", { name: "New API key for an agent" })).toBeTruthy();
   });
 

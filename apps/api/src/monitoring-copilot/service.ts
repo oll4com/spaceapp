@@ -108,9 +108,11 @@ export const MONITORING_OWN_HOST_KINDS: readonly MonitoringActionBegin["kind"][]
 const MONITORING_UNWATCHED_KEY = "monitoring:unwatched";
 /** A card's key repeating within this of its last sighting raises no new card (operator 4/12: flapping alerts each raised a new card). */
 export const MONITORING_REFIRE_MS = 6 * 3_600_000;
-/** The card of an alert group: owner (the card's own), alertname (its Warning twin folded in), instance and device when the alert has one. */
-export const alertGroupKey = (alert: Pick<MonitoringAlert, "alertname" | "instance" | "labels">) =>
-  `monitoring:alert:${alert.alertname.replace(/Warning$/, "")}:${alert.instance}${alert.labels.device ? `:${alert.labels.device}` : ""}`;
+/** The card of an alert group: owner (the card's own), alertname (its Warning twin folded in), instance and device (else mountpoint) when the alert has one. */
+export const alertGroupKey = (alert: Pick<MonitoringAlert, "alertname" | "instance" | "labels">) => {
+  const disk = alert.labels.device || alert.labels.mountpoint;
+  return `monitoring:alert:${alert.alertname.replace(/Warning$/, "")}:${alert.instance}${disk ? `:${disk}` : ""}`;
+};
 const trimmed = (text: string, max = TEXT_MAX) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const clean = (text: string, max: number) => trimmed(text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim(), max);
@@ -281,6 +283,8 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     }
     const open = new Set((await options.notifications?.unresolvedBySource?.("MONITORING_COPILOT").catch(() => []) ?? [])
       .filter((card) => card.ownerUserId === owner && card.kind === "MONITORING_ALERT").map((card) => card.dedupeKey));
+    // A card whose group no longer fires (or whose key changed, 11/12: vm_lab_j's / and /srv/disk2 had no device label) closes.
+    for (const key of open) if (key && !groups.has(key)) await resolveNotice(owner, key);
     for (const [key, members] of groups) {
       const lead = members.find((alert) => alert.severity === "CRITICAL") ?? members[0]!;
       const episode = members.every((alert) => fresh.has(alert.id));

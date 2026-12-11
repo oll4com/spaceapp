@@ -40,7 +40,7 @@ const pane = { id: "pane:security0001", roomId: "room:security0001", title: "Sec
   split: { parentId: null, direction: null, size: null }, categoryColor: null, vncTarget: null, terminalRuntimeId: "cli:claude", createdAt: at, updatedAt: at } as unknown as Pane;
 const event = (id: string, type: SecurityEvent["type"], status: SecurityEvent["status"], message: string, payload: Record<string, unknown> = {}): SecurityEvent =>
   ({ id, ownerUserId: "user:operator", paneId: pane.id, type, status, message, payload, createdAt: at, updatedAt: at });
-const host = { id: "sechost:vm100abc", ownerUserId: "user:operator", alias: "vm100", label: "public-host plesk-host", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18",
+const host = { id: "sechost:vm100abc", ownerUserId: "user:operator", alias: "vm_lab_b", label: "public-host plesk-host", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18",
   status: "ACTIVE", inventoryAt: at, note: null, createdAt: at, updatedAt: at, packages: 1298, pendingSecurity: 90, rebootRequired: true, openFindings: 2 } as const;
 const finding = (id: string, priority: "P0" | "P2", advisoryId: string, kev: boolean) => ({ id, hostId: host.id, advisoryId, package: "kernel", installedVersion: "4.18.0-553.159", fixedVersion: "4.18.0-553.177",
   priority, status: "NEW" as const, sources: kev ? ["DISTRO", "KEV"] : ["DISTRO"], severity: "HIGH", cvss: null, kev, aliases: ["CVE-2026-1111"], title: "AlmaLinux security update for kernel", references: [], confirmedBy: null, firstSeenAt: at });

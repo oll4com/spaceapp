@@ -79,6 +79,6 @@ describe("Codex quotas and reset credits from Space Gateway", () => {
       audit: { windowsReset: ["five_hour", "seven_day_overage_included"] } });
     gatewayAdmin.mockResolvedValueOnce({ status: 502, body: { error: {} } } as never);
     await expect(service.redeem(`gw_account:${"1".repeat(32)}`, key)).rejects.toBeInstanceOf(CodexResetCreditsError);
-    await expect(service.redeem("vm214-account", key)).rejects.toBeInstanceOf(CodexResetCreditsError);
+    await expect(service.redeem("vm_lab_k-account", key)).rejects.toBeInstanceOf(CodexResetCreditsError);
   });
 });

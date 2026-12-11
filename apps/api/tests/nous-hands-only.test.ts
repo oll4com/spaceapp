@@ -40,7 +40,7 @@ describe("Nous's cards carry only what needs the operator's hands (2/12)", () =>
     expect(notHandsRefusal([iris], ["Vault space_vault_key_list: no such key yet"], "Iris needs you")).toContain("notification:3eb6af4dd3ff4b388d11185f");
     for (const text of ["Create a read-only API token on dev at http://127.0.0.1:4940 (Settings > Account > API tokens, 'Allow sending prompts' OFF) and save it in the Vault as key 'SpaceApp dev MCP read token'",
       "Vault space_vault_key_list: no such key yet", "Type the PR description into the form and press Create pull request"]) expect(handsKind(text), text).toBeNull();
-    for (const text of ["Unlock the Vault on this device", "Approve the agent's access to the Vault", "Ξεκλείδωσε το θησαυροφυλάκιο", "Turn on Sync the Vault for vm207", "Enter the Vault master password"]) {
+    for (const text of ["Unlock the Vault on this device", "Approve the agent's access to the Vault", "Ξεκλείδωσε το θησαυροφυλάκιο", "Turn on Sync the Vault for vm_lab_i", "Enter the Vault master password"]) {
       expect(handsKind(text), text).toBe(text.includes("password") ? "a sign-in or password" : "a Vault change");
     }
   });
