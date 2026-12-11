@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Label and welcome new outside issues and PRs
+        shell: bash # -eo pipefail: a failed list or lookup fails the run instead of looking empty
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -30,9 +31,11 @@ jobs:
               and (.labels | map(.name) | index(\"needs-triage\") | not)) | .number" |
           while read -r number; do
             # A maintainer may have removed the label after triage: never welcome twice.
-            if gh api "repos/$GH_REPO/issues/$number/comments" --jq '.[].user.login' | grep -qx 'github-actions\[bot\]'; then continue; fi
-            gh api --method POST "repos/$GH_REPO/issues/$number/labels" -f "labels[]=needs-triage" >/dev/null
+            commenters=$(gh api "repos/$GH_REPO/issues/$number/comments" --paginate --jq '.[].user.login')
+            if grep -qx 'github-actions\[bot\]' <<<"$commenters"; then continue; fi
             gh api --method POST "repos/$GH_REPO/issues/$number/comments" \
               -f body="Thanks, a maintainer will reply within 48 h; see [CONTRIBUTING.md](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md)." >/dev/null
+            # Label last: a failed comment leaves the item unlabeled, so the next sweep retries it.
+            gh api --method POST "repos/$GH_REPO/issues/$number/labels" -f "labels[]=needs-triage" >/dev/null
             echo "welcomed #$number"
           done
