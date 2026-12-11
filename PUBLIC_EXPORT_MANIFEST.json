@@ -1,7 +1,7 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "d7e3691a0573f9694a877bd55d4f8f46519fff54",
+  "sourceCommit": "b0f1a5e1fc0b9fab1b8ea9dfd42c72c694a77f21",
   "fileCount": 6798,
   "transformations": 612,
   "files": [
@@ -12253,9 +12253,9 @@
     },
     {
       "path": "apps/api/src/nous/daily-review.ts",
-      "sourceObjectId": "30503c98763e079556acdfbfa6c4fb2d39174a90",
-      "sha256": "389767083f3845754570ee91d31bf119251b932aec4f1520bb9bd6674f88b307",
-      "size": 38096
+      "sourceObjectId": "771f42a0113b62ccd3df3ee49c000ee8e4966322",
+      "sha256": "3d227c7a88083bf172ddbe12b063d4c6afe3d2dd21c16918c089c020e9018ff0",
+      "size": 38529
     },
     {
       "path": "apps/api/src/nous/db.ts",
@@ -13189,9 +13189,9 @@
     },
     {
       "path": "apps/api/src/nous/turn-runner.ts",
-      "sourceObjectId": "69bde4cc23671ca8125588d8c24fed630b4f0b86",
-      "sha256": "8f95eb371500726fb9e0cd1490577707b7f057ba4ff8422ba26c62d3ef034001",
-      "size": 31736
+      "sourceObjectId": "faecafe7c138d032b89dd3481afdea824fec310d",
+      "sha256": "4633471f90ca343945c565ab25866e368db5f5b613065f2b2bd05e0291e5b4aa",
+      "size": 32534
     },
     {
       "path": "apps/api/src/nous/turn-trace.ts",
@@ -17947,9 +17947,9 @@
     },
     {
       "path": "apps/api/tests/nous-fallback-turn-shape.test.ts",
-      "sourceObjectId": "11e64be618f0279bc1f84df014f93669baf1e255",
-      "sha256": "da92b3bb801a942dca3f5314afc2fe39caa4f2b396d15cd90284cb20c2bd32f1",
-      "size": 1722
+      "sourceObjectId": "3cf7d34c671ed509829f42897ddadeaf768c3e07",
+      "sha256": "f56c49a3ff1811cc59483d584313e0d7cab9b522dd6ea4359cbbdb29b181b5b9",
+      "size": 4426
     },
     {
       "path": "apps/api/tests/nous-file-mentions.test.ts",
@@ -18601,9 +18601,9 @@
     },
     {
       "path": "apps/api/tests/nous-self-upgrade.test.ts",
-      "sourceObjectId": "20f60d7de73951e61a6dbd8c3e1f573eb5016069",
-      "sha256": "e7b44d0aedd274d310d5ff42b312500760703871ab81ca65b189bad49dac16df",
-      "size": 275114
+      "sourceObjectId": "63fdab9b6f59facf26b501bfd288fa2d46004f61",
+      "sha256": "21a97c34d449bf5d941eee817eb8221efeb262f70969161c65cdad64076de7dc",
+      "size": 275666
     },
     {
       "path": "apps/api/tests/nous-selftest.test.ts",
@@ -18643,9 +18643,9 @@
     },
     {
       "path": "apps/api/tests/nous-space-provider.test.ts",
-      "sourceObjectId": "8b369c4e63f0ea26babb41574eb5c03594b7c625",
-      "sha256": "1a2d3bee0b5ba056ad58688b386975398f77756660f7dd0defad338ec7d27330",
-      "size": 81598
+      "sourceObjectId": "39481899a6e49c784675c95c733dbb76f5a36715",
+      "sha256": "03310d61145a370999767c3c9ae73f4f318c5c16f66849c8bd9d999f03ce1fd1",
+      "size": 81801
     },
     {
       "path": "apps/api/tests/nous-stale-auto-question.test.ts",

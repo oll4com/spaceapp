@@ -7,7 +7,7 @@ import { GATEWAY_DEFAULT_PROVIDER_ORDER, NOUS_FREE_POOLS, NOUS_SPACE_ROUTES, NOU
 import { InMemoryNousRepository } from "@space/db";
 import { createNousProviderCatalog } from "../src/nous/providers.js";
 import { rankedFreePools } from "@space/gateway";
-import { createNousService, type NousRunner } from "../src/nous/service.js";
+import { createNousService, NOUS_NOTHING_NEW, type NousRunner } from "../src/nous/service.js";
 import { classifySpaceFailure, createSpaceRouter, nearestEffort, refusalResetAt, routeModel, spaceAttempts, SpaceRouteError, type SpaceRoute } from "../src/nous/space-provider.js";
 import { helperRunner, NOUS_MANAGED_NOTE, NOUS_PUBLIC_NOTE, turnRunner, withEarlierAttempts } from "../src/nous/wiring.js";
 
@@ -831,7 +831,8 @@ describe("R54-a: an operator turn never dies on one pool or on its step limit (3
     expect((operator as { onAttempt: ReturnType<typeof vi.fn> }).onAttempt).toHaveBeenCalledWith({ index: 1, label: "GPT-6 Astra (high), continued after its step limit",
       after: "Codex stopped at the Nous turn limit." });
     const standing = backendOf([{ text: "Codex stopped at the Nous turn limit.", isError: true }]);
-    expect(await turnRunner(options, standing.backend, pick as never, async () => false)(turn("STANDING"), new AbortController().signal)).toMatchObject({ isError: true });
+    // Queue 10/12: a background turn on a non-Claude route that used its step budget ends quietly (NOUS_FALLBACK_STEPS); what it left waits for the next turn.
+    expect(await turnRunner(options, standing.backend, pick as never, async () => false)(turn("STANDING"), new AbortController().signal)).toMatchObject({ text: NOUS_NOTHING_NEW, isError: false });
     expect(standing.run).toHaveBeenCalledTimes(1);
   });
 

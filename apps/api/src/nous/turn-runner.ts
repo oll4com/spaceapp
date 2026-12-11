@@ -10,7 +10,7 @@ import { nousCloudPolicyReader } from "./nous-cloud-policy.js";
 import { NOUS_CLOUD_NO_MODEL } from "./nous-cloud-operator.js";
 import { CHESS_MOVE_SOCKET, startWorkerCallSpan, workerCallSpans } from "../chess/chess-cli.js";
 import { NOUS_MCP_PATH, postToWorkerWhenUp, signNousToken } from "./mcp.js";
-import { nousTraceId, NousUnavailableError, type NousRunner, type NousRunResult, type NousTurnTextListener } from "./service.js";
+import { NOUS_NOTHING_NEW, nousTraceId, NousUnavailableError, type NousRunner, type NousRunResult, type NousTurnTextListener } from "./service.js";
 import type { NousSelectedModel } from "./model-choice.js";
 import { classifySpaceFailure, SpaceRouteError, type SpaceAttempt, type SpaceRouter } from "./space-provider.js";
 import { type NousSubagentDeps } from "./subagents.js";
@@ -56,9 +56,12 @@ export const NOUS_SHELL_NOTE = "You have a shell tool as the operator's CLI user
   + "exists before you promise a promote or its time.";
 
 /** Appended on a self-hosted install, where NOUS_PUBLIC_HIDDEN takes those tools away, so the reply never promises tools it lacks. */
-/** Every route not on a Claude runner (Gemini, Antigravity's Claude, Codex) gets this note: there a turn makes many more calls than on Claude (goal 5acd171d; queue 3/12: ~15 reads a turn vs Claude's <1). */
+/** Every route not on a Claude runner (Gemini, Antigravity's Claude, Codex, OpenCode's free pools such as GLM) gets this note: there a turn makes many more calls than on Claude (goal 5acd171d; queue 3/12: ~15 reads a turn vs Claude's <1). */
 export const NOUS_GEMINI_BATCH_NOTE = "Each model request re-reads this whole context: when several tool calls do not depend on each other's results, "
   + "make them all in the same reply instead of one per reply. Keep a turn the shape Claude's are (10-30 calls): move the items you hold and end the turn; no research inside a turn (plan ctLH0WLP19Wf B5, 30/11: 145-246 calls on Gemini turns, space_db_query 91 reading information_schema, git log paged 75 times). A question that needs more than a few reads goes to space_subagents or a pane, and you act on its answer. This prompt's sections are the state now: read with a tool only what no section shows, and read nothing twice in a turn unless a call of yours changed it.";
+/** A background turn on such a route stops at this many steps (2× Claude's ~8 calls a turn; queue 10/12: GLM background turns 72-82 calls, operator turns 20). */
+export const NOUS_FALLBACK_STEPS = 16;
+const claudeRunner = (route: { provider: NousRunProvider; model: string }) => route.provider === "claude" || (route.provider === "opencode" && route.model.startsWith("claude-"));
 export const NOUS_PUBLIC_NOTE = "This is a self-hosted SpaceApp install: it has no web search, no source repository, merge queue or release trains, no Space Gateway "
   + "and no Research Council. Never offer or promise them, and say so when a request needs what this install lacks. "
   // Nous Cloud (operator 27/11): the free model has no memory file of its own, so how the phone app works travels in this note.
@@ -203,8 +206,8 @@ const routeLabel = (attempt: SpaceAttempt) => `${nousModelLabel(attempt.id)}${ef
 const workerModel = (attempt: SpaceAttempt) => attempt.free || attempt.route === "AZURE_OPENAI" ? attempt.id : attempt.model;
 /** Claude credit pools use Messages; Azure selects its own Responses path by model prefix. */
 const POOL_ROUTE: Partial<Record<string, string>> = { BEDROCK: "bedrock", VERTEX: "vertex" };
-/** A runner that used its steps (Codex/OpenCode "… stopped at the Nous turn limit.", Claude Code's max turns): the work is unfinished, not refused. */
-export const NOUS_STEP_LIMIT = /turn limit|max(?:imum)?[ _-]?turns/i;
+/** A runner that used its steps (Codex/OpenCode "… stopped at the Nous turn limit.", Gemini's tool call limit, Claude Code's max turns): the work is unfinished, not refused. */
+export const NOUS_STEP_LIMIT = /turn limit|tool call limit|max(?:imum)?[ _-]?turns/i;
 /** The CLI broker could not start the turn (5/11 05:26 UTC, public-host out of memory and swap: three INBOX turns failed): transient, nothing ran. */
 export const NOUS_BROKER_TRANSIENT = /\bBROKER_(?:FAILED|TIMEOUT)\b/;
 /** Waits before each retry of the same route on a transient broker failure, before the router fails over or the turn fails. */
@@ -238,7 +241,8 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       for (let retry = 0; ; retry++) {
         try {
           return await backend.run!({
-            ...route, system: [...lead, system, ...notes, ...(route.provider !== "claude" && route.provider !== "opencode" ? [NOUS_GEMINI_BATCH_NOTE] : [])].join("\n\n"), maxTurns: 80, timeoutMs: TURN_MS, shell, stream: Boolean(onText),
+            ...route, system: [...lead, system, ...notes, ...(claudeRunner(route) ? [] : [NOUS_GEMINI_BATCH_NOTE])].join("\n\n"),
+            maxTurns: claudeRunner(route) || operatorTurn ? 80 : NOUS_FALLBACK_STEPS, timeoutMs: TURN_MS, shell, stream: Boolean(onText),
             // The operator's own turns are tagged so Space Gateway's fill-first reserve serves them when the pool is full (token audit 3/11).
             caller: operatorTurn ? "nous-operator" : "nous",
             traceId: nousTraceId(turnId), turnId, acted,
@@ -270,6 +274,8 @@ export function turnRunner(options: NousWiringOptions, backend: ReturnType<typeo
       const named = nousSpaceModel(route.model);
       onModel?.((named && !("auto" in named)) || nousFreePoolOf(route.model) ? route.model : prefix ? `${prefix}:${route.model}` : route.model, route.effort);
       const result = await once({ ...route, prompt: withEarlierAttempts(prompt, extra) });
+      // A background turn that used its route's budget ends quietly; the items it did not move are held for the next turn.
+      if (!operatorTurn && !claudeRunner(route) && result.isError && NOUS_STEP_LIMIT.test(result.text)) return { ...result, text: NOUS_NOTHING_NEW, isError: false };
       if (!operatorTurn || !result.isError || !NOUS_STEP_LIMIT.test(result.text)) return result;
       continued = await first?.().catch(() => null) ?? null;
       if (continued) onModel?.(continued.id, continued.effort);
