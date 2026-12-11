@@ -94,7 +94,7 @@ export function EngineerCopilotPane({ pane, isVisible, terminal }: EngineerCopil
   const available = tabsForLayout(layout);
   const activeTab = available.includes(rail.tab as EngineerRailTab) ? rail.tab as EngineerRailTab : "activity";
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const boardShown = layout === "split" || activeTab === "projects" || rail.collapsed;
+  const boardShown = layout === "split" || activeTab === "projects";
 
   return (
     <div ref={paneRef} className="jc-pane ec-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"}

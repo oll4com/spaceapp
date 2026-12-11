@@ -5,7 +5,7 @@ import { mergeWorktree, removeWorktree } from "./worktree-client.js";
 import "./worktree.css";
 
 const NON_CRITICAL_INITIAL_DELAY_MS = 4_000;
-/** The server caches /api/worktrees/item for 5 min (WORKTREE_ITEM_CACHE_TTL_MS): polling faster only re-reads its cache (api audit 2026-11-08; vm208 4/12). */
+/** The server caches /api/worktrees/item for 5 min (WORKTREE_ITEM_CACHE_TTL_MS): polling faster only re-reads its cache (api audit 2026-11-08; vm300 4/12). */
 export const WORKTREE_BADGE_POLL_MS = 300_000;
 
 export interface WorktreeBadgeProps {

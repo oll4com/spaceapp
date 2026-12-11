@@ -14,7 +14,7 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
  * spawns several git processes, so one result per path is shared for this
  * long. Mutations through these routes clear the cache immediately.
  */
-// Each load runs 3-4 git; 200+ panes' badges at 60 s were most of the API's remaining git (vm208 4/12). Remove reads `fresh=1`; mutations clear it.
+// Each load runs 3-4 git; 200+ panes' badges at 60 s were most of the API's remaining git (vm300 4/12). Remove reads `fresh=1`; mutations clear it.
 export const WORKTREE_ITEM_CACHE_TTL_MS = 300_000;
 const worktreeItemCacheMaxEntries = 256;
 

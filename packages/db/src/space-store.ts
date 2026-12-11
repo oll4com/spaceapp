@@ -6027,7 +6027,10 @@ export class PostgresSpaceStore implements SpaceStore {
   }
 
   async settleTaskRuns(nowIso: string): Promise<number> {
-    const result = await this.pool.query(`UPDATE task_runs SET status = 'NO_REPORT' WHERE status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
+    // 11/12 automation audit: 25 runs/day ended NO_REPORT although their pane had answered (its turn end, e.g. NERO "nothing released").
+    const result = await this.pool.query(`UPDATE task_runs r SET status = CASE WHEN EXISTS (SELECT 1 FROM pane_reports p WHERE p.owner_user_id = r.owner_user_id
+        AND p.pane_id = r.pane_id AND p.at = r.report_at AND p.status = 'TURN_END') THEN 'SUCCEEDED' ELSE 'NO_REPORT' END
+      WHERE status = 'RUNNING' AND typed AND COALESCE(report_at, at) < $1`,
       [new Date(Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS).toISOString()]);
     return result.rowCount ?? 0;
   }

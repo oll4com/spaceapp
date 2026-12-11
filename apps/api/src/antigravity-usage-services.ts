@@ -202,6 +202,8 @@ export interface AntigravityUsageProviderOptions {
   now?: () => Date;
   profileLabels?: () => Promise<Map<string, string>>;
   gatewayAccounts?: () => Promise<GatewayAccountRecord[]>;
+  /** Makes a profile's token group-readable again (the wrapper's profile-info runs as its owner); agy 1.5.28 rewrites it 0600. */
+  restoreTokenAccess?: (profileId: string) => Promise<unknown>;
 }
 
 export function createAntigravityUsageAccountProvider(
@@ -235,8 +237,14 @@ export function createAntigravityUsageAccountProvider(
     let tokenJsonStr: string;
     try {
       tokenJsonStr = await readFile(loc.tokenPath, "utf8");
-    } catch {
-      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EACCES" || !options.restoreTokenAccess) return null;
+      try {
+        await options.restoreTokenAccess(loc.profileId);
+        tokenJsonStr = await readFile(loc.tokenPath, "utf8");
+      } catch {
+        return null;
+      }
     }
 
     let tokenData: { id_token?: string | null; id_token_email?: string | null; token?: { access_token?: string; refresh_token?: string; expiry?: string } } | null;

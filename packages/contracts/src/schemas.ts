@@ -9788,7 +9788,7 @@ export const taskItemListResponseSchema = paginated(taskItemSchema);
 /** AWAITING_APPROVAL (plan clipboard:ProxdWUf5jYV step 3): an approval task's pane prepared its action; a Nous decision asks the operator. */
 export const TASK_RUN_STATUSES = ["RUNNING", "SUCCEEDED", "FAILED", "WAITING", "NO_REPORT", "SKIPPED", "REMINDER", "AWAITING_APPROVAL"] as const;
 export const taskRunStatusSchema = z.enum(TASK_RUN_STATUSES);
-/** A typed run with no report at all for this long ends NO_REPORT. */
+/** A typed run undecided this long ends NO_REPORT, or SUCCEEDED when its pane's last report was its turn end (its answer). */
 export const TASK_RUN_NO_REPORT_MS = 6 * 3_600_000;
 /** What a pane report (pane_reports.status) decides about the task typed into it; null: still working. */
 export function taskRunStatusOfReport(status: string): "SUCCEEDED" | "FAILED" | "WAITING" | null {

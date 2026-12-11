@@ -84,21 +84,21 @@ describe("system health collection", () => {
     expect(next.metrics.find((m) => m.id === "disk-app-free")).toMatchObject({ value: 25 * 1024, total: 95 * 1024 });
   });
   it("names the Space data disk by its own mount and drops it when it is the root disk", async () => {
-    const vm208 = [
+    const vm300 = [
       "4280 4259 254:1 / / ro,relatime - ext4 /dev/vda1 rw",
       "19187 4280 8:0 / /srv/disk2 rw,relatime - ext4 /dev/sda rw",
       "19200 4280 254:1 /opt/spaceapp /opt/spaceapp rw,relatime - ext4 /dev/vda1 rw",
       "19210 4280 8:0 /srv-space-var /opt/spaceapp/var rw,relatime - ext4 /dev/sda rw",
     ].join("\n");
-    expect(diskMountOf(vm208, "/")).toEqual({ device: "254:1", mountPoint: "/" });
-    expect(diskMountOf(vm208, "/opt/spaceapp/var")).toEqual({ device: "8:0", mountPoint: "/srv/disk2" });
-    expect(diskMountOf(vm208, "/opt/spaceapp/apps")).toEqual({ device: "254:1", mountPoint: "/" });
+    expect(diskMountOf(vm300, "/")).toEqual({ device: "254:1", mountPoint: "/" });
+    expect(diskMountOf(vm300, "/opt/spaceapp/var")).toEqual({ device: "8:0", mountPoint: "/srv/disk2" });
+    expect(diskMountOf(vm300, "/opt/spaceapp/apps")).toEqual({ device: "254:1", mountPoint: "/" });
     expect(diskMountOf(null, "/")).toBeNull();
     const disks = async (mountinfo: string) => (await new SystemHealthCollector({
       read: async (path) => { if (path === "/proc/self/mountinfo") return mountinfo; throw new Error("unavailable"); },
       filesystem: async () => ({ blocks: 100, bfree: 30, bavail: 25, bsize: 1024 }),
     }).sample()).metrics.filter((m) => m.id.startsWith("disk-") && m.id !== "disk-telemetry").map((m) => [m.id, m.detail]);
-    expect(await disks(vm208)).toEqual([["disk-root", "/"], ["disk-root-free", "/"], ["disk-app", "/srv/disk2"], ["disk-app-free", "/srv/disk2"]]);
+    expect(await disks(vm300)).toEqual([["disk-root", "/"], ["disk-root-free", "/"], ["disk-app", "/srv/disk2"], ["disk-app-free", "/srv/disk2"]]);
     expect(await disks("4280 4259 254:1 / / rw - ext4 /dev/vda1 rw")).toEqual([["disk-root", "/"], ["disk-root-free", "/"]]);
   });
 });

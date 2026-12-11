@@ -383,7 +383,7 @@ describe("task title coordinator", () => {
       },
     });
     if (change === "close") {
-      await expect(service.bindHarnessSession(pane.id, "selected-task")).rejects.toThrow(SpaceConflictError); // 409, not 500 (vm208 4/12 bench)
+      await expect(service.bindHarnessSession(pane.id, "selected-task")).rejects.toThrow(SpaceConflictError); // 409, not 500 (vm300 4/12 bench)
       expect(store.getPane(pane.id).taskMetadata).toBeUndefined();
     } else {
       expect((await service.bindHarnessSession(pane.id, "selected-task")).title).toBe("Pinned task");

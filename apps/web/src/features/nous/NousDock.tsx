@@ -375,7 +375,7 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     band.style.height = `${Math.min(1, bottom / list.scrollHeight) * list.clientHeight}px`;
   }, [markRead]);
   const scheduleRead = useCallback(() => { if (!readFrameRef.current) readFrameRef.current = window.requestAnimationFrame(measureRead); }, [measureRead]);
-  // Not after every render: each read forces a whole-page layout (~51 ms with 200+ panes, vm208 4/12); scroll and row sizes reschedule it themselves.
+  // Not after every render: each read forces a whole-page layout (~51 ms with 200+ panes, vm300 4/12); scroll and row sizes reschedule it themselves.
   useEffect(() => scheduleRead(), [scheduleRead, readUpTo, count, tab, fullscreen, isActive]);
   useEffect(() => () => window.cancelAnimationFrame(readFrameRef.current), []);
   const toLatest = useCallback(() => { const list = listRef.current; readSweptRef.current.at = null; if (list) list.scrollTop = list.scrollHeight; }, []);

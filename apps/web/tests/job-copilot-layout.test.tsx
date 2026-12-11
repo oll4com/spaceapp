@@ -54,10 +54,9 @@ describe("job copilot layout", () => {
   });
 
   it("shows the live browser in split always, and in stacked only on its tab", () => {
-    expect(browserVisible("split", "setup", false)).toBe(true);
-    expect(browserVisible("split", "setup", true)).toBe(true);
-    expect(browserVisible("stacked", "browser", false)).toBe(true);
-    expect(browserVisible("stacked", "queue", false)).toBe(false);
+    expect(browserVisible("split", "setup")).toBe(true);
+    expect(browserVisible("stacked", "browser")).toBe(true);
+    expect(browserVisible("stacked", "queue")).toBe(false);
   });
 });
 
