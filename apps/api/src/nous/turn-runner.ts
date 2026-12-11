@@ -59,8 +59,8 @@ export const NOUS_SHELL_NOTE = "You have a shell tool as the operator's CLI user
 /** Every route not on a Claude runner (Gemini, Antigravity's Claude, Codex, OpenCode's free pools such as GLM) gets this note: there a turn makes many more calls than on Claude (goal 5acd171d; queue 3/12: ~15 reads a turn vs Claude's <1). */
 export const NOUS_GEMINI_BATCH_NOTE = "Each model request re-reads this whole context: when several tool calls do not depend on each other's results, "
   + "make them all in the same reply instead of one per reply. Keep a turn the shape Claude's are (10-30 calls): move the items you hold and end the turn; no research inside a turn (plan ctLH0WLP19Wf B5, 30/11: 145-246 calls on Gemini turns, space_db_query 91 reading information_schema, git log paged 75 times). A question that needs more than a few reads goes to space_subagents or a pane, and you act on its answer. This prompt's sections are the state now: read with a tool only what no section shows, and read nothing twice in a turn unless a call of yours changed it.";
-/** A background turn on such a route stops at this many steps (2× Claude's ~8 calls a turn; queue 10/12: GLM background turns 72-82 calls, operator turns 20). */
-export const NOUS_FALLBACK_STEPS = 16;
+/** A background turn on such a route wraps up at this many steps or tool calls (space-opencode-nous-turn.mjs); 13, not 2× Claude's ~8, leaves room for the batch that crosses it (queue 10/12: GLM 66-67 calls a turn, replay 14-15 at 13, 17 at 16). */
+export const NOUS_FALLBACK_STEPS = 13;
 const claudeRunner = (route: { provider: NousRunProvider; model: string }) => route.provider === "claude" || (route.provider === "opencode" && route.model.startsWith("claude-"));
 export const NOUS_PUBLIC_NOTE = "This is a self-hosted SpaceApp install: it has no web search, no source repository, merge queue or release trains, no Space Gateway "
   + "and no Research Council. Never offer or promise them, and say so when a request needs what this install lacks. "

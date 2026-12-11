@@ -308,17 +308,17 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     let clock = Date.parse("2026-11-04T09:07:55Z");
     const search = vi.fn(async () => { throw Object.assign(new Error("Web search HTTP 429: Rate limit exceeded. Try again in 300s"), { kind: "quota" }); });
     const nous = tools({ web: web({ search, now: () => clock }) });
-    const first = await nous.execute("space_web_search", { query: "Metavallon VC fund II" }, ctx);
+    const first = await nous.execute("space_web_search", { query: "examplevc VC fund II" }, ctx);
     // 9/11 tool errors (42 in 7 days): a quota wait is REFUSED (QUOTA), not a mistake.
     expect(first).toMatchObject({ ok: false, refused: true });
     expect(first.result).toContain("out of quota until 2026-11-04 09:12 UTC");
     clock += 28_000;
-    const again = await nous.execute("space_web_search", { query: "Metavallon Fund II size" }, ctx);
+    const again = await nous.execute("space_web_search", { query: "examplevc Fund II size" }, ctx);
     expect(again.result).toContain("out of quota until 2026-11-04 09:12 UTC");
     expect(again.result).toContain("space_web_read");
     expect(search).toHaveBeenCalledTimes(1);
     clock += 300_000;
-    await nous.execute("space_web_search", { query: "Metavallon Fund II size" }, ctx);
+    await nous.execute("space_web_search", { query: "examplevc Fund II size" }, ctx);
     expect(search).toHaveBeenCalledTimes(2);
   });
 
@@ -348,21 +348,21 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
     const search = vi.fn(async () => { throw Object.assign(new Error("The operation timed out."), { name: "TimeoutError" }); });
     const fallbackSearch = vi.fn(async () => poolSearchFindings({ content: '{"findings":[{"title":"Fund II","url":"https://example.com/fund","finding":"It closed at 50 M."}]}' }));
     const nous = tools({ web: web({ search, fallbackSearch }) });
-    const found = await nous.execute("space_web_search", { query: "Metavallon VC fund II final close size 2026" }, ctx);
+    const found = await nous.execute("space_web_search", { query: "examplevc VC fund II final close size 2026" }, ctx);
     expect(found).toMatchObject({ ok: true });
     expect(found.result).toContain("https://example.com/fund");
     // Overnight 21/11: when the whole query finds nothing in time, its first four words, run beside it, answer.
     fallbackSearch.mockResolvedValueOnce([]);
-    const part = await nous.execute("space_web_search", { query: "Metavallon VC fund II final close size 2026" }, ctx);
+    const part = await nous.execute("space_web_search", { query: "examplevc VC fund II final close size 2026" }, ctx);
     expect(part).toMatchObject({ ok: true });
-    expect(part.result).toMatch(/^Findings for "Metavallon VC fund II" \(the whole query took longer than 40 s; these answer its first words\)/);
-    expect(fallbackSearch).toHaveBeenLastCalledWith("Metavallon VC fund II", expect.any(String), expect.any(AbortSignal), expect.anything());
+    expect(part.result).toMatch(/^Findings for "examplevc VC fund II" \(the whole query took longer than 40 s; these answer its first words\)/);
+    expect(fallbackSearch).toHaveBeenLastCalledWith("examplevc VC fund II", expect.any(String), expect.any(AbortSignal), expect.anything());
     fallbackSearch.mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "TimeoutError" })).mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "TimeoutError" }));
-    const slow = await nous.execute("space_web_search", { query: "Metavallon VC fund II final close size 2026" }, ctx);
+    const slow = await nous.execute("space_web_search", { query: "examplevc VC fund II final close size 2026" }, ctx);
     expect(slow).toMatchObject({ ok: false, refused: true });
-    expect(slow.result).toBe('The search took longer than 40 s; search again with fewer words (e.g. "Metavallon VC fund II"), or read a page you know with space_web_read.');
-    expect(await tools({ web: web({ search }) }).execute("space_web_search", { query: "Metavallon fund" }, ctx)).toMatchObject({ ok: false, refused: true });
-    expect((await tools({ web: web({ search: vi.fn(async () => { throw new Error("HTTP 500"); }) }) }).execute("space_web_search", { query: "Metavallon fund" }, ctx)).refused).toBeFalsy();
+    expect(slow.result).toBe('The search took longer than 40 s; search again with fewer words (e.g. "examplevc VC fund II"), or read a page you know with space_web_read.');
+    expect(await tools({ web: web({ search }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).toMatchObject({ ok: false, refused: true });
+    expect((await tools({ web: web({ search: vi.fn(async () => { throw new Error("HTTP 500"); }) }) }).execute("space_web_search", { query: "examplevc fund" }, ctx)).refused).toBeFalsy();
   });
 
   it("Groq's search answer gives the prompt's JSON findings without its source marks (plan clipboard:VypZ4sl7NR04 step 4)", () => {

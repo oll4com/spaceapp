@@ -1,5 +1,5 @@
 import { needsYouBrowserPage, needsYouPlace, type BrowserPageSummary, type Pane, type SpaceNotification } from "@space/contracts";
-import type { SpaceStore } from "@space/runtime";
+import { SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { BROWSER_CONTROL_IDLE_RELEASE_MS, type BrowserControlActivity } from "./browser-control-activity.js";
 import { safeBrowserObservationUrl } from "./browser-observation.js";
 import type { NotificationService } from "./notifications/service.js";
@@ -42,7 +42,9 @@ export function createNeedsYouPageWatch(deps: {
   /** One read of the browser; true once the watch is over. */
   async function read(paneId: string, watch: { input: number; before?: Page; told?: Set<string> }): Promise<boolean> {
     if (now() - watch.input > BROWSER_CONTROL_IDLE_RELEASE_MS) return true;
-    const pane = await deps.store.getPane(paneId);
+    // A deleted pane ends the watch like a closed one (dev 10/12 23:47Z: pane:CbloP1oTSn-N warned every 3 s for 60 s).
+    let pane: Pane;
+    try { pane = await deps.store.getPane(paneId); } catch (error) { if (error instanceof SpaceNotFoundError) return true; throw error; }
     if (pane.isClosed) return true;
     const active = (await deps.pages(pane)).pages.find((page) => page.isActive);
     const page = { url: active?.url ?? null, title: active?.title ?? null };

@@ -131,7 +131,7 @@ const BOT_DENYLIST = new Set(
     "renovate",
     "snyk-bot",
     "greenkeeper",
-    "mergify",
+    "ExampleCI",
     "allcontributors",
     "imgbot",
     "pre-commit-ci",

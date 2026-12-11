@@ -1,4 +1,5 @@
 import type { SpaceNotification } from "@space/contracts";
+import { SpaceNotFoundError } from "@space/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_CONTROL_IDLE_RELEASE_MS } from "../src/browser-control-activity.js";
 import { boundToBrowser, createNeedsYouPageWatch, NEEDS_YOU_PAGE_WATCH_POLL_MS } from "../src/needs-you-page-watch.js";
@@ -91,6 +92,20 @@ describe("needs-you page watch", () => {
     await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS);
     expect(told).toEqual([]);
     expect(acked.map(([id]) => id)).toEqual(["n3"]);
+    watch.close();
+  });
+
+  it("dev 10/12 23:47Z (pane:CbloP1oTSn-N, 20 warns in 60 s): a deleted browser pane ends the watch at once", async () => {
+    vi.useFakeTimers();
+    const logged: unknown[] = [];
+    const watch = createNeedsYouPageWatch({
+      store: { getPane: async (id: string) => { throw new SpaceNotFoundError(`Pane ${id} was not found.`); }, getRoom: async () => ({ ownerUserId: "user:1" }) } as never,
+      pages: async () => ({ pages: [] }), notifications: { list: async () => [], addPayload: async () => null } as never,
+      tell: async () => undefined, log: (error) => { logged.push(error); }
+    });
+    watch.use("pane:gone");
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS * 5);
+    expect(logged).toEqual([]);
     watch.close();
   });
 });

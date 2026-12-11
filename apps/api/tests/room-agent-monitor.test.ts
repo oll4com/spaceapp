@@ -4,7 +4,7 @@ import { InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { SpaceNotFoundError } from "@space/runtime";
 import type { DashboardActivityDetail } from "../src/agents-dashboard.js";
 import {
-  createRoomAgentMonitor, notePanePrompted, notePaneReached, notePaneSent, OVERLAP_COORDINATED, ROOM_MONITOR_ACTIVE_MS, ROOM_MONITOR_PROMPTED_MS, ROOM_MONITOR_EMPTY_MS, ROOM_MONITOR_OVERLAP_MS, ROOM_MONITOR_OVERLAP_REPEAT_MS, ROOM_MONITOR_QUIET_MS, ROOM_MONITOR_SUPERSEDE_MS, roomMonitorEventText, roomMonitorTransition
+  createRoomAgentMonitor, notePanePrompted, notePaneReached, notePaneSent, OVERLAP_COORDINATED, ROOM_MONITOR_ACTIVE_MS, ROOM_MONITOR_PROMPTED_MS, ROOM_MONITOR_EMPTY_MS, ROOM_MONITOR_LIMIT_REPEAT_MS, ROOM_MONITOR_OVERLAP_MS, ROOM_MONITOR_OVERLAP_REPEAT_MS, ROOM_MONITOR_QUIET_MS, ROOM_MONITOR_SUPERSEDE_MS, roomMonitorEventText, roomMonitorTransition
 } from "../src/room-agent-monitor.js";
 import { waitCloser } from "../src/nous/progress.js";
 
@@ -200,6 +200,24 @@ describe("room agent monitor", () => {
     const resolved = await c.repository.getEvent(wait.eventId);
     expect(resolved).toMatchObject({ status: "RESOLVED", decision: "Needs you: no model could decide this prompt. The pane moved on before anyone answered." });
     expect(waitCloser(resolved!).who).toBe("the operator (escalated to them)");
+  });
+
+  it("goal 53bf54b0: a pane flapping on its usage limit is announced once per 30 min, not on every return (Bob 10/12: 54 in 99 min)", async () => {
+    const c = setup();
+    const flap = async () => {
+      c.set({ "pane:dana-term": { status: "working", source: "native" } });
+      await c.monitor.tick();
+      c.advance(ROOM_MONITOR_ACTIVE_MS);
+      c.set({ "pane:dana-term": { status: "waiting", reason: "Usage limit", source: "screen" } });
+      await c.monitor.tick();
+      c.advance(ROOM_MONITOR_ACTIVE_MS);
+    };
+    const limits = async () => (await c.repository.listEvents("room:monitor1")).filter((event) => event.kind === "USAGE_LIMIT");
+    for (let i = 0; i < 5; i += 1) await flap();
+    expect(await limits()).toHaveLength(1);
+    c.advance(ROOM_MONITOR_LIMIT_REPEAT_MS);
+    await flap();
+    expect(await limits()).toHaveLength(2);
   });
 
   it("27/11 REVIEW: a young generic wait that turns into a named stop resolves as that stop; an older escalated one keeps the operator", async () => {

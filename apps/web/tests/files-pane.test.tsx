@@ -357,6 +357,17 @@ describe("Files list keyboard and labels", () => {
     expect(onNavigateUp).toHaveBeenCalledTimes(2);
   });
 
+  it("a double-click on the list parent row goes up one folder, not three (public issue #421)", () => {
+    const onNavigateUp = vi.fn();
+    render(<FileListView entries={[]} currentPath="/opt/spaceapp" canGoUp viewMode="table" mode="user" onOpenEntry={noop} onEditEntry={noop} onPreviewEntry={noop} onRenameEntry={noop} onChmodEntry={noop} onDeleteEntry={noop} onDownloadEntry={noop} onFilesDropped={noop} onNavigateUp={onNavigateUp} />);
+    const label = screen.getByText(".. (Parent Directory)");
+    // a browser double-click fires click, click, dblclick
+    fireEvent.click(label);
+    fireEvent.click(label);
+    fireEvent.dblClick(label);
+    expect(onNavigateUp).toHaveBeenCalledTimes(1);
+  });
+
   it("names the toolbar filter and path inputs", () => {
     render(<FileManagerToolbar currentPath="/opt/spaceapp" workspaceRoot="/opt/spaceapp" mode="user" isAdminCapable={false} onModeToggle={noop} onNavigate={noop} onRefresh={noop} onNewFile={noop} onNewFolder={noop} onUploadClick={noop} showHidden={false} onToggleHidden={noop} viewMode="table" onToggleViewMode={noop} searchQuery="" onSearchChange={noop} sidebarVisible onToggleSidebar={noop} />);
     expect(screen.getByRole("textbox", { name: "Filter files" })).toBeTruthy();
