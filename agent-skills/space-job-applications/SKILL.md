@@ -200,7 +200,7 @@ same steps, and still record fields and memory.
   Portugal count 14 payments); a digits-only field gets the number only, no currency or separators. It is
   already below the market median (or the posting's range midpoint) by the operator's percentage, so never
   adjust it and never answer a fixed number from memory, except the operator's salary rules the tool returns in
-  `salaryRules` (a floor such as "the higher of the research and EUR 36,000"): apply them to `recommended`, or
+  `salaryRules` (a floor such as "the higher of the research and EUR 50,000"): apply them to `recommended`, or
   alone when it found no figure, and ask nothing then. `askOperator: true` (low confidence or no figure, and no
   rule): `space_job_question_ask` with the figures it found, never a guess. The research lands in the application's
   Activity; old salary answers in memory are superseded by it.

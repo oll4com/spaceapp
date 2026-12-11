@@ -259,9 +259,34 @@ describe("Space provider router", () => {
     for (let turn = 0; turn < 2; turn += 1) {
       const served = await router.run({ model: "auto", effort: "high" }, call);
       expect(served.attempt.route).toBe("ANTIGRAVITY");
-      expect(served.failures.find((failure) => failure.route === "CLAUDE_OPENCODE")).toMatchObject({ kind: "skipped", reason: expect.stringMatching(/pace-held/) });
+      expect(served.failures.find((failure) => failure.route === "CLAUDE_OPENCODE")).toMatchObject({ kind: "skipped", reason: expect.stringMatching(/pace- or reserve-held/) });
     }
     expect(call.mock.calls.some(([attempt]) => attempt.route === "CLAUDE_OPENCODE")).toBe(false);
+  });
+
+  // Plan clipboard:p-C82oWsZkRi step 2 (operator 27/10, 17/11): the paid key serves only when every Max account is at 100%.
+  it("keeps the paid API-key route off while Claude Max has room or is reserve-held, and uses it once Max is out", async () => {
+    let quota = { ready: true, key: "room" };
+    const router = createSpaceRouter({ routes: async () => [{ ...ROUTES[0]!, quota }, ...ROUTES.slice(1)] });
+    let claude = "Claude Code stopped: socket hang up";
+    const call = vi.fn(async (attempt: { id: string; route: string }) => attempt.route === "CLAUDE" ? { text: claude, isError: true }
+      : attempt.route === "CODEX" ? { text: "Codex: quota exhausted (all accounts used).", isError: true } : ok(attempt));
+    const routesOf = () => call.mock.calls.map(([attempt]) => attempt.route);
+    // An outage on Max with room, then the fill-first reserve: the key is skipped both times.
+    for (const refusal of ["Claude Code stopped: socket hang up", "Space Gateway's other Claude accounts reached a usage limit (lab 5-hour 99%); the last one with room, "
+      + "crew (5-hour 80%), is kept for Nous's answers to the operator. Try again in a few minutes."]) {
+      claude = refusal;
+      const served = await router.run({ model: "auto", effort: "high" }, call);
+      expect(served.attempt.route).toBe("ANTIGRAVITY");
+      expect(served.failures.find((failure) => failure.route === "CLAUDE_OPENCODE")).toMatchObject({ kind: "skipped", reason: expect.stringMatching(/every Max account is at 100%/) });
+    }
+    expect(routesOf()).not.toContain("CLAUDE_OPENCODE");
+    expect(await router.first({ model: "auto", effort: "high" })).toMatchObject({ route: "ANTIGRAVITY" });
+    // Every Max account at 100%: the key serves.
+    quota = { ready: false, key: "out" };
+    claude = "All 2 Claude accounts in Space Gateway reached their usage limit. The first one is back in 40m.";
+    const routes = createSpaceRouter({ routes: async () => [{ ...ROUTES[0]!, quota }, ...ROUTES.slice(1)] });
+    expect((await routes.run({ model: "auto", effort: "high" }, call)).attempt.route).toBe("CLAUDE_OPENCODE");
   });
 
   it("returns from Codex to Claude on changed cached room, without retrying an unchanged refusal", async () => {

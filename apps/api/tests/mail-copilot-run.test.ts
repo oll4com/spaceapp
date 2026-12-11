@@ -400,18 +400,18 @@ describe("mail copilot run loop", () => {
     }
   });
 
-  it("matches rule SLvZ9IZgCRc4 against draft body and reasoning when subject/summary omit funding words (Metavallon VC 21/11, mailrev:exampleRev35)", async () => {
+  it("matches rule SLvZ9IZgCRc4 against draft body and reasoning when subject/summary omit funding words (examplevc VC 21/11, mailrev:exampleRev35)", async () => {
     const { app, agent, repository, store, pane, google } = await fixture([
-      { id: "m1", threadId: "t1", from: "George Kroustalakis <gkroust@metavallon.example>", subject: "Catching up on OLL4", minutesAgo: 30, labelIds: ["INBOX"], plain: "Great speaking with you." }]);
+      { id: "m1", threadId: "t1", from: "George Example <gexample@examplevc.example>", subject: "Catching up on OLL4", minutesAgo: 30, labelIds: ["INBOX"], plain: "Great speaking with you." }]);
     try {
       const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
       const rule = await repository.upsertMemory({ ownerUserId: owner, kind: "LESSON", key: "funding-read-first",
         text: "EXCEPTION (operator 12/11 23:06 BKK, mailmem:SLvZ9IZgCRc4): funding / startup program / credits / grant / investor mail always gets a DRAFT + space_mail_review_request so the operator reads it first.",
         contactEmail: null, domain: null, accountEmail: null, tags: [], source: "USER", confidence: 1, pinned: false });
       const review = await app.inject({ method: "POST", url: `${cli}/review`, headers: agent, payload: {
-        draft: { account: "me@gmail.com", to: ["gkroust@metavallon.example"], subject: "Re: Catching up on OLL4",
+        draft: { account: "me@gmail.com", to: ["gexample@examplevc.example"], subject: "Re: Catching up on OLL4",
           text: "Hi George, thank you for the call. We are raising a $500K pre-seed SAFE and enrolled in Anthropic's Claude for Startups program.", threadId: "t1" },
-        summary: "Follow-up to George Kroustalakis after the 11/11 call",
+        summary: "Follow-up to George Example after the 11/11 call",
         reasoning: "Funding mail stays draft + review (rule mailmem:SLvZ9IZgCRc4)." } });
       expect(review.statusCode).toBe(200);
       const reviews = createMailCopilotService({ google: () => google, repository });

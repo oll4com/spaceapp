@@ -1612,7 +1612,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const postingUrl = input.postingUrl ?? (application ? (isImportedJobApplication(application) ? importedJobPostingUrl(toApplication(application)) : application.url) : null);
       const { salaryBelowMarketPercent } = jobApplyCandidateSchema.parse((await profileRecord(owner)).candidate ?? {});
       const researched = await salary.research({ ...input, ...(postingUrl ? { postingUrl } : {}) }, salaryBelowMarketPercent);
-      // Queue 29/10 (Tide Bulgaria and Lithuania asked the operator while jobmem:HtUENSKHFfWw set a EUR 36,000 floor): the operator's salary rules come with every answer.
+      // Queue 29/10 (Tide Bulgaria and Lithuania asked the operator while jobmem:HtUENSKHFfWw set a EUR 50,000 floor): the operator's salary rules come with every answer.
       const rules = (await this.listMemory(owner, { query: "salary", kinds: ["FACT", "LESSON", "PREFERENCE"], site: (application?.ats as JobApplySite | undefined) ?? undefined,
         company: application?.company ?? undefined })).map((memory) => ({ id: memory.id, text: memory.text }));
       const result = rules.length ? { ...researched, askOperator: false, salaryRules: rules } : researched;

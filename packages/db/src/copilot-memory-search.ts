@@ -133,7 +133,7 @@ const REVIEW_QUERY = "always or must or πάντα or παντα";
 const MAIL_WORDS = new Set("mail mails email emails message messages thread threads exception".split(" "));
 const stem = (word: string) => word.length > 4 ? word.replace(/s$/, "") : word;
 /**
- * 21/11 lessons-1121-investor-review-autosent (mailrev:exampleRev35 "Follow-up to Metavallon VC … deck/demo" went out under maySend): the
+ * 21/11 lessons-1121-investor-review-autosent (mailrev:exampleRev35 "Follow-up to examplevc VC … deck/demo" went out under maySend): the
  * funding rule names "funding / startup program / credits", the mail said "VC". A funding-kind mail carries the family's words, so a rule
  * naming any of them requires its review. Read folded; "VC" has two letters, below contentWords' three.
  */

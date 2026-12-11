@@ -269,13 +269,13 @@ describe("May send in the decision flow", () => {
     expect((await f.repository.getDecision(owner, legacy.id))!.outcome).toContain("operator reads first (rule SLvZ9IZgCRc4)");
     // 22/11 (lessons-1121-investor-review-autosent, nous_decision:879172f3): investor/VC mail review stays OPEN even with sendKind mail-review and no planId.
     const mailApprove = { type: "COPILOT" as const, copilot: "MAIL" as const, item: "REVIEW" as const, itemId: "mailrev:exampleRev35", paneId: null, decision: "approve" };
-    const metavallon = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up προς Metavallon VC"),
-      body: "Review mailrev:exampleRev35: follow-up στον George Kroustalakis.", action: mailApprove });
-    expect([metavallon.status, metavallon.outcome]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)"]);
+    const examplevc = await f.service.ask({ ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up προς examplevc VC"),
+      body: "Review mailrev:exampleRev35: follow-up στον George Example.", action: mailApprove });
+    expect([examplevc.status, examplevc.outcome]).toEqual(["OPEN", "operator reads first (rule SLvZ9IZgCRc4)"]);
     // Mail review whose funding/investor signal is only in its body or edited text is held too; reject sends nothing so it is not held.
     const bodyOnly = { ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση follow-up"), body: "Raising a $500K pre-seed SAFE with an investor.", action: mailApprove };
     expect(operatorReadsFirst(bodyOnly)).toBe(true);
-    expect(operatorReadsFirst({ ...metavallon, action: { ...mailApprove, decision: "reject" } })).toBe(false);
+    expect(operatorReadsFirst({ ...examplevc, action: { ...mailApprove, decision: "reject" } })).toBe(false);
     // 23/11 Banggood e9aea0da: Nous's own "not funding" names no funding; a real mention beside it still holds.
     const banggood = { ...ask({ sendKind: "mail-review", files: [] }, "Έγκριση review Banggood (κουπόνια/API follow-up)"), action: mailApprove,
       body: "Affiliate, όχι χρηματοδότηση.\n• Affiliate coupons mail, not funding/investor" };

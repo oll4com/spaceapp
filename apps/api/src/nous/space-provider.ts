@@ -34,6 +34,8 @@ export const NOUS_LIVE_POOLS = [
 export { nousModelTier } from "@space/contracts";
 /** Space Gateway's pace hold of background work (plan clipboard:DotwYXVD2N3n): today's share of every account's week is used. */
 export const NOUS_GATEWAY_PACE_HOLD = /Space Gateway is holding background work|\bPACE_CAP\b/;
+/** Space Gateway's fill-first reserve (balancer.ts fillFirstReservedMessage): the last Claude account with room is kept for the operator's turns. */
+export const NOUS_GATEWAY_RESERVE_HOLD = /is kept for Nous's answers to the operator/;
 /** A route's model for a class (shared with Gateway /pools/space). */
 export const routeModel = (models: NousProviderModel[], tier: 1 | 2 | 3): NousProviderModel | null => nousRouteModel(models, tier);
 
@@ -196,12 +198,20 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
     }
     return { route: attempt.route, name: attempt.name, model: attempt.model, kind, reason: text, resetAt: reset === null ? null : new Date(reset).toISOString() };
   }
-  const paceHeldApiKey = (attempt: SpaceAttempt) => attempt.route === "CLAUDE_OPENCODE" && NOUS_GATEWAY_PACE_HOLD.test(coolingOf("CLAUDE")?.reason ?? "");
+  // Operator 27/10 and 17/11: the paid Claude API key serves only when every Max account is at 100%, never while Max has room or is only pace- or reserve-held.
+  const maxHeldApiKey = (attempt: SpaceAttempt, routes: SpaceRoute[]) => {
+    if (attempt.route !== "CLAUDE_OPENCODE") return false;
+    const cool = coolingOf("CLAUDE");
+    if (cool && (NOUS_GATEWAY_PACE_HOLD.test(cool.reason) || NOUS_GATEWAY_RESERVE_HOLD.test(cool.reason))) return true;
+    // Max's own quota refusal is fresher than the cached room; a throttle or outage leaves that room in place.
+    return cool?.kind !== "quota" && routes.find((route) => route.route === "CLAUDE")?.quota?.ready === true;
+  };
   return {
     /** The first route an auto model may run on now (on, with room, not cooling); null for an explicit model or when none may. */
     async first(choice: SpaceChoice): Promise<SpaceAttempt | null> {
-      const plan = spaceAttempts(choice, await deps.routes());
-      return plan.explicit ? null : plan.attempts.find((attempt) => !coolingOf(attempt.route) && !paceHeldApiKey(attempt)) ?? null;
+      const routes = await deps.routes();
+      const plan = spaceAttempts(choice, routes);
+      return plan.explicit ? null : plan.attempts.find((attempt) => !coolingOf(attempt.route) && !maxHeldApiKey(attempt, routes)) ?? null;
     },
     /** A route's cool-down, for the catalog's reasons. */
     cooling: (route: NousRoute) => { const entry = coolingOf(route); return entry ? { until: new Date(entry.until).toISOString(), kind: entry.kind, reason: entry.reason } : null; },
@@ -219,9 +229,9 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
       const deferred = new Set<SpaceAttempt>();
       // The loop also reaches the attempts it defers to its end.
       for (const [index, attempt] of plan.attempts.entries()) {
-        // Operator 6/11 14:10 BKK (step 6): a pace hold is no shortage, so the paid Claude API key never takes Claude Max's held work.
-        if (!plan.explicit && paceHeldApiKey(attempt)) {
-          failures.push({ route: attempt.route, name: attempt.name, model: attempt.model, kind: "skipped", reason: "Claude Max is only pace-held (its week and 5-hour window have room): the paid Claude API key does not take its work", resetAt: null });
+        // Operator 6/11 14:10 BKK (step 6): a pace or reserve hold is no shortage, so the paid Claude API key never takes Claude Max's held work.
+        if (!plan.explicit && maxHeldApiKey(attempt, routes)) {
+          failures.push({ route: attempt.route, name: attempt.name, model: attempt.model, kind: "skipped", reason: "Claude Max has room or is only pace- or reserve-held: the paid Claude API key serves only when every Max account is at 100%", resetAt: null });
           continue;
         }
         const cool = plan.explicit || deferred.has(attempt) ? null : coolingOf(attempt.route);
@@ -298,8 +308,9 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
       // Plan OtJmfz3Ja-WN step 2: before the turn fails, a Claude route that had no room at its start and has room now is asked once; the order stays.
       if (goesOn()) {
         const tried = new Set(failures.filter((failure) => failure.kind !== "skipped").map((failure) => failure.route));
-        const claude = spaceAttempts(choice, await deps.routes().catch(() => [])).attempts
-          .find((attempt) => attempt.model.startsWith("claude-") && !tried.has(attempt.route) && !coolingOf(attempt.route) && !paceHeldApiKey(attempt));
+        const live = await deps.routes().catch(() => []);
+        const claude = spaceAttempts(choice, live).attempts
+          .find((attempt) => attempt.model.startsWith("claude-") && !tried.has(attempt.route) && !coolingOf(attempt.route) && !maxHeldApiKey(attempt, live));
         const served = claude ? await retry(claude) : null;
         if (served) return served;
       }

@@ -430,7 +430,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
       const rule = (await app.inject({ method: "POST", url: "/api/cli/job-apply/memory", headers: agent, payload: { kind: "LESSON", key: "grades",
         text: "Never ask the operator for school or university grades or GPA; grades are never invented. Skip a posting that requires one.", source: "USER" } })).json().memory;
       await writeFile(join(root, "space_memory_2026-11.md"), ["<!-- space-memory:id=space_memory:rulesal0001 -->", "## 2026-10-29 - Space canonical memory: Salary floor",
-        "- created_at=2026-10-29T08:00:00.000Z", "- Tags: operator-rule", "Never ask the operator about salary: expect at least EUR 36,000 gross a year.", "",
+        "- created_at=2026-10-29T08:00:00.000Z", "- Tags: operator-rule", "Never ask the operator about salary: expect at least EUR 50,000 gross a year.", "",
         "<!-- space-memory:id=space_memory:factcty0001 -->", "## 2026-10-20 - Space canonical memory: Citizenship", "- created_at=2026-10-20T08:00:00.000Z",
         "- Tags: operator-fact", "Citizenship: Greek, EU work permit, no visa sponsorship needed.", ""].join("\n"));
       const started = await app.inject({ method: "POST", url: "/api/cli/job-apply/applications", headers: agent,
@@ -464,7 +464,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
     try {
       // jobmem:5LIIFGJWHYCL: its «do NOT ask the operator» and "Software Engineer" refused Sur's voice-recording link (16/11).
       const rule = (await app.inject({ method: "POST", url: "/api/cli/job-apply/memory", headers: agent, payload: { kind: "LESSON", key: "salary-low-confidence",
-        text: "When space_job_salary_research returns low confidence, do NOT ask the operator: answer the higher of its recommended figure (also from a broader title such as Software Engineer) and the floor EUR 36,000 gross/year. Staff Platform Engineer: EUR 58,000.", source: "USER" } })).json().memory;
+        text: "When space_job_salary_research returns low confidence, do NOT ask the operator: answer the higher of its recommended figure (also from a broader title such as Software Engineer) and the floor EUR 50,000 gross/year. Staff Platform Engineer: EUR 58,000.", source: "USER" } })).json().memory;
       const started = await app.inject({ method: "POST", url: "/api/cli/job-apply/applications", headers: agent,
         payload: { company: "Sur", role: "Staff Software Engineer", ats: "other", url: "https://apply.workable.com/sur/j/1" } });
       const id = started.json().application.id as string;
@@ -519,8 +519,8 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
         payload: { title: "Platform Engineer", seniority: "Staff", city: "Sofia", country: "Bulgaria", applicationId: application.id } })).json();
       expect(await sofia()).toMatchObject({ recommended: null, confidence: "low", askOperator: true });
       const rule = (await app.inject({ method: "POST", url: "/api/cli/job-apply/memory", headers: agent,
-        payload: { kind: "PREFERENCE", key: "salary floor", text: "Salary: answer the higher of the researched recommendation and EUR 36,000 a year, without asking.", source: "USER" } })).json();
-      expect(await sofia()).toMatchObject({ recommended: null, askOperator: false, salaryRules: [{ id: rule.memory.id, text: expect.stringContaining("EUR 36,000") }] });
+        payload: { kind: "PREFERENCE", key: "salary floor", text: "Salary: answer the higher of the researched recommendation and EUR 50,000 a year, without asking.", source: "USER" } })).json();
+      expect(await sofia()).toMatchObject({ recommended: null, askOperator: false, salaryRules: [{ id: rule.memory.id, text: expect.stringContaining("EUR 50,000") }] });
       const sofiaNote = (await app.inject({ method: "GET", url: `/api/job-apply/events?applicationId=${encodeURIComponent(application.id)}&limit=20`, headers })).json().events
         .find((event: { message: string }) => event.message.includes("Sofia"));
       expect(sofiaNote.message).toContain(`Confidence low. Answer by the salary rule in memory (${rule.memory.id}).`);
