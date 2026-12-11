@@ -34,7 +34,7 @@ describe("verdictOf", () => {
 describe("ModelChecks", () => {
   it("marks a model dead on 404 and sets deadSince", async () => {
     const repo = createFakeRepo();
-    let time = 1_700_000_000_000;
+    const time = 1_700_000_000_000;
     const checks = new ModelChecks(repo, () => time);
 
     await checks.record("nvidia", "meta/llama-3", 404, "not found");
@@ -56,7 +56,7 @@ describe("ModelChecks", () => {
 
   it("keeps model dead and saves nothing on a later 429", async () => {
     const repo = createFakeRepo();
-    let time = 1_700_000_000_000;
+    const time = 1_700_000_000_000;
     const checks = new ModelChecks(repo, () => time);
 
     await checks.record("nvidia", "meta/llama-3", 404, "not found");
@@ -69,7 +69,7 @@ describe("ModelChecks", () => {
 
   it("revives model on 200, clearing reason and deadSince", async () => {
     const repo = createFakeRepo();
-    let time = 1_700_000_000_000;
+    const time = 1_700_000_000_000;
     const checks = new ModelChecks(repo, () => time);
 
     await checks.record("nvidia", "meta/llama-3", 404, "not found");
@@ -92,7 +92,7 @@ describe("ModelChecks", () => {
 
   it("saves every call when always = true", async () => {
     const repo = createFakeRepo();
-    let time = 1_700_000_000_000;
+    const time = 1_700_000_000_000;
     const checks = new ModelChecks(repo, () => time);
 
     await checks.record("nvidia", "meta/llama-3", 200, null, true);
