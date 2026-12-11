@@ -643,6 +643,8 @@
    while it is shown, the rail body that shares its grid cell must not cover it. */
 .jc-pane[data-layout="stacked"]:is([data-browser="visible"], [data-mail="visible"]) .jc-rail-body { visibility: hidden; pointer-events: none; }
 .jc-pane[data-layout="stacked"]:is([data-browser="visible"], [data-mail="visible"]) .jc-rail-body { z-index: 0; }
+/* Any pane's main tab (Alerts, Findings, Projects, Studio, Preview, Mailbox): the opaque rail body must not cover it. */
+.jc-pane[data-layout="stacked"]:has(.jc-main[data-active="true"]) .jc-rail-body { visibility: hidden; pointer-events: none; }
 .jc-pane[data-layout="stacked"]:is([data-browser="hidden"], [data-mail="hidden"]) .jc-rail-body { z-index: 1; }
 .jc-pane[data-layout="stacked"] .jc-form-grid, .jc-pane[data-layout="stacked"] .jc-caps { grid-template-columns: minmax(0, 1fr); }
 .jc-pane[data-layout="stacked"] .jc-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }

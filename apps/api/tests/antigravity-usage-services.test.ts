@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GatewayAccountRecord } from "@space/db";
@@ -337,6 +337,27 @@ describe("antigravity usage services", () => {
       expect(oauthCalls).toBe(1);
       expect(bearers.every((b) => b === "Bearer fresh")).toBe(true);
       expect(await readFile(tokenPath, "utf8")).toBe(original);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+  it("asks the wrapper to make an unreadable token readable again and lists the account (agy 1.5.28 writes it 0600, 11/12)", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "space-test-gemini-"));
+    try {
+      const dir = join(tempDir, "space-gemini", "home", ".gemini", "antigravity-cli");
+      await mkdir(dir, { recursive: true });
+      const tokenPath = join(dir, "antigravity-oauth-token");
+      await writeFile(tokenPath, JSON.stringify({ token: { access_token: "a", expiry: new Date(Date.now() + 3_600_000).toISOString() }, id_token_email: "main@example.test" }), "utf8");
+      await chmod(tokenPath, 0o000);
+      const restored: string[] = [];
+      const provider = createAntigravityUsageAccountProvider({
+        codexHome: tempDir,
+        fetchImpl: (async () => ({ ok: true, status: 200, json: async () => ({}) }) as Response) as unknown as typeof fetch,
+        restoreTokenAccess: async (profileId) => { restored.push(profileId); await chmod(tokenPath, 0o600); }
+      });
+      const list = await provider();
+      expect(restored).toEqual(["main"]);
+      expect(list.data.map((account) => account.email)).toEqual(["main@example.test"]);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }

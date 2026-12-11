@@ -18,6 +18,17 @@ describe("stacked copilot surfaces", () => {
     expect(hideRule).toContain(`[${attribute}="visible"]`);
     expect(css).toMatch(new RegExp(`\\[${attribute}="hidden"\\][^{]*\\.jc-rail-body \\{ z-index: 1; \\}`));
   });
+
+  // Operator 2026-12-11: a narrow Monitoring Copilot showed an empty Alerts tab (the rail body covered it), as did every pane with a .jc-main tab.
+  it.each([
+    "monitoring-copilot-pane/MonitoringCopilotPane.tsx", "security-copilot-pane/SecurityCopilotPane.tsx", "engineer-copilot-pane/EngineerCopilotPane.tsx",
+    "design-pane/DesignPane.tsx", "app-studio-pane/AppStudioPane.tsx", "video-pane/VideoPane.tsx", "mail-copilot-pane/MailCopilotPane.tsx"
+  ])("%s shows its main tab in front of the rail body, only on that tab", (file) => {
+    const pane = readFileSync(resolve(src, file), "utf8");
+    expect(pane).toMatch(/className="jc-main [^"]*"[^>]*data-active=\{/);
+    expect(pane).toMatch(/Shown = layout === "split" \|\| activeTab === "[a-z]+";/);
+    expect(css).toContain('.jc-pane[data-layout="stacked"]:has(.jc-main[data-active="true"]) .jc-rail-body { visibility: hidden; pointer-events: none; }');
+  });
 });
 
 // Copilot panes at phone width (operator report 2026-10-18): nothing may push the bar, a tab or a panel past the pane.

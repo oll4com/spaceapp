@@ -63,7 +63,7 @@ import { roomComposerEmpty, roomComposerHolds } from "../room-terminal-screen.js
 import { spaceTypedTexts } from "../cli-prompt-submit.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "./guardrails.js";
 import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
-import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
+import { busyHandOff, busyPaneGuard, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
 import { answerWithoutCliHold, approvalAnsweredSince, noAiCliPane } from "./approved-pane-delivery.js";
@@ -476,7 +476,7 @@ export function createNousTools(deps: NousToolDeps) {
       if (sent.ok && deps.closeouts?.saveRequested && NOUS_SAVE_REQUEST.test(args.text)) await deps.closeouts.saveRequested(ctx.owner, room.id, panes.map((pane) => pane.id)).catch(() => undefined);
       const busyNote = (busy.length ? `${busy.map(paneLabel).join(", ")} ${busy.length === 1 ? "was" : "were"} busy: the text goes after the current turn (stop the pane first to interrupt it). ` : "")
         // Operator 31/10 «το πολύ 3 λεπτά»: a text queued behind a busy pane is the moment to take a new pane for an operator request.
-        + (busy.length || parseResults(sent.result).some((result) => result.status === "PENDING") ? "If it serves an operator request, open a new pane for it instead: never wait for a busy agent more than 3 minutes. " : "");
+        + ((busy.length || parseResults(sent.result).some((result) => result.status === "PENDING")) && !panes.every((pane) => TOOL_COPILOT_MODES.has(pane.mode)) ? "If it serves an operator request, open a new pane for it instead: never wait for a busy agent more than 3 minutes. " : "");
       // Daily review 2026-10-20: 17 texts in 24 h held by Space's safety guard came back as raw JSON and were sent again as they were.
       if (!sent.ok && parseResults(sent.result).some((result) => /held by Jev Safety Guard/i.test(result.detail ?? ""))) {
         // Queue item 28: the guard is a model's score, so name the words that read as destructive; Nous rephrases what the text does, the threshold stays.

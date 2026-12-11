@@ -729,7 +729,7 @@ export function scopeLimitsLost(message: string, brief: string): string[] {
   });
   return [...after, ...before];
 }
-// Correction 28/11 2ea8dcda: «ο περιορισμός στο api» (e7eb5e7c) became "NO IO write caps on vm208 … every deploy" (dc7cfbe6b0); a brief may say all only when the operator did.
+// Correction 28/11 2ea8dcda: «ο περιορισμός στο api» (e7eb5e7c) became "NO IO write caps on vm300 … every deploy" (dc7cfbe6b0); a brief may say all only when the operator did.
 const SCOPE_ALL_SAID = /\b(?:every\w*|all|any\w*|each)\b|(?<!\p{L})(?:παντου|οπουδηποτε|καθε|ολ(?:α|ες|ους|οι|ων|η|ο|ου|ης))(?!\p{L})/u;
 const SCOPE_WIDENED = /\b(?:everywhere|anywhere|across the board|(?:every|all(?: the)?|each) (?:hosts?|servers?|vms?|machines?|services?|units?|drop-?ins?|instances?|nodes?|places?|paths?|sites?|pages?|accounts?|repos?))\b|(?<!\p{L})(?:παντου|οπουδηποτε)(?!\p{L})/u;
 /** The brief's "everywhere"/"every host" when the operator's message names no such scope, or null. */

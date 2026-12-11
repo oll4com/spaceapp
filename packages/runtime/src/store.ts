@@ -1057,7 +1057,7 @@ export interface SpaceStore {
   listTaskRuns(ownerUserId: string, query: ListTaskRunsQuery & { since?: string }): MaybePromise<TaskRunListResponse>;
   /** A pane report decides (or refreshes) the newest run typed into that pane before it; false when no open run took it. */
   noteTaskRunReport(ownerUserId: string, report: TaskRunReport): MaybePromise<boolean>;
-  /** Typed runs with no report for TASK_RUN_NO_REPORT_MS end NO_REPORT. */
+  /** Typed runs undecided for TASK_RUN_NO_REPORT_MS end SUCCEEDED when their pane's last word was its turn end, else NO_REPORT. */
   settleTaskRuns(nowIso: string): MaybePromise<number>;
   /** Task runs and webhook delivery ids are a class-B log: each owner's rows older than their history period (history.periodDays) go. */
   pruneTaskRuns(nowIso: string): MaybePromise<number>;
@@ -2764,6 +2764,8 @@ export class InMemorySpaceStore implements SpaceStore {
   private clipboardSequence = 0;
   private taskItems = new Map<string, InMemoryTaskItemRecord>();
   private taskRuns: Array<Omit<TaskRun, "roomName" | "paneName" | "steps"> & { ownerUserId: string }> = [];
+  /** Runs whose last report was their pane's turn end (settleTaskRuns: SUCCEEDED, not NO_REPORT). */
+  private turnEndedRuns = new Set<string>();
   private taskSequence = 0;
   private userLinks = new Map<string, InMemoryUserLinkRecord>();
   private initializedUserLinkLibraries = new Set<string>();
@@ -4062,6 +4064,7 @@ export class InMemorySpaceStore implements SpaceStore {
     const prepared = decided === "WAITING" && run.status === "RUNNING" && run.decisionId === null && this.taskItems.get(run.taskId)?.item.approval === "BEFORE_ACTION";
     Object.assign(run, { status: prepared ? "AWAITING_APPROVAL" : decided ?? run.status, reportAt: report.at, report: report.summary.slice(0, 500),
       output: [report.summary, report.body].filter(Boolean).join("\n\n") });
+    if (report.status === "TURN_END") this.turnEndedRuns.add(run.id); else this.turnEndedRuns.delete(run.id);
     return true;
   }
 
@@ -4166,7 +4169,7 @@ export class InMemorySpaceStore implements SpaceStore {
   settleTaskRuns(nowIso: string): number {
     const before = Date.parse(nowIso) - TASK_RUN_NO_REPORT_MS;
     const stale = this.taskRuns.filter((run) => run.status === "RUNNING" && run.typed && Date.parse(run.reportAt ?? run.at) < before);
-    for (const run of stale) run.status = "NO_REPORT";
+    for (const run of stale) run.status = this.turnEndedRuns.has(run.id) ? "SUCCEEDED" : "NO_REPORT";
     return stale.length;
   }
 

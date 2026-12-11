@@ -9,7 +9,7 @@ import { createMonitoringCollector, type MonitoringCollector } from "../monitori
 /**
  * The server's load as Nous reads it (plan clipboard:VZEewZRaodZR step R1): OVERLOADED only while swap is past 90%, otherwise CALM
  * (operator 3/11, nous_msg:7c17475390c842e8bdbf485e): the worse of the physical host's swap and the swap of this VM, which runs the panes
- * and Postgres (14/11: vm208 at 100% swap, D-state CLIs and Postgres timeouts read CALM from pve's 8.64%). CPU, RAM and load are shown only.
+ * and Postgres (14/11: vm300 at 100% swap, D-state CLIs and Postgres timeouts read CALM from pve's 8.64%). CPU, RAM and load are shown only.
  */
 
 export type NousLoadLevel = "CALM" | "BUSY" | "OVERLOADED";

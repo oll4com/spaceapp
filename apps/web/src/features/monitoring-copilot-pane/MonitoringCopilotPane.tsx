@@ -120,7 +120,7 @@ export function MonitoringCopilotPane({ pane, isVisible, terminal }: MonitoringC
     badge: id === "activity" ? needsYou || null : id === "alerts" ? firing?.CRITICAL || null : null, available: true }));
   const activeTab = resolveActiveTab(rail.tab, layout);
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const alertsShown = layout === "split" || activeTab === "alerts" || rail.collapsed;
+  const alertsShown = layout === "split" || activeTab === "alerts";
   const paused = settings?.paused ?? false;
   const runLabel = paused ? t("Paused") : run?.status === "PAUSED" ? t("Run paused") : run?.status === "STOPPED" ? t("Run stopped")
     : collector?.reachable === false ? t("Collector down") : firing ? t("{critical} critical · {warnings} warnings", { critical: firing.CRITICAL, warnings: firing.WARNING }) : t("Loading");

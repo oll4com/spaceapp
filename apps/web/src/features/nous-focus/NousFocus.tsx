@@ -98,6 +98,11 @@ async function revealNeed(paneId: string, target: string, live: () => boolean): 
     if (pageId && (await api.revealBrowserNeed(paneId, pageId).catch(() => null))?.revealed) return;
   }
 }
+/** Teleport drives a running browser only: a reopened pane's (closing stopped it) or a stopped one starts again, at the card's page (operator 11/12). */
+async function floatBrowser(paneId: string, target: string | undefined): Promise<void> {
+  const running = await api.browserSession(paneId).then(({ session }) => session?.status !== "CLOSED" && session?.status !== "ERROR", () => false);
+  if (!running) await api.startBrowserSession(paneId, { targetUrl: /^url:(https?:\/\/\S+)$/.exec(target ?? "")?.[1] ?? "about:blank" });
+}
 /** The float's tab for a card's page: its tab, else a tab at its address, else a new one there (5/12: Iris's url: card floated the browser's GitHub tab). */
 async function floatTab(paneId: string, target: string | undefined): Promise<string | undefined> {
   const tab = /^tab:(\S+)$/.exec(target ?? "")?.[1];
@@ -187,6 +192,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         if (!pane || pane.isClosed) throw new Error(paneGone);
         markWent(record, gone);
         const page = record && !gone ? needsYouBrowserPage(record) : null;
+        if (HANDOFF_MODES.has(pane.mode)) await floatBrowser(detail.paneId, page?.paneId === detail.paneId ? page.target : record?.link.target);
         const tab = page?.paneId === detail.paneId ? await floatTab(detail.paneId, page.target) : undefined;
         setFloat({ detail, record: record ?? null, target: { roomId: detail.roomId, paneId: detail.paneId, title: pane.title, browser: HANDOFF_MODES.has(pane.mode), ...(tab ? { pageId: tab } : {}) } });
       } catch (failure) {

@@ -116,7 +116,7 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
     badge: id === "activity" ? needsYou || null : id === "findings" ? (counts ? counts.P0 + counts.P1 : 0) || null : null, available: true }));
   const activeTab = resolveActiveTab(rail.tab, layout);
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const findingsShown = layout === "split" || activeTab === "findings" || rail.collapsed;
+  const findingsShown = layout === "split" || activeTab === "findings";
   const paused = settings?.paused ?? false;
   const runLabel = paused ? t("Paused") : run?.status === "PAUSED" ? t("Run paused") : run?.status === "STOPPED" ? t("Run stopped")
     : counts ? t("{p0} P0 · {p1} P1 · {p2} P2", { p0: counts.P0, p1: counts.P1, p2: counts.P2 }) : t("Loading");

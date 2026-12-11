@@ -464,7 +464,7 @@ still unmeasured.
     (`pve_backup_safety_hook.sh job-init`) and 2026-09-30, and succeeded on
     2026-10-07 (with one warning).
   - Artifact bytes off the host since 2026-11-15 (DATA-003, Nous decision 37749): the same nightly run
-    (02:40 Asia/Bangkok on public-host, target `b2:intratrade-pve-offsite/space-vm208/artifacts` beside its `db`)
+    (02:40 Asia/Bangkok on public-host, target `b2:intratrade-pve-offsite/space-vm300/artifacts` beside its `db`)
     copies `/opt/spaceapp/var/artifacts` (Agent Files, uploads, screenshots, CLI workspaces; ~16.4 GB, 28k files)
     with `rclone copy`, never sync, so nothing on B2 is deleted. Browser profiles (`browser-profiles*`) stay on
     the host: they hold the operator's cookies and sign-ins. The copy runs only inside 02:00-05:00 Bangkok

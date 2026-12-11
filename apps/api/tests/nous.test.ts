@@ -413,6 +413,26 @@ describe("Nous's world", () => {
     expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Not sent: Bob got the same work") });
   });
 
+  // Goal e803a663 (11/12 02:31Z Nik in Cleo, 3rd misroute): a Job Copilot order opened plain CLI panes Jack, Leo, Max, which have no Job Copilot tools or browser.
+  it("gives a Job Copilot pane its order itself, now when idle with an open report, after its turn when running, and never opens a plain pane for it", async () => {
+    const f = toolFixture();
+    f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy", { mode: "JOB_APPLY" })];
+    f.deps.paneLastWorkReport = async () => ({ status: "PROGRESS", at: new Date().toISOString(), summary: "Applied 3 of 10; jobq question on Mercadona waits", planId: null });
+    let state = "IDLE";
+    f.deps.inspectPane = async () => ({ text: "────\n❯ \n────", state, sessionId: "session:1", tasks: [] } as never);
+    const tools = createNousTools(f.deps), text = "Fill the Thales screening questionnaire, then check micro1.";
+    expect((await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx)).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
+    f.roomTool.mockClear();
+    state = "RUNNING";
+    const later = await tools.execute("space_copilot_brief", { room: "Main", pane: "Andy", text: "Then answer the Zeta screening form." }, ctx);
+    expect(later.ok).toBe(true);
+    expect(later.result).not.toContain("open a new pane");
+    expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
+    expect(f.roomTool).toHaveBeenLastCalledWith("send_to_pane", expect.not.objectContaining({ when: "now" }), expect.anything()); // no `when`: Space Control queues it AFTER_TURN
+    expect(f.roomTool).not.toHaveBeenCalledWith("open_panes", expect.anything(), expect.anything());
+  });
+
   it("holds a coordination, addition or continue for a busy pane instead of opening a new pane for it (6/12: Cleo got Bob, Dana, Hugo, Iris)", async () => {
     const f = toolFixture();
     f.deps.listPanes = async (roomId) => roomId !== "room:main0001" ? [] : [pane("pane:andy0001", roomId, "Andy")];

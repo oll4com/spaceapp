@@ -717,6 +717,25 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(0);
   });
 
+  it("11/12: in Nous fullscreen Reopen the pane on a closed browser starts its browser at the card's page before Teleport", async () => {
+    nousFullscreen = true;
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    // Closing the pane stopped its browser: the session route answers 404 until a start.
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/browser/session") && init?.method !== "POST"
+      ? Response.json({ error: "none" }, { status: 404 }) : base(input, init));
+    render(<Harness />);
+    const record = needsYou("discord", { link: { roomId: "room:work000001", paneId: CODY, target: "url:https://discord.com/login" } });
+    records = [record];
+    await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: CODY, immediate: true, notification: record }));
+    await advance(0);
+    const calls = vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url).replace(/^.*\/browser\//, "")}`).filter((call) => /session|teleport$/.test(call));
+    expect(calls.slice(0, 3)).toEqual(["GET session", "POST session", "POST teleport"]);
+    const start = vi.mocked(fetch).mock.calls.find(([url, init]) => init?.method === "POST" && String(url).endsWith("/browser/session"));
+    expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({ targetUrl: "https://discord.com/login" });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cody" })).getByRole("button", { name: "Close" }));
+    await advance(0);
+  });
+
   it("nous_msg:6345d547: Captcha mode puts more frame polls out and sends every move of a drag with its own time, uncoalesced", async () => {
     nousFullscreen = true;
     const base = vi.mocked(fetch).getMockImplementation()!;

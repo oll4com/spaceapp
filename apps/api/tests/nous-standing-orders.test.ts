@@ -2129,7 +2129,7 @@ describe("createPaneSaves: a pane's save by its stamp, or by the id its screen p
 });
 
 describe("worktree pending cache", () => {
-  it("reuses a worktree's git reads across calls: clean is re-read after WORKTREE_CLEAN_TTL_MS (vm208 4/12 git storm)", async () => {
+  it("reuses a worktree's git reads across calls: clean is re-read after WORKTREE_CLEAN_TTL_MS (vm300 4/12 git storm)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "space-standing-wt-ttl-"));
     const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
     vi.useFakeTimers({ toFake: ["Date"] });

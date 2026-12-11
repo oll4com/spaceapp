@@ -432,7 +432,7 @@ describe("job copilot salary research (operator rule 2026-10-25)", () => {
       await writeFile(join(root, "space_memory_2026-11.md"), ["<!-- space-memory:id=space_memory:rulesal0001 -->", "## 2026-10-29 - Space canonical memory: Salary floor",
         "- created_at=2026-10-29T08:00:00.000Z", "- Tags: operator-rule", "Never ask the operator about salary: expect at least EUR 50,000 gross a year.", "",
         "<!-- space-memory:id=space_memory:factcty0001 -->", "## 2026-10-20 - Space canonical memory: Citizenship", "- created_at=2026-10-20T08:00:00.000Z",
-        "- Tags: operator-fact", "Citizenship: Greek, EU work permit, no visa sponsorship needed.", ""].join("\n"));
+        "- Tags: operator-fact", "Citizenship: Example, EU work permit, no visa sponsorship needed.", ""].join("\n"));
       const started = await app.inject({ method: "POST", url: "/api/cli/job-apply/applications", headers: agent,
         payload: { company: "Heritage Holdings", role: "Engineer", ats: "greenhouse", url: "https://boards.greenhouse.io/heritage/jobs/1" } });
       const id = started.json().application.id as string;

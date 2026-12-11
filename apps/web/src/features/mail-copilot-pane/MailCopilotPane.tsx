@@ -176,7 +176,7 @@ export function MailCopilotPane({ pane, isVisible, terminal }: MailCopilotPanePr
   const activeTab = resolveActiveTab(rail.tab, layout);
   // The stacked layout has no collapsed rail: the strip is the pane's navigation.
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const mailShown = layout === "split" || activeTab === "mail" || rail.collapsed;
+  const mailShown = layout === "split" || activeTab === "mail";
 
   return (
     <div ref={paneRef} className="jc-pane mc-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-mail={mailShown ? "visible" : "hidden"}

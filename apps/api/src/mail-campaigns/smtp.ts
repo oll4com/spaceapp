@@ -92,7 +92,7 @@ async function withSession<T>(options: SmtpOptions, use: (command: Command) => P
   try { return await use(session.command); } finally { session.quit(); }
 }
 
-// One TLS+AUTH per sender pass, not per mail (4/12: 183 ms RTT vm208 -> public-host made each mail ~3.3 s, ~1,050/h). A session is reused
+// One TLS+AUTH per sender pass, not per mail (4/12: 183 ms RTT vm300 -> public-host made each mail ~3.3 s, ~1,050/h). A session is reused
 // only between back-to-back mails of the same login and closes after this idle time, so in practice it lives for one pass.
 const IDLE_CLOSE_MS = 2_000;
 const idle = new Map<string, { session: Session; timer: NodeJS.Timeout }>();

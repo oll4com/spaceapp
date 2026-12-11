@@ -53,7 +53,7 @@ describe("UnboxExpert double opt-in", () => {
     expect(raw).toContain("Content-Type: text/plain; charset=utf-8");
     const text = Buffer.from(raw.split("\r\n\r\n")[1]!.replace(/\r\n/g, ""), "base64").toString("utf8");
     expect(text).toContain("Αν δεν το ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα");
-    expect(text).toContain("Ιωάννη Διακίδη 136, Περιβόλα, 26335 Πάτρα");
+    expect(text).toContain("Οδός Παραδείγματος 1, 00000 Πάτρα");
     expect(text).toContain("https://unboxexpert.example/el/newsletter/confirm/?t=");
 
     const token = t.tokenOf(t.sent[0]!);

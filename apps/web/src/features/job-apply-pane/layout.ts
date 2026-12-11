@@ -22,7 +22,7 @@ export function resolveActiveTab(tab: string | null | undefined, layout: JobCopi
 }
 
 /** Whether the live browser surface is the visible one for this layout and tab. */
-export function browserVisible(layout: JobCopilotLayout, activeTab: CopilotRailTab, railCollapsed: boolean): boolean {
+export function browserVisible(layout: JobCopilotLayout, activeTab: CopilotRailTab): boolean {
   if (layout === "split") return true;
-  return activeTab === "browser" || railCollapsed;
+  return activeTab === "browser";
 }

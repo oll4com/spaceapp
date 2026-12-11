@@ -25,7 +25,7 @@ export const OPTIN_TEXTS = {
     en: "I want to receive weekly digital game deals from UnboxExpert. I can unsubscribe with one click."
   }
 } as const;
-const FOOTER = "UnboxExpert · INTRATRADE ΜΟΝΟΠΡΟΣΩΠΗ Ι.Κ.Ε. · Ιωάννη Διακίδη 136, Περιβόλα, 26335 Πάτρα · ΓΕΜΗ 180769616000";
+const FOOTER = "UnboxExpert · INTRATRADE ΜΟΝΟΠΡΟΣΩΠΗ Ι.Κ.Ε. · Οδός Παραδείγματος 1, 00000 Πάτρα · ΓΕΜΗ 000000000000";
 const TOKEN_TTL_MS = 48 * 3_600_000;
 const HOUR = 3_600_000;
 

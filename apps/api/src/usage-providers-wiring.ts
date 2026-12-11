@@ -1,4 +1,6 @@
-import type { AntigravityUsageAccountList, ApiProviderAccountList, ClaudeUsageAccountList } from "@space/contracts";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { SPACE_INSTALL_ROOT, type AntigravityUsageAccountList, type ApiProviderAccountList, type ClaudeUsageAccountList } from "@space/contracts";
 import type { GatewayRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { createAntigravityUsageAccountProvider } from "./antigravity-usage-services.js";
@@ -8,6 +10,7 @@ import type { CliTerminalManager } from "./cli-terminal.js";
 import type { SpaceApiConfig } from "./config.js";
 import type { GatewayAdminService } from "./gateway/gateway-service.js";
 import { createHostStatsProvider, type HostStatsProvider } from "./host-stats.js";
+import { execFile } from "./safe-child-process.js";
 
 type UsageProvidersDeps = {
   options: {
@@ -59,7 +62,9 @@ export function createUsageProviders(deps: UsageProvidersDeps) {
           return new Map();
         }
       },
-      gatewayAccounts: () => gatewayRepositoryFor().listAccounts()
+      gatewayAccounts: () => gatewayRepositoryFor().listAccounts(),
+      restoreTokenAccess: (profileId) => promisify(execFile)(join(config.cliCommandPath ?? `${SPACE_INSTALL_ROOT}/bin`, "gemini-vscode-parity"),
+        ["profile-info", profileId], { timeout: 12_000, maxBuffer: 16 * 1024 })
     });
   const claudeUsageProvider = options.claudeUsageProvider ?? createClaudeUsageAccountProvider({
     listProfiles: async () => store.listCliAccountProfiles("cli:claude"),
