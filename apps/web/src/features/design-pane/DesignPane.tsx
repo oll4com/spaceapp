@@ -117,7 +117,7 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
   const tabs: CopilotRailTabDefinition<DesignRailTab>[] = tabsForLayout(layout).map((id) => ({ id, label: TAB_LABELS[id], icon: TAB_ICONS[id], badge: id === "requests" ? open.length || null : null, available: true }));
   const activeTab = resolveActiveTab(rail.tab, layout);
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const studioShown = layout === "split" || activeTab === "studio" || rail.collapsed;
+  const studioShown = layout === "split" || activeTab === "studio";
 
   return (
     <div ref={paneRef} className="jc-pane dz-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"}

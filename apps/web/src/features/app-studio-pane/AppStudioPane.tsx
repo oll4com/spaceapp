@@ -95,7 +95,7 @@ export function AppStudioPane({ pane, isVisible, terminal }: AppStudioPaneProps)
     badge: id === "activity" ? run?.openQuestions || null : null, available: true }));
   const activeTab = resolveActiveTab(rail.tab, layout);
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const previewShown = layout === "split" || activeTab === "preview" || rail.collapsed;
+  const previewShown = layout === "split" || activeTab === "preview";
   const runLabel = paused ? t("Paused") : run?.status === "PAUSED" ? t("Run paused") : run?.status === "STOPPED" ? t("Run stopped")
     : run?.pendingBriefs ? t(run.pendingBriefs === 1 ? "{count} brief" : "{count} briefs", { count: run.pendingBriefs }) : t("No briefs");
 

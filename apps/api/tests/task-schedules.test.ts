@@ -932,6 +932,13 @@ describe("scheduled tasks", () => {
     const all = store.listTaskRuns(owner, { limit: 100, taskId: typedId });
     expect(all.runs.map((run) => run.status)).toEqual(["NO_REPORT", "SUCCEEDED"]);
     expect(all.counts).toMatchObject({ NO_REPORT: 1, SUCCEEDED: 1, RUNNING: 0, REMINDER: 0 });
+    // A run whose pane answered with its turn end, and said nothing after, ends SUCCEEDED at the same 6 h (automation audit 11/12).
+    vi.setSystemTime(Date.parse("2026-10-15T14:00:20.000Z"));
+    await runner.tick();
+    expect(report("2026-10-15T14:01:00.000Z", "TURN_END", "Nothing released or issued.")).toBe(true);
+    expect(store.settleTaskRuns("2026-10-15T20:01:00.000Z")).toBe(0);
+    expect(store.settleTaskRuns("2026-10-15T20:01:01.000Z")).toBe(1);
+    expect(store.listTaskRuns(owner, { limit: 100, taskId: typedId }).runs.map((run) => run.status)).toEqual(["SUCCEEDED", "NO_REPORT", "SUCCEEDED"]);
     // Paged by id, newest first.
     const first = store.listTaskRuns(owner, { limit: 2 });
     expect(first.hasMore).toBe(true);

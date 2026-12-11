@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("NousRemoteMark", () => {
   it("shows Remote with the connected Nous's address and last request, and Managing N, and opens Settings > Account", async () => {
     apiMock.liveDeviceSessions.mockResolvedValue({ sessions: [
-      { deviceId: "appdev:a", app: "spaceapp-link", name: "SpaceApp vm_lab_j", ip: "203.0.113.7", since: at, scopes: ["read", "act"],
+      { deviceId: "appdev:a", app: "spaceapp-link", name: "SpaceApp host47", ip: "203.0.113.7", since: at, scopes: ["read", "act"],
         last: { method: "POST", path: "/api/control/v1/commands", at }, rttMs: 23 },
       { deviceId: "appdev:p", app: "spaceapp-mobile", name: "Pixel", ip: "198.51.100.2", since: at, scopes: ["read"], last: null, rttMs: null }] });
     apiMock.listInstanceLinks.mockResolvedValue({ links: [{ id: "link:one", label: "SpaceApp vm_lab_i", origins: ["https://vm_lab_i.example:4911"], deviceId: "appdev:x",
@@ -22,7 +22,7 @@ describe("NousRemoteMark", () => {
     render(<NousRemoteMark active />);
     const remote = await screen.findByRole("button", { name: "Remote" });
     const info = remote.getAttribute("title")!;
-    expect(info).toContain("SpaceApp vm_lab_j from 203.0.113.7");
+    expect(info).toContain("SpaceApp host47 from 203.0.113.7");
     expect(info).toContain("May read, act");
     expect(info).toContain("Last request POST /api/control/v1/commands at");
     expect(info).toContain("Round trip 23 ms");
@@ -35,8 +35,8 @@ describe("NousRemoteMark", () => {
   });
 
   it("Take back holds the links at reading and shows Give back, which lets them act again (slice 5)", async () => {
-    const session = { deviceId: "appdev:a", app: "spaceapp-link", name: "SpaceApp vm_lab_j", ip: "203.0.113.7", since: at, scopes: ["read", "act"], last: null, rttMs: null };
-    apiMock.liveDeviceSessions.mockResolvedValue({ sessions: [session], lease: { deviceId: "appdev:a", name: "SpaceApp vm_lab_j", since: at }, takenBackAt: null });
+    const session = { deviceId: "appdev:a", app: "spaceapp-link", name: "SpaceApp host47", ip: "203.0.113.7", since: at, scopes: ["read", "act"], last: null, rttMs: null };
+    apiMock.liveDeviceSessions.mockResolvedValue({ sessions: [session], lease: { deviceId: "appdev:a", name: "SpaceApp host47", since: at }, takenBackAt: null });
     apiMock.listInstanceLinks.mockResolvedValue({ links: [] });
     apiMock.linkManagement.mockResolvedValueOnce({ sessions: [session], lease: null, takenBackAt: at }).mockResolvedValueOnce({ sessions: [session], lease: null, takenBackAt: null });
     render(<NousRemoteMark active />);

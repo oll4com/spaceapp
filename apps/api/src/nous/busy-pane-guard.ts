@@ -181,10 +181,14 @@ const refusal = (display: string, result: string): NousToolOutcome => ({ ok: fal
 /** Unreadable facts (a dep missing or failing) are none: the other signals still hold the pane. */
 const read = <T,>(get: () => Promise<T> | undefined) => Promise.resolve().then(get).catch(() => null);
 
+/** Goal e803a663 (Nik in Cleo 8/12, 10/12, 11/12): a copilot pane holds its own tools and browser, so a new plain CLI pane cannot do its work and the order was lost.
+ * It takes the text itself: now when idle at its prompt (between runs, an open report or a waiting copilot question does not hold it), after its turn when running. */
+export const TOOL_COPILOT_MODES = new Set<Pane["mode"]>(["JOB_APPLY", "MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT"]);
+
 /** Panes with an unfinished task, as refusal text; answers, saves and copilot briefs (their own queue) pass. A relayed pane (the operator answered its ask) is held only by a running turn or a queued prompt.
  * Nous resent to the same busy pane 2-5 times in one turn (Daily Nous errors 30/11, 89 refusals in 24 h), so a repeat says so. */
 export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: string, ctx: NousToolContext, roomId: string, relayed: ReadonlySet<string> = new Set()): Promise<{ held: Pane[]; text: string } | null> {
-  const cli = ctx.answering || NOUS_SAVE_REQUEST.test(text) ? [] : panes.filter((pane) => !BRIEF_MODES.has(pane.mode));
+  const cli = ctx.answering || NOUS_SAVE_REQUEST.test(text) ? [] : panes.filter((pane) => !BRIEF_MODES.has(pane.mode) && !TOOL_COPILOT_MODES.has(pane.mode));
   if (!cli.length) return null;
   // Operator 3/12 (nous_msg:711db3e3): an OpenCode pane on a free Zen model takes no work, busy or not (free-zen-guard.ts).
   // 7/12 16:41Z Bruno/Andy: an OpenCode pane still starting has no model read yet (Space's GLM set waits for its CLI); it is a GLM pane that queues the text, not a held one.

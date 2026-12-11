@@ -257,7 +257,7 @@ export function JobCopilotPane({ pane, isVisible, terminal, browser }: JobCopilo
   const activeTab = resolveActiveTab(rail.tab, layout);
   // The stacked layout has no collapsed rail: the strip is the pane's navigation.
   const railOpen = layout === "stacked" || !rail.collapsed;
-  const browserShown = browserVisible(layout, activeTab, rail.collapsed);
+  const browserShown = browserVisible(layout, activeTab);
 
   return (
     <div ref={paneRef} className="jc-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"} data-browser={browserShown ? "visible" : "hidden"}

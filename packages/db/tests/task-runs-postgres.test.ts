@@ -73,6 +73,15 @@ describe.skipIf(unavailable !== null)(`Task runs on PostgreSQL${unavailable ? ` 
     // A deleted task keeps its history.
     await store.deleteTaskItem(owner, reminder.id);
     expect((await store.listTaskRuns(owner, { limit: 100, taskId: reminder.id })).runs).toHaveLength(1);
+    // A run whose pane's last word was its turn end ends SUCCEEDED at the same 6 h, not NO_REPORT (automation audit 11/12).
+    await pool.query(`INSERT INTO task_runs (owner_user_id, task_id, task_title, pane_id, due_at, at, status, typed, detail)
+      VALUES ($1, $2, 'Check the ticket', 'pane:taskruns01', '2026-10-15T20:00:00Z', '2026-10-15T20:00:10Z', 'RUNNING', true, 'Sent.')`, [owner, typedTask.id]);
+    const turnEnd = { roomId: "room:taskruns01", paneId: "pane:taskruns01", at: "2026-10-15T20:01:00.000Z", status: "TURN_END", summary: "Nothing released." };
+    await pool.query(`INSERT INTO pane_reports (owner_user_id, room_id, pane_id, at, source, status, summary) VALUES ($1, $2, $3, $4, 'AUTO', $5, $6)`,
+      [owner, turnEnd.roomId, turnEnd.paneId, turnEnd.at, turnEnd.status, turnEnd.summary]);
+    expect(await store.noteTaskRunReport(owner, turnEnd)).toBe(true);
+    expect(await store.settleTaskRuns("2026-10-16T02:01:01.000Z")).toBe(1);
+    expect((await store.listTaskRuns(owner, { limit: 1, taskId: typedTask.id })).runs[0]).toMatchObject({ status: "SUCCEEDED", report: "Nothing released." });
   });
 
   it("queue item 267: an agent's ONCE task closes when its pane reports it done; failed, recurring and the operator's own stay open", async () => {
