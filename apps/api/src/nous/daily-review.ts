@@ -109,7 +109,10 @@ export const OPEN_ENDED_WAIT = /\b(?:once|when(?:ever)?|until|after|as soon as)\
 /** The reason tools.ts appends to a wait the run-now gate let through on it: "(wait reason: …)" on a follow-up, "(reason: …)" on a plan or goal. */
 const WAIT_REASON = /\((?:wait )?reason: [^]+\)\s*$/;
 /** The hold a deferral's words name (R22-5's heuristic), undefined when none: then it could run the same day. */
-export const deferralHold = (what: string) => DEFERRAL_HOLDS.find(([, words]) => words.test(what))?.[0];
+// Lesson 10/12 17:10Z (lessons-public-repo-pii): "Do not … contact GitHub without the applicable approval" read as the operator's hands, so a Temu
+// legal removal waited 2 h on a guessed time unchallenged; a prohibition names what not to do, never what the work waits for.
+const PROHIBITION = /(?<!\p{L})(?:do not|don't|never|must not|μην|ποτέ)(?!\p{L})[^.\n]*/giu;
+export const deferralHold = (what: string) => { const told = what.replace(PROHIBITION, ""); return DEFERRAL_HOLDS.find(([, words]) => words.test(told))?.[0]; };
 /** Every hold a deferral's words name. */
 export const deferralHolds = (what: string) => DEFERRAL_HOLDS.filter(([, words]) => words.test(what)).map(([hold]) => hold);
 

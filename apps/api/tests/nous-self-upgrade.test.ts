@@ -2617,6 +2617,10 @@ describe("2026-11-06 REVIEW (daily upgrade 6/11)", () => {
     expect(deferralHold("Morning (09:00 BKK): requests nous_msg:2a248577 wait on nous-app 0.6.12")).toBe("quiet hours");
     expect(deferralHold("Morning: bring ONE EXTERNAL decision (sendKind) for the Deepgram follow-up")).toBe("quiet hours");
     expect(deferralHold("Read the morning news digest")).toBeUndefined();
+    // Lesson 10/12 17:10Z: a prohibition's "approval" is no hold (Temu removal waited 2 h); a real approval wait still is.
+    expect(deferralHold("Privacy incident: fix the fixture via dev queue. Do not send a reply or contact GitHub without the applicable approval. Prepare options.")).toBeUndefined();
+    expect(deferralHold("Fix it. Μην στείλεις απάντηση χωρίς έγκριση.")).toBeUndefined();
+    expect(deferralHold("Send the reply once the operator approves. Do not rewrite history.")).toBe("the operator's hands");
   });
 
   it("5/11 REVIEW item 5: a follow-up on a pane that reported done and sits idle with nothing sent since is refused, its result is read now", async () => {
