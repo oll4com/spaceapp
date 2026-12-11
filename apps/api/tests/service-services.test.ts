@@ -30,7 +30,7 @@ describe("system services listing", () => {
     expect(SPACE_SERVICE_UNIT_PREFIXES).toEqual([
       "space-",
       "codex-",
-      "vm207-",
+      "vm_lab_i-",
       "mc-browser-proxy",
       "promtail",
       "pulseaudio"

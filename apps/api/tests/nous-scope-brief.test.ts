@@ -43,7 +43,7 @@ describe("scopeWidened", () => {
   const io = "θελω να ενημερωσεις την μνημη α μην γινει ξανα η αλλαγη και ο περιορισμός στο api γιατι βγαζει εκτος το spaceapp!!";
   it("names an everywhere/every-host scope the operator never wrote", () => {
     expect(scopeWidened(io, "Remove the IO write caps everywhere: drop-ins, build slice, queue.")).toBe("everywhere");
-    expect(scopeWidened(io, "Lift io.max on every service of vm300.")).toBe("every service");
+    expect(scopeWidened(io, "Lift io.max on every service of vm_lab_j.")).toBe("every service");
     expect(scopeWidened(io, "Αφαίρεσε τα IO caps από παντού.")).toBe("παντου");
   });
   it("keeps quiet when the brief stays on target or the operator said all", () => {

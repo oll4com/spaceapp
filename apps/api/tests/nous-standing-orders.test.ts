@@ -1597,7 +1597,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     // 14/11 REVIEW item 6: a plan or goal wait an hour or less ahead is a check like a follow-up; another job owning the slot is a running job's hold.
     expect(deferralLines([
       { at, kind: "PLAN", id: "clipboard:bpqbhztxAFG3", until: "2026-11-01T23:00:00.000Z", what: "public-host emulator slot: Bob's battery measurement owns it until ~22:57 UTC" },
-      { at, kind: "FOLLOWUP", id: "nous_followup:vm105", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)" },
+      { at, kind: "FOLLOWUP", id: "nous_followup:vm_lab_e", until: "2026-11-01T23:00:00.000Z", what: "Send Hector/Dana 'resume option A' once hypervisor public-host restic/vzdump backup finishes (~04:15 UTC)" },
       { at, kind: "GOAL", id: "nous_goal:7365014c", until: "2026-11-01T21:45:00.000Z", what: "morning batch" }], "2026-11-01T20:00:00.000Z"))
       .toEqual([expect.stringContaining("→ justified (a running job's ETA)"), expect.stringContaining("→ justified (a running job's ETA)"), "- Could have run today: 0 of 2"]);
     // 6/12 REVIEW (7 of 71 were inMinutes 60): the row is written ms before `until`, so a 60-minute check is no deferral; 61 minutes is.
@@ -2129,7 +2129,7 @@ describe("createPaneSaves: a pane's save by its stamp, or by the id its screen p
 });
 
 describe("worktree pending cache", () => {
-  it("reuses a worktree's git reads across calls: clean is re-read after WORKTREE_CLEAN_TTL_MS (vm300 4/12 git storm)", async () => {
+  it("reuses a worktree's git reads across calls: clean is re-read after WORKTREE_CLEAN_TTL_MS (vm_lab_j 4/12 git storm)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "space-standing-wt-ttl-"));
     const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
     vi.useFakeTimers({ toFake: ["Date"] });

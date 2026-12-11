@@ -158,7 +158,7 @@ describe("Nous mail tools", () => {
 
   it("an approved MAIL_SEND from a company identity with no Gmail account goes once through public-host Exim, verified by its Gmail copy (operator nous_msg:1d430271)", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "nous-exim-")), "sender-identities.json");
-    await writeFile(file, JSON.stringify({ addresses: [{ address: "space_owner@spaceapp.example", role: "SpaceApp founder identity", vm110: { forwardsTo: ["space_mailbox_2@gmail.com"] } }] }));
+    await writeFile(file, JSON.stringify({ addresses: [{ address: "space_owner@spaceapp.example", role: "SpaceApp founder identity", vm_lab_f: { forwardsTo: ["space_mailbox_2@gmail.com"] } }] }));
     const deliver = vi.fn(async () => undefined);
     const route = { identitiesFile: file, deliver, pause: async () => undefined };
     const copies = vi.fn(async () => ({ threads: [] as Array<{ threadId: string; labelIds: string[] }>, nextPageToken: null }));

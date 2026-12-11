@@ -1940,7 +1940,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   });
   // Operator order 2026-10-20: Claude panes at their account's usage limit move to Space Gateway and continue (claude-limit-move.ts).
   const claudeLimitMove = createClaudeLimitMove(claudeLimitMoveDeps({ store, monitor: roomAgentMonitorRepository, pinnedDirect: (paneId) => claudeDirectPins.has(paneId),
-    inspect: (pane, fresh) => roomPaneController.inspect(pane, { fresh }), paneReports: () => nousRef.current?.paneReports, onEvent: roomAgentMonitorOnEvent, paceHolds: controlPaceHolds(controlRepository, async () => true), // nous_msg:3d047588 (7/11): no pace cap; a held pane gets continue once at once.
+    inspect: (pane, fresh) => roomPaneController.inspect(pane, { fresh }), paneReports: () => nousRef.current?.paneReports, onEvent: roomAgentMonitorOnEvent, paceHolds: controlPaceHolds(controlRepository, async (paneId, heldAt) => await nousRef.current?.paceExempt(paneId, heldAt) ?? false),
     gatewayProfileReady: async () => Boolean((await gatewayCliAccounts.gatewayProfile("cli:claude"))?.ready), gatewayAccounts: () => resolveGatewayAdminService().listAccounts(),
     switchAccount: async (pane, session, profile, options) => { const done = await switchClaudePaneAccount(claudeAccountSwitchDeps, pane, session, profile, makeSpaceId("trace"), options); roomCliObservationCache.delete(pane.id); return done; },
     notifications: notificationService, answer: (pane, input) => commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, makeSpaceId("trace")),

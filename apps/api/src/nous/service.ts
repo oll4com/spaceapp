@@ -1483,7 +1483,8 @@ export function createNousService(deps: NousServiceDeps) {
       const away = deps.away ? await deps.away.current(owner).catch(() => null) : null;
       // 29/11 (operator nous_msg:bc44fa42 «πρέπει να σε πιέζω»; push turns since 20/11: medium handed out work in 39 % of 384, high in 61 % of 94): a turn that starts with work to move runs at high.
       const carries = Boolean(extra.standing?.items?.length) || (extra.lines ?? []).some(([, line]) => line.items?.length);
-      const modelChoice = live.modelChoice = await deps.selectModel?.(owner, reason, entry.escalate.get(nousTurnKindOf(reason)) ?? (carries ? "push" : false));
+      // Operator 11/12 «ναι σε ολα» (Claude Max week ran out: INBOX at high 179 of 266 turns, $68 a day): an inbox turn's push stays at medium.
+      const modelChoice = live.modelChoice = await deps.selectModel?.(owner, reason, entry.escalate.get(nousTurnKindOf(reason)) ?? (carries && reason !== "INBOX" ? "push" : false));
       const waiting = reason === "OPERATOR" ? unansweredFor(entry, messages, live) : operatorMessagesToAnswer(messages);
       // Held at once, so an operator turn starting beside this one leaves them.
       if (reason === "OPERATOR") replyIds.push(...waiting.map((message) => message.id).filter((id) => !replyIds.includes(id)));
@@ -1713,7 +1714,7 @@ export function createNousService(deps: NousServiceDeps) {
       const pushes = [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])].filter((item) => item.kind === "UTILIZATION");
       // 22/11 (goal 5acd171d: 45 % of INBOX turns on Opus while Claude Max was spent and panes idled): an escalated turn that still left it unmet
       // shows the model was not the cause, so the kind's next turn runs balanced again instead of Opus for every push.
-      if (unhandledItems(pushes, live.acts).length && !entry.escalate.has(nousTurnKindOf(reason))) entry.escalate.set(nousTurnKindOf(reason), "push");
+      if (reason !== "INBOX" && unhandledItems(pushes, live.acts).length && !entry.escalate.has(nousTurnKindOf(reason))) entry.escalate.set(nousTurnKindOf(reason), "push");
       else entry.escalate.delete(nousTurnKindOf(reason));
       entry.pausedUntil = 0;
       if (entry.hold?.kind === "quota") await probeHold(owner, true);

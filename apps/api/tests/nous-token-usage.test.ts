@@ -106,7 +106,7 @@ describe("token usage by process and provider", () => {
 
   it("puts untagged keys into categories (operator 5/11 20:25 BKK): pane CLIs, lab, CLIs outside panes, Space internal", async () => {
     expect(keyCategory("Claude Code (panes)")).toEqual({ key: "mode:TERMINAL", label: "CLI panes", kind: "pane", part: "without pane tag" });
-    for (const name of ["spaceapp-pilot-rehearsal-vm231", "spaceapp-pilot-rehearsal-k3-claude", "lab-codex-225"]) expect(keyCategory(name)?.key).toBe("group:lab");
+    for (const name of ["spaceapp-pilot-rehearsal-vm_lab_r", "spaceapp-pilot-rehearsal-k3-claude", "lab-codex-225"]) expect(keyCategory(name)?.key).toBe("group:lab");
     for (const name of ["Codex CLI", "Claude API credits (CLIs)", "OpenCode", "Oh My Pi", "Hermes", "DeepSeek Harness", "Reasonix (DeepSeek CLI)", "T3 Code"])
       expect(keyCategory(name)).toEqual({ key: "group:cli", label: "CLI outside panes", kind: "other", part: name });
     for (const name of ["Space internal", "Mission Control", "MC crm-director", "space-summary-tools", "groq-free-proof", "nbpro-test-indg"])

@@ -61,7 +61,7 @@ describe("ConfigurationMigrationCard", () => {
 
   it("exports secrets only with a confirmed passphrase of at least 12 characters", async () => {
     const { runtime } = createDemoRuntime();
-    const exportConfiguration = vi.fn().mockResolvedValue({ source: { instance: "vm207" }, encrypted: {}, sections: {} });
+    const exportConfiguration = vi.fn().mockResolvedValue({ source: { instance: "vm_lab_i" }, encrypted: {}, sections: {} });
     installSpaceRuntime({ ...runtime, api: { ...runtime.api, exportConfiguration } });
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL: () => undefined }));
     render(<ConfigurationMigrationCard canManageInstallation />);

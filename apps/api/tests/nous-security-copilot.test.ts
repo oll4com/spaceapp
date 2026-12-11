@@ -43,7 +43,7 @@ describe("Nous and the Security Copilot", () => {
   it("briefs the pane, reads its state and lists its questions and held changes", async () => {
     const { pane, security, deps, repository } = fixture();
     expect(await deps.brief("user:operator", pane, "Check every PHP build for PHP2Shell")).toContain("The Security Copilot has the brief");
-    const host = await repository.upsertHost({ ownerUserId: "user:operator", alias: "vm100", label: "public-host", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18", status: "ACTIVE", note: null });
+    const host = await repository.upsertHost({ ownerUserId: "user:operator", alias: "vm_lab_b", label: "public-host", reach: "SSH", osFamily: "ALMALINUX", osVersion: "8.10", kernel: "4.18", status: "ACTIVE", note: null });
     const asked = await security.beginAction("user:operator", pane, { hostId: host.id, findingIds: [], kind: "HOST_REBOOT", summary: "reboot into the patched kernel", commands: "reboot", backup: "", rollback: "boot the previous kernel" });
     const question = await security.ask("user:operator", pane, { question: "Which maintenance window for public-host?", options: ["Tonight", "Sunday"] });
     const items = await deps.items("user:operator");

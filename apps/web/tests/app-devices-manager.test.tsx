@@ -60,20 +60,20 @@ describe("AppDevicesManager", () => {
 
   // Space Link v2 (ADR-014 v2): an allowed link's grants; Nous brings Manage, more asks the password first and then runs the same change.
   it("grants an allowed SpaceApp link Manage and Nous after the password step-up", async () => {
-    const link = device("appdev:link0001", { app: "spaceapp-link", deviceName: "vm207", paired: { scopes: ["read", "act"], requestedScopes: ["read", "act"], allowedAt: at, lastSeenAt: null, decide: null } });
+    const link = device("appdev:link0001", { app: "spaceapp-link", deviceName: "vm_lab_i", paired: { scopes: ["read", "act"], requestedScopes: ["read", "act"], allowedAt: at, lastSeenAt: null, decide: null } });
     apiMock.listAppDevices.mockResolvedValue({ devices: [link] });
     apiMock.setLinkScopes.mockRejectedValueOnce(new ApiError("STEP_UP_REQUIRED: Confirm it is you.", "STEP_UP_REQUIRED"))
       .mockResolvedValue({ device: { ...link, paired: { ...link.paired!, scopes: ["read", "act", "manage", "nous"] } } });
     apiMock.stepUpWithPassword.mockResolvedValue({ steppedUp: true, until: future });
     render(<AppDevicesManager />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Nous: SpaceApp link on vm207" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Nous: SpaceApp link on vm_lab_i" }));
     await waitFor(() => expect(apiMock.setLinkScopes).toHaveBeenCalledWith("appdev:link0001", ["nous", "manage"]));
     expect(await screen.findByText("Confirm it is you to grant this link more.")).toBeTruthy();
     expect(document.querySelector("input[type=password]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Use my password instead" }));
     fireEvent.change(screen.getByLabelText("Your SpaceApp password"), { target: { value: "pw" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect((screen.getByRole("switch", { name: "Manage: SpaceApp link on vm207" }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("switch", { name: "Manage: SpaceApp link on vm_lab_i" }) as HTMLInputElement).checked).toBe(true));
     expect(apiMock.stepUpWithPassword).toHaveBeenCalledWith("pw");
     expect(apiMock.setLinkScopes).toHaveBeenCalledTimes(2);
     expect(screen.queryByLabelText("Your SpaceApp password")).toBeNull();
@@ -81,13 +81,13 @@ describe("AppDevicesManager", () => {
 
   it("with Google sign-in, Confirm with Google keeps the grants and the return saves them (operator 17/11)", async () => {
     const { takeStepUpResume, runStepUpResume } = await import("../src/features/auth/step-up-resume.js");
-    const link = device("appdev:link0001", { app: "spaceapp-link", deviceName: "vm207", paired: { scopes: ["read", "act"], requestedScopes: ["read", "act"], allowedAt: at, lastSeenAt: null, decide: null } });
+    const link = device("appdev:link0001", { app: "spaceapp-link", deviceName: "vm_lab_i", paired: { scopes: ["read", "act"], requestedScopes: ["read", "act"], allowedAt: at, lastSeenAt: null, decide: null } });
     apiMock.listAppDevices.mockResolvedValue({ devices: [link] });
     apiMock.setLinkScopes.mockRejectedValueOnce(new ApiError("STEP_UP_REQUIRED: Confirm it is you.", "STEP_UP_REQUIRED")).mockResolvedValue({ device: link });
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     render(<AppDevicesManager googleAuthEnabled />);
-    fireEvent.click(await screen.findByRole("switch", { name: "Manage: SpaceApp link on vm207" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Manage: SpaceApp link on vm_lab_i" }));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm with Google" }));
     expect(assign).toHaveBeenCalledWith("/api/auth/google/start?stepUp=mobile");
     // Back with ?mobileStepUp=ok, useAppNotices takes the held grants once and saves them.

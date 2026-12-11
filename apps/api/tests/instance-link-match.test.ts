@@ -3,7 +3,7 @@ import { matchLink } from "../src/instance-link/routes.js";
 
 // Plan clipboard:zqVWdClsx_pA step 1: space_remote finds a link by the short name panes and the operator use ("spaceapp-hz").
 const link = (id: string, label: string, origin: string) => ({ id, label, origins: [origin] });
-const links = [link("link:6g5VWWBKAn8JNuMo", "Hetzner", "https://spaceapp-hz.hosting.example"), link("link:b", "vm207", "https://space.hosting.example:4911"),
+const links = [link("link:6g5VWWBKAn8JNuMo", "Hetzner", "https://spaceapp-hz.hosting.example"), link("link:b", "vm_lab_i", "https://space.hosting.example:4911"),
   link("link:c", "lab", "https://lab-1.example:4911"), link("link:d", "lab two", "https://lab-1.other:4911")];
 
 describe("matchLink", () => {

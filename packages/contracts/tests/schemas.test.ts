@@ -699,7 +699,7 @@ describe("Space contracts", () => {
   });
 
   it("persists a VNC target only for VNC panes", () => {
-    const vncTarget = { presetId: "vm207-desktop", host: "127.0.0.1", port: 5900, password: null };
+    const vncTarget = { presetId: "vm_lab_i-desktop", host: "127.0.0.1", port: 5900, password: null };
     expect(
       createPaneInputSchema.parse({
         roomId: "room:test-1",

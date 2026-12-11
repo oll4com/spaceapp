@@ -197,7 +197,7 @@ describe("Claude API key fallback", () => {
   });
 
   // Plan clipboard:DotwYXVD2N3n step 6: a pace hold is no shortage; with the fallback on, the held work still never reaches the paid key.
-  it("serves background work past today's share on the subscriptions, never on the key, for any client (no pace cap: operator 7/11 19:22 BKK)", async () => {
+  it("never hands what the pace cap holds to the key, for any client (pace cap on: operator 11/12)", async () => {
     const { post, calls, pool } = await setup((call) => message(call.auth.startsWith("key:") ? "msg_key" : "msg_sub"), { fallback: true });
     const day = 86_400, now = startMs / 1000;
     const original = pool.toBalancerState.bind(pool);
@@ -205,7 +205,9 @@ describe("Claude API key fallback", () => {
       weekDayStart: { at: (now - day / 2) * 1000, usedPercent: 60 } }));
     const body = { model: "claude-sonnet-4-5", max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
     for (const agent of ["opencode/1.2.0", "oh-my-pi/1.4.0", "space-client/1.0"]) {
-      expect((await post(body, { "user-agent": agent, "x-space-project": "pane:finn0001" })).json(), agent).toMatchObject({ id: "msg_sub" });
+      const held = await post(body, { "user-agent": agent, "x-space-project": "pane:finn0001" });
+      expect(held.statusCode, agent).toBe(429);
+      expect((held.json() as { error: { code?: string } }).error.code, agent).toBe("PACE_CAP");
     }
     expect(calls.some((call) => call.auth.startsWith("key:"))).toBe(false);
   });

@@ -818,7 +818,7 @@ function KeysView({ run, confirm, busy, agentAccess }: { run: Runner; confirm: C
         <h3>Passwords and keys for agents</h3>
         <p>Server, VM and admin passwords and API keys. A kept one stays here: agents find it by its label and write it into the file it belongs in with <code>space_vault_key_install</code>, and they keep the passwords they receive (a mail, a service) here too. A one-time key goes only to the agent you give its id to and is deleted once written. Space can read these, so keep website logins in Items.</p>
         {agentAccess ? null : <p className="vault-hint">Agents take keys only while "Agents and Nous can use my Vault" is on (Items).</p>}
-        <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="vm221 macOS spaceadmin password" /></label>
+        <label>Label<input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required placeholder="vm_lab_o macOS spaceadmin password" /></label>
         <label>Key<input type="password" value={value} onChange={(event) => setValue(event.target.value)} maxLength={4096} required autoComplete="off" spellCheck={false} /></label>
         <SpaceToggle compact checked={kept} label="Keep it for every agent" onChange={setKept} />
         <label>Expires in<select value={hours} onChange={(event) => setHours(Number(event.target.value))}>

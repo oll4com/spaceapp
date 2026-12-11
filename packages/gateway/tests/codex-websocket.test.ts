@@ -6,6 +6,7 @@ import { InMemoryGatewayRepository } from "@space/db";
 import { AccountPool, type StoredCredentials } from "../src/accounts/account-pool.js";
 import { generateGatewayApiKey } from "../src/api-keys.js";
 import { createCredentialCipher } from "../src/credential-cipher.js";
+import { createPriorityPanes } from "../src/admin/priority-panes.js";
 import { registerCodexProxyRoutes } from "../src/providers/codex/codex-proxy.js";
 import { CodexWebSocketRegistry } from "../src/providers/codex/codex-websocket.js";
 import { UpstreamWebSocketHealth } from "../src/providers/codex/upstream-websocket.js";
@@ -67,6 +68,7 @@ async function setup(script: Script, options: { handshake?: (request: IncomingMe
   const pool = new AccountPool({ provider: "CODEX", repository, cipher: () => cipher, refresher: { needsRefresh: () => false, refresh: vi.fn() } });
   const logs = new RequestLogWriter(repository, { intervalMs: 1 });
   const registry = new CodexWebSocketRegistry(options.timing);
+  const priorityPanes = createPriorityPanes();
   let clock = Date.now();
   const health = new UpstreamWebSocketHealth(() => clock);
   const httpCalls: Json[] = [];
@@ -81,7 +83,7 @@ async function setup(script: Script, options: { handshake?: (request: IncomingMe
     requestLog: (record) => apiLog.push(record),
     live: { inFlightByAccount: () => pool.inFlight(), activeWebSockets: () => registry.active(), relayTasks: () => registry.relays() },
     routes: (app, helpers) => registerCodexProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl,
-      upstreamBaseUrl: `http://127.0.0.1:${upstreamPort}/backend-api`, webSockets: registry, upstreamWebSocketHealth: health }) });
+      upstreamBaseUrl: `http://127.0.0.1:${upstreamPort}/backend-api`, webSockets: registry, upstreamWebSocketHealth: health, priorityPanes }) });
   await server.app.listen({ host: "127.0.0.1", port: 0 });
   cleanups.push(() => server.app.close());
   const port = (server.app.server.address() as AddressInfo).port;
@@ -112,7 +114,7 @@ async function setup(script: Script, options: { handshake?: (request: IncomingMe
       socket.on("open", () => { resolve(101); socket.terminate(); });
       socket.on("error", () => undefined);
     });
-  return { repository, logs, registry, health, connections, connect, handshake, httpCalls, fetchImpl, server, port, plainKey, apiLog,
+  return { repository, pool, priorityPanes, logs, registry, health, connections, connect, handshake, httpCalls, fetchImpl, server, port, plainKey, apiLog,
     advance: (ms: number) => { clock += ms; } };
 }
 
@@ -190,6 +192,28 @@ describe("Codex over a client WebSocket", () => {
     expect(logs).toHaveLength(2);
     expect(logs[0]).toMatchObject({ status: "success", transport: "websocket", upstreamTransport: "websocket", accountId: accountA, inputTokens: 100, outputTokens: 7 });
     expect(logs.find((log) => log.stickyKind === "CONTINUATION")).toBeTruthy();
+  });
+
+  // Operator 11/12 (nous_msg:1dea3f4f): the pace cap holds new background work on the websocket too, never Nous's runs or an operator-request pane.
+  it("holds new background work at the pace cap, never Nous's runs or a pane on an open operator request", async () => {
+    const gateway = await setup((connection) => reply(connection, events.created("resp_ws"), events.completed("resp_ws")));
+    const day = 86_400, now = Date.now() / 1000;
+    const original = gateway.pool.toBalancerState.bind(gateway.pool);
+    vi.spyOn(gateway.pool, "toBalancerState").mockImplementation((account) => ({ ...original(account), secondaryUsedPercent: account.id === accountA ? 71 : 75,
+      secondaryResetAt: now + 3.5 * day, weekDayStart: { at: (now - day / 2) * 1000, usedPercent: 60 } }));
+    const turn = async (project: string) => {
+      const client = await gateway.connect("/backend-api/codex/responses", { "x-space-project": project });
+      const done = Promise.race([client.next("response.completed"), client.next("error")]);
+      client.create({});
+      const frame = await done;
+      client.socket.close();
+      return frame;
+    };
+    expect(await turn("pane:finn0001")).toMatchObject({ type: "error", status: 429, error: { code: "PACE_CAP" } });
+    for (const project of ["nous", "nous-helper", "nous-operator"]) expect((await turn(project)).type, project).toBe("response.completed");
+    gateway.priorityPanes.set(["pane:bruno0001"]);
+    expect((await turn("pane:bruno0001")).type).toBe("response.completed");
+    expect((await turn("pane:finn0001")).type).toBe("error");
   });
 
   it("moves a rate-limited request to another account before the client sees anything", async () => {

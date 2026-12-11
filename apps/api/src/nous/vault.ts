@@ -36,7 +36,7 @@ export const NOUS_VAULT_SAVE_DESCRIPTION = "Save a login you created (site, user
 export const NOUS_VAULT_KEY_LIST_DESCRIPTION = "The operator's kept passwords and keys for agents (servers, VMs, SSH and admin accounts, API keys): ids and labels, never a value. "
   + "Look here before asking the operator for one; q narrows by words of the label. A pane writes one where it is needed with its space_vault_key_install {id}. BLOCKED while agent access is off.";
 export const NOUS_VAULT_KEY_SAVE_DESCRIPTION = "Keep a password or key that reached you or the operator (a mail you read, the operator's message, a service) in the Vault, so every agent finds it "
-  + "with space_vault_key_list: label with host, account and purpose (\"vm221 macOS spaceadmin password\"), the value one line. Never put such a value in memory, notes, plans or chat. Answer {status: SAVED, id, auditId}.";
+  + "with space_vault_key_list: label with host, account and purpose (\"vm_lab_o macOS spaceadmin password\"), the value one line. Never put such a value in memory, notes, plans or chat. Answer {status: SAVED, id, auditId}.";
 
 const vaultOff = { status: "BLOCKED", auditId: null } as const;
 

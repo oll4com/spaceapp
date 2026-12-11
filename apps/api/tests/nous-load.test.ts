@@ -43,11 +43,11 @@ describe("nousUtilization", () => {
     expect(overloaded).toMatchObject({ overall: 100, level: "OVERLOADED" });
     expect(overloaded.limit).toMatch(/OVERLOADED \(pve swap 95\.00%\)/);
     // Operator 3/11: this VM's CPU, RAM and swap are no limit; only pve's swap past 90% is.
-    const vm207 = nousUtilization(server({ cpuPercent: 95, memAvailableBytes: 2 * GiB, swapPercent: 100, host: { percent: 44.2, host: "pve", at: null, error: null } }));
-    expect(vm207).toMatchObject({ level: "CALM", limit: null });
+    const vm_lab_i = nousUtilization(server({ cpuPercent: 95, memAvailableBytes: 2 * GiB, swapPercent: 100, host: { percent: 44.2, host: "pve", at: null, error: null } }));
+    expect(vm_lab_i).toMatchObject({ level: "CALM", limit: null });
     // The physical host has its own line; the parts stay this VM's (review E4uKRGTwQBkg 5).
-    expect(vm207.parts.find((part) => part.key === "pressure")?.detail).toBe("this VM: stalls cpu 2%, memory 0%, io 4% · swap 100%");
-    expect(vm207.host).toBe("pve swap 44.20%");
+    expect(vm_lab_i.parts.find((part) => part.key === "pressure")?.detail).toBe("this VM: stalls cpu 2%, memory 0%, io 4% · swap 100%");
+    expect(vm_lab_i.host).toBe("pve swap 44.20%");
     expect(nousUtilization(server({ host: { percent: null, host: "host", at: null, error: "the collector did not answer" } })).host)
       .toBe("host swap unknown (the collector did not answer; holds nothing)");
     // Operator 21/11 (nous_msg:694ff0a9): no room is pace, not a limit: the overall stays the panes' share and the Tokens part names it.

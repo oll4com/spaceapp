@@ -41,7 +41,7 @@ export function AlertsView({ state }: { state: MonitoringCopilotState | null }) 
             <button type="button" className="mc-alert-head" aria-expanded={open === alert.id} onClick={() => setOpen(open === alert.id ? null : alert.id)}>
               <span className={`jc-pill mc-severity severity-${alert.severity.toLowerCase()}`}>{t(SEVERITY_LABEL[alert.severity])}</span>
               <strong className="mc-alert-name">{alert.alertname}</strong>
-              <span className="mc-alert-instance">{alert.instance || alert.job}</span>
+              <span className="mc-alert-instance">{alert.instance || alert.job}{alert.labels.mountpoint ? ` ${alert.labels.mountpoint}` : ""}</span>
               <span className="mc-alert-age">{alert.state === "FIRING" ? t("for {age}", { age: since(alert.startsAt, t) }) : t("ended {age} ago", { age: alert.endsAt ? since(alert.endsAt, t) : "" })}</span>
             </button>
             {alert.summary ? <p className="mc-alert-line">{alert.summary}</p> : null}

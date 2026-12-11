@@ -111,7 +111,7 @@ describe("Vault keys reconciled with Space Gateway (7/11: Inception's key, saved
       { owner: "user:operator", id: "vault_key:silicon001", label: "SiliconFlow API key (space-gateway)", value: "rejected-key" },
       { owner: "user:operator", id: "vault_key:groq000001", label: "Groq API key", value: "gateway-down" },
       { owner: "user:operator", id: "vault_key:openai0001", label: "OpenAI API key (paid)", value: "openai-key" },
-      { owner: "user:operator", id: "vault_key:server0001", label: "vm221 macOS spaceadmin password", value: "a-password" }
+      { owner: "user:operator", id: "vault_key:server0001", label: "vm_lab_o macOS spaceadmin password", value: "a-password" }
     ];
     expect(await reconcile(keys)).toEqual({ offered: 2, joined: 1 });
     expect(addOpenAiApiKey.mock.calls.map(([input]) => [input.provider, input.apiKey])).toEqual([["INCEPTION", "inception-key"], ["SILICONFLOW", "rejected-key"]]);

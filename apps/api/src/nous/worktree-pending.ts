@@ -19,7 +19,7 @@ export async function worktreeHasPendingDeliverables(worktreePath: string): Prom
   return ahead.code !== 0 || ahead.stdout.trim() !== "0";
 }
 
-// vm300 4/12, 200+ panes: every collect() (60 s tick, each Nous close tool) ran git per pane, 8,636 spawns in 5 min. Pending keeps a pane open (safe to
+// vm_lab_j 4/12, 200+ panes: every collect() (60 s tick, each Nous close tool) ran git per pane, 8,636 spawns in 5 min. Pending keeps a pane open (safe to
 // hold longer); clean may let one close, so it is re-read sooner. Closing never removes a worktree. maxEntries is a memory bound: an evicted path is re-read.
 export const WORKTREE_PENDING_TTL_MS = 60_000, WORKTREE_CLEAN_TTL_MS = 15_000;
 const worktreePendingCache = createStaleWhileRevalidateCache<boolean>({

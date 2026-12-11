@@ -16,7 +16,7 @@ import { StickyStore } from "../../accounts/sticky-store.js";
 import { requestOrigin } from "../../client-detect.js";
 import { clientRequestId, hashKey, header, readBounded, stickyScope } from "../../proxy-util.js";
 import type { RequestLogWriter } from "../../request-log-writer.js";
-import { NOUS_OPERATOR_PROJECT, PACE_CAP, permanentFailureCodes, selectAccount, USAGE_LIMIT_REACHED, type SelectionResult, type UpstreamError } from "../../router/balancer.js";
+import { NOUS_OPERATOR_PROJECT, PACE_CAP, paceCapApplies, permanentFailureCodes, selectAccount, USAGE_LIMIT_REACHED, type SelectionResult, type UpstreamError } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import { apiBudgetMessage, DAILY_ALLOWANCE_REACHED, MONTHLY_BUDGET_REACHED, type createApiBudgetPacer } from "./api-budget.js";
 import { claudeAccessReturnsAt, claudeCreditsExhausted, isClaudeApiKeyAccount, isClaudeCodeRequest } from "./api-key.js";
@@ -181,7 +181,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
    * Claude Code never reaches the key (`keyAllowed` false): it gets the subscription pool's own limit answer.
    */
   async function pickAccount(settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>, stickyHash: string | null, keyAllowed: boolean, priority = false,
-    keyOnly = false, paceCap = false) {
+    keyOnly = false, paceCap = !priority) {
     const candidates = (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id)) && !tried.has(account.id));
     // keyOnly: the Space provider's "Claude API key" route, the operator's own choice in the Gateway order, so no subscription and no fallback switch.
     const accounts = keyOnly ? [] : candidates.filter((account) => !isClaudeApiKeyAccount(account));
@@ -196,7 +196,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     // Fill-first reselects at request boundaries and keeps the sticky account only as a soft preference (fillFirstAccount): a later-reset
     // account must not keep taking traffic after an earlier-reset subscription recovers.
     if (stickyOk && !fillFirst) return { account: accounts.find((candidate) => candidate.id === stickyState.accountId), result: null, pooled, fallback: false };
-    // Operator 7/11 19:22 BKK (nous_msg:3d047588): no pace cap; nothing is held by PACE_CAP (the weekly 100% limit stays).
+    // Pace cap ON again (operator 11/12, nous_msg:1dea3f4f): new background work stops at today's share of each account's week (paceCapApplies).
     const result = selectAccount(states, { now: now() / 1000, routingStrategy: settings.routingStrategy, preferEarlierReset: settings.preferEarlierReset, weeklyPace: true,
       exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap, weekRunway: true,
       fillFirst: fillFirst ? { reserve: pooled < 2 ? null : priority ? "PRIORITY" : "NORMAL", reservePercent: settings.claudeReservePercent, sticky: stickyOk ? stickyState.accountId : null } : null,
@@ -316,7 +316,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     let upstreamRequestId: string | null = null;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const { account, result, pooled, fallback }: Awaited<ReturnType<typeof pickAccount>> = retryWith ? { ...retryWith, result: null, pooled: 0 }
-        : await pickAccount(settings, scope, tried, stickyHash, keyAllowed, origin.project === NOUS_OPERATOR_PROJECT, keyOnly, false);
+        : await pickAccount(settings, scope, tried, stickyHash, keyAllowed, origin.project === NOUS_OPERATOR_PROJECT, keyOnly, paceCapApplies(origin.project, options.priorityPanes));
       retryWith = null;
       if (!account) {
         if (attempt === 0 && result) {

@@ -272,7 +272,7 @@ export async function scanImages(alias, ids, paths = trivyPaths()) {
   if (!existsSync(paths.binary)) throw new Error("Trivy is not installed: node /opt/spaceapp/scripts/space-security-scanner-setup.mjs --install");
   // Under /opt/spaceapp/var, not /tmp: an exported image can be gigabytes.
   await mkdir(join(scannerDir(), "work"), { recursive: true });
-  // Disk-full guard (brief 20261112-vm300-hostfull 3d): an export plus Trivy's unpacked layers take gigabytes of the app data disk.
+  // Disk-full guard (brief 20261112-vm_lab_j-hostfull 3d): an export plus Trivy's unpacked layers take gigabytes of the app data disk.
   const use = diskUsePercent(await statfs(scannerDir()));
   if (use >= 90) throw new Error(`The disk holding ${scannerDir()} is ${use}% full: image scans wait until it is below 90%.`);
   const dir = await mkdtemp(join(scannerDir(), "work", "scan-"));
@@ -479,7 +479,7 @@ export function discoverHosts(sshConfig, qmList, pctList, localName = hostname()
     const alias = guestAlias.get(guest.id);
     const windows = alias && /^(Administrator|spaceadmin)$/.test(alias.user ?? "");
     const label = `${guest.kind === "qm" ? "VM" : "CT"}${guest.id} ${guest.name}`.replace(/[^A-Za-z0-9 ._()-]/g, "-").slice(0, 80);
-    // The guest this runs in: its hostname is the guest's name (codex-dev on public-host) or vm<id>/ct<id> (vm300 on public-host).
+    // The guest this runs in: its hostname is the guest's name (codex-dev on public-host) or vm<id>/ct<id> (vm_lab_j on public-host).
     const local = [guest.name, `${guest.kind === "qm" ? "vm" : "ct"}${guest.id}`].includes(localName);
     hosts.push({
       alias: local ? "local" : alias ? alias.alias : `${guest.kind}:${guest.id}`,

@@ -134,16 +134,16 @@ describe("MonitoringCopilotPane", () => {
   it("asks the operator about a held change, shows what the copilot changed, and sets its autonomy in Setup", async () => {
     const held = state();
     held.run.openReviews = 1;
-    held.events.unshift(event("monevt:review001", "REVIEW", "OPEN", "SERVICE_RESTART on vm100: Restart LiteSpeed", {
-      target: "vm100", commands: "ssh vm100 systemctl restart lshttpd", rollback: "ask the operator", reason: "The pane is on Assist: every change waits for the operator." }));
+    held.events.unshift(event("monevt:review001", "REVIEW", "OPEN", "SERVICE_RESTART on vm_lab_b: Restart LiteSpeed", {
+      target: "vm_lab_b", commands: "ssh vm_lab_b systemctl restart lshttpd", rollback: "ask the operator", reason: "The pane is on Assist: every change waits for the operator." }));
     held.actions = [{ id: "monact:failed001", ownerUserId: "user:operator", paneId: pane.id, target: "qm:100", alertIds: [], kind: "GUEST_START", summary: "Start public-host",
       commands: "ssh pve qm start 100", backup: "", rollback: "qm stop 100", gate: "GO", reason: null, status: "FAILED", verification: "public-host did not answer on http://192.0.2.2",
       reviewEventId: null, startedAt: at, finishedAt: at }];
     apiMock.monitoringCopilotState.mockResolvedValue(held);
     render(<MonitoringCopilotPane pane={pane} isVisible terminal={<div />} />);
     const card = await screen.findByRole("region", { name: "A change waiting for your approval" });
-    expect(within(card).getByText("ssh vm100 systemctl restart lshttpd")).toBeTruthy();
-    expect(within(card).getByText("vm100")).toBeTruthy();
+    expect(within(card).getByText("ssh vm_lab_b systemctl restart lshttpd")).toBeTruthy();
+    expect(within(card).getByText("vm_lab_b")).toBeTruthy();
     fireEvent.change(within(card).getByLabelText(/Note/), { target: { value: "only after 23:00" } });
     fireEvent.click(within(card).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(apiMock.decideMonitoringCopilotReview).toHaveBeenCalledWith(pane.id, "monevt:review001", true, "only after 23:00"));

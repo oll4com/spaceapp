@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryMonitoringCopilotRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, type NotificationRaiseInput } from "@space/contracts";
+import { defaultMonitoringCopilotPaneMetadata, monitoringCollectorDefaults, type AlertmanagerAlert, type MonitoringPromQuery, notificationRaiseInputSchema, type NotificationRaiseInput } from "@space/contracts";
 import { createMonitoringCollector, seriesOf, type GuardianLine, type MonitoringCollector } from "../src/monitoring-copilot/collector.js";
 import { MONITORING_CHARTS, MONITORING_REFIRE_MS, MONITORING_QUERIES_PER_HOUR, createMonitoringCopilotService, guardianMessages } from "../src/monitoring-copilot/service.js";
 import type { CopilotReopenDeps } from "../src/copilot-pane-reopen.js";
@@ -78,7 +78,7 @@ describe("Monitoring Copilot collector answers", () => {
       { ns: "101", line: "[2026-10-25T13:00:02+02:00] BACKUP ALERT on pve 2026-10-25T13:00:02+02:00:" },
       { ns: "102", line: "- Daily backup missing for 2026-10-25: /mnt/hetzner-backup/daily/x.sql.gz" },
       { ns: "103", line: "[2026-10-25T13:01:00+02:00] [tg_suppressed cooldown=86400s key=pve_emergency_posture] AI Guardian ALERT: pve emergency posture issues" },
-      { ns: "104", line: "[2026-10-25T13:02:00+02:00] relay=vm181-fallback ct=210" },
+      { ns: "104", line: "[2026-10-25T13:02:00+02:00] relay=vm_lab_g-fallback ct=210" },
       { ns: "105", line: "[2026-10-25T13:03:00+02:00] OVPN UP (office-mikrotik) reason=client_present" }
     ]);
     expect(messages).toEqual([
@@ -179,6 +179,23 @@ describe("Monitoring Copilot watch", () => {
     for (const alerts of [[disk(1)], [], [disk(1)]]) { state.alerts = alerts; tick(60_000); await service.watch(); }
     expect(await open()).toEqual([]);
     expect(raised).toHaveLength(before);
+  });
+
+  it("keeps two disks without a device label apart: the second one firing gets its own event and playbook brief; a card on a gone key closes (11/12, vm_lab_j)", async () => {
+    const { service, owner, pane, cards, state, tick } = serviceFixture();
+    await service.remember(owner, { kind: "PLAYBOOK", key: "DiskSpaceHigh", text: "check df first", tags: [], pinned: false }, "AGENT");
+    const disk = (id: string, mountpoint: string) => alert(id, "DiskSpaceHigh", "critical", { instance: "vm_lab_j", mountpoint });
+    const open = async () => (await cards.list(owner, { status: "ALL", limit: 50 })).filter((card) => card.status === "OPEN");
+    // A combined card from before the mountpoint key closes on the next pass.
+    await cards.raise(notificationRaiseInputSchema.parse({ ownerUserId: owner, source: "MONITORING_COPILOT", kind: "MONITORING_ALERT", severity: "ATTENTION", title: "DiskSpaceHigh on vm_lab_j", body: "old", dedupeKey: "monitoring:alert:DiskSpaceHigh:vm_lab_j" }));
+    state.alerts = [disk("7777777777777777", "/")];
+    await service.watch();
+    state.alerts.push(disk("8888888888888888", "/srv/disk2"));
+    tick(60_000);
+    await service.watch();
+    const events = await service.events(owner, pane);
+    expect(events.filter((event) => event.type === "BRIEF")).toHaveLength(2);
+    expect((await open()).map((card) => card.dedupeKey).sort()).toEqual(["monitoring:alert:DiskSpaceHigh:vm_lab_j:/", "monitoring:alert:DiskSpaceHigh:vm_lab_j:/srv/disk2"]);
   });
 
   it("counts a re-fire on the acked card instead of raising another: alerts with their Warning twin, guardian, healed (operator 4/12)", async () => {
@@ -396,7 +413,7 @@ describe("Monitoring Copilot brief kick (queue item 33)", () => {
     const { service, pane, owner, kickoffs, tick } = serviceFixture();
     await service.next(owner, pane);
     tick(60_000);
-    await service.addBrief(owner, pane, "Explain the disk alert on vm100", { kind: "NOUS", label: "Nous" } as never);
+    await service.addBrief(owner, pane, "Explain the disk alert on vm_lab_b", { kind: "NOUS", label: "Nous" } as never);
     kickoffs.length = 0;
     expect((await service.watch()).kicked).toBe(1);
     expect(kickoffs).toEqual([pane.id]);
@@ -482,8 +499,8 @@ describe("Monitoring Copilot work and queries", () => {
 });
 
 describe("Monitoring Copilot self-healing gate", () => {
-  const begin = (alertIds: string[], extra: Record<string, unknown> = {}) => ({ target: "vm100", alertIds, kind: "SERVICE_RESTART" as const, summary: "Restart LiteSpeed",
-    commands: "ssh vm100 systemctl restart lshttpd", backup: "", rollback: "If lshttpd stays down: ask the operator", ...extra });
+  const begin = (alertIds: string[], extra: Record<string, unknown> = {}) => ({ target: "vm_lab_b", alertIds, kind: "SERVICE_RESTART" as const, summary: "Restart LiteSpeed",
+    commands: "ssh vm_lab_b systemctl restart lshttpd", backup: "", rollback: "If lshttpd stays down: ask the operator", ...extra });
   async function fullAutonomy(fixture: ReturnType<typeof serviceFixture>) {
     const metadata = defaultMonitoringCopilotPaneMetadata();
     metadata.settings.autonomy = "FULL";
@@ -549,7 +566,7 @@ describe("Monitoring Copilot self-healing gate", () => {
     await service.finishAction(owner, pane, restart.actionId, { status: "VERIFIED", verification: "LiteSpeed answers" });
     expect((await service.beginAction(owner, pane, begin([alertId], { kind: "HOST_REBOOT", target: "qm:100" }))).gate).toBe("ASK");
     expect(await service.beginAction(owner, pane, begin([]))).toMatchObject({ gate: "ASK", reason: expect.stringContaining("Assist") });
-    await service.addBrief(owner, pane, "Clear the LiteSpeed cache on vm100", "NOUS");
+    await service.addBrief(owner, pane, "Clear the LiteSpeed cache on vm_lab_b", "NOUS");
     await service.next(owner, pane);
     expect((await service.beginAction(owner, pane, begin([], { kind: "CACHE_CLEAR" }))).gate).toBe("GO");
   });
@@ -713,7 +730,7 @@ describe("Monitoring Copilot routes", () => {
     expect((await app.inject({ method: "GET", url: "/api/cli/monitoring-copilot/targets?down=true", headers: bridge })).json().targets).toHaveLength(1);
     expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/logs", headers: bridge, payload: { query: '{job="vm100_web"}' } })).statusCode).toBe(422);
     expect((await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/query", headers: bridge, payload: { query: "up == 0" } })).json()).toMatchObject({ resultType: "vector" });
-    const memory = await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/memory", headers: bridge, payload: { kind: "PLAYBOOK", key: "vm100 down", text: "qm start 100, then check http://192.0.2.2 twice", target: "vm100" } });
+    const memory = await app.inject({ method: "POST", url: "/api/cli/monitoring-copilot/memory", headers: bridge, payload: { kind: "PLAYBOOK", key: "vm_lab_b down", text: "qm start 100, then check http://192.0.2.2 twice", target: "vm_lab_b" } });
     expect(memory.json().memory.source).toBe("AGENT");
     expect((await app.inject({ method: "GET", url: `${url}/memory`, headers })).json().memories).toHaveLength(1);
     // The gate over the bridge: a held change (OTHER always asks); a proof session cannot approve it or turn on Fix on its own; the operator can.

@@ -23,7 +23,7 @@ export interface HealthCollectorOptions {
   now?: () => number;
 }
 type Counter = { at: number; values: number[] };
-/** Space's data (worktrees, artifacts, backups) lives here; on vm300 it is a bind mount of a second disk. */
+/** Space's data (worktrees, artifacts, backups) lives here; on vm_lab_j it is a bind mount of a second disk. */
 const SPACE_DATA_ROOT = `${SPACE_INSTALL_ROOT}/var`;
 /**
  * The device (maj:min) holding `path` and the name to show for it: the device's own mount (root "/") when one is

@@ -11,7 +11,7 @@ import { requestOrigin } from "../../client-detect.js";
 import { gatewayErrors } from "../../errors.js";
 import { applyRequestPolicy, checkKeyLimits, PolicyRejection, type PolicyResult } from "../../policy.js";
 import { hashKey, header } from "../../proxy-util.js";
-import { PACE_CAP, USAGE_LIMIT_REACHED } from "../../router/balancer.js";
+import { PACE_CAP, paceCapApplies, USAGE_LIMIT_REACHED } from "../../router/balancer.js";
 import type { GatewayRouteHelpers } from "../../server.js";
 import { ChatRequestError, normalizeResponsesRequest } from "./chat.js";
 import type { CodexProxyOptions, CodexRequestKey, UpstreamFailure } from "./codex-proxy.js";
@@ -312,7 +312,7 @@ class CodexWebSocketSession {
     for (let attempt = 0; attempt < this.shared.maxAttempts && !this.closed; attempt += 1) {
       const { account, none } = retryWith ? { account: retryWith, none: undefined }
         : await this.shared.pickAccount(settings, scope, tried, stickyHash, ownerAccountId, policy.model,
-          false);
+          paceCapApplies(requestOrigin(this.request).project, this.shared.priorityPanes));
       retryWith = null;
       if (!account) {
         if (attempt === 0 && none) {

@@ -28,9 +28,9 @@ describe("Nous's server load", () => {
   const pve = (percent: number | null, at = NOW - 12_000): HostSwap => ({ percent, host: "pve", at: percent === null ? null : new Date(at).toISOString(), error: percent === null ? "no sample" : null });
   const reader = (host: HostSwap) => ({ read: async () => host });
   /** public-host as on 3/11: its zram swap full, CPU 95%, 2 GiB available, load 40 on 24 cores. */
-  const vm207 = (): SystemHealthHistory => ({ range: "10m", sampledAt: new Date(NOW).toISOString(),
+  const vm_lab_i = (): SystemHealthHistory => ({ range: "10m", sampledAt: new Date(NOW).toISOString(),
     series: [series("cpu", Array(30).fill(95)), series("swap", Array(30).fill(100)), { ...series("memory-available", Array(30).fill(2 * GiB)), unit: "BYTES" }] });
-  const loadOf = (host: HostSwapReader, history = vm207()) => createServerLoad({ health: { history: async () => history }, hostSwap: host,
+  const loadOf = (host: HostSwapReader, history = vm_lab_i()) => createServerLoad({ health: { history: async () => history }, hostSwap: host,
     paneRoots: async () => new Map(), ps: async () => "", loadavg: () => [40, 40, 40], cores: 24, memTotalBytes: 47 * GiB, now: () => NOW });
 
   it("takes the level from the swap reader alone; this VM's CPU 95% and load 40 hold nothing", async () => {
@@ -89,7 +89,7 @@ describe("Nous's server load", () => {
     let vmText = "SwapTotal: 16777212 kB\nSwapFree: 15099490 kB\n";
     const meminfo = vi.fn(async () => vmText);
     let now = NOW;
-    const host = createHostSwap({ collectorConfig, hostSelector, collector: { promQuery }, meminfo, vmName: "vm300", now: () => now });
+    const host = createHostSwap({ collectorConfig, hostSelector, collector: { promQuery }, meminfo, vmName: "vm_lab_j", now: () => now });
     expect(await host.read()).toMatchObject({ host: "pve", error: null, at: new Date(NOW - 10_000).toISOString() });
     expect(promQuery).toHaveBeenCalledWith("http://192.0.2.210:9090",
       { query: '{__name__=~"node_memory_Swap(Total|Free)_bytes",job="proxmox_host",instance="192.0.2.1:9100"}[2m]' });
@@ -111,29 +111,29 @@ describe("Nous's server load", () => {
       .toEqual({ percent: 100, host: "this machine", at: new Date(NOW).toISOString(), error: null });
   });
 
-  it("is OVERLOADED when the panes' VM swaps at 100% while pve reads 8.64% (vm300, 14/11 20:46Z), also with the collector down", async () => {
+  it("is OVERLOADED when the panes' VM swaps at 100% while pve reads 8.64% (vm_lab_j, 14/11 20:46Z), also with the collector down", async () => {
     const collectorConfig = { network: "192.0.2.0/24", defaults: { prometheusUrl: "http://192.0.2.210:9090", alertmanagerUrl: "", lokiUrl: "" } };
     const pveTotal = 42940223488, pveFree = pveTotal * (1 - 0.0864);
     const promQuery = vi.fn(async () => ({ resultType: "matrix", series: [sample("node_memory_SwapTotal_bytes", pveTotal), sample("node_memory_SwapFree_bytes", pveFree)], truncated: false }));
     // free -g: RAM 23 GiB, 5 available; swap 23 of 23 GiB used.
-    const vm300 = `MemTotal: ${23 * 1024 ** 2} kB\nMemAvailable: ${5 * 1024 ** 2} kB\nSwapTotal: ${23 * 1024 ** 2} kB\nSwapFree: 0 kB\n`;
-    const read = () => createHostSwap({ collectorConfig, hostSelector: 'job="proxmox_host"', collector: { promQuery }, meminfo: async () => vm300, vmName: "vm300", now: () => NOW }).read();
+    const vm_lab_j = `MemTotal: ${23 * 1024 ** 2} kB\nMemAvailable: ${5 * 1024 ** 2} kB\nSwapTotal: ${23 * 1024 ** 2} kB\nSwapFree: 0 kB\n`;
+    const read = () => createHostSwap({ collectorConfig, hostSelector: 'job="proxmox_host"', collector: { promQuery }, meminfo: async () => vm_lab_j, vmName: "vm_lab_j", now: () => NOW }).read();
     const swap = await read();
-    expect(swap).toMatchObject({ percent: 100, host: "vm300", error: null });
+    expect(swap).toMatchObject({ percent: 100, host: "vm_lab_j", error: null });
     const state = await createServerLoad({ health: { history: async () => { throw new Error("timeout exceeded when trying to connect"); } }, hostSwap: reader(swap),
-      meminfo: async () => vm300, paneRoots: async () => new Map(), ps: async () => "", loadavg: () => [66, 107, 110], cores: 12, memTotalBytes: 23 * GiB, now: () => NOW }).read();
-    expect(state).toMatchObject({ level: "OVERLOADED", reasons: ["vm300 swap 100.00%"], swapPercent: 100, memAvailableBytes: 5 * GiB, samples: 0 });
+      meminfo: async () => vm_lab_j, paneRoots: async () => new Map(), ps: async () => "", loadavg: () => [66, 107, 110], cores: 12, memTotalBytes: 23 * GiB, now: () => NOW }).read();
+    expect(state).toMatchObject({ level: "OVERLOADED", reasons: ["vm_lab_j swap 100.00%"], swapPercent: 100, memAvailableBytes: 5 * GiB, samples: 0 });
     expect(renderServerLoad(state)).toContain("this VM (its swap counts too): CPU ?% (no health samples)");
     promQuery.mockRejectedValueOnce(new Error("connect ETIMEDOUT"));
-    expect(await read()).toMatchObject({ percent: 100, host: "vm300" });
+    expect(await read()).toMatchObject({ percent: 100, host: "vm_lab_j" });
     // The worse one decides: pve past 90% stays pve's even while the VM is calmer.
-    expect(worseSwap(pve(95), { percent: 60, host: "vm300", at: null, error: null }).host).toBe("pve");
+    expect(worseSwap(pve(95), { percent: 60, host: "vm_lab_j", at: null, error: null }).host).toBe("pve");
   });
 
   it("drains the texts held under the false OVERLOADED once pve reads 44%, one per pane per tick, never twice", async () => {
     const swap = { value: pve(95) };
     let clock = NOW;
-    const live = createServerLoad({ health: { history: async () => vm207() }, hostSwap: { read: async () => swap.value }, paneRoots: async () => new Map(), ps: async () => "",
+    const live = createServerLoad({ health: { history: async () => vm_lab_i() }, hostSwap: { read: async () => swap.value }, paneRoots: async () => new Map(), ps: async () => "",
       loadavg: () => [40, 40, 40], cores: 24, memTotalBytes: 47 * GiB, now: () => clock });
     expect((await live.read()).level).toBe("OVERLOADED");
     const sent: string[] = [];

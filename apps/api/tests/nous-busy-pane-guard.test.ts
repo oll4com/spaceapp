@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Room } from "@space/contracts";
+import type { NousToolDeps } from "../src/nous/tool-deps.js";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { createRoomAgentMonitor, openOverlapNames } from "../src/room-agent-monitor.js";
-import { ADDRESSED_TO_PANE, busyPaneReason, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
+import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
@@ -183,6 +184,38 @@ describe("busy-pane guard", () => {
       expect(busyPaneReason(busy, "Overlap: you own /opt/spaceapp/apps/api/src/nous/tools.ts; Max yields.")).toBeNull();
       expect(busyPaneReason(busy, "Max's ticket (q-20261130-021528-ed88) merges first.")).toBeNull();
     } finally { monitor.stop(); }
+  });
+});
+
+// 11/12 Emma (Alex): a 09:39 needs-decision on her finished first task, a 10:31 turn end idle at her prompt; her own approved task was refused twice and no pane could take it.
+describe("busy-pane guard: an idle pane's old work report", () => {
+  const emma = { id: "pane:emma0001", roomId: "room:alex0001", paneName: "Emma", mode: "TERMINAL" } as Pane;
+  const decision = { status: "NEEDS_DECISION", at: "2026-12-11T09:39:00.000Z", summary: "First task done; keep or drop the old snapshot?" };
+  const own = "Your own task, operator-approved disk move: move the backups to the new volume and report.";
+  const ctx = { owner: "user:op", turnId: "nous_turn:emma", callId: "c1", traceId: "t1" } as never;
+  const guard = (newest: object, text: string, state = "IDLE") => busyPaneGuard({ inspectPane: async () => ({ state }), plans: { list: async () => [] }, tasks: { list: async () => [] },
+    paneLastWorkReport: async () => decision, paneLastReport: async () => newest } as unknown as NousToolDeps, [emma], text, ctx, emma.roomId);
+
+  it("does not hold the pane on a work report older than its newest turn end, done or failed report", async () => {
+    for (const status of ["TURN_END", "DONE", "FAILED"]) expect(await guard({ status, at: "2026-12-11T10:31:00.000Z", summary: "idle" }, own), status).toBeNull();
+    expect(await guard({ status: "TURN_END", at: "2026-12-11T10:31:00.000Z", summary: "idle" }, NEW)).toBeNull();
+    // The work report is still the newest: held.
+    expect((await guard(decision, NEW))?.held).toEqual([emma]);
+    // A mid-task report stays open past its turn's end.
+    const progress = { ...decision, status: "PROGRESS", summary: "Half of the move is done." };
+    const mid = busyPaneGuard({ inspectPane: async () => ({ state: "IDLE" }), plans: { list: async () => [] }, tasks: { list: async () => [] },
+      paneLastWorkReport: async () => progress, paneLastReport: async () => ({ status: "TURN_END", at: "2026-12-11T10:31:00.000Z", summary: "idle" }) } as unknown as NousToolDeps, [emma], NEW, ctx, emma.roomId);
+    expect((await mid)?.held).toEqual([emma]);
+  });
+
+  it("never refuses the pane's own task to it while it is idle, only while it runs or has a prompt queued", async () => {
+    const open = { ...idle, reports: [decision] };
+    expect(busyPaneReason(open, own)).toBeNull();
+    expect(busyPaneReason(open, NEW)).toContain("its last report is needs-decision");
+    expect(busyPaneReason(open, "Continue with a new task: research the Q4 marketing budget.")).toContain("its last report is needs-decision");
+    expect(busyPaneReason({ ...open, running: true }, own)).toContain("its turn is running");
+    expect(busyPaneReason({ ...open, queued: 1 }, own)).toContain("1 prompt already queued");
+    expect((await guard(decision, own, "RUNNING"))?.held).toEqual([emma]);
   });
 });
 

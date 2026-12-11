@@ -1167,7 +1167,7 @@ describe("Nous's gates", () => {
   it("names no systemd unit, file or local name as a site, only hosts with a real public suffix (operator 31/10 17:00 BKK)", () => {
     // The restart card read "Sign-ins for space-browser-host.service: Space never signed in there".
     expect(namedSites(undefined, ["Run the guarded restart of space-browser-host.service and codex-pane-host.service (graphical.target, x.socket, y.timer).",
-      "Check scripts/space-queue.mjs, apps/api/src/app.ts, vm207.lan and example.local; then sign in at upwork.com and foo.github.io."])).toEqual(["upwork.com", "foo.github.io"]);
+      "Check scripts/space-queue.mjs, apps/api/src/app.ts, vm_lab_i.lan and example.local; then sign in at upwork.com and foo.github.io."])).toEqual(["upwork.com", "foo.github.io"]);
     expect(namedSites("space-browser-host.service", [])).toEqual([]);
     expect(namedSites("https://www.upwork.com/jobs", [])).toEqual(["upwork.com"]);
     // Every site an ask names gets its account facts (until 1/11 the first 5).

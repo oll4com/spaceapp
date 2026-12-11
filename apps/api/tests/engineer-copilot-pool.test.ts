@@ -111,6 +111,23 @@ describe("Engineer Copilot pool", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("Stop (paused) opens no worker and asks the lead to triage nothing; Start nudges it again", async () => {
+    const f = pool();
+    const send = vi.fn(async () => undefined);
+    const tick = createEngineerPool({ ...f.deps, kickoff: { ready: async () => true, send }, service: f.service, store: f.store }).tick;
+    const settings = (paused: boolean) => f.store.updateEngineerCopilotMetadata(f.lead.id, engineerCopilotPaneMetadataSchema.parse({ version: 1, settings: { paused, parallelLimit: 10, autoTriageSmall: true } }));
+    settings(true);
+    await f.submit(2);
+    const { project } = await f.service.submit(OWNER, { kind: "IMPROVEMENT", title: "No areas", brief: "Triage me.", source: "NOUS" });
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(f.workers()).toHaveLength(0);
+    settings(false);
+    await tick();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: f.lead.id }), expect.stringContaining(project.id));
+    expect(f.workers()).toHaveLength(2);
+  });
+
   it("pins Engineer lead and worker launches to Opus and keeps other copilots' picks", () => {
     const worker = { mode: "TERMINAL", modelId: "claude:sonnet", reasoningEffort: "medium", engineerCopilotMetadata: { role: "WORKER" } };
     expect(claudeCopilotLaunch("cli:claude", worker)).toEqual({ modelId: "claude:opus", reasoningEffort: "high" });

@@ -8,7 +8,7 @@ const { InstanceLinksManager } = await import("../src/features/auth/InstanceLink
 
 // Settings > Account > Linked SpaceApps (Space Link slice 2b, ADR-014): paste another SpaceApp's code, check and remove a link.
 const at = new Date().toISOString();
-const link = (overrides: Partial<InstanceLink> = {}): InstanceLink => ({ id: "link:one", label: "SpaceApp vm207", origins: ["https://vm207.example:4911"],
+const link = (overrides: Partial<InstanceLink> = {}): InstanceLink => ({ id: "link:one", label: "SpaceApp vm_lab_i", origins: ["https://vm_lab_i.example:4911"],
   deviceId: "appdev:link0001", scopes: ["read"], access: null, createdAt: at, lastSeenAt: null, connected: false, ...overrides });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
@@ -28,25 +28,25 @@ describe("InstanceLinksManager", () => {
     fireEvent.change(input, { target: { value: "  SPACEAPP-PAIR:1:abc  " } });
     fireEvent.click(screen.getByRole("button", { name: "Link SpaceApp" }));
     await waitFor(() => expect(apiMock.linkInstance).toHaveBeenCalledWith("SPACEAPP-PAIR:1:abc", undefined));
-    expect(await screen.findByText(/Linked SpaceApp vm207\. It only reads until its person allows it/)).toBeTruthy();
+    expect(await screen.findByText(/Linked SpaceApp vm_lab_i\. It only reads until its person allows it/)).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Check SpaceApp vm207" }));
-    expect(await screen.findByText("SpaceApp vm207 answered in 42 ms; this SpaceApp may read, act there.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check SpaceApp vm_lab_i" }));
+    expect(await screen.findByText("SpaceApp vm_lab_i answered in 42 ms; this SpaceApp may read, act there.")).toBeTruthy();
     expect(screen.getByText(/may read, act · last connected/)).toBeTruthy();
     // Λ4: History lists the link's acts with the trace id both SpaceApps audit them under, and its pairing; a second click hides it.
     apiMock.instanceLinkHistory.mockResolvedValue({ events: [
       { id: "audit:2", action: "instance_link.request", requestId: "lnk:abcdefghijklmnop", createdAt: at, metadata: { method: "POST", path: "/api/control/v1/commands", status: 400 } },
       { id: "audit:1", action: "instance_link.paired", requestId: "req:pair", createdAt: at, metadata: null }] });
-    const historyButton = screen.getByRole("button", { name: "History SpaceApp vm207" });
+    const historyButton = screen.getByRole("button", { name: "History SpaceApp vm_lab_i" });
     fireEvent.click(historyButton);
-    const list = await screen.findByRole("list", { name: "History of SpaceApp vm207" });
+    const list = await screen.findByRole("list", { name: "History of SpaceApp vm_lab_i" });
     expect(apiMock.instanceLinkHistory).toHaveBeenCalledWith("link:one");
     expect(list.textContent).toContain("POST /api/control/v1/commands → 400 · lnk:abcdefghijklmnop");
     expect(list.textContent).toContain("Linked · req:pair");
     expect(historyButton.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(historyButton);
-    expect(screen.queryByRole("list", { name: "History of SpaceApp vm207" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Remove SpaceApp vm207" }));
+    expect(screen.queryByRole("list", { name: "History of SpaceApp vm_lab_i" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove SpaceApp vm_lab_i" }));
     await waitFor(() => expect(apiMock.removeInstanceLink).toHaveBeenCalledWith("link:one"));
     expect(await screen.findByText("No SpaceApp is linked.")).toBeTruthy();
   });
@@ -72,7 +72,7 @@ describe("InstanceLinksManager", () => {
     apiMock.listInstanceLinks.mockResolvedValueOnce({ links: [link()] });
     apiMock.checkInstanceLink.mockRejectedValue(new Error("That SpaceApp did not answer."));
     const { unmount } = render(<InstanceLinksManager />);
-    fireEvent.click(await screen.findByRole("button", { name: "Check SpaceApp vm207" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check SpaceApp vm_lab_i" }));
     expect((await screen.findByRole("alert")).textContent).toBe("That SpaceApp did not answer.");
     unmount();
     apiMock.listInstanceLinks.mockRejectedValue(new Error("Not found"));
@@ -91,13 +91,13 @@ describe("InstanceLinksManager", () => {
     // Plan step 4: "Upgrade to this version" asks again after the rollback; the other side's refusal shows as it said it.
     apiMock.upgradeInstanceLink.mockResolvedValue({ commit: "cdd498440a".padEnd(40, "0"), version: "0.2.5", checkedAt: at, last: null,
       error: "Not for this device. It needs the upgrade scope: its person allows it there in Settings > Account > Devices." });
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm207" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm_lab_i" }));
     await waitFor(() => expect(apiMock.upgradeInstanceLink).toHaveBeenCalledWith("link:one"));
     expect((await screen.findByRole("alert")).textContent).toMatch(/It needs the upgrade scope/);
     apiMock.upgradeInstanceLink.mockResolvedValue({ commit: "cdd498440a".padEnd(40, "0"), version: "0.2.5", checkedAt: at, error: null,
       last: { state: "running", from: "cdd498440a".padEnd(40, "0"), target: "c4863d37b6".padEnd(40, "0"), startedAt: at, finishedAt: null, reason: null } });
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm207" }));
-    expect(await screen.findByText(/SpaceApp vm207 is upgrading to c4863d37b6/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm207" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm_lab_i" }));
+    expect(await screen.findByText(/SpaceApp vm_lab_i is upgrading to c4863d37b6/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Upgrade to this version SpaceApp vm_lab_i" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

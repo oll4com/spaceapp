@@ -303,17 +303,55 @@ describe("Claude proxy", () => {
   });
 
   // Operator 6/11 (nous_msg:a0d02e19) and the 31/10 rule (his requests never wait): the pace cap holds new background work only.
-  it("never holds background work past today's share of the week: no pace cap (operator 7/11 19:22 BKK, nous_msg:3d047588), subscriptions only", async () => {
+  it("holds new background work at the pace cap (operator 11/12, nous_msg:1dea3f4f), never Nous's runs, a pane on an open operator request or a session already running on an account", async () => {
+    const harness = await setup(() => streamResponse(messageStream("msg")));
+    const day = 86_400, now = nowMs / 1000;
+    let over = false;
+    const original = harness.pool.toBalancerState.bind(harness.pool);
+    vi.spyOn(harness.pool, "toBalancerState").mockImplementation((account) => {
+      const state = original(account);
+      // Both accounts past today's share of their week (60% at the pace day's start, 71% and 75% now).
+      return over ? { ...state, secondaryUsedPercent: account.id === accountA ? 71 : 75, secondaryResetAt: now + 3.5 * day,
+        weekDayStart: { at: (now - day / 2) * 1000, usedPercent: 60 } } : state;
+    });
+    const ask = (headers: Record<string, string>) => harness.post({ model: "claude-sonnet-4-5", stream: true, max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, headers);
+    // A pane's turn starts before the accounts reach today's share; its session binds to an account.
+    expect((await ask({ "x-space-project": "pane:emma0001", "x-claude-code-session-id": "running-turn" })).statusCode).toBe(200);
+    const bound = harness.calls.at(-1)!.token;
+    over = true;
+    // New background work is held, and the answer names the next pace day.
+    const held = await ask({ "x-space-project": "pane:finn0001" });
+    expect(held.statusCode).toBe(429);
+    expect((held.json() as { error: { code?: string; message: string } }).error).toMatchObject({ code: "PACE_CAP" });
+    expect((held.json() as { error: { message: string } }).error.message)
+      .toMatch(/Space Gateway is holding background work: .*background work resumes at \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+    // The turn already running goes on, on its account.
+    expect((await ask({ "x-space-project": "pane:emma0001", "x-claude-code-session-id": "running-turn" })).statusCode).toBe(200);
+    expect(harness.calls.at(-1)!.token).toBe(bound);
+    // Nous's own turns, its helpers and the operator's turns run.
+    for (const project of ["nous", "nous-helper", "nous-operator"]) expect((await ask({ "x-space-project": project })).statusCode, project).toBe(200);
+    // A pane on an open operator request runs once Space's API names it; the others stay held.
+    expect((await ask({ "x-space-project": "pane:bruno0001" })).statusCode).toBe(429);
+    harness.priorityPanes.set(["pane:bruno0001"]);
+    expect((await ask({ "x-space-project": "pane:bruno0001" })).statusCode).toBe(200);
+    expect((await ask({ "x-space-project": "pane:finn0001" })).statusCode).toBe(429);
+    expect(harness.calls.every((call) => call.token.startsWith("token-claude-"))).toBe(true);
+  });
+
+  it("lets all background work through during Nous's pace cap emergency, on the subscriptions only, and holds it again when it ends", async () => {
     const harness = await setup(() => streamResponse(messageStream("msg")));
     const day = 86_400, now = nowMs / 1000;
     const original = harness.pool.toBalancerState.bind(harness.pool);
-    // Both accounts past today's share of their week (60% at the pace day's start, 71% and 75% now).
     vi.spyOn(harness.pool, "toBalancerState").mockImplementation((account) => ({ ...original(account), secondaryUsedPercent: account.id === accountA ? 71 : 75,
       secondaryResetAt: now + 3.5 * day, weekDayStart: { at: (now - day / 2) * 1000, usedPercent: 60 } }));
     const ask = (headers: Record<string, string> = {}) => harness.post({ model: "claude-sonnet-4-5", stream: true, max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, headers);
-    for (const project of ["pane:finn0001", "pane:andy0001", "nous", "nous-operator"]) expect((await ask({ "x-space-project": project })).statusCode, project).toBe(200);
+    expect((await ask({ "x-space-project": "pane:andy0001" })).statusCode).toBe(429);
+    harness.priorityPanes.set([], { all: true, paneIds: [], until: nowMs + 60_000 });
+    expect((await ask({ "x-space-project": "pane:andy0001" })).statusCode).toBe(200);
     expect((await ask()).statusCode).toBe(200);
     expect(harness.calls.every((call) => call.token.startsWith("token-claude-"))).toBe(true);
+    harness.priorityPanes.set([], { all: true, paneIds: [], until: nowMs - 1 });
+    expect((await ask({ "x-space-project": "pane:andy0001" })).statusCode).toBe(429);
   });
 
   it("reselects an earlier-reset subscription after recovery instead of keeping a later account sticky", async () => {

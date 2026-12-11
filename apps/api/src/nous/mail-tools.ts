@@ -41,7 +41,7 @@ type ApprovedMail = Pick<MailCopilotService, "send" | "thread" | "threads" | "re
 type MailSendDraft = Extract<NousDecisionAction, { type: "MAIL_SEND" }>["mail"];
 /** One raw mail into public-host Exim (relayed by Hetzner postfix-out): envelope From, envelope recipients. Tests pass a mock. */
 export type EximDeliver = (from: string, recipients: string[], raw: Buffer) => Promise<void>;
-/** deploy/space-exim-send, run as the agent user: its ssh key reaches vm110, the API's own user has none. */
+/** deploy/space-exim-send, run as the agent user: its ssh key reaches vm_lab_f, the API's own user has none. */
 export const eximDeliver: EximDeliver = (from, recipients, raw) => new Promise((resolve, reject) => {
   const child = execFile("/usr/bin/sudo", ["-n", "-u", SPACE_AGENT_USER, `${SPACE_INSTALL_ROOT}/bin/space-exim-send`, from, ...recipients], { timeout: 120_000 },
     (error, stdout, stderr) => error ? reject(new Error(`public-host Exim did not take it: ${String(stderr || stdout || error.message).trim()}`)) : resolve());
@@ -68,14 +68,14 @@ export async function sendApprovedMail(mail: ApprovedMail | undefined, owner: st
 const EXIM_COPY = "space_mailbox_2@gmail.com";
 /** Waits before each look for the Gmail copy under SENT (Exim → postfix-out → Gmail takes seconds); after the last the outcome says NOT verified. */
 const COPY_LOOKS_MS = [2_000, 4_000, 8_000, 16_000];
-// The helper hands the recipients to a remote shell on vm110: plain addresses only.
+// The helper hands the recipients to a remote shell on vm_lab_f: plain addresses only.
 const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 /** An approved mail from a company identity with no Gmail account: exactly that mail through public-host Exim, once per decision (a lock file), verified by its Gmail copy. */
 async function sendCompanyMail(mail: ApprovedMail, owner: string, draft: MailSendDraft, decisionId: string, connected: string[], route: EximRoute): Promise<string> {
   const from = draft.account;
   const known = await companyIdentity(from, route.identitiesFile);
   if (!known) throw new Error(`${from} is neither a connected Gmail account nor a company identity in sender-identities.json${known === undefined ? " (it could not be read)" : ""}; nothing was sent.`);
-  const copy = known.vm110?.forwardsTo?.[0] ?? EXIM_COPY;
+  const copy = known.vm_lab_f?.forwardsTo?.[0] ?? EXIM_COPY;
   const recipients = [...draft.to, ...draft.cc, ...draft.bcc, copy];
   const odd = [from, ...recipients].filter((address) => !PLAIN_ADDRESS.test(address));
   if (odd.length) throw new Error(`Not plain mail addresses: ${odd.join(", ")}; nothing was sent.`);
@@ -147,7 +147,7 @@ export async function approvedMailUnsendable(mail: Pick<MailCopilotService, "rea
   return known ? null : `${draft.account} is no connected Gmail account and ${known === null ? "no company identity in ~/agent-workspace/nous/mail/sender-identities.json"
     : "sender-identities.json could not be read"}, so nothing could send it.`;
 }
-type CompanyIdentity = { address?: string; role?: string; vm110?: { forwardsTo?: string[] } };
+type CompanyIdentity = { address?: string; role?: string; vm_lab_f?: { forwardsTo?: string[] } };
 /** `from`'s entry in sender-identities.json: null when it has none, undefined when the file cannot be read. */
 async function companyIdentity(from: string, file: string): Promise<CompanyIdentity | null | undefined> {
   const catalog = await readFile(file, "utf8").then((text) => JSON.parse(text) as { addresses?: CompanyIdentity[] }).catch(() => undefined);
@@ -228,7 +228,7 @@ export function mailToolHandlers(deps: Pick<NousToolDeps, "mail" | "agentFiles" 
         draft = `\nSaved as Gmail draft ${(await deps.mail.draft(ctx.owner, mail)).draftId} in ${account}'s Drafts.`;
       }
       const action: NousDecisionAction = { type: "MAIL_SEND", mail };
-      const via = company ? ` (public-host Exim, copy to ${company.vm110?.forwardsTo?.[0] ?? EXIM_COPY})` : from.toLowerCase() === account.toLowerCase() ? "" : ` (Send mail as of ${account})`;
+      const via = company ? ` (public-host Exim, copy to ${company.vm_lab_f?.forwardsTo?.[0] ?? EXIM_COPY})` : from.toLowerCase() === account.toLowerCase() ? "" : ` (Send mail as of ${account})`;
       const preview = [`From: ${from}${via}`, `To: ${mail.to.join(", ")}`, ...(mail.cc.length ? [`Cc: ${mail.cc.join(", ")}`] : []), ...(mail.bcc.length ? [`Bcc: ${mail.bcc.join(", ")}`] : []),
         `Subject: ${mail.subject || "(no subject)"}`, ...(mail.threadId ? [`In thread ${mail.threadId}${mail.inReplyToMessageId ? `, answering ${mail.inReplyToMessageId}` : ""}`] : []), "", mail.text].join("\n");
       return { ok: true, display: `Wrote a mail to ${mail.to.join(", ").slice(0, 80)}${draft ? " (draft saved)" : ""}`,

@@ -174,7 +174,7 @@ export function registerAdminCleanupRoutes(app: FastifyInstance, options: {
         await recordAudit(store, request, {
           action: "admin.memory.reclaimed",
           targetType: "host_memory",
-          targetId: "vm207",
+          targetId: "vm_lab_i",
           metadata: {
             status: result.status,
             killedCliCount: result.cli.killedSessionIds.length,
