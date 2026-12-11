@@ -445,10 +445,10 @@ export function createNousTools(deps: NousToolDeps) {
         const saved = deps.closeouts?.savedUnprompted ? await deps.closeouts.savedUnprompted(ctx.owner, panes.filter((pane) => pane.terminalRuntimeId === "cli:claude").map((pane) => pane.id)).catch(() => new Set<string>()) : new Set<string>();
         for (const pane of panes.filter((entry) => saved.has(entry.id) || (sweepPane(entry) && sweepHandout(args.text)))) {
           const observed = await deps.inspectPane(pane).catch(() => null);
-          if (observed?.state !== "IDLE" || !observed.sessionId || !roomComposerEmpty(observed.text ?? "")) continue;
+          if (observed?.state !== "IDLE" || !observed.sessionId || !roomComposerEmpty(observed.screenText ?? observed.text ?? "")) continue;
           await deps.pressKeys(observed.sessionId, "/clear", ctx.traceId);
           await deps.pressKeys(observed.sessionId, "\r", ctx.traceId);
-          for (let tries = 10; tries > 0 && !roomComposerEmpty((await deps.inspectPane(pane).catch(() => null))?.text ?? ""); tries--) await (deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(500);
+          for (let tries = 10; tries > 0 && !roomComposerEmpty(await deps.inspectPane(pane).then((seen) => seen.screenText ?? seen.text ?? "", () => "")); tries--) await (deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(500);
         }
       }
       const sent = fromRoom(await deps.roomTool("send_to_pane", { panes: panes.map((pane) => pane.id), text: saving ? args.text : await operatorWordsBrief(args.text, deps.listConversation && (() => deps.listConversation!(ctx.owner))), ...(when ? { when } : {}) }, roomCtx(ctx, room.id)));
@@ -546,7 +546,7 @@ export function createNousTools(deps: NousToolDeps) {
       }
       // R42 (2/11 02:38, 02:52 UTC): a working pane has no stuck draft, so there is nothing to clear, not a failure (as R34-2's already closed pane).
       if (observed.state === "RUNNING") return { ok: true, display: `${label} is working: nothing to clear`, result: `${label}'s turn runs: a text sent now goes after it, it is not stuck. Stop the pane first (space_stop_pane) if that text must not run.` };
-      const screen = observed.text ?? "";
+      const screen = observed.screenText ?? observed.text ?? ""; // 10/12 Bruno/Kate: an OpenCode pane's `text` is its transcript, which has no composer.
       if (roomComposerEmpty(screen)) return { ok: true, display: `${label} has no draft`, result: `${label}'s composer is empty: nothing to clear; send with space_send_to_pane.` };
       // shortcut: Claude shows a long paste as "[Pasted text #N]" and OpenCode as "[Pasted ~N lines]", which match any text; only Nous's sends of the last 2 hours count for it.
       const placeholder = /\[Pasted text #\d+|\[Pasted ~?\d+ lines?\]/.test(screen.split("\n").slice(-8).join("\n"));
@@ -561,7 +561,7 @@ export function createNousTools(deps: NousToolDeps) {
       await deps.pressKeys(observed.sessionId, clearKeys(mine.text), ctx.traceId);
       await new Promise((resolve) => setTimeout(resolve, 700));
       const after = await deps.inspectPane(found.pane).catch(() => null);
-      if (after?.text && roomComposerHolds(after.text, mine.text)) {
+      if (after && roomComposerHolds(after.screenText ?? after.text ?? "", mine.text)) {
         return fail(`${label} kept the draft`, `${label}'s CLI kept the draft after the clear keys. Read the pane (space_read_pane); restart it (space_restart_pane) only if it is stuck.`);
       }
       return { ok: true, display: `Cleared ${label}'s draft`, result: `Cleared the text you had sent to ${label}; its composer is empty. Send again with space_send_to_pane.` };
