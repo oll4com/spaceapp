@@ -1,12 +1,13 @@
 name: First response
 
-# Every new issue or PR gets the needs-triage label and one fixed welcome comment, so nothing waits 48 h unanswered.
-# pull_request_target runs this file from main with no checkout: no code from the PR is ever run.
+# Every new outside issue or PR gets the needs-triage label and one fixed welcome comment, so nothing waits 48 h unanswered.
+# A sweep instead of pull_request_target: that trigger ended in startup_failure on every PR (#473, #474); the sweep runs no PR code.
 on:
   issues:
     types: [opened]
-  pull_request_target:
-    types: [opened]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   issues: write
@@ -14,15 +15,27 @@ permissions:
 
 jobs:
   first-response:
-    if: github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
-      - name: Label and welcome
+      - name: Label and welcome new outside issues and PRs
+        shell: bash # -eo pipefail: a failed list or lookup fails the run instead of looking empty
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
         run: |
-          gh api --method POST "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=needs-triage" >/dev/null
-          gh api --method POST "repos/$GH_REPO/issues/$NUMBER/comments" \
-            -f body="Thanks, a maintainer will reply within 48 h; see [CONTRIBUTING.md](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md)." >/dev/null
+          # Only the last 2 days, so older items (already triaged by hand) are never touched.
+          since=$(date -u -d '2 days ago' +%FT%TZ)
+          gh api --paginate "repos/$GH_REPO/issues?state=open&sort=created&direction=desc&per_page=100" \
+            --jq ".[] | select(.created_at >= \"$since\" and .user.type != \"Bot\"
+              and (.author_association | IN(\"OWNER\", \"MEMBER\", \"COLLABORATOR\") | not)
+              and (.labels | map(.name) | index(\"needs-triage\") | not)) | .number" |
+          while read -r number; do
+            # A maintainer may have removed the label after triage: never welcome twice.
+            commenters=$(gh api "repos/$GH_REPO/issues/$number/comments" --paginate --jq '.[].user.login')
+            if grep -qx 'github-actions\[bot\]' <<<"$commenters"; then continue; fi
+            gh api --method POST "repos/$GH_REPO/issues/$number/comments" \
+              -f body="Thanks, a maintainer will reply within 48 h; see [CONTRIBUTING.md](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md)." >/dev/null
+            # Label last: a failed comment leaves the item unlabeled, so the next sweep retries it.
+            gh api --method POST "repos/$GH_REPO/issues/$number/labels" -f "labels[]=needs-triage" >/dev/null
+            echo "welcomed #$number"
+          done
