@@ -83,7 +83,8 @@ const publicDocs = new Set([
 // same path (its docs/security-model.md is the internal model; the public one
 // carries the installer and host-root guidance). The release workflow exports
 // this repository itself and keeps them.
-export const publicRepositoryMaintainedFiles = new Set(["docs/security-model.md"]);
+// The mail guard's allow-list is written by the private sync from this tree, never exported from the private one.
+export const publicRepositoryMaintainedFiles = new Set(["docs/security-model.md", "config/security/email-allowlist.txt"]);
 
 const publicScripts = new Set([
   "scripts/space-shared-memory-seed.mjs",
@@ -101,6 +102,7 @@ const publicScripts = new Set([
   // The mail guard fails CI on a real address; the private sync writes its allow-list (config/security/email-allowlist.txt).
   "scripts/space-email-guard.mjs",
   "scripts/tests/space-email-guard.test.mjs",
+  "config/security/email-allowlist.txt",
   "scripts/tests/verify-export-provenance.test.mjs",
   "scripts/publish-npm-candidate.mjs",
   "scripts/tests/publish-npm-candidate.test.mjs",
