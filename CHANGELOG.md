@@ -373,7 +373,7 @@ remaining fixes from the independent reviews; open items are listed in
 
 ### OpenCode 2
 
-- OpenCode 2 (`@flaviomartil/cli` 2.0.32) is the first CLI. Its panes attach to one
+- OpenCode 2 (`@opencode/cli` 2.0.32) is the first CLI. Its panes attach to one
   shared OpenCode server per CLI container, started once and restarted by the
   next pane when it stopped or its keys or configuration changed; every other
   OpenCode command runs `--standalone`, so no per-user background service
