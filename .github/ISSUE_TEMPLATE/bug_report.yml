@@ -31,6 +31,9 @@ body:
     attributes:
       label: Installation profile
       options:
+        - small
+        - medium
+        - large
         - light
         - standard
         - unknown
