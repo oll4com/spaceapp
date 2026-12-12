@@ -96,10 +96,13 @@ The universal install command defaults to `--profile auto`:
 | `small` | core, OpenCode, PostgreSQL | 4 | 7 GiB | 6.5 GiB |
 | `medium` | small + Temporal/background integration workers | 4 | 11 GiB | 8 GiB |
 | `large` | medium + managed Chromium, larger resource limits | 8 | 15 GiB | 11 GiB |
+| `light` | medium + one managed Chromium; limits from Docker's memory (2 GB machines) | 4 | 1.7 GiB | 8 GiB |
 
-Auto chooses the largest profile that fits all three resources, then checks
-Docker's allocation. Existing installations preserve their profile during an
-upgrade. `light` and `standard` keep compatibility settings for older installs.
+Auto chooses the largest of `large`, `medium` and `small` that fits all three
+resources, then `light`; when nothing fits it falls back to `light` and reports
+the failed checks. It then checks Docker's allocation. Existing installations
+preserve their profile during an upgrade; `standard` keeps compatibility
+settings for older installs.
 Additional providers and companions install only when requested.
 
 ```bash
