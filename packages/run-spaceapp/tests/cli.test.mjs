@@ -1451,8 +1451,9 @@ test("install succeeds when the native browser opener is unavailable", async () 
   assert.match(stdout.value(), /SpaceApp is ready at http:\/\/127\.0\.0\.1:4911/);
   assert.match(
     stderr.value(),
-    /Could not open SpaceApp automatically\. Open http:\/\/127\.0\.0\.1:4911 manually\./
+    /Could not open SpaceApp automatically\. Open http:\/\/127\.0\.0\.1:4911 manually\.\nOn a remote server, first run on your computer: ssh -L 4911:127\.0\.0\.1:4911 <user>@<server>\n/
   );
+  assert.match(stdout.value(), /Or ask Nous in its dock: it answers on the same free model, with no account or key\./);
 });
 
 test("install bootstraps missing Docker before running doctor and pulling images", async () => {
