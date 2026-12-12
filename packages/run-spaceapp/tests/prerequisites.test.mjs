@@ -1061,3 +1061,63 @@ test('Linux waits for a stopped engine to become ready without unnecessarily cha
   assert.ok(calls.some(s=>s.args.includes('systemctl')));
   assert.ok(!calls.some(s=>s.args.includes('usermod')));
 });
+
+test("Linux as root installs Docker without sudo; a failed step names its command and exit code (clean install 12/12)", async () => {
+  const calls = [];
+  let serviceStarted = false;
+  const stderr = capture();
+  const run = (systemctlCode) => ensureDockerAvailable({
+    platform: "linux",
+    arch: "x64",
+    env: { USER: "root", PATH: "/usr/bin:/bin" },
+    stdin: Readable.from([]),
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    isRoot: true,
+    execute: async (spec) => {
+      calls.push(spec);
+      if (spec.command === "sudo") return 127;
+      if (spec.command === "docker") return serviceStarted ? 0 : 127;
+      if (spec.command === "systemctl") {
+        serviceStarted = systemctlCode === 0;
+        return systemctlCode;
+      }
+      return 0;
+    },
+    download: keyDownload("docker-apt-key.asc"),
+    sleep: async () => {},
+    osRelease: { ID: "ubuntu", VERSION_CODENAME: "noble" },
+    installArgs: { requestedProfile: "auto", requestedAccessMode: "host-root", noOpen: false }
+  });
+
+  assert.deepEqual(await run(0), { code: 0, reexecuted: false });
+  assert.ok(!calls.some((spec) => spec.command === "sudo"));
+  assert.ok(calls.some((spec) => spec.command === "apt-get" && spec.args[0] === "install"));
+
+  serviceStarted = false;
+  assert.equal((await run(127)).code, 127);
+  assert.match(stderr.value(), /step failed \(exit 127\): systemctl enable --now docker/);
+  assert.match(stderr.value(), /systemctl not found/);
+  assert.match(stderr.value(), /Without systemd/);
+});
+
+test("Linux without root and without sudo says so instead of failing silently", async () => {
+  const stderr = capture();
+  const result = await ensureDockerAvailable({
+    platform: "linux",
+    arch: "x64",
+    env: { USER: "spaceuser", PATH: "/usr/bin:/bin" },
+    stdin: Readable.from([]),
+    stdout: capture().stream,
+    stderr: stderr.stream,
+    isRoot: false,
+    execute: async (spec) => 127,
+    download: keyDownload("docker-apt-key.asc"),
+    sleep: async () => {},
+    osRelease: { ID: "ubuntu", VERSION_CODENAME: "noble" },
+    installArgs: { requestedProfile: "auto", requestedAccessMode: "host-root", noOpen: false }
+  });
+  assert.equal(result.code, 127);
+  assert.match(stderr.value(), /step failed \(exit 127\): sudo install -m 0755 -d \/etc\/apt\/keyrings/);
+  assert.match(stderr.value(), /sudo not found: run as root or install sudo/);
+});
