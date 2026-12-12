@@ -36,7 +36,7 @@
   ],
   "scripts": {
     "test": "node --test",
-    "check": "node --check bin/spaceapp.mjs && node --check src/package-info.mjs && node --check src/index.mjs && node --check src/cli.mjs && node --check src/storage.mjs && node --check src/telemetry.mjs && node --check src/prerequisites.mjs",
+    "check": "node --check bin/spaceapp.mjs && node --check src/package-info.mjs && node --check src/index.mjs && node --check src/cli.mjs && node --check src/storage.mjs && node --check src/telemetry.mjs && node --check src/prerequisites.mjs && node --check src/image-attestations.mjs && node --check src/image-lock.mjs && node --check src/prompt-controller.mjs && node --check src/registry-https.mjs && node --check src/string-utils.mjs",
     "pack:dry-run": "npm pack --dry-run"
   },
   "repository": {
