@@ -11,7 +11,7 @@ for reproducible failures and include:
 - SpaceApp and `run-spaceapp` versions;
 - operating system and CPU architecture;
 - Docker Engine/Desktop and Compose versions;
-- selected `light` or `standard` profile;
+- selected profile (`small`, `medium`, `large`, `light` or `standard`);
 - minimal reproduction steps and sanitized error output.
 
 Public reports must never include credentials, setup tokens, cookies, personal

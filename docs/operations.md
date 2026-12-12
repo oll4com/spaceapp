@@ -4,6 +4,49 @@ SpaceApp uses versioned Compose images and persistent Docker volumes. Run
 launcher commands as the same host user and with the same `SPACEAPP_HOME` used
 during installation.
 
+## Command reference
+
+Every command and option of the launcher, in the order of
+`run-spaceapp help`. Run them as `npx --yes run-spaceapp@latest <command>` or,
+with the optional global launcher, `spaceapp <command>`. `<command> --help`
+works from any directory.
+
+| Command | What it does |
+| --- | --- |
+| `init` | Create a local installation (config and secrets) without starting it |
+| `install` | Install prerequisites, initialize and start; see the options below |
+| `install --profile auto\|small\|medium\|large\|light\|standard` | Choose the profile ([installation profiles](getting-started.md#installation-profiles)) |
+| `install --access isolated\|host-root` | Choose the [Linux access mode](#linux-access-mode) |
+| `install --with-companions` | Also install the optional companion services |
+| `install --no-open` | Do not open the browser when the install completes |
+| `install --ref <channel>` | Record the referral channel code for the install telemetry; a malformed code is dropped, never an error |
+| `reinstall` | Clean reinstallation that keeps data and credentials; takes no arguments |
+| `repair [--dry-run]` | Verify and repair configuration and runtime files; `--dry-run` only lists the repairs |
+| `up` · `down` · `status` · `logs` | Start, stop, check or read the logs of the Docker application ([routine status and logs](#routine-status-and-logs)) |
+| `open` | Open the local web application in the default browser |
+| `doctor [--fix]` | Diagnose the host and Docker; `--fix` repairs existing config and runtime |
+| `support-bundle [--out <file>]` | Write a diagnostic JSON bundle for support, to `<file>` or a timestamped file |
+| `update [version]` | Update the images, to the latest or the named version ([update](#update)) |
+| `rollback` | Return to the previously recorded image version ([rollback](#rollback)) |
+| `backup` · `restore` | Back up or restore persistent state ([backup](#backup), [restore](#restore)) |
+| `factory-reset` | Safety backup, then purge all volumes and data and reset; never use it for an ordinary install problem |
+| `workspace add <path> [--read-only]` · `workspace remove <id-or-path>` · `workspace list` | Register, remove or list host folders for the AI CLIs |
+| `credentials set <provider>` · `credentials remove <provider>` · `credentials list` | Save a key through masked input, remove it, or list the accepted provider names |
+| `user enable` · `user add <user-id> [--memory 2g]` · `user restore <user-id>` · `user remove <user-id>` · `user list` | [Team accounts](#team-accounts); `credentials` and `workspace` take `--user <user-id>` |
+| `provider install <provider> [--user <id>]` | Install an optional CLI (codex, gemini, qwen, kimi, grok, claude, deepseek, cursor, copilot) in its persistent volume |
+| `owner reset-password` · `owner rotate-setup-token` | [Owner password](#owner-password); replace an expired, unclaimed setup token |
+| `uninstall [--purge-data]` | Remove containers and keep data, unless `--purge-data` ([uninstall](#uninstall)) |
+
+| Global option | What it does |
+| --- | --- |
+| `--plan` | Print the command that would run and exit without changes |
+| `--json` | Structured JSON output where supported |
+| `--log-file <file>` | Append all execution logs to `<file>` |
+| `--local-images` | Use preloaded images only (offline or lab); missing images fail |
+| `--non-interactive` | Fail instead of asking for missing input |
+| `--answers <json\|path>` | Pre-seed the wizard's answers; automation needs `confirm: true` |
+| `--version`, `-v` | Print the launcher version |
+
 ## Routine status and logs
 
 ```bash
@@ -237,8 +280,11 @@ network.
 ## Optional modules
 
 Modules beyond the coding workspace run only when enabled: `games`,
-`job-copilot`, `mail-copilot`, `marketing-copilot`, `channels` (Slack and
-Teams), `telegram`, `waitlist` and `desktop-updates`. Installations created with
+`job-copilot`, `mail-copilot`, `marketing-copilot`, `freelance-copilot`,
+`design`, `app-studio`, `video`, `security-copilot`, `monitoring-copilot`,
+`engineer-copilot`, `mail-campaigns`, `channels` (Slack and Teams),
+`telegram`, `waitlist` and `desktop-updates` (the order of `optionalModuleIds`
+in `apps/api/src/config.ts`). Installations created with
 1.1.5 or later start with none of them (`"optionalModules": "none"` in the
 launcher's `config.json`); an installation upgraded from an earlier version has
 no such field and keeps all of them. To change the set, edit the field (`all`,
