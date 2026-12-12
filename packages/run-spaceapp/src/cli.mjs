@@ -28,6 +28,7 @@ import {
   initializeInstallation,
   inspectSystemResources,
   installResourceChecks,
+  PROFILE_REQUIREMENTS,
   profileRuntimeSettings,
   loadConfig,
   planConfigRepairs,
@@ -1199,6 +1200,12 @@ async function planInteractiveSetup({
   }
 
   if (path === "fresh") {
+    // Before any question: every profile needs this many CPUs, and preflight would refuse only after the wizard (clean install 12/12).
+    const minCpus = Math.min(...Object.values(PROFILE_REQUIREMENTS).map((requirement) => requirement.cpuCount));
+    if (resources.cpuCount < minCpus) {
+      stderr.write(`SpaceApp needs ${minCpus} CPUs; this machine has ${resources.cpuCount}. Run it on a machine (or VM) with at least ${minCpus} CPUs.\n`);
+      return { exit: 1 };
+    }
     const profileChoice = await promptChoice(stdin, stdout, "Which installation profile?", [
       { label: `auto (${resolveProfileChoice("auto").resolved}; ${resources.cpuCount} CPUs, ${formatGibibytes(resources.totalMemoryBytes)} GiB RAM, ${formatGibibytes(resources.freeDiskBytes)} GiB free)`, value: "auto" },
       { label: "small (SpaceApp + OpenCode; no background workflows or managed browser)", value: "small" },
