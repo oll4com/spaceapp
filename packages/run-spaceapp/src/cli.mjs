@@ -477,7 +477,7 @@ export async function run(argv, {
     const url = `http://${config.bindHost}:${config.port}`;
     const openCode = await openBrowser(url, platform, execute, { stdin, stdout, stderr });
     if (openCode !== 0) {
-      stderr.write(`Could not open SpaceApp automatically. Open ${url} manually.\n`);
+      stderr.write(openManuallyText(url));
     }
     return 0;
   }
@@ -1117,12 +1117,13 @@ async function installSteps(args, {
     }
     stdout.write(
       "Next: open the Getting Started room and use OpenCode. A working free model is selected on first launch.\n" +
+      "Or ask Nous in its dock: it answers on the same free model, with no account or key.\n" +
       `Optional providers: "${UNIVERSAL_COMMAND} credentials set <provider>".\n`
     );
     if (noOpen) return 0;
     const openCode = await openBrowser(url, platform, execute, { stdin, stdout, stderr });
     if (openCode !== 0) {
-      stderr.write(`Could not open SpaceApp automatically. Open ${url} manually.\n`);
+      stderr.write(openManuallyText(url));
     }
     return 0;
   } catch (error) {
@@ -2811,6 +2812,13 @@ function validateCommandEnvironment(commandEnvironment) {
     throw new Error("SpaceApp refused untrusted command environment values.");
   }
   return { ...process.env, ...commandEnvironment };
+}
+
+// Clean install 12/12: headless VPS installs got no hint how to reach the page from the user's own computer.
+function openManuallyText(url) {
+  const port = new URL(url).port || "80";
+  return `Could not open SpaceApp automatically. Open ${url} manually.\n` +
+    `On a remote server, first run on your computer: ssh -L ${port}:127.0.0.1:${port} <user>@<server>\n`;
 }
 
 function openBrowser(url, platform, execute, io) {
