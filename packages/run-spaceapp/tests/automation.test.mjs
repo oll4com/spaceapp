@@ -170,3 +170,11 @@ test('the --flag=value forms keep working', async(t)=>{
   const f=await fixture(t);
   assert.equal(await run(['install','--non-interactive','--answers='+JSON.stringify({confirm:true,profile:'light',access:'isolated',companions:false,telemetry:false,open:false})],f.options),0);
 });
+test('a fresh install on 2 CPUs says SpaceApp needs 4 CPUs before any question or Docker step (clean install 12/12)', async(t)=>{
+  const f=await fixture(t);
+  f.options.inspectResources=async()=>({cpuCount:2,totalMemoryBytes:8*1024**3,freeDiskBytes:20*1024**3});
+  assert.equal(await run(['install','--non-interactive','--answers',JSON.stringify({confirm:true,profile:'auto',access:'isolated',companions:false,telemetry:false,open:false})],f.options),1);
+  assert.match(f.out.text(), /SpaceApp needs 4 CPUs; this machine has 2/);
+  assert.doesNotMatch(f.out.text(), /Which installation profile/);
+  assert.ok(!f.calls.some(x=>x.command==='docker' && x.args.includes('up')));
+});

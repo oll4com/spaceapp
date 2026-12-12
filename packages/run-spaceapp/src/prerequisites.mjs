@@ -134,7 +134,8 @@ export async function ensureDockerAvailable({
   osRelease,
   installArgs,
   scheduleResume = scheduleWindowsInstallResume,
-  confirmRestart = confirmWindowsRestart
+  confirmRestart = confirmWindowsRestart,
+  isRoot = process.getuid?.() === 0
 }) {
   if (await dockerIsReady(execute)) {
     return { code: 0, reexecuted: false };
@@ -181,8 +182,27 @@ export async function ensureDockerAvailable({
     download,
     sleep,
     osRelease,
-    installArgs
+    installArgs,
+    isRoot
   });
+}
+
+/**
+ * Linux root steps: as root they run without sudo (a root shell often has no sudo: 12/12 clean install exited 127 silently),
+ * and every failed step names its command and exit code.
+ */
+export function linuxPrivilegedExecute(execute, isRoot) {
+  return async (spec, io) => {
+    const run = isRoot && spec.command === "sudo" ? { ...spec, command: spec.args[0], args: spec.args.slice(1) } : spec;
+    const code = await execute(run, io);
+    if (code !== 0) {
+      io?.stderr?.write(`SpaceApp setup step failed (exit ${code}): ${[run.command, ...run.args].join(" ")}\n`);
+      if (code === 127) {
+        io?.stderr?.write(run.command === "sudo" ? "sudo not found: run as root or install sudo, then rerun the same command.\n" : `${run.command} not found on this system.\n`);
+      }
+    }
+    return code;
+  };
 }
 
 async function ensureWindowsDocker({
@@ -543,8 +563,10 @@ async function ensureLinuxDocker({
   download,
   sleep,
   osRelease,
-  installArgs
+  installArgs,
+  isRoot
 }) {
+  const privileged = linuxPrivilegedExecute(execute, isRoot);
   const cliAvailable = await dockerCliAndComposeAreAvailable(execute);
   if (!cliAvailable) {
     const release = osRelease ?? await readLinuxOsRelease();
@@ -555,7 +577,7 @@ async function ensureLinuxDocker({
       stdin,
       stdout,
       stderr,
-      execute,
+      execute: privileged,
       download
     });
     if (installCode !== 0) {
@@ -565,12 +587,16 @@ async function ensureLinuxDocker({
     stdout.write("Docker Engine is installed but is not ready. Starting it now...\n");
   }
 
-  const startCode = await execute(
+  const startCode = await privileged(
     { command: "sudo", args: ["systemctl", "enable", "--now", "docker"] },
     { stdin, stdout, stderr }
   );
   if (startCode !== 0) {
-    stderr.write("Docker Engine was installed, but its system service could not be started.\n");
+    stderr.write(
+      "Docker Engine was installed, but its system service could not be started.\n" +
+      "Without systemd (no systemctl, as in many containers and WSL), start Docker yourself " +
+      "(sudo service docker start, or sudo dockerd), then rerun the same command.\n"
+    );
     return { code: startCode, reexecuted: false };
   }
   if (await waitForDocker({ execute, sleep, attempts: 15 })) {
@@ -594,7 +620,7 @@ async function ensureLinuxDocker({
       `Adding ${username} to the docker group automatically and continuing.`
     ].join("\n") + "\n"
   );
-  const groupCode = await execute(
+  const groupCode = await privileged(
     { command: "sudo", args: ["usermod", "-aG", "docker", username] },
     { stdin, stdout, stderr }
   );
