@@ -89,7 +89,8 @@ function CampaignsView({ isVisible, target }: { isVisible: boolean; target: { id
   useEffect(() => { if (target) setOpenId(target.id); }, [target]);
   const campaigns = useLoad(() => api.mailCampaigns().then((answer) => answer.campaigns), []);
   const [search, setSearch] = useState("");
-  if (openId) return <CampaignDetail id={openId} isVisible={isVisible} onBack={() => { setOpenId(null); void campaigns.reload(); }} />;
+  // Operator 13/12: a campaign opened from its card shows its first mail in Full view.
+  if (openId) return <CampaignDetail id={openId} isVisible={isVisible} full={target?.id === openId} onBack={() => { setOpenId(null); void campaigns.reload(); }} />;
   // What waits for the operator comes first; the server's order otherwise.
   const rows = (campaigns.data ?? []).filter((campaign) => matches(search, campaign.name, campaign.goal)).sort((a, b) => Number(b.status === "IN_REVIEW") - Number(a.status === "IN_REVIEW"));
   return (
@@ -125,7 +126,7 @@ function schedule(campaign: MailCampaign, t: Translate): string {
   return `${head} · ${t("{pace}, at most {count} a day", { pace, count: p.perDay })}${p.maxHardBounces !== undefined ? ` · ${t("stops after {count} hard bounces", { count: p.maxHardBounces })}` : ""}`;
 }
 
-function CampaignDetail({ id, isVisible, onBack }: { id: string; isVisible: boolean; onBack(): void }) {
+function CampaignDetail({ id, isVisible, full, onBack }: { id: string; isVisible: boolean; full?: boolean; onBack(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const detail = useLoad(() => api.mailCampaign(id), [id]);
@@ -192,7 +193,7 @@ function CampaignDetail({ id, isVisible, onBack }: { id: string; isVisible: bool
       </dl>
       {checks.data?.length ? <Checks checks={checks.data} /> : null}
       {notice ? <p className="mc-camp-alert" role="status">{notice}</p> : null}
-      <CampaignReader campaignId={id} expected={campaign.fingerprint} seen={seen} onRead={onRead} />
+      <CampaignReader campaignId={id} expected={campaign.fingerprint} seen={seen} onRead={onRead} full={full} />
       {recent.length ? <RecentSends sends={recent} /> : null}
       {waiting ? (
         <div className="mc-camp-decide" role="group" aria-label={t("Your decision")} data-confirming={confirming ? "true" : "false"}>
@@ -271,7 +272,7 @@ function RecentSends({ sends }: { sends: MailCampaignSend[] }) {
 
 const PAGE = 50;
 /** Every mail of the campaign, in send order: a searchable list of recipients and the mail itself with next and previous. */
-function CampaignReader({ campaignId, expected, seen, onRead }: { campaignId: string; expected: string | null; seen: ReadonlySet<string>; onRead(fingerprint: string, total: number, contactId?: string): void }) {
+function CampaignReader({ campaignId, expected, seen, onRead, full }: { campaignId: string; expected: string | null; seen: ReadonlySet<string>; onRead(fingerprint: string, total: number, contactId?: string): void; full?: boolean }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [query, setQuery] = useState("");
@@ -329,30 +330,36 @@ function CampaignReader({ campaignId, expected, seen, onRead }: { campaignId: st
           </div>
         ) : null}
       </div>
-      {mail ? (
-        <article className="mc-camp-mail" aria-label={t("Mail {index} of {total}", { index: mail.index + 1, total: mail.total })}>
+      {mail ? (() => {
+        const pager = (
           <div className="mc-camp-pager">
             <button type="button" className="mc-camp-button" disabled={!mail.previous} onClick={() => mail.previous && void open(mail.previous)}><ChevronLeft aria-hidden="true" /> {t("Previous")}</button>
             <span className="mc-camp-muted">{t("Mail {index} of {total}", { index: mail.index + 1, total: mail.total })}</span>
             <button type="button" className="mc-camp-button" disabled={!mail.next} onClick={() => mail.next && void open(mail.next)}>{t("Next")} <ChevronRight aria-hidden="true" /></button>
           </div>
-          <MailPreview subject={mail.subject} preheader={mail.preheader} from={mail.from} to={mail.name ? `${mail.name} <${mail.to}>` : mail.to} replyTo={mail.replyTo}
-            attachments={mail.attachments} html={mail.html} text={mail.text} frameTitle={t("HTML of the mail to {address}", { address: mail.to })} />
-        </article>
-      ) : null}
+        );
+        return (
+          <article className="mc-camp-mail" aria-label={t("Mail {index} of {total}", { index: mail.index + 1, total: mail.total })}>
+            {pager}
+            <MailPreview subject={mail.subject} preheader={mail.preheader} from={mail.from} to={mail.name ? `${mail.name} <${mail.to}>` : mail.to} replyTo={mail.replyTo}
+              attachments={mail.attachments} html={mail.html} text={mail.text} frameTitle={t("HTML of the mail to {address}", { address: mail.to })} startFull={full} pager={pager} />
+          </article>
+        );
+      })() : null}
     </section>
   );
 }
 
 /** The whole mail as a recipient gets it: its line in the inbox, the header, then the rendered mail (or its plain text), and a full view. */
-function MailPreview({ subject, preheader, from, to, replyTo, attachments, html, text, frameTitle }: {
+function MailPreview({ subject, preheader, from, to, replyTo, attachments, html, text, frameTitle, startFull = false, pager }: {
   subject: string; preheader: string; from?: string; to?: string; replyTo?: string | null; attachments?: MailAttachmentInfo[]; html: string | null; text: string; frameTitle: string;
+  /** Opens in Full view (a campaign opened from its card); `pager` reads the next mails there. */ startFull?: boolean; pager?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const [format, setFormat] = useState<"html" | "text">(html ? "html" : "text");
   const full = useRef<HTMLDialogElement>(null);
-  const [fullOpen, setFullOpen] = useState(false);
+  const [fullOpen, setFullOpen] = useState(startFull);
   useEffect(() => { if (fullOpen) full.current?.showModal?.(); }, [fullOpen]);
   const sender = participant(from ?? "");
   // sandbox="" (no allow-same-origin): the mail's own requests must never carry the operator's session cookie (SameSite=Lax).
@@ -400,6 +407,7 @@ function MailPreview({ subject, preheader, from, to, replyTo, attachments, html,
             <div className="mc-camp-full-title">{header}</div>
             <IconButton label={t("Close")} onClick={() => full.current?.close()}><X aria-hidden="true" /></IconButton>
           </div>
+          {pager}
           {paper}
         </dialog>
       ) : null}

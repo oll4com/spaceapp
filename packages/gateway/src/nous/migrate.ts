@@ -36,7 +36,9 @@ export const SPACE_GATEWAY_MIGRATIONS = [
   "0442_gateway_ollama_lmstudio_pools.sql",
   "0449_gateway_request_log_turn_id.sql",
   "0450_nous_cloud_keys_free_pools.sql",
-  "0451_gateway_bedrock_daily_cap.sql"
+  "0451_gateway_bedrock_daily_cap.sql",
+  "0457_gateway_pace_cap_enabled.sql",
+  "0465_azure_request_cost_backfill.sql"
 ] as const;
 
 /** Space files that also change Space's own tables: only their gateway statements are applied (each must still match the file). */

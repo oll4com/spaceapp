@@ -7,7 +7,7 @@ import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { browserHandoffQuestion } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
-import { CARD_TRANSLATOR_VERSION, createCardTranslator, foreignLanguage, translateCard, translateMail, translationFlaw } from "../src/notifications/translate.js";
+import { CARD_TRANSLATOR_VERSION, createCardTranslator, PartialTranslation, foreignLanguage, translateCard, translateMail, translationFlaw } from "../src/notifications/translate.js";
 
 const GREEK: Record<string, string> = {
   "Approve data delete on qm:207?": "Έγκριση διαγραφής δεδομένων στο qm:207;", "Monitoring Copilot needs you": "Το Monitoring Copilot σε χρειάζεται",
@@ -273,6 +273,14 @@ describe("needs-you cards in the operator's language", () => {
     fetchImpl.mockClear();
     for (let route = 0; route < 8; route += 1) fetchImpl.mockImplementationOnce(reply("Εντάξει."));
     await expect(translate([`${source}  `], "el")).rejects.toThrow("refused: far shorter than its source");
+    expect(fetchImpl).toHaveBeenCalledTimes(8);
+    // Stable 13/12: in a batch, only the refused value is left out; the rest stand (the step log keeps them) and nothing is asked again.
+    fetchImpl.mockClear();
+    const both = async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ 0: "Κράτα", 1: "Привет" }) } }] }));
+    for (let route = 0; route < 8; route += 1) fetchImpl.mockImplementationOnce(both);
+    const partial = await translate(["Hold", `${source}   `], "el").catch((error: unknown) => error);
+    expect(partial).toBeInstanceOf(PartialTranslation);
+    expect(partial).toMatchObject({ message: expect.stringContaining("refused: letters of a foreign alphabet (texts 1 of 2)"), texts: ["Κράτα", null] });
     expect(fetchImpl).toHaveBeenCalledTimes(8);
     // The source's own foreign letters, a short source and a kept name are no flaw; English output is never judged this way.
     expect(translationFlaw("Αγόρασε το 東京 παιχνίδι", "Αγόρασε το 東京 παιχνίδι σήμερα")).toBeNull();

@@ -980,6 +980,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
         }
        }
        else if(spec.operation==="reopen"&&priorSession?.isActive&&!["ERROR","EXITED"].includes(priorSession.status))evidence=await controller.start(pane,traceId);
+       // 13/12 audit: a task's new Claude pane had no CLI yet; its reopen typed /resume into a menu nobody picks from and the run was dropped as a draft (8 in 24 h).
+       else if(spec.operation!=="resume"&&!priorSession?.cliTaskId){fresh=true;evidence=await controller.start(pane,traceId);}
        else evidence=await controller.resume(pane,priorSession?.cliTaskId??undefined,traceId).catch(error=>{
         // A CLI that never ran a command has nothing to resume: restart and reopen start a fresh session; resume still promises the task (2/11).
         if(spec.operation==="resume"||!(error instanceof CliTaskNotResumableError))throw error;

@@ -10,7 +10,8 @@ export function reasoningEffortLabel(value: string): string {
     high: "High",
     xhigh: "XHigh",
     max: "Max",
-    ultra: "Ultra"
+    ultra: "Ultra",
+    persistent: "Persistent"
   };
   return labels[value.toLowerCase()] ?? value;
 }
@@ -27,7 +28,8 @@ export function reasoningEffortBadge(value: string): string {
     high: "HIGH",
     xhigh: "XHI",
     max: "MAX",
-    ultra: "ULTRA"
+    ultra: "ULTRA",
+    persistent: "PERS"
   };
   return badges[value.toLowerCase()] ?? value.slice(0, 4).toUpperCase();
 }
@@ -49,6 +51,8 @@ export function reasoningEffortColor(value?: string | null): { border: string; t
       return { border: "#f43f5e", text: "#fb7185", glow: "rgba(244, 63, 94, 0.5)" }; // Hot Coral / Rose
     case "ultra":
       return { border: "#ff5722", text: "#ff8a65", glow: "rgba(255, 87, 34, 0.55)" }; // Blaze Orange-Red
+    case "persistent":
+      return { border: "#f59e0b", text: "#fcd34d", glow: "rgba(245, 158, 11, 0.55)" }; // Molten Gold
     case "auto":
       return { border: "#06b6d4", text: "#22d3ee", glow: "rgba(6, 182, 212, 0.4)" }; // Cyan
     default:

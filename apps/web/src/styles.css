@@ -6367,7 +6367,8 @@ svg.space-aurora-icon {
   min-width: 0;
   width: var(--toolbar-control-size);
   height: var(--toolbar-control-size);
-  border: 1px solid var(--agent-accent, #354044);
+  /* Neutral unless the operator picks a category color (data-category-color rules below). */
+  border: 1px solid #354044;
   border-radius: 6px;
   display: grid;
   grid-template-columns: 1fr;
@@ -6375,7 +6376,6 @@ svg.space-aurora-icon {
   position: relative;
   color: #f4efe5;
   background: #101817;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-accent, #6db7aa) 18%, transparent);
 }
 
 .pane-agent-badge svg,
@@ -6383,7 +6383,7 @@ svg.space-aurora-icon {
   position: static;
   width: var(--toolbar-icon-size);
   height: var(--toolbar-icon-size);
-  color: var(--agent-accent, var(--room-accent, #6db7aa));
+  color: inherit;
   opacity: 0.9;
 }
 
@@ -6983,6 +6983,19 @@ svg.space-aurora-icon {
   .space-shell .pane-actions-fixed > .pane-actions-overflow > button > svg,
   .pane-actions-fixed > button > svg,
   .pane-actions-fixed > .pane-actions-overflow > button > svg {
+    width: 0.88rem;
+    height: 0.88rem;
+  }
+
+  /* The pane's type logo matches the header buttons beside it. */
+  .space-shell .pane-agent-badge,
+  .pane-agent-badge {
+    width: 1.68rem;
+    height: 1.68rem;
+  }
+
+  .space-shell .pane-agent-badge :is(svg, img),
+  .pane-agent-badge :is(svg, img) {
     width: 0.88rem;
     height: 0.88rem;
   }
@@ -14697,6 +14710,12 @@ svg.space-aurora-icon {
   box-shadow: 0 0 0 1px rgba(255, 87, 34, 0.55), 0 6px 18px rgba(0, 0, 0, 0.34);
 }
 
+.terminal-model-chip[data-effort="persistent"] {
+  border-color: #f59e0b;
+  color: #fcd34d;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.55), 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
 .terminal-model-chip[data-effort="auto"] {
   border-color: #06b6d4;
   color: #22d3ee;
@@ -14945,6 +14964,11 @@ svg.space-aurora-icon {
 
 .terminal-model-option-effort-badge[data-effort="ultra"] {
   background: #ea580c;
+  color: #ffffff;
+}
+
+.terminal-model-option-effort-badge[data-effort="persistent"] {
+  background: #d97706;
   color: #ffffff;
 }
 
@@ -21721,6 +21745,12 @@ label input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) {
   box-shadow: 0 1px 4px rgba(255, 87, 34, 0.5);
 }
 
+.terminal-quick-effort-pill[data-effort="persistent"] {
+  background: #d97706;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(245, 158, 11, 0.5);
+}
+
 .terminal-quick-effort-pill[data-effort="auto"] {
   background: #0891b2;
   color: #ffffff;
@@ -22409,6 +22439,11 @@ label input:not([type="checkbox"]):not([type="radio"]):not([role="switch"]) {
   border-color: #ea580c;
   color: #c2410c;
   box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.4), 0 2px 8px rgba(234, 88, 12, 0.15);
+}
+:is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"]) .terminal-model-chip[data-effort="persistent"] {
+  border-color: #d97706;
+  color: #b45309;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.4), 0 2px 8px rgba(217, 119, 6, 0.15);
 }
 :is([data-color-mode="light"], [data-ui-theme="modern"][data-color-mode="light"]) .terminal-model-chip[data-effort="auto"] {
   border-color: #0891b2;

@@ -551,7 +551,7 @@ export function StudioView({ pane, settings, assets, brandKits, request, onChang
             </div>
           ) : null}
           {current && still ? (
-            <div className="dz-also-make">
+            <div className="dz-also-make dz-edit">
               <label className="jc-field"><span>{t("Edit with words")}</span>
                 <input value={editWords} maxLength={4000} aria-label={t("Edit with words")} placeholder={t("Say what to change, e.g. make the background warmer")} onChange={(event) => setEditWords(event.target.value)} />
                 <small className="jc-muted">{current.templateId ? t("An image model redraws the whole picture. To change this design's text exactly, change its fields and make it again.") : t("An image model redraws the picture and keeps what you do not mention.")}</small></label>

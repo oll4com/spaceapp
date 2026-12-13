@@ -14,6 +14,8 @@ beforeAll(async () => {
   // A wrapper that lists one model, in the TSV every native wrapper prints for `models`.
   await writeFile(join(dir, "droid-vscode-parity"), "#!/bin/sh\nprintf 'claude-fable-5.1\\tFable 5.1\\tlow,medium,high\\thigh\\n'\n");
   await chmod(join(dir, "droid-vscode-parity"), 0o755);
+  await writeFile(join(dir, "claude-vscode-parity"), "#!/bin/sh\nprintf 'claude:opus\\tOpus 5.5\\tlow,medium,high\\thigh\\n'\n");
+  await chmod(join(dir, "claude-vscode-parity"), 0o755);
 });
 afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
@@ -41,6 +43,12 @@ describe("pane CLI model", () => {
     expect(settings).toMatchObject({ controlMode: "NATIVE", current: null, isTurnActive: false });
     expect(settings.models.map((entry) => entry.id)).toEqual(["claude-fable-5.1"]);
     await expect(fixture("> ", [{ id: "cli:droid" }]).model.readPaneNativeModelSettings(droid as never)).rejects.toThrow("This CLI does not expose a model catalog.");
+  });
+
+  it("names a Claude pane's stored full model id once its banner has scrolled away (13/12, Kate showed no model)", async () => {
+    const claude = { ...droid, sessionId: "cli:claude-one", runtimeId: "cli:claude", modelId: "claude-opus-5-5", reasoningEffort: "high" };
+    const { model } = fixture("● Reading files\n> ", [{ id: "cli:claude", detectedCommandPath: join(dir, "claude-vscode-parity") }]);
+    expect((await model.readPaneNativeModelSettings(claude as never)).current).toEqual({ modelId: "claude:opus", reasoningEffort: "high" });
   });
 
   it("switches only to an advertised model and never during a turn", async () => {

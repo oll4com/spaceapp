@@ -199,7 +199,10 @@ export async function releaseTrainLines(trains: ReleaseTrain[], contains: Contai
       // A commit already in the candidate needs nothing more; otherwise main first, then a new candidate.
       const missing = inCandidate === true ? "" : inMain === false ? " (needs the operator's dev→stable promote)"
         : inCandidate === false && train.sourceSha ? " (the captain must rebuild the candidate)" : "";
-      lines.push(`  - ${item.name}: ${item.commit.slice(0, 10)}${item.note ? ` (${item.note})` : ""}; in dev ${yes(inDev)}, in main ${yes(inMain)}, in candidate ${train.sourceSha ? yes(inCandidate) : "n/a"}${missing}.`);
+      // 13/12 02:11Z: "in dev unknown" sent Nous to space_git show public-launcher commits in stable/dev (5 refusals).
+      const where = inDev === null && inMain === null ? "Space's git does not know this commit (another repository's, e.g. the public launcher or oll4-cloud: check it there, not with space_git)"
+        : `in dev ${yes(inDev)}, in main ${yes(inMain)}, in candidate ${train.sourceSha ? yes(inCandidate) : "n/a"}${missing}`;
+      lines.push(`  - ${item.name}: ${item.commit.slice(0, 10)}${item.note ? ` (${item.note})` : ""}; ${where}.`);
     }
   }
   return lines;

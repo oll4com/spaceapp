@@ -3,7 +3,7 @@ import { freelanceEgressRouteSchema, t3CodePaneMetadataSchema, type FreelanceEgr
 import { jobApplyPaneMetadataSchema, mailCopilotPaneMetadataSchema, marketingCopilotPaneMetadataSchema, freelanceCopilotPaneMetadataSchema, designPaneMetadataSchema, appStudioPaneMetadataSchema, videoPaneMetadataSchema, securityCopilotPaneMetadataSchema, type SecurityCopilotPaneMetadata, monitoringCopilotPaneMetadataSchema, type MonitoringCopilotPaneMetadata, engineerCopilotPaneMetadataSchema, type EngineerCopilotPaneMetadata, type AppStudioPaneMetadata, type VideoPaneMetadata, type DesignPaneMetadata, type JobApplyPaneMetadata, type MailCopilotPaneMetadata, type MarketingCopilotPaneMetadata, type FreelanceCopilotPaneMetadata } from "@space/contracts";
 import type { PlanExecutionEvent } from "@space/runtime";
 import { foldTerminalModes, managedPlanProjection, redactSecretText } from "@space/runtime";
-import { managedPlanExecutionSchema, isLightCodexPane, NEEDS_YOU_KINDS } from "@space/contracts";
+import { managedPlanExecutionSchema, isLightCodexPane, NEEDS_YOU_KINDS, roomBrowserPaneRefusal } from "@space/contracts";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { PostgresPlanExecutionRepository } from "./plan-execution-repository.js";
 import { parsePaneRowTolerantly } from "./tolerant-pane.js";
@@ -1817,7 +1817,9 @@ const roomSelect = `
     pane_layout_columns AS "paneLayoutColumns",
     COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
     nous_excluded AS "nousExcluded",
-    pane_cap AS "paneCap",
+    -- The owner's Settings → Workspace → Rooms → Panes per room lowers the cap every pane check and view reads.
+    LEAST(pane_cap, COALESCE((SELECT CASE WHEN jsonb_typeof(us.settings->'panesPerRoom') = 'number'
+      THEN GREATEST(1, (us.settings->>'panesPerRoom')::numeric::int) END FROM user_settings us WHERE us.user_id = rooms.owner_user_id), pane_cap)) AS "paneCap",
     trace_id AS "traceId",
     archived_at AS "archivedAt",
     created_at AS "createdAt",
@@ -7489,6 +7491,7 @@ export class PostgresSpaceStore implements SpaceStore {
       if (activeCount >= room.paneCap) {
         throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
       }
+      await this.assertBrowserPaneRoom(client, room, input.mode === "BROWSER" ? 1 : 0);
 
       const timestamp = nowIso();
       const pane = await this.insertPane(client, input, await this.getNextOpenPaneOrder(client, input.roomId), traceId, timestamp);
@@ -7551,6 +7554,7 @@ export class PostgresSpaceStore implements SpaceStore {
       if (activeCount + inputs.length > room.paneCap) {
         throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
       }
+      await this.assertBrowserPaneRoom(client, room, inputs.filter((input) => input.mode === "BROWSER").length);
 
       const timestamp = nowIso();
       const firstOrder = await this.getNextOpenPaneOrder(client, roomId);
@@ -8753,6 +8757,7 @@ export class PostgresSpaceStore implements SpaceStore {
         if (countValue(activeResult.rows) >= room.paneCap) {
           throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
         }
+        await this.assertBrowserPaneRoom(client, room, current.mode === "BROWSER" ? 1 : 0);
         nextOpenOrder = await this.getNextOpenPaneOrder(client, current.roomId);
       }
 
@@ -8940,6 +8945,7 @@ export class PostgresSpaceStore implements SpaceStore {
       if (countValue(activeResult.rows) >= targetRoom.paneCap) {
         throw new SpaceConflictError(`Room ${targetRoom.id} is capped at ${targetRoom.paneCap} active panes.`);
       }
+      await this.assertBrowserPaneRoom(client, targetRoom, current.mode === "BROWSER" ? 1 : 0);
 
       const timestamp = nowIso();
       const sourcePane = current;
@@ -16736,6 +16742,14 @@ export class PostgresSpaceStore implements SpaceStore {
     if (maybeEnd) {
       await maybeEnd.call(this.pool);
     }
+  }
+
+  /** Settings → Workspace → Rooms → Browser panes per room, checked under the room lock the caller holds. */
+  private async assertBrowserPaneRoom(client: PgClientLike, room: Room, adding: number): Promise<void> {
+    if (adding === 0 || !room.ownerUserId) return;
+    const open = await client.query<CountRow>("SELECT count(*) AS count FROM panes WHERE room_id = $1 AND is_closed = false AND mode = 'BROWSER'", [room.id]);
+    const refusal = roomBrowserPaneRefusal(room.id, countValue(open.rows), adding, (await this.getUserSettings(room.ownerUserId)).browserPanesPerRoom);
+    if (refusal) throw new SpaceConflictError(refusal);
   }
 
   private async getRoomForUpdate(client: PgClientLike, roomId: string): Promise<Room> {

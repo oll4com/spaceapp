@@ -260,7 +260,10 @@ export function SnipToolOverlay(props: SnipToolOverlayProps) {
   const snipLabel = copyToClipboard ? "Snip: Clipboard" : `Snip: ${targetDisplay}`;
   const activeCliPaneId = activePaneId && isCliPane(activePaneId, activePaneMode) ? activePaneId : null;
   /** Ctrl+V's destination: in clipboard mode wherever the operator is (clipboardPasteRoute), otherwise the snip target. */
-  const pasteRoute = (focus: Element | null) => copyToClipboard ? clipboardPasteRoute(focus, activeCliPaneId) : targetId;
+  const pasteRoute = (focus: Element | null) => copyToClipboard ? clipboardPasteRoute(where(focus), activeCliPaneId) : targetId;
+  // The capsule's own buttons hold focus while clicked, so a paste from them (or with focus lost) goes where the operator last was.
+  const lastFocus = useRef<Element | null>(null);
+  const where = (focus: Element | null) => focus && focus !== document.body ? focus : lastFocus.current?.isConnected ? lastFocus.current : null;
   const routeDisplay = (route: string | null) => {
     if (route === NOUS_PASTE_TARGET) return "Nous";
     const pane = route ? panes.find(p => p.id === route) : null;
@@ -724,7 +727,7 @@ export function SnipToolOverlay(props: SnipToolOverlayProps) {
     fullScreen: () => { if (recordSelect) void recordArea({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }); else void capture(); },
     pasteHeldInto: focus => {
       if (!copyToClipboard) return false;
-      const route = clipboardPasteRoute(focus, activeCliPaneId);
+      const route = clipboardPasteRoute(where(focus), activeCliPaneId);
       if (route && route !== NOUS_PASTE_TARGET && !isCliPane(route)) return false;
       // A snip still being taken (timer, selection, capture, editor) joins the paste once it lands.
       if (holdSnips && (countdownTimer.current || phaseRef.current !== "idle" || operation.current)) { pendingPaste.current = { focus }; return true; }
@@ -791,6 +794,12 @@ export function SnipToolOverlay(props: SnipToolOverlayProps) {
       if (!target?.closest(`[data-space-pane-id], ${NOUS_COMPOSER}`) && (target?.closest("input, textarea, select") || target?.isContentEditable)) return;
       if (handlers.current.pasteHeldInto(target)) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
+    const trackFocus = (event: FocusEvent) => {
+      const el = event.target instanceof Element ? event.target : null;
+      if (el && el !== document.body && !el.closest(".snip-ui")) lastFocus.current = el;
+    };
+    if (document.activeElement) trackFocus({ target: document.activeElement } as unknown as FocusEvent);
+    window.addEventListener("focusin", trackFocus, true);
     window.addEventListener("keydown", keyboard, true);
     window.addEventListener("keydown", pasteHeldSnips, true);
     window.addEventListener("paste", pasteHeldSnips, true);
@@ -805,6 +814,7 @@ export function SnipToolOverlay(props: SnipToolOverlayProps) {
       recorder.current?.stop();
       window.removeEventListener("keydown", keyboard, true);
       window.removeEventListener("keydown", pasteHeldSnips, true);
+      window.removeEventListener("focusin", trackFocus, true);
       window.removeEventListener("paste", pasteHeldSnips, true);
       window.removeEventListener("space:snip-tool:trigger", trigger);
       if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -973,7 +983,7 @@ export function SnipToolOverlay(props: SnipToolOverlayProps) {
   ];
   const busyAny = Boolean(busy);
   const holding = copyToClipboard && heldCount > 0;
-  const pasteTarget = copyToClipboard ? "Nous when it is open, else the focused CLI pane, else Media Dock" : targetDisplay;
+  const pasteTarget = copyToClipboard ? "the pane or Nous you were in, else the active CLI pane, else Media Dock" : targetDisplay;
   const menuUp = floating && pos.y > (window.innerHeight || 600) - 300;
 
   const toastNode = toast && (

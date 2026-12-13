@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GmailMailboxError } from "../src/job-apply/gmail-mailbox.js";
+import { GmailMailboxError, searchGmail } from "../src/job-apply/gmail-mailbox.js";
 import { jobGmailAccount, jobGmailCall } from "../src/job-apply/gmail-organize.js";
 import { createGmailClient, gmailCallScope } from "../src/mail-copilot/gmail-client.js";
 
@@ -155,10 +155,13 @@ describe("Gmail rate-limit window log", () => {
       await client.profile();
       // Job Copilot triage spends the same account's quota, so its calls join the log.
       await jobGmailAccount.run("Window@example.com", () => jobGmailCall("a", (async () => ok({})) as typeof fetch)("/messages/m1?format=full"));
+      // So do its mail searches ("Check with Gmail" reads up to 1000 messages).
+      await jobGmailAccount.run("Window@example.com", () => searchGmail({ accessToken: "a", query: "q", max: 5, sleep: async () => undefined,
+        fetchImpl: (async () => ok({ messages: [{ id: "m2" }] })) as typeof fetch }));
       await expect(client.thread("t3", "metadata")).rejects.toBeInstanceOf(GmailMailboxError);
       const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line))).filter((line) => line.event === "mail_gmail.rate_limited");
       expect(logged).toHaveLength(1);
-      expect(logged[0]).toMatchObject({ account, byCall: { "POST /api/cli/mail-copilot/next | GET /threads/:id": 2, "background | GET /profile": 1, "background | GET /threads/:id": 1, "job-copilot | GET /messages/:id": 1 }, calls: 5 });
+      expect(logged[0]).toMatchObject({ account, byCall: { "POST /api/cli/mail-copilot/next | GET /threads/:id": 2, "background | GET /profile": 1, "background | GET /threads/:id": 1, "job-copilot | GET /messages/:id": 2, "job-copilot | GET /messages": 1 }, calls: 7 });
     } finally { warn.mockRestore(); }
   });
 });

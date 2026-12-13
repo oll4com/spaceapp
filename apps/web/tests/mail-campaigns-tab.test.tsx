@@ -39,6 +39,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
+/** jsdom has no HTMLDialogElement.close: the close event is what the browser fires. */
+const closeFullView = () => fireEvent(document.querySelector("dialog.mc-camp-full")!, new Event("close"));
+
 describe("Campaigns tab", () => {
   it("filters campaigns by a search that ignores case and Greek accents (operator 29/11)", async () => {
     apiMock.mailCampaigns.mockResolvedValue({ campaigns: [campaign, { ...campaign, id: "mcamp:bbbbbbbb", name: "UnboxExpert δοκιμή 100", status: "DRAFT", goal: "" }] });
@@ -68,7 +71,9 @@ describe("Campaigns tab", () => {
 
   it("shows every mail with next and previous, and approves with the fingerprint of what was read", async () => {
     render(<CampaignsTab isVisible target={{ id: campaign.id, at: 1 }} />);
-    expect(await screen.findByText("Mail 1 of 2")).toBeTruthy();
+    // Operator 13/12: from its card the first mail opens in Full view, with Previous and Next there too.
+    expect(await screen.findAllByText("Mail 1 of 2")).toHaveLength(2);
+    closeFullView();
     // Redesign 2/11: a mail opens as the whole rendered mail (sandboxed: no scripts, no same-origin cookie), plain text one tab away.
     expect(screen.getByTitle("HTML of the mail to z@shop-z.gr").getAttribute("sandbox")).toBe("");
     expect(screen.getByLabelText("In the inbox").textContent).toContain("Τεχνική παρατήρηση για το shop-z.gr");
@@ -95,7 +100,7 @@ describe("Campaigns tab", () => {
   it("keeps Approve and Decline the operator's while May send is on: he approves every campaign (operator 12/12)", async () => {
     apiMock.nousApprovals.mockResolvedValue({ nousReviewing: true });
     render(<CampaignsTab isVisible target={{ id: campaign.id, at: 1 }} />);
-    expect(await screen.findByText("Mail 1 of 2")).toBeTruthy();
+    expect(await screen.findAllByText("Mail 1 of 2")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
     expect(screen.queryByText("Nous reviewing")).toBeNull();

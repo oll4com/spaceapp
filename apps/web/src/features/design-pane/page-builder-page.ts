@@ -1,6 +1,20 @@
 import rocket from "@phosphor-icons/core/assets/regular/rocket.svg?raw";
 import shieldCheck from "@phosphor-icons/core/assets/regular/shield-check.svg?raw";
 import lightning from "@phosphor-icons/core/assets/regular/lightning.svg?raw";
+import selection from "@phosphor-icons/core/assets/regular/selection.svg?raw";
+import eye from "@phosphor-icons/core/assets/regular/eye.svg?raw";
+import cornersOut from "@phosphor-icons/core/assets/regular/corners-out.svg?raw";
+import code from "@phosphor-icons/core/assets/regular/code.svg?raw";
+import paintBrush from "@phosphor-icons/core/assets/regular/paint-brush.svg?raw";
+import gear from "@phosphor-icons/core/assets/regular/gear.svg?raw";
+import stack from "@phosphor-icons/core/assets/regular/stack.svg?raw";
+import squaresFour from "@phosphor-icons/core/assets/regular/squares-four.svg?raw";
+
+/** GrapesJS draws its panel buttons with Font Awesome classes, a font Space never loads (cssIcons ""): each button gets an inline icon instead. */
+export const PANEL_ICONS: Record<string, Record<string, string>> = {
+  options: { "sw-visibility": selection, preview: eye, fullscreen: cornersOut, "export-template": code },
+  views: { "open-sm": paintBrush, "open-tm": gear, "open-layers": stack, "open-blocks": squaresFour },
+};
 
 /** The Design pane page builder's project (GrapesJS), kept per pane in this browser like the whiteboard. */
 export const pageBuilderKey = (paneId: string) => `space:design:pagebuilder:${paneId}`;

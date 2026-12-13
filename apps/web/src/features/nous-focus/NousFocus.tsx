@@ -188,7 +188,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
     const record = detail.notification;
     const shell = latest.current;
     // Operator nous_msg:8596b29a (14/11): in Nous fullscreen he stays there for good; the pane opens in a floating window over it.
-    if (!leave && !visitRef.current && (nousFullscreenShown() || asked.float)) {
+    if (!leave && !asked.leave && !visitRef.current && (nousFullscreenShown() || asked.float)) {
       try {
         const pane = await reopen(detail.roomId, detail.paneId);
         if (!pane || pane.isClosed) throw new Error(paneGone);

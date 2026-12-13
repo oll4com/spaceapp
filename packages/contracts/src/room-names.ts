@@ -1,6 +1,17 @@
 export const MAX_ROOMS = 6;
 /** Highest room limit Settings offers: one per room name. */
 export const MAX_ROOM_LIMIT = 16;
+/** Most panes a room holds (the rooms.pane_cap every room is created with); Settings → Workspace → Rooms can lower it. */
+export const MAX_PANES_PER_ROOM = 16;
+/** Most Browser panes Settings → Workspace → Rooms lets one room hold (operator 13/12: agents may open a second, up to 6). */
+export const MAX_BROWSER_PANES_PER_ROOM = 6;
+
+/** Why a room refuses `adding` more Browser panes over its owner's Browser panes per room setting, or null. */
+export const roomBrowserPaneRefusal = (roomId: string, openBrowsers: number, adding: number, limit: number) =>
+  adding > 0 && openBrowsers + adding > limit
+    ? `Room ${roomId} already has ${openBrowsers} of its ${limit} Browser panes (Settings → Workspace → Rooms → Browser panes per room). `
+      + "Reuse a Browser pane no agent drives, wait for one to close, or ask the operator to raise the setting."
+    : null;
 
 /** Agent Proof and CLI Recovery rooms are test rooms: listed apart and never counted against the room limit. */
 export const isTestRoom = (room: { kind?: string | null }) => room.kind === "AGENT_PROOF" || room.kind === "CLI_RECOVERY";

@@ -5,6 +5,7 @@ import { SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { BROWSER_PANE_CLOSED_ACTION, BROWSER_REAPED_ACTION, BROWSER_RELEASED_ACTION, BROWSER_TABS_CLOSED_ACTION, browserInUse, driverWorkEnded, idleRoomBrowser, idleTabs, operatorFirstBrowsers, startBrowserReaper, unusedBrowsers, type BrowserRow,
   type ReleaseDeps } from "../src/browser-reaper.js";
+import { createBrowserControlActivity } from "../src/browser-control-activity.js";
 import { browserMemoryBytes, browserSessionCap } from "../src/browser-sessions.js";
 
 const NOW = Date.parse("2026-11-05T08:00:00.000Z");
@@ -95,6 +96,22 @@ describe("release when the driver is done (score lever Idle open browsers, 14/11
       ["pane:b-closed", BROWSER_RELEASED_ACTION, "its driver gone closed"]
     ]);
     expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:b-idle", "pane:b-done", "pane:b-closed"]);
+  });
+});
+
+describe("a browser only on screen is not in use (operator 13/12: Felix/Emma stayed open while shown after its driver closed)", () => {
+  it("a live view, desk or phone, is no use; the operator's input is", () => {
+    let clock = NOW;
+    const activity = createBrowserControlActivity(() => clock);
+    const unview = activity.view("pane:emma");
+    const unphone = activity.view("pane:emma", true);
+    expect(activity.usedAt("pane:emma")).toBeNull();
+    clock += 60_000;
+    unview(); unphone();
+    expect(activity.usedAt("pane:emma")).toBeNull();
+    expect(activity.teleportedAt("pane:emma")).toBe(clock);
+    activity.noteUse("pane:emma");
+    expect(activity.usedAt("pane:emma")).toBe(clock);
   });
 });
 

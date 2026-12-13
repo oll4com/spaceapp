@@ -127,4 +127,25 @@ describe("CLI task bridge", () => {
       await app.close();
     }
   });
+
+  it("turns a scheduled task into one its pane's check triggers through the webhook (operator 13/12)", async () => {
+    const { app, agent } = await fixture();
+    try {
+      const task = (await app.inject({ method: "POST", url: "/api/cli/task-items", headers: agent, payload: {
+        title: "Release check", objective: "Look at the new release.", schedule: { recurrence: { kind: "DAILY", time: "09:00" }, timeZone: "UTC" } } })).json();
+      const url = `/api/cli/task-items/${encodeURIComponent(task.id)}/webhook-token`;
+      expect((await app.inject({ method: "POST", url })).statusCode).toBe(401);
+      const made = (await app.inject({ method: "POST", url, headers: agent, payload: {} })).json();
+      expect(made.token).toMatch(/^spt_wh_/);
+      expect(made.path).toBe(`/api/task-hooks/${task.id}`);
+      // The timer is gone: the task runs only when its check calls.
+      expect(made.item).toMatchObject({ trigger: "WEBHOOK", schedule: null });
+      const call = () => app.inject({ method: "POST", url: made.path, headers: { authorization: `Bearer ${made.token}`, "content-type": "application/json" }, payload: { reason: "v1.2.6" } });
+      expect((await call()).statusCode).toBe(202);
+      expect((await call()).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: "/api/cli/task-items/task:missing/webhook-token", headers: agent, payload: {} })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
 });

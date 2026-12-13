@@ -2596,7 +2596,7 @@ export function createNousService(deps: NousServiceDeps) {
       const message = channelTrain && fastChannelOnly(channelTrain) && options.operatorMessageId ? await deps.repository.getMessage(input.ownerUserId, options.operatorMessageId) : null;
       const npmRequest = channelTrain && message?.kind === "OPERATOR" && operatorNpmRequest({ id: message.id, content: message.content, person: message.meta.person === true }, channelTrain)
         ? npmRequestAnswer(message.id, channelTrain) : null;
-      if (channelTrain && fastChannelOnly(channelTrain) && !npmRequest && !explicitNpmApproval(await deps.repository.listDecisions(input.ownerUserId, { statuses: ["APPROVED"] }), channelTrain))
+      if (channelTrain && fastChannelOnly(channelTrain) && !npmRequest && !explicitNpmApproval(await deps.repository.listDecisions(input.ownerUserId, { statuses: ["APPROVED", "ANSWERED"] }), channelTrain))
         throw new SpaceConflictError(releaseChannelIssue(channelTrain));
       const open = await deps.repository.listDecisions(input.ownerUserId, { statuses: ["OPEN"] });
       // Nous 13/11: a corrected ask with the replaced one's title got its id and then cancelled itself; it is a new card with the new text and action.

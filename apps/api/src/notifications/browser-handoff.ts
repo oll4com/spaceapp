@@ -10,7 +10,7 @@ import type { NotificationService } from "./service.js";
 type HandoffStore = Pick<SpaceStore, "getPane" | "listBrowserHandoffRequests" | "getActiveBrowserHandoffRequest" | "getBrowserHandoffRequest"> & Partial<Pick<SpaceStore, "getPaneBrowserSession" | "getPaneCliSession" | "listClipboardItems">>;
 interface SettleDeps { store: HandoffStore; notifications: Pick<NotificationService, "unresolvedBySource" | "resolve">;
   /** Whether the pane filed a done or failed report after `since`; without it a taken handoff's card waits for the operator's answer or the pane's close. */
-  reportedDone?(owner: string, paneId: string, since: string): Promise<boolean> }
+  reportedDone?(owner: string, paneId: string, since: string, returnedAt?: string | null): Promise<boolean> }
 
 /** One notification per pane: a new handoff request in the pane refreshes it. */
 export const browserHandoffNotificationKey = (paneId: string) => `browser-handoff:${paneId}`;
@@ -172,8 +172,8 @@ export const RETURNED_HANDOFF_NOTE = "The operator gave the browser back; that d
   + "(space-progress done), which closes the Needs you card; if not, the card stays open: request the handoff again or report what is still needed.";
 /**
  * Operator 7/12 nous_msg:9f664d80 (a KYC card vanished when the browser came back after 12 s): a handoff the operator took and gave back
- * (released, expired, tab closed) keeps its card until the asking pane reports done or failed after the ask, the operator answers the card
- * or the pane closes. A cancelled or never-taken one ends as before.
+ * (released, expired, tab closed) keeps its card until the asking pane reports done or failed after the ask (or progress after the browser
+ * came back: operator 13/12, a solved BytePlus CAPTCHA reported as progress surfaced again in the morning), the operator answers the card or the pane closes. A cancelled or never-taken one ends as before.
  */
 async function takenStepOpen(deps: SettleDeps, owner: string, paneId: string): Promise<boolean> {
   const pane = await Promise.resolve().then(() => deps.store.getPane(paneId)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; });
@@ -182,8 +182,13 @@ async function takenStepOpen(deps: SettleDeps, owner: string, paneId: string): P
   if (!latest?.acceptedAt || latest.status === "CANCELLED") return false;
   const cli = latest.requestedById.startsWith("cli:") && deps.store.getPaneCliSession
     ? await Promise.resolve().then(() => deps.store.getPaneCliSession!(latest.requestedById.slice(4))).catch(() => null) : null;
-  return !(await deps.reportedDone?.(owner, cli?.paneId ?? paneId, latest.requestedAt).catch(() => false));
+  return !(await deps.reportedDone?.(owner, cli?.paneId ?? paneId, latest.requestedAt, latest.completedAt ?? latest.expiredAt).catch(() => false));
 }
+
+/** A taken handoff's step ended: DONE/FAILED after the ask, or PROGRESS after the browser came back (the agent moved past it). */
+export const reportsEndTakenStep = (reports: ReadonlyArray<{ status: string; at: string }>, since: string, returnedAt?: string | null): boolean =>
+  reports.some((report) => ((report.status === "DONE" || report.status === "FAILED") && report.at > since)
+    || (report.status === "PROGRESS" && Boolean(returnedAt) && report.at > returnedAt!));
 
 export async function handoffActive(store: HandoffStore, paneId: string): Promise<boolean> {
   const pane = await Promise.resolve().then(() => store.getPane(paneId)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; });

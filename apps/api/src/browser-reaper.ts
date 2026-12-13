@@ -20,7 +20,7 @@ type CensusRow = Awaited<ReturnType<typeof browserCensus>>["sessions"][number];
 export type BrowserRow = Pick<CensusRow, "paneId" | "roomId" | "title" | "paneName" | "mode" | "paneClosed" | "profile" | "control" | "handoff" | "fencedTabs"
   | "agent" | "updatedAt" | "lastFrameAt" | "tabs"> & Partial<Pick<CensusRow, "runtimeState">>;
 export interface UnusedBrowser { paneId: string; roomId: string; title: string; idleSince: string; why: string }
-/** The operator's last input to or view of a pane browser (browser-control-activity's usedAt). */
+/** The operator's last input to a pane browser (browser-control-activity's usedAt); a view alone is no use (operator 13/12). */
 type UsedAt = (paneId: string) => number | null;
 
 const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);

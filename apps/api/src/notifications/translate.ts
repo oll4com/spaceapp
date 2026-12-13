@@ -66,10 +66,15 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
       const { content } = await askGateway({ root, headers, pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
         body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] }, accept: (answer) => { const parsed = objectIn(answer); return parsed !== null && !flawOf(parsed); } });
       const parsed = objectIn(content);
-      const flaw = flawOf(parsed);
-      if (parsed && !flaw) return parsed;
-      throw new Error(flaw ? `The card translator's answer was refused: ${flaw}.` : `The card translator's answer was not a JSON object (${typeof content === "string" ? content.length : 0} characters).`);
+      if (!parsed) throw new Error(`The card translator's answer was not a JSON object (${typeof content === "string" ? content.length : 0} characters).`);
+      // Every route refused it (stable 13/12 01:17-02:01Z: one step with foreign letters threw its 39 batch-mates away each retry): only the flawed values go, never asked again.
+      for (const key of Object.keys(asked)) {
+        const flaw = language === "el" && typeof parsed[key] === "string" ? translationFlaw(asked[key]!, parsed[key]) : null;
+        if (flaw) { refused.set(key, flaw); delete parsed[key]; }
+      }
+      return parsed;
     };
+    const refused = new Map<string, string>();
     const known = (text: string) => {
       const hit = cache.get(cacheKey(language, text));
       if (hit !== undefined) { cache.delete(cacheKey(language, text)); cache.set(cacheKey(language, text), hit); }
@@ -83,13 +88,14 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
     // Into Greek, a value still in English prose is left out too, never cached (stable 23/11, card 0cbcf2e5: body and checks came back English).
     const value = (key: string) => typeof answer[key] === "string" ? (language === "el" && readsEnglish(answer[key]) ? null : answer[key])
       : typeof answer[key] === "number" || typeof answer[key] === "boolean" ? String(answer[key]) : null;
-    const missing = Object.keys(asked).filter((key) => value(key) === null);
+    const missing = Object.keys(asked).filter((key) => value(key) === null && !refused.has(key));
     if (missing.length) Object.assign(answer, await ask(Object.fromEntries(missing.map((key) => [key, asked[key]!]))));
-    const still = missing.filter((key) => value(key) === null);
+    const still = Object.keys(asked).filter((key) => value(key) === null);
     for (const [index, place] of places.entries()) if (value(String(index)) !== null) cache.set(cacheKey(language, texts[place]!), value(String(index))!);
     while (cache.size > CACHED) cache.delete(cache.keys().next().value!);
     const out = texts.map((text, index) => !text.trim() ? text : places.includes(index) ? value(String(places.indexOf(index))) : cache.get(cacheKey(language, text))!);
-    if (still.length) throw new PartialTranslation(`The card translator left out texts ${still.join(", ")} of ${Object.keys(asked).length}, twice.`, out);
+    if (still.length) throw new PartialTranslation(refused.size ? `The card translator's answer was refused: ${[...new Set(refused.values())].join(", ")} (texts ${still.join(", ")} of ${Object.keys(asked).length}).`
+      : `The card translator left out texts ${still.join(", ")} of ${Object.keys(asked).length}, twice.`, out);
     return out as string[];
   };
 }

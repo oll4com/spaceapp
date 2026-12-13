@@ -380,7 +380,7 @@ describe("Snip Tool destination", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Capture full screen to clipboard" }));
     await screen.findByRole("button", { name: "Hold snips (2 held)" });
-    expect(screen.getByRole("button", { name: /^Paste 2 held snips into Nous when it is open, else the focused CLI pane/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Paste 2 held snips into the pane or Nous you were in, else the active CLI pane/ })).toBeTruthy();
     expect(navigator.clipboard.write).not.toHaveBeenCalled();
     const input = screen.getByLabelText("Hugo input");
     // Greek layout: key is "ω", code is still KeyV.
@@ -440,6 +440,34 @@ describe("Snip Tool destination", () => {
     expect(clipboardPasteRoute(plans, "pane:finn")).toBe(NOUS_PASTE_TARGET);
     expect(clipboardPasteRoute(null, "pane:finn")).toBe(NOUS_PASTE_TARGET);
     expect(clipboardPasteRoute(hugo, "pane:finn")).toBe("pane:hugo");
+  });
+
+  it("the capsule's paste goes to the pane or Nous composer the operator last focused, even with Nous open", async () => {
+    const onCapture = vi.fn().mockResolvedValue(undefined), attached = vi.fn();
+    window.addEventListener("space:nous-attach-files", attached);
+    try {
+      render(<>
+        <article data-space-pane-id="pane:hugo"><textarea aria-label="Hugo input" /></article>
+        <textarea data-nous-composer aria-label="Message Nous" />
+        <SnipToolOverlay isOpen onClose={vi.fn()} defaultClipboardMode availablePanes={cliPanes} activePaneId="pane:finn" activePaneMode="TERMINAL" onCapture={onCapture} />
+      </>);
+      fireEvent.click(screen.getByRole("button", { name: "Hold snips" }));
+      screen.getByLabelText("Hugo input").focus();
+      fireEvent.click(screen.getByRole("button", { name: "Capture full screen to clipboard" }));
+      await screen.findByText("Held 1 snip. Ctrl+V pastes them all.");
+      screen.getByRole("button", { name: /^Paste 1 held snips/ }).focus();
+      fireEvent.click(screen.getByRole("button", { name: /^Paste 1 held snips/ }));
+      expect(await screen.findByText("Pasted 1 snip into Hugo.")).toBeTruthy();
+      expect(onCapture.mock.calls.map(call => call[1])).toEqual([null, "pane:hugo"]);
+      expect(attached).not.toHaveBeenCalled();
+      screen.getByLabelText("Message Nous").focus();
+      fireEvent.click(screen.getByRole("button", { name: "Capture full screen to clipboard" }));
+      await screen.findByText("Held 1 snip. Ctrl+V pastes them all.");
+      fireEvent.click(screen.getByRole("button", { name: /^Paste 1 held snips/ }));
+      expect(await screen.findByText("Attached 1 snip to Nous.")).toBeTruthy();
+    } finally {
+      window.removeEventListener("space:nous-attach-files", attached);
+    }
   });
 
   it("Ctrl+V in Nous attaches every held snip there, and with no Nous or CLI pane they stay in Media Dock, never a remembered pane", async () => {

@@ -521,6 +521,15 @@ describe("Space control",()=>{
   const other=await c.execute([{kind:"pane",operation:"restart",target:{paneIds:[pane.id]}}],"request:other");
   expect(other.status).toBe("FAILED");expect(c.controller.start).toHaveBeenCalledTimes(2);
  });
+ it("reopen and restart of a pane that never had a CLI session start it, never open an unselected /resume menu (13/12 audit: 8 task runs dropped)",async()=>{
+  const c=fixture(),pane=c.panes[0]!;
+  c.controller.inspect.mockImplementation(async(p:Pane)=>({paneId:p.id,title:p.title,runtimeId:"cli:claude",sessionId:"session:new",state:"IDLE",nativeTaskRef:null,modelId:null,nativeMode:null,checkedAt:new Date().toISOString(),tasks:[]}) as never);
+  for(const operation of ["reopen","restart"] as const){
+   const result=await c.execute([{kind:"pane",operation,target:{paneIds:[pane.id],state:"ALL"}}],`request:${operation}`);
+   expect(result.status).toBe("COMPLETED");expect(result.results[0]!.detail).toContain("a fresh CLI session started");
+  }
+  expect(c.controller.resume).not.toHaveBeenCalled();expect(c.controller.start).toHaveBeenCalledTimes(2);
+ });
  it("a pane restart relaunches the pane's Chrome when it stopped answering (operator order 20/11, Job Copilot hung 1 h 40)",async()=>{
   const c=fixture(),pane=c.store.createPane({roomId:c.room.id,title:"Job",mode:"JOB_APPLY"});
   const relaunchHungBrowser=vi.fn(async()=>true);

@@ -821,6 +821,7 @@ describe("BrowserPane", () => {
     apiMock.acquireBrowserControl.mockResolvedValue(operatorLease());
     apiMock.browserAction.mockImplementation(async (_paneId: string, input: { type: string }) =>
       ({ session: sessionResponse().session, frame: frame(), text: input.type === "select_state" ? JSON.stringify(dropdown) : null }));
+    apiMock.updateBrowserSession.mockResolvedValue(sessionResponse({ streamMode: "REALTIME", resolvedStreamMode: "REALTIME" }));
     render(<BrowserPane pane={browserPane()} agentNumber={4} />);
     const join = await screen.findByRole("button", { name: "Join browser session Research Browser" });
     await waitFor(() => expect(join.hasAttribute("disabled")).toBe(false));
@@ -835,6 +836,8 @@ describe("BrowserPane", () => {
     fireEvent.pointerUp(image, { pointerId: 1, pointerType: "mouse", clientX: 20, clientY: 10, button: 0, buttons: 0 });
     await waitFor(() => expect(apiMock.browserAction).toHaveBeenCalledWith("pane:browser-proof", { type: "select_state", sessionId: "browser_session:proof" }));
     expect(apiMock.browserAction.mock.calls.filter(([, input]) => input.type === "select_state")).toHaveLength(1);
+    // Operator 13/12: the click switched the browser to Live, once.
+    expect(apiMock.updateBrowserSession.mock.calls).toEqual([["pane:browser-proof", { streamMode: "REALTIME" }]]);
     await screen.findByRole("listbox", { name: "Dropdown options" });
     fireEvent.click(screen.getByRole("option", { name: "Thailand" }));
     await waitFor(() => expect(apiMock.browserAction).toHaveBeenCalledWith("pane:browser-proof", { type: "select_choose", index: 2, sessionId: "browser_session:proof" }));

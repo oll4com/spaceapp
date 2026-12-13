@@ -15,7 +15,7 @@ import {
   resolvePaneGridColumnCount,
   resolvePaneGridPlacements,
   roomToolbarNeedsSecondRow,
-  sortPanesForGrid,
+  paneIdAfterClose, sortPanesForGrid,
   type PaneColumnAnchor,
   type PaneColumnAnchorMap,
   type PaneDensity,
@@ -3466,13 +3466,13 @@ export function App() {
   }
 
   async function closePane(paneId: string) {
-    // Remove the pane first so the click feels instant; the server stops the
-    // pane's session meanwhile and a failure puts the pane back where it was.
+    // Remove the pane first so the click feels instant; the server stops its session meanwhile and a failure puts it back.
     const closingIndex = panesRef.current.findIndex((pane) => pane.id === paneId);
     const closingPane = closingIndex >= 0 ? panesRef.current[closingIndex] : null;
     const wasSelected = selectedPaneIdRef.current === paneId;
+    const neighborId = paneIdAfterClose(visiblePanes, paneId);
     setPanes((current) => current.filter((pane) => pane.id !== paneId));
-    setSelectedPaneId((current) => (current === paneId ? null : current));
+    setSelectedPaneId((current) => (current === paneId ? neighborId : current));
     try {
       await closeOrConfirm((force) => api.closePane(paneId, force), paneCloseConfirm.confirm);
     } catch (err) {
@@ -3483,7 +3483,7 @@ export function App() {
           restored.splice(Math.min(closingIndex, restored.length), 0, closingPane);
           return restored;
         });
-        if (wasSelected) setSelectedPaneId((current) => current ?? paneId);
+        if (wasSelected) setSelectedPaneId((current) => (current === neighborId ? paneId : current));
       }
       setError(err instanceof Error ? err.message : "Pane close failed");
       return;

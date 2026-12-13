@@ -49,6 +49,8 @@ describe("release trains", () => {
     // A cherry-pick that is already in the candidate needs no promote.
     expect((await releaseTrainLines([{ ...train!, sourceSha: "a41d4b238a" }], async (commit, ref) => ref === "a41d4b238a")).join("\n"))
       .toContain("in dev no, in main no, in candidate yes.");
+    // A commit of another repository (git answers null) is not called "unknown" in dev and main.
+    expect((await releaseTrainLines([train!], async () => null)).join("\n")).toContain("Finn: 3707cca9af (backups from a newer version); Space's git does not know this commit (another repository's");
   });
 
   it("keeps every joined change of a live train, however many join (Record Retention Invariant)", async () => {
