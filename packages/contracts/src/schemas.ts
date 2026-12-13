@@ -15,7 +15,7 @@ import { patchSchema } from "./partial-update.js";
 import { historySettingsSchema } from "./history-period.js";
 import { paneHibernateSettingsSchema } from "./pane-hibernate.js";
 import { agentLanguageSchema, uiLanguageSchema } from "./ui-language.js";
-import { MAX_BROWSER_PANES_PER_ROOM, MAX_PANES_PER_ROOM, MAX_ROOM_LIMIT, MAX_ROOMS } from "./room-names.js";
+import { MAX_BROWSER_PANES_PER_ROOM, MAX_PANES_PER_ROOM, MAX_TABS_PER_BROWSER, MAX_ROOM_LIMIT, MAX_ROOMS } from "./room-names.js";
 import { taskMetadataSchema } from "./task-metadata.js";
 import { t3CodePaneMetadataSchema } from "./t3code.js";
 import { jobApplyPaneMetadataSchema, jobCopilotAccountProfileIdSchema } from "./job-apply.js";
@@ -8958,6 +8958,8 @@ export const userSettingsSchema = z.object({
   panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).default(MAX_PANES_PER_ROOM),
   /** Open Browser panes each of the user's rooms may hold; a second lets one agent browse while another holds the first. */
   browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).default(2),
+  /** Open tabs each Browser pane may hold; a new tab from an agent or the operator waits for one to close. */
+  tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).default(MAX_TABS_PER_BROWSER),
   cliImagePreviewLimit: z.number().int().min(1).max(24).default(12),
   terminalFontSize: z.number().int().min(8).max(48).default(13),
   showSessionDebugIds: z.boolean().default(false),
@@ -9049,6 +9051,7 @@ export const updateUserSettingsInputSchema = z.object({
   roomLimit: z.number().int().min(1).max(MAX_ROOM_LIMIT).optional(),
   panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).optional(),
   browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).optional(),
+  tabsPerBrowser: z.number().int().min(1).max(MAX_TABS_PER_BROWSER).optional(),
   cliImagePreviewLimit: z.number().int().min(1).max(24).optional(),
   terminalFontSize: z.number().int().min(8).max(48).optional(),
   showSessionDebugIds: z.boolean().optional(),

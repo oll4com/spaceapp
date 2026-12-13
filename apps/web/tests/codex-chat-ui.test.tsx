@@ -8,6 +8,7 @@ import { CodexTranscript, CodexNotification, copyableCodexTranscript } from "../
 import { CodexComposer } from "../src/features/agent-pane/CodexComposer.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { SpaceRuntimeProvider } from "../src/runtime/SpaceRuntime.js";
+import { writePromptVariables, writePromptVariablesSettings } from "../src/features/prompt-variables/prompt-variables-store.js";
 
 describe("Codex Windows chat UI", () => {
   it("renders a ChatGPT-style dialogue with reasoning and tool work hidden", () => {
@@ -85,6 +86,24 @@ describe("Codex Windows chat UI", () => {
       onModelConfigChange={vi.fn(async () => null)} />);
     fireEvent.click(screen.getByRole("button", { name: "Send Exact prompt" }));
     expect(onSend).toHaveBeenCalledWith(prompt);
+  });
+
+  it("sends a prompt variable as soon as Insert is clicked", () => {
+    window.localStorage.clear();
+    writePromptVariables([{ id: "pv_chk", name: "chk", value: "check it works", description: "", category: "" }]);
+    writePromptVariablesSettings({ enabled: true, autoExpandOnSubmit: true });
+    const onSend = vi.fn();
+    render(<CodexComposer paneTitle="Insert" prompt=""
+      onPromptChange={vi.fn()} attachments={[]} onRemoveAttachment={vi.fn()}
+      onClearAttachments={vi.fn()} onVoice={vi.fn()} voiceActive={false}
+      voiceDisabled={false} isRunning={false} canSend={false} canInterrupt={false}
+      canSelectModel={false} pending={false} onSend={onSend} onStop={vi.fn()}
+      modelOptions={[]} modelCatalog={[]} modelProviders={[]} selectedModelConfigId={null}
+      onModelConfigChange={vi.fn(async () => null)} />);
+    fireEvent.click(screen.getByRole("button", { name: /Prompt Variables \(#\) · Insert/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Insert" }));
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("check it works");
+    window.localStorage.clear();
   });
 
   it("clears an immediate send before draft debounce and restores a failed send", () => {

@@ -291,6 +291,11 @@ describe("needs-you cards in the operator's language", () => {
     expect(translationFlaw("Approve the Hetzner Robot Webservice order?", "Έγκριση της παραγγελίας Hetzner Robot Webservice;")).toBeNull();
     expect(translationFlaw("Publish the post on LinkedIn?", "Pubblicare il post su LinkedIn adesso oppure domani mattina presto?")).toBe("a third language");
     expect(translationFlaw(source, "Привет")).toBe("letters of a foreign alphabet");
+    // Stable 13/12, campaign card faa5ddc7: Vietnamese letters inside a Greek word and the model's edit marks; the source's own accents and brackets stay.
+    expect(translationFlaw("66 eligible recipients from UBX", "66 đủνιοι παραλήπτες από UBX")).toBe("letters of a foreign alphabet");
+    expect(translationFlaw("Read and approve mail campaign", "Διάβασε και([-έγκρινε]) την καμπάνια email")).toBe("brackets its source does not have");
+    expect(translationFlaw("Order from Café Müller", "Παραγγελία από Café Müller")).toBeNull();
+    expect(translationFlaw("From: UnboxExpert <info@unboxexpert.example> [SMTP]", "Από: UnboxExpert <info@unboxexpert.example> [SMTP]")).toBeNull();
   });
 
   it("stage 8: Space's own whole-text phrases read in Greek from the table, title included, whatever the model wrote", async () => {

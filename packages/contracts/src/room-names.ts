@@ -5,6 +5,8 @@ export const MAX_ROOM_LIMIT = 16;
 export const MAX_PANES_PER_ROOM = 16;
 /** Most Browser panes Settings → Workspace → Rooms lets one room hold (operator 13/12: agents may open a second, up to 6). */
 export const MAX_BROWSER_PANES_PER_ROOM = 6;
+/** Most tabs Settings → Workspace → Rooms lets one browser hold (operator 13/12: «έως 6 … ανά browser»). */
+export const MAX_TABS_PER_BROWSER = 6;
 
 /** Why a room refuses `adding` more Browser panes over its owner's Browser panes per room setting, or null. */
 export const roomBrowserPaneRefusal = (roomId: string, openBrowsers: number, adding: number, limit: number) =>

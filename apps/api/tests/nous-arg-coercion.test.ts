@@ -39,6 +39,13 @@ describe("coercedScalarArgs on the Nous tool schemas", () => {
     expect(real("space_ask_operator", { ...ask, refs: { planId: "" } })).toMatchObject({ success: true, data: { title: "t" } });
     expect(real("space_ask_operator", { ...ask, title: "" })).toMatchObject({ success: false });
   });
+  it("drops a null the schema refuses (13/12: space_notify_operator items.0.answerKind null)", () => {
+    const item = { text: "Choose the account.", about: "Google for Startups Cloud", why: "Only you pick the account", question: "Which account?", options: ["A) one", "B) two"], recommended: "A) one" };
+    const card = { title: "t", room: "Felix", pane: "Bob", items: [{ ...item, answerKind: null }], checked: ["Memory: nothing"] };
+    expect(schemas.space_notify_operator.safeParse(card).success).toBe(false);
+    expect(real("space_notify_operator", card)).toMatchObject({ success: true, data: { items: [{ question: "Which account?" }] } });
+    expect(real("space_ask_operator", { category: "EXTERNAL", title: null, body: "b" })).toMatchObject({ success: false });
+  });
   it("still refuses text that is not JSON of an object or array", () => {
     expect(real("space_lessons", { merge: "lessons-a lessons-b" }).success).toBe(false);
     expect(real("space_lessons", { merge: "{not json" }).success).toBe(false);

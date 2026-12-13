@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemorySpaceStore } from '@space/runtime';
 import { createApp } from '../src/app.js';
 import { getApiConfig } from '../src/config.js';
@@ -38,6 +38,8 @@ describe('verified browser account selection compatibility', () => {
       auth: { sessionSecret: 'test-browser-account-secret', devLogin: false, secureCookies: false } });
   }, 30000);
   afterAll(async () => { await app?.close(); if (root) await rm(root, { recursive: true, force: true }); }, 30000);
+  // Each test opens its own panes; close the earlier tests' Browser panes so the room stays under Browser panes per room (default 2).
+  beforeEach(() => { for (const open of store.listPanes(room.id).filter((pane) => pane.mode === 'BROWSER')) store.updatePane(open.id, { isClosed: true, status: 'CLOSED' }); });
   it.each(['BROWSER','YOUTUBE'] as const)('selects an owned registry ID for %s and passes a verified scope to the host', async mode => {
     const pane = store.createPane({ roomId: room.id, title: 'Selection', mode });
     const path = `/api/panes/${pane.id}/${mode.toLowerCase()}/accounts`;

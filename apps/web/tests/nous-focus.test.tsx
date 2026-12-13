@@ -5,7 +5,7 @@ import { needsYouCardTexts, needsYouPlace, type Pane, type Room, type SpaceNotif
 import type { SideSurface } from "../src/features/docks/dock-types.js";
 import { BROWSER_PANE_ACTION_EVENT, publishBrowserPaneControl, registerBrowserPaneEventTarget, type BrowserPaneActionDetail } from "../src/features/browser-pane/events.js";
 import { REVEAL_TRIES_MS, useNousFocus } from "../src/features/nous-focus/NousFocus.js";
-import { CAPTCHA_LANES, clampBounds, coalesceMoves, FLOAT_BOUNDS_KEY, readFloatBounds, resizeBounds, toPage } from "../src/features/nous-focus/NousFloat.js";
+import { clampBounds, FLOAT_BOUNDS_KEY, LIVE_LANES, readFloatBounds, resizeBounds, toPage } from "../src/features/nous-focus/NousFloat.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { NotificationToastHost } from "../src/features/notifications/NotificationToastHost.js";
@@ -93,6 +93,9 @@ const deliver = (record: SpaceNotification) => act(async () => { records = [reco
 const peek = () => screen.queryByRole("status", { name: "Needs you" });
 const takeMeThere = () => act(async () => requestNousFocus({ roomId: "room:work000001", paneId: EMMA, immediate: true }));
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+/** The visit bar's log lines sent so far (POST /api/notifications/focus-log). */
+const logged = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/focus-log"))
+  .map(([, init]) => JSON.parse(String(init?.body)) as { event: string; notificationId: string | null; fields: Record<string, unknown> });
 const fetched = (suffix: string) => vi.mocked(fetch).mock.calls.some(([url]) => decodeURIComponent(String(url)).includes(suffix));
 const actions: BrowserPaneActionDetail[] = [];
 const onAction = (event: Event) => actions.push((event as CustomEvent<BrowserPaneActionDetail>).detail);
@@ -574,7 +577,9 @@ describe("Needs you brings the operator to a pane", () => {
 
   it("nous_msg:1be51d08: a Go that a Space restart stopped says it is reconnecting, not gone, and goes once Space answers", async () => {
     const answer = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/readyz") ? new Response(null, { status: 503 }) : answer(input, init));
+    // Down, the visit bar's log line fails as every request would (13/12); /readyz keeps failing until the test reports success.
+    let down = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/readyz") || (down && /\/focus-log|\/auth\/csrf/.test(String(input))) ? new Response(null, { status: 503 }) : answer(input, init));
     emmaLoaded = false;
     render(<Harness />);
     act(() => reportCoreApiFailure());
@@ -584,6 +589,7 @@ describe("Needs you brings the operator to a pane", () => {
     expect(calls).not.toContain(`max ${EMMA}`);
 
     emmaLoaded = true;
+    down = false;
     await act(async () => reportCoreApiSuccess());
     await advance(0);
     expect(screen.queryByText(/reconnecting/)).toBeNull();
@@ -763,7 +769,7 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(0);
   });
 
-  it("nous_msg:6345d547: Captcha mode puts more frame polls out and sends every move of a drag with its own time, uncoalesced", async () => {
+  it("operator 13/12: the Teleport opens in Live mode with no other mode: all its frame polls out and every move of a drag sent with its own time", async () => {
     nousFullscreen = true;
     const base = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/browser/control/acquire")
@@ -774,10 +780,8 @@ describe("Needs you brings the operator to a pane", () => {
     await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: CODY, immediate: true }));
     await advance(0);
     const float = screen.getByRole("dialog", { name: "Cody" });
-    const before = polls();
-    fireEvent.click(within(float).getByRole("switch", { name: "Captcha mode" }));
-    await advance(0);
-    expect(polls() - before).toBe(CAPTCHA_LANES - 1);
+    expect(polls()).toBeGreaterThanOrEqual(LIVE_LANES);
+    expect(within(float).queryByRole("switch")).toBeNull();
     const page = within(float).getByRole("img", { name: "Live page" });
     page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 412, height: 800, right: 412, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
     fireEvent.pointerDown(page, { clientX: 10, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
@@ -899,15 +903,13 @@ describe("Needs you brings the operator to a pane", () => {
     expect(css).not.toMatch(/\.nous-float\.is-teleport \{[^}]*height: min\(/);
   });
 
-  it("maps a click on the letterboxed teleport frame to the page's CSS pixels and drops stale moves", () => {
+  it("maps a click on the letterboxed teleport frame to the page's CSS pixels", () => {
     // A 412x800 page shown contained in a 400x1000 box: scale 400/412, 111.65 px bars above and below.
     expect(toPage(200, 500, { left: 0, top: 0, width: 400, height: 1000 }, { width: 412, height: 800 })).toEqual({ x: 206, y: 400 });
     expect(toPage(200, 50, { left: 0, top: 0, width: 400, height: 1000 }, { width: 412, height: 800 })).toBeNull();
     // A first screenshot labelled 412x800 whose picture is 800x400: the letterbox is the picture's, the point the page's.
     expect(toPage(200, 500, { left: 0, top: 0, width: 400, height: 1000 }, { width: 412, height: 800 }, { width: 800, height: 400 })).toEqual({ x: 206, y: 400 });
     expect(toPage(200, 300, { left: 0, top: 0, width: 400, height: 1000 }, { width: 412, height: 800 }, { width: 800, height: 400 })).toBeNull();
-    const move = (x: number) => ({ type: "TOUCH" as const, eventType: "touchMove" as const, touchPoints: [{ x, y: 0 }] });
-    expect(coalesceMoves([move(1), move(2), { type: "TOUCH", eventType: "touchEnd", touchPoints: [] }, move(3)]).map((input) => input.type === "TOUCH" ? input.touchPoints[0]?.x ?? "end" : null)).toEqual([2, "end", 3]);
   });
 
   it("forwards the pane board's updates from the server stream", () => {
@@ -950,5 +952,22 @@ describe("Needs you brings the operator to a pane", () => {
     expect(screen.getByText("A real card as it shows there")).toBeTruthy();
     expect(calls).toEqual([]);
     stop();
+    // Operator 13/12: every showing (with what it showed), click and outcome is a log line.
+    expect(logged().map(({ event, notificationId, fields }) => [event, notificationId, fields.target ?? fields.state ?? fields.ok])).toEqual([
+      ["SHOWN", "notification:focus-preview", "card"], ["CLICK", "notification:focus-preview", "card-open"], ["CLICK", "notification:focus-preview", "answer"],
+      ["ANSWERED", "notification:focus-preview", true], ["CLICK", "notification:focus-preview", "stay"], ["SHOWN", "notification:real01", "card"]]);
+    expect(logged()[0]!.fields).toMatchObject({ mode: "preview", title: expect.stringMatching(/^Test message/), answers: ["Approve", "Decline"], recommended: "Approve", translated: false });
+  });
+
+  it("operator 13/12: a visit logs its Go, what the bar showed, the operator's Back and where it went", async () => {
+    render(<Harness />);
+    await takeMeThere();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Nous" }));
+    await advance(400);
+    const lines = logged();
+    expect(lines.map((line) => line.event)).toEqual(["GO", "SHOWN", "CLICK", "BACK"]);
+    expect(lines[0]!.fields).toMatchObject({ ok: true, mode: "visit", roomId: "room:work000001", paneId: EMMA, fromRoom: "room:home000001", fromSurface: "nous" });
+    expect(lines[2]!.fields).toMatchObject({ target: "back" });
+    expect(lines[3]!.fields).toMatchObject({ ok: true, fromPane: EMMA, toRoom: "room:home000001", toSurface: "nous" });
   });
 });

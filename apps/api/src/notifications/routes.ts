@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { acceptLanguages, notificationIdSchema, notificationListQuerySchema, pushDeviceIdSchema, pushDeviceRegistrationSchema, pushDeviceRemovalSchema, pushDeviceTokenSchema } from "@space/contracts";
 import { SpaceNotFoundError } from "@space/runtime";
+import { logNeedsYou } from "./needs-you-log.js";
 import type { NotificationService } from "./service.js";
 
 export interface NotificationRouteDependencies {
@@ -14,6 +15,13 @@ export interface NotificationRouteDependencies {
 const idParams = z.object({ id: notificationIdSchema }).strict();
 const dossierQuery = z.object({ cursor: z.string().regex(/^\d{1,9}$/).optional() }).strict();
 const readAllBody = z.object({ id: notificationIdSchema.optional() }).strict();
+const focusLogValue = z.union([z.string().max(2000), z.number(), z.boolean(), z.null(), z.array(z.string().max(500)).max(12)]);
+const focusLogBody = z.object({
+  event: z.enum(["SHOWN", "CLICK", "ANSWERED", "BACK", "ENDED", "GO", "ERROR"]),
+  notificationId: notificationIdSchema.nullable(),
+  // Technical bound: what one bar shows fits in 30 fields; a client sending more is refused, never cut.
+  fields: z.record(z.string().regex(/^[A-Za-z]{1,40}$/), focusLogValue).refine((value) => Object.keys(value).length <= 30, "At most 30 fields.")
+}).strict();
 
 /** The owner's notifications: list, what waits, read / acknowledge, and a test notification for the settings card. */
 export function registerNotificationRoutes(app: FastifyInstance, service: NotificationService, deps: NotificationRouteDependencies): void {
@@ -52,6 +60,14 @@ export function registerNotificationRoutes(app: FastifyInstance, service: Notifi
     if (id && !await service.get(owner, id)) throw new SpaceNotFoundError(`Notification ${id} was not found.`);
     service.previewFocusBar(owner, id ?? null);
     return { sent: true };
+  });
+
+  // Operator 13/12: the visit bar's every showing (with what it showed), click and outcome, one BAR_* line each in the Needs you log.
+  app.post("/api/notifications/focus-log", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const { event, notificationId, fields } = parseBody(focusLogBody, request.body);
+    await logNeedsYou(`BAR_${event}`, { ...fields, owner, notificationId });
+    return { logged: true };
   });
 
   // The Android app's FCM token: registered while "Push notifications on this device" is on; `available` says whether this server can push.

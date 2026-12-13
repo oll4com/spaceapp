@@ -2197,6 +2197,9 @@ export const api = {
   rebuildNotification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification; remade: boolean; gaps: string[] }>(`/api/notifications/${encodeURIComponent(id)}/rebuild`, { method: "POST" }),
   readAllNotifications: (id?: string) => request<{ read: number }>("/api/notifications/read-all", { method: "POST", ...(id ? { body: JSON.stringify({ id }) } : {}) }),
   testNotification: () => request<{ notification: import("@space/contracts").SpaceNotification }>("/api/notifications/test", { method: "POST" }),
+  /** The visit bar's showings, clicks and outcomes, one BAR_* line each in the Needs you log (operator 13/12). */
+  focusLog: (input: { event: "SHOWN" | "CLICK" | "ANSWERED" | "BACK" | "ENDED" | "GO" | "ERROR"; notificationId: string | null; fields: Record<string, string | number | boolean | null | string[]> }) =>
+    request<{ logged: boolean }>("/api/notifications/focus-log", { method: "POST", body: JSON.stringify(input) }),
   // The Android app's FCM token while "Push notifications on this device" is on; `available` says whether the server can push.
   registerPushDevice: (device: import("@space/contracts").PushDeviceRegistration) => request<{ registered: true; available: boolean }>("/api/notifications/push-devices", { method: "POST", body: JSON.stringify(device) }),
   removePushDevice: (token: string) => request<{ removed: boolean }>("/api/notifications/push-devices", { method: "DELETE", body: JSON.stringify({ token }) }),
@@ -3514,7 +3517,7 @@ export const api = {
   teleportFrame: (paneId: string, after: number) =>
     request<{ frame: { sequence: number; data: string; mimeType: string; width: number; height: number; capturedAt: string } | null }>(
       `/api/panes/${encodeURIComponent(paneId)}/browser/teleport/frame?after=${after}`),
-  /** `at`: each input's own time (ms), for Captcha mode's timed replay. */
+  /** `at`: each input's own time (ms), for the Teleport's timed replay (Live mode). */
   teleportInput: (paneId: string, inputs: BrowserRuntimeInput[], at?: number[]) =>
     request<{ ok: boolean; dispatched: number }>(`/api/panes/${encodeURIComponent(paneId)}/browser/teleport/input`, {
       method: "POST",

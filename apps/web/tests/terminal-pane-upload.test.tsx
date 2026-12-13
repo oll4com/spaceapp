@@ -3766,6 +3766,27 @@ describe("TerminalPane uploads and paste", () => {
     }
   });
 
+  it("sends a prompt variable as soon as Insert is clicked in the Prompt Variables menu", async () => {
+    window.localStorage.setItem("space.promptVariables.v1", JSON.stringify([
+      { id: "var:chk", name: "chk", value: "what is done", createdAt: "2026-12-13T00:00:00.000Z", updatedAt: "2026-12-13T00:00:00.000Z" }
+    ]));
+    try {
+      render(<TerminalPane pane={cliPane()} terminalFontSize={12} />);
+      await waitFor(() => expect(MockWebSocket.instances[0]?.readyState).toBe(MockWebSocket.OPEN));
+      const terminal = xtermMock.instances[0] as unknown as { emitData: (data: string) => void };
+      const socket = MockWebSocket.instances[0]!;
+      act(() => terminal.emitData("ping "));
+      socket.sent.length = 0;
+      fireEvent.click(await screen.findByRole("button", { name: /Prompt Variables \(#\)/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Insert" }));
+      // No Enter from the operator: the draft is rewritten with the value and submitted.
+      const inputs = () => socket.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "input").map((frame) => frame.data);
+      await waitFor(() => expect(inputs()).toEqual(["\u0015\u0015", "\u0015\u001b[200~ping what is done\u001b[201~", "\r"]));
+    } finally {
+      window.localStorage.removeItem("space.promptVariables.v1");
+    }
+  });
+
   it("leaves the Shortcuts, Plans and Local draft buttons out of the toolbar when Settings hides them", async () => {
     window.localStorage.setItem(VOICE_SETTINGS_STORAGE_KEY, JSON.stringify({
       ...defaultVoiceComposerSettings, terminalControlsVersion: 2, terminalShortcutsButton: false, terminalPlansButton: false,
