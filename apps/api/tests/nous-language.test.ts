@@ -43,7 +43,31 @@ describe("Nous's answer language", () => {
     expect(english).not.toContain("Πρόβλεψη");
     expect(english).toContain('Write to the operator in the language of their latest message: "Please make a two-step plan');
     expect(await turnText({ agentLanguage: "en" })).not.toMatch(GREEK_INSTRUCTION);
-    expect(await turnText({ agentLanguage: "el" })).toContain("The operator's language is Greek (Settings → Language). Write everything they read in Greek");
+    const greek = await turnText({ agentLanguage: "el" });
+    expect(greek).toContain("The operator's language is Greek (Settings → Language). Write everything in Greek");
+    // The chosen language, not the English message, is the turn's last word.
+    expect(greek.split("\n---\n").at(-1)).not.toContain("Write to the operator in the language of their latest message");
+  });
+
+  // Operator 13/12: a language changed in Settings speaks from the very next answer, whatever language the message is in, and is never fixed Greek.
+  it("ends the next turn with the language Settings holds now, English, Greek or Thai, over the message's own language", async () => {
+    const store = new InMemorySpaceStore();
+    await store.createRoom({ name: "Main", initialPaneCount: 0 }, "trace:t", owner);
+    const seen: string[] = [];
+    const { app, wiring } = await nousApp(store, seen);
+    const turn = async (agentLanguage: string, text: string) => {
+      await store.updateUserSettings(owner, { agentLanguage } as never);
+      await wiring.service.send(owner, text, { person: true });
+      await wiring.service.idle(owner);
+      return seen.at(-1)!.split("\n---\n").at(-1)!;
+    };
+    const greek = await turn("el", "Please check the health of the server.");
+    expect(greek).toContain("Write everything in Greek, even when a message to you is in another language");
+    const english = await turn("en", "Έλεγξε την υγεία του server.");
+    expect(english).toContain("Write everything in English, even when a message to you is in another language");
+    expect(english).not.toMatch(/\bin Greek\b/);
+    expect(await turn("th", "Check the server.")).toContain("Write everything in Thai");
+    await app.close();
   });
 
   // 1.2.0 lab 4/11 (c8): `{"paneBoard":{"enabled":true}}` stored the group's other defaults with it (language el), so the lines turned Greek.

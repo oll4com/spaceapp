@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "../nous/pane-placement.js";
 import type { FastifyInstance } from "fastify";
 import { designRequestCreateSchema, eventSchema, type DesignEvent, type Pane, type RoomPanesResult } from "@space/contracts";
 import { InMemoryDesignRepository, PostgresDesignRepository, type DesignRepository } from "@space/db";
@@ -77,7 +78,9 @@ export function registerDesign(app: FastifyInstance, deps: DesignWiring): Design
   });
   const openPane = deps.invoke && deps.inspect ? async (owner: string, roomId: string): Promise<Pane | null> => {
     try {
-      const created = await deps.invoke!(owner, "POST", `/api/rooms/${encodeURIComponent(roomId)}/panes`, { panes: [{ mode: "DESIGN" }] }) as RoomPanesResult;
+      const target = await autoPaneRoom(store, owner, roomId);
+      if (!target) return null;
+      const created = await deps.invoke!(owner, "POST", `/api/rooms/${encodeURIComponent(target)}/panes`, { panes: [{ mode: "DESIGN" }] }) as RoomPanesResult;
       const pane = created.data.find((entry) => entry.mode === "DESIGN");
       if (!pane?.terminalRuntimeId) return null;
       // The designer starts headless (an allocated session alone waits for a terminal); if it does not, it starts when the operator opens the pane.

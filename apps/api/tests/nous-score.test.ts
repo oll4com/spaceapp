@@ -227,20 +227,20 @@ describe("nousScore", () => {
       label: "2 panes idle past 60 min (3 h 10 min [pane:310] idle or finished 3 h, 61 min [pane:61] idle or finished 1 h)" });
   });
 
-  it("Idle open browsers (operator 5/11 14:47 BKK): each started hour past 30 min unused, each one Space had to close, and a \"close it\" lever", () => {
+  it("Idle open browsers (operator 5/11 14:47 BKK): each started hour past 15 min unused, each one Space had to close, and a \"close it\" lever", () => {
     const result = nousScore(input({ browsers: {
       idle: [{ id: "pane:bob", title: "Bob (Browser 2)", idleSince: at(45 * 60_000) }, { id: "pane:dino", title: "Dino (Job Copilot 6)", idleSince: at(3 * HOUR) }],
       reaped: [{ id: "pane:finn", title: "Finn (Browser 6)", at: at(2 * HOUR) }, { id: "pane:old", title: "Old", at: at(8 * 24 * HOUR) }] } }));
     const tile = result.tiles.find((entry) => entry.key === "browsers")!;
-    // 45 min: the first hour past 30 min (−2); 3 h: 2.5 h past it, three started hours (−6); one reap in the window (−2), the 8-day-old one none.
+    // 45 min: the first hour past 15 min (−2); 3 h: 2.5 h past it, three started hours (−6); one reap in the window (−2), the 8-day-old one none.
     expect(tile.items.map((item) => [item.id, item.points])).toEqual([["pane:dino", -6], ["pane:bob", -2], ["pane:finn", -2]]);
-    expect(tile).toMatchObject({ label: "Idle open browsers", points: -10, detail: "2 open unused past 30 min · 1 closed by Space in 7 days" });
+    expect(tile).toMatchObject({ label: "Idle open browsers", points: -10, detail: "2 open unused past 15 min · 1 closed by Space in 7 days" });
     const levers = nousScoreLeversText(result.levers, result);
     expect(levers).toContain("[move 1] close it: close its pane if it is done, or its tabs (space_browser_close_tab)");
     expect(levers).toContain("- Browser of Dino (Job Copilot 6) unused 3 h · −6 now → −54 tomorrow · [move 1]");
     expect(levers).toContain("- Browser of Bob (Browser 2) unused 45 min · −2 now → −50 tomorrow · [move 1]");
     expect(nousScoreLine({ at: at(0), score: result.score, change24h: null, change7d: null, tiles: result.tiles, breakdown: result.breakdown }))
-      .toContain(", Idle open browsers: 2 open unused past 30 min · 1 closed by Space in 7 days (−10)");
+      .toContain(", Idle open browsers: 2 open unused past 15 min · 1 closed by Space in 7 days (−10)");
     // Nothing idle: the tile costs nothing.
     expect(nousScore(input()).tiles.find((entry) => entry.key === "browsers")).toMatchObject({ points: 0, items: [] });
   });

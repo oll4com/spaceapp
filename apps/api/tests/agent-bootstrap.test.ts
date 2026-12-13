@@ -80,7 +80,7 @@ describe("Space agent bootstrap", () => {
   });
 
   it("gives every CLI pane and the copilot personas (not repeated in their skills) the operator's-hands and browser hygiene rules (plan clipboard:m_d48PryBLRg)", () => {
-    expect(BROWSER_HYGIENE_RULE).toContain("at most 10 browsers for all panes together");
+    expect(BROWSER_HYGIENE_RULE).toContain("space_browser_context shows the limits live");
     for (const text of [buildCliAgentBootstrapMarkdown(), buildJobCopilotPersonaMarkdown(), buildMailCopilotPersonaMarkdown(),
       buildMarketingCopilotPersonaMarkdown(), buildFreelanceCopilotPersonaMarkdown(), buildDesignPersonaMarkdown(), buildAppStudioPersonaMarkdown(), buildVideoPersonaMarkdown()]) {
       expect(text).toContain(OPERATOR_HANDS_RULE);
@@ -110,10 +110,18 @@ describe("Space agent bootstrap", () => {
     for (const paneMode of ["JOB_APPLY", "MAIL_COPILOT", "FREELANCE_COPILOT"]) expect(buildCliAgentBootstrapMarkdown({ paneMode }), paneMode).not.toContain(CLI_BROWSER_DONE_RULE);
   });
 
-  it("tells agents and Nous to write in the operator's chosen language; English adds nothing (operator 1/11 11:59 BKK)", () => {
-    expect(operatorLanguageRule("en")).toBeNull();
-    expect(operatorLanguageRule("el")).toMatch(/^The operator's language is Greek.*needs-you summaries, questions, options.*wins over any tool description that says English/);
-    expect(operatorLanguageRule("th")).toMatch(/^The operator's language is Thai.*Write everything they read in Thai/);
+  it("tells agents and Nous to write in the operator's chosen language; English only when chosen (operator 1/11 11:59 BKK, 13/12)", () => {
+    expect(operatorLanguageRule(null)).toBeNull();
+    expect(operatorLanguageRule("en")).toMatch(/^The operator's language is English.*Write everything in English, even when a message to you is in another language/);
+    expect(operatorLanguageRule("el")).toMatch(/^The operator's language is Greek.*needs-you summaries, questions, options.*wins over any tool description or earlier line that names another language/);
+    expect(operatorLanguageRule("el")).toMatch(/prompts and messages you send to panes and agents/);
+    expect(operatorLanguageRule("th")).toMatch(/^The operator's language is Thai.*Write everything in Thai/);
+  });
+
+  it("a Claude pane outside a managed session folder gets the owner's language in its bootstrap (operator 13/12: Greek asked, English answered)", () => {
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "el" })).toContain("- The operator's language is Greek");
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).not.toContain("The operator's language");
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).not.toContain("The operator's language");
   });
 
   it("gives every CLI pane and the nine copilot personas (not repeated in their skills) the operator's-orders rule (operator 31/10 13:37 BKK)", () => {

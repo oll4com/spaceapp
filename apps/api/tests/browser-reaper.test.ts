@@ -11,10 +11,11 @@ import { browserMemoryBytes, browserSessionCap } from "../src/browser-sessions.j
 const NOW = Date.parse("2026-11-05T08:00:00.000Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const row = (paneId: string, extra: Partial<BrowserRow> = {}): BrowserRow => ({ paneId, roomId: "room:a", title: "Browser", paneName: paneId.slice(5), mode: "BROWSER",
-  paneClosed: false, profile: "pane", control: null, handoff: null, fencedTabs: 0, agent: null, updatedAt: ago(60), lastFrameAt: null, tabs: [], ...extra });
+  paneClosed: false, profile: "pane", control: null, handoff: null, fencedTabs: 0, agent: null, updatedAt: ago(60), lastFrameAt: null, tabs: [], ...extra,
+  startedAt: extra.startedAt ?? extra.updatedAt ?? ago(60) });
 
 describe("unusedBrowsers", () => {
-  it("closes a closed pane's browser and one unused past 30 minutes; keeps what someone uses, holds, signs in on or a scheduled task needs", () => {
+  it("closes a closed pane's browser and one unused past 15 minutes; keeps what someone uses, holds, signs in on or a scheduled task needs", () => {
     const viewed = new Set(["pane:viewed"]);
     const rows = [
       row("pane:closed", { paneClosed: true, updatedAt: ago(1) }),
@@ -29,9 +30,16 @@ describe("unusedBrowsers", () => {
       row("pane:task")
     ];
     const unused = unusedBrowsers(rows, { now: NOW, usedAt: (paneId) => viewed.has(paneId) ? NOW : null, scheduled: new Set(["pane:task"]) });
-    expect(unused.map((browser) => [browser.paneId, browser.why])).toEqual([["pane:closed", "its pane is closed"], ["pane:idle", "no agent or operator use for 60 min"]]);
+    expect(unused.map((browser) => [browser.paneId, browser.why])).toEqual([["pane:closed", "its pane is closed"], ["pane:idle", "no agent or operator use for 60 min"],
+      ["pane:fenced", "no agent or operator use for 60 min"]]); // operator 13/12: a Vault fence keeps nothing
     // Nous Score Idle open panes (operator 13/11 09:48 BKK): only an agent or a lease is use; a kept browser's pane still counts idle.
     expect(rows.filter(browserInUse).map((browser) => browser.paneId)).toEqual(["pane:agent", "pane:lease"]);
+  });
+
+  it("a browser only on screen is no use: a fresh session update or frame from a view keeps nothing; the Mouse does (operator 13/12)", () => {
+    const viewed = row("pane:viewed", { startedAt: ago(60), updatedAt: ago(1), lastFrameAt: ago(1) });
+    expect(unusedBrowsers([viewed], { now: NOW, usedAt: () => null, scheduled: new Set() }).map((browser) => browser.paneId)).toEqual(["pane:viewed"]);
+    expect(unusedBrowsers([viewed], { now: NOW, usedAt: () => Date.parse(ago(1)), scheduled: new Set() })).toEqual([]);
   });
 
   it("the reaper stops each unused browser (no actor) and audits it with its owner", async () => {
@@ -45,6 +53,21 @@ describe("unusedBrowsers", () => {
     expect(stopPane).toHaveBeenCalledWith("pane:idle", expect.stringMatching(/^trace:/));
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: BROWSER_REAPED_ACTION, targetId: "pane:idle",
       metadata: expect.objectContaining({ ownerUserId: "user:operator", why: "no agent or operator use for 60 min" }) }));
+  });
+
+  it("waits the room owner's Close unused browsers after (operator 13/12; 15 min unless set)", async () => {
+    const sweep = async (settings: unknown) => {
+      const stopPane = vi.fn(async () => undefined);
+      const reaper = startBrowserReaper({ store: { dueTaskSchedules: async () => [], getRoom: async () => ({ ownerUserId: "user:operator" }), getUserSettings: async () => settings,
+        recordAuditEvent: vi.fn(async () => undefined) } as never, census: async () => ({ sessions: [row("pane:twenty", { updatedAt: ago(20) })] }), usedAt: () => null,
+        stopPane, warn: vi.fn(), now: () => NOW });
+      await reaper.sweep();
+      reaper.stop();
+      return stopPane.mock.calls.length;
+    };
+    expect(await sweep(null)).toBe(1);
+    expect(await sweep({ browserIdle: { minutes: 30 } })).toBe(0);
+    expect(await sweep({ browserIdle: { minutes: 10 } })).toBe(1);
   });
 });
 
@@ -93,9 +116,10 @@ describe("release when the driver is done (score lever Idle open browsers, 14/11
       (event as { metadata: { why: string } }).metadata.why])).toEqual([
       ["pane:b-idle", BROWSER_REAPED_ACTION, "no agent or operator use for 60 min"],
       ["pane:b-done", BROWSER_RELEASED_ACTION, "its driver dana ended its turn"],
-      ["pane:b-closed", BROWSER_RELEASED_ACTION, "its driver gone closed"]
+      ["pane:b-closed", BROWSER_RELEASED_ACTION, "its driver gone closed"],
+      ["pane:b-fenced", BROWSER_RELEASED_ACTION, "its driver dana ended its turn"]
     ]);
-    expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:b-idle", "pane:b-done", "pane:b-closed"]);
+    expect(stopPane.mock.calls.map(([paneId]) => paneId)).toEqual(["pane:b-idle", "pane:b-done", "pane:b-closed", "pane:b-fenced"]);
   });
 });
 
@@ -230,7 +254,8 @@ describe("operatorFirstBrowsers", () => {
     // Only the agent browser with another route on that account: the operator's other pane and another account's Chrome stay.
     expect(manager.stopPane.mock.calls).toEqual([["pane:freelance", expect.stringMatching(/^trace:/)]]);
     expect(manager.startOrRestore).toHaveBeenCalledTimes(2);
-    expect(noteUse).toHaveBeenCalledWith("pane:mine");
+    // Operator 13/12: starting or showing the browser is no use; only the Mouse (control) and its input are.
+    expect(noteUse).not.toHaveBeenCalled();
     expect(store.recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: "browser.yielded_to_operator", targetId: "pane:freelance" }));
     // Sync methods stay sync.
     expect(wrapped.status()).toEqual({ enabled: true });

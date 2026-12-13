@@ -199,7 +199,7 @@ describe("Nous Away mode: quiet chat and rounds", () => {
       f.store.updateUserSettings(owner, { nous: { enabled: true, standingOrders: { dailyReview: false } } });
       const standing = vi.spyOn(f.wiring.service, "standing");
       // No plan, nothing finished and nobody away: the tick has nothing to bring.
-      expect(await f.wiring.standingOrders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+      expect(await f.wiring.standingOrders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
       expect(standing).not.toHaveBeenCalled();
       await f.say("Going to sleep", [["space_nous_away", { ...start, grant: [] }]]);
       await f.wiring.standingOrders.tickOwner(owner);

@@ -108,4 +108,21 @@ describe("needs-you page watch", () => {
     expect(logged).toEqual([]);
     watch.close();
   });
+
+  it("dev 13/12 05:14Z (pane:QqkhAGIV9_70, 13 warns): a browser session the reaper closed ends the watch at once", async () => {
+    vi.useFakeTimers();
+    const logged: unknown[] = [];
+    let reads = 0;
+    const watch = createNeedsYouPageWatch({
+      store: { getPane: async (id: string) => ({ id, roomId: "room:1", isClosed: false }), getRoom: async () => ({ ownerUserId: "user:1" }) } as never,
+      pages: async (pane) => { reads += 1; throw new SpaceNotFoundError(`Active browser session for pane ${pane.id} was not found.`); },
+      notifications: { list: async () => [], addPayload: async () => null } as never,
+      tell: async () => undefined, log: (error) => { logged.push(error); }
+    });
+    watch.use("pane:reaped");
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_PAGE_WATCH_POLL_MS * 5);
+    expect(logged).toEqual([]);
+    expect(reads).toBe(1);
+    watch.close();
+  });
 });

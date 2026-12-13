@@ -46,6 +46,7 @@ import { RoomLimitSettingsCard } from "../rooms-dock/RoomLimitSettingsCard.js";
 import { HistoryPeriodSettingsCard } from "../history-period/HistoryPeriodSettingsCard.js";
 import { TaskTitleSettings } from "../task-titles/TaskTitleSettings.js";
 import { PaneHibernateSettingsCard } from "../pane-hibernate/PaneHibernateSettingsCard.js";
+import { BrowserIdleSettingsCard } from "./BrowserIdleSettingsCard.js";
 import { UiLanguageSettingsCard } from "../ui-language/UiLanguageSettingsCard.js";
 import { WebRelaySettingsCard } from "./WebRelaySettingsCard.js";
 import { WireGuardFileSettingsCard, desktopWireGuardBridge } from "./WireGuardFileSettingsCard.js";
@@ -304,8 +305,9 @@ export function AgentSettingsDock({
 
         <SettingsDisclosure sectionKey="rooms" title="Rooms, panes and browsers" description="How many rooms, panes, Browser panes and browser tabs you can open." scope="Your account" icon={PanelLeft}
           help="Choose how many rooms you can open (6 unless you change it), how many panes each room holds (16), how many of them can be Browser panes (2) and how many tabs each browser holds (6). Test rooms that agents open for their checks never count against the room limit, and agents must delete them when their task ends."
-          keywords="rooms room limit maximum how many test rooms agent proof panes per room browser browsers browser panes per room second browser tabs per browser tab limit">
+          keywords="rooms room limit maximum how many test rooms agent proof panes per room browser browsers browser panes per room second browser tabs per browser tab limit idle unused browser cli pane close after minutes">
           <RoomLimitSettingsCard />
+          <BrowserIdleSettingsCard />
         </SettingsDisclosure>
 
         <SettingsDisclosure sectionKey="pane-sleep" title="Sleeping panes" description="Idle CLI panes free their memory." scope="Your account" icon={PanelLeft}

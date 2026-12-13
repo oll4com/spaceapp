@@ -158,10 +158,19 @@ describe("Gmail rate-limit window log", () => {
       // So do its mail searches ("Check with Gmail" reads up to 1000 messages).
       await jobGmailAccount.run("Window@example.com", () => searchGmail({ accessToken: "a", query: "q", max: 5, sleep: async () => undefined,
         fetchImpl: (async () => ok({ messages: [{ id: "m2" }] })) as typeof fetch }));
+      // Mail Campaigns' bounce read of the same mailbox names itself (13/12: refusals came 1-3 min after each start, when it reads every bounce ever).
+      await createGmailClient({ accessToken: "a", account: "Window@example.com", caller: "mail-campaigns bounces", fetchImpl: (async () => ok({ threads: [] })) as typeof fetch }).listThreads({ q: "x" });
       await expect(client.thread("t3", "metadata")).rejects.toBeInstanceOf(GmailMailboxError);
       const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line))).filter((line) => line.event === "mail_gmail.rate_limited");
       expect(logged).toHaveLength(1);
-      expect(logged[0]).toMatchObject({ account, byCall: { "POST /api/cli/mail-copilot/next | GET /threads/:id": 2, "background | GET /profile": 1, "background | GET /threads/:id": 1, "job-copilot | GET /messages/:id": 2, "job-copilot | GET /messages": 1 }, calls: 7 });
+      expect(logged[0]).toMatchObject({ account, byCall: { "POST /api/cli/mail-copilot/next | GET /threads/:id": 2, "background | GET /profile": 1, "background | GET /threads/:id": 1, "job-copilot | GET /messages/:id": 2, "job-copilot | GET /messages": 1, "mail-campaigns bounces | GET /threads": 1 }, calls: 8 });
     } finally { warn.mockRestore(); }
+  });
+  it("lists the message ids matching a query, one page with its next token (13/12: bounce notices without a thread read)", async () => {
+    const urls: string[] = [];
+    const client = createGmailClient({ accessToken: "a", fetchImpl: (async (url: string) => { urls.push(url); return ok({ messages: [{ id: "m1", threadId: "t1" }, { id: 2 }], nextPageToken: "p2" }); }) as typeof fetch });
+    expect(await client.listMessages({ q: "from:mailer-daemon newer_than:7d", maxResults: 100, pageToken: "p1" })).toEqual({ ids: ["m1"], nextPageToken: "p2" });
+    expect(new URL(urls[0]!).pathname).toMatch(/\/messages$/);
+    expect(Object.fromEntries(new URL(urls[0]!).searchParams)).toEqual({ q: "from:mailer-daemon newer_than:7d", maxResults: "100", pageToken: "p1" });
   });
 });

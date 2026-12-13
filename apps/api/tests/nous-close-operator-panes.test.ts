@@ -133,6 +133,9 @@ describe("operator's panes close guard", () => {
     // The standing orders read the same hold; a fresh pane they opened stays theirs either way.
     expect([operatorCloseHold(hugo, true, false, settled[hugo.id]!, now), operatorCloseHold(hugo, false, false, settled[hugo.id]!, now)]).toEqual([null, "the operator prompted it last"]);
     expect(operatorCloseHold(pane("pane:new00312", "New", MIN), true, false, null, now)).toContain("Space never prompted it");
+    // Operator 13/12: the owner's "Close unused browsers and CLI panes after" (default 15 min) sets the hold: Leo, settled 10 min ago, is free at 5.
+    expect([operatorCloseHold(leo, true, false, settled[leo.id]!, now), operatorCloseHold(leo, true, false, settled[leo.id]!, now, 5 * MIN)]).toEqual(["the operator prompted it last", null]);
+    expect(await close(tools([leo], {}, { ...deps(true), paneIdleMs: async () => 5 * MIN }), "Leo")).toMatchObject({ ok: true });
   });
 
   it("upgrade:2026-12-13 REVIEW: Nous's work for the operator's pane goes to a new pane of its CLI, never to theirs, and a resend opens no second one", async () => {

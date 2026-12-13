@@ -1,4 +1,4 @@
-import type { Pane, TaskItem } from "@space/contracts";
+import type { Pane, TaskItem, TaskRun } from "@space/contracts";
 import type { NousPaneCheck } from "@space/db";
 import type { NousToolDeps } from "./tool-deps.js";
 import { CLOSEOUT_NEXT, type CloseoutSkip } from "./save-request.js";
@@ -21,6 +21,31 @@ export const benchmarkClaim = (note: string) => firstClaim(note, /(?<!\p{L})(?:b
 export const markKeepsForTaskOnly = (check: Pick<NousPaneCheck, "verdict" | "note">, pane: Pick<Pane, "id" | "mode">, tasks: readonly TaskItem[]): boolean =>
   pane.mode === "TERMINAL" && (check.verdict === "KEEP_OPEN" || check.verdict === "WAITING_DATE") && boundTaskClaim(check.note ?? "") !== null
   && tasks.some((task) => task.paneId === pane.id && task.status !== "DONE" && task.status !== "ARCHIVED" && Boolean(task.schedule?.nextRunAt));
+
+/**
+ * Operator 13/12 (Hugo, Oscar idle for hours after their task's run, held by Nous's own KEEP_OPEN/WAITING_DATE mark): a pane whose newest prompt was a
+ * scheduled task's run, and which finished since, closes whatever its mark's note says; a task due within the hour still holds it ("task").
+ */
+export const markKeepsAfterTaskRun = (check: Pick<NousPaneCheck, "verdict">, pane: Pick<Pane, "mode">, runAt: number | undefined, promptedAt: number, since: string): boolean =>
+  pane.mode === "TERMINAL" && (check.verdict === "KEEP_OPEN" || check.verdict === "WAITING_DATE") && runAt !== undefined
+  && promptedAt <= runAt + TASK_RUN_PROMPT_SLACK_MS && Date.parse(since) >= runAt;
+// The scheduler stamps the pane's Space prompt as it types, a little before the run row's time (submitCliPrompt's Enter re-presses).
+const TASK_RUN_PROMPT_SLACK_MS = 2 * 60_000;
+/** Typed task runs read per page (listTaskRunsQuerySchema's max); taskRunPanes reads every page of the window. */
+const TASK_RUN_PAGE = 500;
+type TaskRunPage = { runs: Array<Pick<TaskRun, "id" | "paneId" | "at" | "typed">>; hasMore: boolean };
+/** When a scheduled task's run was last typed into each pane: its bound tasks' last run, and the typed runs `runs` pages through (a run on a pane in place of its own). */
+export async function taskRunPanes(tasks: readonly TaskItem[], runs: (page: { limit: number; before?: string }) => Promise<TaskRunPage>): Promise<Map<string, number>> {
+  const last = new Map<string, number>();
+  const note = (paneId: string | null | undefined, iso: string | null | undefined) => { const at = Date.parse(iso ?? ""); if (paneId && at > (last.get(paneId) ?? -Infinity)) last.set(paneId, at); };
+  for (const task of tasks) note(task.paneId, task.schedule?.lastRunAt);
+  for (let before: string | undefined; ;) {
+    const page = await runs({ limit: TASK_RUN_PAGE, ...(before ? { before } : {}) });
+    for (const run of page.runs) if (run.typed) note(run.paneId, run.at);
+    if (!page.hasMore || !page.runs.length) return last;
+    before = page.runs[page.runs.length - 1]!.id;
+  }
+}
 
 /** A closeout skip that holds the pane open whatever Nous does now (its save is refused too); fresh, board-check and keep-open still save and close. */
 export const closeoutKeepsOpen = (skip: CloseoutSkip | null) => skip !== null && skip !== "fresh" && skip !== "board-check" && skip !== "keep-open";

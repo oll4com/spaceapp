@@ -132,7 +132,9 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
   registerBrowserCensusRoutes(app, { store, browserSessionManager, controlActivity: browserControlActivity, cdpConnectionCount: (paneId) => cliBrowserCdpProxy.connectionCount(paneId), geminiEmails: geminiAccountEmails, routeOptions: defaultRouteRateLimitOptions });
   const operatorBrowsers = operatorFirstBrowsers(browserSessionManager, { store, census, usedAt, noteUse: (paneId) => browserControlActivity.noteUse(paneId),
     warn: (error) => app.log.warn({ err: error }, "A browser could not yield to the operator.") });
-  const reaper = startBrowserReaper({ store, census, usedAt, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
+  // usedAt lives in memory: after a restart the reaper counts the restart as the operator's last use, so a click just before a deploy is not lost.
+  const reaperFloor = Date.now();
+  const reaper = startBrowserReaper({ store, census, usedAt: (paneId) => usedAt(paneId) ?? reaperFloor, stopPane: (paneId, traceId) => browserSessionManager.stopPane(paneId, traceId),
     warn: (error, paneId) => app.log.warn({ err: error, paneId }, "Browser reaper failed."),
     // Dev runs no browser host: its panes' browsers all read as stopped, so it closes none.
     ...(config.browserSessionsEnabled ? { closePane: async (paneId: string, traceId: string) => {

@@ -10,7 +10,7 @@ import { SPACE_PANE_CONTEXT_MIME, readPaneContextDragPayload } from "../pane-dra
 import { RecoverableSurface } from "../SurfaceErrorBoundary.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { DockButton, DockChips, DockSearch } from "../dock-kit/DockKit.js";
-import { ChevronRight, EyeOff, Folder, FolderOpen, GitBranch, LayoutGrid, MoreHorizontal, Pencil, Plus, Rocket, Save, Terminal, Trash2, X, type LucideIcon } from "../ui-theme/app-icons.js";
+import { Bot, ChevronRight, EyeOff, Folder, FolderOpen, GitBranch, LayoutGrid, MoreHorizontal, Pencil, Plus, Rocket, Save, Terminal, Trash2, X, type LucideIcon } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { paneModeLabel } from "../pane-float/pane-mode-labels.js";
 import type { AdminUsers } from "./useAdminUsers.js";
@@ -260,6 +260,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
               <span className="room-meta">
                 {activity.attention ? <span className="room-attention">Needs attention</span> : null}
                 {room.nousExcluded ? <span className="room-nous-off" title="Nous does not read or act in this room"><EyeOff aria-hidden="true" /> Nous off</span> : null}
+                {room.copilotsOnly ? <span className="room-nous-off" title="Nous opens only copilot panes in this room"><Bot aria-hidden="true" /> Copilots only</span> : null}
                 <span className="room-folder" title={`Project: ${effectivePath}`}>{folderName}</span>
                 {roomTypeIcons.length ? (
                   <span
@@ -534,6 +535,20 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                   setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
                 } catch (err) {
                   setError(err instanceof Error ? `The Nous setting could not be saved: ${err.message}` : "The Nous setting could not be saved.");
+                }
+              }}
+            />
+            <SpaceToggle
+              className="room-dock-worktree-toggle"
+              label={<span className="room-dock-worktree-label"><Bot aria-hidden="true" /> Copilots only</span>}
+              detail="Nous opens only copilot panes in this room, so copilots stay apart."
+              checked={Boolean(room.copilotsOnly)}
+              onChange={async (enabled) => {
+                try {
+                  const updated = await api.updateRoom(room.id, { name: room.name, copilotsOnly: enabled });
+                  setRooms((current) => current.map((r) => (r.id === room.id ? updated : r)));
+                } catch (err) {
+                  setError(err instanceof Error ? `The copilots setting could not be saved: ${err.message}` : "The copilots setting could not be saved.");
                 }
               }}
             />

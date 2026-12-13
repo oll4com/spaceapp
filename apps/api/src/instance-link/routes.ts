@@ -64,6 +64,7 @@ export type LinkParity = { link: InstanceLinkView; commit: string | null; versio
   vault: { syncedAt: string | null; error: string | null } | null; sync: LinkSyncState | null };
 // Technical bound (the other side's load): its overview builds its whole world, so a link is read at most once a minute however many turns run.
 const PEER_READ_MS = 60_000;
+const LOAD_REDIAL_MS = 5 * 60_000;
 const services = new WeakMap<object, InstanceLinks>();
 /** The store's linked SpaceApps (Nous's tools find them through the store they share, as appointmentsFor does). */
 export const instanceLinksFor = (store: object) => services.get(store);
@@ -500,6 +501,8 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
   // Λ7: each linked SpaceApp's own load, read in parallel; one that does not answer gives its error, and the web keeps its last reading.
   // The Load page, the Live card and the Nous app's Resources (Λ9 phone read, without the links' addresses): each link's load, as rows.
   const answeredAt = new Map<string, string>();
+  // A link that did not connect is dialled again after LOAD_REDIAL_MS, not on every 30 s Load read (13/12: each read waited ~3.7 s on spaceapp-hz).
+  const dialFailed = new Map<string, { at: number; error: string }>();
   app.get("/api/instance-links/load", options.routeOptions, async (request, reply) => {
     // The Nous app reads it over its channel or its app session, as /api/instance-links/status; it gets only the rows.
     const phone = Boolean(request.mobileDevice || request.appSession);
@@ -510,7 +513,9 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
     const links = await repository.list(owner);
     return { instances: await Promise.all(links.map(async (link) => {
       let shown = view(link, live(link.id)), load: NousLoad | null = null, health: LinkedLoadInput["health"] = null, error: string | null = null;
-      try {
+      const failed = live(link.id) ? undefined : dialFailed.get(link.id);
+      if (failed && Date.now() - failed.at < LOAD_REDIAL_MS) error = failed.error;
+      else try {
         const answer = await call(link, "GET", `/api/nous/load?range=${range.data}`);
         shown = answer.link;
         if (answer.status === 200) load = answer.body as NousLoad;
@@ -522,8 +527,10 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
           const metrics = (inspect.body as { metrics?: unknown } | null)?.metrics;
           if (inspect.status === 200 && Array.isArray(metrics)) [health, error] = [metrics as LinkedLoadInput["health"], null];
         }
+        dialFailed.delete(link.id);
       } catch (failure) {
         error = failure instanceof Error ? failure.message : "It did not answer.";
+        dialFailed.set(link.id, { at: Date.now(), error });
       }
       const answered = Boolean(load || health);
       if (answered) answeredAt.set(link.id, new Date().toISOString());

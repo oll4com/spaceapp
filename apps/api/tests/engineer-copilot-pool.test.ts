@@ -63,6 +63,16 @@ describe("Engineer Copilot pool", () => {
     expect(f.store.listPanes(rooms[1]!.id, false)).toHaveLength(1);
   });
 
+  it("opens no worker in the lead's room when it is Copilots only: the worker goes to an Engineer Copilot room", async () => {
+    const f = pool();
+    f.store.updateRoom(f.room.id, { name: "Engineer", copilotsOnly: true });
+    await f.submit(1);
+    const [result] = await f.make().tick();
+    expect(result!.opened).toHaveLength(1);
+    expect(f.store.listPanes(f.room.id, false).filter((pane) => pane.engineerCopilotMetadata?.role === "WORKER")).toHaveLength(0);
+    expect(f.store.listRooms(OWNER).map((room) => room.name)).toEqual(["Engineer", "Engineer Copilot 2"]);
+  });
+
   it("opens nothing and gives the reason while Claude and Codex have no room, and Astra only while Claude has none", async () => {
     const shut = pool([provider("claude", 0), provider("codex", 0)]);
     await shut.submit(3);

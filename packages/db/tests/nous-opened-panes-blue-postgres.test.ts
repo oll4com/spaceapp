@@ -20,8 +20,9 @@ describe.skipIf(unavailable !== null)(`Nous's panes are blue on disposable Postg
     expect(index).toBeGreaterThan(0);
     const client = await pool.connect();
     try { await applyPendingMigrations(client, migrations.slice(0, index)); } finally { client.release(); }
-    // The store reads rooms.nous_excluded, a later column than 0320.
+    // The store reads rooms.nous_excluded and copilots_only, later columns than 0320.
     await pool.query(migrations.find((item) => item.filename.startsWith("0353_room_nous_excluded"))!.sql);
+    await pool.query(migrations.find((item) => item.filename.startsWith("0469_room_copilots_only"))!.sql);
     // And panes.engineer_copilot_metadata (0438's column only: its tables are not needed here).
     await pool.query("ALTER TABLE panes ADD COLUMN IF NOT EXISTS engineer_copilot_metadata jsonb");
     const store = new PostgresSpaceStore(pool);

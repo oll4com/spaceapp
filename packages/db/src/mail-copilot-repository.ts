@@ -131,7 +131,8 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     const fix = this.events.findIndex((event) => ready(event) && event.type === "FIX_REQUESTED");
     const index = fix >= 0 ? fix : this.events.findIndex(ready);
     if (index < 0) return null;
-    const taken = { ...this.events[index]!, status: "TAKEN" as const, payload: { ...this.events[index]!.payload, takenAt: at, takenByPaneId: paneId } };
+    const taken = { ...this.events[index]!, status: "TAKEN" as const, payload: { ...this.events[index]!.payload, takenAt: at, takenByPaneId: paneId,
+      prevTakenAt: this.events[index]!.payload.takenAt ?? null, prevTakenByPaneId: this.events[index]!.payload.takenByPaneId ?? null } };
     this.events[index] = taken;
     return { ...taken };
   }
@@ -294,7 +295,8 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
   }
   async takeNextItem(owner: string, paneId: string, staleMs: number) {
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE mail_copilot_events SET status='TAKEN', taken_by_pane_id=$2, taken_at=now(),
-        payload = payload || jsonb_build_object('takenAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'takenByPaneId', $2::text)
+        payload = payload || jsonb_build_object('takenAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'takenByPaneId', $2::text,
+          'prevTakenAt', payload->'takenAt', 'prevTakenByPaneId', payload->'takenByPaneId')
       WHERE id = (SELECT id FROM mail_copilot_events WHERE owner_user_id=$1 AND (status='PENDING' OR (status='TAKEN' AND taken_at < now() - ($3::int * interval '1 millisecond')))
         ORDER BY (type = 'FIX_REQUESTED') DESC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${eventColumns}`, [owner, paneId, staleMs])).rows[0];
     return row ? eventRow(row) : null;

@@ -53,7 +53,8 @@ async function fencedApp(user: { id: string; automationScope?: string } | null, 
   app.post("/api/cli/browser/actions", async () => ({ ok: true }));
   // Like LIST_PAGES and CLOSE_PAGE: the pane's tabs with their addresses and titles.
   app.post("/api/cli/browser/commands", async () => ({ sessionId: "browser-session-1", activePageId: "target-2",
-    pages: [{ pageId: "target-2", kind: "page", url: "https://app.example/inbox?token=synthetic", title: "Inbox", isActive: true, account: null }] }));
+    pages: [{ pageId: "target-2", kind: "page", url: "https://app.example/inbox?token=synthetic", title: "Inbox", isActive: true, account: null },
+      { pageId: "target-1", kind: "page", url: "https://login.example/account?step=password", title: "Sign in", isActive: false, account: null }] }));
   app.get("/api/cli/browser/cdp/status", async () => ({ ok: true }));
   await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" });
   return { app, protection, rows, live };
@@ -148,7 +149,7 @@ describe("Vault protected browser", () => {
     // So does the NetEase audio CAPTCHA (16/11): digits in, a status out.
     for (const pane of [PROTECTED, OTHER]) expect((await command(pane, "AUDIO_CAPTCHA")).statusCode, pane).toBe(200);
     // Every read stays refused for the pane holding the fence too (including PAGE_FORMS), and the fence is still there.
-    for (const type of ["LIST_PAGES", "DEVTOOLS", "START_CAPTURE", "PAGE_FORMS"]) expect((await command(PROTECTED, type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
+    for (const type of ["DEVTOOLS", "START_CAPTURE", "PAGE_FORMS"]) expect((await command(PROTECTED, type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
     expect((await app.inject({ url: "/api/cli/browser/cdp/status", headers: { [cliBrowserBridgeTokenHeader]: agentToken(PROTECTED) } })).statusCode).toBe(409);
     expect(rows.get(PROTECTED)?.fill).toEqual({ targetId: "target-1", origin: LOGIN, document: "doc-1" });
     await app.close();
@@ -181,7 +182,7 @@ describe("Vault protected browser", () => {
     expect((await command("REQUEST_HANDOFF", { kind: "CAPTCHA", reason: "Human check before Sign up", purpose: "create the synthetic account" })).statusCode).toBe(200);
     for (const type of ["HANDOFF_STATUS", "CANCEL_HANDOFF", "RECLAIM_CONTROL"]) expect((await command(type)).statusCode, type).toBe(200);
     // Everything that reads the page stays refused, and the fence is still there.
-    for (const type of ["LIST_PAGES", "START_CAPTURE", "DEVTOOLS"]) expect((await command(type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
+    for (const type of ["START_CAPTURE", "DEVTOOLS"]) expect((await command(type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
     expect((await app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
       payload: { actions: [{ targetPaneId: PROTECTED, action: { type: "extract_text" } }] } })).statusCode).toBe(409);
     expect(rows.get(PROTECTED)).toEqual({ owner: "user:alice", fill: { targetId: "target-1", origin: LOGIN, document: "doc-1" } });
@@ -207,26 +208,59 @@ describe("Vault protected browser", () => {
     expect(vaultFillPageGone(fill, page({ eligible: false, reason: "PROFILE_SHARED", targetId: null, frameId: null, origin: null }))).toBe(false);
   });
 
-  it("keeps the fence while the filled tab is only out of view, lets agents close it, and lifts once it is closed", async () => {
+  it("keeps the fence while the filled tab is only out of view, reads only the other tab, lets agents close it, and lifts once it is closed", async () => {
     const live = { current: page() };
     const pages = { current: tabs("target-1") };
-    const { app, rows } = await fencedApp(null, live, pages);
+    const { app, rows, protection } = await fencedApp(null, live, pages);
     const headers = { [cliBrowserBridgeTokenHeader]: agentToken(OTHER), "content-type": "application/json" };
     const read = () => app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
       payload: { actions: [{ targetPaneId: PROTECTED, action: { type: "extract_text" } }] } });
-    // The agent opens a second tab and shows it: the filled tab is still open, so reads stay fenced.
+    const command = (type: string, extra: Record<string, unknown> = {}) => app.inject({ method: "POST", url: "/api/cli/browser/commands", headers,
+      payload: { targetPaneId: PROTECTED, command: { type, ...extra } } });
+    // The filled tab is active: no read, and tab answers name it by id only.
+    expect((await read()).statusCode).toBe(409);
+    expect((await command("PAGE_READOUT")).statusCode).toBe(409);
+    expect((await command("CREATE_PAGE", { url: "https://app.example/" })).statusCode).toBe(200);
+    // The agent shows the second tab (operator 13/12): the fence covers only the filled tab, so fixed reads of this one are open.
     live.current = page({ targetId: "target-2", origin: "https://app.example", document: "doc-9" });
     pages.current = tabs("target-2", "target-1");
-    expect((await read()).statusCode).toBe(409);
-    expect((await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: PROTECTED, command: { type: "LIST_PAGES" } } })).statusCode).toBe(409);
-    // Closing a tab stays open, and its answer carries tab ids only, never addresses or titles.
-    const closed = await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: PROTECTED, command: { type: "CLOSE_PAGE", pageId: "target-1" } } });
+    expect((await read()).statusCode).toBe(200);
+    for (const type of ["PAGE_READOUT", "PAGE_FORMS"]) expect((await command(type)).statusCode, type).toBe(200);
+    for (const type of ["record", "diagnostics"]) expect((await app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+      payload: { actions: [{ targetPaneId: PROTECTED, action: { type } }] } })).statusCode, type).toBe(409);
+    for (const type of ["DEVTOOLS", "START_CAPTURE"]) expect((await command(type)).statusCode, type).toBe(409);
+    expect((await app.inject({ url: `/api/cli/browser/cdp/status?paneId=${PROTECTED}`, headers })).statusCode).toBe(409);
+    expect(rows.has(PROTECTED)).toBe(true);
+    // Tab answers keep an unfenced tab whole and cut a fenced one to id, kind and state.
+    const listed = await command("LIST_PAGES");
+    expect(listed.json().pages).toEqual([expect.objectContaining({ pageId: "target-2", url: "https://app.example/inbox?token=synthetic" }), { pageId: "target-1", kind: "page", isActive: false }]);
+    expect(listed.body).not.toContain("login.example");
+    for (const type of ["LIST_PAGES", "ACTIVATE_PAGE"]) expect((await command(type, { pageId: "target-2" })).statusCode, type).toBe(200);
+    // A read during which the filled tab became active again is withheld.
+    let calls = 0;
+    pages.current = undefined as never;
+    Object.defineProperty(pages, "current", { configurable: true, get: () => (calls++ === 0 ? tabs("target-2", "target-1") : tabs("target-1", "target-2")) });
+    expect((await read()).json().error.code).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
+    Object.defineProperty(pages, "current", { configurable: true, writable: true, value: tabs("target-2", "target-1") });
+    // Reads and tab switches exclude each other while they run (security review 13/12: a switch to the filled tab and back mid-read).
+    const read1 = protection.tabGate(PROTECTED, "reads")!;
+    for (const type of ["ACTIVATE_PAGE", "CREATE_PAGE", "CLOSE_PAGE"]) expect((await command(type, { pageId: "target-1" })).json().error.message, type).toMatch(/tab read or tab switch is running/);
+    expect((await command("LIST_PAGES")).statusCode).toBe(200);
+    read1();
+    const switch1 = protection.tabGate(PROTECTED, "switches")!;
+    expect((await read()).json().error.message).toMatch(/tab read or tab switch is running/);
+    switch1();
+    expect((await read()).statusCode).toBe(200);
+    expect(protection.tabReadsRunning(PROTECTED)).toBe(false);
+    // Closing a tab stays open.
+    const closed = await command("CLOSE_PAGE", { pageId: "target-1" });
     expect(closed.statusCode).toBe(200);
-    expect(closed.json()).toEqual({ sessionId: "browser-session-1", activePageId: "target-2", pages: [{ pageId: "target-2", kind: "page", isActive: true }] });
-    expect(closed.body).not.toContain("app.example");
+    expect(closed.json().activePageId).toBe("target-2");
     expect(rows.has(PROTECTED)).toBe(true);
     pages.current = tabs("target-2");
     expect((await read()).statusCode).toBe(200);
+    // The next call a fence would refuse lifts it (an open tab read does not look).
+    expect((await app.inject({ url: `/api/cli/browser/cdp/status?paneId=${PROTECTED}`, headers })).statusCode).toBe(200);
     expect(rows.has(PROTECTED)).toBe(false);
     // Unfenced panes keep the full answer.
     expect((await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: PROTECTED, command: { type: "CLOSE_PAGE", pageId: "target-2" } } })).json().pages[0].url)

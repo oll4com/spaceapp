@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "../nous/pane-placement.js";
 import type { FastifyInstance } from "fastify";
 import { execFile } from "../safe-child-process.js";
 import { childProcessEnv } from "../child-process-env.js";
@@ -105,7 +106,9 @@ export function registerVideo(app: FastifyInstance, deps: VideoWiring): VideoSer
   });
   const openPane = deps.invoke && deps.inspect ? async (owner: string, roomId: string): Promise<Pane | null> => {
     try {
-      const created = await deps.invoke!(owner, "POST", `/api/rooms/${encodeURIComponent(roomId)}/panes`, { panes: [{ mode: "VIDEO" }] }) as RoomPanesResult;
+      const target = await autoPaneRoom(store, owner, roomId);
+      if (!target) return null;
+      const created = await deps.invoke!(owner, "POST", `/api/rooms/${encodeURIComponent(target)}/panes`, { panes: [{ mode: "VIDEO" }] }) as RoomPanesResult;
       const pane = created.data.find((entry) => entry.mode === "VIDEO");
       if (!pane?.terminalRuntimeId) return null;
       await deps.invoke!(owner, "POST", `/api/panes/${encodeURIComponent(pane.id)}/cli/session`, { runtimeId: pane.terminalRuntimeId, includeTranscript: false })

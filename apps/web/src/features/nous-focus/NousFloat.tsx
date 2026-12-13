@@ -5,13 +5,15 @@ import { SpaceApiError } from "../../runtime/SpaceRuntime.js";
 import { modifierMaskFromEvent } from "../browser-pane/BrowserCanvas.js";
 import { uiText } from "../ui-language/ui-language.js";
 import { ArrowLeft, ExternalLink, Globe, Lock, Monitor, RotateCw, X } from "../ui-theme/app-icons.js";
+import { getFloatingTopBoundary } from "../desktop-widgets/widget-storage.js";
 
 /**
  * Nous fullscreen never closes for a Go (operator nous_msg:8596b29a, 14/11): the pane opens in a floating window over it. A browser pane
  * (and a copilot's browser) is its live Teleport, a phone-sized page driven here; any other pane shows the card with "Open the pane",
  * whose click is the only thing that leaves fullscreen.
  */
-export interface NousFloatTarget { roomId: string; paneId: string; title: string; browser: boolean; pageId?: string }
+/** `ready`: the browser running and the tab to bring forward; the window shows before it (operator 13/12: Teleport opens faster). */
+export interface NousFloatTarget { roomId: string; paneId: string; title: string; browser: boolean; ready?: Promise<string | undefined> }
 
 type Input = BrowserRuntimeInput extends infer T ? T extends unknown ? Omit<T, "leaseId"> : never : never;
 type Frame = { src: string; width: number; height: number };
@@ -44,21 +46,24 @@ const MARGIN = 12;
 const MIN_SIZE = { width: 360, height: 320 };
 type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 const EDGES: Edge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
-const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
-/** On screen with a 12 px margin, at least 360x320 unless the screen is smaller (then the screen wins). */
-export function clampBounds(bounds: FloatBounds, view = viewport()): FloatBounds {
+/** `top`: the app's top bar bottom; the window never goes under it (operator 13/12: «η πάνω μπάρα … να είναι κλειδωμένη»). */
+type View = { width: number; height: number; top?: number };
+const viewport = (): View => ({ width: window.innerWidth, height: window.innerHeight, top: getFloatingTopBoundary() });
+/** On screen below the top bar with a 12 px margin, at least 360x320 unless the screen is smaller (then the screen wins). */
+export function clampBounds(bounds: FloatBounds, view: View = viewport()): FloatBounds {
+  const top = (view.top ?? 0) + MARGIN;
   const width = Math.round(Math.min(view.width - 2 * MARGIN, Math.max(MIN_SIZE.width, bounds.width)));
-  const height = Math.round(Math.min(view.height - 2 * MARGIN, Math.max(MIN_SIZE.height, bounds.height)));
+  const height = Math.round(Math.min(view.height - MARGIN - top, Math.max(MIN_SIZE.height, bounds.height)));
   return { width, height, x: Math.round(Math.max(MARGIN, Math.min(view.width - MARGIN - width, bounds.x))),
-    y: Math.round(Math.max(MARGIN, Math.min(view.height - MARGIN - height, bounds.y))) };
+    y: Math.round(Math.max(top, Math.min(view.height - MARGIN - height, bounds.y))) };
 }
 /** A resize from `from` by the pointer's travel: the opposite edge stays put. */
-export function resizeBounds(from: FloatBounds, edge: Edge, dx: number, dy: number, view = viewport()): FloatBounds {
+export function resizeBounds(from: FloatBounds, edge: Edge, dx: number, dy: number, view: View = viewport()): FloatBounds {
   let { x, y, width, height } = from;
   if (edge.includes("e")) width = Math.min(view.width - MARGIN - from.x, from.width + dx);
   if (edge.includes("s")) height = Math.min(view.height - MARGIN - from.y, from.height + dy);
   if (edge.includes("w")) { width = Math.min(from.x + from.width - MARGIN, Math.max(MIN_SIZE.width, from.width - dx)); x = from.x + from.width - width; }
-  if (edge.includes("n")) { height = Math.min(from.y + from.height - MARGIN, Math.max(MIN_SIZE.height, from.height - dy)); y = from.y + from.height - height; }
+  if (edge.includes("n")) { height = Math.min(from.y + from.height - (view.top ?? 0) - MARGIN, Math.max(MIN_SIZE.height, from.height - dy)); y = from.y + from.height - height; }
   return clampBounds({ x, y, width, height }, view);
 }
 const PRESETS = {
@@ -66,11 +71,11 @@ const PRESETS = {
   Large: (view: { width: number; height: number }) => ({ width: Math.max(760, view.width * 0.5), height: view.height * 0.85 }),
   Full: (view: { width: number; height: number }) => ({ width: view.width, height: view.height }),
 } as const;
-const defaultBounds = (view = viewport()): FloatBounds => {
+const defaultBounds = (view: View = viewport()): FloatBounds => {
   const size = PRESETS.Normal(view);
   return clampBounds({ ...size, x: view.width - size.width, y: view.height - size.height }, view);
 };
-export function readFloatBounds(view = viewport()): FloatBounds {
+export function readFloatBounds(view: View = viewport()): FloatBounds {
   try {
     const saved = JSON.parse(window.localStorage.getItem(FLOAT_BOUNDS_KEY) ?? "null") as Partial<FloatBounds> | null;
     if (saved && [saved.x, saved.y, saved.width, saved.height].every((value) => typeof value === "number" && Number.isFinite(value))) return clampBounds(saved as FloatBounds, view);
@@ -146,14 +151,14 @@ export function NousFloat({ target, language, onClose, onOpen, children }: {
         <button type="button" data-nous-float="close" aria-label={t("Close")} title={t("Close")} onClick={onClose}><X aria-hidden="true" /></button>
       </header>
       {children}
-      {target.browser ? <TeleportView paneId={target.paneId} pageId={target.pageId} title={target.title} language={language} /> : null}
+      {target.browser ? <TeleportView paneId={target.paneId} ready={target.ready} title={target.title} language={language} /> : null}
       {!target.browser ? <button type="button" className="nous-float-open" onClick={onOpen}>{t("Open the pane")}</button> : null}
     </section>
   );
 }
 
 /** The live page, as the Nous app's Teleport: one long poll at a time (LIVE_LANES at once), touch and keys under the operator's lease, off and released on close. */
-function TeleportView({ paneId, pageId, title, language }: { paneId: string; pageId?: string; title: string; language: UiLanguage }) {
+function TeleportView({ paneId, ready, title, language }: { paneId: string; ready?: Promise<string | undefined>; title: string; language: UiLanguage }) {
   const t = (text: string) => uiText(language, text);
   const area = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -218,6 +223,8 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     const dimensions = () => { sent.current = sizeRef.current; return sizeRef.current ?? undefined; };
     const open = () => api.teleport(paneId, { on: true, dimensions: dimensions() }).then(() => { setError(null); return 0; }, (cause: unknown) => { setError(refused(cause)); return 5_000; });
     void (async () => {
+      const pageId = await (ready ?? Promise.resolve(undefined)).catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : t("The teleport failed.")); return null; });
+      if (pageId === null || !live) return;
       // The tab the card is about comes forward once, on open.
       let wait = await api.teleport(paneId, { on: true, dimensions: dimensions(), ...(pageId ? { pageId } : {}) }).then(() => 0, (cause: unknown) => { setError(refused(cause)); return 0; });
       while (live) {
@@ -251,9 +258,10 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- opened once per pane; the tab is chosen on open.
   }, [paneId, opened]);
-  // Live mode's other polls; the first one above reopens an ended teleport.
+  // Live mode's other polls, from the first frame on (before it, they would ask a teleport not yet on, or pass the frame there is).
+  const shown = Boolean(frame);
   useEffect(() => {
-    if (!opened) return;
+    if (!opened || !shown) return;
     let live = true;
     const lane = async () => {
       while (live) {
@@ -264,7 +272,7 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     for (let index = 1; index < LIVE_LANES; index += 1) void lane();
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pollFrame reads refs.
-  }, [paneId, opened]);
+  }, [paneId, opened, shown]);
 
   const acquire = async () => {
     const result = await api.acquireBrowserControl(paneId, { holderType: "OPERATOR", holderId: "space-user", reason: "Teleport in Nous fullscreen", ttlSeconds: 60 });

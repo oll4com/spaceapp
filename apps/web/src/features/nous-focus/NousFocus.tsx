@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, NOTIFICATION_SOURCE_LABELS, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
   type NotificationAnswerInput, type Pane, type Room, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { browserPaneControlHeld, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
 import { ackNotification, goToNeedsYouPane, markNotificationRead, peekNotificationStore, refreshNotifications, subscribeNotificationStore, useNotificationStore } from "../notifications/notification-store.js";
 import { NOTIFICATION_OPEN_EVENT } from "../notifications/pane-target.js";
-import { useAgentLanguage, useUiLanguage, uiServerText, uiText } from "../ui-language/ui-language.js";
+import { agentLanguageNow, ensureUiLanguagePack, uiServerText, uiSourceLabel, uiText, useAgentLanguage, useUiLanguage } from "../ui-language/ui-language.js";
 import { ArrowLeft, Check, ChevronDown, X } from "../ui-theme/app-icons.js";
 import { dropNeedsYouPeek, pushNeedsYouPeek } from "../needs-you/needs-you-view.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
@@ -140,21 +140,22 @@ const openNeedsYou = (item: SpaceNotification) => item.status === "OPEN" && need
 
 /** The visit bar's test message (`nous-focus-preview` with no card, operator 13/12): its answers only say so, nothing is sent. */
 export const FOCUS_PREVIEW_ID = "notification:focus-preview";
-function focusPreviewSample(ownerUserId: string): SpaceNotification {
+function focusPreviewSample(ownerUserId: string, language: UiLanguage): SpaceNotification {
   const at = new Date().toISOString();
+  const s = (text: string) => uiText(language, text);
   return { id: FOCUS_PREVIEW_ID, ownerUserId, roomId: null, paneId: null, source: "SYSTEM", kind: "TEST", severity: "ATTENTION",
-    title: "Test message: approve the email campaign \"Spring offers\"", link: {}, dedupeKey: null, status: "OPEN",
-    body: "Spring offers: 66 recipients, nothing sent yet.\n1. Open Mail Copilot → Campaigns.\n2. Read the mail and its recipients.\n3. Check the deliverability line.\n4. Approve or decline.",
-    payload: { ask: { question: "Read and approve the email campaign \"Spring offers\" in Mail Copilot → Campaigns?", about: "Spring offers: 66 recipients",
+    title: s("Test message: approve the email campaign \"Spring offers\""), link: {}, dedupeKey: null, status: "OPEN",
+    body: ["Spring offers: 66 recipients, nothing sent yet.", "1. Open Mail Copilot → Campaigns.", "2. Read the mail and its recipients.", "3. Check the deliverability line.", "4. Approve or decline."].map(s).join("\n"),
+    payload: { ask: { question: s("Read and approve the email campaign \"Spring offers\" in Mail Copilot → Campaigns?"), about: s("Spring offers: 66 recipients"),
       options: [NEEDS_YOU_GO_NOW, "Approve", "Decline"], recommended: "Approve", answer: { kind: "NOUS" } } },
     createdAt: at, updatedAt: at, readAt: null, ackedAt: null, resolvedAt: null };
 }
 
 export function useNousFocus(shell: NousFocusShell): ReactNode {
   const language = useUiLanguage(shell.signedIn ?? true);
-  // The banner's labels are the interface language; the card's own words the agents' (operator 2/11 09:51 BKK).
+  // Operator 13/12: the bar speaks one language, the agents' (Settings), labels and card alike; the float keeps the interface language.
   const agents = useAgentLanguage(shell.signedIn ?? true);
-  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const t = (text: string, vars?: Record<string, string | number>) => uiText(agents, text, vars);
   const stored = useNotificationStore().items;
   const latest = useRef(shell);
   latest.current = shell;
@@ -181,7 +182,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       const me = peekNotificationStore().userId;
       // The stream is shared: another user's preview is not this tab's.
       if (!me || ownerUserId !== me) return;
-      if (typeof notificationId !== "string") { setPreview(focusPreviewSample(me)); return; }
+      if (typeof notificationId !== "string") { void ensureUiLanguagePack(agentLanguageNow()).then(() => setPreview(focusPreviewSample(me, agentLanguageNow()))); return; }
       void api.notification(notificationId).then(({ notification }) => setPreview(notification), () => undefined);
     };
     window.addEventListener(NOUS_FOCUS_PREVIEW_EVENT, onPreview);
@@ -222,10 +223,14 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         markWent(record, gone);
         const page = record && !gone ? needsYouBrowserPage(record) : null;
         const at = asked.url ? `url:${asked.url}` : page?.paneId === detail.paneId ? page.target : undefined;
-        if (HANDOFF_MODES.has(pane.mode)) await floatBrowser(detail.paneId, at ?? record?.link.target);
-        const tab = at ? await floatTab(detail.paneId, at) : undefined;
-        setFloat({ detail, record: record ?? null, target: { roomId: detail.roomId, paneId: detail.paneId, title: pane.title, browser: HANDOFF_MODES.has(pane.mode), ...(tab ? { pageId: tab } : {}) } });
-        logBar("GO", record?.id ?? null, { ok: true, mode: "float", roomId: detail.roomId, paneId: detail.paneId, pageGone: gone, tab: tab ?? null });
+        const browser = HANDOFF_MODES.has(pane.mode);
+        // The window shows at once; the browser starts and the tab is found meanwhile (operator 13/12: Teleport opens faster).
+        const ready = browser ? floatBrowser(detail.paneId, at ?? record?.link.target).then(() => at ? floatTab(detail.paneId, at) : undefined) : undefined;
+        const logGo = (tab: string | null) => logBar("GO", record?.id ?? null, { ok: true, mode: "float", roomId: detail.roomId, paneId: detail.paneId, pageGone: gone, tab });
+        if (ready) ready.then((tab) => logGo(tab ?? null), (failure: unknown) => logBar("GO", record?.id ?? null,
+          { ok: false, mode: "float", roomId: detail.roomId, paneId: detail.paneId, error: failure instanceof Error ? failure.message : String(failure) }));
+        else logGo(null);
+        setFloat({ detail, record: record ?? null, target: { roomId: detail.roomId, paneId: detail.paneId, title: pane.title, browser, ...(ready ? { ready } : {}) } });
       } catch (failure) {
         logBar("GO", record?.id ?? null, { ok: false, mode: "float", roomId: detail.roomId, paneId: detail.paneId, error: failure instanceof Error ? failure.message : String(failure) });
         setError(failure instanceof Error ? failure.message : "The pane could not be opened. Please try again.");
@@ -457,12 +462,12 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
     <>
       {error ? <div className="nous-focus-banner" role="alert"><span className="nous-focus-text">{t(error)}</span><button type="button" onClick={() => { setError(null); setRetry(null); }}>{t("Dismiss")}</button></div> : null}
       {visit ? (
-        <FocusBar key={visit.notificationId ?? "here"} language={language} agents={agents} closed={paneClosed}
+        <FocusBar key={visit.notificationId ?? "here"} language={agents} agents={agents} closed={paneClosed}
           record={visit.notificationId ? stored.find((item) => item.id === visit.notificationId) ?? visit.record : null}
           backLabel={t("Back to {where}", { where: visit.origin.surfaceOpen && visit.origin.surface === "nous" ? "Nous" : room(visit.origin.roomId) })}
           where={{ mode: "visit", roomId: visit.roomId, paneId: visit.paneId }} onBack={() => void back()} onStay={() => { ++focusRun.current; setVisit(null); announceNousFocusPhase("stay"); }} />
       ) : preview ? (
-        <FocusBar key={preview.id} language={language} agents={agents} closed={false} record={stored.find((item) => item.id === preview.id) ?? preview}
+        <FocusBar key={preview.id} language={agents} agents={agents} closed={false} record={stored.find((item) => item.id === preview.id) ?? preview}
           backLabel={t("Back to {where}", { where: "Nous" })} where={{ mode: "preview", roomId: shell.selectedRoomId, paneId: shell.selectedPaneId }} onBack={() => setPreview(null)} onStay={() => setPreview(null)} />
       ) : null}
       {float ? (
@@ -587,7 +592,7 @@ function CardAsk({ record, language, agents, onLog }: { record: SpaceNotificatio
   const click = (target: string, apply: () => void) => () => { onLog?.("CLICK", { target }); apply(); };
   return (
     <div className="nous-focus-card">
-      {subject ? <p className="nous-focus-subject"><span className="nous-focus-source">{NOTIFICATION_SOURCE_LABELS[record.source] ?? record.source}</span>{subject}</p> : null}
+      {subject ? <p className="nous-focus-subject"><span className="nous-focus-source">{uiSourceLabel(language, record.source)}</span>{subject}</p> : null}
       {question ? <p className="nous-focus-question">{question}</p> : null}
       <NeedsYouFiles item={record} />
       {sent ? <p className="nous-focus-sent" role="status"><Check aria-hidden="true" />{sent}</p> : (

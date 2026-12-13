@@ -42,11 +42,15 @@ export function createNeedsYouPageWatch(deps: {
   /** One read of the browser; true once the watch is over. */
   async function read(paneId: string, watch: { input: number; before?: Page; told?: Set<string> }): Promise<boolean> {
     if (now() - watch.input > BROWSER_CONTROL_IDLE_RELEASE_MS) return true;
-    // A deleted pane ends the watch like a closed one (dev 10/12 23:47Z: pane:CbloP1oTSn-N warned every 3 s for 60 s).
+    // A deleted pane or a browser session gone (reaper) ends the watch like a closed pane (dev 10/12 23:47Z and 13/12 05:14Z: warned every 3 s for 60 s).
     let pane: Pane;
-    try { pane = await deps.store.getPane(paneId); } catch (error) { if (error instanceof SpaceNotFoundError) return true; throw error; }
-    if (pane.isClosed) return true;
-    const active = (await deps.pages(pane)).pages.find((page) => page.isActive);
+    let pages: BrowserPageSummary[];
+    try {
+      pane = await deps.store.getPane(paneId);
+      if (pane.isClosed) return true;
+      pages = (await deps.pages(pane)).pages;
+    } catch (error) { if (error instanceof SpaceNotFoundError) return true; throw error; }
+    const active = pages.find((page) => page.isActive);
     const page = { url: active?.url ?? null, title: active?.title ?? null };
     if (!watch.before) { watch.before = page; return false; }
     if (page.url === watch.before.url && page.title === watch.before.title) return false;

@@ -4,7 +4,7 @@ import type { FastifyInstance, RouteShorthandOptions } from "fastify";
 import { z } from "zod";
 import {
   acquireAppDiagnosticsVideoLeaseInputSchema, appDiagnosticsEventBatchMaxBytes, appDiagnosticsEventBatchSchema,
-  appDiagnosticsVideoSegmentMaxBytes, appDiagnosticsVideoSegmentQuerySchema, updateAppDiagnosticsInputSchema
+  appDiagnosticsSupportReportInputSchema, appDiagnosticsSupportReportLogMaxBytes, appDiagnosticsVideoSegmentMaxBytes, appDiagnosticsVideoSegmentQuerySchema, updateAppDiagnosticsInputSchema
 } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { type AppDiagnosticsService, AppDiagnosticsServiceError } from "./app-diagnostics.js";
@@ -24,6 +24,10 @@ const appDiagnosticsSegmentParamsSchema = z.object({
 const appDiagnosticsVideoSegmentParamsSchema = z.object({
   leaseId: z.string().min(6).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9:_-]*$/),
   sequence: z.coerce.number().int().min(0).max(1_000_000)
+}).strict();
+
+const appDiagnosticsSupportReportParamsSchema = z.object({
+  reportId: z.string().regex(/^support_report:[0-9a-f]{32}$/)
 }).strict();
 
 const appDiagnosticsHeartbeatInputSchema = z.object({
@@ -70,8 +74,35 @@ export function registerAppDiagnosticsSettingsRoutes(app: FastifyInstance, optio
 export function registerAppDiagnosticsCaptureRoutes(app: FastifyInstance, options: {
   appDiagnosticsService: AppDiagnosticsService;
   routeOptions: Pick<RouteShorthandOptions, "config">;
+  notice?: (owner: string, key: string, line: string) => Promise<unknown>;
 }) {
   const { appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions } = options;
+  app.post(
+    "/api/app-diagnostics/support-reports",
+    {
+      // JSON escaping can double the 2 MiB log (newlines, quotes); the service checks the log's own UTF-8 size.
+      bodyLimit: 2 * appDiagnosticsSupportReportLogMaxBytes + 64 * 1024,
+      config: { rateLimit: { max: 60, timeWindow: "1 minute", keyGenerator: (request) => request.user?.id ?? requestIpForLog(request) ?? "unknown" } }
+    },
+    async (request, reply) => {
+      if (!request.user) return sendApiError(reply, 401, "UNAUTHORIZED", "Authentication required.");
+      const input = parseBody(appDiagnosticsSupportReportInputSchema, request.body);
+      const { report, created, notice } = await appDiagnosticsService.createSupportReport(request.user.id, input);
+      if (created) {
+        await options.notice?.(request.user.id, `support-report:${report.reportId}`, notice)
+          ?.catch((error: unknown) => request.log.warn({ err: error, reportId: report.reportId }, "support report notice failed"));
+      }
+      return reply.code(created ? 201 : 200).send({ reportId: report.reportId });
+    }
+  );
+  app.get("/api/admin/app-diagnostics/support-reports/:reportId", defaultRouteRateLimitOptions, async (request, reply) => {
+    if (request.user?.role !== "ADMIN") {
+      return sendApiError(reply, 403, "ADMIN_REQUIRED", "Support reports require the ADMIN role.");
+    }
+    const params = parseQuery(appDiagnosticsSupportReportParamsSchema, request.params);
+    reply.header("Cache-Control", "private, no-store");
+    return appDiagnosticsService.getSupportReport(params.reportId);
+  });
   app.post(
     "/api/app-diagnostics/event-batches",
     {

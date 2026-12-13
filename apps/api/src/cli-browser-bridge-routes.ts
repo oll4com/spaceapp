@@ -91,7 +91,7 @@ import type { JobApplyService } from "./job-apply/service.js";
 import { isT3AgentSessionId, t3AgentPrincipal, T3_AGENT_RUNTIME_ID } from "./t3code/agent-tokens.js";
 import { harnessAgentPrincipal, HARNESS_AGENT_RUNTIME_ID, isHarnessAgentSessionId } from "./harness-agent-tokens.js";
 import { refusalOf } from "./browser-reaper.js";
-import { assertBrowserTabRoom } from "./browser-tab-limit.js";
+import { assertBrowserTabRoom, browserLimitsLine } from "./browser-tab-limit.js";
 
 /**
  * Browser status and the CLI bridge routes (Agent Files publishing, browser context, session, actions and commands
@@ -551,10 +551,14 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         browserSessionCount: browserSessions.length
       }
     });
+    const owner = (await store.getRoom(bridge.claims.roomId)).ownerUserId;
+    const settings = owner ? await store.getUserSettings(owner) : null;
     return spaceCliBrowserContextResponseSchema.parse({
       roomId: bridge.claims.roomId,
       cliPaneId: bridge.claims.paneId,
       cliSessionId: bridge.claims.cliSessionId,
+      ...(settings ? { limits: { browserPanesPerRoom: settings.browserPanesPerRoom, tabsPerBrowser: settings.tabsPerBrowser, note: browserLimitsLine(settings),
+        openBrowserPanes: panes.filter((pane) => pane.mode === "BROWSER").length } } : {}),
       browserSessions: await Promise.all(browserSessions.map(async (session) => {
         const target = signinTarget(session.currentUrl);
         const pane = await getPaneById(store, session.paneId).catch(() => null);

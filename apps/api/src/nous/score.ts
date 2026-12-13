@@ -40,7 +40,7 @@ export const NOUS_SCORE_WEIGHTS = {
   openPane: -1, paneDay: -0.2, idlePanePerHour: -2,
   /**
    * Idle open browsers (operator 5/11 14:47 BKK «αρνητική βαθμολογία … για όσους browser κρατάς ανοιχτούς χωρίς να χρειάζονται»): a live pane
-   * browser with no use for over BROWSER_IDLE_MS (30 min), per started hour past it; and each one Space's browser reaper had to close in the window.
+   * browser with no use for over BROWSER_IDLE_MS (15 min unless the owner sets browserIdle), per started hour past it; and each one Space's browser reaper had to close in the window.
    */
   idleBrowserPerHour: -2, browserReaped: -2,
   /**
@@ -357,7 +357,7 @@ export interface NousScoreInput {
   utilization: { value: number; target: number; what: string } | null;
   /** `idleSince`: when it stopped working (no turn, no browser in use), null while it works; `mode` names the Mail Copilot, never charged idle. */
   panes: Array<{ id: string; title: string; idleSince: string | null; mode?: string }>;
-  /** The live pane browsers unused past 30 minutes that nothing keeps (browser-reaper.ts), and those the reaper closed in the window. */
+  /** The live pane browsers unused past the owner's browser idle time that nothing keeps (browser-reaper.ts), and those the reaper closed in the window. */
   browsers?: { idle: Array<{ id: string; title: string; idleSince: string }>; reaped: Array<{ id: string | null; title: string; at: string }> };
   /** The decisions; `sent` is a mail thread's SENT check (mailThreadSent) by decision id, absent where it has no thread or it was not read. */
   approvals?: { decisions: Array<Pick<NousDecision, "id" | "title" | "category" | "status" | "outcome" | "createdAt" | "answeredAt" | "refs">>;
@@ -484,10 +484,10 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     return idle > HOUR_MS ? [{ id: pane.id, label: pane.title, points: Math.ceil((idle - HOUR_MS) / HOUR_MS) * w.idlePanePerHour,
       detail: `idle or finished ${ageText(idle)} · ${w.idlePanePerHour} an hour past 60 min` }] : [];
   });
-  // Each live idle browser: once past 30 min unused, every started hour costs (the first at once).
+  // Each live idle browser: once past the idle time unused, every started hour costs (the first at once).
   const browserHours = (idleSince: string) => Math.max(1, Math.ceil((input.now - from(idleSince) - BROWSER_IDLE_MS) / HOUR_MS));
   const idleBrowsers = (input.browsers?.idle ?? []).map((browser): NousScoreItem => ({ id: browser.id, label: browser.title,
-    points: browserHours(browser.idleSince) * w.idleBrowserPerHour, detail: `open, unused ${ageText(Math.max(0, input.now - from(browser.idleSince)))} · ${w.idleBrowserPerHour} an hour past 30 min` }));
+    points: browserHours(browser.idleSince) * w.idleBrowserPerHour, detail: `open, unused ${ageText(Math.max(0, input.now - from(browser.idleSince)))} · ${w.idleBrowserPerHour} an hour past ${BROWSER_IDLE_MS / 60_000} min` }));
   const reapedBrowsers = (input.browsers?.reaped ?? []).filter((browser) => inWindow(browser.at)).map((browser): NousScoreItem => ({ id: browser.id, label: browser.title,
     points: w.browserReaped, detail: `left open unused; Space closed it ${browser.at.slice(0, 16).replace("T", " ")} UTC` }));
   // Approved EXTERNAL decisions not confirmed done (goal 84ba917a): Nous marked it done or void (space_settle_decision), its copilot item ended
@@ -663,7 +663,7 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
     tile("panes", "Open panes", [...panes, ...paneDays], `${panes.length} open`
       + (paneDays.length ? ` · ${round(input.paneDays.reduce((sum, day) => sum + day.average, 0) / input.paneDays.length)} open a day on average` : "")),
     tile("idlePanes", "Idle open panes", idlePanes, `${idlePanes.length} pane${idlePanes.length === 1 ? "" : "s"} idle past 60 min`),
-    tile("browsers", "Idle open browsers", [...idleBrowsers, ...reapedBrowsers], `${idleBrowsers.length} open unused past 30 min · ${reapedBrowsers.length} closed by Space in ${period}`),
+    tile("browsers", "Idle open browsers", [...idleBrowsers, ...reapedBrowsers], `${idleBrowsers.length} open unused past ${BROWSER_IDLE_MS / 60_000} min · ${reapedBrowsers.length} closed by Space in ${period}`),
     tile("goals", "Goals", goals, `${goals.length} active · unmet days, no progress and overdue`),
     tile("projects", "Big projects", projects, `${projectRows.length} projects · lower success and more days cost more`),
     tile("dailyTasks", "Daily tasks", dailyTasks, `${dailyTasks.length} daily · ${missedDays} missed days in ${period}`),
@@ -849,7 +849,7 @@ export function nousScoreLine(score: NousScore): string {
     + score.tiles.filter((tile) => ["panes", "idlePanes", "browsers", "goals", "dailyErrors", "dailyTasks", "response", "projects", "marketing", "lostTokens", "approvedNotDone", "parked"].includes(tile.key))
       .map((tile) => `, ${tile.label}: ${tile.detail} (${signed(tile.points)})`).join("")
     + (score.breakdown.length ? `. Negative by variable: ${score.breakdown.map((entry) => `${entry.label} ${signed(entry.points)} (${entry.share} %)`).join(", ")}` : "")
-    + ". Open panes (now and each past day's average), each started hour a pane sits idle past 60 min, browsers kept open unused past 30 min (per hour, and each Space had to close) and requests cost points (more each full day one stays stuck past 24 h); plan age grows quadratically. Unmet goals cost per day, more without progress or past deadline. Daily errors count failed tools, failed or timed-out turns and declined, mispredicted or failed decisions."
+    + `. Open panes (now and each past day's average), each started hour a pane sits idle past 60 min, browsers kept open unused past ${BROWSER_IDLE_MS / 60_000} min (per hour, and each Space had to close) and requests cost points (more each full day one stays stuck past 24 h); plan age grows quadratically. Unmet goals cost per day, more without progress or past deadline. Daily errors count failed tools, failed or timed-out turns and declined, mispredicted or failed decisions.`
     + " Each missed day of a daily task costs points, so does a first answer slower than 2 min or a Done slower than 6 h, and the big projects' (funding, jobs, crypto, freelance) low success, more each day without it, and marketing below its target (failed and no-reach posts, days without a result)."
     + ` Lost tokens (a subscription week left unused at its reset) cost ${-NOUS_SCORE_WEIGHTS.lostAtResetPerPoint} a point.`
     + ` EXTERNAL decisions approved and not confirmed done (their copilot item's final state or its replacement post's, not before an approved post's scheduled date, one done settles its duplicates, a send of ours to their recipients or in any thread of any account with no bounce for them after it, else an outcome that ran; space_settle_decision marks one done with proof or void) cost points past a ${NOUS_SCORE_WEIGHTS.approvedNotDoneGraceHours} h grace, more each hour.`;

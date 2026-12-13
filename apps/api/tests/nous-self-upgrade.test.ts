@@ -698,6 +698,16 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(f.roomTool.mock.calls[0]).toEqual(["open_panes", expect.objectContaining({ panes: [{ type: "gemini", count: 1 }] }), expect.anything()]);
   });
 
+  it("30/11-13/12 (7 space_open_panes refused 'panes.0.type'): the runtime id cli:claude, or cli/no type with a claude-* model, opens that type", async () => {
+    const f = tools({ rooms: async () => [room("room:main0001", "Main")] });
+    for (const pane of [{ type: "cli:codex" }, { type: "cli", model: "claude-sonnet-5-5" }, { model: "claude-opus-5-5" }]) {
+      f.roomTool.mockResolvedValueOnce({ ok: true, display: "Opened panes", result: "Opened 1 pane." });
+      expect((await f.tools.execute("space_open_panes", { room: "Main", panes: [pane] }, ctx)).ok).toBe(true);
+    }
+    expect(f.roomTool.mock.calls.map((call) => call[1].panes[0].type)).toEqual(["codex", "claude", "claude"]);
+    expect((await f.tools.execute("space_open_panes", { room: "Main", panes: [{ type: "cli" }] }, ctx)).ok).toBe(false);
+  });
+
   it("R43-1: a room at its cap closes finished panes with a verified save, oldest first, only as many as needed, then opens; else names them", async () => {
     // R42-4 (2/11: 12 space_open_panes refused "capped at 16", Alex and Bruno full of finished idle panes, the same open repeated a minute later).
     const entry = (id: string, name: string, minutes: number, closable: boolean, save: string, state = "idle", skip: string | null = null) =>

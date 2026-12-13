@@ -858,6 +858,7 @@ type RoomRow = {
   updatedAt: Date | string;
   ownerUserId?: string | null;
   nousExcluded?: boolean;
+  copilotsOnly?: boolean;
 };
 
 type ClipboardItemRow = {
@@ -1817,6 +1818,7 @@ const roomSelect = `
     pane_layout_columns AS "paneLayoutColumns",
     COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
     nous_excluded AS "nousExcluded",
+    copilots_only AS "copilotsOnly",
     -- The owner's Settings → Workspace → Rooms → Panes per room lowers the cap every pane check and view reads.
     LEAST(pane_cap, COALESCE((SELECT CASE WHEN jsonb_typeof(us.settings->'panesPerRoom') = 'number'
       THEN GREATEST(1, (us.settings->>'panesPerRoom')::numeric::int) END FROM user_settings us WHERE us.user_id = rooms.owner_user_id), pane_cap)) AS "paneCap",
@@ -3041,7 +3043,8 @@ function mapRoom(row: RoomRow): Room {
     createdAt: toIso(row.createdAt),
     updatedAt: toIso(row.updatedAt),
     ownerUserId: row.ownerUserId ?? null,
-    nousExcluded: row.nousExcluded ?? false
+    nousExcluded: row.nousExcluded ?? false,
+    copilotsOnly: row.copilotsOnly ?? false
   });
 }
 
@@ -7219,6 +7222,7 @@ export class PostgresSpaceStore implements SpaceStore {
             pane_layout_columns AS "paneLayoutColumns",
             COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
             nous_excluded AS "nousExcluded",
+            copilots_only AS "copilotsOnly",
             pane_cap AS "paneCap",
             trace_id AS "traceId",
             archived_at AS "archivedAt",
@@ -7269,6 +7273,7 @@ export class PostgresSpaceStore implements SpaceStore {
             description = COALESCE($3, description),
             project_path = CASE WHEN $6::boolean THEN $4 ELSE project_path END,
             nous_excluded = COALESCE($8, nous_excluded),
+            copilots_only = COALESCE($9, copilots_only),
             trace_id = $5,
             updated_at = $7
           WHERE id = $1
@@ -7282,6 +7287,7 @@ export class PostgresSpaceStore implements SpaceStore {
             pane_layout_columns AS "paneLayoutColumns",
             COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
             nous_excluded AS "nousExcluded",
+            copilots_only AS "copilotsOnly",
             pane_cap AS "paneCap",
             trace_id AS "traceId",
             archived_at AS "archivedAt",
@@ -7289,7 +7295,7 @@ export class PostgresSpaceStore implements SpaceStore {
             updated_at AS "updatedAt",
             owner_user_id AS "ownerUserId"
         `,
-        [roomId, input.name, input.description ?? null, input.projectPath ?? null, traceId, input.projectPath !== undefined, nowIso(), input.nousExcluded ?? null]
+        [roomId, input.name, input.description ?? null, input.projectPath ?? null, traceId, input.projectPath !== undefined, nowIso(), input.nousExcluded ?? null, input.copilotsOnly ?? null]
       );
       return mapRoom(firstOrNotFound(result.rows, `Room ${roomId} was not updated.`));
     });
@@ -7324,6 +7330,7 @@ export class PostgresSpaceStore implements SpaceStore {
             pane_layout_columns AS "paneLayoutColumns",
             COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
             nous_excluded AS "nousExcluded",
+            copilots_only AS "copilotsOnly",
             pane_cap AS "paneCap",
             trace_id AS "traceId",
             archived_at AS "archivedAt",
@@ -16872,6 +16879,7 @@ export class PostgresSpaceStore implements SpaceStore {
           pane_layout_columns AS "paneLayoutColumns",
           COALESCE(pane_layout_height, 1) AS "paneLayoutHeight",
           nous_excluded AS "nousExcluded",
+          copilots_only AS "copilotsOnly",
           pane_cap AS "paneCap",
           trace_id AS "traceId",
           archived_at AS "archivedAt",

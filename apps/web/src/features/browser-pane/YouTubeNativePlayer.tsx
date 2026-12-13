@@ -197,6 +197,9 @@ export function YouTubeNativePlayer({
         if (previousInitial.current === restore) {
           resumeRef.current = value;
         }
+        // Operator 13/12: a pane only shown, still at its restored spot, is no use; a fresh updatedAt here kept it open as if watched.
+        if (!lastProgress && value.videoId === restore.videoId && value.playlistId === restore.playlistId && value.index === restore.index
+          && value.seconds === restore.seconds && value.title === (restore.title ?? '')) return;
         if (lastProgress && lastProgress.videoId === value.videoId &&
             lastProgress.playlistId === value.playlistId && lastProgress.index === value.index &&
             lastProgress.seconds === value.seconds && lastProgress.title === value.title) return;
