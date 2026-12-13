@@ -35,3 +35,14 @@ test('macOS reports a rejected native Docker launch before waiting for its engin
   assert.deepEqual((await readFile(argsFile,'utf8')).trim().split('\n'),['-a','/Applications/Docker.app']);
  }finally{process.env.PATH=previous;await rm(root,{recursive:true,force:true});}
 });
+test('as root a sudo step runs its command without sudo through the trusted executor (root without sudo, lab 13/12)',posixFixture,async()=>{
+ const root=await mkdtemp(join(tmpdir(),'spaceapp-root-step-')),previous=process.env.PATH,getuid=process.getuid;
+ try{
+  await writeFile(join(root,'apt-get'),'#!/bin/sh\nexit 5\n',{mode:0o700});
+  process.env.PATH=root;
+  process.getuid=()=>0;
+  assert.equal(await executeCommand({command:'sudo',args:['apt-get','update']}),5);
+  process.getuid=()=>1000;
+  assert.equal(await executeCommand({command:'sudo',args:['apt-get','update']}),127);
+ }finally{process.env.PATH=previous;process.getuid=getuid;await rm(root,{recursive:true,force:true});}
+});

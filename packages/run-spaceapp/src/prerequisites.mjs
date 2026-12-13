@@ -193,12 +193,13 @@ export async function ensureDockerAvailable({
  */
 export function linuxPrivilegedExecute(execute, isRoot) {
   return async (spec, io) => {
-    const run = isRoot && spec.command === "sudo" ? { ...spec, command: spec.args[0], args: spec.args.slice(1) } : spec;
-    const code = await execute(run, io);
+    // The spec stays "sudo" (executeCommand's allow-list); as root, executeCommand runs its argument without sudo.
+    const step = isRoot && spec.command === "sudo" ? spec.args : [spec.command, ...(spec.args ?? [])];
+    const code = await execute(spec, io);
     if (code !== 0) {
-      io?.stderr?.write(`SpaceApp setup step failed (exit ${code}): ${[run.command, ...run.args].join(" ")}\n`);
+      io?.stderr?.write(`SpaceApp setup step failed (exit ${code}): ${step.join(" ")}\n`);
       if (code === 127) {
-        io?.stderr?.write(run.command === "sudo" ? "sudo not found: run as root or install sudo, then rerun the same command.\n" : `${run.command} not found on this system.\n`);
+        io?.stderr?.write(step[0] === "sudo" ? "sudo not found: run as root or install sudo, then rerun the same command.\n" : `${step[0]} not found on this system.\n`);
       }
     }
     return code;

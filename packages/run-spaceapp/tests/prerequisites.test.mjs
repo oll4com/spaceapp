@@ -1074,11 +1074,12 @@ test("Linux as root installs Docker without sudo; a failed step names its comman
     stdout: capture().stream,
     stderr: stderr.stream,
     isRoot: true,
+    // As root executeCommand runs a sudo step's command itself, so the mock does the same.
     execute: async (spec) => {
       calls.push(spec);
-      if (spec.command === "sudo") return 127;
-      if (spec.command === "docker") return serviceStarted ? 0 : 127;
-      if (spec.command === "systemctl") {
+      const [command] = spec.command === "sudo" ? spec.args : [spec.command];
+      if (command === "docker") return serviceStarted ? 0 : 127;
+      if (command === "systemctl") {
         serviceStarted = systemctlCode === 0;
         return systemctlCode;
       }
@@ -1091,8 +1092,7 @@ test("Linux as root installs Docker without sudo; a failed step names its comman
   });
 
   assert.deepEqual(await run(0), { code: 0, reexecuted: false });
-  assert.ok(!calls.some((spec) => spec.command === "sudo"));
-  assert.ok(calls.some((spec) => spec.command === "apt-get" && spec.args[0] === "install"));
+  assert.ok(calls.some((spec) => spec.command === "sudo" && spec.args[0] === "apt-get" && spec.args[1] === "install"));
 
   serviceStarted = false;
   assert.equal((await run(127)).code, 127);

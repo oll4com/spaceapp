@@ -2790,7 +2790,8 @@ function spawnTrustedCommand(spec, options) {
     case "sg": return spawn("sg", args, options);
     case "shutdown.exe": return spawn("shutdown.exe", args, options);
     case "spctl": return spawn("spctl", args, options);
-    case "sudo": return spawn("sudo", args, options);
+    // Root runs the step itself: a root shell often has no sudo, and sudo would run the same command as root (lab 13/12).
+    case "sudo": return process.getuid?.() === 0 ? spawn(args[0], args.slice(1), options) : spawn("sudo", args, options);
     case "winget.exe": return spawn("winget.exe", args, options);
     case "wsl.exe": return spawn("wsl.exe", args, options);
     case "xdg-open": return spawn("xdg-open", args, options);
