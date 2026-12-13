@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "97a72bdbc9b67f5e53125d4f676672830754c684",
   "fileCount": 6895,
-  "transformations": 654,
+  "transformations": 655,
   "files": [
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -32444,7 +32444,7 @@
     {
       "path": "packages/contracts/src/nous-shared-memory-seed.json",
       "sourceObjectId": "1dde46d34b0a01bbf3cc267c92002c7b8a312d51",
-      "sha256": "f980d118e7bb4ac771acca99194eeca11c4a5d4da4aac64873a25b2097992f9e",
+      "sha256": "0dee17d402d13fc165b226a07c64eb7121c01f1312c7c86683ddc4ce0fd14fe9",
       "size": 29840
     },
     {
