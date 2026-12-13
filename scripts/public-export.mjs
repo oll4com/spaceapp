@@ -460,6 +460,15 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
     // 1.2.0 c4 public suite: run-spaceapp is the launcher on the user's own computer, before any Space credential exists, like apps/desktop.
     return text.replace('.concat(readdirSync(resolve(root, "packages")).map(', '.concat(readdirSync(resolve(root, "packages")).filter((pkg) => pkg !== "run-spaceapp").map(');
   }
+  if (path === "apps/api/tests/app-diagnostics-service.test.ts") {
+    // 1.2.7 (stable 96f5fb97ec): the redaction test's fake key header would trip the export's own private-key audit; same string at runtime.
+    // Its WireGuard keys are base64 of "secret-key-not-real" / "psk-not-real": marked for the export's leak scan.
+    return text.replace(/"-----BEGIN (OPENSSH PRIVATE) (KEY-----)",/, '"-----BEGIN " + "$1 $2",')
+      .replace(/^( *"(?:PrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==|PresharedKey=cHNrLW5vdC1yZWFs)",)$/gm, "$1 // gitleaks:allow synthetic fixture");
+  }
+  if (path === "apps/api/tests/app-diagnostics-api.test.ts") {
+    return text.replace(/^( *logText: ".*PrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==.*",?)$/m, "$1 // gitleaks:allow synthetic fixture");
+  }
   if (path === "apps/api/tests/setup.test.ts") {
     return text.replace('expect(login.cookies[0]?.name).toBe("space_session")', 'expect(login.cookies.find(cookie => cookie.name === "space_session")?.value).toBeTruthy()');
   }
@@ -847,13 +856,15 @@ export async function createPublicExport({
         }
       }
 
-      const targetPath = join(staging, ...normalized.split("/"));
+      // Code imports are sanitized (a host-named import follows the host rule), so a code file's path follows the same rules.
+      const publicPath = /^(?:apps|packages)\//.test(normalized) ? sanitizePublicText(normalized) : normalized;
+      const targetPath = join(staging, ...publicPath.split("/"));
       await mkdir(dirname(targetPath), { recursive: true });
       await writeFile(targetPath, exported);
       const mode = metadata?.mode === "100755" ? 0o755 : sourceStat.mode & 0o111 ? 0o755 : 0o644;
       await chmod(targetPath, mode);
       files.push({
-        path: normalized,
+        path: publicPath,
         sourceObjectId: metadata?.objectId ?? null,
         sha256: hashBuffer(exported),
         size: exported.length
