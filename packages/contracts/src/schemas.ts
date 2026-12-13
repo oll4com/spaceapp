@@ -216,6 +216,8 @@ export const eventTypeSchema = z.enum([
   "NOTIFICATION_CREATED",
   "NOTIFICATION_UPDATED",
   "NOUS_PANE_BOARD_UPDATED",
+  // The visit bar's test message (operator 13/12): `{ownerUserId, notificationId}` only, never stored or replayed.
+  "NOUS_FOCUS_PREVIEW",
   // «Εισερχόμενα» v2: ids only ({threadId, ownerUserId}); the stream is shared, so clients read the Thread and the badge from /api/inbox.
   "INBOX_UPDATED"
 ]);

@@ -302,9 +302,9 @@ export function AgentSettingsDock({
           </RecoverableSurface>
         </SettingsSearchable>
 
-        <SettingsDisclosure sectionKey="rooms" title="Rooms" description="How many rooms you can open." scope="Your account" icon={PanelLeft}
-          help="Choose how many rooms you can open (6 unless you change it). Test rooms that agents open for their checks never count, and agents must delete them when their task ends."
-          keywords="rooms room limit maximum how many test rooms agent proof">
+        <SettingsDisclosure sectionKey="rooms" title="Rooms, panes and browsers" description="How many rooms, panes and Browser panes you can open." scope="Your account" icon={PanelLeft}
+          help="Choose how many rooms you can open (6 unless you change it), how many panes each room holds (16) and how many of them can be Browser panes (2). Test rooms that agents open for their checks never count against the room limit, and agents must delete them when their task ends."
+          keywords="rooms room limit maximum how many test rooms agent proof panes per room browser browsers browser panes per room second browser">
           <RoomLimitSettingsCard />
         </SettingsDisclosure>
 

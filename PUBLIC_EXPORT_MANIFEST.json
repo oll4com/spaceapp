@@ -1,9 +1,9 @@
 {
   "format": "spaceapp-public-export",
   "schemaVersion": 2,
-  "sourceCommit": "0c1f9e358b1613e1bc38637f854e92407dbc7d7f",
-  "fileCount": 6880,
-  "transformations": 649,
+  "sourceCommit": "26a3dfdb4f683e80a331e4e3e629a78bdf88ad95",
+  "fileCount": 6883,
+  "transformations": 650,
   "files": [
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -12085,15 +12085,15 @@
     },
     {
       "path": "apps/api/src/notifications/routes.ts",
-      "sourceObjectId": "0b98e43081eda222baa8e572469071da3e0452c2",
-      "sha256": "7bfb06766789db71b231184f72c4da1d750353453e16662b33d42354e90d7c79",
-      "size": 5996
+      "sourceObjectId": "58437d4864b8a7d1fc766e7a8fa536817ee6b064",
+      "sha256": "cac1741d10550b3bfd8b1d39b50c66a59e1ac9ecaa8ce94d62b96e69b67102e6",
+      "size": 6541
     },
     {
       "path": "apps/api/src/notifications/service.ts",
-      "sourceObjectId": "bfb924d388bca3d464ca38c8bed132612caf2208",
-      "sha256": "771099f9703df56f4ac5a90d0d0599fd830c9e38c4f70320c72e1725e1a79638",
-      "size": 63160
+      "sourceObjectId": "4d9a919c7db1ba1c1376d5b8cdb889f1872fe6a6",
+      "sha256": "c88369786e3ca1f2a1715df947cd5568a1599ec2df5822fc6b84daf3dc5e0d1b",
+      "size": 63714
     },
     {
       "path": "apps/api/src/notifications/translate.ts",
@@ -17725,9 +17725,9 @@
     },
     {
       "path": "apps/api/tests/notifications.test.ts",
-      "sourceObjectId": "da678f73d303ecc602a43944867bad56d402de0a",
-      "sha256": "1e2133ac0deb161517287ba71d96685d15bd3e4fa7d8544ccfb646a82a88d5b0",
-      "size": 41756
+      "sourceObjectId": "20b45fbbdae6fb77f75a6d26789a85e9e41b8d87",
+      "sha256": "ef9d5db2f40201dba0ca4057a126487c2ec2441a42b404e79bdb6b18c9635a15",
+      "size": 43352
     },
     {
       "path": "apps/api/tests/nous-access.test.ts",
@@ -21661,9 +21661,9 @@
     },
     {
       "path": "apps/web/server.mjs",
-      "sourceObjectId": "41b65e30a252dfd538830fddf1f270e976fb5919",
-      "sha256": "2b35e58c93f2f63feb79c2aecef086536c00c62dddd802ddf3bd4df0dae8b959",
-      "size": 31153
+      "sourceObjectId": "99a1e75ee986b6f22176182109b2633fe2ba6011",
+      "sha256": "3f4762af1575b52e5f380a7ac82aa591dfe931d17f108a5e2e15dcef1ab68d1d",
+      "size": 31312
     },
     {
       "path": "apps/web/src/App.tsx",
@@ -24451,9 +24451,9 @@
     },
     {
       "path": "apps/web/src/features/mail-copilot-pane/CampaignsTab.tsx",
-      "sourceObjectId": "f302f9c5aa055f7ce1c1123fa842ee16799033a7",
-      "sha256": "7a2315ea06cc9e22c2b81cdf5329f6aacdfeafd94429c68037246241348e0981",
-      "size": 48353
+      "sourceObjectId": "e4daf23d42a61a3f826a9967f13dafa66dc24aca",
+      "sha256": "270bcc54d8f08a26f43c48f3123eddbd401a1b93725081cbda24190b99e6b840",
+      "size": 48428
     },
     {
       "path": "apps/web/src/features/mail-copilot-pane/CommandBar.tsx",
@@ -24463,9 +24463,9 @@
     },
     {
       "path": "apps/web/src/features/mail-copilot-pane/MailClient.tsx",
-      "sourceObjectId": "1a61626ad859cc3085558aced684b3751dc26767",
-      "sha256": "ecc0e73d48b0b13a969016104c31c2cb142c2997d594d0283a7e90d08a95a5f8",
-      "size": 52930
+      "sourceObjectId": "561f560c53ddc3c7a4b1e726ddc8f2c5957723ed",
+      "sha256": "8e6d7b163b58a672895433553b83b6b670f73e3acdb3933d168a2409789de801",
+      "size": 52991
     },
     {
       "path": "apps/web/src/features/mail-copilot-pane/MailCopilotPane.tsx",
@@ -24514,6 +24514,12 @@
       "sourceObjectId": "902e29cad3cf2df5156c8bda1dce53a53eaedee5",
       "sha256": "d7c7b2e59cc6025f86c889749e18c621627129ac4dba555ae8333b73af74e609",
       "size": 50316
+    },
+    {
+      "path": "apps/web/src/features/mail-copilot-pane/mail-links.ts",
+      "sourceObjectId": "5d4a06951922954248ee3103df9b3e16926df409",
+      "sha256": "54f3448e023404a29cc058e6bd9bad7e82f7a6942b51ac9315a5dda0903a49ff",
+      "size": 2819
     },
     {
       "path": "apps/web/src/features/mail-copilot-pane/useMailCopilot.ts",
@@ -24919,15 +24925,15 @@
     },
     {
       "path": "apps/web/src/features/nous-focus/NousFocus.tsx",
-      "sourceObjectId": "a9e26a31a2f21b885880b0bad3e629edd8461f56",
-      "sha256": "39fe1623673057b9a3008a963b537065814481814b2c419ef2144dccdf65ffd6",
-      "size": 35960
+      "sourceObjectId": "ff377d1fcb75f12adf75bff43d2c4912007cf59e",
+      "sha256": "99cfd7ef522448b022d6f374488a007435b9077fcdd0d635e71abe101f8607db",
+      "size": 38437
     },
     {
       "path": "apps/web/src/features/nous-focus/nous-focus-events.ts",
-      "sourceObjectId": "892c88a2de88d3e45a7ee70e45f67a0f65d3d898",
-      "sha256": "c9105b1be4472ebeff73a744808e1a25564756db0fb45611976fd799ed019219",
-      "size": 5691
+      "sourceObjectId": "79871c845e8dcedd325b3a7b3222ee95ed938fa1",
+      "sha256": "f27503bbf0a43917355284579ea5440aded90e6e72060033c2e5c26d5fd038eb",
+      "size": 6610
     },
     {
       "path": "apps/web/src/features/nous-focus/nous-focus.css",
@@ -25813,9 +25819,9 @@
     },
     {
       "path": "apps/web/src/features/settings/AgentSettingsDock.tsx",
-      "sourceObjectId": "124cda8746c594fd1a9269402e7b6e0914b5e439",
-      "sha256": "c29e54cf513da64c02482d069552af6b0c7f80e93e7136870dfc3e7f6759679f",
-      "size": 44446
+      "sourceObjectId": "0d9a5d5819c9723ba370070c95da6e40095a1da2",
+      "sha256": "f53ec6d0334d7491a012f8d4f19511d4b157e0b56e39d121108e114e2c9ee00b",
+      "size": 44667
     },
     {
       "path": "apps/web/src/features/settings/ConfigurationMigrationCard.tsx",
@@ -26917,9 +26923,9 @@
     },
     {
       "path": "apps/web/src/features/ui-language/ui-language-el.ts",
-      "sourceObjectId": "ab731a6127e4fb71dd7e476a04ae1642c5260637",
-      "sha256": "782a391bd8853e31b3d27541678619c9068d5b681ef207a6d9d67352c284242f",
-      "size": 638123
+      "sourceObjectId": "9fc7279525289280e4e08408c34203eba20f45e7",
+      "sha256": "e501f6ae9376865625567f5394181413c68e4f44b22fa6c313968897ea8dbdd1",
+      "size": 639296
     },
     {
       "path": "apps/web/src/features/ui-language/ui-language.ts",
@@ -28861,21 +28867,27 @@
     },
     {
       "path": "apps/web/tests/mail-campaigns-tab.test.tsx",
-      "sourceObjectId": "98842e06fffd912fe28b3bb1a53528f6c57fc370",
-      "sha256": "99862f8d86babf537f9e1999f1fcda968c6db1e2615cfd13020ae72b8e333c70",
-      "size": 12428
+      "sourceObjectId": "a85f0d77eb868b47ae5c3937eb09176dea3667d5",
+      "sha256": "81372bc2539ce718726c2b032fb18b35b7c25231d9a5579d0c7aa85c5402bdae",
+      "size": 12451
     },
     {
       "path": "apps/web/tests/mail-copilot-client.test.tsx",
-      "sourceObjectId": "e0676d4c406aa32f8178cee936078107433b247d",
-      "sha256": "602a07089346ca98d1ae0e6fa39653e96eafe6a54cc199444407ab29eaa9e5f5",
-      "size": 29488
+      "sourceObjectId": "c98643a2a91ce1e00cc855b1940ce44e8c9aedc6",
+      "sha256": "f83557033acf3bd06a8190282630e1ffbc70eb2c492b07a5311ebe01bf32682f",
+      "size": 29501
     },
     {
       "path": "apps/web/tests/mail-copilot-pane.test.tsx",
       "sourceObjectId": "1122b5187c6300c05ce1ad69cbb288245868e221",
       "sha256": "9666451756bcb9d733d209b5c1c2c157364e5efd4ac8d2798a5eb4c86ca5450d",
       "size": 38032
+    },
+    {
+      "path": "apps/web/tests/mail-links.test.ts",
+      "sourceObjectId": "b7e1b15668fbd8914014357fb485e6735ed24da0",
+      "sha256": "ed3d7c302368d6d4cf2f1f2ded5c9da5ce590b302508054a603c1095661b3f88",
+      "size": 3080
     },
     {
       "path": "apps/web/tests/mail-thread-dialog-style.test.ts",
@@ -29089,9 +29101,9 @@
     },
     {
       "path": "apps/web/tests/nous-focus.test.tsx",
-      "sourceObjectId": "c7e87d5f1852e33e88263c6437cae0533436bfc2",
-      "sha256": "8ee6e1e07962021f375517925fb3e3c39a3952ef1df18277e9685459043cdf41",
-      "size": 60741
+      "sourceObjectId": "826f494812c1918d8b057d5a432deb4a2194e9b5",
+      "sha256": "0aaf364909e0c4e79ad50956bb4235f1567525c48da1c8f1cd3ab3c28ed677cf",
+      "size": 62654
     },
     {
       "path": "apps/web/tests/nous-goals.test.tsx",
@@ -29929,9 +29941,9 @@
     },
     {
       "path": "apps/web/tests/static-compression.test.ts",
-      "sourceObjectId": "ac94281b94e7f9df319ad684f33663a288715d10",
-      "sha256": "4ba863825a91d9e5ac628b65f0a3bcc0a7d86636b82de9d46803fc132fa4eecd",
-      "size": 21711
+      "sourceObjectId": "8701ca82d06874402c0f3639d30b082e49380141",
+      "sha256": "922d662de5d686f2ac28f574ed8c48c362989bc49d4dd1a4aade77f540774e17",
+      "size": 21765
     },
     {
       "path": "apps/web/tests/step-up-confirm.test.tsx",
@@ -31999,9 +32011,9 @@
     },
     {
       "path": "packages/contracts/src/broker-scopes.ts",
-      "sourceObjectId": "925e6b8e7dddd675017afa77383526caabcf2836",
-      "sha256": "742af3bdce496975913679025c9c75a487c36426cc01d971799823bd5d0ef3a1",
-      "size": 16176
+      "sourceObjectId": "cfc4cc26ff1fe0f3bd8fe603dc49d7ecfe54435e",
+      "sha256": "2c1a78d4da26d56bcdc0d33d42990a45c9059a7bd78f8855bb696c7c3ceccf52",
+      "size": 16243
     },
     {
       "path": "packages/contracts/src/capabilities.ts",
@@ -32491,9 +32503,9 @@
     },
     {
       "path": "packages/contracts/src/schemas.ts",
-      "sourceObjectId": "ef5c4a46a3504ead5f4546fd42de83fc880707bf",
-      "sha256": "dcd4ba7c43878d07524bdacc38537fca76ee47cdd5ce7c054dcf4f1e8502facc",
-      "size": 473072
+      "sourceObjectId": "190bb3a1c2be5e1893e1ef20e0865ee2f1c3b794",
+      "sha256": "f0985aea60ee2a8ab28bc1af7d2f39555f778c0efd34052cdf4a6e4cdf271ff1",
+      "size": 473212
     },
     {
       "path": "packages/contracts/src/security-copilot.ts",
@@ -41188,6 +41200,12 @@
       "sourceObjectId": "83a6a89b1cc9e6f73436d34e7e3627fc340c424d",
       "sha256": "252973b024410ba462f11ae610b9ebdc3cfb7d5d58515403e9c62c4ad723db3e",
       "size": 3685
+    },
+    {
+      "path": "scripts/space-task-triggers.mjs",
+      "sourceObjectId": "ddd1bfed625b582bf7a4e51d5be1ff6f16a04630",
+      "sha256": "5d6a879e9b1b8434cbb5b8d2ec3a4648056869b84e77f547c81d82f2332acda5",
+      "size": 6833
     },
     {
       "path": "scripts/space-task.mjs",

@@ -213,7 +213,7 @@ describe("Space static asset compression", () => {
 
     expect(operatorRoot.status).toBe(200);
     // The script policy is enforced since 2026-10-22 (security addendum step 7); violations are still reported.
-    expect(operatorRoot.headers["content-security-policy"]).toBe("frame-ancestors 'self'; script-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; report-uri /csp-report");
+    expect(operatorRoot.headers["content-security-policy"]).toBe("frame-ancestors 'self'; script-src 'self' https://www.youtube.com 'sha256-MavElX9YtbsST1lkP5mUs3f7MG2iT6BobKDQcYPr4+U='; object-src 'none'; base-uri 'self'; report-uri /csp-report");
     expect(operatorRoot.headers["content-security-policy-report-only"]).toBeUndefined();
     expect(operatorRoot.headers["x-frame-options"]).toBe("SAMEORIGIN");
     expect(operatorRoot.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");

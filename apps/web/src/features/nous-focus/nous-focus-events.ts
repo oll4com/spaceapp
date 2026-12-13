@@ -8,7 +8,8 @@ import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
  * asked here themselves ("Take me there", "Go to pane").
  */
 /** `float` (Teleport, operator 7/12): the pane's live page in the floating window over the current screen, no room switch. */
-export interface NousFocusDetail { roomId: string; paneId: string; immediate: boolean; notification?: SpaceNotification; float?: boolean; /** Straight to the pane, no float over Nous fullscreen (a campaign is approved there). */ leave?: boolean }
+export interface NousFocusDetail { roomId: string; paneId: string; immediate: boolean; notification?: SpaceNotification; float?: boolean; /** Straight to the pane, no float over Nous fullscreen (a campaign is approved there). */ leave?: boolean;
+  /** Teleport at this address (a mail's link, operator 13/12): the float opens it in the pane's browser, a visit to a pane too. */ url?: string }
 export const NOUS_FOCUS_EVENT = "space:nous-focus";
 /** Go and Back tell the Nous dock to leave its fullscreen while the operator is at the pane, and to come back after. */
 export const NOUS_FOCUS_PHASE_EVENT = "space:nous-focus-phase";
@@ -17,6 +18,8 @@ export type NousFocusPhase = "go" | "back" | "stay";
 export const NOUS_PANE_BOARD_EVENT = "space:nous-pane-board";
 /** The app's server stream (re)connected (replay-complete): the focus hook offers the newest open needs-you the tab may have missed. */
 export const NOUS_FOCUS_CHECK_EVENT = "space:nous-focus-check";
+/** NOUS_FOCUS_PREVIEW from the server stream (`nous-focus-preview`, operator 13/12): `{ownerUserId, notificationId}` for the visit bar's test message. */
+export const NOUS_FOCUS_PREVIEW_EVENT = "space:nous-focus-preview";
 
 const TYPING_MS = 2_000;
 const LIVE_ON = new Set(["connecting", "active", "listening", "thinking", "speaking"]);
@@ -52,9 +55,18 @@ export function forwardNousPaneBoardEvents(source: Pick<EventSource, "addEventLi
     if (event?.type === "NOUS_PANE_BOARD_UPDATED") window.dispatchEvent(new CustomEvent(NOUS_PANE_BOARD_EVENT, { detail: { paneId: typeof event.paneId === "string" ? event.paneId : null } }));
   };
   const connected = () => window.dispatchEvent(new Event(NOUS_FOCUS_CHECK_EVENT));
+  const preview = (message: MessageEvent<string>) => {
+    let event: { type?: unknown; payload?: { ownerUserId?: unknown; notificationId?: unknown } } | null;
+    try { event = JSON.parse(message.data) as typeof event; } catch { return; }
+    if (event?.type === "NOUS_FOCUS_PREVIEW") window.dispatchEvent(new CustomEvent(NOUS_FOCUS_PREVIEW_EVENT, { detail: event.payload ?? {} }));
+  };
   source.addEventListener("NOUS_PANE_BOARD_UPDATED", board as EventListener);
+  source.addEventListener("NOUS_FOCUS_PREVIEW", preview as EventListener);
   source.addEventListener("replay-complete", connected);
-  return () => { source.removeEventListener("NOUS_PANE_BOARD_UPDATED", board as EventListener); source.removeEventListener("replay-complete", connected); };
+  return () => {
+    source.removeEventListener("NOUS_PANE_BOARD_UPDATED", board as EventListener); source.removeEventListener("NOUS_FOCUS_PREVIEW", preview as EventListener);
+    source.removeEventListener("replay-complete", connected);
+  };
 }
 
 // Stored as "off" so the default (no value on this device) is on.
