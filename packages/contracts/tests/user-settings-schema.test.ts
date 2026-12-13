@@ -3,6 +3,13 @@ import { defaultUserSettings, updateUserSettingsInputSchema, userSettingsSchema 
 import { NOUS_TURN_KINDS, nousModelMatchesProvider, nousProvider, nousSettingsWithProvider, nousLowSpendSettingsSchema, mergeNousSettings, nousSettingsInputSchema, nousSettingsSchema } from "../src/nous.js";
 
 describe("userSettingsSchema & updateUserSettingsInputSchema", () => {
+  it("keeps the Design Studio mode: unset until chosen, SIMPLE or ADVANCED only, a PATCH of it alone (Design plan stage 8)", () => {
+    expect(defaultUserSettings.designStudioMode).toBeUndefined();
+    expect(updateUserSettingsInputSchema.parse({ designStudioMode: "ADVANCED" })).toEqual({ designStudioMode: "ADVANCED" });
+    expect(userSettingsSchema.parse({ designStudioMode: "SIMPLE" }).designStudioMode).toBe("SIMPLE");
+    expect(() => updateUserSettingsInputSchema.parse({ designStudioMode: "EXPERT" })).toThrow();
+  });
+
   it("uses Astra high for new choices while preserving saved Opus and inferring its provider", () => {
     const fresh = nousSettingsWithProvider(nousSettingsSchema.parse({}));
     expect(fresh.provider).toBe("codex");

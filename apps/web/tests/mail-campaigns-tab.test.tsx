@@ -92,13 +92,13 @@ describe("Campaigns tab", () => {
     await waitFor(() => expect(apiMock.decideMailCampaign).toHaveBeenCalledWith(campaign.id, { decision: "approve", fingerprint }));
   });
 
-  it("leaves a campaign in review to Nous while May send is on: its mails stay readable, Approve and Decline are gone (operator 2/11 15:08 BKK)", async () => {
+  it("keeps Approve and Decline the operator's while May send is on: he approves every campaign (operator 12/12)", async () => {
     apiMock.nousApprovals.mockResolvedValue({ nousReviewing: true });
     render(<CampaignsTab isVisible target={{ id: campaign.id, at: 1 }} />);
     expect(await screen.findByText("Mail 1 of 2")).toBeTruthy();
-    expect(await screen.findByText(/Nous reads every mail and approves or declines this campaign/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
+    expect(screen.queryByText("Nous reviewing")).toBeNull();
   });
 
   it("keeps Approve off when the mails read are not the ones asked about", async () => {

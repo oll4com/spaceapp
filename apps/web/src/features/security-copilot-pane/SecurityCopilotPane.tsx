@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { Pane } from "@space/contracts";
+import type { Pane, SecurityCopilotPaneMetadata } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
@@ -74,12 +74,17 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
     });
   }, [layout, pane.id]);
 
-  const togglePaused = useCallback(async (checked: boolean) => {
+  const saveSettings = useCallback(async (update: (settings: SecurityCopilotPaneMetadata["settings"]) => Partial<SecurityCopilotPaneMetadata["settings"]>) => {
     if (!state) return;
-    const next = { ...state.metadata, settings: { ...state.metadata.settings, paused: checked } };
+    const next = { ...state.metadata, settings: { ...state.metadata.settings, ...update(state.metadata.settings) } };
     data.setSettings(next);
     try { data.setSettings((await api.updateSecurityCopilotSettings(pane.id, next)).metadata); } catch { void data.refresh(); }
   }, [data, pane.id, state]);
+  const togglePaused = useCallback((checked: boolean) => saveSettings(() => ({ paused: checked })), [saveSettings]);
+  const watchHost = useCallback((hostId: string, watched: boolean) => saveSettings(({ excludedHosts }) => {
+    const others = excludedHosts.filter((id) => id !== hostId);
+    return { excludedHosts: watched ? others : [...others, hostId] };
+  }), [saveSettings]);
 
   const [runBusy, setRunBusy] = useState(false);
   const runAction = useCallback(async (action: "start" | "pause" | "stop") => {
@@ -166,7 +171,7 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
           onPointerDown={onResizeStart} onPointerMove={onResizeMove} onPointerUp={onResizeEnd} onPointerCancel={onResizeEnd} onDoubleClick={() => setRail((current) => ({ ...current, width: RAIL_DEFAULT_WIDTH }))} />
         <CopilotRail firstRead={{ text: notice || data.error, loaded: Boolean(data.state) }} tabs={tabs} active={activeTab} collapsed={rail.collapsed} layout={layout} onSelect={selectTab}>
           {railOpen && activeTab === "activity" ? <ActivityTab paneId={pane.id} events={state?.events ?? []} onChanged={() => void data.refresh()} /> : null}
-          {railOpen && activeTab === "hosts" ? <HostsTab hosts={state?.hosts ?? []} summary={state?.summary ?? null} /> : null}
+          {railOpen && activeTab === "hosts" ? <HostsTab hosts={state?.hosts ?? []} summary={state?.summary ?? null} excludedHosts={settings?.excludedHosts ?? []} onWatch={(hostId, watched) => void watchHost(hostId, watched)} /> : null}
           {railOpen && activeTab === "memory" ? <MemoryTab paneId={pane.id} /> : null}
           {railOpen && activeTab === "setup" && state ? (
             <SetupTab pane={pane} settings={state.metadata} hosts={state.hosts} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}

@@ -4732,7 +4732,7 @@ export function App() {
           isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary, setIsAgentsDashboardOpen,
           resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
           setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
-          gatewayCompression: { mode: gatewayCompression.mode, pending: gatewayCompression.pending, request: gatewayCompression.request }
+          gatewayCompression: { mode: gatewayCompression.mode, pending: gatewayCompression.pending, request: gatewayCompression.request }, gatewayPaceCap: gatewayCompression.paceCap
         }
       });
     },
@@ -4780,7 +4780,7 @@ export function App() {
       toggleDebugMode,
       gatewayCompression.mode,
       gatewayCompression.pending,
-      gatewayCompression.request,
+      gatewayCompression.request, gatewayCompression.paceCap,
       hiddenDockIds,
       hiddenPaneIds,
       hiddenWidgetIds,

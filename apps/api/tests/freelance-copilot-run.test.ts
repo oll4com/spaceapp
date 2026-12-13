@@ -14,6 +14,7 @@ import { createCopilotRunKick } from "../src/copilot-run-kick.js";
 import { createFreelanceCopilotService } from "../src/freelance-copilot/service.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 import type { MailboxFactory } from "../src/job-apply/mailbox.js";
+import { statedByDefault } from "./support/stated-asks.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
@@ -46,9 +47,9 @@ async function fixture() {
   eventBus.subscribe((event) => { if (event.type === "FREELANCE_COPILOT_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string }> = [];
   const repository = new InMemoryFreelanceCopilotRepository();
-  const app = await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false, freelanceCopilotScheduler: false, freelanceCopilotMailboxes: mailboxes, freelanceCopilotRepository: repository,
+  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false, freelanceCopilotScheduler: false, freelanceCopilotMailboxes: mailboxes, freelanceCopilotRepository: repository,
     freelanceCopilotKickoff: async (pane: Pane, run: FreelanceRun) => { kickoffs.push({ paneId: pane.id, runId: run.id }); },
-    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
+    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });

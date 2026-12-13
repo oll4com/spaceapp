@@ -4465,14 +4465,15 @@ describe("Space API CLI runtimes", () => {
     await execFileAsync("sqlite3", [
       stateDbPath,
       [
-        "CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT, cwd TEXT, archived INTEGER NOT NULL DEFAULT 0, thread_source TEXT, agent_path TEXT);",
-        `INSERT INTO threads VALUES ('${threadId}', 'gpt-5.6-sol', 'max', '/etc', 0, 'user', NULL);`
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT, cwd TEXT, archived INTEGER NOT NULL DEFAULT 0, thread_source TEXT, agent_path TEXT, model_provider TEXT);",
+        `INSERT INTO threads VALUES ('${threadId}', 'gpt-5.6-sol', 'max', '/etc', 0, 'user', NULL, 'space-gateway-azure');`
       ].join("\n")
     ]);
 
     await expect(findSafeCodexThreadResumeSettings({ codexHome, threadId, cwd: "/etc" })).resolves.toEqual({
       modelId: "gpt-5.6-sol",
-      reasoningEffort: "max"
+      reasoningEffort: "max",
+      modelProvider: "space-gateway-azure"
     });
     await expect(resolveCodexThreadRuntimeSettings({
       transcript: "terminal output without a model status line",
@@ -4481,18 +4482,21 @@ describe("Space API CLI runtimes", () => {
       cwd: "/etc"
     })).resolves.toEqual({
       modelId: "gpt-5.6-sol",
-      reasoningEffort: "max"
+      reasoningEffort: "max",
+      modelProvider: "space-gateway-azure"
     });
     await expect(findSafeCodexThreadResumeSettings({ codexHome, threadId, cwd: "/opt/spaceapp" })).resolves.toBeNull();
     await execFileAsync("sqlite3", [stateDbPath, "UPDATE threads SET reasoning_effort = NULL;"]);
     await expect(findSafeCodexThreadResumeSettings({ codexHome, threadId, cwd: "/etc" })).resolves.toEqual({
       modelId: "gpt-5.6-sol",
-      reasoningEffort: null
+      reasoningEffort: null,
+      modelProvider: "space-gateway-azure"
     });
     await execFileAsync("sqlite3", [stateDbPath, "UPDATE threads SET reasoning_effort = 'unbounded';"]);
     await expect(findSafeCodexThreadResumeSettings({ codexHome, threadId, cwd: "/etc" })).resolves.toEqual({
       modelId: "gpt-5.6-sol",
-      reasoningEffort: "unbounded"
+      reasoningEffort: "unbounded",
+      modelProvider: "space-gateway-azure"
     });
     await execFileAsync("sqlite3", [stateDbPath, "UPDATE threads SET model = 'bad model', reasoning_effort = 'max';"]);
     await expect(findSafeCodexThreadResumeSettings({ codexHome, threadId, cwd: "/etc" })).resolves.toBeNull();

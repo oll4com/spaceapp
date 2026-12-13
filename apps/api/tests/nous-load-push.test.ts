@@ -664,21 +664,21 @@ describe("Load push (13/11)", () => {
     expect(sendWorkKeys("Quality-registry finding SEC-014 (P2) in the quality registry (review-findings.json under docs/quality) (resolution open or partial).")).toEqual([]);
   });
 
-  // 21/11 (nous_msg:694ff0a9): Alex/Finn, idle Opus, got no backlog because the operator had typed there last ("awaits-operator").
-  it("hands backlog to a pane the operator prompted last once its answer asks nothing and his turn's grace has passed", async () => {
+  // 12/12 Jack: standing-dispatch injected goal e803a663 into the operator's Azure thread at 13:56Z.
+  it("keeps unrelated work out of idle operator panes past the grace and close timeout, while dispatching to a Space pane", async () => {
     const dispatch = vi.fn<NonNullable<StandingOrdersDeps["dispatch"]>>(async () => true);
-    const alex = cli("pane:alex0001", "Alex"), finn = cli("pane:finn0001", "Finn"), gus = cli("pane:gus00001", "Gus");
-    for (const pane of [alex, finn]) noteOperatorPromoteLine(pane.id, "look at the load", "pane-prompt", T0 - 30 * MIN);
+    const alex = cli("pane:alex0001", "Alex"), finn = cli("pane:finn0001", "Finn"), gus = cli("pane:gus00001", "Gus"), ivy = cli("pane:ivy1212a", "Ivy");
+    noteOperatorPromoteLine(alex.id, "look at the load", "pane-prompt", T0 - 150 * MIN);
+    noteOperatorPromoteLine(finn.id, "look at the load", "pane-prompt", T0 - 30 * MIN);
     noteOperatorPromoteLine(gus.id, "look at the load", "pane-prompt", T0 + 8 * MIN);
     const opus = { state: "idle", modelId: "claude-opus-5-5" };
     const report = (paneId: string, summary: string) => ({ id: `report:${paneId}`, paneId, status: "TURN_END", source: "AUTO", summary, body: null, at: iso(T0 - 20 * MIN) });
-    const f = fixture([{ pane: alex, ...opus, since: iso(T0 - 20 * MIN) }, { pane: finn, ...opus, since: iso(T0 - 20 * MIN) }, { pane: gus, ...opus, since: iso(T0 + 8 * MIN) }], [], [],
+    const f = fixture([{ pane: alex, ...opus, since: iso(T0 - 120 * MIN) }, { pane: finn, ...opus, since: iso(T0 - 20 * MIN) }, { pane: gus, ...opus, since: iso(T0 + 8 * MIN) }, { pane: ivy, ...opus, since: iso(T0 - 20 * MIN) }], [], [],
       { dispatch, backlog: async () => [{ key: "upgrade:a", text: "Fix a" }, { key: "upgrade:b", text: "Fix b" }, { key: "upgrade:c", text: "Fix c" }] }, [], [],
       [report(alex.id, "Load fixed, ticket q-1 deployed."), report(finn.id, "Shall I deploy it to stable?"), report(gus.id, "Done.")]);
     f.advance(10 * MIN);
     await f.orders.tickOwner(owner);
-    // Finn's answer asks him a question and Gus finished 2 minutes ago, inside the operator's turn: neither gets work.
-    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, alex.id, "Fix a"]]);
+    expect(dispatch.mock.calls.map((call) => call.slice(0, 4))).toEqual([[owner, room.id, ivy.id, "Fix a"]]);
   });
 
   // Operator 23/11 (supersedes 22/11 nous_msg:f7088455): a pane whose question is open, in a card or not, gets no backlog until it is answered.

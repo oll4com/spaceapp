@@ -95,4 +95,13 @@ describe("Nous's step log", () => {
     expect(end).toMatchObject({ step: "turn.end", status: "DONE" });
     expect((await readdir(folder)).sort()).toEqual(["2026-11-20.jsonl", "2026-11-30.jsonl"]);
   });
+
+  it("never cuts a text inside an emoji, so jq can read the day file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "nous-step-log-"));
+    const log = createNousStepLog({ root, now: () => Date.parse("2026-12-12T15:00:00.000Z") });
+    log(owner, "tool", { name: "space_net_check", result: `${"x".repeat(NOUS_STEP_LOG_TEXT_CHARS - 1)}🇹🇭 Thailand` });
+    const file = join(root, encodeURIComponent(owner), "2026-12-12.jsonl");
+    await vi.waitFor(async () => expect(await readFile(file, "utf8").catch(() => "")).not.toBe(""));
+    expect(await readFile(file, "utf8")).not.toMatch(/\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])/i);
+  });
 });

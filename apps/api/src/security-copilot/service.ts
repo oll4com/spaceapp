@@ -4,6 +4,8 @@ import {
   type NeedsYouAsk, type Pane, type SecurityAction, type SecurityActionBegin, type SecurityCopilotPaneMetadata, type SecurityCopilotPaneSettings, type SecurityEvent,
   type SecurityEventStatus, type SecurityEventType, type SecurityFinding, type SecurityHost, type SecurityInventory, type SecurityRunStatus
 } from "@space/contracts";
+import type { NeedsYouStated } from "@space/contracts";
+import { withStated } from "../notifications/needs-you-gate.js";
 import { securityFindingKey, type RailAnswerBy, type SecurityCopilotRepository } from "@space/db";
 import { SpaceConflictError, SpaceNotFoundError, type MaybePromise } from "@space/runtime";
 import type { NotificationService } from "../notifications/service.js";
@@ -30,6 +32,8 @@ const START_BRIEF = "Triage the open findings: list them with space_security_fin
 const KICKOFF_GAP_MS = 10 * 60_000;
 const INVENTORY_MAX_AGE_MS = 6 * 3_600_000;
 const DISCOVERY_MAX_AGE_MS = 24 * 3_600_000;
+/** A finding a pass left TRIAGING on an ACTIVE host comes back this long after it was served (12/12: Bob's sat untouched for hours). */
+const TRIAGING_REOFFER_MS = 6 * 3_600_000;
 const OSV_MAX_AGE_MS = 24 * 3_600_000;
 // The first NVD read looks back 30 days; later reads resume where the last one ended (nvdUntil), so nothing is skipped.
 const NVD_FIRST_WINDOW_MS = 30 * 86_400_000;
@@ -97,6 +101,9 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   const briefKicks = new Map<string, string>();
   const lastKickoff = new Map<string, number>();
   const lastDiscovery = new Map<string, number>();
+  // What the last discovery listed and which servers answered it (shortcut: in memory; after an API restart, discover again before forgetting).
+  const discovered = new Map<string, { aliases: Set<string>; answered: Set<string> }>();
+  const findingServed = new Map<string, number>();
   const lastDigest = new Map<string, string>();
   // In-memory intelligence (shortcut: lost on restart; the first pass after a start reads the last 30 days of NVD again).
   const intel = { kev: new Map<string, KevEntry>(), kevOk: false, nvd: new Map<string, NvdCve>(), nvdUntil: 0, news: [] as NewsItem[], newsOk: false,
@@ -128,14 +135,14 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     options.onEvent?.(event);
     return event;
   }
-  async function notice(owner: string, pane: Pane | null, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; fixed?: boolean; ask?: NeedsYouAsk; selfFixing?: boolean }) {
+  async function notice(owner: string, pane: Pane | null, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; fixed?: boolean; ask?: NeedsYouAsk; selfFixing?: boolean; stated?: NeedsYouStated | undefined }) {
     if (!options.notifications) return;
     const settings = pane ? settingsOf(pane).notifications : { needsYou: true, fixed: true, telegram: false };
     // URGENT is a security incident: it always alerts (the pane's switches only quiet the rest).
     if (input.severity !== "URGENT" && !(input.fixed ? settings.fixed : settings.needsYou)) return;
-    await options.notifications.raise({ ownerUserId: owner, roomId: pane?.roomId ?? null, paneId: pane?.id ?? null, source: "SECURITY_COPILOT", kind: `SECURITY_${input.kind}`,
+    await options.notifications.raise(withStated({ ownerUserId: owner, roomId: pane?.roomId ?? null, paneId: pane?.id ?? null, source: "SECURITY_COPILOT", kind: `SECURITY_${input.kind}`,
       severity: input.severity, title: trimmed(input.title, 200), body: trimmed(input.body), link: pane ? { roomId: pane.roomId, paneId: pane.id, target: input.target } : {},
-      dedupeKey: input.dedupeKey, payload: { ...(input.ask ? { ask: input.ask } : {}), ...(input.selfFixing ? { selfFixing: true } : {}) }, telegram: settings.telegram || input.severity === "URGENT" ? true : null }).catch(() => undefined);
+      dedupeKey: input.dedupeKey, payload: { ...(input.ask ? { ask: input.ask } : {}), ...(input.selfFixing ? { selfFixing: true } : {}) }, telegram: settings.telegram || input.severity === "URGENT" ? true : null }, { payload: { stated: input.stated } })).catch(() => undefined);
   }
   async function runStatus(owner: string, pane: Pane): Promise<SecurityRunStatus> {
     const [latest] = await repository.listEvents(owner, pane.id, { types: ["RUN_STARTED", "RUN_PAUSED", "RUN_STOPPED"], limit: 1 });
@@ -163,9 +170,22 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     references: finding.advisory.references, confirmedBy: finding.confirmedBy, firstSeenAt: finding.firstSeenAt });
 
   // ---- open work and the kickoff ------------------------------------------------------------------
+  /** Hosts the operator turned off, and every guest of a Proxmox server turned off (12/12: Hetzner closes, forget all of it). */
+  function excludedIds(pane: Pane, hosts: SecurityHost[], saved: string[]) {
+    const excluded = new Set([...settingsOf(pane).excludedHosts, ...saved]);
+    const servers = new Set(hosts.filter((host) => excluded.has(host.id) && host.osFamily === "PROXMOX").map((host) => host.server ?? host.alias));
+    for (const host of hosts) if (host.server && servers.has(host.server)) excluded.add(host.id);
+    return excluded;
+  }
+  /** What any of the owner's Security panes turned off: never matched, not counted (12/12: hz-pve kept getting NEW findings). */
+  async function excludedFor(owner: string, hosts: SecurityHost[]) {
+    const [panes, saved] = await Promise.all([ownerPanes(true), repository.listExcludedHostIds(owner)]);
+    return new Set([...saved, ...panes.filter((entry) => entry.owner === owner).flatMap(({ pane }) => [...excludedIds(pane, hosts, saved)])]);
+  }
   async function hostsDue(owner: string, pane: Pane): Promise<SecurityHost[]> {
-    const excluded = new Set(settingsOf(pane).excludedHosts);
-    return (await repository.listHosts(owner)).filter((host) => host.status === "ACTIVE" && host.reach !== "NONE" && !excluded.has(host.id)
+    const [hosts, saved] = await Promise.all([repository.listHosts(owner), repository.listExcludedHostIds(owner)]);
+    const excluded = excludedIds(pane, hosts, saved);
+    return hosts.filter((host) => host.status === "ACTIVE" && host.reach !== "NONE" && !excluded.has(host.id)
       && host.osFamily !== "WINDOWS" && host.osFamily !== "MACOS" && (!host.inventoryAt || now() - Date.parse(host.inventoryAt) > INVENTORY_MAX_AGE_MS));
   }
   /**
@@ -178,15 +198,23 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     return (host.inventory?.images ?? []).filter((image) => !image.scannedAt || now() - Date.parse(image.scannedAt) > SECURITY_IMAGE_SCAN_MAX_AGE_MS);
   }
   async function work(owner: string, pane: Pane) {
-    const [briefs, decided, findings, due, hosts] = await Promise.all([
+    const [briefs, decided, findings, due, hosts, saved] = await Promise.all([
       repository.listEvents(owner, pane.id, { types: ["BRIEF"], status: ["PENDING", "TAKEN"] }),
       repository.listEvents(owner, pane.id, { types: ["REVIEW"], status: ["APPROVED", "DECLINED"] }),
-      openFindings(owner), hostsDue(owner, pane), repository.listHosts(owner)
+      openFindings(owner), hostsDue(owner, pane), repository.listHosts(owner), repository.listExcludedHostIds(owner)
     ]);
-    const excluded = new Set(settingsOf(pane).excludedHosts);
+    const excluded = excludedIds(pane, hosts, saved);
+    const active = new Set(hosts.filter((host) => host.status === "ACTIVE").map((host) => host.id));
+    // A stopped host's TRIAGING findings wait until discovery sees it running again: nothing there can be fixed.
+    const stale = (finding: SecurityFinding) => {
+      if (finding.status !== "TRIAGING" || !active.has(finding.hostId)) return false;
+      // First sight (an agent's own TRIAGING, or after an API restart) starts the clock instead of re-offering at once.
+      if (!findingServed.has(finding.id)) findingServed.set(finding.id, now());
+      return now() - findingServed.get(finding.id)! > TRIAGING_REOFFER_MS;
+    };
     return {
       briefs, decided: decided.filter((event) => !event.payload.delivered),
-      findings: findings.filter((finding) => finding.status === "NEW" && finding.priority !== "P3" && !excluded.has(finding.hostId)),
+      findings: findings.filter((finding) => (finding.status === "NEW" || stale(finding)) && finding.priority !== "P3" && !excluded.has(finding.hostId)),
       due, discover: !hosts.length || now() - (lastDiscovery.get(owner) ?? 0) > DISCOVERY_MAX_AGE_MS,
       images: hosts.filter((host) => host.status === "ACTIVE" && !excluded.has(host.id) && imagesDue(host).length)
     };
@@ -354,15 +382,23 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   }
 
   /** One finding's triage (the pane's buttons, the agent's space_security_finding_update and the watch's news re-check). */
-  async function updateFinding(owner: string, id: string, input: { status: SecurityFinding["status"]; note: string }, by: "AGENT" | "OPERATOR") {
+  async function updateFinding(owner: string, id: string, input: { status: SecurityFinding["status"]; note: string; questionId?: string }, by: "AGENT" | "OPERATOR") {
     const finding = await repository.getFinding(owner, id);
     if (!finding) throw new SpaceNotFoundError(`Finding ${id} was not found.`);
-    if (by === "AGENT" && input.status === "ACCEPTED" && (finding.priority === "P0" || finding.priority === "P1")) {
-      throw new SpaceConflictError("Accepting the risk of a P0 or P1 finding is the operator's call: ask with space_security_ask.");
+    if (by === "AGENT" && input.status === "ACCEPTED" && (finding.priority === "P0" || finding.priority === "P1") && !(await personSaidYes(owner, id, input.questionId))) {
+      throw new SpaceConflictError("Accepting the risk of a P0 or P1 finding is the operator's call: ask with space_security_ask (name the finding id) and pass the answered questionId.");
     }
     const updated = (await repository.updateFinding(owner, id, { status: input.status, note: trimmed(input.note) }))!;
     if (!SECURITY_OPEN_FINDING_STATUSES.includes(input.status)) await resolveNotices(owner, [id]);
     return findingView(updated);
+  }
+  /** Operator order 12/12 (nous_msg:60b9595032f24d86b416636e): an answered question naming the finding, answered yes, lets the agent accept a P0/P1. */
+  async function personSaidYes(owner: string, findingId: string, questionId?: string): Promise<boolean> {
+    if (!questionId) return false;
+    const question = await repository.getEvent(owner, questionId);
+    // Only the operator or Nous answers a QUESTION (SecurityRequester), never the agent.
+    if (!question || question.type !== "QUESTION" || question.status !== "ANSWERED" || !question.message.includes(findingId)) return false;
+    return /^\s*(yes|ναι|approve|accept|ok)(?!\p{L})/iu.test(String(question.payload.answer ?? ""));
   }
   async function setFindings(owner: string, ids: string[], status: SecurityFinding["status"], note: string) {
     for (const id of ids) await repository.updateFinding(owner, id, { status, note: trimmed(note) });
@@ -370,7 +406,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   }
   /** A finding that left the open set no longer asks anyone for anything. */
   async function resolveNotices(owner: string, ids: string[]) {
-    for (const id of ids) await options.notifications?.resolve(owner, `security:finding:${id}`).catch(() => 0);
+    for (const id of ids) await options.notifications?.resolve(owner, `security:finding:${id}`, "the finding left the open set").catch(() => 0);
   }
 
   /** R13-14: who hears that a held change was superseded (Nous withdraws its decision for the review). */
@@ -389,7 +425,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     if (done.reviewEventId) {
       const review = await repository.updateEvent(owner, done.reviewEventId, { status: "SUPERSEDED", payload: { evidence: trimmed(evidence, 1000), decidedAt: iso() } }, ["OPEN", "APPROVED"]);
       if (review) options.onEvent?.(review);
-      await options.notifications?.resolve(owner, `security:review:${done.reviewEventId}`).catch(() => 0);
+      await options.notifications?.resolve(owner, `security:review:${done.reviewEventId}`, "a newer action replaced the one it asked to review").catch(() => 0);
       for (const listener of supersededListeners) listener(owner, done.reviewEventId, evidence);
     }
     if (pane) await record(owner, pane, { type: "ACTION", message: `Superseded: ${done.summary} (${trimmed(evidence, 300)})`, payload: { actionId: done.id, status: "SUPERSEDED" } });
@@ -406,7 +442,10 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   }
   // An overview: the counts are whole; space_security_findings and space_security_actions list every finding and change.
   async function summary(owner: string) {
-    const [findings, hosts, actions] = await Promise.all([openFindings(owner), repository.listHosts(owner), repository.listActions(owner, { limit: 10 })]);
+    const [all, everyHost, actions] = await Promise.all([openFindings(owner), repository.listHosts(owner), repository.listActions(owner, { limit: 10 })]);
+    const excluded = await excludedFor(owner, everyHost);
+    const findings = all.filter((finding) => !excluded.has(finding.hostId));
+    const hosts = everyHost.filter((host) => !excluded.has(host.id));
     const by = (priority: string) => findings.filter((finding) => finding.priority === priority).length;
     return {
       openFindings: { P0: by("P0"), P1: by("P1"), P2: by("P2"), P3: by("P3") }, top: findings.slice(0, 8).map(findingView),
@@ -422,6 +461,12 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     return { status, paused: settingsOf(pane).paused, autonomy: settingsOf(pane).autonomy, openQuestions: open.questions.length, openReviews: open.reviews.length, pendingBriefs: open.briefs.length };
   }
 
+  async function notFound(owner: string) {
+    const last = discovered.get(owner);
+    if (!last) return [];
+    return (await repository.listHosts(owner)).filter((host) => !last.aliases.has(host.alias) && (!host.server || last.answered.has(host.server)));
+  }
+
   return {
     settingsOf,
     runStatus,
@@ -432,15 +477,30 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       const action = typeof review.payload.actionId === "string" ? await repository.getAction(owner, review.payload.actionId).catch(() => null) : null;
       return { minutes: Math.max(0, Math.round((now() - Date.parse(review.createdAt)) / 60_000)), met: action ? await targetMet(owner, action).catch(() => null) : null };
     },
-    metadata: (pane: Pane) => resolveSecurityCopilotPaneMetadata(pane.securityCopilotMetadata),
+    /** The pane's settings; excludedHosts adds the owner's saved ones, so a new pane shows (and keeps) what a deleted one turned off. */
+    async metadata(owner: string, pane: Pane): Promise<SecurityCopilotPaneMetadata> {
+      const metadata = resolveSecurityCopilotPaneMetadata(pane.securityCopilotMetadata);
+      const excludedHosts = [...new Set([...metadata.settings.excludedHosts, ...await repository.listExcludedHostIds(owner)])];
+      return { ...metadata, settings: { ...metadata.settings, excludedHosts } };
+    },
     async updateSettings(owner: string, pane: Pane, input: SecurityCopilotPaneMetadata) {
       assertPane(pane);
       const metadata = securityCopilotPaneMetadataSchema.parse(input);
       const wasPaused = settingsOf(pane).paused;
       const updated = await store.updateSecurityCopilotMetadata(pane.id, metadata);
+      await repository.setExcludedHosts(owner, metadata.settings.excludedHosts);
       await record(owner, pane, { type: "SETTINGS_CHANGED", message: `Settings: ${metadata.settings.autonomy === "FULL" ? "fully autonomous" : "Assist"}${metadata.settings.paused ? ", paused" : ""}, ${metadata.settings.excludedHosts.length} host(s) excluded` });
       if (wasPaused && !metadata.settings.paused) void kick(owner, updated, true).catch(() => false);
       return resolveSecurityCopilotPaneMetadata(updated.securityCopilotMetadata);
+    },
+
+    /** The agent adds or removes excluded hosts by sechost id (operator order 12/12: the closing Hetzner hz-pve hosts). */
+    async excludeHosts(owner: string, pane: Pane, input: { add: string[]; remove: string[] }) {
+      assertPane(pane);
+      for (const id of input.add) await hostOf(owner, id);
+      const metadata = await this.metadata(owner, pane);
+      const excludedHosts = [...new Set([...metadata.settings.excludedHosts, ...input.add])].filter((id) => !input.remove.includes(id));
+      return (await this.updateSettings(owner, pane, { ...metadata, settings: { ...metadata.settings, excludedHosts } })).settings.excludedHosts;
     },
 
     // ---- briefs, questions
@@ -459,10 +519,10 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       options.onEvent?.(brief);
       return record(owner, pane, { type: input.failed ? "BRIEF_FAILED" : "BRIEF_DONE", message: input.summary, payload: { briefId } });
     },
-    async ask(owner: string, pane: Pane, input: { question: string; options?: string[] }) {
+    async ask(owner: string, pane: Pane, input: { question: string; options?: string[]; stated?: NeedsYouStated }) {
       assertPane(pane);
       const question = await record(owner, pane, { type: "QUESTION", status: "OPEN", message: input.question, payload: { options: input.options ?? [] } });
-      await notice(owner, pane, { kind: "QUESTION", severity: "ATTENTION", title: "Security Copilot has a question", body: input.question, dedupeKey: `security:question:${question.id}`, target: `question:${question.id}`,
+      await notice(owner, pane, { kind: "QUESTION", severity: "ATTENTION", title: "Security Copilot has a question", body: input.question, dedupeKey: `security:question:${question.id}`, target: `question:${question.id}`, stated: input.stated,
         ask: makeNeedsYouAsk(input.question, { kind: "COPILOT_QUESTION", copilot: "SECURITY", questionId: question.id }, input.options) });
       return question;
     },
@@ -473,7 +533,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       if (!question) throw new SpaceConflictError(`Question ${questionId} is already answered.`);
       options.onEvent?.(question);
       await record(owner, pane, { type: "ANSWERED", message: answer, payload: { questionId, answeredBy, ...(answeredBy === "NOUS" ? { by: "nous" } : {}) } });
-      await options.notifications?.resolve(owner, `security:question:${questionId}`).catch(() => 0);
+      await options.notifications?.resolve(owner, `security:question:${questionId}`, `the question was answered in Security Copilot (by ${answeredBy})`).catch(() => 0);
       return question;
     },
     async waitForAnswer(owner: string, pane: Pane, eventId: string, waitMs: number) {
@@ -515,21 +575,31 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
         next: "Call space_security_scan_images for each host until it answers remaining=0." };
       if (open.findings.length) {
         const top = open.findings.slice(0, 10);
-        for (const finding of top) await repository.updateFinding(owner, finding.id, { status: "TRIAGING" });
+        for (const finding of top) { findingServed.set(finding.id, now()); await repository.updateFinding(owner, finding.id, { status: "TRIAGING" }); }
         return { done: false, type: "FINDINGS", findings: top.map(findingView), next: "Triage each: recall memory for the host, decide NOT_AFFECTED, MITIGATED or a fix through space_security_action_begin." };
       }
       return { done: true, reason: "Nothing waits: the watch pass will bring new work." };
     },
 
     // ---- hosts and inventory
-    async registerHosts(owner: string, hosts: Array<{ alias: string; label: string; reach: SecurityHost["reach"]; status: SecurityHost["status"]; osFamily: SecurityHost["osFamily"] }>) {
+    async registerHosts(owner: string, hosts: Array<{ alias: string; label: string; reach: SecurityHost["reach"]; status: SecurityHost["status"]; osFamily: SecurityHost["osFamily"]; server?: string | null }>) {
       lastDiscovery.set(owner, now());
+      discovered.set(owner, { aliases: new Set(hosts.map((host) => host.alias)),
+        answered: new Set(hosts.filter((host) => host.status !== "UNREACHABLE" && host.server).map((host) => host.server!)) });
       const existing = new Map((await repository.listHosts(owner)).map((host) => [host.alias, host]));
       const saved = [];
       for (const host of hosts) { // every host discovery found (until 31/10 the first 200)
         const known = existing.get(host.alias);
         saved.push(await repository.upsertHost({ ownerUserId: owner, alias: host.alias, label: host.label, reach: host.reach, status: host.status,
-          osFamily: known && known.osFamily !== "UNKNOWN" ? known.osFamily : host.osFamily, osVersion: known?.osVersion ?? "", kernel: known?.kernel ?? "", note: known?.note ?? null }));
+          osFamily: known && known.osFamily !== "UNKNOWN" ? known.osFamily : host.osFamily, osVersion: known?.osVersion ?? "", kernel: known?.kernel ?? "", note: known?.note ?? null, server: host.server }));
+      }
+      // A guest discovery now reaches under another alias retires its old record (11/12: public-host sat as vm_lab_q, the Windows lab, stuck in INVENTORY).
+      const current = new Map(hosts.map((host) => [host.label, host.alias]));
+      const aliases = new Set(hosts.map((host) => host.alias));
+      for (const old of existing.values()) {
+        const alias = current.get(old.label);
+        if (alias && !aliases.has(old.alias) && old.status !== "UNREACHABLE")
+          await repository.upsertHost({ ...old, ownerUserId: owner, status: "UNREACHABLE", note: `Superseded by ${alias}: discovery reaches ${old.label} there.` });
       }
       return saved;
     },
@@ -541,7 +611,8 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       if (inventory.images) inventory.images = inventory.images.map((image) => ({ ...previous.find((before) => before.id === image.id && before.scannedAt), ...image }));
       const host = await repository.upsertHost({ ownerUserId: owner, alias: inventory.alias, label: inventory.label, reach: inventory.reach, status: "ACTIVE",
         osFamily: inventory.os.family, osVersion: inventory.os.version, kernel: inventory.os.kernel, note: null }, inventory);
-      const fresh = await matchHost(owner, host, settingsOf(pane).publicAddresses);
+      // 12/12: hz-pve, inventoried while its exclusion was lost, got 10 NEW findings; an excluded host is stored but never matched.
+      const fresh = (await excludedFor(owner, await repository.listHosts(owner))).has(host.id) ? [] : await matchHost(owner, host, settingsOf(pane).publicAddresses);
       await announce(owner, fresh);
       return { host: { id: host.id, alias: host.alias, label: host.label }, packages: inventory.packages.length, libraries: inventory.libraries.length,
         pendingSecurity: inventory.pendingSecurity.length, newFindings: fresh.length, images: inventory.images?.length ?? null };
@@ -565,7 +636,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
         : failed.has(image.id) ? { ...image, scannedAt: at } : image) };
       const updated = await repository.upsertHost({ ownerUserId: owner, alias: host.alias, label: host.label, reach: host.reach, status: host.status,
         osFamily: host.osFamily, osVersion: host.osVersion, kernel: host.kernel, note: host.note }, inventory);
-      const fresh = await matchHost(owner, updated, settingsOf(pane).publicAddresses);
+      const fresh = (await excludedFor(owner, await repository.listHosts(owner))).has(updated.id) ? [] : await matchHost(owner, updated, settingsOf(pane).publicAddresses);
       await announce(owner, fresh);
       return { host: { id: updated.id, alias: updated.alias }, scanned: inventory.images.filter((image) => results.has(image.id)).length,
         failed: inventory.images.filter((image) => failed.has(image.id)).length, remaining: imagesDue(updated).length, newFindings: fresh.length };
@@ -574,6 +645,15 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       const host = (await repository.listHosts(owner)).find((entry) => entry.alias === alias);
       if (!host) throw new SpaceNotFoundError(`Host ${alias} was not found.`);
       return repository.upsertHost({ ...host, ownerUserId: owner, status: "UNREACHABLE", note: trimmed(note, 1000) });
+    },
+    /** Hosts the last discovery did not list although their server answered it (or that have no server): gone, so the copilot may forget them. */
+    notFound,
+    async forgetHost(owner: string, alias: string) {
+      if (!discovered.has(owner)) throw new SpaceConflictError("Run discover first: only a host the last discovery did not find can be forgotten.");
+      const host = (await notFound(owner)).find((entry) => entry.alias === alias);
+      if (!host) throw new SpaceConflictError(`Host ${alias} is not one the last discovery missed on a server that answered; it stays.`);
+      await repository.deleteHost(owner, host.id);
+      return host;
     },
     hosts: (owner: string) => repository.listHosts(owner),
     /** Hosts without their inventory body (the pane's and the agent's list view). */
@@ -613,7 +693,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       if (!input.hostId && input.kind !== "CODE_FIX") throw new SpaceConflictError("Name the host: only a SpaceApp code fix has none.");
       if (input.hostId) {
         await hostOf(owner, input.hostId);
-        if (settings.excludedHosts.includes(input.hostId)) throw new SpaceConflictError("The operator excluded this host from the Security Copilot.");
+        if ((await excludedFor(owner, await repository.listHosts(owner))).has(input.hostId)) throw new SpaceConflictError("The operator excluded this host from the Security Copilot.");
         const running = await repository.listActions(owner, { hostId: input.hostId, status: ["RUNNING"], limit: 1 });
         if (running.length) throw new SpaceConflictError(`One change at a time on a host: finish ${running[0]!.id} first.`);
       }
@@ -702,7 +782,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       const actionId = String(review.payload.actionId);
       await repository.updateAction(owner, actionId, { status: input.approve ? "APPROVED" : "DECLINED" }, ["ASKED"]);
       await record(owner, pane, { type: "REVIEWED", message: `${input.approve ? "Approved" : "Declined"}: ${review.message}${input.note ? ` (${input.note})` : ""}`, payload: { reviewId, actionId, decision: input.approve ? "approve" : "decline", ...(by ? { by } : {}) } });
-      await options.notifications?.resolve(owner, `security:review:${reviewId}`).catch(() => 0);
+      await options.notifications?.resolve(owner, `security:review:${reviewId}`, `the review was ${input.approve ? "approved" : "declined"} in Security Copilot`).catch(() => 0);
       const kickoffSent = await kick(owner, pane, true).catch(() => false);
       return { review: decided, kickoffSent };
     },
@@ -826,7 +906,9 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       for (const owner of owners) {
         const fresh: SecurityFinding[] = [];
         const addresses = everyPane.filter((entry) => entry.owner === owner).flatMap(({ pane }) => settingsOf(pane).publicAddresses);
-        for (const host of await repository.listHosts(owner)) if (host.inventory) fresh.push(...await matchHost(owner, host, addresses).catch(() => []));
+        const hosts = await repository.listHosts(owner);
+        const excluded = await excludedFor(owner, hosts);
+        for (const host of hosts) if (host.inventory && !excluded.has(host.id)) fresh.push(...await matchHost(owner, host, addresses).catch(() => []));
         newFindings += fresh.length;
         await announce(owner, fresh);
         const day = iso().slice(0, 10);

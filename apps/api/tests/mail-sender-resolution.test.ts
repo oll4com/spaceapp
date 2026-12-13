@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NousProgram } from "@space/contracts";
 import type { GmailClient } from "../src/mail-copilot/gmail-client.js";
-import { catalogEvidence, counterparts, historyEvidence, programEvidence, resolveSender, type SenderEvidence } from "../src/mail-copilot/sender-resolution.js";
+import { catalogEvidence, counterparts, historyEvidence, programEvidence, registrationKind, resolveSender, type SenderEvidence } from "../src/mail-copilot/sender-resolution.js";
 
 const row = (address: string, kind: SenderEvidence["kind"], at: string): SenderEvidence => ({ address, kind, source: `${kind} source`, at });
 
@@ -84,6 +84,24 @@ describe("From-address resolution (operator 3/12, nous_msg:b8dd0b77)", () => {
     expect(resolveSender(catalogEvidence(catalog, counterparts(["ann@gmail.com"])))).toMatchObject({ from: "lab@example.invalid" });
     expect(catalogEvidence(catalog, counterparts(["bob@gmail.com"]))).toEqual([]);
     expect(catalogEvidence(null, ["joybuy.com"])).toEqual([]);
+  });
+
+  // nous_msg:c54df151 (11/12): an Azure Monitor "Verify your email" mail to info@example.invalid beat our Microsoft for Startups thread, answered from founders@nousapp.example.
+  it("lets the From of our earlier mail in this thread win, and never counts a system notice as a registration", async () => {
+    const message = (from: string, to: string, subject: string, internalDate: string, labelIds: string[] = []) => ({ internalDate, labelIds, payload: { headers: [{ name: "From", value: from }, { name: "To", value: to }, { name: "Subject", value: subject }] } });
+    const threads: Record<string, unknown[]> = {
+      azure: [message("azure-noreply@vendor.example", "info@example.invalid", "Action required: Verify your email for Azure Monitor action group", "9000")],
+      support: [message("Support <support@vendor.example>", "founders@nousapp.example", "Your case", "1000"),
+        message("Founders <founders@nousapp.example>", "support@vendor.example", "Re: Your case", "2000", ["SENT"]), message("support@vendor.example", "founders@nousapp.example", "Re: Your case", "3000")]
+    };
+    const client = { async listThreads({ q }: { q: string }) { return { ids: q.startsWith("{to:") ? [] : ["azure"], nextPageToken: null }; },
+      async thread(id: string) { return { messages: threads[id] }; } } as unknown as GmailClient;
+    // founders@nousapp.example is no connected mailbox here: the SENT label alone marks the mail as ours.
+    const evidence = await historyEvidence(client, "me@example.invalid", new Set(["info@example.invalid"]), ["vendor.example"], "support");
+    expect(evidence.map((entry) => [entry.kind, entry.address, entry.inThread ?? false])).toEqual([["CORRESPONDENCE", "founders@nousapp.example", true]]);
+    expect(resolveSender([...evidence, row("partners@unboxexpert.example", "APPLICATION", "2026-12-10")])).toMatchObject({ from: "founders@nousapp.example", reason: expect.stringContaining("earlier mail in this thread") });
+    expect(registrationKind("Action required: Verify your email for Azure Monitor action group")).toBeNull();
+    expect(registrationKind("Please verify your email")).toBe("REGISTRATION");
   });
 
   it("reads a catalog row whose to/address is a list or not a string (nous_decision:58acad75)", () => {

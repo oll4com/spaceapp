@@ -1,7 +1,8 @@
-import { makeNeedsYouAsk, needsOperatorHands, NEEDS_YOU_KINDS, PANE_STATE_NOTICE_KINDS, type NeedsYouBrowserPage, type RoomAgentEvent, type RoomAgentSession } from "@space/contracts";
+import { cutAtBoundary, makeNeedsYouAsk, needsOperatorHands, needsYou, NEEDS_YOU_KINDS, NEEDS_YOU_TITLE_MAX, PANE_STATE_NOTICE_KINDS, type NeedsYouBrowserPage, type RoomAgentEvent, type RoomAgentSession, type SpaceNotification } from "@space/contracts";
 import type { RoomAgentMonitorRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { createHeldTab } from "./needs-you-browser-page.js";
+import { needsYouAlert } from "./notifications/needs-you-alert.js";
 import { roomEventNeed } from "./room-agent-autopilot.js";
 import type { NotificationService } from "./notifications/service.js";
 
@@ -55,7 +56,7 @@ export function createRoomAgentEventRouting(deps: {
   /** DEV3D-007: false for a room the operator keeps Nous out of, so its events reach them at once. */
   nousActive(owner: string, roomId: string): Promise<boolean>;
   notifications: Pick<NotificationService, "raise" | "resolve" | "list"> & Partial<Pick<NotificationService, "quiet">>;
-  telegram: { enqueueTelegramNotice(event: RoomAgentEvent): Promise<unknown> };
+  telegram: { enqueueTelegramNotice(event: RoomAgentEvent, from?: string): Promise<unknown> };
   events: Pick<RoomAgentMonitorRepository, "listEvents" | "updateEvent">;
   /** A waiting pane's question and its options as its screen shows them (operator 21/11: the card must carry the question to answer it from the phone); null when it shows none, throws when unreadable. */
   question(event: RoomAgentEvent): Promise<string | null>;
@@ -80,27 +81,35 @@ export function createRoomAgentEventRouting(deps: {
     }
     // What needs the operator also goes to Telegram when the integration is on (one message per event).
     // The owner's night (operator 31/10): no Telegram notice; the notification below waits for the morning batch.
-    if (event.status === "ESCALATED" && !nous && !(owner && await deps.notifications.quiet?.(owner).catch(() => false))) {
-      await deps.telegram.enqueueTelegramNotice(event).catch((error) => deps.log.warn({ err: error, eventId: event.eventId }, "Room Agent Telegram notice failed."));
-    }
-    if (!owner) return;
+    const noticed = event.status === "ESCALATED" && !nous && !(owner && await deps.notifications.quiet?.(owner).catch(() => false));
+    // NEEDSYOU-006: a notice for a needs-you card says its subject, From and question as the card's own alert does (stage 9), else the event's lines.
+    // shortcut: English alert text (the card's translation comes later and the operator's language is not at hand here), upgrade when routing gets it.
+    const notice = async (card: SpaceNotification | null) => {
+      if (!noticed) return;
+      const alert = card && needsYou(card) ? needsYouAlert(card, "en") : null;
+      await (alert ? deps.telegram.enqueueTelegramNotice({ ...event, title: alert.subject, decision: null, detail: [alert.question, alert.body].filter(Boolean).join("\n\n") }, alert.from)
+        : deps.telegram.enqueueTelegramNotice(event)).catch((error) => deps.log.warn({ err: error, eventId: event.eventId }, "Room Agent Telegram notice failed."));
+    };
+    if (!owner) return notice(null);
     const dedupeKey = dedupeKeyOf(event);
     void (async () => {
+      let card: SpaceNotification | null = null;
       if (event.severity === "ATTENTION" && (event.status === "OPEN" || event.status === "ESCALATED")) {
-        if (nous) return;
-        if (PANE_STATE_NOTICE_KINDS.test(event.kind) && Date.now() - Date.parse(event.createdAt) > PANE_STATE_NOTICE_FRESH_MS) return;
-        await deps.notifications.raise({ ownerUserId: owner, roomId: event.roomId, paneId: event.paneId, source: "ROOM_AGENT", kind: event.kind, severity: "ATTENTION",
-          title: event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ?? event.detail]
+        if (!nous && !(PANE_STATE_NOTICE_KINDS.test(event.kind) && Date.now() - Date.parse(event.createdAt) > PANE_STATE_NOTICE_FRESH_MS)) card = await deps.notifications.raise({ ownerUserId: owner, roomId: event.roomId, paneId: event.paneId, source: "ROOM_AGENT", kind: event.kind, severity: "ATTENTION",
+          // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): a question is titled by what the pane works on, not "<name> has a question for you".
+          title: event.kind === "QUESTION" && context?.about ? cutAtBoundary(context.about, NEEDS_YOU_TITLE_MAX) : event.title, body: (event.kind === "QUESTION" ? [context?.about ? `About: ${context.about}` : null, asked, event.decision ?? event.detail]
             // Operator 3/12 (nous_msg:9fd4c3ed): a usage limit or a pane state is a toast saying what happened, never a "Needs you" ask.
             : !NEEDS_YOU_KINDS.test(event.kind) ? [event.title, event.detail]
             // Operator 30/11 (stable card be997d8d showed only Cody's task): the card's lines say what happened, what it needs and the task.
               : [event.title, event.decision ?? `Needs you: ${roomEventNeed(event.kind)}`, event.detail]).filter(Boolean).join("\n\n"),
           link: { roomId: event.roomId, surface: "room-agent", ...(event.paneId ? { paneId: event.paneId } : {}) }, dedupeKey,
           payload: { eventId: event.eventId, status: event.status, ...(asked && context ? { ask: roomQuestionAsk(asked) } : {}),
-            ...(context?.browserPage ? { browserPage: context.browserPage } : {}) }, telegram: false });
+            ...(context?.browserPage ? { browserPage: context.browserPage } : {}) }, telegram: false })
+            .catch((error: unknown) => { deps.log.warn({ err: error, eventId: event.eventId }, "Room Agent notification failed."); return null; });
       } else if (event.status !== "OPEN") {
-        await deps.notifications.resolve(owner, dedupeKey);
+        await deps.notifications.resolve(owner, dedupeKey, `the room agent marked it ${event.status.toLowerCase()}`);
       }
+      await notice(card);
     })().catch((error: unknown) => deps.log.warn({ err: error, eventId: event.eventId }, "Room Agent notification failed."));
   }
   return {

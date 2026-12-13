@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { JOB_APPLY_INTERVIEW_LABEL, JOB_APPLY_MAIL_LABELS, JOB_APPLY_MAIL_LEGACY_OTHER_LABEL, JOB_APPLY_MAIL_ROOT_LABEL, JOB_APPLY_OLD_INTERVIEW_LABEL, type JobApplyMailCategory } from "@space/contracts";
 import { messageText } from "../dot-connectors.js";
 import { GmailMailboxError } from "./gmail-mailbox.js";
@@ -50,10 +51,50 @@ export function gmailErrorMessage(status: number, body: Record<string, unknown>)
   return `Gmail request failed (${status})${detail ? `: ${detail}` : ""}.`;
 }
 
-/** One Gmail REST call with the token (one retry on a per-user rate limit). */
-export function jobGmailCall(accessToken: string, fetchImpl: typeof fetch = fetch, retryDelayMs = 1500) {
+// 12/12: Gmail's refusal names only "Units per minute per user"; on a refusal the account's calls of that minute are logged by route and kind.
+/** Gmail's per-user quota window: each account's calls of this long ago are kept for the refusal log, older ones are dropped. */
+export const GMAIL_QUOTA_WINDOW_MS = 60_000;
+const recentCalls = new Map<string, Array<{ at: number; call: string }>>();
+const windowLoggedAt = new Map<string, number>();
+export const gmailCallKind = (method: string | undefined, path: string) => `${method ?? "GET"} ${path.split("?")[0]!.replace(/\/(threads|messages|labels|drafts|attachments)\/[^/]+/g, "/$1/:id")}`;
+
+/** Counts one Gmail call of `account` (lower case) for its refusal log; the Mail and Job Copilots share the account's quota. */
+export function noteGmailCall(account: string, call: string): void {
+  const calls = recentCalls.get(account) ?? recentCalls.set(account, []).get(account)!;
+  const at = Date.now();
+  while (calls.length && calls[0]!.at < at - GMAIL_QUOTA_WINDOW_MS) calls.shift();
+  calls.push({ at, call });
+}
+
+/** On a rate-limit refusal: logs `account`'s calls of the last minute by call, at most once a minute (mail_gmail.rate_limited). */
+export function logGmailRateLimit(account: string): void {
+  if (Date.now() - (windowLoggedAt.get(account) ?? 0) < GMAIL_QUOTA_WINDOW_MS) return;
+  windowLoggedAt.set(account, Date.now());
+  const calls = recentCalls.get(account) ?? [];
+  const byCall: Record<string, number> = {};
+  for (const entry of calls) byCall[entry.call] = (byCall[entry.call] ?? 0) + 1;
+  console.warn(JSON.stringify({ level: 40, time: Date.now(), event: "mail_gmail.rate_limited", account, calls: calls.length, windowMs: GMAIL_QUOTA_WINDOW_MS, byCall }));
+}
+
+/** The account a Job Copilot pass works on: its Gmail calls then count, as "job-copilot", in that account's refusal log. */
+export const jobGmailAccount = new AsyncLocalStorage<string>();
+
+// 13/12: space_mailbox_2's "Units per minute per user" refusals came 10-190 s after triage ticks; its back-to-back calls spent the quota the Mail Copilot shares.
+/** Least gap between two Job Copilot Gmail calls (any account): at most ~7 calls/s, well under Gmail's per-user units. */
+export const JOB_GMAIL_CALL_GAP_MS = 150;
+let nextJobCallAt = 0;
+
+/** One Gmail REST call with the token (one retry on a per-user rate limit), paced by `gapMs` (tests inject fetch and run unpaced). */
+export function jobGmailCall(accessToken: string, fetchImpl: typeof fetch = fetch, retryDelayMs = 1500, gapMs = fetchImpl === fetch ? JOB_GMAIL_CALL_GAP_MS : 0) {
   return async function call(path: string, init: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown>> {
     for (let attempt = 0; ; attempt++) {
+      if (gapMs > 0) {
+        const at = Math.max(Date.now(), nextJobCallAt);
+        nextJobCallAt = at + gapMs;
+        if (at > Date.now()) await new Promise((resolve) => setTimeout(resolve, at - Date.now()));
+      }
+      const account = jobGmailAccount.getStore()?.toLowerCase();
+      if (account) noteGmailCall(account, `job-copilot | ${gmailCallKind(init.method, path)}`);
       const response = await fetchImpl(`${gmailApi}${path}`, {
         method: init.method ?? "GET",
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
@@ -64,6 +105,7 @@ export function jobGmailCall(accessToken: string, fetchImpl: typeof fetch = fetc
       let body: Record<string, unknown>;
       try { body = maskPasswordResetJson((text ? JSON.parse(text) : {}) as Record<string, unknown>); } catch { body = {}; }
       if (response.ok) return body;
+      if (account && gmailRefusal(response.status, body) === "RATE_LIMIT") logGmailRateLimit(account);
       // One retry for a per-user rate limit: these clear within seconds (a triage pass just before can trip them).
       if (attempt === 0 && gmailRefusal(response.status, body) === "RATE_LIMIT") {
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));

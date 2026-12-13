@@ -41,7 +41,7 @@ export function workspaceActionCategory(id: string): WorkspaceCategory {
   if (["pane-layout", "pane-span-all", "font-down"].includes(id)) return "layout";
   if (id.startsWith("surface-") || id === "docks") return "docks";
   if (workspaceRoomActionIds.includes(id) || id === "workspace-room" || ["room-focus", "room-toolbar", "category-color-filter"].includes(id)) return "room";
-  if (["debug-mode", "gateway-compression", "sensitive-data", "browser-fullscreen"].includes(id)) return "toggles";
+  if (["debug-mode", "gateway-compression", "gateway-pace-cap", "sensitive-data", "browser-fullscreen"].includes(id)) return "toggles";
   if (
     id === "sticky-note" ||
     id.startsWith("widget-")
@@ -96,6 +96,7 @@ const labels: Record<string, string> = {
   "resource-indicators": "Resource indicators", "cli-floats": "CLI controls", "sensitive-data": "Hide sensitive data",
   "debug-mode": "Debug (App diagnostics)",
   "gateway-compression": "Context compression",
+  "gateway-pace-cap": "Pace cap",
   "demo-mode": "Demo mode",
   "browser-fullscreen": "Full screen browser",
   "vibe-music": "Music",
@@ -118,6 +119,6 @@ export function workspaceActionLabel(action: IconToolbarAction) { return labels[
 export function workspaceActionToggle(action: IconToolbarAction): boolean | undefined {
   if (action.id === "browser-fullscreen") return Boolean(action.ariaPressed);
   if (action.id === "cli-floats") return !action.ariaPressed;
-  if (action.id.startsWith("widget-") || ["resource-indicators", "sensitive-data", "debug-mode", "gateway-compression", "osk-keyboard", "vibe-music", "live-model", "minimized-bar"].includes(action.id)) return Boolean(action.ariaPressed);
+  if (action.id.startsWith("widget-") || ["resource-indicators", "sensitive-data", "debug-mode", "gateway-compression", "gateway-pace-cap", "osk-keyboard", "vibe-music", "live-model", "minimized-bar"].includes(action.id)) return Boolean(action.ariaPressed);
   return undefined;
 }

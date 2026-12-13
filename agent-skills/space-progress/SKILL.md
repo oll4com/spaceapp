@@ -20,7 +20,9 @@ answer). Your reports add what only you know: where you are in the task and what
   Nous. Their Needs you card asks ONE question (operator request 2026-10-27): put it in `--needs`, the answers to pick from in
   `--options "A | B | C"` (at most 6) and your pick in `--recommended` (required with options). Ask last: first look it up yourself (Space
   Memory, your copilot's memory, the Vault, mail, files, the web) and name what you checked in `--checked "source: what it showed | ..."`
-  (1-8 items, required; the card shows them under "Checked first"). Their answer comes back as your next prompt
+  (1-8 items, required; the card shows them under "Checked first"). The card also says what it is about and which account or project
+  (`--about`), why it needs the operator and not you or Nous (`--why`) and, with options, what each one sets off (`--effects "A | B"`, one
+  per option): without them the report is refused (operator 12/12). Their answer comes back as your next prompt
   ("Operator's answer to your needs-you (...): ..."), a one-time code too: so end your turn right after the report and never wait
   or poll with timers (15/11: a turn polling for a Braintrust code never ended, and its 3 codes never arrived). The card stays while
   you report other work; it ends with their answer, a `done` or `failed` report that names the ask, or `needs-you "..." --needs none`
@@ -39,12 +41,12 @@ Do not report every small action: at most a few reports per step (30 an hour per
 node /opt/spaceapp/scripts/space-progress.mjs started "Pane reports slice 2: bridge route and script" --plan clipboard:<id> --step 2
 node /opt/spaceapp/scripts/space-progress.mjs progress "Submitted slice 2" --plan clipboard:<id> --step 2 --percent 40 --ticket q-<ticket>
 node /opt/spaceapp/scripts/space-progress.mjs needs-decision "Which VPN route for the browser?" --needs "Greece or Thailand; I recommend Greece (lower latency)"
-node /opt/spaceapp/scripts/space-progress.mjs needs-you "The invoice is rendered" --needs "Send the invoice to Acme as it is?" --options "Send it | Change it first" --recommended "Send it" --checked "Mail Copilot memory: no rule for Acme invoices | mail: Acme never answered an invoice before"
+node /opt/spaceapp/scripts/space-progress.mjs needs-you "The invoice is rendered" --needs "Send the invoice to Acme as it is?" --options "Send it | Change it first" --recommended "Send it" --about "Acme invoice 114 for March hosting, billed to the company account" --why "A send to a client goes out in your name" --effects "I send it to Acme today | I wait for your changes" --checked "Mail Copilot memory: no rule for Acme invoices | mail: Acme never answered an invoice before"
 node /opt/spaceapp/scripts/space-progress.mjs done "Slice 2 deployed on dev, tests green" --report-file /var/lib/spaceapp-user/agent-workspace/reports/<task>/report.md
 ```
 
 The same report is the MCP tool `space_progress_report` on the `space_progress` server (`space_browser` still accepts it)
-(`status`, `summary`, `plan`, `step`, `percent`, `ticket`, `next`, `needs`, `options`, `recommended`, `checked`, `report`).
+(`status`, `summary`, `plan`, `step`, `percent`, `ticket`, `next`, `needs`, `options`, `recommended`, `checked`, `about`, `why`, `effects`, `report`).
 
 ## Rules
 

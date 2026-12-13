@@ -12,6 +12,7 @@ import { buildCliAgentBootstrapMarkdown, buildJobCopilotPersonaMarkdown } from "
 import type { MailboxFactory } from "../src/job-apply/mailbox.js";
 import { matchAnswerMemory, type JobApplyGoogleAccess } from "../src/job-apply/service.js";
 import { fetchPublicUrl } from "../src/public-url-fetch.js";
+import { statedByDefault } from "./support/stated-asks.js";
 
 // Salary research reads public pages through fetchPublicUrl; here it answers trimmed copies of them, never the network.
 vi.mock("../src/public-url-fetch.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../src/public-url-fetch.js")>(), fetchPublicUrl: vi.fn() }));
@@ -55,8 +56,8 @@ async function fixture(extra: { jobApplyGoogle?: JobApplyGoogleAccess } = {}) {
   });
   await writeFile(join(root, "connector.key"), "synthetic-connector-key-with-enough-length-0123456789\n");
   const store = new InMemorySpaceStore();
-  const app = await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyMailboxes: mailboxes, ...extra,
-    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
+  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, jobApplyMailboxes: mailboxes, ...extra,
+    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });

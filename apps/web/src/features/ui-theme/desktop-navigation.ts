@@ -78,6 +78,7 @@ export const desktopActionDescriptions: Record<string, string> = {
   "browser-fullscreen": "Toggle full screen browser mode (F11).",
   "debug-mode": "Toggle global debug diagnostics (debug-on / debug-off) and technical event capture.",
   "gateway-compression": "Compress tool output in Space Gateway before it reaches the AI providers (asks first).",
+  "gateway-pace-cap": "Hold background work at today's share of each account's week in Space Gateway; your own turns always run.",
   "vpn-city": "Rotate to a new egress city for NordVPN or Mullvad.",
   "sign-out": "End your Space login on this browser.",
   "system-analytics": "Live system telemetry, model performance, CPU & RAM, and CLI sessions.",

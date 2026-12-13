@@ -19,6 +19,7 @@ import { scannerDir, trivyPaths } from "./space-security-scanner-setup.mjs";
 
 /** The fixed probe the collector runs on every host (read only; "refresh" also refreshes the package lists). */
 export const PROBE_FILE = new URL("./space-security-probe.sh", import.meta.url);
+const E2B_FILE = new URL("./space-security-e2b.mjs", import.meta.url);
 
 const NAME = /^[A-Za-z0-9@][A-Za-z0-9@+._:~/-]{0,199}$/;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9+._:~-]{0,119}$/;
@@ -195,15 +196,26 @@ function runCode(file, args, timeoutMs = 150_000) {
 }
 /** POSIX single quotes: the qm wrapper reaches pve over SSH, whose shell parses the command line once more. */
 export const shellQuote = (arg) => `'${String(arg).replace(/'/g, `'\\''`)}'`;
-/** One command in a QEMU guest through its guest agent; answers the guest's exit code and stdout. */
-export async function guestExec(vmid, argv, timeoutSeconds = 120) {
-  const { out } = await runCode("qm", ["guest", "exec", vmid, "--timeout", String(timeoutSeconds), "--", ...argv.map(shellQuote)], (timeoutSeconds + 30) * 1000);
+/** One command in a QEMU guest through its guest agent (on `pve`, or over SSH on another server); answers the guest's exit code and stdout. */
+export async function guestExec(vmid, argv, timeoutSeconds = 120, server = null) {
+  const args = ["guest", "exec", vmid, "--timeout", String(timeoutSeconds), "--", ...argv.map(shellQuote)];
+  const { out } = await (server ? runCode("ssh", [...SSH_OPTIONS, server, "qm", ...args], (timeoutSeconds + 30) * 1000) : runCode("qm", args, (timeoutSeconds + 30) * 1000));
   const answer = JSON.parse(out);
   return { code: Number(answer.exitcode ?? 1), out: String(answer["out-data"] ?? "") };
 }
 
+/** qm:<id> or pct:<id>, with @<server> for a guest on a Proxmox server other than `pve`. */
+const GUEST_ALIAS = /^(qm|pct):(\d{2,6})(?:@([A-Za-z][A-Za-z0-9_.-]{0,62}))?$/;
 const PVE_SHELL = ["-n", "ssh", "-i", "/root/.ssh/id_rsa", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "spaceapp-user@192.0.2.1"];
 const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"];
+
+const E2B_BOX = /^e2b:(template|[a-z0-9]{8,58})$/;
+/** Runs space-security-e2b.mjs on public-host, where the provisioner and its E2B key live. */
+// shortcut: public-host is the `vm_lab_f` SSH alias with root; name it in Setup when the provisioner moves.
+async function e2b(args, timeoutMs = 150_000) {
+  const program = `const PROBE = ${JSON.stringify(await readFile(PROBE_FILE, "utf8"))};\n${await readFile(E2B_FILE, "utf8")}`;
+  return run("ssh", [...SSH_OPTIONS, "vm_lab_f", "sudo", "-n", "/opt/node-22/bin/node", "--input-type=module", "-", ...args], { input: program, timeoutMs });
+}
 
 /** Runs the probe on the host and returns its raw output. */
 export async function probe(alias, refresh) {
@@ -211,15 +223,17 @@ export async function probe(alias, refresh) {
   const PROBE = await readFile(PROBE_FILE, "utf8");
   if (alias === "local") return run("sh", ["-s", arg], { input: PROBE });
   if (alias === "pve") return run("sudo", [...PVE_SHELL, "sh", "-s", arg], { input: PROBE });
-  const qm = /^qm:(\d{2,6})$/.exec(alias);
-  if (qm) return (await guestExec(qm[1], ["sh", "-c", PROBE, "probe", arg], 120)).out;
-  const pct = /^pct:(\d{2,6})$/.exec(alias);
-  if (pct) {
+  const box = E2B_BOX.exec(alias);
+  if (box) return e2b(["probe", box[1], arg], 420_000);
+  const guest = GUEST_ALIAS.exec(alias);
+  if (guest?.[1] === "qm") return (await guestExec(guest[2], ["sh", "-c", PROBE, "probe", arg], 120, guest[3])).out;
+  if (guest?.[3]) return run("ssh", [...SSH_OPTIONS, guest[3], "pct", "exec", guest[2], "--", "sh", "-s", arg], { input: PROBE });
+  if (guest) { // a container on pve
     const dir = await mkdtemp(join(tmpdir(), "space-security-probe-"));
     try {
       const file = join(dir, "probe.sh");
       await writeFile(file, PROBE.replace('[ "$1" = refresh ]', `[ "${arg}" = refresh ]`), { mode: 0o600 });
-      return await run(join(homedir(), "scripts", "codex_pve_ct_run.sh"), ["--timeout", "120", "--file", file, pct[1]]);
+      return await run(join(homedir(), "scripts", "codex_pve_ct_run.sh"), ["--timeout", "120", "--file", file, guest[2]]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -317,14 +331,15 @@ const MAC_PROBE = `echo "## os"; sw_vers; echo "## updates"; softwareupdate --li
 
 /** Runs the Windows commands one by one (over the guest agent or Windows OpenSSH) into one sectioned text; a failed command leaves its section empty. */
 async function windowsProbe(alias) {
-  const qm = /^qm:(\d{2,6})$/.exec(alias);
+  const guest = GUEST_ALIAS.exec(alias);
+  const qm = guest?.[1] === "qm" ? guest : null;
   if (!qm && !/^[A-Za-z][A-Za-z0-9_.-]{0,62}$/.test(alias)) throw new Error(`Not a Windows host alias: ${alias}`);
   const quote = (arg) => /[\s"]/.test(arg) ? `"${arg}"` : arg;
   let text = "";
   for (const [section, argv] of Object.entries(WINDOWS_COMMANDS)) {
     // The Windows Update search can take minutes; Windows Server 2008 R2's PowerShell 2 does not start under the guest agent at all.
     const seconds = section === "updates" ? 600 : 120;
-    const result = await (qm ? guestExec(qm[1], argv, seconds) : runCode("ssh", [...SSH_OPTIONS, alias, ...argv.map(quote)], seconds * 1000)).catch(() => null);
+    const result = await (qm ? guestExec(qm[2], argv, seconds, qm[3]) : runCode("ssh", [...SSH_OPTIONS, alias, ...argv.map(quote)], seconds * 1000)).catch(() => null);
     if (section === "os" && result?.code !== 0) throw new Error("wmic os answered no data");
     text += `## ${section}\n${result?.code === 0 ? (section === "reboot" ? "yes" : result.out.replace(/\r/g, "")) : ""}\n`;
   }
@@ -446,64 +461,110 @@ export async function collectPublicInstaller(fetchImpl = fetch) {
   };
 }
 
-/** Hosts from ~/.ssh/config (aliases with a vmNNN/ctNNN name map to their guest) and the Proxmox guest lists. */
-export function discoverHosts(sshConfig, qmList, pctList, localName = hostname()) {
+/** The Host blocks of ~/.ssh/config: every name, the User and the HostName. */
+function sshAliases(sshConfig) {
   const aliases = new Map();
   let current = null;
   for (const line of sshConfig.split("\n")) {
     const host = /^Host\s+(.+)$/.exec(line.trim());
     if (host) {
       const names = host[1].split(/\s+/).filter((name) => !name.includes("*"));
-      current = { alias: names[0], names, user: null };
+      current = { alias: names[0], names, user: null, hostName: null };
       aliases.set(current.alias, current);
       continue;
     }
     const user = /^User\s+(\S+)/.exec(line.trim());
     if (user && current) current.user = user[1];
+    const address = /^HostName\s+(\S+)/.exec(line.trim());
+    if (address && current) current.hostName = address[1];
   }
+  return aliases;
+}
+
+/**
+ * The Proxmox servers to list guests on: SSH aliases named pve, pve-*, *-pve or civo-*, one per address, `pve` first (its guests keep
+ * the plain qm:/pct: aliases; another server's are qm:<id>@<server>).
+ * shortcut: servers are found by alias name; add a Setup list of servers when one is named otherwise.
+ */
+export function proxmoxServers(sshConfig) {
+  const servers = [...sshAliases(sshConfig).values()].filter((entry) => /^(pve(-[\w-]+)?|[\w-]+-pve|civo-[\w-]+)$/.test(entry.alias))
+    .sort((a, b) => Number(b.alias === "pve") - Number(a.alias === "pve"));
+  const seen = new Set();
+  return servers.filter((entry) => !(entry.hostName && seen.has(entry.hostName)) && seen.add(entry.hostName ?? entry.alias)).map((entry) => entry.alias);
+}
+
+/**
+ * Hosts from ~/.ssh/config (aliases with a vmNNN/ctNNN name map to their guest) and each Proxmox server's guest lists
+ * ({ server, qm, pct }; qm null: the server did not answer), and the Nous Cloud E2B boxes ({ id, state, invite }; null: not read).
+ * Every host carries the server it runs on.
+ */
+export function discoverHosts(sshConfig, servers, localName = hostname(), boxes = null) {
+  const aliases = sshAliases(sshConfig);
   const guestAlias = new Map();
   for (const entry of aliases.values()) {
     for (const name of entry.names) {
-      const id = /^(?:vm|ct)(\d{2,6})$/.exec(name);
-      // Admin-only and git aliases (Windows Administrator, the Gitea git user) are not inventory paths.
-      if (id && !guestAlias.has(id[1]) && entry.user !== "git") guestAlias.set(id[1], entry);
+      const id = /^(vm|ct)(\d{2,6})$/.exec(name);
+      // Keyed by kind: vm_lab_q (the Windows lab) is not LXC public-host (11/12). Git aliases (the Gitea git user) are not inventory paths.
+      const key = id && `${id[1] === "vm" ? "qm" : "pct"}:${id[2]}`;
+      if (key && !guestAlias.has(key) && entry.user !== "git") guestAlias.set(key, entry);
     }
   }
-  const hosts = [{ alias: "pve", label: "Proxmox host (pve)", reach: "PVE_SHELL", status: "ACTIVE", osFamily: "PROXMOX" },
-    { alias: PUBLIC_INSTALLER, label: "Public installer oll4com-spaceapp", reach: "LOCAL", status: "ACTIVE", osFamily: "UNKNOWN" }];
-  const guests = [
-    ...qmList.split("\n").map((line) => /^\s*(\d+)\s+(\S+)\s+(running|stopped|paused)\b/.exec(line)).filter(Boolean).map((m) => ({ id: m[1], name: m[2], state: m[3], kind: "qm" })),
-    ...pctList.split("\n").map((line) => /^(\d+)\s+(running|stopped)\s+(?:\S+\s+)?(\S+)\s*$/.exec(line.trim())).filter(Boolean).map((m) => ({ id: m[1], name: m[3], state: m[2], kind: "pct" }))
-  ];
+  // A server that did not answer is UNREACHABLE, so its guests missing from this list are not taken for gone (forgetHost).
+  const pveDown = servers.some(({ server, qm }) => server === "pve" && qm === null);
+  const hosts = [{ alias: "pve", label: "Proxmox host (pve)", reach: "PVE_SHELL", status: pveDown ? "UNREACHABLE" : "ACTIVE", osFamily: "PROXMOX", server: "pve" },
+    { alias: PUBLIC_INSTALLER, label: "Public installer oll4com-spaceapp", reach: "LOCAL", status: "ACTIVE", osFamily: "UNKNOWN", server: null }];
+  for (const { server, qm } of servers) if (server !== "pve")
+    hosts.push({ alias: server, label: `Proxmox host (${server})`, reach: "SSH", status: qm === null ? "UNREACHABLE" : "ACTIVE", osFamily: "PROXMOX", server });
+  const guests = servers.flatMap(({ server, qm, pct }) => [
+    ...(qm ?? "").split("\n").map((line) => /^\s*(\d+)\s+(\S+)\s+(running|stopped|paused)\b/.exec(line)).filter(Boolean).map((m) => ({ id: m[1], name: m[2], state: m[3], kind: "qm", server })),
+    ...(pct ?? "").split("\n").map((line) => /^(\d+)\s+(running|stopped)\s+(?:\S+\s+)?(\S+)\s*$/.exec(line.trim())).filter(Boolean).map((m) => ({ id: m[1], name: m[3], state: m[2], kind: "pct", server }))
+  ]);
+  // One id on two servers (a stopped rollback copy and the live guest, 12/12): the SSH alias and `local` go to the running copy.
+  const primary = new Map();
   for (const guest of guests) {
-    const alias = guestAlias.get(guest.id);
+    const key = `${guest.kind}:${guest.id}`;
+    if (!primary.has(key) || (primary.get(key).state !== "running" && guest.state === "running")) primary.set(key, guest);
+  }
+  for (const guest of guests) {
+    const key = `${guest.kind}:${guest.id}`;
+    const main = primary.get(key) === guest;
+    const alias = main ? guestAlias.get(key) : undefined;
     const windows = alias && /^(Administrator|spaceadmin)$/.test(alias.user ?? "");
     const label = `${guest.kind === "qm" ? "VM" : "CT"}${guest.id} ${guest.name}`.replace(/[^A-Za-z0-9 ._()-]/g, "-").slice(0, 80);
     // The guest this runs in: its hostname is the guest's name (codex-dev on public-host) or vm<id>/ct<id> (vm_lab_j on public-host).
-    const local = [guest.name, `${guest.kind === "qm" ? "vm" : "ct"}${guest.id}`].includes(localName);
+    const local = main && [guest.name, `${guest.kind === "qm" ? "vm" : "ct"}${guest.id}`].includes(localName);
     hosts.push({
-      alias: local ? "local" : alias ? alias.alias : `${guest.kind}:${guest.id}`,
+      alias: local ? "local" : alias ? alias.alias : guest.server === "pve" ? key : `${key}@${guest.server}`,
       label, reach: local ? "LOCAL" : alias ? "SSH" : guest.kind === "qm" ? "QM_GUEST_EXEC" : "PCT_EXEC",
-      status: guest.state === "running" ? "ACTIVE" : "STOPPED", osFamily: windows ? "WINDOWS" : alias?.user === "spaceapp-lab-recovery" ? "MACOS" : "UNKNOWN"
+      status: guest.state === "running" ? "ACTIVE" : "STOPPED", osFamily: windows ? "WINDOWS" : alias?.user === "spaceapp-lab-recovery" ? "MACOS" : "UNKNOWN",
+      server: guest.server
     });
   }
+  // The machine the collector runs on always exists, even when no Proxmox list names it (public-host on KubeVirt, 12/12).
+  if (!hosts.some((host) => host.alias === "local"))
+    hosts.push({ alias: "local", label: `This server (${localName})`.replace(/[^A-Za-z0-9 ._()-]/g, "-").slice(0, 80), reach: "LOCAL", status: "ACTIVE", osFamily: "UNKNOWN", server: null });
+  // The template every new box starts from, and the boxes; a paused box is listed but never woken to probe (operator 12/12).
+  if (boxes) hosts.push({ alias: "e2b:template", label: "E2B box template", reach: "E2B", status: "ACTIVE", osFamily: "UNKNOWN", server: "e2b" },
+    ...boxes.filter((box) => /^[a-z0-9]{8,58}$/.test(box.id)).map((box) => ({ alias: `e2b:${box.id}`, label: `Nous Cloud ${box.invite === "pool" ? "pool " : ""}box ${box.id}`,
+      reach: "E2B", status: box.state === "running" ? "ACTIVE" : "STOPPED", osFamily: "UNKNOWN", server: "e2b" })));
   return hosts;
 }
 
 async function main(argv) {
   const [command, alias, ...flags] = argv;
   if (command === "discover") {
-    const [sshConfig, qmList, pctList] = await Promise.all([
-      readFile(join(homedir(), ".ssh", "config"), "utf8").catch(() => ""),
-      run("ssh", [...SSH_OPTIONS, "pve", "qm", "list"]).catch(() => ""),
-      run("ssh", [...SSH_OPTIONS, "pve", "pct", "list"]).catch(() => "")
-    ]);
-    return discoverHosts(sshConfig, qmList, pctList);
+    const sshConfig = await readFile(join(homedir(), ".ssh", "config"), "utf8").catch(() => "");
+    const servers = await Promise.all(proxmoxServers(sshConfig).map(async (server) => {
+      const [qm, pct] = await Promise.all(["qm", "pct"].map((tool) => run("ssh", [...SSH_OPTIONS, server, tool, "list"]).catch(() => null)));
+      return { server, qm, pct };
+    }));
+    const boxes = await e2b(["list"]).then((out) => JSON.parse(out), () => null);
+    return discoverHosts(sshConfig, servers, hostname(), boxes);
   }
   if (command === "collect" && alias === PUBLIC_INSTALLER) return collectPublicInstaller();
   if (command === "collect" && alias) {
     const label = flags.find((flag) => flag.startsWith("--label="))?.slice(8) ?? alias;
-    const reach = alias === "local" ? "LOCAL" : alias === "pve" ? "PVE_SHELL" : alias.startsWith("qm:") ? "QM_GUEST_EXEC" : alias.startsWith("pct:") ? "PCT_EXEC" : "SSH";
+    const reach = alias === "local" ? "LOCAL" : alias === "pve" ? "PVE_SHELL" : alias.startsWith("qm:") ? "QM_GUEST_EXEC" : alias.startsWith("pct:") ? "PCT_EXEC" : alias.startsWith("e2b:") ? "E2B" : "SSH";
     const family = flags.find((flag) => flag.startsWith("--family="))?.slice(9);
     if (family === "WINDOWS") return parseWindowsProbe(await windowsProbe(alias), { alias, label, reach });
     if (family === "MACOS") {

@@ -20,6 +20,8 @@ export interface EngineerPoolDeps {
   /** The kickoff is typed once, at the worker CLI's empty prompt. */
   kickoff: { ready(pane: Pane): Promise<boolean>; send(pane: Pane, text: string): Promise<void> };
   providerRooms?(owner: string): Promise<NousProviderRoom[]>;
+  /** Why a LEASED worker (no space_engineer_next yet) cannot start: its model's limit or pace hold (until, when said), or its CLI ended; null while it may start. */
+  stalled?(pane: Pane): Promise<{ reason: string; limited: boolean; until: number | null } | null>;
   serverLoad?(): Promise<string | null>;
   notice?(owner: string, key: string, line: string): unknown;
   /** S8 intake: the merge queue's report, whose abandoned FAILED / CONFLICT tickets become FIX projects. */
@@ -53,12 +55,15 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
   const noticed = new Set<string>();
   // Live 6/12: QUEUED projects (no areas, so no auto-triage) waited 8 h on an idle lead; the lead is told once per change of its QUEUED set.
   const nudged = new Map<string, string>();
+  // Live 11/12: Opus workers were held by the gateway's pace cap while providerRooms (week quota) still showed room; the model that stalled a worker is skipped until then.
+  const heldModels = new Map<string, number>();
+  const held = (modelId: string) => (heldModels.get(modelId) ?? 0) > Date.now();
 
   async function pickModel(owner: string): Promise<{ modelId: string; runtimeId: string; claudeShut: boolean } | string> {
     const rooms = (await deps.providerRooms?.(owner).catch(() => [])) ?? [];
-    const claudeShut = rooms.length > 0 && claudeMaxHasNoRoom(rooms);
+    const claudeShut = (rooms.length > 0 && claudeMaxHasNoRoom(rooms)) || held("claude:opus");
     if (!claudeShut) return { modelId: "claude:opus", runtimeId: "cli:claude", claudeShut };
-    if (!noRoomPools(rooms).some((room) => room.key === "codex")) return { modelId: "gpt-6-astra", runtimeId: "cli:codex", claudeShut };
+    if (!noRoomPools(rooms).some((room) => room.key === "codex") && !held("gpt-6-astra")) return { modelId: "gpt-6-astra", runtimeId: "cli:codex", claudeShut };
     return "Claude and Codex have no room now: no Engineer worker opens until one has (Opus, or Astra while Claude has none).";
   }
 
@@ -68,7 +73,16 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
     const projects = new Map((await service.projects(owner)).map((project) => [project.id, project]));
     const live: Pane[] = [];
     for (const worker of workers) {
-      const project = projects.get(workerOf(worker)!);
+      let project = projects.get(workerOf(worker)!);
+      // A worker stalled before space_engineer_next: its project goes back to READY now, no attempt counted (expiry counts only real ones).
+      const stall = project?.status === "LEASED" && (!project.paneId || project.paneId === worker.id) ? await deps.stalled?.(worker).catch(() => null) : null;
+      if (project && stall) {
+        // shortcut: a limit without a reset time holds its model 30 minutes (one lease); read the reset from the screen if that flaps.
+        if (stall.limited && worker.modelId) heldModels.set(worker.modelId, stall.until ?? Date.now() + 30 * 60_000);
+        const stalledProject = project;
+        project = await service.setStatus(owner, project.id, "READY", { role: "LEAD", paneId: null }, `Worker ${worker.id} did not start: ${stall.reason}`).catch(() => stalledProject);
+        projects.set(project.id, project);
+      }
       const held = project && !ENGINEER_CLOSED_STATUSES.includes(project.status) && project.status !== "READY" && project.status !== "QUEUED"
         && (!project.paneId || project.paneId === worker.id) && !live.some((other) => workerOf(other) === project.id);
       if (held) { live.push(worker); continue; }

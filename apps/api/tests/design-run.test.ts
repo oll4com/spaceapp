@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultDesignPaneMetadata, type Pane } from "@space/contracts";
+import { DESIGN_VARIANT_LABELS, defaultDesignPaneMetadata, evaluateDesignChecks, type Pane } from "@space/contracts";
 import { InMemoryDesignRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createDesignService, type DesignRenderInput, type DesignServiceOptions } from "../src/design/service.js";
@@ -27,7 +27,7 @@ async function fixture(extra: Partial<DesignServiceOptions> = {}) {
   const notifications: Array<{ action: "raise" | "resolve"; key: string; severity?: string; kind?: string }> = [];
   const kickoffs: string[] = [];
   const renders: DesignRenderInput[] = [];
-  const attached: Array<{ postId: string; assets: Array<{ artifactId: string; label: string }> }> = [];
+  const attached: Array<{ postId: string; assets: Array<{ artifactId: string; label: string; alt?: string }> }> = [];
   const repository = new InMemoryDesignRepository();
   const service = createDesignService({
     repository, store, artifactRoot, brandRoot: "/opt/spaceapp/apps/web/public/brand",
@@ -261,7 +261,7 @@ describe("Design pane request loop", () => {
     expect(delivered.assets.map((asset) => [asset.artifactId, asset.width]).sort()).toEqual(assets.map((asset) => [asset.artifactId, asset.width]).sort());
     expect(delivered.assets.find((asset) => asset.assetId === assets[0]!.id)).toMatchObject({ matchesFormat: true, description: 'Template photo-headline: headline "SpaceApp 0.3"',
       madeBy: designer, engine: "TEMPLATE", replacedBy: null });
-    expect(attached).toEqual([{ postId: "mktpost:post123", assets: expect.arrayContaining([{ artifactId: assets[0]!.artifactId, label: "X post" }, { artifactId: assets[1]!.artifactId, label: "LinkedIn post" }]) }]);
+    expect(attached).toEqual([{ postId: "mktpost:post123", assets: expect.arrayContaining([{ artifactId: assets[0]!.artifactId, label: "X post", alt: assets[0]!.description }, { artifactId: assets[1]!.artifactId, label: "LinkedIn post", alt: assets[1]!.description }]) }]);
     expect(notifications.filter((entry) => entry.action === "raise")).toEqual([{ action: "raise", key: `design:ready:${created.request.id}`, severity: "INFO", kind: "DESIGN_READY" }]);
 
     // A text edit re-renders the stored template; "Also make" another format keeps the chain of versions.
@@ -321,6 +321,27 @@ describe("Design pane request loop", () => {
     await expect(service.cancel(owner, cancelled.request.id, "Codex CLI")).rejects.toThrow(/CANCELLED/);
   });
 
+  it("refuses an agent's delivery of a render that fails its quality checks; the operator may still send it (12/12)", async () => {
+    const grey = evaluateDesignChecks({ formatId: "square", width: 1080, fit: 1, overflow: false,
+      texts: [{ role: "subline", px: 43, bold: false, contrast: 1.3, insideSafeArea: true, letterPixels: 900 }] });
+    const { service, fromPane, openDesign, renders } = await fixture({
+      render: async (_owner, input) => { renders.push(input); return { bytes: pngOf(input.width, input.height), mimeType: "image/png", width: input.width, height: input.height, checks: grey }; }
+    });
+    const pane = openDesign();
+    const created = await service.createRequest(owner, fromPane, { brief: "Square", formatIds: ["square"], referenceArtifactIds: [] });
+    await service.takeNext(owner, pane);
+    const failing = await service.render(owner, pane, { templateId: "photo-headline", formatId: "square", params: { subline: "Grey" }, requestId: created.request.id, madeBy: designer });
+    expect(renders.at(-1)).toMatchObject({ formatId: "square", width: 1080 });
+    expect(failing.checks).toMatchObject({ pass: false, minContrast: 1.3, reasons: ["Low contrast: subline 1.3:1 (needs 4.5:1)."] });
+    await expect(service.deliver(owner, pane, created.request.id, { assetIds: [failing.id] })).rejects.toThrow(`${failing.id} fails its quality checks: Low contrast: subline 1.3:1 (needs 4.5:1).`);
+    expect((await service.request(owner, created.request.id)).request.status).toBe("IN_PROGRESS");
+    // Images without a template text layer carry no checks and are delivered.
+    const generated = await service.generateImage(owner, pane, { engine: "NANO_BANANA", prompt: "A calm sky", formatId: "square", requestId: created.request.id, madeBy: designer });
+    expect(generated.asset.checks).toBeNull();
+    // The operator sees the warnings in the Studio and keeps or sends the design.
+    expect((await service.approve(owner, created.request.id, { assetIds: [failing.id] })).request).toMatchObject({ status: "DELIVERED", resultAssetIds: [failing.id] });
+  });
+
   it("takes nothing while paused and never touches another owner's media", async () => {
     const { store, service, fromPane, kickoffs, openDesign } = await fixture();
     const pane = openDesign();
@@ -336,5 +357,112 @@ describe("Design pane request loop", () => {
     await expect(service.createRequest(owner, fromPane, { brief: "Use this", formatIds: ["square"], referenceArtifactIds: [stranger.artifact.id] })).rejects.toThrow(/not found in your rooms/);
     const other: Pane = store.createPane({ roomId: strangerRoom.id, title: "Shell", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
     await expect(service.takeNext(owner, other)).rejects.toThrow(/Design pane/);
+  });
+
+  it("a BRAND_KIT request: only the operator, with the address and their rights; the designer's kit is a draft no render takes until accepted", async () => {
+    const { service, fromPane, requesterRoom, openDesign } = await fixture();
+    const pane = openDesign();
+    const operator = { kind: "OPERATOR" as const, roomId: requesterRoom.id, label: "You" };
+    const brief = "Draft a brand kit from https://brand.example/";
+    await expect(service.createRequest(owner, fromPane, { brief, formatIds: [], referenceArtifactIds: [], purpose: "BRAND_KIT", brandRights: true })).rejects.toThrow(/operator's request/);
+    await expect(service.createRequest(owner, operator, { brief, formatIds: [], referenceArtifactIds: [], purpose: "BRAND_KIT" })).rejects.toThrow(/own the brand/);
+    await expect(service.createRequest(owner, operator, { brief: "A kit from our site", formatIds: [], referenceArtifactIds: [], purpose: "BRAND_KIT", brandRights: true })).rejects.toThrow(/address/);
+    const graphic = (await service.createRequest(owner, operator, { brief: "Post", formatIds: ["x"], referenceArtifactIds: [], designPaneId: pane.id })).request;
+    expect(graphic.purpose).toBe("GRAPHIC");
+    const created = (await service.createRequest(owner, operator, { brief, formatIds: [], referenceArtifactIds: [], purpose: "BRAND_KIT", brandRights: true, designPaneId: pane.id })).request;
+    expect(created.purpose).toBe("BRAND_KIT");
+    await service.takeNext(owner, pane);
+    const next = await service.takeNext(owner, pane);
+    if (next.done) throw new Error("expected the brand kit request");
+    expect(next.request.id).toBe(created.id);
+    expect(next.note).toMatch(/space_design_brand_kit_propose/);
+
+    const kit = { name: "Example", colors: { background: "#FFFFFF", surface: "#FFFFFF", text: "#111111", primary: "#DDDDDD", accent: "#1F4FD8" }, fonts: { heading: "Literata" as const, body: "Inter" as const }, voice: "Plain and warm." };
+    await expect(service.proposeBrandKit(owner, pane, { requestId: graphic.id, kit, logoAssetIds: [] })).rejects.toThrow(/not a brand kit/);
+    const logo = await service.saveAsset(owner, pane, { bytes: pngOf(256, 256), formatId: "square", engine: "UPLOAD", label: "Logo", prompt: null, requestId: created.id, parentAssetId: null,
+      description: "The Example logo", madeBy: designer });
+    const proposed = await service.proposeBrandKit(owner, pane, { requestId: created.id, kit, logoAssetIds: [logo.id] });
+    expect(proposed.brandKit).toMatchObject({ name: "Example", draft: true, logos: [logo.artifactId] });
+    expect(proposed.request).toMatchObject({ status: "DELIVERED", resultAssetIds: [logo.id] });
+    // Light grey on white fails the large-text limit; the draft names it.
+    expect(proposed.contrastIssues).toEqual([expect.objectContaining({ foreground: "primary", background: "background", required: 3 })]);
+    await expect(service.proposeBrandKit(owner, pane, { requestId: created.id, kit, logoAssetIds: [] })).rejects.toThrow(/DELIVERED/);
+
+    await expect(service.brandKit(owner, proposed.brandKit.id)).rejects.toThrow(/draft/);
+    await expect(service.render(owner, pane, { templateId: "photo-headline", formatId: "x", params: { headline: "Hi" }, brandKitId: proposed.brandKit.id, madeBy: designer })).rejects.toThrow(/draft/);
+    await expect(service.createRequest(owner, fromPane, { brief: "Post", formatIds: ["x"], referenceArtifactIds: [], brandKitId: proposed.brandKit.id })).rejects.toThrow(/draft/);
+    expect((await service.updateBrandKit(owner, proposed.brandKit.id, { draft: false })).draft).toBe(false);
+    expect((await service.brandKit(owner, proposed.brandKit.id)).name).toBe("Example");
+  });
+
+  it("three variants: the requester gets all three; the operator picks on a card and the request returns to the designer with the answer (Design plan stage 7)", async () => {
+    const asks: unknown[] = [];
+    let clock = Date.now();
+    const { service, fromPane, requesterRoom, kickoffs, openDesign } = await fixture({ now: () => clock, notifications: {
+      raise: async (input) => { if (input.kind === "DESIGN_QUESTION") asks.push((input.payload as { ask?: unknown }).ask); return {} as never; }, resolve: async () => 1 } });
+    const pane = openDesign();
+    const make = (requestId: string, label: string) => service.render(owner, pane, { templateId: "gradient-headline", formatId: "x", params: { headline: label }, requestId, label, madeBy: designer });
+
+    // An agent chooses itself: every variant is delivered under its label.
+    const forAgent = await service.createRequest(owner, fromPane, { brief: "Launch post", formatIds: ["x", "story"], referenceArtifactIds: [], variants: 3 });
+    expect(forAgent.request).toMatchObject({ variants: 3, chooser: "REQUESTER" });
+    expect((await service.takeNext(owner, pane) as { note: string }).note).toMatch(/Make 3 different directions in the first format only.*Variant A, Variant B, Variant C.*deliver them all/);
+    const three = await Promise.all(DESIGN_VARIANT_LABELS.map((label) => make(forAgent.request.id, label)));
+    const delivered = await service.deliver(owner, pane, forAgent.request.id, { assetIds: three.map((asset) => asset.id) });
+    expect(delivered.assets.map((asset) => asset.label)).toEqual([...DESIGN_VARIANT_LABELS]);
+
+    // The operator chooses on a card: the options name the artifacts, and the answered request comes back to its designer.
+    const forOperator = await service.createRequest(owner, { kind: "OPERATOR", roomId: requesterRoom.id, label: "You" }, { brief: "Launch post", formatIds: ["x", "story"], referenceArtifactIds: [], variants: 3 });
+    expect(forOperator.request.chooser).toBe("OPERATOR");
+    expect((await service.takeNext(owner, pane) as { note: string }).note).toMatch(/space_design_ask which one to finish/);
+    const options = (await Promise.all(DESIGN_VARIANT_LABELS.map((label) => make(forOperator.request.id, label)))).map((asset) => `${asset.label} (${asset.artifactId})`);
+    await service.ask(owner, pane, forOperator.request.id, "Which one should I finish?", options);
+    expect(asks).toEqual([expect.objectContaining({ options, answer: { kind: "COPILOT_QUESTION", copilot: "DESIGN", questionId: forOperator.request.id } })]);
+    expect(await service.takeNext(owner, pane)).toMatchObject({ done: true });
+    // The answer wakes the designer (the card's answer goes through the service, not the Requests route); inside the kickoff gap the queue pass does.
+    const kicked = kickoffs.length;
+    await service.answer(owner, forOperator.request.id, options[1]!);
+    expect(kickoffs).toHaveLength(kicked);
+    clock += 61_000;
+    expect(await service.dispatchQueued()).toBe(1);
+    expect(kickoffs).toHaveLength(kicked + 1);
+    const back = await service.takeNext(owner, pane) as { request: { id: string; answer: string }; note: string };
+    expect(back.request).toMatchObject({ id: forOperator.request.id, answer: options[1] });
+    expect(back.note).toMatch(/operator answered your question.*make only that one in every format/);
+    expect(await service.takeNext(owner, pane)).toMatchObject({ done: true });
+    await service.ask(owner, pane, forOperator.request.id, "Keep the tagline?");
+    clock += 61_000;
+    await service.answer(owner, forOperator.request.id, "Yes");
+    expect(kickoffs).toHaveLength(kicked + 2);
+    await service.deliver(owner, pane, forOperator.request.id, { assetIds: [(await make(forOperator.request.id, "Final")).id] });
+    expect(await service.dispatchQueued()).toBe(0);
+
+    // One design asks for nothing extra, and more than the cards compare is refused.
+    await service.createRequest(owner, fromPane, { brief: "Plain", formatIds: ["x"], referenceArtifactIds: [] });
+    expect((await service.takeNext(owner, pane) as { note: string; request: { variants: number } })).toMatchObject({ request: { variants: 1 }, note: expect.not.stringMatching(/Variant/) });
+    await expect(service.createRequest(owner, fromPane, { brief: "Too many", formatIds: ["x"], referenceArtifactIds: [], variants: 4 })).rejects.toThrow();
+  });
+
+  it("a ready motion preset: the request must be one the script renders, and the designer is told to run it (plan clipboard:eomyn4R-tqpn stage 12)", async () => {
+    const { service, fromPane, openDesign } = await fixture();
+    const pane = openDesign();
+    const motion = { brief: "Animate design dasset:still001", formatIds: ["story"], referenceArtifactIds: [], engine: "MOTION" as const, templateId: "stat-card" as const };
+    for (const [patch, message] of [
+      [{ params: { motionPreset: "spin" } }, /motionPreset must be one of reveal, kinetic-headline, logo-sting, count-up, carousel-reel/],
+      [{ engine: "TEMPLATE" as const, params: { motionPreset: "reveal" } }, /needs engine MOTION/],
+      [{ templateId: undefined, params: { motionPreset: "reveal" } }, /templateId/],
+      [{ params: { motionPreset: "logo-sting" } }, /logo template only/],
+      [{ templateId: "carousel-slide" as const, params: { motionPreset: "carousel-reel" } }, /params\.slides/],
+      [{ formatIds: ["story", "og"], params: { motionPreset: "reveal" } }, /og is an image-only format/]
+    ] as const) await expect(service.createRequest(owner, fromPane, { ...motion, ...patch }), JSON.stringify(patch)).rejects.toThrow(message);
+    await service.createRequest(owner, fromPane, { ...motion, params: { statistic: "42%", label: "Faster", motionPreset: "count-up" } });
+    const taken = await service.takeNext(owner, pane) as { note: string; params: Record<string, unknown>; motion: { defaultDurationSec: number } };
+    expect(taken.params).toEqual({ statistic: "42%", label: "Faster", motionPreset: "count-up" });
+    expect(taken.note).toMatch(/write no composition/);
+    expect(taken.note).toMatch(new RegExp(`node \\S+/scripts/space-design-motion\\.mjs --preset count-up --template stat-card --format <formatId> --params <params\\.json> --brand-kit <brandKit\\.json> --duration ${taken.motion.defaultDurationSec} --out`));
+    expect(taken.note).toMatch(/parentAssetId the still design the brief names/);
+    // A motion piece without a preset stays the designer's own composition.
+    await service.createRequest(owner, fromPane, { brief: "A launch teaser", formatIds: ["story"], referenceArtifactIds: [], engine: "MOTION" });
+    expect((await service.takeNext(owner, pane) as { note: string }).note).not.toMatch(/space-design-motion/);
   });
 });

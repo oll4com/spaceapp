@@ -1,18 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYou, needsYouAnswerKind, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
+import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, needsYou, needsYouAnswerKind, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent } from "@space/contracts";
 import { InMemoryNousPaneChecksRepository, InMemoryPaneReportsRepository } from "@space/db";
-import { askedReportFiles, createPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
+import { askedReportFiles, createPaneReports as createStrictPaneReports, endAlreadyReported, paneProgressSchema, paneReportLine, paneReportsText, planReportLine, questionBody, questionSummary, reportSummary, screenSummary, tailSummary } from "../src/pane-reports.js";
 import { createNousPaneWatch } from "../src/nous/pane-watch.js";
 import { asksOperator } from "../src/nous/hands-only.js";
 import { openCodeDashboardActivity } from "../src/agents-dashboard.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { MFA_ASK } from "../src/nous/predictions.js";
+import { needsYouPageOnly } from "../src/needs-you-browser-page.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC), slice 1: automatic turn-end reports, the world line, space_pane_reports.
 const owner = "user:operator";
 const now = Date.parse("2026-10-17T18:00:00.000Z");
 const bruno = { id: "room:bruno0001", name: "Bruno", kind: "WORKSPACE", ownerUserId: owner, archivedAt: null } as unknown as Room;
+/** Operator 12/12 (stage 6): the cases below predate about, why and effects on an ask; they get them unless a test asks for the strict service. */
+const STATED = { about: "A test matter the operator has met before", why: "Only the operator can decide this test matter" };
+const createPaneReports = (...[deps]: Parameters<typeof createStrictPaneReports>) => { const reports = createStrictPaneReports(deps);
+  return { ...reports, report: (...[inRoom, onPane, input]: Parameters<typeof reports.report>) => reports.report(inRoom, onPane, input.status === "needs-you" || input.status === "blocked"
+    ? { ...STATED, ...(input.options ? { effects: input.options.map((option) => `Then ${option}`) } : {}), ...input } : input) }; };
 const pane = (id: string, name: string, extra: Partial<Pane> = {}) => ({ id, roomId: bruno.id, paneName: name, title: name, mode: "TERMINAL", isClosed: false, ...extra }) as unknown as Pane;
 const andy = pane("pane:andy0001", "Andy");
 const omp = pane("pane:omp00001", "Olga", { terminalRuntimeId: "cli:omp" } as Partial<Pane>);
@@ -145,10 +152,12 @@ describe("pane reports", () => {
     const reports = createPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never,
       lastAnswer: async () => null, screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) } });
     await reports.report(bruno, andy, { status: "needs-you", summary: "Contra identity check", needs: "Finish the ID check at https://contra.com/settings/verification, then W-8." });
-    // Goal 7365014c: a page to act on asks whether to start now (Go now / Later today), never "when"; the ask stays in the body.
+    // Goal 7365014c: a page to act on offers Go now / Later today, never "when"; since 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5) the question is
+    // the ask itself, not "Start now?", and the body does not repeat it.
     expect(raise.mock.calls[0]![0]).toMatchObject({ link: { target: "url:https://contra.com/settings/verification" },
-      body: expect.stringContaining("Finish the ID check at https://contra.com/settings/verification, then W-8."),
-      payload: { ask: { question: NEEDS_YOU_START_NOW, options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW, answer: { kind: "PANE" } } } });
+      payload: { ask: { question: "Finish the ID check at https://contra.com/settings/verification, then W-8.", options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW, answer: { kind: "PANE" } } } });
+    expect((raise.mock.calls[0]![0] as { body: string }).body).not.toContain("Finish the ID check");
+    expect(fixedQuestion(raise.mock.calls[0]![0])).toEqual(NOT_FIXED);
     // With nowhere to open, R27-2's options stay.
     // Operator 7/12: hands work on a site goes with its page (filled), never a bare "go verify" card.
     await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Two identity checks (KYC)", needs: "Stripe: Setup guide > Verify your account; Apify: Payouts > Verify identity", checked: ["Stripe: sandbox"] }))
@@ -229,6 +238,35 @@ describe("pane reports", () => {
     // Its own options are a decision: still a card.
     await reports.report(bruno, andy, { status: "needs-you", summary: "Deck v3 is ready", options: ["Publish", "Hold"], checked: ["deck: built"] });
     expect(raise.mock.calls[1]![0]).toMatchObject({ kind: "NEEDS_YOU", severity: "ATTENTION" });
+  });
+
+  it("operator 12/12 (stage 6): an ask that becomes a card says what it is about, why it needs the operator and what each option sets off, or it is refused by field; news and a clearing report are not", async () => {
+    const raise = vi.fn(async (input: unknown) => input as never);
+    const reports = createStrictPaneReports({ repository: new InMemoryPaneReportsRepository(), now: () => now, store: { getRoom: async () => bruno, getPane: async () => andy } as never, lastAnswer: async () => null,
+      screen: async () => null, notifications: { raise, resolve: vi.fn(async () => 1) }, asksOperator });
+    const ask = { status: "needs-you" as const, summary: "The invoice is rendered", needs: "Send the invoice to Acme as it is?", options: ["Send it", "Change it first"], recommended: "Send it", checked: ["mail: no rule for Acme invoices"] };
+    const said = { about: "Acme invoice 114 for March hosting, billed to the company account", why: "A send to a client goes out in your name", effects: ["I send it to Acme today", "I wait for your changes"] };
+    await expect(reports.report(bruno, andy, ask)).rejects.toMatchObject({ statusCode: 422,
+      message: expect.stringMatching(/about \(--about\) is missing.*why \(--why\) is missing.*effects \(--effects "A \| B"\) is missing or not one per option \(2 options\).*lines of `report`.*Nothing reported\.$/s) });
+    await expect(reports.report(bruno, andy, { ...ask, ...said, about: undefined })).rejects.toThrow(/^(?!.*why \(--why\) is missing).*about \(--about\) is missing/s);
+    await expect(reports.report(bruno, andy, { ...ask, ...said, why: undefined })).rejects.toThrow(/why \(--why\) is missing/);
+    await expect(reports.report(bruno, andy, { ...ask, ...said, about: "Send the invoice to Acme as it is?" })).rejects.toThrow(/only repeats the question/);
+    await expect(reports.report(bruno, andy, { ...ask, ...said, effects: ["I send it to Acme today"] })).rejects.toThrow(/not one per option \(2 options\)/);
+    expect(raise).not.toHaveBeenCalled();
+    // Complete: the three reach the brief's own inputs (ask.about, payload.why, the brief the card arrives with).
+    const complete = { payload: { why: said.why, brief: { effects: said.effects }, ask: { about: said.about, question: ask.needs, options: ask.options } } };
+    await reports.report(bruno, andy, { ...ask, ...said });
+    expect(raise.mock.calls[0]![0]).toMatchObject(complete);
+    // A session whose MCP tool was loaded before the fields existed writes them as lines of its report.
+    await reports.report(bruno, andy, { ...ask, report: `About: ${said.about}\nWhy you: ${said.why}\nEffects: ${said.effects.join(" | ")}\n\nThe invoice is in Agent Files.` });
+    expect(raise.mock.calls[1]![0]).toMatchObject(complete);
+    // A blocked report that raises the card is an ask too; news (no card) and a report that clears the ask state nothing.
+    await expect(reports.report(bruno, andy, { status: "blocked", summary: "npm login", needs: "Approve the npm login link in your browser", checked: ["Vault: no npm token"] })).rejects.toThrow(/about \(--about\) is missing/);
+    await reports.report(bruno, andy, { status: "needs-you", summary: "Step 2 English profile ready: one-pager + deck numbers with sources; please read", checked: ["plan: sections 1-12"] });
+    expect(raise.mock.calls[2]![0]).toMatchObject({ kind: "REPORT", severity: "INFO" });
+    await expect(reports.report(bruno, andy, { status: "needs-you", summary: "Done with it", needs: "none" })).resolves.toMatchObject({ status: "NEEDS_YOU" });
+    expect(paneProgressSchema.safeParse({ ...ask, ...said }).success).toBe(true);
+    expect(paneProgressSchema.safeParse({ ...ask, ...said, about: "Acme" }).error?.issues[0]?.path).toEqual(["about"]);
   });
 
   it("needs-you raises one AGENT notification per pane (titled after the pane, a new ask alerts again); only a report that ends that ask resolves it", async () => {
@@ -573,7 +611,7 @@ describe("pane reports", () => {
     // need a re-check, so the card offers "Check again"; it still predicts "Go now" (both unverified cards of 28/11 were answered Go now).
     await reports.report(bruno, andy, { status: "needs-you", summary: "Create account", needs: "Open https://signup.live.com to sign up", checked: ["browser: blocked"] });
     expect(raise.mock.calls[0]![0]).toMatchObject({
-      payload: { ask: { question: NEEDS_YOU_START_NOW, options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW } }
+      payload: { ask: { question: "Open https://signup.live.com to sign up", options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW } }
     });
     expect((raise.mock.calls[0]![0] as { payload: Record<string, unknown> }).payload.recommendedDefault).toBeUndefined();
     // Verified live browser tab (pageLive === true): proven unstarted, so "Go now" is the prediction and no "Check again" is offered.
@@ -581,7 +619,11 @@ describe("pane reports", () => {
     await reports.report(bruno, andy, { status: "needs-you", summary: "Solve captcha", needs: "Solve on live tab", target: "tab:page-live", checked: ["browser: tab open"] });
     expect((raise.mock.calls[1]![0] as { payload: Record<string, unknown> }).payload.recommendedDefault).toBeUndefined();
     expect(raise.mock.calls[1]![0]).toMatchObject({
-      payload: { ask: { question: NEEDS_YOU_START_NOW, options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW } }
+      payload: { ask: { question: "Solve on live tab", options: [NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY], recommended: NEEDS_YOU_GO_NOW } }
     });
+    // A new page card reads as one (needsYouPageOnly) by its own options, not by "Start now?"; an agent's own "Later today" does not make one.
+    const card = raise.mock.calls[1]![0] as { payload: { ask: object } };
+    expect(needsYouPageOnly({ ...(card as never), link: { target: "tab:page-live" } })).toBe(true);
+    expect(needsYouPageOnly({ ...(card as never), payload: { ask: { ...card.payload.ask, options: ["Done", "Later today", "Go now"] } }, link: { target: "tab:page-live" } })).toBe(false);
   });
 });

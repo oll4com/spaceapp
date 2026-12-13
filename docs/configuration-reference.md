@@ -43,8 +43,12 @@ outside this registry. Full cross-service configuration coverage remains open.
 
 `SPACE_OPTIONAL_MODULES` turns on modules beyond the coding workspace:
 `games` (chess and Asteroids benchmarks), `job-copilot`, `mail-copilot`,
-`marketing-copilot`, `channels` (Slack and Teams), `telegram`, `waitlist` and
-`desktop-updates` (desktop client release and update routes). Use `all`, `none`
+`marketing-copilot`, `freelance-copilot`, `design` (Design pane),
+`app-studio` (App Studio), `video` (Video pane), `security-copilot`,
+`monitoring-copilot`, `engineer-copilot`, `mail-campaigns` (bulk mail
+campaigns), `channels` (Slack and Teams), `telegram`, `waitlist` and
+`desktop-updates` (desktop client release and update routes), in the order of
+`optionalModuleIds` in `apps/api/src/config.ts`. Use `all`, `none`
 or a comma-separated list. Without it, a public install
 (`SPACE_PUBLIC_DISTRIBUTION=true`) starts with none of them and any other
 install with all of them. A module that is off registers no routes, starts no

@@ -5,8 +5,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   VIDEO_CAPTION_STYLES, VIDEO_FILTERS, VIDEO_REFRAME_MODES, VIDEO_TECHNIQUES, VIDEO_TRANSITIONS, VIDEO_TTS_ENGINES, VIDEO_TTS_LANGUAGES, videoAssetIdSchema, videoJobIdSchema,
-  videoReframeSchema, videoRequestCreateSchema, videoRequestIdSchema, videoTechniqueSchema, videoTimelineSchema, videoSttEngineSchema, videoTtsEngineSchema, type DesignAssetMadeBy, type Pane
+  videoReframeSchema, videoRequestCreateSchema, videoRequestIdSchema, videoTechniqueSchema, videoTimelineSchema, videoSttEngineSchema, videoTtsEngineSchema, type DesignAssetMadeBy, type Pane, needsYouAboutWhy
 } from "@space/contracts";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { withStagedUploads } from "../multipart-upload.js";
 import { videoAssetQuerySchema, videoDescriptionSchema, videoMusicFetchSchema, videoMusicSearchSchema } from "./routes.js";
@@ -142,8 +143,10 @@ export function registerVideoAgentRoutes(app: FastifyInstance, service: VideoSer
     return added;
   });
   handle("post", "ask", true, async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ requestId: videoRequestIdSchema, question: z.string().trim().min(1).max(2000) }).strict(), request.body ?? {});
-    return service.ask(owner, pane, input.requestId, input.question);
+    const input = parseBody(z.object({ requestId: videoRequestIdSchema, question: z.string().trim().min(1).max(2000), ...needsYouAboutWhy }).strict(), request.body ?? {});
+    // Operator 12/12 (Needs you stage 6, NEEDSYOU-004): a question says what it is about and why it needs the operator, or it is refused (422).
+    const { stated } = statedAsk("VIDEO", input, input.question, input.question);
+    return service.ask(owner, pane, input.requestId, withoutBriefLines(input.question), stated);
   });
   handle("post", "deliver", true, async ({ owner, pane }, request) => {
     const input = parseBody(z.object({ requestId: videoRequestIdSchema, assetIds: z.array(videoAssetIdSchema).min(1), message: z.string().trim().max(2000).optional() }).strict(), request.body ?? {});

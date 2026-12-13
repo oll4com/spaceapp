@@ -37,7 +37,14 @@ function startPool(app: FastifyInstance, deps: EngineerCopilotWiring, pool: NonN
     const session = await store.getActivePaneCliSession(pane.id);
     return session && session.purpose === "NORMAL" && session.isActive && session.status !== "EXITED" && session.status !== "ERROR" ? session : null;
   };
-  const tick = createEngineerPool({ ...pool, service, store, queue: () => readDeployQueue(), kickoff: {
+  const stalled: EngineerPoolDeps["stalled"] = async (pane) => {
+    const seen = await pool.inspect(pane).catch(() => null);
+    if (seen?.paceHold) return { reason: `Space Gateway's pace cap holds it until ${seen.paceHold.resumesAt}`, limited: true, until: Date.parse(seen.paceHold.resumesAt) || null };
+    if (seen?.usageLimited || seen?.gatewayStopAt) return { reason: "its model hit a usage limit", limited: true, until: null };
+    if (seen?.state === "EXITED" || seen?.state === "ERROR") return { reason: `its CLI ${seen.state === "EXITED" ? "exited" : "failed"}`, limited: false, until: null };
+    return null;
+  };
+  const tick = createEngineerPool({ ...pool, service, store, stalled, queue: () => readDeployQueue(), kickoff: {
     ready: async (pane) => Boolean(await activeSession(pane)) && atEmptyPrompt(await pool.inspect(pane).catch(() => ({ state: "UNKNOWN" }) as unknown as RoomPaneObservation)),
     send: async (pane, text) => {
       const session = await activeSession(pane);

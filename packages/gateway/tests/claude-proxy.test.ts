@@ -336,6 +336,9 @@ describe("Claude proxy", () => {
     expect((await ask({ "x-space-project": "pane:bruno0001" })).statusCode).toBe(200);
     expect((await ask({ "x-space-project": "pane:finn0001" })).statusCode).toBe(429);
     expect(harness.calls.every((call) => call.token.startsWith("token-claude-"))).toBe(true);
+    // The operator's switch (Routing, quick toggle; 11/12): off, nothing is held by the pace cap.
+    await harness.repository.updateSettings({ paceCapEnabled: false });
+    expect((await ask({ "x-space-project": "pane:finn0001" })).statusCode).toBe(200);
   });
 
   it("lets all background work through during Nous's pace cap emergency, on the subscriptions only, and holds it again when it ends", async () => {

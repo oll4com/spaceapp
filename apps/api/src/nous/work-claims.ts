@@ -28,7 +28,7 @@ export const QUOTE_RECENT_MS = 2 * 3_600_000;
  * ignored) of the last 2 hours is keyed by that message too.
  */
 /** 7/12 (Finn held for Iris): a card answer's quoted card text ("… (the whole ask is under Details)") and Space's own note are not the operator's words. */
-const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone)[\s\S]*$/, "");
+const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone|Card stays open)[\s\S]*$/, "");
 
 export function quotedOperatorKeys(text: string, messages: ReadonlyArray<{ id: string; kind: string; content: string; createdAt: string }>, now = Date.now()): string[] {
   const sent = plain(text);

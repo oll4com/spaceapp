@@ -74,7 +74,9 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
   /** The project's newest question has an answer, so its worker may leave NEEDS_DECISION. */
   async function answered(owner: string, id: string) {
     const [question] = await repository.listEvents(owner, { projectId: id, types: ["QUESTION"], limit: 1 });
-    return !!question && (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => item.payload.questionId === question.id);
+    // 12/12 engproj:5I3PzLegJzHT: NEEDS_DECISION reported without space_engineer_ask had no question to answer and locked forever; Nous answers it as pane text.
+    if (!question) return true;
+    return (await repository.listEvents(owner, { projectId: id, types: ["ANSWER"] })).some((item) => item.payload.questionId === question.id);
   }
   function assertLead(pane: Pane) {
     if (pane.mode !== ENGINEER_COPILOT_PANE_MODE) throw new SpaceConflictError("This belongs to the Engineer Copilot's lead pane.");
@@ -168,7 +170,9 @@ export function createEngineerCopilotService({ repository, store }: EngineerCopi
       const to = input.status ?? (input.ticket ? "WAITING_QUEUE" : current.status);
       const leavingDecision = current.status === "NEEDS_DECISION" && to !== "NEEDS_DECISION";
       if (leavingDecision && !(await answered(owner, id))) throw new SpaceConflictError(`Engineer project ${id} waits for an answer to its question: stay NEEDS_DECISION until it is answered.`);
-      if ((current.status === "BLOCKED" && to === "RUNNING") || leavingDecision) {
+      // 12/12 engproj:RGtKGPebBicr: ending (DONE/FAILED) holds no area, so only a return to work waits for free areas.
+      const ending = to === "DONE" || to === "FAILED";
+      if (!ending && ((current.status === "BLOCKED" && to === "RUNNING") || leavingDecision)) {
         const held = await heldArea(owner, current);
         if (held) throw new SpaceConflictError(`Area ${held.area} is still held by ${held.projectId}: stay ${current.status} and report RUNNING again once it is free.`);
       }

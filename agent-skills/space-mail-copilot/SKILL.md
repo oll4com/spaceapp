@@ -52,7 +52,8 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
      half-written draft.
    - **TRIAGE with `payload.folder: SPAM`** (operator 26/11): a conversation in Spam. Real mail Gmail took for spam
      (a person, a known correspondent, a service the operator uses; never phishing) goes back with
-     `space_mail_not_spam` and is then handled like inbox mail; junk stays (report `skipped`).
+     `space_mail_not_spam` and is then handled like inbox mail; junk and phishing go to the Trash with
+     `space_mail_trash` (operator 11/12; report `skipped`), never left in Spam.
    - **FIX_REQUESTED**: the operator pressed "Send to AI" on this mail (`payload.by: operator`, maybe with
      `payload.note`), or a learned FIX rule sent it (`payload.by: rule`). Check and fix what it reports or needs
      (below), then report `fixed` with what was wrong and what you changed, or `needs_user` with what is needed.
@@ -77,6 +78,13 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
   A re-checked item carries `payload.previously` (your last decision): check whether that work is now done or still
   waits, and raise nothing the operator already has open. Only the operator's Pause stops it.
   Decide each item yourself; never ask a question per mail.
+- An INBOX item never closes as `skipped` (that is only junk sent to the Trash from Spam), and "no change since the last decision" is
+  no reason to leave it (operator 11/12: 47 inbox threads skipped run after run). It ends archived/labeled (nothing
+  for the operator to do), drafted and raised with `space_mail_review_request` (a reply is owed: a thank-you, times
+  for a call, an answer to a program), or `needs_user` (only they can pay, sign, decide; no new `ask` when one is open).
+  A status mail that asks nothing of the operator now is archived (operator 11/12), not `needs_user`: credits granted,
+  an application received or forwarded, waiting on the other side's reply, a notice of something already done or expired.
+  Their next mail brings the thread back.
 - Archive (move it to the label that fits, when one does) everything that needs no reply or act from the operator:
   receipts and "thank you for applying" mail, notifications and alerts already handled, security codes older than
   1 hour, newsletters, promotions, delivery failures of mail nobody resends. Report `archived` or `labeled`.
@@ -89,6 +97,7 @@ Sessions without these MCP tools (Claude panes run native tools only) call them 
   arrange, a payment or legal matter, an account that needs them): report `needs_user` with why, in one line, and `ask`: the one question the operator
   answers or acts on (`Sign Anna's contract by Friday?`). The ask alone is their question card; the summary goes out as an INFO report.
   With no `ask` (a review or question card already asks) only the report goes out (operator 30/11, nous_msg:0e4208da).
+  Every ask (a `needs_user` report's `ask`, `space_mail_question_ask`) also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
 - Job test and interview mail belongs to Job Copilot ("Job Applications/Action needed"): leave it where it is.
 - Ask (`space_mail_question_ask`) only when a reply on the operator's behalf needs a fact you do not have. The question's words are looked up in your memory first: hits come back as `memoryHits` with nothing asked; answer from one, or ask again with `afterMemory: true`.
 - Archive, move, label, trash, star and read marks are yours at every autonomy level; Space logs each one as the

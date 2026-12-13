@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cookieName, signSession } from "../src/auth.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 type OnEvent = (event: Record<string, unknown>) => void;
 type RouteDeps = {
@@ -120,7 +121,8 @@ describe("Job Copilot wiring", () => {
     onEvent!(event("REVIEW_DECIDED", { reviewId: "jobrev:1" }));
     onEvent!(event("HANDOFF_RESOLVED"));
     await flush(); await flush();
-    expect(resolve.mock.calls).toEqual([["user:owner01", "job-apply:question:jobq:1"], ["user:owner01", "job-apply:review:jobrev:1"], ["user:owner01", "job-apply:handoff:pane:job00001"]]);
+    expect(resolve.mock.calls).toEqual([["user:owner01", "job-apply:question:jobq:1", "Job Applications reported answered"], ["user:owner01", "job-apply:review:jobrev:1", "Job Applications reported review decided"],
+      ["user:owner01", "job-apply:handoff:pane:job00001", "Job Applications reported handoff resolved"]]);
     expect(raise).not.toHaveBeenCalled();
   });
 
@@ -182,7 +184,10 @@ describe("Job Copilot wiring", () => {
     await flush(); await flush();
     expect(raise.mock.calls[0]?.[0]).toMatchObject({ kind: "HANDOFF_REQUESTED", link: { paneId: "pane:job00001", target: "tab:page:acme0001" },
       body: "Workday sign-in on careers.acme.com needs you:\n1) Open the tab\n2) Sign in with Google",
-      payload: { eventId: "jobev:handoff_requested", ask: { question: "Take over the browser on careers.acme.com", options: ["Go now", "Done", "Failed"] } } });
+      payload: { eventId: "jobev:handoff_requested", ask: { question: "Workday sign-in on careers.acme.com needs you", options: ["Go now", "Done", "Failed"] } } });
+    // Plan clipboard:wPbwNNNHg2q7 stage 5: titled by what the agent asks, and its question is no constant phrase.
+    expect((raise.mock.calls[0]?.[0] as { title: string }).title).toBe("Workday sign-in on careers.acme.com needs you: 1) Open the tab 2) Sign in with Google");
+    expect(fixedQuestion(raise.mock.calls[0]?.[0])).toEqual(NOT_FIXED);
   });
 
   it("logs a listener failure instead of throwing", async () => {

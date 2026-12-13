@@ -3,13 +3,14 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { eventSchema, type Event } from "@space/contracts";
+import { eventSchema, needsYouCardTexts, type Event, type SpaceNotification } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus, makeSpaceId } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
 import { createFcmSender, loadFcmServiceAccount, type FcmSender } from "../src/notifications/fcm.js";
 import { createNotificationService, pushDeviceId } from "../src/notifications/service.js";
+import { needsYouAlert } from "../src/notifications/needs-you-alert.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
@@ -48,7 +49,7 @@ async function fixture(options: { telegram?: boolean; push?: FcmSender | null; s
 
 describe("Space notifications", () => {
   it("raises, dedupes, lists, counts, reads and acknowledges the owner's notifications; the stream carries ids only", async () => {
-    const { app, headers, room, pane, published, eventBus } = await fixture();
+    const { app, headers, room, pane, published, eventBus, notificationsRepository } = await fixture();
     // A browser handoff in the room becomes a notification for the room's owner (bridged from the event bus).
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: pane.id, turnId: null, workflowId: null, traceId: "trace:handoff-1", type: "BROWSER_HANDOFF_REQUESTED",
       message: "CAPTCHA on the form", payload: {}, createdAt: new Date().toISOString() }));
@@ -58,7 +59,7 @@ describe("Space notifications", () => {
     expect(pending.byPane).toEqual({ [pane.id]: 1 });
     expect(pending.bySource).toEqual({ BROWSER_HANDOFF: 1 });
     const first = pending.latest[0];
-    expect(first).toMatchObject({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", severity: "ATTENTION", title: "The browser needs you", body: "CAPTCHA on the form",
+    expect(first).toMatchObject({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", severity: "ATTENTION", title: "CAPTCHA on the form", body: "CAPTCHA on the form", payload: { raisedTitle: "The browser needs you" },
       link: { roomId: room.id, paneId: pane.id }, dedupeKey: `browser-handoff:${pane.id}`, status: "OPEN" });
     expect(published[0]).toMatchObject({ type: "NOTIFICATION_CREATED", roomId: room.id, paneId: pane.id, payload: { notificationId: first.id, ownerUserId: room.ownerUserId, source: "BROWSER_HANDOFF", status: "OPEN" } });
     expect(published[0]!.payload).not.toHaveProperty("title");
@@ -78,6 +79,12 @@ describe("Space notifications", () => {
     expect(byId.statusCode).toBe(200);
     expect(byId.json().notification.id).toBe(pending.latest[0].id);
     expect((await app.inject({ method: "GET", url: "/api/notifications/notification%3Anope00000000", headers })).statusCode).toBe(404);
+    // Show everything (plan clipboard:wPbwNNNHg2q7 stage 3): the owner's card only; another user's card is not found.
+    const dossier = await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(pending.latest[0].id)}/dossier`, headers });
+    expect(dossier.json().dossier).toMatchObject({ id: pending.latest[0].id, sections: expect.arrayContaining([expect.objectContaining({ key: "CARD" })]), cursor: null });
+    const { notification: theirs } = await notificationsRepository.raise({ ownerUserId: "user:someone-else", roomId: null, paneId: null, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
+      title: "Theirs", body: "Not yours to read", link: {}, dedupeKey: null, payload: {}, telegram: null } as never);
+    expect((await app.inject({ method: "GET", url: `/api/notifications/${encodeURIComponent(theirs.id)}/dossier`, headers })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/notifications/${first.id}/ack`, headers })).json().notification).toMatchObject({ status: "ACKED", ackedAt: expect.any(String) });
     expect((await app.inject({ method: "GET", url: "/api/notifications/pending", headers })).json().total).toBe(0);
     eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: room.id, paneId: null, turnId: null, workflowId: null, traceId: "trace:watchdog-3", type: "ROOM_WATCHDOG_ALERT",
@@ -295,6 +302,34 @@ describe("Space notifications", () => {
     expect(await notificationsRepository.pushTokens(test.ownerUserId)).toEqual([]);
     expect(sent).toHaveLength(2);
     await app.close();
+  });
+
+  it("stage 9 (plan clipboard:wPbwNNNHg2q7): a needs-you card's Telegram and push say its subject, where it comes from and its question", async () => {
+    atBangkokMidday();
+    const repository = new InMemorySpaceNotificationsRepository(undefined, true);
+    const telegram = vi.spyOn(repository, "enqueueTelegram");
+    const sent: Array<Record<string, string>> = [];
+    const service = createNotificationService({ repository, eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }),
+      push: { send: async (_token, data) => { sent.push(data); return "SENT"; } } });
+    await service.registerPushDevice("user:1", { token: `phone:${"d".repeat(40)}`, platform: "ANDROID", appVersion: null });
+    const subject = "Renewing the test shop's domain for another year";
+    const card = await service.raise({ ownerUserId: "user:1", roomId: "room:1", paneId: "pane:1", source: "MAIL_COPILOT", kind: "QUESTION", severity: "ATTENTION",
+      title: "Mail Copilot needs you", body: "The registrar wrote on Monday.", link: {}, dedupeKey: "mail:renew", telegram: null,
+      payload: { ask: { question: "Renew it for one year?", answer: { kind: "NOUS" } }, why: "It is paid with your card.",
+        brief: { subject, origin: { source: "MAIL_COPILOT", room: "Shop", pane: "Mail 1", agent: "Mia", triggers: [] }, why: "It is paid with your card.", gaps: [] } } });
+    expect(repository.telegram).toEqual([expect.objectContaining({ id: card.id, title: subject, body: "Renew it for one year?\n\nThe registrar wrote on Monday." })]);
+    expect(telegram.mock.calls[0]![1]).toEqual({ source: "Mail Copilot · Shop · Mail 1 · Mia" });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ notificationId: card.id, title: subject, body: "From: Mail Copilot · Shop · Mail 1 · Mia\nRenew it for one year?", message: "From: Mail Copilot · Shop · Mail 1 · Mia\nRenew it for one year?" });
+    // The stored translation when the card has one; a subject that only repeats the question gives way to the title.
+    const texts = needsYouCardTexts(card).texts;
+    const translated = { ...card, payload: { ...card.payload, translated: { language: "el", from: JSON.stringify(texts), title: "Τίτλος", body: "Ο καταχωρητής έγραψε.", question: "Να ανανεωθεί για έναν χρόνο;",
+      options: [], subject: "Ανανέωση του τομέα", why: "Πληρώνεται με την κάρτα σου.", version: 5 } } } as SpaceNotification;
+    expect(needsYouAlert(translated, "el")).toMatchObject({ subject: "Ανανέωση του τομέα", question: "Να ανανεωθεί για έναν χρόνο;", body: "Ο καταχωρητής έγραψε." });
+    expect(needsYouAlert(translated, "en")).toMatchObject({ subject, question: "Renew it for one year?" });
+    const echo = { ...card, payload: { ...card.payload, brief: { ...(card.payload.brief as object), subject: "Renew it for one year?" } } } as SpaceNotification;
+    expect(needsYouAlert(echo, "en").subject).toBe(card.title);
   });
 
   it("R13: lists the user's own push devices without their tokens, marks this phone, and removes one by id; another user's id is a 404", async () => {

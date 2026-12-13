@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptio
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { z } from "zod";
 import {
-  isAgentFileArtifact, NEEDS_YOU_GO_NOW, SIGNATURE_DRAWN, SIGNATURE_PNG_MAX_BYTES, signatureAgentApplySchema, signatureApplySchema, signatureCreateSchema, signatureRequestCreateSchema,
+  cutAtBoundary, isAgentFileArtifact, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, SIGNATURE_DRAWN, SIGNATURE_PNG_MAX_BYTES, signatureAgentApplySchema, signatureApplySchema, signatureCreateSchema, signatureRequestCreateSchema,
   signatureSignSchema, signatureUpdateSchema, signerDetailsSchema, type Artifact, type NotificationRaiseInput, type SavedSignature, type SignatureField, type SignaturePlacement,
   type SignatureRequest, type StoredSignature
 } from "@space/contracts";
@@ -218,14 +218,14 @@ export function createSignatureService(deps: SignatureDeps) {
       const test = (await orNull(() => store.getPane(pane.id)))?.mode === "APP_STUDIO" || (await orNull(() => store.getRoom(pane.roomId)))?.kind === "AGENT_PROOF";
       const request = await repository.createRequest(owner, { ...input, roomId: pane.roomId, paneId: pane.id, test });
       if (!test) await deps.notifications?.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
-        title: `Sign: ${input.title}`.slice(0, 200),
+        title: cutAtBoundary(`Sign: ${input.title}`, NEEDS_YOU_TITLE_MAX),
         body: withCheckedBlock([`${pane.title} asks for your signature on ${artifactFilename(artifact)} (${input.placements.length} spot${input.placements.length === 1 ? "" : "s"}, pages ${[...new Set(input.placements.map((spot) => spot.page))].join(", ")}).`,
           input.fields?.length ? `It also needs: ${input.fields.map((field) => field.label).join(", ")} (you can check and change them before you sign).` : null,
           input.note ?? null, "Open signs it in Agent Files: one signature fills every spot, and the signed copy is saved beside the original."].filter(Boolean).join("\n\n"),
           [`Agent Files: ${artifactFilename(artifact)} prepared by ${pane.title}, ready to sign`, "Signature: only the operator can sign it"], 2_000),
         link: { roomId: pane.roomId, paneId: pane.id, surface: "agent-files", target: `sign:${request.id}` }, dedupeKey: signatureNeedsYouKey(request.id), telegram: null,
         payload: { signatureRequestId: request.id, artifactId: artifact.id,
-          ask: { question: `Sign ${input.title}`.slice(0, 300), options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"], recommended: NEEDS_YOU_GO_NOW, answer: { kind: "PANE" } } } },
+          ask: { question: cutAtBoundary(`Sign ${input.title}`, NEEDS_YOU_QUESTION_MAX), options: [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"], recommended: NEEDS_YOU_GO_NOW, answer: { kind: "PANE" } } } },
       { realert: true }).catch((error: unknown) => deps.log?.warn({ err: error }, "The signature request card could not be raised."));
       return { request, document: { artifactId: artifact.id, filename: artifactFilename(artifact) } };
     },
@@ -238,14 +238,14 @@ export function createSignatureService(deps: SignatureDeps) {
       if (remember) await rememberPhone(owner, request.fields, texts);
       const done = await repository.finishRequest(owner, id, { status: "SIGNED", signedArtifactId: signed.id });
       if (!done) throw new SpaceConflictError(`Signature request ${id} changed while it was signed; the signed copy ${signed.id} is in Agent Files.`);
-      await deps.notifications?.resolve(owner, signatureNeedsYouKey(id), "signed").catch(() => undefined);
+      await deps.notifications?.resolve(owner, signatureNeedsYouKey(id), "the document was signed").catch(() => undefined);
       await tell(owner, done, signed);
       return { request: done, artifact: signed };
     },
     async cancel(owner: string, id: string) {
       const done = await repository.finishRequest(owner, id, { status: "CANCELLED" });
       if (!done) throw new SpaceConflictError(`Signature request ${id} is not pending.`);
-      await deps.notifications?.resolve(owner, signatureNeedsYouKey(id), "cancelled").catch(() => undefined);
+      await deps.notifications?.resolve(owner, signatureNeedsYouKey(id), "the signature request was cancelled").catch(() => undefined);
       return done;
     },
     async apply(owner: string, artifactId: string, png: Buffer | readonly Buffer[], placements: readonly SignaturePlacement[], who: Who, traceId: string,

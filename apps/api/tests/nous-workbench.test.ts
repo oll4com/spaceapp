@@ -514,7 +514,7 @@ describe("Nous reads git (space_git)", () => {
     writeFileSync(join(repo, ".env"), "TOKEN=1\n");
     writeFileSync(join(repo, "logo.bin"), Buffer.from([1, 0, 2]));
     g("add", ".");
-    g("commit", "-q", "-m", "First commit");
+    g("commit", "-q", "-m", "First commit (install regex \\p{L})");
     writeFileSync(join(repo, "app.ts"), "export const a = 2;\n");
     g("commit", "-q", "-am", "Raise a to 2");
     symlinkSync(join(base, "elsewhere-repo"), join(worktrees, "wt-abc123-ff00aa"));
@@ -539,6 +539,15 @@ describe("Nous reads git (space_git)", () => {
     // DEV3D-060: a reversed range is read the way git blame reads it, not as an empty file.
     expect((await run({ op: "file", path: "app.ts", lines: "2-1" })).result).toContain("export const a = 2;");
     expect((await run({ op: "file", path: "app.ts", lines: "two" })).ok).toBe(false);
+    // 12/12 16:31Z (11 guessed paths in one helper's minute): grep finds a file by its text; no match is an answer; secrets stay out.
+    expect((await run({ op: "grep", grep: "CONST A" })).result).toContain("HEAD:app.ts:1:export const a = 2;");
+    expect((await run({ op: "grep", grep: "a = 1", rev: "HEAD~1", path: "app.ts", grepMode: "fixed" })).result).toContain("HEAD~1:app.ts:1:export const a = 1;");
+    expect(await run({ op: "grep", grep: "zzqx" })).toMatchObject({ ok: true, result: expect.stringContaining("No line at HEAD matches.") });
+    const secret = (await run({ op: "grep", grep: "=" })).result;
+    expect(secret).toContain("app.ts:1:");
+    expect(secret).not.toContain("TOKEN");
+    expect(await run({ op: "grep", grep: "(", grepMode: "extended" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('Invalid git grep (extended)') });
+    expect((await run({ op: "grep" })).ok).toBe(false);
   });
 
   it("refuses options as revisions, paths out of the repository, secrets, binaries and repositories outside the list", async () => {
@@ -550,6 +559,21 @@ describe("Nous reads git (space_git)", () => {
     expect((await run({ op: "file", path: ".env" })).result).toContain("secret");
     expect((await run({ op: "file", path: "logo.bin" })).result).toContain("binary");
     for (const repoRef of ["/etc", "../repo", "wt-abc123-ff00aa", `${worktrees}/../repo`]) expect((await run({ repo: repoRef })).ok, repoRef).toBe(false);
+  });
+
+  it("12/12: names invalid grep syntax and supports explicit alternatives and literal searches", async () => {
+    const nous = tools({ git: createNousGit({ stable: repo, worktrees }) });
+    const run = async (args: Record<string, unknown>) => nous.execute("space_git", { repo: "stable", op: "log", ...args }, ctx);
+    const grep = String.raw`regex|\\p\{|run-spaceapp|install`;
+    expect(await run({ grep })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("Invalid git log grep (basic)") });
+    expect((await run({ grep })).result).toContain('grepMode "extended"');
+    expect(await run({ grep, grepMode: "extended" })).toMatchObject({ ok: true, result: expect.stringContaining("First commit") });
+    expect(await run({ grep: String.raw`\p{L}`, grepMode: "fixed" })).toMatchObject({ ok: true, result: expect.stringContaining("First commit") });
+    expect((await run({ grep: "first|raise", grepMode: "extended" })).result).toContain("Raise a to 2");
+    expect((await run({ grep: String.raw`first\|raise` })).result).toContain("Raise a to 2");
+    expect((await run({ grep: "first|raise", grepMode: "fixed" })).result).toContain("(no output)");
+    expect(await run({ grep: "[", grepMode: "extended" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('grepMode "fixed"') });
+    expect(await run({ grep: "first", rev: "no-such-revision" })).toMatchObject({ ok: false, result: expect.not.stringContaining("Invalid git log grep") });
   });
 
   it("R83 (8/11: worktrees named by their branch): reads the worktree that has the branch checked out", async () => {
@@ -597,9 +621,9 @@ describe("R51-3: space_git names the repository that has what the other lacks", 
     expect((await run({ op: "file", path: "missing.ts" })).result).not.toContain("call again with repo");
     // 14/11 (14/11 01:54, 8/11 06:30 blame): no near miss either, so the answer names how to list a folder, and a blame's "no such path" is the same.
     expect(await run({ op: "file", path: "missing.ts" })).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("\nNo path at HEAD shares its words; op \"file\" with a folder's path lists that folder.") });
-    expect(await run({ op: "blame", path: "src/app.ts" })).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/no such path src\/app\.ts in HEAD\nNearest paths at HEAD: app\.ts\.$/) });
+    expect(await run({ op: "blame", path: "src/app.ts" })).toMatchObject({ ok: false, refused: true, result: expect.stringMatching(/no such path src\/app\.ts in HEAD\nNearest paths at HEAD: app\.ts\. To find where code lives, op "grep"/) });
     // R84 (6-8/11: guessed paths such as apps/api/src/nous-providers.ts): the nearest real paths follow the error.
-    expect((await run({ op: "file", path: "src/app.ts" })).result).toMatch(/does not exist in 'HEAD'\nNearest paths at HEAD: app\.ts\.$/);
+    expect((await run({ op: "file", path: "src/app.ts" })).result).toMatch(/does not exist in 'HEAD'\nNearest paths at HEAD: app\.ts\. To find where code lives, op "grep"/);
   });
 
   it("13/11 (repo \"space\" failed): reads stable and dev by their folder, path or stable's branch name", async () => {
@@ -921,9 +945,10 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     const answered = await nousFor({ roomTool: roomTool as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database for this step" }, ctx);
-    expect(answered).toMatchObject({ ok: true, result: expect.stringContaining("Andy no longer waited on a prompt, so your answer went through space_send_to_pane.") });
-    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane"]);
-    expect(calls[1]![1]).toMatchObject({ panes: [andy.id], text: "Use the staging database for this step" });
+    // engproj:WwJLJWVM4vS0: an IDLE pane's sentence answer goes straight to send, past the screen check of old output.
+    expect(answered).toMatchObject({ ok: true, result: expect.stringContaining("Andy waited at its empty prompt, so your answer went through space_send_to_pane.") });
+    expect(calls.map(([name]) => name)).toEqual(["send_to_pane"]);
+    expect(calls[0]![1]).toMatchObject({ panes: [andy.id], text: "Use the staging database for this step" });
     calls.length = 0;
     // 12/11 review (Bob, Hugo IDLE x7): a pane at its empty prompt asked in prose, so "1" and "yes" go as its next prompt too.
     expect(await nousFor({ roomTool: roomTool as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "1" }, ctx)).toMatchObject({ ok: true, display: "SENT_AS_PROMPT" });
@@ -940,13 +965,13 @@ describe("Nous reliability fixes (workbench review 2026-10-21)", () => {
         : { ok: true, display: "Sent", result: "{\"status\":\"COMPLETED\"}" };
     });
     expect(await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "Use the staging database" }, ctx)).toMatchObject({ ok: true });
-    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane"]);
+    expect(calls.map(([name]) => name)).toEqual(["send_to_pane"]); // the fixture reads IDLE, so the sentence goes straight to send
     // Item 10 (round 5): while the turn runs, one word that is no menu key goes after it; "yes" or "1" stays an answer to a prompt that is gone.
     calls.length = 0;
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "continue" }, ctx)).ok).toBe(true);
     // Daily Nous errors 14/11: "yes" or "1" while the turn runs goes after it as its next prompt too.
     expect((await nousFor({ roomTool: running as never }).execute("space_answer_pane", { room: "Cleo", pane: "Andy", answer: "yes" }, ctx))).toMatchObject({ ok: true, display: "SENT_AS_PROMPT" });
-    expect(calls.map(([name]) => name)).toEqual(["answer_pane_prompt", "send_to_pane", "answer_pane_prompt", "send_to_pane"]);
+    expect(calls.map(([name]) => name)).toEqual(["send_to_pane", "answer_pane_prompt", "send_to_pane"]);
     // Daily Nous errors 3/12 (Oscar ×4): the prompt closed and the turn started before the fallback send; a refusal naming the pane's state.
     const busySend = vi.fn(async (name: string) => name === "answer_pane_prompt" ? { ok: false, display: "Andy is not waiting for an answer",
       result: "Andy is not waiting for an answer (state IDLE). It is at an empty prompt: send the answer as its next prompt (send_to_pane) instead." }

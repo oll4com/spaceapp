@@ -15,7 +15,8 @@ const emptyPrompt = { state: "IDLE", sessionId: "cli_session:1", promptFingerpri
 function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reopen?: boolean; openPane?: boolean; notice?: (owner: string, key: string, line: string) => Promise<void>;
   brief?: (pane: Pane, owner: string, text: string) => Promise<unknown>; caps?: Record<string, number>; prompt?: (pane: Pane, owner: string, text: string) => Promise<unknown>;
   providerRooms?: () => Promise<NousProviderRoom[]>; contextTokens?: (pane: Pane) => Promise<number | null>; routines?: boolean;
-  routineDone?: (owner: string, title: string, key: string) => Promise<void>; paneUnfinished?: (owner: string, pane: Pane) => Promise<string | null> } = {}) {
+  routineDone?: (owner: string, title: string, key: string) => Promise<void>; paneUnfinished?: (owner: string, pane: Pane) => Promise<string | null>;
+  setModel?: (pane: Pane, owner: string, modelId: string) => Promise<unknown> } = {}) {
   const store = new InMemorySpaceStore();
   const answer = vi.fn(async () => ({}));
   const inspect = vi.fn(async () => screen as never);
@@ -45,7 +46,8 @@ function fixture(screen: Record<string, unknown> = emptyPrompt, options: { reope
     },
     inspect, answer, now: () => Date.now(), ...(options.reopen ? { reopen } : {}), ...(options.openPane ? { openPane } : {}), ...(options.notice ? { notice: options.notice } : {}), ...(options.routines ? { routines: true } : {}), ...(options.routineDone ? { routineDone: options.routineDone } : {}),
     ...(options.brief ? { brief: options.brief } : {}), ...(options.prompt ? { prompt: options.prompt } : {}), ...(options.providerRooms ? { providerRooms: options.providerRooms } : {}),
-    ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}), ...(options.paneUnfinished ? { paneUnfinished: options.paneUnfinished } : {})
+    ...(options.contextTokens ? { contextTokens: options.contextTokens } : {}), ...(options.paneUnfinished ? { paneUnfinished: options.paneUnfinished } : {}),
+    ...(options.setModel ? { setModel: options.setModel } : {})
   });
   const add = (objective: string, schedule: Parameters<InMemorySpaceStore["upsertTaskItem"]>[0]["schedule"], paneId: string | null = cliPane.id) =>
     store.upsertTaskItem({ ownerUserId: owner, title: "Hetzner watch", objective, status: "OPEN", source: "AGENT", paneId, schedule });
@@ -225,6 +227,21 @@ describe("scheduled tasks", () => {
     expect(answer).not.toHaveBeenCalled();
     expect(get(task.id).schedule).toMatchObject({ nextRunAt: "2026-10-15T14:00:01.000Z", lastRunAt: null });
     expect(get(task.id).schedule!.lastOutcome).toMatch(/holding a draft Space did not type/);
+  });
+
+  it("a usage-limited pane at an empty prompt is no draft: its run waits for the reset, not dropped (12/12 audit: NERO 11/12 12:29Z)", async () => {
+    const screen: Record<string, unknown> = { ...emptyPrompt, usageLimited: true };
+    const { runner, answer, add, get } = fixture(screen);
+    const task = add("NERO auto-invoicing.", every2h);
+    for (const at of ["10:00:10", "10:11:00", "10:22:00", "10:33:00"]) {
+      vi.setSystemTime(Date.parse(`2026-10-15T${at}.000Z`));
+      expect(await runner.tick()).toMatchObject({ WAITING: 1, SKIPPED: 0 });
+    }
+    expect(get(task.id).schedule!.lastOutcome ?? "").not.toMatch(/draft/);
+    screen.usageLimited = false;
+    vi.setSystemTime(Date.parse("2026-10-15T10:40:00.000Z"));
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
+    expect(answer).toHaveBeenCalledWith(cliPane, expect.objectContaining({ answer: expect.stringContaining("NERO auto-invoicing.") }), expect.anything());
   });
 
   it("waits while the pane's CLI shows its model unavailable, and Nous hears the outage once with the panes (R11-5)", async () => {
@@ -671,6 +688,32 @@ describe("scheduled tasks", () => {
     expect(await roomy.runner.tick()).toMatchObject({ WAITING: 1 });
     expect(roomy.openPane).toHaveBeenCalledWith("room:mine", owner, "claude", null);
     expect(roomy.answer).not.toHaveBeenCalled();
+  });
+
+  it("sets the granted route's model again when setting it at open failed while the CLI booted, and types the run only once it is set (Mail Operations/Bob 12/12)", async () => {
+    vi.setSystemTime(start);
+    const sub = (key: string) => ({ key, name: key, provider: null, accounts: 1, nowLeft: 0, atReset: { percent: 90, resetAt: "2026-10-15T14:00:00.000Z" }, pace: null });
+    const bedrock = { key: "gateway-bedrock", name: "gateway-bedrock", provider: null, accounts: 1, nowLeft: null, atReset: null, pace: null, api: { balance: null, percent: null, exhausted: false } };
+    const model = "space-gateway-bedrock/claude-opus-4-6";
+    let booted = false;
+    const f = fixture(emptyPrompt, { providerRooms: async () => [sub("gemini"), sub("claude"), sub("codex"), bedrock] as unknown as NousProviderRoom[], openPane: true,
+      setModel: vi.fn(async (pane: Pane, _owner: string, modelId: string) => { if (!booted) throw new Error("Native state is unknown."); f.panes[pane.id] = { ...pane, modelId } as Pane; }) });
+    f.panes["pane:ann"] = { ...cliPane, id: "pane:ann", title: "Ann", terminalRuntimeId: "cli:claude" } as Pane;
+    f.add("Mail signals: read the inbox.", every2h, "pane:ann");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    vi.setSystemTime(Date.parse("2026-10-15T10:01:20.000Z"));
+    expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(f.answer).not.toHaveBeenCalled(); // never on OpenCode's default model
+    booted = true;
+    vi.setSystemTime(Date.parse("2026-10-15T10:02:30.000Z"));
+    expect(await f.runner.tick()).toMatchObject({ WAITING: 1 });
+    expect(f.panes["pane:new"]!.modelId).toBe(model);
+    vi.setSystemTime(Date.parse("2026-10-15T10:03:40.000Z"));
+    expect(await f.runner.tick()).toMatchObject({ RAN: 1 });
+    expect(f.openPane).toHaveBeenCalledTimes(1);
+    expect(f.answer).toHaveBeenCalledTimes(1);
+    expect(f.answer).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:new", modelId: model }), expect.anything(), expect.anything());
   });
 
   it("moves the scheduled task itself to the new pane, never an unscheduled copy with its objective (Grants 13/11)", async () => {

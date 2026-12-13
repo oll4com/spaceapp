@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  DESIGN_ENGINE_LABELS, DESIGN_TEMPLATE_IDS, DESIGN_TEMPLATE_LABELS, designAssetIdSchema, designFormatRefSchema, designRequestCreateSchema, designRequestIdSchema,
-  type DesignAssetMadeBy, type Pane
+  DESIGN_ENGINE_LABELS, DESIGN_TEMPLATE_IDS, DESIGN_TEMPLATE_LABELS, designAssetIdSchema, designBrandKitInputSchema, designFormatRefSchema, designRequestCreateSchema, designRequestIdSchema,
+  type DesignAssetMadeBy, type Pane, needsYouAboutWhy
 } from "@space/contracts";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { readStagedUpload, withStagedUploads } from "../multipart-upload.js";
-import { designAssetQuerySchema, designDescriptionSchema, designGenerateBodySchema, designRenderBodySchema } from "./routes.js";
+import { designAssetQuerySchema, designDescriptionSchema, designEditBodySchema, designGenerateBodySchema, designRenderBodySchema } from "./routes.js";
 import type { DesignService } from "./service.js";
 
 // Agent-facing routes of the Design pane, reached with the pane-scoped CLI bridge token. Requester routes serve every CLI pane
@@ -91,9 +92,16 @@ export function registerDesignAgentRoutes(app: FastifyInstance, service: DesignS
     await deps.audit(request, "design.generate", generated.asset.id, { paneId: bridge.pane.id, engine: input.engine, formatId: input.formatId, model: generated.asset.model });
     return generated;
   });
+  handle("post", "assets/:id/edit", true, async (bridge, request) => {
+    const { id } = parseQuery(z.object({ id: designAssetIdSchema }).strict(), request.params);
+    const { madeByModel, ...input } = parseBody(designEditBodySchema.extend({ madeByModel: madeByModelSchema }), request.body ?? {});
+    const edited = await service.editImage(bridge.owner, bridge.pane, id, { ...input, madeBy: madeBy(bridge, madeByModel), traceId: request.id });
+    await deps.audit(request, "design.asset.edit", edited.asset.id, { paneId: bridge.pane.id, parentAssetId: id, imageSize: input.imageSize ?? null, model: edited.asset.model });
+    return edited;
+  });
   handle("post", "render", true, async (bridge, request) => {
     const { madeByModel, ...input } = parseBody(designRenderBodySchema.extend({ madeByModel: madeByModelSchema }), request.body ?? {});
-    return { asset: await service.render(bridge.owner, bridge.pane, { ...input, madeBy: madeBy(bridge, madeByModel) }) };
+    return service.renderResult(bridge.owner, bridge.pane, { ...input, madeBy: madeBy(bridge, madeByModel) });
   });
   handle("get", "assets", true, async ({ owner }, request) => ({ assets: await service.listAssets(owner, parseQuery(designAssetQuerySchema, request.query ?? {})) }));
   // An asset's bytes (space_design_asset_file): the designer edits the owner's assets of its own room; a requester (an App Studio
@@ -108,6 +116,14 @@ export function registerDesignAgentRoutes(app: FastifyInstance, service: DesignS
     const bytes = await readFile(path).catch(() => { throw new SpaceNotFoundError(`The file of design asset ${id} is gone.`); });
     await deps.audit(request, "design.asset.file", asset.id, { paneId: pane.id });
     return reply.type(asset.mimeType).header("cache-control", "no-store").send(bytes);
+  });
+  // The pane's own Whiteboard or Page builder (space_design_document): the designer reads what the operator sketched or built.
+  handle("get", "documents/:kind", true, async ({ owner, pane }, request) => {
+    const { kind } = parseQuery(z.object({ kind: z.enum(["whiteboard", "page"]) }).strict(), request.params);
+    const document = await service.document(owner, pane.id, kind === "page" ? "PAGE" : "WHITEBOARD");
+    if (!document) throw new SpaceNotFoundError(`This Design pane has no ${kind === "page" ? "Page builder page" : "Whiteboard board"} saved in Space yet.`);
+    await deps.audit(request, "design.document.read", document.id, { paneId: pane.id, kind: document.kind });
+    return { document: { kind: document.kind, updatedAt: document.updatedAt, data: document.data } };
   });
   // A file the agent made in the pane (a HyperFrames MP4 or GIF, an edited PNG): typed by its bytes, never by its name.
   handle("post", "assets", true, async (bridge, request) => {
@@ -128,14 +144,25 @@ export function registerDesignAgentRoutes(app: FastifyInstance, service: DesignS
     return { asset };
   });
   handle("post", "ask", true, async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ requestId: designRequestIdSchema, question: z.string().trim().min(1).max(2000) }).strict(), request.body ?? {});
-    return service.ask(owner, pane, input.requestId, input.question);
+    // The ask's own bounds (makeNeedsYouAsk): at most 6 options of 80 characters.
+    const input = parseBody(z.object({ requestId: designRequestIdSchema, question: z.string().trim().min(1).max(2000), options: z.array(z.string().trim().min(1).max(80)).max(6).optional(), ...needsYouAboutWhy }).strict(), request.body ?? {});
+    // Operator 12/12 (Needs you stage 6, NEEDSYOU-004): a question says what it is about and why it needs the operator, or it is refused (422).
+    const { stated } = statedAsk("DESIGN", input, input.question, input.question);
+    return service.ask(owner, pane, input.requestId, withoutBriefLines(input.question), input.options, stated);
   });
   handle("post", "deliver", true, async ({ owner, pane }, request) => {
     const input = parseBody(z.object({ requestId: designRequestIdSchema, assetIds: z.array(designAssetIdSchema).min(1), message: z.string().trim().max(2000).optional() }).strict(), request.body ?? {});
     const delivered = await service.deliver(owner, pane, input.requestId, input);
     await deps.audit(request, "design.request.deliver", input.requestId, { paneId: pane.id, status: delivered.request.status, assets: input.assetIds.length });
     return delivered;
+  });
+  // A BRAND_KIT request's result: the kit the designer read off the website, saved as a draft for the operator's review.
+  handle("post", "brand-kits/propose", true, async ({ owner, pane }, request) => {
+    const input = parseBody(designBrandKitInputSchema.omit({ logos: true, draft: true }).extend({ voice: designBrandKitInputSchema.shape.voice.default(null), requestId: designRequestIdSchema, logoAssetIds: z.array(designAssetIdSchema).max(4).default([]) }).strict(), request.body ?? {});
+    const { requestId, logoAssetIds, ...kit } = input;
+    const proposed = await service.proposeBrandKit(owner, pane, { requestId, kit, logoAssetIds });
+    await deps.audit(request, "design.brand_kit.propose", proposed.brandKit.id, { paneId: pane.id, requestId, name: proposed.brandKit.name });
+    return proposed;
   });
   handle("post", "fail", true, async ({ owner, pane }, request) => {
     const input = parseBody(z.object({ requestId: designRequestIdSchema, reason: z.string().trim().min(1).max(2000) }).strict(), request.body ?? {});

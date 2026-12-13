@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerInstallTelemetryRoutes, summarizeInstallPings } from "../src/install-telemetry-routes.js";
+import { installKpi, registerInstallTelemetryRoutes, summarizeInstallPings } from "../src/install-telemetry-routes.js";
 
 const base = { app: "spaceapp", arch: "x64", version: "1.1.5", runtime: "1.1.5", install_date: "2026-10-20" };
 const line = (t: string, fields: Record<string, unknown>) => JSON.stringify({ t, uid: `uid-${t}`, ...base, ...fields });
@@ -26,6 +26,12 @@ const log = [
 ].join("\n");
 
 describe("install pings summary", () => {
+  it("measures the install KPI: consenting, completed, their shares and first-answer reach of linked installations", () => {
+    // The unlinked first_answer counts in the summary but not in the reach: it has no installation to divide by.
+    expect(installKpi(log, Date.parse("2026-10-22T00:00:00Z"))).toEqual({ active_7d: 1, consented: 3, completed: 2, completion_pct: 67, first_answer_pct: 50 });
+    expect(installKpi("")).toEqual({ active_7d: 0, consented: 0, completed: 0 });
+  });
+
   it("links an installation's funnel by install id and keeps older single pings as their own rows", () => {
     const result = summarizeInstallPings(log, Date.parse("2026-10-22T00:00:00Z"));
     expect(result.summary).toEqual({ installs: 3, completed: 2, failed: 1, setupCompleted: 1, firstCli: 1, firstAnswer: 2, active7d: 1, internal: 1 });

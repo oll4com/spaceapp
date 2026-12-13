@@ -161,6 +161,7 @@ export function coverageReport(events) {
 // Plan clipboard:ctLH0WLP19Wf A2-A6: the duty steps of step-log-duties.ts and subagents.ts, each check GREEN or RED with its numbers.
 // The named times a duty may stay without an act; "now" is the log's last step, so a past day reads as it ended.
 export const FIRST_PROMPT_MS = 10 * 60_000;
+const OWN_RUNNER_PANES = new Set(["browser", "mail", "jobs", "security", "monitoring", "marketing", "engineer", "freelance"]);
 export const COPILOT_QUIET_MS = 4 * 3_600_000;
 export const GOAL_QUIET_MS = 24 * 3_600_000;
 /** A goal with a deadline within DATED_SOON_MS gets DATED_GOAL_QUIET_MS (the shortest time): 91e45be1 had no turn on its last day (30/11). */
@@ -186,7 +187,9 @@ export function dutyChecks(events) {
   // A2: open → first prompt (a send or a copilot brief naming the pane's id or label), panes never prompted, the wait before a close, models against pools with no room.
   const prompts = [...of("pane.prompted").filter((event) => event.status === "DONE").flatMap((event) => (event.panes ?? []).map((ref) => [String(ref), at(event)])),
     ...of("copilot").filter((event) => event.action === "brief" && event.status === "DONE" && event.pane).map((event) => [String(event.pane), at(event)])];
-  const opened = of("pane.opened").filter((event) => event.status === "DONE").flatMap((event) => (event.panes ?? []).map((pane) => ({ ...pane, at: at(event), by: event.by })));
+  // Browser and copilot panes start from their own runner (12/12: Mail Copilot Andy's run kickoff), never from a Nous send; their own checks watch them. A mixed open still counts.
+  const ownRunner = (event) => Array.isArray(event.types) && event.types.length > 0 && event.types.every((type) => OWN_RUNNER_PANES.has(type?.type));
+  const opened = of("pane.opened").filter((event) => event.status === "DONE" && !ownRunner(event)).flatMap((event) => (event.panes ?? []).map((pane) => ({ ...pane, at: at(event), by: event.by })));
   const bareId = (value) => String(value).replace(/^pane:/, "");
   const firstPrompt = opened.map((pane) => ({ pane, first: prompts.filter(([ref, time]) => time >= pane.at && ((pane.id && bareId(ref) === bareId(pane.id)) || (pane.label && (ref === pane.label || ref.endsWith(`/${pane.label}`) || pane.label.endsWith(`/${ref}`)))))
     .map(([, time]) => time).sort((a, b) => a - b)[0] }));

@@ -34,7 +34,7 @@ describe("Mail Copilot run report accuracy (6/12 report-vs-reality audit)", () =
   });
 
   it("summarize lists labeled so the outcomes add up to taken", () => {
-    expect(summarize({ taken: 5, replied: 1, drafted: 0, archived: 1, labeled: 2, skipped: 1, needsUser: 0, fixed: 0 }))
-      .toBe("5 taken, 1 replied, 0 drafted, 1 archived, 2 labeled, 0 fixed, 1 skipped, 0 need you");
+    expect(summarize({ taken: 5, replied: 1, drafted: 0, archived: 1, labeled: 2, skipped: 1, needsUser: 0, fixed: 0, toNous: 1 }))
+      .toBe("5 taken, 1 replied, 0 drafted, 1 archived, 2 labeled, 0 fixed, 1 skipped, 1 to Nous, 0 need you");
   });
 });

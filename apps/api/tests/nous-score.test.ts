@@ -631,6 +631,10 @@ describe("nousScore", () => {
       text: "Base.\n\n--- Incident (" + at(2.5 * HOUR) + ", saved as lessons-again):\nSelf-found again." }, { key: "lessons-self", createdAt: at(2.5 * HOUR), updatedAt: at(2.5 * HOUR) }];
     // The REVIEW's and the correction's lessons cost nothing; the self-found lesson and the self-found incident count.
     expect(nousScoreErrors({ now: NOW, timeZone: "UTC", facts, decisions: [], lessons })).toMatchObject([{ day: "2026-11-03", corrections: 1, lessons: 2 }]);
+    // 12/12: a turn running beside the correction's turn re-records its lesson after that turn ended: still that correction's lesson.
+    const beside = [...facts, turn("STANDING", 5.2 * HOUR, 4.5 * HOUR, false)];
+    const late = [...lessons, { key: "lessons-late", createdAt: at(4.8 * HOUR), updatedAt: at(4.8 * HOUR) }];
+    expect(nousScoreErrors({ now: NOW, timeZone: "UTC", facts: beside, decisions: [], lessons: late })).toMatchObject([{ day: "2026-11-03", corrections: 1, lessons: 2 }]);
   });
 
   it("charges one correction per operator message, however many outcomes or turns mark it (13/11: 5 of 37 were repeats)", () => {

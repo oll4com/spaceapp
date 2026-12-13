@@ -13,7 +13,8 @@ import { scheduleJobApplyMailTriage } from "./job-apply/mail-triage-timer.js";
 import { InMemoryJobApplyRepository } from "./job-apply/memory-repository.js";
 import { askHoldsRunKick, registerJobApplyRoutes } from "./job-apply/routes.js";
 import { createJobApplyService, jobApplyNeedsYouAsk, type JobApplyGoogleAccess, type JobApplyService, type JobApplyServiceOptions } from "./job-apply/service.js";
-import { browserHandoffFocus } from "./notifications/browser-handoff.js";
+import { browserHandoffFocus, browserHandoffTitle } from "./notifications/browser-handoff.js";
+import { withStated } from "./notifications/needs-you-gate.js";
 import { NOUS_PANE_NOTICE_PREFIX } from "./nous/pane-notices.js";
 import { agentNeedsYouKey } from "./pane-reports.js";
 import type { NotificationService } from "./notifications/service.js";
@@ -100,7 +101,7 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
           : event.type === "HANDOFF_RESOLVED" ? needsYouKey("handoff", event.paneId) : null;
         if (resolves) {
           const owner = await roomOwner(roomId);
-          if (owner) await notificationService.resolve(owner, resolves);
+          if (owner) await notificationService.resolve(owner, resolves, `Job Applications reported ${event.type.toLowerCase().replaceAll("_", " ")}`);
           return;
         }
         // Mail triage reaches Telegram only when an application email asks for something.
@@ -118,15 +119,16 @@ export function registerJobApply(app: FastifyInstance, deps: JobApplyWiringDeps)
         // A sign-in, code or CAPTCHA the agent logs is a focus card like the browser handoff's: Go now to its tab, one question, steps behind Details.
         const focus = event.type === "HANDOFF_REQUESTED"
           ? browserHandoffFocus(await Promise.resolve(store.getActivePaneBrowserSession(pane.id)).catch(() => null), event.message) : null;
-        const raised = await notificationService.raise({ ownerUserId: owner, roomId, paneId: event.paneId, source: "JOB_COPILOT", kind: event.type, severity: needsYou ? "ATTENTION" : "INFO",
-          title: needsYou ? `${pane.title} needs you` : `${pane.title}: ${event.type === "RUN_FINISHED" ? "run finished" : "run stopped"}`,
+        const raised = await notificationService.raise(withStated({ ownerUserId: owner, roomId, paneId: event.paneId, source: "JOB_COPILOT", kind: event.type, severity: needsYou ? "ATTENTION" : "INFO",
+          // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): a sign-in or check is titled by what the agent asks, like the browser handoff's card.
+          title: focus ? browserHandoffTitle(event.message) : needsYou ? `${pane.title} needs you` : `${pane.title}: ${event.type === "RUN_FINISHED" ? "run finished" : "run stopped"}`,
           // A question's card asks it under its own heading: its body is the question alone ("Needs you: <question>" repeated it, operator 1/11 23:09 BKK).
           body: focus?.body ?? (event.type === "QUESTION" && typeof event.payload.question === "string" ? event.payload.question : event.message),
           link: { roomId, paneId: event.paneId, target: focus ? focus.target ?? "browser" : `job-apply-event:${event.id}` },
           // One card per mail and one run summary per pane and kind, refreshed in place (operator 4/12: the same update 12 times in Updates).
           dedupeKey: !needsYou ? `job-apply:${event.type}:${event.paneId}` : mailNeedsYou && typeof event.payload.messageId === "string"
             ? `job-apply:mail:${String(event.payload.account ?? "")}:${event.payload.messageId}` : event.type === "QUESTION" ? needsYouKey("question", event.payload.questionId) : event.type === "REVIEW_REQUESTED" ? needsYouKey("review", event.payload.reviewId)
-            : event.type === "HANDOFF_REQUESTED" ? needsYouKey("handoff", event.paneId) : `job-apply:${event.type}:${event.id}`, payload: { eventId: event.id, ...jobApplyNeedsYouAsk(event), ...(focus ? { ask: focus.ask } : {}) }, telegram: false });
+            : event.type === "HANDOFF_REQUESTED" ? needsYouKey("handoff", event.paneId) : `job-apply:${event.type}:${event.id}`, payload: { eventId: event.id, ...jobApplyNeedsYouAsk(event), ...(focus ? { ask: focus.ask } : {}) }, telegram: false }, event));
         if (!notifications.telegram || raised.payload.heldForNous || raised.payload.heldUntil) return; // held for Nous (Ask Last step 7) or the night: no direct line
         await telegramIntegrationManager.notify(`Job Copilot (${pane.title}): ${event.message}`).catch((error: unknown) => {
           app.log.warn({ err: error, paneId: event.paneId }, "Job Copilot Telegram notification failed");

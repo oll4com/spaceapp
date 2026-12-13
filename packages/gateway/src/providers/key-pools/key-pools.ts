@@ -20,6 +20,7 @@ import { azureCodexCatalog, azureResponseCapability, azureResponsesBody } from "
 import { ChatRequestError, ChatStreamTranslator, chatToResponses, responseToChatCompletion } from "../codex/chat.js";
 import { userServerRefusal, userServerUrlFrom } from "./user-server.js";
 import { createAdminGuard } from "../../admin/codex-sign-in.js";
+import { isForeignReasoningError, withoutEncryptedReasoning } from "../foreign-reasoning.js";
 import { BEDROCK_KEY, BEDROCK_MODELS, bedrockKeyFrom, bedrockMessages, bedrockModel, bedrockModelRefused, CLOUD_CLAUDE_MODELS, UpstreamRefusal, VERTEX_KEY, vertexKeyFrom, vertexMessages,
   type ClaudePoolRequest, type ClaudePoolUpstream } from "./cloud-claude.js";
 
@@ -285,8 +286,8 @@ export const AZURE_OVERFLOW: Record<string, string> = {
 // OpenCode keeps Sol on Global Standard, using the next Sol generation's independent capacity on a 429.
 const AZURE_GLOBAL_SOL = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"];
 
-/** Hold Azure's opening status events so a 200 carrying an immediate rate-limit error can be retried before output. */
-export async function azureStreamHead(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<{ chunks: Uint8Array[]; rateLimited: string | null }> {
+/** Hold Azure's opening status events so a 200 carrying an immediate rate-limit or foreign-encrypted-content error can be retried before output. */
+export async function azureStreamHead(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<{ chunks: Uint8Array[]; rateLimited: string | null; foreignEncrypted?: true }> {
   const decoder = new TextDecoder();
   const chunks: Uint8Array[] = [];
   let heldBytes = 0;
@@ -308,6 +309,7 @@ export async function azureStreamHead(reader: ReadableStreamDefaultReader<Uint8A
         if (error?.code === "rate_limit_exceeded") {
           return { chunks, rateLimited: typeof error.message === "string" && error.message ? error.message.slice(0, 300) : "rate_limit_exceeded" };
         }
+        if (isForeignReasoningError(error?.code, error?.message)) return { chunks, rateLimited: null, foreignEncrypted: true };
       } catch { /* Leave an unrecognized event to the client. */ }
       return { chunks, rateLimited: null };
     }
@@ -376,6 +378,16 @@ export function readPoolUsage(payload: unknown): PoolUsage | null {
   };
 }
 
+/**
+ * Azure bills a deployment at OpenAI's list price; a Data Zone deployment (our "-eu" names) costs 10% more (OpenAI pricing page, 12/12).
+ * Step log 12/12: unpriced, 6,209 Azure requests in 7 days logged no cost, so the $200 credit stop counted $0 against about $195 spent.
+ */
+export function azureCostUsd(usage: PoolUsage | null, deployment: string): number | null {
+  const eu = deployment.endsWith("-eu");
+  const cost = costUsd(usage, eu ? deployment.slice(0, -3) : deployment, null);
+  return cost === null ? null : eu ? cost * 1.1 : cost;
+}
+
 /** A Claude pool's usage: input counts the cache reads and writes too (as the Claude routes log it), and the cost at Anthropic's list price. */
 function claudePoolUsage(usage: ClaudeUsageTokens, model: string): PoolUsage {
   const cost = claudeCostUsd(usage, model);
@@ -389,6 +401,8 @@ function claudePoolUsage(usage: ClaudeUsageTokens, model: string): PoolUsage {
  * daily sums about a second late, so the rest absorbs requests in flight and price drift and the card is never charged.
  */
 const CREDIT_STOP = 0.9;
+/** A shared credit's billing reading counts for this long: other services' spend on it is unseen in between (Azure's whole profile burns about $30 a day). */
+const SHARED_READING_MAX_AGE_MS = 7 * 86_400_000;
 // shortcut: a fixed rest, as a Bedrock refusal names no reset; read its retry-after if Bedrock starts sending one.
 const OVERFLOW_REST_MS = 10 * 60_000;
 /** The Bedrock model a Claude Code request overflows to: Haiku and Sonnet calls on Sonnet, the rest (code work) on Opus. */
@@ -404,6 +418,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
   geminiProChat?: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   /** The credit grants (GATEWAY_FREE_GRANTS) and what a provider has spent since a day (the gateway's daily sums); without them a credit pool refuses. */
   grants?: Partial<Record<GatewayProvider, GatewayFreeGrant>>; creditSpent?: (provider: GatewayProvider, sinceDay: string) => Promise<number>;
+  /** The newest billing reading of a shared credit (GatewayFreeGrant.sharedUsd: Azure's, readAzureCredit); without one the pool keeps its own amount stop. */
+  sharedCredit?: () => Promise<{ day: string; leftUsd: number } | null>;
 }) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const hidden = (entry: KeyPoolProvider, model: string) => Boolean(entry.hidesDeadModels && options.checks?.isDead(entry.provider, model));
@@ -489,9 +505,17 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     if (grant.validUntil && new Date(now()).toISOString().slice(0, 10) > grant.validUntil) {
       return ["credit_expired", `${entry.label}'s credit ended on ${grant.validUntil}; past it a card pays, so Space Gateway stopped using it.`];
     }
+    const reading = grant.sharedUsd ? await options.sharedCredit?.().catch(() => null) : null;
+    if (grant.sharedUsd && reading && now() - Date.parse(reading.day) <= SHARED_READING_MAX_AGE_MS) {
+      // Billing lags a day or more: the pool's own spend since the reading's day comes off again, so it errs early.
+      const left = reading.leftUsd - await options.creditSpent(entry.provider, reading.day);
+      return left <= grant.sharedUsd * (1 - CREDIT_STOP) ? ["credit_spent", `${entry.label}'s shared $${grant.sharedUsd} credit has about $${left.toFixed(2)} left; Space Gateway stops at ${CREDIT_STOP * 100}% spent so the card is never charged.`] : null;
+    }
     const spent = await options.creditSpent(entry.provider, grant.since);
     if (spent >= grant.amount * CREDIT_STOP) {
-      return ["credit_spent", `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`];
+      return ["credit_spent", grant.sharedUsd
+        ? `${entry.label} has spent about $${spent.toFixed(2)} of Space Gateway's own $${grant.amount} stop, used while no billing reading of the shared $${grant.sharedUsd} credit is under ${SHARED_READING_MAX_AGE_MS / 86_400_000} days old; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`
+        : `${entry.label} has spent about $${spent.toFixed(2)} of its $${grant.amount} credit; Space Gateway stops at ${CREDIT_STOP * 100}% so the card is never charged.`];
     }
     if (entry.provider !== "BEDROCK") return null;
     const cap = (await options.settings()).bedrockDailyCapUsd;
@@ -608,7 +632,8 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const log = (account: GatewayAccountRecord | null, status: "success" | "error", errorCode: string | null, usage: PoolUsage | null,
       firstTokenAt: number | null) => {
       // The provider's own figure first; OpenAI models fall back to the OpenAI list prices. Unknown stays unknown.
-      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.paidOnGrant ? costUsd(usage, model, null, entry.paidOnGrant.prices) : null);
+      const cost = usage?.costUsd ?? (entry.provider === "OPENAI_API" ? costUsd(usage, model, null) : entry.provider === "AZURE_OPENAI" ? azureCostUsd(usage, sent)
+        : entry.paidOnGrant ? costUsd(usage, model, null, entry.paidOnGrant.prices) : null);
       options.logs.add({
         requestId, requestedAt: new Date(startedAt).toISOString(), provider: entry.provider, accountId: account?.id ?? null, apiKeyId: key.id, model: sent,
         reasoningEffort: null, serviceTier: null, transport: "http", upstreamTransport: "http", status, errorCode, latencyMs: now() - startedAt,
@@ -706,6 +731,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
             if (Array.isArray(capability)) azureEfforts.set(`${account.id}:${sent}`, capability);
           }
         }
+        const stripped = upstream.status === 400 && isForeignReasoningError(azureError?.code, azureError?.message) ? withoutEncryptedReasoning(upstreamBody) : null;
+        if (stripped) {
+          // Once per request: the same account and deployment without the other provider's reasoning items (foreign-reasoning.ts).
+          upstreamBody = stripped;
+          retryAccount = account;
+          continue;
+        }
         const refused = clientRefusal(entry, upstream.status, text);
         last = refused ?? { status: upstream.status, text };
         if (isAzure && last.status === 429) last.retryHeaders = upstream.headers;
@@ -739,6 +771,13 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
         void reader.cancel().catch(() => undefined);
         last = azureLimit = { status: 429, text: JSON.stringify(gatewayError("rate_limit_exceeded", head.rateLimited, "rate_limit_error")), retryHeaders: upstream.headers };
         nextAzureDeployment(account);
+        continue;
+      }
+      const strippedStream = head?.foreignEncrypted ? withoutEncryptedReasoning(upstreamBody) : null;
+      if (reader && strippedStream) {
+        void reader.cancel().catch(() => undefined);
+        upstreamBody = strippedStream;
+        retryAccount = account;
         continue;
       }
       void pool.markSuccess(account.id).catch(() => undefined);

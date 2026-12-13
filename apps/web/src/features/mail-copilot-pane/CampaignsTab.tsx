@@ -6,7 +6,6 @@ import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Maximize2, Pause, Play, RefreshCw, Search, Square, X } from "../ui-theme/app-icons.js";
 import { mailTime, SenderAvatar } from "./MailClient.js";
-import { useNousReviewing } from "../copilot-kit/nous-reviewing.js";
 
 // Mail Campaigns in the Mail Copilot pane (plan clipboard:IJ2ovfLg1Lbw step 9): campaigns with every mail they would send (the operator
 // reads them one by one, with search and next/previous, and approves exactly what they read), lists with each address's health and the
@@ -67,8 +66,7 @@ export function CampaignsTab({ isVisible, target = null }: { isVisible: boolean;
 
 function StatusBadge({ status }: { status: MailCampaign["status"] }) {
   const language = useUiLanguage();
-  const nousReviewing = useNousReviewing();
-  return <span className="mc-camp-status" data-status={status.toLowerCase()}>{uiText(language, status === "IN_REVIEW" && nousReviewing ? "Nous reviewing" : STATUS_LABELS[status])}</span>;
+  return <span className="mc-camp-status" data-status={status.toLowerCase()}>{uiText(language, STATUS_LABELS[status])}</span>;
 }
 
 function IconButton({ label, onClick, children, disabled }: { label: string; onClick(): void; children: ReactNode; disabled?: boolean }) {
@@ -130,7 +128,6 @@ function schedule(campaign: MailCampaign, t: Translate): string {
 function CampaignDetail({ id, isVisible, onBack }: { id: string; isVisible: boolean; onBack(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const nousReviewing = useNousReviewing();
   const detail = useLoad(() => api.mailCampaign(id), [id]);
   const checks = useLoad(() => api.mailCampaignChecks(id).then((answer) => answer.current).catch(() => [] as MailCampaignCheck[]), [id]);
   const [readFingerprint, setReadFingerprint] = useState<string | null>(null);
@@ -167,7 +164,8 @@ function CampaignDetail({ id, isVisible, onBack }: { id: string; isVisible: bool
   if (detail.error) return <section className="mc-camp-section"><div className="mc-camp-bar"><IconButton label={t("Campaigns")} onClick={onBack}><ArrowLeft aria-hidden="true" /></IconButton></div><p className="mc-camp-alert" role="alert">{detail.error}</p></section>;
   if (!campaign || !detail.data) return <p className="mc-camp-empty" role="status">{t("Loading the campaign…")}</p>;
   const { stats, recent } = detail.data;
-  const waiting = campaign.status === "IN_REVIEW" && !nousReviewing;
+  // Operator 12/12: he approves every campaign himself, also while Nous has "May send to third parties".
+  const waiting = campaign.status === "IN_REVIEW";
   const approvable = waiting && readFingerprint !== null && readFingerprint === campaign.fingerprint && !changed;
   const recipients = campaign.audience?.eligible ?? total;
   return (
@@ -196,7 +194,6 @@ function CampaignDetail({ id, isVisible, onBack }: { id: string; isVisible: bool
       {notice ? <p className="mc-camp-alert" role="status">{notice}</p> : null}
       <CampaignReader campaignId={id} expected={campaign.fingerprint} seen={seen} onRead={onRead} />
       {recent.length ? <RecentSends sends={recent} /> : null}
-      {campaign.status === "IN_REVIEW" && nousReviewing ? <p className="mc-camp-decide-text" role="status">{t("Nous reads every mail and approves or declines this campaign (\"May send to third parties\" is on).")}</p> : null}
       {waiting ? (
         <div className="mc-camp-decide" role="group" aria-label={t("Your decision")} data-confirming={confirming ? "true" : "false"}>
           {changed ? <p className="mc-camp-alert" role="alert">{t("The campaign changed while you read it. Refresh and read it again.")}</p> : null}

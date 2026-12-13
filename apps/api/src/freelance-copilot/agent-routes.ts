@@ -1,9 +1,10 @@
 import { siteSigninFor } from "../site-signins.js";
 import { operatorHands } from "../owner-clock.js";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  effectiveFreelanceAutonomy, freelanceChannelAlias, freelanceChannelEgress, freelanceChannelSettings, FREELANCE_CHANNEL_LOGIN_URLS, FREELANCE_CHANNELS, FREELANCE_GOOGLE_SIGN_IN_CHANNELS, freelanceAccountUpdateSchema, freelanceChannelSchema, freelanceClientReadySchema,
+  needsYouAboutWhy, effectiveFreelanceAutonomy, freelanceChannelAlias, freelanceChannelEgress, freelanceChannelSettings, FREELANCE_CHANNEL_LOGIN_URLS, FREELANCE_CHANNELS, FREELANCE_GOOGLE_SIGN_IN_CHANNELS, freelanceAccountUpdateSchema, freelanceChannelSchema, freelanceClientReadySchema,
   freelanceEventIdSchema, freelanceIncomingSchema, freelanceLeadCreateSchema, freelanceLeadIdSchema, freelanceLeadStatusSchema, freelanceLeadUpdateSchema, freelanceMemoryCreateSchema,
   freelanceMemoryIdSchema, freelanceMemoryQuerySchema, freelanceMessageCreateSchema, freelanceMessageIdSchema, freelanceMessageUpdateSchema, freelanceQuestionAskSchema, freelanceQuestionIdSchema,
   freelanceRuleProposalSchema, freelanceSendBeginSchema, freelanceSendDoneSchema, freelanceSendFailedSchema, type JobApplyCandidate, type Pane
@@ -74,14 +75,16 @@ export function registerFreelanceCopilotAgentRoutes(app: FastifyInstance, servic
   handle("post", "next", async ({ owner, pane }, request) => service.nextItem(owner, pane, body(z.object({ waitMs }).strict(), request)));
   if (deps.bookmarks) registerBookmarkAgentRoutes(handle, deps.bookmarks, deps, "freelance_copilot");
   // Operator 30/11 (nous_msg:0e4208da): an ask's choices make the card a question the operator answers with one tap.
-  const askChoices = { options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional() };
+  const askChoices = { options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional(), ...needsYouAboutWhy };
   handle("post", "report", async ({ owner, pane }, request) => {
-    const input = body(z.object({
+    const given = body(z.object({
       eventId: freelanceEventIdSchema, outcome: z.enum(["done", "needs_user", "skipped"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(freelanceMemoryIdSchema).max(20).default([]),
       ask: z.string().trim().min(1).max(300).optional(), ...askChoices
     }).strict()
       // Stable 30/11 card c3e253b4: a needs_user report re-raised the pane's card with its run summary as heading, as the note did before.
       .refine((report) => report.outcome !== "needs_user" || report.ask, { message: "needs_user needs ask: one sentence saying what the operator must do or answer and why.", path: ["ask"] }), request);
+    // Operator 12/12 (stage 6): the ask that becomes a card says what it is about and why it needs the operator.
+    const input = statedAsk("FREELANCE_COPILOT", given, given.outcome === "needs_user" ? given.ask : undefined, given.summary);
     const reported = await service.reportItem(owner, pane, input);
     // A needs-you report learns the operator's local time and, at night, until when it is held (plan clipboard:9XSwTPyxXP1W).
     return input.outcome === "needs_user" ? { ...reported, operator: await operatorHands(deps.store, owner) } : reported;
@@ -142,16 +145,20 @@ export function registerFreelanceCopilotAgentRoutes(app: FastifyInstance, servic
   });
 
   // ---- questions, memory, rules, notes -----------------------------------------------------------
-  handle("post", "question", async ({ owner, pane }, request) => service.askQuestion(owner, pane, body(freelanceQuestionAskSchema, request)));
+  handle("post", "question", async ({ owner, pane }, request) => {
+    const input = body(freelanceQuestionAskSchema, request);
+    return service.askQuestion(owner, pane, { ...statedAsk("FREELANCE_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) });
+  });
   handle("post", "question/wait", async ({ owner }, request) => service.waitForAnswer(owner, body(z.object({ questionId: freelanceQuestionIdSchema, waitMs }).strict(), request)));
   handle("post", "memory/recall", async ({ owner }, request) => ({ memories: await service.recallMemory(owner, body(freelanceMemoryQuerySchema, request)) }));
   handle("post", "memory", async ({ owner }, request) => ({ memory: await service.rememberMemory(owner, body(freelanceMemoryCreateSchema, request), "AGENT") }));
   handle("get", "rules", async ({ owner }) => ({ rules: await service.listRules(owner) }));
   handle("post", "rules", async ({ owner, pane }, request) => ({ rule: await service.proposeRule(owner, pane, body(freelanceRuleProposalSchema, request), "AGENT") }));
   handle("post", "note", async ({ owner, pane }, request) => {
-    const input = body(z.object({ message: z.string().trim().min(1).max(1000), leadId: freelanceLeadIdSchema.optional(), needsUser: z.boolean().default(false), ask: z.string().trim().min(1).max(300).optional(), ...askChoices }).strict()
+    const given = body(z.object({ message: z.string().trim().min(1).max(1000), leadId: freelanceLeadIdSchema.optional(), needsUser: z.boolean().default(false), ask: z.string().trim().min(1).max(300).optional(), ...askChoices }).strict()
       // Operator nous_msg:dee27dc5: a card buried its ask under a stats report; the ask is the card's heading.
       .refine((note) => !note.needsUser || note.ask, { message: "needsUser needs ask: one sentence saying what the operator must do or answer and why.", path: ["ask"] }), request);
+    const input = statedAsk("FREELANCE_COPILOT", given, given.needsUser ? given.ask : undefined, given.message);
     return { event: await service.note(owner, pane, input), ...(input.needsUser ? { operator: await operatorHands(deps.store, owner) } : {}) };
   });
 }

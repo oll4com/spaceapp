@@ -489,10 +489,21 @@ describe("Security Copilot service", () => {
     const critical = (await repository.upsertFinding({ ownerUserId: owner, hostId: host.id, advisoryId: "CVE-2026-109618", package: "php:/opt/plesk/php/7.4/bin/php", installedVersion: "7.4.33",
       fixedVersion: "8.2.35", priority: "P1", advisory: { id: "CVE-2026-109618", aliases: [], sources: ["NVD"], title: "php", severity: "CRITICAL", cvss: 9.8, epss: null, kev: false, kevAddedAt: null, publishedAt: null, references: [] } })).finding;
     await expect(service.updateFinding(owner, critical.id, { status: "ACCEPTED", note: "cron only" }, "AGENT")).rejects.toThrow(/operator's call/);
+    const unrelated = await service.ask(owner, pane, { question: "Accept something else?" });
+    await service.answer(owner, pane, unrelated.id, "Yes", "OPERATOR");
+    await expect(service.updateFinding(owner, critical.id, { status: "ACCEPTED", note: "x", questionId: unrelated.id }, "AGENT")).rejects.toThrow(/operator's call/);
+    const declined = await service.ask(owner, pane, { question: `Accept ${critical.id}?` });
+    await service.answer(owner, pane, declined.id, "No, keep it open", "OPERATOR");
+    await expect(service.updateFinding(owner, critical.id, { status: "ACCEPTED", note: "x", questionId: declined.id }, "AGENT")).rejects.toThrow(/operator's call/);
+    const asked = await service.ask(owner, pane, { question: `Accept ${critical.id}?` });
+    await service.answer(owner, pane, asked.id, "Ναι. Εντολή του operator", "NOUS");
+    expect((await service.updateFinding(owner, critical.id, { status: "ACCEPTED", note: "operator order", questionId: asked.id }, "AGENT")).status).toBe("ACCEPTED");
     expect((await service.updateFinding(owner, critical.id, { status: "ACCEPTED", note: "cron only" }, "OPERATOR")).status).toBe("ACCEPTED");
     const go = await service.beginAction(owner, pane, { hostId: host.id, findingIds: [critical.id], kind: "CONFIG_CHANGE", summary: "disable php 7.4 handler", commands: "plesk bin ...", backup: "/root/backup.conf", rollback: "restore it" });
     await service.finishAction(owner, pane, go.actionId, { status: "ROLLED_BACK", verification: "site 500, restored" });
     expect(raised.at(-1)).toMatchObject({ severity: "URGENT", kind: "SECURITY_ACTION_FAILED", telegram: true });
+    expect(await service.excludeHosts(owner, pane, { add: [host.id], remove: [] })).toEqual([host.id]);
+    await expect(service.excludeHosts(owner, pane, { add: ["sechost:missing1"], remove: [] })).rejects.toThrow(/not found/);
   });
 
   it("orders the agent's work: a brief, discovery, stale inventories, then new findings; the kickoff waits while the agent works", async () => {
@@ -514,6 +525,15 @@ describe("Security Copilot service", () => {
     expect(kickoffs).toEqual([pane.id, pane.id]);
   });
 
+  it("retires a guest's old alias once discovery reaches it under another one (11/12: public-host sat as vm_lab_q, the Windows lab, and blocked INVENTORY)", async () => {
+    const { service, pane, owner, repository } = serviceFixture();
+    await service.registerHosts(owner, [{ alias: "vm_lab_q", label: "public-host web-relay", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);
+    await service.registerHosts(owner, [{ alias: "pct:230", label: "public-host web-relay", reach: "PCT_EXEC", status: "ACTIVE", osFamily: "UNKNOWN" }]);
+    expect((await repository.listHosts(owner)).find((host) => host.alias === "vm_lab_q")).toMatchObject({ status: "UNREACHABLE", note: expect.stringContaining("pct:230") });
+    await service.ingestInventory(owner, pane, inventory({ alias: "pct:230", label: "public-host web-relay", reach: "PCT_EXEC" }));
+    expect(await service.next(owner, pane)).not.toMatchObject({ type: "INVENTORY" });
+  });
+
   it("turns a Start with nothing queued into one brief to triage the open findings, those an earlier pass left TRIAGING too (operator 2026-10-28)", async () => {
     const { service, pane, owner, kickoffs } = serviceFixture();
     await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);
@@ -526,6 +546,74 @@ describe("Security Copilot service", () => {
     expect(await service.next(owner, pane)).toMatchObject({ type: "BRIEF", brief: { text: expect.stringContaining("Triage the open findings") } });
     await service.setRun(owner, pane, "start");
     expect((await service.items(owner, pane)).briefs).toHaveLength(1);
+  });
+
+  it("serves a finding a pass left TRIAGING again 6 hours later, unless its host stopped (12/12 Bob: Triaging findings sat for hours)", async () => {
+    const { service, pane, owner, tick } = serviceFixture();
+    await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);
+    await service.ingestInventory(owner, pane, inventory());
+    expect(await service.next(owner, pane)).toMatchObject({ type: "FINDINGS" });
+    expect(await service.next(owner, pane)).toMatchObject({ done: true });
+    tick(6 * 3_600_000 + 1);
+    await service.ingestInventory(owner, pane, inventory()); // the 6-hour inventory comes first
+    expect(await service.next(owner, pane)).toMatchObject({ type: "FINDINGS", findings: [{ advisoryId: "ALSA-2026:87375" }] });
+    await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "STOPPED", osFamily: "UNKNOWN" }]);
+    tick(6 * 3_600_000 + 1);
+    expect(await service.next(owner, pane)).toMatchObject({ done: true });
+  });
+
+  it("turns off every guest of a Proxmox server the operator turned off, and keeps the server each host runs on (12/12: Hetzner closes)", async () => {
+    const { service, pane, owner, store } = serviceFixture();
+    const [server, guest] = await service.registerHosts(owner, [{ alias: "hz-pve", label: "Proxmox host (hz-pve)", reach: "SSH", status: "ACTIVE", osFamily: "PROXMOX", server: "hz-pve" },
+      { alias: "qm:207@hz-pve", label: "public-host codex-dev", reach: "QM_GUEST_EXEC", status: "ACTIVE", osFamily: "UNKNOWN", server: "hz-pve" }]);
+    expect(guest).toMatchObject({ server: "hz-pve" });
+    await service.ingestInventory(owner, pane, inventory({ alias: "qm:207@hz-pve", label: "public-host codex-dev", reach: "QM_GUEST_EXEC" }));
+    expect((await service.hostList(owner)).find((host) => host.alias === "qm:207@hz-pve")).toMatchObject({ server: "hz-pve" });
+    const metadata = defaultSecurityCopilotPaneMetadata();
+    expect((await service.summary(owner)).openFindings.P2).toBeGreaterThan(0);
+    metadata.settings.excludedHosts = [server!.id];
+    expect(await service.next(owner, await store.updateSecurityCopilotMetadata(pane.id, metadata))).toMatchObject({ done: true });
+    expect(await service.summary(owner)).toMatchObject({ openFindings: { P0: 0, P1: 0, P2: 0, P3: 0 }, hosts: { total: 0 } });
+    metadata.settings.excludedHosts = [];
+    expect(await service.next(owner, await store.updateSecurityCopilotMetadata(pane.id, metadata))).toMatchObject({ type: "INVENTORY", hosts: [{ alias: "hz-pve" }] });
+  });
+
+  it("keeps a turned-off host off when its pane is gone, and matches no inventory sent for it anyway (12/12: room Dino deleted, hz-pve inventoried)", async () => {
+    const { service, pane, owner, store } = serviceFixture();
+    const [server] = await service.registerHosts(owner, [{ alias: "hz-pve", label: "Proxmox host (hz-pve)", reach: "SSH", status: "ACTIVE", osFamily: "PROXMOX", server: "hz-pve" },
+      { alias: "qm:207@hz-pve", label: "public-host codex-dev", reach: "QM_GUEST_EXEC", status: "ACTIVE", osFamily: "UNKNOWN", server: "hz-pve" }]);
+    const metadata = defaultSecurityCopilotPaneMetadata();
+    metadata.settings.excludedHosts = [server!.id];
+    await service.updateSettings(owner, pane, metadata);
+    const fresh = await store.updateSecurityCopilotMetadata(pane.id, defaultSecurityCopilotPaneMetadata()); // a new pane: its own settings are empty
+    expect((await service.metadata(owner, fresh)).settings.excludedHosts).toEqual([server!.id]);
+    expect(await service.next(owner, fresh)).toMatchObject({ done: true });
+    expect(await service.ingestInventory(owner, fresh, inventory({ alias: "qm:207@hz-pve", label: "public-host codex-dev", reach: "QM_GUEST_EXEC" }))).toMatchObject({ newFindings: 0 });
+    await service.updateSettings(owner, fresh, defaultSecurityCopilotPaneMetadata());
+    expect(await service.next(owner, fresh)).toMatchObject({ type: "INVENTORY", hosts: [{ alias: "hz-pve" }] });
+  });
+
+  it("takes an E2B box template inventory under alias e2b:template (12/12: the Nous Cloud boxes)", async () => {
+    const { service, pane, owner } = serviceFixture();
+    await service.registerHosts(owner, [{ alias: "e2b:template", label: "E2B box template", reach: "E2B", status: "ACTIVE", osFamily: "UNKNOWN", server: "e2b" }]);
+    await service.ingestInventory(owner, pane, inventory({ alias: "e2b:template", label: "E2B box template", reach: "E2B" }));
+    expect((await service.hostList(owner)).find((host) => host.alias === "e2b:template")).toMatchObject({ server: "e2b", reach: "E2B", status: "ACTIVE" });
+  });
+
+  it("forgets only hosts the last discovery missed on a server that answered, with their findings (12/12: the list stays current)", async () => {
+    const { service, pane, owner } = serviceFixture();
+    const old = { alias: "codex-lb", label: "public-host codex-lb-debian", reach: "SSH" as const, status: "STOPPED" as const, osFamily: "DEBIAN" as const };
+    const civoGuest = { alias: "qm:240@civo-host2", label: "public-host openbot-lab", reach: "QM_GUEST_EXEC" as const, status: "ACTIVE" as const, osFamily: "UNKNOWN" as const, server: "civo-host2" };
+    await service.registerHosts(owner, [old, civoGuest, { alias: "civo-host2", label: "Proxmox host (civo-host2)", reach: "SSH", status: "ACTIVE", osFamily: "PROXMOX", server: "civo-host2" }]);
+    await service.ingestInventory(owner, pane, inventory({ alias: "codex-lb", label: "public-host codex-lb-debian", reach: "SSH" }));
+    // civo-host2 did not answer this time: its guest is not taken for gone; codex-lb (no server) is.
+    await service.registerHosts(owner, [{ alias: "civo-host2", label: "Proxmox host (civo-host2)", reach: "SSH", status: "UNREACHABLE", osFamily: "PROXMOX", server: "civo-host2" }]);
+    expect((await service.notFound(owner)).map((host) => host.alias)).toEqual(["codex-lb"]);
+    await expect(service.forgetHost(owner, "qm:240@civo-host2")).rejects.toThrow(/stays/);
+    await expect(service.forgetHost(owner, "civo-host2")).rejects.toThrow(/stays/);
+    await service.forgetHost(owner, "codex-lb");
+    expect((await service.hostList(owner)).map((host) => host.alias).sort()).toEqual(["civo-host2", "qm:240@civo-host2"]);
+    expect(await service.findings(owner, { open: false })).toEqual([]);
   });
 
   it("keeps its own memory with recall by text and host", async () => {

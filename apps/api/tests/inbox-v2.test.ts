@@ -17,6 +17,12 @@ describe("inboxThreadState", () => {
     const settled = inboxThreadState([ask("a"), event("ANSWER", { ref: "a", at: "2026-11-15T11:00:00.000Z" })]);
     expect(settled).toMatchObject({ waitingFor: "NOBODY", closedBy: "SOURCE", closedAt: "2026-11-15T11:00:00.000Z", openAsks: [] });
   });
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): while the asker owes the operator a reply the Thread waits on the agent or on Nous, and on the operator again with the reply", () => {
+    const owed = (to: "AGENT" | "NOUS") => ask("a", false, { ask: { open: true, forOperator: false, kind: "QUESTION", options: [], back: { kind: "UNCLEAR", to, who: to === "AGENT" ? "Andy" : "Nous", since: "2026-11-15T10:05:00.000Z" } } });
+    expect(inboxThreadState([ask("a"), owed("AGENT")])).toMatchObject({ waitingFor: "AGENT", closedAt: null });
+    expect(inboxThreadState([ask("a"), owed("NOUS")]).waitingFor).toBe("NOUS");
+    expect(inboxThreadState([ask("a"), owed("AGENT"), ask("a")]).waitingFor).toBe("OPERATOR");
+  });
   it("keeps every open ask of a Thread, and the newest ask of a ref is the one that counts", () => {
     const state = inboxThreadState([ask("a", true), ask("b"), ask("a", false)]);
     expect(state.openAsks.map((item) => [item.ref, item.ask?.forOperator])).toEqual([["b", true], ["a", false]]);
@@ -80,6 +86,23 @@ describe("inbox service", () => {
     const rows = [ask("a"), event("ALERT", { ref: "a" }), event("CLOSED", { ref: "a" }), ask("a")];
     expect(mirrorChanges(rows, { opener: event("ALERT", { ref: "a" }), open: false, closer }, "2026-11-23T00:00:00.000Z")).toEqual([closer]);
     expect(mirrorChanges([...rows, closer], { opener: event("ALERT", { ref: "a" }), open: false, closer }, "2026-11-23T00:00:00.000Z")).toEqual([]);
+  });
+
+  it("12/12 stage 4: a card's question back is mirrored as whom the Thread waits on and since when; past the limit it is the operator's again", async () => {
+    const { service, put, threads, repository } = setup(); // its clock is at(30)
+    const back = (minute: number) => ({ back: [{ kind: "UNCLEAR", text: "Which invoice?", at: at(minute), to: { kind: "AGENT", name: "Andy" } }] });
+    put(notification("asked"));
+    await service.syncNotification(OWNER, "notification:asked");
+    expect((await threads())[0]).toMatchObject({ waitingFor: "OPERATOR" });
+    put(notification("asked", { status: "READ", payload: back(10) }));
+    await service.syncNotification(OWNER, "notification:asked");
+    const [waiting] = await threads();
+    expect(waiting).toMatchObject({ waitingFor: "AGENT", closedAt: null });
+    expect(inboxThreadState(await repository.events(OWNER, waiting!.id)).openAsks[0]!.ask).toMatchObject({ forOperator: false, back: { kind: "UNCLEAR", to: "AGENT", who: "Andy", since: at(10) } });
+    // NEEDS_YOU_BACK_REPLY_MS (30 min) after it: no reply, so the same Thread waits on the operator again.
+    put(notification("asked", { status: "READ", payload: back(-1) }));
+    await service.syncNotification(OWNER, "notification:asked");
+    expect(await threads()).toEqual([expect.objectContaining({ id: waiting!.id, waitingFor: "OPERATOR" })]);
   });
 
   it("groups a request, its plan's cards, decisions and Done into one Thread, and closes it when everything settles", async () => {
@@ -309,6 +332,34 @@ describe("inbox service", () => {
     const [thread] = await threads();
     expect(thread!.closedAt).toBeNull();
     expect((await repository.events(OWNER, thread!.id)).map((item) => item.type)).toEqual(["ALERT", "CLOSED", "ALERT", "REOPENED"]);
+  });
+
+  it("12/12 stage 7: a card asked again joins its earlier card's Thread, whose close without the operator's answer says who and why", async () => {
+    const { service, put, repository, threads } = setup();
+    put(notification("first", { dedupeKey: "agent:a", status: "RESOLVED", resolvedAt: at(3), payload: { resolvedReason: "the agent finished the step itself", resolvedBy: "nous" } }));
+    await service.syncNotification(OWNER, "notification:first");
+    put(notification("second", { dedupeKey: "agent:b", createdAt: at(5), payload: { history: [{ how: "EARLIER", id: "notification:first", at: at(1), question: "first", by: "Nous", reason: "the agent finished the step itself" }] } }));
+    await service.syncNotification(OWNER, "notification:second");
+    const [thread, ...others] = await threads();
+    expect(others).toEqual([]);
+    const events = await repository.events(OWNER, thread!.id);
+    expect(events.find((item) => item.type === "CLOSED")).toMatchObject({ actor: "Nous", title: "Closed without your answer · Nous · the agent finished the step itself" });
+    expect(thread!.closedAt).toBeNull();
+  });
+
+  it("12/12 stage 7: a title that changes on an open card is a NOTE in its History with the words before and now", async () => {
+    const { service, put, repository, threads } = setup();
+    put(notification("asked", { title: "Approve the old plan" }));
+    await service.syncNotification(OWNER, "notification:asked");
+    put(notification("asked", { title: "Approve the new plan", updatedAt: at(4) }));
+    await service.syncNotification(OWNER, "notification:asked");
+    await service.syncNotification(OWNER, "notification:asked");
+    const events = await repository.events(OWNER, (await threads())[0]!.id);
+    const notes = events.filter((item) => item.type === "NOTE");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.title).toMatch(/^The (title|question) changed while the card was open$/);
+    expect(notes[0]!.body).toContain("Approve the old plan");
+    expect(notes[0]!.body).toContain("Approve the new plan");
   });
 
   it("R73: a Nous update's Thread carries its body, full report and links", async () => {

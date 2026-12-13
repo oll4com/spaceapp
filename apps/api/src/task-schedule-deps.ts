@@ -22,6 +22,8 @@ export interface TaskScheduleRunnerDeps {
   reopen?(pane: Pane, ownerUserId: string): Promise<unknown>;
   /** R44-3: opens a new CLI pane in the owner's room for a recurring agent task that has no pane there (Space Control panes.open). */
   openPane?(roomId: string, ownerUserId: string, type?: string, modelId?: string | null): Promise<Pane>;
+  /** Sets a pane's model (Space Control configure); throws when Space Control did not take it. */
+  setModel?(pane: Pane, ownerUserId: string, modelId: string): Promise<unknown>;
   /** Marketing and Freelance Copilots take their work as briefs (as Nous's sends to them): a due task reaches them as one. */
   brief?(pane: Pane, ownerUserId: string, text: string): Promise<unknown>;
   /** A Mail Copilot has no brief: its task goes as a Space Control prompt after its current turn (never into a running one). */

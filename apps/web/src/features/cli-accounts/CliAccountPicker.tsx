@@ -267,7 +267,7 @@ function AccountPickerMenu({
             <span className="cli-account-menu-title">
               <strong>{providerLabel} {pickerKind}</strong>
               <small>
-                {pickerKind === "provider" ? "Switching starts a new conversation" : pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
+                {pickerKind === "provider" ? "Switching continues this conversation" : pool ? "Space Gateway picks the account" : `${readyCount} of ${shown.length} available now`}
                 {modelGroup ? ` · ${groupOptions.find((option) => option.id === modelGroup)?.label ?? antigravityGroupLabel(modelGroup)} quota` : ""}
               </small>
             </span>

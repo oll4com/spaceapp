@@ -4,6 +4,7 @@ import { managedBox } from "../app-version.js";
 import { approvedMailUnsendable, nousMailDeps, sendApprovedMail } from "./mail-tools.js"; import { ownAddressesOf } from "./tool-kit.js";
 import { marketingStaleHeld } from "./copilot-actions.js"; import { raisedWaitEnded } from "./unanswered-waits.js";
 import { renderTokenReview } from "./token-review.js";
+import { turnCallsCost } from "./turn-trace.js";
 import { siteSigninsFor } from "../site-signins.js";
 import { otpSwapDoneHold } from "../signin-readback.js";
 import { linkLease } from "../instance-link/lease.js";
@@ -18,7 +19,7 @@ import { appendFile, copyFile, mkdir, readFile } from "node:fs/promises";
 import { browserHostStaleToldStore, createBrowserHostStaleWatch, onBrowserHostInternalError, paneSchemasChangedAt } from "../browser-host-errors.js";
 import { createUrlLook } from "./url-look.js";
 import { onCodexTurnInterrupted } from "../codex-rollout-diagnostics.js";
-import { logDecisions, onNeedsYouEnded, type NotificationService } from "../notifications/service.js";
+import { logDecisions, onNeedsYouEnded, storeBriefLookups, type NotificationService } from "../notifications/service.js";
 import { createCodePageOpen, createNeedsYouBrowserPages, createPageFor, createNeedsYouPlaceReads, createNeedsYouPlaces, needsYouPageOnly } from "../needs-you-browser-page.js";
 import { browserAgentOf } from "../browser-control-activity.js";
 import { BROWSER_REAPED_ACTION, browserInUse, browserLastUse, scheduledPanes, unusedBrowsers } from "../browser-reaper.js";
@@ -26,7 +27,7 @@ import { dirname, join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { sendBytes } from "../artifact-read-routes.js";
-import { eventSchema, inboxThreadState, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
+import { eventSchema, inboxThreadState, needsYouBack, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type Artifact, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
 import type { NousNote, RailAnswerBy } from "@space/db";
 import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type PaneReport, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
 import { createNousFollowups, readTicket, ticketMergedOnMain } from "./followups.js";
@@ -54,13 +55,13 @@ import { cookieName, verifySession } from "../auth.js";
 import { isLiveTrain, listReleaseTrains, spaceRepoContains, type ReleaseTrainInput } from "../release-trains.js";
 import type { DashboardAgentsSample } from "../room-routes.js";
 import { waitsForQuota } from "../agents-dashboard.js";
-import { controlQuotaHandovers, createQuotaHandover, HANDOVER_TURN, handoverCovers, noBalancePools, noRoomPools, paneHandoverSummary, quotaPool } from "./quota-handover.js";
+import { controlQuotaHandovers, createQuotaHandover, gatewayStopLine, HANDOVER_TURN, handoverCovers, noBalancePools, noRoomPools, paneHandoverSummary, quotaPool } from "./quota-handover.js";
 import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { createWorkerCliMoveRunner } from "../chess/chess-cli.js";
 import { registerNousMcpRoute } from "./mcp.js";
 import { nextPlanStep, paneLabel, renderNousWorldSections } from "./digest.js";
 import { promptSection, type PromptPart } from "./retrieval.js";
-import { createRequestWaitAlerts, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
+import { createRequestWaitAlerts, openedPaneId, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
 import { createStuckPanes } from "./stuck-panes.js";
 import { createHostSwap, createServerLoad, paneRootsFrom, renderServerLoad, type NousLoadState } from "./server-load.js";
 import { createHeldDispatch, heldModelRunning, type HeldModel } from "./held-dispatch.js";
@@ -101,6 +102,7 @@ import { countLessonsShown, countStepLog, renderRsiReview, stepLogReview } from 
 import { createNousLoad, goalPieces, readSweepSignals, pushIntake, withoutEngineerTickets, tickSnapshot, registerNousLoadRoute, registryOpen, renderNousUtilization, quotaLimit, WORK_PANE_MODEL, renderUtilizationLow, upgradeQueueOpen, upgradeQueueOpenLines, utilizationPushOn } from "./utilization.js";
 import { cachedTokenUsage, registerTokenUsageRoute, tokenUsageBreakdown, tokenUsageWorldLines } from "./token-usage.js";
 import { createNousScore, nousScoreErrors, goalProgressDays, nousScoreLine, NOUS_SCORE_RESET_NOTE, NOUS_SCORE_PERIOD_DAYS, parseScoreReset, registerNousScoreRoutes } from "./score.js";
+import { scoreRequests } from "./score-requests.js";
 import { approvalStates } from "./approvals.js";
 import { accountHold, asksOperator, handsKind, heldNeedsHands, botCheckHold, cardEntryStepsHold, FAILED_ANSWER, failedRepeatHold, vpnRouteHold, phoneSliderHold, physicalAskHold, vaultReadBackHold, workingSigninHold, confirmedControlBatch, createNousTools, failedFirst, NOUS_MEMORY_PAGE, nousToolDefinitions, queuedPromptsReader, type BrowserTabsRow } from "./tools.js";
 import { createNousFiles, NOUS_FILES_ROOT, NOUS_OWN_LINK, reviewDraftFile } from "./files.js";
@@ -321,11 +323,11 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     if (formFirst) return formFirst;
     const physical = physicalAskHold(card);
     if (physical) return physical;
-    // A card answer's device is on the card (`payload.answer.form`, the ledger row's ref); read only for the "Failed" rows.
+    // A card answer's device is on the card (`payload.answer.form`, or `payload.back` since a "Failed" keeps it open; the ledger row's ref); read only for the "Failed" rows.
     let answered: ReturnType<typeof weekAnswers> | undefined;
     const weekAnswers = async () => Promise.all((await repository.listLedger(input.ownerUserId, new Date(Date.now() - 7 * 86_400_000).toISOString()))
       .map(async (row) => !row.ref || !row.source.startsWith("NEEDS_YOU:") || !FAILED_ANSWER.test(row.answer.trim()) ? row : { ...row,
-        form: ((await Promise.resolve(options.notifications.get(input.ownerUserId, row.ref)).catch(() => null))?.payload.answer as { form?: string } | undefined)?.form ?? null }));
+        form: await Promise.resolve(options.notifications.get(input.ownerUserId, row.ref)).then((found) => (found?.payload.answer as { form?: string } | undefined)?.form ?? (found ? needsYouBack(found).at(-1)?.form : null) ?? null).catch(() => null) }));
     const fetchFirst = await phoneSliderHold(card, () => answered ??= weekAnswers());
     if (fetchFirst) return fetchFirst;
     const failedBefore = await failedRepeatHold(card, () => answered ??= weekAnswers());
@@ -693,8 +695,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         const best = free.filter((entry) => entry.free > 0).sort((left, right) => right.free - left.free)[0];
         if (best) { roomId = best.room.id; opened = await openIn(roomId); }
       }
-      // The opened pane's id is on the last line (a full room first names the panes it closed).
-      const paneId = opened.ok ? /Opened 1 pane: [^\n]*?\((pane:[^)]+)\)[^\n]*$/.exec(opened.result)?.[1] : null;
+      const paneId = opened.ok ? openedPaneId(opened.result) : null;
       if (!paneId) return { why: opened.ok ? `the new pane's id was not in "${opened.result}"` : opened.result.split("\n")[0]! };
       const model = busy.modelId ? await run("space_set_pane_model", { room: roomId, pane: paneId, modelId: busy.modelId, reasoningEffort: busy.reasoningEffort }) : null;
       const sent = await run("space_send_to_pane", { room: roomId, panes: [paneId], text: schedule.prompt, alsoTo: true });
@@ -1045,10 +1046,12 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       })().catch((error) => warn(error, "Inbox Telegram edit failed."));
     } });
   // Spec v2 §7 (step 4): a push names its Thread; the sync is keyed, so running it here and from the stream records each event once.
+  options.notifications.setBriefLookups?.(storeBriefLookups(store, { handsKind, lastReport: lastWorkReport, request: async (owner, id) => (await repository.getMessage(owner, id))?.content ?? null }));
   options.notifications.setThreadOf?.(async (owner, notificationId) => {
     await inbox.syncNotification(owner, notificationId);
     return (await inboxRepository.threadOfRef(owner, notificationId))?.id ?? null;
   });
+  options.notifications.setDossierReaders?.({ thread: async (owner, ref) => { const thread = await inboxRepository.threadOfRef(owner, ref); return thread ? inboxRepository.events(owner, thread.id) : null; }, reports: (owner, paneId) => paneReportsRepository.list(owner, paneId) });
   const offInboxEvents = options.eventBus?.subscribe?.((event) => {
     if (event.type !== "NOTIFICATION_CREATED" && event.type !== "NOTIFICATION_UPDATED") return;
     const { notificationId, ownerUserId } = event.payload as { notificationId?: unknown; ownerUserId?: unknown };
@@ -1174,7 +1177,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     // One page; the reader pages (P0 1/11: reading every page of every room at once ran the API out of heap).
     listArtifacts: async (collection, roomId, page, pageSize) => (await store.listArtifactsPage({ roomId, collection, page, pageSize, sortOrder: "desc" })).data,
     getArtifact: async (id) => Promise.resolve(store.getArtifact(id)),
-    ...(options.copilots.mail ? { reviewDraft: (owner: string, id: string) => options.copilots.mail!.reviewDraft(owner, id) } : {}) });
+    ...(options.copilots.mail ? { reviewDraft: (owner: string, id: string) => options.copilots.mail!.reviewDraft(owner, id) } : {}),
+    // The event is written right after its screenshot, so the owner's events since the artifact was made name it.
+    ...(options.copilots.job ? { jobEvidence: async (owner: string, artifact: Artifact) => (await options.copilots.job!.listEvents(owner, { since: new Date(Date.parse(artifact.createdAt) - 1).toISOString() }))
+      .some((event) => event.artifactId === artifact.id) } : {}) });
   async function addAgentFile(owner: string, input: { roomId: string; sourceRoot?: string; sourcePath?: string; buffer?: Buffer; filename: string; folder: string; copiedFrom?: string | null }) {
     const record = await persistAgentFile({ store, artifactRoot, sourceRoot: input.sourceRoot, sourcePath: input.sourcePath, buffer: input.buffer, roomId: input.roomId, paneId: null, cliSessionId: null,
       runtimeId: "nous", originalFilename: input.filename, declaredMimeType: "application/octet-stream", traceId: makeSpaceId("trace"), folder: input.folder });
@@ -1363,10 +1369,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         }),
         completedPlans: plans.filter((plan) => plan.isCompleted && !planIsParked(plan)).map((plan) => ({ id: plan.id, title: plan.title ?? plan.text.slice(0, 80), at: plan.lastProgressAt ?? plan.lastUsedAt })),
         // Not done counts as open (operator 6/11 nous_msg:2c610048), once per message.
-        requests: await (async (open) => [...open.map((request) => ({ id: request.messageId, summary: request.summary, openedAt: request.openedAt })),
+        requests: scoreRequests(openRequestsOf(notes),
           // Every Not done whatever its age, since a stuck one costs more each day, in every range: the Requests tab's whole Not done list (one cached derive), not the 30-day messages read (nous_msg:583c7629).
-          ...(await nousRequests.page(owner, { status: "NOT_DONE", limit: Number.MAX_SAFE_INTEGER })).requests.filter((message) => !open.some((request) => request.messageId === message.messageId))
-            .map((message) => ({ id: message.messageId, summary: message.text.slice(0, 300) || "Files only", openedAt: message.createdAt }))])(openRequestsOf(notes)),
+          (await nousRequests.page(owner, { status: "NOT_DONE", limit: Number.MAX_SAFE_INTEGER })).requests,
+          (await nousRequests.page(owner, { status: "WAITS_FOR_YOU", limit: Number.MAX_SAFE_INTEGER })).requests),
         done: done.map((record) => ({ id: record.id, title: record.title, at: record.createdAt })),
         utilization: average === null ? null : { value: average, target: utilization!.target, what: utilization!.averages.today.value !== null ? "Today's average" : "Now" },
         lostAtResets: (await readLost(NOUS_SCORE_PERIOD_DAYS["30d"])) ?? [],
@@ -1554,7 +1560,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       list: async (owner) => (await allNotifications(options.notifications.list, owner, { status: "WAITING", excludeSource: "NOUS" })).filter(waitsOnOperator),
       resolve: async (owner, id, reason) => Boolean(reason
         ? await options.notifications.setStatus(owner, id, "RESOLVED", { resolvedReason: reason, resolvedBy: "nous" }, `Nous: ${reason}`)
-        : await options.notifications.setStatus(owner, id, "RESOLVED")),
+        : await options.notifications.setStatus(owner, id, "RESOLVED", { resolvedReason: "Nous closed it without giving a reason", resolvedBy: "nous" })),
       get: (owner, id) => options.notifications.get(owner, id),
       releaseHeldForNous: (owner, id) => options.notifications.releaseHeldForNous(owner, id),
       closedQuestions: async (owner, source) => (await allNotifications(options.notifications.list, owner, { status: "ALL", source }))
@@ -1638,6 +1644,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   const telegram = options.telegram ? createNousTelegram({ ...options.telegram, owner: telegramOwner, service: { send: (owner, text, sendOptions) => late.service!.send(owner, text, sendOptions),
     answer: (owner, id, input, answerOptions) => late.service!.answer(owner, id, input, answerOptions) }, decision: (owner, id) => repository.getDecision(owner, id), log: app.log }) : null;
   const service = late.service = createNousService({
+    gatewayCost: options.ops?.gatewayAdmin?.turnRequestLogs ? async (turnId, since, until) => turnCallsCost(await options.ops!.gatewayAdmin!.turnRequestLogs!(turnId, since, until)) : undefined,
     repository, runner, tools, world, settings, cloudBox: managedBox(options.config), cloudBrowser: options.config.browserSessionsEnabled === true, welcomeLanguage: async (owner, browserLanguages) => agentWritingLanguageOf(await store.getUserSettings(owner), browserLanguages), annotate: (owner, text) => fileMentions.annotate(owner, text), linkAttachments: (owner, messageId, ids) => late.attachments?.link(owner, messageId, ids) ?? Promise.resolve(),
     ...namedRefChecks((owner, id) => options.notifications.get(owner, id)),
     onOperatorMessage: (owner, at) => { noteOperatorActive(owner, at); void options.notifications.releaseQuietHeld?.(owner).catch(() => {}); score.changed(owner); }, onAnswer: (owner, message) => late.followUp?.answered(owner, message),
@@ -2005,9 +2012,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         .map(async (room) => ({ room, open: (await Promise.resolve(store.listPanes(room.id))).filter((pane) => !pane.isClosed).length })));
       const room = rooms.sort((left, right) => left.open - right.open)[0]?.room;
       if (!room) return null;
-      // space_open_panes keeps its pool guard and cap; the opened pane's id is on the last line (a full room first names the panes it closed).
+      // space_open_panes keeps its pool guard and cap; 12/12 (Cody opened, never prompted): the id is no longer on the last line (effort note), so read it as request-wait-move does.
       const opened = await run("space_open_panes", { room: room.id, panes: [{ type, count: 1 }] });
-      const paneId = opened.ok ? /Opened 1 pane: [^\n]*?\((pane:[^)]+)\)[^\n]*$/.exec(opened.result)?.[1] : null;
+      const paneId = opened.ok ? openedPaneId(opened.result) : null;
       if (!paneId) { app.log.warn({ owner, roomId: room.id, work, result: opened.result.split("\n")[0] }, "Nous sweep or work pane did not open."); return null; }
       if (!work) await store.updatePane(paneId, { title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" }, makeSpaceId("trace"));
       const model = await run("space_set_pane_model", { room: room.id, pane: paneId, modelId: WORK_PANE_MODEL[type], when: "after_turn" });
@@ -2072,7 +2079,10 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
             }
           }
           if (!pane.isClosed && sample!.details[pane.id]?.reason === "Run failed" && since) {
-            await paneReports.runFailed(room, pane, { since, error: sample!.details[pane.id]?.error }, last).catch((error) => warn(error, "Pane run-failed report failed."));
+            const failed = await paneReports.runFailed(room, pane, { since, error: sample!.details[pane.id]?.error }, last).catch((error) => { warn(error, "Pane run-failed report failed."); return null; });
+            const stop = failed && gatewayStopLine(room.name, paneLabel(pane), sample!.details[pane.id]?.error,
+              await tokens(owner).then((state) => nousProviderRooms(state.accounts, state.api ?? null, now, state.geminiPanes)).catch(() => []));
+            if (stop) await late.service?.notice(owner, `gateway-stop:${pane.id}:${since}`, stop).catch((error) => warn(error, "Gateway-stop notice failed."));
           }
           if (pane.isClosed || pane.mode !== "TERMINAL" || sample!.activity[pane.id] !== "working" || (since && now - Date.parse(since) < PANE_HEARTBEAT_MS)
             || (last && now - Date.parse(last.at) < PANE_HEARTBEAT_MS)) continue;
@@ -2177,7 +2187,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
         app.log.info({ owner, orphans, appended: (await inbox.backfill(owner)).appended, check: await inbox.check(owner) }, "Inbox backfill and shadow check.");
       }
     })().catch((error) => warn(error, "Inbox backfill failed."));
-    (inboxTimer = setInterval(() => void (async () => { for (const owner of await inboxOwners()) await inbox.tick(owner); })()
+    (inboxTimer = setInterval(() => void (async () => { for (const owner of await inboxOwners()) { await options.notifications.backNoReply?.(owner).catch((error) => warn(error, "Needs-you no-reply sweep failed.")); await inbox.tick(owner); } })()
       .catch((error) => warn(error, "Inbox tick failed.")), 60_000)).unref?.();
     score.start();
     if (options.paneBoardJob) (boardTimer = setInterval(() => void paneBoardRound().catch((error) => warn(error, "Pane board round failed.")), 60_000)).unref?.();
@@ -2559,7 +2569,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return copilots.answerQuestion(owner, { ...input, by: "USER" });
     },
     send: (owner, content, sendOptions) => service.send(owner, content, sendOptions),
-    notifications: options.notifications,
+    notifications: options.notifications, nousOn: enabled,
     inbox: (owner, key, line) => service.notice(owner, key, line),
     unblockPlan: (owner, planId) => unblockPlanWait(store, owner, planId),
     planWait: (owner, record) => planNeedsYou.waitOf(owner, record),

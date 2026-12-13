@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderNousWorld } from "../src/nous/digest.js";
-import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, operatorWaitOf, operatorWaitsFrom, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
+import { createRequestWaitAlerts, NOUS_OPERATOR_WAIT_MS, openedPaneId, operatorWaitOf, operatorWaitsFrom, queuedTexts, renderRequestsWaiting, requestScheduleOf, requestWaitLine, waitingRequestsOf, waitsBehindBusyPane,
   type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "../src/nous/requests-waiting.js";
 
 const now = Date.parse("2026-10-31T04:00:00.000Z");
@@ -124,6 +124,13 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
     queuedAt = new Date(clock - NOUS_OPERATOR_WAIT_MS - 30_000).toISOString();
     await alerts(owner);
     expect(lines).toHaveLength(2);
+  });
+
+  it("reads the moved-to pane's id before a trailing memory note (step log 11/12: 4 moves failed, their panes never prompted)", () => {
+    expect(openedPaneId("Opened 1 pane: Leo (pane:1x_ZCauQ1_vr). They connect in a few seconds.\n\nFrom your memory (operator 11/12: reasoning on Auto, you choose it): set it with space_set_pane_model {modelId, reasoningEffort}."))
+      .toBe("pane:1x_ZCauQ1_vr");
+    expect(openedPaneId("Closed Max (pane:max00001) to free a slot.\nOpened 1 pane: Eva (pane:eva00001). They connect in a few seconds.")).toBe("pane:eva00001");
+    expect(openedPaneId("Room Dino is capped at 16 active panes.")).toBeNull();
   });
 
   it("moves a request's queued text to a new pane itself after 3 min behind a busy pane (operator 16/11 05:42Z «αμεσως νεο pane»)", async () => {

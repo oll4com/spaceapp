@@ -269,7 +269,7 @@ export const MOBILE_ROUTE_SCOPES: Readonly<Record<string, MobileRouteRule>> = {
   "GET /api/inbox": read, "GET /api/inbox/threads/:id": read,
   "POST /api/inbox/threads/:id/act": { scope: "decide", person: true, body: "noAlways", inboxActSignature: true },
   "POST /api/inbox/done-all": { scope: "decide", person: true },
-  "GET /api/notifications": read, "GET /api/notifications/pending": read, "GET /api/notifications/:id": read,
+  "GET /api/notifications": read, "GET /api/notifications/pending": read, "GET /api/notifications/:id": read, "GET /api/notifications/:id/dossier": read,
   "GET /api/clipboard-items": { scope: "read", query: { source: "PLAN" } },
   "GET /api/artifacts": { scope: "read", query: { collection: "AGENT_FILES" } },
   // The Nous app's Media pane plays the music library page by page (plan clipboard:SBll2Q0UViFo); a phone never writes links.

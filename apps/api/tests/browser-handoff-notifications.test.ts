@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eventSchema } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus, makeSpaceId } from "@space/runtime";
-import { browserHandoffFocus, browserHandoffNotificationKey, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
+import { browserHandoffFocus, browserHandoffNotificationKey, browserHandoffQuestion, handoffReasonWithPurpose, withHandoffAccount, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 import { renderDailyReview } from "../src/nous/daily-review.js";
 
 const owner = "user:operator";
@@ -68,17 +69,17 @@ describe("browser handoff notifications", () => {
       return { payload: call[0].payload, options: call[1] };
     };
     expect(await ask("LOGIN: career5.successfactors.eu: sign in")).toEqual({ payload: { site: "career5.successfactors.eu", ask: handoffAsk("Sign in to career5.successfactors.eu") }, options: {} });
-    expect(await ask("CAPTCHA: career5.successfactors.eu: tick the box")).toEqual({ payload: { site: "career5.successfactors.eu", repeat: true, ask: handoffAsk("Solve the check on career5.successfactors.eu") }, options: { held: true } });
+    expect(await ask("CAPTCHA: career5.successfactors.eu: tick the box")).toEqual({ payload: { site: "career5.successfactors.eu", repeat: true, ask: handoffAsk("Solve the check on career5.successfactors.eu: tick the box") }, options: { held: true } });
     // 2026-11-27 REVIEW (26/11: x.com on one pane asked again 75 min after the first, untaken): still a repeat 2 h later.
     const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 3_600_000);
     expect((await ask("CAPTCHA: career5.successfactors.eu: tick the box again")).options).toEqual({ held: true });
     later.mockRestore();
     // 6/11 PayPal: a one-time code is never held (it expires in minutes), and its card takes the code for the CLI that asked.
     expect(await ask("MFA: career5.successfactors.eu: the SMS code", `cli:${kateCli.sessionId}`)).toEqual({ payload: { site: "career5.successfactors.eu", codePane: kate.id,
-      ask: { question: "Enter the sign-in code on career5.successfactors.eu", code: true, answer: { kind: "PANE" } } }, options: {} });
+      ask: { question: "Enter the sign-in code on career5.successfactors.eu: the SMS code", code: true, answer: { kind: "PANE" } } }, options: {} });
     expect((await ask("LOGIN: www.workday.com: sign in", undefined, true)).options).toEqual({});
     // nous_msg:42ec5f5c (6/11): after the operator took Leo's PayPal sign-in, Kate (another CLI on the same browser) asked for the PayPal code: a new ask, not a repeat.
-    expect(await ask("LOGIN: www.workday.com: enter the code")).toEqual({ payload: { site: "www.workday.com", ask: handoffAsk("Sign in to www.workday.com") }, options: {} });
+    expect(await ask("LOGIN: www.workday.com: enter the code")).toEqual({ payload: { site: "www.workday.com", ask: handoffAsk("Sign in to www.workday.com: enter the code") }, options: {} });
     const handoffs = await repository.list(owner, { status: "ALL", source: "BROWSER_HANDOFF", limit: 10 });
     const since = new Date(Date.now() - 60_000).toISOString();
     expect(renderDailyReview({ facts: [], decisions: [], handoffs, since, day: "2026-10-31", hour: 3 }))
@@ -116,6 +117,10 @@ describe("browser handoff notifications", () => {
     expect(await settleBrowserHandoffNotifications({ store, notifications })).toBe(3);
     for (const ended of [cancelled, timedOut, closed, { notification: deleted }]) expect(await statusOf(ended.notification.id)).toBe("RESOLVED");
     expect(store.getBrowserHandoffRequest(timedOut.handoff.handoffRequestId)?.status).toBe("EXPIRED");
+    // Stage 7 (12/12): each says why it closed, and that Space closed it, where it used to say "resolved".
+    const why = async (id: string) => { const payload = (await repository.get(owner, id))?.payload; return `${payload?.resolvedBy}: ${payload?.resolvedReason}`; };
+    expect(await Promise.all([cancelled, timedOut, closed, { notification: deleted }].map((ended) => why(ended.notification.id)))).toEqual(["Space: the agent cancelled the browser handoff",
+      "Space: the browser handoff ran out before anyone took it", "Space: its pane was closed", "Space: its pane was closed"]);
     expect(await statusOf(active.notification.id)).toBe("OPEN");
     // Operator 7/12 nous_msg:9f664d80: a browser taken and given back keeps its card (and the Job Copilot's) until the asking pane reports done.
     expect(await statusOf(completed.notification.id)).toBe("OPEN");
@@ -128,6 +133,7 @@ describe("browser handoff notifications", () => {
     reports.push({ paneId: completed.pane.id, at: new Date().toISOString() });
     expect(await settleBrowserHandoffNotifications({ store, notifications, reportedDone })).toBe(1);
     for (const ended of [completed, { notification: jobCard }]) expect(await statusOf(ended.notification.id)).toBe("RESOLVED");
+    expect(await why(jobCard.id)).toBe("Space: you took the browser and the agent reported the step done after it");
     expect(await statusOf(read.notification.id)).toBe("READ");
     // Resolved, never deleted: the Notification Center keeps them.
     expect((await repository.list(owner, { status: "ALL", limit: 50 })).length).toBe(8);
@@ -172,6 +178,16 @@ describe("browser handoff notifications", () => {
     expect(browserHandoffTitle(null)).toBe("The browser needs you");
     expect(browserHandoffTitle("LOGIN: ")).toBe("The browser needs you");
     expect(browserHandoffTitle(`CAPTCHA: ${"x".repeat(250)}`)).toHaveLength(200);
+    // Stage 8 (plan clipboard:wPbwNNNHg2q7): a long first line is cut at a word end, never inside one.
+    const cut = browserHandoffTitle(`LOGIN: ${"Συνδέσου στο παράθυρο του λογαριασμού ".repeat(8)}`);
+    expect(cut.length).toBeLessThanOrEqual(200);
+    expect(cut).toMatch(/ \S+…$/u);
+    expect(cut.endsWith("λογαριασμού…") || cut.endsWith("στο…") || cut.endsWith("του…") || cut.endsWith("παράθυρο…") || cut.endsWith("Συνδέσου…")).toBe(true);
+    // An agent that asks in Greek is the question whole, no English phrase joined to it; an English one keeps Space's phrase.
+    expect(browserHandoffQuestion("LOGIN: Συνδέσου στο example.com για να σταλεί η αίτηση.", "example.com")).toBe("Συνδέσου στο example.com για να σταλεί η αίτηση");
+    expect(browserHandoffQuestion("LOGIN: Log in as the shop admin so I can submit the order.", "example.com")).toBe("Sign in to example.com so I can submit the order");
+    expect(handoffReasonWithPurpose("LOGIN: Συνδέσου στο example.com", "να σταλεί η αίτηση")).toBe("LOGIN: Συνδέσου στο example.com για να σταλεί η αίτηση.");
+    expect(withHandoffAccount(`Sign in to example.com ${"so that the order goes out ".repeat(12)}`, "someone@example.invalid")).toMatch(/ \S+… \(someone@example\.invalid\)$/);
     const { store, repository, notifications, room } = setup();
     const eventBus = new SpaceEventBus();
     const stop = startBrowserHandoffNotifications({ store, notifications, eventBus, roomOwner: async () => owner, log: { warn: () => {} } });
@@ -183,7 +199,7 @@ describe("browser handoff notifications", () => {
     eventBus.publish(store.listEvents(room.id).find((event) => event.traceId === handoff.handoffRequestId)!);
     await vi.waitFor(async () => expect((await repository.list(owner, { status: "ALL", limit: 5 }))[0]).toMatchObject({
       title: "Upwork: Cloudflare check, tick the box", body: "CAPTCHA: Upwork: Cloudflare check, tick the box", roomId: room.id, paneId: pane.id,
-      link: { roomId: room.id, paneId: pane.id, target: "url:https://www.upwork.com/" }, payload: { ask: handoffAsk("Solve the check on upwork.com") } }));
+      link: { roomId: room.id, paneId: pane.id, target: "url:https://www.upwork.com/" }, payload: { ask: handoffAsk("Solve the check on upwork.com: Cloudflare check, tick the box") } }));
     // A closed pane needs nobody: a CLI's needs-you card and Nous's card for it resolve at once (Needs you, operator request 2026-10-24).
     const cards = await Promise.all([`agent:needs-you:${pane.id}`, `nous:pane:${pane.id}`].map((dedupeKey) => repository.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id,
       source: dedupeKey.startsWith("agent") ? "AGENT" : "NOUS", kind: dedupeKey.startsWith("agent") ? "NEEDS_YOU" : "NEEDS_HANDS", severity: "ATTENTION", title: "Freelance needs you", body: "",
@@ -291,20 +307,26 @@ describe("browser handoff notifications", () => {
       reason: "LOGIN: [site:google.com] Sign in with the operator's account. Page https://accounts.google.com (open in the pane's browser) 1) Pick the account 2) Enter the password 3) Approve on the phone", ttlSeconds: 1800 });
     eventBus.publish(store.listEvents(room.id).find((event) => event.traceId === handoff.handoffRequestId)!);
     await vi.waitFor(async () => expect((await repository.list(owner, { status: "ALL", limit: 5 }))[0]).toMatchObject({
-      link: { roomId: room.id, paneId: pane.id, target: "tab:page:google" }, payload: { site: "accounts.google.com", ask: handoffAsk("Sign in to accounts.google.com") },
+      link: { roomId: room.id, paneId: pane.id, target: "tab:page:google" }, payload: { site: "accounts.google.com", ask: handoffAsk("Sign in to accounts.google.com: Sign in with the operator's account") },
       body: "LOGIN: Sign in with the operator's account. Page https://accounts.google.com (open in the pane's browser)\n1) Pick the account\n2) Enter the password\n3) Approve on the phone" }));
     stop();
     // Operator 30/11 00:06 (AWS MFA card titled «[site:amazon.com] Google account …@gmail.com …», its steps cut off): the tab's real host, the steps
-    // first, and Space's context line with the account addresses stays off the card.
+    // first. Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): Space's context line (account, method) follows the steps in the body.
     const aws = [{ pageId: "page:aws", kind: "PAGE" as const, url: "https://us-east-2.signin.aws.amazon.com/oauth?x=1", title: "AWS", isActive: true, openerPageId: null }];
     const mfa = browserHandoffFocus({ currentUrl: aws[0]!.url, pages: aws },
       "MFA: [site:amazon.com] The page asks for the code from your authenticator app or MFA device. Enter the AWS root code 1) Open the authenticator 2) Type the code"
       + "\nSpace: Google account someone@gmail.com (site sign-in recipe for amazon.com), signed in. Stored method VAULT_LOGIN, account other@gmail.com.");
-    expect(mfa).toMatchObject({ site: "us-east-2.signin.aws.amazon.com", target: "tab:page:aws", ask: { question: "Enter the sign-in code on us-east-2.signin.aws.amazon.com (other@gmail.com)" } });
-    expect(mfa.body).toBe("MFA: The page asks for the code from your authenticator app or MFA device. Enter the AWS root code\n1) Open the authenticator\n2) Type the code");
+    expect(mfa).toMatchObject({ site: "us-east-2.signin.aws.amazon.com", target: "tab:page:aws", ask: { question: "Enter the sign-in code on us-east-2.signin.aws.amazon.com: The page asks for the code from your authenticator app or MFA device (other@gmail.com)" } });
+    expect(mfa.body.split("\n\n")).toEqual(["MFA: The page asks for the code from your authenticator app or MFA device. Enter the AWS root code\n1) Open the authenticator\n2) Type the code",
+      expect.stringMatching(/^Space: Google account \S+ \(site sign-in recipe for amazon\.com\), signed in\. Stored method VAULT_LOGIN, account \S+\.$/)]);
+    // Stage 5: the question carries what the sign-in is for when the agent says it, and neither it nor a bare phrase counts as fixed.
+    const purpose = browserHandoffFocus(null, "CAPTCHA: [site:shop.example.test] Tick the box on shop.example.test so I can submit the order 1) Tick 2) Wait");
+    expect(purpose.ask.question).toBe("Solve the check on shop.example.test so I can submit the order");
+    expect(fixedQuestion({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", title: "Tick the box", body: purpose.body, payload: { ask: purpose.ask } })).toEqual(NOT_FIXED);
+    expect(fixedQuestion({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", title: "Upwork", body: mfa.body, payload: { ask: mfa.ask } })).toEqual(NOT_FIXED);
     expect(browserHandoffTitle("MFA: [site:amazon.com] Enter the AWS root code\nSpace: Google account someone@gmail.com")).toBe("Enter the AWS root code");
     // Operator 7/12 («έχω 10 account»): without a stored sign-in, the profile's Google account names it.
-    expect(browserHandoffFocus(null, "MFA: [site:google.com] Enter the SMS code on accounts.google.com\nSpace: Google account space_mailbox_1@gmail.com.").ask.question).toBe("Enter the sign-in code on accounts.google.com (space_mailbox_1@gmail.com)");
+    expect(browserHandoffFocus(null, "MFA: [site:google.com] Enter the SMS code on accounts.google.com\nSpace: Google account space_mailbox_1@gmail.com.").ask.question).toBe("Enter the SMS code on accounts.google.com (space_mailbox_1@gmail.com)");
     // No open tab of that site: the page itself, as a new tab; without a session the address the reason names; nothing to go to: no target.
     expect(browserHandoffTarget({ currentUrl: "https://www.upwork.com/ab/account-security/login", pages }, null)).toBe("url:https://www.upwork.com/ab/account-security/login");
     expect(browserHandoffTarget({ currentUrl: "https://accounts.google.com/", pages }, null)).toBe("tab:page:google");

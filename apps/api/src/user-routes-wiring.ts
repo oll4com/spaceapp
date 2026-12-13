@@ -207,14 +207,19 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
     const pane = (await store.listPanes(roomId, false)).find((entry) => !before.has(entry.id));
     if (!pane) throw new Error((receipt as { results?: Array<{ error?: string }> }).results?.find((result) => result.error)?.error ?? "Space Control opened no pane.");
     // A granted-credit route (task-grant-routes.ts) names its model; the scheduler types the run only once the pane is on it.
-    if (modelId) await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId, requestId: makeSpaceId("task_model"),
-      actions: [{ kind: "configure", target: { paneIds: [pane.id], state: "OPEN" }, modelId, when: "AFTER_TURN" }] }));
+    if (modelId) await setTaskPaneModel(pane, owner, modelId).catch(() => undefined); // a booting CLI fails it; the scheduler sets it again
     return pane;
+  };
+  const setTaskPaneModel = async (pane: Pane, owner: string, modelId: string) => {
+    const receipt = await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId: pane.roomId, requestId: makeSpaceId("task_model"),
+      actions: [{ kind: "configure", target: { paneIds: [pane.id], state: "OPEN" }, modelId, when: "AFTER_TURN" }] }));
+    const failed = (receipt as { results?: Array<{ status?: string; error?: string; detail?: string }> }).results?.find((result) => result.status === "FAILED" || result.status === "CANCELLED");
+    if (failed) throw new Error(failed.error ?? failed.detail ?? "Space Control did not set the model.");
   };
   registerTaskItemRoutes(app, { store, crypto: connectorCrypto, routeOptions: defaultRouteRateLimitOptions, recordAudit: (request, input) => recordAudit(store, request, input),
     schedules: config.instanceJobs["task-schedules"] ? { inspect: (pane) => roomPaneController.inspect(pane, { fresh: true }),
       // Operator 4/12 (Bruno/Nik: a 2-min scheduled turn left no turn end, so its pane never settled): the monitor reads the room at once, as for Space Control sends.
-      answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane,
+      answer: (pane, input, requestId) => (notePanePrompted(pane.roomId), commandRoomCli(pane, { type: "cli_command", paneId: pane.id, ...input, when: "NOW" }, requestId ?? makeSpaceId("trace"))), reopen: reopenClosedPane, openPane: openTaskPane, setModel: setTaskPaneModel,
       brief: async (pane, owner, text) => { if (!taskBrief.current) throw new Error("The copilots are not available here."); return taskBrief.current(pane, owner, text); }, notice: async (owner, key, line, onDone) => { await nousRef.current?.service.notice(owner, key, line, onDone); }, routines: managedBox(config),
       // Plan clipboard:ProxdWUf5jYV step 3: an approval task's prepared action is a Nous decision; its approved PANE_TEXT types the go-ahead.
       ask: async (input) => { if (!nousRef.current) throw new Error("Nous is not running here."); return nousRef.current.service.ask(input); },

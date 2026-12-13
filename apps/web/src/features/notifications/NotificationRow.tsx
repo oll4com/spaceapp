@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { findFileMentions, needsYou, needsYouCompletedAnswer, NOTIFICATION_SOURCE_LABELS, operatorUpdatePayloadSchema, unreadForOperator, waitsOnOperator, type SpaceNotification } from "@space/contracts";
+import { findFileMentions, needsYou, needsYouBrief, needsYouCompletedAnswer, NOTIFICATION_SOURCE_LABELS, operatorUpdatePayloadSchema, unreadForOperator, waitsOnOperator, type SpaceNotification } from "@space/contracts";
 import { api } from "../../api.js";
 import { FileMentionText } from "../terminal-pane/AgentFileLinks.js";
 import { DockIconButton } from "../dock-kit/DockKit.js";
@@ -63,12 +63,15 @@ function ReportInPlace({ item }: { item: SpaceNotification }) {
 export function notificationRow(item: SpaceNotification) {
   const Icon = notificationSourceIcons[item.source];
   const join = notificationJoinUrl(item);
+  // Plan clipboard:wPbwNNNHg2q7 stage 3: a needs-you row names what it is about when its title does not; text only.
+  const subject = needsYou(item) ? needsYouBrief(item).subject : "";
   return (
     <>
       <button type="button" className="notification-item-main" onClick={() => openNotification(item)} aria-label={`${item.status === "OPEN" ? "Unread: " : ""}${NOTIFICATION_SOURCE_LABELS[item.source]}: ${item.title}`}>
         <span className="notification-item-icon"><Icon aria-hidden="true" /></span>
         <span className="notification-item-copy">
           <strong className="notification-item-title">{item.title}</strong>
+          {subject && subject !== item.title ? <span className="notification-item-body">{subject}</span> : null}
           {item.body ? <span className="notification-item-body">{item.body}</span> : null}
           <span className="notification-item-meta">
             <span className="notification-item-source">{NOTIFICATION_SOURCE_LABELS[item.source]}</span>

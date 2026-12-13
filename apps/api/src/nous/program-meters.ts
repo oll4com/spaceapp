@@ -1,4 +1,4 @@
-import { AZURE_DAILY_DIR, readAzureCredit } from "../azure-credit-reading.js";
+import { AZURE_DAILY_DIR, readAzureCredit } from "@space/gateway";
 import { readGrantKeys, type GrantKeys } from "../voice-grants.js";
 import { LIVEKIT_GRANT_VALID_UNTIL, LIVEKIT_INFERENCE_GRANT_USD, LIVEKIT_STOP_SHARE, liveKitMeter } from "../livekit-meter.js";
 

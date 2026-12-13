@@ -5,6 +5,7 @@ import {
   type MarketingAsset, type MarketingAssetInput, type MarketingPost, type MarketingPostCreate, type MarketingPostReviewDecision, type MarketingPostUpdate, type MarketingRule, type MarketingRuleProposal, type MarketingRun,
   type MarketingRunView, type Pane
 } from "@space/contracts";
+import type { NeedsYouStated } from "@space/contracts";
 import type { MarketingCopilotRepository, MarketingPostFilter } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
@@ -72,8 +73,8 @@ function campaignBrief(campaign: MarketingCampaign): string {
   return `${template ? `${template.brief} ` : "Plan and draft the posts of the campaign. "}Campaign "${campaign.name}"${campaign.goal ? `: ${campaign.goal}` : ""}.${version}`.slice(0, 2000);
 }
 
-type MarketingAsk = { ask?: string; options?: string[]; recommended?: string };
-const askPayload = ({ ask, options, recommended }: MarketingAsk) => ({ ...(ask ? { ask } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
+type MarketingAsk = { ask?: string; options?: string[]; recommended?: string; stated?: NeedsYouStated };
+const askPayload = ({ ask, options, recommended, stated }: MarketingAsk) => ({ ...(ask ? { ask } : {}), ...(ask && stated ? { stated } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
 
 export function createMarketingCopilotService(options: MarketingCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
@@ -86,12 +87,18 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
     try { options.onEvent?.(event); } catch { /* listeners never break the write */ }
     return event;
   }
+  /** The operator's alt for one asset: undefined keeps it, empty clears it. */
+  const withAlt = (asset: MarketingAsset, alt: string | undefined): MarketingAsset => {
+    if (alt === undefined) return asset;
+    const { alt: _previous, ...rest } = asset;
+    return alt ? { ...rest, alt } : rest;
+  };
   /** Captured assets get their path and kind from the artifact, never from the agent. */
   async function resolveAssets(owner: string, assets: MarketingAssetInput[]): Promise<MarketingAsset[]> {
     return Promise.all(assets.map(async (asset) => {
       if (!asset.artifactId) return asset as MarketingAsset;
       if (!options.resolveArtifactAsset) throw new SpaceConflictError("Captured media cannot be attached on this runtime.");
-      return { label: asset.label, artifactId: asset.artifactId, ...await options.resolveArtifactAsset(owner, asset.artifactId) };
+      return { label: asset.label, artifactId: asset.artifactId, ...await options.resolveArtifactAsset(owner, asset.artifactId), ...(asset.alt ? { alt: asset.alt } : {}) };
     }));
   }
   async function postOf(owner: string, id: string): Promise<MarketingPost> {
@@ -299,7 +306,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       return { post };
     },
     /** Graphics the Design pane delivered for a post ("Make graphic"): added to any post that is not published or rejected. */
-    async attachAssets(owner: string, postId: string, assets: Array<{ artifactId: string; label: string }>) {
+    async attachAssets(owner: string, postId: string, assets: Array<{ artifactId: string; label: string; alt?: string }>) {
       const current = await postOf(owner, postId);
       const post = await repository.updatePost(owner, postId, { assets: [...current.assets, ...await resolveAssets(owner, assets)] }, ["DRAFT", "IN_REVIEW", "APPROVED", "FAILED"]);
       if (!post) throw new SpaceConflictError(`The post is ${current.status.toLowerCase()}; its graphics can no longer change.`);
@@ -330,7 +337,9 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
         throw new SpaceConflictError(`MARKETING_STALE: this post's time ${scheduledAt} is more than 24 hours past; approve it with a new future scheduledAt (or null to publish now).`);
       }
       const patch = input.decision === "approve" || input.decision === "edit"
-        ? { status: "APPROVED" as const, reviewNote: input.note ?? null, ...(input.decision === "edit" ? { ...(input.body !== undefined ? { body: input.body } : {}), ...(input.title !== undefined ? { title: input.title } : {}) } : {}),
+        ? { status: "APPROVED" as const, reviewNote: input.note ?? null, ...(input.decision === "edit" ? { ...(input.body !== undefined ? { body: input.body } : {}), ...(input.title !== undefined ? { title: input.title } : {}),
+            // shortcut: a graphic attached between this read and the write is dropped; lock the row if deliveries ever race reviews.
+            ...(input.assetAlts ? { assets: current.assets.map((asset, index) => withAlt(asset, input.assetAlts?.[index])) } : {}) } : {}),
           ...(input.scheduledAt !== undefined ? { scheduledAt: input.scheduledAt } : {}) }
         : { status: input.decision === "revise" ? "DRAFT" as const : "REJECTED" as const, reviewNote: input.note ?? null };
       // An approved post not yet published can still be rejected (an "Always approve" let one through the operator did not want).
@@ -470,14 +479,14 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
       return { bookmark, pages: await options.openInBrowser(owner, pane, bookmark, traceId, actor) };
     },
     // ---- questions ----------------------------------------------------------------------------
-    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; postId?: string; afterMemory?: boolean }) {
+    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; postId?: string; afterMemory?: boolean; stated?: NeedsYouStated }) {
       await refuseForbidden(owner, input.question);
       // R13-5 (Job's item 34 for Marketing): the copilot's own memories that may answer it come back first, nothing asked.
       // Every memory a question word finds, up to the memory list's page of 200 (until 31/10 five a word).
       const memoryHits = input.afterMemory ? [] : await questionMemoryHits((query) => repository.listMemory(owner, { query, kinds: ["FACT", "AUDIENCE", "CHANNEL_RULE", "LESSON", "PREFERENCE"] }), input.question);
       if (memoryHits.length) return { questionId: null, memoryHits, note: MEMORY_HITS_NOTE };
       const questionId = `mktq:${randomBytes(9).toString("base64url")}`;
-      await record(owner, { paneId: pane.id, postId: input.postId ?? null, type: "QUESTION", message: `Needs you: ${input.question}`, payload: { questionId, question: input.question, options: input.options ?? [] } });
+      await record(owner, { paneId: pane.id, postId: input.postId ?? null, type: "QUESTION", message: `Needs you: ${input.question}`, payload: { questionId, question: input.question, options: input.options ?? [], ...(input.stated ? { stated: input.stated } : {}) } });
       return { questionId };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */
@@ -701,7 +710,7 @@ export function createMarketingCopilotService(options: MarketingCopilotServiceOp
         const delta = change && points.length > 1 ? latest.value - points[0]!.value : null;
         return `${label} ${latest.value}${delta !== null ? ` (${delta >= 0 ? "+" : ""}${delta} this week)` : ""}`;
       };
-      const parts = [line("GitHub stars", "GITHUB", "stars", true), line("forks", "GITHUB", "forks", true), line("npm downloads last week", "NPM", "downloads_week", false), line("active self-hosted installs", "INSTALLS", "active_7d", true)].filter(Boolean);
+      const parts = [line("GitHub stars", "GITHUB", "stars", true), line("forks", "GITHUB", "forks", true), line("npm downloads of the latest version last week, mirrors left out", "NPM", "latest_week_real", false) ?? line("npm downloads last week", "NPM", "downloads_week", false), line("active self-hosted installs", "INSTALLS", "active_7d", true), line("install completion %", "INSTALLS", "completion_pct", false), line("first answer %", "INSTALLS", "first_answer_pct", false)].filter(Boolean);
       if (!parts.length) return null;
       return record(owner, { paneId: pane.id, type: "METRICS", message: `This week: ${parts.join(", ")}`, payload: { digest: true } });
     },

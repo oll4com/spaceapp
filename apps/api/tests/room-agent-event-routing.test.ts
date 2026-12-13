@@ -48,6 +48,27 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     expect(await routing.sentToNous("room:nous000001")).toBe(false);
   });
 
+  it("an escalated question's Telegram notice says the card's subject, From and question (NEEDSYOU-006, stage 9 alert), not the event's old text", async () => {
+    const repository = new InMemorySpaceNotificationsRepository();
+    const notifications = createNotificationService({ repository, eventBus: { publish: () => {} }, userSettings: async () => ({ notifications: null }) as never,
+      recordRoomEvent: async (input) => ({ ...input, id: "event:1", createdAt: at, workflowId: null }) as never });
+    const enqueueTelegramNotice = vi.fn<(event: RoomAgentEvent, from?: string) => Promise<undefined>>(async () => undefined);
+    const routing = createRoomAgentEventRouting({ roomOwner: async () => "user:operator", nousActive: async () => false, notifications,
+      telegram: { enqueueTelegramNotice }, log: { warn: vi.fn() }, question: async () => "Ship it?", context: async () => ({ about: 'Bob works on "Deploy the API"', browserPage: null }),
+      events: { listEvents: async () => [], updateEvent: vi.fn() as never } });
+    await routing.route(event({ kind: "QUESTION", title: "Bob has a question for you", status: "ESCALATED", decision: "Needs you", createdAt: minutesAgo(1) }));
+    await vi.waitFor(() => expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1));
+    const [notice, from] = enqueueTelegramNotice.mock.calls[0]!;
+    expect(notice.title).not.toBe("Bob has a question for you");
+    expect(notice.detail).toMatch(/^Ship it\?/);
+    expect(from).toContain("Room Agent");
+    // Without a card (a pane-state notice too old for one), the event's own lines as before.
+    enqueueTelegramNotice.mockClear();
+    await routing.route(event({ eventId: "room_agent_event:ev000009", kind: "WAITING", severity: "INFO", status: "ESCALATED", decision: "Needs you" }));
+    await vi.waitFor(() => expect(enqueueTelegramNotice).toHaveBeenCalledTimes(1));
+    expect(enqueueTelegramNotice.mock.calls[0]).toEqual([expect.objectContaining({ title: "Bob is waiting", decision: "Needs you" })]);
+  });
+
   it("a card that is no question says what happened, what it needs and the pane's task (stable 30/11 card be997d8d showed only the task)", async () => {
     const { routing, raise } = setup({ active: false });
     await routing.route(event({ kind: "SIGN_IN", title: "Bob needs sign-in", detail: "Deploy the API" }));
@@ -194,7 +215,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     await routing.sweep(["room:nous000001"]);
     await settle();
     expect(stored[0]).toMatchObject({ status: "RESOLVED" });
-    expect(resolve).toHaveBeenCalledWith("user:operator", "room-agent-event:room_agent_event:ev000002");
+    expect(resolve).toHaveBeenCalledWith("user:operator", "room-agent-event:room_agent_event:ev000002", expect.stringMatching(/^the room agent marked it /));
     expect(raise).toHaveBeenCalledTimes(1);
     expect(updateEvent).toHaveBeenCalledTimes(3);
   });
@@ -280,7 +301,7 @@ describe("Room Agent monitor events while Nous works on the owner's behalf (plan
     const { routing, resolve } = setup(nous);
     await routing.route(event({ status: "RESOLVED" }));
     await settle();
-    expect(resolve).toHaveBeenCalledWith("user:operator", "room-agent-event:room_agent_event:ev000001");
+    expect(resolve).toHaveBeenCalledWith("user:operator", "room-agent-event:room_agent_event:ev000001", expect.stringMatching(/^the room agent marked it /));
 
     const session = { roomId: "room:nous000001", messages: [
       { id: "m1", role: "system", kind: "SYSTEM", content: "Bob is waiting", status: "COMPLETED", createdAt: at, meta: { type: "MONITOR_EVENT", status: "OPEN", severity: "ATTENTION" } },
@@ -348,6 +369,8 @@ describe("Room Agent question cards say what, why and where (operator 30/11 00:0
     await settle();
     expect(menu.raise.mock.calls[0]![0]).toMatchObject({ payload: { browserPage: page,
       ask: { question: "Which name do I set?", options: ["mta.spaceapp.dev", "example.invalid"], recommended: "mta.spaceapp.dev", answer: { kind: "NOUS" } } } });
+    // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): titled by what the pane works on, not "<name> has a question for you".
+    expect((menu.raise.mock.calls[0]![0] as { title: string }).title).toBe('Dana works on "Set up AWS SES"');
 
     const typed = setup({ active: false }, [], async () => "What is the IAM user called?");
     await typed.routing.route(question);

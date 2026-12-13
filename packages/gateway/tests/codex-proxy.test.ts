@@ -134,6 +134,19 @@ describe("Codex proxy", () => {
     expect((await ask("pane:finn0001")).statusCode).toBe(429);
   });
 
+  it("retries a conversation continued from Azure on the same account without Azure's encrypted reasoning", async () => {
+    const rejected = JSON.stringify({ error: { code: "invalid_encrypted_content", message: "could not be verified", type: "invalid_request_error" } });
+    const { post, postCompact, calls } = await setup((_, body) => (body.input as Array<{ type: string }>).some((item) => item.type === "reasoning")
+      ? new Response(rejected, { status: 400, headers: { "content-type": "application/json" } })
+      : body.stream ? streamResponse(completed("resp_fork")) : new Response(JSON.stringify({ output: [] }), { headers: { "content-type": "application/json" } }));
+    const input = [{ type: "message", role: "user", content: "hi" }, { type: "reasoning", encrypted_content: "gAAAA-azure" }, { type: "message", role: "user", content: "more" }];
+    expect((await post({ model: "gpt-5.6-sol", stream: true, input })).statusCode).toBe(200);
+    expect(calls.map((call) => [call.accountId, (call.body.input as unknown[]).length])).toEqual([["chatgpt-a", 3], ["chatgpt-a", 2]]);
+    calls.length = 0;
+    expect((await postCompact({ model: "gpt-5.6-sol", input })).statusCode).toBe(200);
+    expect(calls.map((call) => (call.body.input as unknown[]).length)).toEqual([3, 2]);
+  });
+
   it("streams a reply from the least-used account and logs usage", async () => {
     const { post, calls, logs, repository } = await setup(() => streamResponse(completed("resp_1"), 200, { "x-codex-primary-used-percent": "12" }));
     const response = await post({ model: "gpt-5.6-sol", stream: true, input: "hi", service_tier: "fast", reasoning: { effort: "ultra" } });

@@ -7,6 +7,7 @@ import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { AccountPool } from "./accounts/account-pool.js";
 import { StickyStore } from "./accounts/sticky-store.js";
 import { registerAccountAdminRoutes } from "./admin/account-admin.js";
+import { readAzureCredit } from "./azure-credit-reading.js";
 import { antigravityAccountActions, registerAntigravitySignInRoutes } from "./admin/antigravity-sign-in.js";
 import { apiKeyAccountActions, googleAiEntry, openAiApiAccountActions, registerApiKeyAccountRoutes } from "./admin/api-key-accounts.js";
 import { ModelChecks, startModelProbe } from "./providers/key-pools/model-checks.js";
@@ -210,7 +211,8 @@ async function main() {
         settleKeyUsage, checks: modelChecks, internalToken: config.internalToken, geminiProChat: images.geminiProChat,
         nousPoolKey: async () => (await repository.listApiKeys()).find((key) => key.name === "nous-free-pools"),
         // The Claude credit pools' spend since their grant began, from the gateway's daily sums.
-        creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0) }));
+        creditSpent: async (provider, sinceDay) => (await repository.providerDailyUsage(sinceDay)).filter((row) => row.provider === provider).reduce((sum, row) => sum + row.costUsd, 0),
+        sharedCredit: readAzureCredit }));
       registerAntigravityProxyRoutes(app, { pool: antigravityPool, repository, logs, settings, sticky: sticky.antigravitySessions, compression, settleKeyUsage,
         tenant: tenancy ? helpers : antigravityKeyTenant(helpers) });
       // Make AI (plan clipboard:F1nJVLcoWdd- step 4): off until SPACE_GATEWAY_MAKE_MODEL names the relay's model; never in NGW_MODE.

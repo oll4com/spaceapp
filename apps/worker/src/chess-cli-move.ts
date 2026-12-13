@@ -57,7 +57,10 @@ export function cliFailureSummary(output: string, fallback: string): string {
     .split("\n")
     .map((value) => value.replace(/[^\x20-\x7E]/g, " ").trim())
     .find((value) => value.length > 0);
-  return (line ?? fallback).slice(0, 180);
+  // Claude Code's --output-format json error record is one long line; its `result` names the cause (11/12 the pane board logged clipped JSON).
+  let result: unknown;
+  try { result = line?.startsWith("{") ? (JSON.parse(line) as { result?: unknown }).result : undefined; } catch { /* not a JSON record */ }
+  return (typeof result === "string" && result.trim() ? result.trim() : line ?? fallback).slice(0, 180);
 }
 
 export function validateChessCliMoveInput(raw: unknown): ChessCliMoveInput {

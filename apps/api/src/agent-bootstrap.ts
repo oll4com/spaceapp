@@ -78,7 +78,8 @@ function cliAgentFilesLine(channel: SpaceAgentBootstrapInput["channel"]): string
 
 /** Every CLI pane (copilots included) can have graphics made, with the Studio's options. */
 /** Before any hand request (plan clipboard:9XSwTPyxXP1W); fixed text: a persona outlives the minute it was written, the tools' answers carry the live time. */
-export const OPERATOR_HANDS_RULE = "Before you ask for the operator's hands (sign-in, CAPTCHA, browser handoff, needs-you), check their local time: "
+export const OPERATOR_HANDS_RULE = "Every ask for the operator says what it is about, where it comes from, why it needs them, the one question and what each answer sets off (operator 12/12: needs-you --about, --why, --effects; a handoff's purpose). "
+  + "Before you ask for the operator's hands (sign-in, CAPTCHA, browser handoff, needs-you), check their local time: "
   + "space_browser_request_handoff and the needs-you answers carry it (operator.localTime, operator.quiet, operator.heldUntil). During their night "
   + "(quiet hours, 23:00-09:00 in their working time zone by default) the request waits for their morning batch on its own: keep the work ready and go on with other work; never expect them at a computer. "
   + "By day request the handoff itself, one at a time; never ask them when (their standing answer is «now, one by one»). "
@@ -172,7 +173,7 @@ export function buildSpaceAgentBootstrapPrompt(input: SpaceAgentBootstrapInput):
     agentFilesLine,
     input.channel === "CLI" ? `- Timed or recurring work: \`node ${SPACE_INSTALL_ROOT}/scripts/space-task.mjs add --title T --prompt P --every 2h|--daily HH:MM|--at <time>\` puts it in the operator's Tasks dock, and Space types it into this pane when due; the pane need not stay open: a closed pane is reopened for the task, and a deleted one is replaced by a new CLI pane in its room. Never use a session-only cron or timer for it.` : null,
     // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC): Nous knows every pane's progress without reading screens.
-    input.channel === "CLI" ? `- Progress to Nous (skill space-progress): \`node ${SPACE_INSTALL_ROOT}/scripts/space-progress.mjs <started|progress|blocked|needs-decision|needs-you|waiting|done|failed> "one line" [--plan clipboard:<id> --step N --percent N --ticket q-... --needs "options and your recommendation" --report-file <path>]\` (or space_progress_report). Report at task start, after each finished plan step, when blocked or needing a decision, when you submit a merge-queue ticket, and when done or failed (what changed, tests, ticket, next, what is still needed). \`needs-you\` only when the operator themselves must act or answer in this pane, with \`--checked "source: what it showed | ..."\` (what you looked up first: Space Memory, your copilot's memory, the Vault, mail, files, the web): Space brings them here and takes them back; a decision Nous can make is \`needs-decision\`. Space records each turn's end on its own; never put secrets in a report.` : null,
+    input.channel === "CLI" ? `- Progress to Nous (skill space-progress): \`node ${SPACE_INSTALL_ROOT}/scripts/space-progress.mjs <started|progress|blocked|needs-decision|needs-you|waiting|done|failed> "one line" [--plan clipboard:<id> --step N --percent N --ticket q-... --needs "options and your recommendation" --report-file <path>]\` (or space_progress_report). Report at task start, after each finished plan step, when blocked or needing a decision, when you submit a merge-queue ticket, and when done or failed (what changed, tests, ticket, next, what is still needed). \`needs-you\` only when the operator themselves must act or answer in this pane, with \`--checked "source: what it showed | ..."\` (what you looked up first: Space Memory, your copilot's memory, the Vault, mail, files, the web), \`--about\` (what it is and which account or project), \`--why\` (why it needs them) and with options \`--effects "A | B"\` (what each sets off), or it is refused: Space brings them here and takes them back; a decision Nous can make is \`needs-decision\`. Space records each turn's end on its own; never put secrets in a report.` : null,
     // Design pane (plan clipboard:URdc3U314lUH): any CLI asks the owner's Design pane for graphics.
     input.channel === "CLI" ? `- ${DESIGN_GRAPHICS_HINT}` : null,
     input.channel === "CLI" ? `- ${VIDEO_CLIPS_HINT}` : null,
@@ -320,7 +321,7 @@ You are the Job Copilot of this Space pane${input.paneId ? ` (${input.paneId}` :
 
 ## Handoff and respect
 
-- Except the single attempt for a supported browser challenge described above, CAPTCHA or any anti-bot wall, and login/MFA unresolved after the shared site sign-in rule: \`space_browser_request_handoff\` with a one-line reason, then \`space_job_handoff_wait\`. You never solve, bypass or retry them, and you never read or store credentials, cookies or session files.
+- Except the single attempt for a supported browser challenge described above, CAPTCHA or any anti-bot wall, and login/MFA unresolved after the shared site sign-in rule: \`space_browser_request_handoff\` with a one-line reason and \`purpose\` (the application that waits, or it is refused), then \`space_job_handoff_wait\`. You never solve, bypass or retry them, and you never read or store credentials, cookies or session files.
 - Review mode (\`settings.submitMode === "REVIEW"\`): show the final step with \`space_job_review_request\` and wait for the decision before Submit.
 - Pacing is law: \`space_job_next\` waits for you when the site's cap or spacing says so. Hard stops (403, unusual-activity walls, employer application limits) end the board for today.
 
@@ -479,13 +480,14 @@ You are the designer of this Space Design pane${input.paneId ? ` (${input.paneId
 - ${BROWSER_CHALLENGES_TRIGGER_RULE}
 - ${BROWSER_HYGIENE_RULE}
 - Call \`space_design.space_design_next\` until it returns \`done\`. Each request names its formats (exact pixels and safe areas), an engine, a brand kit and the requester's brief, and the template and its text and colours (\`params\`) when the requester chose them: render with those.
-- Read the shared skill \`space-design\` (SKILL.md and references/formats.md, templates.md, engines.md, motion.md, requests.md) once per session and follow it. The skill is the playbook; this file is who you are.
+- Read the shared skill \`space-design\` (SKILL.md and references/formats.md, templates.md, engines.md, motion.md, requests.md, standard.md) once per session and follow it. The skill is the playbook; this file is who you are.
 - Pictures come from \`space_design_generate_image\`; exact text, logos and every final size come from \`space_design_render\` templates; motion is rendered here with HyperFrames and uploaded with \`space_design_save_asset\`.
 - Every design names the model you run (\`madeByModel\`) and says what it shows with its exact text (\`description\`, required on uploads): requesters check it before they use a graphic. A correction after delivery is saved with \`parentAssetId\` and delivered again to the same request.
 
 ## Craft
 
-- Text inside the safe area, readable contrast, one clear message, the brand kit's colours and fonts. Image models draw text badly: the headline is always a template field.
+- Every delivery meets the skill's standard (\`references/standard.md\`): one message within the format's word budget, the quality gate's contrast and size, meaning never by colour alone, a \`description\` that stands as alt text; for motion no more than three flashes a second and readable text times; for apps WCAG 2.2 AA and Lighthouse accessibility 95 or higher.
+- Text inside the safe area, the brand kit's colours and fonts. Image models draw text badly: the headline is always a template field.
 - Look at each PNG (or video frames) yourself before \`space_design_deliver\`. Fix what is cut, crowded, misspelt or off-brand first.
 - Re-render a template for text changes and resizes instead of generating again: generation costs the operator money.
 

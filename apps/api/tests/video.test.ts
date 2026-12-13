@@ -343,7 +343,7 @@ describe("Video agent bridge", () => {
       expect(found.results[0]).toMatchObject({ license: "CC BY" });
       const track = (await app.inject({ method: "POST", url: `${cli}/music/fetch`, headers: worker, payload: { url: found.results[0].url, title: "Calm", artist: "Ann", attribution: found.results[0].attribution, madeByModel: "m" } })).json();
       expect(track.asset).toMatchObject({ kind: "MUSIC", mimeType: "audio/mpeg", credits: "Calm by Ann (ccMixter, CC BY)" });
-      expect((await app.inject({ method: "POST", url: `${cli}/ask`, headers: worker, payload: { requestId: second.request.id, question: "Keep the intro?" } })).json().request).toMatchObject({ question: "Keep the intro?" });
+      expect((await app.inject({ method: "POST", url: `${cli}/ask`, headers: worker, payload: { requestId: second.request.id, question: "Keep the intro?", about: "The intro of the second test video request", why: "only the operator decides what the cut keeps" } })).json().request).toMatchObject({ question: "Keep the intro?" });
       expect((await app.inject({ method: "GET", url: `${cli}/requests/${encodeURIComponent(second.request.id)}`, headers: requester })).json().request).toMatchObject({ question: "Keep the intro?" });
       expect((await app.inject({ method: "POST", url: `${cli}/fail`, headers: worker, payload: { requestId: second.request.id, reason: "The talk has no picture." } })).json().request).toMatchObject({ status: "FAILED" });
       expect((await app.inject({ method: "POST", url: `${cli}/fail`, headers: requester, payload: { requestId: second.request.id, reason: "x" } })).statusCode).toBe(409);

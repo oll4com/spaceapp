@@ -1,24 +1,56 @@
 /* Design pane: the Studio inside the copilot kit's pane (bar, rail and controls come from copilot-pane.css). */
 .dz-main { overflow: auto; }
-.dz-studio { display: grid; gap: 12px; align-content: start; padding: 14px; }
+.dz-studio { display: grid; gap: 12px; align-content: start; padding: 14px; --dz-preview-max: 62vh; }
 .dz-request-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--jc-accent) 45%, var(--jc-border));
   border-radius: 10px; background: color-mix(in srgb, var(--jc-accent) 8%, var(--jc-raised)); font-size: 13px; }
 .dz-studio-grid { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .dz-pane[data-layout="stacked"] .dz-studio-grid { grid-template-columns: minmax(0, 1fr); }
+/* Stacked: the preview comes first with its actions right below it; Also make and Variants follow the controls. */
+.dz-pane[data-layout="stacked"] .dz-studio { --dz-preview-max: 34vh; }
+.dz-pane[data-layout="stacked"] .dz-preview-column { display: contents; }
+.dz-pane[data-layout="stacked"] .dz-preview-column > :not(.dz-also-make, .dz-variants) { order: -1; }
 .dz-controls textarea { resize: vertical; }
 .dz-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
 .dz-row > .jc-field { flex: 1 1 120px; min-width: 0; }
 .dz-custom-size { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.dz-preview-column { display: grid; gap: 10px; min-width: 0; }
-/* The preview keeps the format's exact aspect ratio (StudioView caps its width at 62vh of height); the image fills it without cropping. */
-.dz-preview { display: grid; place-items: center; justify-self: center; width: 100%; margin: 0; overflow: hidden; border: 1px solid var(--jc-border); border-radius: 10px;
-  background: repeating-conic-gradient(color-mix(in srgb, var(--jc-text) 6%, transparent) 0% 25%, transparent 0% 50%) 50% / 16px 16px; }
+.dz-preview-column { display: grid; gap: 10px; min-width: 0; align-self: stretch; align-content: start; }
+/* The preview and its safe-area switch stay at the top while the rest scrolls under them, in both layouts. */
+.dz-preview-stick { position: sticky; top: 0; z-index: 2; display: grid; gap: 6px; padding-bottom: 4px; background: var(--jc-bg); }
+/* The preview keeps the format's exact aspect ratio (StudioView caps its width at --dz-preview-max of height); the image fills it without cropping. */
+.dz-preview { position: relative; display: grid; place-items: center; justify-self: center; width: 100%; margin: 0; overflow: hidden; border: 1px solid var(--jc-border); border-radius: 10px;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--jc-text) 6%, transparent) 0% 25%, transparent 0% 50%) 50% / 16px 16px, var(--jc-bg); }
+/* "Show safe area": everything outside the format's safe box is dimmed; the colours are fixed because they lie on the design, not on the theme. */
+.dz-safe-mask { position: absolute; pointer-events: none; outline: 1px dashed #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 0 0 9999px rgba(0, 0, 0, 0.5); }
 .dz-preview img, .dz-preview video { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* The live preview's frame: the format's own pixels, scaled by StudioView to the figure's width. */
+.dz-preview iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
 .dz-preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
 .dz-preview-actions .jc-muted { margin-right: auto; }
 .dz-also-make { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 .dz-also-make .jc-field { flex: 1 1 220px; }
-.dz-also-make select[multiple] { min-height: 96px; }
+.dz-also-make .jc-chips, .dz-examples { padding: 0; border-bottom: 0; }
+.dz-mode-toggle { align-self: flex-start; }
+.dz-studio .jc-chip:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
+/* Picture tiles (RadioTiles): formats by network, the template gallery and colour combinations. */
+.dz-tiles { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; --dz-art: 30px; }
+.dz-format-tiles { max-height: 17rem; padding: 3px; overflow-y: auto; }
+.dz-template-tiles { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); --dz-art: auto; }
+.dz-tiles-group { grid-column: 1 / -1; margin-top: 4px; color: var(--jc-muted); font-size: 11px; font-weight: 650; }
+.dz-pane .dz-tile { display: grid; gap: 3px; justify-items: center; align-content: start; min-width: 0; padding: 6px; border: 1px solid var(--jc-border); border-radius: 8px;
+  background: var(--jc-raised); color: var(--jc-text); font: inherit; font-size: 11px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; cursor: pointer;
+  /* The app's button min-height replaces a grid item's content minimum: in the list that scrolls, rows shrank to it and labels fell on the next row. */
+  min-height: auto; }
+.dz-pane .dz-tile:hover { border-color: color-mix(in srgb, var(--jc-accent) 50%, var(--jc-border)); }
+.dz-pane .dz-tile[aria-checked="true"] { border-color: var(--jc-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--jc-accent) 35%, transparent); }
+.dz-pane .dz-tile:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: 1px; }
+.dz-tile small { color: var(--jc-muted); font-size: 10px; }
+.dz-tile-art { display: grid; place-items: center; width: 100%; height: var(--dz-art); }
+.dz-tile-art img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; }
+.dz-tile-shape { border: 1.5px solid currentColor; border-radius: 2px; background: color-mix(in srgb, var(--jc-accent) 22%, transparent); }
+.dz-tile-options { display: flex; gap: 3px; justify-content: center; width: 100%; }
+.dz-tile-glyph { font-size: 15px; line-height: 1; letter-spacing: 0.02em; }
+.dz-tile-colors { display: flex; width: 100%; height: 22px; overflow: hidden; border: 1px solid var(--jc-border); border-radius: 5px; }
+.dz-tile-colors i { flex: 1; }
 .dz-variants, .dz-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .dz-library-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
 .dz-pane .dz-thumb { display: grid; place-items: center; width: 100%; aspect-ratio: 1; min-height: 0; padding: 2px; overflow: hidden; border: 1px solid var(--jc-border); border-radius: 8px;
@@ -30,12 +62,14 @@
 .dz-library { display: grid; gap: 10px; padding: 12px; }
 .dz-library-item { display: grid; gap: 4px; min-width: 0; }
 .dz-library-actions { display: inline-flex; gap: 4px; }
+/* A starred design and the Favourites filter when on: the accent star, filled. */
+.dz-library [aria-pressed="true"] svg { color: var(--jc-accent); fill: currentColor; }
 .dz-requests, .dz-brand-kits { display: grid; gap: 10px; padding: 12px; }
 .dz-brief { margin: 4px 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dz-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .dz-swatch { width: 20px; height: 20px; border: 1px solid var(--jc-border); border-radius: 50%; }
 .dz-kit-form input[type="color"] { width: 100%; min-height: 32px; padding: 2px; }
-@media (prefers-reduced-motion: reduce) { .dz-pane .dz-thumb { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .dz-pane :is(.dz-thumb, .dz-tile, .jc-chip) { transition: none; } }
 
 /* The whiteboard tab (Excalidraw): a bar above a canvas that fills the rail. */
 .dz-whiteboard { display: flex; flex-direction: column; gap: 0.5rem; height: 100%; min-height: 24rem; }
@@ -49,3 +83,12 @@
 .dz-page-menu-host { position: relative; }
 .dz-page-menu-item { padding: 6px 8px; border-radius: 8px; cursor: pointer; outline: none; }
 .dz-page-menu-item[data-highlighted] { background: rgba(255, 255, 255, 0.06); }
+.dz-document-send { display: grid; gap: 0.4rem; font-size: 0.78rem; }
+
+.dz-carousel-pages{border:1px solid var(--jc-border,var(--border));border-radius:8px;padding:12px;min-width:0}
+.dz-carousel-pages ol{display:flex;flex-wrap:wrap;gap:8px;padding:0;list-style:none;margin:8px 0}
+.dz-carousel-pages li{min-width:0;max-width:100%}
+.dz-carousel-pages li button{max-width:100%;overflow-wrap:anywhere;text-align:left;min-height:44px}
+.dz-carousel-pages [aria-pressed="true"]{outline:2px solid currentColor;outline-offset:2px}
+.dz-carousel-pages .dz-row{margin-bottom:12px;flex-wrap:wrap}
+.dz-carousel-pages .jc-field{margin-bottom:10px}

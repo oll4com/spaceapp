@@ -21,7 +21,8 @@ export function FindingsView({ paneId, state, onChanged }: { paneId: string; sta
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const hosts = useMemo(() => new Map((state?.hosts ?? []).map((host) => [host.id, host.label])), [state?.hosts]);
+  // "public-host win-ts2022 · civo-host2": which system and on which server (12/12, several servers run copies of one guest).
+  const hosts = useMemo(() => new Map((state?.hosts ?? []).map((host) => [host.id, host.server ? `${host.label} · ${host.server}` : host.label])), [state?.hosts]);
   const findings = (state?.findings ?? []).filter((finding) => (priority === "ALL" || finding.priority === priority) && (hostId === "ALL" || finding.hostId === hostId));
 
   if (!state) return <p className="jc-muted jc-empty">{t("Loading the fleet's findings…")}</p>;
@@ -57,7 +58,7 @@ export function FindingsView({ paneId, state, onChanged }: { paneId: string; sta
         <label className="jc-field sc-host-filter"><span>{t("Host")}</span>
           <select value={hostId} onChange={(event) => setHostId(event.target.value)}>
             <option value="ALL">{t("Every host")}</option>
-            {state.hosts.map((host) => <option key={host.id} value={host.id}>{host.label}</option>)}
+            {state.hosts.map((host) => <option key={host.id} value={host.id}>{hosts.get(host.id)}</option>)}
           </select>
         </label>
       </div>

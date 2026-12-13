@@ -1,11 +1,13 @@
 // The Design pane's operator routes (plan clipboard:URdc3U314lUH, P4): settings and view, the Studio's render and generate, the
 // library, requests and brand kits; a 409 on other pane modes and the owner's own media only.
+import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
-import type { Event } from "@space/contracts";
+import { DESIGN_TEMPLATE_IDS, type Event } from "@space/contracts";
 import { createApp } from "../src/app.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
 import { getApiConfig } from "../src/config.js";
@@ -27,7 +29,15 @@ async function fixture(designGenerate?: Parameters<typeof createApp>[0]["designG
   eventBus.subscribe((event) => { if (event.type === "DESIGN_UPDATED" || event.type === "ARTIFACT_CREATED") roomEvents.push(event); });
   const renders: DesignRenderInput[] = [];
   const app = await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false,
-    designRender: async (_owner, input) => { renders.push(input); return { bytes: pngOf(input.width, input.height), mimeType: "image/png", width: input.width, height: input.height }; },
+    designRender: async (_owner, input) => {
+      renders.push(input);
+      if (input.format === "pdf") {
+        const page = await PDFDocument.create();
+        page.addPage([input.width * 0.75, input.height * 0.75]);
+        return { bytes: Buffer.from(await page.save()), mimeType: "application/pdf", width: input.width, height: input.height };
+      }
+      return { bytes: pngOf(input.width, input.height), mimeType: "image/png", width: input.width, height: input.height };
+    },
     designKickoff: async () => undefined, designGenerate,
     auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
@@ -58,6 +68,36 @@ describe("Design pane routes", () => {
       expect((await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(browser.id)}/design/settings`, headers })).statusCode).toBe(409);
       expect((await app.inject({ method: "GET", url: `${url}/settings` })).statusCode).toBe(401);
       expect((await app.inject({ method: "GET", url: "/api/design/formats", headers })).json().formats).toContainEqual(expect.objectContaining({ id: "yt-banner", networkLabel: "YouTube" }));
+    } finally { await app.close(); }
+  });
+
+  it("previews a template as its own sandboxed page: escaped text, the fit script by hash, no asset (Design plan stage 3)", async () => {
+    const { app, store, room, headers, renders, url } = await fixture();
+    try {
+      expect((await app.inject({ method: "GET", url: `${url}/preview`, headers })).statusCode).toBe(404);
+      const saved = await app.inject({ method: "PUT", url: `${url}/preview`, headers, payload: { templateId: "gradient-headline", formatId: "story", params: { headline: "<script>alert(1)</script> Γειά", colors: { primary: "#ff3366" } } } });
+      expect(saved.statusCode).toBe(200);
+      const page = await app.inject({ method: "GET", url: `${url}/preview`, headers });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers["content-type"]).toMatch(/^text\/html/);
+      const csp = String(page.headers["content-security-policy"]);
+      expect(csp).toMatch(/^sandbox allow-scripts; default-src 'none'; img-src data:; font-src data:;/);
+      expect(csp).not.toMatch(/allow-same-origin|unsafe-eval/);
+      expect(page.body).toContain("&lt;script&gt;alert(1)&lt;/script&gt; Γειά");
+      expect(page.body).toContain("--primary:#ff3366");
+      expect(page.body).toContain("--safe-top:");
+      // Our one script, allowed by its hash; nothing else runs.
+      const scripts = [...page.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!);
+      expect(scripts).toHaveLength(1);
+      expect(csp).toContain(`script-src 'sha256-${createHash("sha256").update(scripts[0]!).digest("base64")}'`);
+      expect(renders).toHaveLength(0);
+      expect((await app.inject({ method: "GET", url: `${url}/assets`, headers })).json().assets).toEqual([]);
+      // The render's field checks, and never an image asset.
+      expect((await app.inject({ method: "PUT", url: `${url}/preview`, headers, payload: { templateId: "quote-card", formatId: "square", backgroundAssetId: "dasset:photo001" } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "PUT", url: `${url}/preview`, headers, payload: { templateId: "quote-card", formatId: "square", params: { onload: "x" } } })).statusCode).toBe(409);
+      const browser = store.createPane({ roomId: room.id, title: "Browser", mode: "BROWSER" });
+      expect((await app.inject({ method: "PUT", url: `/api/panes/${encodeURIComponent(browser.id)}/design/preview`, headers, payload: { templateId: "quote-card", formatId: "square" } })).statusCode).toBe(409);
+      expect((await app.inject({ method: "GET", url: `${url}/preview` })).statusCode).toBe(401);
     } finally { await app.close(); }
   });
 
@@ -105,6 +145,58 @@ describe("Design pane routes", () => {
     } finally { await app.close(); }
   });
 
+  it("renders a carousel as one ordered group and keeps a testimonial photo to the operator's uploads (Design plan stage 4)", async () => {
+    const { app, headers, renders, url } = await fixture();
+    try {
+      const slides = [{ headline: "One", cta: "ignored" }, { headline: "Two" }, { headline: "Three", cta: "Start" }];
+      const response = await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "carousel-slide", formatId: "square", params: { subline: "Shared" }, slides } });
+      expect(response.statusCode).toBe(200);
+      const assets = response.json().assets as Array<{ id: string; groupId: string; groupIndex: number }>;
+      expect(assets.map((asset) => asset.groupIndex)).toEqual([0, 1, 2]);
+      expect(new Set(assets.map((asset) => asset.groupId)).size).toBe(1);
+      expect(assets[0]!.groupId).toMatch(/^dgroup:/);
+      expect(response.json().asset.id).toBe(assets[0]!.id);
+      expect(renders.map((input) => [input.params?.headline, input.params?.subline, input.params?.position, input.params?.swipe, input.params?.cta])).toEqual([
+        ["One", "Shared", "1 / 3", "Swipe to continue", ""], ["Two", "Shared", "2 / 3", "", ""], ["Three", "Shared", "3 / 3", "", "Start"]]);
+      // The library keeps the group together in page order.
+      const listed = (await app.inject({ method: "GET", url: `${url}/assets`, headers })).json().assets.map((asset: { id: string }) => asset.id);
+      expect(listed).toEqual(assets.map((asset) => asset.id));
+      expect((await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "event", formatId: "square", slides } })).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "carousel-slide", formatId: "square", slides: [] } })).statusCode).toBe(422);
+      // A render is not an operator photo.
+      expect((await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "testimonial", formatId: "square", backgroundAssetId: assets[0]!.id } })).statusCode).toBe(409);
+    } finally { await app.close(); }
+  });
+
+  it("finds designs by their words (rankByWords, best first) and keeps the operator's favourites", async () => {
+    const { app, headers, url } = await fixture();
+    try {
+      const render = async (params: Record<string, string>, description: string) =>
+        (await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "gradient-headline", formatId: "x", params, description } })).json().asset.id as string;
+      const launch = await render({ headline: "Spring launch" }, "Launch banner for the spring sale");
+      const hiring = await render({ headline: "We are hiring" }, "Careers post");
+      const both = await render({ headline: "Hiring for the launch" }, "Team photo");
+      const search = async (query: string) => (await app.inject({ method: "GET", url: `${url}/assets?${query}`, headers })).json().assets.map((asset: { id: string }) => asset.id);
+      // "spring" is rarer than "launch", so the asset with both words ranks first; the one with "launch" only follows; no match, nothing.
+      expect(await search("q=spring%20launch")).toEqual([launch, both]);
+      expect(await search("q=hiring")).toEqual([both, hiring]);
+      expect(await search("q=hiring&limit=1")).toEqual([both]);
+      expect(await search("q=zebra")).toEqual([]);
+
+      const star = (id: string, favorite: unknown) => app.inject({ method: "PATCH", url: `${url}/assets/${encodeURIComponent(id)}`, headers, payload: { favorite } });
+      expect((await star(hiring, true)).json().asset).toMatchObject({ id: hiring, favorite: true });
+      expect((await star(hiring, "yes")).statusCode).toBe(422);
+      expect((await star("dasset:missing01", true)).statusCode).toBe(404);
+      expect(await search("favorite=true")).toEqual([hiring]);
+      expect(await search("favorite=true&q=launch")).toEqual([]);
+      expect(await search("favorite=false")).toEqual([both, launch]);
+      await star(hiring, false);
+      expect(await search("favorite=true")).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("sends the Studio's request id with a generated image, so Space Gateway's log row carries it (EXT-G-5)", async () => {
     const traces: Array<string | null | undefined> = [];
     const { app, headers, url } = await fixture(async (input) => {
@@ -116,6 +208,82 @@ describe("Design pane routes", () => {
       expect(generate.statusCode).toBe(200);
       expect(traces).toEqual([generate.headers["x-request-id"]]);
       expect(traces[0]).toMatch(/^req:/);
+    } finally { await app.close(); }
+  });
+
+  it("edits a design with words or makes it bigger as a new version, and exports template designs as downloads (Design plan stage 13)", async () => {
+    const calls: Array<{ engine: string; prompt: string; imageSize?: string; references: number; size: number[] }> = [];
+    const { app, headers, renders, url } = await fixture(async (input) => {
+      calls.push({ engine: input.engine, prompt: input.prompt, imageSize: input.imageSize, references: input.references.length, size: [input.width, input.height] });
+      const side = input.imageSize === "4K" ? 4096 : 1024;
+      const bytes = pngOf(side, side);
+      if (input.engine === "GPT_IMAGE" && calls.filter((call) => call.engine === "GPT_IMAGE").length === 1) bytes[25] = 6;  // the first cut-out answers with an alpha channel, the next one opaque
+      return { bytes, mimeType: "image/png", model: input.engine === "GPT_IMAGE" ? "gpt-image-2" : "gemini-3.1-flash-image", text: null };
+    });
+    try {
+      const render = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: `${url}/render`, headers, payload });
+      const design = (await render({ templateId: "gradient-headline", formatId: "square", params: { headline: "Ship faster" } })).json().asset;
+
+      // Edit with words: the design itself is the model's starting picture; the result is a new version, pixels and no template.
+      const edit = await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { prompt: "Make the sky orange" } });
+      expect(edit.statusCode).toBe(200);
+      expect(edit.json().asset).toMatchObject({ parentAssetId: design.id, formatId: "square", engine: "NANO_BANANA", templateId: null, prompt: "Make the sky orange", width: 1024,
+        madeBy: { by: "OPERATOR" }, description: `${design.description} Edited: Make the sky orange` });
+      expect(calls[0]).toMatchObject({ engine: "NANO_BANANA", references: 1, size: [1080, 1080] });
+      expect(calls[0]!.prompt).toContain("Instruction: Make the sky orange");
+      expect(calls[0]!.imageSize).toBeUndefined();
+      // Make bigger: the same picture at 4K, described as its parent.
+      const bigger = await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { imageSize: "4K" } });
+      expect(bigger.json().asset).toMatchObject({ parentAssetId: design.id, width: 4096, height: 4096, description: design.description });
+      expect(calls[1]).toMatchObject({ engine: "NANO_BANANA", imageSize: "4K" });
+      expect(calls[1]!.prompt).toContain("Change nothing");
+      // Remove background (plan step 14): gpt-image redraws the subject on a see-through background; an answer with no alpha channel saves nothing.
+      const cut = await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { removeBackground: true } });
+      expect(cut.json().asset).toMatchObject({ parentAssetId: design.id, engine: "GPT_IMAGE", mimeType: "image/png", prompt: "The same picture with no background", description: `${design.description} Background removed.` });
+      expect(calls[2]).toMatchObject({ engine: "GPT_IMAGE", references: 1 });
+      expect(calls[2]!.prompt).toContain("transparent background");
+      const count = async () => (await app.inject({ method: "GET", url: `${url}/assets`, headers })).json().assets.length;
+      const kept = await count();
+      const opaque = await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { removeBackground: true } });
+      expect(opaque.statusCode).toBe(409);
+      expect(opaque.body).toContain("returned the picture with its background; nothing was saved");
+      expect(await count()).toBe(kept);
+      expect((await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { removeBackground: true, imageSize: "2K" } })).statusCode).toBe(409);
+      expect(calls).toHaveLength(4);
+      expect((await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: {} })).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: `${url}/assets/${design.id}/edit`, headers, payload: { imageSize: "8K" } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "POST", url: `${url}/assets/dasset:missing00/edit`, headers, payload: { prompt: "x" } })).statusCode).toBe(404);
+
+      // Exports are downloads drawn from the stored template and text: no new asset.
+      const before = (await app.inject({ method: "GET", url: `${url}/assets`, headers })).json().assets.length;
+      const twice = await app.inject({ method: "GET", url: `${url}/assets/${design.id}/export?format=png2x`, headers });
+      expect([twice.statusCode, twice.headers["content-type"], twice.headers["content-disposition"]]).toEqual([200, "image/png", 'attachment; filename="design-square-2x.png"']);
+      expect(renders.at(-1)).toMatchObject({ templateId: "gradient-headline", format: "png", scale: 2, params: { headline: "Ship faster" } });
+      const clear = await app.inject({ method: "GET", url: `${url}/assets/${design.id}/export?format=transparent`, headers });
+      expect(clear.headers["content-disposition"]).toBe('attachment; filename="design-square-transparent.png"');
+      expect(renders.at(-1)).toMatchObject({ format: "png", transparent: true });
+      const pdf = await app.inject({ method: "GET", url: `${url}/assets/${design.id}/export?format=pdf`, headers });
+      expect([pdf.headers["content-type"], pdf.headers["content-disposition"]]).toEqual(["application/pdf", 'attachment; filename="design-square.pdf"']);
+      expect((await PDFDocument.load(pdf.rawPayload)).getPageCount()).toBe(1);
+      // A carousel is one PDF, a page each, in page order, from any of its pages.
+      const pages = (await render({ templateId: "carousel-slide", formatId: "portrait", slides: [{ headline: "One" }, { headline: "Two" }, { headline: "Three" }] })).json().assets;
+      renders.length = 0;
+      const deck = await PDFDocument.load((await app.inject({ method: "GET", url: `${url}/assets/${pages[1].id}/export?format=pdf`, headers })).rawPayload);
+      expect(deck.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([[810, 1012.5], [810, 1012.5], [810, 1012.5]]);
+      expect(renders.map((input) => [input.format, input.params?.headline])).toEqual([["pdf", "One"], ["pdf", "Two"], ["pdf", "Three"]]);
+      expect((await app.inject({ method: "GET", url: `${url}/assets`, headers })).json().assets.length).toBe(before + 3);
+      // What is no template (the edited picture) or has a picture behind it has no such export; svg is not offered.
+      expect((await app.inject({ method: "GET", url: `${url}/assets/${edit.json().asset.id}/export?format=pdf`, headers })).statusCode).toBe(409);
+      const photo = (await render({ templateId: "photo-headline", formatId: "square", params: { headline: "Over a photo" }, backgroundAssetId: edit.json().asset.id })).json().asset;
+      expect((await app.inject({ method: "GET", url: `${url}/assets/${photo.id}/export?format=transparent`, headers })).statusCode).toBe(409);
+      expect((await app.inject({ method: "GET", url: `${url}/assets/${design.id}/export?format=svg`, headers })).statusCode).toBe(422);
+
+      // A transparent render is an asset that says so, carries no verdict and stays transparent in its other formats.
+      const logo = (await render({ templateId: "logo", formatId: "square", params: { headline: "SpaceApp" }, transparent: true })).json().asset;
+      expect(logo).toMatchObject({ mimeType: "image/png", checks: null, params: { transparent: true } });
+      expect(renders.at(-1)).toMatchObject({ templateId: "logo", format: "png", transparent: true });
+      await app.inject({ method: "POST", url: `${url}/assets/${logo.id}/variants`, headers, payload: { formatIds: ["x"] } });
+      expect(renders.at(-1)).toMatchObject({ templateId: "logo", formatId: "x", transparent: true });
     } finally { await app.close(); }
   });
 
@@ -140,11 +308,25 @@ describe("Design pane routes", () => {
         fonts: { heading: "Inter", body: "Inter" }, logos: [], voice: null } })).json().brandKit;
       expect(kit).toMatchObject({ name: "oll4", builtIn: false });
       expect((await app.inject({ method: "PUT", url: `/api/design/brand-kits/${encodeURIComponent(kit.id)}`, headers, payload: { name: "oll4 studio" } })).json().brandKit.name).toBe("oll4 studio");
+      // Stage 11: a draft kit is never picked for renders until the operator accepts it (PUT draft: false).
+      expect((await app.inject({ method: "PUT", url: `/api/design/brand-kits/${encodeURIComponent(kit.id)}`, headers, payload: { draft: true } })).json().brandKit.draft).toBe(true);
+      expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { version: 1, settings: { brandKitId: kit.id } } })).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: `${url}/render`, headers, payload: { templateId: "wide-banner", formatId: "blog-hero", brandKitId: kit.id } })).statusCode).toBe(409);
+      expect((await app.inject({ method: "PUT", url: `/api/design/brand-kits/${encodeURIComponent(kit.id)}`, headers, payload: { draft: false } })).json().brandKit.draft).toBe(false);
+      expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { version: 1, settings: { brandKitId: kit.id } } })).statusCode).toBe(200);
+      expect((await app.inject({ method: "PUT", url: `${url}/settings`, headers, payload: { version: 1, settings: { brandKitId: "dbrand:spaceapp" } } })).statusCode).toBe(200);
       expect((await app.inject({ method: "PUT", url: "/api/design/brand-kits/dbrand:spaceapp", headers, payload: { name: "Mine" } })).statusCode).toBe(409);
       expect((await app.inject({ method: "DELETE", url: "/api/design/brand-kits/dbrand:spaceapp", headers })).statusCode).toBe(409);
       expect((await app.inject({ method: "POST", url: "/api/design/brand-kits", headers, payload: { name: "Bad", colors: { background: "red" }, fonts: { heading: "Inter", body: "Inter" }, logos: [], voice: null } })).statusCode).toBe(422);
       expect((await app.inject({ method: "POST", url: "/api/design/brand-kits", headers, payload: { name: "Logo", colors: kit.colors, fonts: kit.fonts, logos: ["artifact:notmine1"], voice: null } })).statusCode).toBe(404);
       expect((await app.inject({ method: "DELETE", url: `/api/design/brand-kits/${encodeURIComponent(kit.id)}`, headers })).json()).toEqual({ deleted: true });
+      // Fonts come only from DESIGN_FONTS: a kit names one of them, and the editor's samples load its file.
+      expect((await app.inject({ method: "POST", url: "/api/design/brand-kits", headers, payload: { name: "Font", colors: kit.colors, fonts: { heading: "Roboto", body: "Inter" }, logos: [], voice: null } })).statusCode).toBe(422);
+      const font = await app.inject({ method: "GET", url: "/api/design/fonts/LiterataVariable.woff2", headers });
+      expect([font.statusCode, font.headers["content-type"], font.headers["cache-control"], font.rawPayload.subarray(0, 4).toString("latin1")]).toEqual([200, "font/woff2", "private, max-age=31536000, immutable", "wOF2"]);
+      expect((await app.inject({ method: "GET", url: "/api/design/fonts/JetBrainsMonoVariable.ttf", headers })).headers["content-type"]).toBe("font/ttf");
+      expect((await app.inject({ method: "GET", url: "/api/design/fonts/LiterataVariable.woff2" })).statusCode).toBe(401);
+      for (const file of ["Inter-LICENSE.txt", "..%2F..%2Fspace-design-render.mjs", "Missing.woff2"]) expect((await app.inject({ method: "GET", url: `/api/design/fonts/${file}`, headers })).statusCode).toBe(422);
     } finally { await app.close(); }
   });
 });
@@ -182,13 +364,18 @@ describe("Design agent bridge", () => {
       const cli = "/api/cli/design";
 
       expect((await app.inject({ method: "GET", url: `${cli}/formats` })).statusCode).toBe(401);
-      expect((await app.inject({ method: "GET", url: `${cli}/formats`, headers: requester })).json().templates).toHaveLength(8);
+      expect((await app.inject({ method: "GET", url: `${cli}/formats`, headers: requester })).json().templates).toHaveLength(DESIGN_TEMPLATE_IDS.length);
       const created = (await app.inject({ method: "POST", url: `${cli}/requests`, headers: requester, payload: { brief: "X post for the release", formatIds: ["x"] } })).json();
       expect(created).toMatchObject({ designPaneId: design.id, runStarted: true, request: { requester: { kind: "PANE", paneId: shell.id, label: expect.stringContaining("Codex CLI") } } });
       expect(kickoffs).toEqual([design.id]);
       expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: requester, payload: {} })).statusCode).toBe(409);
       // Every agent picks a brand kit for its requests, like the operator in the Studio.
       expect((await app.inject({ method: "GET", url: `${cli}/brand-kits`, headers: requester })).json().brandKits).toEqual(expect.arrayContaining([expect.objectContaining({ id: "dbrand:spaceapp" })]));
+      // A brand kit from a website is the operator's request; proposing one is the Design pane's and needs a BRAND_KIT request.
+      expect((await app.inject({ method: "POST", url: `${cli}/requests`, headers: requester, payload: { brief: "Kit from https://brand.example/", purpose: "BRAND_KIT", brandRights: true } })).statusCode).toBe(409);
+      const proposal = { requestId: created.request.id, name: "Example", colors: { background: "#FFFFFF", surface: "#FFFFFF", text: "#111111", primary: "#1F4FD8", accent: "#1F4FD8" }, fonts: { heading: "Inter", body: "Inter" } };
+      expect((await app.inject({ method: "POST", url: `${cli}/brand-kits/propose`, headers: requester, payload: proposal })).statusCode).toBe(409);
+      expect((await app.inject({ method: "POST", url: `${cli}/brand-kits/propose`, headers: worker, payload: proposal })).json().error.message).toMatch(/not a brand kit/);
 
       const next = (await app.inject({ method: "POST", url: `${cli}/next`, headers: worker, payload: {} })).json();
       expect(next).toMatchObject({ done: false, request: { id: created.request.id }, formats: [{ id: "x", width: 1600, height: 900 }] });
@@ -246,6 +433,45 @@ describe("Design agent bridge", () => {
       const other = store.createPane({ roomId: room.id, title: "Claude", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
       expect((await app.inject({ method: "GET", url: `${cli}/requests/${encodeURIComponent(created.request.id)}`, headers: tokenFor(other.id) })).statusCode).toBe(404);
       expect((await app.inject({ method: "GET", url: assetFile(rendered.asset.id), headers: tokenFor(other.id) })).statusCode).toBe(404);
+      // space_design_document: the designer reads its own pane's Page builder page; other panes have no such tool.
+      expect((await app.inject({ method: "GET", url: `${cli}/documents/page`, headers: designToken })).statusCode).toBe(404);
+      const operator = { cookie, "x-space-csrf-token": csrf.json().csrfToken as string };
+      await app.inject({ method: "PUT", url: `/api/panes/${encodeURIComponent(design.id)}/design/documents/page`, headers: operator, payload: { data: { pages: [], html: "<h1>Hi</h1>" }, baseUpdatedAt: null } });
+      const page = await app.inject({ method: "GET", url: `${cli}/documents/page`, headers: designToken });
+      expect(page.json().document).toMatchObject({ kind: "PAGE", data: { pages: [], html: "<h1>Hi</h1>" } });
+      expect((await app.inject({ method: "GET", url: `${cli}/documents/page`, headers: tokenFor(shell.id) })).statusCode).toBe(409);
+      expect((await app.inject({ method: "GET", url: `${cli}/documents/slides`, headers: designToken })).statusCode).toBe(422);
+    } finally { await app.close(); }
+  });
+});
+
+describe("Design pane documents (Whiteboard and Page builder, plan clipboard:eomyn4R-tqpn stage 9)", () => {
+  it("keeps one board and one page per pane, saves only over the version read, and names the size bound", async () => {
+    const { app, store, room, headers, url } = await fixture();
+    try {
+      const board = `${url}/documents/whiteboard`;
+      expect((await app.inject({ method: "GET", url: board, headers })).json()).toEqual({ document: null });
+      const saved = await app.inject({ method: "PUT", url: board, headers, payload: { data: { elements: [{ id: "a" }], files: {} }, baseUpdatedAt: null } });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ conflict: false, document: { kind: "WHITEBOARD", data: { elements: [{ id: "a" }] } } });
+      const first = saved.json().document.updatedAt as string;
+      expect((await app.inject({ method: "GET", url: board, headers })).json().document.updatedAt).toBe(first);
+      expect((await app.inject({ method: "GET", url: `${url}/documents/page`, headers })).json().document).toBeNull();
+      // Another window saves first: this one gets the stored board back and overwrites nothing.
+      const next = (await app.inject({ method: "PUT", url: board, headers, payload: { data: { elements: [{ id: "b" }] }, baseUpdatedAt: first } })).json();
+      expect(next.conflict).toBe(false);
+      const stale = (await app.inject({ method: "PUT", url: board, headers, payload: { data: { elements: [{ id: "c" }] }, baseUpdatedAt: first } })).json();
+      expect(stale).toMatchObject({ conflict: true, document: { updatedAt: next.document.updatedAt, data: { elements: [{ id: "b" }] } } });
+      // Keep mine: saved over the version the conflict answered.
+      expect((await app.inject({ method: "PUT", url: board, headers, payload: { data: { elements: [{ id: "c" }] }, baseUpdatedAt: stale.document.updatedAt } })).json().conflict).toBe(false);
+      const big = await app.inject({ method: "PUT", url: board, headers, payload: { data: { files: { image: "x".repeat(21 * 1024 * 1024) } }, baseUpdatedAt: null } });
+      expect(big.statusCode).toBe(409);
+      expect(big.json().error.message).toMatch(/at most 20 MB per board\. Put large images in Media/);
+      expect((await app.inject({ method: "PUT", url: `${url}/documents/slides`, headers, payload: { data: {}, baseUpdatedAt: null } })).statusCode).toBe(422);
+      expect((await app.inject({ method: "PUT", url: board, headers, payload: { data: [], baseUpdatedAt: null } })).statusCode).toBe(422);
+      const browser = store.createPane({ roomId: room.id, title: "Browser", mode: "BROWSER" });
+      expect((await app.inject({ method: "GET", url: `/api/panes/${encodeURIComponent(browser.id)}/design/documents/whiteboard`, headers })).statusCode).toBe(409);
+      expect((await app.inject({ method: "GET", url: board })).statusCode).toBe(401);
     } finally { await app.close(); }
   });
 });

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { needsYouHasPlace, type SpaceNotification } from "@space/contracts";
+import { needsYouHasPlace, NEEDS_YOU_MORE_INFO, type SpaceNotification } from "@space/contracts";
 import { mailTextParts, NeedsYouCard, type NeedsYouBoardPane } from "../src/features/needs-you/NeedsYouCard.js";
 import { NOUS_FOCUS_EVENT } from "../src/features/nous-focus/nous-focus-events.js";
 import { consumePlanView, NOUS_DONE_OPEN_EVENT } from "../src/features/nous/nous-done-events.js";
@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/auth/csrf") return Response.json({ csrfToken: "csrf:card", headerName: "x-space-csrf-token" });
+    if (url.endsWith("/rebuild")) return Response.json({ notification: card({}), remade: true, gaps: ["WHY"] });
     if (url.endsWith("/answer")) { answers.push(JSON.parse(String(init?.body))); return Response.json({ display: "Sent to Iris." }); }
     return Response.json({ notifications: [] });
   }));
@@ -65,6 +66,28 @@ describe("NeedsYouCard", () => {
     expect(await screen.findByText("Sent to Iris.")).toBeTruthy();
   });
 
+  it("Needs you plan step 11: Rebuild this card under More says what it did and, with a gap left, points to I need more information", async () => {
+    render(<NeedsYouCard variant="peek" item={card({})} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild this card" }));
+    expect((await screen.findByRole("status")).textContent).toBe(`Rebuilt this card. It still does not say what it is about or why it needs you: press "${NEEDS_YOU_MORE_INFO}" to ask.`);
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url) === "/api/notifications/notification%3Acard00000001/rebuild" && init?.method === "POST")).toBe(true);
+  });
+
+  it("Needs you plan stage 7: a card asked before says how its newest earlier card ended (answered, or closed by whom and why) and each question replaced on it", () => {
+    const answered = { how: "EARLIER", id: "notification:old000000001", at, question: "Is 0.2.12 on the phone?", answer: "Go now", by: "You" };
+    const closed = { how: "EARLIER", id: "notification:old000000002", at, question: "Is 0.2.12 installed?", by: "Nous", reason: "the pane reported the install done" };
+    const folded = { how: "FOLDED", id: "notification:card00000001", at, question: "Which phone gets it first?" };
+    render(<NeedsYouCard variant="peek" item={card({ payload: { ...card({}).payload, history: [answered] } })} />);
+    expect(document.querySelector("[data-needs-you-history]")?.textContent).toMatch(/^Asked before \(.+\): «Is 0\.2\.12 on the phone\?» · You answered: «Go now»$/);
+    cleanup();
+    render(<NeedsYouCard variant="peek" item={card({ payload: { ...card({}).payload, history: [answered, folded, closed] } })} />);
+    const lines = [...document.querySelectorAll("[data-needs-you-history]")].map((line) => line.textContent);
+    expect(lines).toEqual([expect.stringMatching(/^Replaced on this card \(.+\): «Which phone gets it first\?» · No answer$/),
+      expect.stringMatching(/^Asked before \(.+\): «Is 0\.2\.12 installed\?» · Closed by Nous: the pane reported the install done$/)]);
+  });
+
   it("plan clipboard:va__qa_eBMYr: a question that holds its whole body (a lead-in + the body) says it once, with no What it needs", () => {
     render(<NeedsYouCard variant="row" item={card({ body: "Should the release wait for the phone test?", payload: { paneMode: "TERMINAL",
       ask: { question: "Release 0.2.13 is ready. Should the release wait for the phone test?", options: ["Yes", "No"], answer: { kind: "PANE" } } } })} />);
@@ -97,7 +120,8 @@ describe("NeedsYouCard", () => {
     const field = screen.getByRole("textbox", { name: "Your answer" });
     expect(document.activeElement).not.toBe(field);
     expect(screen.getByRole("article").dataset.needsYouPlace).toBe("HERE");
-    expect(closedButtons()).toEqual(["Later", "Send", "Details"]);
+    // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): «I need more information» sits next to the text line.
+    expect(closedButtons()).toEqual(["Later", "Send", "I need more information", "Details"]);
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(field, { target: { value: " +66 00 000 0000 " } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -400,7 +424,8 @@ describe("NeedsYouCard", () => {
     // Document order (jsdom answers a selector list grouped by selector): the order Tab walks.
     const order = [...screen.getByRole("article").querySelectorAll<HTMLElement>("*")].filter((node) => node.matches("button:not(:disabled), a[href], input, textarea, summary"))
       .map((control) => control.getAttribute("aria-label") ?? control.textContent);
-    expect(order).toEqual(["More actions", "Less", "Preview Variant A", "Variant A", "Preview Variant B", "Variant B Recommended", "Neither", "Your answer"]);
+    // Plan clipboard:wPbwNNNHg2q7 stage 3: every open card has More (Show everything is there). Stage 4: «I need more information» follows his words.
+    expect(order).toEqual(["More actions", "Less", "Preview Variant A", "Variant A", "Preview Variant B", "Variant B Recommended", "Neither", "Your answer", "I need more information", "More"]);
 
     previewA.focus();
     fireEvent.click(previewA);
@@ -704,16 +729,96 @@ describe("needs-you mail translated when raised", () => {
 });
 });
 
-describe("NeedsYouCard facts (operator 7/12 nous_msg:ed029df6)", () => {
-  it("shows What it is and Data needed on the peek and when asked, from the copilot ask too; a row inside Needs you leaves them to its list", () => {
-    const ask = { ...card({}).payload.ask as object, about: "UnboxExpert's affiliate account at Boostiny", dataOwner: "COMPANY", company: "INTRATRADE" };
-    const { unmount } = render(<NeedsYouCard variant="peek" item={card({ payload: { paneMode: "TERMINAL", ask } })} />);
-    expect(document.querySelector(".ny-about")?.textContent).toBe("What it is: UnboxExpert's affiliate account at BoostinyData needed: Company (INTRATRADE)");
+describe("NeedsYouCard face (plan clipboard:wPbwNNNHg2q7 stage 3, was What it is / Data needed of 7/12)", () => {
+  const brief = { subject: "Region of the test shop", origin: { source: "AGENT", room: "Test room", pane: "Claude Code 2", agent: "Andy", triggers: [{ kind: "PLAN", label: "Launch the test shop", ref: "clipboard:plan00000001" }] },
+    why: "The deploy waits on it", effects: ["Andy deploys to the EU region", "Andy deploys to the US region"], gaps: [] };
+  const regionAsk = { question: "Which region?", options: ["EU", "US"], answer: { kind: "PANE" } };
+  it("shows Subject, From and Why you with the question as heading, Data needed only when stated, and each answer's effect", () => {
+    const ask = { ...regionAsk, dataOwner: "COMPANY", company: "INTRATRADE" };
+    const { unmount } = render(<NeedsYouCard variant="peek" item={card({ payload: { paneMode: "TERMINAL", ask, brief } })} />);
+    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe("Which region?");
+    expect(document.querySelector(".ny-about")?.textContent).toBe("Subject: Region of the test shopFrom: Agent · Test room · Claude Code 2 · Andy · Launch the test shopWhy you: The deploy waits on itData needed: Company (INTRATRADE)");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect([...document.querySelectorAll(".ny-opt")].map((button) => button.querySelector(".ny-effect")?.textContent)).toEqual(["Andy deploys to the EU region", "Andy deploys to the US region"]);
     unmount();
+    // Nothing stated: one sentence each, never "not stated" twice; no Data needed line.
     render(<NeedsYouCard variant="row" facts item={card({})} />);
-    expect(document.querySelector(".ny-about")?.textContent).toBe("What it is: not statedData needed: not stated");
+    expect(document.querySelector(".ny-about")?.textContent).toBe("Subject: Nobody stated what this is aboutFrom: AgentWhy you: Nobody stated why this needs you");
     cleanup();
     render(<NeedsYouCard variant="row" item={card({})} />);
     expect(document.querySelector(".ny-about")).toBeNull();
+  });
+
+  it("operator 12/12 (plan stage 4): «I need more information» next to the text line asks back with his words, or the button's own, and never as a plain answer", async () => {
+    render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: regionAsk, brief } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    const form = screen.getByRole("textbox", { name: "Your answer" }).closest("form")!;
+    fireEvent.click(within(form).getByRole("button", { name: "I need more information" }));
+    await waitFor(() => expect(answers).toEqual([{ text: "I need more information", back: "UNCLEAR" }]));
+    cleanup();
+    render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: regionAsk, brief } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer" }), { target: { value: "Which shop is this for" } });
+    fireEvent.click(screen.getByRole("button", { name: "I need more information" }));
+    await waitFor(() => expect(answers.at(-1)).toEqual({ text: "Which shop is this for", back: "UNCLEAR" }));
+    // A code goes into the pane's prompt and a field form is its values: neither offers it.
+    cleanup();
+    render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: { question: "Type the SMS code", code: true, answer: { kind: "PANE" } } } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.queryByRole("button", { name: "I need more information" })).toBeNull();
+  });
+
+  it("operator 12/12 (plan stage 4): a card he asked back on says whom it waits on, then his question with what was added, or that nobody replied with the dossier one press away", async () => {
+    const asked = new Date(Date.now() - 5 * 60_000).toISOString();
+    const entry = { kind: "UNCLEAR", text: "Which shop is this for?", at: asked, to: { kind: "AGENT", name: "Andy" } };
+    const withBack = (extra: Record<string, unknown>) => card({ status: "READ", payload: { paneMode: "TERMINAL", ask: regionAsk, brief, back: [{ ...entry, ...extra }] } });
+    render(<NeedsYouCard variant="row" item={withBack({})} />);
+    const waiting = document.querySelector('[data-needs-you-back="WAITING"]')!;
+    expect(waiting.textContent).toMatch(/^You asked for more information · waiting on Andy since \d/);
+    cleanup();
+    render(<NeedsYouCard variant="row" item={withBack({ repliedAt: new Date().toISOString(), added: "The test shop in Athens.\nIt opens in March." })} />);
+    const replied = document.querySelector('[data-needs-you-back="REPLIED"]')!;
+    expect(replied.textContent).toBe("Your question: Which shop is this for?What was added: The test shop in Athens.It opens in March.");
+    expect(document.querySelector('[data-needs-you-back="WAITING"]')).toBeNull();
+    cleanup();
+    const dossier = vi.spyOn(liveRuntime.api, "needsYouDossier").mockResolvedValue({ dossier: { id: "notification:card00000001", cursor: null, sections: [{ key: "CARD", entries: [{ label: "Question", text: "Which region?" }] }] } } as never);
+    render(<NeedsYouCard variant="row" item={withBack({ kind: "PROBLEM", text: "Failed", to: { kind: "NOUS", name: "Nous" }, noReplyAt: new Date().toISOString() })} />);
+    const none = document.querySelector<HTMLElement>('[data-needs-you-back="NO_REPLY"]')!;
+    expect(none.textContent).toBe("No reply from Nous · Your problem report: Failed Show everything");
+    fireEvent.click(within(none).getByRole("button", { name: "Show everything" }));
+    expect(await screen.findByRole("dialog", { name: "Everything about this card" })).toBeTruthy();
+    expect(dossier).toHaveBeenCalledWith("notification:card00000001");
+    // The clock alone ends the wait: an entry older than the limit with no reply reads the same.
+    cleanup();
+    render(<NeedsYouCard variant="row" item={withBack({ at: new Date(Date.now() - 31 * 60_000).toISOString() })} />);
+    expect(document.querySelector('[data-needs-you-back="NO_REPLY"]')!.textContent).toContain("No reply from Andy");
+  });
+
+  it("Show everything in More opens the dossier: labelled sections, empty ones with their reason, Show more pages the history, Translated/Original", async () => {
+    const dossier = vi.spyOn(liveRuntime.api, "needsYouDossier").mockImplementation(async (_id: string, cursor?: string) => ({ dossier: cursor ? {
+      id: "notification:card00000001", cursor: null, sections: [{ key: "THREAD", entries: [{ at, text: "Second page event" }] }, { key: "EARLIER", entries: [], empty: "No earlier card asked about this." }] } : {
+      id: "notification:card00000001", cursor: "100", sections: [
+        { key: "CARD", entries: [{ label: "Question", text: "Which region?", translated: "Ποια περιοχή;" }] },
+        { key: "MAIL", entries: [], empty: "This card names no mail." },
+        { key: "THREAD", entries: [{ at, text: "First page event" }] },
+        { key: "EARLIER", entries: [{ at, label: "Answered", text: "**Which region?**\n\n«EU»\n\nanswered in the pane" }] }] } }) as never);
+    render(<NeedsYouCard variant="row" item={card({ payload: { paneMode: "TERMINAL", ask: regionAsk, brief } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
+    const dialog = await screen.findByRole("dialog", { name: "Everything about this card" });
+    await within(dialog).findByText("Ποια περιοχή;");
+    expect(dossier).toHaveBeenCalledWith("notification:card00000001");
+    expect([...dialog.querySelectorAll("section > h4")].map((h4) => h4.textContent)).toEqual(["The card", "Mail", "Inbox Thread", "Earlier cards about this"]);
+    expect(within(dialog).getByText("This card names no mail.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show original" }));
+    expect(dialog.querySelector('[data-dossier-section="CARD"]')?.textContent).toBe("The cardQuestionWhich region?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show more" }));
+    await within(dialog).findByText("Second page event");
+    expect(dossier).toHaveBeenLastCalledWith("notification:card00000001", "100");
+    expect(dialog.querySelector('[data-dossier-section="THREAD"]')?.textContent).toContain("First page event");
+    expect(within(dialog).queryByRole("button", { name: "Show more" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

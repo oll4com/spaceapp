@@ -12,6 +12,8 @@ export { NO_PANE_QUOTA } from "./provider-pane-quota.js";
 type Window = GatewayAccount["primaryWindow"];
 export interface NousTokens {
   provider?: NousProvider;
+  /** Space Gateway's pace cap switch (Routing, quick toggle); null when the settings could not be read. */
+  paceCap?: boolean | null;
   mode: NousSpendMode;
   control: NousLowSpendSettings["mode"];
   since: string;
@@ -354,13 +356,13 @@ export function nousIdlePools(runtimes: ReadonlySet<string>, accounts: GatewayAc
 export async function readNousTokens(input: Omit<NousTokenInput, "accounts" | "now"> & { admin?: Pick<GatewayAdminService, "listAccounts"> & Partial<Pick<GatewayAdminService, "getSettings" | "anthropicBilling">>; includeBudget?: boolean; now?: number }): Promise<NousTokens> {
   const now = input.now ?? Date.now();
   const [accounts, settings, bill] = await Promise.all([
-    input.admin?.listAccounts().catch(() => null), input.includeBudget ? input.admin?.getSettings?.().catch(() => null) : null,
+    input.admin?.listAccounts().catch(() => null), input.admin?.getSettings?.().catch(() => null) ?? null,
     input.includeBudget ? input.admin?.anthropicBilling?.(new Date(now).getUTCDate()).catch(() => null) : null
   ]);
   const month = input.profiles?.data.find((profile) => profile.apiKeyMonth)?.apiKeyMonth;
-  return computeNousTokens({ ...input, accounts: accounts?.data ?? null, now,
+  return { ...computeNousTokens({ ...input, accounts: accounts?.data ?? null, now,
     budget: input.includeBudget ? { budgetUsd: settings?.anthropicMonthlyBudgetUsd ?? month?.budgetUsd ?? null,
-      spentUsd: (bill ? anthropicMonthSpendUsd(bill, now) : null) ?? month?.spentUsd ?? null } : input.budget });
+      spentUsd: (bill ? anthropicMonthSpendUsd(bill, now) : null) ?? month?.spentUsd ?? null } : input.budget }), paceCap: settings?.paceCapEnabled ?? null };
 }
 
 /** LOW starts only once the samples asked for it this long (operator 5/11: 79 changes since 27/10, 27 on 1/11); NORMAL comes back at once (13/11). */
@@ -459,7 +461,7 @@ export function renderNousTokenSummary(tokens: NousTokens, zone: string, now = D
   const asked = tokens.pending ? `; the samples ask ${tokens.pending.mode} since ${time(tokens.pending.since)}, in force once asked ${NOUS_MODE_HOLD_MS / 60_000} minutes` : "";
   const lost = tokens.lost ? `; lost at weekly resets, last 7 days (${zone}): ${lostAtResetText(tokens.lost, short)}` : "";
   return `Low-spend mode: ${tokens.mode} since ${time(tokens.since)}${tokens.mode !== "NORMAL" ? `; normal again ${tokens.control === "ON" ? "when Auto or Off is selected" : `at about ${time(tokens.resetAt)}`}` : ""}${asked} (${tokens.control})${model}.\n`
-    + `Tokens: ${{ space: "Space routes", claude: "Claude Max", codex: "Codex", gemini: "Gemini", openai: "OpenAI API", openrouter: "OpenRouter", deepseek: "DeepSeek" }[tokens.provider ?? "claude"]} ${tokens.max ? `${tokens.max.withRoom}/${tokens.max.total} with room` : "unknown"}; next reset ${time(tokens.nextResetAt)}; API month ${api}; Codex 5-hour ${codex}; weekly pace (7-day used/week passed, points, reset in ${zone}; today used/allowance; pace cap on: an account over today's allowance takes no new background work, Nous's runs and panes on open operator requests always pass): Claude ${pace("CLAUDE")}; Codex ${pace("CODEX")}${lost}; Nous last hour ${hour}; serves Nous: ${tokens.serving}. Detail: space_token_state.\n${providers}`;
+    + `Tokens: ${{ space: "Space routes", claude: "Claude Max", codex: "Codex", gemini: "Gemini", openai: "OpenAI API", openrouter: "OpenRouter", deepseek: "DeepSeek" }[tokens.provider ?? "claude"]} ${tokens.max ? `${tokens.max.withRoom}/${tokens.max.total} with room` : "unknown"}; next reset ${time(tokens.nextResetAt)}; API month ${api}; Codex 5-hour ${codex}; weekly pace (7-day used/week passed, points, reset in ${zone}; today used/allowance; ${tokens.paceCap === false ? "pace cap off (the operator's switch): nothing is held by it" : "pace cap on: an account over today's allowance takes no new background work, Nous's runs and panes on open operator requests always pass"}): Claude ${pace("CLAUDE")}; Codex ${pace("CODEX")}${lost}; Nous last hour ${hour}; serves Nous: ${tokens.serving}. Detail: space_token_state.\n${providers}`;
 }
 
 export function renderNousTokens(tokens: NousTokens, zone: string, now = Date.now(), context?: TokenModelContext): string {
@@ -473,7 +475,7 @@ export function renderNousTokens(tokens: NousTokens, zone: string, now = Date.no
   };
   return [renderNousTokenSummary(tokens, zone, now, context), `Sample read ${time(tokens.sampledAt)}; percentages are cached Gateway samples.`,
     `Weekly pace: points = 7-day used % minus the share of the week passed; AHEAD (above +${GATEWAY_PACE_BAND}) runs out before the reset, UNDER (below -${GATEWAY_PACE_BAND}) leaves tokens unused, ON is within ${GATEWAY_PACE_BAND}.`,
-    `Today's allowance: (100 × (1 + the account's week reset credits) - the 7-day used % when the day began) / days left to the reset; the pace cap is on (operator 11/12): an account past it takes no new background work (429 PACE_CAP when every account is past it, never the Claude API key); Nous's runs, panes on open operator requests or the pace cap emergency, sessions already running and an account's last 24 hours are never held; a spent week (100%) stops an account for all work.`,
+    `Today's allowance: (100 × (1 + the account's week reset credits) - the 7-day used % when the day began) / days left to the reset; ${tokens.paceCap === false ? "the pace cap is off (the operator's switch in Space Gateway › Routing and the quick toggles), so nothing is held by it; only a spent week (100%) stops an account. When on," : "the pace cap is on (operator 11/12):"} an account past it takes no new background work (429 PACE_CAP when every account is past it, never the Claude API key); Nous's runs, panes on open operator requests or the pace cap emergency, sessions already running and an account's last 24 hours are never held; a spent week (100%) stops an account for all work.`,
     ...(context ? [`Cheaper model in low-spend mode: ${context.settings.lowSpend.cheaperModel ? "on" : "off"}. Automatic selections: ${automaticModelLabel(context.settings, tokens.mode)}.`] : []),
     ...(tokens.accounts === null ? ["Gateway account windows unavailable."] : tokens.accounts.filter((entry) => ["CLAUDE", "CODEX"].includes(entry.provider)
       || (entry.provider === "ANTIGRAVITY" && !["PAUSED", "DEACTIVATED"].includes(entry.status))).map((account) =>

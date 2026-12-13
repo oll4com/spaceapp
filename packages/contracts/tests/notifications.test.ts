@@ -1,12 +1,76 @@
 import { describe, expect, it } from "vitest";
 import {
-  mailFlagAsksYesNo, needsYouLinkedPane, needsYouHasPlace,
+  cutAtBoundary, makeNeedsYouAsk, mailFlagAsksYesNo, needsYouLinkedPane, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouHasPlace,
   NEEDS_YOU_KINDS, NOTIFICATION_BODY_MORE, PANE_STATE_NOTICE_KINDS, waitsOnOperator,
   defaultNotificationSettings, needsOperatorHands, needsYou, needsYouAsk, needsYouMail, needsYouAskRisk, needsYouAskSchema, needsYouFieldsAnswer, planWaitAskSchema, notificationAnswerInputSchema, notificationChannelEnabled, notificationRaiseInputSchema, notificationSettingsSchema, notificationStreamPayloadSchema,
+  heldForNous, needsYouBackOwed, needsYouBackState, NEEDS_YOU_BACK_REPLY_MS,
+  needsYouBrief, needsYouBriefGaps, needsYouBriefSchema, needsYouFacts, sameNeedsYouTopic, NEEDS_YOU_FIXED_QUESTIONS, NEEDS_YOU_GENERIC_TITLE,
   resolveNotificationSettings, spaceNotificationSchema, updateUserSettingsInputSchema, userSettingsSchema, type NotificationSource
 } from "../src/index.js";
 
 describe("Space notifications contracts", () => {
+  // Plan clipboard:wPbwNNNHg2q7 stage 2 (operator 12/12): one brief per card, for every reader, old cards included.
+  describe("needs-you brief", () => {
+    const ask = { question: "Approve the payout?", options: ["Approve", "Decline"], answer: { kind: "NOUS" } };
+    const brief = { subject: "Affiliate payout account at Example Shop", origin: { source: "NOUS", room: "Freelance", pane: "Claude Code 2", agent: "Andy",
+      triggers: [{ kind: "PLAN", label: "Open the affiliate account: step 2 of 4 \"Bank details\"", ref: "clipboard:plan00000001" }] },
+      why: "Only you can do this: it needs a payment, card or KYC.", effects: ["The payout is sent", "The plan stays blocked"], gaps: [] };
+    it("is additive and strict: a stored brief is read as it is, a broken one falls back to the card", () => {
+      expect(needsYouBriefSchema.safeParse(brief).success).toBe(true);
+      expect(needsYouBriefSchema.safeParse({ ...brief, origin: { ...brief.origin, triggers: [{ kind: "CALL", label: "x", ref: "y" }] } }).success).toBe(false);
+      expect(needsYouBrief({ source: "NOUS", title: "t", body: "b", payload: { ask, brief } })).toEqual(brief);
+      expect(needsYouBriefGaps({ source: "NOUS", title: "t", body: "b", payload: { ask, brief } })).toEqual([]);
+      expect(needsYouBrief({ source: "AGENT", title: "t", body: "b", payload: { ask, brief: { subject: 7 } } })).toMatchObject({ subject: "", origin: { source: "AGENT", triggers: [] } });
+    });
+    it("reads a card made before briefs: subject from its items, its ask or its plan wait, why from payload.why", () => {
+      expect(needsYouBrief({ source: "NOUS", title: "t", body: "b", payload: { items: [{ text: "Sign in" }, { text: "Pay", about: "Hosting invoice of the test shop" }] } }).subject).toBe("Hosting invoice of the test shop");
+      expect(needsYouBrief({ source: "NOUS", title: "t", body: "b", payload: { ask: { ...ask, about: "Payout of the test shop" } } }).subject).toBe("Payout of the test shop");
+      const plan = needsYouBrief({ source: "NOUS", title: "Launch plan", body: "b", payload: { derived: true, what: "The DNS record at the registrar", why: "Step 3 \"DNS\": add the record", ask } });
+      expect(plan).toMatchObject({ subject: "The DNS record at the registrar", why: "Step 3 \"DNS\": add the record", origin: { source: "NOUS", triggers: [] } });
+      expect(plan.gaps).toEqual(["ORIGIN", "EFFECTS"]);
+      expect(needsYouBrief({ source: "AGENT", title: "Andy needs you", body: "", payload: {} }).gaps).toEqual(["SUBJECT", "WHY", "ORIGIN"]);
+    });
+    it("names every gap: no subject, the question as the subject, no why, no origin, a fixed question, options without effects", () => {
+      const gaps = (payload: Record<string, unknown>, body = "b") => needsYouBriefGaps({ source: "AGENT", title: "t", body, payload });
+      expect(gaps({ ask: { question: "Start now?", options: ["Go now", "Later today"], answer: { kind: "PANE" } } })).toEqual(["SUBJECT", "WHY", "ORIGIN", "FIXED_QUESTION", "EFFECTS"]);
+      expect(gaps({ ask: { question: "Approve the payout?", about: "approve the payout", answer: { kind: "NOUS" } } })).toEqual(["SUBJECT_IS_QUESTION", "WHY", "ORIGIN"]);
+      expect(gaps({ ask, brief: { ...brief, effects: ["The payout is sent"] } })).toEqual(["EFFECTS"]);
+      // What the builder could not read stays beside what the card lacks now.
+      expect(gaps({ ask, brief: { ...brief, gaps: ["WHY", "LOOKUP_MAIL"] } })).toEqual(["LOOKUP_MAIL"]);
+      for (const fixed of ["Start now?", "What should happen next?", "Sign in to example.test", "Solve the check on example.test (someone@example.invalid)", "Enter the sign-in code in the pane's browser",
+        "The invoice is unpaid. It still waits on you: what should happen with this mail?"]) expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test(fixed)), fixed).toBe(true);
+      expect(NEEDS_YOU_FIXED_QUESTIONS.some((pattern) => pattern.test("Sign in to example.test and approve the payout of 40 EUR?"))).toBe(false);
+    });
+    it("needsYouFacts stays a thin caller: the brief's subject, else what the card said before, else not stated", () => {
+      expect(needsYouFacts({ payload: { brief, items: [{ text: "Pay", about: "Older about line of the item" }] } }).about).toBe(brief.subject);
+      expect(needsYouFacts({ payload: { items: [{ text: "Enter the bank account", about: "Affiliate account at Example Shop", dataOwner: "COMPANY", company: "Example Ltd" }] } }))
+        .toEqual({ about: "Affiliate account at Example Shop", data: "Company", company: "Example Ltd" });
+      expect(needsYouFacts({ payload: { items: [{ text: "Sign in to GitHub" }] } })).toEqual({ about: null, data: null, company: null });
+    });
+    it("a title that only names who asks is generic; a stored subject title names no topic of its own", () => {
+      for (const title of ["Andy needs you", "Mail Copilot needs you (Mail 1)", "Cody has a question for you", "Security Copilot has a question", "Design has a question (Design 2)"]) expect(NEEDS_YOU_GENERIC_TITLE.test(title), title).toBe(true);
+      for (const title of ["Approve the payout?", "The council needs your answers", "Pay the hosting invoice"]) expect(NEEDS_YOU_GENERIC_TITLE.test(title), title).toBe(false);
+      const card = (title: string, body: string, payload: Record<string, unknown> = {}) => ({ source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", paneId: "pane:mail", title, body, payload });
+      // The subject names billing.example.test; the producer's own title did not, so the two mails stay two cards as before.
+      const stored = card("\"Invoice 4411\" from billing.example.test", "Should the first invoice be paid now or later this week?", { raisedTitle: "Mail Copilot needs you (Mail 1)" });
+      expect(sameNeedsYouTopic(stored, card("Mail Copilot needs you (Mail 1)", "A refund was asked through billing.example.test for another order entirely."))).toBe(false);
+      expect(sameNeedsYouTopic({ ...stored, payload: {} }, card("Mail Copilot needs you (Mail 1)", "A refund was asked through billing.example.test for another order entirely."))).toBe(true);
+    });
+    it("stage 5: a copilot's NEEDS_USER card folds by its details (an id, most of the words) and by a host its question names, never by the same question or a host only its details name", () => {
+      const card = (question: string, body: string, kind = "NEEDS_USER") => ({ source: "MAIL_COPILOT" as const, kind, paneId: "pane:mail", title: question, body, payload: { ask: { question } } });
+      const first = card("Should the first invoice be paid now or later this week?", "Invoice 4411 arrived from billing.example.test for the hosting plan.");
+      const second = card("Does the refund for the returned keyboard go to the card?", "A refund was asked through billing.example.test for another order entirely.");
+      expect(sameNeedsYouTopic(first, second)).toBe(false);
+      // 27/11: the same generic question about another mail is another card.
+      expect(sameNeedsYouTopic(first, card(first.title, "A newsletter about garden furniture came in this morning."))).toBe(false);
+      expect(sameNeedsYouTopic(first, card(second.title, "The hosting plan invoice 4411 arrived again from the billing desk."))).toBe(true);
+      expect(sameNeedsYouTopic(first, card(second.title, "Billing account 01A2B3-C4D5E6-F7G8H9 is past due."))).toBe(false);
+      expect(sameNeedsYouTopic(card(first.title, "Billing account 01A2B3-C4D5E6-F7G8H9: update the card."), card(second.title, "Billing account 01A2B3-C4D5E6-F7G8H9 is past due."))).toBe(true);
+      expect(sameNeedsYouTopic(card("Pay the shop.example.test invoice?", "One."), card("Renew the shop.example.test plan?", "Two."))).toBe(true);
+      // An agent's own card (NEEDS_YOU) still reads its body.
+      expect(sameNeedsYouTopic(card(first.title, first.body, "NEEDS_YOU"), card(second.title, second.body, "NEEDS_YOU"))).toBe(true);
+    });
+  });
   it("operator 7/12 (needs-you audit): a dismissal is never recommended, and Do it yourself goes where only the operator can act", () => {
     const card = (options: string[], recommended: string, body = "") => needsYouAsk({ title: "t", body, payload: { ask: { question: "What now?", options, recommended, answer: { kind: "NOUS" } } } });
     expect(card(["I handled it", "Ignore it"], "Ignore it")).toMatchObject({ options: ["I handled it", "Ignore it"] });
@@ -41,6 +105,22 @@ describe("Space notifications contracts", () => {
     const title = notificationRaiseInputSchema.parse({ ownerUserId: "user:a", source: "NOUS", kind: "MORNING_BATCH", title: "x".repeat(250) }).title;
     expect(title).toHaveLength(200);
     expect(title.endsWith("…")).toBe(true);
+  });
+  // Plan clipboard:wPbwNNNHg2q7 stage 8 (audit 12/12: 34 titles cut at 200 characters inside a word): a title or question is cut at a sentence or word end.
+  it("cuts a title and a question at a sentence or word end, never inside a word, and leaves a text that fits whole", () => {
+    const words = "Παρακαλώ έλεγξε τον λογαριασμό και απάντησε στο μήνυμα που περιμένει εδώ και μέρες ".repeat(6).trim();
+    const title = notificationRaiseInputSchema.parse({ ownerUserId: "user:a", source: "NOUS", kind: "NEEDS_HANDS", title: words }).title;
+    expect(title.length).toBeLessThanOrEqual(NEEDS_YOU_TITLE_MAX);
+    expect(title.endsWith("…")).toBe(true);
+    expect(words.startsWith(title.slice(0, -1)) && words[title.length - 1] === " ").toBe(true);
+    // A sentence end past 40 % of the limit wins over a word end.
+    const sentences = `${"Ένα ".repeat(40)}τέλος. ${"Δύο ".repeat(40)}`;
+    expect(cutAtBoundary(sentences, 200)).toBe(`${"Ένα ".repeat(40)}τέλος.…`);
+    expect(makeNeedsYouAsk(words.repeat(2), { kind: "NOUS" }).question.length).toBeLessThanOrEqual(NEEDS_YOU_QUESTION_MAX);
+    expect(makeNeedsYouAsk(words.repeat(2), { kind: "NOUS" }).question).toMatch(/ \S+…$/u);
+    expect(cutAtBoundary("x".repeat(250), 200)).toBe(`${"x".repeat(199)}…`);
+    expect(cutAtBoundary("Fits", 200)).toBe("Fits");
+    expect(cutAtBoundary("a ".repeat(200), 100, NEEDS_YOU_QUESTION_MORE)).toBe(`${"a ".repeat(32).trim()}${NEEDS_YOU_QUESTION_MORE}`);
   });
   // Needs you (operator request 2026-10-24): the one classifier of what brings the operator to a pane.
   it("names the notifications that need the operator at their pane: hands, questions, reviews and waiting CLI prompts, never INFO or without a pane", () => {
@@ -157,5 +237,24 @@ describe("needsYouLinkedPane (operator 8/12: a closed pane's carried card keeps 
     expect(needsYouLinkedPane({ link: {}, payload: {} })).toBeNull();
     expect(needsYouHasPlace(carried)).toBe(true);
     expect(needsYouHasPlace({ ...carried, payload: {} })).toBe(false);
+  });
+
+  // Plan clipboard:wPbwNNNHg2q7 stage 4 (operator 12/12): a question back waits on its asker, then returns by the clock.
+  it("reads a question back as waiting, replied or not replied, and takes back on an answer as optional", () => {
+    const at = Date.parse("2026-12-12T10:00:00.000Z");
+    const entry = { kind: "UNCLEAR", text: "What is this about?", at: new Date(at).toISOString(), to: { kind: "AGENT", name: "Andy" } };
+    const card = (extra: object = {}) => ({ payload: { back: [{ ...entry, ...extra }] } });
+    expect(needsYouBackState({ payload: {} })).toBeNull();
+    expect(needsYouBackState({ payload: { back: [{ kind: "OTHER" }] } })).toBeNull();
+    expect(needsYouBackState(card(), at + 60_000)?.state).toBe("WAITING");
+    expect(heldForNous(card(), at + 60_000)).toBe(true);
+    expect(needsYouBackState(card(), at + NEEDS_YOU_BACK_REPLY_MS)?.state).toBe("NO_REPLY");
+    expect(heldForNous(card(), at + NEEDS_YOU_BACK_REPLY_MS)).toBe(false);
+    expect(needsYouBackOwed(card())).toBe(true);
+    expect(needsYouBackState(card({ noReplyAt: entry.at }), at + 60_000)?.state).toBe("NO_REPLY");
+    expect(needsYouBackState(card({ repliedAt: entry.at }), at + 60_000)?.state).toBe("REPLIED");
+    expect(needsYouBackOwed(card({ repliedAt: entry.at }))).toBe(false);
+    expect(notificationAnswerInputSchema.parse({ text: "x", back: "UNCLEAR" })).toEqual({ text: "x", back: "UNCLEAR" });
+    expect(notificationAnswerInputSchema.safeParse({ text: "x", back: "OTHER" }).success).toBe(false);
   });
 });

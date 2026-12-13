@@ -995,28 +995,23 @@ describe("CodexAccountPicker", () => {
     expect(select).not.toHaveBeenCalled();
   });
 
-  it("keeps Azure available without pooled ChatGPT accounts and confirms a provider change", async () => {
+  it("keeps Azure available without pooled ChatGPT accounts and switches provider at once, continuing the conversation", async () => {
     mocks.codex.mockResolvedValue(page([], "space-gateway"));
     const select = vi.fn();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    try {
-      const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
-      const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
-      fireEvent.click(trigger);
-      await screen.findByText("No pooled accounts");
-      expect(screen.getByTitle(/^Space Gateway: .*unknown/i)).toBeTruthy();
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
-      expect(select).not.toHaveBeenCalled();
-      fireEvent.click(trigger);
-      fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
-      expect(select).toHaveBeenCalledWith("space-gateway-azure");
-      rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);
-      fireEvent.click(trigger);
-      expect(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }).getAttribute("aria-checked")).toBe("true");
-      expect(screen.getByRole("menuitemradio", { name: /Space Gateway/ }).getAttribute("aria-checked")).toBe("false");
-    } finally {
-      confirm.mockRestore();
-    }
+    const { rerender } = render(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway" onSelect={select} />);
+    const trigger = screen.getByRole("button", { name: "Codex provider for Kate" });
+    fireEvent.click(trigger);
+    await screen.findByText("No pooled accounts");
+    expect(screen.getByText("Switching continues this conversation")).toBeTruthy();
+    expect(screen.getByTitle(/^Space Gateway: .*unknown/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
+    expect(select).toHaveBeenCalledWith("space-gateway-azure");
+    rerender(<CodexAccountPicker paneTitle="Kate" azureConfigured providerId="space-gateway-azure" onSelect={select} />);
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("menuitemradio", { name: /Space Gateway/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Azure OpenAI/ }));
+    expect(select).toHaveBeenCalledTimes(1);
   });
 });
 

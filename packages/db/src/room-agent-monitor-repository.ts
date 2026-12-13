@@ -50,7 +50,8 @@ export interface RoomAgentMonitorRepository {
    * Queues a Telegram message about an event that needs the operator, through the existing completion outbox
    * (only while the Telegram integration is connected and enabled; one message per event).
    */
-  enqueueTelegramNotice(event: RoomAgentEvent): Promise<boolean>;
+  /** `from`: where the notice comes from (a needs-you card's From line, NEEDSYOU-006); "Room Agent" when absent. */
+  enqueueTelegramNotice(event: RoomAgentEvent, from?: string): Promise<boolean>;
   dispose(): Promise<void>;
 }
 
@@ -237,20 +238,20 @@ export class PostgresRoomAgentMonitorRepository implements RoomAgentMonitorRepos
     const result = await this.pool.query("DELETE FROM room_agent_events WHERE created_at < $1", [before]);
     return (result as { rowCount?: number | null }).rowCount ?? 0;
   }
-  async enqueueTelegramNotice(event: RoomAgentEvent) {
+  async enqueueTelegramNotice(event: RoomAgentEvent, from = "Room Agent") {
     if (!event.paneId) return false;
     const message = [event.decision, event.detail].filter(Boolean).join("\n\n") || event.title;
     const result = await this.pool.query(`INSERT INTO telegram_notification_outbox (
         delivery_id, integration_generation, source_key, source_type, room_id, pane_id, turn_id, room_name, pane_title,
         agent_label, task_title, final_response, completed_at, status, available_at, created_at, updated_at)
-      SELECT $1, i.generation, $2, 'ROOM_AGENT', r.id, p.id, NULL, r.name, p.title, 'Room Agent', $3, $4, now(), 'PENDING', now(), now(), now()
+      SELECT $1, i.generation, $2, 'ROOM_AGENT', r.id, p.id, NULL, r.name, p.title, $7, $3, $4, now(), 'PENDING', now(), now(), now()
       FROM telegram_integrations i
       JOIN rooms r ON r.id = $5
       JOIN panes p ON p.id = $6
       WHERE i.id = 'global' AND i.connection_status = 'CONNECTED' AND i.is_enabled = true
         AND i.enabled_at IS NOT NULL AND now() >= i.enabled_at
       ON CONFLICT (source_key) DO NOTHING`,
-    [`telegram_delivery:${randomUUID()}`, `room-agent-event:${event.eventId}`, clip(event.title, 120), clip(message, 4000), event.roomId, event.paneId]);
+    [`telegram_delivery:${randomUUID()}`, `room-agent-event:${event.eventId}`, clip(event.title, 120), clip(message, 4000), event.roomId, event.paneId, clip(from, 1_000)]);
     return ((result as { rowCount?: number | null }).rowCount ?? 0) > 0;
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }

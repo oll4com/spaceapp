@@ -1,3 +1,4 @@
+import type { readCodexProviderCatalog } from "./codex-provider-model.js";
 import { dirname, join } from "node:path";
 import type { JobApplyEvent, Pane } from "@space/contracts";
 import type { SpaceEventBus, SpaceStore } from "@space/runtime";
@@ -39,7 +40,7 @@ type BrowserRoutesDeps = Pick<Bridge, "paneBrowserAccounts" | "publicSites" | "m
     | "assertPaneCliRuntimeEnabled" | "cliAccountBalancer" | "cliPaneReopener" | "claudeDirectPins" | "resolveCliSessionAccountProfile" | "loadNativeCliModels">
   & {
     config: SpaceApiConfig; store: SpaceStore; eventBus: SpaceEventBus; auth: Vault["auth"];
-    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"] } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
+    options: Bridge["options"] & { vault?: Vault["overrides"]; videoEngine?: PaneBrowser["videoEngine"]; readCodexProviderCatalog?: typeof readCodexProviderCatalog } & Pick<Parameters<typeof registerCliRoutes>[1]["options"], "releasesOptions" | "serverOpsRunner">;
     browserSessionManager: Bridge["browserSessionManager"] & PaneBrowser["browserSessionManager"] & Vault["browser"] & Census["browserSessionManager"];
     cliRuntimeVisibility: Bridge["cliRuntimeVisibility"] & CliSessions["cliRuntimeVisibility"] & AgentActions["cliRuntimeVisibility"];
     browserControlActivity: NonNullable<Bridge["controlActivity"]> & PaneBrowser["controlActivity"] & Census["controlActivity"] & Pick<BrowserControlActivity, "onUse" | "agentFor">;
@@ -207,7 +208,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     spaceAgentAdapter, cliRuntimeRegistryCache, cliTerminalManager, assertCliHttpMutationControl,
     cliRuntimeVisibility, resolveOpenCodeServerControl, resumePaneCliTask, spaceControl, assertRootAdmin,
     assertPaneCliRuntimeEnabled, routeOptions: defaultRouteRateLimitOptions, cliAccountBalancer, cliPaneReopener, claudeDirectPins, resolveCliSessionAccountProfile,
-    loadNativeCliModels, onUserCliHost: cliUserHosting.onUserCliHost
+    loadNativeCliModels, onUserCliHost: cliUserHosting.onUserCliHost, readCodexProviderCatalog: options.readCodexProviderCatalog
   });
   return { vault };
 }

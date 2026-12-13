@@ -16,6 +16,11 @@ import type { NousToolContext, NousToolOutcome } from "./tool-deps.js";
 export const MEMORY_REVIEW_EVERY_TURNS = 20;
 /** Technical bound: a first review after a restart reads at most this far back for the last MEMORY_REVIEW row; older turns are stale for proposals. */
 export const MEMORY_REVIEW_LOOKBACK_MS = 7 * 86_400_000;
+/**
+ * Every route out of room (8-11/12: 13 of 15 reviews FAILED on "no route with room"): no row, the review waits this long and runs on the same turns.
+ * shortcut: one fixed wait as long as Codex's 30-minute rest (gateway-fallback.ts); use the routes' own reset once the gateway error carries it.
+ */
+export const MEMORY_REVIEW_NO_ROOM_WAIT_MS = 30 * 60_000;
 
 const reviewOutputSchema = z.object({
   memories: z.array(nousReviewMemorySchema.extend({ scope: z.enum(["PERSONAL", "SHARED"]) })).default([]),
@@ -108,6 +113,7 @@ export async function applyMemoryReview(action: ReviewProposals,
 export function createMemoryReview(deps: MemoryReviewDeps) {
   const now = deps.now ?? Date.now;
   const running = new Set<string>();
+  const waitUntil = new Map<string, number>();
   /** The turns since the last review (MEMORY_REVIEW row) and whether enough of them are not background turns. */
   async function due(owner: string): Promise<{ since: string; turns: NousTurnFacts[] } | null> {
     const facts = await deps.facts(owner, new Date(now() - MEMORY_REVIEW_LOOKBACK_MS).toISOString());
@@ -119,7 +125,7 @@ export function createMemoryReview(deps: MemoryReviewDeps) {
     due,
     /** One review per owner at a time; false when none ran (off, not due, or already running). */
     async tick(owner: string): Promise<boolean> {
-      if (running.has(owner)) return false;
+      if (running.has(owner) || (waitUntil.get(owner) ?? 0) > now()) return false;
       running.add(owner);
       try {
         if (!await deps.enabled(owner)) return false;
@@ -146,11 +152,13 @@ export function createMemoryReview(deps: MemoryReviewDeps) {
       turnId: `nous_turn:${randomUUID().replace(/-/g, "").slice(0, 24)}`, ownerUserId: owner, reason: "MEMORY_REVIEW", status, tools: {}, planPoints: 0, outcomes: [],
       startedAt, endedAt: new Date(now()).toISOString(), model: answer?.model?.slice(0, 80) ?? null, effort: null, costUsd: answer?.costUsd ?? null,
       tokens: answer?.tokens ?? null, goalId: null, error: error?.slice(0, 300) ?? null });
-    // A failed review still writes its row: the cursor moves, so a down route is not asked again every minute (the next review reads the next turns).
+    // A failed review still writes its row so the cursor moves; only "no route with room" waits instead and keeps its turns.
     const answer = await deps.ask({ system: MEMORY_REVIEW_SYSTEM, prompt }).catch(async (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      deps.stepLog(owner, "memory-review", { ok: false, error: message });
-      await record("FAILED", message);
+      const noRoom = message.includes("found no route with room");
+      deps.stepLog(owner, "memory-review", { ok: false, error: message, ...(noRoom ? { deferredMs: MEMORY_REVIEW_NO_ROOM_WAIT_MS } : {}) });
+      if (noRoom) waitUntil.set(owner, now() + MEMORY_REVIEW_NO_ROOM_WAIT_MS);
+      else await record("FAILED", message);
       return null;
     });
     if (!answer) return;

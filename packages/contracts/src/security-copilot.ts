@@ -53,15 +53,15 @@ export function resolveSecurityCopilotPaneMetadata(metadata: SecurityCopilotPane
 
 // ---- hosts and inventory ------------------------------------------------------------------------
 /** How the agent reaches a host from public-host (the same paths the operator's agents use today). */
-export const SECURITY_HOST_REACHES = ["LOCAL", "SSH", "PVE_SHELL", "QM_GUEST_EXEC", "PCT_EXEC", "NONE"] as const;
+export const SECURITY_HOST_REACHES = ["LOCAL", "SSH", "PVE_SHELL", "QM_GUEST_EXEC", "PCT_EXEC", "E2B", "NONE"] as const;
 export const SECURITY_OS_FAMILIES = ["DEBIAN", "UBUNTU", "ALMALINUX", "PROXMOX", "OPENWRT", "WINDOWS", "MACOS", "UNKNOWN"] as const;
 export const SECURITY_HOST_STATUSES = ["ACTIVE", "STOPPED", "UNREACHABLE"] as const;
 export const securityHostReachSchema = z.enum(SECURITY_HOST_REACHES);
 export const securityOsFamilySchema = z.enum(SECURITY_OS_FAMILIES);
 export const securityHostStatusSchema = z.enum(SECURITY_HOST_STATUSES);
 
-/** An SSH alias, `local`, `pve`, `qm:<vmid>` or `pct:<ctid>`: the key the collector takes. */
-export const securityHostAliasSchema = z.string().regex(/^(local|pve|qm:\d{2,6}|pct:\d{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$/);
+/** An SSH alias, `local`, `pve`, `qm:<vmid>` or `pct:<ctid>` (with `@<server>` on a Proxmox server other than pve), or `e2b:<sandboxId|template>`: the key the collector takes. */
+export const securityHostAliasSchema = z.string().regex(/^(local|pve|(qm|pct):\d{2,6}(@[A-Za-z][A-Za-z0-9_.-]{0,62})?|e2b:(template|[a-z0-9]{8,58})|[A-Za-z][A-Za-z0-9_.-]{0,62})$/);
 // Strict shapes for everything a guest prints: a compromised guest must not smuggle text into the agent's context.
 export const securityImageIdSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const packageName = z.string().regex(/^[A-Za-z0-9@][A-Za-z0-9@+._:~/-]{0,199}$/);
@@ -120,6 +120,8 @@ export const securityHostSchema = z.object({
   osVersion: z.string().max(40),
   kernel: z.string().max(80),
   status: securityHostStatusSchema,
+  /** The Proxmox server the host runs on (its SSH alias, e.g. pve or civo-host2); null when discovery did not say. */
+  server: z.string().max(63).nullable(),
   /** The latest inventory as the collector sent it (replaced each time). */
   inventory: securityInventorySchema.nullable(),
   inventoryAt: isoDateTime.nullable(),

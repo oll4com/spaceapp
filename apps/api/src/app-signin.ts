@@ -261,7 +261,7 @@ export function createAppSignIn(options: AppSignInOptions) {
     const row = held ? await options.repository.revoke(owner, id, new Date(now()).toISOString()) : null;
     if (!row) return null;
     await revokeRow(row);
-    await options.notifications?.resolve(owner, pairedCard(row), "expired").catch(() => 0);
+    await options.notifications?.resolve(owner, pairedCard(row), "the phone was not allowed within 10 minutes, so its pairing expired").catch(() => 0);
     const audit = { action: "mobile.pairing.expired", targetType: "app_device_session", targetId: row.id, actorUserId: owner };
     // A phone that paired through the relay has no request to audit with.
     await (request ? recordAudit(options.store, request, audit) : options.store.recordAuditEvent({ ...audit, traceId: makeSpaceId("trace"), metadata: { via: "relay" } }));

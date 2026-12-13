@@ -49,6 +49,8 @@ export interface NousFilesDeps {
   getArtifact(id: string): Promise<Artifact>;
   /** A Mail review's own draft, for a decision that names it in refs.files (Daily Nous errors 14/11). */
   reviewDraft?: ReviewDraftReader["reviewDraft"];
+  /** True when one of the owner's Job Copilot events names this artifact (its roomless proof screenshot). */
+  jobEvidence?(owner: string, artifact: Artifact): Promise<boolean>;
 }
 
 const LOOK_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -234,8 +236,10 @@ export function createNousFiles(deps: NousFilesDeps) {
     return shown.length ? `${sharing.length ? "Names sharing a word" : "Newest"}: ${shown.map((entry) => `${entry.id} (${entry.name})`).join(", ")}; list them with space_files_list artifacts.` : "";
   }
 
-  async function ownedArtifact(owner: string, id: string): Promise<Artifact> {
+  async function ownedArtifact(owner: string, id: string, evidence = false): Promise<Artifact> {
     const artifact = await deps.getArtifact(id).catch(() => null);
+    // Daily Nous errors 12/12 (space_look artifact:AHu7gyhNyR8v): a Job Copilot proof screenshot has no room; a look reads it when the owner's job event names it.
+    if (evidence && artifact && !artifact.deletedAt && !artifact.roomId && artifact.metadata.source === "BROWSER_CAPTURE_JOB" && await deps.jobEvidence?.(owner, artifact).catch(() => false)) return artifact;
     const rooms = new Set((await deps.rooms(owner)).map((room) => room.id));
     if (!artifact || artifact.deletedAt || !artifact.roomId || !rooms.has(artifact.roomId) || !(isAgentFileArtifact(artifact) || isRoomMediaArtifact(artifact))) {
       throw new Error(`No Agent Files or Media artifact ${id} in your rooms. ${await nearArtifacts(owner, id)}`);
@@ -373,7 +377,7 @@ export function createNousFiles(deps: NousFilesDeps) {
 
     /** space_look {artifactId}: one of the owner's image artifacts (an App Studio preview, a Design asset, a Media image) as bytes; nothing is stored. */
     async image(owner: string, artifactId: string, maxBytes: number): Promise<{ label: string; mimeType: string; bytes: Buffer }> {
-      const artifact = await ownedArtifact(owner, artifactId);
+      const artifact = await ownedArtifact(owner, artifactId, true);
       const label = `${artifactFilename(artifact)} (${artifact.id})`;
       if (!LOOK_IMAGE_TYPES.has(artifact.mimeType)) throw new Error(`${label} is ${artifact.mimeType}, not an image (PNG, JPEG, WebP or GIF): read text with space_files_read.`);
       if (artifact.byteSize > maxBytes) throw new Error(`${label} is ${Math.round(artifact.byteSize / 1_048_576)} MB, over the ${maxBytes / 1_048_576} MB a look may carry.`);

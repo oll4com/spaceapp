@@ -7,12 +7,13 @@ import { makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
 
 const owner = "user:operator";
-function fixture() {
-  const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
-    recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
+function fixture(now?: () => string) {
+  const events: string[] = [];
+  const notifications = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(now), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never,
+    recordRoomEvent: async (input) => { events.push(input.type); return eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }); } });
   const card = (over: Partial<NotificationRaiseInput>): NotificationRaiseInput => ({ ownerUserId: owner, roomId: "room:alpha0001", paneId: "pane:emma00001", source: "BROWSER_HANDOFF",
     kind: "BROWSER_HANDOFF_REQUESTED", severity: "ATTENTION", title: "Take over the browser", body: "", link: {}, dedupeKey: "browser-handoff:pane:b", telegram: null, payload: {}, ...over });
-  return { notifications, card };
+  return { notifications, card, events };
 }
 
 describe("Needs you: a read never closes a card; a folded card passes on (7/12)", () => {
@@ -36,6 +37,45 @@ describe("Needs you: a read never closes a card; a folded card passes on (7/12)"
     expect(again).toHaveLength(1);
     expect(again[0]).toMatchObject({ source: "MAIL_COPILOT", title: "Boostiny bank details", payload: { unfoldedFrom: handoff.id } });
     expect(again[0]!.payload).not.toHaveProperty("resolvedReason");
+  });
+
+  // Stage 7 (plan clipboard:wPbwNNNHg2q7, 12/12): a topic asked again says how it ended before; a refresh that changes nothing is no event.
+  it("stage 7: a card raised again on a closed topic carries who closed the earlier one and why, and keeps it on refresh", async () => {
+    // The newest closed card is the earlier one: each write a second later, so two closes never share a millisecond.
+    let second0 = 0;
+    const { notifications, card } = fixture(() => new Date(Date.UTC(2026, 11, 12, 10, 0, second0++)).toISOString());
+    const first = await notifications.raise(card({}));
+    expect(await notifications.resolve(owner, first.dedupeKey!)).toBe(1);
+    expect((await notifications.get(owner, first.id))?.payload).toMatchObject({ resolvedReason: "its source closed it without saying why" });
+    const second = await notifications.raise(card({ title: "Take over the browser again" }));
+    expect(await notifications.resolve(owner, second.dedupeKey!, "the agent finished the step itself", "Space")).toBe(1);
+    const third = await notifications.raise(card({}));
+    expect(third.id).not.toBe(second.id);
+    expect(third.payload.history).toEqual([
+      expect.objectContaining({ how: "EARLIER", id: first.id, by: "Browser", reason: "its source closed it without saying why" }),
+      expect.objectContaining({ how: "EARLIER", id: second.id, by: "Space", reason: "the agent finished the step itself" })]);
+    expect((await notifications.raise(card({ body: "Step 4" }))).payload.history).toEqual(third.payload.history);
+    // Review 12/12: the pane's key holds its other questions too; a different question was not asked before.
+    await notifications.resolve(owner, third.dedupeKey!);
+    const other = await notifications.raise(card({ title: "Which invoice address goes on the order form?", link: { target: "tab:page-1" } }));
+    expect(other.payload.history).toBeUndefined();
+    await notifications.resolve(owner, other.dedupeKey!);
+    expect((await notifications.raise(card({ title: "Which delivery day suits you for the parcel?", link: { target: "tab:page-1" } }))).payload.history).toBeUndefined();
+  });
+
+  it("stage 7: a refresh with the same words, link and payload writes and publishes nothing; a change or a re-alert does", async () => {
+    const { notifications, card, events } = fixture();
+    const raised = await notifications.raise(card({ payload: { ask: { question: "Take it?", options: ["Go now"] } } }));
+    await notifications.addPayload(owner, raised.id, { translated: { el: { title: "x" } } });
+    const before = events.length;
+    const same = await notifications.raise(card({ payload: { ask: { options: ["Go now"], question: "Take it?" } } }));
+    expect(events.length).toBe(before);
+    expect(same.updatedAt).toBe((await notifications.get(owner, raised.id))!.updatedAt);
+    expect((await notifications.get(owner, raised.id))?.payload.translated).toBeTruthy();
+    await notifications.raise(card({ body: "Changed", payload: { ask: { question: "Take it?", options: ["Go now"] } } }));
+    expect(events.length).toBe(before + 1);
+    await notifications.raise(card({ body: "Changed", payload: { ask: { question: "Take it?", options: ["Go now"] } } }), { realert: true });
+    expect(events.length).toBe(before + 2);
   });
 
   it("a duplicate of a card that is no longer waiting just closes", async () => {

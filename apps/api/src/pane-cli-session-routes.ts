@@ -1,6 +1,8 @@
 import { mayCreateCliSessionDirectory } from "./project-paths.js";
 import { assertUnmanagedPlanPane } from "./plan-execution-mutations.js";
 import { assertCodexAzureReady, codexAzureProfileId } from "./codex-azure-profile.js";
+import { carryCodexModel, readCodexProviderCatalog } from "./codex-provider-model.js";
+import { resolvePaneCodexThreadId } from "./pane-codex-thread.js";
 import { WORKTREES_ROOT, WorktreeService } from "./worktrees/worktree-service.js";
 import type { CliPaneReopener } from "./cli-pane-reopen.js";
 import type {} from "./request-context.js";
@@ -337,6 +339,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
   cliPaneReopener?: Pick<CliPaneReopener, "settled">;
   /** Multi-user: true when the pane's CLI runs in its user's own container (cli-user-hosts.ts). */
   onUserCliHost?: (paneId: string) => Promise<boolean>;
+  readCodexProviderCatalog?: typeof readCodexProviderCatalog;
   /** A Claude pane the operator put on a direct account stays there at a usage limit (claude-limit-move.ts). */
   claudeDirectPins?: { set(paneId: string, pinned: boolean): Promise<void> };
   resolveCliSessionAccountProfile: CliSessionAccountProfileResolver;
@@ -346,7 +349,8 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
   const { config, deletingCliAccountProfileKeys, cliAccountProfileKey, store, eventBus, codexCliModeDefaultsService,
     spaceAgentAdapter, cliRuntimeRegistryCache, cliTerminalManager, assertCliHttpMutationControl,
     cliRuntimeVisibility, resolveOpenCodeServerControl, resumePaneCliTask, spaceControl, assertRootAdmin,
-    assertPaneCliRuntimeEnabled, routeOptions: defaultRouteRateLimitOptions, cliAccountBalancer, cliPaneReopener, onUserCliHost, loadNativeCliModels } = options;
+    assertPaneCliRuntimeEnabled, routeOptions: defaultRouteRateLimitOptions, cliAccountBalancer, cliPaneReopener, onUserCliHost, loadNativeCliModels,
+    readCodexProviderCatalog: readProviderCatalog = readCodexProviderCatalog } = options;
   // Public CLI images have neither /opt/spaceapp/docs nor the memory bridge; their bootstrap names the memory files the core uses.
   const publicMemoryFiles = config.publicDistribution ? { indexPath: config.spaceMemoryIndexPath, monthlyPath: config.spaceMemoryMonthlyPath } : null;
   const paneCliSessionStartTails = new Map<string, Promise<void>>();
@@ -556,8 +560,15 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     // and session folders), so the CLI starts in the workspace root unless the pane names one of the user's folders.
     const onUserHost = await onUserCliHost?.(pane.id) === true;
     const switchingCodexProvider = runtime.id === "cli:codex" && active?.runtimeId === runtime.id && active.accountProfileId !== requestedAccountProfileId;
+    // A provider switch continues the pane's conversation: the new provider forks its thread (Codex refuses a cross-provider resume).
+    const codexSwitchThreadId = switchingCodexProvider && input.forceRestart && input.expectedSessionId && !input.resume && active
+      ? await resolvePaneCodexThreadId({ store, session: active, traceId: request.requestIdForSpace }).catch(() => null) : null;
+    // The conversation keeps its model on the new provider; the picker's memory of that provider is only the fallback.
+    const codexCarriedModel = switchingCodexProvider && active?.modelId
+      ? carryCodexModel({ modelId: active.modelId, reasoningEffort: active.reasoningEffort ?? null }, await readProviderCatalog(requestedAccountProfileId ?? null))
+      : null;
     if (switchingCodexProvider && (!input.forceRestart || input.resume || !input.expectedSessionId)) {
-      throw new SpaceConflictError("Choose the provider for a new Codex conversation in this pane.");
+      throw new SpaceConflictError("Change the Codex provider from the pane's provider picker.");
     }
     if (codexAzure) {
       await assertCodexAzureReady(runtime.detectedCommandPath, !onUserHost && !config.publicDistribution);
@@ -610,8 +621,10 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
           cliCodexDefaultModel: codexBuildDefaults?.modelId ?? null,
           cliCodexDefaultReasoningEffort: codexBuildDefaults?.reasoningEffort ?? null
         }, switchingCodexProvider ? { ...pane, modelId: null } : pane, {
-          modelId: switchingCodexProvider ? undefined : input.modelId,
-          reasoningEffort: rollingClientGenericReasoningEcho || switchingCodexProvider ? undefined : input.reasoningEffort
+          // A switch takes the conversation's model as the new provider names it, else the picker's memory of that provider.
+          modelId: codexCarriedModel?.modelId ?? input.modelId,
+          reasoningEffort: codexCarriedModel ? codexCarriedModel.reasoningEffort ?? undefined
+            : rollingClientGenericReasoningEcho || (switchingCodexProvider && !input.modelId) ? undefined : input.reasoningEffort
         })
       : null;
     if (directCodexParity && !preserveActiveCodex && !resolvedCodexSettings && !codexChoosesDefaults) {
@@ -704,12 +717,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
     }
     if (active && !reusableSession) {
       await assertCliHttpMutationControl(request, active);
-      if (switchingCodexProvider) {
-        await assertUnmanagedPlanPane(store, pane.id);
-        if ((await cliTerminalManager.getCurrentTurnActivity(active.sessionId)).status === "RUNNING") {
-          throw new SpaceConflictError("Wait for the current turn to finish before changing the Codex provider.");
-        }
-      }
+      if (switchingCodexProvider) await assertUnmanagedPlanPane(store, pane.id);
       notePaneEndIntent(pane.id, { kind: "RESTART", actor: requestPaneEndActor(request), traceId: request.requestIdForSpace });
       await cliTerminalManager.interrupt(active.sessionId, undefined, request.requestIdForSpace);
       await store.updatePaneCliSession(
@@ -872,7 +880,7 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
             ) ? "RESUME" : "FRESH",
             cwd: sessionCwd,
             codexThreadId: null,
-            ...(claudeResumeNativeSessionId && active?.cliTaskId ? { cliTaskId: active.cliTaskId } : {}),
+            ...((claudeResumeNativeSessionId || codexSwitchThreadId) && active?.cliTaskId ? { cliTaskId: active.cliTaskId } : {}),
             accountProfileId: requestedAccountProfileId,
             status: "IDLE",
             statusReason: "CLI session allocated; waiting for terminal transport attach."
@@ -880,6 +888,10 @@ export function registerPaneCliSessionRoutes(app: FastifyInstance, options: {
           request.requestIdForSpace
         );
     if (allocatedAtNs !== null) cliTerminalManager.recordSessionAllocation(session.sessionId, allocatedAtNs);
+    // The terminal manager forks a HISTORY_TRANSFER thread on the session's own provider (cli-terminal.ts withCodexHistoryForkSettings).
+    if (!reusableSession && codexSwitchThreadId) {
+      await store.claimPaneCliCodexThread(session.sessionId, codexSwitchThreadId, "HISTORY_TRANSFER", request.requestIdForSpace);
+    }
     if (!reusableSession && claudeResumeNativeSessionId && session.cliTaskRevisionId) {
       await store.updateCliTaskRevision(
         session.cliTaskRevisionId,

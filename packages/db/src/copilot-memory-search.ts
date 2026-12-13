@@ -192,11 +192,18 @@ const itemScope = (item: string, about: readonly string[]) => namedScope(`${abou
  * requirement keeps its wider reading (requiresReview), so naming a thread never lets other mail out unread.
  */
 const gmailIds = (text: string) => new Set((text.toLowerCase().match(/\b[0-9a-f]{16}\b/g) ?? []).filter((id) => /[a-f]/.test(id) && /\d/.test(id)));
+/**
+ * 12/12 (mailmem:WhUyGU8AqSmn, a rule for three AWS cases, refused a Synacktiv review): a ban naming standalone case or account numbers
+ * (12+ digits) speaks only of them. Numbers inside ids or links (Temu PO-079-…, x.com/…/status/…) are examples a general rule cites, not scope.
+ */
+const caseNumbers = (text: string) => new Set(text.match(/(?<![\p{L}\p{N}\-/._:])\d{12,}(?![\p{L}\p{N}\-/_:]|\.[\p{L}\p{N}])/gu) ?? []);
 /** R16-10: a rule memory that applies to the item; one naming item ids or addresses (Cleo/Kate 18:17, Cleo/Emma 19:33) speaks only of them. */
 function appliesTo(item: string, about: readonly string[]): (memory: RuleMemory) => boolean {
   const own = itemScope(item, about);
   const threads = gmailIds(`${about.join(" ")} ${item}`);
-  return (memory) => ruleKind(memory) && !scopedElsewhere(memoryText(memory), own) && !elsewhere(gmailIds(memoryText(memory)), threads);
+  const cases = caseNumbers(`${about.join(" ")} ${item}`);
+  return (memory) => ruleKind(memory) && !scopedElsewhere(memoryText(memory), own) && !elsewhere(gmailIds(memoryText(memory)), threads)
+    && !elsewhere(caseNumbers(memoryText(memory)), cases);
 }
 
 /**

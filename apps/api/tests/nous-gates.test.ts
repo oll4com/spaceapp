@@ -285,13 +285,17 @@ describe("Nous's gates", () => {
       // Daily Nous errors 14/11 (19:52 a png by path): the answer is the call, so it is a refusal.
       expect(byPath).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_agent_files_add {"path": "signed.pdf", "folder": "Documents"}') });
       expect(byPath.result).not.toContain("chmod");
-      // 4/11 REVIEW: a folder's answer names its files.
+      // RSI 11/12: a folder in refs.files sends its files (dotfiles and subfolders left out); past refs.files' 10 the answer names them (4/11 REVIEW).
       await mkdir(join(root, "drafts", "old"), { recursive: true });
       await writeFile(join(root, "drafts", "b.md"), "B"); await writeFile(join(root, "drafts", "a.md"), "A");
       await writeFile(join(root, "drafts", ".env"), "private");
-      const folder = await send(["drafts"]);
-      expect(folder).toMatchObject({ ok: false, result: "drafts: drafts is a folder; name its files one by one: drafts/a.md, drafts/b.md. Ask again with those files in refs.files. " });
+      await mkdir(join(root, "many"));
+      for (let index = 10; index <= 20; index += 1) await writeFile(join(root, "many", `${index}.md`), "x");
+      const many = await send(["many/"]);
+      expect(many).toMatchObject({ ok: false, result: expect.stringContaining("many is a folder; name its files one by one: many/10.md,") });
       expect(ask).not.toHaveBeenCalled();
+      expect((await send(["drafts/"])).ok).toBe(true);
+      expect(ask.mock.calls[0]![0]).toMatchObject({ refs: { files: ["drafts/a.md", "drafts/b.md"] } });
       expect((await send(["drafts/a.md", "drafts/b.md"])).ok).toBe(true);
       expect((await send(["artifact:demo0001"])).ok).toBe(true);
       expect(await files.decisionFiles("user:operator", ["artifact:demo0001"])).toEqual([{ ref: "artifact:demo0001", total: null, truncated: false, binary: true,
@@ -1192,7 +1196,11 @@ describe("Nous's gates", () => {
         "[Dino · Bob] My answer to \"Πληρώνεις τώρα το 129,50 € (το αμφισβητούμενο 159,22 € μένει απλήρωτο);\": Όχι ακόμα", true),
       entry("space_memory:6c5b5ffc", "Operator 28/10 12:03 BKK: pass every job application that waited for a CAPTCHA with the next run", "claude.ai hCaptcha pages are ready for the operator.", true),
       entry("space_memory:cd0c91d7", "Temu Seller Center: email-code sign-in since 3/11; DAC7 declared 3/11 13:14 UTC (TIN processing)",
-        "INTRATRADE provided all EU TINs; Permanent Establishment in an EU state: No (no foreign registration or branch).", false)
+        "INTRATRADE provided all EU TINs; Permanent Establishment in an EU state: No (no foreign registration or branch).", false),
+      // 8/12 pane-closeout transcript: the Stripe card's words spread over its lines; it "held" that card 5 times on 9/12.
+      entry("space_memory:d26f9694", "Jack closed by Space: claude had no room", ["Room \"Dino\" pane Jack (Stripe live KYC setup for OLL4) finished; its claude pool had no room.",
+        "  - TURN_END: Stripe's Review and submit page shows these sections complete.", "  - WAITING: Left: identity verification, 2FA, Agree and submit.",
+        "  - TURN_END: signed in and on the account onboarding activation page."].join("\n"), false)
     ];
     const notify = vi.fn(async () => ({ ok: true, display: "Sent the card", result: "ok" }));
     const dana = { id: "pane:dana0001", roomId: "room:alex0001", paneName: "Dana", title: "Dana", mode: "TERMINAL", isClosed: false };
@@ -1216,6 +1224,9 @@ describe("Nous's gates", () => {
     // A copilot's memory answers a fact too; secret-named keys never count.
     expect(await card({ text: "Which address goes on the Patra form?", question: "Which home street address goes on the Patra form?", options: ["Kanakari 12", "Other"], recommended: "Kanakari 12" }))
       .toMatchObject({ refused: true, result: expect.stringContaining("JOB_COPILOT memory jobmem:Address0001") });
+    // Words spread over a long entry's lines hold no fact: only the title and one line together count.
+    expect(await card({ text: "Stripe activation of OLL4 Lab: only Agree and submit is left", question: "Press \"Agree and submit\" on the Stripe activation form now?" }))
+      .not.toMatchObject({ display: "Space already holds this" });
     expect(notify).not.toHaveBeenCalled();
     // Hands work a memory shares words with still goes to the operator (only a rule or their earlier answer holds it), and so does a short question.
     expect((await card({ text: "hCaptcha on claude.ai: are you ready?", question: "hCaptcha claude.ai: είσαι έτοιμος;", options: ["Έτοιμος τώρα", "Αργότερα"], recommended: "Έτοιμος τώρα",

@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { answeredMail, artifactIdsIn, needsYouFacts, mailQuoteSplit, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { answeredMail, artifactIdsIn, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -13,6 +13,8 @@ import { useAgentLanguage, useUiLanguage, uiServerText, uiSourceLabel, uiText } 
 import { NeedsYouChoices, RecommendedBadge, choiceCaption, type NeedsYouChoice, type NeedsYouStudio } from "./NeedsYouChoices.js";
 import { NeedsYouFiles } from "./NeedsYouFiles.js";
 import "./needs-you.css";
+
+const LazyDossier = lazy(() => import("./NeedsYouDossier.js"));
 
 /**
  * One Needs you card everywhere (plans clipboard:ytwWl09xNH0Z, clipboard:va__qa_eBMYr): closed it is a title, one line, its live line, ONE
@@ -225,7 +227,7 @@ export interface NeedsYouCardProps {
   history?: ReactNode;
   /** The pane board's panes by id: a pane id in the card's text reads as the pane's name. */
   panes?: ReadonlyMap<string, { name: string }>;
-  /** "What it is" and "Data needed" on the card (operator 7/12); on by default for the peek, the Needs you list prints them above its rows itself. */
+  /** Subject, From and Why you on the card (plan clipboard:wPbwNNNHg2q7 stage 3); on by default for the peek, the Needs you list prints them above its rows itself. */
   facts?: boolean;
 }
 
@@ -234,7 +236,7 @@ const GENERIC = new Set<string>([NEEDS_YOU_GO_NOW, "Failed", "Need links/steps",
 // An agent's own answer that is no "doing it now" (a skip, a no, later, already done): it stays on the card. Greek has no \b in JS.
 const STAYS_HERE = /\b(?:skip|no|not|later|decline|cancel|stop|never|already|done|instead|don't)\b|παράλειψ|όχι|αργότερα|ήδη|ακύρω|άκυρ/iu;
 const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: " is-warn", PAGE_GONE: " is-gone", PANE_CLOSED: " is-gone", MOVED_ON: " is-info" };
-interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; run(): void }
+interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; effect?: string; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
 
 export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, history, panes, facts: showFacts = variant === "peek" }: NeedsYouCardProps) {
@@ -253,6 +255,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const [studio, setStudio] = useState<NeedsYouStudio | null>(null);
   const [more, setMore] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [everything, setEverything] = useState(false);
+  const [rebuilt, setRebuilt] = useState<string | null>(null);
   const { confirm, confirmDialog } = useDockConfirm();
   const checkedOpen = useNousUiIds("needs.checkedOpen");
   const language = useUiLanguage();
@@ -265,6 +269,17 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const shown = translation && !original ? translation : null;
   // "Show original" changes the language only: Space's ids read as what they name in both (plan clipboard:T2uboz26Oh3q S6).
   const question = ids(shown?.question ?? ask.question);
+  // Needs you plan step 11 (12/12): this card written again as today's producers write it; a gap left points to the button that asks the agent.
+  const rebuild = async () => {
+    setBusy(true);
+    setRebuilt(null);
+    try {
+      const done = await api.rebuildNotification(item.id);
+      setRebuilt(`${t(done.remade ? "Rebuilt this card." : "This card already says all Space can find for it.")}${done.gaps.length
+        ? ` ${t("It still does not say what it is about or why it needs you: press \"{more}\" to ask.", { more: say(NEEDS_YOU_MORE_INFO) })}` : ""}`);
+      await refreshNotifications();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); } finally { setBusy(false); }
+  };
   // Space's own answer words (Approve, Decline…) read from the one table, never the model's guess (12/11: a shifted translation made both buttons «Απόρριψη»).
   const optionLabel = (option: string) => (uiText(agents, option) !== option ? uiText(agents, option) : shown?.options[(ask.options ?? []).indexOf(option)]) || option;
   const place = needsYouPlace(item, pane?.mode);
@@ -423,7 +438,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     // A review's two answers never look alike, vouched or not (operator 12/11 21:38 BKK): Approve filled with a tick, Decline outlined with a cross.
     const side = decision && (option === "Approve" || option === "Decline") ? option : null;
     return { key: option, label: optionLabel(option), tone: side === "Approve" ? "approve" : side === "Decline" ? "decline" : option === recommended ? "recommended" : undefined,
-      badge: starred(option), icon: side === "Approve" || option === DONE_OK ? Check : side === "Decline" ? X : undefined,
+      badge: starred(option), icon: side === "Approve" || option === DONE_OK ? Check : side === "Decline" ? X : undefined, effect: (shown?.effects ?? needsYouBrief(item).effects)?.[(ask.options ?? []).indexOf(option)],
       run: () => goesToPage(option) ? void pick(option, text.trim() || undefined).then((done) => { if (done) go(); }) : choose(option) };
   };
   // nous_msg:4eed6a40 (4/12): an agent's own "I'll do it now" on a page card went into its pane and took them nowhere; it goes to the page too.
@@ -462,6 +477,7 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     <button key={entry.key} type="button" className={`ny-opt${entry.tone ? ` is-${entry.tone}` : ""}`} disabled={busy} onClick={entry.run}>
       <strong>{entry.label}{entry.badge ? <RecommendedBadge /> : null}</strong>
       {entry.icon ? <entry.icon aria-hidden="true" /> : null}
+      {entry.effect ? <small className="ny-effect">{entry.effect}</small> : null}
     </button>
   );
 
@@ -493,6 +509,8 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} aria-label={t(problemWords || hands ? "What went wrong?" : "Your answer")}
         placeholder={say(decision ? "Note (optional)" : typed ? "Type your answer" : hands ? "Problem? write it to the agent" : problemWords ? "Is there a problem? write it" : answers.length ? "Or answer in your words" : "Your answer")} />
       {decision ? null : typed || text.trim() ? <DockButton type="submit" tone={typed ? "primary" : "default"} icon={Send} disabled={busy || !text.trim()}>{say("Send")}</DockButton> : null}
+      {/* Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): asking back never closes the card; the words typed, if any, go with it. */}
+      <DockButton type="button" tone="ghost" disabled={busy} onClick={() => void answer({ text: text.trim() || NEEDS_YOU_MORE_INFO, back: "UNCLEAR" })}>{say(NEEDS_YOU_MORE_INFO)}</DockButton>
     </form>
   );
   // Operator 30/11 (nous_msg:81dbd065): a typed ask of 2+ values is one box each, sent as {label: value}.
@@ -518,8 +536,17 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   // An open page's card shows the agent's later report as info only (nous_msg:2b5890bf).
   const liveReport = live?.report && live.state !== "MOVED_ON" ? `${t("The agent reported:")} ${ids(live.report)}` : null;
   const LiveIcon = live?.state === "READY" ? Check : live?.state === "EXPIRED" || live?.state === "MOVED_ON" ? Clock : AlertTriangle;
-  const folded = Boolean(translation || mailTranslation || steps.length || about.mail || about.reply || draft || links.length || movedOn || answeredSince || checked || others.length || history);
-  const moreButton = folded ? <button type="button" className="ny-link ny-more" aria-expanded={more} onClick={() => setMore(!more)}>{t("More")}{more ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button> : null;
+  // Stage 4: what he asked back and where its reply stands; the card is out of Needs you while it waits (`heldForNous`), so that line shows only where a list keeps it.
+  const back = needsYouBackState(item);
+  const backWords = back ? <><strong>{t(back.entry.kind === "UNCLEAR" ? "Your question" : "Your problem report")}:</strong> {back.entry.text}</> : null;
+  const backLine = !back ? null : back.state === "WAITING"
+    ? <p className="ny-live is-info" data-needs-you-back="WAITING"><Clock aria-hidden="true" /><span>{t(back.entry.kind === "UNCLEAR" ? "You asked for more information · waiting on {who} since {time}"
+      : "You reported a problem · waiting on {who} since {time}", { who: back.entry.to.name, time: formatUserTime(back.entry.at) })}</span></p>
+    : back.state === "REPLIED"
+      ? <p className="ny-live is-info" data-needs-you-back="REPLIED"><Check aria-hidden="true" /><span>{backWords}<br /><strong>{t("What was added")}:</strong> {(back.entry.added ?? "").split("\n").map((line, index) => <Fragment key={index}>{index ? <br /> : null}{ids(line)}</Fragment>)}</span></p>
+      : <p className="ny-live is-warn" data-needs-you-back="NO_REPLY"><AlertTriangle aria-hidden="true" /><span><strong>{t("No reply from {who}", { who: back.entry.to.name })}</strong> · {backWords}{" "}
+        <button type="button" className="ny-link" aria-haspopup="dialog" onClick={() => setEverything(true)}>{t("Show everything")}</button></span></p>;
+  const moreButton = <button type="button" className="ny-link ny-more" aria-expanded={more} onClick={() => setMore(!more)}>{t("More")}{more ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>;
 
   return (
     // nous-decision: the proofs find (and their captures hide) every card by it (space-needs-you-target-proof.mjs CAPTURE_HIDDEN).
@@ -557,10 +584,9 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
           ? <DockIconButton className="ny-corner" label={t("Later")} icon={X} onClick={() => onLater?.()} />
           : <DockIconButton className="ny-corner" label={t(open ? "Less" : "Details")} icon={open ? ChevronUp : ChevronDown} aria-expanded={open} onClick={() => setOpen(!open)} />}
       </div>
-      {showFacts ? (() => { const facts = needsYouFacts(item); return (
-        <p className="ny-summary ny-about"><strong>{t("What it is")}:</strong> {facts.about ?? t("not stated")}<br />
-          <strong>{t("Data needed")}:</strong> {facts.data ? `${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}` : t("not stated")}</p>); })() : null}
+      {showFacts ? <NeedsYouBriefLines item={item} original={original} /> : null}
       <NeedsYouFiles item={item} fold={!open} />
+      {sent ? null : backLine}
       {liveLine && live && !sent ? <p className={`ny-live${LIVE_TONE[live.state]}`}><LiveIcon aria-hidden="true" />{liveLine}</p> : null}
       {liveReport && !sent ? <p className="ny-live is-info"><Clock aria-hidden="true" />{liveReport}</p> : null}
       {sent ? <p className="ny-sent" role="status"><Check aria-hidden="true" />{sent}</p> : !open ? (
@@ -589,8 +615,11 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
           {!ask.code && !decision ? fieldsForm ?? wordsForm : null}
           {/* The window's More and Less share one footer row (operator 27/11: two stacked toggles at its bottom). */}
           {variant === "peek" ? <div className="ny-footer">{moreButton}<button type="button" className="ny-link" onClick={() => setOpen(false)}>{t("Less")}<ChevronUp aria-hidden="true" /></button></div> : moreButton}
-          {folded && more ? (
+          {more ? (
             <div className="ny-folded">
+              <button type="button" className="ny-link" aria-haspopup="dialog" onClick={() => setEverything(true)}>{t("Show everything")}</button>
+              <button type="button" className="ny-link" disabled={busy} onClick={() => void rebuild()}>{t("Rebuild this card")}</button>
+              {rebuilt ? <p className="ny-rebuilt" role="status">{rebuilt}</p> : null}
               {translation || mailTranslation ? <p className="ny-translated">{t(original ? "Original" : "Translated")} · <button type="button" className="ny-link" onClick={() => setOriginal(!original)}>{t(original ? "Show translation" : "Show original")}</button></p> : null}
               {stepsShown.length ? (
                 <section><h4>{t("Steps")}</h4>
@@ -618,6 +647,33 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
       {lastFailure && !error && !sent ? <p className="ny-error" role="alert"><AlertTriangle aria-hidden="true" />{t("Last try failed")}: {lastFailure}</p> : null}
       {error ? <p className="ny-error" role="alert"><AlertTriangle aria-hidden="true" />{t("Not sent: {reason}", { reason: error })}</p> : null}
       {confirmDialog}
+      {everything ? <Suspense fallback={null}><LazyDossier item={item} onClose={() => setEverything(false)} /></Suspense> : null}
     </article>
+  );
+}
+
+/** The card's face (plan clipboard:wPbwNNNHg2q7 stage 3): what it is about, who asks and why you; a missing one says so in its own sentence. */
+export function NeedsYouBriefLines({ item, original = false }: { item: SpaceNotification; original?: boolean }) {
+  const language = useUiLanguage();
+  const t = (words: string) => uiText(language, words);
+  const agents = useAgentLanguage();
+  const shown = original ? null : needsYouTranslation(item, agents);
+  const brief = needsYouBrief(item);
+  // A subject that only repeats the question (the heading) says nothing more.
+  const subject = needsYouBriefGaps(item).includes("SUBJECT_IS_QUESTION") ? "" : shown?.subject || brief.subject;
+  const why = shown?.why || brief.why;
+  const { origin } = brief;
+  const from = [uiSourceLabel(language, origin.source), origin.room, origin.pane, origin.agent !== origin.pane ? origin.agent : null, ...origin.triggers.map((trigger) => t(trigger.label))].filter(Boolean).join(" · ");
+  const facts = needsYouFacts(item);
+  return (
+    <p className="ny-summary ny-about"><strong>{t("Subject")}:</strong> {subject || t("Nobody stated what this is about")}<br />
+      <strong>{t("From")}:</strong> {from}<br />
+      <strong>{t("Why you")}:</strong> {why || t("Nobody stated why this needs you")}
+      {facts.data ? <><br /><strong>{t("Data needed")}:</strong> {`${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}`}</> : null}
+      {/* Stage 7 (plan clipboard:wPbwNNNHg2q7): the newest earlier card of this subject and how it ended, and each question replaced on this card; Show everything has the older ones. */}
+      {needsYouHistory(item).filter((entry, index, all) => entry.how === "FOLDED" || index === all.findLastIndex((other) => other.how === "EARLIER")).map((entry) => <span key={`${entry.how}:${entry.id}`} className="ny-earlier" data-needs-you-history={entry.how}><br />
+        <strong>{t(entry.how === "EARLIER" ? "Asked before" : "Replaced on this card")} ({formatUserTime(entry.at, { withDate: true })}):</strong> «{entry.question}» · {entry.answer
+          ? `${!entry.by || entry.by === "You" ? t("You answered") : uiText(language, "Answered by {who}", { who: t(entry.by) })}: «${entry.answer}»`
+          : entry.reason ? `${entry.by ? uiText(language, "Closed by {who}", { who: t(entry.by) }) : t("Closed without your answer")}: ${shown?.reasons?.[entry.id] ?? entry.reason}` : t("No answer")}</span>)}</p>
   );
 }

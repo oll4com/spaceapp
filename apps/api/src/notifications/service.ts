@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
-  NOTIFICATION_SOURCE_LABELS, eventSchema, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
-  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, type AgentFileRef } from "@space/contracts";
+  NOTIFICATION_SOURCE_LABELS, eventSchema, needsYouBack, needsYouBackOwed, needsYouHistory, needsYouBackState, notificationChannelEnabled, notificationRaiseInputSchema, resolveNotificationSettings,
+  type Event, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NeedsYouTranslation, type NotificationStreamPayload, type PushDevice, type PushDeviceRegistration, type PushLevel, type SpaceNotification, type UiLanguage, type UserSettings, heldForNous, isHandRequest, heldUnderAllowance, isNousApproval, isNousFirstCard, needsOperatorHands, needsOperatorHandsText, NEEDS_YOU_TOPIC_KINDS, sameNeedsYouTopic, needsYou, needsYouAsk, needsYouCardTexts, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouTranslation, needsYouMail, agentLanguageOf, agentFilesNamedIn, cutAtBoundary, type AgentFileRef } from "@space/contracts";
 import type { SpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, type SpaceEventBus } from "@space/runtime";
 import type { FcmSender } from "./fcm.js";
 import { logNeedsYou } from "./needs-you-log.js";
+import { buildBrief, withBriefTitle, type BriefLookups } from "./needs-you-brief.js";
+import { briefHoldReason, refreshedHold } from "./needs-you-gate.js";
+import { needsYouBackReply } from "./needs-you-back.js";
+import { needsYouAlert } from "./needs-you-alert.js";
+import { askedBefore, historyEntry, sameCard, startedHistory, unchangedRefresh } from "./needs-you-history.js";
+import { needsYouDossier, type DossierReaders } from "./needs-you-dossier.js";
+export { storeBriefLookups } from "./needs-you-brief.js";
 export { logDecisions } from "./needs-you-log.js";
 import { ownerQuietNow } from "../owner-clock.js";
 import { ollaShopCard, shopOrderIds } from "../olla-shop.js";
@@ -18,7 +26,7 @@ const NO_DEFAULT_PICK = /^(?:ignore it|not relevant|decline|yes|no)$/i;
 export const pushDeviceId = (token: string) => `push_device:${createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
 export { createCardTranslator } from "./translate.js";
 
-export type CardMailReader = (owner: string, named: { reviewId: string | null; account: string | null; threadId: string | null }) => Promise<{ subject: string; text: string; at: string | null } | null>;
+export type CardMailReader = (owner: string, named: { reviewId: string | null; account: string | null; threadId: string | null }) => Promise<{ subject: string; text: string; at: string | null; from?: string } | null>;
 
 export interface NotificationServiceDeps {
   repository: SpaceNotificationsRepository;
@@ -109,6 +117,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
   let threadOf: ((owner: string, notificationId: string) => Promise<string | null>) | null = null;
   // The mail a card names, as Needs you shows it (set where the Mail Copilot is made, copilot-pane-routes-wiring.ts).
   let mailOf: CardMailReader | null = null;
+  // What a card's brief reads (needs-you-brief.ts): the store's and Nous's side is set by the Nous wiring; the mail and the other cards are this service's.
+  let briefLookups: BriefLookups = {};
+  let dossierReaders: Pick<DossierReaders, "thread" | "reports"> = {};
+  const briefOf = (card: Parameters<typeof buildBrief>[0]) => buildBrief(card, { ...briefLookups, ...(mailOf ? { mail: mailOf } : {}), card: (owner, id) => deps.repository.get(owner, id) });
   /** owner|wakeAt already batched (a restart may send one wake time's batch once more, never more). */
   const batched = new Set<string>();
 
@@ -136,15 +148,16 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     deps.log?.warn({ notificationId, device: token.slice(-6) }, "Push device disabled: FCM answered UNREGISTERED or INVALID_ARGUMENT.");
   }
 
-  // Technical: a push shows a short preview (240); a longer body ends with "…" and the tap opens the whole card.
-  async function sendPush(push: FcmSender, notification: SpaceNotification, levels: readonly PushLevel[]) {
+  // Technical: a push shows a short preview (240); a longer body ends with "…" at a word or sentence end and the tap opens the whole card.
+  async function sendPush(push: FcmSender, notification: SpaceNotification, levels: readonly PushLevel[], alert: ReturnType<typeof needsYouAlert> | null) {
     // `source`: an app drops what another app on the same phone shows (SpaceApp Android leaves NOUS to the Nous app).
     // `message`: Expo's Android apps show a data push's `message` as its text (they read `body` as a JSON object), so the text went missing.
-    const body = notification.body.length > 240 ? `${notification.body.slice(0, 239)}…` : notification.body;
+    // Stage 9: a needs-you card's push is its subject over where it comes from and its question.
+    const body = cutAtBoundary(alert ? `From: ${alert.from}\n${alert.question}` : notification.body, 240);
     // Spec v2 §7 (step 4): `threadId` and `tag`, so a newer record of the same Thread replaces its notification on the phone.
     const threadId = await threadOf?.(notification.ownerUserId, notification.id).catch(() => null) ?? null;
     // `channelId`: Expo reads a data push's Android channel from it (else its fallback channel); a phone without "spaceapp" falls back the same way.
-    const data = { notificationId: notification.id, title: `${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.title}`, body, message: body,
+    const data = { notificationId: notification.id, title: alert?.subject ?? `${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.title}`, body, message: body,
       source: notification.source, channelId: "spaceapp", ...(threadId ? { threadId, tag: threadId } : {}), ...appointmentPush(notification), ...alarmPush(notification) };
     for (const token of await deps.repository.pushTokens(notification.ownerUserId, levels)) {
       const result = await push.send(token, data).catch((error: unknown) => { deps.log?.warn({ err: error, notificationId: notification.id }, "Notification push failed."); return "FAILED" as const; });
@@ -296,6 +309,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
      */
     async raise(rawInput: NotificationRaiseInput, options: { realert?: boolean; held?: boolean; telegramSend?: (text: string) => Promise<boolean | string> } = {}): Promise<SpaceNotification> {
       let parsed = notificationRaiseInputSchema.parse(rawInput);
+      // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2): every needs-you card says what it is about and where it comes from; a failed read is a gap, never a lost card.
+      if (needsYou(parsed)) parsed = { ...parsed, payload: { ...parsed.payload, brief: await briefOf(parsed) } };
       // nous_msg:8e7e6c25: files a card, a reminder or a Done record names are always in Agent Files, and open from the card.
       if (deps.nous?.annotate) {
         const annotate = (text: string) => deps.nous!.annotate!(parsed.ownerUserId, text).catch(() => text);
@@ -362,12 +377,16 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const text = `${parsed.title}\n${parsed.body ?? ""}`, orders = ollaShopCard(text) ? shopOrderIds(text) : null;
         prior = open.find((item) => item.dedupeKey === parsed.dedupeKey) ?? (orders
           ? open.find((item) => item.dedupeKey && [...shopOrderIds(`${item.title}\n${item.body}`)].some((id) => orders.has(id)))
-          : open.find((item) => item.dedupeKey && !ollaShopCard(`${item.title}\n${item.body}`) && sameNeedsYouTopic(item, parsed)));
+          // 12/12: a card marked ownTopic (a mail's re-asked Needs you) folds only by its own key: 63 re-asks folded into one card and closed together.
+          : parsed.payload.ownTopic === true ? undefined
+            : open.find((item) => item.dedupeKey && item.payload.ownTopic !== true && !ollaShopCard(`${item.title}\n${item.body}`) && sameNeedsYouTopic(item, parsed)));
         if (prior) {
           const merged = [...new Set([...(Array.isArray(prior.payload.mergedKeys) ? prior.payload.mergedKeys as string[] : []), ...(prior.dedupeKey === parsed.dedupeKey ? [] : [parsed.dedupeKey])])];
-          parsed = { ...parsed, dedupeKey: prior.dedupeKey, payload: { ...parsed.payload, ...(merged.length ? { mergedKeys: merged } : {}),
+          // Stage 7: a newer ask folded in keeps the question it replaces on the card's history.
+          const folded = prior.dedupeKey !== parsed.dedupeKey && needsYouAsk(prior).question !== needsYouAsk(parsed).question ? [...needsYouHistory(prior), historyEntry(prior, "FOLDED")] : null;
+          parsed = { ...parsed, dedupeKey: prior.dedupeKey, payload: { ...parsed.payload, ...(merged.length ? { mergedKeys: merged } : {}), ...(folded ? { history: folded } : {}),
             // A release is no refresh; an allowance hold is set again below only while it still covers the card.
-            ...(heldForNous(prior, Date.parse(now())) && !heldUnderAllowance(prior) && !parsed.payload.releasedFromNous && !awaited && !handsText ? { heldForNous: prior.payload.heldForNous } : {}) } };
+            ...(prior.payload.heldForNous && heldForNous(prior, Date.parse(now())) && !heldUnderAllowance(prior) && !parsed.payload.releasedFromNous && !awaited && !handsText ? { heldForNous: refreshedHold(prior.payload.heldForNous, parsed, Date.parse(now())) } : {}) } };
         }
       }
       // Operator 2/11 15:08 BKK («να μην φτανει σε εμενα το aprove»): an approval "May send" covers is held for Nous with no time limit while
@@ -381,8 +400,23 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // Security Copilot fixes on its own (`payload.selfFixing`) is no person's job at night, so it waits as ATTENTION.
       const quiet = await ownerQuietNow(settings, parsed.ownerUserId, new Date(now()));
       const night = quiet.quiet && (parsed.severity !== "URGENT" || parsed.payload.selfFixing === true) ? quiet : null;
-      const input = night ? { ...parsed, severity: parsed.severity === "URGENT" ? "ATTENTION" as const : parsed.severity, payload: { ...parsed.payload, heldUntil: night.wakeAt } } : parsed;
-      const { notification: raised, created } = await deps.repository.raise({ ...input, reopen: options.realert === true });
+      // The subject replaces a "<name> needs you" title only here, as stored: every gate above read the producer's own title.
+      let input = withBriefTitle(night ? { ...parsed, severity: parsed.severity === "URGENT" ? "ATTENTION" as const : parsed.severity, payload: { ...parsed.payload, heldUntil: night.wakeAt } } : parsed);
+      // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a raise onto a card whose asker owes him a reply is that reply: the same card
+      // keeps his words, says what was added and alerts once. One indexed read of the key's open card, where `prior` did not read it already.
+      const owing = prior ?? (needsYou(input) && input.dedupeKey
+        ? (await deps.repository.list(input.ownerUserId, { status: "WAITING", dedupeKey: input.dedupeKey, limit: 1 }).catch(() => [] as SpaceNotification[]))[0] : undefined);
+      const replied = owing ? needsYouBackReply(owing, input, now()) : null;
+      if (replied) input = { ...input, payload: { ...input.payload, back: replied, alertAt: now() } };
+      // Stage 7 (plan clipboard:wPbwNNNHg2q7): a refresh that changes nothing is no event (a plan card was written 536 times in 134 minutes).
+      if (owing && !options.realert && !replied && unchangedRefresh(owing, input)) return owing;
+      // Stage 7: a card with no open one of its subject that was asked before starts with that card's answer or close reason (65 Mail cards came
+      // back under a key an earlier card had folded in, and none knew what had been answered). Review 12/12: only when it asked the same
+      // (`askedBefore`): of 49 real repeats under a pane's or a plan's key, 30 were another question.
+      const earlier = needsYou(input) && !owing && !input.payload.history
+        ? await deps.repository.earlierCard?.(input.ownerUserId, { dedupeKey: input.dedupeKey, source: input.source, kind: input.kind, target: input.link.target ?? null }).catch(() => null) : null;
+      if (earlier && askedBefore(earlier, input)) input = { ...input, payload: { ...input.payload, history: startedHistory(earlier) } };
+      const { notification: raised, created } = await deps.repository.raise({ ...input, reopen: options.realert === true || Boolean(replied) });
       let notification = raised;
       // Goal 7365014c-d: a card the operator chose "Always answer like this" for is answered before anyone is alerted, Nous included
       // (R24-2: a review held for Nous first keeps the operator's own standing answer).
@@ -393,10 +427,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // a producer refreshing a released question never holds it again.
       const forNous = !covered && created && !answered && !handsText && !parsed.payload.releasedFromNous && Boolean(notification.dedupeKey) && isNousFirstCard(notification) && parsed.severity !== "URGENT" && !awaited
         && Boolean(await deps.nous?.holdsCopilotQuestions?.(input.ownerUserId).catch(() => false));
+      // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a held card that does not say what it is about or why it needs him says so in its
+      // hold (`reason`), on the same clock: Nous completes it before it shows it (heldAnswer), and at the hour's end it goes with its gaps written.
+      const briefReason = forNous ? briefHoldReason(notification, Date.parse(now())) : null;
       if (forNous) notification = (await deps.repository.raise({ ...input, payload: { ...input.payload,
-        heldForNous: { until: new Date(Date.parse(now()) + NOUS_QUESTION_HOLD_MS).toISOString() } } })).notification;
-      await publish(created ? "NOTIFICATION_CREATED" : "NOTIFICATION_UPDATED", notification);
-      if ((created || options.realert || keptHold) && !answered) {
+        heldForNous: { until: new Date(Date.parse(now()) + NOUS_QUESTION_HOLD_MS).toISOString(), ...(briefReason ? { reason: briefReason } : {}) } } })).notification;
+      if (created || !owing || options.realert === true || !sameCard(owing, notification)) await publish(created ? "NOTIFICATION_CREATED" : "NOTIFICATION_UPDATED", notification);
+      if ((created || options.realert || keptHold || replied) && !answered) {
         const channels = resolveNotificationSettings(settings?.notifications);
         // What only the operator's hands can do (handoff, CAPTCHA, sign-in, NEEDS_USER) never waits for Nous.
         const hands = input.severity === "URGENT" || needsOperatorHands(input.source, input.kind) || handsText;
@@ -408,19 +445,21 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const released = Boolean(input.payload.releasedFromNous);
         const levels: readonly PushLevel[] | null = quietHeld ? null : !forNousNow ? (hands ? ["HANDS", "NOUS", "ALL"] : ["NOUS", "ALL"])
           : released ? ["NOUS", "ALL"] : covered ? null : ["ALL"];
+        const alert = needsYou(notification) ? needsYouAlert(notification, agentLanguageOf(settings)) : null;
         const telegram = !held && (input.telegram ?? (notificationChannelEnabled(channels, input.source, "telegram") && input.severity !== "INFO"));
         if (telegram && !settings?.suppressNotifications) {
           const sent = options.telegramSend ? await options.telegramSend(`${NOTIFICATION_SOURCE_LABELS[notification.source]}: ${notification.title}${notification.body ? `\n${notification.body}` : ""}`)
             .catch((error) => { deps.log?.warn({ err: error, notificationId: notification.id }, "Notification Telegram direct send failed."); return false; }) : false;
           // A producer's own send that names its chat message is recorded delivered, so its Thread can edit it later (step 4b).
-          if (!sent || typeof sent === "string") await deps.repository.enqueueTelegram(notification, { source: NOTIFICATION_SOURCE_LABELS[notification.source] }, created ? undefined : notification.updatedAt,
+          if (!sent || typeof sent === "string") await deps.repository.enqueueTelegram(alert ? { ...notification, title: alert.subject, body: [alert.question, alert.body].filter(Boolean).join("\n\n") } : notification,
+            { source: alert?.from ?? NOTIFICATION_SOURCE_LABELS[notification.source] }, created ? undefined : notification.updatedAt,
             typeof sent === "string" ? sent : undefined)
             .catch((error) => deps.log?.warn({ err: error, notificationId: notification.id }, "Notification Telegram enqueue failed."));
         }
         // Like Telegram: what needs the user, per the channel and source switches; the producer's Telegram override is Telegram's own.
         const pushed = levels && !settings?.suppressNotifications && input.severity !== "INFO" && notificationChannelEnabled(channels, input.source, "push");
         if (pushed && deps.push) {
-          void sendPush(deps.push, notification, levels).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Notification push failed."));
+          void sendPush(deps.push, notification, levels, alert).catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Notification push failed."));
         }
         // The Nous app's wake (Nous Pro phase 2b): the same decision as a push to a phone on the default level, an opaque id only.
         if (pushed && levels.includes("NOUS") && wake) void wake(notification.ownerUserId, input.severity === "URGENT").catch((error: unknown) => deps.log?.warn({ err: error, notificationId: notification.id }, "Mobile wake failed."));
@@ -446,6 +485,26 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     setWake(sender: MobileWake | null) { wake = sender; },
     setThreadOf(lookup: typeof threadOf) { threadOf = lookup; },
     setMail(reader: CardMailReader | null) { mailOf = reader; },
+    setBriefLookups(lookups: BriefLookups) { briefLookups = lookups; },
+    /** The Inbox Thread and pane report readers Show everything needs, set where those repositories live (Nous wiring). */
+    setDossierReaders(readers: Pick<DossierReaders, "thread" | "reports">) { dossierReaders = readers; },
+    dossier: (owner: string, id: string, cursor: string | null) => needsYouDossier({ ...dossierReaders, card: (who, which) => deps.repository.get(who, which),
+      cards: (who, query) => deps.repository.list(who, query), plan: briefLookups.plan, mail: mailOf }, owner, id, cursor),
+    /**
+     * `needs-you-rebuild` and a card's "Rebuild this card": the card as `make` (needs-you-remake.ts) writes it, stored quietly (no alert, status kept).
+     * `make` comes from the caller: the producers it reuses import this file, so importing it here would close a dependency cycle.
+     */
+    async remake(record: SpaceNotification, make: (card: SpaceNotification, readers: { brief: typeof briefOf; cards: (owner: string, query: NotificationListQuery) => Promise<SpaceNotification[]>;
+      reports: DossierReaders["reports"]; mail: CardMailReader | null; now: () => string }) => Promise<{ title: string; body: string; payload: Record<string, unknown> } | null>): Promise<{ card: SpaceNotification; remade: boolean }> {
+      const change = await make(record, { brief: briefOf, cards: (owner, query) => deps.repository.list(owner, query), reports: dossierReaders.reports, mail: mailOf, now });
+      const updated = change ? await deps.repository.rewrite(record.ownerUserId, record.id, change) : null;
+      if (!updated) return { card: record, remade: false };
+      await publish("NOTIFICATION_UPDATED", updated);
+      // Its old translation no longer matches its words (needsYouTranslation), so it is made again.
+      if (deps.translate) void translateLater(updated, agentLanguageOf(await deps.userSettings(updated.ownerUserId).catch(() => null)))
+        .catch((error: unknown) => deps.log?.warn({ err: error, notificationId: updated.id }, "Notification translation failed."));
+      return { card: updated, remade: true };
+    },
     clearThreadPush,
     telegramMessageIds: (owner: string, refs: readonly string[]) => deps.repository.telegramMessageIds(owner, refs),
     registerPushDevice: (owner: string, device: PushDeviceRegistration) => deps.repository.registerPushDevice(owner, device),
@@ -493,8 +552,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     },
     /** R13-6: what a waiting record learned (an answer that failed), its status unchanged. */
     async addPayload(owner: string, id: string, payload: Record<string, unknown>, closed = false): Promise<SpaceNotification | null> {
+      const before = await deps.repository.get(owner, id).catch(() => null);
       const updated = await deps.repository.addPayload(owner, id, payload, closed);
-      if (updated) await publish("NOTIFICATION_UPDATED", updated);
+      // Stage 7: Nous's recall written again with the same lines is no news.
+      if (updated && !Object.entries(payload).every(([key, value]) => isDeepStrictEqual(value, (before?.payload ?? {})[key]))) await publish("NOTIFICATION_UPDATED", updated);
       return updated;
     },
     async readAll(owner: string, only?: string): Promise<number> {
@@ -512,22 +573,47 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     /** `add` is what Nous forwards with it (its note in the body, its recommendation in the payload). */
     async releaseHeldForNous(owner: string, id: string, add: { body?: string; payload?: Record<string, unknown> } = {}): Promise<SpaceNotification | null> {
       const item = await deps.repository.get(owner, id);
-      if (!item?.dedupeKey || !item.payload.heldForNous || (item.status !== "OPEN" && item.status !== "READ")) return null;
+      // 12/12 stage 4: Nous's reply to a question back on an agent's card goes the same way, onto that card (`needsYouBackReply`).
+      if (!item?.dedupeKey || (!item.payload.heldForNous && !needsYouBackOwed(item)) || (item.status !== "OPEN" && item.status !== "READ")) return null;
       const payload = { ...item.payload };
       delete payload.heldForNous;
+      delete payload.back; // the stored card keeps it; the raise below marks it replied
       return service.raise({ ownerUserId: owner, roomId: item.roomId, paneId: item.paneId, source: item.source, kind: item.kind, severity: item.severity,
         title: item.title, body: add.body ?? item.body, link: item.link, dedupeKey: item.dedupeKey, payload: { ...payload, ...add.payload, alertAt: now(), releasedFromNous: now() }, telegram: null }, { realert: true });
     },
+    /**
+     * Operator 12/12 (stage 4): a card whose asker did not reply to his question back inside NEEDS_YOU_BACK_REPLY_MS says so (`noReplyAt`) and
+     * alerts once more; it left the wait by the clock already (`needsYouBackState`). Run each minute beside the inbox tick (Nous wiring).
+     */
+    async backNoReply(owner: string): Promise<number> {
+      let count = 0;
+      for (const item of await everyRecord(owner, { status: "WAITING", payloadHas: "back" })) {
+        const owed = needsYouBackState(item, Date.parse(now()));
+        if (owed?.state !== "NO_REPLY" || owed.entry.noReplyAt) continue;
+        const payload = { ...item.payload, back: [...needsYouBack(item).slice(0, -1), { ...owed.entry, noReplyAt: now() }], alertAt: now() };
+        // shortcut: a card with no dedupeKey cannot be raised again, so it is stamped without a new alert; give such cards a key if one ever asks back.
+        if (!item.dedupeKey) await service.addPayload(owner, item.id, payload);
+        else await service.raise({ ownerUserId: owner, roomId: item.roomId, paneId: item.paneId, source: item.source, kind: item.kind, severity: item.severity,
+          title: item.title, body: item.body, link: item.link, dedupeKey: item.dedupeKey, payload, telegram: null }, { realert: true });
+        count += 1;
+      }
+      return count;
+    },
     /** A question answered or a thread handled resolves its open notification. */
-    async resolve(owner: string, dedupeKey: string, reason = "resolved"): Promise<number> {
+    // Stage 7: `given` is one sentence of why and `by` who closed it (Space, Nous, a copilot; its own source when not named), on the card and its Thread.
+    async resolve(owner: string, dedupeKey: string, given?: string, by?: string): Promise<number> {
+      const reason = (given?.trim() || "its source closed it without saying why").slice(0, 300);
       const before = (await deps.repository.list(owner, { status: "WAITING", dedupeKey, limit: 200 })).filter((item) => item.dedupeKey === dedupeKey);
       // 17/11 (card 1e91952e closed 7 s after it was raised, no trace of why): each card records what closed it.
-      for (const item of before) await deps.repository.addPayload(owner, item.id, { resolvedReason: reason.slice(0, 300) }).catch(() => null);
+      const why = { resolvedReason: reason, ...(by ? { resolvedBy: by } : {}) };
+      for (const item of before) await deps.repository.addPayload(owner, item.id, why).catch(() => null);
       let count = await deps.repository.resolveByDedupeKey(owner, dedupeKey);
-      const closed: SpaceNotification[] = count ? before.map((item) => ({ ...item, status: "RESOLVED" as const, payload: { ...item.payload, resolvedReason: reason.slice(0, 300) } })) : [];
+      // Stage 10 live proof: the record read again, so what is announced and logged carries the stored close time (was resolvedAt null and the old updatedAt).
+      const closed: SpaceNotification[] = count ? await Promise.all(before.map(async (item) => (await deps.repository.get(owner, item.id).catch(() => null))
+        ?? { ...item, status: "RESOLVED" as const, payload: { ...item.payload, ...why } })) : [];
       // 2/11: a key merged into another open card (the same topic) closes that card.
       if (!count) for (const item of (await everyRecord(owner, { status: "WAITING", payloadHas: "mergedKeys" })).filter((entry) => Array.isArray(entry.payload.mergedKeys) && entry.payload.mergedKeys.includes(dedupeKey))) {
-        await deps.repository.addPayload(owner, item.id, { resolvedReason: reason.slice(0, 300) }).catch(() => null);
+        await deps.repository.addPayload(owner, item.id, why).catch(() => null);
         const updated = await deps.repository.setStatus(owner, item.id, "RESOLVED");
         if (updated?.status === "RESOLVED") { count += 1; closed.push(updated); }
       }

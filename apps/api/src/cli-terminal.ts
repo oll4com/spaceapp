@@ -94,6 +94,7 @@ import {
 } from "./cli-parity.js";
 import { buildSpaceAgentBootstrapPrompt } from "./agent-bootstrap.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
+import { codexAzureProfileId } from "./codex-azure-profile.js";
 import { findCliRunLifecycleAdapter } from "./cli-run-lifecycle-adapters.js";
 import { isCliRenderProofSession } from "./cli-render-proof-fixture.js";
 import { opencodeNativeSessionIdPattern } from "./opencode-native-session.js";
@@ -859,6 +860,7 @@ export interface FindSafeCodexThreadResumeSettingsInput {
 export interface CodexThreadResumeSettings {
   modelId: string;
   reasoningEffort: string | null;
+  modelProvider?: string;
 }
 
 export type CodexThreadResumeSettingsFinder = (
@@ -914,6 +916,7 @@ type CliSpawnSession = Pick<PaneCliSession, "codexThreadId" | "modelId"> & {
   codexForkThreadId?: string | null;
   codexResumeModelId?: string | null;
   codexResumeReasoningEffort?: string | null;
+  codexResumeModelProvider?: string;
   nativeTaskRef?: string | null;
   sessionId?: string;
 };
@@ -1444,7 +1447,7 @@ export async function findSafeCodexThreadResumeSettings(
   const codexHome = input.codexHome ?? codexDirectParityCodexHome;
   const stateDbPath = join(codexHome, "state_5.sqlite");
   const sql = `
-    SELECT model, reasoning_effort
+    SELECT model, reasoning_effort, model_provider
     FROM threads
     WHERE id = ${sqliteQuote(input.threadId)}
       AND cwd = ${sqliteQuote(input.cwd)}
@@ -1454,16 +1457,17 @@ export async function findSafeCodexThreadResumeSettings(
     LIMIT 2
   `;
   try {
-    const rows = readSqliteRows<{ model?: unknown; reasoning_effort?: unknown }>(stateDbPath, sql);
+    const rows = readSqliteRows<{ model?: unknown; reasoning_effort?: unknown; model_provider?: unknown }>(stateDbPath, sql);
     if (rows.length !== 1) return null;
     const modelId = rows[0]?.model;
     const reasoningEffort = rows[0]?.reasoning_effort;
+    const provider = typeof rows[0]?.model_provider === "string" ? { modelProvider: rows[0].model_provider } : {};
     if (typeof modelId !== "string" || !codexModelIdPattern.test(modelId)) return null;
     if (reasoningEffort === null || reasoningEffort === undefined || reasoningEffort === "") {
-      return { modelId, reasoningEffort: null };
+      return { modelId, reasoningEffort: null, ...provider };
     }
     if (typeof reasoningEffort !== "string" || !codexReasoningEffortPattern.test(reasoningEffort)) return null;
-    return { modelId, reasoningEffort };
+    return { modelId, reasoningEffort, ...provider };
   } catch {
     return null;
   }
@@ -3622,8 +3626,11 @@ export class CliTerminalManager {
     codexForkThreadId: string
   ): Promise<CliSpawnSession> {
     const settings = await this.withCodexResumeSettings(session);
+    // A thread forked onto the other provider (the pane's provider switch) runs the session's model: the thread's is not served there.
+    const crossProvider = settings.codexResumeModelProvider !== undefined &&
+      (settings.codexResumeModelProvider === codexAzureProfileId) !== (session.accountProfileId === codexAzureProfileId);
     return {
-      ...settings,
+      ...(crossProvider ? session : settings),
       codexThreadId: null,
       codexForkThreadId
     };
@@ -3641,7 +3648,8 @@ export class CliTerminalManager {
       return {
         ...session,
         codexResumeModelId: settings.modelId,
-        codexResumeReasoningEffort: settings.reasoningEffort
+        codexResumeReasoningEffort: settings.reasoningEffort,
+        codexResumeModelProvider: settings.modelProvider
       };
     } catch {
       return session;

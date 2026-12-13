@@ -4052,7 +4052,9 @@ export const spaceCliBrowserCommandSchema = z.discriminatedUnion("type", [
     /** The operator's explicit order (nous_msg id) for a reset or recovery handoff at a site whose stored sign-in works. */
     operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional(),
     kind: z.enum(["CAPTCHA", "LOGIN", "MFA", "OTHER"]),
-    reason: z.string().trim().min(1).max(500)
+    reason: z.string().trim().min(1).max(500),
+    /** Operator 12/12 (stage 6): the job that waits on the handoff; required, here or as a purpose clause of the reason (PURPOSE_MISSING). */
+    purpose: z.string().trim().min(10).max(200).optional()
   }).strict(),
   z.object({ type: z.literal("HANDOFF_STATUS") }).strict(),
   // Withdraws the agent's own request that no operator has taken yet (a wait that timed out, a wrong page).
@@ -8997,6 +8999,8 @@ export const userSettingsSchema = z.object({
   video: videoLaunchSettingsSchema.nullable().optional(),
   /** The operator's own colour combinations in the Design Studio (the built-in ones are DESIGN_COLOR_PRESETS). */
   designColorPresets: z.array(designColorPresetSchema).optional(),
+  /** The Design Studio's view: SIMPLE (brief, format, brand kit, the designer chooses) or ADVANCED (every option); unset reads as SIMPLE. */
+  designStudioMode: z.enum(["SIMPLE", "ADVANCED"]).optional(),
   /** Notification channels (in-app, toast, sound, desktop, Telegram) and per-source overrides. */
   notifications: notificationSettingsSchema.nullable().optional(),
   /** Nous, the mind of SpaceApp: on or off and its hourly turn limit. */
@@ -9089,6 +9093,7 @@ export const updateUserSettingsInputSchema = z.object({
   engineerCopilot: engineerCopilotLaunchSettingsSchema.nullable().optional(),
   video: videoLaunchSettingsSchema.nullable().optional(),
   designColorPresets: z.array(designColorPresetSchema).optional(),
+  designStudioMode: z.enum(["SIMPLE", "ADVANCED"]).optional(),
   notifications: notificationSettingsSchema.nullable().optional(),
   nous: nousSettingsSchema.nullable().optional(),
   youtubeSummaryModel: youtubeSummaryModelSchema.optional(),

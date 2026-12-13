@@ -128,6 +128,22 @@ describe("Engineer Copilot pool", () => {
     expect(f.workers()).toHaveLength(2);
   });
 
+  it("a worker held by its limit before space_engineer_next frees its project at once, uncounted, closes, and the same tick reopens it on Astra", async () => {
+    const f = pool([provider("claude", 80), provider("codex", 80)]);
+    await f.submit(1);
+    const stalled = vi.fn(async (pane: Pane) => pane.modelId === "claude:opus" ? { reason: "pace cap", limited: true, until: Date.now() + 60_000 } : null);
+    const tick = createEngineerPool({ ...f.deps, stalled, service: f.service, store: f.store }).tick;
+    await tick();
+    const [opus] = f.workers();
+    expect(opus).toMatchObject({ modelId: "claude:opus" });
+    const [result] = await tick();
+    expect(result!.closed).toEqual([opus!.id]);
+    expect(f.workers()).toEqual([expect.objectContaining({ modelId: "gpt-6-astra", terminalRuntimeId: "cli:codex" })]);
+    expect(await f.service.projects(OWNER)).toEqual([expect.objectContaining({ status: "LEASED", attempts: 0 })]);
+    await tick();
+    expect(f.workers()).toHaveLength(1);
+  });
+
   it("pins Engineer lead and worker launches to Opus and keeps other copilots' picks", () => {
     const worker = { mode: "TERMINAL", modelId: "claude:sonnet", reasoningEffort: "medium", engineerCopilotMetadata: { role: "WORKER" } };
     expect(claudeCopilotLaunch("cli:claude", worker)).toEqual({ modelId: "claude:opus", reasoningEffort: "high" });

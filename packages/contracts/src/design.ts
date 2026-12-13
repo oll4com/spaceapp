@@ -137,14 +137,124 @@ export function nearestDesignAspectRatio(width: number, height: number): DesignA
 }
 
 /** HTML templates (scripts/design-templates/*.html): text, logo and brand layers over an optional background image. */
-export const DESIGN_TEMPLATE_IDS = ["photo-headline", "gradient-headline", "quote-card", "release-announcement", "screenshot-frame", "wide-banner", "bold-thumbnail", "logo"] as const;
+export const DESIGN_TEMPLATE_IDS = ["photo-headline", "gradient-headline", "quote-card", "release-announcement", "screenshot-frame", "wide-banner", "bold-thumbnail", "logo", "stat-card", "feature-list", "comparison", "testimonial", "event", "carousel-slide"] as const;
 export const designTemplateIdSchema = z.enum(DESIGN_TEMPLATE_IDS);
 export type DesignTemplateId = z.infer<typeof designTemplateIdSchema>;
 export const DESIGN_TEMPLATE_LABELS: Record<DesignTemplateId, string> = {
   "photo-headline": "Photo with headline", "gradient-headline": "Gradient headline", "quote-card": "Quote card",
   "release-announcement": "Release announcement", "screenshot-frame": "Screenshot frame", "wide-banner": "Wide banner", "bold-thumbnail": "Bold thumbnail",
-  logo: "Logo"
+  logo: "Logo", "stat-card": "Statistic", "feature-list": "Feature list", comparison: "Before and after", testimonial: "Testimonial", event: "Event", "carousel-slide": "Carousel slide"
 };
+
+/**
+ * Ready motions of a template design (stage 12), rendered in the pane by scripts/space-design-motion.mjs and named by a MOTION
+ * request's `params.motionPreset`. `templateId`: the only template a preset fits; null fits every template.
+ */
+export const DESIGN_MOTION_PRESETS = Object.freeze([
+  { id: "reveal", label: "Reveal", hint: "Each element comes in, one after the other", templateId: null },
+  { id: "kinetic-headline", label: "Word by word", hint: "The headline builds up word by word", templateId: null },
+  { id: "logo-sting", label: "Logo sting", hint: "The logo pops in, then its name", templateId: "logo" },
+  { id: "count-up", label: "Count up", hint: "The number counts up to its value", templateId: "stat-card" },
+  { id: "carousel-reel", label: "Carousel reel", hint: "The pages play one after the other as one video", templateId: "carousel-slide" }
+] as const satisfies readonly { id: string; label: string; hint: string; templateId: DesignTemplateId | null }[]);
+export type DesignMotionPresetId = (typeof DESIGN_MOTION_PRESETS)[number]["id"];
+
+// Five points fit one page; put additional points on another carousel page.
+export const DESIGN_FEATURE_LAYOUT_MAX = 5;
+
+// ---- quality checks (plan clipboard:eomyn4R-tqpn, stage 1) ----------------------------------------
+/** The text layers a template measures (scripts/lib/space-design-checks.mjs). */
+export const DESIGN_TEXT_ROLES = ["headline", "subline", "cta", "badge", "url", "version", "quote", "author"] as const;
+/**
+ * Limits every template render is held to; shared by the API (agent deliveries are refused below them), the Studio's warnings
+ * and the designer's skill. Tuned 12/12 over every template × image format (docs/agents/design-pane.md, "Quality gate").
+ */
+export const DESIGN_CHECK_LIMITS = Object.freeze({
+  /** WCAG 2 AA: normal text, and large text (24 px, or 18.66 px bold, at the size it is seen). */
+  minContrast: 4.5,
+  minContrastLarge: 3,
+  largeViewedPx: 24,
+  largeBoldViewedPx: 18.66,
+  /** The smallest text as seen. The templates hold it themselves: every font-size is floored at --min-text (designMinTextPx). */
+  minViewedPx: 9,
+  /** A post is seen full width on a phone this wide (CSS px). */
+  phoneViewWidth: 375
+});
+/**
+ * Formats not seen full width on a phone: covers and headers at their desktop width, brand marks at their own size (CSS px).
+ */
+export const DESIGN_CHECK_VIEW_WIDTHS: Readonly<Record<string, number>> = Object.freeze({
+  "fb-cover": 820, "x-header": 600, "linkedin-banner": 800, "linkedin-company": 1128, "yt-banner": 2126,
+  logo: 1024, "logo-wide": 1600, "app-icon": 512
+});
+/** The font size, in a format's own px, that is seen at minViewedPx: the floor the renderer gives every text (--min-text). */
+export const designMinTextPx = (formatId: string, width: number): number =>
+  Math.ceil(DESIGN_CHECK_LIMITS.minViewedPx * width / (DESIGN_CHECK_VIEW_WIDTHS[formatId] ?? DESIGN_CHECK_LIMITS.phoneViewWidth) * 10) / 10;
+const textRole = z.enum(DESIGN_TEXT_ROLES);
+/** What the renderer measured of one text layer. */
+export const designMeasuredTextSchema = z.object({
+  role: textRole,
+  px: z.number().nonnegative(),
+  bold: z.boolean(),
+  /** WCAG contrast of the letters against what is under them (10th percentile); null when no letter pixel was found. */
+  contrast: z.number().min(1).max(21).nullable(),
+  insideSafeArea: z.boolean(),
+  letterPixels: z.number().int().nonnegative()
+}).strict();
+export type DesignMeasuredText = z.infer<typeof designMeasuredTextSchema>;
+export const designChecksSchema = z.object({
+  /** The factor the text was shrunk by to fit the safe box (1 = not shrunk). */
+  fit: z.number().positive().max(1),
+  /** Text still sticks out of its box at the smallest fit. */
+  overflow: z.boolean(),
+  insideSafeArea: z.boolean(),
+  minContrast: z.number().nullable(),
+  minViewedPx: z.number().nullable(),
+  texts: z.array(designMeasuredTextSchema.extend({ viewedPx: z.number().nonnegative(), large: z.boolean(), requiredContrast: z.number() }).strict()),
+  pass: z.boolean(),
+  reasons: z.array(z.string())
+}).strict();
+export type DesignChecks = z.infer<typeof designChecksSchema>;
+
+/** The verdict on a template render's measures, for the format it was made at. */
+export function evaluateDesignChecks(input: { formatId: string; width: number; fit: number; overflow: boolean; texts: DesignMeasuredText[] }): DesignChecks {
+  const limits = DESIGN_CHECK_LIMITS;
+  const scale = (DESIGN_CHECK_VIEW_WIDTHS[input.formatId] ?? limits.phoneViewWidth) / input.width;
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const texts = input.texts.map((text) => {
+    const viewedPx = round(text.px * scale);
+    const large = viewedPx >= limits.largeViewedPx || (text.bold && viewedPx >= limits.largeBoldViewedPx);
+    return { ...text, viewedPx, large, requiredContrast: large ? limits.minContrastLarge : limits.minContrast };
+  });
+  const reasons: string[] = [];
+  if (input.overflow) reasons.push("Text cut: it does not fit its box even at the smallest size.");
+  for (const text of texts) {
+    if (text.contrast !== null && text.contrast < text.requiredContrast) reasons.push(`Low contrast: ${text.role} ${text.contrast}:1 (needs ${text.requiredContrast}:1).`);
+    if (text.viewedPx < limits.minViewedPx) reasons.push(`Text too small: ${text.role} is ${text.viewedPx} px as seen (needs ${limits.minViewedPx} px).`);
+    if (!text.insideSafeArea) reasons.push(`Outside safe area: ${text.role} reaches where the network's own UI covers it.`);
+  }
+  const contrasts = texts.flatMap((text) => text.contrast === null ? [] : [text.contrast]);
+  return {
+    fit: input.fit, overflow: input.overflow, insideSafeArea: texts.every((text) => text.insideSafeArea),
+    minContrast: contrasts.length ? Math.min(...contrasts) : null, minViewedPx: texts.length ? Math.min(...texts.map((text) => text.viewedPx)) : null,
+    texts, pass: reasons.length === 0, reasons
+  };
+}
+
+/** WCAG 2 contrast of two #RRGGBB colours, the same formula the renderer measures with (scripts/lib/space-design-checks.mjs). */
+export function designColorContrast(first: string, second: string): number {
+  const luminance = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((c) => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+  const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return Math.round(((high! + 0.05) / (low! + 0.05)) * 100) / 100;
+}
+/** The colour pairs of a brand kit the templates draw text with, and those below DESIGN_CHECK_LIMITS (titles and buttons count as large text). */
+export function designBrandKitContrastIssues(colors: { background: string; surface: string; text: string; primary: string; accent: string }) {
+  const pairs = [["text", "background", DESIGN_CHECK_LIMITS.minContrast], ["text", "surface", DESIGN_CHECK_LIMITS.minContrast],
+    ["primary", "background", DESIGN_CHECK_LIMITS.minContrastLarge], ["accent", "background", DESIGN_CHECK_LIMITS.minContrastLarge]] as const;
+  return pairs.map(([foreground, background, required]) => ({ foreground, background, contrast: designColorContrast(colors[foreground], colors[background]), required }))
+    .filter((pair) => pair.contrast < pair.required);
+}
 
 // ---- ids ----------------------------------------------------------------------------------------
 const idOf = (prefix: string) => z.string().regex(new RegExp(`^${prefix}:[A-Za-z0-9_-]{6,80}$`));
@@ -164,7 +274,21 @@ export const DESIGN_SPACEAPP_BRAND_KIT_ID = "dbrand:spaceapp";
 export const designBrandKitColorsSchema = z.object({
   background: hexColor, surface: hexColor, text: hexColor, primary: hexColor, accent: hexColor
 }).strict();
-const fontName = z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9 -]+$/);
+/**
+ * The fonts a brand kit can use: SIL OFL files from each project's official release, under scripts/design-templates/fonts
+ * with their licence and a pinned SHA-256 (FONT_SHA256 in scripts/space-design-render.mjs); every one draws Greek and Latin.
+ */
+export const DESIGN_FONTS = [
+  { family: "Inter", file: "InterVariable.woff2", kind: "SANS" },
+  { family: "Commissioner", file: "CommissionerVariable.woff2", kind: "SANS" },
+  { family: "Literata", file: "LiterataVariable.woff2", kind: "SERIF" },
+  { family: "JetBrains Mono", file: "JetBrainsMonoVariable.ttf", kind: "MONO" }
+] as const;
+export type DesignFont = (typeof DESIGN_FONTS)[number];
+export const designFontFamilySchema = z.enum(DESIGN_FONTS.map((font) => font.family) as [DesignFont["family"], ...DesignFont["family"][]]);
+// A stored kit from before DESIGN_FONTS may name any font: that field reads as Inter, the rest of the kit stays.
+const storedFontName = designFontFamilySchema.catch("Inter");
+export const designBrandKitFontsSchema = z.object({ heading: storedFontName, body: storedFontName }).strict();
 /** A logo is an artifact the operator uploaded, or a built-in file under apps/web/public/brand (`brand:<file>`). */
 export const designBrandLogoSchema = z.union([artifactIdSchema, z.string().regex(/^brand:[a-z0-9-]{1,80}\.(svg|png)$/)]);
 export const designBrandKitSchema = z.object({
@@ -174,15 +298,19 @@ export const designBrandKitSchema = z.object({
   builtIn: z.boolean(),
   name: z.string().trim().min(1).max(80),
   colors: designBrandKitColorsSchema,
-  fonts: z.object({ heading: fontName, body: fontName }).strict(),
+  fonts: designBrandKitFontsSchema,
   logos: z.array(designBrandLogoSchema).max(4),
   /** How the brand speaks; requester and template text never overrides it. */
   voice: z.string().trim().max(1000).nullable(),
+  /** A kit the designer read off a website (stage 11): renders refuse it until the operator accepts it (migration 0463). Optional for rows from before. */
+  draft: z.boolean().optional(),
   createdAt: isoDateTime,
   updatedAt: isoDateTime
 }).strict();
 export type DesignBrandKit = z.infer<typeof designBrandKitSchema>;
-export const designBrandKitInputSchema = designBrandKitSchema.pick({ name: true, colors: true, fonts: true, logos: true, voice: true }).strict();
+/** `draft: false` is the operator accepting a draft kit. */
+export const designBrandKitInputSchema = designBrandKitSchema.pick({ name: true, colors: true, logos: true, voice: true, draft: true })
+  .extend({ fonts: z.object({ heading: designFontFamilySchema, body: designFontFamilySchema }).strict() }).strict();
 export type DesignBrandKitInput = z.infer<typeof designBrandKitInputSchema>;
 
 export const SPACEAPP_BRAND_KIT: Readonly<DesignBrandKit> = Object.freeze({
@@ -191,7 +319,7 @@ export const SPACEAPP_BRAND_KIT: Readonly<DesignBrandKit> = Object.freeze({
   builtIn: true,
   name: "SpaceApp",
   colors: { background: "#0A0E24", surface: "#121A3A", text: "#FFFFFF", primary: "#67D9F5", accent: "#93E9FA" },
-  fonts: { heading: "Inter", body: "Inter" },
+  fonts: { heading: "Inter", body: "Inter" } as DesignBrandKit["fonts"],
   logos: ["brand:spaceapp-logo.svg", "brand:spaceapp-dev-icon.svg"],
   voice: "Clear, technical and calm: say what SpaceApp does, no hype or unqualified superlatives.",
   createdAt: "2026-10-18T00:00:00.000Z",
@@ -292,12 +420,37 @@ export const designRequestStatusSchema = z.enum(DESIGN_REQUEST_STATUSES);
 export type DesignRequestStatus = z.infer<typeof designRequestStatusSchema>;
 export const DESIGN_REQUEST_OPEN_STATUSES: readonly DesignRequestStatus[] = ["QUEUED", "TAKEN", "IN_PROGRESS", "NEEDS_APPROVAL"];
 export const DESIGN_BRIEF_MAX = 4000;
+/** GRAPHIC makes designs; BRAND_KIT (stage 11) asks the designer to read the website in the brief and propose a draft brand kit. */
+export const DESIGN_REQUEST_PURPOSES = ["GRAPHIC", "BRAND_KIT"] as const;
+export const designRequestPurposeSchema = z.enum(DESIGN_REQUEST_PURPOSES);
 /** Technical: the image models take at most 3 reference images a generation. */
 export const DESIGN_REQUEST_MAX_REFERENCES = 3;
+/** Different directions of one request (stage 7): as many as the choice cards compare side by side. */
+export const DESIGN_MAX_VARIANTS = 3;
+export const DESIGN_VARIANT_LABELS = ["Variant A", "Variant B", "Variant C"] as const;
+/** Who picks among the variants: the OPERATOR on a Needs-you card (only the chosen one is finished), or the REQUESTER from the delivery. */
+export const designVariantChooserSchema = z.enum(["OPERATOR", "REQUESTER"]);
+const designVariantsSchema = z.number().int().min(1).max(DESIGN_MAX_VARIANTS);
 
 /** A template's fields (headline, subline, cta, colors, ...): limited here, each value validated by the renderer. */
 export const designTemplateParamsSchema = z.record(z.string().max(40), z.unknown())
   .refine((value) => Object.keys(value).length <= 20 && JSON.stringify(value).length <= 8000, "Template fields are limited.");
+
+export const designCarouselSlidesSchema = z.array(designTemplateParamsSchema).min(1);
+export type DesignCarouselSlide = z.infer<typeof designTemplateParamsSchema>;
+
+/** Keep each carousel together and in page order, preserving the first occurrence of each group. */
+export function orderDesignAssetGroups<T extends { groupId?: string | null; groupIndex?: number | null }>(assets: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const asset of assets) if (asset.groupId) groups.set(asset.groupId, [...(groups.get(asset.groupId) ?? []), asset]);
+  const emitted = new Set<string>();
+  return assets.flatMap((asset) => {
+    if (!asset.groupId) return [asset];
+    if (emitted.has(asset.groupId)) return [];
+    emitted.add(asset.groupId);
+    return groups.get(asset.groupId)!.sort((a, b) => (a.groupIndex ?? 0) - (b.groupIndex ?? 0));
+  });
+}
 
 export const designRequestSchema = z.object({
   id: designRequestIdSchema,
@@ -315,6 +468,11 @@ export const designRequestSchema = z.object({
   /** The Studio's template and its fields, when the requester chose them; else the Design pane's default template. */
   templateId: designTemplateIdSchema.nullable().optional(),
   params: designTemplateParamsSchema.nullable().optional(),
+  /** Absent on rows and fixtures from before migration 0463: GRAPHIC. */
+  purpose: designRequestPurposeSchema.optional(),
+  /** Absent on rows and fixtures from before migration 0466: one design, no choice. */
+  variants: designVariantsSchema.optional(),
+  chooser: designVariantChooserSchema.optional(),
   status: designRequestStatusSchema,
   resultAssetIds: z.array(designAssetIdSchema),
   /** The Design agent's open question to the operator, and the answer. */
@@ -339,7 +497,15 @@ export const designRequestCreateSchema = z.object({
   templateId: designTemplateIdSchema.optional(),
   params: designTemplateParamsSchema.optional(),
   designPaneId: paneIdSchema.optional(),
-  callback: designRequestCallbackSchema.optional()
+  callback: designRequestCallbackSchema.optional(),
+  /** Default GRAPHIC. */
+  purpose: designRequestPurposeSchema.optional(),
+  /** Default 1. More asks for that many different directions in the first format, labelled Variant A, B, C. */
+  variants: designVariantsSchema.optional(),
+  /** Default: the operator for their own request, else the requester. */
+  chooser: designVariantChooserSchema.optional(),
+  /** The operator's "I own this brand or may use it": a BRAND_KIT request needs it (checked in the API's createRequest). */
+  brandRights: z.literal(true).optional()
 }).strict();
 export type DesignRequestCreate = z.infer<typeof designRequestCreateSchema>;
 
@@ -355,6 +521,8 @@ export const designAssetMadeBySchema = z.object({
 export type DesignAssetMadeBy = z.infer<typeof designAssetMadeBySchema>;
 export const designAssetSchema = z.object({
   id: designAssetIdSchema,
+  groupId: idOf("dgroup").nullable().optional(),
+  groupIndex: z.number().int().min(0).nullable().optional(),
   ownerUserId: z.string().min(1).max(200),
   paneId: paneIdSchema.nullable(),
   requestId: designRequestIdSchema.nullable(),
@@ -377,7 +545,11 @@ export const designAssetSchema = z.object({
   /** What the graphic shows, with its exact text (mandatory since 2026-10-19; null on older rows). A PNG also carries it inside. */
   description: z.string().max(DESIGN_ASSET_DESCRIPTION_MAX).nullable(),
   madeBy: designAssetMadeBySchema.nullable(),
+  /** The quality gate's measures of a template render; null for images without a template text layer (generated, uploaded, motion). */
+  checks: designChecksSchema.nullable(),
   pinned: z.boolean(),
+  /** Starred by the operator in the Library (migration 0462); optional so rows and fixtures from before it stay valid. */
+  favorite: z.boolean().optional(),
   createdAt: isoDateTime,
   updatedAt: isoDateTime
 }).strict();

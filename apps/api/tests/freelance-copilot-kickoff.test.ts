@@ -5,6 +5,7 @@ import { InMemoryFreelanceCopilotRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus } from "@space/runtime";
 import { registerFreelanceCopilot } from "../src/freelance-copilot/wiring.js";
 import { createFreelanceCopilotService } from "../src/freelance-copilot/service.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 async function freelanceApp() {
   const app = Fastify();
@@ -80,22 +81,22 @@ describe("freelance copilot kickoff", () => {
     try {
       const ask = "Pass the Fiverr ID check by 5/12: the account stops taking orders then.";
       await service.note("user:operator", pane as Pane, { message: "Weekly Fiverr stats: 3 gigs, 41 impressions, 0 orders.\nFiverr asks for an ID check.", needsUser: true, ask });
-      await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(raise).toHaveBeenCalledOnce());
       type Card = { kind: string; severity: string; title: string; body: string; payload: Record<string, unknown> };
       const cards = () => raise.mock.calls.map(([card]) => card as unknown as Card);
-      // Operator 30/11 (nous_msg:0e4208da): the stats are an INFO report with no ask, the ID check its own question titled by it.
-      const report = cards().find((card) => card.kind === "REPORT")!, question = cards().find((card) => card.kind === "NEEDS_USER")!;
-      expect(report).toMatchObject({ severity: "INFO", title: "Dana: Weekly Fiverr stats: 3 gigs, 41 impressions, 0 orders." });
-      expect(report.payload.ask).toBeUndefined();
-      expect(report.body).toContain(`What you need to do: ${ask} (asked in its own card)`);
+      // Operator 30/11 (nous_msg:0e4208da): the ID check is the question, titled by it. Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the
+      // stats are that card's body, and no INFO report repeats them.
+      const question = cards().find((card) => card.kind === "NEEDS_USER")!;
+      expect(cards().filter((card) => card.kind === "REPORT")).toEqual([]);
       expect(question).toMatchObject({ severity: "ATTENTION", title: ask });
       expect(needsYouAsk(question).question).toBe(ask);
-      expect(question.body).not.toContain("Weekly Fiverr stats");
+      expect(question.body).toContain("Weekly Fiverr stats: 3 gigs, 41 impressions, 0 orders.\nFiverr asks for an ID check.");
+      expect(fixedQuestion(question)).toEqual(NOT_FIXED);
       // Stable 30/11 card c3e253b4: a needs_user report carries its ask to the card too.
       const brief = await service.createBrief("user:operator", pane as Pane, { text: "Job hunt" });
       const vpn = "Check the browser's thailand VPN route: Upwork and Contra do not load, so no hunt can run.";
       await service.reportItem("user:operator", pane as Pane, { eventId: brief.id, outcome: "needs_user", summary: "Hunt not run: 0 applied, 0 leads.", ask: vpn });
-      await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(4));
+      await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(2));
       expect(needsYouAsk(cards().filter((card) => card.kind === "NEEDS_USER")[1]!).question).toBe(vpn);
     } finally {
       await app.close();
@@ -107,7 +108,7 @@ describe("freelance copilot kickoff", () => {
     try {
       await service.note("user:operator", pane, { message: "Fiverr asks for an ID check by 5/12.", needsUser: true, ask: "Fiverr: verify your identity by 5 Dec?",
         options: ["I'll do it today", "Remind me on 3 Dec"], recommended: "I'll do it today" });
-      await vi.waitFor(() => expect(raise).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(raise).toHaveBeenCalledOnce());
       const question = raise.mock.calls.map(([card]) => card as unknown as { kind: string; title: string; body: string; payload: Record<string, unknown> }).find((card) => card.kind === "NEEDS_USER")!;
       expect(question.title).toBe("Fiverr: verify your identity by 5 Dec?");
       expect(needsYouAsk(question)).toMatchObject({ question: "Fiverr: verify your identity by 5 Dec?", options: ["I'll do it today", "Remind me on 3 Dec"], recommended: "I'll do it today" });

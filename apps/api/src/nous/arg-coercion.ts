@@ -64,3 +64,10 @@ export function flatPlanStep(raw: Record<string, unknown>): Record<string, unkno
   const { step: id, id: alt, ...rest } = inner as Record<string, unknown>;
   return { ...raw, step: { ...rest, ...step, step: id ?? alt } };
 }
+
+// Review 12/12: a value with the model's own tool-call markup leaked in ("<parameter name=\"step\">2") is the value inside it; a whole number is that number.
+export function withoutToolMarkup(value: unknown): unknown {
+  if (typeof value !== "string" || !/<\/?parameter\b/i.test(value)) return value;
+  const text = value.replace(/<\/?parameter\b[^>]*>/gi, "").trim();
+  return /^\d+$/.test(text) ? Number(text) : text;
+}

@@ -878,6 +878,16 @@ describe("U4: the top tool failures of 19/10", () => {
     expect(filledArgs(bad, schemas.space_goal_update.safeParse(bad).error!.issues)).toBeNull();
   });
 
+  it("12/12 step log: space_mail_read with only a messageId reads that message's thread, not refused", () => {
+    // The calls as made 8/12 08:23Z, 9/12 10:36Z, 11/12 12:51Z.
+    const made = { account: "someone@example.invalid", messageId: "1a1ab5fb8a2d846b" };
+    const fixed = renamedArgs(schemas.space_mail_read, made, schemas.space_mail_read.safeParse(made).error!.issues);
+    expect(fixed).toEqual({ ...made, threadId: "1a1ab5fb8a2d846b" });
+    expect(schemas.space_mail_read.safeParse(fixed).success).toBe(true);
+    // Not guessed: a call with neither id stays refused.
+    expect(filledArgs({ account: "someone@example.invalid" }, schemas.space_mail_read.safeParse({ account: "someone@example.invalid" }).error!.issues)).toBeNull();
+  });
+
   it("28/11: the one OPTIONAL argument a call named wrongly fills the argument it means, by name or as the call's words", async () => {
     // 28/11 19:10Z: space_answer_pane {room, pane, text: "1"} failed "Give an answer … (Ignored text: not arguments of this tool)"; 22/11 space_files_read {artifact}.
     const answer = z.object({ room: z.string(), pane: z.string(), answer: z.string().optional(), submit: z.boolean().optional(), decline: z.boolean().optional() });
@@ -887,6 +897,20 @@ describe("U4: the top tool failures of 19/10", () => {
     // 6/12 21:17Z space_lessons {q} failed "Give query, duplicates or merge (Ignored q: …)".
     const lessons = z.object({ query: z.string().optional(), duplicates: z.boolean().optional() });
     expect(renamedOptionalArg(lessons, { q: "mail" })).toEqual({ query: "mail" });
+    // 4-11/12 (step log): space_nous_followup {op, minutes: "25"} refused "Give exactly one trigger" ×6: the alias held, the number as text did not fit.
+    const followup = z.object({ op: z.enum(["add"]), inMinutes: z.number().int().min(1).optional() });
+    expect(renamedOptionalArg(followup, { op: "add", minutes: "25" })).toEqual({ op: "add", inMinutes: 25 });
+    expect(renamedOptionalArg(followup, { op: "add", minutes: "soon" })).toBeNull();
+    // 4-11/12 (step log): space_net_check {kind, target} refused "carried none of its required arguments" ×3; space_nous_followup {when} "Ignored when" ×4.
+    const net = { kind: "http", target: "https://example.test/" };
+    expect(renamedArgs(schemas.space_net_check, net, schemas.space_net_check.safeParse(net).error!.issues)).toEqual({ check: "http", host: "https://example.test/" });
+    expect(renamedOptionalArg(schemas.space_nous_followup, { op: "add", note: "x", when: "2026-12-10T22:30:00Z" })).toEqual({ op: "add", note: "x", at: "2026-12-10T22:30:00Z" });
+    // 12/12 (step log): space_git {query} refused "carried none of its required arguments" ×2: a literal commit-message search on dev.
+    const gitQuery = { query: "q-20261210-073617-08ae" };
+    expect(renamedArgs(schemas.space_git, gitQuery, schemas.space_git.safeParse(gitQuery).error!.issues)).toEqual({ op: "log", grep: "q-20261210-073617-08ae", grepMode: "fixed", repo: "dev" });
+    // Not guessed: a kind outside the check list stays a stray.
+    const rdns = { kind: "rdns", target: "192.0.2.1" };
+    expect(renamedArgs(schemas.space_net_check, rdns, schemas.space_net_check.safeParse(rdns).error!.issues)).toMatchObject({ host: "192.0.2.1", kind: "rdns" });
     // Left as they are (the refusal names them): the argument is already there, two stray keys, a flag, no argument it clearly means, or two it could mean.
     expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", answer: "1", text: "2" })).toBeNull();
     expect(renamedOptionalArg(answer, { room: "Main", pane: "Cody", text: "1", note: "x" })).toBeNull();
@@ -1092,6 +1116,17 @@ describe("U4: the top tool failures of 19/10", () => {
       result: expect.stringContaining("names company@example.org") });
     expect(await send("Sign in to example.net with wrong@example.net.")).toMatchObject({ ok: false, refused: true,
       result: expect.stringContaining("names company@example.net") });
+  });
+
+  it("12/12: a catalog line 'address = … site …' maps that address to the site, so a brief naming it is not held", async () => {
+    // Two Civo briefs naming space_owner@ were held: only the crew@ ("accounts") and space_mailbox_1@ ("applications") lines counted, through the word SpaceApp.
+    const f = tools({ operatorRules: async () => [{ id: "space_memory:catalog", title: "From address = the one each counterpart knows us by; catalog of our addresses",
+      body: "- Main uses: partners@unbox.example = affiliates; space_owner@spaceapp.example = SpaceApp VCs/cloud credits (NVIDIA, AWS, Civo, Backblaze); "
+        + "crew@spaceapp.example = SpaceApp tool/cloud accounts (Pulumi, Turso); space_mailbox_1@gmail.com = 9 SpaceApp applications incl. Anthropic." }] });
+    const send = (text: string) => f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text }, ctx);
+    expect((await send("civo.com thread: reply to Peter with the https://spaceapp.example/supporters/ link from space_owner@spaceapp.example.")).ok).toBe(true);
+    expect(await send("Reply on the civo.com thread from lab@spaceapp.example.")).toMatchObject({ ok: false, refused: true,
+      result: expect.stringContaining("names space_owner@spaceapp.example. Nothing sent.") });
   });
 
   it("lessons-ignored-stop-order 8/12: a send the operator's newer stop covers is refused before any pane is opened or prompted", async () => {

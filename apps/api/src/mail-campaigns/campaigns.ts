@@ -21,7 +21,7 @@ export interface CampaignEngineDeps {
   now(): string;
   event(owner: string, type: MailCampaignEventType, message: string, payload?: Record<string, unknown>, campaignId?: string | null): Promise<unknown>;
   /** Needs-you cards and results (source MAIL_COPILOT); resolve by dedupe key. */
-  notify?: { raise(input: NotificationRaiseInput): Promise<unknown>; resolve(owner: string, dedupeKey: string): Promise<unknown> };
+  notify?: { raise(input: NotificationRaiseInput): Promise<unknown>; resolve(owner: string, dedupeKey: string, reason?: string): Promise<unknown> };
   /** The owner's newest open Mail Copilot pane, where the review card shows. */
   mailPane?(owner: string): Promise<{ id: string; roomId: string } | null>;
   /** The owner's own mailboxes test copies may go to without approval. */
@@ -175,14 +175,15 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     const outside = seeds.filter((seed) => !own.has(seed) && !domains.has(mailAddressDomain(seed)) && seed !== "check-auth@verifier.port25.com");
     if (outside.length) throw new SpaceConflictError(`Test copies go only to the operator's own mailboxes (connected accounts and the senders' own domains): ${outside.join(", ")}.`);
   }
-  async function card(owner: string, row: MailCampaign, body: string) {
+  async function card(owner: string, row: MailCampaign, review: { body: string; what: string; why: string; text: string }) {
     if (!deps.notify) return;
     // The review belongs in the Mail Copilot pane (Needs you shows cards of open panes); without one it still reaches the notifications.
     const where = await deps.mailPane?.(owner) ?? null;
     // Only Decline here: the operator approves in the pane, after reading every mail (approval binds what they read). No recommended option.
     await deps.notify.raise({ ownerUserId: owner, roomId: where?.roomId ?? null, paneId: where?.id ?? null, source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW", severity: "ATTENTION",
-      title: `Approve mail campaign "${row.name}"?`, body, link: where ? { roomId: where.roomId, paneId: where.id, target: `campaign:${row.id}` } : {}, dedupeKey: campaignReviewKey(row.id),
-      payload: { campaignId: row.id, fingerprint: row.fingerprint, ask: makeNeedsYouAsk(`Read and approve mail campaign "${row.name}" in Mail Copilot → Campaigns`, { kind: "COPILOT_DECISION", copilot: "MAIL", item: "CAMPAIGN", itemId: row.id }, ["Decline"]) },
+      title: `Approve mail campaign "${row.name}"?`, body: review.body, link: where ? { roomId: where.roomId, paneId: where.id, target: `campaign:${row.id}` } : {}, dedupeKey: campaignReviewKey(row.id),
+      payload: { campaignId: row.id, fingerprint: row.fingerprint, what: review.what, why: review.why, review: { text: review.text },
+        ask: makeNeedsYouAsk(`Read and approve mail campaign "${row.name}" in Mail Copilot → Campaigns`, { kind: "COPILOT_DECISION", copilot: "MAIL", item: "CAMPAIGN", itemId: row.id }, ["Decline"]) },
 
       telegram: null } as NotificationRaiseInput);
   }
@@ -190,7 +191,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
   async function backToReview(owner: string, row: MailCampaign, why: string) {
     const updated = await repository.updateCampaign(owner, row.id, { status: "IN_REVIEW", approval: null, fingerprint: null }, [row.status]);
     if (!updated) return row;
-    await deps.notify?.resolve(owner, campaignReviewKey(row.id));
+    await deps.notify?.resolve(owner, campaignReviewKey(row.id), `the campaign changed (${why}) and is asked again`);
     await deps.event(owner, "BACK_TO_REVIEW", `"${row.name}" went back to review: ${why}`, { previousApproval: row.approval }, row.id);
     return submit(owner, row.id, true).catch(async (error) => {
       await deps.event(owner, "NOTE", `"${row.name}" is a draft again: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), {}, row.id);
@@ -208,7 +209,11 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     const checks = await latestChecks(owner, row.id, row.fingerprint);
     const flagged = lists.filter((list) => list.consentBasis === "B2B" || list.consentBasis === "IMPORTED");
     const skipped = Object.entries(audience.skipped).map(([reason, count]) => `${count} ${reason}`).join(", ");
-    return ["Read every mail and approve in Mail Copilot → Campaigns (Go to pane).", `From: ${sender.displayName} <${sender.address}> (${sender.config.route}, warm-up stage ${sender.warmup.stage})`,
+    const body = ["Read every mail and approve in Mail Copilot → Campaigns (Go to pane).", "Nothing is sent until you approve there. Decline returns the campaign to draft without sending.",
+      "Full template text, including products and prices: More → Draft. Read each recipient's filled-in mail in Campaigns.",
+      ...(row.goal ? [`Purpose: ${row.goal}`] : []),
+      `Audience: ${audience.recipients.length} eligible recipients from ${lists.map((list) => `${list.name} (${list.consentBasis})${list.description ? `: ${list.description}` : ""}`).join("; ")}`,
+      `From: ${sender.displayName} <${sender.address}> (${sender.config.route}, warm-up stage ${sender.warmup.stage})`,
       `Subject: ${version.subject}`, ...(version.attachments.length ? [`Attachments: ${version.attachments.map(mailAttachmentInfo).map((file) => `${file.filename} (${Math.ceil(file.bytes / 1024)} KB)`).join(", ")}`] : []),
       `Template: version ${version.version}, fingerprint ${version.fingerprint.slice(0, 8)}`,
       `Lists: ${lists.map((list) => `${list.name} (${list.consentBasis})`).join(", ")}`, `Recipients: ${audience.recipients.length}${skipped ? `; left out: ${skipped}` : ""}`,
@@ -219,6 +224,9 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       `Checks: ${checks.length ? checks.map((check) => `${check.kind} ${check.status}${check.score === null ? "" : ` ${check.score}`}`).join(", ") : "none run"}`,
       ...(allowance ? [`Seed FAIL let through to review by ${allowance.by}: ${allowance.reason}`] : []),
       `Fingerprint: ${row.fingerprint?.slice(0, 12)}`].join("\n");
+    // The full draft bypasses the card body's technical bound; explicit context prevents an unrelated pane report becoming its subject.
+    return { body, what: `${audience.recipients.length} recipient${audience.recipients.length === 1 ? "" : "s"}: ${version.subject}`,
+      why: "Only you can approve a campaign after reading every recipient's mail. Nothing sends before that approval.", text: version.text };
   }
   /** Nous's one-campaign exception (plan clipboard:gOeW-GAtCN5T step 3): a SEED FAIL with Spam on fewer than half the copies, allowed for this exact fingerprint. */
   async function seedAllowance(owner: string, id: string, fingerprint: string, check: MailCampaignCheck) {
@@ -476,7 +484,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
 
   async function resumeCampaign(owner: string, row: MailCampaign, by: string) {
     await repository.updateCampaign(owner, row.id, { status: "APPROVED", pauseReason: null }, ["PAUSED"]);
-    await deps.notify?.resolve(owner, campaignNoticeKey(row.id, "paused"));
+    await deps.notify?.resolve(owner, campaignNoticeKey(row.id, "paused"), `the campaign was resumed by ${by}`);
     await deps.event(owner, "RESUMED", `"${row.name}" resumed by ${by}.`, { by, pauseReason: row.pauseReason }, row.id);
   }
   /** Operator 3/11 18:28 BKK («αυτα πρεπει να τα κανεις εσυ»): a campaign the infrastructure paused (its route, or the database before
@@ -673,15 +681,21 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
         ...(await repository.listSends(owner, id, { status: ["SENT"] })).filter((send) => send.messageId && own.has(seedMailbox(send.address)))
           .map((send) => ({ seed: send.address, messageId: send.messageId!, kind: "SENT" as const }))];
       if (!seeds.length || !deps.seedMessage) throw new SpaceConflictError("Send test copies (space_mail_campaign_test) or the campaign's mail to the operator's own Gmail first.");
-      const placements = await Promise.all(seeds.map(async ({ seed, messageId, kind }) => {
+      // Each check is a fresh send (Nous 11/12, plan gOeW-GAtCN5T): a copy that already has a verdict is never read again, so one send never counts as several checks.
+      const read = new Set((await repository.listChecks(owner, { campaignId: id })).filter((check) => check.kind === "SEED")
+        .flatMap((check) => ((check.details.placements as Array<{ messageId?: string; where?: string }> | undefined) ?? []).filter((placement) => placement.where !== "NOT_FOUND").map((placement) => placement.messageId)));
+      const fresh = seeds.filter((seed) => !read.has(seed.messageId));
+      if (!fresh.length) throw new SpaceConflictError("Every seed copy of this campaign was already read; send fresh test copies (space_mail_campaign_test) or the campaign's mail to an own mailbox for a new seed check.");
+      const placements = await Promise.all(fresh.map(async ({ seed, messageId, kind }) => {
         const found = await deps.seedMessage!(owner, seedMailbox(seed), messageId).catch(() => null);
         const labels = found?.labels;
-        const where = !labels ? "NOT_FOUND" : labels.includes("SPAM") ? "SPAM" : labels.includes("CATEGORY_PROMOTIONS") ? "PROMOTIONS" : labels.includes("INBOX") ? "INBOX" : "OTHER";
+        // A copy moved to Trash no longer shows where Gmail put it: UNKNOWN, never clean.
+        const where = !labels ? "NOT_FOUND" : labels.includes("TRASH") ? "UNKNOWN" : labels.includes("SPAM") ? "SPAM" : labels.includes("CATEGORY_PROMOTIONS") ? "PROMOTIONS" : labels.includes("INBOX") ? "INBOX" : "OTHER";
         const headers = (found?.headers ?? []).filter((entry) => SEED_VERDICT_HEADER.test(entry.name)).map((entry) => ({ name: entry.name, value: entry.value.slice(0, 2000) }));
         return { seed, kind, messageId, where, auth: seedAuth(headers), headers };
       }));
       const spam = placements.filter((placement) => placement.where === "SPAM").length;
-      const missing = placements.filter((placement) => placement.where === "NOT_FOUND").length;
+      const missing = placements.filter((placement) => placement.where === "NOT_FOUND" || placement.where === "UNKNOWN").length;
       const said = (placement: (typeof placements)[number]) => `${placement.seed}: ${placement.where}${placement.auth ? ` (spf=${placement.auth.spf} dkim=${placement.auth.dkim} dmarc=${placement.auth.dmarc})` : ""}`;
       const check = await record(owner, row, sender, fingerprint, { kind: "SEED", status: spam ? "FAIL" : missing ? "WARN" : "PASS", score: Math.round(100 * (placements.length - spam) / placements.length),
         details: { placements, findings: placements.map(said), fixes: spam ? ["read the DNS, SpamAssassin and content checks; a new sender warms up slowly"] : [] } });
@@ -753,7 +767,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     submit: (owner: string, id: string) => submit(owner, id),
     /**
      * The operator's decision (a person in the rail or Needs you, or an approved Nous decision): approve binds the fingerprint the card showed
-     * and freezes the audience; cancel or decline sends it back to draft. Never called by an agent; Nous approves only under "May send" (space_mail_campaign_approve).
+     * and freezes the audience; cancel or decline sends it back to draft. Never called by an agent; Nous never approves (operator 12/12), it may only decline.
      */
     async decide(owner: string, id: string, decision: "approve" | "cancel" | "decline", by: { who: string; via: "RAIL" | "NOUS"; decisionId: string | null; note?: string; fingerprint?: string }) {
       const row = await campaign(owner, id);
@@ -761,7 +775,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       // The operator approves what they read: only the pane's Approve carries the fingerprint of the mails on their screen.
       if (decision === "approve" && !by.fingerprint) throw new SpaceConflictError(`Read the mails of "${row.name}" in Mail Copilot → Campaigns and approve there.`);
       if (decision === "approve" && by.fingerprint !== row.fingerprint) throw new SpaceConflictError(`"${row.name}" changed since you opened it: read it again before approving.`);
-      await deps.notify?.resolve(owner, campaignReviewKey(id));
+      await deps.notify?.resolve(owner, campaignReviewKey(id), `the campaign was ${decision === "approve" ? "approved" : decision === "decline" ? "declined" : "cancelled"} by ${by.who}`);
       if (decision !== "approve") {
         await repository.updateCampaign(owner, id, { status: "DRAFT", fingerprint: null }, ["IN_REVIEW"]);
         await deps.event(owner, "DECLINED", `"${row.name}" declined by the operator${by.note ? `: ${by.note}` : ""}.`, { by: by.who, via: by.via }, id);
@@ -802,7 +816,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
       if (row.status === "SENDING") throw new SpaceConflictError("Pause the campaign first, then stop it.");
       await repository.updateCampaign(owner, id, { status: "STOPPED" });
       for (const send of await repository.listSends(owner, id, { status: ["PENDING"] })) await repository.updateSend(owner, id, send.contactId, { status: "SKIPPED", skipReason: "campaign stopped" }, ["PENDING"]);
-      await deps.notify?.resolve(owner, campaignReviewKey(id));
+      await deps.notify?.resolve(owner, campaignReviewKey(id), "the campaign was stopped");
       await deps.event(owner, "STOPPED", `"${row.name}" stopped by ${by}.`, {}, id);
       return campaign(owner, id);
     },
@@ -810,7 +824,7 @@ export function createCampaignEngine(deps: CampaignEngineDeps) {
     async remove(owner: string, id: string, by: string) {
       const row = await campaign(owner, id);
       if (!await repository.deleteCampaign(owner, id, ["DRAFT", "TESTING", "STOPPED", "DONE"])) throw new SpaceConflictError(`"${row.name}" is ${row.status}: stop it first, then delete it.`);
-      await deps.notify?.resolve(owner, campaignReviewKey(id));
+      await deps.notify?.resolve(owner, campaignReviewKey(id), `the campaign was deleted by ${by}`);
       await deps.event(owner, "NOTE", `Campaign "${row.name}" (${id}, ${row.status}) deleted by ${by}.`, {}, null);
     },
     /** A campaign's counts only (the Nous Marketing page; results() adds every send). */

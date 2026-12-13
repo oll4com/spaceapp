@@ -4,7 +4,7 @@ import { geminiQuotaHold } from "../src/nous/pane-quota-guard.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeMaxHasNoRoom, CONVERSATION_MAX, createHandoverSummary, createPaneConversation, createQuotaHandover, SUMMARY_MAX, RESUME_TEXT, handoverCovers, handoverTarget, quotaPool, runtimeOfType, withRoomText, type QuotaHandoverDeps, type QuotaHandoverRecord } from "../src/nous/quota-handover.js";
+import { claudeMaxHasNoRoom, CONVERSATION_MAX, createHandoverSummary, createPaneConversation, createQuotaHandover, gatewayStopLine, SUMMARY_MAX, RESUME_TEXT, handoverCovers, handoverTarget, quotaPool, runtimeOfType, withRoomText, type QuotaHandoverDeps, type QuotaHandoverRecord } from "../src/nous/quota-handover.js";
 import { renderNousProviderAdvice, type NousProviderRoom } from "../src/nous/tokens.js";
 import { ACCOUNT_VERIFICATION_RULE } from "../src/agents-dashboard.js";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
@@ -287,6 +287,12 @@ describe("quota handover", () => {
     expect(withRoomText(claudeOutGeminiReady)).toContain("code → GPT-6 Astra (pane type codex, model gpt-6-astra)");
     expect(withRoomText(claudeOutGeminiReady)).toContain("never Flash 3.8 or Antigravity");
     expect(handoverTarget([room("claude", "Claude Max", 2), room("codex", "Codex", 40)], true)).toMatchObject({ pool: "codex", modelId: "gpt-6-astra" });
+    // 11/12 (Bruno): a run the Gateway refused at its 90% stop or a daily cap names where the work goes; other failures say nothing.
+    const stop = gatewayStopLine("Bruno", "Finn", "Z.AI has spent about $270.58 of its $300 credit; Space Gateway stops at 90% so the card is never charged.", claudeOutGeminiReady);
+    expect(stop).toContain("Finn's run failed on a Space Gateway stop");
+    expect(stop).toContain("code → GPT-6 Astra (pane type codex");
+    expect(gatewayStopLine("Bruno", "Iris", "key opencode-free-pools has spent $59.82 of its $60.00 daily cap", claudeOutGeminiReady)).toContain("Iris");
+    expect(gatewayStopLine("Bruno", "Finn", "ECONNRESET", claudeOutGeminiReady)).toBeNull();
     expect(handoverTarget(codexOut, false)).toMatchObject({ pool: "gemini" });
     // 4/12: the catalog refused Gemini while the advice showed room: the refusal is a hold naming another provider, never Gemini again.
     const geminiOut = geminiQuotaHold({ ok: false, display: "x", result: "Gemini: No Google account has available Gemini quota." }, claudeOutGeminiReady);

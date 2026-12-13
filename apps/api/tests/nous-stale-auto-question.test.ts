@@ -119,7 +119,8 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     }).execute("space_send_to_pane", { room: room.name, panes: ["Cody"], text: "Build 0.1.20" }, ctx);
     expect(withCard).toMatchObject({ ok: false, refused: true, display: "Not sent: its question is open" });
 
-    const activeWork: PaneReport = { ...autoQuestion, id: "report:w1", source: "AGENT", status: "PROGRESS", summary: "Building APK" };
+    // Fresh: a progress report unmoved 2 h settles (workOpen) and no longer holds the pane.
+    const activeWork: PaneReport = { ...autoQuestion, id: "report:w1", source: "AGENT", status: "PROGRESS", summary: "Building APK", at: new Date().toISOString() };
     const busy = await makeTools({
       roomTool,
       paneLastReport: async () => autoQuestion,
@@ -143,6 +144,10 @@ describe("Daily Nous errors 30/11: stale AUTO QUESTION & empty-Enter on IDLE pan
     expect(questionOpen(boardInput("idle"), closeCtx)).toBe(false);
     expect(questionOpen(boardInput("waiting"), closeCtx)).toBe(true);
     expect(closeoutSkipReason(boardInput("waiting"), closeCtx)).toBe("busy");
+    // 11/12 Zoe: "waiting" on a failed run is stopped, not busy; once prompted again it works and is busy.
+    const runFailed: PaneReport = { ...autoQuestion, id: "report:rf", status: "BLOCKED", summary: "Run failed 30 min ago: Z.AI credit; switch its model or restart it." };
+    expect(closeoutSkipReason(boardInput("waiting", { report: runFailed }), closeCtx)).toBeNull();
+    expect(closeoutSkipReason(boardInput("working", { report: runFailed }), closeCtx)).toBe("busy");
   });
 });
 

@@ -43,7 +43,7 @@ export function useDesignData(pane: Pane, enabled: boolean): DesignData {
         const [settingsResponse, requestsResponse, assetsResponse, kitsResponse, eventsResponse] = await Promise.all([
           api.designSettings(pane.id),
           api.designRequests(pane.id).catch(() => null),
-          api.designAssets(pane.id, { limit: 200 }).catch(() => null),
+          api.designAssets(pane.id).catch(() => null),
           api.designBrandKits().catch(() => null),
           api.designEvents(pane.id, 100).catch(() => null)
         ]);

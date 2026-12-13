@@ -3,8 +3,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   monitoringActionBeginSchema, monitoringActionFinishSchema, monitoringActionIdSchema, monitoringEventIdSchema, monitoringLogQuerySchema, monitoringMemoryCreateSchema, monitoringMemoryIdSchema, monitoringMemoryKindSchema, monitoringMemoryUpdateSchema,
-  monitoringPromQuerySchema, monitoringSeveritySchema, monitoringAlertIdSchema, engineerFlagSchema, type Pane
+  monitoringPromQuerySchema, monitoringSeveritySchema, monitoringAlertIdSchema, engineerFlagSchema, type Pane, needsYouAboutWhy
 } from "@space/contracts";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import { engineerFlagResult, flagIntake, type EngineerIntake } from "../engineer-copilot/intake.js";
 import { alertGroupKey, type MonitoringCopilotService } from "./service.js";
@@ -100,8 +101,9 @@ export function registerMonitoringCopilotAgentRoutes(app: FastifyInstance, servi
     return { event, engineer: await engineerFlagResult(deps.engineer, owner, flagIntake("MONITORING", alertId, alertGroupKey(alert), flag)) };
   });
   handle("post", "ask", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional() }).strict(), request.body ?? {});
-    return { question: await service.ask(owner, pane, input) };
+    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional(), ...needsYouAboutWhy }).strict(), request.body ?? {});
+    // Operator 12/12 (Needs you stage 6, NEEDSYOU-004): a question says what it is about and why it needs the operator, or it is refused (422).
+    return { question: await service.ask(owner, pane, { ...statedAsk("MONITORING_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) }) };
   });
   handle("post", "events/:id/wait", async ({ owner, pane }, request) => service.waitForAnswer(owner, pane, id(request, monitoringEventIdSchema),
     parseBody(z.object({ waitMs: z.number().int().min(0).max(50_000).default(30_000) }).strict(), request.body ?? {}).waitMs));

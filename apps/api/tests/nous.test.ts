@@ -329,18 +329,18 @@ describe("Nous's world", () => {
   });
 
   // 28/11 Bruno/Hugo: its BLOCKED report ("promote held") went stale while it sat idle; it was refused every new prompt as an "open question".
-  // Busy-pane guard (operator 28/11 22:16 BKK): a blocked pane takes no other task, however old its report; its question still names space_answer_pane.
-  it("gives no new work to a pane whose blocked report is 30+ min old, and holds one blocked just now on its question", async () => {
+  // Since 12/12 (0b47b131e0, engproj:1TJyjBe5pIXp) a blocked report 30+ min quiet is settled like the closeout tick reads it, so the pane takes new work.
+  it("holds a pane blocked just now on its question and lets new work through once its blocked report is 30+ min quiet", async () => {
     const f = toolFixture();
-    let at = new Date(Date.now() - 31 * 60_000).toISOString();
+    let at = new Date().toISOString();
     f.deps.paneLastReport = async () => ({ status: "BLOCKED", source: "AGENT", at, summary: "promote held, next allowed 03:36Z", body: null });
     f.deps.paneWatch = { checked: vi.fn(async () => ({ ok: true, display: "", result: "" })) } as never;
     const tools = createNousTools(f.deps);
     expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Verify the promote on stable" }, ctx))
-      .toMatchObject({ ok: false, display: "Not sent: busy pane", result: expect.stringContaining("its last report is blocked") });
-    at = new Date().toISOString();
-    expect(await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Verify the promote on stable" }, ctx))
       .toMatchObject({ ok: false, display: "Not sent: its question is open" });
+    at = new Date(Date.now() - 31 * 60_000).toISOString();
+    expect((await tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "Verify the promote on stable" }, ctx)).ok).toBe(true);
+    expect(f.roomTool).toHaveBeenCalledWith("send_to_pane", expect.objectContaining({ panes: ["pane:andy0001"] }), expect.anything());
   });
 
   // Goal 7365014c (28/11 Dino/Andy): its needs-you card was acked and the pane restarted IDLE, yet its NEEDS_YOU report refused every send.
@@ -1173,13 +1173,14 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       f.store.updatePaneBrowserSession("browser_session:cody", { pages: [{ pageId: "c1", kind: "PAGE", url: "https://www.patreon.com/payouts?step=2", title: "Payouts",
         isActive: true, openerPageId: null, canGoBack: false, canGoForward: false }] } as never);
       const [sent] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Patreon payouts", checked: ["Vault: the login is filled, the bank form waits"],
-        items: [{ text: "Enter the bank details on Patreon payouts", dataOwner: "PERSONAL", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
+        items: [{ text: "Enter the bank details on Patreon payouts", about: "Patreon payouts: the synthetic creator account", why: "Only the operator can do this synthetic step himself", effects: ["The agent goes on with the payout", "The agent stops and reports"], dataOwner: "PERSONAL", target: "url:https://www.patreon.com/payouts", options: ["Done", "Failed"], recommended: "Done" }] }]);
       expect(sent).toMatchObject({ ok: true });
       const page = { roomId: f.room.id, paneId: cody, target: "tab:c1" };
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "NOUS", kind: "NEEDS_HANDS", link: expect.objectContaining({ paneId: f.andy.id }),
         payload: expect.objectContaining({ browserPage: page }) }), expect.anything());
       // Operator 7/12: a hands ask with no --target names its answers (PAGELESS_HANDS_RULE); the page still comes from the browser this CLI drives.
       await f.wiring.paneReports.report(f.room, f.andy, { status: "needs-you", summary: "Patreon asks for the bank code: type it on the payouts page", checked: ["mail: no code"],
+        about: "Patreon payouts: the synthetic creator account", why: "Only the operator can do this synthetic step himself", effects: ["I go on with the payout", "I stop and report"],
         options: ["Done", "Failed"], recommended: "Done" } as never);
       expect(f.raise).toHaveBeenLastCalledWith(expect.objectContaining({ source: "AGENT", kind: "NEEDS_YOU", payload: expect.objectContaining({ browserPage: page }) }), expect.anything());
     } finally { await f.app.close(); }
@@ -1476,6 +1477,10 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       // An over-long note is clipped, not refused.
       const [long] = await f.run(["space_nous_followup", { op: "add", note: "n".repeat(1_500), inMinutes: 30 }]);
       expect(long).toMatchObject({ ok: true });
+      // Step log 4-11/12: {op, minutes: "25"} and {note, minutes: "20"} were refused "Give exactly one trigger": minutes as text is inMinutes.
+      const [named, bare] = await f.run(["space_nous_followup", { op: "add", note: "Check Dana", minutes: "25" }], ["space_nous_followup", { note: "Check Dana again", minutes: "20" }]);
+      expect(named).toMatchObject({ ok: true });
+      expect(bare).toMatchObject({ ok: true });
     } finally {
       await f.app.close();
     }
@@ -1655,7 +1660,7 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       const id = /Plan (clipboard:[^ ]+) recorded/.exec(created!.result)![1]!;
       const [waits, checked, card, step] = await f.run(["space_plan_update", { plan: id, waitsOn: { kind: "THIRD_PARTY", what: long }, reason: "both steps need the relay" }],
         ["space_pane_checked", { room: "Main", pane: "Andy", verdict: "OK_WORKING", note: long }],
-        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ text: long }], checked: ["Vault: no login for the bank"] }],
+        ["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: [{ text: long, about: "The synthetic mail relay of the test host", why: "Only the operator can do this synthetic step himself" }], checked: ["Vault: no login for the bank"] }],
         ["space_plan_update", { plan: id, step: 2, status: "COMPLETED" }]);
       // 31/10: a plan's wait is whole (stored as JSON); until then clipped at 200.
       expect(waits).toMatchObject({ ok: true });
@@ -1665,6 +1670,9 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
       expect(checked).toMatchObject({ ok: true });
       expect(checked!.result).not.toContain("Clipped");
       expect(card).toMatchObject({ ok: true, result: expect.stringContaining("(Clipped to fit: items.0.text 200 of 292 characters;") });
+      // Step log 9/12: items sent as a JSON string were parsed after the clip and refused; its about is a card line too.
+      const [asString] = await f.run(["space_notify_operator", { room: "Main", pane: "Andy", title: "Sign in", items: JSON.stringify([{ text: long, about: `${"Acme invoice 114 for March hosting, billed to the company account. ".repeat(4)}end.`, why: "Only the operator can do this synthetic step himself" }]), checked: ["Vault: no login for the bank"] }]);
+      expect(asString).toMatchObject({ ok: true, result: expect.stringContaining("items.0.text 200 of 292 characters, items.0.about 200 of 272 characters") });
       expect(step).toMatchObject({ ok: true, result: expect.stringMatching(/^IN_PROGRESS 50%/) });
       expect(step!.result).not.toContain("Clipped");
       // Queue item 45e: a new step's title is clipped, not refused whole; a step's notes are whole since 31/10 (were clipped at 1,000).

@@ -175,15 +175,36 @@ export function createNousFollowups(deps: NousFollowupsDeps) {
         || (!pane && args.ticket === undefined && item.trigger.kind === "TIME");
       const same = named.size ? (await deps.repository.list(owner, 0)).find((item) => item.status === "OPEN"
         && [...followedIds(item.note)].some((id) => named.has(id) && sameWait(item, id))) : undefined;
+      // 30/11: `replaces` cancelled the old one only when both notes named the same id, so a reworded replacement left both open.
+      const retire = async () => { if (replaced?.status === "OPEN" && replaced.id !== same?.id) await deps.repository.close(owner, replaced.id, "CANCELLED", "Replaced by Nous"); };
       if (same && args.replaces === same.id) await deps.repository.close(owner, same.id, "CANCELLED", "Replaced by Nous");
       // The same pane again already wakes Nous: nothing to retry.
       else if (same && samePane(same)) return { ok: true, display: `${same.id} already waits on ${pane!.paneLabel}`, result: `Nothing added: ${same.id} already wakes you when ${pane!.paneLabel} finishes: ${lineOf(same)}` };
-      else if (same) {
+      else if (same?.trigger.kind === "TIME" && !pane && args.ticket === undefined) {
+        // 12/12 (goal 53bf54b0): 17 of 22 refusals here since 11/12 09:30Z ended the turn with nothing set (a 25-min Skroutz order check whose note
+        // also listed request e7865f39 lost to its follow-up due 13:05Z next day), so a time wait on an id joins that one, which fires at the earlier time.
+        const due = args.at !== undefined ? Date.parse(args.at) : now() + args.inMinutes! * 60_000;
+        if (due <= now()) return fail("The time must be in the future.");
+        const core = noteCore(args.note);
+        const holds = same.note.split("\n").some((line) => line.trim() === args.note!.trim() || (!!core && noteCore(line) === core));
+        if (due >= Date.parse(same.trigger.dueAt)) {
+          const joined = holds ? same : await deps.repository.appendNote(owner, same.id, args.note.trim());
+          if (joined) {
+            await retire();
+            return { ok: true, display: `Added to ${same.id}`, result: `${same.id} already waits on this request; ${holds ? "it already holds this note" : "this note joined it"}, `
+              + `one line ${describe(joined.trigger)} (the earlier time): ${lineOf(joined)}` };
+          }
+        } else if (await deps.repository.close(owner, same.id, "CANCELLED", "Joined an earlier follow-up")) {
+          await retire();
+          const added = await deps.repository.add({ ownerUserId: owner, note: holds ? same.note : `${args.note.trim()}\n${same.note}`, trigger: { kind: "TIME", dueAt: new Date(due).toISOString() } });
+          return { ok: true, display: `Set a follow-up ${describe(added.trigger)}`, result: `${lineOf(added)} (it holds ${same.id}'s note, which waited until ${same.trigger.dueAt})`,
+            ...{ meta: { deferral: { kind: "FOLLOWUP", id: added.id, until: new Date(due).toISOString(), what: added.note } } } };
+        }
+      }
+      if (same && args.replaces !== same.id && !samePane(same)) {
         const id = (same.note.match(FOLLOWED_IDS) ?? []).find((each) => named.has(followedKey(each))) ?? [...followedIds(same.note)].find((each) => named.has(each))!;
         return { ok: false, refused: true, display: `${same.id} already follows ${id}`, result: `${same.id} is already open on ${id}; nothing added. Keep it, or pass replaces: ${same.id} to set this one in its place: ${lineOf(same)}` };
       }
-      // 30/11: `replaces` cancelled the old one only when both notes named the same id, so a reworded replacement left both open.
-      const retire = async () => { if (replaced?.status === "OPEN" && replaced.id !== same?.id) await deps.repository.close(owner, replaced.id, "CANCELLED", "Replaced by Nous"); };
       // R23-4 for tickets, 30/11 for panes (48 of 214 pane follow-ups in 7 days set beside an open one on that pane, e.g. Cody ×3 at 03:16 29/11,
       // each asking its own "save to memory"): a ticket or pane Nous already waits on keeps ONE follow-up; the note joins it.
       const join = async (watching: NousFollowup | undefined, what: string) => {

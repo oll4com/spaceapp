@@ -8,7 +8,7 @@ import { atEmptyPrompt } from "../room-agent-autopilot.js";
 import type { RoomPaneObservation } from "../room-pane-control.js";
 import type { NotificationService } from "../notifications/service.js";
 import { createGatewayImageGenerator, type DesignImageGenerator } from "./images.js";
-import { createDesignRenderer } from "./render.js";
+import { createDesignPreviewer, createDesignRenderer, type DesignPreviewer } from "./render.js";
 import { registerDesignRoutes, type DesignRouteDependencies } from "./routes.js";
 import { createDesignService, type DesignRenderer, type DesignService } from "./service.js";
 
@@ -27,6 +27,7 @@ export interface DesignWiring extends Omit<DesignRouteDependencies, "store"> {
   /** Tests replace the gateway client, the template renderer and the CLI kickoff. */
   generate?: DesignImageGenerator;
   render?: DesignRenderer;
+  preview?: DesignPreviewer;
   kickoff?: (pane: Pane) => Promise<void>;
   attachToMarketingPost?(owner: string, postId: string, assets: Array<{ artifactId: string; label: string }>): Promise<void>;
   marketingPostExists?(owner: string, postId: string): Promise<boolean>;
@@ -94,7 +95,7 @@ export function registerDesign(app: FastifyInstance, deps: DesignWiring): Design
   const service = createDesignService({
     repository, store, roomOwner: deps.roomOwner, artifactRoot: deps.artifactRoot, brandRoot: deps.brandRoot, notifications: deps.notifications,
     generate: deps.generate ?? createGatewayImageGenerator({ gatewayUrl: deps.gatewayUrl, keyFile: deps.gatewayKeyFile }),
-    render: deps.render ?? createDesignRenderer(), attachToMarketingPost: deps.attachToMarketingPost, marketingPostExists: deps.marketingPostExists,
+    render: deps.render ?? createDesignRenderer(), preview: deps.preview ?? createDesignPreviewer(), attachToMarketingPost: deps.attachToMarketingPost, marketingPostExists: deps.marketingPostExists,
     // A kickoff is typed only at an empty prompt: never into a CLI that is still starting or in the middle of a turn.
     kickoff: { ready: async (pane) => deps.kickoff !== undefined || (Boolean(await activeSession(pane))
       && (!deps.inspect || atEmptyPrompt(await deps.inspect(pane).catch(() => ({ state: "UNKNOWN" }) as unknown as RoomPaneObservation)))), send },

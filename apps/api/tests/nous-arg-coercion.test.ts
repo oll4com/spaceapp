@@ -51,3 +51,13 @@ describe("flatPlanStep", () => {
     expect(flatPlanStep({ step: { step: 2 } })).toEqual({ step: { step: 2 } });
   });
 });
+
+describe("space_plan_update step with leaked tool-call markup", () => {
+  it("reads the step inside the markup and keeps plain ids", () => {
+    const step = (value: unknown) => schemas.space_plan_update.parse({ plan: "clipboard:abcdef", step: { step: value } }).step?.step;
+    expect(step('<parameter name="step">2')).toBe(2);
+    expect(step("<parameter name=step>s-3</parameter>")).toBe("s-3");
+    expect(step("Step 4")).toBe("Step 4");
+    expect(step(5)).toBe(5);
+  });
+});

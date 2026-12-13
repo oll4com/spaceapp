@@ -867,6 +867,8 @@ async function applyClaudeSessionModel(input: {
       }
       key = seekDown ? "\u001b[B" : "\u001b[A";
     } else if (menu.hintsVisible && !menu.sessionOnly) {
+      // 13/12 (2.1.346): a long pane's screen replays only its recent output and Claude skips cells it already drew ("sessin ony"); a resize repaints the whole menu.
+      if (await widened()) continue;
       throw new SpaceConflictError("This Claude Code version cannot change the model for one pane only.");
     } else if (highlighted && highlighted.number !== target.number) {
       key = target.number > highlighted.number ? "\u001b[B" : "\u001b[A";

@@ -559,7 +559,7 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       const updated = await repository.updateEgressRoute(owner, id, { label: patch.label, status: patch.status, caps: patch.perDay === undefined ? undefined : { perDay: patch.perDay },
         ...(patch.status && patch.status !== "PAUSED" ? { pauseReason: null } : patch.status === "PAUSED" ? { pauseReason: `paused by ${by}` } : {}),
         ...(patch.stage !== undefined || resumed ? { warmup: { stage: patch.stage ?? route.warmup.stage, since: now() } } : {}) });
-      if (resumed) await options.campaigns?.notify?.resolve(owner, `mail-copilot:route-paused:${id}`);
+      if (resumed) await options.campaigns?.notify?.resolve(owner, `mail-copilot:route-paused:${id}`, `the route was resumed by ${by}`);
       await event(owner, "ROUTE", `Campaign route ${route.label} (${route.ip}) changed by ${by}: ${JSON.stringify(patch)}.`, { routeId: id, by, ...patch });
       return updated!;
     }

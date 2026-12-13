@@ -25,8 +25,7 @@ export function CodexAccountPicker({ paneTitle, disabled = false, azureConfigure
       selectedProfileId={providerId ?? (providerMenu ? "" : CODEX_GATEWAY_PROFILE_ID)}
       disabled={disabled || (providerMenu && !providerId)}
       onSelect={(id) => {
-        const provider = providers.find((item) => item.profileId === id);
-        if (onSelect && provider && window.confirm(`Start a new Codex conversation with ${provider.displayName}? Your previous conversation stays in Task History.`)) onSelect(id);
+        if (id !== providerId && providers.some((item) => item.profileId === id)) onSelect?.(id);
       }}
     />
   );

@@ -178,7 +178,7 @@ describe("Vault protected browser", () => {
     const headers = { [cliBrowserBridgeTokenHeader]: agentToken(OTHER), "content-type": "application/json" };
     const command = (type: string, extra: Record<string, unknown> = {}) => app.inject({ method: "POST", url: "/api/cli/browser/commands", headers,
       payload: { targetPaneId: PROTECTED, command: { type, ...extra } } });
-    expect((await command("REQUEST_HANDOFF", { kind: "CAPTCHA", reason: "Human check before Sign up" })).statusCode).toBe(200);
+    expect((await command("REQUEST_HANDOFF", { kind: "CAPTCHA", reason: "Human check before Sign up", purpose: "create the synthetic account" })).statusCode).toBe(200);
     for (const type of ["HANDOFF_STATUS", "CANCEL_HANDOFF", "RECLAIM_CONTROL"]) expect((await command(type)).statusCode, type).toBe(200);
     // Everything that reads the page stays refused, and the fence is still there.
     for (const type of ["LIST_PAGES", "START_CAPTURE", "DEVTOOLS"]) expect((await command(type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");

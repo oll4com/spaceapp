@@ -117,6 +117,15 @@ export function withRoomText(rooms: NousProviderRoom[], skipRuntime?: string | n
     + " (code: Claude Opus or GPT-6 Astra only, never Flash 3.8 or Antigravity).";
 }
 
+/** A run the Space Gateway refused at a grant's 90% stop or a key's or pool's daily cap (key-pools.ts creditRefusal, a key's COST_USD DAILY limit). */
+const GATEWAY_STOP = /Space Gateway stops at|\bdaily cap\b|\bcredit_spent\b|\bdaily_cap_reached\b/i;
+
+/** 11/12 (Bruno: 5 OpenCode panes idle on Z.AI's 90% stop): Nous's inbox line naming where the failed pane's work goes, or null for another failure. */
+export function gatewayStopLine(roomName: string, paneName: string, error: string | null | undefined, rooms: NousProviderRoom[]): string | null {
+  return error && GATEWAY_STOP.test(error) ? `Room "${roomName}": ${paneName}'s run failed on a Space Gateway stop (pane data: "${error.slice(0, 200)}"); `
+    + `it stays stopped until the cap resets or the operator raises it, so close ${paneName} once its work has moved. ${withRoomText(rooms)}` : null;
+}
+
 /** Code work: the pane works inside a git checkout (a worktree's .git is a file). */
 export function insideGit(cwd: string | null | undefined): boolean {
   for (let dir = cwd?.trim() || ""; dir && dir !== "."; dir = dirname(dir)) {

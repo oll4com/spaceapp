@@ -181,6 +181,22 @@ describe("the v2 inbox routes", () => {
     expect((await repository.threadOfRef(owner, old.id))!.title).toBe("Upwork AI Engineer");
   });
 
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): ANSWER with back keeps the card and its Thread open, waiting on the asker, in the working group", async () => {
+    const f = await fixture();
+    const card = await f.raise("NEEDS_YOU", { payload: { ask: { question: "Red or blue?", options: ["red", "blue"], answer: { kind: "PANE" } } } });
+    const thread = await f.threadOf(card);
+    const asked = await f.act(thread, { verb: "ANSWER", askId: card, text: "I need more information", back: "UNCLEAR" });
+    expect(asked.statusCode).toBe(200);
+    expect(asked.json()).toMatchObject({ badge: 0, thread: { id: thread, closedAt: null, waitingFor: "AGENT", openAsks: [{ ref: card, ask: { forOperator: false, back: { kind: "UNCLEAR", to: "AGENT", who: "Andy" } } }] } });
+    expect(await f.notifications.get(owner, card)).toMatchObject({ status: "READ", payload: { back: [{ kind: "UNCLEAR", text: "I need more information" }] } });
+    const page = await f.get();
+    expect(page.summary).toMatchObject({ operator: 0, working: 1, held: 0 });
+    // Typed words that ask back need no button; the reply returns the same Thread to the operator.
+    const again = await f.act(thread, { verb: "ANSWER", askId: card, text: "What do you mean by red?" });
+    expect(again.json()).toMatchObject({ thread: { id: thread, closedAt: null, waitingFor: "AGENT" } });
+    expect((await f.notifications.get(owner, card))!.payload.back).toHaveLength(2);
+  });
+
   it("DISMISS cancels a decision unanswered and closes its Thread; done-all skips what still waits for an answer", async () => {
     const f = await fixture();
     await f.decide("nous_decision:d2", "Rename the bell?");

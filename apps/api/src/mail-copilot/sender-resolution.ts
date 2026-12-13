@@ -8,7 +8,8 @@ import { header, parseParticipants } from "./gmail-mime.js";
  */
 export interface SenderEvidence { address: string; kind: "APPLICATION" | "REGISTRATION" | "CORRESPONDENCE" | "INBOUND"; source: string; at: string;
   /** CORRESPONDENCE: whom that mail of ours went to. */ to?: string[];
-  /** APPLICATION: the program matched only because its page is on the recipient's domain. */ byPage?: boolean }
+  /** APPLICATION: the program matched only because its page is on the recipient's domain. */ byPage?: boolean
+  /** CORRESPONDENCE: our own earlier mail in the very thread being answered. */ inThread?: boolean }
 export interface SenderResolution { from: string | null; reason: string; candidates: string[] }
 
 const RANK: Record<SenderEvidence["kind"], number> = { APPLICATION: 3, REGISTRATION: 3, CORRESPONDENCE: 2, INBOUND: 1 };
@@ -18,7 +19,9 @@ const EMAILS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const addressOf = (value: string) => (parseParticipants(value)[0]?.address ?? value).trim().toLowerCase();
 const time = (at: string) => Date.parse(at) || 0;
 
-export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION" | null =>
+// nous_msg:c54df151 (11/12): "Verify your email for Azure Monitor action group" to info@example.invalid outranked our Microsoft for Startups thread from founders@nousapp.example.
+const SYSTEM_NOTICE = /\b(?:action group|alerts?|invoices?|billing|payments?|receipts?|subscriptions?|quota|budget)\b/i;
+export const registrationKind = (subject: string): "APPLICATION" | "REGISTRATION" | null => SYSTEM_NOTICE.test(subject) ? null :
   /\b(?:application (?:received|submitted|confirmation)|thanks? (?:you )?for applying|thank you for your application|we(?:'ve| have) received your application)\b/i.test(subject) ? "APPLICATION"
     : /\b(?:verify (?:your )?email|confirm (?:your )?(?:email|registration|account)|registration (?:complete|confirmation)|account (?:created|activated))\b/i.test(subject) ? "REGISTRATION" : null;
 
@@ -31,6 +34,9 @@ export function resolveSender(all: SenderEvidence[], recipients: string[] = []):
   // Operator 3/12 (the Pharos reply went out from space_mailbox_2@gmail.com, the mailbox a program's account named): we never send from free mail (rule f5bcfe1b).
   const evidence = all.filter((row) => !SHARED_MAIL_DOMAIN.test(row.address) && !(written && row.byPage));
   if (!evidence.length) return { from: null, reason: "No application, registration or earlier mail with this counterpart names our address.", candidates: [] };
+  // The address we already answered this very thread from is the one this counterpart knows us by, whatever any other registration says.
+  const thread = evidence.filter((row) => row.inThread).sort((left, right) => time(right.at) - time(left.at))[0];
+  if (thread) return { from: thread.address, candidates: [thread.address], reason: `our earlier mail in this thread: ${thread.source}${thread.at ? ` (${thread.at.slice(0, 10)})` : ""}` };
   const top = Math.max(...evidence.map((row) => RANK[row.kind]));
   const strongest = evidence.filter((row) => RANK[row.kind] === top).sort((left, right) => time(right.at) - time(left.at));
   const candidates = [...new Set(strongest.map((row) => row.address))];
@@ -87,10 +93,12 @@ export async function historyEvidence(client: GmailClient, account: string, ours
       const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
       const list = (...names: string[]) => parseParticipants(names.map((name) => header(headers, name)).filter(Boolean).join(", ")).map((entry) => entry.address.toLowerCase());
       const from = addressOf(header(headers, "From"));
+      const sentHere = id === threadId && (ours.has(from) || ((message.labelIds as string[] | undefined) ?? []).includes("SENT"));
       const at = new Date(Number(message.internalDate) || Date.parse(header(headers, "Date")) || 0).toISOString();
       const source = `${account} mail "${header(headers, "Subject")}"`;
       // A past send from a free-mail address is a breach of rule f5bcfe1b, never an identity to keep.
-      if (ours.has(from) && !SHARED_MAIL_DOMAIN.test(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets))) evidence.push({ address: from, kind: "CORRESPONDENCE", source, at, to: list("To", "Cc", "Bcc") });
+      if (!SHARED_MAIL_DOMAIN.test(from) && (sentHere || (ours.has(from) && list("To", "Cc", "Bcc").some((address) => reaches(address, targets)))))
+        evidence.push({ address: from, kind: "CORRESPONDENCE", source, at, to: list("To", "Cc", "Bcc"), ...(sentHere ? { inThread: true } : {}) });
       else if (reaches(from, targets)) {
         const kind = registrationKind(header(headers, "Subject")) ?? (id === threadId ? "INBOUND" : null);
         if (kind) for (const address of new Set(list("To", "Cc", "Delivered-To", "X-Original-To").filter((address) => ours.has(address)))) evidence.push({ address, kind, source, at });

@@ -205,9 +205,10 @@ describe("Nous's follow-ups", () => {
     expect((await f.repository.list(owner, 0)).filter((item) => item.status === "OPEN")).toHaveLength(3);
     // R47-2: a mail campaign (and every copilot item a decision decides) is followed once too.
     const campaign = await f.followups.run(owner, { op: "add", note: "Check mcamp:pilot0000001 started sending", inMinutes: 30 }, null);
-    expect((await f.followups.run(owner, { op: "add", note: "Did mcamp:pilot0000001 go out?", inMinutes: 60 }, null))).toMatchObject({ refused: true, result: expect.stringContaining(/^\[(nous_followup:[^\]]+)\]/.exec(campaign.result)![1]!) });
+    // 12/12: a second time wait on it joins the first one instead of being refused.
+    expect((await f.followups.run(owner, { op: "add", note: "Did mcamp:pilot0000001 go out?", inMinutes: 60 }, null))).toMatchObject({ ok: true, display: `Added to ${/^\[(nous_followup:[^\]]+)\]/.exec(campaign.result)![1]!}` });
     expect((await f.followups.run(owner, { op: "add", note: "flmsg:contra000001 sent? mktcamp:launch00001 approved?", inMinutes: 30 }, null)).ok).toBe(true);
-    expect((await f.followups.run(owner, { op: "add", note: "Read mktcamp:launch00001", inMinutes: 30 }, null)).refused).toBe(true);
+    expect((await f.followups.run(owner, { op: "add", note: "Read mktcamp:launch00001", pane: "Emma" }, { paneId: "pane:emma0001", paneLabel: "Emma" })).refused).toBe(true);
   });
 
   it("token audit 21/11: one nous_msg sent to several panes waits on each; the same pane again is already set, not refused", async () => {
@@ -220,9 +221,24 @@ describe("Nous's follow-ups", () => {
     const again = await f.followups.run(owner, { op: "add", note: "Leo's report for nous_msg:919141ec", pane: "Leo" }, leo);
     expect(again).toMatchObject({ ok: true, display: expect.stringMatching(/already waits on Leo$/) });
     expect(again.refused).toBeUndefined();
-    // A second time wait on the same request is still that follow-up (R44-2).
-    expect((await f.followups.run(owner, { op: "add", note: "nous_msg:919141ec again", inMinutes: 60 }, null)).refused).toBe(true);
+    // A second time wait on the same request is still that follow-up (R44-2): it joins it (12/12).
+    expect((await f.followups.run(owner, { op: "add", note: "nous_msg:919141ec again", inMinutes: 60 }, null)).display).toMatch(/^Added to nous_followup:/);
     expect((await f.repository.list(owner, 0)).filter((item) => item.status === "OPEN")).toHaveLength(4);
+  });
+
+  it("12/12 goal 53bf54b0 (17 of 22 'already open' refusals ended the turn with nothing set): a time wait naming an id an open time wait holds joins it, at the earlier time", async () => {
+    const f = fixture();
+    const open = () => f.repository.list(owner, 0).then((items) => items.filter((item) => item.status === "OPEN"));
+    await f.followups.run(owner, { op: "add", note: "Request e7865f39 (UnboxExpert), request e57b44e8 (Meta): record Done or next step.", inMinutes: 900 }, null);
+    const sooner = await f.followups.run(owner, { op: "add", note: "Skroutz order 261212-9812391: read the runner log. Also waits recorded: UnboxExpert request e7865f39.", inMinutes: 25 }, null);
+    expect(sooner).toMatchObject({ ok: true, display: "Set a follow-up at 2026-10-17T13:25:00.000Z" });
+    expect((await open()).map((item) => [item.trigger, item.note])).toEqual([[{ kind: "TIME", dueAt: "2026-10-17T13:25:00.000Z" },
+      "Skroutz order 261212-9812391: read the runner log. Also waits recorded: UnboxExpert request e7865f39.\nRequest e7865f39 (UnboxExpert), request e57b44e8 (Meta): record Done or next step."]]);
+    // A later one joins it and keeps its time; the same note again adds nothing.
+    expect((await f.followups.run(owner, { op: "add", note: "Meta request e57b44e8: read Kate's result.", inMinutes: 120 }, null)).result).toContain("this note joined it");
+    expect((await f.followups.run(owner, { op: "add", note: "Meta request e57b44e8: read Kate's result.", inMinutes: 60 }, null)).result).toContain("it already holds this note");
+    expect((await open())).toHaveLength(1);
+    expect((await open())[0]!.trigger).toEqual({ kind: "TIME", dueAt: "2026-10-17T13:25:00.000Z" });
   });
 
   it("9/11 REVIEW: a fired line says which room its panes are in now, so a deleted room's name in the note is not called again", async () => {
@@ -283,7 +299,7 @@ describe("Nous's follow-ups", () => {
     // "request <8 hex>", the short and the full nous_msg id are one request.
     await f.followups.run(owner, { op: "add", note: "Request 7561fe8b (Claude on boxes): read Emma's ticket", inMinutes: 30 }, null);
     expect(await f.followups.run(owner, { op: "add", note: "Check nous_msg:7561fe8b4f3d2c1b0a998877 rows", inMinutes: 45 }, null))
-      .toMatchObject({ refused: true, display: expect.stringMatching(/already follows nous_msg:7561fe8b$/) });
+      .toMatchObject({ ok: true, result: expect.stringContaining("Request 7561fe8b (Claude on boxes): read Emma's ticket\nCheck nous_msg:7561fe8b4f3d2c1b0a998877 rows") });
     // A reworded replacement naming no shared id still cancels the one it replaces.
     const firstId = /^\[(nous_followup:[^\]]+)\]/.exec(first.result)![1]!;
     expect((await f.followups.run(owner, { op: "add", note: "Read Cody's proof", pane: "Cody", replaces: firstId } as never, cody)).display).toBe("Set a follow-up when Cody finishes");

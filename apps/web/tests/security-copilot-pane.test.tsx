@@ -127,3 +127,21 @@ describe("SecurityCopilotPane", () => {
     expect(apiMock.updateSecurityCopilotSettings.mock.calls.at(-1)![1].settings.autonomy).toBe("ASSIST");
   });
 });
+
+describe("HostsTab (12/12: choose which servers and hosts the copilot watches)", () => {
+  it("groups hosts by server, and turning a server off turns off its guests", async () => {
+    const { HostsTab } = await import("../src/features/security-copilot-pane/HostsTab.js");
+    const base = { ownerUserId: "user:operator", reach: "SSH", osVersion: "", kernel: "", status: "ACTIVE", inventoryAt: null, note: null, createdAt: at, updatedAt: at, packages: 0, pendingSecurity: 0, rebootRequired: false, openFindings: 0 };
+    const hosts = [{ ...base, id: "sechost:hz", alias: "hz-pve", label: "Proxmox host (hz-pve)", osFamily: "PROXMOX", server: "hz-pve" },
+      { ...base, id: "sechost:vm_lab_i", alias: "qm:207@hz-pve", label: "public-host codex-dev", osFamily: "DEBIAN", server: "hz-pve" },
+      { ...base, id: "sechost:vm_lab_f", alias: "vm_lab_f", label: "public-host hestia-web", osFamily: "DEBIAN", server: "civo-host2" }] as unknown as SecurityCopilotState["hosts"];
+    const onWatch = vi.fn();
+    render(<HostsTab hosts={hosts} summary={null} excludedHosts={["sechost:hz"]} onWatch={onWatch} />);
+    const hz = screen.getByRole("region", { name: "Server hz-pve" });
+    const [server, guest] = within(hz).getAllByRole("switch");
+    expect((server as HTMLInputElement).checked).toBe(false);
+    expect((guest as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(within(screen.getByRole("region", { name: "Server civo-host2" })).getByRole("switch"));
+    expect(onWatch).toHaveBeenCalledWith("sechost:vm_lab_f", false);
+  });
+});

@@ -11,6 +11,7 @@ import { liveRuntime } from "../src/live/live-runtime.js";
 const apiMock = vi.hoisted(() => ({
   inbox: vi.fn(), inboxThread: vi.fn(), actInbox: vi.fn(async () => ({ badge: 0, attention: false, thread: null, display: null })),
   inboxDoneAll: vi.fn(async () => ({ done: [], skipped: [], badge: 0, attention: false })),
+  inboxRebuild: vi.fn(async () => ({ rebuilt: 2, threads: 9, cards: 9, remade: 4, incomplete: 2, badge: 5, attention: true })),
   notificationsPending: vi.fn(async () => ({ total: 0, bySource: {}, byRoom: {}, byPane: {}, latest: [] })), notifications: vi.fn(async () => ({ notifications: [] })),
   nousPaneBoard: vi.fn(async () => ({ board: { rooms: [], settings: {} } })),
   nousRequests: vi.fn(async () => ({ requests: [], hasMore: false, counts: {} })),
@@ -153,6 +154,18 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     await waitFor(() => expect(apiMock.inbox).toHaveBeenCalledWith({ q: "tests" }));
     await waitFor(() => expect(titles()).toEqual(["Tests passed"]));
     expect(screen.queryByRole("group", { name: "Inbox tabs" })).toBeNull();
+  });
+
+  it("Needs you plan step 11: Rebuild cards on Needs you confirms first, then says how many were rebuilt of how many and how many still lack a subject or why", async () => {
+    render(<Harness />);
+    await screen.findByRole("article", { name: "Pick a colour" });
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild cards" }));
+    expect(apiMock.inboxRebuild).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("alertdialog", { hidden: true })).getByRole("button", { name: "Rebuild cards", hidden: true }));
+    expect(await screen.findByText("Rebuilt 4 of 9 cards. 2 still do not say what they are about or why they need you.")).toBeTruthy();
+    expect(apiMock.inboxRebuild).toHaveBeenCalledTimes(1);
+    openTab(/^Done/);
+    expect(screen.queryByRole("button", { name: "Rebuild cards" })).toBeNull();
   });
 
   it("shows «Seen all» on Done when Done threads exist, marks only Done IDs, and hides it when Done is empty", async () => {

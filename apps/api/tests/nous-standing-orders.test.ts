@@ -122,6 +122,15 @@ describe("finished panes (close-out candidates)", () => {
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id)] })).toBeNull();
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
     expect(closeoutSkipReason(input(andy, "done"), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 3 * 60 * MIN) })] })).toBeNull();
+    // Step log 12/12 (idle panes RED 00-10h): Nous's mark keeping a pane for its scheduled task holds nothing, the scheduler reopens it; another reason still holds.
+    const kept = (note: string, verdict: NousPaneCheck["verdict"] = "KEEP_OPEN") => ({ check: { ...check(verdict, iso(T0 + 23 * 60 * MIN)), note } });
+    const daily = [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 3 * 60 * MIN) })];
+    expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task \"disk2 growth watch\"; reopens at next run.")), { ...base, tasks: daily })).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", kept("Idle, bound to spaceapp-mcp task; nothing new.", "WAITING_DATE")), { ...base, tasks: daily })).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), { ...base, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
+    expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), base)).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Engineer Copilot lead pane; keep open.")), { ...base, tasks: daily })).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.", "BLOCKED")), { ...base, tasks: daily })).toBe("keep-open");
     // Copilot-style panes run a CLI and close the same way.
     expect(closeoutSkipReason(input(cli("pane:mkt00001", "Kate", { mode: "MARKETING_COPILOT" } as Partial<Pane>), "idle"), base)).toBeNull();
     // ...unless it still owns an approved post scheduled, or that could not be read (operator rule 9/11).
@@ -1518,7 +1527,7 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     expect(renderDailyReview({ facts: [], decisions: [], since: "2026-10-30T20:00:00.000Z", day: "2026-11-01", hour: 3 })).not.toContain("## Operator requests");
   });
 
-  it("2026-11-16 REVIEW (15/11: nous_msg:a6bd8d9a ×8 follow-ups): a second open follow-up naming the same operator message or plan is refused, replaces swaps it", async () => {
+  it("2026-11-16 REVIEW (15/11: nous_msg:a6bd8d9a ×8 follow-ups): a second open follow-up naming the same operator message or plan joins the first (12/12), replaces swaps it", async () => {
     const followups = createNousFollowups({ repository: new InMemoryNousFollowupsRepository(), notice: async () => {} });
     const tools = createNousTools({ followups } as unknown as NousToolDeps);
     const ctx = { owner: "user:operator", turnId: "nous_turn:fu16", callId: "call:1", traceId: "trace:1" };
@@ -1527,9 +1536,9 @@ describe("standing orders move work on their own (plan clipboard:ZWJJdBgHm64Z, o
     expect(first.ok).toBe(true);
     const firstId = first.result.match(/nous_followup:[A-Za-z0-9_-]+/)![0];
     const again = await add({ note: "Re-check nous_msg:a6bd8d9a01: did Cody report?" });
-    expect(again).toMatchObject({ ok: false, display: `${firstId} already follows nous_msg:a6bd8d9a01`, result: expect.stringContaining(`pass replaces: ${firstId}`) });
+    expect(again).toMatchObject({ ok: true, display: `Added to ${firstId}`, result: expect.stringContaining("this note joined it") });
     expect((await add({ note: "Plan clipboard:1NF6u6gcCwtj step 4 check" })).ok).toBe(true);
-    expect((await add({ note: "Plan clipboard:1NF6u6gcCwtj again" })).ok).toBe(false);
+    expect((await add({ note: "Plan clipboard:1NF6u6gcCwtj again" })).display).toMatch(/^Added to nous_followup:/);
     // replaces cancels the open one and sets the new one: one open follow-up per request.
     expect((await add({ note: "Re-check nous_msg:a6bd8d9a01: did Cody report?", replaces: firstId })).ok).toBe(true);
     const open = (await tools.execute("space_nous_followup", { op: "list" }, ctx)).result.split("\n").filter((line) => line.includes("OPEN") && line.includes("nous_msg:a6bd8d9a01"));

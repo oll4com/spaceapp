@@ -1,4 +1,4 @@
-import { NEEDS_YOU_GO_NOW, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_START_NOW, needsYouAsk, needsYouBrowserPage, siteSigninDomain, type NeedsYouBrowserPage, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import type { BrowserControlActivity } from "./browser-control-activity.js";
 import { isBrowserPane } from "./pane-guards.js";
@@ -209,6 +209,8 @@ export function needsYouPageOnly(card: Pick<SpaceNotification, "source" | "kind"
   // Operator 8/12 (Leo's API token and Meta keys card 74a2dd1f closed unanswered): an address is never gone, only a room with no browser to open it.
   if (card.source !== "BROWSER_HANDOFF" && card.link?.target?.startsWith("url:")) return false;
   return card.source === "BROWSER_HANDOFF" || /HANDOFF|SIGN_IN|LOGIN|CAPTCHA/i.test(card.kind) || ask.question === NEEDS_YOU_START_NOW
+    // 12/12 (stage 5): a page card no longer asks "Start now?"; its own options (Go now, Check again, Later today; pane-reports.ts) mark it.
+    || Boolean(ask.options?.includes(NEEDS_YOU_LATER_TODAY) && ask.options.every((option) => [NEEDS_YOU_GO_NOW, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_LATER_TODAY].includes(option)))
     || Boolean((card.payload.ask as { code?: unknown } | undefined)?.code)
     || (ask.options?.length === 1 && ask.options[0] === NEEDS_YOU_GO_NOW && !ask.answerKind);
 }

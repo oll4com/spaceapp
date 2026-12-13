@@ -1,5 +1,6 @@
 import { copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, type NotificationSource, type SpaceNotification } from "@space/contracts";
 import { NOUS_APPROVAL_ALLOWANCE, type NotificationService } from "../notifications/service.js";
+import { briefHoldNote } from "../notifications/needs-you-gate.js";
 import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
 import { recallEntries } from "./operator-facts.js";
@@ -66,13 +67,6 @@ export function heldForNousNote(item: Pick<SpaceNotification, "id" | "source" | 
   // Operator 2/11 15:08 BKK («να μην φτανει σε εμενα το aprove»): an approval held under "May send" never goes to the operator; Nous is woken each hour.
   const yours = heldUnderAllowance(item) ? "held for you while \"May send\" is on: it never goes to the operator, decide it now (you are woken for it every hour until you do)"
     : "held for you up to 60 min, not shown to the operator";
-  if (item.source === "MAIL_COPILOT" && item.kind === "CAMPAIGN_REVIEW") {
-    const campaign = String(item.payload.campaignId ?? reviewItemId(item));
-    const cancel = { type: "COPILOT", copilot: "MAIL", item: "CAMPAIGN", itemId: campaign, paneId: item.paneId, decision: "cancel" };
-    return ` (${yours}. Mail campaign ${campaign}: read every mail it sends with space_mail_campaigns {"campaign":"${campaign}","offset":0} page by page; if every one keeps to the `
-      + `operator's rules approve it with space_mail_campaign_approve {"campaign":"${campaign}","fingerprint":"<the fingerprint the read showed>"}, else decline it with `
-      + `space_ask_operator category EXTERNAL, action ${JSON.stringify(cancel)}: with "May send" on both run at once.)`;
-  }
   if (item.source === "MAIL_COPILOT" && item.kind === "CAMPAIGN_PAUSED") {
     const campaign = String(item.payload.campaignId ?? "");
     return ` (${yours}. Mail campaign ${campaign} paused, its reason above. If the cause is gone (an outage the server did not resume by itself, a cause`
@@ -145,7 +139,7 @@ const recallOf = (item: SpaceNotification): string[] => Array.isArray(item.paylo
 /** The inbox line of a card held for Nous (the same text the pinned section lists). */
 export function heldCardLine(item: SpaceNotification, memory: readonly string[] = recallOf(item)): string {
   return `${item.source} ${item.kind}: ${item.title}${item.body ? ` — ${flat(item.body)}` : ""} [${item.id}]${typeof item.payload.heldUntil === "string" ? " (held for the morning)" : ""}`
-    + heldForNousNote(item) + (memory.length ? `; memory holds: ${memory.join("; ")}` : "");
+    + heldForNousNote(item) + briefHoldNote(item) + (memory.length ? `; memory holds: ${memory.join("; ")}` : "");
 }
 
 /** The ids an act names a held card by: its notification id, the copilot's question id, a review's id. */
@@ -227,7 +221,8 @@ export async function sweepCopilotQuestions(deps: {
   const byOwner = new Map<string, SpaceNotification[]>();
   for (const source of deps.sources) {
     for (const item of await deps.notifications.unresolvedBySource(source)) {
-      if (isNousFirstCard(item) || isNousApproval(item)) byOwner.set(item.ownerUserId, [...(byOwner.get(item.ownerUserId) ?? []), item]);
+      // A card held under "May send" that it no longer covers (a Mail campaign review, operator 12/12) is still read here, to be released.
+      if (isNousFirstCard(item) || isNousApproval(item) || heldUnderAllowance(item)) byOwner.set(item.ownerUserId, [...(byOwner.get(item.ownerUserId) ?? []), item]);
     }
   }
   let resolved = 0;
@@ -246,7 +241,9 @@ export async function sweepCopilotQuestions(deps: {
         deps.missingSince.set(item.id, since);
         if (now() - since >= NOUS_QUESTION_GONE_MS) {
           deps.missingSince.delete(item.id);
-          if (await deps.notifications.setStatus(owner, item.id, "RESOLVED")) resolved += 1;
+          // Stage 7: every close says who and why.
+          const why = itemId && open && !open.has(itemId) ? "its copilot no longer lists the question" : "its pane no longer exists";
+          if (await deps.notifications.setStatus(owner, item.id, "RESOLVED", { resolvedReason: why, resolvedBy: "Space" }, why)) resolved += 1;
         }
         // Neither resolved nor released while it may be answered: the next minutes tell.
         continue;
@@ -268,13 +265,15 @@ export async function sweepCopilotQuestions(deps: {
       if (typeof card === "string") {
         const nous = await deps.notifications.get(owner, card).catch(() => undefined);
         const ended = nous !== undefined && (!nous || nous.status === "ACKED" || nous.status === "RESOLVED");
-        if (ended && await deps.notifications.setStatus(owner, item.id, "RESOLVED")) resolved += 1;
+        const why = `Nous asked it on its own card (${card}), which ${!nous ? "is gone" : nous.status === "ACKED" ? "was answered" : "was closed"}`;
+        if (ended && await deps.notifications.setStatus(owner, item.id, "RESOLVED", { resolvedReason: why, resolvedBy: "Space" }, why)) resolved += 1;
         continue;
       }
       // R10-13 (28/10 22:13 BKK, operator «δεν καταλαβαινω τι θες απο εμενα?»: Freelance notes addressed to Nous reached Needs you while a
       // Nous brief had answered them): the brief the copilot took after the card answers it, so it never reaches the operator.
       if (item.kind === "NEEDS_USER" && deps.answeredByNousBrief && await deps.answeredByNousBrief(item).catch(() => false)) {
-        if (await deps.notifications.setStatus(owner, item.id, "RESOLVED")) resolved += 1;
+        const why = "a later Nous brief to its pane answered it and the copilot took it";
+        if (await deps.notifications.setStatus(owner, item.id, "RESOLVED", { resolvedReason: why, resolvedBy: "Nous" }, why)) resolved += 1;
         continue;
       }
       // Operator 2/11 15:08 BKK: an approval held under "May send" stays Nous's while Nous and the allowance are on: its hour ending wakes
@@ -282,13 +281,14 @@ export async function sweepCopilotQuestions(deps: {
       const hold = item.payload.heldForNous as { until?: unknown; hourEnded?: unknown; allowance?: unknown };
       if (heldUnderAllowance(item)) {
         covers ??= await deps.covers?.(owner).catch(() => false) ?? false;
-        if (covers && Date.parse(String(hold.until ?? "")) > now()) continue;
-        if (covers && await deps.notifications.addPayload(owner, item.id, { heldForNous: { ...hold, until: new Date(now() + NOUS_APPROVAL_REWAKE_MS).toISOString() } })) {
+        const still = covers && isNousApproval(item);
+        if (still && Date.parse(String(hold.until ?? "")) > now()) continue;
+        if (still && await deps.notifications.addPayload(owner, item.id, { heldForNous: { ...hold, until: new Date(now() + NOUS_APPROVAL_REWAKE_MS).toISOString() } })) {
           await deps.rewake?.(item);
           rewoken += 1;
           continue;
         }
-        if (!covers && await deps.notifications.releaseHeldForNous(owner, item.id)) released += 1;
+        if (!still && await deps.notifications.releaseHeldForNous(owner, item.id)) released += 1;
         continue;
       }
       holds ??= await deps.holds(owner).catch(() => false);

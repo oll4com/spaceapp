@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { NEEDS_YOU_KINDS, heldForNous, needsYou, unreadForOperator, withoutAccountFacts, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NotificationsPending, type PushDeviceRegistration, type PushLevel, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, NEEDS_YOU_BACK_REPLY_MS, NEEDS_YOU_KINDS, heldForNous, needsYou, unreadForOperator, withoutAccountFacts, type NotificationListQuery, type NotificationRaiseInput, type NotificationSource, type NotificationStatus, type NotificationsPending, type PushDeviceRegistration, type PushLevel, type SpaceNotification } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 // One record per thing the operator should see; the API's notification service decides channels. Postgres on
@@ -22,8 +22,12 @@ export interface SpaceNotificationsRepository {
   /** R13-6: merges into the payload of a record still waiting (OPEN or READ), its status unchanged; null otherwise. */
   /** `closed`: a closed (ACKED/RESOLVED) record takes it too, its status unchanged (a repeat counted on a dismissed card). */
   addPayload(owner: string, id: string, payload: Record<string, unknown>, closed?: boolean): Promise<SpaceNotification | null>;
+  /** Needs you plan step 11: a waiting record's words written again (payload merged), status, times and order unchanged, no alert; null otherwise. */
+  rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }): Promise<SpaceNotification | null>;
   /** `only`: one card's Mark read (the row's check), stamped as Mark all read would. */
   readAll(owner: string, only?: string): Promise<number>;
+  /** Stage 7: the newest closed (ACKED/RESOLVED) card of a subject: its key, a card that folded the key in, or one of its source and kind on the same link target. */
+  earlierCard?(owner: string, subject: { dedupeKey: string | null; source: NotificationSource; kind: string; target: string | null }): Promise<SpaceNotification | null>;
   /** Resolves the open notifications carrying a dedupe key (a question answered, a thread handled). */
   resolveByDedupeKey(owner: string, dedupeKey: string): Promise<number>;
   /** Every owner's open or read (not yet resolved) notifications of one source, newest first, at most 500. */
@@ -47,6 +51,11 @@ export interface SpaceNotificationsRepository {
   disablePushDevice(token: string): Promise<void>;
   dispose(): Promise<void>;
 }
+
+// What a refresh keeps when its raise does not bring its own: the operator's ask back (stage 4), Space's own work on the card (a translation checks
+// its texts itself, Nous's recall) and its history (stage 7); a mail translation only while the card names the same link. Stage 7: a refresh
+// that dropped them was rewritten again at once (one card: 531 of 536 log events were its translation coming and going).
+const CARRIED = ["back", "translated", "recall", "history"] as const;
 
 const clip = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 
@@ -91,6 +100,8 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
       // A pane moved to another room (its old room deleted: room_id SET NULL) gets its card's room back from the next raise (28/10).
       // Mark all read's stamp outlives a refresh that neither reopens the card nor changes its text (`unreadForOperator`).
       const kept = !input.reopen && existing.payload.markedReadAt && existing.title === clip(input.title, 200) && existing.body === clip(input.body, 2000) ? { markedReadAt: existing.payload.markedReadAt } : {};
+      for (const key of CARRIED) if (existing.payload[key] != null && input.payload[key] == null) Object.assign(kept, { [key]: existing.payload[key] });
+      if (existing.payload.mailTranslated != null && input.payload.mailTranslated == null && JSON.stringify(existing.link) === JSON.stringify(input.link)) Object.assign(kept, { mailTranslated: existing.payload.mailTranslated });
       const refreshed = { ...existing, roomId: input.roomId ?? existing.roomId, paneId: input.paneId ?? existing.paneId,
         title: clip(input.title, 200), body: clip(input.body, 2000), severity: input.severity, link: input.link, payload: { ...input.payload, ...kept }, updatedAt: at,
         ...(input.reopen ? { status: "OPEN" as const, readAt: null } : {}) };
@@ -100,6 +111,12 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
     const notification = build(input, at);
     this.items.set(notification.id, notification);
     return { notification: { ...notification }, created: true };
+  }
+  async earlierCard(owner: string, subject: { dedupeKey: string | null; source: NotificationSource; kind: string; target: string | null }) {
+    return [...this.items.values()].filter((item) => item.ownerUserId === owner && (item.status === "ACKED" || item.status === "RESOLVED")
+      && ((subject.dedupeKey !== null && (item.dedupeKey === subject.dedupeKey || (Array.isArray(item.payload.mergedKeys) && item.payload.mergedKeys.includes(subject.dedupeKey))))
+        || (subject.target !== null && item.source === subject.source && item.kind === subject.kind && item.link.target === subject.target)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
   }
   async get(owner: string, id: string) { const item = this.items.get(id); return item && item.ownerUserId === owner ? { ...item } : null; }
   async list(owner: string, query: NotificationListQuery) {
@@ -127,6 +144,13 @@ export class InMemorySpaceNotificationsRepository implements SpaceNotificationsR
     const item = this.items.get(id);
     if (!item || item.ownerUserId !== owner || (!closed && item.status !== "OPEN" && item.status !== "READ")) return null;
     const next = { ...item, payload: { ...item.payload, ...payload }, updatedAt: this.now() };
+    this.items.set(id, next);
+    return { ...next };
+  }
+  async rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }) {
+    const item = this.items.get(id);
+    if (!item || item.ownerUserId !== owner || (item.status !== "OPEN" && item.status !== "READ")) return null;
+    const next = { ...item, title: clip(change.title, 200), body: clip(change.body, 2000), payload: { ...item.payload, ...change.payload }, updatedAt: this.now() };
     this.items.set(id, next);
     return { ...next };
   }
@@ -191,8 +215,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       // The raise's room and pane win: a card whose room was deleted (room_id SET NULL) and whose pane now lives elsewhere was
       // refreshed roomless and the web shows no banner for a roomless card (28/10 03:29 UTC, Cleo/Kate: "no notification reached me").
       // Mark all read's stamp outlives a refresh that neither reopens the card nor changes its text (`unreadForOperator`).
+      // What a refresh keeps unless the raise brings its own: `CARRIED` (stage 4 back, stage 7 translation, recall, history), a mail translation on the same link.
       const existing = await this.pool.query<Row>(`UPDATE space_notifications SET title = $3, body = $4, severity = $5, link = $6::jsonb, updated_at = now(),
-          payload = CASE WHEN NOT $8 AND title = $3 AND body = $4 AND payload->'markedReadAt' IS NOT NULL THEN $7::jsonb || jsonb_build_object('markedReadAt', payload->'markedReadAt') ELSE $7::jsonb END,
+          payload = CASE WHEN NOT $8 AND title = $3 AND body = $4 AND payload->'markedReadAt' IS NOT NULL THEN $7::jsonb || jsonb_build_object('markedReadAt', payload->'markedReadAt') ELSE $7::jsonb END
+            ${CARRIED.map((key) => `|| CASE WHEN payload->'${key}' IS NOT NULL AND $7::jsonb->'${key}' IS NULL THEN jsonb_build_object('${key}', payload->'${key}') ELSE '{}'::jsonb END`).join(" ")}
+            || CASE WHEN payload->'mailTranslated' IS NOT NULL AND $7::jsonb->'mailTranslated' IS NULL AND link IS NOT DISTINCT FROM $6::jsonb THEN jsonb_build_object('mailTranslated', payload->'mailTranslated') ELSE '{}'::jsonb END,
           status = CASE WHEN $8 THEN 'OPEN' ELSE status END, read_at = CASE WHEN $8 THEN NULL ELSE read_at END,
           room_id = COALESCE((SELECT id FROM rooms WHERE id = $9), room_id), pane_id = COALESCE((SELECT id FROM panes WHERE id = $10), pane_id)
         WHERE owner_user_id = $1 AND dedupe_key = $2 AND status IN ('OPEN', 'READ') RETURNING ${columns}`,
@@ -210,6 +237,12 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
     if (inserted.rows[0]) return { notification: fromRow(inserted.rows[0]), created: true };
     return this.raise({ ...input, dedupeKey: input.dedupeKey ?? null });
   }
+  async earlierCard(owner: string, subject: { dedupeKey: string | null; source: NotificationSource; kind: string; target: string | null }) {
+    const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND status IN ('ACKED', 'RESOLVED')
+      AND ((dedupe_key = $2 OR payload->'mergedKeys' ? $2) OR (source = $3 AND kind = $4 AND link->>'target' = $5)) ORDER BY updated_at DESC LIMIT 1`,
+      [owner, subject.dedupeKey, subject.source, subject.kind, subject.target]);
+    return result.rows[0] ? fromRow(result.rows[0]) : null;
+  }
   async get(owner: string, id: string) {
     const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND id = $2`, [owner, id]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
@@ -217,18 +250,21 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
   async list(owner: string, query: NotificationListQuery) {
     // NEEDS_YOU is `needsYou` in SQL (the same kinds pattern) on panes that still exist, open or closed (operator 8/12: a closed pane's card is
     // never lost; it reopens the pane): one carried away is resolved (`nous:plan:<id>`/`nous:closed-pane:<id>` show on their own); a copilot
-    // question held for Nous (`heldForNous`, Ask Last step 7) waits outside it until Nous puts it on a card or its hour ends.
+    // question held for Nous (`heldForNous`, Ask Last step 7) waits outside it until Nous puts it on a card or its hour ends, and so does a
+    // card whose asker owes the operator a reply (`needsYouBackState` WAITING, 12/12 stage 4) until the reply or `NEEDS_YOU_BACK_REPLY_MS`.
     const result = await this.pool.query<Row>(`SELECT ${columns} FROM space_notifications WHERE owner_user_id = $1 AND ($2::text IS NULL OR status = $2)
       AND ($3::text IS NULL OR source = $3) AND ($4::timestamptz IS NULL OR created_at < $4)
       AND ($6::text IS NULL OR (status IN ('OPEN', 'READ') AND severity <> 'INFO' AND kind ~ $6
         AND (dedupe_key LIKE 'nous:plan:%' OR dedupe_key LIKE 'nous:closed-pane:%' OR (room_id IS NOT NULL AND EXISTS (SELECT 1 FROM panes p WHERE p.id = space_notifications.pane_id)))
-        AND NOT coalesce((payload->'heldForNous'->>'until')::timestamptz > now(), false) AND payload->'heldForNous'->>'allowance' IS NULL))
+        AND NOT coalesce((payload->'heldForNous'->>'until')::timestamptz > now(), false) AND payload->'heldForNous'->>'allowance' IS NULL
+        AND NOT coalesce(payload->'back'->-1->>'repliedAt' IS NULL AND payload->'back'->-1->>'noReplyAt' IS NULL AND payload->'back'->-1->>'at' > $16::text, false)))
       AND ($7::text IS NULL OR kind = $7) AND ($8::text IS NULL OR dedupe_key = $8) AND (NOT $9::boolean OR status IN ('OPEN', 'READ'))
       AND ($10::text IS NULL OR pane_id = $10) AND (NOT $11::boolean OR pane_id IS NOT NULL) AND (NOT $12::boolean OR severity <> 'INFO')
       AND ($13::text IS NULL OR payload->>$13 IS NOT NULL) AND ($14::text IS NULL OR source <> $14) AND ($15::timestamptz IS NULL OR created_at >= $15)
       ORDER BY created_at DESC, id DESC LIMIT $5`,
       [owner, query.status === "OPEN" ? "OPEN" : null, query.source ?? null, query.before ?? null, query.limit, query.status === "NEEDS_YOU" ? NEEDS_YOU_KINDS.source : null, query.kind ?? null, query.dedupeKey ?? null,
-        query.status === "WAITING", query.paneId ?? null, query.onPane === true, query.aboveInfo === true, query.payloadHas ?? null, query.excludeSource ?? null, query.since ?? null]);
+        query.status === "WAITING", query.paneId ?? null, query.onPane === true, query.aboveInfo === true, query.payloadHas ?? null, query.excludeSource ?? null, query.since ?? null,
+        new Date(Date.now() - NEEDS_YOU_BACK_REPLY_MS).toISOString()]);
     return result.rows.map(fromRow);
   }
   async pending(owner: string) {
@@ -256,6 +292,11 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       WHERE owner_user_id = $1 AND id = $2 AND ($4 OR status IN ('OPEN', 'READ')) RETURNING ${columns}`, [owner, id, JSON.stringify(payload), closed]);
     return result.rows[0] ? fromRow(result.rows[0]) : null;
   }
+  async rewrite(owner: string, id: string, change: { title: string; body: string; payload: Record<string, unknown> }) {
+    const result = await this.pool.query<Row>(`UPDATE space_notifications SET title = $3, body = $4, payload = payload || $5::jsonb, updated_at = now()
+      WHERE owner_user_id = $1 AND id = $2 AND status IN ('OPEN', 'READ') RETURNING ${columns}`, [owner, id, clip(change.title, 200), clip(change.body, 2000), JSON.stringify(change.payload)]);
+    return result.rows[0] ? fromRow(result.rows[0]) : null;
+  }
   async readAll(owner: string, only?: string) {
     // An opened needs-you card (READ, a needs-you kind above INFO) is stamped too, or it stays in the unread counts (`unreadForOperator`, operator 17/11 14:04 BKK).
     const result = await this.pool.query(`UPDATE space_notifications SET status = 'READ', read_at = coalesce(read_at, now()), updated_at = now(),
@@ -278,6 +319,8 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
     return (result as { rowCount?: number | null }).rowCount ?? 0;
   }
   async enqueueTelegram(notification: SpaceNotification, labels: { source: string }, alertKey?: string, sentMessageId?: string) {
+    // Technical: the outbox's agent_label (where it comes from) and task_title (a card's subject or title, a brief line) bounds, migration 0468.
+    const TELEGRAM_FROM_MAX = 1_000, TELEGRAM_TITLE_MAX = 300;
     const result = await this.pool.query(`INSERT INTO telegram_notification_outbox (
         delivery_id, integration_generation, source_key, source_type, room_id, pane_id, turn_id, room_name, pane_title,
         agent_label, task_title, final_response, completed_at, status, available_at, created_at, updated_at, message_id, delivered_at)
@@ -289,7 +332,7 @@ export class PostgresSpaceNotificationsRepository implements SpaceNotificationsR
       WHERE i.id = 'global' AND i.connection_status = 'CONNECTED' AND i.is_enabled = true
         AND i.enabled_at IS NOT NULL AND now() >= i.enabled_at
       ON CONFLICT (source_key) DO NOTHING`,
-    [`telegram_delivery:${randomUUID()}`, `space-notification:${notification.id}${alertKey ? `:${alertKey}` : ""}`, clip(labels.source, 120), clip(notification.title, 120), clip(notification.body || notification.title, 4000),
+    [`telegram_delivery:${randomUUID()}`, `space-notification:${notification.id}${alertKey ? `:${alertKey}` : ""}`, cutAtBoundary(labels.source, TELEGRAM_FROM_MAX), cutAtBoundary(notification.title, TELEGRAM_TITLE_MAX), cutAtBoundary(notification.body || notification.title, 4000),
       notification.roomId, notification.paneId, sentMessageId ?? null]);
     return ((result as { rowCount?: number | null }).rowCount ?? 0) > 0;
   }

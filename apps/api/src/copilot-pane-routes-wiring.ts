@@ -25,7 +25,7 @@ import { registerJobApply } from "./job-apply-wiring.js";
 import { registerMailCampaigns } from "./mail-campaigns/wiring.js";
 import type { MailTransportDeps } from "./mail-campaigns/transports.js";
 import { createMailCopilotKickoff } from "./mail-copilot/kickoff.js";
-import { mailCopilotEventNotifies, notifyMailCopilotEvent } from "./mail-copilot/notify.js";
+import { mailCopilotEventNotifies, notifyMailCopilotEvent, reaskLostNeedsUser } from "./mail-copilot/notify.js";
 import { registerMailCopilotRoutes } from "./mail-copilot/routes.js";
 import { createMailCopilotService, type MailCopilotGoogleAccess } from "./mail-copilot/service.js";
 import { createMailCopilotSync } from "./mail-copilot/sync.js";
@@ -158,12 +158,14 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   const mailTracker: { current?: MailTracker; relay: string | null; relays: Record<string, string> } = { relay: trackingRelay(config), relays: trackingRelays(config) };
   const mailCopilotService = createMailCopilotService({
     track: (owner, input) => mailTracker.current?.(owner, input) ?? null,
+    campaignSenders: async (owner) => (await mailCampaignsService?.senders(owner) ?? []).map((sender) => sender.address),
     kickoff: mailCopilotKickoff, operatorMessages, siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), programs: async (owner) => (await nousRef.current?.programs.list(owner)) ?? [], notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),
     // The catalog records the real mailboxes' history; an injected (test) Gmail is another mailbox.
     senderHistory: options.mailCopilotGmailFetch ? undefined : async () => JSON.parse(await readFile(NOUS_SENDER_IDENTITIES_FILE, "utf8")),
     google: () => options.mailCopilotGoogle ?? connectorServiceRef.current,
     gmailFetch: options.mailCopilotGmailFetch,
-    repository: mailCopilotRepository, resolveNotice: (owner, key) => notificationService.resolve(owner, key),
+    repository: mailCopilotRepository, resolveNotice: (owner, key, reason) => notificationService.resolve(owner, key, reason),
+    reaskNeedsUser: async (owner, pane, kept) => pane.roomId ? reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner, notifications: notificationService }) : 0,
     onEvent: (event) => {
       void (async () => {
         if (!event.paneId) return;
@@ -192,7 +194,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
     if (typeof draft?.subject === "string" && typeof draft.text === "string") return { subject: draft.subject, text: draft.text, at: null };
     const thread = account && threadId ? await mailCopilotService.thread(owner, null, account, threadId) : null;
     const last = thread?.messages.at(-1);
-    return last ? { subject: last.subject || thread!.subject, text: last.text, at: last.receivedAt ?? null } : null;
+    return last ? { subject: last.subject || thread!.subject, text: last.text, at: last.receivedAt ?? null, from: last.from.name || last.from.address } : null;
   });
   registerNotificationRoutes(app, notificationService, {
     routeOptions: defaultRouteRateLimitOptions,

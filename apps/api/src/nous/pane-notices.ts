@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, needsYouAsksData, needsYouDataFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, needsYouAsksData, needsYouBackOwed, needsYouDataFields, needsYouStatedFields, COPILOT_QUESTION_SOURCES, heldUnderAllowance, NEEDS_YOU_COMPLETION_OPTION, NEEDS_YOU_GO_NOW, needsYouMail, needsYouTargetSchema, needsYouTimingNow, NOTIFICATION_SOURCE_LABELS, type NeedsYouAsk, type NotificationListQuery, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { isBrowserPane } from "../pane-guards.js";
 import { heldForNousNote } from "./copilot-questions.js";
+import { entryRefusal, heldBriefCompleted, statedPayload } from "../notifications/needs-you-gate.js";
 import type { MemoryEntryLite } from "./operator-facts.js";
 import { cardTextMatched } from "./predictions.js";
 import { typedCodeItem, TYPED_CODE_REFUSAL } from "./code-ask-card.js";
@@ -41,8 +42,11 @@ const triedStored = z.string().trim().min(3).max(200).optional()
   .describe("A sign-in item at a site where the Vault holds a login or Space signed in before (R66): the stored method the pane tried and why it failed (shown on the card).");
 const askFields = {
   // 2026-11-28 REVIEW (Loom card 4e5047eb answered «ποια ειναι η Loom τι αφορά;;»): a choice names what it is about before it asks.
-  about: z.string().trim().min(10).max(200).optional().describe("Required with options and on hands work: what this is and which of our accounts, in one line for an operator who has never heard of it, "
+  about: z.string().trim().min(10).max(200).optional().describe("Required: what this is and which of our accounts, in one line for an operator who has never heard of it, "
     + "e.g. \"Loom: Atlassian's screen-recording service, billed to your Gmail since March; no Space feature uses it\". The card shows it first."),
+  // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): every card says why it needs him and what each answer sets off.
+  why: needsYouStatedFields.why.describe("Required: why this needs the operator and not you or an agent, in one line, e.g. \"only he holds the card that pays it\". The card shows it under what it is about."),
+  effects: needsYouStatedFields.effects.describe("Required with options: what each option sets off, one per option in the same order, e.g. [\"I pay it today\", \"I cancel the order\"]. The card shows each beside its answer."),
   dataOwner: needsYouDataFields.dataOwner.describe("Whose data it needs (operator 7/12): PERSONAL (their own phone, ID, personal account), COMPANY (name it in `company`), "
     + "BOTH (`company` says which part is whose) or NONE (only a click or a code). Required when the item asks for a value, a document, a bank, a payment, KYC/ID or a phone/SMS step."),
   company: needsYouDataFields.company.describe("With COMPANY or BOTH: which company (INTRATRADE/UnboxExpert, OLL4, SpaceApp, EXAMPLECO, example.invalid); with BOTH also which part is whose."),
@@ -127,7 +131,7 @@ export const focusPaneSchema = z.object({
 export const FOCUS_PANE_DESCRIPTION = "Bring the operator to a pane that needs their hands (a sign-in or browser handoff, a one-time code, a CAPTCHA, pairing, the Vault, "
   + "a payment or KYC, their own interview or test; the full list is space_notify_operator's, anything else is refused): the same card as space_notify_operator with one item. Their screen offers Go now / Not now, switches room, maximizes the pane, focuses what needs "
   + "them and takes them back when the card resolves; give `target` (the mail thread, the page) so it opens exactly what needs them; resolve it with space_resolve_notification when nothing is left. Ask it as a question with options and your "
-  + "recommendation: they can answer from the card without going, and the answer reaches you as their message about the pane. One open card per pane: the same reason "
+  + "recommendation: they can answer from the card without going, and the answer reaches you as their message about the pane. It gives `about`, `why` and, with options, one `effects` line per option, or it is refused (operator 12/12). One open card per pane: the same reason "
   + "again changes nothing. Never for what you can answer yourself (a copilot's question: space_copilot_answer) or for decisions (those go through space_ask_operator).";
 
 export interface NousPaneNoticesDeps {
@@ -208,6 +212,11 @@ export function answersSameQuestion(question: Set<string>, rule: { title: string
 export function holdsFact(question: Set<string>, text: Set<string>): boolean {
   const { shared, share } = sharedStems(question, text);
   return shared >= 3 && share >= 0.6;
+}
+/** A memory entry holds the fact only when its title and one body line do: over a whole long entry generic words met unrelated questions (9-11/12: a pane-closeout transcript "held" the Stripe submit 5 times, a Starlink note a Google AI Pro card). */
+export function holdsFactInLine(question: Set<string>, entry: { title: string; body: string }): boolean {
+  const lines = entry.body.split("\n").filter((line) => line.trim());
+  return (lines.length ? lines : [""]).some((line) => holdsFact(question, cardStems(`${entry.title} ${line}`)));
 }
 /** R66 (4/11: W-8BEN, DeepInfra Turnstile, Skroutz return, Sentry card and X sign-in each reached the operator on two cards): two card texts on one
  * subject by their words: two stems at least, and half of the shorter text's. */
@@ -433,9 +442,6 @@ const MID_FLOW = /captcha|puzzle|\bsms\b|verification code|passcode|2fa|\bmfa\b|
 const HANDS_WORK = /sign[- ]?in|log[- ]?in|captcha|password|passcode|2fa|\bmfa\b|\botp\b|verification code|\bsms\b|handoff|billing|install|interview|security key|passkey|selfie|identity (?:video|check|verification)|\bpersona\b|link spaceapp|συνέντευξ|ταυτοποίησ/i;
 /** 13/11 (an office ERP invoices card held for its link): work in a tool with no web address, named instead of the link. */
 const OFFLINE_TOOL = /\bERP\b|\bdesktop (?:app|application|program|software|client)\b|\boffline\b|\bPOS\b|cash register|ταμειακ|\bprinter\b|εκτυπωτ/i;
-/** Operator 7/12 (nous_msg:ed029df6): a hands or code item, or a choice opening no page, says what it is (`about`). */
-export const needsAbout = (item: Pick<NotifyOperatorArgs["items"][number], "text" | "question" | "about" | "code" | "options" | "target">) =>
-  !item.about && Boolean(item.code || HANDS_WORK.test(`${item.text} ${item.question ?? ""}`) || (item.options?.length && !item.target));
 export const NOUS_HANDS_RULE = "A card for the operator's hands opens the exact page: its https link or `target` (the tab), and no steps (operator rule 13/11 nous_msg:83c0acb8: "
   + "focus only when needed, at the one step only they can do); work in an offline tool (a desktop ERP) names that tool instead of the link.";
 type LinkedItem = Pick<NotifyOperatorArgs["items"][number], "text"> & Partial<Pick<NotifyOperatorArgs["items"][number], "question" | "steps" | "target" | "code">>;
@@ -466,6 +472,7 @@ function agentClickItems<T extends LinkedItem>(items: T[]): T[] {
   return items.filter((item) => { const said = `${item.text} ${item.question ?? ""}`;
     return !item.code && PRESS.test(said) && !HANDS_WORK.test(said) && !OPERATOR_CLICK.test(said) && !OPERATOR_DEVICE_TEST.test(said); });
 }
+const NOUS_FIELDS = { about: "`about`", why: "`why`", effects: "`effects`", lines: "" };
 const live = (item: SpaceNotification) => item.status === "OPEN" || item.status === "READ";
 // 13/11 Cartesia card: a pane agent's own needs-you card (`agentNeedsYouKey` in pane-reports.ts) joins Nous's duplicate check, so one ask is one card.
 const agentAsk = (item: SpaceNotification) => item.source === "AGENT" && Boolean(item.dedupeKey?.startsWith("agent:needs-you:"));
@@ -527,11 +534,13 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       // R16-2 (29/10: three cards for the 4 allowance switches in 50 minutes, the third answered «Δεν καταλαβαίνω την ερώτηση σου!!»): a question
       // the operator answered on a Nous card in the last 2 hours is not asked again unless the item says what changed since.
       const answered = ledger.filter((row) => row.source === "NEEDS_YOU:NOUS" && Date.parse(row.at) >= now() - 2 * 3_600_000);
+      // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): the reply to what the operator asked back on this card is no second ask, so this hold lets it through.
+      const owed = answered.length > 0 && (await openCards(owner).catch(() => [])).some((item) => item.dedupeKey === dedupeKey && needsYouBackOwed(item));
       for (const item of args.items) {
         const asked = item.question && !item.since ? titleWords(item.question) : new Set<string>();
         const twin = asked.size >= 2 ? answered.find((row) => [...asked].filter((word) => titleWords(row.title).has(word)).length / asked.size >= 0.6) : undefined;
         // W45 step 2: R16-2 and the by-day timing rule below are holds (REFUSED), final for the same item (2/11: 2 and 4 stored FAILED).
-        if (twin) return { ok: false, refused: true, display: "The operator already answered this", result: `The operator answered "${twin.title.slice(0, 120)}"${twin.ref ? ` (card ${twin.ref})` : ""} at `
+        if (twin && !owed) return { ok: false, refused: true, display: "The operator already answered this", result: `The operator answered "${twin.title.slice(0, 120)}"${twin.ref ? ` (card ${twin.ref})` : ""} at `
           + `${twin.at.slice(11, 16)} UTC: "${twin.answer.slice(0, 160)}". Nothing raised. Do not call it again with this item; state the server's fact instead of asking them to `
           + "confirm it, or give the item `since` naming what changed since that answer." };
       }
@@ -621,11 +630,10 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
         && approvalWithoutFile(`${item.text}\n${item.question ?? ""}\n${item.about ?? ""}`, item.files));
       if (unread) return { ok: false, refused: true, display: "Attach the document it asks about", result: `"${unread.text.slice(0, 120)}": `
         + `${approvalWithoutFile(`${unread.text}\n${unread.question ?? ""}\n${unread.about ?? ""}`)} Nothing raised.` };
-      // Operator 7/12 (nous_msg:ed029df6): a hands item says what it is too, and an item asking for data says whose.
-      const unexplained = args.items.find(needsAbout);
-      if (unexplained) return { ok: false, refused: true, display: "Say what this is", result: `"${(unexplained.question ?? unexplained.text).slice(0, 120)}": a choice or hands item `
-        + "is missing `about`: it gives `about`, one line saying what this is for an operator who has never heard of it (the service, the order, the release, and why it reached them), "
-        + "so they answer it instead of asking back (2026-11-28 REVIEW: Loom, the server order). Nothing raised." };
+      // Operator 7/12 (nous_msg:ed029df6) and 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): every item says what it is, why it needs him and what each
+      // option sets off, so he answers it instead of asking back (2026-11-28 REVIEW: Loom, the server order); an item asking for data says whose.
+      const unexplained = args.items.map((item) => ({ item, lacks: entryRefusal("NOUS", { question: item.question ?? item.text, options: item.options }, item, NOUS_FIELDS) })).find((entry) => entry.lacks);
+      if (unexplained) return { ok: false, refused: true, display: "Say what this is", result: `"${(unexplained.item.question ?? unexplained.item.text).slice(0, 120)}": ${unexplained.lacks} Nothing raised.` };
       const ownerless = args.items.find((item) => !item.dataOwner && needsYouAsksData(item));
       if (ownerless) return { ok: false, refused: true, display: "Say whose data it needs", result: `"${(ownerless.question ?? ownerless.text).slice(0, 120)}" asks for a value, `
         + "a document, a bank, a payment, KYC/ID or a phone/SMS step and is missing `dataOwner`: PERSONAL, COMPANY (with `company`), BOTH (with `company` saying "
@@ -732,16 +740,19 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
       const items = bodyOf(args.items);
       const body = `${items}${checkedBlock([...(args.checked ?? []), ...gateNotes(args.items)])}`;
       const ask = askOf(args.items, lead);
+      // shortcut: the brief holds one why, the asking item's (else the first item's); show every item's why if cards with several items leave him asking.
+      const asking = args.items.find((item) => ask?.options && item.options === ask.options);
       const current = (await openCards(owner)).find((item) => item.dedupeKey === key);
       // Other wording of what was checked is no new list: the operator is not alerted again for it (a changed gate note is one, as when it was in the item).
-      if (current && current.title === title && current.body.split(CHECKED_HEADER)[0] === items && [ask, askBefore].some((same) => JSON.stringify(current.payload.ask ?? null) === JSON.stringify(same))
+      if (current && (current.payload.raisedTitle ?? current.title) === title && current.body.split(CHECKED_HEADER)[0] === items && [ask, askBefore].some((same) => JSON.stringify(current.payload.ask ?? null) === JSON.stringify(same))
         && (current.link.target ?? null) === (target ?? null) && noteKey(current.payload.items) === noteKey(args.items)) {
         return { ok: true, display: `The card for ${where} already lists this`, result: `Unchanged (${current.id}); the operator was not alerted again.` };
       }
       const raise: NotificationRaiseInput = {
         ownerUserId: owner, roomId, paneId, source: "NOUS", kind: "NEEDS_HANDS", severity: "ATTENTION", title, body,
         link: { ...(roomId ? { roomId } : {}), ...(paneId ? { paneId, ...(target ? { target } : {}) } : planPane ?? {}) }, dedupeKey: key, telegram: null,
-        payload: { items: args.items, checked: args.checked, ...(args.plan ? { planId: args.plan } : {}), ...(args.items.some((item) => item.files) ? { files: [...new Set(args.items.flatMap((item) => item.files ?? []))] } : {}), alertAt: new Date(now()).toISOString(), ...(ask ? { ask } : {}) }
+        payload: { items: args.items, checked: args.checked, ...(args.plan ? { planId: args.plan } : {}), ...(args.items.some((item) => item.files) ? { files: [...new Set(args.items.flatMap((item) => item.files ?? []))] } : {}), alertAt: new Date(now()).toISOString(), ...(ask ? { ask } : {}),
+          ...statedPayload("NOUS", { why: (asking ?? args.items[0]!).why, effects: asking?.effects }) }
       };
       const signinRefused = await deps.signinCard?.(raise).catch(() => null);
       if (signinRefused) return { ok: false, refused: true, display: signinRefused.startsWith("Not raised: nothing shows an account") ? "No account shows at that site yet" : signinRefused.startsWith("Not raised: a bot check comes last") ? "Fill the page first" : signinRefused.includes("nous_msg:83c0acb8") ? "Not needed: focus only when needed" : signinRefused.split("\n")[0]!, result: signinRefused };
@@ -754,13 +765,13 @@ export function createNousPaneNotices(deps: NousPaneNoticesDeps) {
     /** Daily Nous errors 13/11 (agent cards 079c6e5a AWS code, 85a5c16a npm: held for Nous up to an hour while each notify and focus on their pane was
      *  refused as "already asks"): Nous forwarding a pane agent's held card shows it now, Nous's note first and its pick as the recommendation.
      *  Null when it is not held for Nous (shown already, or an allowance's). */
-    async release(owner: string, card: SpaceNotification, items: Array<{ text: string; question?: string; recommended?: string; steps?: string[] }>): Promise<SpaceNotification | null> {
-      if (!card.payload.heldForNous || heldUnderAllowance(card) || !deps.notifications.releaseHeldForNous) return null;
+    async release(owner: string, card: SpaceNotification, items: Array<{ text: string; question?: string; recommended?: string; steps?: string[]; about?: string; why?: string }>): Promise<SpaceNotification | null> {
+      if ((!card.payload.heldForNous && !needsYouBackOwed(card)) || heldUnderAllowance(card) || !deps.notifications.releaseHeldForNous) return null; // 12/12 stage 4: a reply the operator is owed goes onto the agent's card too
       const ask = card.payload.ask as NeedsYouAsk | undefined;
       const pick = items.find((item) => item.recommended && ask?.options?.includes(item.recommended))?.recommended;
       const note = items.map((item) => [item.text, item.question, ...item.steps ?? [], item.recommended ? `Recommended: "${item.recommended}".` : ""].filter(Boolean).join(" ")).join("\n");
       // Nous's note leads: a body over 2,000 characters keeps its start.
-      return deps.notifications.releaseHeldForNous(owner, card.id, { body: `Nous: ${note}\n\n${card.body}`, payload: { nousItems: items, ...(pick ? { ask: { ...ask, recommended: pick } } : {}) } });
+      return deps.notifications.releaseHeldForNous(owner, card.id, { body: `Nous: ${note}\n\n${card.body}`, payload: { nousItems: items, ...heldBriefCompleted(card, items, pick) } });
     },
     /** R66: every open Nous card (every pane), every open pane agent's needs-you card and every copilot card in the operator's Needs you, for the duplicate-subject check before a new item. */
     async open(owner: string): Promise<SpaceNotification[]> {

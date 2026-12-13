@@ -6,12 +6,20 @@
 | `NANO_BANANA_PRO` | `gemini-3-pro-image` | Detailed, high-fidelity images | Slower; use when Nano Banana is not good enough. |
 | `GPT_IMAGE` | `gpt-image` | Illustrations, product-style renders, images with a little text | ChatGPT accounts pool. |
 | `TEMPLATE` | none | Exact text, logos, release cards, thumbnails | No generation cost; always exact. |
-| `MOTION` | none (HyperFrames in this pane) | MP4/GIF | See `motion.md`. |
+| `MOTION` | none (a ready preset of a template, or HyperFrames, in this pane) | MP4/GIF | See `motion.md`. |
 
 `space_design_generate_image` generates at the image model's nearest aspect ratio to the format (16:9 for `x`, 9:16 for
 `story`, 21:9 for wide banners) and saves the image to the library. It is rarely the final asset: compose it with
 `space_design_render` (`photo-headline`, `wide-banner`, `bold-thumbnail`) at each exact size, with the text as template
 fields. Image models draw text badly: never ask them for the headline, a URL or a logo.
+
+`space_design_edit_image` starts from an asset instead of a blank: `prompt` changes it and keeps the rest (the pane's
+default engine), `imageSize` 2K or 4K redraws the same picture bigger (always Nano Banana, a JPEG at the model's size).
+Each call is one image generation and a new version (`parentAssetId` the original). `removeBackground: true` (alone,
+always gpt-image, the one engine that returns transparency) redraws the subject on a see-through background as a PNG:
+a redraw, not a pixel-exact cut-out, so its size and framing can differ, and an answer that still has its background
+is refused and saves nothing. A transparent logo or text design comes from `space_design_render` `transparent`, which
+is exact and free.
 
 ## Prompts
 

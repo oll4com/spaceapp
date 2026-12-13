@@ -1094,9 +1094,12 @@ export function gatewayPoolProviderAccounts(accounts: Array<Pick<GatewayAccount,
     // AMD Token Lab's 403 access_expired (6/12): the key is fine, the access period ended (key-pools.ts keeps it QUOTA_EXCEEDED).
     const ended = spent && /access_expired|access period has ended/i.test(reasons.get(provider) ?? "")
       ? ` · Access period ended${row?.validUntil ? ` (${Number(row.validUntil.slice(8, 10))}/${Number(row.validUntil.slice(5, 7))})` : ""}, waiting for ${GATEWAY_POOL_LABELS[provider]} to add points` : null;
-    const state = serving ? "" : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
+    // Space Gateway refuses a dollar grant at 90% spent (key-pools.ts CREDIT_STOP; 11/12: Z.AI $270.58 of $300 refused while advice said "use now").
+    const stopped = usd && row.left !== null && row.left <= row.granted!.amount! * 0.1;
+    const state = serving ? (stopped ? " · at Space Gateway's 90% stop: it sends nothing more there" : "")
+      : ended ?? (spent ? ` · out of credits${said}` : ` · its key needs replacing in Space Gateway${said}`);
     return { id: `gateway-${provider.toLowerCase()}`, providerId: provider.toLowerCase(), label: GATEWAY_POOL_LABELS[provider]!,
-      status: serving ? (row?.left === 0 ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
+      status: serving ? (row?.left === 0 || stopped ? "EXHAUSTED" : "CONNECTED") : spent ? "EXHAUSTED" : "ERROR", ...meter,
       detail: (row ? `${gatewayFreeLedgerLine(row)}${state}` : `Space Gateway key pool${state}`).slice(0, 500), sampledAt };
   });
 }

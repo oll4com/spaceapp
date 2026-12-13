@@ -37,7 +37,8 @@ const toolActionIds = new Set([
   "quick-links",
   "clip-tool",
   "debug-mode",
-  "gateway-compression"
+  "gateway-compression",
+  "gateway-pace-cap"
 ]);
 
 export function modernRoomActionGroup(actionId: string): ModernRoomActionGroup {

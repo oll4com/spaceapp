@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NousOverview } from "@space/contracts";
 import { NousPlanMap } from "../src/features/nous/NousPlanMap.js";
+import { announceUiLanguage, ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 
 afterEach(cleanup);
 type Plan = NousOverview["plans"][number];
@@ -91,5 +92,17 @@ describe("the Plans view's plan map (operator request 2026-10-25)", () => {
     expect(within(section).getByText("Pane closed")).toBeTruthy();
     fireEvent.click(within(section).getByRole("button", { name: /^Open the plan Example shop stock sale, 69%/ }));
     expect(onOpen).toHaveBeenCalledWith("clipboard:olla");
+  });
+
+  it("reads its headings and counts in Greek when the interface is Greek (public issue #427)", async () => {
+    await ensureUiLanguagePack("el");
+    announceUiLanguage("el");
+    try {
+      render(<NousPlanMap onOpen={vi.fn()} overview={overview([plan("dr", "Greece DR fixes", { hold: tailscale })],
+        { unblockFirst: [{ kind: "OPERATOR", what: tailscale.what, planIds: ["clipboard:dr"], unsticks: 1 }] })} />);
+      expect(screen.getByText("1 σας περιμένουν")).toBeTruthy();
+      expect(screen.getByRole("region", { name: "Ξεμπλόκαρε πρώτα" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Όλα τα πλάνα" })).toBeTruthy();
+    } finally { announceUiLanguage("en"); }
   });
 });

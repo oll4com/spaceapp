@@ -46,7 +46,8 @@ import { ClaudeIcon } from "../ui-theme/ClaudeIcon.js";
 import { CliAccountPicker } from "../cli-accounts/CliAccountPicker.js";
 import { CodexAccountPicker } from "../cli-accounts/CodexAccountPicker.js";
 import { cliAccountProfileForPane, lateListAccountProfileId, NEW_PANE_WINDOW_MS } from "../cli-accounts/cli-account-default.js";
-import { hasCliAccountProfiles, readLastCliAccountProfileId, takeNewPaneAccount, writeLastCliAccountProfileId } from "../cli-accounts/cli-account-memory.js";
+import { hasCliAccountProfiles, readLastCliAccountProfileId, readLastCodexModel, takeNewPaneAccount, writeLastCliAccountProfileId, writeLastCodexModel } from "../cli-accounts/cli-account-memory.js";
+import { CODEX_AZURE_PROFILE_ID, CODEX_GATEWAY_PROFILE_ID } from "../cli-accounts/cli-account-availability.js";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { IDisposable, Terminal as XtermTerminal } from "@xterm/xterm";
@@ -6316,6 +6317,17 @@ export const TerminalPane = memo(function TerminalPane({
           if ((runtimeId === "cli:copilot" || runtimeId === "cli:cursor" || runtimeId === "cli:kimi") && readLastAutoAccountMode(runtimeId) && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT") {
             setAutoAccountMode(true);
             await requestCliSession({ accountMode: "AUTO" });
+          } else if (selectedRuntime?.id === DEFAULT_CLI_RUNTIME_ID && (!pane.modelId || (readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID
+            && pane.mode !== "JOB_APPLY" && pane.mode !== "MAIL_COPILOT" && pane.mode !== "MARKETING_COPILOT" && pane.mode !== "FREELANCE_COPILOT"))) {
+            // A new Codex pane opens on the provider and model this device last chose, even when Add panes gave it a model (12/12: those opened on Space Gateway);
+            // an Azure that no longer starts falls back to Space Gateway. An optimistic pane starts nothing (null): 12/12 that null wiped the Azure choice before the real pane came.
+            const azure = readLastCliAccountProfileId("cli:codex") === CODEX_AZURE_PROFILE_ID;
+            const started = await requestCliSession({ ...(azure ? { accountProfileId: CODEX_AZURE_PROFILE_ID } : {}),
+              ...readLastCodexModel(azure ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID) });
+            if (!started && azure && !pane.id.startsWith("pane:optimistic-")) {
+              writeLastCliAccountProfileId("cli:codex", CODEX_GATEWAY_PROFILE_ID);
+              await requestCliSession({ ...readLastCodexModel(CODEX_GATEWAY_PROFILE_ID) });
+            }
           } else {
             await requestCliSession({ accountProfileId: await newPaneAccountProfileId() });
           }
@@ -7567,6 +7579,7 @@ export const TerminalPane = memo(function TerminalPane({
       }
       modelSettingsRef.current = result.settings;
       setModelSettings(result.settings);
+      if (result.settings.codexProvider && result.settings.current) writeLastCodexModel(result.settings.codexProvider, result.settings.current);
       setSessionResponse((current) => {
         if (!current || current.session.sessionId !== result.session.session.sessionId) return result.session;
         return { ...current, session: result.session.session };
@@ -9143,12 +9156,21 @@ export const TerminalPane = memo(function TerminalPane({
           <CodexAccountPicker
             paneTitle={pane.title}
             azureConfigured={modelSettings ? modelSettings.codexAzureConfigured : null}
-            providerId={modelSettings?.codexProvider}
-            disabled={pending || observerOnly || Boolean(modelSettings?.codexProvider && (!terminalControlUsable ||
-              modelSettings.sessionId !== sessionResponse?.session.sessionId || isTurnRunning || terminalPromptDraft.trim() || hasManagedPlan))}
+            // Without live model settings the session's own provider keeps the picker usable (12/12: a pane stuck on Azure had both pickers off).
+            providerId={modelSettings?.codexProvider ?? (sessionResponse?.session.isActive
+              ? sessionResponse.session.accountProfileId === CODEX_AZURE_PROFILE_ID ? CODEX_AZURE_PROFILE_ID : CODEX_GATEWAY_PROFILE_ID : undefined)}
+            disabled={pending || observerOnly || !terminalControlUsable || hasManagedPlan ||
+              Boolean(modelSettings && modelSettings.sessionId !== sessionResponse?.session.sessionId)}
+            // Like a Claude account switch: the conversation continues on the new provider with its model (the API maps it to the new catalog).
             onSelect={(id) => {
-              if (!modelSettings || modelSettings.sessionId !== sessionResponseRef.current?.session.sessionId) return;
-              void requestCliSession({ expectedSessionId: modelSettings.sessionId, accountProfileId: id === "space-gateway" ? null : id, forceRestart: true });
+              const sessionId = sessionResponseRef.current?.session.sessionId;
+              if (!sessionId || (modelSettings && modelSettings.sessionId !== sessionId)) return;
+              if (modelSettings?.codexProvider && modelSettings.current) writeLastCodexModel(modelSettings.codexProvider, modelSettings.current);
+              writeLastCliAccountProfileId("cli:codex", id);
+              void requestCliSession({ expectedSessionId: sessionId, accountProfileId: id === CODEX_GATEWAY_PROFILE_ID ? null : id,
+                ...readLastCodexModel(id), forceRestart: true }).then((started) => {
+                if (started?.session.modelId) writeLastCodexModel(id, { modelId: started.session.modelId, reasoningEffort: started.session.reasoningEffort });
+              });
             }}
           />
         ) : null}

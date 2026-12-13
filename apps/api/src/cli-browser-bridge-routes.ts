@@ -2,7 +2,7 @@ import { withCdpConflict } from "./browser-cdp-conflict.js";
 import { registerSiteSigninAgentRoutes, siteSigninFor, signinHandoffRecipe } from "./site-signins.js";
 import { canMoveTab, checkSiteAccount, moveTabToWantedAccount, runsIn, signinTarget, siteAccountLine, tabGoogleAccounts } from "./site-signin-account.js";
 import { handoffTtlSeconds, ownerHandsAnswer, ownerQuietNow } from "./owner-clock.js";
-import { closedNightHandoff, HANDOFF_CONTEXT_MARK, nightHandoffLine, RETURNED_HANDOFF_NOTE } from "./notifications/browser-handoff.js";
+import { closedNightHandoff, HANDOFF_CONTEXT_MARK, handoffReasonWithPurpose, nightHandoffLine, RETURNED_HANDOFF_NOTE } from "./notifications/browser-handoff.js";
 import { BROWSER_CONTROL_AGENT_RECLAIM_IDLE_MS, BROWSER_CONTROL_PRESENCE_HOLD_MAX_MS, createBrowserControlActivity, ownBrowserPane, releaseBrowserControlLease, settleEndedOperatorLease, type BrowserControlActivity } from "./browser-control-activity.js";
 import type {} from "./request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from "fastify";
@@ -1092,6 +1092,14 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
             site: recipe.site ?? target.site ?? null, account: recipe.signin?.googleAccountEmail ?? recipe.signin?.siteAccountEmail ?? null, now: Date.now() });
           if (repeat) { result = { status: "PHONE_ASK_REPEAT", message: repeat }; break; }
         }
+        // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a handoff says which job waits on the operator, so the card asks more than "sign in".
+        const asked = handoffReasonWithPurpose(input.command.reason, input.command.purpose);
+        if (!asked) {
+          result = { status: "PURPOSE_MISSING", message: "Nothing raised: say which job waits on this handoff, so the operator knows what the sign-in, code or check is for. "
+            + "Give `purpose` (10-200 characters), e.g. \"submit the March VAT return on the tax portal\"; a tool without that field ends `reason` with it, "
+            + "e.g. \"… so that I can submit the March VAT return\" (also \"in order to …\", \"to continue …\", «για να …»)." };
+          break;
+        }
         const night = await ownerQuietNow(owner ? await store.getUserSettings(owner) : null, owner);
         // At night the browser stays open with its form until the morning (Nous goal 91e45be1, 16/11); the card names the page should it close anyway.
         const nightLine = night.quiet ? nightHandoffLine(liveUrl) : "";
@@ -1100,7 +1108,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         if (earlier) await store.updateBrowserHandoffRequest(earlier.handoffRequestId, { status: "CANCELLED" });
         // Operator 30/11 00:06: the agent's steps first, so the 500-character cap cuts Space's context line (account addresses, stored method), never them.
         const context = `${accountLine ? `${accountLine} ` : ""}${recipe.signin ? `Stored method ${recipe.signin.method}, account ${recipe.signin.googleAccountEmail ?? recipe.signin.siteAccountEmail ?? "main"}.` : ""}`.trim();
-        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${page && authenticatorCodeAsk(page.text) ? "The page asks for the code from your authenticator app or MFA device. " : ""}${input.command.reason}${context ? `${HANDOFF_CONTEXT_MARK}${context}` : ""}`;
+        const reason = `${input.command.kind}: ${recipe.site ? `[site:${recipe.site}] ` : ""}${page && authenticatorCodeAsk(page.text) ? "The page asks for the code from your authenticator app or MFA device. " : ""}${asked}${context ? `${HANDOFF_CONTEXT_MARK}${context}` : ""}`;
         const handoff = await store.createBrowserHandoffRequest({
           sessionId: session.sessionId,
           paneId: pane.id,

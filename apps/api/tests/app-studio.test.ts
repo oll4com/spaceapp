@@ -93,11 +93,11 @@ describe("App Studio routes", () => {
       expect(unrecommended.json().error.details.fieldErrors.recommended).toEqual([expect.stringContaining("with options, name the one you recommend")]);
       expect((await app.inject({ method: "POST", url: `${cli}/ask`, headers: agent, payload: { question: "Light or dark theme?", options: ["Light", "Dark"], recommended: "Sepia" } })).json().error.details.fieldErrors.recommended)
         .toEqual(["recommended must be one of the options"]);
-      const asked = (await app.inject({ method: "POST", url: `${cli}/ask`, headers: agent, payload: { question: "Light or dark theme?", options: ["Light", "Dark"], recommended: "Dark" } })).json();
+      const asked = (await app.inject({ method: "POST", url: `${cli}/ask`, headers: agent, payload: { question: "Light or dark theme?", options: ["Light", "Dark"], recommended: "Dark", about: "App Studio test app theme for the demo project", why: "only the operator picks the brand look" } })).json();
       expect(asked.question.payload).toMatchObject({ options: ["Light", "Dark"], recommended: "Dark" });
       const pending = (await app.inject({ method: "GET", url: "/api/notifications?status=OPEN", headers })).json().notifications as Array<{ source: string; kind: string; severity: string }>;
       expect(pending).toContainEqual(expect.objectContaining({ source: "APP_STUDIO", kind: "APP_STUDIO_QUESTION", severity: "ATTENTION",
-        payload: expect.objectContaining({ ask: { question: "Light or dark theme?", options: ["Light", "Dark"], recommended: "Dark", answer: { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: asked.question.id } } }) }));
+        payload: expect.objectContaining({ ask: { question: "Light or dark theme?", options: ["Light", "Dark"], recommended: "Dark", about: "App Studio test app theme for the demo project", answer: { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: asked.question.id } } }) }));
       const answerUrl = `${url}/questions/${encodeURIComponent(asked.question.id)}/answer`;
       expect((await app.inject({ method: "POST", url: answerUrl, headers, payload: { answer: "Dark" } })).json().question).toMatchObject({ status: "ANSWERED", payload: { answer: "Dark", answeredBy: "OPERATOR" } });
       expect((await app.inject({ method: "POST", url: answerUrl, headers, payload: { answer: "Light" } })).statusCode).toBe(409);

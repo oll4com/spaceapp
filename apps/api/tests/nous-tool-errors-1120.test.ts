@@ -36,6 +36,11 @@ describe("Daily Nous errors 20/11", () => {
       .toMatchObject({ ok: false, refused: true, result: "\"Paid pilot batch 7\" is DONE. Nothing resumed." });
   });
 
+  it("reads an old approve of a campaign already sending as held (review 12/12; the tool is gone since, operator 12/12)", () => {
+    expect(historicalToolHold("space_mail_campaign_approve", "\"Paid pilot batch 7\" is SENDING, not waiting for a decision.")).toBe(true);
+    expect(historicalToolHold("space_mail_campaign_approve", "\"Paid pilot batch 7\" changed since you opened it: read it again before approving.")).toBe(false);
+  });
+
   it("holds a copilot state read on a pane with no run", async () => {
     const copilots = { state: async () => { throw new Error("Only copilot panes (Job, Mail, Freelance, Marketing, App Studio) have a run to read here, and Design and Video panes their requests."); } };
     expect(await tools({ copilots } as never).execute("space_copilot_state", { room: "Felix", pane: "Andy" }, ctx)).toMatchObject({ ok: false, refused: true });

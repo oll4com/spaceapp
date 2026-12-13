@@ -88,7 +88,7 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
   app.post("/api/panes/:id/mail-copilot/run/start", routeOptions, async (request) => {
     const pane = await paneOf(request);
     const owner = await deps.authenticatedOwner(request);
-    const started = await service.startRun(owner, pane.id);
+    const started = await service.startRun(owner, pane.id, true);
     let kickoffSent = false;
     if (started.kickoff && deps.kickoff) {
       await deps.kickoff(pane, started.run);

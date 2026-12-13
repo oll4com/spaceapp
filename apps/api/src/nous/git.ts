@@ -26,12 +26,13 @@ const WORKTREE = /^wt-[a-z0-9]+-[a-f0-9]+$/;
 const rev = z.string().trim().regex(REV, "a branch, tag, commit or HEAD~N (no spaces, no leading -)");
 export const nousGitArgsSchema = z.object({
   repo: z.string().trim().min(1).max(300).describe(`"stable" (${SPACE_INSTALL_ROOT}, also "space" or "main"), "dev" (${SPACE_INSTALL_ROOT}-dev) or a Space worktree: its folder name (wt-...) or full path.`),
-  op: z.enum(["log", "show", "diff", "stat", "branches", "file", "blame"])
-    .describe("log: commits (newest first); show: one commit with its patch; diff/stat: what rev changed since it left base; branches; file: a file's text at rev; blame: who last changed each line."),
+  op: z.enum(["log", "show", "diff", "stat", "branches", "file", "blame", "grep"])
+    .describe("log: commits (newest first); show: one commit with its patch; diff/stat: what rev changed since it left base; branches; file: a file's text at rev; blame: who last changed each line; grep: the lines of the files at rev that match grep (path:line:text), to find where code lives."),
   rev: rev.optional().describe("The commit, branch or tag (default HEAD); for log also a range like dev..HEAD."),
   base: rev.optional().describe("diff/stat: the branch or commit rev is compared with (base...rev); default rev's parent."),
   path: z.string().trim().regex(PATH, "a path inside the repository").optional().describe("A file or folder inside the repository (log, show, diff, stat: only that path; file and blame need it)."),
-  grep: z.string().trim().min(1).max(200).optional().describe("log: only commits whose message matches (case-insensitive)."),
+  grep: z.string().trim().min(1).max(200).optional().describe("log: case-insensitive commit-message search; op grep: case-insensitive search of the files' text (path narrows it to a folder or file); syntax is selected by grepMode (default basic)."),
+  grepMode: z.enum(["basic", "extended", "fixed"]).optional().describe("grep syntax: basic (default, POSIX BRE), extended (POSIX ERE: a|b matches either), fixed (literal text, e.g. a backslash or brace). Not JavaScript regex."),
   // Daily Nous errors 22/11 (×6 in 16 h, helpers passing lines to op "file"): a file's lines too, and "start-end", "start:end", "L1,9" read as "start,end".
   lines: z.preprocess((value) => typeof value === "string" ? value.trim().replace(/L(?=\d)/gi, "").replace(/\s*(?:-|:|\.\.)\s*/, ",") : value,
     z.string().regex(/^\d{1,6},\d{1,6}$/, 'a line range "start,end"')).optional().describe('file and blame: a line range "start,end" (1-based, inclusive).'),
@@ -78,7 +79,9 @@ export function createNousGit(deps: NousGitDeps = {}) {
     // A guessed path differs from the real one by a word or a folder: only near misses (85% of the best score), not every path sharing "apps/src".
     const near = ranked.filter((entry) => entry.score >= ranked[0]!.score * 0.85).map((entry) => entry.doc);
     // Daily Nous errors 14/11 (14/11 01:54 mail-copilot-routes.ts, 8/11 a blame of AgentFileLinks.tsx): with no near miss the answer still names the next call.
-    return near.length ? `\nNearest paths at ${at}: ${near.join(", ")}.` : `\nNo path at ${at} shares its words; op "file" with a folder's path lists that folder.`;
+    // 12/12 16:31Z (11 guessed paths in one helper's minute): op "grep" finds the file by a word of its code in one call.
+    return (near.length ? `\nNearest paths at ${at}: ${near.join(", ")}.` : `\nNo path at ${at} shares its words; op "file" with a folder's path lists that folder.`)
+      + ` To find where code lives, op "grep" with a word of it searches every file.`;
   }
 
   /** Daily Nous errors 14/11 (7/11 14:51 a diff of fix/snip-held-video-paste, a branch no repository had): the branches and tags sharing its words. */
@@ -99,17 +102,21 @@ export function createNousGit(deps: NousGitDeps = {}) {
   function argv(args: NousGitArgs): string[] {
     const at = args.rev ?? "HEAD";
     const paths = args.path ? ["--", args.path] : [];
+    const mode = args.grepMode === "fixed" ? "--fixed-strings" : args.grepMode === "extended" ? "--extended-regexp" : "--basic-regexp";
     if ((args.op === "file" || args.op === "blame") && !args.path) throw new Error(`${args.op} needs the path of a file.`);
+    if (args.op === "grep" && !args.grep) throw new Error('grep needs grep: the text to find in the files (path narrows it to a folder or file).');
     if (args.path && deniedPath(args.path)) throw new Error("That path looks like a secret (keys, tokens, cookies, .env, .config, secrets/): it is never read.");
     switch (args.op) {
       case "log": return ["log", "--no-color", "--date=iso-strict", "--format=%h %ad %an%n    %s", `--max-count=${args.limit ?? 30}`,
-        ...(args.grep ? [`--grep=${args.grep}`, "--regexp-ignore-case"] : []), at, ...paths];
+        ...(args.grep ? [`--grep=${args.grep}`, "--regexp-ignore-case", mode] : []), at, ...paths];
       case "show": return ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", "--format=fuller", at, ...paths];
       case "diff": return ["diff", "--no-color", "--no-ext-diff", "--no-textconv", `${args.base ?? `${at}^`}...${at}`, ...paths];
       case "stat": return ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat=200", "--summary", `${args.base ?? `${at}^`}...${at}`, ...paths];
       case "branches": return ["branch", "--list", "--no-color", "--sort=-committerdate", "--format=%(refname:short) %(objectname:short) %(committerdate:iso-strict) %(subject)"];
       case "file": return ["show", "--no-color", "--no-textconv", `${at}:${args.path}`];
       case "blame": return ["blame", "--no-textconv", "-w", "--date=short", ...(args.lines ? [`-L${args.lines}`] : []), at, ...paths];
+      // -I skips binaries; lines read "<rev>:<path>:<line>:<text>".
+      case "grep": return ["grep", "--no-color", "-n", "-I", "-i", mode, "-e", args.grep!, at, ...paths];
     }
   }
 
@@ -121,6 +128,12 @@ export function createNousGit(deps: NousGitDeps = {}) {
       const repo = await repoPath(args.repo);
       const command = argv(args);
       let out = await git(repo, command).catch(async (error: Error) => {
+        // Git's regex error needs the syntax and a usable next call, rather than a generic tool failure.
+        // git grep exits 1 with nothing on stderr when no line matches: an answer, not a failure.
+        const exit = error.cause as { code?: unknown; stderr?: string } | undefined;
+        if (args.op === "grep" && exit?.code === 1 && !exit.stderr?.trim()) return `No line at ${args.rev ?? "HEAD"} matches.`;
+        if ((args.op === "log" || args.op === "grep") && args.grep && /^git: fatal: (?:command line|-e option), /i.test(error.message)) throw new Error(`Invalid git ${args.op === "log" ? "log " : ""}grep (${args.grepMode ?? "basic"}): ${error.message}\n`
+          + 'Retry space_git with grepMode "extended" for alternatives such as "regex|run-spaceapp|install", or grepMode "fixed" for literal text (including backslashes and braces). POSIX regex, not JavaScript regex.');
         // R51-3 (3/11: 5 reads failed on a commit or file the other repository had, e.g. a file on dev not yet promoted): name that repository.
         if (!/unknown revision|bad revision|bad object|does not exist in|no such path|invalid object name|exists on disk, but not in/i.test(error.message)) throw error;
         // Daily Nous errors 14/11 (7/11 15:45 "short object ID 2e50 is ambiguous" ×6): git lists the candidates; the answer names the next call.
@@ -135,6 +148,8 @@ export function createNousGit(deps: NousGitDeps = {}) {
         throw new Error(`${error.message}${await nearRefs(repo, [args.rev, args.base])}`);
       });
       if (args.op === "branches") out = out.split("\n").slice(0, args.limit ?? 30).join("\n");
+      // A secret file's lines are never answered (same rule as file and blame); rev has no ":" (REV), so the path follows the first one.
+      if (args.op === "grep") out = out.split("\n").filter((line) => !deniedPath(/^[^:]*:(.*?):\d+:/.exec(line)?.[1] ?? "")).join("\n");
       if (args.op === "file" && out.slice(0, 8_192).includes("\u0000")) throw new Error(`${args.path} at ${args.rev ?? "HEAD"} is a binary file; only text is read.`);
       // DEV3D-060: a reversed range reads like git blame -L9,5 does, not as an empty file.
       if (args.op === "file" && args.lines) { const [from, to] = args.lines.split(",").map(Number).sort((a, b) => a - b) as [number, number]; out = out.split("\n").slice(Math.max(from, 1) - 1, to).join("\n"); }

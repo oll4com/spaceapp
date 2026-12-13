@@ -12,6 +12,7 @@ export interface NotificationRouteDependencies {
 }
 
 const idParams = z.object({ id: notificationIdSchema }).strict();
+const dossierQuery = z.object({ cursor: z.string().regex(/^\d{1,9}$/).optional() }).strict();
 const readAllBody = z.object({ id: notificationIdSchema.optional() }).strict();
 
 /** The owner's notifications: list, what waits, read / acknowledge, and a test notification for the settings card. */
@@ -74,6 +75,15 @@ export function registerNotificationRoutes(app: FastifyInstance, service: Notifi
     const notification = await service.get(owner, params.id);
     if (!notification) throw new SpaceNotFoundError(`Notification ${params.id} was not found.`);
     return { notification };
+  });
+  // Show everything on a needs-you card (plan clipboard:wPbwNNNHg2q7 stage 3): read now, the owner's card only; `cursor` pages its history.
+  app.get("/api/notifications/:id/dossier", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const params = parseQuery(idParams, request.params);
+    const { cursor } = parseQuery(dossierQuery, request.query ?? {});
+    const dossier = await service.dossier(owner, params.id, cursor ?? null);
+    if (!dossier) throw new SpaceNotFoundError(`Notification ${params.id} was not found.`);
+    return { dossier };
   });
   for (const status of ["read", "ack"] as const) {
     app.post(`/api/notifications/:id/${status}`, routeOptions, async (request) => {

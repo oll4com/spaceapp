@@ -222,11 +222,11 @@ describe('site sign-in account through the CLI bridge', () => {
     const oauth = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https%3A%2F%2Fhimalayas.app%2Fauth%2Fgoogle';
     store.updatePaneBrowserSession(session.sessionId, { currentUrl: `https://accounts.google.com/v3/signin/identifier?continue=${encodeURIComponent(oauth)}` });
     start.mockClear();
-    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'LOGIN', reason: 'Google password needed', triedStored: true });
+    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'LOGIN', reason: 'Google password needed to continue the application', triedStored: true });
     expect(asked.statusCode, asked.body).toBe(200);
     const reason: string = asked.json().handoff.reason;
     // Operator 30/11 00:06: the agent's words first; the account goes on Space's context line, which the card leaves out (the tab itself is in that account).
-    expect(reason).toMatch(/^LOGIN: \[site:himalayas\.app\] Google password needed\nSpace: Google account nth@gemini\.example\.test \(site sign-in recipe for himalayas\.app\), NOT signed in; this tab moved into its browser/);
+    expect(reason).toMatch(/^LOGIN: \[site:himalayas\.app\] Google password needed to continue the application\nSpace: Google account nth@gemini\.example\.test \(site sign-in recipe for himalayas\.app\), NOT signed in; this tab moved into its browser/);
     expect(reason).toContain('Stored method GOOGLE');
     // The operator signs in to exactly that account, in that account's browser.
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ sharedProfileKey: nthKey,
@@ -242,7 +242,7 @@ describe('site sign-in account through the CLI bridge', () => {
     db.prepare('INSERT INTO cookies VALUES (?, ?, 1, ?)').run('.google.com', 'SID', (Date.now() + 11644473600000 + 86_400_000) * 1000);
     db.close();
     start.mockClear();
-    const switched = await command({ type: 'REQUEST_HANDOFF', kind: 'LOGIN', reason: 'Google password needed', triedStored: true });
+    const switched = await command({ type: 'REQUEST_HANDOFF', kind: 'LOGIN', reason: 'Google password needed to continue the application', triedStored: true });
     expect(switched.statusCode, switched.body).toBe(200);
     expect(switched.json()).toMatchObject({ status: 'SWITCHED_ACCOUNT', account: 'nth@gemini.example.test' });
     expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ accountTab: { pageId: 'page:one', profileId: 'nth', label: 'nth@gemini.example.test', url: oauth } }), expect.anything());
@@ -255,7 +255,7 @@ describe('site sign-in account through the CLI bridge', () => {
     const { currentUrl } = store.getActivePaneBrowserSession(job.id)!;
     store.updatePaneBrowserSession(session.sessionId, { currentUrl: 'https://example.org/checkout' });
     const before = store.listBrowserHandoffRequests(room.id).length;
-    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'CAPTCHA', reason: 'Complete the verification challenge; shipping form filled' });
+    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'CAPTCHA', reason: 'Complete the verification challenge to submit the order; shipping form filled' });
     expect(asked.statusCode, asked.body).toBe(200);
     expect(asked.json()).toMatchObject({ message: expect.stringContaining('this browser stays open on this page with what you filled in'),
       handoff: { reason: expect.stringMatching(/shipping form filled\nHeld for the morning; the browser keeps it open on https:\/\/example\.org\/checkout\.$/) } });
@@ -272,9 +272,9 @@ describe('site sign-in account through the CLI bridge', () => {
     await store.updateUserSettings(user.id, { dateTime: { timeZone: 'UTC' }, notifications: { quietHours: { enabled: true, start: hhmm(-60), end: hhmm(60) } } as never });
     const { currentUrl } = store.getActivePaneBrowserSession(job.id)!;
     store.updatePaneBrowserSession(session.sessionId, { currentUrl: `https://ibank.example.org/auth/mfa?state=${'x'.repeat(700)}` });
-    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'MFA', reason: 'Approve MFA' });
+    const asked = await command({ type: 'REQUEST_HANDOFF', kind: 'MFA', reason: 'Approve MFA', purpose: 'finish the synthetic transfer' });
     expect(asked.statusCode, asked.body).toBe(200);
-    expect(asked.json().handoff.reason).toMatch(/Approve MFA\nHeld for the morning; the browser keeps it open on https:\/\/ibank\.example\.org\/auth\/mfa\.$/);
+    expect(asked.json().handoff.reason).toMatch(/Approve MFA so the agent can finish the synthetic transfer\.\nHeld for the morning; the browser keeps it open on https:\/\/ibank\.example\.org\/auth\/mfa\.$/);
     expect((await command({ type: 'CANCEL_HANDOFF' })).statusCode).toBe(200);
     const long = await command({ type: 'REQUEST_HANDOFF', kind: 'MFA', reason: 'x'.repeat(501) });
     expect(long.statusCode).toBe(422);

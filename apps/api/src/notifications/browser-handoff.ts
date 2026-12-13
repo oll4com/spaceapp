@@ -1,4 +1,4 @@
-import { makeNeedsYouAsk, NEEDS_YOU_GO_NOW, needsYouBrowserPage, needsYouTargetSchema, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, makeNeedsYouAsk, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, needsYouBrowserPage, needsYouTargetSchema, type NotificationListQuery, type Pane, type PaneBrowserSession, type SpaceNotification } from "@space/contracts";
 import { SpaceNotFoundError, type SpaceEventBus, type SpaceStore } from "@space/runtime";
 import { allNotifications, NOUS_PANE_NOTICE_PREFIX } from "../nous/pane-notices.js";
 import { PaneCloseRefusedError } from "../pane-guards.js";
@@ -17,8 +17,8 @@ export const browserHandoffNotificationKey = (paneId: string) => `browser-handof
 // A deleted pane nulls the notification's pane_id (ON DELETE SET NULL); its dedupe key still names the pane.
 /** The agent's reason ("CAPTCHA: Upwork: Cloudflare check, tick the box") names the site and what to click: its first line, without the kind. */
 export function browserHandoffTitle(reason: string | null | undefined): string {
-  // Notification titles hold 200 characters; a longer first line made the whole alert fail (2026-10-22).
-  return handoffCardText(reason ?? "").replace(/^(CAPTCHA|LOGIN|MFA|OTHER):\s*/, "").split("\n")[0]?.trim().slice(0, 200).trim() || "The browser needs you";
+  // Notification titles hold 200 characters; a longer first line made the whole alert fail (2026-10-22); the body carries it whole.
+  return cutAtBoundary(handoffCardText(reason ?? "").replace(/^(CAPTCHA|LOGIN|MFA|OTHER):\s*/, "").split("\n")[0]?.trim() ?? "", NEEDS_YOU_TITLE_MAX) || "The browser needs you";
 }
 /** The line Space adds under the agent's words in a handoff reason (the tab's Google account, the stored sign-in): for the agent and the record. */
 export const HANDOFF_CONTEXT_MARK = "\nSpace: ";
@@ -27,6 +27,8 @@ export const HANDOFF_CONTEXT_MARK = "\nSpace: ";
  * words, without the sign-in recipe's site tag or Space's context line with its account addresses.
  */
 export const handoffCardText = (reason: string) => reason.replace(/\[site:[^\]]*\]\s*/, "").replace(/\nSpace: [^\n]*/, "").trim();
+/** Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the card's body keeps Space's context line (tab account, stored method) under the agent's words. */
+const handoffContextLine = (reason: string) => /\nSpace: [^\n]*/.exec(reason)?.[0].trim() ?? null;
 const hostOf = (url: string) => URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : null;
 /**
  * Where Go now lands (operator nous_msg:4b36b80e, 6/11: a sign-in card arrived as a list of steps while the pane showed another site): the
@@ -44,12 +46,39 @@ export function browserHandoffTarget(session: Pick<PaneBrowserSession, "currentU
   const url = named ?? current;
   return url ? needsYouTargetSchema.safeParse(`url:${url}`).data : undefined;
 }
-/** The card's one short question (the agent's steps stay in its body, behind Details): what to do and where, from the reason's kind. */
+/** The job that waits on the handoff, in the agent's words: its reason's purpose clause ("so that …", "in order to …", "to continue …", «για να …»). */
+export const handoffPurpose = (reason: string | null | undefined): string | null =>
+  /(?:\bso that|\bso (?:I|we|it|the agent) can|\bin order to|\bto (?:continue|proceed|finish|complete|submit)|για να)\s(?:(?!\s\d{1,2}\)\s)[^.;\n])+/iu.exec(reason ?? "")?.[0].trim() ?? null;
+/**
+ * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): the reason with the job that waits (`purpose`) in it, where the card's question reads it;
+ * null when neither says it (PURPOSE_MISSING). A session whose tool was loaded before the field writes the clause in its reason.
+ * shortcut: the purpose is appended, so a reason near the stored 500 characters loses it to that cap and the card asks as before; give it its own column if that shows.
+ */
+export function handoffReasonWithPurpose(reason: string, purpose: string | undefined): string | null {
+  if (!purpose) return handoffPurpose(reason) ? reason : null;
+  if (handoffPurpose(reason)) return reason;
+  const clause = purpose.replace(/^(?:to|να)\s+/iu, "").replace(/[\s.;:]+$/, "");
+  // A Greek purpose takes «για να», not Space's English lead (stage 8).
+  return `${reason.replace(/[\s.;:]+$/, "")} ${handoffPurpose(purpose) ?? `${/\p{Script=Greek}/u.test(clause) ? "για να" : "so the agent can"} ${clause}`}.`;
+}
+/**
+ * The card's one short question (the agent's steps stay in its body, behind Details): what to do and where, from the reason's kind, and what
+ * for in the agent's own words (operator 12/12, plan clipboard:wPbwNNNHg2q7 stage 5: 54 cards asked a bare phrase): its purpose clause, else its
+ * first sentence; with nothing more to say, the phrase alone (its brief keeps the FIXED_QUESTION gap).
+ */
 export function browserHandoffQuestion(reason: string | null | undefined, site: string | null): string {
   const kind = /^(CAPTCHA|LOGIN|MFA|OTHER):/.exec(reason ?? "")?.[1];
-  if (!site) return kind === "LOGIN" ? "Sign in in the pane's browser" : kind === "MFA" ? "Enter the sign-in code in the pane's browser"
-    : kind === "CAPTCHA" ? "Solve the check in the pane's browser" : "The browser needs you";
-  return kind === "LOGIN" ? `Sign in to ${site}` : kind === "MFA" ? `Enter the sign-in code on ${site}` : kind === "CAPTCHA" ? `Solve the check on ${site}` : `Take over the browser on ${site}`;
+  const phrase = !site ? kind === "LOGIN" ? "Sign in in the pane's browser" : kind === "MFA" ? "Enter the sign-in code in the pane's browser"
+    : kind === "CAPTCHA" ? "Solve the check in the pane's browser" : "The browser needs you"
+    : kind === "LOGIN" ? `Sign in to ${site}` : kind === "MFA" ? `Enter the sign-in code on ${site}` : kind === "CAPTCHA" ? `Solve the check on ${site}` : `Take over the browser on ${site}`;
+  // The sentence without its "<site>:" lead; words the phrase already says ("sign in") add nothing.
+  const words = (reason ?? "").replace(/^(?:CAPTCHA|LOGIN|MFA|OTHER):\s*(?:[^\s:]+:\s+)?/, "").split(/\n|(?<=[.!?;])\s|\s(?=\d{1,2}\)\s)/)[0]!.trim().replace(/[.;:]$/, "");
+  // Stage 8 (audit: 39 cards held Greek and English): an agent that asks in Greek is the question whole; Space's English phrase is never joined to it.
+  if (/\p{Script=Greek}/u.test(words)) return words;
+  const purpose = handoffPurpose(reason);
+  const adds = words && !phrase.toLowerCase().includes(words.toLowerCase());
+  // A sentence naming the site already says what and where: it is the question.
+  return purpose ? `${phrase} ${purpose}` : !adds ? phrase : site && words.toLowerCase().includes(site.toLowerCase()) ? words : `${phrase}: ${words}`;
 }
 /**
  * A hands card's focus from the agent's text: the site it names, Go now's target, the steps as the body (behind Details) and the one
@@ -68,10 +97,13 @@ export function browserHandoffFocus(session: Pick<PaneBrowserSession, "currentUr
   const question = browserHandoffQuestion(text, site ?? hostOf(session?.currentUrl ?? ""));
   return { site, target,
     // Steps the agent wrote inline ("1) … 2) …") go on their own lines, so Details lists them.
-    body: /\s1\)\s[\s\S]*\s2\)\s/.test(text) ? text.replace(/\s+(?=\d{1,2}\)\s)/g, "\n") : text,
+    body: [/\s1\)\s[\s\S]*\s2\)\s/.test(text) ? text.replace(/\s+(?=\d{1,2}\)\s)/g, "\n") : text, handoffContextLine(reason)].filter(Boolean).join("\n\n"),
     // Done / Failed: the operator closes the card themselves (7/12 nous_msg:9f664d80: giving the browser back no longer does).
-    ask: makeNeedsYouAsk(account ? `${question} (${account})` : question, { kind: "PANE" }, [NEEDS_YOU_GO_NOW, "Done", "Failed"], NEEDS_YOU_GO_NOW) };
+    ask: makeNeedsYouAsk(withHandoffAccount(question, account), { kind: "PANE" }, [NEEDS_YOU_GO_NOW, "Done", "Failed"], NEEDS_YOU_GO_NOW) };
 }
+/** The question schema's 300 characters: the agent's words give way, never the account at its end. */
+export const withHandoffAccount = (question: string, account: string | null | undefined) =>
+  account ? `${cutAtBoundary(question, NEEDS_YOU_QUESTION_MAX - 4 - account.length)} (${account})` : question;
 /**
  * A handoff asked in the operator's quiet hours waits for their morning with its browser open (Nous goal 91e45be1, 16/11: closing it lost
  * Cody's filled Recruitee form); its reason ends with this line, so the card keeps the page should the browser close anyway (Take control
@@ -117,11 +149,22 @@ export async function settleBrowserHandoffNotifications(deps: SettleDeps, paneId
     const pane = notification.paneId ?? paneOfKey(notification.dedupeKey);
     if (!pane || (paneId && pane !== paneId) || notification.dedupeKey !== browserHandoffNotificationKey(pane)) continue;
     if (await handoffActive(deps.store, pane) || await takenStepOpen(deps, notification.ownerUserId, pane)) continue;
-    resolved += await deps.notifications.resolve(notification.ownerUserId, notification.dedupeKey);
+    const why = await handoffEndReason(deps.store, pane).catch(() => "the browser handoff is over");
+    resolved += await deps.notifications.resolve(notification.ownerUserId, notification.dedupeKey, why, "Space");
     // The Job Copilot agent logs the same handoff as HANDOFF_REQUESTED and nothing else resolves that card.
-    await deps.notifications.resolve(notification.ownerUserId, `job-apply:handoff:${pane}`);
+    await deps.notifications.resolve(notification.ownerUserId, `job-apply:handoff:${pane}`, why, "Space");
   }
   return resolved;
+}
+
+/** Stage 7 (12/12): why a pane's handoff card closed, in a sentence (it used to say only "resolved"). */
+async function handoffEndReason(store: HandoffStore, paneId: string): Promise<string> {
+  const pane = await Promise.resolve().then(() => store.getPane(paneId)).catch((error: unknown) => { if (error instanceof SpaceNotFoundError) return null; throw error; });
+  if (!pane || pane.isClosed) return "its pane was closed";
+  const latest = (await store.listBrowserHandoffRequests(pane.roomId)).find((handoff) => handoff.paneId === paneId);
+  // A taken handoff closes only once the agent reported done after it (takenStepOpen); one never taken ran out.
+  return latest?.status === "CANCELLED" ? "the agent cancelled the browser handoff"
+    : latest?.acceptedAt ? "you took the browser and the agent reported the step done after it" : "the browser handoff ran out before anyone took it";
 }
 
 /** What a COMPLETED handoff tells its agent: the operator gave the browser back, which is not the step done. */

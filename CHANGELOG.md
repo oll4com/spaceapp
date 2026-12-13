@@ -5,9 +5,20 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-13
+
+- ship latest sanitized Space app source @ b34cb539e6 (6867 files, sanitized);
+- cross-platform installer for Windows, macOS, and Linux (npm run-spaceapp + GHCR images).
+
+
 ### Fixed
 
 - The `reinstall` command now rejects unsupported arguments instead of silently ignoring them; its help text documents the supported bare command.
+- Linux: run as root, the Docker setup steps no longer call `sudo`, and a failed step names itself (for example `sudo` or `systemctl` not found).
+- A fresh install on a machine with fewer than 4 CPUs says "SpaceApp needs 4 CPUs" before the setup wizard.
+- The last lines of an install name Nous (answers on the free model, no key needed) and, when the page cannot open (headless server), give the `ssh -L` tunnel command.
+- `support-bundle` documents `--out <file>` and rejects a bare `--out` or unknown arguments (#416).
+- The launcher's `check` script covers every source module (#415).
 
 
 ## [1.2.0] - 2026-11-11

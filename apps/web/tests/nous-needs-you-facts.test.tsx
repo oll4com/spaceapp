@@ -27,10 +27,11 @@ describe("Needs you: what it is and data needed on every row", () => {
     expect(needsYouFacts(old)).toEqual({ about: null, data: null, company: null });
     expect(needsYouFacts(card("bad", { items: [{ dataOwner: "SOMEONE" }] })).data).toBeNull();
   });
-  it("shows both lines above each card", () => {
+  // Plan clipboard:wPbwNNNHg2q7 stage 3: the list shows the shared card face (Subject, From, Why you; Data needed only when stated).
+  it("shows the card's face above each card", () => {
     const { container } = render(<NousNeedsYou requests={[bank, old]} />);
     const facts = [...container.querySelectorAll(".ny-about")].map((element) => element.textContent);
-    expect(facts).toContain("What it is: UnboxExpert affiliate account at BoostinyData needed: Company (INTRATRADE)");
-    expect(facts).toContain("What it is: not statedData needed: not stated");
+    expect(facts).toContain("Subject: UnboxExpert affiliate account at BoostinyFrom: NousWhy you: Nobody stated why this needs youData needed: Company (INTRATRADE)");
+    expect(facts).toContain("Subject: Nobody stated what this is aboutFrom: NousWhy you: Nobody stated why this needs you");
   });
 });

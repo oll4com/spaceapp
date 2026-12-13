@@ -13,6 +13,7 @@ import type { PaneBrowserAccountControl } from "../pane-browser-routes.js";
 import { GitControlError } from "../source-control/errors.js";
 import type { NotificationService } from "../notifications/service.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
+import { withStated } from "../notifications/needs-you-gate.js";
 import { apiPackageVersion } from "../package-version.js";
 import { registerMarketingCopilotRoutes, type MarketingCopilotRouteDependencies } from "./routes.js";
 import { createMarketingCopilotMetrics, marketingPaneOwners } from "./metrics.js";
@@ -103,12 +104,12 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     const owner = await deps.roomOwner(pane.roomId);
     if (!owner) return;
     const dedupeKey = `marketing-copilot:${plan.key}`;
-    if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey); return; }
+    if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey, `Marketing Copilot reported ${event.type.toLowerCase().replaceAll("_", " ")}`); return; }
     const settings = service.settingsOf(pane).notifications;
     if (plan.action === "published" ? !settings.published : !settings.needsYou) return;
     if (event.type === "NEEDS_USER") {
       const question = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
-      await raiseNeedsUserSplit((raised) => notifications.raise(raised), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT",
+      await raiseNeedsUserSplit((raised) => notifications.raise(withStated(raised, event)), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT",
         link: { roomId: pane.roomId, paneId: pane.id, target: event.postId ? `post:${event.postId}` : `event:${event.id}` }, paneTitle: pane.title, eventId: event.id, message: event.message, dedupeKey,
         ask: question ? makeNeedsYouAsk(question, { kind: "NOUS" }, Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) : null,
         checked: [event.postId ? `Post: ${event.postId}, read by ${pane.title}` : `Plan: ${pane.title}'s posts and runs`, `Rules and settings: nothing ${pane.title} may do alone settles it`], telegram: settings.telegram });
@@ -120,13 +121,13 @@ export function registerMarketingCopilot(app: FastifyInstance, deps: MarketingCo
     const ask = event.type === "QUESTION" ? makeNeedsYouAsk(String(event.payload.question ?? event.message), { kind: "COPILOT_QUESTION", copilot: "MARKETING", questionId: String(event.payload.questionId) },
       Array.isArray(event.payload.options) ? event.payload.options.map(String) : [])
       : event.type === "REVIEW_REQUESTED" ? decide("REVIEW", event.postId) : event.type === "RULE_PROPOSED" ? decide("RULE", event.payload.ruleId) : event.type === "CAMPAIGN_PROPOSED" ? decide("CAMPAIGN", event.campaignId) : null;
-    await notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT", kind: event.type, severity: plan.action === "published" ? "INFO" : "ATTENTION",
+    await notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MARKETING_COPILOT", kind: event.type, severity: plan.action === "published" ? "INFO" : "ATTENTION",
       title: plan.action === "published" ? `Published by Marketing Copilot (${pane.title})` : `Marketing Copilot needs you (${pane.title})`, body: event.message,
       link: { roomId: pane.roomId, paneId: pane.id, target: event.postId ? `post:${event.postId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(ask ? { ask } : {}),
         // R24-2: a review goes to Nous first, and its inbox line carries the post's text; a reply names its person, so a connection note and DM share one Thread.
         ...(event.type === "REVIEW_REQUESTED" && event.postId ? await repository.getPost(owner, event.postId).then((post) => post ? { review: { id: post.id, channel: post.channel, text: post.body,
           ...(post.kind === "REPLY" && post.target ? { target: post.target } : {}) } } : {}, () => ({})) : {}) },
-      telegram: settings.telegram ? true : null });
+      telegram: settings.telegram ? true : null }, event));
   }
 
   const paneRooms = new Map<string, string>();

@@ -9,6 +9,7 @@ import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/
 import { getApiConfig } from "../src/config.js";
 import { createJobApplyRunKick, jobApplyBacklog } from "../src/job-apply/routes.js";
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
+import { statedByDefault } from "./support/stated-asks.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
@@ -51,9 +52,9 @@ async function fixture() {
   const roomEvents: Event[] = [];
   eventBus.subscribe((event) => { if (event.type === "JOB_APPLY_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string; discover: boolean }> = [];
-  const app = await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, telegramIntegrationManager, eventBus,
+  const app = statedByDefault(await createApp({ store, config: { ...config, jobApplyRoot: join(root, "job-apply") }, telegramIntegrationManager, eventBus,
     jobApplyKickoff: async (pane: Pane, run: JobApplyRun, discover: boolean) => { kickoffs.push({ paneId: pane.id, runId: run.id, discover }); },
-    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
+    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });

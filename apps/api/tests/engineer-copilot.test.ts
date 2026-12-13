@@ -153,6 +153,26 @@ describe("Engineer Copilot service", () => {
     await service.report(OWNER, pane, { message: "asking", status: "NEEDS_DECISION" });
     await repository.createEvent({ ownerUserId: OWNER, projectId: project.id, paneId: lead.id, type: "ANSWER", message: "yes", payload: { questionId: second.question.id } });
     expect((await service.report(OWNER, pane, { message: "verified on stable", status: "DONE" })).project.status).toBe("DONE");
+    // 12/12 engproj:5I3PzLegJzHT: NEEDS_DECISION reported with no question at all has nothing to wait for, so its worker may leave it.
+    const third = (await service.submit(OWNER, brief("Telemetry check", ["apps/api/src/telemetry/**"]))).project;
+    await service.lease(OWNER, OPUS);
+    const thirdPane = worker(third.id);
+    await service.next(OWNER, thirdPane);
+    await service.report(OWNER, thirdPane, { message: "Opt-in or opt-out?", status: "NEEDS_DECISION" });
+    expect((await service.report(OWNER, thirdPane, { message: "Nous said opt-in; done", status: "DONE" })).project.status).toBe("DONE");
+    // 12/12 engproj:RGtKGPebBicr: an answered project whose area another project leased meanwhile may end, not resume.
+    const fourth = (await service.submit(OWNER, brief("Billing", ["apps/api/src/billing/**"]))).project;
+    await service.lease(OWNER, OPUS);
+    const fourthPane = worker(fourth.id);
+    await service.next(OWNER, fourthPane);
+    const fourthAsk = await service.ask(OWNER, fourthPane, "Ship?");
+    await service.report(OWNER, fourthPane, { message: "asking", status: "NEEDS_DECISION" });
+    const overlap = (await service.submit(OWNER, brief("Billing tools", ["apps/api/src/billing/tools.ts"]))).project;
+    expect((await service.lease(OWNER, OPUS)).project?.id).toBe(overlap.id);
+    await service.answer(OWNER, fourthAsk.question.id, "yes", { role: "LEAD", paneId: lead.id });
+    expect((await service.project(OWNER, fourth.id)).status).toBe("NEEDS_DECISION");
+    await expect(service.report(OWNER, fourthPane, { message: "resume", status: "RUNNING" })).rejects.toThrow(new RegExp(`still held by ${overlap.id}`));
+    expect((await service.report(OWNER, fourthPane, { message: "deployed", status: "DONE" })).project.status).toBe("DONE");
     // A protected-code hold has no worker pane: an answer leaves it for the operator.
     const held = (await service.submit(OWNER, brief("Warm", ["apps/web/src/App.tsx"]))).project;
     const ask = await repository.createEvent({ ownerUserId: OWNER, projectId: held.id, paneId: null, type: "QUESTION", message: "May I?", payload: {} });

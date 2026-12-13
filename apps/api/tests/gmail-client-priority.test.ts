@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GmailMailboxError } from "../src/job-apply/gmail-mailbox.js";
+import { jobGmailAccount, jobGmailCall } from "../src/job-apply/gmail-organize.js";
 import { createGmailClient, gmailCallScope } from "../src/mail-copilot/gmail-client.js";
 
 const limited = (headers: Record<string, string> = {}) => new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded" }], message: "Quota exceeded" } }), { status: 403, headers });
@@ -79,5 +80,85 @@ describe("Gmail call cost", () => {
       await stalled.thread("t2", "full");
       expect(JSON.parse(String(warn.mock.calls[1]![0]))).toMatchObject({ route: null, ms: 6_000 });
     } finally { now.mockRestore(); warn.mockRestore(); }
+  });
+});
+
+// 12/12: ~130 background Mail Copilot calls a day spent 4 tries each on an account Gmail had already limited.
+describe("Gmail rate-limit hold", () => {
+  it.each(["seconds", "date", "message"])("defers background calls at the first positive Retry-After (%s), without repeating the query", async (kind) => {
+    let calls = 0;
+    const account = `retry-${kind}@example.invalid`;
+    const future = new Date(Date.now() + 120_000);
+    const client = createGmailClient({ accessToken: "a", account, retryDelayMs: 0, fetchImpl: (async () => {
+      calls += 1;
+      return kind === "message"
+        ? new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded" }], message: `Retry after ${future.toISOString()}` } }), { status: 403 })
+        : limited({ "retry-after": kind === "seconds" ? "120" : future.toUTCString() });
+    }) as typeof fetch });
+    const first = await client.thread("t1", "metadata").catch((cause: unknown) => cause);
+    expect(first).toBeInstanceOf(GmailMailboxError);
+    expect((first as GmailMailboxError).retryAfterMs).toBeGreaterThan(100_000);
+    expect(calls).toBe(1);
+    const again = await createGmailClient({ accessToken: "b", account: account.toUpperCase(), fetchImpl: (async () => { calls += 1; return ok({}); }) as typeof fetch })
+      .thread("t1", "metadata").catch((cause: unknown) => cause);
+    expect((again as GmailMailboxError).rateLimited).toBe(true);
+    expect((again as GmailMailboxError).retryAfterMs).toBeGreaterThan(100_000);
+    expect(calls).toBe(1);
+  });
+
+  it("after a background call's retries end on a rate limit, the account's other background calls fail without asking Gmail until the hold ends", async () => {
+    let calls = 0;
+    const background = (account: string, answer: () => Response) => createGmailClient({ accessToken: "a", account, retryDelayMs: 0, fetchImpl: (async () => { calls += 1; return answer(); }) as typeof fetch });
+    const first = await background("held@example.com", () => limited()).thread("t1", "full").catch((cause: unknown) => cause);
+    expect((first as GmailMailboxError).rateLimited).toBe(true);
+    expect(calls).toBe(4);
+    calls = 0;
+    const second = await background("Held@example.com", () => ok({})).modifyThread("t1", { addLabelIds: [], removeLabelIds: ["INBOX"] }).catch((cause: unknown) => cause);
+    expect(second).toBeInstanceOf(GmailMailboxError);
+    expect((second as GmailMailboxError).rateLimited).toBe(true);
+    expect((second as GmailMailboxError).retryAfterMs).toBeGreaterThan(25_000);
+    expect(calls).toBe(0);
+    // The operator's own read and other accounts still go to Gmail.
+    await createGmailClient({ accessToken: "a", account: "held@example.com", foreground: true, fetchImpl: (async () => { calls += 1; return ok({ id: "t1", messages: [] }); }) as typeof fetch }).thread("t1", "full");
+    await background("free@example.com", () => ok({ emailAddress: "free@example.com", historyId: "1" })).profile();
+    expect(calls).toBe(2);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 31_000);
+    try {
+      await background("held@example.com", () => ok({ emailAddress: "held@example.com", historyId: "1" })).profile();
+      expect(calls).toBe(3);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("holds as long as Gmail's Retry-After, and a single badge probe sets no hold", async () => {
+    let calls = 0;
+    const client = (account: string, answer: () => Response) => createGmailClient({ accessToken: "a", account, retryDelayMs: 0, fetchImpl: (async () => { calls += 1; return answer(); }) as typeof fetch });
+    await client("later@example.com", () => limited({ "retry-after": "120" })).thread("t1", "full").catch(() => null);
+    const held = await client("later@example.com", () => ok({})).profile().catch((cause: unknown) => cause);
+    expect((held as GmailMailboxError).retryAfterMs).toBeGreaterThan(100_000);
+    calls = 0;
+    expect(await client("badge@example.com", () => limited()).labelUnread("INBOX")).toBeNull();
+    await client("badge@example.com", () => ok({ emailAddress: "badge@example.com", historyId: "1" })).profile();
+    expect(calls).toBe(2);
+  });
+});
+
+describe("Gmail rate-limit window log", () => {
+  it("on a refusal logs the account's calls of the last minute by route and kind, once a minute", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const account = "window@example.com";
+      let n = 0;
+      const client = createGmailClient({ accessToken: "a", account, retryDelayMs: 0,
+        fetchImpl: (async () => (++n <= 3 ? ok({ id: "t", messages: [] }) : limited())) as typeof fetch });
+      await gmailCallScope.run({ route: "POST /api/cli/mail-copilot/next", accounts: new Set() }, async () => { await client.thread("t1", "metadata"); await client.thread("t2", "metadata"); });
+      await client.profile();
+      // Job Copilot triage spends the same account's quota, so its calls join the log.
+      await jobGmailAccount.run("Window@example.com", () => jobGmailCall("a", (async () => ok({})) as typeof fetch)("/messages/m1?format=full"));
+      await expect(client.thread("t3", "metadata")).rejects.toBeInstanceOf(GmailMailboxError);
+      const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line))).filter((line) => line.event === "mail_gmail.rate_limited");
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ account, byCall: { "POST /api/cli/mail-copilot/next | GET /threads/:id": 2, "background | GET /profile": 1, "background | GET /threads/:id": 1, "job-copilot | GET /messages/:id": 1 }, calls: 5 });
+    } finally { warn.mockRestore(); }
   });
 });

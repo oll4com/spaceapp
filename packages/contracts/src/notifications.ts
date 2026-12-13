@@ -90,17 +90,23 @@ export const NOUS_FIRST_SOURCES: readonly NotificationSource[] = [...COPILOT_QUE
 export const NEEDS_YOU_TOPIC_KINDS = /^(?:NEEDS_USER|NEEDS_YOU)$/;
 // Mail providers' hosts name no topic (nearly every mail matches one).
 const TOPIC_HOST_SKIP = /^(?:gmail|googlemail|google|outlook|hotmail|live|yahoo|icloud|proton|protonmail)\.[a-z.]+$/;
-function topicOf(card: { title: string; body: string }) {
+function topicOf(card: { kind: string; title: string; body: string; payload?: Record<string, unknown> }) {
+  const asked = (card.payload?.ask as { question?: unknown } | undefined)?.question;
   // 4/12 (a Roku recruiter card overwrote a Skroutz order card): the "Checked first" lines every Mail Copilot card shares name no topic.
   const body = card.body.split(NEEDS_YOU_CHECKED_HEADER)[0]!;
-  const text = `${card.title}\n${body}`.slice(0, 2_000);
+  // 12/12: a stored card's title may be its brief's subject; its topic is still read from the title its producer raised (payload.raisedTitle).
+  const title = typeof card.payload?.raisedTitle === "string" ? card.payload.raisedTitle : card.title;
+  const text = `${title}\n${body}`.slice(0, 2_000);
   const ids = (text.match(/\b(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{7,}\b|\b\d{9,}\b/g) ?? []).map((id) => id.toLowerCase());
-  const hosts = (text.toLowerCase().match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b/g) ?? []).filter((host) => !TOPIC_HOST_SKIP.test(host.replace(/^www\./, "")));
+  // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): a copilot's NEEDS_USER card carries its details as body; a host counts only when its question
+  // names it (stable's 276 such cards: 9 hosts in the details folded 243 pairs of unrelated mails, one host 175 of them).
+  const named = card.kind === "NEEDS_USER" && typeof asked === "string" && asked.trim() ? `${title}\n${asked}`.slice(0, 2_000) : text;
+  const hosts = (named.toLowerCase().match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b/g) ?? []).filter((host) => !TOPIC_HOST_SKIP.test(host.replace(/^www\./, "")));
   // The body's words (a copilot's card titles are all "<Copilot> needs you (<pane>)"), the title's when there is no body.
-  const words = new Set(((body || card.title).slice(0, 2_000).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []));
+  const words = new Set(((body || title).slice(0, 2_000).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []));
   return { keys: new Set([...ids, ...hosts]), words };
 }
-export function sameNeedsYouTopic(left: { source: NotificationSource; kind: string; paneId: string | null; title: string; body: string; link?: { target?: string | null } },
+export function sameNeedsYouTopic(left: { source: NotificationSource; kind: string; paneId: string | null; title: string; body: string; link?: { target?: string | null }; payload?: Record<string, unknown> },
   right: typeof left): boolean {
   if (left.source !== right.source || left.kind !== right.kind || left.paneId !== right.paneId || !NEEDS_YOU_TOPIC_KINDS.test(left.kind)) return false;
   const target = left.link?.target;
@@ -121,17 +127,16 @@ export function copilotQuestionItemId(notification: { dedupeKey: string | null; 
 }
 /**
  * Operator 2/11 15:08 BKK («να μην φτανει σε εμενα το aprove και να το κανεις παντα ΕΣΥ ΑΠΟ ΤΗΝ ΣΤΙΓΜΉ ΠΟΥ ΕΙΝΣΑΙ ενεργοποιημενο!! αλλιως φυσικα να
- * ζηταει απο εμενα aprove»): the approvals "May send to third parties" covers: a Mail, Marketing, Freelance or Job review, a Mail campaign and a
- * Marketing campaign proposal.
+ * ζηταει απο εμενα aprove»): the approvals "May send to third parties" covers: a Mail, Marketing, Freelance or Job review, a paused Mail campaign's
+ * resume and a Marketing campaign proposal. Never a Mail campaign review (operator 12/12 «θελω εγω να εγκρινω τις καμπανιες»: he approves each one).
  * While Nous is on with that allowance, such a card is Nous's alone (`heldForNous.allowance`, no time limit): it reaches the operator only when
  * the allowance or Nous is turned off. Every surface reads this one predicate (the notification hold, the panes' "Nous reviewing").
  */
 export const isNousApproval = (notification: { source: NotificationSource; kind: string; payload?: Record<string, unknown> }) =>
   // Nous 13/11 (mailrev:exampleRev33, Akamai credits): a review a rule memory says the operator reads first (`payload.operatorReads`) is theirs.
   !notification.payload?.operatorReads && ((notification.kind === "REVIEW_REQUESTED" && NOUS_APPROVAL_SOURCES.has(notification.source))
-  || (notification.source === "MAIL_COPILOT" && (notification.kind === "CAMPAIGN_REVIEW"
-    // Operator 3/11 18:28 BKK («κανε το εσυ μην μου ερχονται τετοια Needs you!!!»): resuming a paused campaign is "May send"'s too.
-    || notification.kind === "CAMPAIGN_PAUSED"))
+  // Operator 3/11 18:28 BKK («κανε το εσυ μην μου ερχονται τετοια Needs you!!!»): resuming a paused campaign is "May send"'s too.
+  || (notification.source === "MAIL_COPILOT" && notification.kind === "CAMPAIGN_PAUSED")
   // Audit §4 item 1 (plan USQ6ktIIN_1D): a Marketing campaign proposal only opens a brief; each of its posts is still a review.
   || (notification.source === "MARKETING_COPILOT" && notification.kind === "CAMPAIGN_PROPOSED"));
 const NOUS_APPROVAL_SOURCES = new Set<NotificationSource>(["MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "JOB_COPILOT"]);
@@ -146,9 +151,51 @@ export const heldUnderAllowance = (notification: { payload: Record<string, unkno
  */
 export function heldForNous(notification: { payload: Record<string, unknown> }, at = Date.now()): boolean {
   if (heldUnderAllowance(notification)) return true;
+  // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a card whose asker owes the operator a reply waits on that asker, like a held one.
+  if (needsYouBackState(notification, at)?.state === "WAITING") return true;
   const until = (notification.payload.heldForNous as { until?: unknown } | undefined)?.until;
   return typeof until === "string" && Date.parse(until) > at;
 }
+/** Operator 12/12 (stage 4): how long a card waits for its asker's reply to the operator's question back before it returns saying nobody replied. 30 minutes: an agent's turn ends inside it, and the operator is still on the subject. */
+export const NEEDS_YOU_BACK_REPLY_MS = 30 * 60_000;
+export const NEEDS_YOU_BACK_KINDS = ["UNCLEAR", "PROBLEM"] as const;
+export type NeedsYouBackKind = typeof NEEDS_YOU_BACK_KINDS[number];
+/** The button's own words when the operator types none. */
+export const NEEDS_YOU_MORE_INFO = "I need more information";
+/**
+ * Operator 12/12 («αναφερω ξανα οτι αυτο δεν ειναι με ασαφηνεια και μετα ή δημιουργητε ξανα το Need you ή χανεταια τελιώς»): an answer that asks
+ * back or reports a problem is kept on the card (`payload.back`), which stays open. `to` owes the reply (SPACE: nobody could, Space said so itself);
+ * `added` is what the reply brought; `noReplyAt` is when the wait ran out (NEEDS_YOU_BACK_REPLY_MS).
+ */
+export const needsYouBackSchema = z.object({
+  kind: z.enum(NEEDS_YOU_BACK_KINDS), text: z.string(), at: z.string(), form: z.string().optional(),
+  to: z.object({ kind: z.enum(["AGENT", "NOUS", "SPACE"]), name: z.string() }),
+  repliedAt: z.string().optional(), added: z.string().optional(), noReplyAt: z.string().optional()
+});
+export type NeedsYouBack = z.infer<typeof needsYouBackSchema>;
+/** Every question back a card holds, oldest first; an entry that does not parse is left out. */
+export const needsYouBack = (card: { payload: Record<string, unknown> }): NeedsYouBack[] => (Array.isArray(card.payload.back) ? card.payload.back : [])
+  .flatMap((entry) => { const parsed = needsYouBackSchema.safeParse(entry); return parsed.success ? [parsed.data] : []; });
+/** The asker still owes a reply to what the operator asked back: no raise of the same card has answered it yet (a late reply still lands on it). */
+export const needsYouBackOwed = (card: { payload: Record<string, unknown> }): boolean => { const last = needsYouBack(card).at(-1); return Boolean(last && !last.repliedAt); };
+/** Where a card's newest question back stands: WAITING on its asker (out of Needs you), REPLIED, or NO_REPLY once the wait ran out; null when it has none. */
+export function needsYouBackState(card: { payload: Record<string, unknown> }, at = Date.now()): { entry: NeedsYouBack; state: "WAITING" | "REPLIED" | "NO_REPLY" } | null {
+  const entry = needsYouBack(card).at(-1);
+  if (!entry) return null;
+  return { entry, state: entry.repliedAt ? "REPLIED" : entry.noReplyAt || !(Date.parse(entry.at) + NEEDS_YOU_BACK_REPLY_MS > at) ? "NO_REPLY" : "WAITING" };
+}
+
+/**
+ * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 7): a card asked again carries what came before (`payload.history`, oldest first): EARLIER is a
+ * closed card of the same subject (its key, a key it had folded in, or its mail/page) with its answer or why it closed; FOLDED is a question this
+ * card replaced when a newer ask on its topic was folded into it. `by` is who answered or closed the earlier card (You, Nous, Space, its source).
+ */
+export const needsYouHistorySchema = z.object({
+  how: z.enum(["EARLIER", "FOLDED"]), id: z.string(), at: z.string(), question: z.string(), answer: z.string().optional(), by: z.string().optional(), reason: z.string().optional()
+});
+export type NeedsYouHistory = z.infer<typeof needsYouHistorySchema>;
+export const needsYouHistory = (card: { payload: Record<string, unknown> }): NeedsYouHistory[] => (Array.isArray(card.payload.history) ? card.payload.history : [])
+  .flatMap((entry) => { const parsed = needsYouHistorySchema.safeParse(entry); return parsed.success ? [parsed.data] : []; });
 
 export const notificationSeveritySchema = z.enum(["INFO", "ATTENTION", "URGENT"]);
 export type NotificationSeverity = z.infer<typeof notificationSeveritySchema>;
@@ -243,13 +290,12 @@ export const needsYouDataFields = {
 /** An item asking for a value, a document, a bank, a payment, KYC/ID or a phone/SMS step: it must say whose data (dataOwner). */
 const DATA_ASK = /\b(?:bank|iban|swift|payout|payments?|pay|credit card|debit card|invoice|billing|kyc|identity|passport|id card|tax id|vat|document|upload|sms|phone)\b|τράπεζ|πληρωμ|πληρώ|ταυτότητ|ταυτοποίησ|έγγραφ|τηλέφων|ΑΦΜ/iu;
 const DATA_OWNER_LABELS: Record<string, string> = { PERSONAL: "Personal (yours)", COMPANY: "Company", BOTH: "Personal and company", NONE: "None (a click or a code)" };
-/** A card's "What it is" and "Data needed" from its items or its ask; null when not stated (NousNeedsYou.tsx holds the same, Warm-protected, copy). */
+/** A card's "What it is" and "Data needed" from its brief, its items or its ask; null when not stated (NousNeedsYou.tsx holds its own, Warm-protected, copy). */
 export function needsYouFacts(item: { payload: Record<string, unknown> }): { about: string | null; data: string | null; company: string | null } {
-  const items = (Array.isArray(item.payload.items) ? item.payload.items : [item.payload.ask]) as Array<{ about?: unknown; dataOwner?: unknown; company?: unknown } | null | undefined>;
+  const items = (Array.isArray(item.payload.items) ? item.payload.items : [item.payload.ask]) as Array<{ dataOwner?: unknown; company?: unknown } | null | undefined>;
   const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
   const owned = items.find((entry) => DATA_OWNER_LABELS[text(entry?.dataOwner) ?? ""]);
-  return { about: items.map((entry) => text(entry?.about)).find(Boolean) ?? null,
-    data: owned ? DATA_OWNER_LABELS[text(owned.dataOwner)!]! : null, company: owned ? text(owned.company) : null };
+  return { about: briefSubject(item.payload) || null, data: owned ? DATA_OWNER_LABELS[text(owned.dataOwner)!]! : null, company: owned ? text(owned.company) : null };
 }
 export const needsYouAsksData = (item: { text?: string; question?: string; answerKind?: string }) =>
   item.answerKind === "text" || DATA_ASK.test(`${item.text ?? ""}\n${item.question ?? ""}`);
@@ -286,9 +332,10 @@ export type NeedsYouAsk = z.infer<typeof needsYouAskSchema>;
 /** An ask from a producer's own words, clipped to the schema's bounds (at most 6 options; a recommendation that is not an option is dropped). */
 export function makeNeedsYouAsk(question: string, answer: NeedsYouAsk["answer"], options: readonly string[] = [], recommended?: string | null): NeedsYouAsk {
   const clip = (text: string, max: number) => { const value = text.replace(/\s+/g, " ").trim(); return value.length > max ? `${value.slice(0, max - 1)}…` : value; };
+  const line = question.replace(/\s+/g, " ").trim();
   const picks = [...new Set(options.map((option) => clip(option, 80)).filter(Boolean))].slice(0, 6);
   const best = recommended ? clip(recommended, 80) : "";
-  return { question: clip(question, 300) || "What should happen next?", ...(picks.length ? { options: picks } : {}), ...(best && picks.includes(best) ? { recommended: best } : {}), answer };
+  return { question: cutAtBoundary(line, NEEDS_YOU_QUESTION_MAX) || "What should happen next?", ...(picks.length ? { options: picks } : {}), ...(best && picks.includes(best) ? { recommended: best } : {}), answer };
 }
 
 /**
@@ -323,6 +370,99 @@ export function needsYouAsk(notification: Pick<SpaceNotification, "title" | "bod
   const first = notification.body.split("\n").map((line) => line.trim()).find(Boolean) ?? notification.title;
   return { question: first.length > 300 ? `${first.slice(0, 299)}…` : first, answer: { kind: "NOUS" } };
 }
+
+/**
+ * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2: the question, where it comes from and what it is about, all clear): what a needs-you card is about,
+ * `payload.brief`, filled by the server at raise (apps/api notifications/needs-you-brief.ts). `subject` is the matter, never the question; `origin`
+ * who asks (names kept as written then, so they outlive the pane) and what set it off; `why` why the operator and not Nous; `effects` what each
+ * option of the ask sets off, in the options' order; `gaps` what nothing stated (NEEDS_YOU_BRIEF_GAPS) or could not be read.
+ */
+// Technical: a brief's line is one sentence the card shows whole (300, the ask's question bound); a name is a title's 200; a ref a target's 500; a gap is a code.
+export const NEEDS_YOU_BRIEF_LINE_MAX = 300;
+export const NEEDS_YOU_BRIEF_NAME_MAX = 200;
+export const NEEDS_YOU_BRIEF_REF_MAX = 500;
+export const NEEDS_YOU_BRIEF_GAP_MAX = 60;
+export const needsYouTriggerSchema = z.object({ kind: z.enum(["MAIL", "PLAN", "REQUEST", "PAGE", "TASK"]), label: z.string().trim().min(1).max(NEEDS_YOU_BRIEF_LINE_MAX),
+  ref: z.string().max(NEEDS_YOU_BRIEF_REF_MAX) }).strict();
+export type NeedsYouTrigger = z.infer<typeof needsYouTriggerSchema>;
+export const needsYouBriefSchema = z.object({
+  subject: z.string().trim().max(NEEDS_YOU_BRIEF_LINE_MAX),
+  origin: z.object({ source: notificationSourceSchema, room: z.string().trim().min(1).max(NEEDS_YOU_BRIEF_NAME_MAX).optional(), pane: z.string().trim().min(1).max(NEEDS_YOU_BRIEF_NAME_MAX).optional(),
+    agent: z.string().trim().min(1).max(NEEDS_YOU_BRIEF_NAME_MAX).optional(), triggers: z.array(needsYouTriggerSchema) }).strict(),
+  why: z.string().trim().max(NEEDS_YOU_BRIEF_LINE_MAX),
+  effects: z.array(z.string().trim().max(NEEDS_YOU_BRIEF_LINE_MAX)).optional(),
+  gaps: z.array(z.string().min(1).max(NEEDS_YOU_BRIEF_GAP_MAX))
+}).strict();
+export type NeedsYouBrief = z.infer<typeof needsYouBriefSchema>;
+/** What a brief may lack. The first six are read from the card itself (needsYouBriefGaps); a LOOKUP_ gap is something the card names that the server could not read. */
+export const NEEDS_YOU_BRIEF_GAPS = ["SUBJECT", "SUBJECT_IS_QUESTION", "WHY", "ORIGIN", "FIXED_QUESTION", "EFFECTS"] as const;
+/**
+ * The questions Space writes itself, the same words on every card of their kind (audit 7-12/12: 54 browser phrases, 11 "Start now?"): such a
+ * card needs its subject beside the question. Guard: apps/api/tests/needs-you-brief.test.ts holds the producers' phrases against this list.
+ */
+export const NEEDS_YOU_FIXED_QUESTIONS: readonly RegExp[] = [
+  /^Start now\?$/, /^What should happen next\?$/, /^The browser needs you$/,
+  /^(?:Sign in|Enter the sign-in code|Solve the check) in the pane's browser(?: \(\S+\))?$/,
+  /^(?:Sign in to|Enter the sign-in code on|Solve the check on|Take over the browser on) \S+(?: \(\S+\))?$/,
+  /It still waits on you: what should happen with this mail\?$/
+];
+/** A title that names only who asks («Andy needs you», «Mail Copilot needs you (Mail 1)», «Cody has a question for you»): raise stores the subject instead. */
+export const NEEDS_YOU_GENERIC_TITLE = /\b(?:needs you|has a question(?: for you)?)(?:\s*\([^()]*\))?\s*$/i;
+const briefLine = (value: unknown, max = NEEDS_YOU_BRIEF_LINE_MAX) => {
+  const line = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+const storedBrief = (payload: Record<string, unknown>) => { const parsed = needsYouBriefSchema.safeParse(payload.brief); return parsed.success ? parsed.data : null; };
+/** A card's subject: its brief's; for a card made before briefs, what its items or ask say it is, or its plan's wait (payload.what). */
+function briefSubject(payload: Record<string, unknown>): string {
+  const items = (Array.isArray(payload.items) ? payload.items : []) as Array<{ about?: unknown } | null | undefined>;
+  return storedBrief(payload)?.subject || [...items.map((entry) => entry?.about), (payload.ask as { about?: unknown } | undefined)?.about, payload.what].map((value) => briefLine(value)).find(Boolean) || "";
+}
+type BriefCard = Pick<SpaceNotification, "source" | "title" | "body" | "payload">;
+const sameWords = (left: string, right: string) => left.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === right.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function briefGaps(brief: NeedsYouBrief, card: BriefCard): string[] {
+  const ask = needsYouAsk(card);
+  // Its own options: the producer's, not the ones the reader falls back to.
+  const own = (card.payload.ask as { options?: unknown } | undefined)?.options;
+  const found: Array<(typeof NEEDS_YOU_BRIEF_GAPS)[number] | false> = [!brief.subject && "SUBJECT", Boolean(brief.subject) && sameWords(brief.subject, ask.question) && "SUBJECT_IS_QUESTION",
+    !brief.why && "WHY", !brief.origin.room && !brief.origin.pane && !brief.origin.agent && !brief.origin.triggers.length && "ORIGIN",
+    NEEDS_YOU_FIXED_QUESTIONS.some((fixed) => fixed.test(ask.question)) && "FIXED_QUESTION",
+    Array.isArray(own) && own.length > 0 && brief.effects?.length !== own.length && "EFFECTS"];
+  const known = new Set<string>(NEEDS_YOU_BRIEF_GAPS);
+  return [...found.filter((gap): gap is (typeof NEEDS_YOU_BRIEF_GAPS)[number] => Boolean(gap)), ...brief.gaps.filter((gap) => !known.has(gap))];
+}
+/** A record's brief for every reader: its payload.brief, or (cards made before 12/12) what the card itself says, with its gaps. */
+export function needsYouBrief(card: BriefCard): NeedsYouBrief {
+  const stored = storedBrief(card.payload);
+  if (stored) return stored;
+  const old: NeedsYouBrief = { subject: briefSubject(card.payload), origin: { source: card.source, triggers: [] }, why: briefLine(card.payload.why), gaps: [] };
+  return { ...old, gaps: briefGaps(old, card) };
+}
+/** What the card's brief lacks, read from the card as it is now, and whatever its builder could not read (its other stored gaps). */
+export const needsYouBriefGaps = (card: BriefCard): string[] => briefGaps(needsYouBrief(card), card);
+/**
+ * Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): no card is written without what it is about and why it needs the operator. These gaps
+ * refuse an author at its entry point and hold a card that arrives anyway for Nous to complete; the other gaps never stop a card.
+ */
+export const NEEDS_YOU_BLOCKING_GAPS: readonly string[] = ["SUBJECT", "SUBJECT_IS_QUESTION", "WHY"];
+// Technical: `about` keeps the ask's own bound (needsYouDataFields); a why or an effect is one brief line; 12 effects is the widest option list any ask tool takes.
+export const needsYouStatedFields = {
+  about: needsYouDataFields.about,
+  why: z.string().trim().min(10).max(NEEDS_YOU_BRIEF_LINE_MAX).optional(),
+  effects: z.array(z.string().trim().min(3).max(NEEDS_YOU_BRIEF_LINE_MAX)).min(1).max(12).optional()
+};
+/** A copilot's ask says what it is about and why it needs the operator (stage 6, task 3); required at its route when a card comes of it. */
+export const needsYouAboutWhy = { about: needsYouStatedFields.about, why: needsYouStatedFields.why };
+export interface NeedsYouStated { about?: string | undefined; why?: string | undefined; effects?: readonly string[] | undefined }
+/** The same check before a card exists: what an author's ask lacks, of the blocking gaps and one effect per option it gives. */
+export function needsYouEntryGaps(source: NotificationSource, ask: { question: string; options?: readonly string[] | undefined }, stated: NeedsYouStated): string[] {
+  const brief: NeedsYouBrief = { subject: briefLine(stated.about), origin: { source, triggers: [] }, why: briefLine(stated.why), ...(stated.effects ? { effects: [...stated.effects] } : {}), gaps: [] };
+  const question = briefLine(ask.question) || "?";
+  return briefGaps(brief, { source, title: question, body: "", payload: { ask: { question, ...(ask.options?.length ? { options: [...ask.options] } : {}), answer: { kind: "NOUS" } } } })
+    .filter((gap) => NEEDS_YOU_BLOCKING_GAPS.includes(gap) || gap === "EFFECTS");
+}
+/** What holds a card that arrived: its blocking gaps as they stand after the builder's mechanical filling. */
+export const needsYouBlockingGaps = (card: BriefCard): string[] => needsYouBriefGaps(card).filter((gap) => NEEDS_YOU_BLOCKING_GAPS.includes(gap));
 
 /**
  * Operator 2/11 13:15 BKK («το go to pane παει στο cli … πρεπει να με πηγαινει στο broswer στην σελιδα που ειναι συμπληρωμενα τα παντα»): a card a
@@ -379,28 +519,43 @@ export function needsYouCompletedAnswer(notification: Pick<SpaceNotification, "t
 export const NEEDS_YOU_CHECKED_HEADER = "\n\nChecked first:\n";
 /**
  * Operator 1/11 23:09 BKK «needs you να ειναι στην γλώσσα που εχω ορισει»: a needs-you card's texts in the order the server translates them
- * (title, body before the checked block, the checked block, question, options); `from` names exactly that text.
+ * (title, body before the checked block, the checked block, question, options, their effects, then the brief's subject and why); `from` names exactly that text.
  */
 export function needsYouCardTexts(record: Pick<SpaceNotification, "title" | "body" | "payload">): { texts: string[]; from: string } {
   const ask = needsYouAsk(record);
   const split = record.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
+  // Stage 3 (plan clipboard:wPbwNNNHg2q7): the face's Subject and Why you, last so every earlier text keeps its place.
+  // Stage 6: one effect per option, right after the options; a card without them (every card until 12/12) keeps the texts it had, so no translator bump.
+  const effects = storedBrief(record.payload)?.effects ?? [];
   const texts = [record.title, split < 0 ? record.body : record.body.slice(0, split), split < 0 ? "" : record.body.slice(split + NEEDS_YOU_CHECKED_HEADER.length),
-    ask.question, ...(ask.options ?? [])];
+    ask.question, ...(ask.options ?? []), ...(effects.length === ask.options?.length ? effects : []), briefSubject(record.payload), storedBrief(record.payload)?.why ?? briefLine(record.payload.why)];
   return { texts, from: JSON.stringify(texts) };
 }
 /** `payload.translated`: the card in the operator's language; the record's own text is the original. */
-/** `version`: the translator that made it (none: before 1/11 21:00 UTC); the server makes an older one again once. */
-export interface NeedsYouTranslation { language: UiLanguage; from: string; title: string; body: string; question: string; options: string[]; version?: number }
-/** The card's translation into `language`, only while it is the translation of the card's current text. */
+/** `version`: the translator that made it (none: before 1/11 21:00 UTC); the server makes an older one again once. `subject`/`why`: the brief's (version 4 on). `reasons`: earlier cards' close reasons by history entry id (version 6 on). */
+export interface NeedsYouTranslation { language: UiLanguage; from: string; title: string; body: string; question: string; options: string[]; effects?: string[]; subject?: string; why?: string; reasons?: Record<string, string>; version?: number }
+/** The card's translation into `language`, only while it is the translation of the card's current text (or, before version 4, of its texts without the brief's two). */
 export function needsYouTranslation(record: Pick<SpaceNotification, "title" | "body" | "payload">, language: UiLanguage): NeedsYouTranslation | null {
   const translated = record.payload.translated as Partial<NeedsYouTranslation> | undefined;
-  return translated?.language === language && translated.from === needsYouCardTexts(record).from && typeof translated.title === "string"
+  const { texts, from } = needsYouCardTexts(record);
+  return translated?.language === language && (translated.from === from || translated.from === JSON.stringify(texts.slice(0, -2))) && typeof translated.title === "string"
     && typeof translated.body === "string" && typeof translated.question === "string" && Array.isArray(translated.options) ? translated as NeedsYouTranslation : null;
 }
 /**
  * `payload.mailTranslated` (operator 21/11 nous_msg:e9b4df3e): the mail a card names (needsYouMail), translated once when the card is raised if it
  * reads in neither Greek nor English; `original` is the mail it was made from. Without `subject`/`text` the mail needed no translation.
  */
+/**
+ * "Show everything" on a needs-you card (GET /api/notifications/:id/dossier, plan clipboard:wPbwNNNHg2q7 stage 3): built when read, nothing
+ * stored. A section whose source is missing or failed has no entries and says why (`empty`); THREAD, EARLIER and REPORTS_SINCE come a page at a
+ * time and `cursor` asks for their next page.
+ */
+export const NEEDS_YOU_DOSSIER_SECTIONS = ["CARD", "REPORT", "CHECKED", "RECALL", "WHAT_WHY", "PLAN", "MAIL", "THREAD", "EARLIER", "REPORTS_SINCE", "LINKS"] as const;
+export type NeedsYouDossierKey = (typeof NEEDS_YOU_DOSSIER_SECTIONS)[number];
+/** `label`: one of Space's English labels (the web translates it); `text` is markdown, whole; `translated` the kept translation of it. */
+export interface NeedsYouDossierEntry { at?: string; label?: string; text: string; translated?: string }
+export interface NeedsYouDossierSection { key: NeedsYouDossierKey; entries: NeedsYouDossierEntry[]; empty?: string }
+export interface NeedsYouDossier { id: string; sections: NeedsYouDossierSection[]; cursor: string | null }
 export interface NeedsYouMailTranslation { language: UiLanguage; original: { subject: string; text: string; at: string | null }; subject?: string; text?: string }
 /** The mail's translation into `language`, only while the card shows the mail it was made from (same subject and time). */
 export function needsYouMailTranslation(record: Pick<SpaceNotification, "payload">, language: UiLanguage, mail: { subject: string; at: string | null }): { subject: string; text: string } | null {
@@ -438,11 +593,27 @@ export const NEEDS_YOU_START_NOW = "Start now?";
 export const NEEDS_YOU_CHECK_AGAIN = "Check again";
 /** Space's own words on those cards in the operator's language, as Nous asked them; the card translator never rewords them. */
 export const NEEDS_YOU_FIXED_WORDS: Partial<Record<UiLanguage, Record<string, string>>> = {
-  el: { [NEEDS_YOU_GO_NOW]: "Πάμε τώρα", [NEEDS_YOU_LATER_TODAY]: "Αργότερα σήμερα", [NEEDS_YOU_START_NOW]: "Ξεκινάς τώρα;", [NEEDS_YOU_CHECK_AGAIN]: "Έλεγξέ το ξανά" }
+  el: { [NEEDS_YOU_GO_NOW]: "Πάμε τώρα", [NEEDS_YOU_LATER_TODAY]: "Αργότερα σήμερα", [NEEDS_YOU_START_NOW]: "Ξεκινάς τώρα;", [NEEDS_YOU_CHECK_AGAIN]: "Έλεγξέ το ξανά",
+    // Stage 8: Space's own whole-text phrases (the ones with a site or a name in them go to the model whole: apps/api browser-handoff.ts, mail-copilot/notify.ts).
+    "What should happen next?": "Τι να γίνει στη συνέχεια;", "The browser needs you": "Ο browser σε χρειάζεται",
+    "Sign in in the pane's browser": "Συνδέσου στον browser του pane", "Enter the sign-in code in the pane's browser": "Βάλε τον κωδικό σύνδεσης στον browser του pane",
+    "Solve the check in the pane's browser": "Λύσε τον έλεγχο στον browser του pane" }
 };
 
 /** The end of an agent's needs-you question past 300 characters (the card's question); its whole ask is in the card's body. */
 export const NEEDS_YOU_QUESTION_MORE = " … (the whole ask is under Details)";
+// Technical: a card's title is one line of 200 characters, its question 300 (the schemas below); a longer text is cut at a boundary, its source keeps the rest.
+export const NEEDS_YOU_TITLE_MAX = 200;
+export const NEEDS_YOU_QUESTION_MAX = 300;
+/** Stage 8 (12/12, audit: 34 titles cut inside a word): `text` whole within `max` characters, else up to the last sentence end (past 40 % of `max`) or word end of what fits with `more` after it. */
+export function cutAtBoundary(text: string, max: number, more = "…"): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, Math.max(0, max - more.length));
+  const floor = max * 0.4;
+  const end = Math.max(head.lastIndexOf(". "), head.lastIndexOf("? "), head.lastIndexOf("; "));
+  const space = head.lastIndexOf(" ");
+  return `${end > floor ? head.slice(0, end + 1) : space > floor ? head.slice(0, space) : head}${more}`;
+}
 
 /** R23-3 (operator «Θέλω να τα δω όλα αυτά»: icon and video options asked by id): the artifact ids a needs-you text names, each once, in order. */
 export const artifactIdsIn = (text: string): string[] => [...new Set(text.match(/\bartifact:[A-Za-z0-9_-]{6,120}/g) ?? [])];
@@ -462,7 +633,9 @@ export const notificationAnswerInputSchema = z.object({
   option: z.string().trim().min(1).max(80).optional(),
   text: z.string().trim().min(1).max(2000).optional(),
   /** "Always answer like this": with the recommended option, the next card of this kind is answered with it (needsYouAnswerKind). */
-  always: z.boolean().optional()
+  always: z.boolean().optional(),
+  /** Stage 4 (12/12): the card's "I need more information" (UNCLEAR) or a problem report; the card stays open and its asker owes a reply on it. */
+  back: z.enum(NEEDS_YOU_BACK_KINDS).optional()
 }).strict().refine((input) => input.option || input.text, { message: "Pick an option or write an answer." });
 export type NotificationAnswerInput = z.infer<typeof notificationAnswerInputSchema>;
 export const notificationAnswerResultSchema = z.object({ routed: needsYouAnswerKindSchema, display: z.string(), notification: spaceNotificationSchema.nullable() }).strict();
@@ -474,7 +647,7 @@ export const NOTIFICATION_BODY_MORE = "\n… (more in its source: open this card
 const wholeOrMarkedBody = (value: unknown) => typeof value === "string" && value.length > 2000
   ? `${value.slice(0, 2000 - NOTIFICATION_BODY_MORE.length)}${NOTIFICATION_BODY_MORE}` : value ?? "";
 /** Technical: a card's title is one line of 200 characters; a longer one ends with "…" (its body and source carry the rest). */
-const lineOrMarkedTitle = (value: unknown) => typeof value === "string" && value.trim().length > 200 ? `${value.trim().slice(0, 199)}…` : value;
+const lineOrMarkedTitle = (value: unknown) => typeof value === "string" ? cutAtBoundary(value.trim(), NEEDS_YOU_TITLE_MAX) : value;
 export const notificationRaiseInputSchema = z.object({
   ownerUserId: z.string().min(1).max(200),
   roomId: z.string().min(1).max(200).nullable().default(null),
@@ -482,7 +655,7 @@ export const notificationRaiseInputSchema = z.object({
   source: notificationSourceSchema,
   kind: z.string().min(1).max(60),
   severity: notificationSeveritySchema.default("INFO"),
-  title: z.preprocess(lineOrMarkedTitle, z.string().trim().min(1).max(200)),
+  title: z.preprocess(lineOrMarkedTitle, z.string().trim().min(1).max(NEEDS_YOU_TITLE_MAX)),
   body: z.preprocess(wholeOrMarkedBody, z.string().max(2000)),
   link: notificationLinkSchema.default({}),
   dedupeKey: z.string().max(200).nullable().default(null),

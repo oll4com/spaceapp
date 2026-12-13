@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { approvalWithoutFile, artifactIdsIn, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_START_NOW, needsYouTargetSchema, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
+import { approvalWithoutFile, artifactIdsIn, cutAtBoundary, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE, NEEDS_YOU_TITLE_MAX, needsYouStatedFields, needsYouTargetSchema, type NotificationRaiseInput, type Pane, type Room, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
 import { redactMemoryText, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { NewPaneReport, PaneReport, PaneReportStatus, PaneReportsRepository } from "@space/db";
 import type { NotificationService } from "./notifications/service.js";
+import { briefLinesNote, entryRefusal, statedBrief, statedPayload } from "./notifications/needs-you-gate.js";
 import { withCheckedBlock } from "./nous/pane-notices.js";
 import { typedCodeItem } from "./nous/code-ask-card.js";
 import { waitsOnOperatorClaim } from "./nous/pane-watch.js";
@@ -39,6 +40,10 @@ export function namesAsk(ask: string, text: string): boolean {
 
 export const AGENT_ASK_LAST_RULE = "needs-you needs checked (1-8 items, --checked \"A | B\"): find it yourself first (Space Memory, your copilot's memory, "
   + "the Vault, mail, files, the web) and name each source you looked at and what it showed; ask the operator only for their hands, taste, money or a third party's approval.";
+/** How a pane names the three brief fields (stage 6), and what it states: the fields, else their lines in needs or report (an MCP tool loaded before the fields existed). */
+const PROGRESS_FIELDS = { about: "about (--about)", why: "why (--why)", effects: "effects (--effects \"A | B\")", lines: briefLinesNote("`report` (or `needs`)") };
+const stated = (input: { about?: string | undefined; why?: string | undefined; effects?: string[] | undefined; needs?: string | undefined; report?: string | undefined }) =>
+  statedBrief(input, redactMemoryText(`${input.report ?? ""}\n${input.needs ?? ""}`), redactMemoryText);
 /** A copilot question of the pane that no longer waits (answered by Nous or the operator, or closed): its item id and its words. */
 export interface AnsweredQuestion { id: string; question: string }
 /**
@@ -80,7 +85,9 @@ export const paneProgressSchema = z.object({
   /** needs-you: what you looked up before asking (plan clipboard:7L5KyWp3kQsP step 4), shown under "Checked first" like Nous's cards. */
   checked: z.array(z.string().trim().min(3).max(200)).min(1).max(8).optional(),
   /** needs-you: the Agent Files the ask is about (nous_msg:0cb8d563), shown on the card as chips that open them. */
-  files: z.array(z.string().trim().regex(/^artifact:[A-Za-z0-9_-]{6,80}$/)).min(1).optional()
+  files: z.array(z.string().trim().regex(/^artifact:[A-Za-z0-9_-]{6,80}$/)).min(1).optional(),
+  /** needs-you (operator 12/12, stage 6): what it is about, why it needs the operator, what each option sets off; `report` refuses an ask without them. */
+  ...needsYouStatedFields
 }).strict().refine((input) => !input.recommended || (input.options ?? []).includes(input.recommended), { message: "recommended must be one of the options", path: ["recommended"] })
   // R20-asks-3 (30/10: 9 agent needs-you cards had options and no recommended one, so the operator's answer could not be scored): like Nous's cards (R12-11).
   .refine((input) => !input.options?.length || Boolean(input.recommended), { message: "with options, name the one you recommend (--recommended): every question carries a prediction", path: ["recommended"] })
@@ -171,14 +178,7 @@ const clip = (text: string, max: number) => text.length > max ? `${text.slice(0,
 /** The notification body's limit (contracts' 2,000). */
 const NOTIFICATION_BODY_MAX = 2_000;
 /** A card's question within its 300 characters: whole when it fits, else up to the last sentence or word end, the rest under Details. */
-export function askQuestion(text: string): string {
-  if (text.length <= 300) return text;
-  const more = NEEDS_YOU_QUESTION_MORE;
-  const head = text.slice(0, 300 - more.length);
-  const end = Math.max(head.lastIndexOf(". "), head.lastIndexOf("? "), head.lastIndexOf("; "));
-  const space = head.lastIndexOf(" ");
-  return `${end > 120 ? head.slice(0, end + 1) : space > 120 ? head.slice(0, space) : head}${more}`;
-}
+export const askQuestion = (text: string): string => cutAtBoundary(text, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_QUESTION_MORE);
 const cleanText = (text: string, max: number) => clip(redactMemoryText(text).trim(), max);
 
 /** The first lines of a report, flattened (markdown markers dropped), for the one-line summary. */
@@ -337,6 +337,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
       // Operator nous_msg:e68eed59 (11/11 03:01Z: Jack's blocked report needed the operator to approve an npm login link, and no card came): a blocked
       // report whose --needs asks for the operator's hands raises the same Needs you card, through the same checks, as a needs-you.
       const asks = input.status === "needs-you" || (input.status === "blocked" && HANDS_NEEDS.test(input.needs ?? ""));
+      const isNews = (given: PaneProgressInput) => given.status === "needs-you" && !given.options?.length && !given.target && deps.asksOperator?.(`${given.summary}\n${given.needs ?? ""}`) === false;
       // R23-3: Needs you shows every artifact an ask names, so one that does not open for the owner is refused before anything is stored.
       if (asks) {
         // 12/11 REVIEW (3 of 7 agent cards without "Checked first", Finn, Dana, Jack): a blocked report that raises the card needs checked like a needs-you.
@@ -370,6 +371,9 @@ export function createPaneReports(deps: PaneReportsDeps) {
           link: { roomId: room.id, paneId: pane.id, ...(input.target ? { target: input.target } : {}) }, dedupeKey: null, payload: { checked: input.checked ?? [], ...(input.report ? { report: input.report } : {}), ...(input.options?.length ? { options: input.options } : {}) }, telegram: null })
           .catch((error: unknown) => { deps.log?.warn(error, "The sign-in card check failed."); return null; });
         if (refused) throw Object.assign(new Error(refused.replace(/Nothing raised\.$/, "Nothing reported.")), { statusCode: 409 });
+        // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): an ask that becomes a card says what it is about and why it needs him; news (no card) does not.
+        const lacks = clearsAsk || isNews(input) ? null : entryRefusal("AGENT", { question: askQuestion(input.needs ?? input.summary), options: input.options }, stated(input), PROGRESS_FIELDS);
+        if (lacks) throw Object.assign(new Error(`${lacks} Nothing reported.`), { statusCode: 422 });
       }
       const held = input.status === "done" ? await deps.doneHold?.(owner, pane.id).catch(() => null) : null;
       if (held) throw Object.assign(new Error(held), { statusCode: 409 });
@@ -393,10 +397,10 @@ export function createPaneReports(deps: PaneReportsDeps) {
       if (askedNothing) {
         await deps.notifications?.resolve(owner, agentNeedsYouKey(pane.id), `every item it asked was answered since (${dropped.join(", ")})`)
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be resolved."));
-      } else if (asks && !cleared && report.status === "NEEDS_YOU" && !input.options?.length && !input.target && deps.asksOperator?.(`${input.summary}\n${input.needs ?? ""}`) === false) {
+      } else if (asks && !cleared && isNews(input)) {
         // Operator 3/12 (nous_msg:9fd4c3ed): news with no question and no hands item is a bottom-right toast (kept in the Notification Center), never a Needs you card.
         await deps.notifications?.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "REPORT", severity: "INFO",
-          title: clip(`${pane.paneName ?? pane.title}: ${summaryLeft.text || needsLeft?.text || report.summary}`, 200), body: [summaryLeft.text, needsLeft?.text].filter(Boolean).join("\n\n"),
+          title: cutAtBoundary(`${pane.paneName ?? pane.title}: ${summaryLeft.text || needsLeft?.text || report.summary}`, NEEDS_YOU_TITLE_MAX), body: [summaryLeft.text, needsLeft?.text].filter(Boolean).join("\n\n"),
           link: { roomId: room.id, paneId: pane.id }, dedupeKey: null, payload: {}, telegram: null })
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you news notification could not be raised."));
       } else if (asks && !cleared) {
@@ -411,7 +415,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
         const needs = needsLeft?.text || null;
         const page = /https:\/\/[^\s"'<>()[\]]+/.exec(`${needs ?? ""} ${summary}`)?.[0]?.replace(/[.,;:!?]+$/, "");
         const target = input.target ?? (page ? needsYouTargetSchema.safeParse(`url:${page}`).data : undefined);
-        // Goal 7365014c (Nous 13/11): a hands card for a page asks whether to start now, never "when will you"; the ask itself stays in the body.
+        // Goal 7365014c (Nous 13/11): a hands card for a page offers Go now, never "when will you"; since 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5) its question is the ask itself.
         const hands = !given.length && /^(?:url|tab):/.test(target ?? "");
         // 2026-11-25 REVIEW: an unverified page also offers "Check again" (it may be done already, ledger 24/11 «ελενξε το ξανα»); still
         // predict "Go now": the operator answered it on both unverified cards of 28/11 and on ~21 of 25 Start now? cards since 13/11 (goal 7365014c).
@@ -420,7 +424,7 @@ export function createPaneReports(deps: PaneReportsDeps) {
           : false;
         const options = given.length ? given : hands ? [NEEDS_YOU_GO_NOW, ...(verifiedLive ? [] : [NEEDS_YOU_CHECK_AGAIN]), NEEDS_YOU_LATER_TODAY] : [NEEDS_YOU_GO_NOW, "Failed", "Need links/steps"];
         const recommended = given.length ? (input.recommended ? cleanText(input.recommended, 80) : null) : NEEDS_YOU_GO_NOW;
-        const question = hands ? NEEDS_YOU_START_NOW : askQuestion(needs ?? summary);
+        const question = askQuestion(needs ?? summary);
         // Goal 401b115b (7/12 findbusiness.gr card: the SMS code typed in its problem field stayed in the record): a code to type is a code card, typed into this pane.
         const code = !given.length && !hands && typedCodeItem(`${summary}\n${needs ?? ""}`);
         // The same target asked again within 24 h of its alert is the open card refreshed, not a new ask: no second alert, counted once.
@@ -429,14 +433,15 @@ export function createPaneReports(deps: PaneReportsDeps) {
         const repeat = Boolean(open && open.link.target === target && priorAlert && at - Date.parse(priorAlert) < 86_400_000);
         const leads = Boolean(summary && report.body?.replace(/\s+/g, " ").startsWith(summary.replace(/…$/, "")));
         const checked = (input.checked ?? []).map((item) => cleanText(item, 200)).filter(Boolean);
+        const said = stated(input);
         const body = withCheckedBlock([!summary || summary === question || leads ? null : summary, needs && needs !== question ? needs : null, report.body]
           .filter(Boolean).join("\n\n"), checked, NOTIFICATION_BODY_MAX);
         await deps.notifications?.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION",
-          title: clip(`${pane.paneName ?? pane.title} needs you`, 200), body,
+          title: cutAtBoundary(`${pane.paneName ?? pane.title} needs you`, NEEDS_YOU_TITLE_MAX), body,
           link: { roomId: room.id, paneId: pane.id, ...(target ? { target } : {}) }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null,
           // The question the operator answers from the card; the answer becomes this pane's next prompt.
           // `checked` structured too, like Nous's cards (payload.checked), so a check on the card reads the list, not the body text.
-          payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ask: { question, ...(code ? { code: true } : options.length ? { options } : {}),
+          payload: { alertAt: repeat ? priorAlert : report.at, ...(checked.length ? { checked } : {}), ...(input.files ? { files: input.files } : {}), ...(report.planId ? { planId: report.planId } : {}), ...(dropped.length ? { answeredSince: dropped } : {}), ...statedPayload("AGENT", said), ask: { question, ...(said.about ? { about: said.about } : {}), ...(code ? { code: true } : options.length ? { options } : {}),
             ...(!code && recommended && options.includes(recommended) ? { recommended } : {}), ...(input.deadline ? { deadline: input.deadline } : {}), answer: { kind: "PANE" } } } }, { realert: !repeat })
           .catch((error: unknown) => deps.log?.warn(error, "The needs-you notification could not be raised."));
       } else if (cleared || ((report.status === "DONE" || report.status === "FAILED") && await namesOpenAsk(owner, pane.id, report) && await seenCard(owner, pane.id))) {

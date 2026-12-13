@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_DEFAULT_FORMAT, MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT, MARKETING_CHANNEL_LABELS, marketingWordingIssues, type MarketingCampaign, type MarketingPost, type MarketingPostKind, type MarketingPostStatus } from "@space/contracts";
+import { MARKETING_ASSET_ALT_MAX, MARKETING_CAMPAIGN_TEMPLATES, MARKETING_CHANNEL_DEFAULT_FORMAT, MARKETING_CHANNEL_DEFAULT_VIDEO_FORMAT, MARKETING_CHANNEL_LABELS, marketingWordingIssues, type MarketingCampaign, type MarketingPost, type MarketingPostKind, type MarketingPostStatus } from "@space/contracts";
 import { api } from "../../api.js";
 import { Check, ExternalLink, Rocket, RotateCcw, Send, Undo2, X } from "../ui-theme/app-icons.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
@@ -62,7 +62,9 @@ function PostCard({ post, paneId, onChanged, nousReviewing = false }: { post: Ma
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ src: string; label: string } | null>(null);
-  const edited = body !== post.body || (title || null) !== post.title;
+  const [alts, setAlts] = useState(() => post.assets.map((asset) => asset.alt ?? ""));
+  const altsEdited = alts.some((alt, index) => alt.trim() !== (post.assets[index]?.alt ?? ""));
+  const edited = body !== post.body || (title || null) !== post.title || altsEdited;
   const limit = CHARACTER_LIMIT[post.channel];
   const issues = marketingWordingIssues(`${title}\n${body}`);
   async function run(action: () => Promise<unknown>) {
@@ -117,7 +119,7 @@ function PostCard({ post, paneId, onChanged, nousReviewing = false }: { post: Ma
           <input value={note} placeholder={t("Note for the copilot (needed to send back)")} aria-label={t("Note for the copilot")} disabled={busy} onChange={(event) => setNote(event.target.value)} />
           <div className="jc-actions">
             <button type="button" className="jc-button primary" disabled={busy || !body.trim()}
-              onClick={() => void run(() => api.decideMarketingPost(paneId, post.id, edited ? { decision: "edit", title: title.trim() || null, body: body.trim(), scheduledAt, ...(note.trim() ? { note: note.trim() } : {}) }
+              onClick={() => void run(() => api.decideMarketingPost(paneId, post.id, edited ? { decision: "edit", title: title.trim() || null, body: body.trim(), scheduledAt, ...(altsEdited ? { assetAlts: alts.map((alt) => alt.trim()) } : {}), ...(note.trim() ? { note: note.trim() } : {}) }
                 : { decision: "approve", scheduledAt, ...(note.trim() ? { note: note.trim() } : {}) }))}>
               <Check aria-hidden="true" /> {edited ? t("Approve my version") : t("Approve")}
             </button>
@@ -147,12 +149,17 @@ function PostCard({ post, paneId, onChanged, nousReviewing = false }: { post: Ma
               <li key={index}>
                 {src && asset.kind === "VIDEO" ? <video src={src} controls playsInline preload="metadata" aria-label={asset.label} />
                   : src && asset.kind === "IMAGE" ? (
-                    <button type="button" className="mk-asset-open" title={t("Open preview")} onClick={() => setPreview({ src, label: asset.label })}>
-                      <img src={src} alt={asset.label} loading="lazy" />
+                    <button type="button" className="mk-asset-open" title={t("Open preview")} onClick={() => setPreview({ src, label: asset.alt ?? asset.label })}>
+                      <img src={src} alt={asset.alt ?? asset.label} loading="lazy" />
                     </button>
                   )
                   : <span className="jc-tag">{t(ASSET_KIND_LABEL[asset.kind])}</span>}
                 <span className="jc-muted">{asset.label}</span>
+                {/* The alt the copilot types into the channel's image description field; editable until the decision. */}
+                {asset.kind === "IMAGE" && decidable ? (
+                  <textarea rows={2} value={alts[index] ?? ""} maxLength={MARKETING_ASSET_ALT_MAX} placeholder={t("Alt text (describe the image)")} aria-label={t("Alt text for {label}", { label: asset.label })} disabled={busy}
+                    onChange={(event) => { const value = event.target.value; setAlts((current) => current.map((alt, at) => at === index ? value : alt)); }} />
+                ) : asset.kind === "IMAGE" && asset.alt ? <span className="jc-muted">{t("Alt: {alt}", { alt: asset.alt })}</span> : null}
               </li>
             );
           })}

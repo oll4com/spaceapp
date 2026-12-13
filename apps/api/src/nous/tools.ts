@@ -1,5 +1,6 @@
 import { CAPTAIN_STEPS, releaseChannelToolIssue } from "./release-channel.js";
 import { closedPromptHold, ACK_OPTION, botCheckHold, BRIEF_MODES, catalogueModel, CLI_PREVIEW_CHARS, clip, controlBatchProblem, councilRunText, DATED_FACTS, datedNotes, memoryWhen, NEWEST_FIRST_NOTE, deferralMeta, DESTRUCTIVE_WORDS, documentAskMissing, previewOnlyAsk, editDistance, effortSuffixed, failedFirst, GUARD_EXTERNAL, GUARD_RELEASE, eachPaneModel, ignoredArgsNote, instanceLine, isClosedPane, LINK_DOWN, localUntil, MAIL_READ_CACHE_MS, missingArgsShape, MOVES_BY_NAME, namedSites, NAMES_NEXT_CALL, nearestIssues, noOutcomeToReport, noQuestionRefusal, norm, NOUS_CONVERSATION_PAGE_CHARS, NOUS_LOOK_MAX_BYTES, NOUS_MEMORY_PAGE, NOUS_NOTES_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbConnectionDropped, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, OLD_MESSAGE_CHARS, OPERATOR_HOLDS_CONTROL, operatorAsk, PANE_READY_GATE, PANE_READY_NEXT, paneIdIn, parityLines, parseResults, physicalAskHold, PLAN_FREEZE, PLAN_HOLD_ORDER, PUBLIC_ADDRESS_GATE, PURE_READS, READS_CLOSED, remoteError, renamedArgs, renamedOptionalArg, REOPENS, REPORT_TITLE, RESULT_PAGES_KEEP_MS, ROOM_CAP, sameDecisionAction, SECRET_OR_PRIVATE_GATE, securityAsk, SELF_PAGED, outcomeHold, SIGN_IN_ASK, SUPPORT_ASK, timedFocusSentence, tokenModelReason, unprovenNowHold, VAULT_UNLOCK_ASK, without, withoutOwnAddresses } from "./tool-guards.js";
+import { folderFiles } from "./operator-asks.js";
 import { closeTicketCardsAskedAgain, manualForAutomaticHold, operatorSaidHold, predictedPaneText, releaseApproveChecked, releaseLeavesOutHold, resetAskHold } from "./decision-checks.js";
 // The top-level ask, hold and argument helpers live in tool-guards.ts (plan clipboard:ZejoseH6JnBe step 2); still importable from here.
 export { type AccountEvidence, accountHold, BOT_CHECK_ASK, botCheckHold, cardAsk, cardEntryStepsHold, catalogueModel, CHECKOUT_CARD_FORM_READY, CHECKOUT_PAYMENT_ASK, confirmedControlBatch, controlBatchProblem, type CopilotBriefEvent, councilRunText, DATA_ASK, DOCUMENT_ASK, documentAskMissing, effortSuffixed, FAILED_ANSWER, failedFirst, failedRepeatHold, FOCUS_REFUSED, ignoredArgsNote, isClosedPane, localUntil, missingArgsShape, namedSites, nearestIssues, nightSlotNote, noQuestionRefusal, NOUS_DUPLICATE_SEND_MS, NOUS_LOOK_MAX_BYTES, NOUS_MAIL_CODE_RULE, NOUS_MEMORY_PAGE, NOUS_PANE_READ_MS, NOUS_TOOL_RESULT_MAX_CHARS, nousControlRisk, nousDbFailureMeta, nousExecuteTarget, nousMailFailure, operatorAsk, ORDER_ITEM, paneIdIn, parityLines, pendingNousBriefOf, phoneSliderHold, physicalAskHold, renamedArgs, renamedOptionalArg, reportSaysDone, sameDecisionAction, scopeLimitsLost, scopeWidened, securityAsk, sendWorkKeys, stepsOrTimingRefusal, TASK_SOON_MS, taskHoldsPane, timedFocusSentence, timedPromoteSentence, unprovenNowHold, vaultFillGapRefusal, vaultReadBackHold, vpnRouteHold, withoutOwnAddresses, workingSigninHold } from "./tool-guards.js";
@@ -272,10 +273,12 @@ export function createNousTools(deps: NousToolDeps) {
         if (notReady.length && !rest.length) return { ...notReady[0]!.held!, result: reasons };
         if (notReady.length) return handlers.space_send_to_pane({ ...args, room: room.id, panes: rest.map((pane) => pane.id) }, ctx).then((sent) => ({ ...sent, result: `Not sent to ${notReady.map((item) => paneLabel(item.pane)).join(", ")}, the rest got it: do not send ${notReady.length === 1 ? "it" : "them"} "save to memory" again until that clears.\n${reasons}\n${sent.result}` }));
       }
+      const handOff = (occupied: { held: Pane[]; text: string }, free: Pane[], label = "busy pane") => busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), (_display, result) => hold(`Not sent: ${label}`, result), async (ids) => fromRoom(await deps.roomTool("close_pane", { panes: ids }, roomCtx(ctx, room.id, true))));
       const theirs = saving ? null : await operatorWorkGuard(panes, ctx);
       if (theirs) {
         const rest = panes.filter((pane) => !theirs.held.includes(pane));
-        if (!rest.length) return hold("Not sent: the operator's pane", `${theirs.text} Nothing was sent.`);
+        // upgrade:2026-12-13 REVIEW (4 refused sends to Jack in an hour, resent each time): the work goes to a new pane of the same CLI, as for a busy pane.
+        if (!rest.length) return handOff(theirs, [], "the operator's pane");
         const sent = await handlers.space_send_to_pane({ ...args, room: room.id, panes: rest.map((pane) => pane.id) }, ctx);
         return { ...sent, result: `${theirs.text}\n${sent.result}` };
       }
@@ -312,7 +315,7 @@ export function createNousTools(deps: NousToolDeps) {
         if (waiting.length) {
           await Promise.all(waiting.map(({ pane, why }) => deps.paneWatch?.checked(ctx.owner, room, pane, { room: room.id, pane: pane.id, verdict: "WAITING_OPERATOR", note: why }).catch(() => undefined)));
           const skipped = `Not sent to ${waiting.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: ${saving ? "a pane waiting for the operator is not finished"
-            : "its question is still open at its prompt and a new prompt would bury it (operator 23/11); answer it with space_answer_pane, and move this work now: send it to another idle pane of the same room or open a new pane for it with space_open_panes"}. `
+            : "its question is still open at its prompt and a new prompt would bury it (operator 23/11); answer it with space_answer_pane, and move this work now: send it to another idle pane of the same room or open a new pane for it with space_open_panes; a question moot because its work moved to another pane: close it with space_close_pane and moved 'pane:<id>' of the pane now carrying it"}. `
             + `Recorded WAITING_OPERATOR; ${saving ? "the board lists its save" : "it takes new work"} once the question is answered. Nobody else sees the question: answer it yourself (space_answer_pane) or raise it to the operator (space_ask_operator / space_notify_operator).`;
           const rest = panes.filter((pane) => !waiting.some((item) => item.pane.id === pane.id));
           // A refusal (25/11 tighten save guard: a save waits until the pane is finished); for work, Space's hand-out keeps its piece for another pane.
@@ -324,7 +327,7 @@ export function createNousTools(deps: NousToolDeps) {
       const breaks = await sendOrderHold(ctx.owner, args.text); // before the busy hand-off, which opens a pane (8/12 02:51: Paul, for an order the operator had stopped)
       if (breaks) return hold("The text to send breaks an operator rule", breaks);
       const occupied = await busyPaneGuard(deps, panes, args.text, ctx, room.id, relayed), free = panes.filter((pane) => !occupied?.held.includes(pane));
-      if (occupied) return busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), hold, async (ids) => fromRoom(await deps.roomTool("close_pane", { panes: ids }, roomCtx(ctx, room.id, true))));
+      if (occupied) return handOff(occupied, free);
       // After the pane-state refusals (queue.md 3/12 REVIEW, 4/12: a brief held once, resent unchanged, then refused busy): only a pane that can take it meets the brief checks.
       // The hold-once checks run last (just before a copilot brief, or after the no-CLI and operator's-act holds): 3/12 4 resends of an accepted account warning were then "Held back".
       const holdOnce = async () => scopeHold(ctx, args.text, panes.map((pane) => pane.id).join(",")) ?? await accountCheck(ctx.owner, args.text).then((account) => account ? hold("Check the account first", account) : null);
@@ -665,7 +668,7 @@ export function createNousTools(deps: NousToolDeps) {
           + "what only the operator can do there goes to them with space_focus_pane.");
       }
       if (!args.decline) {
-        const observed = await deps.inspectPane(found.pane);
+        const observed = await deps.inspectPane(found.pane); if (prompt && observed.state === "IDLE") return sendInstead(found.pane, "waited at its empty prompt"); // 12/12 Bruno/Jack: an idle screen is old output; send checks the answer's own text.
         const critical = classifyNousPrompt(observed.text ?? "", await deps.allowances(ctx.owner), args.answer ?? "");
         if (critical) {
           return await deps.approvedRerun?.(ctx.owner, { roomId: room.id, paneId: found.pane.id, text: args.answer ?? "", ...(observed.promptFingerprint ? { fingerprint: observed.promptFingerprint } : {}) }, ctx.traceId) ?? hold(`Left ${paneLabel(found.pane)}'s prompt to the operator`, `${paneLabel(found.pane)}'s prompt touches ${critical.reasons.join(", ")}. `
@@ -2023,7 +2026,7 @@ export function createNousTools(deps: NousToolDeps) {
       const known = await heldAnswer(ctx.owner, found.pane.id, [{ text: args.reason, ...(args.question ? { question: args.question } : {}), ...(args.code ? { code: args.code } : {}),
         ...(args.options ? { options: args.options } : {}), ...(args.recommended ? { recommended: args.recommended } : {}),
         ...(args.ruleDiffers ? { ruleDiffers: args.ruleDiffers } : {}), ...(args.triedStored ? { triedStored: args.triedStored } : {}), ...(args.ref ? { ref: args.ref } : {}),
-        ...(args.target ? { target: args.target } : {}), ...(args.steps ? { steps: args.steps } : {}) }]);
+        ...(args.target ? { target: args.target } : {}), ...(args.steps ? { steps: args.steps } : {}), ...(args.about ? { about: args.about } : {}), ...(args.why ? { why: args.why } : {}) }]);
       if (known) return known;
       // The card is the focus (Needs you, operator request 2026-10-24): the operator's screen brings them to the pane for it.
       const lesson = await lessonHold(ctx, [args.reason, args.question ?? "", ...(args.options ?? [])], `focus|${found.pane.id}`);
@@ -2041,7 +2044,7 @@ export function createNousTools(deps: NousToolDeps) {
       const answerable = notHandsRefusal([{ text: args.reason, question: args.question, code: args.code, target: args.target, steps: args.steps, ref: args.ref }], args.checked);
       if (answerable) return hold("Nous answers this itself", answerable);
       return deps.paneNotices.notify(ctx.owner, room, found.pane, await cardWithoutOwnAddresses(ctx.owner, { room: args.room, pane: args.pane, title: `${paneLabel(found.pane)} needs you`,
-        items: [{ text: args.reason, ...(args.ref ? { ref: args.ref } : {}), ...(args.since ? { since: args.since } : {}), ...(args.ruleDiffers ? { ruleDiffers: args.ruleDiffers } : {}), ...(args.triedStored ? { triedStored: args.triedStored } : {}), ...(args.target ? { target: args.target } : {}), ...(args.question ? { question: args.question } : {}), ...(args.options ? { options: args.options } : {}), ...(args.recommended ? { recommended: args.recommended } : {}), ...(args.steps ? { steps: args.steps } : {}), ...(args.code ? { code: args.code } : {}), ...(args.answerKind ? { answerKind: args.answerKind } : {}), ...(args.files ? { files: args.files } : {}), ...(args.about ? { about: args.about } : {}), ...(args.dataOwner ? { dataOwner: args.dataOwner } : {}), ...(args.company ? { company: args.company } : {}) }],
+        items: [{ text: args.reason, ...(args.ref ? { ref: args.ref } : {}), ...(args.since ? { since: args.since } : {}), ...(args.ruleDiffers ? { ruleDiffers: args.ruleDiffers } : {}), ...(args.triedStored ? { triedStored: args.triedStored } : {}), ...(args.target ? { target: args.target } : {}), ...(args.question ? { question: args.question } : {}), ...(args.options ? { options: args.options } : {}), ...(args.recommended ? { recommended: args.recommended } : {}), ...(args.steps ? { steps: args.steps } : {}), ...(args.code ? { code: args.code } : {}), ...(args.answerKind ? { answerKind: args.answerKind } : {}), ...(args.files ? { files: args.files } : {}), ...(args.about ? { about: args.about } : {}), ...(args.why ? { why: args.why } : {}), ...(args.effects ? { effects: args.effects } : {}), ...(args.dataOwner ? { dataOwner: args.dataOwner } : {}), ...(args.company ? { company: args.company } : {}) }],
         checked: args.checked }));
     },
     async space_copilot_brief(args, ctx) {
@@ -2120,10 +2123,8 @@ export function createNousTools(deps: NousToolDeps) {
     async space_ask_operator(args, ctx) {
       // A record id is no file: a Mail review's id stays in refs.files and the card shows the review's draft (files.ts decisionFiles).
       const recordIds = (args.refs?.files ?? []).filter((ref) => /^(?!artifact:|mailrev:)[a-z][a-z_]*:[\w-]+$/i.test(ref));
-      if (recordIds.length) {
-        const { files, ...others } = args.refs!, kept = files!.filter((ref) => !recordIds.includes(ref));
-        args = { ...args, refs: { ...others, ...(kept.length ? { files: kept } : {}) } };
-      }
+      const kept = await folderFiles((args.refs?.files ?? []).filter((ref) => !recordIds.includes(ref)), deps.files?.stat);
+      if (args.refs?.files?.length) args = { ...args, refs: { ...args.refs, files: kept.length ? kept : undefined } };
       if (args.action?.type === "PANE_TEXT") { const rerun = await deps.approvedRerun?.(ctx.owner, args.action, ctx.traceId, " Nothing asked."); if (rerun) return rerun; }
       // 21/11 «μου δινεις ερωτησεις χωρις να υπαρχει ερωτηση»: with no action to approve and no real choice, the title or body asks or names the act.
       const choices = (args.options ?? []).filter((option) => !ACK_OPTION.test(option));
@@ -2942,9 +2943,7 @@ export function createNousTools(deps: NousToolDeps) {
       try {
         // Daily Nous errors 1/12 08:27Z: a campaign already IN_REVIEW is asked (a change re-asks it by itself), so submitting it again is no error.
         const mail = deps.mailCampaigns, asked = await mail.campaign(ctx.owner, args.campaign).then(async (row) => row.status === "IN_REVIEW" ? row : (args.seedAllowance && await mail.allowSeed(ctx.owner, row.id, "Nous", args.seedAllowance), mail.submit(ctx.owner, row.id)));
-        if (await deps.coversApproval?.(ctx.owner).catch(() => false)) {
-          return { ok: true, display: `Put ${asked.name} in review (yours: "May send" is on)`, result: `${asked.id} waits for you, never the operator: read every mail with space_mail_campaigns {"campaign":"${asked.id}","offset":0}, then space_mail_campaign_approve with its fingerprint, or decline it (space_ask_operator COPILOT MAIL CAMPAIGN cancel).` };
-        }
+        // Operator 12/12 («θελω εγω να εγκρινω τις καμπανιες πριν την στειλεις»): every campaign is his to approve, "May send" or not.
         return { ok: true, display: `Asked the operator to approve ${asked.name}`, result: `${asked.id} waits for the operator: they read the mails in Mail Copilot → Campaigns and approve there.` };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2965,17 +2964,6 @@ export function createNousTools(deps: NousToolDeps) {
         return { ok: true, display: `Changed mail sender ${sender.address}`, result: JSON.stringify({ id: sender.id, address: sender.address, status: sender.status, bulk: sender.bulk,
           warmupStage: sender.warmup.stage, caps: sender.caps, sendsADayAtMost: day }) };
       } catch (error) { return fail("The sender was not changed", error instanceof Error ? error.message : String(error)); }
-    },
-    async space_mail_campaign_approve(args, ctx) {
-      if (!deps.mailCampaigns) return fail("Mail Campaigns are unavailable");
-      // Operator 2/11 15:08 BKK («να μην φτανει σε εμενα το aprove … αλλιως φυσικα να ζηταει απο εμενα»): only while "May send" covers it.
-      if (!await deps.coversApproval?.(ctx.owner).catch(() => false)) {
-        return { ok: false, refused: true, display: "The operator approves this campaign", result: "\"May send to third parties\" is off (or Nous is off): the operator reads every mail in Mail Copilot → Campaigns and approves there. Nothing approved." };
-      }
-      try {
-        const answer = await deps.mailCampaigns.decide(ctx.owner, args.campaign, "approve", { who: "nous", via: "NOUS", decisionId: null, fingerprint: args.fingerprint, note: "approved by Nous under \"May send to third parties\"" });
-        return { ok: true, display: `Approved mail campaign ${args.campaign}`, result: answer };
-      } catch (error) { return fail("The campaign was not approved", error instanceof Error ? error.message : String(error)); }
     },
     async space_mail_campaign_resume(args, ctx) {
       if (!deps.mailCampaigns) return fail("Mail Campaigns are unavailable");
@@ -3584,7 +3572,8 @@ export function createNousTools(deps: NousToolDeps) {
       if (!value || typeof value !== "object" || Array.isArray(value) || !(key in value)) return value;
       return { ...value, [key]: clipAt((value as Record<string, unknown>)[key], rest, max, [...field, key]) };
     };
-    for (const [path, max] of [...NOUS_TEXT_LIMITS[tool] ?? [], ["checked.*", 200] as const]) raw = clipAt(raw, path.split("."), max, []) as Record<string, unknown>;
+    const fitLimits = (args: Record<string, unknown>) => [...NOUS_TEXT_LIMITS[tool] ?? [], ["checked.*", 200] as const].reduce((acc, [path, max]) => clipAt(acc, path.split("."), max, []) as Record<string, unknown>, args);
+    raw = fitLimits(raw);
     // A read size outside its schema's bounds is clamped and named, never refused; only read sizes, a step or index is never moved (R19-2).
     for (const key of ["limit", "lines"]) {
       const field = (schemas[tool].shape as Record<string, z.ZodType>)[key];
@@ -3757,9 +3746,10 @@ export function createNousTools(deps: NousToolDeps) {
         return { ...rest, ...(id ? { id } : {}), ...(rest.input !== undefined || Object.keys(input).length ? { input } : {}) };
       }) };
     }
-    raw = await copilotKindPane(tool, raw, () => deps.rooms(ctx.owner), (id) => deps.listPanes(id)); const noOutcome = noOutcomeToReport(tool, raw, ctx.turn); if (noOutcome) return noOutcome; let parsed = schemas[tool].safeParse(raw); const coerced = parsed.success ? null : coercedScalarArgs(raw, parsed.error.issues); if (coerced) { raw = coerced; parsed = schemas[tool].safeParse(raw); }
+    raw = await copilotKindPane(tool, raw, () => deps.rooms(ctx.owner), (id) => deps.listPanes(id)); const noOutcome = noOutcomeToReport(tool, raw, ctx.turn); if (noOutcome) return noOutcome; let parsed = schemas[tool].safeParse(raw); const coerced = parsed.success ? null : coercedScalarArgs(raw, parsed.error.issues); if (coerced) { raw = fitLimits(coerced); parsed = schemas[tool].safeParse(raw); }
     const renamed = parsed.success ? renamedOptionalArg(schemas[tool], raw) : renamedArgs(schemas[tool], raw, parsed.error.issues);
-    if (renamed) { raw = renamed; parsed = schemas[tool].safeParse(raw); }
+    // Step log 9/12 (4 refusals): items/close sent as a JSON string or under another key are parsed only here, after the first clip, so clip again.
+    if (renamed) { raw = fitLimits(renamed); parsed = schemas[tool].safeParse(raw); }
     // R17-3 (48 h to 30/10: ~25 failed reads carried no code): a database read refused for its arguments, held or failed, counts as REFUSED.
     const argsRefused = (outcome: NousToolOutcome): NousToolOutcome => tool === "space_db_query" ? { ...outcome, meta: { dbCode: "REFUSED" } } : outcome;
     const shape = parsed.success ? null : missingArgsShape(schemas[tool], raw);
