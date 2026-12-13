@@ -173,6 +173,8 @@ const publicScripts = new Set([
   // apps/api/tests/nous-rsi-prompt-modules.test.ts imports the merge queue's RSI separation rule (pure functions, no host path).
   "scripts/space-rsi-separation.mjs",
   "scripts/space-task.mjs",
+  // space-task.mjs imports it (check triggers, 13/12).
+  "scripts/space-task-triggers.mjs",
   "scripts/space-test-resource.mjs",
   "deploy/space-harness-pane-env.mjs",
   "scripts/space-design-render.mjs",
