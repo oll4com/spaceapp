@@ -2110,10 +2110,10 @@
   .space-shell .board-toolbar .desktop-navigation .desktop-mode-switch { min-width: 44px; }
 }
 
-/* Fullscreen pane navigation is a primary control even in a narrow pane. */
+/* Fullscreen pane navigation is a primary control even in a narrow pane; it stays on the header's single row (operator 2026-12-13). */
 .space-shell .pane-card > header[data-fullscreen-nav] {
-  grid-template-areas: "badge title fixed" "actions actions actions";
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "badge title actions fixed";
+  grid-template-columns: auto minmax(0, 1fr) max-content auto;
 }
 .space-shell .pane-card > header[data-fullscreen-nav] > .pane-actions { display: flex; }
 

@@ -1104,11 +1104,11 @@ describe("Nous wired to Space (operator request 2026-10-17)", () => {
     const f = await wired({ readActivity: () => new Promise(() => {}) });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      let done = false;
-      const run = f.run().then(() => { done = true; });
-      for (let second = 0; second < 30 && !done; second += 1) await vi.advanceTimersByTimeAsync(1_000);
-      await run;
-      expect(f.requests.find((request) => request.reason === "OPERATOR")!.prompt).toContain("(the room's panes could not be read now)");
+      // Not f.run(): service.idle's 5 s deadline is wall-clock, and a loaded box spent it before 10 fake seconds passed (red on dev 8-12/12).
+      await f.wiring.service.send(owner, "go");
+      const operatorTurn = () => f.requests.find((request) => request.reason === "OPERATOR");
+      for (let second = 0; second < 30 && !operatorTurn(); second += 1) await vi.advanceTimersByTimeAsync(1_000);
+      expect(operatorTurn()?.prompt).toContain("(the room's panes could not be read now)");
     } finally {
       vi.useRealTimers();
       await f.app.close();

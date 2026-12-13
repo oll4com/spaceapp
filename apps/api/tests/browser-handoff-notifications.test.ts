@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eventSchema } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { InMemorySpaceStore, SpaceEventBus, makeSpaceId } from "@space/runtime";
-import { browserHandoffFocus, browserHandoffNotificationKey, browserHandoffQuestion, handoffReasonWithPurpose, withHandoffAccount, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
+import { browserHandoffFocus, browserHandoffNotificationKey, browserHandoffQuestion, handoffReasonWithPurpose, withHandoffAccount, browserHandoffTarget, operatorWaitCloseGuard, browserHandoffTitle, nightHandoffLine, reportsEndTakenStep, settleBrowserHandoffNotifications, startBrowserHandoffNotifications } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
 import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 import { renderDailyReview } from "../src/nous/daily-review.js";
@@ -139,6 +139,14 @@ describe("browser handoff notifications", () => {
     expect((await repository.list(owner, { status: "ALL", limit: 50 })).length).toBe(8);
     store.updatePane(read.pane.id, { isClosed: true, status: "CLOSED" });
     expect(await settleBrowserHandoffNotifications({ store, notifications })).toBe(1);
+  });
+
+  it("13/12 BytePlus: a taken handoff's step ends on DONE/FAILED after the ask or on PROGRESS after the browser came back, not on a progress before it or a needs-you", () => {
+    const asked = "2026-12-13T01:20:18.000Z", returned = "2026-12-13T01:47:58.000Z";
+    expect(reportsEndTakenStep([{ status: "PROGRESS", at: "2026-12-13T01:48:50.000Z" }], asked, returned)).toBe(true);
+    expect(reportsEndTakenStep([{ status: "PROGRESS", at: "2026-12-13T01:30:00.000Z" }, { status: "NEEDS_YOU", at: "2026-12-13T01:55:00.000Z" }], asked, returned)).toBe(false);
+    expect(reportsEndTakenStep([{ status: "PROGRESS", at: "2026-12-13T01:48:50.000Z" }], asked, null)).toBe(false);
+    expect(reportsEndTakenStep([{ status: "DONE", at: "2026-12-13T01:30:00.000Z" }], asked, null)).toBe(true);
   });
 
   it("tells a night handoff's agent after the operator's quiet hours: done, a closed browser's page to reopen, a kept one's card run out (Nous goal 91e45be1)", async () => {

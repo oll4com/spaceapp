@@ -15,7 +15,7 @@ import { patchSchema } from "./partial-update.js";
 import { historySettingsSchema } from "./history-period.js";
 import { paneHibernateSettingsSchema } from "./pane-hibernate.js";
 import { agentLanguageSchema, uiLanguageSchema } from "./ui-language.js";
-import { MAX_ROOM_LIMIT, MAX_ROOMS } from "./room-names.js";
+import { MAX_BROWSER_PANES_PER_ROOM, MAX_PANES_PER_ROOM, MAX_ROOM_LIMIT, MAX_ROOMS } from "./room-names.js";
 import { taskMetadataSchema } from "./task-metadata.js";
 import { t3CodePaneMetadataSchema } from "./t3code.js";
 import { jobApplyPaneMetadataSchema, jobCopilotAccountProfileIdSchema } from "./job-apply.js";
@@ -155,7 +155,7 @@ export const paneSplitSchema = z.object({
   direction: z.enum(["horizontal", "vertical"]).nullable(),
   size: z.number().min(5).max(95).nullable()
 });
-export const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+export const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export const cliModelIdentifierSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9@~][A-Za-z0-9._:/@+~-]*$/);
 export const cliReasoningEffortSchema = z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 const agentModelConfigIdSchema = z.string().trim().min(1).max(260);
@@ -8952,6 +8952,10 @@ export const userSettingsSchema = z.object({
   warmRoomConnectedPaneLimit: z.number().int().min(6).max(96).default(96),
   /** How many rooms of their own the user may open; test rooms never count (Settings → Workspace → Rooms). */
   roomLimit: z.number().int().min(1).max(MAX_ROOM_LIMIT).default(MAX_ROOMS),
+  /** Open panes each of the user's rooms may hold (Settings → Workspace → Rooms); the store reads a room's paneCap through it. */
+  panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).default(MAX_PANES_PER_ROOM),
+  /** Open Browser panes each of the user's rooms may hold; a second lets one agent browse while another holds the first. */
+  browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).default(2),
   cliImagePreviewLimit: z.number().int().min(1).max(24).default(12),
   terminalFontSize: z.number().int().min(8).max(48).default(13),
   showSessionDebugIds: z.boolean().default(false),
@@ -9041,6 +9045,8 @@ export const updateUserSettingsInputSchema = z.object({
   warmRoomEnabled: z.boolean().optional(),
   warmRoomConnectedPaneLimit: z.number().int().min(6).max(96).optional(),
   roomLimit: z.number().int().min(1).max(MAX_ROOM_LIMIT).optional(),
+  panesPerRoom: z.number().int().min(1).max(MAX_PANES_PER_ROOM).optional(),
+  browserPanesPerRoom: z.number().int().min(1).max(MAX_BROWSER_PANES_PER_ROOM).optional(),
   cliImagePreviewLimit: z.number().int().min(1).max(24).optional(),
   terminalFontSize: z.number().int().min(8).max(48).optional(),
   showSessionDebugIds: z.boolean().optional(),

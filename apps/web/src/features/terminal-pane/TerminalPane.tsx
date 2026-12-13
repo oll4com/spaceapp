@@ -9292,7 +9292,11 @@ export const TerminalPane = memo(function TerminalPane({
                   if (!nextOpen) setVariablesManagerInitialName("");
                 }}
                 onInsertVariable={(variable) => {
-                  sendTerminalInput(`#${variable.name} `, "insert prompt variable", "visible", true);
+                  // Insert sends at once, like Enter in the # autocomplete: the draft plus the expanded tag is submitted.
+                  const draft = terminalPromptDraftRef.current.text;
+                  const expanded = expandPromptVariables(`${draft}#${variable.name}`, readStoredPromptVariables(), { autoUnescape: true });
+                  rewriteTerminalPrompt(draft, expanded, "insert prompt variable",
+                    () => sendTerminalSubmit("\r", "insert prompt variable", { turnMarker: createCliTurnMarker() }));
                   focusTerminal();
                 }}
               /> : null}

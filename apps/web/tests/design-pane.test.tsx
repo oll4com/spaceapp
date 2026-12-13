@@ -41,6 +41,8 @@ const apiMock = vi.hoisted(() => ({
 vi.mock("../src/api.js", () => ({ api: apiMock }));
 const saveSettingMock = vi.hoisted(() => vi.fn());
 vi.mock("../src/features/user-settings/user-settings-save-queue.js", async (importOriginal) => ({ ...(await importOriginal<object>()), saveUserSettingDebounced: saveSettingMock }));
+// Excalidraw needs a real canvas: the stub stands for a whiteboard whose Send went through.
+vi.mock("../src/features/design-pane/WhiteboardTab.js", () => ({ default: ({ onSent }: { onSent(): void }) => <button type="button" onClick={onSent}>Sketch sent</button> }));
 vi.mock("../src/runtime/SpaceRuntime.js", () => ({ getSpaceRuntime: () => ({ platform: { localStorage: window.localStorage } }) }));
 
 function runtime(id: string, displayName: string): AgentRuntime {
@@ -625,6 +627,15 @@ describe("DesignPane", () => {
     const fromLibrary = await screen.findByRole("dialog", { name: "Details of design-linkedin.png" });
     fireEvent.click(within(fromLibrary).getByRole("button", { name: "Close details" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /Details of/ })).toBeNull());
+  });
+
+  it("a sketch sent from the Whiteboard opens Requests at once, so the operator sees it taken and worked on", async () => {
+    render(<DesignPane pane={pane} isVisible terminal={<div>terminal</div>} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Whiteboard/ }));
+    const loads = apiMock.designRequests.mock.calls.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Sketch sent" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Requests/ }).getAttribute("aria-selected")).toBe("true"));
+    expect(apiMock.designRequests.mock.calls.length).toBeGreaterThan(loads);
   });
 
   it("searches the library on the server by its words and stars favourites (plan clipboard:eomyn4R-tqpn stage 10)", async () => {

@@ -79,9 +79,8 @@ export function createBrowserControlActivity(now: () => number = () => Date.now(
       }
     } catch { /* no saved drivers yet */ }
   }
-  // The operator's last input to each pane browser, and its open live views (browser-reaper.ts: a watched browser is in use).
+  // The operator's last input to each pane browser. Operator 13/12: a browser only on screen, never clicked, is not in use (browser-reaper.ts).
   const used = new Map<string, number>();
-  const views = new Map<string, number>();
   // The Nous app's live views (Teleport): open count, and when the last one closed.
   const phones = new Map<string, number>();
   const phoneSeen = new Map<string, number>();
@@ -119,28 +118,27 @@ export function createBrowserControlActivity(now: () => number = () => Date.now(
       useListeners.add(listener);
       return () => { useListeners.delete(listener); };
     },
-    /** A live view of the pane browser opened; the returned function closes it. While one is open the browser is in use. */
+    /** A live view of the pane browser opened; the returned function closes it. Only a Teleport (phone) view is tracked; a view alone is no use. */
     view(paneId: string, phone = false): () => void {
-      const count = (map: Map<string, number>, step: number) => { const left = (map.get(paneId) ?? 0) + step; if (left > 0) map.set(paneId, left); else map.delete(paneId); };
-      count(views, 1);
-      if (phone) count(phones, 1);
-      used.set(paneId, now());
+      if (!phone) return () => undefined;
+      phones.set(paneId, (phones.get(paneId) ?? 0) + 1);
       let open = true;
       return () => {
         if (!open) return;
         open = false;
-        count(views, -1);
-        if (phone) { count(phones, -1); phoneSeen.set(paneId, now()); if (phoneSeen.size > 1000) phoneSeen.delete(phoneSeen.keys().next().value!); }
-        used.set(paneId, now());
+        const left = (phones.get(paneId) ?? 1) - 1;
+        if (left > 0) phones.set(paneId, left); else phones.delete(paneId);
+        phoneSeen.set(paneId, now());
+        if (phoneSeen.size > 1000) phoneSeen.delete(phoneSeen.keys().next().value!);
       };
     },
     /** The Nous app's last live view of a pane browser (Teleport: its preview or full view); now while one is open, null when this process saw none. */
     teleportedAt(paneId: string): number | null {
       return phones.has(paneId) ? now() : phoneSeen.get(paneId) ?? null;
     },
-    /** The operator's last use of a pane browser (now while a view is open); null when this process saw none. */
+    /** The operator's last input to a pane browser (a click, key, scroll, navigation or control); null when this process saw none. */
     usedAt(paneId: string): number | null {
-      return views.has(paneId) ? now() : used.get(paneId) ?? null;
+      return used.get(paneId) ?? null;
     },
     noteInput(leaseId: string): void {
       lastInput.delete(leaseId);

@@ -105,6 +105,13 @@ export function sortPanesForGrid(panes: Pane[]) {
   });
 }
 
+// Closing a pane keeps the pager position: the pane after it (or before it when it was last) takes its place.
+export function paneIdAfterClose(panes: Pane[], closingId: string) {
+  const ordered = sortPanesForGrid(panes);
+  const index = ordered.findIndex((pane) => pane.id === closingId);
+  return index < 0 ? null : (ordered[index + 1] ?? ordered[index - 1])?.id ?? null;
+}
+
 export function detectPaneGridColumnCount(input: { shellMode: ShellMode; paneDensity: PaneDensity; containerWidth: number; rootRemSize: number }) {
   if (input.shellMode === "mobile") return 1;
   if (input.shellMode === "tablet") return 2;

@@ -1,9 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
 import { createTaskItemRequestSchema, idSchema, listTaskItemsQuerySchema, ownerWorkingTimeZone, updateTaskItemInputSchema } from "@space/contracts";
 import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/runtime";
 import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { startTaskWorkflow } from "./task-workflow-runner.js";
+import { hashApiToken } from "./api-tokens.js";
+import { TASK_WEBHOOK_PATH } from "./task-item-routes.js";
 
 // The room owner's Tasks dock, reached by a pane CLI with its pane-scoped bridge token (scripts/space-task.mjs).
 // A task an agent adds runs in the agent's own pane; the agent can change only its owner's tasks.
@@ -13,7 +16,7 @@ const createSchema = createTaskItemRequestSchema.pick({ title: true, objective: 
 
 export interface TaskAgentRouteDependencies {
   store: Pick<SpaceStore, "getRoom" | "getPane" | "listTaskItems" | "getTaskItem" | "upsertTaskItem" | "updateTaskItem" | "getUserSettings"
-    | "listTaskRuns" | "activeTaskWorkflowRuns" | "startTaskWorkflowRun" | "lastTaskStepOutputs">;
+    | "listTaskRuns" | "activeTaskWorkflowRuns" | "startTaskWorkflowRun" | "lastTaskStepOutputs" | "setTaskWebhookTokenHash">;
   routeOptions: Record<string, unknown>;
   requireBridge(request: FastifyRequest, reply: FastifyReply): Promise<{ claims: CliBridgeClaims } | null>;
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
@@ -80,5 +83,19 @@ export function registerTaskAgentRoutes(app: FastifyInstance, deps: TaskAgentRou
     const runId = await startTaskWorkflow(store, bridge.owner, id, stepId === undefined ? {} : { stepId });
     await deps.audit(request, stepId === undefined ? "task.agent.run" : "task.agent.run_step", id, { runId, paneId: bridge.claims.paneId, stepId });
     return reply.code(202).send({ runId });
+  });
+
+  // Operator 13/12 (timers spent tokens for nothing): the pane's own check (scripts/space-task-triggers.mjs) calls this webhook, so the
+  // task runs only when the check finds a reason. The schedule goes, since a webhook fires only with no run due; the token is shown once.
+  app.post(`${cliTaskItemsPathPrefix}/:id/webhook-token`, routeOptions, async (request, reply) => {
+    const bridge = await context(request, reply);
+    if (!bridge) return reply;
+    const { id } = parseQuery(z.object({ id: idSchema }).strict(), request.params);
+    if (!await store.getTaskItem(bridge.owner, id)) throw new SpaceNotFoundError("Task item was not found.");
+    const token = `spt_wh_${randomBytes(32).toString("base64url")}`;
+    await store.updateTaskItem(bridge.owner, id, { schedule: null });
+    const item = await store.setTaskWebhookTokenHash(bridge.owner, id, hashApiToken(token));
+    await deps.audit(request, "task.agent.webhook_token", id, { paneId: bridge.claims.paneId });
+    return { token, path: TASK_WEBHOOK_PATH.replace(":id", id), item };
   });
 }

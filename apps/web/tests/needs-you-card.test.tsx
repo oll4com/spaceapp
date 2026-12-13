@@ -318,9 +318,12 @@ describe("NeedsYouCard", () => {
       expect(closedButtons()).toEqual(["Details", "Review and approve"]);
       fireEvent.click(screen.getByRole("button", { name: "Review and approve" }));
       expect(seen).toEqual([]);
+      // Operator 13/12: open, the card still leads with Review and approve, which goes to the pane.
+      fireEvent.click(screen.getByRole("button", { name: "Review and approve" }));
+      expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", immediate: true, leave: true })]);
       fireEvent.click(screen.getByRole("button", { name: "More actions" }));
       fireEvent.click(screen.getByRole("menuitem", { name: "Go to pane" }));
-      expect(seen).toEqual([expect.objectContaining({ paneId: "pane:iris0000001", immediate: true })]);
+      expect(seen).toHaveLength(2);
       cleanup();
       render(<NeedsYouCard variant="row" item={card({ source: "JOB_COPILOT", kind: "SIGN_IN", payload: { ask: { question: "The code from the mail", code: true, answer: { kind: "PANE" } } } })} />);
       expect(screen.getByRole("article").dataset.needsYouPlace).toBe("PANE");
@@ -454,6 +457,15 @@ describe("NeedsYouCard", () => {
     expect([buttons[0]!.classList.contains("is-recommended"), Boolean(buttons[0]!.querySelector(".ny-badge svg"))]).toEqual([true, true]);
     expect(screen.getByRole("button", { name: "Tonight Recommended" })).toBe(buttons[0]);
     expect(screen.getByRole("article").textContent).not.toContain("(Recommended)");
+  });
+
+  it("operator 13/12: Enter on a review's words sends them as a problem report; the card waits for Approve or Decline", async () => {
+    render(<NeedsYouCard variant="row" open item={card({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW",
+      payload: { ask: { question: "Review the campaign", options: ["Decline"], answer: { kind: "COPILOT_DECISION", copilot: "MAIL", item: "CAMPAIGN", itemId: "c1" } } } })} />);
+    const note = screen.getByRole("textbox", { name: "Your answer" });
+    fireEvent.change(note, { target: { value: "The photos are wrong" } });
+    fireEvent.submit(note.closest("form")!);
+    await waitFor(() => expect(answers).toEqual([{ text: "The photos are wrong", back: "PROBLEM" }]));
   });
 
   it("plan clipboard:T2uboz26Oh3q S8: a review shows its draft with the channel, an urgent card says so, and a closed card's files fold to a count", () => {

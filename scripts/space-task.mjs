@@ -9,17 +9,20 @@
 //   space-task edit <task:id> [--title "..."] [--prompt "..."] [--at ... | --daily HH:MM | --weekly mon@HH:MM | --every 2h] [--tz Zone]
 //   space-task done <task:id> | reopen <task:id> | unschedule <task:id>
 //   space-task run <task:id> [--step <step id>]   a workflow task: run it now, or one step with the last input it had
+//   space-task trigger <task:id> --check "<command>" [--every 15m]   run the task only when the check finds a reason (space-task-triggers.mjs)
+//   space-task untrigger <task:id>                                   back to the schedule it had
 //
 // Reaches the API with the pane's bridge token (SPACE_BROWSER_COMMAND_ENDPOINT, SPACE_BROWSER_ACTION_TOKEN); the token is never printed.
 import { pathToFileURL } from "node:url";
 import { sharedServerPaneEnvironment } from "../deploy/space-harness-pane-env.mjs";
+import { readTrigger, removeTrigger, triggersDir, writeTrigger } from "./space-task-triggers.mjs";
 
 const tokenHeader = "x-space-cli-browser-token";
 const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const time = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function usage(message) {
-  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>]`);
+  return new Error(`${message}\nUsage: space-task list [--all] | show <task:id> | add --title T --prompt P [--at ISO|--daily HH:MM|--weekly mon,thu@HH:MM|--every 2h|90m] [--tz Zone] | edit <task:id> [--title T] [--prompt P] [--daily|--weekly|--every|--at ...] | done|reopen|unschedule <task:id> | run <task:id> [--step <id>] | trigger <task:id> --check "<command>" [--every 15m] | untrigger <task:id>`);
 }
 
 function flags(args) {
@@ -98,8 +101,8 @@ async function call(env, path, init = {}) {
 
 function line(task) {
   const schedule = task.schedule;
-  const when = !schedule ? "no time" : schedule.nextRunAt ? `next ${schedule.nextRunAt}` : "no next run";
   const how = schedule ? ` · ${schedule.recurrence.kind.toLowerCase()}` : "";
+  const when = task.trigger === "WEBHOOK" && !schedule?.nextRunAt ? "runs when triggered" : !schedule ? "no time" : schedule.nextRunAt ? `next ${schedule.nextRunAt}` : "no next run";
   return `${task.id}  [${task.status}]  ${task.title}  (${when}${how}${task.paneTitle ? ` · ${task.paneTitle}` : ""})${schedule?.lastOutcome ? `\n    last: ${schedule.lastOutcome}` : ""}`;
 }
 
@@ -167,6 +170,33 @@ export async function main(argv, env = process.env) {
     if (!/^task:[A-Za-z0-9_-]+$/.test(id || "")) throw usage("run needs a task id (task:...).");
     const { runId } = await call(env, `/${encodeURIComponent(id)}/run`, { method: "POST", body: JSON.stringify(options.step ? { stepId: options.step } : {}) });
     return `Started run ${runId} of ${id}${options.step ? ` (step ${options.step} alone)` : ""}; Space moves it on every 30 s. See it with: space-task show ${id}`;
+  }
+  if (command === "trigger") {
+    const [id, ...more] = rest;
+    const options = flags(more);
+    const every = /^(\d+)(m|h)$/.exec(options.every ?? "15m");
+    const everyMinutes = every ? Number(every[1]) * (every[2] === "h" ? 60 : 1) : 0;
+    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "") || !options.check?.trim() || everyMinutes < 1)
+      throw usage("trigger needs a task id (task:...), --check \"<command>\" (exit 0 + reason on stdout: run; exit 1: nothing) and --every such as 5m or 1h.");
+    const task = (await allTasks(env, "")).find((item) => item.id === id);
+    if (!task) throw new Error(`No task ${id}.`);
+    const dir = triggersDir(env);
+    // A second trigger call keeps the schedule the task had before its first.
+    const previous = readTrigger(dir, id)?.previousSchedule
+      ?? (task.trigger === "SCHEDULE" && task.schedule?.recurrence.kind !== "ONCE" ? { recurrence: task.schedule.recurrence, timeZone: task.schedule.timeZone } : null);
+    const { token, path } = await call(env, `/${encodeURIComponent(id)}/webhook-token`, { method: "POST" });
+    const url = `${endpoint(env).url.replace(/\/api\/cli\/task-items$/, "")}${path}`;
+    writeTrigger(dir, { taskId: id, title: task.title, command: options.check.trim(), everyMinutes, url, token, previousSchedule: previous });
+    return `${id} now runs only when its check finds a new reason; the check runs every ${everyMinutes} min (timer: space-task-triggers.timer).\nSee it: node ${new URL("./space-task-triggers.mjs", import.meta.url).pathname} list`;
+  }
+  if (command === "untrigger") {
+    const [id] = rest;
+    if (!/^task:[A-Za-z0-9_-]+$/.test(id || "")) throw usage("untrigger needs a task id (task:...).");
+    const dir = triggersDir(env);
+    const previous = readTrigger(dir, id)?.previousSchedule ?? null;
+    const task = await call(env, `/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ trigger: "SCHEDULE", ...(previous ? { schedule: previous } : {}) }) });
+    removeTrigger(dir, id);
+    return line(task);
   }
   const changes = { done: { status: "DONE" }, reopen: { status: "OPEN" }, unschedule: { schedule: null } };
   if (changes[command]) {

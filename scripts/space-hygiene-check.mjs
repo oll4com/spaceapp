@@ -136,11 +136,12 @@ if (changedGenerated.length) {
 // These test:deploy guards caused 11 of the 17 failed-test hits in dev queue batches on 20-21/11, and each failure
 // cost a batch plus a bisect. They take seconds, so a worktree's preflight runs them before submit. 28/11-4/12 (process audit
 // 53bf54b0): host paths/public export, public claims, known limitations and table ownership failed 8 more dev batches (~9 s together).
+// 12/12: the mail-address guard (1.4 s) failed 2 of 6 dev batches.
 if (preflight && !liveCheckout) {
   const target = process.env.SPACE_HYGIENE_TARGET || "dev";
   const hasEslint = existsSync(resolve(repoRoot, "node_modules/.bin/eslint"));
   const guards = ["domain-boundaries-current", "composition-root-size", "host-paths", "public-export-private-rules", "check-public-claims",
-    "quality-known-limitations", "table-ownership", "migration-identity-gate", ...(hasEslint ? ["lint-ceiling"] : [])]
+    "quality-known-limitations", "table-ownership", "migration-identity-gate", "space-email-guard", ...(hasEslint ? ["lint-ceiling"] : [])]
     .map((name) => `scripts/tests/${name}.test.mjs`).filter((path) => existsSync(resolve(repoRoot, path)));
   if (!hasEslint && existsSync(resolve(repoRoot, "scripts/tests/lint-ceiling.test.mjs"))) {
     warnings.push({ message: "No node_modules here, so the lint warning ceiling was not checked; the queue's test:deploy still checks it.", details: [] });

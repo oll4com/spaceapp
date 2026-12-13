@@ -1234,25 +1234,25 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
     return () => { disposed = true; window.clearTimeout(timer); observer.disconnect(); };
   }, [fitPane, handoff, pane.id, session?.sessionId, session?.status]);
 
-  async function setStream(nextMode: BrowserStreamMode) {
-    if (!session || pending || nextMode === streamMode) return;
+  /** `quiet` (a click switching to Live): the canvas stays interactive and a refusal shows no error. */
+  async function setStream(nextMode: BrowserStreamMode, quiet = false) {
+    if (!session || (pending && !quiet) || nextMode === streamMode) return;
     const previous = streamMode;
     setStreamMode(nextMode);
-    setPending(true);
-    setError(null);
+    if (!quiet) { setPending(true); setError(null); }
     try {
       applyResponse(await api.updateBrowserSession(pane.id, { streamMode: nextMode }));
     } catch (err) {
       if (!isUnavailableV2Feature(err)) {
         setStreamMode(previous);
-        setError(err instanceof Error ? err.message : t("Browser stream mode update failed"));
+        if (!quiet) setError(err instanceof Error ? err.message : t("Browser stream mode update failed"));
         return;
       }
       setStreamMode(nextMode);
       setCaptureNotice(t("Using {mode} through the legacy frame fallback.", { mode: t(streamModeOptions.find((option) => option.id === nextMode)?.label ?? nextMode) }));
       if (!response) setStreamMode(previous);
     } finally {
-      setPending(false);
+      if (!quiet) setPending(false);
     }
   }
 
@@ -1758,6 +1758,10 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   /** Every caller fires and forgets (`void`), so a failed send shows its error instead of an unhandled rejection
    * (2/11 08:05Z: the toolbar's Paste over the legacy path). */
   function canvasInput(input: BrowserCanvasInput) {
+    // Operator 13/12: a click or tap inside the browser switches it to Live (35 fps), its best frames; after the release so the click is not cut.
+    if (!observerOnly && streamMode !== "REALTIME" && ((input.type === "POINTER" && input.eventType === "mouseReleased") || (input.type === "TOUCH" && input.eventType === "touchEnd"))) {
+      void setStream("REALTIME", true);
+    }
     const mode = pickRef.current;
     // Hover and scroll still reach the page while picking, so the operator can find the element.
     if (mode === "off" || (input.type === "POINTER" && (input.eventType === "mouseWheel" || input.eventType === "mouseMoved"))) return void sendCanvasInput(input);

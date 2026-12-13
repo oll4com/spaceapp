@@ -1854,6 +1854,11 @@ describe("Space responsive shell", () => {
     expect(css).toContain("width: min(21rem, calc(100cqw - 1.5rem));");
   });
 
+  it("keeps the fullscreen pane navigation on the header's single row", () => {
+    const css = readFileSync(resolve(__dirname, "../src/features/ui-theme/workspace-chrome.css"), "utf8");
+    expect(css).toMatch(/header\[data-fullscreen-nav\] \{\s*grid-template-areas: "badge title actions fixed";/);
+  });
+
   it("keeps cramped pane actions in a second toolbar row without a floating title", () => {
     const css = readFileSync(resolve(__dirname, "../src/styles.css"), "utf8");
 

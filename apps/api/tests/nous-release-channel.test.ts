@@ -9,14 +9,14 @@ const train = (version = "1.2.6") => ({ product: "run-spaceapp", version, status
 const ctx = { owner, turnId: "standing-dispatch", callId: "call:channel", traceId: "trace:channel" };
 const request = "Publish run-spaceapp 1.2.6 to npm now.";
 
-function fixture(version = "1.2.6", answer = "Approved by allowance mayPublish", approvedAt = "2026-12-01T10:00:00.000Z") {
+function fixture(version = "1.2.6", answer = "Approved by allowance mayPublish", approvedAt = "2026-12-01T10:00:00.000Z", decision: Record<string, unknown> = {}) {
   const roomTool = vi.fn(async () => ({ ok: true, display: "sent", result: "sent" }));
   const ask = vi.fn(async () => ({ id: "nous_decision:test", status: "OPEN", title: "publish", body: "" }));
   const tools = createNousTools({ rooms: async () => [{ id: "room:main0001", name: "Main" }],
     listPanes: async () => [{ id: "pane:andy0001", roomId: "room:main0001", paneName: "Andy", title: "Andy", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false }],
     roomTool, inspectPane: async () => ({ state: "IDLE", text: "" }), allowances: async () => ({ promote: false, warm: false }),
     liveTrains: async () => [train(version)], decisions: async () => [{ id: "nous_decision:earlier", status: "APPROVED", answer, createdAt: approvedAt, answeredAt: approvedAt,
-      action: { type: "RELEASE_APPROVE", product: "run-spaceapp" } }], ask,
+      action: { type: "RELEASE_APPROVE", product: "run-spaceapp" }, ...decision }], ask,
     plans: { list: async () => [] }, tasks: { list: async () => [] }, notifications: { list: async () => [] }
   } as unknown as NousToolDeps);
   return { tools, roomTool, ask };
@@ -70,6 +70,29 @@ describe("run-spaceapp publication channel (lesson 1/12 10:31Z)", () => {
     expect((await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "npm publish --access public" }, ctx)).ok).toBe(true);
   });
 
+  it("an operator's yes in words to a Nous decision, naming npm and this version, is the npm request (nous_decision:ab4f7138 13/12)", async () => {
+    const yes = "Ναι, ζητώ το run-spaceapp 1.2.7 στο npm (μετά το πλήρες matrix)", send = { room: "Main", panes: ["Andy"], text: "npm publish --access public" };
+    const f = fixture("1.2.7", yes, "2026-12-13T02:47:55.485Z", { status: "ANSWERED", action: null });
+    expect((await f.tools.execute("space_send_to_pane", send, ctx)).ok).toBe(true);
+    for (const answer of ["Όχι, δεν θέλω το run-spaceapp 1.2.7 στο npm", "Ναι, το run-spaceapp 1.2.7 με fast bundle, χωρίς npm", "Ναι, ζητώ το run-spaceapp 1.2.70 στο npm",
+      "Θέλω το run-spaceapp 1.2.7 στο npm;", "Περίμενε, run-spaceapp 1.2.7 στο npm αργότερα"]) {
+      const held = fixture("1.2.7", answer, "2026-12-13T02:47:55.485Z", { status: "ANSWERED", action: null });
+      expect(await held.tools.execute("space_send_to_pane", send, ctx)).toMatchObject({ ok: false, refused: true });
+    }
+    const old = fixture("1.2.7", yes, "2026-11-28T10:00:00.000Z", { status: "ANSWERED", action: null });
+    expect(await old.tools.execute("space_send_to_pane", send, ctx)).toMatchObject({ ok: false, refused: true });
+  });
+
+  it("a yes naming only npm takes the product and version from the decision title; quotes and another version stay held", async () => {
+    const send = { room: "Main", panes: ["Andy"], text: "npm publish --access public" }, at = "2026-12-13T02:47:55.485Z";
+    const asked = (title: string) => ({ status: "ANSWERED", action: null, title });
+    const question = asked("Θέλεις το run-spaceapp 1.2.7 στο npm; (patch· ο κανόνας 29/11 θέλει δικό σου αίτημα)");
+    expect((await fixture("1.2.7", "Ναι, στο npm", at, question).tools.execute("space_send_to_pane", send, ctx)).ok).toBe(true);
+    for (const [answer, decision] of [["Ναι, στο npm", asked("Θέλεις το run-spaceapp 1.2.6 στο npm;")], ["Ναι, ζητώ το run-spaceapp 1.2.6 στο npm", question],
+      ["Ναι, «run-spaceapp 1.2.7 στο npm»", question]] as const)
+      expect(await fixture("1.2.7", answer, at, decision).tools.execute("space_send_to_pane", send, ctx)).toMatchObject({ ok: false, refused: true });
+  });
+
   it("a newer channel order overrides even an explicit npm approval from before it", async () => {
     const f = fixture("1.2.6", "Approved by operator npm request nous_msg:human (run-spaceapp 1.2.6)", "2026-11-28T10:00:00.000Z");
     expect(await f.tools.execute("space_send_to_pane", { room: "Main", panes: ["Andy"], text: "npm publish --access public" }, ctx))
@@ -107,5 +130,18 @@ describe("run-spaceapp publication channel (lesson 1/12 10:31Z)", () => {
     const approved = await service.ask(input, { operatorMessageId: human.id });
     expect(approved).toMatchObject({ status: "APPROVED", answer: `Approved by operator npm request ${human.id} (run-spaceapp 1.2.6)` });
     expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it("the service asks the RELEASE card once the operator answered a Nous decision with npm and this version in words", async () => {
+    const repository = new InMemoryNousRepository();
+    const service = createNousService({ repository, runner: vi.fn(), world: vi.fn(), settings: async () => ({ enabled: false, mayPublish: false }),
+      notifications: { raise: vi.fn(async () => ({})) }, executeAction: vi.fn(), mayPublish: { facts: async () => ({ train: train("1.2.7") }), approve: vi.fn() }
+    } as never);
+    const input = { ownerUserId: owner, category: "RELEASE" as const, title: "Publish run-spaceapp 1.2.7", body: "Matrix green.",
+      options: [], recommendation: "Yes", refs: {}, action: { type: "RELEASE_APPROVE" as const, product: "run-spaceapp" } };
+    await expect(service.ask(input)).rejects.toThrow(/fast bundle/);
+    const asked = await repository.createDecision({ ...input, category: "DIRECTION", title: "Θέλεις το run-spaceapp 1.2.7 στο npm;", action: null });
+    await repository.answerDecision(owner, asked.id, { status: "ANSWERED", answer: "Ναι, ζητώ το run-spaceapp 1.2.7 στο npm (μετά το πλήρες matrix)" });
+    await expect(service.ask(input)).resolves.toMatchObject({ title: "Publish run-spaceapp 1.2.7" });
   });
 });

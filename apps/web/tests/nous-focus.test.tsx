@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { NotificationToastHost } from "../src/features/notifications/NotificationToastHost.js";
 import { dropNeedsYouPeek } from "../src/features/needs-you/needs-you-view.js";
-import { PEEK_MS, PEEK_SENT_MS } from "../src/features/needs-you/NeedsYouPeek.js";
+import { PEEK_SENT_MS } from "../src/features/needs-you/NeedsYouPeek.js";
 import { forwardNousPaneBoardEvents, NOUS_FOCUS_PHASE_EVENT, NOUS_PANE_BOARD_EVENT, requestNousFocus, writeNousFocusEnabled } from "../src/features/nous-focus/nous-focus-events.js";
 import { deliverNotifications } from "../src/features/notifications/notification-delivery.js";
 import { peekNotificationStore, refreshNotifications, resetNotificationStore } from "../src/features/notifications/notification-store.js";
@@ -173,8 +173,8 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(60_000);
     expect(calls).toEqual([]);
     expect(document.activeElement).toBe(own);
-    // It folded into the counter after PEEK_MS: the card waits in Needs you, unread.
-    expect(peek()).toBeNull();
+    // Operator 13/12: it stays until he closes it; the card waits unread.
+    expect(peek()).toBeTruthy();
     expect(fetched("/notifications/notification:n0/read")).toBe(false);
   });
 
@@ -183,7 +183,7 @@ describe("Needs you brings the operator to a pane", () => {
     window.addEventListener(NOUS_FOCUS_PHASE_EVENT, (event) => phases.push((event as CustomEvent<string>).detail));
     render(<Harness />);
     await deliver(there("n1"));
-    await advance(PEEK_MS - 1_000);
+    await advance(19_000);
     expect(calls).toEqual([]);
     fireEvent.click(within(peek()!).getByRole("button", { name: "Go to pane" }));
     await advance(100);
@@ -230,7 +230,7 @@ describe("Needs you brings the operator to a pane", () => {
     expect(calls).toEqual([]);
   });
 
-  it("design §3.1: one window for many, the newest first; the pointer on it keeps it past PEEK_MS and a newer card never replaces the one under it", async () => {
+  it("design §3.1: one window for many, the newest first; a newer card never replaces the one under the pointer; it stays until he closes it (operator 13/12)", async () => {
     render(<Harness />);
     await deliver(there("a1", { title: "First card" }));
     await act(async () => { records = [there("a2", { title: "Second card", createdAt: "2026-10-24T08:01:00.000Z" }), ...records]; deliverNotifications([records[0]!], null); });
@@ -239,11 +239,11 @@ describe("Needs you brings the operator to a pane", () => {
     fireEvent.pointerEnter(peek()!);
     await act(async () => { records = [there("a3", { title: "Third card", paneId: CODY, link: { roomId: "room:work000001", paneId: CODY, target: "activity" } }), ...records]; deliverNotifications([records[0]!], null); });
     expect(within(peek()!).getByRole("article").getAttribute("aria-label")).toBe("Second card");
-    await advance(PEEK_MS * 2);
+    await advance(40_000);
     expect(peek()).toBeTruthy();
     fireEvent.pointerLeave(peek()!);
-    await advance(PEEK_MS);
-    expect(peek()).toBeNull();
+    await advance(120_000);
+    expect(peek()).toBeTruthy();
     expect(calls).toEqual([]);
   });
 
@@ -503,7 +503,7 @@ describe("Needs you brings the operator to a pane", () => {
     expect(needsYouPlace(handoff, "BROWSER")).toBe("PANE");
     await deliver(handoff);
     expect(within(peek()!).getByRole("button", { name: "Go to the page" })).toBeTruthy();
-    await advance(PEEK_MS - 1_000);
+    await advance(19_000);
     expect(calls).toEqual([]);
     expect(actions).toEqual([]);
     fireEvent.click(within(peek()!).getByRole("button", { name: "Go to the page" }));
@@ -693,6 +693,17 @@ describe("Needs you brings the operator to a pane", () => {
     expect(phases).toEqual(["go"]);
     expect(calls).toEqual(["room room:work000001", `max ${EMMA}`, `select ${EMMA}`]);
     window.removeEventListener(NOUS_FOCUS_PHASE_EVENT, onPhase);
+  });
+
+  it("operator 13/12: a campaign's Review and approve (leave) goes straight to the pane from Nous fullscreen, no float", async () => {
+    nousFullscreen = true;
+    const card = there("leave", { payload: { ask: { question: "Approve the campaign?", options: ["Decline"], answer: { kind: "COPILOT_DECISION" } } } });
+    records = [card];
+    render(<Harness />);
+    await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: EMMA, immediate: true, notification: card, leave: true }));
+    await advance(300);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls).toEqual(["room room:work000001", `max ${EMMA}`, `select ${EMMA}`]);
   });
 
   it("5/12 nous_msg:d8ba6f30: in Nous fullscreen a card's url: page floats at that page (a new tab when none is open), never the browser's active tab", async () => {

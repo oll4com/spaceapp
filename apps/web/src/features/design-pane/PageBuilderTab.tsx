@@ -13,7 +13,7 @@ import swiperElement from "../../../../../node_modules/swiper/swiper-element-bun
 import { api } from "../../api.js";
 import { useUiText } from "../ui-language/ui-language.js";
 import { DocumentConflictBar, documentStatusText, SendToDesignerForm } from "./DesignDocumentBars.js";
-import { PAGE_BLOCKS, pageBuilderKey, pageDocument } from "./page-builder-page.js";
+import { PAGE_BLOCKS, PANEL_ICONS, pageBuilderKey, pageDocument } from "./page-builder-page.js";
 import { DesignDocumentSync, PAGE_REQUEST_NOTE, readLocalPage } from "./whiteboard-store.js";
 
 // Space keeps the project and the standalone page, so the designer reads HTML.
@@ -24,12 +24,11 @@ const snapshot = (editor: Editor) => ({ ...editor.getProjectData(), html: pageDo
  * Phosphor blocks. The kits load only inside the builder's canvas frame, never into Space itself. Kept in Space (plan
  * clipboard:eomyn4R-tqpn stage 9) with this browser's copy as a backup; the designer reads it with space_design_document.
  */
-export default function PageBuilderTab({ paneId }: { paneId: string }) {
+export default function PageBuilderTab({ paneId, onSent }: { paneId: string; onSent(): void }) {
   const t = useUiText();
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const sync = useMemo(() => new DesignDocumentSync(paneId, "page", rerender), [paneId]);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -49,12 +48,13 @@ export default function PageBuilderTab({ paneId }: { paneId: string }) {
       height: "100%",
       fromElement: false,
       telemetry: false, // GrapesJS would report each editor load to app.grapesjs.com.
-      cssIcons: "", // GrapesJS would add Font Awesome from cdnjs to Space itself; its panels use their own SVG icons.
+      cssIcons: "", // GrapesJS would add Font Awesome from cdnjs to Space itself; PANEL_ICONS draws its panel buttons.
       // The browser's copy; it saves only once the page from Space (or this copy) is in the editor.
       storageManager: { type: "local", autoload: false, autosave: false, stepsBeforeSave: 1, options: { local: { key: pageBuilderKey(paneId) } } },
       blockManager: { blocks: PAGE_BLOCKS },
       canvas: { styles: [daisyCss], scripts: [unoRuntime, swiperElement] },
     });
+    for (const [panel, icons] of Object.entries(PANEL_ICONS)) for (const [id, label] of Object.entries(icons)) next.Panels.getButton(panel, id)?.set({ className: "", label });
     // A full localStorage (base64 images) fails the save; say so instead of claiming the page is kept.
     next.on("storage:error:store", () => setKept(false));
     next.on("storage:store", () => setKept(true));
@@ -81,7 +81,7 @@ export default function PageBuilderTab({ paneId }: { paneId: string }) {
     if (sync.status !== "saved") throw new Error(documentStatusText(t, sync, "page", kept));
     await api.createDesignRequest(paneId, { brief: `${brief}\n\n${PAGE_REQUEST_NOTE}` });
     setSending(false);
-    setSent(t("Sent to the designer with the page. Follow it in Requests."));
+    onSent();
   }
 
   function reload() {
@@ -107,9 +107,9 @@ export default function PageBuilderTab({ paneId }: { paneId: string }) {
   return (
     <div className="dz-pagebuilder" role="region" aria-label={t("Page builder")}>
       <div className="dz-whiteboard-bar">
-        <span className="jc-muted" role="status">{clipboard.error ? t("This browser would not copy the page.") : clipboard.copied ? t("Page copied.") : sent ?? documentStatusText(t, sync, "page", kept)}</span>
+        <span className="jc-muted" role="status">{clipboard.error ? t("This browser would not copy the page.") : clipboard.copied ? t("Page copied.") : documentStatusText(t, sync, "page", kept)}</span>
         <span className="dz-page-menu-host" ref={menuRef}>
-          <button type="button" className="jc-button" disabled={!editor || sending} onClick={() => { setSent(null); setSending(true); }}>{t("Send to designer")}</button>{" "}
+          <button type="button" className="jc-button" disabled={!editor || sending} onClick={() => setSending(true)}>{t("Send to designer")}</button>{" "}
           <Menu.Root>
             <Menu.Trigger className="jc-button" disabled={!editor}>{t("Page")}</Menu.Trigger>
             <Menu.Portal container={menuRef}>

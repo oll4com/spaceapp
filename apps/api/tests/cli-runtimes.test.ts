@@ -4681,6 +4681,13 @@ describe("Space API CLI runtimes", () => {
     });
   });
 
+  it("launches a fresh Codex session whose configured default effort is Persistent", () => {
+    expect(resolveCodexCliLaunchSettings(
+      { cliCodexDefaultModel: "gpt-6.3-astra", cliCodexDefaultReasoningEffort: "persistent" },
+      { modelId: null, reasoningEffort: "medium" }
+    )).toEqual({ modelId: "gpt-6.3-astra", reasoningEffort: "persistent" });
+  });
+
   it("fails closed when a fresh Codex session has no resolvable Space launch defaults", async () => {
     const commandDir = await mkdtemp(join(tmpdir(), "space-cli-launch-defaults-missing-"));
     const commandPath = join(commandDir, "codex-vscode-parity");
