@@ -1,5 +1,5 @@
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -151,6 +151,26 @@ describe("Space notifications", () => {
     await app.inject({ method: "POST", url: "/api/notifications/focus-preview", headers, payload: { id: card.id } });
     expect(seen.map((event) => event.payload)).toEqual([{ ownerUserId: owner, notificationId: null }, { ownerUserId: owner, notificationId: card.id }]);
     await app.close();
+  });
+
+  it("operator 13/12: focus-log writes the visit bar's line to the Needs you log under the signed-in owner; a malformed line is refused", async () => {
+    const { app, headers } = await fixture();
+    const dir = await mkdtemp(join(tmpdir(), "bar-log-"));
+    vi.stubEnv("SPACE_NEEDS_YOU_LOG", join(dir, "audit.jsonl"));
+    try {
+      const post = (payload: unknown) => app.inject({ method: "POST", url: "/api/notifications/focus-log", headers, payload });
+      expect((await post({ event: "CLICK", notificationId: "notification:abc123", fields: { target: "back", owner: "user:forged", answers: ["Approve"] } })).json()).toEqual({ logged: true });
+      const line = (await readFile(join(dir, "audit.jsonl"), "utf8")).trim().split("\n").map((entry) => JSON.parse(entry)).find((entry) => entry.event === "BAR_CLICK");
+      expect(line.record).toMatchObject({ target: "back", answers: ["Approve"], notificationId: "notification:abc123", owner: expect.stringMatching(/^user:/) });
+      expect(line.record.owner).not.toBe("user:forged");
+      expect((await post({ event: "WHATEVER", notificationId: null, fields: {} })).statusCode).toBe(422);
+      expect((await post({ event: "SHOWN", notificationId: null, fields: Object.fromEntries(Array.from({ length: 31 }, (_, index) => [`f${"x".repeat(index + 1)}`, 1])) })).statusCode).toBe(422);
+      expect((await post({ event: "SHOWN", notificationId: null, fields: { title: "x".repeat(2001) } })).statusCode).toBe(422);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+      await app.close();
+    }
   });
 
   it("answers an unchanged poll with 304 and no body", async () => {

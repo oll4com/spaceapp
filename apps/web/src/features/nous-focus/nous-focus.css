@@ -1,7 +1,13 @@
 /* Nous's error banner and the Back pill: fixed above the workspace, on the app's theme tokens. Above every dock, the compact
-   dock drawer (300) and fullscreen Nous (90), level with the toasts: at 95 the drawer hid the banner (2026-10-24). */
+   dock drawer (300) and fullscreen Nous (90), level with the toasts: at 95 the drawer hid the banner (2026-10-24).
+   Operator 13/12 («πολύ κακό το ui»): a glass surface, 32 px controls on a mouse (44 px for a finger), a state dot, the card under a divider. */
 .nous-focus-banner,
 .nous-focus-back {
+  --nf-accent: var(--modern-accent, var(--room-accent, #61d2c3));
+  --nf-text: var(--modern-text, var(--room-text, #f4efe5));
+  --nf-line: color-mix(in srgb, var(--nf-text) 11%, transparent);
+  --nf-hover: color-mix(in srgb, var(--nf-text) 8%, transparent);
+  --nf-control: 32px;
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
@@ -12,64 +18,123 @@
   /* left: 50% alone caps the shrink-to-fit width at half the viewport: a phone squeezed the text into a column (2026-10-24) */
   width: max-content;
   max-width: min(36rem, calc(100vw - 1.5rem));
+  box-sizing: border-box;
   padding: 0.45rem 0.55rem 0.45rem 0.75rem;
-  border: 1px solid var(--modern-accent, var(--room-accent, #61d2c3));
+  border: 1px solid color-mix(in srgb, var(--nf-accent) 45%, transparent);
   border-radius: 999px;
-  background: var(--modern-surface-raised, var(--room-surface-soft, #1b1d1f));
-  color: var(--modern-text, var(--room-text, #f4efe5));
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+  background: color-mix(in srgb, var(--modern-surface-raised, var(--room-surface-soft, #1b1d1f)) 94%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  color: var(--nf-text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.04);
   font-size: 0.82rem;
+  line-height: 1.35;
 }
 /* Below the desktop title bar (z 99999) and a phone notch: at 0.75rem the title bar hid the banner's top half (2026-10-25). */
 .nous-focus-banner { top: calc(max(var(--desktop-titlebar-height, 0px), env(safe-area-inset-top, 0px)) + 0.75rem); flex-wrap: wrap; justify-content: flex-end; border-radius: 1rem; }
-.nous-focus-back {
-  top: calc(max(var(--desktop-titlebar-height, 0px), env(safe-area-inset-top, 0px)) + 0.5rem);
-  padding: 0.25rem;
-  max-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem);
-}
 /* The way back names the card: one row (Back, the card's title, Stay), its question and answers below; operator 3/11 19:25 BKK: the rest
    (text, steps) only on Details, scrolling inside a bounded box so the page's working area stays visible. */
-.nous-focus-back { flex-direction: column; align-items: stretch; }
-.nous-focus-row { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-.nous-focus-back.has-reason { border-radius: 1rem; max-width: min(40rem, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem)); }
-.nous-focus-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nous-focus-card { flex: 1 1 100%; min-width: 0; padding: 0 0.25rem 0.15rem; }
-.nous-focus-back .nous-focus-card { padding: 0.15rem 0.5rem 0.35rem; }
-.nous-focus-card > p { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
-.nous-focus-details[aria-expanded="true"] svg { transform: rotate(180deg); }
-.nous-focus-reason { max-height: min(40vh, 20rem); overflow: auto; padding: 0.35rem 0 0; }
-.nous-focus-reason p { margin: 0 0 0.35rem; white-space: pre-line; overflow-wrap: anywhere; }
-.nous-focus-question { font-weight: 600; }
-.nous-focus-answers { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; }
-.nous-focus-banner > svg { flex: 0 0 auto; width: 1.1rem; height: 1.1rem; color: var(--modern-accent, var(--room-accent, #61d2c3)); }
+.nous-focus-back {
+  top: calc(max(var(--desktop-titlebar-height, 0px), env(safe-area-inset-top, 0px)) + 0.5rem);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 4px;
+  border-radius: 22px;
+  max-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem);
+  animation: nous-focus-in 180ms ease-out;
+}
+.nous-focus-back.has-reason { max-width: min(40rem, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem)); }
+/* Open, the bar keeps one width: the question and answers never make it jump. */
+.nous-focus-back.is-open { width: min(40rem, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 1rem)); border-radius: 16px; }
+@keyframes nous-focus-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.nous-focus-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.nous-focus-title { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 0.5rem; min-width: 0; margin-left: 2px; padding: 0 0.35rem 0 0.65rem;
+  border-left: 1px solid var(--nf-line); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nous-focus-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The state dot: it waits for you (accent, breathing), the pane closed (grey). */
+.nous-focus-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--nf-accent); animation: nous-focus-pulse 2.4s ease-out infinite; }
+.nous-focus-back[data-state="closed"] .nous-focus-dot { background: color-mix(in srgb, var(--nf-text) 40%, transparent); animation: none; }
+@keyframes nous-focus-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--nf-accent) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+/* The card answered or resolved during the visit: the bar says so (plan clipboard:ytwWl09xNH0Z, design §3.4); Back fills, it is his to press. */
+.nous-focus-done { color: var(--needs-ok, #9ece6a); }
+.nous-focus-done svg { width: 1rem; height: 1rem; }
+.nous-focus-banner > svg { flex: 0 0 auto; width: 1.1rem; height: 1.1rem; color: var(--nf-accent); }
 .nous-focus-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+
 .nous-focus-banner button,
 .nous-focus-back button {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  min-height: 48px;
-  min-width: 48px;
-  padding: 0.25rem 0.7rem;
-  border: 1px solid var(--modern-border, var(--room-border, #343638));
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: var(--nf-control);
+  min-width: var(--nf-control);
+  padding: 0 0.75rem;
+  border: 1px solid var(--nf-line);
   border-radius: 999px;
   background: transparent;
   color: inherit;
   font: inherit;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, filter 120ms ease;
 }
-.nous-focus-banner button.nous-focus-go,
-.nous-focus-back button.nous-focus-go { border-color: var(--modern-accent, var(--room-accent, #61d2c3)); background: var(--modern-accent, var(--room-accent, #61d2c3)); color: var(--modern-on-accent, #071b19); }
-.nous-focus-back button svg { flex: 0 0 auto; width: 1rem; height: 1rem; }
+.nous-focus-banner button:hover:not(:disabled),
+.nous-focus-back button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--nf-text) 20%, transparent); background: var(--nf-hover); }
+.nous-focus-back button svg { flex: 0 0 auto; width: 1rem; height: 1rem; transition: transform 160ms ease; }
 /* Back keeps its words ("Back to Felix", operator 13/12: a long title squeezed it to "B."); the title takes the ellipsis. */
-.nous-focus-back button[data-nous-focus="back"] { flex: 0 0 auto; max-width: 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nous-focus-back button[data-nous-focus="back"] span { overflow: hidden; text-overflow: ellipsis; }
-/* The card answered or resolved during the visit: the bar says so (plan clipboard:ytwWl09xNH0Z, design §3.4); Back fills, it is his to press. */
-.nous-focus-done { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--needs-ok, #9ece6a); }
-.nous-focus-done svg { width: 1rem; height: 1rem; }
+.nous-focus-back .nous-focus-backbtn { flex: 0 0 auto; max-width: 12rem; min-width: 0; padding: 0 0.85rem 0 0.6rem; border-color: transparent; background: var(--nf-hover); white-space: nowrap; }
+.nous-focus-back .nous-focus-backbtn span { overflow: hidden; text-overflow: ellipsis; }
+.nous-focus-back .nous-focus-icon { flex: 0 0 auto; width: var(--nf-control); padding: 0; border-color: transparent; color: color-mix(in srgb, var(--nf-text) 75%, transparent); }
+.nous-focus-back .nous-focus-icon:hover:not(:disabled) { border-color: transparent; color: var(--nf-text); }
+/* Open: the accent, never the app's red "active icon" (.space-shell button[aria-expanded="true"]:has(> svg) in styles.css). */
+.nous-focus-back .nous-focus-row > button.nous-focus-icon.nous-focus-details[aria-expanded="true"],
+.nous-focus-back .nous-focus-answers > button.nous-focus-link.nous-focus-details[aria-expanded="true"] {
+  border-color: transparent; background: color-mix(in srgb, var(--nf-accent) 16%, transparent); box-shadow: none; color: var(--nf-accent);
+}
+.nous-focus-details[aria-expanded="true"] svg { transform: rotate(180deg); }
+.nous-focus-banner button.nous-focus-go,
+.nous-focus-back .nous-focus-row > button.nous-focus-go,
+.nous-focus-back .nous-focus-answers > button.nous-focus-go { border-color: transparent; background: var(--nf-accent); color: var(--modern-on-accent, #071b19); font-weight: 600; }
+.nous-focus-banner button.nous-focus-go:hover:not(:disabled),
+.nous-focus-back .nous-focus-row > button.nous-focus-go:hover:not(:disabled),
+.nous-focus-back .nous-focus-answers > button.nous-focus-go:hover:not(:disabled) { border-color: transparent; background: var(--nf-accent); filter: brightness(1.08); }
 .nous-focus-banner button:focus-visible,
-.nous-focus-back button:focus-visible { outline: 2px solid var(--modern-accent, var(--room-accent, #61d2c3)); outline-offset: 2px; }
+.nous-focus-back button:focus-visible { outline: 2px solid var(--nf-accent); outline-offset: 2px; }
+
+/* The card under the bar: what it is about (its source as a tag), the question, then Details on the left and the answers on the right. */
+.nous-focus-card { flex: 1 1 100%; min-width: 0; padding: 0 0.25rem 0.15rem; }
+.nous-focus-back .nous-focus-card { margin-top: 4px; padding: 0.7rem 0.75rem 0.55rem; border-top: 1px solid var(--nf-line); }
+.nous-focus-card > p { margin: 0 0 0.45rem; overflow-wrap: anywhere; }
+.nous-focus-subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.5rem; font-size: 0.76rem; color: color-mix(in srgb, var(--nf-text, currentColor) 72%, transparent); }
+.nous-focus-source { padding: 0.05rem 0.45rem; border-radius: 999px; background: color-mix(in srgb, var(--nf-accent, #61d2c3) 15%, transparent); color: var(--nf-accent, #61d2c3);
+  font-size: 0.66rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.nous-focus-question { font-weight: 600; }
+.nous-focus-back .nous-focus-question { font-size: 0.9rem; line-height: 1.4; }
+.nous-focus-answers { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.4rem; }
+.nous-focus-spacer { flex: 1 1 auto; }
+.nous-focus-back .nous-focus-answers > button { border-radius: 10px; padding: 0 0.95rem; border-color: color-mix(in srgb, var(--nf-text) 16%, transparent); background: color-mix(in srgb, var(--nf-text) 5%, transparent); }
+.nous-focus-back .nous-focus-answers > .nous-focus-link,
+.nous-focus-back .nous-focus-reason > .nous-focus-link { padding: 0 0.55rem; border-color: transparent; background: transparent; color: color-mix(in srgb, var(--nf-text) 78%, transparent); }
+.nous-focus-reason { max-height: min(40vh, 20rem); overflow: auto; padding: 0.35rem 0 0; }
+.nous-focus-back .nous-focus-reason { margin-top: 0.55rem; padding: 0.6rem 0.7rem; border-radius: 10px; background: color-mix(in srgb, var(--nf-text) 4%, transparent);
+  font-size: 0.8rem; color: color-mix(in srgb, var(--nf-text) 86%, transparent); }
+.nous-focus-reason p { margin: 0 0 0.35rem; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.nous-focus-sent { display: flex; align-items: center; gap: 0.4rem; color: var(--needs-ok, #9ece6a); }
+.nous-focus-sent svg { flex: 0 0 auto; width: 1rem; height: 1rem; }
+.nous-focus-error { color: var(--danger, #ff7b72); }
 .nous-focus-card .ny-files { margin-bottom: 0.35rem; }
+@media (pointer: coarse) {
+  .nous-focus-banner,
+  .nous-focus-back { --nf-control: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nous-focus-back,
+  .nous-focus-dot { animation: none; }
+  .nous-focus-back button,
+  .nous-focus-back button svg { transition: none; }
+}
 
 /* Nous fullscreen's floating pane (operator nous_msg:8596b29a): over fullscreen Nous (90) and the dock drawer (300), under the banner (1000).
    The bar drags it, its edges and corners resize it; NousFloat sets left/top/width/height from the saved bounds (nous_msg:154cee76).

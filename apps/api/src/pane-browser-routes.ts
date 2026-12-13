@@ -36,6 +36,7 @@ import { sendApiError } from "./http-errors.js";
 import { readStagedUpload, withStagedUploads } from "./multipart-upload.js";
 import type { PaneBrowserAccount } from "./pane-browser-account.js";
 import { assertBrowserPaneCompatible, getActiveBrowserSessionForPane, getPaneById } from "./pane-guards.js";
+import { assertBrowserTabRoom } from "./browser-tab-limit.js";
 import { recordAudit } from "./request-audit.js";
 import { BrowserControlHeldError } from "./browser-errors.js";
 import { BROWSER_CONTROL_IDLE_RELEASE_MS, BROWSER_CONTROL_PRESENCE_HOLD_MAX_MS, SIGN_IN_HANDOFF_REASON, browserAgentOf, countsAsOperatorInput, createBrowserControlActivity, releaseBrowserControlLease, startBrowserControlIdleRelease, type BrowserControlActivity } from "./browser-control-activity.js";
@@ -687,6 +688,7 @@ export function registerPaneBrowserRoutes(app: FastifyInstance, options: {
     if (!browserSessionManager.createPage) {
       throw new SpaceFeatureDisabledError("BROWSER_PAGES_UNAVAILABLE", "Browser page management is unavailable on this runtime.");
     }
+    await assertBrowserTabRoom({ store, listPages: browserSessionManager.listPages?.bind(browserSessionManager) }, pane);
     return browserSessionManager.createPage(pane, input.url, input.activate, request.requestIdForSpace, operatorBrowserActor(request));
   });
   app.post("/api/panes/:id/browser/pages/:pageId/activate", defaultRouteRateLimitOptions, async (request) => {

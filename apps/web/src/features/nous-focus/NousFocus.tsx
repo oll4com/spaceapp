@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, NOTIFICATION_SOURCE_LABELS, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
   type NotificationAnswerInput, type Pane, type Room, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { browserPaneControlHeld, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
@@ -225,7 +225,9 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         if (HANDOFF_MODES.has(pane.mode)) await floatBrowser(detail.paneId, at ?? record?.link.target);
         const tab = at ? await floatTab(detail.paneId, at) : undefined;
         setFloat({ detail, record: record ?? null, target: { roomId: detail.roomId, paneId: detail.paneId, title: pane.title, browser: HANDOFF_MODES.has(pane.mode), ...(tab ? { pageId: tab } : {}) } });
+        logBar("GO", record?.id ?? null, { ok: true, mode: "float", roomId: detail.roomId, paneId: detail.paneId, pageGone: gone, tab: tab ?? null });
       } catch (failure) {
+        logBar("GO", record?.id ?? null, { ok: false, mode: "float", roomId: detail.roomId, paneId: detail.paneId, error: failure instanceof Error ? failure.message : String(failure) });
         setError(failure instanceof Error ? failure.message : "The pane could not be opened. Please try again.");
       } finally {
         navigating.current = false;
@@ -267,6 +269,8 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         notificationId: record?.id ?? null, terminal: (pane.mode ?? "TERMINAL") === "TERMINAL", record: record ?? null };
       visitRef.current = nextVisit;
       setVisit(nextVisit);
+      logBar("GO", record?.id ?? null, { ok: true, mode: "visit", roomId: detail.roomId, paneId: detail.paneId, paneMode: pane.mode ?? null, fromRoom: origin.roomId, fromPane: origin.paneId,
+        fromSurface: origin.surfaceOpen ? origin.surface : null, maximized: nextVisit.maximizedByUs, handoff, target, pageGone: gone, immediate: asked.immediate, leave: Boolean(asked.leave) });
       markWent(record, gone);
       // Every browser handoff uses the pane action; no focus path depends on a copilot strip being mounted.
       if (handoff && HANDOFF_MODES.has(pane.mode) && await api.browserHandoff(detail.paneId).then((result) => result.handoff?.status === "REQUESTED").catch(() => false)) {
@@ -287,6 +291,8 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       })();
     } catch (failure) {
       // Operator nous_msg:4031716d (9/11): a failed Go never takes him back (he was typing there 5 s later); Back to Nous is his click.
+      logBar("GO", record?.id ?? null, { ok: false, mode: "visit", roomId: detail.roomId, paneId: detail.paneId, error: failure instanceof Error ? failure.message : String(failure),
+        restarting: getCoreApiOutage() !== null, stayedThere: latest.current.selectedRoomId === detail.roomId });
       if (latest.current.selectedRoomId === detail.roomId) {
         const stayed: Visit = { origin, roomId: detail.roomId, paneId: detail.paneId, maximizedByUs: false, notificationId: record?.id ?? null, terminal: false, record: record ?? null };
         visitRef.current = stayed;
@@ -302,6 +308,9 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       window.setTimeout(() => setMoving(false), 300);
     }
   }, []);
+
+  // The banner's every message is a log line too (operator 13/12).
+  useEffect(() => { if (error) logBar("ERROR", visitRef.current?.notificationId ?? null, { message: error, roomId: latest.current.selectedRoomId }); }, [error]);
 
   useEffect(() => {
     if (outage || !retry) return;
@@ -329,6 +338,8 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       latest.current.selectPane(origin.paneId);
       if (origin.surfaceOpen) latest.current.sideSurfaces.openSideSurface(origin.surface);
       announceNousFocusPhase("back");
+      logBar("BACK", current.notificationId, { ok: true, fromPane: current.paneId, toRoom: origin.roomId, toPane: origin.paneId, toSurface: origin.surfaceOpen ? origin.surface : null,
+        unmaximized: current.maximizedByUs, remaximized: earlier?.id ?? null });
       // The preserved Needs you view is back. Return keyboard focus and scroll to the card that started the visit.
       void (async () => {
         for (let tries = 0; tries < 20 && !visitRef.current && focusRun.current === returnRun; tries += 1) {
@@ -343,6 +354,7 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         }
       })();
     } catch (failure) {
+      logBar("BACK", current.notificationId, { ok: false, fromPane: current.paneId, error: failure instanceof Error ? failure.message : String(failure) });
       setVisit(current);
       setError(failure instanceof Error ? failure.message : "Could not return. Please try Back again.");
     } finally {
@@ -366,7 +378,10 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
       if (place) {
         // A visit there shows the newest request on its bar; the window still asks unless he is looking at the pane with nothing over it
         // (6/11: Kate's PayPal code came during the visit Leo's sign-in left on that browser, the Nous dock open, and nothing asked him).
-        if (current?.paneId === detail.paneId) setVisit({ ...current, notificationId: detail.notification.id, record: detail.notification });
+        if (current?.paneId === detail.paneId) {
+          if (current.notificationId !== detail.notification.id) logBar("ENDED", current.notificationId, { reason: "replaced", by: detail.notification.id, paneId: detail.paneId });
+          setVisit({ ...current, notificationId: detail.notification.id, record: detail.notification });
+        }
         if (shell.selectedRoomId === detail.roomId && shell.selectedPaneId === detail.paneId && !shell.sideSurfaces.isSideSurfaceOpen && !paneOf(detail.paneId)?.isMinimized) return;
       }
       pushNeedsYouPeek(detail.notification);
@@ -415,6 +430,8 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
   useEffect(() => {
     if (!visit || moving) return;
     if (shell.selectedRoomId !== visit.roomId || (!paneClosed && visit.maximizedByUs && !target!.isMaximized)) {
+      logBar("ENDED", visit.notificationId, { reason: shell.selectedRoomId !== visit.roomId ? "another-room" : "pane-unmaximized", roomId: visit.roomId, paneId: visit.paneId,
+        selectedRoomId: shell.selectedRoomId });
       ++focusRun.current; releaseBrowser(visit.paneId); setVisit(null); announceNousFocusPhase("stay");
     }
   }, [visit, shell.selectedRoomId, target, paneClosed, moving]);
@@ -425,7 +442,10 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Enter") return;
       const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-space-pane-id]") : null;
-      if (pane?.dataset.spacePaneId === visit.paneId) void ackNotification(visit.notificationId!);
+      if (pane?.dataset.spacePaneId === visit.paneId) {
+        logBar("ANSWERED", visit.notificationId, { ok: true, via: "terminal-enter", paneId: visit.paneId });
+        void ackNotification(visit.notificationId!);
+      }
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
@@ -440,10 +460,10 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
         <FocusBar key={visit.notificationId ?? "here"} language={language} agents={agents} closed={paneClosed}
           record={visit.notificationId ? stored.find((item) => item.id === visit.notificationId) ?? visit.record : null}
           backLabel={t("Back to {where}", { where: visit.origin.surfaceOpen && visit.origin.surface === "nous" ? "Nous" : room(visit.origin.roomId) })}
-          onBack={() => void back()} onStay={() => { ++focusRun.current; setVisit(null); announceNousFocusPhase("stay"); }} />
+          where={{ mode: "visit", roomId: visit.roomId, paneId: visit.paneId }} onBack={() => void back()} onStay={() => { ++focusRun.current; setVisit(null); announceNousFocusPhase("stay"); }} />
       ) : preview ? (
         <FocusBar key={preview.id} language={language} agents={agents} closed={false} record={stored.find((item) => item.id === preview.id) ?? preview}
-          backLabel={t("Back to {where}", { where: "Nous" })} onBack={() => setPreview(null)} onStay={() => setPreview(null)} />
+          backLabel={t("Back to {where}", { where: "Nous" })} where={{ mode: "preview", roomId: shell.selectedRoomId, paneId: shell.selectedPaneId }} onBack={() => setPreview(null)} onStay={() => setPreview(null)} />
       ) : null}
       {float ? (
         <NousFloat key={float.target.paneId} target={float.target} language={language} onClose={() => setFloat(null)}
@@ -458,56 +478,19 @@ export function useNousFocus(shell: NousFocusShell): ReactNode {
 const STEP_LINE = /^\s*(?:•\s*)?(?:(?:Step|Βήμα)\s+)?\d+\s*[.):]\s/i;
 const STEPS_SHOWN = 3;
 
-/**
- * "Back to Nous" with the card that brought the operator here, closed: Back, its title on one line, ⌄ for its question and answers, × to stay
- * (design §3.4). When the card is answered or resolved the bar says Done; when the pane closes, that it closed. Back is always his click.
- */
-function FocusBar({ record, closed, language, agents, backLabel, onBack, onStay }: {
-  record: SpaceNotification | null; closed: boolean; language: UiLanguage; agents: UiLanguage; backLabel: string; onBack(): void; onStay(): void;
-}) {
-  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [open, setOpen] = useState(false);
-  const translated = record ? needsYouTranslation(record, agents) : null;
-  // Going there was the card's "Go now" answer (R27-2); any other answer, or the record settling, is the card done.
-  const answer = (record?.payload.answer as { text?: unknown } | undefined)?.text;
-  const done = Boolean(record && (settled(record.status) || (answer !== undefined && answer !== NEEDS_YOU_GO_NOW)));
-  const card = record && !done && !closed;
-  return (
-    // data-nous-focus: the proofs press Back, Stay, the card and Details by role, in any language and whatever joins the row.
-    <div className={`nous-focus-back${record ? " has-reason" : ""}${done || closed ? " is-done" : ""}`} role="status">
-      <div className="nous-focus-row">
-        <button type="button" className={done || closed ? "nous-focus-go" : undefined} data-nous-focus="back" onClick={onBack}><ArrowLeft aria-hidden="true" /><span>{backLabel}</span></button>
-        {closed ? <span className="nous-focus-title">{t("The pane closed")}</span>
-          : done ? <span className="nous-focus-title nous-focus-done"><Check aria-hidden="true" />{t("Done")}</span>
-          : record ? <span className="nous-focus-title">{translated?.title ?? record.title}</span> : null}
-        {card ? <button type="button" className="nous-focus-details" data-nous-focus="card" aria-expanded={open} aria-label={t(open ? "Less" : "Details")} title={t(open ? "Less" : "Details")}
-          onClick={() => setOpen(!open)}><ChevronDown aria-hidden="true" /></button> : null}
-        <button type="button" data-nous-focus="stay" aria-label={t("Stay here")} title={t("Stay here")} onClick={onStay}><X aria-hidden="true" /></button>
-      </div>
-      {card && open ? <CardAsk record={record} language={language} agents={agents} /> : null}
-    </div>
-  );
+type BarLogEvent = "SHOWN" | "CLICK" | "ANSWERED" | "BACK" | "ENDED" | "GO" | "ERROR";
+type BarLogFields = Record<string, string | number | boolean | null | string[]>;
+/** Operator 13/12: every showing, click and outcome of the visit bar is one BAR_* line in the Needs you log; a lost line never stops the bar. */
+function logBar(event: BarLogEvent, notificationId: string | null, fields: BarLogFields): void {
+  void api.focusLog({ event, notificationId, fields }).catch(() => undefined);
 }
 
-/**
- * A needs-you card at a glance (operator 3/11 19:25 BKK «οι περισοτερες πληροφορίες πρεπει να ανοιγουν οταν εγω το επιλεξω αλλιως πρεπει να ειναι
- * ενα μικρο παραθυρο»): its question and answers, sent the way the Needs you card sends them; its text, steps (3, then the rest) and what was
- * checked open on Details. Only shown on a visit, where going there was its Go now.
- */
-function CardAsk({ record, language, agents }: { record: SpaceNotification; language: UiLanguage; agents: UiLanguage }) {
-  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
-  const [open, setOpen] = useState(false);
-  const [allSteps, setAllSteps] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** What a card shows in the operator's language: the bar, its log line and the float read the same words. */
+function cardFace(record: SpaceNotification, agents: UiLanguage) {
   const translated = needsYouTranslation(record, agents);
   const ask = needsYouAsk(record);
   const own = record.body.lastIndexOf(NEEDS_YOU_CHECKED_HEADER);
   const body = uiServerText(agents, (translated?.body ?? (own < 0 ? record.body : record.body.slice(0, own))).trim());
-  let step = 0;
-  const lines = body.split("\n").map((line) => ({ line, step: STEP_LINE.test(line) ? ++step : 0 }));
-  const shownSteps = allSteps ? step : STEPS_SHOWN;
   const question = translated?.question ?? ask.question ?? "";
   // Plan clipboard:wPbwNNNHg2q7 stage 3: what the card is about, above its question; text only.
   const subject = translated?.subject || needsYouBrief(record).subject;
@@ -515,44 +498,120 @@ function CardAsk({ record, language, agents }: { record: SpaceNotification; lang
   const answers: Array<{ key: string; label: string; input: NotificationAnswerInput; primary: boolean }> = (ask.options ?? [])
     .map((option, index) => ({ key: option, label: translated?.options[index] || uiText(agents, option), input: { option }, primary: option === ask.recommended }))
     .filter(({ key }) => key !== NEEDS_YOU_GO_NOW);
-  const answer = async (input: NotificationAnswerInput) => {
-    if (record.id === FOCUS_PREVIEW_ID) { setSent(t("Test message: nothing was sent.")); return; }
+  return { translated, title: translated?.title ?? record.title, body, question, subject: subject && subject !== question ? subject : "", answers };
+}
+
+/**
+ * "Back to Nous" with the card that brought the operator here, closed: Back, its title on one line, ⌄ for its question and answers, × to stay
+ * (design §3.4). When the card is answered or resolved the bar says Done; when the pane closes, that it closed. Back is always his click.
+ * Operator 13/12: a quieter look (32 px controls on a mouse, a state dot, the panel under a divider) and every showing logged with what it showed.
+ */
+function FocusBar({ record, closed, language, agents, backLabel, where, onBack, onStay }: {
+  record: SpaceNotification | null; closed: boolean; language: UiLanguage; agents: UiLanguage; backLabel: string;
+  where: { mode: "visit" | "preview"; roomId: string | null; paneId: string | null }; onBack(): void; onStay(): void;
+}) {
+  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const [open, setOpen] = useState(false);
+  const face = record ? cardFace(record, agents) : null;
+  // Going there was the card's "Go now" answer (R27-2); any other answer, or the record settling, is the card done.
+  const answer = (record?.payload.answer as { text?: unknown } | undefined)?.text;
+  const done = Boolean(record && (settled(record.status) || (answer !== undefined && answer !== NEEDS_YOU_GO_NOW)));
+  const card = record && !done && !closed;
+  const state = closed ? "closed" : done ? "done" : record ? "card" : "none";
+  const log = (event: BarLogEvent, fields: BarLogFields = {}) => logBar(event, record?.id ?? null, { mode: where.mode, roomId: where.roomId, paneId: where.paneId, ...fields });
+  const shown = JSON.stringify([state, backLabel, face?.title, face?.subject, face?.question, face?.answers.map((entry) => entry.label)]);
+  useEffect(() => {
+    const ask = record ? needsYouAsk(record) : null;
+    log("SHOWN", { state, back: backLabel, title: face?.title ?? null, subject: face?.subject || null, question: face?.question || null,
+      answers: face?.answers.map((entry) => entry.label) ?? [], options: ask?.options ?? [], recommended: ask?.recommended ?? null, translated: Boolean(face?.translated),
+      language: agents, source: record?.source ?? null, kind: record?.kind ?? null, status: record?.status ?? null, answer: typeof answer === "string" ? answer : null,
+      bodyLength: face?.body.length ?? 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one line per change of what the bar shows
+  }, [shown]);
+  const toggle = () => { log("CLICK", { target: open ? "card-close" : "card-open" }); setOpen(!open); };
+  return (
+    // data-nous-focus: the proofs press Back, Stay, the card and Details by role, in any language and whatever joins the row.
+    <div className={`nous-focus-back${record ? " has-reason" : ""}${card && open ? " is-open" : ""}${done || closed ? " is-done" : ""}`} data-state={state} role="status">
+      <div className="nous-focus-row">
+        <button type="button" className={`nous-focus-backbtn${done || closed ? " nous-focus-go" : ""}`} data-nous-focus="back" onClick={() => { log("CLICK", { target: "back" }); onBack(); }}>
+          <ArrowLeft aria-hidden="true" /><span>{backLabel}</span>
+        </button>
+        {closed ? <span className="nous-focus-title"><span className="nous-focus-dot" aria-hidden="true" />{t("The pane closed")}</span>
+          : done ? <span className="nous-focus-title nous-focus-done"><Check aria-hidden="true" />{t("Done")}</span>
+          : face ? <span className="nous-focus-title" title={face.title}><span className="nous-focus-dot" aria-hidden="true" /><span className="nous-focus-title-text">{face.title}</span></span> : null}
+        {card ? <button type="button" className="nous-focus-icon nous-focus-details" data-nous-focus="card" aria-expanded={open} aria-label={t(open ? "Less" : "Details")} title={t(open ? "Less" : "Details")}
+          onClick={toggle}><ChevronDown aria-hidden="true" /></button> : null}
+        <button type="button" className="nous-focus-icon" data-nous-focus="stay" aria-label={t("Stay here")} title={t("Stay here")} onClick={() => { log("CLICK", { target: "stay" }); onStay(); }}><X aria-hidden="true" /></button>
+      </div>
+      {card && open ? <CardAsk record={record} language={language} agents={agents} onLog={log} /> : null}
+    </div>
+  );
+}
+
+/**
+ * A needs-you card at a glance (operator 3/11 19:25 BKK «οι περισοτερες πληροφορίες πρεπει να ανοιγουν οταν εγω το επιλεξω αλλιως πρεπει να ειναι
+ * ενα μικρο παραθυρο»): its question and answers, sent the way the Needs you card sends them; its text, steps (3, then the rest) and what was
+ * checked open on Details. Only shown on a visit, where going there was its Go now. `onLog`: the visit bar's log (the float keeps none).
+ */
+function CardAsk({ record, language, agents, onLog }: { record: SpaceNotification; language: UiLanguage; agents: UiLanguage; onLog?: (event: BarLogEvent, fields?: BarLogFields) => void }) {
+  const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
+  const [open, setOpen] = useState(false);
+  const [allSteps, setAllSteps] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { body, question, subject, answers } = cardFace(record, agents);
+  let step = 0;
+  const lines = body.split("\n").map((line) => ({ line, step: STEP_LINE.test(line) ? ++step : 0 }));
+  const shownSteps = allSteps ? step : STEPS_SHOWN;
+  const more = step - STEPS_SHOWN;
+  const answer = async (input: NotificationAnswerInput, label: string) => {
+    onLog?.("CLICK", { target: "answer", option: input.option ?? null, label });
+    if (record.id === FOCUS_PREVIEW_ID) { setSent(t("Test message: nothing was sent.")); onLog?.("ANSWERED", { ok: true, preview: true, option: input.option ?? null }); return; }
     setBusy(true);
     setError(null);
     try {
-      setSent((await api.answerNotification(record.id, input)).display);
+      const result = await api.answerNotification(record.id, input);
+      setSent(result.display);
+      onLog?.("ANSWERED", { ok: true, option: input.option ?? null, display: result.display ?? null });
       await refreshNotifications();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(message);
+      onLog?.("ANSWERED", { ok: false, option: input.option ?? null, error: message });
     } finally {
       setBusy(false);
     }
   };
   const details = Boolean(body) && body !== question;
+  const click = (target: string, apply: () => void) => () => { onLog?.("CLICK", { target }); apply(); };
   return (
     <div className="nous-focus-card">
-      {subject && subject !== question ? <p className="nous-focus-subject">{subject}</p> : null}
+      {subject ? <p className="nous-focus-subject"><span className="nous-focus-source">{NOTIFICATION_SOURCE_LABELS[record.source] ?? record.source}</span>{subject}</p> : null}
       {question ? <p className="nous-focus-question">{question}</p> : null}
       <NeedsYouFiles item={record} />
-      {sent ? <p role="status">{sent}</p> : (
+      {sent ? <p className="nous-focus-sent" role="status"><Check aria-hidden="true" />{sent}</p> : (
         <div className="nous-focus-answers">
-          {answers.map(({ key, label, input, primary }) => (
-            <button key={key} type="button" className={primary ? "nous-focus-go" : undefined} disabled={busy} onClick={() => void answer(input)}>{label}</button>
-          ))}
           {details ? (
-            <button type="button" className="nous-focus-details" data-nous-focus="details" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button type="button" className="nous-focus-details nous-focus-link" data-nous-focus="details" aria-expanded={open}
+              onClick={click(open ? "details-close" : "details-open", () => setOpen(!open))}>
               <span>{t("Details")}</span><ChevronDown aria-hidden="true" />
             </button>
           ) : null}
+          <span className="nous-focus-spacer" />
+          {answers.map(({ key, label, input, primary }) => (
+            <button key={key} type="button" className={primary ? "nous-focus-go" : undefined} disabled={busy} onClick={() => void answer(input, label)}>{label}</button>
+          ))}
         </div>
       )}
       {open ? (
         <div className="nous-focus-reason" aria-label={t("Details")}>
           <p>{lines.filter((entry) => entry.step <= shownSteps).map((entry) => entry.line).join("\n")}</p>
-          {step > STEPS_SHOWN ? <button type="button" className="nous-focus-more" onClick={() => setAllSteps(!allSteps)}>{allSteps ? t("Fewer steps") : t("{count} more steps", { count: step - STEPS_SHOWN })}</button> : null}
+          {more > 0 ? <button type="button" className="nous-focus-more nous-focus-link" onClick={click(allSteps ? "fewer-steps" : "more-steps", () => setAllSteps(!allSteps))}>
+            {allSteps ? t("Fewer steps") : more === 1 ? t("1 more step") : t("{count} more steps", { count: more })}</button> : null}
         </div>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p className="nous-focus-error" role="alert">{error}</p> : null}
     </div>
   );
 }

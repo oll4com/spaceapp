@@ -37,6 +37,8 @@ describe.skipIf(missingBrowser)('full profile persistence in real Chrome', () =>
   const account = store.linkGoogleAccount(user.id, { sub: 'fixture-a', email: user.email });
   const second = store.linkGoogleAccount(user.id, { sub: 'fixture-b', email: 'b@example.test' });
   const room = store.createRoom({ name: 'Isolated Chrome storage', initialPaneCount: 0 }, 'trace', user.id);
+  // Three Browser panes in one room: above the default Browser panes per room (2).
+  store.updateUserSettings(user.id, { browserPanesPerRoom: 3 });
   const panes = Array.from({ length: 3 }, (_, i) => store.createPane({ roomId: room.id, title: `Fixture ${i}`, mode: 'BROWSER' }));
   const config = () => getApiConfig({ SPACE_BROWSER_SESSIONS_ENABLED: 'true', SPACE_BROWSER_SESSIONS_PROFILE_ROOT: root, SPACE_ARTIFACT_ROOT: root, SPACE_BROWSER_EVIDENCE_TARGET_ORIGIN: origin, SPACE_BROWSER_SESSIONS_AUDIO_ENABLED: 'false', SPACE_BROWSER_SESSIONS_XVFB_ENABLED: 'true' });
   const launch = (index: number, path: string, accountId: string) => manager.startOrRestore({ pane: panes[index]!, googleAccount: { ownerUserId: user.id, accountId }, targetUrl: origin + path, includeInitialFrame: false, traceId: 'trace' });

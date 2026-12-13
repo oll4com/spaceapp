@@ -30,6 +30,8 @@ const setAt = (root: unknown, path: PropertyKey[], value: unknown): unknown => {
 
 const fixes = (raw: unknown, issues: readonly Issue[], base: PropertyKey[] = []): Array<[PropertyKey[], unknown]> => issues.flatMap((issue) => {
   const path = [...base, ...issue.path];
+  // Step log 5-13/12 (6 refusals: answerKind, waitsOn.ask, refs.mailThread, project.planId): null where the schema takes no null is no value; a required field is then named as missing.
+  if (path.length && valueAt(raw, path) === null) return [[path, undefined] as [PropertyKey[], unknown]];
   // A string at or above the refused path (a preprocess such as waitsOn's may have read it as other words) that is JSON text of an object or array.
   for (let end = 1; end <= path.length; end += 1) {
     if (end === path.length && !(issue.code === "invalid_type" && (issue.expected === "object" || issue.expected === "array"))) break;
