@@ -41,10 +41,14 @@ export function roundChecks(events, dutyLines = []) {
   // B11: idle CLI panes at each hour's newest tick ("W of N working").
   const idleHours = [...of("tick").filter((tick) => tick.load?.panes).reduce((by, tick) => by.set(hour(tick), tick), new Map())].map(([at, tick]) => {
     const [, working, open] = /(\d+) of (\d+) working/.exec(tick.load.panes) ?? [];
-    return { at, idle: working === undefined ? null : Number(open) - Number(working) };
+    return { at, idle: working === undefined ? null : Number(open) - Number(working), names: tick.idlePanes };
   }).filter((entry) => entry.idle !== null);
   const over = idleHours.filter((entry) => entry.idle > IDLE_PANES_MAX);
-  lines.push(check(over.length > 0, "idle panes", idleHours.length ? `not working at each hour's last tick: ${idleHours.map((entry) => `${entry.at}h ${entry.idle}`).join(", ")}; allowed ${IDLE_PANES_MAX}` : "no tick carries the panes yet"));
+  // Operator 13/12: a tick names its idle panes (standing-orders.ts idlePanes); each shows the over hours it sat idle in.
+  const named = new Map();
+  for (const entry of over) for (const name of entry.names ?? []) named.set(name, [...(named.get(name) ?? []), `${entry.at}h`]);
+  lines.push(check(over.length > 0, "idle panes", idleHours.length ? `not working at each hour's last tick: ${idleHours.map((entry) => `${entry.at}h ${entry.idle}`).join(", ")}; allowed ${IDLE_PANES_MAX}`
+    + (named.size ? ` · idle then: ${[...named].map(([name, hours]) => `${name} ${hours.join(" ")}`).join(", ")}` : "") : "no tick carries the panes yet"));
 
   // B3: repeats of the watched reads per hour.
   const last = new Map();

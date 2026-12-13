@@ -24123,3 +24123,6 @@ input[type="checkbox"]:not(.space-toggle input):not(.sr-only):not([aria-hidden="
 .step-up-password-link { grid-column: 1 / -1; margin: 0; }
 .step-up-password-link button { background: none; border: 0; padding: 0; color: var(--room-muted, #a7a59e); text-decoration: underline; cursor: pointer; font: inherit; }
 .step-up-password-link button:hover, .step-up-password-link button:focus-visible { color: inherit; }
+
+/* Every close (X) button wears a red frame so it is easy to find (operator 13/12); !important beats each button's own border rule. */
+button:has([data-app-icon="X"]) { border: 1px solid #e5484d !important; }

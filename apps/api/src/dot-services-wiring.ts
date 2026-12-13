@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "./nous/pane-placement.js";
 import { readFile } from "node:fs/promises";
 import { connectorCapabilities, type Pane } from "@space/contracts";
 import { PostgresConnectorAccountsRepository, PostgresDotDelegationsRepository, PostgresDotDeliverablesRepository, PostgresDotSchedulesRepository, type AutoRouteShadowRepository, type PostgresDotGoalsRepository, type PostgresDotsRepository } from "@space/db";
@@ -210,8 +211,10 @@ export function registerDotServices(app: FastifyInstance, deps: DotServicesWirin
   if (dotDelegationsRepository) app.addHook("onClose", () => dotDelegationsRepository.dispose());
   const dotDelegationService = dotsRepository && dotGoalsRepository && dotGoalService && dotDelegationsRepository ? createDotDelegationService({
     store, dots: dotsRepository, goals: dotGoalsRepository, delegations: dotDelegationsRepository,
-    openPane: async ({ roomId, title }) => {
+    openPane: async ({ owner, roomId: asked, title }) => {
       await cliRuntimeVisibility.assertEnabled("cli:codex");
+      const roomId = await autoPaneRoom(store, owner, asked);
+      if (!roomId) throw new SpaceConflictError("Every room but a Copilots only one is full: close a pane first.");
       const [input] = await roomPaneCommands.resolve(roomId, [{ mode: "CHAT" }]);
       const [pane] = await store.createPanes([{ ...input!, title }], makeSpaceId("trace"));
       for (const event of (await store.listEvents(roomId)).filter((event) => event.type === "PANE_CREATED" && event.paneId === pane!.id)) eventBus.publish(event);

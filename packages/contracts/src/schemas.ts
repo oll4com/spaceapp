@@ -14,6 +14,7 @@ import { brokerScopeSchema } from "./broker-scopes.js";
 import { patchSchema } from "./partial-update.js";
 import { historySettingsSchema } from "./history-period.js";
 import { paneHibernateSettingsSchema } from "./pane-hibernate.js";
+import { browserIdleSettingsSchema } from "./browser-idle.js";
 import { agentLanguageSchema, uiLanguageSchema } from "./ui-language.js";
 import { MAX_BROWSER_PANES_PER_ROOM, MAX_PANES_PER_ROOM, MAX_TABS_PER_BROWSER, MAX_ROOM_LIMIT, MAX_ROOMS } from "./room-names.js";
 import { taskMetadataSchema } from "./task-metadata.js";
@@ -243,6 +244,8 @@ export const roomSchema = z.object({
   ownerUserId: idSchema.nullable().optional(),
   /** The operator keeps Nous out of this room: Nous neither reads nor acts in it. */
   nousExcluded: z.boolean().optional(),
+  /** The operator keeps this room for copilots: Nous opens no other pane in it. */
+  copilotsOnly: z.boolean().optional(),
   /** Only on a room shared with the caller (MU-007: the web hides write controls of a VIEW share). */
   sharePermission: roomSharePermissionSchema.optional()
 });
@@ -439,7 +442,8 @@ export const updateRoomInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(1000).optional(),
   projectPath: z.string().trim().max(500).nullable().optional(),
-  nousExcluded: z.boolean().optional()
+  nousExcluded: z.boolean().optional(),
+  copilotsOnly: z.boolean().optional()
 });
 
 export const updatePaneLayoutInputSchema = z
@@ -3967,7 +3971,9 @@ export const spaceCliBrowserContextResponseSchema = z.object({
   roomId: idSchema,
   cliPaneId: idSchema,
   cliSessionId: idSchema,
-  browserSessions: z.array(spaceCliBrowserSessionSummarySchema).max(50)
+  browserSessions: z.array(spaceCliBrowserSessionSummarySchema).max(50),
+  /** The room owner's Settings → Workspace → Rooms browser limits, read at this call. */
+  limits: z.object({ browserPanesPerRoom: z.number().int(), openBrowserPanes: z.number().int(), tabsPerBrowser: z.number().int(), note: z.string() }).optional()
 });
 
 export const spaceCliBrowserSessionStartRequestSchema = z.object({
@@ -9022,6 +9028,8 @@ export const userSettingsSchema = z.object({
   appointmentHours: appointmentHoursSchema.optional().catch(undefined),
   /** Idle minutes before a CLI pane sleeps (pane-hibernate.ts); unset reads as 30, 0 = never. */
   paneHibernate: paneHibernateSettingsSchema.optional().catch(undefined),
+  /** Idle minutes before an unused pane browser closes (browser-idle.ts); unset reads as 15. */
+  browserIdle: browserIdleSettingsSchema.optional().catch(undefined),
   /** The interface language (ui-language.ts); unset follows Voice input's Greek, else English. */
   uiLanguage: uiLanguageSchema.optional().catch(undefined),
   /** The language Nous, agents and copilots write to the operator in (ui-language.ts); unset follows the interface language. */
@@ -9113,6 +9121,7 @@ export const updateUserSettingsInputSchema = z.object({
   history: historySettingsSchema.optional(),
   appointmentHours: appointmentHoursSchema.optional(),
   paneHibernate: paneHibernateSettingsSchema.optional(),
+  browserIdle: browserIdleSettingsSchema.optional(),
   uiLanguage: uiLanguageSchema.optional(),
   agentLanguage: agentLanguageSchema.optional()
 }).strict();

@@ -3728,11 +3728,14 @@ export function createBrowserSessionManager(options: { store: SpaceStore; config
         active.canGoForward = (history.currentIndex ?? 0) < (history.entries?.length ?? 1) - 1;
       }
     }
-    await store.updatePaneBrowserSession(session.sessionId, {
-      pages,
-      activePageId: runtime.targetId,
-      workerHeartbeatAt: nowIso()
-    });
+    // Operator 13/12 (Emma's browser never reaped): a read that changes nothing must not bump updatedAt, which the reaper reads as use.
+    if (runtime.targetId !== session.activePageId || JSON.stringify(pages) !== JSON.stringify(session.pages ?? [])) {
+      await store.updatePaneBrowserSession(session.sessionId, {
+        pages,
+        activePageId: runtime.targetId,
+        workerHeartbeatAt: nowIso()
+      });
+    }
     return { sessionId: session.sessionId, activePageId: runtime.targetId, pages };
   }
 

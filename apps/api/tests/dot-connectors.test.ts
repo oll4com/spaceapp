@@ -174,6 +174,27 @@ describe("connector crypto and messages", () => {
     await microsoft.searchMail("t", "invoice", 3);
     expect(decodeURIComponent(urls.at(-1)!)).toContain('$search="invoice"');
   });
+  it("reads a search's messages 4 at a time and counts them in the account's Gmail refusal log (13/12)", async () => {
+    let inFlight = 0, most = 0;
+    const fetchImpl = vi.fn(async (url: string | URL) => {
+      const at = String(url);
+      if (at.includes("/messages?")) return Response.json({ messages: Array.from({ length: 20 }, (_, index) => ({ id: `m${index}` })) });
+      inFlight += 1; most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight -= 1;
+      return at.includes("/messages/m19?") ? Response.json({}, { status: 429 }) : Response.json({ id: "x", payload: { headers: [] } });
+    }) as unknown as typeof fetch;
+    const { accounts } = repository();
+    const service = createConnectorService({ accounts, crypto, audit: vi.fn(async () => undefined),
+      google: { ...createGoogleConnector({ clientId: "c", fetchImpl }), exchange: provider().exchange } });
+    await service.complete("user:1", "GOOGLE", { code: "c", codeVerifier: "v", redirectUri: "x" }, null);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await service.tool("user:1", "mail.search", { limit: 20 })).toMatchObject({ status: "BLOCKED" });
+    expect(most).toBe(4);
+    const line = warn.mock.calls.map(([text]) => JSON.parse(String(text))).find((entry) => entry.event === "mail_gmail.rate_limited");
+    warn.mockRestore();
+    expect(line).toMatchObject({ account: "owner@example.com", byCall: { "dot-connector | GET /messages": 1, "dot-connector | GET /messages/:id": 20 } });
+  });
   it("follows Gmail and Graph pages up to the limit asked, past one page (31/10)", async () => {
     const urls: string[] = [];
     const fetchImpl = vi.fn(async (url: string | URL) => {

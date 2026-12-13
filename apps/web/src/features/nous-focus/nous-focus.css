@@ -145,7 +145,8 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  /* A clear frame so the window stands out from what is under it (operator 13/12). */
+  border: 2px solid var(--modern-accent, var(--room-accent, #61d2c3));
   border-radius: 12px;
   background: var(--modern-surface-raised, var(--room-surface-soft, #1b1d1f));
   color: var(--modern-text, var(--room-text, #f4efe5));

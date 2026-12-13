@@ -4709,6 +4709,7 @@ export class InMemorySpaceStore implements SpaceStore {
       description: input.description ?? room.description,
       projectPath: input.projectPath !== undefined ? input.projectPath : (room.projectPath ?? null),
       nousExcluded: input.nousExcluded ?? room.nousExcluded ?? false,
+      copilotsOnly: input.copilotsOnly ?? room.copilotsOnly ?? false,
       updatedAt: nowIso(),
       traceId
     };

@@ -11,9 +11,12 @@ describe("reportMissingPane", () => {
     reportMissingPane("/api/panes/pane%3Aa/browser/session", 404, "No browser session for this pane.");
     reportMissingPane("/api/panes/pane%3Ab/cli/session", 503, "Pane pane:b was not found.");
     reportMissingPane("/api/rooms/room%3Ax/panes", 404, "Pane pane:c was not found.");
+    reportMissingPane("/api/panes/pane%3ABhaWYfuuVsk6/browser/stream-ticket", 409, "Pane pane:BhaWYfuuVsk6 is closed.");
+    reportMissingPane("/api/panes/pane%3Ad/close", 409, "A Marketing Copilot with approved posts may not close.");
     window.removeEventListener(PANE_NOT_FOUND_EVENT, heard);
-    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard).toHaveBeenCalledTimes(2);
     expect((heard.mock.calls[0]![0] as CustomEvent).detail).toEqual({ paneId: "pane:okSfB-RY5haM" });
+    expect((heard.mock.calls[1]![0] as CustomEvent).detail).toEqual({ paneId: "pane:BhaWYfuuVsk6" });
   });
 
   it("keeps a gone room and a timed-out CLI session request from rejecting unhandled", () => {

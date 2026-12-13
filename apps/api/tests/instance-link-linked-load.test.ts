@@ -6,9 +6,13 @@ import { linkedLoadRow, type LinkedLoadInput } from "../src/instance-link/linked
 
 // A SpaceApp on 0.2.5 as connectInstanceLink gives it: /api/nous/load is not in its link's routes (403), its SYSTEM_HEALTH inspect is.
 const sent = vi.hoisted(() => [] as Array<{ m: string; p: string; body: unknown; rid?: string }>);
+const dial = vi.hoisted(() => ({ down: false, count: 0 }));
 vi.mock("../src/instance-link/client.js", async (actual) => ({
   ...(await actual<typeof import("../src/instance-link/client.js")>()),
-  connectInstanceLink: async () => ({
+  connectInstanceLink: async () => {
+    dial.count += 1;
+    if (dial.down) throw new Error("No address of that SpaceApp answered.");
+    return {
     scopes: ["read", "act"], rotated: null, closed: () => null, close: () => undefined,
     async request(m: string, p: string, body: unknown, rid?: string) {
       sent.push({ m, p, body, rid });
@@ -16,7 +20,8 @@ vi.mock("../src/instance-link/client.js", async (actual) => ({
       if (p === "/api/control/v1/inspect") return { status: 200, body: { section: "SYSTEM_HEALTH", metrics: [{ id: "cpu", value: 21 }, { id: "memory", value: 64 }] } };
       return { status: 200, body: { overview: { live: { agents: { running: 2, total: 3 } } } } };
     }
-  })
+  };
+  }
 }));
 const { connectorSealContext, createConnectorCrypto } = await import("../src/dot-connectors.js");
 const { registerInstanceLinks } = await import("../src/instance-link/routes.js");
@@ -71,6 +76,31 @@ describe("GET /api/instance-links/load against a SpaceApp built before its link 
       parts: [{ key: "cpu", percent: 21 }, { key: "memory", percent: 64 }] });
     expect(sent.filter((frame) => frame.p !== "/api/nous/overview")).toEqual([{ m: "GET", p: "/api/nous/load?range=1h", body: undefined, rid: undefined },
       { m: "POST", p: "/api/control/v1/inspect", body: { section: "SYSTEM_HEALTH" }, rid: undefined }]);
+    await app.close();
+  });
+});
+
+describe("GET /api/instance-links/load against a link that does not connect", () => {
+  it("dials it once per LOAD_REDIAL_MS, not on every read, and shows the last error meanwhile", async () => {
+    const owner = "user:loader2", id = "link:deadLoadLink1";
+    const store = { recordAuditEvent: async () => undefined, upsertUser: async () => ({ id: owner }), listAuditEventsSince: async () => [] };
+    const crypto = createConnectorCrypto({ key: randomBytes(32).toString("base64"), legacySecrets: [] });
+    const app = Fastify();
+    app.addHook("onRequest", async (request) => { request.user = { id: owner } as never; });
+    const { repository } = registerInstanceLinks(app, { store: store as never, crypto, databaseUrl: null, routeOptions: {}, assertPerson: () => undefined, version: "1.0.0" });
+    await repository.create({ id, ownerUserId: owner, label: "Down", origins: ["https://down.example.test"], noisePublic: b64.encode(randomBytes(32)),
+      identityPublic: b64.encode(randomBytes(32)), deviceId: "appdev:y", scopes: ["read"], accessKeys: null,
+      sealedDevicePrivate: crypto.seal(b64.encode(noiseKeyPair().privateKey), connectorSealContext("instance-link", owner, id)) });
+    Object.assign(dial, { down: true, count: 0 });
+    const read = async () => (await app.inject({ method: "GET", url: "/api/instance-links/load" })).json().instances[0];
+    expect((await read()).error).toBe("No address of that SpaceApp answered.");
+    expect((await read())).toMatchObject({ error: "No address of that SpaceApp answered.", row: { answering: false } });
+    expect(dial.count).toBe(1);
+    vi.useFakeTimers({ now: Date.now() + 5 * 60_000, toFake: ["Date"] });
+    dial.down = false;
+    expect((await read())).toMatchObject({ error: null, row: { answering: true } });
+    expect(dial.count).toBe(2);
+    vi.useRealTimers();
     await app.close();
   });
 });

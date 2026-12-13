@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "./nous/pane-placement.js";
 import type { NotificationService } from "./notifications/service.js";
 import { managedBox } from "./app-version.js";
 import type { MailCampaignsService } from "./mail-campaigns/service.js";
@@ -200,7 +201,9 @@ export function registerUserToolRoutes(app: FastifyInstance, deps: UserToolRoute
   });
   const reopenClosedPane = async (pane: Pane, owner: string) => spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId: pane.roomId, requestId: makeSpaceId("task_reopen"), actions: [{ kind: "pane", operation: pane.mode === "TERMINAL" ? "reopen" : "start", target: { paneIds: [pane.id], state: "ALL" }, when: "NOW" }] }));
   // R44-3: a recurring agent task whose pane is gone gets a new Claude Code pane in its room (the pane Space Control's panes.open adds).
-  const openTaskPane = async (roomId: string, owner: string, type = "claude", modelId?: string | null) => {
+  const openTaskPane = async (asked: string, owner: string, type = "claude", modelId?: string | null) => {
+    const roomId = await autoPaneRoom(store, owner, asked);
+    if (!roomId) throw new Error("its room is Copilots only and every other room is full");
     const before = new Set((await store.listPanes(roomId, true)).map((pane) => pane.id));
     const receipt = await spaceControl.execute(await controlUser(owner), controlExecuteSchema.parse({ roomId, requestId: makeSpaceId("task_open"),
       actions: [{ kind: "resource", operation: "panes.open", input: { counts: { [type]: 1 } } }] }));

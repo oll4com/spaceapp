@@ -94,6 +94,7 @@ export const apiConfigRegistry = {
   designGatewayKeyFile: field(["SPACE_DESIGN_GATEWAY_KEY_FILE"], "sensitive", "parser"),
   nousLiveGatewayKeyFile: field(["SPACE_NOUS_LIVE_GATEWAY_KEY_FILE", "SPACE_GATEWAY_KEY_FILE", "SPACE_CODEX_LB_KEY_FILE"], "sensitive", "parser"),
   metricsTokenFile: field(["SPACE_METRICS_TOKEN_FILE"], "sensitive", "parser"),
+  mailSignalsKeyFile: field(["SPACE_MAIL_SIGNALS_KEY_FILE"], "sensitive", "parser"),
   videoWorkRoot: field(["SPACE_VIDEO_WORK_ROOT"], "sensitive", "parser"),
   videoToolsDir: field(["SPACE_VIDEO_TOOLS_DIR"], "sensitive", "parser"),
   videoSourceMaxBytes: field(["SPACE_VIDEO_SOURCE_MAX_BYTES"], "public", "parser"),

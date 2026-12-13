@@ -8,7 +8,8 @@ import { InMemoryAppDiagnosticsRepository } from "@space/db";
 import type { AppDiagnosticsSegmentRecord } from "@space/db";
 import {
   AppDiagnosticsService,
-  AppDiagnosticsServiceError
+  AppDiagnosticsServiceError,
+  redactSupportLog
 } from "../src/app-diagnostics.js";
 
 const roots: string[] = [];
@@ -489,5 +490,56 @@ describe("AppDiagnosticsService", () => {
       .rejects.toBeInstanceOf(AppDiagnosticsServiceError);
     await expect(service.openSegment("app_debug_segment:symlink1234"))
       .rejects.toMatchObject({ code: "SEGMENT_PATH_INVALID" });
+  });
+
+  it("redacts support logs again on the server and keeps the plain lines", () => {
+    const log = [
+      "[Interface]",
+      "PrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==", // gitleaks:allow synthetic fixture
+      "PresharedKey=cHNrLW5vdC1yZWFs", // gitleaks:allow synthetic fixture
+      "Address = 192.0.2.2/32",
+      "AllowedIPs = 0.0.0.0/0",
+      "Cookie: space_session=abc123",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "GET /api/rooms bearer eyJhbGciOi.payload.sig",
+      '{"event":"login","password":"hunter2","refresh_token":"rt-1"}',
+      "api_key: sk-live-123",
+      "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+      "b3BlbnNzaC1rZXktdjEAAAAA",
+      "-----END OPENSSH PRIVATE KEY-----",
+      "WG handshake failed: timeout after 5 s"
+    ].join("\n");
+    const redacted = redactSupportLog(log);
+    for (const secret of ["c2VjcmV0", "cHNr", "abc123", "dXNlcjpwYXNz", "eyJhbGciOi", "hunter2", "rt-1", "sk-live-123", "b3BlbnNzaC1"]) {
+      expect(redacted).not.toContain(secret);
+    }
+    for (const kept of ["Address = 192.0.2.2/32", "AllowedIPs = 0.0.0.0/0", "WG handshake failed: timeout after 5 s", "PrivateKey = [redacted]"]) {
+      expect(redacted).toContain(kept);
+    }
+    const started = performance.now();
+    redactSupportLog("a".repeat(2 * 1024 ** 2));
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("returns the stored support report for a repeated clientId and words one Nous notice line", async () => {
+    const { service } = await setup();
+    const input = {
+      clientId: "nous_support:abcdefgh1234", app: "nous-android" as const, appVersion: "0.6.13", versionCode: 613,
+      device: "Pixel 8", osVersion: "15", comment: "No handshake",
+      logText: "12:00 tunnel up\n12:01 WG handshake failed: timeout\n12:02 token=abc\n"
+    };
+    const first = await service.createSupportReport("user:a", input);
+    expect(first.created).toBe(true);
+    expect(first.notice).toContain(first.report.reportId);
+    expect(first.notice).toContain("nous-android 0.6.13 (613), Pixel 8, Android 15");
+    expect(first.notice).toContain("No handshake");
+    expect(first.notice).toContain("12:01 WG handshake failed: timeout");
+    expect(first.notice).not.toContain("tunnel up");
+    const again = await service.createSupportReport("user:a", { ...input, logText: "other" });
+    expect(again).toMatchObject({ created: false, report: { reportId: first.report.reportId, logText: first.report.logText } });
+    const otherUser = await service.createSupportReport("user:b", input);
+    expect(otherUser.report.reportId).not.toBe(first.report.reportId);
+    expect((await service.getSupportReport(first.report.reportId)).logText).toContain("token=[redacted]");
+    await expect(service.getSupportReport("support_report:../x")).rejects.toMatchObject({ code: "SUPPORT_REPORT_NOT_FOUND" });
   });
 });

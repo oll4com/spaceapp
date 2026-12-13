@@ -105,7 +105,7 @@ export function createMailTransports(deps: MailTransportDeps) {
       const accounts = await google.googleAccounts(owner).catch(() => []);
       return (await Promise.all(accounts.filter((account) => account.capabilities.includes("MAIL_READ")).map(async (account) => {
         const token = await google.googleAccessToken(owner, account.email, "MAIL_READ").catch(() => null);
-        return token ? [{ address: account.email, gmail: createGmailClient({ accessToken: token, fetchImpl: deps.fetchImpl }) }] : [];
+        return token ? [{ address: account.email, gmail: createGmailClient({ accessToken: token, fetchImpl: deps.fetchImpl, account: account.email, caller: "mail-campaigns bounces" }) }] : [];
       }))).flat();
     },
     for(owner: string, sender: MailSender): MailTransport {

@@ -17,7 +17,7 @@ import type { InstanceLinkReply } from "./client.js";
 // first account), never a browser profile or its cookies, which stay on their host; on B the recipe names the account to sign in to once.
 
 /** Never carried: this host's own addresses, resource limits and room-local state (rule d46b9e48: each side keeps its own). */
-const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "paneHibernate", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
+const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit", "paneHibernate", "browserIdle", "vibeMusicPlaylistLinkId", "roomExtraEmptySlots",
   "roomWorktreeOverrides", "updatedAt",
   // Host paths, and free-text values people fill with tokens (secrets travel only Vault to Vault; security review 15/11).
   "projectPresets", "promptVariables"] as const;

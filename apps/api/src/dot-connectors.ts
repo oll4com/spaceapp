@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -16,6 +17,8 @@ import {
 } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
 import type { ConnectorAccountRecord, ConnectorAccountsRepository } from "@space/db";
+import { gmailCallKind, logGmailRateLimit, noteGmailCall } from "./job-apply/gmail-quota-log.js";
+import { mapLimited } from "./map-limited.js";
 import { htmlToText } from "./mail-html-text.js";
 import { maskPasswordResetJson } from "./password-reset-mask.js";
 
@@ -183,12 +186,23 @@ function outlookBody(body: unknown): { text: string | null; textSource?: "html" 
  * `tokenRelay`: a Nous Cloud box has no Google client of its own (its origin changes per sandbox), so its token requests go to stable's
  * NOUS_CLOUD_GOOGLE_TOKEN_PATH with the box's key, and its accounts come from the Nous Cloud app (POST /api/connectors/google/server-code).
  */
+/** The connector account a Gmail call is made for (set around each mail tool), for its refusal log. */
+const connectorGmailAccount = new AsyncLocalStorage<string>();
+
 export function createGoogleConnector(input: { clientId: string; clientSecret?: string; tokenRelay?: { url: string; key: () => Promise<string> }; fetchImpl?: typeof fetch }): ConnectorProviderClient {
   const fetchImpl = input.fetchImpl ?? fetch;
   const gmail = "https://gmail.googleapis.com/gmail/v1/users/me";
   const calendar = "https://www.googleapis.com/calendar/v3/calendars/primary";
   const authed = (token: string, init: RequestInit = {}) => ({ ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}`,
     accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+  // The connector spends the same per-user Gmail quota as the Mail and Job Copilots, so its calls count in that account's refusal log.
+  const gmailFetch = async (url: string, init: RequestInit) => {
+    const account = connectorGmailAccount.getStore();
+    if (account) noteGmailCall(account, `dot-connector | ${gmailCallKind(init.method, url.slice(gmail.length))}`);
+    const response = await fetchImpl(url, init);
+    if (account && response.status === 429) logGmailRateLimit(account);
+    return response;
+  };
   async function tokenRequest(body: URLSearchParams) {
     for (const [name, value] of [...body]) if (!value) body.delete(name);
     const relay = input.tokenRelay;
@@ -241,14 +255,15 @@ export function createGoogleConnector(input: { clientId: string; clientSecret?: 
       // Every page Gmail has up to `limit` (one page holds at most 500; until 31/10 one page and at most 25).
       const ids: string[] = [];
       for (let pageToken: string | null = null, first = true; (first || pageToken) && ids.length < limit; first = false) {
-        const list = await json(await fetchImpl(`${gmail}/messages?q=${encodeURIComponent(query || "in:inbox")}&maxResults=${Math.min(500, limit - ids.length)}`
+        const list = await json(await gmailFetch(`${gmail}/messages?q=${encodeURIComponent(query || "in:inbox")}&maxResults=${Math.min(500, limit - ids.length)}`
           + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""), authed(token)), "Gmail search");
         ids.push(...((list.messages as Array<{ id: string }> | undefined) ?? []).map((item) => item.id));
         pageToken = typeof list.nextPageToken === "string" ? list.nextPageToken : null;
       }
       ids.splice(limit);
-      return Promise.all(ids.map(async (id) => {
-        const message = await json(await fetchImpl(`${gmail}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
+      // 13/12: all at once, a 500-message search was ~2,500 units in one burst against Gmail's 250 units/user/s.
+      return mapLimited(ids, 4, async (id) => {
+        const message = await json(await gmailFetch(`${gmail}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
           authed(token)), "Gmail message lookup");
         const headers = (message.payload as { headers?: unknown } | undefined)?.headers;
         // internalDate is when Gmail received the message; the Date header is whatever the sender wrote.
@@ -256,10 +271,10 @@ export function createGoogleConnector(input: { clientId: string; clientSecret?: 
         return { messageId: id, threadId: message.threadId ?? null, from: bounded(header(headers, "From"), 300), subject: bounded(header(headers, "Subject"), 300),
           date: header(headers, "Date"), receivedAt: Number.isFinite(received) && received > 0 ? new Date(received).toISOString() : null,
           snippet: bounded(typeof message.snippet === "string" ? message.snippet : null, 500) };
-      }));
+      });
     },
     async readMail(token, messageId) {
-      const message = await json(await fetchImpl(`${gmail}/messages/${encodeURIComponent(messageId)}?format=full`, authed(token)), "Gmail read");
+      const message = await json(await gmailFetch(`${gmail}/messages/${encodeURIComponent(messageId)}?format=full`, authed(token)), "Gmail read");
       const payload = message.payload as Record<string, unknown> | undefined;
       const headers = payload?.headers;
       const body = messageText(payload, 20_000);
@@ -268,12 +283,12 @@ export function createGoogleConnector(input: { clientId: string; clientSecret?: 
         ...(body.fromHtml ? { textSource: "html" } : {}) };
     },
     async draftMail(token, from, message) {
-      const draft = await json(await fetchImpl(`${gmail}/drafts`, authed(token, { method: "POST", headers: { "content-type": "application/json" },
+      const draft = await json(await gmailFetch(`${gmail}/drafts`, authed(token, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ message: { raw: rfc822(from, message) } }) })), "Gmail draft");
       return { id: String(draft.id ?? "") };
     },
     async sendMail(token, from, message) {
-      const sent = await json(await fetchImpl(`${gmail}/messages/send`, authed(token, { method: "POST", headers: { "content-type": "application/json" },
+      const sent = await json(await gmailFetch(`${gmail}/messages/send`, authed(token, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ raw: rfc822(from, message) }) })), "Gmail send");
       return { id: String(sent.id ?? "") };
     },
@@ -532,19 +547,20 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       if (!api) return { status: "BLOCKED", statusReason: "This provider is not configured." };
       const token = await accessToken(account);
       const base = { account: account.email, provider: account.provider };
+      const counted = <T>(work: () => Promise<T>) => connectorGmailAccount.run(account.email.toLowerCase(), work);
       switch (toolId) {
         case "mail.search": {
           const input = z.object({ query: z.string().trim().max(300).default(""), limit: z.number().int().min(1).default(10), account: z.string().optional() }).strict().parse(args);
-          return { status: "COMPLETED", result: { ...base, untrusted, messages: await api.searchMail(token, input.query, input.limit) } };
+          return { status: "COMPLETED", result: { ...base, untrusted, messages: await counted(() => api.searchMail(token, input.query, input.limit)) } };
         }
         case "mail.read": {
           const input = z.object({ messageId: z.string().trim().min(1).max(300), account: z.string().optional() }).strict().parse(args);
-          return { status: "COMPLETED", result: { ...base, untrusted, message: await api.readMail(token, input.messageId) } };
+          return { status: "COMPLETED", result: { ...base, untrusted, message: await counted(() => api.readMail(token, input.messageId)) } };
         }
         case "mail.draft": case "mail.send": {
           const input = z.object({ to: emails, subject: z.string().max(300), body: z.string().max(20_000), account: z.string().optional() }).strict().parse(args);
           const message = { to: input.to, subject: input.subject, body: input.body };
-          const done = toolId === "mail.draft" ? await api.draftMail(token, account.email, message) : await api.sendMail(token, account.email, message);
+          const done = await counted(() => toolId === "mail.draft" ? api.draftMail(token, account.email, message) : api.sendMail(token, account.email, message));
           await deps.audit(null, toolId === "mail.draft" ? "connector.mail.draft" : "connector.mail.send", { accountId: account.accountId, recipients: input.to.length });
           return { status: "COMPLETED", result: { ...base, [toolId === "mail.draft" ? "draftId" : "messageId"]: done.id, to: input.to } };
         }

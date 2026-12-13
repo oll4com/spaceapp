@@ -485,3 +485,25 @@ export const appDiagnosticsStatusSchema = z.object({
   checkedAt: occurredAtSchema
 }).strict();
 export type AppDiagnosticsStatus = z.infer<typeof appDiagnosticsStatusSchema>;
+
+// Support report: the Nous app's diagnostic log, sent by the user from Settings (engproj:Ja-46TplM4c2).
+export const appDiagnosticsSupportReportLogMaxBytes = 2 * 1024 ** 2;
+const supportReportLabelSchema = z.string().trim().min(1).max(200);
+export const appDiagnosticsSupportReportInputSchema = z.object({
+  clientId: diagnosticsIdSchema,
+  app: z.literal("nous-android"),
+  appVersion: supportReportLabelSchema,
+  versionCode: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  device: supportReportLabelSchema,
+  osVersion: supportReportLabelSchema,
+  comment: z.string().max(2_000).optional(),
+  logText: z.string()
+}).strict();
+export type AppDiagnosticsSupportReportInput = z.infer<typeof appDiagnosticsSupportReportInputSchema>;
+export interface AppDiagnosticsSupportReport extends Omit<AppDiagnosticsSupportReportInput, "logText"> {
+  reportId: string;
+  userId: string;
+  createdAt: string;
+  logBytes: number;
+  logText: string;
+}

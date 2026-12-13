@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
-interface FakeMessage { id: string; threadId: string; from: string; subject: string; labelIds: string[]; plain: string; date?: string }
+interface FakeMessage { id: string; threadId: string; from: string; subject: string; labelIds: string[]; plain: string; date?: string; headers?: Array<{ name: string; value: string }> }
 
 /** A Gmail whose history grows as the test "receives" mail; `expireHistory` makes history.list answer 404 once. */
 function fakeGmail(token: string) {
@@ -30,7 +30,7 @@ function fakeGmail(token: string) {
   let expired = false;
   let draftsDown = false;
   const full = (message: FakeMessage) => ({ id: message.id, threadId: message.threadId, labelIds: message.labelIds, internalDate: String(message.date ? Date.parse(message.date) : Date.now()), snippet: message.plain.slice(0, 80),
-    payload: { mimeType: "text/plain", headers: [{ name: "From", value: message.from }, { name: "To", value: "Me <me@gmail.com>" }, { name: "Subject", value: message.subject }, { name: "Message-ID", value: `<${message.id}@x>` }], body: { data: b64(message.plain) } } });
+    payload: { mimeType: "text/plain", headers: [{ name: "From", value: message.from }, { name: "To", value: "Me <me@gmail.com>" }, { name: "Subject", value: message.subject }, { name: "Message-ID", value: `<${message.id}@x>` }, ...(message.headers ?? [])], body: { data: b64(message.plain) } } });
   /** Drafts Gmail still holds; any other id answers 404 (sent or discarded). */
   const drafts = new Set<string>();
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -635,10 +635,13 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
 
   it("Nous 11/12 (plan gOeW-GAtCN5T): our own campaign mail is never triaged, in Spam or the inbox, so seed copies stay where Gmail put them", async () => {
     const { repository, gmail, service, pane } = setup({}, ["Info@Brand.example"]);
-    gmail.seed({ ...mail("s-seed", "Brand <info@brand.example>", "[ΔΟΚΙΜΗ] Offers", "Three keys"), labelIds: ["SPAM"] });
+    const unsubscribe = [{ name: "List-Unsubscribe", value: "<mailto:unsubscribe@brand.example>" }];
+    gmail.seed({ ...mail("s-seed", "Brand <info@brand.example>", "[ΔΟΚΙΜΗ] Offers", "Three keys"), labelIds: ["SPAM"], headers: unsubscribe });
     gmail.seed({ ...mail("s-other", "Anna <anna@client.example>", "Invoice 42", "Here it is"), labelIds: ["SPAM"] });
     await service.syncAccount(owner, pane, "me@gmail.com");
-    gmail.receive(mail("i-seed", "Brand <info@brand.example>", "Offers", "Three keys"));
+    gmail.receive({ ...mail("i-seed", "Brand <info@brand.example>", "Offers", "Three keys"), headers: unsubscribe });
+    // Operator 13/12: the shop's contact form writes from the campaign address without List-Unsubscribe; it is a customer question.
+    gmail.receive(mail("i-form", "Brand <info@brand.example>", "Question: [SK1] Phone case", "Is it in stock?"));
     gmail.receive(mail("i-anna", "Anna <anna@client.example>", "Re: Invoice", "Paid"));
     gmail.receive(mail("i-alert", "Brand <info@brand.example>", "401 - Έλεγχος παραγγελιών: προβλήματα προς έλεγχο", "#157826 refund document missing"));
     await service.syncAccount(owner, pane, "me@gmail.com");
@@ -647,6 +650,7 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     const received = await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] });
     expect(received.find((event) => event.threadId === "t-i-seed")).toMatchObject({ status: null, payload: { campaignMail: true } });
     expect(received.find((event) => event.threadId === "t-i-anna")).toMatchObject({ status: "PENDING" });
+    expect(received.find((event) => event.threadId === "t-i-form")).toMatchObject({ status: "PENDING" });
     // engproj:LEvZRsHzqTf6: the shop's internal alert from the campaign sender is no campaign mail; it surfaces.
     expect(received.find((event) => event.threadId === "t-i-alert")).toMatchObject({ status: "PENDING", payload: { mustSurface: "an internal shop order alert" } });
     expect(received.find((event) => event.threadId === "t-i-alert")!.payload.campaignMail).toBeUndefined();
