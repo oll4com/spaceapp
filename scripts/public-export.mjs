@@ -469,6 +469,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
   if (path === "apps/api/tests/app-diagnostics-api.test.ts") {
     return text.replace(/^( *logText: ".*PrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==.*",?)$/m, "$1 // gitleaks:allow synthetic fixture");
   }
+  if (path === "packages/contracts/src/nous-shared-memory-seed.json") {
+    // 1.2.7 release on stable 97a72bdbc9: the seed is stamped for the release (same 60 entries); source 9111607331 on dev.
+    return text.replace('"releaseVersion": "1.2.6"', '"releaseVersion": "1.2.7"');
+  }
   if (path === "apps/api/tests/agent-bootstrap.test.ts") {
     // 1.2.7 public CI on stable 97a72bdbc9: the language rule names English since 13/12; source fix a7c19dc948 in the dev queue.
     return text.replace('expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).not.toContain("The operator\'s language");',
