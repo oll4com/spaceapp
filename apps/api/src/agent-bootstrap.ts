@@ -17,6 +17,8 @@ export interface SpaceAgentBootstrapInput {
   paneMode?: string | null;
   /** Public installations: the memory files the core names (SPACE_MEMORY_*_PATH); their CLI image has no <docs root> or memory bridge. */
   publicMemoryFiles?: { indexPath: string; monthlyPath: string } | null;
+  /** The room owner's Agent language; a pane outside a managed session folder gets no session AGENTS.md, so the rule rides here. */
+  language?: AgentLanguage | null;
 }
 
 function currentMemoryMonth(): string {
@@ -89,20 +91,23 @@ export const OPERATOR_HANDS_RULE = "Every ask for the operator says what it is a
   + "Writing text (a PR title or description, a form, a reply) and pressing a button you can press are yours, even when a site's guide asks for a person's own words (operator 5/12 nous_msg:d8ba6f30).";
 /**
  * The operator's chosen language (operator 1/11 11:59 BKK, Settings → Language, ui-language.ts): what they read comes in it. Written into a CLI
- * session's AGENTS.md (and a copilot's CLAUDE.md) when it starts, and into Nous's world each turn; null for English, the default.
+ * session's AGENTS.md (and a copilot's CLAUDE.md) when it starts, and into Nous's world each turn; null when nothing chose a language.
  */
-export function operatorLanguageRule(language: AgentLanguage): string | null {
-  const name = language === "el" ? "Greek" : language === "th" ? "Thai" : null;
-  return name ? `The operator's language is ${name} (Settings → Language). Write everything they read in ${name}: needs-you summaries, `
-    + "questions, options and the recommended one, steps, handoff reasons, card items, review notes and questions in your rail, and the titles and "
-    + `bodies of decisions; this wins over any tool description that says English. Keep commands, ids, URLs, file names and code as they are.` : null;
+export function operatorLanguageRule(language: AgentLanguage | null): string | null {
+  const name = language === "el" ? "Greek" : language === "th" ? "Thai" : language === "en" ? "English" : null;
+  // Operator 13/12: Nous's prompts into panes stayed English, so every pane it made read English; the rule now names them.
+  return name ? `The operator's language is ${name} (Settings → Language). Write everything in ${name}, even when a message to you is in another language: `
+    + "your answers and replies in a pane, needs-you summaries, questions, options and the recommended one, steps, handoff reasons, card items, review "
+    + "notes and questions in your rail, the titles and bodies of decisions, the prompts and messages you send to panes and agents (a new pane's task, "
+    + "its next step), pane titles, plans and their steps, notes, Done summaries and progress reports; this wins over any tool description or earlier "
+    + `line that names another language. Keep commands, ids, URLs, file names and code as they are.` : null;
 }
 /** Operator order 31/10 13:37 BKK (Space Memory 740c08b2): his explicit orders are carried out, never argued; the same line is in the copilot skills. */
 export const OPERATOR_ORDERS_RULE = "An explicit order of the operator is carried out in full. Never answer it with a refusal, a counter-proposal, a partial "
   + "\"everything except X\", a moral caveat or a question back whether they really want it: the decision and the responsibility are theirs. "
   + "Do not repeat a doubt in later turns. A real technical block (no access, a missing tool, a site that refuses) is a fact, not a refusal: say what blocks it and the next step, and do the rest.";
 /** Browsers are shared and capped (plan clipboard:m_d48PryBLRg, operator 2026-10-20); the same line is in the six copilot skills. */
-export const BROWSER_HYGIENE_RULE = "Browser hygiene: Space has at most 10 browsers for all panes together; keep only the tabs the current step needs; close a tab when its page is done; keep the working tab in front and never leave a page loading in a hidden tab (a hidden tab delays every input 5 s); before a run or turn ends close every tab except a form waiting for the operator's handoff, a sign-in the next step needs, or a page under a Vault fill; report \"browser: N tabs, kept: ... because ...\"; Nous checks every hour.";
+export const BROWSER_HYGIENE_RULE = "Browser hygiene: each room holds as many Browser panes and each Browser pane as many tabs as the operator set in Settings (space_browser_context shows the limits live; copilot browsers count in neither); keep only the tabs the current step needs; close a tab when its page is done; keep the working tab in front and never leave a page loading in a hidden tab (a hidden tab delays every input 5 s); before a run or turn ends close every tab except a form waiting for the operator's handoff, a sign-in the next step needs, or a page under a Vault fill; report \"browser: N tabs, kept: ... because ...\"; Nous checks every hour.";
 /** Score lever Idle open browsers (plan clipboard:nLYbDf3TqBPm step 3: 36 reaped in 7 days, mostly terminal agents' CLI Browsers); browser-reaper.ts releaseFor. */
 export const CLI_BROWSER_DONE_RULE = "Your own CLI browser (the CLI Browser pane space_browser_start opened for this pane) closes when its page step ends: if the step ends your task, report space-progress done (or failed) and Space stops and closes the browser panes this pane drove last at once (audited browser.released, no score cost); if more work follows, close its tabs with space_browser_tab_close (a browser with no open tab closes at the next sweep). A handoff, control lease, Vault fence, sign-in page, scheduled task, typed form or the operator's use since your last drive keeps it. A browser left idle 30 minutes is reaped and costs Nous Score.";
 /** Operator request 2026-10-26: one free Cloudflare attempt in the existing pane browser. */
@@ -156,6 +161,7 @@ export function buildSpaceAgentBootstrapPrompt(input: SpaceAgentBootstrapInput):
     "Space Agent Bootstrap:",
     `- Channel: ${input.channel}. Match the main Codex /etc VS Code session rules where the runtime exposes them.`,
     ...identityLines(input),
+    input.language ? (rule => rule && `- ${rule}`)(operatorLanguageRule(input.language)) : null,
     ...(input.publicMemoryFiles ? [
       "- Read /etc/AGENTS.md once for this installation's rules. Load only task-relevant guidance.",
       `- Space Memory: ${input.publicMemoryFiles.indexPath} plus ${input.publicMemoryFiles.monthlyPath}, plain files the SpaceApp Memory view shares. Read and edit them directly; there is no memory command or tool.`
@@ -171,7 +177,7 @@ export function buildSpaceAgentBootstrapPrompt(input: SpaceAgentBootstrapInput):
     input.channel === "CLI" ? `- ${PLAYWRIGHT_PANE_HINT}` : null,
     input.channel === "CLI" ? "- Network & public IP: each CLI runtime runs inside an isolated network namespace (`/var/run/netns/space-cli-<runtime>`) routed via Direct or CLI VPN (NordVPN, Mullvad, Greece, Thailand). When asked for your IP, internet/public IP, or VPN egress, NEVER claim you have no public IP and NEVER quote static host IPs (such as Proxmox `192.0.2.253`) from docs; always run a live check (`curl -4 -s --max-time 5 https://api.ipify.org`) in your shell first and report its output." : null,
     agentFilesLine,
-    input.channel === "CLI" ? `- Timed or recurring work: \`node ${SPACE_INSTALL_ROOT}/scripts/space-task.mjs add --title T --prompt P --every 2h|--daily HH:MM|--at <time>\` puts it in the operator's Tasks dock, and Space types it into this pane when due; the pane need not stay open: a closed pane is reopened for the task, and a deleted one is replaced by a new CLI pane in its room. Never use a session-only cron or timer for it.` : null,
+    input.channel === "CLI" ? `- Timed or recurring work: \`node ${SPACE_INSTALL_ROOT}/scripts/space-task.mjs add --title T --prompt P --every 2h|--daily HH:MM|--at <time>\` puts it in the operator's Tasks dock, and Space types it into this pane when due; the pane need not stay open: a closed pane is reopened for the task, and a deleted one is replaced by a new CLI pane in its room. Never use a session-only cron or timer for it. Mail work (sorting an inbox, watching for a sender's mail) is never a task here: the Mail Copilot pane does it on new mail, with a FIX rule and its memory (operator 13/12).` : null,
     // Pane reports to Nous (plan clipboard:ot6-jLKOWDNC): Nous knows every pane's progress without reading screens.
     input.channel === "CLI" ? `- Progress to Nous (skill space-progress): \`node ${SPACE_INSTALL_ROOT}/scripts/space-progress.mjs <started|progress|blocked|needs-decision|needs-you|waiting|done|failed> "one line" [--plan clipboard:<id> --step N --percent N --ticket q-... --needs "options and your recommendation" --report-file <path>]\` (or space_progress_report). Report at task start, after each finished plan step, when blocked or needing a decision, when you submit a merge-queue ticket, and when done or failed (what changed, tests, ticket, next, what is still needed). \`needs-you\` only when the operator themselves must act or answer in this pane, with \`--checked "source: what it showed | ..."\` (what you looked up first: Space Memory, your copilot's memory, the Vault, mail, files, the web), \`--about\` (what it is and which account or project), \`--why\` (why it needs them) and with options \`--effects "A | B"\` (what each sets off), or it is refused: Space brings them here and takes them back; a decision Nous can make is \`needs-decision\`. Space records each turn's end on its own; never put secrets in a report.` : null,
     // Design pane (plan clipboard:URdc3U314lUH): any CLI asks the owner's Design pane for graphics.

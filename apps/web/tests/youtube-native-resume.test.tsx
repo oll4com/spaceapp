@@ -575,9 +575,10 @@ it('does not enqueue identical playback saves every second while paused', async 
   vi.useFakeTimers();
   try {
     await act(async () => players[0]!.options.events.onReady());
-    expect(progress).toHaveBeenCalledTimes(1);
+    // Operator 13/12: a pane only shown, still at its restored spot, saves nothing (a save marks the pane used).
+    expect(progress).toHaveBeenCalledTimes(0);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(progress).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledTimes(0);
     players[0]!.seconds = 140;
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ seconds: 140 }));

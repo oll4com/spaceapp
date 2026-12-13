@@ -203,6 +203,8 @@ export function userLabelsOf(all: ReadonlyArray<{ id: string; name: string; type
 /** Labels Gmail names by fixed ids; anything else may be a label's name and is looked up per account. */
 const FIXED_LABEL = /^(INBOX|STARRED|IMPORTANT|SENT|DRAFT|SPAM|TRASH|UNREAD|CHAT|CATEGORY_[A-Z]+|Label_\d+)$/;
 const headersOf = (message: GmailJson) => (message.payload as { headers?: unknown } | undefined)?.headers;
+// Operator 13/12: Mail Campaigns mail always carries List-Unsubscribe (mail-campaigns/mime.ts); the shop's form questions from the same info@ address do not and were never triaged.
+const campaignHeader = (message: GmailJson | undefined) => Boolean(message && header(headersOf(message), "List-Unsubscribe"));
 /** What Gmail's history tells about mailbox changes (new mail, and everything done to mail in any client). */
 const HISTORY_TYPES = ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"] as const;
 /** shortcut: one sync reads at most this much history and continues next tick; raise it if bulk actions lag behind. */
@@ -660,9 +662,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         const stale = !!last && last.status === "DONE" && Date.parse(last.createdAt) < at - RECHECK_UNHANDLED_MS;
         const before = stale ? undefined : offered.get(id);
         if (reported.has(id) || (before && !fresh.has(id))) continue;
-        const thread = await threadSummary(email, await client.thread(id, "metadata"));
+        const raw = await client.thread(id, "metadata", ["From", "To", "Subject", "Date", "List-Unsubscribe"]);
+        const thread = await threadSummary(email, raw);
         // 11/12: the copilot trashed seed copies from Spam, which read as clean afterwards; our own campaign mail stays where Gmail put it.
-        if (!thread || (campaign.has(thread.from.address.toLowerCase()) && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet))) continue;
+        if (!thread || (campaign.has(thread.from.address.toLowerCase()) && campaignHeader((raw.messages as GmailJson[] | undefined)?.at(-1))
+          && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet))) continue;
         // Offered again only for new mail from someone else in a thread we wrote in or from a known correspondent; junk and phishing stay out.
         const why = !before ? null : before.has(thread.messageId) || thread.newestLabelIds?.includes("SENT") ? false
           : thread.labelIds.includes("SENT") ? "we wrote in this thread"
@@ -1515,7 +1519,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
             }
           }
           if (item) {
-            const counters = { ...run.counters, taken: run.counters.taken + 1 };
+            // 13/12 report audit (mailrun:nxsE8Ei0_9se): an item this run took and let go stale is taken again, not counted twice.
+            const again = item.payload.prevTakenByPaneId === pane.id && String(item.payload.prevTakenAt ?? "") >= run.startedAt;
+            const counters = { ...run.counters, taken: run.counters.taken + (again ? 0 : 1) };
             await repository.updateRun(owner, run.id, { currentEventId: item.id, counters, lastActivityAt: now() });
             return { done: false as const, item, run: { ...run, counters }, autonomy: settings.autonomy, context: await this.itemContext(owner, pane, item) };
           }
@@ -1616,7 +1622,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           kept.ownCopy = (kept.ownCopy ?? 0) + 1;
           continue;
         }
-        if (campaign.has(sender) && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet)) {
+        if (campaign.has(sender) && !mustSurfaceSignal(thread.from.address, thread.subject, thread.snippet)
+          && campaignHeader(await clientFor(owner, thread.account).then((client) => client.message(thread.messageId, "metadata")).catch(() => undefined))) {
           kept.campaignMail = (kept.campaignMail ?? 0) + 1;
           continue;
         }
@@ -1831,14 +1838,15 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       const files = (review!.payload.attachments as Array<{ filename: string }> | undefined) ?? [];
       // Daily Nous errors 27/11 (decision e561e184, E2B thanks): the card said "From: space_mailbox_2@gmail.com", the mailbox, while a reply goes from the
       // Send-as address the thread was written to; the operator declined over it. Show the sender the send uses (replySender), the mailbox only if Gmail is unreachable.
-      const from = await (async () => {
+      // The sender and the answered thread are separate Gmail reads, read together: the decision card waited for both in turn (13/12: 57 opens ≥1 s a week, p50 2.3 s).
+      const [from, thread] = await Promise.all([(async () => {
         const client = await clientFor(owner, draft.account);
         const original = draft.inReplyToMessageId ? await client.message(draft.inReplyToMessageId, "metadata") : null;
         const { sender, unsendable } = await replySender(owner, client, draft, original);
         return unsendable ? `${sender.from} (cannot send: ${unsendable.why})` : sender.from;
-      })().catch(() => `${draft.account} (sender not checked: Gmail unreachable)`);
+      })().catch(() => `${draft.account} (sender not checked: Gmail unreachable)`),
       // Operator 5/12 nous_msg:0b844c99: the decision shows the mail the reply answers too; without it when Gmail cannot be read.
-      const thread = draft.threadId ? await this.thread(owner, null, draft.account, draft.threadId).catch(() => null) : null;
+      draft.threadId ? this.thread(owner, null, draft.account, draft.threadId).catch(() => null) : null]);
       const incoming = thread ? answeredMail(thread, draft.inReplyToMessageId) : undefined;
       const answers = incoming ? [`From: ${incoming.from.name ? `${incoming.from.name} <${incoming.from.address}>` : incoming.from.address}`, ...(incoming.receivedAt ? [`Date: ${incoming.receivedAt}`] : []),
         `Subject: ${incoming.subject}`, "", mailQuoteSplit(incoming.text).text].join("\n") : undefined;
@@ -2001,7 +2009,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           const snippet = decodeEntities(String(message.snippet ?? "")).slice(0, 500);
           const surface = mustSurfaceSignal(from.address, facts.subject, snippet);
           // Our own campaign mail is seed evidence: no rule moves it and it is no work item (Nous 11/12); a must-surface alert from that sender is no campaign.
-          const campaignMail = !surface && campaign.has(from.address.toLowerCase());
+          const campaignMail = !surface && campaign.has(from.address.toLowerCase()) && campaignHeader(message);
           // A must-surface or example.invalid mail is never moved out of sight on arrival; a rule that fails leaves the mail queued for the copilot.
           const organizeRule = fixRule || surface || campaignMail || operatorReadsAccount([email, from.address]) ? undefined : organizeRules.find((rule) => mailRuleMatches(rule.condition, facts));
           const organized = organizeRule ? await this.modify(owner, pane, threadId, { account: email, action: RULE_THREAD_ACTION[organizeRule.action.type]!,

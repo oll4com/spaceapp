@@ -7,6 +7,7 @@ import { checkContactHealth, createDomainCheck } from "../src/mail-campaigns/hea
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
 import { parseCampaignSignal } from "../src/mail-campaigns/signals.js";
 import { createMailTransports, mailReturnPath, type MailTransports } from "../src/mail-campaigns/transports.js";
+import { parseVm110, vm110Maildirs, type Vm110Read } from "../src/mail-campaigns/vm_lab_f-signals.js";
 import { passingDns, stubMailSite } from "./fixtures/mail-campaigns-dns.js";
 
 stubMailSite();
@@ -199,20 +200,22 @@ describe("the health job's mailbox pass", () => {
     await service.importContacts(owner, list.id, { text: "old@shop.gr" }, "t");
     return service;
   }
-  it("reads every bounce the mailbox ever got on its first pass, then only the 3-day window", async () => {
+  it("reads a week of bounce notices on its first pass (13/12: the whole history at every start), then only the 3-day window; notices by message list, no thread read", async () => {
     const queries: string[] = [];
-    const gmail = { listThreads: async ({ q }: { q: string }) => { queries.push(q); return { ids: q.includes("mailer-daemon") ? ["t1"] : [], nextPageToken: null }; },
-      thread: async () => ({ messages: [{ id: "m1" }] }), message: async () => ({ raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.1.1")).toString("base64url") }) };
+    const gmail = { listThreads: async ({ q }: { q: string }) => { queries.push(q); return { ids: [], nextPageToken: null }; },
+      listMessages: async ({ q }: { q: string }) => { queries.push(q); return { ids: ["m1"], nextPageToken: null }; },
+      thread: async () => { throw new Error("no thread read for notices"); }, message: async () => ({ raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.1.1")).toString("base64url") }) };
     const service = await serviceReading(gmail);
     await service.healthTick();
     await service.healthTick();
-    expect(queries).toEqual(["in:anywhere (from:mailer-daemon OR from:postmaster)", "newer_than:3d -in:sent -in:drafts", "newer_than:3d -in:sent -in:drafts"]);
+    expect(queries).toEqual(["in:anywhere (from:mailer-daemon OR from:postmaster) newer_than:7d", "newer_than:3d -in:sent -in:drafts", "newer_than:3d -in:sent -in:drafts"]);
     expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
   });
-  it("reads an SMTP sender's bounce notices where its Return-Path forwards: the connected Gmail, all history first, then 3 days (operator 29/11)", async () => {
+  it("reads an SMTP sender's bounce notices where its Return-Path forwards: the connected Gmail, a week first (13/12: every notice ever at each start hit Gmail's limit), then 3 days (operator 29/11)", async () => {
     const queries: string[] = [];
-    const gmail = { listThreads: async ({ q }: { q: string }) => { queries.push(q); return { ids: ["t1"], nextPageToken: null }; },
-      thread: async () => ({ messages: [{ id: "m1" }] }), message: async () => ({ raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.1.1")).toString("base64url") }) };
+    // 13/12: a thread read per notice was half the boot-minute calls Gmail refused; notices come from the message list.
+    const gmail = { listMessages: async ({ q }: { q: string }) => { queries.push(q); return { ids: ["m1"], nextPageToken: null }; },
+      thread: async () => { throw new Error("no thread read for notices"); }, message: async () => ({ raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.1.1")).toString("base64url") }) };
     const transports = { for: () => ({}), gmailFor: async () => null, returnPath: mailReturnPath, connectedGmails: async () => [{ address: "me@gmail.com", gmail }] } as unknown as MailTransports;
     const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
     await service.createSender(owner, mailSenderCreateSchema.parse({ address: "noreply@brand.example", displayName: "oll4", footerAddress: "brand.example",
@@ -221,16 +224,16 @@ describe("the health job's mailbox pass", () => {
     await service.importContacts(owner, list.id, { text: "old@shop.gr" }, "t");
     await service.healthTick();
     await service.healthTick();
-    expect(queries).toEqual(["in:anywhere -in:sent -in:drafts {to:info@brand.example}", "in:anywhere -in:sent -in:drafts {to:info@brand.example} newer_than:3d"]);
+    expect(queries).toEqual(["in:anywhere -in:sent -in:drafts {to:info@brand.example} newer_than:7d", "in:anywhere -in:sent -in:drafts {to:info@brand.example} newer_than:3d"]);
     expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
   });
   it("reads the SMTP senders' notices before the Gmail senders' mailboxes, and a message whose read failed again on the next pass (4/12)", async () => {
     const queries: string[] = [];
     let failing = true;
-    const connected = { listThreads: async ({ q }: { q: string }) => { queries.push(`connected ${q}`); return { ids: ["t1"], historyIds: new Map([["t1", "h1"]]), nextPageToken: null }; },
-      thread: async () => ({ messages: [{ id: "m1" }] }),
+    const connected = { listMessages: async ({ q }: { q: string }) => { queries.push(`connected ${q}`); return { ids: ["m1"], nextPageToken: null }; },
       message: async () => { if (failing) throw new Error("rateLimitExceeded"); return { raw: Buffer.from(gmailDsn("old@shop.gr", "failed", "5.2.2")).toString("base64url") }; } };
-    const own = { listThreads: async ({ q }: { q: string }) => { queries.push(`own ${q}`); return { ids: [], nextPageToken: null }; }, thread: async () => null, message: async () => null };
+    const own = { listThreads: async ({ q }: { q: string }) => { queries.push(`own ${q}`); return { ids: [], nextPageToken: null }; },
+      listMessages: async ({ q }: { q: string }) => { queries.push(`own ${q}`); return { ids: [], nextPageToken: null }; }, thread: async () => null, message: async () => null };
     const transports = { for: () => ({}), gmailFor: async () => own, returnPath: mailReturnPath, connectedGmails: async () => [{ address: "me@gmail.com", gmail: connected }] } as unknown as MailTransports;
     const reading = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
     await reading.createSender(owner, mailSenderCreateSchema.parse({ address: "offers@brand.example", displayName: "oll4", footerAddress: "brand.example",
@@ -245,14 +248,42 @@ describe("the health job's mailbox pass", () => {
     await reading.healthTick();
     expect(await reading.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
   });
+  it("reads public-host's catch-all and SMTP senders' Hestia mailboxes hourly, a week first, applies the one-click tokens once and acks only after (operator 13/12)", async () => {
+    let clock = Date.parse("2026-12-13T14:00:00.000Z");
+    const reads: Array<{ days: number; maildirs: string[] }> = [];
+    const calls: string[] = [];
+    const vm_lab_f = { read: async (days: number, maildirs: string[]): Promise<Vm110Read> => { reads.push({ days, maildirs }); calls.push("read");
+      return { messages: [Buffer.from(dsn("5.1.1").replace(ours, "<other@x.example>").replace("bob@shop.gr", "old@shop.gr"))], tokens: new Map([["brand.example", ["bad.token.0123456789abcdef"]]]) }; },
+    ack: async () => { calls.push("ack"); } };
+    const transports = { for: () => ({}), gmailFor: async () => null } as unknown as MailTransports;
+    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, vm_lab_f, now: () => new Date(clock).toISOString(),
+      campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
+    await service.createSender(owner, mailSenderCreateSchema.parse({ address: "noreply@brand.example", displayName: "oll4", footerAddress: "brand.example",
+      config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 5, perDay: 500 } }), "t");
+    const list = await service.createList(owner, { name: "L", description: "", source: "MANUAL", consentBasis: "CONSENT" });
+    await service.importContacts(owner, list.id, { text: "old@shop.gr" }, "t");
+    await service.healthTick();
+    await service.healthTick();
+    clock += 60 * 60_000;
+    await service.healthTick();
+    expect(reads).toEqual([{ days: 7, maildirs: ["/home/oll4com/mail/oll4.com/work", "/home/*/mail/brand.example/info"] }, { days: 1, maildirs: expect.any(Array) }]);
+    expect(calls).toEqual(["read", "ack", "read", "ack"]);
+    expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
+  });
+  it("parses the public-host script's lines and maps only SMTP senders to Hestia mailboxes", () => {
+    const read = parseVm110(`M ${Buffer.from("raw mail").toString("base64")}\nU oll4.com abc.def.0123456789abcdef\nU oll4.com bad token; rm -rf /\ngarbage\n`);
+    expect(read.messages.map(String)).toEqual(["raw mail"]);
+    expect([...read.tokens]).toEqual([["oll4.com", ["abc.def.0123456789abcdef"]]]);
+    expect(vm110Maildirs([])).toEqual(["/home/oll4com/mail/oll4.com/work"]);
+  });
   it("reads a 3-day thread again only when Gmail lists it with another historyId, each message raw once (CPU plan 4.4)", async () => {
     let historyId = "h1";
     let messages = ["m1"];
     const threadReads: string[] = [];
     const rawReads: string[] = [];
     const gmail = {
-      listThreads: async ({ q }: { q: string }) => q.includes("mailer-daemon") ? { ids: [], nextPageToken: null }
-        : { ids: ["t1"], historyIds: new Map([["t1", historyId]]), nextPageToken: null },
+      listMessages: async () => ({ ids: [], nextPageToken: null }),
+      listThreads: async () => ({ ids: ["t1"], historyIds: new Map([["t1", historyId]]), nextPageToken: null }),
       thread: async (id: string) => { threadReads.push(id); return { messages: messages.map((message) => ({ id: message })) }; },
       message: async (id: string) => { rawReads.push(id); return { raw: Buffer.from("From: someone@x.example\r\nSubject: hello\r\n\r\nHi\r\n").toString("base64url") }; },
     };

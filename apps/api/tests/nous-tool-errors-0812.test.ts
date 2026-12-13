@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClipboardItem } from "@space/contracts";
 import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { createNousLessons } from "../src/nous/lessons.js";
 
 const owner = "user:operator";
 const ctx = { owner, turnId: "nous_turn:t1", callId: "toolu_1", traceId: "trace:1" };
@@ -13,7 +14,7 @@ function tools(overrides: Partial<NousToolDeps> = {}) {
     plans: { list: async () => plans, get: async (_owner: string, id: string) => plans.find((item) => item.id === id) ?? null, update: vi.fn(async (_o: string, id: string) => { const found = plans.find((item) => item.id === id); if (!found) throw new Error(`Clipboard item ${id} was not found.`); return found; }) } as never,
     tasks: { list: async () => [{ id: "task:77aa88bb99cc", title: "Nightly backup" }] } as never,
     notifications: { list: async () => [{ id: "notification:1c084e1fc556494894e20bd5", title: "Approve the promote" }], resolve: async () => true } as never,
-    lessons: { recall: async () => [], count: async () => 0 } as never,
+    lessons: createNousLessons({ notes: async () => [] }),
     ...overrides
   } as unknown as NousToolDeps);
 }
@@ -32,9 +33,10 @@ describe("Daily Nous errors 8/12", () => {
     expect((await f.execute("space_plan_update", { plan: "77aa88bb", progressPercentage: 5 }, ctx)).result).toMatch(/task:77aa88bb99cc.*space_task_update/);
   });
 
-  it("space_lessons with no form names the three with an example each", async () => {
+  it("space_lessons with no form reads the index and names the other forms", async () => {
     const outcome = await tools().execute("space_lessons", {}, ctx);
-    expect(outcome).toMatchObject({ ok: false, display: "Give query, duplicates or merge" });
+    expect(outcome).toMatchObject({ ok: true, display: "Listed 0 lessons" });
+    expect(outcome.result).toContain("No lessons yet.");
     expect(outcome.result).toMatch(/"query".*"duplicates": true.*"merge": \{"into"/);
   });
 });

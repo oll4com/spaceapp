@@ -50,7 +50,7 @@ const askFields = {
   dataOwner: needsYouDataFields.dataOwner.describe("Whose data it needs (operator 7/12): PERSONAL (their own phone, ID, personal account), COMPANY (name it in `company`), "
     + "BOTH (`company` says which part is whose) or NONE (only a click or a code). Required when the item asks for a value, a document, a bank, a payment, KYC/ID or a phone/SMS step."),
   company: needsYouDataFields.company.describe("With COMPANY or BOTH: which company (INTRATRADE/UnboxExpert, OLL4, SpaceApp, EXAMPLECO, example.invalid); with BOTH also which part is whose."),
-  question: z.string().trim().min(1).max(300).optional().describe("The ONE question the operator answers from the card, in English (their answer reaches you as their message about this pane)."),
+  question: z.string().trim().min(1).max(300).optional().describe("The ONE question the operator answers from the card, in the operator's language (their answer reaches you as their message about this pane)."),
   options: z.array(z.string().trim().min(1).max(80)).min(1).max(6).optional().describe("The answers to pick from, at most 6."),
   recommended: z.string().trim().min(1).max(80).optional().describe("Your recommendation: one of the options; required whenever you give options."),
   code: z.literal(true).optional().describe("R27-3: the item asks the operator for a one-time code (2FA, OTP, SMS) that only reaches them: they type it on the card and "
@@ -94,9 +94,9 @@ export const notifyOperatorArgsSchema = z.object({
   pane: z.string().trim().min(1).max(160).optional().describe("The pane that needs the operator. Give it, or `plan` when no pane works on it (a card with neither never shows in Needs you)."),
   plan: z.string().trim().regex(/^clipboard:[A-Za-z0-9_-]{6,80}$/).optional().describe("The plan (clipboard:<id>) the card is about. Without a pane the card is that plan's "
     + "Needs you item (one per plan; it opens the plan); with a pane it ties the card to the plan, so it moves to the plan when the pane closes."),
-  title: z.string().trim().min(1).max(80).describe("What waits there, in a few English words."),
+  title: z.string().trim().min(1).max(80).describe("What waits there, in a few words in the operator's language."),
   items: z.array(z.object({
-    text: z.string().trim().min(1).max(200).describe("One thing only the operator can do, in English, at most 200 characters (details stay in the pane)."),
+    text: z.string().trim().min(1).max(200).describe("One thing only the operator can do, in the operator's language, at most 200 characters (details stay in the pane)."),
     ref: z.string().trim().min(1).max(120).optional().describe("The notification, decision or task id it comes from; a copilot question held for you goes to the operator with the card."),
     since: z.string().trim().min(3).max(200).optional().describe("What changed since the operator answered the same question (R16-2); the card shows it as \"Since then\"."),
     ruleDiffers,
@@ -117,7 +117,7 @@ export type NotifyOperatorArgs = z.infer<typeof notifyOperatorArgsSchema>;
 export const focusPaneSchema = z.object({
   room: z.string().trim().min(1).max(200).describe("The room's name as shown in the world (or its id)."),
   pane: z.string().trim().min(1).max(160).describe("A pane's name in that room (Andy, Bob, ...)."),
-  reason: z.string().trim().min(1).max(200).describe("What only the operator can do or answer there, in one English line (it is the card's item)."),
+  reason: z.string().trim().min(1).max(200).describe("What only the operator can do or answer there, in one line in the operator's language (it is the card's item)."),
   ref: z.string().trim().min(1).max(120).optional().describe("The notification, decision or task id it comes from; a copilot question held for you goes to the operator with the card."),
   since: z.string().trim().min(3).max(200).optional().describe("What changed since the operator answered the same question (R16-2); the card shows it as \"Since then\"."),
   ruleDiffers,

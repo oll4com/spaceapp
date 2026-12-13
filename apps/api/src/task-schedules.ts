@@ -59,6 +59,8 @@ export const TASK_CLEAR_CONTEXT_TOKENS = 150_000;
 export const TASK_STAGGER_MS = 60_000;
 /** Goal 35813e48 ("never leave for tomorrow what can be done now"): each 10 minutes a task stays untyped past due on an idle pane is a miss; Nous hears the second. */
 export const TASK_RETRY_MS = 10 * 60_000;
+/** 13/12 (task:H3UYqXDDV7Yi run 3241): a draft dropped a 12 h audit 20 minutes after due; a draft-held run now waits this long (or to its window end) for Nous to clear it. */
+export const TASK_DRAFT_WAIT_MS = 3 * 60 * 60_000;
 /** R58 (goal 35813e48): every copilot that takes briefs (Nous's own list, tools.ts) gets its task as one: its CLI sits in its run loop, never at an empty prompt. */
 const BRIEF_MODES = new Set<Pane["mode"]>(["MARKETING_COPILOT", "FREELANCE_COPILOT", "DESIGN", "APP_STUDIO", "VIDEO", "SECURITY_COPILOT", "MONITORING_COPILOT"]);
 /** 11-12/11 (Score daily tasks): one pane call that did not answer held every later due task of the tick; each occurrence gets this long, then the tick goes on. */
@@ -116,9 +118,10 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     const waitOrSkip = async (reason: string, status: "SKIPPED" | "FAILED" = "SKIPPED", atOnce = false) => {
       if (!atOnce && (now() < windowEnd || now() - firstTried.get(occurrence)! < TASK_RETRY_MS)) return "WAITING" as const;
       // The skip hands over to the latest occurrence already due (never past it), which gets its own window.
-      let latest = nextDue;
+      // 13/12: an INTERVAL skip keeps its period (dueAt + interval), never now + interval.
+      let latest = nextDue ?? (recurrence.kind === "INTERVAL" ? Date.parse(dueAt) + recurrence.minutes * 60_000 : null);
       while (latest !== null) { const after = nextDotScheduleRun(recurrence, schedule.timeZone, latest); if (after === null || after > now()) break; latest = after; }
-      const nextRunAt = latest !== null && latest <= now() ? new Date(latest).toISOString() : following();
+      const nextRunAt = latest !== null ? new Date(latest).toISOString() : following();
       if (!await advance(`${status === "FAILED" ? "Failed" : "Skipped"} ${dueAt}: ${reason}.`, status, nextRunAt)) return "LOST" as const;
       // A missed run is never silent: Nous hears it with its cause.
       await deps.notice?.(task.ownerUserId, `task-missed:${task.id}`, `Scheduled task "${task.title}" (${task.id}) missed ${dueAt}: ${reason}.`).catch(() => undefined);
@@ -142,6 +145,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     }
     // R44-3 (3/11: TOP IMPORTS watch, 5 weekly Monday tasks, the Reddit task and the Nous daily upgrade round had no pane, and each run was a silent
     // reminder): a recurring agent task whose pane is gone, or that has none, gets a new CLI pane in its room (or the room it last ran in), bound to it.
+    // shortcut: a deleted Mail Copilot pane's task also gets a plain CLI pane (its mode is gone with it); bind it to the open Mail Copilot pane if one runs mail work again.
     if (!pane && task.source === "AGENT" && recurrence.kind !== "ONCE" && deps.openPane && deps.store.bindTaskItem) {
       // 15/11 Temu (XCTF): a lookup that failed read as "no room", and the day's run was spent as a silent reminder; it waits like any failed read.
       let lastRun: Awaited<ReturnType<NonNullable<typeof deps.store.listTaskRuns>>>["runs"][number] | null = null;
@@ -187,7 +191,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         if (opened.size > 1_000) opened.clear();
         opened.add(occurrence);
         // The task itself moves (by id, as space_task_update bind): saving its objective again hit a stale hash and bound an unscheduled copy (Grants 13/11).
-        try { await deps.store.bindTaskItem(task.ownerUserId, task.id, { roomId: room.id, paneId: fresh.id, paneTitle: fresh.paneName ?? fresh.title }); }
+        try { await deps.store.bindTaskItem(task.ownerUserId, task.id, { roomId: fresh.roomId, paneId: fresh.id, paneTitle: fresh.paneName ?? fresh.title }); }
         catch (error) { return waitOrSkip(`its pane was gone; Space opened CLI pane ${fresh.id} in its room and could not bind the task to it (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"})`, "FAILED"); }
         if (goneRoom) await deps.notice?.(task.ownerUserId, `task-moved:${task.id}`, `Scheduled task "${task.title}" (${task.id}) due ${dueAt}: its room ${goneRoom} was deleted; `
           + `the task moved to new CLI pane ${fresh.paneName ?? fresh.title} (${fresh.id}) in room ${room.name ?? room.id}. Bind it to another pane if it belongs there (space_task_update bind).`).catch(() => undefined);
@@ -216,7 +220,8 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     // 19/11 (Score lever Daily tasks: every Antigravity account at 100% of its week until 25/11, and Mail rounds bound to Gemini copilot Bob never ran):
     // a pane whose provider has no room hands this occurrence to an idle CLI pane of a provider with room in its room, else to a new one, and Nous hears
     // it. The task stays bound to its own pane, which takes its runs again once its provider has room.
-    // shortcut: a copilot's task then runs in a plain CLI pane, without the copilot's own rail and settings; a copilot of another provider when that matters.
+    // A Mail Copilot pane's run never goes to a plain CLI pane (operator 13/12: its mail tools refuse there); the Mail Copilot fails over on its own.
+    // shortcut: another copilot's task then runs in a plain CLI pane, without the copilot's own rail and settings; a copilot of another provider when that matters.
     let handedOver = ""; // C22: a run typed into another pane names it and why in its outcome
     const seen = deps.providerRooms && !pane.isClosed ? await deps.inspect(pane).catch(() => null) : null;
     const pool = deps.providerRooms ? quotaPool(pane.terminalRuntimeId, (pane.terminalRuntimeId === "cli:gemini" ? seen?.modelId : null) ?? pane.modelId) : null;
@@ -226,7 +231,7 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
     const resetsAt = seen?.usageLimited ? screenLimitResetsAt(seen.text ?? "", now()) : null;
     const limited = resetsAt !== null && Date.parse(resetsAt) > (nextRun ? Date.parse(nextRun) : windowEnd);
     const pools = pool || limited ? await deps.providerRooms!(task.ownerUserId).catch(() => [] as NousProviderRoom[]) : [];
-    if (limited || noRoomPools(pools).some((entry) => entry.key === pool)) {
+    if (pane.mode !== "MAIL_COPILOT" && (limited || noRoomPools(pools).some((entry) => entry.key === pool))) {
       const from = pane; // a closure loses the narrowing of `let pane`
       const own = limited ? `its pane ${pane.paneName ?? pane.title} is at its usage limit until ${resetsAt}, after the task's next run`
         : `the provider of its pane ${pane.paneName ?? pane.title} (${pool}) has no room now`;
@@ -393,15 +398,17 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         if (misses.size > 1_000) misses.clear();
         misses.set(occurrence, { count: (last?.count ?? 0) + 1, at: now() });
         // 4/12 Bruno/Nik, Hugo: a draft Space did not type outlived pane restarts, and each API restart told Nous again, so Nous restarted them in a loop (05:49, 06:31, 07:43).
-        // 10/12 Kate (task:hks0x9BeypaQ): a drop left no trace of what it read, so a false draft could not be told from a real one; it now quotes the screen's last rows (already redacted).
-        // 13/12 audit: OpenCode's input box sits above its 3 footer rows, so the quote takes the 6 rows roomComposerEmpty reads.
-        const shown = (observed.screenText ?? observed.text ?? "").split("\n").map((line) => line.trim()).filter(Boolean).slice(-6).join(" ⏎ ").slice(-600);
-        if (last?.count === 1 && drop) return waitOrSkip(`${reason}; retried once ${TASK_RETRY_MS / 60_000} minutes later and dropped, so clear the draft and run the task again (its screen ended: "${shown}")`, status, true);
         if (last?.count === 1) await deps.notice?.(task.ownerUserId, `task-waits:${task.id}`, `Scheduled task "${task.title}" (${task.id}, due ${dueAt}) is still untyped `
           + `${Math.round((now() - Date.parse(dueAt)) / 60_000)} minutes later on idle pane ${pane.paneName ?? pane.title}, retried each tick: ${reason}. Read the pane (space_read_pane); `
           + "clear a draft (space_clear_pane_draft) or restart the pane (space_restart_pane) so the task can type.").catch(() => undefined);
       }
-      return waitOrSkip(reason, status);
+      if (!drop || observed?.state !== "IDLE") return waitOrSkip(reason, status);
+      // 10/12 Kate (task:hks0x9BeypaQ): a drop left no trace of what it read, so a false draft could not be told from a real one; it now quotes the screen's last rows (already redacted).
+      // 13/12 audit: OpenCode's input box sits above its 3 footer rows, so the quote takes the 6 rows roomComposerEmpty reads.
+      const shown = (observed.screenText ?? observed.text ?? "").split("\n").map((line) => line.trim()).filter(Boolean).slice(-6).join(" ⏎ ").slice(-600);
+      const waited = now() - Date.parse(dueAt);
+      return waitOrSkip(`${reason}; retried each tick for ${Math.round(waited / 60_000)} minutes and dropped, so clear the draft and run the task again (its screen ended: "${shown}")`,
+        status, waited >= TASK_DRAFT_WAIT_MS);
     };
     // The prompt this occurrence left in a composer went with the Enter Space pressed there (below): the task was sent.
     const draftAt = draftsSubmitted.get(prompt);

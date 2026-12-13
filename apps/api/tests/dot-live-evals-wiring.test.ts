@@ -30,7 +30,7 @@ function wire(overrides: Record<string, unknown> = {}) {
       createPanes: async () => [{ id: "pane:new", roomId: "room:1" }],
       listEvents: async () => [{ type: "PANE_CREATED", paneId: "pane:new" }, { type: "PANE_CREATED", paneId: "pane:old" }],
       createArtifact: async () => { throw new Error("db down"); },
-      getRoom: async (id: string) => (id === "room:mine" ? { ownerUserId: "user:1" } : Promise.reject(new Error("missing")))
+      getRoom: async (id: string) => (id === "room:mine" ? { ownerUserId: "user:1" } : id === "room:1" ? { id } : Promise.reject(new Error("missing")))
     } as never,
     config: { databaseUrl: undefined, browserEvidenceArtifactRoot: root },
     options: { dotEvalsRepository: { isRunningSession: vi.fn() } as never },

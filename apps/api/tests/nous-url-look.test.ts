@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { createUrlLook, lookAtUrl, startFenceProxy } from "../src/nous/url-look.js";
 import { uiProofMissing, UI_PROOF_HINT } from "../src/nous/request-done.js";
+import { historicalToolHold } from "../src/nous/tool-holds.js";
 
 const viaProxy = (port: number, options: { method?: string; path: string }) => new Promise<number>((resolve, reject) => {
   const req = request({ host: "127.0.0.1", port, method: options.method ?? "GET", path: options.path });
@@ -40,6 +41,21 @@ describe("space_look {url} (Response time 28/11: a UI Done refused 11 times for 
     await expect(look("http://127.0.0.1:4911/")).rejects.toThrow(/Private and local addresses/);
     const answer = await lookAtUrl(look, "http://10.0.0.1/", 1_000_000);
     expect(answer).toMatchObject({ ok: false, refused: true });
+  });
+
+  it("refuses a file:// URL or a local path as no web page, before any Chrome starts (Daily Nous errors 11/12 'getaddrinfo ENOTFOUND file')", async () => {
+    let looked = 0;
+    const look = async () => { looked += 1; return { png: Buffer.from("png"), url: "https://example.com/" }; };
+    for (const url of ["file:///var/lib/spaceapp-user/agent-workspace/nous/shot.png", "/var/lib/spaceapp-user/agent-workspace/nous/shot.png", "~/shot.png"]) {
+      const answer = await lookAtUrl(look, url, 1_000_000);
+      expect(answer).toMatchObject({ ok: false, refused: true, display: "Not a web page" });
+      expect(answer.result).toContain("space_look {artifactId}");
+    }
+    expect(looked).toBe(0);
+    expect((await lookAtUrl(look, "example.com/page", 1_000_000)).ok).toBe(true);
+    expect((await lookAtUrl(look, "//example.com/page", 1_000_000)).ok).toBe(true);
+    expect(historicalToolHold("space_look", "getaddrinfo ENOTFOUND file Nothing was captured.")).toBe(true);
+    expect(historicalToolHold("space_look", "getaddrinfo ENOTFOUND example.invalid Nothing was captured.")).toBe(false);
   });
 
   it("answers with the image and a citation that meets the Done screenshot check", async () => {

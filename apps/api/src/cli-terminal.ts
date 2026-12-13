@@ -63,7 +63,9 @@ import {
   type PaneCliTurnActivityResponse,
   type PaneCliWebSocketClientMessage,
   type PaneCliWebSocketServerMessage,
-  type PaneCliWebSocketToken
+  type PaneCliWebSocketToken,
+  agentWritingLanguageOf,
+  type AgentLanguage
 } from "@space/contracts";
 import {
   SpaceConflictError,
@@ -686,6 +688,7 @@ export interface CliEnvironmentContext {
   geminiConversationId?: string | null;
   nativeTaskRef?: string | null;
   paneMode?: Pane["mode"] | null;
+  language?: AgentLanguage | null;
 }
 
 // Plan clipboard:VypZ4sl7NR04 M5 (20/11): the light copilot panes compact at 120k, others at the launcher's 400k; Design and Video
@@ -1113,7 +1116,8 @@ export function buildCliEnvironment(config: SpaceApiConfig, context: CliEnvironm
     if (context.purpose !== "LOGIN" && !(context.cwd && pathInside(config.cliWorkspaceRoot, context.cwd))) {
       env.SPACE_AGENT_BOOTSTRAP = buildSpaceAgentBootstrapPrompt({
         channel: "CLI", roomId: context.roomId, paneId: context.paneId, cliSessionId: context.cliSessionId, runtimeId: context.runtimeId,
-        publicMemoryFiles: config.publicDistribution ? { indexPath: config.spaceMemoryIndexPath, monthlyPath: config.spaceMemoryMonthlyPath } : null
+        publicMemoryFiles: config.publicDistribution ? { indexPath: config.spaceMemoryIndexPath, monthlyPath: config.spaceMemoryMonthlyPath } : null,
+        language: context.language
       });
     }
     // Only a pane's own pick (or a full Claude id) pins its model; the runtime's generic default id never does.
@@ -3298,7 +3302,12 @@ export class CliTerminalManager {
       nativeTaskRef: nativeTaskRef ?? (boundSession.runtimeId === "cli:gemini" ? boundSession.codexThreadId : null)
     };
     let paneMode: Pane["mode"] | null = null;
+    let language: AgentLanguage | null = null;
     if (session.runtimeId === "cli:claude") try { paneMode = (await this.options.store.getPane(session.paneId)).mode; } catch { /* the launcher's 400k */ }
+    if (session.runtimeId === "cli:claude") try {
+      const owner = (await this.options.store.getRoom(session.roomId)).ownerUserId;
+      if (owner) language = agentWritingLanguageOf(await this.options.store.getUserSettings(owner));
+    } catch { /* unread settings: no language rule, as before */ }
     const env = buildCliEnvironment(this.options.config, {
       roomId: session.roomId,
       paneId: session.paneId,
@@ -3312,7 +3321,8 @@ export class CliTerminalManager {
       reasoningEffort: boundSession.reasoningEffort,
       geminiConversationId: boundSession.codexThreadId ?? spawnSession.nativeTaskRef ?? undefined,
       nativeTaskRef: spawnSession.nativeTaskRef,
-      paneMode
+      paneMode,
+      language
     });
     if (env.TMPDIR && !isDirectOperatorParityRuntime(session.runtimeId)) {
       await mkdir(env.TMPDIR, { recursive: true });

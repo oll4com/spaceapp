@@ -9,6 +9,7 @@ import type { DashboardAgentsSample } from "../src/room-routes.js";
 import type { BoardPaneInput } from "../src/nous/pane-board.js";
 import { closeoutSince, closeoutSkipReason, createStandingOrders, parkedPane, questionOpen, keptOpenForTask, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SWEEP_PANE_TITLE, paneBoundToWork, paneHasPendingTask, panePendingWorktrees, planWaitsFor, savesToMemory, verifyMemorySave, worktreeHasPendingDeliverables, WORKTREE_CLEAN_TTL_MS, type CloseoutBrowser, type StandingOrdersDeps, type SweepRequest } from "../src/nous/standing-orders.js";
 import { createPaneSaves } from "../src/nous/last-answer.js";
+import { taskRunPanes } from "../src/nous/pane-later-holds.js";
 import { nousUtilization } from "../src/nous/utilization.js";
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { deferralLines, localDayHour, renderDailyReview, requestKey, type NousDeferral } from "../src/nous/daily-review.js";
@@ -131,6 +132,16 @@ describe("finished panes (close-out candidates)", () => {
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.")), base)).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Engineer Copilot lead pane; keep open.")), { ...base, tasks: daily })).toBe("keep-open");
     expect(closeoutSkipReason(input(andy, "done", kept("Bound to daily task.", "BLOCKED")), { ...base, tasks: daily })).toBe("keep-open");
+    // Operator 13/12 (Hugo "kept for its next dated check", Oscar running a task in place of its own pane): a pane a task's run prompted last closes once it finished, whatever the note.
+    const ran = { ...base, taskRunAt: new Map([[andy.id, T0 - 40 * MIN]]) };
+    expect(closeoutSkipReason(input(andy, "done", kept("Daily check done; kept for its next dated check.")), ran)).toBeNull();
+    expect(closeoutSkipReason(input(andy, "done", kept("Cycle ended, the daily job stays scheduled.", "WAITING_DATE")), ran)).toBeNull();
+    // Work prompted after the run, a run still going (finished before it) or no run keep the mark; a task due within the hour still holds the pane.
+    expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), { ...ran, promptedAt: () => T0 - 35 * MIN })).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), { ...ran, taskRunAt: new Map([[andy.id, T0 - 20 * MIN]]) })).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.")), base)).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Kept for step 3.", "WAITING_OPERATOR")), ran)).toBe("keep-open");
+    expect(closeoutSkipReason(input(andy, "done", kept("Kept.")), { ...ran, tasks: [task(andy.id, { kind: "DAILY", nextRunAt: iso(T0 + 30 * MIN) })] })).toBe("task");
     // Copilot-style panes run a CLI and close the same way.
     expect(closeoutSkipReason(input(cli("pane:mkt00001", "Kate", { mode: "MARKETING_COPILOT" } as Partial<Pane>), "idle"), base)).toBeNull();
     // ...unless it still owns an approved post scheduled, or that could not be read (operator rule 9/11).
@@ -255,6 +266,19 @@ function fixture(options: { panes?: PaneState[]; plans?: ClipboardItem[]; tasks?
     // Item 7 A: the newest tick's "Finished pane" inbox lines, in the old list's form.
     finished: () => notice.mock.calls.slice(tickFrom).filter(([, key]) => key.startsWith("finished:")).map(([, , line]) => `- ${line.replace(/^Finished pane /, "")}`).join("\n") };
 }
+
+describe("taskRunPanes (operator 13/12: panes a task's run prompted last)", () => {
+  it("reads every page, skips untyped runs and keeps each pane's newest run beside its bound tasks' last run", async () => {
+    const pages: Record<string, { runs: Array<{ id: string; paneId: string | null; at: string; typed: boolean }>; hasMore: boolean }> = {
+      first: { runs: [{ id: "9", paneId: "pane:oscar001", at: iso(T0 - 5 * MIN), typed: false }, { id: "8", paneId: "pane:oscar001", at: iso(T0 - 20 * MIN), typed: true }], hasMore: true },
+      "8": { runs: [{ id: "7", paneId: "pane:hugo0001", at: iso(T0 - 90 * MIN), typed: true }, { id: "6", paneId: null, at: iso(T0), typed: true }], hasMore: false } };
+    const seen: Array<string | undefined> = [];
+    const tasks = [{ paneId: "pane:hugo0001", schedule: { lastRunAt: iso(T0 - 60 * MIN) } }] as unknown as TaskItem[];
+    const last = await taskRunPanes(tasks, async ({ before }) => { seen.push(before); return pages[before ?? "first"]!; });
+    expect(seen).toEqual([undefined, "8"]);
+    expect([...last]).toEqual([["pane:hugo0001", T0 - 60 * MIN], ["pane:oscar001", T0 - 20 * MIN]]);
+  });
+});
 
 describe("a pane that reports it finished comes at once (operator 28/10 14:59 BKK «θελω αμεσα»)", () => {
   const done = (status: PaneReport["status"], source: PaneReport["source"] = "AGENT", paneId = andy.id): PaneReport =>
@@ -815,7 +839,8 @@ describe("the standing orders tick", () => {
     const browsers = new Map<string, CloseoutBrowser>([[web.id, { tabs: 7, held: null, activeAt: iso(T0 - 40 * MIN) }], [held.id, { tabs: 1, held: "handoff", activeAt: iso(T0 - 50 * MIN) }],
       [andy.id, { tabs: 5, held: null, activeAt: iso(T0 - 2 * MIN) }]]);
     const f = fixture({ panes: [{ pane: andy, state: "done", since: iso(T0 - 31 * MIN) }, { pane: web, state: "idle", since: null }, { pane: held, state: "idle", since: null }, { pane: shell, state: "idle", since: null }], browsers });
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 3, stalledPlans: 0, turn: null });
+    // Operator 13/12: the tick names its idle CLI panes for the step log; browser panes are not CLI panes.
+    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 3, stalledPlans: 0, turn: null, idlePanes: ["Main/Andy", "Main/Shell"] });
     const text = f.finished();
     // The AI CLI pane still saves first; its crowded browser shows so its finished tabs close if it stays open.
     expect(text).toContain(`- Main/Andy · done 31 min · browser: 5 tabs (kept open: have it close the finished ones, browser hygiene) · save not asked yet → send it exactly "${NOUS_SAVE_TEXT}"`);
@@ -839,7 +864,7 @@ describe("the standing orders tick", () => {
 
   it("asks Nous to re-check its own old card on a finished pane, and stays quiet once Nous records that the operator still owes it", async () => {
     const f = fixture({ notifications: [card("2026-10-19T13:32:00.000Z")] });
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 1, stalledPlans: 0, turn: "STARTED" });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, stalledPlans: 0, turn: "STARTED" });
     expect(f.text()).toContain("## Your cards on finished panes");
     expect(f.text()).toContain(`- Main/Andy · done 31 min · your card "Sign in to GitLab" [notification:card0001] since 2026-10-19 13:32 UTC still open → read the pane (space_pane_reports); `
       + "nothing left for the operator: resolve it (space_resolve_notification); still theirs: space_pane_checked WAITING_OPERATOR with nextCheckInMinutes");
@@ -903,7 +928,7 @@ describe("the standing orders tick", () => {
 
   it("asks Nous to send the save, verifies it from the pane's reports, asks for the close, and stops once Nous closed the pane", async () => {
     const f = fixture();
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 1, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 1, stalledPlans: 0, turn: null });
     expect(f.finished()).toContain(`- Main/Andy · done 31 min · save not asked yet → send it exactly "${NOUS_SAVE_TEXT}" (space_send_to_pane, when now)`);
     // The same unhandled line is not repeated within 30 minutes.
     f.advance(10 * MIN);
@@ -925,7 +950,7 @@ describe("the standing orders tick", () => {
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "CLOSED", reason: "closed by Nous after its memory save" });
     f.state.panes = [];
     f.advance(10 * MIN);
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     // One inbox line per finish, no STANDING turn (item 7 A).
     expect(f.notice.mock.calls.filter(([, key]) => key === `finished:${andy.id}`)).toHaveLength(2);
     expect(f.standing).not.toHaveBeenCalled();
@@ -1024,7 +1049,7 @@ describe("the standing orders tick", () => {
     saving.advance(MIN);
     saving.state.panes = [{ pane: andy, state: "done", since: iso(T0 + 45_000) }];
     saving.state.reports = [report(andy.id, iso(T0 + 45_000), "Saved to Space Memory: space_memory:ab12cd34ef56.")];
-    expect(await saving.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await saving.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(saving.finished()).toBe("");
     saving.advance(2 * MIN);
     await saving.orders.tickOwner(owner);
@@ -1066,9 +1091,9 @@ describe("the standing orders tick", () => {
     f.state.reports = [report(eve.id, iso(T0 + 2 * MIN), "Saved what I learned: space_memory:ab12cd34ef56.")];
     f.advance(5 * MIN);
     // The snapshot read it done, its turn runs now: no close and no "close it now" line; the row stays verified for the next tick.
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     state.working = false; state.typed = true;
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(closePane).not.toHaveBeenCalled();
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "VERIFIED" });
     // The close of a finished pane on a pool with no room.
@@ -1093,7 +1118,7 @@ describe("the standing orders tick", () => {
     f.state.reports = [report(andy.id, iso(T0 + 2 * MIN), "Saved what I learned: space_memory:ab12cd34ef56.")];
     f.advance(5 * MIN);
     // Verified this tick, the pane fresh from its save turn: closed at once, no STANDING turn.
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(closePane).toHaveBeenCalledWith(owner, room.id, andy.id);
     expect((await f.closeouts.list(owner))[0]).toMatchObject({ state: "CLOSED", reason: "closed by Space after its memory save" });
     // Operator 3/12: Nous hears every close Space makes itself.
@@ -1251,7 +1276,7 @@ describe("the standing orders tick", () => {
     expect(f.finished()).toContain('- Main/Bob · done 31 min · task "Weekly report": Space reopens the pane when it runs · save not asked yet');
     f.state.settings = nousSettingsSchema.parse({ enabled: true, standingOrders: { closeFinishedPanes: false, dailyReview: false } });
     f.advance(31 * MIN);
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 0, turn: null });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 0, turn: null });
     expect(f.notice.mock.calls.filter(([, key]) => key.startsWith("finished:"))).toHaveLength(1);
   });
 
@@ -1259,7 +1284,7 @@ describe("the standing orders tick", () => {
     const stalled = plan("clipboard:a", andy.id, 40, iso(T0 - 4 * 3_600_000));
     const f = fixture({ panes: [{ pane: andy, state: "idle", since: iso(T0 - 10 * MIN) }], plans: [stalled, plan("clipboard:b", andy.id, 10, iso(T0 - 30 * MIN))],
       standing: async () => "CAPPED" });
-    expect(await f.orders.tickOwner(owner)).toEqual({ paneLines: 0, stalledPlans: 1, turn: "CAPPED" });
+    expect(await f.orders.tickOwner(owner)).toMatchObject({ paneLines: 0, stalledPlans: 1, turn: "CAPPED" });
     expect(f.text()).toContain("## Stalled plans (operator rule: every open plan moves to 100%; take exactly one concrete action per plan now)");
     expect(f.text()).toContain('- [clipboard:a] "Plan a" IN_PROGRESS 40% · unchanged 4 h');
     expect(f.text()).not.toContain("clipboard:b");

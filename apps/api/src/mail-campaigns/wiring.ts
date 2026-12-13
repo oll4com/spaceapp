@@ -15,6 +15,7 @@ import { createMailCampaignsService, type MailCampaignsService, type MailCampaig
 import { mailSite } from "./site.js";
 import { registerMailSiteFeed } from "./site-feed.js";
 import { registerMailSiteOptin } from "./site-optin.js";
+import type { Vm110Signals } from "./vm_lab_f-signals.js";
 
 export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   databaseUrl: string | null | undefined;
@@ -46,6 +47,8 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   senderJob: boolean;
   /** Instance job mail-campaign-health (stable only): address health and Gmail senders' bounces and replies every 10 minutes. */
   healthJob?: boolean;
+  /** public-host's mailboxes for the health job (`vm_lab_f-signals.ts`); absent: no key for public-host on this instance. */
+  vm_lab_f?: Vm110Signals;
   log: { warn(details: unknown, message: string): void };
 }
 
@@ -107,7 +110,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   const mailboxCorrespondents = async (owner: string, account: string, days: number) => {
     const google = deps.google();
     if (!google?.googleConfigured || !(await google.googleAccounts(owner)).some((entry) => entry.email === account)) throw new Error(`${account} is not one of your connected Google accounts.`);
-    const gmail = createGmailClient({ accessToken: await google.googleAccessToken(owner, account, "MAIL_READ"), fetchImpl: deps.fetchImpl });
+    const gmail = createGmailClient({ accessToken: await google.googleAccessToken(owner, account, "MAIL_READ"), fetchImpl: deps.fetchImpl, account, caller: "mail-campaigns import" });
     const people = new Map<string, { name: string; address: string }>();
     let pageToken: string | undefined;
     // shortcut: at most 1,000 sent threads per import (10 pages); a bigger mailbox imports in several passes by days.
@@ -124,13 +127,13 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
     }
     return [...people.values()];
   };
-  const service = createMailCampaignsService({ repository, transports, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
     notify: deps.notifications, mailPane, coversApproval: deps.coversApproval,
     ownMailboxes: async (owner) => (await deps.google()?.googleAccounts(owner).catch(() => []) ?? []).map((account) => account.email),
     seedMessage: async (owner, account, messageId) => {
       const google = deps.google();
       if (!google?.googleConfigured || !(await google.googleAccounts(owner)).some((entry) => entry.email === account)) return null;
-      return gmailMessageById(createGmailClient({ accessToken: await google.googleAccessToken(owner, account, "MAIL_READ"), fetchImpl: deps.fetchImpl }), messageId);
+      return gmailMessageById(createGmailClient({ accessToken: await google.googleAccessToken(owner, account, "MAIL_READ"), fetchImpl: deps.fetchImpl, account, caller: "mail-campaigns seed" }), messageId);
     },
     unsubscribeKey: Buffer.from(hkdfSync("sha256", Buffer.from(deps.unsubscribeSecret, "utf8"), Buffer.from("space-mail-campaigns"), Buffer.from("unsubscribe-token"), 32)),
     unsubscribeBase: unsubscribeBase(deps.unsubscribeBase ?? process.env.SPACE_MAIL_UNSUBSCRIBE_BASE_URL),

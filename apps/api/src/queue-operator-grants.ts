@@ -4,7 +4,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CliBridgeClaims } from "./mail-copilot/agent-routes.js";
 import { withoutNegatedRelease } from "./nous/guardrails.js";
-import type { Pane } from "@space/contracts";
+import { BROWSER_IDLE_DEFAULT_MINUTES, type Pane } from "@space/contracts";
 import { isCliPane } from "./pane-guards.js";
 import { lastSpacePromptAt, nousOpened, onSpacePrompt, spacePromptAt } from "./space-prompts.js";
 
@@ -201,15 +201,16 @@ export function operatorWorkHold(paneId: string, working: boolean, since: string
   return why && (working || nowMs - settled < graceMs) ? why : null;
 }
 /** How long after its turn settled, or they last typed there, a pane the operator prompted stays theirs to close (operatorCloseHold). */
-export const OPERATOR_PANE_IDLE_MS = 60 * 60_000;
+// Operator 13/12: the owner's "Close unused browsers and CLI panes after" (browserIdle) sets it; this is its default.
+export const OPERATOR_PANE_IDLE_MS = BROWSER_IDLE_DEFAULT_MINUTES * 60_000;
 /**
  * Operator 3/12 23:19 BKK nous_msg:d88f2456 («Κανένα άλλο pane δεν είναι δικό μου … έπρεπε να μπορείς να τα κλείσεις ακόμα και δικά μου»): one line
  * they typed once kept a Nous pane "the operator's" for good (17 close refusals that day). With "Close your own panes too" on (`closeOwn`), a pane
  * they prompted is theirs only while its turn runs and OPERATOR_PANE_IDLE_MS after; off, or a fresh pane they opened, as operatorPaneReason.
  */
-export function operatorCloseHold(pane: Pick<Pane, "id" | "mode" | "createdAt">, closeOwn: boolean, working: boolean, since: string | null, nowMs = Date.now()): string | null {
+export function operatorCloseHold(pane: Pick<Pane, "id" | "mode" | "createdAt">, closeOwn: boolean, working: boolean, since: string | null, nowMs = Date.now(), idleMs = OPERATOR_PANE_IDLE_MS): string | null {
   const why = operatorPaneReason(pane, nowMs);
-  return why && closeOwn && operatorPromptReason(pane.id) ? operatorWorkHold(pane.id, working, since, nowMs, OPERATOR_PANE_IDLE_MS) : why;
+  return why && closeOwn && operatorPromptReason(pane.id) ? operatorWorkHold(pane.id, working, since, nowMs, idleMs) : why;
 }
 /** A CLI pane Space never prompted is the operator's this long after it opened (operatorPaneReason). */
 export const OPERATOR_FRESH_PANE_MS = 30 * 60_000;

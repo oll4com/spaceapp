@@ -69,7 +69,7 @@ export type VaultFlowBrowser = {
  * key's capture and the confirm). Another actor's step waits (VAULT_FLOW_HELD); the holder's step lands in the flow's own tab, brought
  * back to front when another tab became active, or follows a popup that tab opened. A closed flow tab ends the hold.
  */
-export async function vaultFlowStep(protection: Pick<VaultProtection, "flowHold" | "holdFlow" | "endFlow">, browser: VaultFlowBrowser, pane: Pane,
+export async function vaultFlowStep(protection: Pick<VaultProtection, "flowHold" | "holdFlow" | "endFlow" | "tabReadsRunning">, browser: VaultFlowBrowser, pane: Pane,
   actor: string | undefined, traceId: string): Promise<void> {
   const hold = protection.flowHold(pane.id);
   if (!hold) return;
@@ -79,7 +79,10 @@ export async function vaultFlowStep(protection: Pick<VaultProtection, "flowHold"
   const active = listed?.pages.find((page) => page.pageId === listed.activePageId);
   const tab = active?.openerPageId === hold.tab ? active.pageId : hold.tab;
   protection.holdFlow(pane.id, actor, tab);
-  if (listed && listed.activePageId !== tab) await browser.activatePage?.(pane, tab, traceId, { holderType: "AGENT", holderId: actor });
+  if (listed && listed.activePageId !== tab) {
+    if (protection.tabReadsRunning(pane.id)) throw new SpaceConflictError(TAB_GATE_BUSY);
+    await browser.activatePage?.(pane, tab, traceId, { holderType: "AGENT", holderId: actor });
+  }
 }
 
 export function createVaultProtection(repository: VaultProtectionStore | null, liveTarget?: (paneId: string) => Promise<VaultHostTarget>,
@@ -88,6 +91,7 @@ export function createVaultProtection(repository: VaultProtectionStore | null, l
   const checked = new Map<string, number>();
   const listeners = new Set<(paneId: string) => void>();
   const holds = new Map<string, FlowHold>();
+  const gates = new Map<string, { reads: number; switches: number }>();
   const flowHold = (paneId: string): FlowHold | null => {
     const hold = holds.get(paneId);
     if (hold && Date.now() - hold.at > VAULT_FLOW_IDLE_MS) holds.delete(paneId);
@@ -153,6 +157,31 @@ export function createVaultProtection(repository: VaultProtectionStore | null, l
       const fill = (await entryOf(paneId))?.fill;
       return fill ? vaultFencedTabs(fill).map((tab) => tab.targetId) : [];
     },
+    /** The pane's active tab when its fence does not cover that tab; null on any doubt (no fence, no tab list, a fenced tab). */
+    async unfencedActiveTab(paneId: string): Promise<string | null> {
+      const fill = (await entryOf(paneId))?.fill;
+      if (!fill || !openPages) return null;
+      const active = (await openPages(paneId).catch(() => null))?.find((page) => page.isActive)?.pageId;
+      return active && !vaultFencedTabs(fill).some((tab) => tab.targetId === active) ? active : null;
+    },
+    /**
+     * Tab reads and tab switches of a fenced browser exclude each other while they run (security review 13/12: a switch to the
+     * filled tab mid-read, and back before the answer, read it). Check and mark are one synchronous step; null when the other runs.
+     */
+    tabGate(paneId: string, kind: "reads" | "switches"): (() => void) | null {
+      const gate = gates.get(paneId) ?? { reads: 0, switches: 0 };
+      if (gate[kind === "reads" ? "switches" : "reads"] > 0) return null;
+      gate[kind] += 1;
+      gates.set(paneId, gate);
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        gate[kind] -= 1;
+        if (!gate.reads && !gate.switches) gates.delete(paneId);
+      };
+    },
+    tabReadsRunning: (paneId: string): boolean => (gates.get(paneId)?.reads ?? 0) > 0,
     onProtected(listener: (paneId: string) => void): () => void { listeners.add(listener); return () => listeners.delete(listener); },
     /** The agent (`cli:<session>`) whose Vault/MFA flow holds this browser, and the flow's tab (vaultFlowStep). */
     flowHold,
@@ -173,6 +202,13 @@ const paneBrowserRoute = /^\/api\/panes\/:id\/browser(\/|$)/;
 const ownerRefused = /^\/api\/panes\/:id\/browser\/(captures|diagnostics)(\/|$)/;
 const cliBrowserRoutes = new Set(["/api/cli/browser/actions", "/api/cli/browser/commands", "/api/cli/browser/cdp", "/api/cli/browser/cdp/status", "/api/cli/browser/context"]);
 const interactionActions = new Set(["navigate", "click", "type", "scroll", "set_viewport", "press"]);
+// Fixed reads of the active tab only (no agent code runs): open while that tab is not fenced (operator 13/12: the fence covers the
+// filled tab, not the whole browser). CDP, DevTools, recordings and captures stay fenced pane-wide (code or time spans tabs).
+const tabReadActions = new Set(["screenshot", "extract_text", "select_state", "select_choose"]);
+const tabReadCommands = new Set(["PAGE_READOUT", "PAGE_FORMS"]);
+const pageListCommands = new Set(["LIST_PAGES", "CREATE_PAGE", "ACTIVATE_PAGE", "CLOSE_PAGE"]);
+export const TAB_GATE_BUSY = "A tab read or tab switch is running on this browser (Vault fence): retry once it answers.";
+const TAB_SWITCHED = "A fenced tab (Vault fill or browser handoff) became active during this read, so its answer is withheld. Show another tab (space_browser_tab_activate) and retry.";
 // The operator handoff stays open under a fence (2026-10-22, Nous decision): a human check or CAPTCHA after a fill, before
 // Submit. Its answers are handoff and lease records only, never page content; the fence holds through and after it.
 const handoffCommands = new Set(["REQUEST_HANDOFF", "HANDOFF_STATUS", "CANCEL_HANDOFF", "RECLAIM_CONTROL"]);
@@ -192,13 +228,41 @@ export function registerVaultFences(app: FastifyInstance, deps: { protection: Va
   controlActivity?: Pick<BrowserControlActivity, "agentFor"> }): void {
   const refuse = (reply: FastifyReply, code: "VAULT_PROTECTED_PANE_PRIVATE" | "VAULT_PROTECTED_SESSION_REQUIRED", message: string) =>
     sendApiError(reply, code === "VAULT_PROTECTED_PANE_PRIVATE" ? 403 : 409, code, message);
-  const fencedCloses = new WeakSet<FastifyRequest>();
+  // Tab lists under a fence: the fenced tabs keep only id, kind and state, never their addresses or titles.
+  const fencedLists = new WeakMap<FastifyRequest, Set<string>>();
+  // Tab reads let through on an unfenced active tab: that tab must still be active, and unfenced, once the read ran.
+  const tabReads = new WeakMap<FastifyRequest, Map<string, string>>();
+  const heldGates = new WeakMap<FastifyRequest, Array<() => void>>();
+  const releaseGates = async (request: FastifyRequest) => { for (const release of heldGates.get(request) ?? []) release(); };
+  app.addHook("onResponse", releaseGates);
+  /** Takes the gate on every pane, all or none (no await inside). */
+  const takeGates = (request: FastifyRequest, reply: FastifyReply, panes: Iterable<string>, kind: "reads" | "switches"): boolean => {
+    const taken: Array<() => void> = [];
+    for (const paneId of panes) {
+      const release = deps.protection.tabGate(paneId, kind);
+      if (!release) { for (const undo of taken) undo(); return false; }
+      taken.push(release);
+    }
+    heldGates.set(request, [...(heldGates.get(request) ?? []), ...taken]);
+    // An aborted request may skip onResponse; the socket's close always comes.
+    reply.raw.once("close", () => { for (const release of taken) release(); });
+    return true;
+  };
   app.addHook("preSerialization", async (request: FastifyRequest, _reply: FastifyReply, payload: unknown) => {
-    if (!fencedCloses.has(request) || !payload || typeof payload !== "object") return payload;
+    const fenced = fencedLists.get(request);
+    if (!fenced || !payload || typeof payload !== "object") return payload;
     const { sessionId, activePageId, pages } = payload as { sessionId?: unknown; activePageId?: unknown; pages?: unknown };
-    if (!Array.isArray(pages)) return payload;
-    return { sessionId, activePageId,
-      pages: pages.map((page: { pageId?: unknown; kind?: unknown; isActive?: unknown }) => ({ pageId: page?.pageId, kind: page?.kind, isActive: page?.isActive })) };
+    return { sessionId, activePageId, pages: (Array.isArray(pages) ? pages : []).map((page: { pageId?: unknown; kind?: unknown; isActive?: unknown }) =>
+      fenced.has(String(page?.pageId)) ? { pageId: page?.pageId, kind: page?.kind, isActive: page?.isActive } : page) };
+  });
+  app.addHook("onSend", async (request: FastifyRequest, reply: FastifyReply, payload: unknown) => {
+    const reads = tabReads.get(request);
+    if (!reads || reply.statusCode >= 400) return payload;
+    for (const [paneId, tab] of reads) if (await deps.protection.unfencedActiveTab(paneId) !== tab) {
+      reply.code(409).header("content-type", "application/json; charset=utf-8");
+      return JSON.stringify({ error: { code: "VAULT_PROTECTED_SESSION_REQUIRED", message: TAB_SWITCHED, requestId: request.requestIdForSpace } });
+    }
+    return payload;
   });
   // preHandler: the session user is known (onRequest auth ran) and bodies are parsed; WebSocket upgrades pass here too.
   app.addHook("preHandler", async (request: FastifyRequest, reply: FastifyReply) => {
@@ -233,10 +297,24 @@ export function registerVaultFences(app: FastifyInstance, deps: { protection: Va
       for (const id of protectedPanes) viewers.set(id, await deps.protection.viewerOf(id));
       const maskedFor = (paneId: string) => viewers.get(paneId) !== VAULT_BLIND_FENCE && (paneId === claims.paneId || viewers.get(paneId) === `cli:${claims.cliSessionId}`
         || deps.controlActivity?.agentFor(paneId)?.paneId === claims.paneId);
+      const freeTabs = new Map<string, string | null>();
+      for (const id of protectedPanes) freeTabs.set(id, await deps.protection.unfencedActiveTab(id));
+      const readOn = new Map<string, string>();
+      const tabRead = (paneId: string, read: boolean) => {
+        const tab = read ? freeTabs.get(paneId) : null;
+        if (tab) readOn.set(paneId, tab);
+        return Boolean(tab);
+      };
       const onlyInteraction = route === "/api/cli/browser/actions" && Array.isArray(body.actions) && body.actions.length > 0
         && body.actions.every((entry) => !protectedPanes.has(String(entry?.targetPaneId)) || interactionActions.has(String(entry?.action?.type))
-          || (entry?.action?.type === "masked_screenshot" && maskedFor(String(entry?.targetPaneId))));
-      if (onlyInteraction) return;
+          || (entry?.action?.type === "masked_screenshot" && maskedFor(String(entry?.targetPaneId)))
+          || tabRead(String(entry?.targetPaneId), tabReadActions.has(String(entry?.action?.type))));
+      if (onlyInteraction) {
+        if (!readOn.size) return;
+        if (!takeGates(request, reply, readOn.keys(), "reads")) return refuse(reply, "VAULT_PROTECTED_SESSION_REQUIRED", TAB_GATE_BUSY);
+        tabReads.set(request, readOn);
+        return;
+      }
       // Closing a tab stays open, so an agent is never stuck behind the tab that holds the fence; its answer keeps only the
       // remaining tab ids (preSerialization below), never their addresses or titles.
       const commandType = route === "/api/cli/browser/commands" ? (body as { command?: { type?: unknown } }).command?.type : undefined;
@@ -249,8 +327,17 @@ export function registerVaultFences(app: FastifyInstance, deps: { protection: Va
       if (commandType === "AUDIO_CAPTCHA" && [...protectedPanes].every(id => id === body.targetPaneId)) return;
       // The masked readout (path, title, visible messages; never a field), so no step after a fill is taken blind (7/11 Oracle): same viewers.
       if (commandType === "PAGE_READOUT" && [...protectedPanes].every(id => id === body.targetPaneId && maskedFor(id))) return;
-      if (commandType === "CLOSE_PAGE") {
-        fencedCloses.add(request);
+      if (tabReadCommands.has(String(commandType)) && [...protectedPanes].every(id => id === body.targetPaneId && tabRead(id, true))) {
+        if (!takeGates(request, reply, readOn.keys(), "reads")) return refuse(reply, "VAULT_PROTECTED_SESSION_REQUIRED", TAB_GATE_BUSY);
+        tabReads.set(request, readOn);
+        return;
+      }
+      // Tab management stays open, so an agent works in another tab while the filled one stays open (operator 13/12).
+      if (pageListCommands.has(String(commandType))) {
+        const fenced = new Set<string>();
+        for (const id of protectedPanes) for (const tab of await deps.protection.fencedTargets(id)) fenced.add(tab);
+        if (commandType !== "LIST_PAGES" && !takeGates(request, reply, protectedPanes, "switches")) return refuse(reply, "VAULT_PROTECTED_SESSION_REQUIRED", TAB_GATE_BUSY);
+        fencedLists.set(request, fenced);
         return;
       }
       if (handoffCommands.has(String(commandType))) return;
@@ -260,7 +347,7 @@ export function registerVaultFences(app: FastifyInstance, deps: { protection: Va
       let released = true;
       for (const id of protectedPanes) released = await deps.protection.release(id) && released;
       if (released) return;
-      return refuse(reply, "VAULT_PROTECTED_SESSION_REQUIRED", "This page is locked for agents after a Vault fill or an operator browser handoff, so nothing typed there is read back. It unlocks when the tab shows another page (navigate or reload it); until then agents can navigate, click, type and scroll it, the pane holding the browser can upload its own files into it (space_browser_upload_file), and only that pane, the agent that made the fill, the agent that asked for the handoff or the CLI that drives that browser gets masked screenshots and the masked readout (space_browser_page_readout: path, title and the page's error or success text; no field values, DevTools or Playwright).");
+      return refuse(reply, "VAULT_PROTECTED_SESSION_REQUIRED", "This page is locked for agents after a Vault fill or an operator browser handoff, so nothing typed there is read back. It unlocks when the tab shows another page (navigate or reload it) or is closed; until then agents can navigate, click, type and scroll it, open, show and close tabs (space_browser_tab_create) and read another tab once it is the active one (screenshot, text, readout; no CDP or Playwright), the pane holding the browser can upload its own files into it (space_browser_upload_file), and only that pane, the agent that made the fill, the agent that asked for the handoff or the CLI that drives that browser gets masked screenshots and the masked readout (space_browser_page_readout: path, title and the page's error or success text; no field values, DevTools or Playwright).");
     }
   });
 }

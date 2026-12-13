@@ -113,6 +113,9 @@ export async function lookAtUrl(look: UrlLook | undefined, url: string, maxBytes
   // fast.26 lab 4/12: "cannot open a page" read as no browser at all, and Nous told the person so; its panes each have one.
   const none: NousToolOutcome = { ok: false, display: "No page looks here", result: "space_look {url} has no Chrome here, but your panes have browsers: space_look the browser pane that has the page, "
     + `or the screenshot it took (artifactId); for a page no pane has open yet, space_send_to_pane an agent pane to open ${url.slice(0, 200)} in its browser, then space_look that pane. Never tell them no browser is available.` };
+  // Daily Nous errors 11/12 05:22Z ("getaddrinfo ENOTFOUND file"): a file:// URL or a local path became https://file/…; it is no web page.
+  if (/^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\/|^(?:~|\/(?!\/))/i.test(url.trim())) return { ok: false, refused: true, display: "Not a web page",
+    result: `${url.slice(0, 200)} is not a web page: space_look {url} opens public http(s) pages. An image of yours is looked at with space_look {artifactId} (Agent Files or Media); a text file is read with space_files_read {path}.` };
   if (!look) return none;
   const shot = await look(url).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)));
   // A box's core has no Chrome at the configured path (fast.16 lab 3/12: "spawn /usr/bin/google-chrome ENOENT"): the same answer as no look.

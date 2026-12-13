@@ -26,15 +26,21 @@ export function historicalToolHold(name: string, error: string): boolean {
     case "space_db_query":
       // 23/11: a restricted table or secret column (42501) answers its readable columns since a749d1cd67.
       return /\(code (?:42P01|42703|42702|42601|42883|42804|42501|22P02|2201B|21000)\)/.test(error)
-        || /^space_db_query (?:only reads|reads only)/.test(error);
+        || /^space_db_query (?:only reads|reads only)/.test(error)
+        // Daily Nous errors 13/12: LIKE/ILIKE joined to a regex ~ is corrected and run since 95180b27b5 (8/12 15:39Z).
+        || /operator is not unique: ~ unknown \(code 42725\)/.test(error);
     case "space_task_update":
       return /^Task item \S+ was not found\.|^No task \S+\.|^\S+ is no task id\./.test(error);
     case "space_pane_checked": return /^WAITING_DATE needs nextCheckInMinutes:/.test(error);
     case "space_plan_update":
       return /^Clipboard item \S+ was not found\.|^Give a status, a percentage, a step,|^Not parked\.|^No such condition\.| is not parked(?: with a condition|, so it has no condition)/.test(error)
         // 20/11: the plan map's answers; tools.ts holds them since, and a completed plan is dropped since 74f9bc2079.
-        || PLAN_MAP_ANSWER.test(error);
+        || PLAN_MAP_ANSWER.test(error)
+        // Daily Nous errors 13/12: a step with leaked tool-call markup is the step inside it since 98cf2559c7 (11/12 00:38Z).
+        || /^The plan has no step "<parameter name=/.test(error);
     case "space_copilot_answer":
+      // Daily Nous errors 13/12: with no Mail pane the answer goes on the asking pane since aa2d2b59bc (10/12 ×2); the bare line no longer occurs.
+      if (/^No Mail Copilot pane is open\.$/.test(error)) return true;
       return /^(?:The question|Question [^\n]+) was not found\.$|has no open question\.$|is neither the id nor the words of an open (?:MAIL|MARKETING|FREELANCE|JOB|DESIGN|APP_STUDIO|VIDEO|SECURITY|MONITORING|ENGINEER) question\./.test(error);
     case "space_answer_pane":
       return /is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)|^The pane's question changed since it was inspected;|is a copilot pane with no question and no CLI prompt waiting now/.test(error)
@@ -84,7 +90,8 @@ export function historicalToolHold(name: string, error: string): boolean {
       || /^FAILED ops\.logs: The protected adapter did not complete this control\.(?:\n|$)/.test(error)
       // 23/11 REVIEW (22/11 15:20Z ×3): a shell pane moves since 1e2d7cc1de (the adapter text is gone), a closed pane's move is ok since 25b752ea55 and
       // a missing id is held since 6f489c737a; a batch with another failure (next line) still fails.
-      || /^FAILED panes\.move: (?:This CLI adapter is not supported\.|panes\.move needs id: |Pane [^\n]+ is already closed and cannot be moved\.)[^\n]*(?:\n(?!FAILED |NOT CONFIRMED |CANCELLED )|$)/.test(error);
+      // Daily Nous errors 13/12: a bare room id or a room name resolves to its room since 2a493be54f (8/12 07:55Z "targetRoomId: Too small").
+      || /^FAILED panes\.move: (?:Invalid request data\. targetRoomId: Too small: expected string to have >=8 characters|This CLI adapter is not supported\.|panes\.move needs id: |Pane [^\n]+ is already closed and cannot be moved\.)[^\n]*(?:\n(?!FAILED |NOT CONFIRMED |CANCELLED )|$)/.test(error);
     // The receipt's detail starts near character 170 of the 200 kept: its first words decide.
     case "space_set_pane_model":
       return /"detail":"(?:The CLI session changed during|Claude is working;|Codex rejected the requested|Live Codex model control is un|This Claude Code version canno|\\"[^"\\]*\\" is no Claud)/.test(error)
@@ -156,6 +163,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     // 5/12: mail-copilot refuseRestoredShape (10 of 16 failures 5/12) refuses an archive of a shape the operator restored; held since.
     case "space_mail_modify": return /^Not moved out of the inbox: the operator brought mail from /.test(error);
     case "space_look":
+      // Daily Nous errors 13/12: a file:// URL or local path is refused as no web page (url-look.ts) instead of looked up as host "file".
+      if (/^getaddrinfo ENOTFOUND file Nothing was captured\.$/.test(error)) return true;
       return /has no live browser session: nothing to look at\.$|^The Browser Host is unavailable\.$|^No Xvfb display is available for a headed browser session\.$|^BROWSER_ROUTE: another pane uses this browser account on another network route;|, not an image \(PNG, JPEG, WebP or GIF\):/.test(error);
     // 14/11: every upsert/add_mail problem checks the entry given (its fields, a twin, an operator lock) and saves nothing; tools.ts holds them all.
     case "space_programs":
@@ -170,6 +179,8 @@ export function historicalToolHold(name: string, error: string): boolean {
       if (/ is not a decision a [\w ]+ copilot's \w+ takes: use |^An approved decision cannot decide a /.test(error)) return true;
       // 22/11 09:31Z: a call without checked is held as "Invalid arguments: checked: …" since 52eb9985b4, so this answer no longer occurs.
       if (/^checked is required: Ask last /.test(error)) return true;
+      // Daily Nous errors 13/12: a hyphenated recipient ("census-labs", 9/12 ×2) no longer throws under the u flag since f645f2851d.
+      if (/^Invalid regular expression: \/\(\?<!\[\\p\{L\}\\p\{N\}\]\)[^\n]*\\-[^\n]*\/u: Invalid escape$/.test(error)) return true;
       if (/^The action approves no ticket\.|^The action's (?:room|pane) ".* (?:is not one of|is not in) |^replaces names \S+, which is not an open decision| approved this exact action at |^prediction\.answer .* Nothing asked\.$| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$/.test(error)) return true;
       // File refs use the same reader's boundary, missing-file and binary-text refusals as space_files_read.
       return historicalToolHold("space_files_read", error);
@@ -185,6 +196,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     // 20/11: a restarted CLI still starting is read again for 30 s (tools.ts); its answer adds what the reads showed, so the bare line no longer occurs.
     // 4/12 (×4): a pane open the room catalog refused for no Google Gemini quota is held by geminiQuotaHold since 87f56af264.
     case "space_open_panes": return /No Google account (?:has|with) available (?:Gemini )?quota/.test(error);
+    // Daily Nous errors 13/12: a network not connected is answered as {connected: false} since 6232b0d000 (6/12 ×7).
+    case "space_social_read": return /^[^\n]+ is not connected(?: on [^\n]+)?\.(?: Connect it in Nous Cloud › Connections\.)?$/.test(error);
     case "space_restart_pane": return /^UNKNOWN [^\n]+: CLI readiness has not been confirmed\.(?:\n|$)/.test(error);
     default: return false;
   }

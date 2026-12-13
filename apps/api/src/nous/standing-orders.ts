@@ -15,7 +15,7 @@ const spaceAppPlan = (text: string | undefined) => /\bSpaceApp\b|\bapps\/(api|we
 
 /** Standing orders (operator 2026-10-21): each tick Space brings finished CLI panes and stalled plans to Nous in a STANDING turn until handled; close-out state lives in nous_pane_closeouts so a restart loses nothing. */
 import { awaitsOperator, boardWaitSettled, CLOSEOUT_NEXT, type CloseoutSkip, neverUsed, NOUS_SAVE_RETRY_TEXT, NOUS_SAVE_TEXT, NOUS_SAVE_YOURSELF, reportSettled, savedAskOf, spaceSendsSave, STALE_WAIT_MS, staleAutoQuestion, workOpen } from "./save-request.js";
-import { ranOneOff, taskHoldsPane } from "./tool-guards.js"; import { markKeepsForTaskOnly } from "./pane-later-holds.js";
+import { ranOneOff, taskHoldsPane } from "./tool-guards.js"; import { markKeepsAfterTaskRun, markKeepsForTaskOnly } from "./pane-later-holds.js";
 import { createUnansweredWaits } from "./unanswered-waits.js";
 import type { NousTurnItem } from "./turn-items.js";
 import { quote, sweepSeenKey } from "./requests-waiting.js";
@@ -102,6 +102,8 @@ export interface CloseoutContext {
   prompts?: ReadonlySet<string> | null;
   /** Panes whose worktree holds pending deliverables (uncommitted changes or unmerged commits); null when the check failed (CLI panes stay open). */
   pendingWorktrees?: ReadonlySet<string> | null;
+  /** When a scheduled task's run was last typed into each pane (taskRunPanes); absent or null keeps Nous's marks. */
+  taskRunAt?: ReadonlyMap<string, number> | null;
 }
 
 /** A pane with an AI CLI saves to memory before it closes; every other pane (a browser, a plain shell, ...) has nothing to save. */
@@ -168,7 +170,8 @@ export function closeoutSkipReason(input: BoardPaneInput, ctx: CloseoutContext):
   if (check?.verdict === "OPERATOR_TEST" && ctx.closeOperatorPanes === false) return "operator-test";
   // Before keep-open: Nous's own mark passes its later save and close (operator 28/11), the operator's open card or decision never does.
   if (operatorWaits) return "waiting-operator";
-  if (check?.verdict && KEEP_VERDICTS.has(check.verdict) && check.nextCheckAt && Date.parse(check.nextCheckAt) > ctx.now && !markKeepsForTaskOnly(check, pane, ctx.tasks)) return "keep-open";
+  if (check?.verdict && KEEP_VERDICTS.has(check.verdict) && check.nextCheckAt && Date.parse(check.nextCheckAt) > ctx.now && !markKeepsForTaskOnly(check, pane, ctx.tasks)
+    && !markKeepsAfterTaskRun(check, pane, ctx.taskRunAt?.get(pane.id), ctx.promptedAt?.(pane.id) ?? -Infinity, since)) return "keep-open";
   // Only Nous's own card waits on a finished pane: Nous re-checks it instead of keeping the pane.
   const wait = reportedFinished(input) ? 0 : ctx.finishedAfterMs;
   if (input.notifications.length) {
@@ -279,9 +282,11 @@ export interface StandingOrdersDeps {
     /** Live pane browsers and other recorded use (YouTube playback), by pane id. */
     browsers?: ReadonlyMap<string, CloseoutBrowser> | null; usedAt?: ReadonlyMap<string, string>; scheduled?: ReadonlySet<string> | null;
     /** Panes a prompt is still to reach (held or scheduled); null when the read failed. */
-    prompts?: ReadonlySet<string> | null; elsewhere?: Set<string>;
+    prompts?: ReadonlySet<string> | null; elsewhere?: Set<string>; taskRunAt?: ReadonlyMap<string, number> | null;
     /** Panes whose managed worktree has pending deliverables; null when the check failed. */
-    pendingWorktrees?: ReadonlySet<string> | null }>;
+    pendingWorktrees?: ReadonlySet<string> | null;
+    /** The owner's "Close unused browsers and CLI panes after" in ms (browserIdle): how long a pane they prompted stays theirs (operatorCloseHold). */
+    paneIdleMs?: number }>;
   /** One pane's reports since a time (newest first is fine). */
   reportsSince(owner: string, paneId: string, since: string): Promise<PaneReport[]>;
   /** The plan map (plan-map.ts): a plan held on a date, another plan or the server is never nudged; the tick also fires its hold alerts. */
@@ -385,7 +390,9 @@ export interface StandingOrdersDeps {
   now?: () => number;
 }
 
-export interface StandingTickResult { paneLines: number; stalledPlans: number; turn: StandingResult | null }
+export interface StandingTickResult { paneLines: number; stalledPlans: number; turn: StandingResult | null;
+  /** Operator 13/12: the CLI panes not working and not parked at this tick ("Room/Pane"), so the step log names what Load only counts. */
+  idlePanes?: string[] }
 
 const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 /** What a pane without an AI CLI is, for its line. */
@@ -627,11 +634,11 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const promptedAt = (paneId: string) => standing(rows.get(paneId)) ? -Infinity : lastPromptAt(paneId);
     return { since, tasks: snapshot.tasks, executions: snapshot.executions, summaries: snapshot.summaries, now: at, finishedAfterMs: orders.finishedAfterMinutes * MINUTE, closeOperatorPanes: orders.closeOperatorPanes, plans: snapshot.plans,
       // nous_msg:d88f2456: with "Close your own panes too" on, their prompt keeps an idle pane theirs only OPERATOR_PANE_IDLE_MS (operatorCloseHold).
-      operatorPromptedLast: (paneId) => operatorPromptedLast(paneId) && (!orders.closeOperatorPanes || operatorWorkHold(paneId, false, since(paneId), at, OPERATOR_PANE_IDLE_MS) !== null),
-      operatorPane: (pane) => operatorCloseHold(pane, orders.closeOperatorPanes, false, since(pane.id), at), promptedAt,
+      operatorPromptedLast: (paneId) => operatorPromptedLast(paneId) && (!orders.closeOperatorPanes || operatorWorkHold(paneId, false, since(paneId), at, snapshot.paneIdleMs ?? OPERATOR_PANE_IDLE_MS) !== null),
+      operatorPane: (pane) => operatorCloseHold(pane, orders.closeOperatorPanes, false, since(pane.id), at, snapshot.paneIdleMs), promptedAt,
       ...(snapshot.browsers !== undefined ? { browsers: snapshot.browsers } : {}), ...(snapshot.usedAt ? { usedAt: snapshot.usedAt } : {}), ...(snapshot.scheduled !== undefined ? { scheduled: snapshot.scheduled } : {}),
       ...(snapshot.prompts !== undefined ? { prompts: snapshot.prompts } : {}),
-      ...(snapshot.pendingWorktrees !== undefined ? { pendingWorktrees: snapshot.pendingWorktrees } : {}) };
+      ...(snapshot.pendingWorktrees !== undefined ? { pendingWorktrees: snapshot.pendingWorktrees } : {}), ...(snapshot.taskRunAt ? { taskRunAt: snapshot.taskRunAt } : {}) };
   }
   async function tickOwner(owner: string, settings: NousSettings): Promise<StandingTickResult> {
     const at = now();
@@ -642,7 +649,10 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
     const panes = boardPanes(snapshot, { showClosed: false });
     const rows = new Map((await deps.closeouts.list(owner)).map((row) => [row.paneId, row]));
     const ctx = closeoutContext(snapshot, orders, at, rows);
-    parkedBy.set(owner, new Set(panes.filter((input) => parkedPane(input, ctx)).map((input) => input.pane.id)));
+    const parked = new Set(panes.filter((input) => parkedPane(input, ctx)).map((input) => input.pane.id));
+    parkedBy.set(owner, parked);
+    // Load's own count (nousLiveCounts): open TERMINAL panes outside Agent Proof rooms, not working, not parked.
+    const idlePanes = panes.filter((input) => input.pane.mode === "TERMINAL" && input.room.kind !== "AGENT_PROOF" && input.state !== "working" && !parked.has(input.pane.id)).map(where);
     // A listed pane's browser with many tabs: the finished ones close (browser hygiene); a pane without a CLI closes them with itself.
     const planNote = (input: BoardPaneInput) => { const what = planWaitsFor(input, ctx)
       ?? (input.plan && input.plan.progressPercentage < 100 && !openPlanStep(input.plan) && input.plan.steps.some((step) => step.status === "BLOCKED") ? "what its BLOCKED steps name" : null); return what ? ` · plan step waits for ${what}: its task or you reopen the pane when the work continues` : ""; };
@@ -1091,7 +1101,7 @@ export function createStandingOrders(deps: StandingOrdersDeps) {
       const load = deps.serverLine ? await deps.serverLine().catch(() => null) : null;
       await deps.standing(owner, "HEARTBEAT", `Away round: ${snapshot.plans.length} open plan${snapshot.plans.length === 1 ? "" : "s"}; ${conserving ? spend?.mode === "LOW" ? "low-spend mode: move stalled plans only on pools the Provider advice does not avoid; finished-pane save/close as usual" : "low-spend mode: handle urgent work and finished-pane save/close only; leave stalled-plan nudges until the quota returns" : "look over the plans and the panes, move on what stalled"}.${load ? ` ${load}` : ""}`);
     }
-    return { paneLines: lines.length + cardLines.length, stalledPlans: due.length, turn };
+    return { paneLines: lines.length + cardLines.length, stalledPlans: due.length, turn, idlePanes };
   }
 
   return {

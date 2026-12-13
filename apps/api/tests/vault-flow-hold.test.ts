@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Pane } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
-import { createVaultProtection, vaultFlowStep, VAULT_FLOW_HELD, VAULT_FLOW_IDLE_MS } from "../src/vault/protection.js";
+import { createVaultProtection, vaultFlowStep, TAB_GATE_BUSY, VAULT_FLOW_HELD, VAULT_FLOW_IDLE_MS } from "../src/vault/protection.js";
 
 // Braintrust authenticator swap (20/11, nous_msg:722364f3): Emma's confirm step lost the browser to Hugo's new tab mid-flow, and
 // fills and clicks went to whichever tab was active. A Vault/MFA flow now holds its browser: other agents wait, the holder's steps
@@ -39,6 +39,19 @@ describe("Vault/MFA flow hold", () => {
     expect(host.activatePage).toHaveBeenCalledWith(pane, "tab-braintrust", "trace", { holderType: "AGENT", holderId: EMMA });
     expect(host.state.activePageId).toBe("tab-braintrust");
     expect(protection.flowHold(pane.id)).toMatchObject({ holder: EMMA, tab: "tab-braintrust" });
+  });
+
+  it("never switches to the flow's tab while a tab read of a fenced browser runs (security review 13/12)", async () => {
+    const protection = createVaultProtection(null);
+    protection.holdFlow(pane.id, EMMA, "tab-braintrust");
+    const host = browser("tab-other", [{ pageId: "tab-braintrust" }, { pageId: "tab-other" }]);
+    const release = protection.tabGate(pane.id, "reads")!;
+    expect(protection.tabGate(pane.id, "switches")).toBeNull();
+    await expect(vaultFlowStep(protection, host, pane, EMMA, "trace")).rejects.toThrow(new SpaceConflictError(TAB_GATE_BUSY));
+    expect(host.activatePage).not.toHaveBeenCalled();
+    release();
+    await vaultFlowStep(protection, host, pane, EMMA, "trace");
+    expect(host.state.activePageId).toBe("tab-braintrust");
   });
 
   it("follows the flow into a popup its tab opened, and ends when the flow's tab is closed", async () => {

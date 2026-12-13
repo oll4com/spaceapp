@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appDiagnosticsEventBatchMaxBytes,
+  appDiagnosticsSupportReportLogMaxBytes,
   appDiagnosticsVideoSegmentMaxBytes
 } from "@space/contracts";
 import { InMemoryAppDiagnosticsRepository } from "@space/db";
@@ -494,5 +495,55 @@ describe("app diagnostics API", () => {
     });
     expect(released.statusCode).toBe(200);
     expect(released.json().status).toBe("RELEASED");
+  });
+
+  it("stores one redacted support report per clientId, needs a session and refuses a log over 2 MiB", async () => {
+    const { app } = await setup();
+    const admin = authHeaders("ADMIN");
+    const operator = authHeaders("OPERATOR");
+    const report = {
+      clientId: "nous_support:abcdefgh1234",
+      app: "nous-android",
+      appVersion: "0.6.13",
+      versionCode: 613,
+      device: "Pixel 8",
+      osVersion: "15",
+      comment: "WireGuard never connects",
+      logText: "12:00 WG import ok\nPrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==\nAuthorization: Bearer abc.def.ghi\n12:01 WG handshake failed: timeout\n" // gitleaks:allow synthetic fixture
+    };
+
+    const anonymous = await app.inject({ method: "POST", url: "/api/app-diagnostics/support-reports", payload: report });
+    expect(anonymous.statusCode).toBe(401);
+
+    const created = await app.inject({ method: "POST", url: "/api/app-diagnostics/support-reports", headers: operator, payload: report });
+    expect(created.statusCode).toBe(201);
+    const { reportId } = created.json() as { reportId: string };
+    expect(reportId).toMatch(/^support_report:[0-9a-f]{32}$/);
+
+    const repeated = await app.inject({ method: "POST", url: "/api/app-diagnostics/support-reports", headers: operator, payload: { ...report, comment: "again" } });
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json()).toEqual({ reportId });
+
+    const notAdmin = await app.inject({ method: "GET", url: `/api/admin/app-diagnostics/support-reports/${reportId}`, headers: operator });
+    expect(notAdmin.statusCode).toBe(403);
+    const read = await app.inject({ method: "GET", url: `/api/admin/app-diagnostics/support-reports/${reportId}`, headers: admin });
+    expect(read.statusCode).toBe(200);
+    const stored = read.json() as { logText: string; comment: string; userId: string };
+    expect(stored.comment).toBe("WireGuard never connects");
+    expect(stored.userId).toBe("user:operator");
+    expect(stored.logText).toContain("WG handshake failed: timeout");
+    expect(stored.logText).not.toContain("c2VjcmV0");
+    expect(stored.logText).not.toContain("abc.def.ghi");
+
+    const missing = await app.inject({ method: "GET", url: `/api/admin/app-diagnostics/support-reports/support_report:${"0".repeat(32)}`, headers: admin });
+    expect(missing.statusCode).toBe(404);
+
+    const oversized = await app.inject({
+      method: "POST",
+      url: "/api/app-diagnostics/support-reports",
+      headers: operator,
+      payload: { ...report, clientId: "nous_support:oversized123", logText: "x".repeat(appDiagnosticsSupportReportLogMaxBytes + 1) }
+    });
+    expect(oversized.statusCode).toBe(413);
   });
 });

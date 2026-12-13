@@ -1,5 +1,5 @@
 import { explicitNpmApproval, fastChannelOnly, npmRequestAnswer, operatorNpmRequest, releaseChannelIssue } from "./release-channel.js";
-import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE } from "../agent-bootstrap.js";
+import { OPERATOR_ORDERS_RULE, SITE_SIGNIN_RULE, operatorLanguageRule } from "../agent-bootstrap.js";
 import { operatorAsksLine } from "./operator-asks.js";
 import { callKey, sameReadAnswer } from "./repeat-read.js";
 import { NOUS_MEMORY_AUTHORITY_RULE } from "./memory-authority.js";
@@ -773,6 +773,8 @@ export interface NousServiceDeps {
   timeZone?(owner: string): Promise<string>;
   /** The operator's agent language (Settings → Language), for the few lines Space itself writes them (default English). */
   language?(owner: string): Promise<UiLanguage>;
+  /** The agent language chosen in Settings (English included), null when none was: it ends every turn's prompt. */
+  chosenLanguage?(owner: string): Promise<AgentLanguage | null>;
   /** Nous's lessons recalled by relevance (operator 31/10 16:25 BKK): the operator's corrections the turn must not repeat. */
   lessons?: Pick<NousLessons, "recall">;
   /** Plan clipboard:7L5KyWp3kQsP step 1: the cards held for Nous and not yet answered, pinned in every turn. */
@@ -1507,7 +1509,9 @@ export function createNousService(deps: NousServiceDeps) {
       const heldQuestions = await heldQuestionsShown(owner, entry, live, [...(extra.standing?.items ?? []), ...(extra.lines ?? []).flatMap(([, line]) => line.items ?? [])]);
       // The operator's language last, nearest the answer: on stable inbox turns full of English pane text answered in English (2026-10-17).
       const notes = await deps.repository.listNotes(owner);
-      const language = notes.find((note) => note.key === "operator-language")?.text;
+      // Settings → Agent language wins over the latest message's language (operator 13/12: Nous must default to it everywhere).
+      // Read each turn, so a language changed in Settings speaks from the next answer on.
+      const language = operatorLanguageRule(await deps.chosenLanguage?.(owner).catch(() => null) ?? null) ?? notes.find((note) => note.key === "operator-language")?.text;
       // Daily upgrade 2026-10-27 (27/10 10:18 + 10:20 BKK, a duplicate Mail Copilot review): a background turn running beside the operator's
       // own turn was told to answer the same messages. Only OPERATOR turns (one at a time) work them; each sees what turns since did.
       // A Nous Cloud operator turn gets only the world's parts about the operator's words, within its own bound (28/11: 52–80k input tokens a step).

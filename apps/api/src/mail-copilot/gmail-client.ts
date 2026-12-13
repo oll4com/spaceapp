@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { GmailMailboxError, retryAfterMs } from "../job-apply/gmail-mailbox.js";
 import { gmailCallKind as callKind, gmailErrorMessage, gmailRefusal, logGmailRateLimit, noteGmailCall } from "../job-apply/gmail-organize.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
+export { mapLimited } from "../map-limited.js";
 
 // The Gmail REST calls the mailbox needs, one client per (owner, account) access token. Every call is one
 // HTTPS request with a 20 s timeout; rate limits (429, or 403 with a rate-limit reason) and 5xx answers are retried a few times with backoff.
@@ -18,6 +19,8 @@ export interface GmailClient {
   labelThreads(id: string): Promise<number>;
   /** `historyIds`: each listed thread's historyId, which changes with any change to the thread. */
   listThreads(input: { labelIds?: string[]; q?: string; pageToken?: string; maxResults: number }): Promise<{ ids: string[]; nextPageToken: string | null; historyIds?: Map<string, string> }>;
+  /** Message ids matching `q` (one page): no thread read needed when only the matching messages matter. */
+  listMessages(input: { q: string; pageToken?: string; maxResults: number }): Promise<{ ids: string[]; nextPageToken: string | null }>;
   /** `headers`: the metadata headers to answer (default From, To, Subject, Date). */
   thread(id: string, format: "metadata" | "full", headers?: readonly string[]): Promise<GmailJson>;
   message(id: string, format: "metadata" | "full" | "raw"): Promise<GmailJson>;
@@ -48,18 +51,6 @@ export interface GmailMetadataReader {
   history: GmailClient["history"];
 }
 
-export async function mapLimited<T, R>(items: T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await map(items[index]!);
-    }
-  }));
-  return results;
-}
-
 /** The request a Gmail call serves (route, accounts it touched so far), for the slow-call log; set per Mail Copilot request in agent-routes.ts. */
 export const gmailCallScope = new AsyncLocalStorage<{ route: string; accounts: Set<string> }>();
 /** A Gmail call slower than this is logged (5/12: Mail Copilot routes took ~3.7 s while Gmail answers in ~0.2 s). */
@@ -83,7 +74,7 @@ export const GMAIL_RATE_LIMIT_HOLD_MS = 30_000;
 
 
 /** `account` + `foreground`: the operator's read, which every other client of the account waits for; without `account` nothing waits. */
-export function createGmailClient(input: { accessToken: string; fetchImpl?: typeof fetch; retryDelayMs?: number; account?: string; foreground?: boolean }): GmailClient {
+export function createGmailClient(input: { accessToken: string; fetchImpl?: typeof fetch; retryDelayMs?: number; account?: string; foreground?: boolean; caller?: string }): GmailClient {
   const fetchImpl = input.fetchImpl ?? fetch;
   const retryDelay = input.retryDelayMs ?? 400;
   const key = input.account?.toLowerCase();
@@ -118,7 +109,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     const holdLeft = key && !input.foreground ? (limitedUntil.get(key) ?? 0) - Date.now() : 0;
     if (holdLeft > 0) throw new GmailMailboxError(429, `Gmail rate limit reached (this account's background calls wait ${Math.ceil(holdLeft / 1000)} s); try again in a minute.`, true, holdLeft);
     for (let attempt = 0; ; attempt += 1) {
-      if (key) noteGmailCall(key, `${gmailCallScope.getStore()?.route ?? "background"} | ${callKind(init.method, path)}`);
+      if (key) noteGmailCall(key, `${gmailCallScope.getStore()?.route ?? input.caller ?? "background"} | ${callKind(init.method, path)}`);
       const response = await fetchImpl(`${gmailApi}${path}`, {
         method: init.method ?? "GET",
         headers: { authorization: `Bearer ${input.accessToken}`, accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
@@ -183,9 +174,14 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return { ids: threads.map((thread) => thread.id).filter((id): id is string => typeof id === "string"), historyIds,
         nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
     },
+    async listMessages({ q, pageToken, maxResults }) {
+      const body = await call(`/messages?${new URLSearchParams({ q, maxResults: String(maxResults), ...(pageToken ? { pageToken } : {}) })}`);
+      return { ids: ((body.messages as Array<{ id?: unknown }> | undefined) ?? []).flatMap((message) => typeof message.id === "string" ? [message.id] : []),
+        nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
+    },
     thread: (id, format, headers = ["From", "To", "Subject", "Date"]) => call(`/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? headers.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("") : ""}`),
     // A reply needs Cc for its sender and the threading headers: metadata answers only the headers named.
-    message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References"].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
+    message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe"].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
     async sendAs() {
       return ((await call("/settings/sendAs")).sendAs as Array<{ sendAsEmail?: string; displayName?: string; isDefault?: boolean; isPrimary?: boolean; verificationStatus?: string }> | undefined ?? [])
         .filter((entry) => entry.sendAsEmail && (entry.isPrimary || entry.verificationStatus === "accepted"))

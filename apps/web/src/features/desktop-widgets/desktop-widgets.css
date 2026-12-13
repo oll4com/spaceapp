@@ -1582,3 +1582,6 @@
   color: var(--modern-muted, #94a3b8);
 }
 
+
+/* An open floating window wears a clear frame so it stands out from what is under it (operator 13/12). */
+.desktop-float-widget:not(.is-minimized):not(.is-rail-docked) { border-color: var(--modern-accent, var(--room-accent, #61d2c3)); }

@@ -220,6 +220,12 @@ export function createNousLessons(deps: NousLessonsDeps) {
   }
 
   return { recall,
+    async index(owner: string) {
+      const notes = (await lessonsOf(owner)).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.key.localeCompare(right.key));
+      return { count: notes.length, text: notes.length
+        ? `Read a whole lesson with space_notes {"key": "<lesson key>"}.\n\n${notes.map((note) => `- ${note.key} (${note.updatedAt}, ${note.text.length} characters)`).join("\n")}`
+        : "No lessons yet." };
+    },
     // API audit 5/11: callers fire and forget (`void lessons.sync`), so a failed notes read is warned here, never an unhandled rejection.
     sync: (owner: string) => lessonsOf(owner).then((lessons) => sync(owner, lessons), (error: unknown) => deps.warn?.(error, "Nous lessons could not be read; the next turn tries again.")), sameCause, duplicates, merge,
     count: async (owner: string, notes?: NousNote[]) => (await lessonsOf(owner, notes)).length };

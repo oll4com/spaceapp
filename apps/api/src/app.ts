@@ -1862,7 +1862,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<Fastify
   // The workspace tool routes: demo projects, T3 Code, games, Dots and Dot Home, plugins, source control, worktrees, Harness, files, databases (workspace-routes-wiring.ts).
   const { demoProjectsService } = await registerWorkspaceRoutes(app, { store, config, auth, options, appDiagnosticsService, claudeUsageProvider, cliChatRuntimeState,
     cliModelsExecutor, cliRuntimeRegistryCache, codexGoals, dotsRepository, dotMemoryRepository, dotHomeRepository, spaceAgentAdapter, sourceControlService,
-    worktreeService, publicBrowserOrigins, defaultRouteRateLimitOptions });
+    worktreeService, publicBrowserOrigins, defaultRouteRateLimitOptions, supportReportNotice: (owner, key, line) => nousRef.current?.service.notice(owner, key, line) ?? Promise.resolve() });
 
   // Sign-in support, auth and admin user routes; then the user's own tool routes, the shared gateway repository's close between them (user-routes-wiring.ts).
   const { googleAccountBrowserStatuses, dotsAuthenticatedOwner, connectorStateTools, connectorServiceRef } = registerSignInRoutes(app, { store, config, auth,

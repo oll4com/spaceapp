@@ -5,7 +5,7 @@ import { createNousAppParityWatch } from "../src/nous/app-parity.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { claimsDone, createNousLessons, keywordLessons, renderLessons } from "../src/nous/lessons.js";
 import { createNousService, type NousRunner } from "../src/nous/service.js";
-import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
+import { createNousTools, NOUS_TOOL_RESULT_MAX_CHARS, type NousToolDeps } from "../src/nous/tools.js";
 
 // Operator 31/10 16:25 BKK «Από εκατοντάδες σημειώσεις βλέπω μόνο τις 5 πιο πρόσφατες… φτιάξε μια νέα λογική τύπου space μνήμη»: lessons
 // are recalled by relevance, every one of them, whatever their age.
@@ -33,6 +33,33 @@ const topicVector = (text: string) => {
 const fakeEmbed = vi.fn(async (texts: string[]) => texts.map(topicVector));
 
 describe("Nous's lesson memory (repeat-mistake upgrade 31/10)", () => {
+  it("13/12 helper audit: empty arguments list every lesson, with the rest readable through result pages", async () => {
+    const repository = new InMemoryNousRepository();
+    const total = Math.ceil(NOUS_TOOL_RESULT_MAX_CHARS / 40) + 1;
+    for (let index = 0; index < total; index++) await repository.setNote(owner, `lessons-audit-${String(index).padStart(4, "0")}`, `Incident ${index}`);
+    await repository.setNote(owner, "working-note", "Not a lesson");
+    await repository.setNote("user:other", "lessons-other-owner", "Private to another owner");
+    const embed = vi.fn(async () => { throw new Error("An index needs no embeddings"); });
+    const lessons = createNousLessons({ notes: (who) => repository.listNotes(who), embed });
+    const tools = createNousTools({ lessons, listNotes: (who) => repository.listNotes(who) } as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:audit1213", callId: "call:audit1213", traceId: "trace:audit1213", turn: { reason: "HELPER" } } as never;
+    let page = await tools.execute("space_lessons", {}, ctx);
+    expect(page).toMatchObject({ ok: true, display: `Listed ${total} lessons` });
+    expect(page.result).toContain("space_notes");
+    expect(page.result).toContain("space_tool_result");
+    const withoutPageHint = (text: string) => text.replace(/\n…\(\d+ more of [\s\S]*$/, "");
+    let indexText = withoutPageHint(page.result);
+    for (let next = page.result.match(/"offset": (\d+)/); next; next = page.result.match(/"offset": (\d+)/)) {
+      page = await tools.execute("space_tool_result", { call: "call:audit1213", offset: Number(next[1]) }, ctx);
+      expect(page.ok).toBe(true);
+      indexText += withoutPageHint(page.result);
+    }
+    for (let index = 0; index < total; index++) expect(indexText).toContain(`lessons-audit-${String(index).padStart(4, "0")}`);
+    expect(indexText).not.toMatch(/working-note|lessons-other-owner/);
+    expect(embed).not.toHaveBeenCalled();
+    expect((await tools.execute("space_notes", { key: "lessons-audit-0000" }, ctx)).result).toContain("Incident 0");
+  });
+
   it("recalls a 27/10 lesson behind 40 newer ones for a matching new message, whole, by keywords alone", async () => {
     const repository = await seeded();
     const lessons = createNousLessons({ notes: (who) => repository.listNotes(who) });

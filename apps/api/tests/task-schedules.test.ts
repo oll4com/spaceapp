@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NousDecision, Pane, TaskItem } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import { InMemorySpaceStore, SpaceNotFoundError } from "@space/runtime";
-import { claudeClearHintTokens, createTaskScheduleRunner, scheduledTaskPrompt, TASK_OCCURRENCE_TIMEOUT_MS, TASK_PREPARE_ONLY, TASK_RETRY_MS, taskApprovedText } from "../src/task-schedules.js";
+import { claudeClearHintTokens, createTaskScheduleRunner, scheduledTaskPrompt, TASK_DRAFT_WAIT_MS, TASK_OCCURRENCE_TIMEOUT_MS, TASK_PREPARE_ONLY, TASK_RETRY_MS, taskApprovedText } from "../src/task-schedules.js";
 import { rememberSpaceTyped } from "../src/cli-prompt-submit.js";
 import type { NousProviderRoom } from "../src/nous/tokens.js";
 import { MODEL_UNAVAILABLE_GATHER_MS, modelUnavailable, noteModelState, onModelUnavailable, resetModelUnavailable } from "../src/model-unavailable.js";
@@ -135,7 +135,7 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(due);
     expect(await nowhere.runner.tick()).toMatchObject({ SKIPPED: 1, WAITING: 0 });
     expect(nowhere.store.listTaskRuns(owner, { limit: 10 }).runs).toEqual([expect.objectContaining({ status: "FAILED", detail: expect.stringContaining("its room room:mine is full (5/5 panes)") })]);
-    expect(nowhere.get(c.id).schedule!.nextRunAt).toBe("2026-10-15T12:00:10.000Z");
+    expect(nowhere.get(c.id).schedule!.nextRunAt).toBe("2026-10-15T12:00:00.000Z");
     vi.setSystemTime(due + 30_000);
     expect(await nowhere.runner.tick()).toMatchObject({ SKIPPED: 0, WAITING: 0 });
     expect(told).toHaveBeenCalledTimes(1);
@@ -225,7 +225,7 @@ describe("scheduled tasks", () => {
     vi.setSystemTime(Date.parse("2026-10-15T12:00:01.000Z"));
     expect(await runner.tick()).toMatchObject({ SKIPPED: 1 });
     expect(answer).not.toHaveBeenCalled();
-    expect(get(task.id).schedule).toMatchObject({ nextRunAt: "2026-10-15T14:00:01.000Z", lastRunAt: null });
+    expect(get(task.id).schedule).toMatchObject({ nextRunAt: "2026-10-15T12:00:00.000Z", lastRunAt: null });
     expect(get(task.id).schedule!.lastOutcome).toMatch(/holding a draft Space did not type/);
   });
 
@@ -251,6 +251,8 @@ describe("scheduled tasks", () => {
     const task = add("Mail signals hourly.", every2h);
     vi.setSystemTime(Date.parse(task.schedule!.nextRunAt!) + 2 * TASK_RETRY_MS);
     for (let i = 0; i < 2; i++) { await runner.tick(); vi.advanceTimersByTime(TASK_RETRY_MS); }
+    vi.setSystemTime(Date.parse(task.schedule!.nextRunAt!) + 2 * 60 * 60_000);
+    await runner.tick();
     expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/its screen ended: ".*┃ {2}fix the mail rule.*\(35%\)"/));
   });
 
@@ -281,30 +283,38 @@ describe("scheduled tasks", () => {
     }
   });
 
-  it("retries a task held by a draft Space did not type once, then drops the occurrence and tells Nous why, never waiting out the grace (goal 35813e48; 4/12 Nik/Hugo restart loop)", async () => {
+  it("a run held by a draft Space did not type waits 3 h (Nous hears it), runs once the draft is gone, else drops and keeps its 12 h period (13/12: task:H3UYqXDDV7Yi run 3241)", async () => {
     const notice = vi.fn(async () => undefined);
-    const { runner, answer, add, get } = fixture({ ...emptyPrompt, text: "❯ half-written reply" }, { notice });
-    const task = add("Check the ticket.", every2h);
+    const screen: Record<string, unknown> = { ...emptyPrompt, text: "❯ half-written reply" };
+    const every12h = { recurrence: { kind: "INTERVAL" as const, minutes: 720 }, timeZone: "Asia/Bangkok" };
+    const { runner, answer, add, get } = fixture(screen, { notice });
+    const task = add("Audit report vs reality.", every12h);
     const due = Date.parse(task.schedule!.nextRunAt!);
-    for (const minutes of [1, 9, 10, 15, 19]) {
+    for (const minutes of [1, 10, 20, 30, 60, 120, 179]) {
       vi.setSystemTime(due + minutes * 60_000);
-      expect(await runner.tick()).toMatchObject({ WAITING: 1 });
+      expect(await runner.tick()).toMatchObject({ WAITING: 1, SKIPPED: 0 });
     }
-    expect(notice).not.toHaveBeenCalled();
-    vi.setSystemTime(due + 2 * TASK_RETRY_MS);
+    // One wait notice (at the second miss) so Nous can clear the draft; nothing is dropped yet.
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith(owner, `task-waits:${task.id}`, expect.stringMatching(/draft Space did not type.*space_clear_pane_draft/));
+    vi.setSystemTime(due + TASK_DRAFT_WAIT_MS);
     expect(await runner.tick()).toMatchObject({ SKIPPED: 1 });
-    expect(notice).toHaveBeenCalledTimes(1);
-    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/draft Space did not type.*; retried once 10 minutes later and dropped.*its screen ended: ".*❯ half-written reply"/));
-    expect(get(task.id).schedule!.nextRunAt).not.toBe(new Date(due).toISOString());
-    for (const minutes of [30, 40, 60]) { vi.setSystemTime(due + minutes * 60_000); await runner.tick(); }
-    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenLastCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/draft Space did not type.*; retried each tick for 180 minutes and dropped.*its screen ended: ".*❯ half-written reply"/));
+    // The skip keeps the period: the next run is due + 720 min, never now + 720 or + 1440.
+    expect(get(task.id).schedule!.nextRunAt).toBe(new Date(due + 720 * 60_000).toISOString());
     expect(answer).not.toHaveBeenCalled();
+    // The next occurrence: the draft is cleared within the 3 h, and the run types.
+    vi.setSystemTime(due + 720 * 60_000 + 30 * 60_000);
+    expect(await runner.tick()).toMatchObject({ WAITING: 1 });
+    screen.text = emptyPrompt.text;
+    vi.advanceTimersByTime(TASK_RETRY_MS);
+    expect(await runner.tick()).toMatchObject({ RAN: 1 });
     // A busy pane is no miss: nothing is said.
     const busy = vi.fn(async () => undefined);
     vi.setSystemTime(start);
     const working = fixture({ ...emptyPrompt, state: "RUNNING", text: "✢ Nesting… (esc to interrupt)" }, { notice: busy });
-    working.add("Check the ticket.", every2h);
-    for (const minutes of [0, 10, 20, 30]) { vi.setSystemTime(due + minutes * 60_000); await working.runner.tick(); }
+    const workingDue = Date.parse(working.add("Check the ticket.", every2h).schedule!.nextRunAt!);
+    for (const minutes of [0, 10, 20, 30]) { vi.setSystemTime(workingDue + minutes * 60_000); await working.runner.tick(); }
     expect(busy).not.toHaveBeenCalled();
   });
 
@@ -540,12 +550,13 @@ describe("scheduled tasks", () => {
     // An idle Claude pane in the room takes it at once; the task stays bound to Bob.
     const idle = fixture(emptyPrompt, { providerRooms, notice, prompt });
     idle.panes["pane:claude"] = { ...cliPane, id: "pane:claude", roomId: "room:copilots", title: "Hugo", terminalRuntimeId: "cli:claude" } as Pane;
-    const task = idle.add("Mail round 3/3: scan the inbox.", every2h, "pane:mail");
+    idle.panes["pane:gem"] = { ...cliPane, id: "pane:gem", roomId: "room:copilots", title: "Bob", terminalRuntimeId: "cli:gemini" } as Pane;
+    const task = idle.add("Mail round 3/3: scan the inbox.", every2h, "pane:gem");
     vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
     expect(await idle.runner.tick()).toMatchObject({ RAN: 1 });
     expect(prompt).not.toHaveBeenCalled();
     expect(idle.answer).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:claude" }), expect.objectContaining({ answer: expect.stringContaining("Mail round 3/3") }), expect.stringMatching(/^task_run:/));
-    expect(idle.get(task.id).paneId).toBe("pane:mail");
+    expect(idle.get(task.id).paneId).toBe("pane:gem");
     // DEV3D-032: the run is Hugo's, so Hugo's report settles it (it stayed Bob's, ended NO_REPORT after 6 h, and Bob's next report took it).
     expect(idle.store.listTaskRuns(owner, { limit: 1 }).runs[0]).toMatchObject({ paneId: "pane:claude", roomId: "room:copilots", status: "RUNNING" });
     expect(idle.store.noteTaskRunReport(owner, { paneId: "pane:claude", at: new Date().toISOString(), status: "DONE", summary: "Mail round 3/3 done" })).toBe(true);
@@ -554,7 +565,8 @@ describe("scheduled tasks", () => {
     // None idle: a Claude pane opens in its room, and the next tick types there.
     vi.setSystemTime(start);
     const fresh = fixture(emptyPrompt, { providerRooms, openPane: true });
-    const other = fresh.add("Mail round 1/3: scan the inbox.", every2h, "pane:mail");
+    fresh.panes["pane:gem"] = { ...cliPane, id: "pane:gem", roomId: "room:copilots", title: "Bob", terminalRuntimeId: "cli:gemini" } as Pane;
+    const other = fresh.add("Mail round 1/3: scan the inbox.", every2h, "pane:gem");
     vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
     expect(await fresh.runner.tick()).toMatchObject({ WAITING: 1 });
     expect(fresh.openPane).toHaveBeenCalledWith("room:copilots", owner, "claude", null);
@@ -562,7 +574,18 @@ describe("scheduled tasks", () => {
     expect(await fresh.runner.tick()).toMatchObject({ RAN: 1 });
     expect(fresh.openPane).toHaveBeenCalledTimes(1);
     expect(fresh.answer).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:new" }), expect.anything(), expect.anything());
-    expect(fresh.get(other.id).paneId).toBe("pane:mail");
+    expect(fresh.get(other.id).paneId).toBe("pane:gem");
+    // Operator 13/12: a Mail Copilot pane's run never goes to a plain CLI pane (Mail Copilot tools refuse there); it waits for its copilot.
+    vi.setSystemTime(start);
+    const mail = fixture(emptyPrompt, { providerRooms, prompt, openPane: true });
+    mail.panes["pane:claude"] = { ...cliPane, id: "pane:claude", roomId: "room:copilots", title: "Hugo", terminalRuntimeId: "cli:claude" } as Pane;
+    mail.add("Mail watch: Hetzner credit note.", every2h, "pane:mail");
+    vi.setSystemTime(Date.parse("2026-10-15T10:00:10.000Z"));
+    expect(await mail.runner.tick()).toMatchObject({ RAN: 1 });
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:mail" }), owner, expect.stringContaining("Hetzner credit note"));
+    expect(mail.answer).not.toHaveBeenCalled();
+    expect(mail.openPane).not.toHaveBeenCalled();
+    prompt.mockClear();
     // A provider with room keeps its own pane.
     vi.setSystemTime(start);
     const roomy = fixture(emptyPrompt, { providerRooms: async () => [pool("gemini", 50), pool("claude", 60)], prompt });

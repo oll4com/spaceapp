@@ -120,7 +120,8 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
     if (typeof model === "string") return { ...result, reason: model };
 
     const rooms = [...ownerRooms];
-    const engineerRooms = () => rooms.filter((room) => room.id === lead.roomId || OVERFLOW_ROOM.test(room.name));
+    // Operator 13/12: a "Copilots only" room (even the lead's) takes no worker CLI pane; they go to an Engineer Copilot overflow room.
+    const engineerRooms = () => rooms.filter((room) => !room.copilotsOnly && (room.id === lead.roomId || OVERFLOW_ROOM.test(room.name)));
     const roomFor = async (): Promise<Room | string> => {
       const free = engineerRooms().find((room) => {
         const panes = panesByRoom.get(room.id) ?? [];

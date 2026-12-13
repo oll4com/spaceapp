@@ -393,6 +393,20 @@ function NousCharacterRow({ settings, onChange }: { settings: NousSettings | nul
   );
 }
 
+/** Operator 13/12: where Nous opens new panes; unset is Spread. */
+const NOUS_PLACEMENTS = [["spread", "Spread over open rooms"], ["fill", "Fill each room, then a new room"]] as const;
+function NousPlacementRow({ settings, onChange }: { settings: NousSettings | null; onChange(patch: Partial<NousSettings>): void }) {
+  const t = useUiText();
+  return (
+    <label className="settings-flat-row">
+      <SettingsLabel label="Pane placement" help="Where Nous opens new panes: spread them over the open rooms, or fill each room up to its pane limit before it opens a new room. Rooms set to Copilots only never get other panes." />
+      <select aria-label="Nous pane placement" value={settings?.panePlacement ?? "spread"} disabled={!settings} onChange={(event) => onChange({ panePlacement: event.target.value as NonNullable<NousSettings["panePlacement"]> })}>
+        {NOUS_PLACEMENTS.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+      </select>
+    </label>
+  );
+}
+
 /** Settings → Assistants & AI → Nous: every Nous switch, saved to the signed-in operator's Nous settings. */
 export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAdmin?: boolean }) {
   const [settings, setSettings] = useState<NousSettings | null>(null);
@@ -439,6 +453,7 @@ export function NousSettingsCard({ sharedMemoryAdmin = false }: { sharedMemoryAd
   return (
     <section className="agent-settings-card settings-flat-card" aria-label="Nous settings" aria-busy={!settings && !error}>
       <NousCharacterRow settings={settings} onChange={save} />
+      <NousPlacementRow settings={settings} onChange={save} />
       <NousModelsRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} className="settings-flat-row" />
       <NousLowSpendRows providers={providers} loading={!providersLoaded} pending={pending} settings={settings} onChange={save} />
       <NousSettingsToggles settings={settings} onChange={save} className="settings-flat-row settings-flat-toggle-row" />

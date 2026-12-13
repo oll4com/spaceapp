@@ -13,6 +13,7 @@ import { encodeHeader, mailbox, readUnsubscribeToken, wrap } from "./mime.js";
 import { checkContactHealth, createDomainCheck } from "./health.js";
 import { systemDns } from "./lab.js";
 import { parseCampaignSignal, type CampaignSignal } from "./signals.js";
+import { vm110Maildirs, type Vm110Signals } from "./vm_lab_f-signals.js";
 
 // Mail Campaigns (plan clipboard:IJ2ovfLg1Lbw): templates, lists, contacts and suppressions for the operator, Nous and every agent.
 // Nothing here sends mail; campaigns, the approval gate and the sender job build on it.
@@ -26,6 +27,8 @@ export interface MailCampaignsServiceOptions {
   mailboxCorrespondents?(owner: string, account: string, days: number): Promise<Array<{ name: string; address: string }>>;
   /** A Mail Copilot thread's participants (Gmail, read only), for "add this thread's people to a list". */
   threadParticipants?(owner: string, account: string, threadId: string): Promise<Array<{ name: string; address: string }>>;
+  /** public-host's (Hestia) mailboxes and one-click queues, read by the health job hourly; absent where the API has no key for public-host (dev, tests). */
+  vm_lab_f?: Vm110Signals;
   /** The room stream learns that the owner's campaign data changed (ids only). */
   changed?(owner: string, event: MailCampaignEvent): void;
   /** Campaigns: review cards, the Mail Copilot pane they show in, the owner's own seed mailboxes, unsubscribe tokens. */
@@ -56,6 +59,8 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
   /** Per sender, each thread of its last pass with the historyId it was read at and its message ids (CPU plan 4.4). */
   const threadsGmail = new Map<string, Map<string, { historyId: string; ids: string[] }>>();
   const bouncesRead = new Set<string>();
+  let vm110ReadAt = 0;
+  const VM110_EVERY_MS = 60 * 60_000; // hourly: the pane task it replaced ran every 6 h, and signals ignore repeats
   /**
    * Every thread a Gmail search finds (every page), each message not in `seen` read once; returns the message ids it saw. A thread in
    * `known` whose historyId has not changed since is not read again (its messages are the same); `known` keeps only this pass's threads.
@@ -96,6 +101,31 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         }
         window.add(messageId);
       }
+    }
+    return window;
+  }
+  /**
+   * Bounce notices: the messages matching `q` (every page), each not in `seen` read raw once; returns the ids read or seen. Lists messages, not
+   * threads: a thread read (10 units) per notice was half the boot-minute calls Gmail refused on stable (13/12 08:05Z and 09:37Z, 80 of 208 and 76 of 166).
+   */
+  async function readNotices(owner: string, address: string, gmail: NonNullable<Awaited<ReturnType<MailTransports["gmailFor"]>>>, q: string, seen: Set<string>) {
+    const listed = new Set<string>();
+    for (let pageToken: string | null = null, first = true; first || pageToken; first = false) {
+      const page: { ids: string[]; nextPageToken: string | null } = await gmail.listMessages({ q, maxResults: 100, ...(pageToken ? { pageToken } : {}) })
+        .catch(() => ({ ids: [] as string[], nextPageToken: null }));
+      for (const id of page.ids) listed.add(id);
+      pageToken = page.nextPageToken;
+    }
+    const window = new Set<string>();
+    for (const messageId of listed) {
+      if (!seen.has(messageId)) {
+        const raw = await gmail.message(messageId, "raw").catch(() => null);
+        // A read that failed (Gmail's per-user rate limit, 4/12) stays out of the returned set, so the next pass reads it again.
+        if (typeof raw?.raw !== "string") continue;
+        seen.add(messageId);
+        await signals(owner, [Buffer.from(raw.raw, "base64url")], `mailbox ${address}`);
+      }
+      window.add(messageId);
     }
     return window;
   }
@@ -277,10 +307,11 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         if (smtpPaths.size) for (const { address, gmail } of await options.transports?.connectedGmails?.(owner).catch(() => []) ?? []) {
           const key = `connected:${owner}:${address}`;
           const q = `in:anywhere -in:sent -in:drafts {${[...smtpPaths].map((path) => `to:${path}`).join(" ")}}`;
-          // first pass after a start reads every notice ever forwarded (like the Gmail senders' backfill), then a 3-day window
-          const window = bouncesRead.has(key) ? `${q} newer_than:3d` : q;
+          // First pass after a start: a week (a health-job outage up to 7 days), then 3 days. Re-reading every notice ever at each start (13/12:
+          // 128 of 135 space_mailbox_2 calls in the boot minute Gmail refused) changed nothing; the whole history: `space-mail-lab.mjs signals --days 3650`.
+          const window = `${q} newer_than:${bouncesRead.has(key) ? 3 : 7}d`;
           bouncesRead.add(key);
-          seenGmail.set(key, await readMailbox(owner, address, gmail, window, seenGmail.get(key) ?? new Set()));
+          seenGmail.set(key, await readNotices(owner, address, gmail, window, seenGmail.get(key) ?? new Set()));
         }
         // Technical: each pass probes at most 300 addresses (DNS and SMTP of other people's servers); the rest are due on the next pass.
         const due = await repository.contactsDueForCheck(owner, monthAgo, 300);
@@ -288,16 +319,31 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
         for (const sender of senders) {
           const gmail = await options.transports?.gmailFor(owner, sender)?.catch(() => null);
           if (!gmail) continue;
-          // The first pass of each sender after a start reads every bounce the mailbox ever got (the backfill of 6/11: bounces were
-          // matched only by our Message-ID before, so most were never applied); the rest read the 3-day window.
+          // First pass after a start: a week of bounce notices (a health-job outage up to 7 days); the whole-history backfill of 6/11 ran
+          // at every start since and changed nothing more (13/12, the same boot-minute pattern as the connected Gmail above); then 3 days.
           if (!bouncesRead.has(sender.id)) {
-            await readMailbox(owner, sender.address, gmail, "in:anywhere (from:mailer-daemon OR from:postmaster)", new Set());
+            await readNotices(owner, sender.address, gmail, "in:anywhere (from:mailer-daemon OR from:postmaster) newer_than:7d", new Set());
             bouncesRead.add(sender.id);
           }
           const known = threadsGmail.get(sender.id) ?? new Map<string, { historyId: string; ids: string[] }>();
           threadsGmail.set(sender.id, known);
           seenGmail.set(sender.id, await readMailbox(owner, sender.address, gmail, "newer_than:3d -in:sent -in:drafts", seenGmail.get(sender.id) ?? new Set(), known));
         }
+      }
+      // Operator 13/12 (was pane tasks _Q4daX-78-rt, M_omYacyxNFD): public-host's catch-all and SMTP senders' Hestia mailboxes, then the one-click
+      // tokens; the claimed queue is deleted only after Space took every token. A first pass after a start reads a week, then a day.
+      if (options.vm_lab_f && Date.parse(now()) - vm110ReadAt >= VM110_EVERY_MS) {
+        const days = vm110ReadAt ? 1 : 7;
+        const tokens = new Map<string, Set<string>>();
+        for (const owner of await repository.contactOwners()) {
+          const maildirs = vm110Maildirs(await repository.listSenders(owner));
+          const read = await options.vm_lab_f.read(days, maildirs);
+          if (read.messages.length) await signals(owner, read.messages, `public-host ${maildirs.map((maildir) => maildir.split("/").slice(4, 6).reverse().join("@")).join(", ")}`);
+          for (const [domain, list] of read.tokens) tokens.set(domain, new Set([...(tokens.get(domain) ?? []), ...list]));
+        }
+        for (const [domain, list] of tokens) await this.unsubscribe([...list], `${domain} one-click`);
+        await options.vm_lab_f.ack();
+        vm110ReadAt = Date.parse(now());
       }
     },
     /**

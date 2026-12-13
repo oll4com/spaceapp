@@ -7,6 +7,7 @@ export * from "./history-period.js";
 export * from "./nous-cloud.js";
 export * from "./nous-cloud-mode.js";
 export * from "./pane-hibernate.js";
+export * from "./browser-idle.js";
 export * from "./token-usage-breakdown.js";
 export * from "./ui-language.js";
 export * from "./plan-map.js";

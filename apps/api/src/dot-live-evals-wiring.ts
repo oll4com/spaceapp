@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "./nous/pane-placement.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -54,8 +55,10 @@ export function registerDotLiveAndEvals(app: FastifyInstance, deps: DotLiveEvals
   // Stage 6: Live hands work to a Dot, answers or steers its Goal, and asks how it is going, in that Dot's own conversation.
   const dotLiveService = dotsRepository && dotGoalsRepository && dotGoalService ? createDotLiveService({
     store, dots: dotsRepository,
-    openPane: async ({ roomId, title }) => {
+    openPane: async ({ owner, roomId: asked, title }) => {
       await cliRuntimeVisibility.assertEnabled("cli:codex");
+      const roomId = await autoPaneRoom(store, owner, asked);
+      if (!roomId) throw new SpaceConflictError("Every room but a Copilots only one is full: close a pane first.");
       const [input] = await roomPaneCommands.resolve(roomId, [{ mode: "CHAT" }]);
       const [pane] = await store.createPanes([{ ...input!, title }], makeSpaceId("trace"));
       for (const event of (await store.listEvents(roomId)).filter((event) => event.type === "PANE_CREATED" && event.paneId === pane!.id)) eventBus.publish(event);
@@ -111,8 +114,10 @@ export function registerDotLiveAndEvals(app: FastifyInstance, deps: DotLiveEvals
       return new Set([...(capabilities.has("MAIL_READ") ? ["connector:mail-read"] : []), ...(capabilities.has("MAIL_COMPOSE") ? ["connector:mail-compose"] : []),
         ...(capabilities.has("CALENDAR") ? ["connector:calendar"] : []), ...channels]);
     },
-    openPane: async ({ roomId, title }) => {
+    openPane: async ({ owner, roomId: asked, title }) => {
       await cliRuntimeVisibility.assertEnabled("cli:codex");
+      const roomId = await autoPaneRoom(store, owner, asked);
+      if (!roomId) throw new SpaceConflictError("Every room but a Copilots only one is full: close a pane first.");
       const [input] = await roomPaneCommands.resolve(roomId, [{ mode: "CHAT" }]);
       const [pane] = await store.createPanes([{ ...input!, title }], makeSpaceId("trace"));
       for (const event of (await store.listEvents(roomId)).filter((event) => event.type === "PANE_CREATED" && event.paneId === pane!.id)) eventBus.publish(event);

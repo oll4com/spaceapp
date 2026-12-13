@@ -137,6 +137,7 @@ export interface SpaceApiConfig {
   nousLiveGatewayKeyFile: string;
   /** The monitoring collector's scrape token for GET /api/metrics/scrape (root-provisioned; missing: the scrape is refused). */
   metricsTokenFile: string;
+  mailSignalsKeyFile: string;
   /** The Monitoring Copilot's collector network and the host its empty addresses read as; unset (public installs): any private address, none set. */
   monitoringCollector: MonitoringCollectorConfig;
   /** The physical host's PromQL matchers in the collector (SPACE_LOAD_HOST_SELECTOR); null: no hypervisor, this machine's swap. */
@@ -508,6 +509,8 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
     // Beside Space's own Gateway key: dev reads stable's (its install root has no secrets of its own).
     nousLiveGatewayKeyFile: env.SPACE_NOUS_LIVE_GATEWAY_KEY_FILE || join(dirname(env.SPACE_GATEWAY_KEY_FILE || env.SPACE_CODEX_LB_KEY_FILE || `${SPACE_INSTALL_ROOT}/secrets/x`), "space-nous-live.key"),
     metricsTokenFile: env.SPACE_METRICS_TOKEN_FILE || `${SPACE_INSTALL_ROOT}/secrets/space-metrics.token`,
+    // Operator 13/12: the key the Mail Campaigns health job reads public-host with (its authorized_keys line forces deploy/vm_lab_f/space-mail-signals.sh).
+    mailSignalsKeyFile: env.SPACE_MAIL_SIGNALS_KEY_FILE || `${SPACE_INSTALL_ROOT}/secrets/vm_lab_f-mail-signals`,
     monitoringCollector: parseMonitoringCollector(env.SPACE_MONITORING_COLLECTOR_NETWORK, env.SPACE_MONITORING_COLLECTOR_HOST),
     loadHostSelector: parseLoadHostSelector(env.SPACE_LOAD_HOST_SELECTOR),
     // Next to the artifact root (stable <install root>/var/video, dev <install root>-dev/var/video): the dev API may write only under its own var.

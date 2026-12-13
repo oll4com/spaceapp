@@ -2030,11 +2030,11 @@
       "owner": "maintainer",
       "reviewer": "Claude Opus 5.5 (claude-opus-5-5)",
       "dependency": null,
-      "status": "product-decision",
+      "status": "confirmed",
       "reproduction": "scripts/tests/public-export.test.mjs",
       "evidence": "scripts/tests/public-export.test.mjs",
-      "disposition": "Fixed at the tip (24bce04c33, public f29f887): the operator-specific rules live in scripts/public-export-private-rules.json, which is never exported, and a private-tree export without them fails. Operator decision 2026-10-14: no history rewrite, so earlier public commits keep the data. 2026-10-29 (goal e803a663, plan clipboard:zJF0KEWRcCje step 4): closed as product-decision, following the operator decision of 2026-10-14 not to rewrite public history. The tip fix remains in place; retaining the data in earlier public commits is the accepted product decision, not an outstanding code fix. No history was rewritten.",
-      "resolution": "product-decision"
+      "disposition": "Fixed at the tip (24bce04c33, public f29f887): the operator-specific rules live in scripts/public-export-private-rules.json, which is never exported, and a private-tree export without them fails. Operator decision 2026-10-14: no history rewrite, so earlier public commits keep the data. 2026-10-29 (goal e803a663, plan clipboard:zJF0KEWRcCje step 4): closed as product-decision, following the operator decision of 2026-10-14 not to rewrite public history. The tip fix remains in place; retaining the data in earlier public commits is the accepted product decision, not an outstanding code fix. No history was rewritten. 2026-12-13 (goal e803a663, criterion 2, engproj:w0_b7srZmjeX): re-verified and closed as fixed. Private tree: scripts/public-export-private-rules.json is present and only reaches the exporter through PUBLIC_EXPORT_PRIVATE_RULES (spaceapp-setup-sync.sh), public-export-private-rules.test.mjs 14/14 pass. Public main d997f133 (2026-12-12): no public-export-private-rules.json, its scripts/public-export.mjs refuses a private-tree export without PUBLIC_EXPORT_PRIVATE_RULES (run against this tree: \"Exporting a private tree needs PUBLIC_EXPORT_PRIVATE_RULES\"), and space-public-leak-scan.mjs with the private rules over the whole public checkout reports 6984 files with no secret, personal data, internal host or internal document. The data left in earlier public commits stays by the operator decision of 2026-10-14 (no history rewrite); that is history, not an open defect at the tip.",
+      "resolution": "fixed"
     },
     {
       "id": "EXT-C-F2",

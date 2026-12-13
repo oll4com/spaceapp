@@ -291,7 +291,7 @@ async function writeCliWorkspaceBootstrap(
     await writeFile(join(sessionCwd, ".claude", "settings.json"), claudeSettings, { encoding: "utf8", mode: 0o640 });
   }
   // shortcut: read once when the session starts, so a language changed later reaches a pane at its next start; push it live if that bites.
-  const languageRule = operatorLanguageRule(input.language ?? "en");
+  const languageRule = operatorLanguageRule(input.language && input.language !== "en" ? input.language : null);
   if (languageRule) for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     if (existsSync(join(sessionCwd, name))) await appendFile(join(sessionCwd, name), `\n\n## Operator's language\n\n${languageRule}\n`, "utf8");
   }

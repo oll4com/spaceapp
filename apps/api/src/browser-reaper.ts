@@ -1,4 +1,4 @@
-import { resolveFreelanceCopilotPaneMetadata, type Pane } from "@space/contracts";
+import { BROWSER_IDLE_DEFAULT_MINUTES, browserIdleMinutes, resolveFreelanceCopilotPaneMetadata, type Pane } from "@space/contracts";
 import type { BrowserHostActorContext } from "@space/browser-host";
 import { makeSpaceId, type SpaceStore } from "@space/runtime";
 import { browserProfileLabel, type browserCensus } from "./browser-census-routes.js";
@@ -7,8 +7,9 @@ import { vaultFencedTargets } from "./vault/fence-hooks.js";
 /**
  * Operator 5/11 14:47 BKK («κλείσε όσους browser δεν χρησιμοποιούνται»): a live pane browser with no agent or operator use for this long, and
  * nothing that keeps it, is closed by the reaper (its tabs stay in the pane's last session and come back on its next start) and costs Nous Score.
+ * Operator 13/12: the owner chooses it (Settings → Rooms, panes and browsers, `browserIdle`); this is the default.
  */
-export const BROWSER_IDLE_MS = 30 * 60_000;
+export const BROWSER_IDLE_MS = BROWSER_IDLE_DEFAULT_MINUTES * 60_000;
 export const BROWSER_REAP_MS = 5 * 60_000;
 export const BROWSER_REAPED_ACTION = "browser.reaped";
 /** A tab on a sign-in, SSO or verification page: someone may be signing in there. */
@@ -18,7 +19,7 @@ const OPERATOR_MODES = new Set(["BROWSER", "YOUTUBE"]);
 
 type CensusRow = Awaited<ReturnType<typeof browserCensus>>["sessions"][number];
 export type BrowserRow = Pick<CensusRow, "paneId" | "roomId" | "title" | "paneName" | "mode" | "paneClosed" | "profile" | "control" | "handoff" | "fencedTabs"
-  | "agent" | "updatedAt" | "lastFrameAt" | "tabs"> & Partial<Pick<CensusRow, "runtimeState">>;
+  | "agent" | "startedAt" | "updatedAt" | "lastFrameAt" | "tabs"> & Partial<Pick<CensusRow, "runtimeState">>;
 export interface UnusedBrowser { paneId: string; roomId: string; title: string; idleSince: string; why: string }
 /** The operator's last input to a pane browser (browser-control-activity's usedAt); a view alone is no use (operator 13/12). */
 type UsedAt = (paneId: string) => number | null;
@@ -26,9 +27,12 @@ type UsedAt = (paneId: string) => number | null;
 const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 const nameOf = (row: BrowserRow) => row.paneName ? `${row.paneName} (${row.title ?? row.mode ?? "browser"})` : row.title ?? row.paneId;
 
-/** When a live pane browser was last used: a page change, a frame, an agent's drive, or the operator's input or view. */
+/**
+ * When a live pane browser was last used: its start, an agent's drive or the operator's click or key with the Mouse on. Operator 13/12: being
+ * on screen is no use, so neither the session's updatedAt nor a frame counts (a view sets the viewport and streams frames).
+ */
 export function browserLastUse(row: BrowserRow, usedAt: UsedAt): number {
-  return Math.max(at(row.updatedAt), at(row.lastFrameAt), at(row.agent?.drivenAt), usedAt(row.paneId) ?? 0);
+  return Math.max(at(row.startedAt), at(row.agent?.drivenAt), usedAt(row.paneId) ?? 0);
 }
 
 /** In use now: an agent drives it or a control lease holds it. Kept for a task, a handoff or a sign-in is waiting, not use (Nous Score Idle open panes). */
@@ -40,22 +44,22 @@ export function browserInUse(row: BrowserRow): boolean {
 export function browserKeptFor(row: BrowserRow, scheduled: Set<string>): string | null {
   if (row.control) return "a control lease";
   if (row.handoff) return "a handoff";
-  if (row.fencedTabs > 0) return "a Vault fence";
+  // Operator 13/12: a Vault fence no longer keeps it (Emma's filled auth0 page kept its browser for hours); it closes once idle like any other.
   if (row.agent?.active) return "an agent driving it";
   if (scheduled.has(row.paneId)) return "a scheduled task";
   if (row.tabs.some((tab) => "url" in tab && tab.url && SIGN_IN_PAGE.test(tab.url))) return "a sign-in page";
   return null;
 }
 
-/** The live browsers nobody needs: a closed or missing pane, or BROWSER_IDLE_MS without use and nothing that keeps it. */
-export function unusedBrowsers(rows: BrowserRow[], input: { now: number; usedAt: UsedAt; scheduled: Set<string> }): UnusedBrowser[] {
+/** The live browsers nobody needs: a closed or missing pane, or its room owner's idle time (BROWSER_IDLE_MS unless set) without use and nothing that keeps it. */
+export function unusedBrowsers(rows: BrowserRow[], input: { now: number; usedAt: UsedAt; scheduled: Set<string>; idleMs?: (roomId: string) => number }): UnusedBrowser[] {
   return rows.flatMap((row): UnusedBrowser[] => {
     const base = { paneId: row.paneId, roomId: row.roomId, title: nameOf(row) };
     if (row.paneClosed !== false) return [{ ...base, idleSince: row.updatedAt, why: "its pane is closed" }];
     if (browserKeptFor(row, input.scheduled)) return [];
     const last = browserLastUse(row, input.usedAt);
     const idle = input.now - last;
-    return idle >= BROWSER_IDLE_MS ? [{ ...base, idleSince: new Date(last).toISOString(), why: `no agent or operator use for ${Math.floor(idle / 60_000)} min` }] : [];
+    return idle >= (input.idleMs?.(row.roomId) ?? BROWSER_IDLE_MS) ? [{ ...base, idleSince: new Date(last).toISOString(), why: `no agent or operator use for ${Math.floor(idle / 60_000)} min` }] : [];
   });
 }
 
@@ -206,11 +210,14 @@ export async function idleTabs(rows: BrowserRow[], input: { store: TrimStore; us
   return found;
 }
 
-type ReaperStore = Pick<SpaceStore, "dueTaskSchedules" | "getRoom" | "recordAuditEvent"> & EmptyStore & TrimStore;
+/** The owner's "Close unused browsers and CLI panes after" in ms (browserIdle; 15 min when unset or unreadable): browsers here, operator-prompted CLI panes in Nous. */
+export const ownerIdleMs = async (store: Pick<SpaceStore, "getUserSettings">, owner: string | null): Promise<number> =>
+  browserIdleMinutes(owner ? await Promise.resolve().then(() => store.getUserSettings(owner)).catch(() => null) : null) * 60_000;
+type ReaperStore = Pick<SpaceStore, "dueTaskSchedules" | "getRoom" | "recordAuditEvent" | "getUserSettings"> & EmptyStore & TrimStore;
 
 /**
  * Every BROWSER_REAP_MS: closes the unused browsers (stopPane keeps their tabs for the next start) and audits each as BROWSER_REAPED_ACTION,
- * then the ones their terminal driver is done with (releasableBrowsers) as BROWSER_RELEASED_ACTION. One unused past 30 minutes stays reaped.
+ * then the ones their terminal driver is done with (releasableBrowsers) as BROWSER_RELEASED_ACTION. One unused past its owner's idle time stays reaped.
  * With closePane (only where browsers run), a BROWSER pane whose browser it stops closes too, and so does every emptyBrowserPanes pane.
  * With closeTab and release, every BROWSER_TAB_TRIM_MS the idleTabs are closed and audited as BROWSER_TABS_CLOSED_ACTION.
  */
@@ -234,7 +241,12 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
     const scheduled = await scheduledPanes(deps.store);
     const now = (deps.now ?? Date.now)();
     const browserPanes = new Set(rows.filter((row) => row.mode === "BROWSER" && row.paneClosed === false).map((row) => row.paneId));
-    const unused = unusedBrowsers(rows, { now, usedAt: deps.usedAt, scheduled });
+    const idleByRoom = new Map<string, number>();
+    for (const roomId of new Set(rows.map((row) => row.roomId))) {
+      const room = await Promise.resolve().then(() => deps.store.getRoom(roomId)).catch(() => null);
+      idleByRoom.set(roomId, await ownerIdleMs(deps.store, room?.ownerUserId ?? null));
+    }
+    const unused = unusedBrowsers(rows, { now, usedAt: deps.usedAt, scheduled, idleMs: (roomId) => idleByRoom.get(roomId) ?? BROWSER_IDLE_MS });
     for (const browser of unused) await close(browser, BROWSER_REAPED_ACTION, { stop: true, pane: browserPanes.has(browser.paneId) });
     if (deps.release) {
       const reaped = new Set(unused.map((browser) => browser.paneId));
@@ -286,9 +298,10 @@ export function startBrowserReaper(deps: { store: ReaperStore; census(): Promise
 }
 
 /** Manager calls that are the operator using the pane (input, navigation, tabs, control, a start); resizes and reads are not. */
-const OPERATOR_USE = new Set(["startOrRestore", "navigate", "action", "input", "createPage", "activatePage", "closePage", "acquireControl"]);
+// Operator 13/12: only the Mouse (control) and what it sends count; startOrRestore and the rest run when a pane is merely shown.
+const OPERATOR_USE = new Set(["action", "input", "acquireControl"]);
 /** Calls that start or reattach the pane's Chrome, so an agent browser can refuse them. */
-const OPERATOR_FIRST = new Set([...OPERATOR_USE, "listPages", "setViewport", "setStreamMode", "getActive"]);
+const OPERATOR_FIRST = new Set([...OPERATOR_USE, "startOrRestore", "navigate", "createPage", "activatePage", "closePage", "listPages", "setViewport", "setStreamMode", "getActive"]);
 
 export const refusalOf = (error: unknown): "ROUTE" | "CAPACITY" | null => {
   const text = error instanceof Error ? error.message : "";

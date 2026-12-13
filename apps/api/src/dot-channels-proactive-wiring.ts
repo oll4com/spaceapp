@@ -1,3 +1,4 @@
+import { autoPaneRoom } from "./nous/pane-placement.js";
 import { readFile } from "node:fs/promises";
 import { slackAppUrl } from "@space/contracts";
 import { PostgresChannelsRepository, PostgresSpaceStore, type ChannelsRepository, type PostgresDotHomeRepository } from "@space/db";
@@ -80,8 +81,10 @@ export function registerDotChannelsAndProactive(app: FastifyInstance, deps: DotC
       const rooms = (await store.listRooms(owner)).filter((room) => room.kind === "WORKSPACE" && room.ownerUserId === owner);
       return rooms.sort((a, b) => a.order - b.order)[0]?.id ?? null;
     },
-    openPane: async ({ roomId, title }) => {
+    openPane: async ({ owner, roomId: asked, title }) => {
       await cliRuntimeVisibility.assertEnabled("cli:codex");
+      const roomId = await autoPaneRoom(store, owner, asked);
+      if (!roomId) throw new SpaceConflictError("Every room but a Copilots only one is full: close a pane first.");
       const [input] = await roomPaneCommands.resolve(roomId, [{ mode: "CHAT" }]);
       const [pane] = await store.createPanes([{ ...input!, title }], makeSpaceId("trace"));
       for (const event of (await store.listEvents(roomId)).filter((event) => event.type === "PANE_CREATED" && event.paneId === pane!.id)) eventBus.publish(event);

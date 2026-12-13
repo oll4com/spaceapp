@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptLanguages, agentLanguageOf, agentWritingLanguageOf, uiLanguageOf, updateUserSettingsInputSchema, userSettingsSchema } from "../src/index.js";
+import { acceptLanguages, agentLanguageOf, agentWritingLanguageOf, chosenAgentLanguageOf, uiLanguageOf, updateUserSettingsInputSchema, userSettingsSchema } from "../src/index.js";
 
 describe("UI language (operator 1/11 11:59 BKK)", () => {
   it("is the operator's choice, else Voice input's Greek, else English", () => {
@@ -40,5 +40,8 @@ describe("UI language (operator 1/11 11:59 BKK)", () => {
     expect(updateUserSettingsInputSchema.safeParse({ uiLanguage: "th" }).success).toBe(false);
     expect([agentWritingLanguageOf({ uiLanguage: "el", agentLanguage: "th" }), agentLanguageOf({ uiLanguage: "el", agentLanguage: "th" })]).toEqual(["th", "en"]);
     expect(agentWritingLanguageOf({ uiLanguage: "el" })).toBe("el");
+    // Only a language someone chose binds Nous; an unset English default follows the operator's latest message.
+    expect([chosenAgentLanguageOf(null), chosenAgentLanguageOf({}), chosenAgentLanguageOf({ agentLanguage: "en" }), chosenAgentLanguageOf({ uiLanguage: "el", agentLanguage: "en" }),
+      chosenAgentLanguageOf({ uiLanguage: "el" }), chosenAgentLanguageOf({ agentLanguage: "th" })]).toEqual([null, null, "en", "en", "el", "th"]);
   });
 });

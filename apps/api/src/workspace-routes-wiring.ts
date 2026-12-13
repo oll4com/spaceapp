@@ -40,6 +40,7 @@ type WorkspaceRoutesDeps = {
   store: SpaceStore; config: SpaceApiConfig; auth: Pick<AuthConfig, "sessionSecret">;
   options: { t3CodeServiceController?: Parameters<typeof registerT3CodeAdminRoutes>[1]["controller"]; resumeChessTournament?: boolean };
   appDiagnosticsService: Parameters<typeof registerAppDiagnosticsCaptureRoutes>[1]["appDiagnosticsService"];
+  supportReportNotice?: (owner: string, key: string, line: string) => Promise<unknown>;
   claudeUsageProvider: () => Promise<{ data: Parameters<typeof pickClaudeProfile>[0] }>;
   cliChatRuntimeState: ChessCliBridge["state"]; cliModelsExecutor: (runtimeId: string) => () => ReturnType<ChessCliBridge["listModels"]>;
   cliRuntimeRegistryCache: Pick<ReturnType<typeof createAgentRuntimeRegistryCache>, "read">;
@@ -186,6 +187,6 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, deps: Worksp
   registerFilesRoutes(app, { hostModeEnabled: config.filesHostModeEnabled, store });
   registerDatabasesRoutes(app, { projectsRoot: config.projectsRoot });
 
-  registerAppDiagnosticsCaptureRoutes(app, { appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions });
+  registerAppDiagnosticsCaptureRoutes(app, { appDiagnosticsService, routeOptions: defaultRouteRateLimitOptions, notice: deps.supportReportNotice });
   return { demoProjectsService };
 }

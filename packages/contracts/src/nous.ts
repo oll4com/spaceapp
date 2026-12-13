@@ -682,6 +682,8 @@ export const nousSettingsSchema = z.object({
   characterMode: nousCharacterModeSchema.optional().catch(undefined),
   /** Observe tells only, propose asks before any change, small (unset) is today's Nous, category also turns on maySend; raised by a person only. */
   autonomy: z.enum(NOUS_AUTONOMY_LEVELS).optional().catch(undefined),
+  /** Operator 13/12: where Nous opens new panes; fill fills each room before a new one, spread (also unset) spreads them over the open rooms. */
+  panePlacement: z.enum(["fill", "spread"]).optional().catch(undefined),
   enabled: z.boolean().default(false),
   maxTurnsPerHour: z.number().int().min(1).max(120).default(20),
   /** Operator 8/12 (nous_msg:cafa6e87): Nous's Bedrock tokens (input, cache reads included, + output) per UTC day; reached, Bedrock is skipped until 00:00 UTC; unset is NOUS_BEDROCK_DAILY_TOKENS. */

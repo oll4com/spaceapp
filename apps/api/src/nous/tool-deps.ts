@@ -279,6 +279,8 @@ export interface NousToolDeps {
   paneMovedFrom?(roomId: string, name: string): Promise<string | null>;
   /** Settings standingOrders.closeOperatorPanes: whether Nous may close the operator's own (OPERATOR_TEST) panes. */
   closeOperatorPanes?(owner: string): Promise<boolean>;
+  /** The owner's "Close unused browsers and CLI panes after" in ms (browserIdle; operatorCloseHold). */
+  paneIdleMs?(owner: string): Promise<number>;
   /** Standing orders (standing-orders.ts): what Nous asked to save and closed, from its own calls here. */
   closeouts?: { saveRequested(owner: string, roomId: string, paneIds: string[]): Promise<void>; closed(owner: string, paneIds: string[]): Promise<void>;
     /** R43-1: a room's open panes with their save state and whether they may close now (standing-orders.ts `roomCloseouts`). */
@@ -340,6 +342,8 @@ export interface NousToolDeps {
   /** The owner's connected Gmail accounts, read only (the Mail Copilot service without a pane). */
   /** The browser census rows of the owner's rooms (queue 28/10 01:03: Nous could not list a browser pane's tabs). */
   browserTabs?(owner: string): Promise<BrowserTabsRow[]>;
+  /** The owner's Settings → Workspace → Rooms browser limits as one line, read at each call. */
+  browserLimits?(owner: string): Promise<string>;
   /** R11-2 (2): the operator's working time zone, for a waitsOn.until written without an offset. */
   ownerTimeZone?(owner: string): Promise<string>;
   /** R10-8: whether Space's records hold a live browser session for the pane (browser.* operations need one). */

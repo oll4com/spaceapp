@@ -77,7 +77,8 @@ const ui = languageSetting("space:ui-language", (saved) => uiLanguageOf(saved, n
   try { window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, language); } catch { /* best-effort preload hint */ }
   if (language === "el") void ensureUiLanguagePack("el");
 });
-const agents = languageSetting("space:agent-language", (saved) => agentLanguageOf(saved, navigator.languages));
+// The Greek words load with the agents' Greek too, so a bar in their language never shows English first (operator 13/12).
+const agents = languageSetting("space:agent-language", (saved) => agentLanguageOf(saved, navigator.languages), (language) => void ensureUiLanguagePack(language));
 /** The interface language now, for code outside React. */
 export const uiLanguageNow = ui.now;
 export const announceUiLanguage = ui.announce;

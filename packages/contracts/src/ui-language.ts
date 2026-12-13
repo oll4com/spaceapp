@@ -38,6 +38,12 @@ export function agentWritingLanguageOf(settings: { uiLanguage?: unknown; agentLa
   return agentLanguageSchema.safeParse(settings?.agentLanguage).data ?? uiLanguageOf(settings, browserLanguages);
 }
 
+/** The agent language the operator chose in Settings, English included; null when nothing chose it (an English default follows their latest message). */
+export function chosenAgentLanguageOf(settings: { uiLanguage?: unknown; agentLanguage?: unknown; voice?: { language?: unknown } | null } | null | undefined): AgentLanguage | null {
+  const language = agentWritingLanguageOf(settings);
+  return language !== "en" || agentLanguageSchema.safeParse(settings?.agentLanguage).success || uiLanguageSchema.safeParse(settings?.uiLanguage).success ? language : null;
+}
+
 /** An Accept-Language header's tags, most preferred first ("el-GR,el;q=0.9,en;q=0.8" → ["el-GR", "el", "en"]). */
 export const acceptLanguages = (header: string | undefined): string[] =>
   (header ?? "").split(",").map((part) => part.split(";")[0]!.trim()).filter(Boolean);

@@ -24,6 +24,8 @@ import {
   appDiagnosticsSegmentMetadataSchema,
   appDiagnosticsSnapshotMaxBytes,
   appDiagnosticsStatusSchema,
+  appDiagnosticsSupportReportInputSchema,
+  appDiagnosticsSupportReportLogMaxBytes,
   appDiagnosticsTechnicalQuotaBytes,
   appDiagnosticsVideoLeaseSchema,
   appDiagnosticsVideoLeaseTtlSeconds,
@@ -36,6 +38,8 @@ import {
   type AppDiagnosticsSegmentKind,
   type AppDiagnosticsSegmentMetadata,
   type AppDiagnosticsStatus,
+  type AppDiagnosticsSupportReport,
+  type AppDiagnosticsSupportReportInput,
   type AppDiagnosticsTechnicalEvent,
   type AppDiagnosticsVideoLease,
   type AppDiagnosticsVideoSegmentQuery
@@ -61,7 +65,9 @@ export type AppDiagnosticsServiceErrorCode =
   | "SEGMENT_TIME_INVALID"
   | "SEGMENT_NOT_FOUND"
   | "SEGMENT_EXPIRED"
-  | "SEGMENT_PATH_INVALID";
+  | "SEGMENT_PATH_INVALID"
+  | "SUPPORT_REPORT_TOO_LARGE"
+  | "SUPPORT_REPORT_NOT_FOUND";
 
 export class AppDiagnosticsServiceError extends Error {
   constructor(
@@ -123,6 +129,21 @@ const normalizedErrorNames = new Set([
 ]);
 const sensitiveTechnicalNamePattern = /(api[_-]?key|authorization|bearer|cookie|credential|password|secret|session|token)/i;
 const safeCorrelationIdPattern = /^(?:correlation|req|request|trace):[A-Za-z0-9_-]{3,80}$/;
+
+// Anchored at a word start so a long token without spaces stays linear (no rescans from each of its characters).
+const supportLogSecretAssignment = new RegExp(String.raw`(?<![\w.-])(["']?[\w.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|cookie|session|private[_-]?key|preshared[_-]?key|authorization|credential)[\w.-]*["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]*)`, "gi");
+const supportReportIdPattern = /^support_report:[0-9a-f]{32}$/;
+const supportReportErrorLinePattern = /\b(?:error|exception|fail(?:ed|ure)?|fatal|crash(?:ed)?|timeout|timed out)\b/i;
+// The Nous notice quotes this many error lines; the whole log is read with GET /api/admin/app-diagnostics/support-reports/:reportId.
+const supportReportNoticeErrorLines = 5;
+
+/** The server's own redaction of a support log (the app redacts first): private keys, Bearer/Basic, key=value secrets. */
+export function redactSupportLog(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+    .replace(supportLogSecretAssignment, "$1[redacted]");
+}
 
 function defaultId(prefix: string): string {
   return `${prefix}:${crypto.randomUUID().replaceAll("-", "")}`;
@@ -251,6 +272,15 @@ function sanitizeTechnicalEvent(event: AppDiagnosticsTechnicalEvent): AppDiagnos
     };
   }
   return event;
+}
+
+function supportReportNotice(report: AppDiagnosticsSupportReport): string {
+  const errors = report.logText.split(/\r?\n/).filter((line) => supportReportErrorLinePattern.test(line))
+    .slice(0, supportReportNoticeErrorLines).map((line) => line.trim().slice(0, 300));
+  return `Support report ${report.reportId} from ${report.app} ${report.appVersion} (${report.versionCode}), ${report.device}, Android ${report.osVersion}` +
+    `${report.comment?.trim() ? `; user's comment: "${report.comment.trim()}"` : ""}` +
+    `; ${errors.length ? `first error lines:\n${errors.join("\n")}` : "no error lines in the log"}` +
+    `\nFull log: GET /api/admin/app-diagnostics/support-reports/${report.reportId}`;
 }
 
 function toPublicLease(lease: AppDiagnosticsVideoLeaseRecord): AppDiagnosticsVideoLease {
@@ -559,6 +589,55 @@ export class AppDiagnosticsService {
         await this.removeSegmentIndex(segment.relativePath);
         return;
       }
+      throw error;
+    }
+  }
+
+  /** Stores one redacted support report; the same user and clientId return the stored report (created false). */
+  async createSupportReport(userId: string, input: AppDiagnosticsSupportReportInput): Promise<{ report: AppDiagnosticsSupportReport; created: boolean; notice: string }> {
+    const parsed = appDiagnosticsSupportReportInputSchema.parse(input);
+    const logBytes = Buffer.byteLength(parsed.logText, "utf8");
+    if (logBytes > appDiagnosticsSupportReportLogMaxBytes) {
+      throw new AppDiagnosticsServiceError("SUPPORT_REPORT_TOO_LARGE", "Support report log exceeds 2 MiB.", 413);
+    }
+    const reportId = `support_report:${createHash("sha256").update(`${userId}\0${parsed.clientId}`).digest("hex").slice(0, 32)}`;
+    return this.withWriteLock(async () => {
+      const existing = await this.readSupportReport(reportId);
+      if (existing) return { report: existing, created: false, notice: supportReportNotice(existing) };
+      const logText = redactSupportLog(parsed.logText);
+      const report: AppDiagnosticsSupportReport = {
+        ...parsed,
+        ...(parsed.comment === undefined ? {} : { comment: redactSupportLog(parsed.comment) }),
+        reportId, userId, createdAt: this.now().toISOString(), logBytes: Buffer.byteLength(logText, "utf8"), logText
+      };
+      const target = await this.prepareStoredFile(this.supportReportPath(reportId));
+      const temporary = join(dirname(target), `.support-report-${process.pid}-${crypto.randomUUID()}.tmp`);
+      try {
+        await writeFile(temporary, JSON.stringify(report), { mode: 0o640 });
+        await rename(temporary, target);
+      } finally {
+        await unlink(temporary).catch(() => undefined);
+      }
+      return { report, created: true, notice: supportReportNotice(report) };
+    });
+  }
+
+  async getSupportReport(reportId: string): Promise<AppDiagnosticsSupportReport> {
+    const report = supportReportIdPattern.test(reportId) ? await this.readSupportReport(reportId) : null;
+    if (!report) throw new AppDiagnosticsServiceError("SUPPORT_REPORT_NOT_FOUND", "Support report not found.", 404);
+    return report;
+  }
+
+  private supportReportPath(reportId: string): string {
+    return join("support-reports", `${reportId.replace(":", "-")}.json`);
+  }
+
+  private async readSupportReport(reportId: string): Promise<AppDiagnosticsSupportReport | null> {
+    try {
+      const path = await this.resolveStoredFile(this.supportReportPath(reportId));
+      return JSON.parse(await readFile(path, "utf8")) as AppDiagnosticsSupportReport;
+    } catch (error) {
+      if (error instanceof AppDiagnosticsServiceError && await this.storedPathIsMissingWithoutSymlinks(this.supportReportPath(reportId))) return null;
       throw error;
     }
   }

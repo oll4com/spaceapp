@@ -16,7 +16,7 @@ import { deliverNotifications } from "../src/features/notifications/notification
 import { peekNotificationStore, refreshNotifications, resetNotificationStore } from "../src/features/notifications/notification-store.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
-import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
+import { announceAgentLanguage, announceUiLanguage, ensureUiLanguagePack } from "../src/features/ui-language/ui-language.js";
 import { reportCoreApiFailure, reportCoreApiSuccess, resetCoreApiAvailability } from "../src/core-api-state.js";
 
 vi.mock("../src/features/desktop-widgets/audio-chime.js", () => ({ playChime: vi.fn() }));
@@ -753,6 +753,25 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(0);
   });
 
+  it("operator 13/12: the Teleport window shows while its browser starts; it opens and its extra polls go out only after that, from the first frame", async () => {
+    nousFullscreen = true;
+    let started: (response: Response) => void = () => {};
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => !String(input).endsWith("/browser/session") ? base(input, init)
+      : init?.method === "POST" ? new Promise<Response>((resolve) => { started = resolve; }) : Response.json({ error: "none" }, { status: 404 }));
+    const calls = (pattern: RegExp) => vi.mocked(fetch).mock.calls.filter(([url]) => pattern.test(String(url))).length;
+    render(<Harness />);
+    await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: CODY, immediate: true, float: true, url: "https://example.com/" }));
+    await advance(0);
+    expect(screen.getByRole("dialog", { name: "Cody" })).toBeTruthy();
+    expect(calls(/\/teleport(\/frame)?/)).toBe(0);
+    await act(async () => started(Response.json({ session: { status: "RUNNING" } })));
+    await advance(0);
+    expect(calls(/\/teleport\/frame/)).toBeGreaterThanOrEqual(LIVE_LANES);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cody" })).getByRole("button", { name: "Close" }));
+    await advance(0);
+  });
+
   it("11/12: a closed browser whose card has no page starts as it was (no about:blank), so Teleport is not white", async () => {
     nousFullscreen = true;
     const base = vi.mocked(fetch).getMockImplementation()!;
@@ -893,6 +912,9 @@ describe("Needs you brings the operator to a pane", () => {
     expect(clampBounds({ x: 0, y: 0, width: 400, height: 400 }, { width: 360, height: 700 })).toEqual({ x: 12, y: 12, width: 336, height: 400 });
     expect(resizeBounds({ x: 300, y: 200, width: 400, height: 400 }, "n", 0, 300, view)).toEqual({ x: 300, y: 280, width: 400, height: 320 });
     expect(resizeBounds({ x: 300, y: 200, width: 400, height: 400 }, "w", -1000, 0, view)).toEqual({ x: 12, y: 200, width: 688, height: 400 });
+    // Operator 13/12: the top bar is locked; Full and a drag to the top stop 12 px under it.
+    expect(clampBounds({ x: 0, y: 0, width: 1920, height: 1032 }, { width: 1920, height: 1032, top: 32 })).toEqual({ x: 12, y: 44, width: 1896, height: 976 });
+    expect(resizeBounds({ x: 300, y: 200, width: 400, height: 400 }, "n", 0, -1000, { width: 1920, height: 1032, top: 32 })).toEqual({ x: 300, y: 44, width: 400, height: 556 });
   });
 
   it("nous_msg:154cee76: the card is a compact bar above the Teleport, whose stage fills the rest of the window", () => {
@@ -957,6 +979,28 @@ describe("Needs you brings the operator to a pane", () => {
       ["SHOWN", "notification:focus-preview", "card"], ["CLICK", "notification:focus-preview", "card-open"], ["CLICK", "notification:focus-preview", "answer"],
       ["ANSWERED", "notification:focus-preview", true], ["CLICK", "notification:focus-preview", "stay"], ["SHOWN", "notification:real01", "card"]]);
     expect(logged()[0]!.fields).toMatchObject({ mode: "preview", title: expect.stringMatching(/^Test message/), answers: ["Approve", "Decline"], recommended: "Approve", translated: false });
+  });
+
+  it("operator 13/12: the bar speaks one language, the agents' from Settings, even with an English interface", async () => {
+    announceUiLanguage("en"); announceAgentLanguage("el");
+    const listeners = new Map<string, EventListener>();
+    const stop = forwardNousPaneBoardEvents({ addEventListener: (type: string, listener: EventListener) => listeners.set(type, listener), removeEventListener: (type: string) => listeners.delete(type) } as unknown as EventSource);
+    try {
+      render(<Harness />);
+      await act(async () => {
+        listeners.get("NOUS_FOCUS_PREVIEW")!(new MessageEvent("NOUS_FOCUS_PREVIEW", { data: JSON.stringify({ type: "NOUS_FOCUS_PREVIEW", payload: { ownerUserId: "user:operator", notificationId: null } }) }));
+      });
+      await act(async () => { await ensureUiLanguagePack("el"); });
+      expect(screen.getByRole("button", { name: "Πίσω στο Nous" })).toBeTruthy();
+      fireEvent.click(document.querySelector<HTMLElement>("[data-nous-focus='card']")!);
+      const bar = screen.getByRole("status");
+      for (const text of ["Δοκιμαστικό μήνυμα: έγκρινε", "Λεπτομέρειες", "Έγκριση", "Απόρριψη"]) expect(bar.textContent).toContain(text);
+      expect(bar.textContent).not.toMatch(/Back to|Details|Test message|Approve|Decline|Read and approve/);
+      expect(logged()[0]!.fields).toMatchObject({ answers: ["Έγκριση", "Απόρριψη"], language: "el" });
+    } finally {
+      stop();
+      announceUiLanguage("en"); announceAgentLanguage("en");
+    }
   });
 
   it("operator 13/12: a visit logs its Go, what the bar showed, the operator's Back and where it went", async () => {
