@@ -235,6 +235,21 @@ const privateOnlyTests = new Map(Object.entries(JSON.parse(
 )));
 
 const publicBinaryFiles = new Map([
+  // Design Studio template previews, all 14 (synthetic placeholder copy and the SpaceApp logo; reviewed 13/12).
+  ["apps/web/public/design-templates/bold-thumbnail.webp", "543d35bc58f284a8898143f1fa81c660ebf6d38f23ec2498179fd1941508e50d"],
+  ["apps/web/public/design-templates/carousel-slide.webp", "3d483f18e3ca46179e78c8130483b3c0f185138537acf1ca7a501cfa1ee06d6f"],
+  ["apps/web/public/design-templates/comparison.webp", "cd01b5ced677e2bfef9f7cf82902d15b7906ec7b4b52e21584db31398032b5d9"],
+  ["apps/web/public/design-templates/photo-headline.webp", "2ec804d7752d2fab96e962347c8f3bb9b198a19ba4c3eebeecac79c3ca0f5dea"],
+  ["apps/web/public/design-templates/quote-card.webp", "1fe5c8232297c5e3932e5dda46eef40540ba576fe5c9c6ea889b9d0eabb3696d"],
+  ["apps/web/public/design-templates/screenshot-frame.webp", "e5cad7c9b556f0bb0a8b18bb38a4a21bb53590f902dd555e52412970b61465e3"],
+  ["apps/web/public/design-templates/testimonial.webp", "e1e3d738bb175274906e916227045ed07c867fe1bd0c8f7916d25ad0a99937ec"],
+  ["apps/web/public/design-templates/wide-banner.webp", "2c605e3fff1432e00f35fac32877e89ba724c499e4ee38b85ed27073f7eff1c0"],
+  ["apps/web/public/design-templates/event.webp", "a294e8272e8fce824a582bcf7f07c622ac8447e6d6f57cb38bd25e2618fb63dd"],
+  ["apps/web/public/design-templates/feature-list.webp", "ef5cfe0a7014e6c0ad8f01c4b91f5f9ad65753c3116f9f87e0ee750e06080d5d"],
+  ["apps/web/public/design-templates/gradient-headline.webp", "830156f9c5ec741cb9cfef7fbd5b7480a8c1fb9f4370cf2750a8bd57a49d22f5"],
+  ["apps/web/public/design-templates/logo.webp", "5c4c9ae9e73cf4d5d2a7d5ed4d5a94d57f105ebeec665583c66edb385c01b323"],
+  ["apps/web/public/design-templates/release-announcement.webp", "58192adaafa6d8bc23f9046b7343fa977abcbe2db7b427cbe69fd42f06f39714"],
+  ["apps/web/public/design-templates/stat-card.webp", "01c980330440917fc861138eadc1b5ae4de819eacadbe52357c07513a1e5c585"],
   // The README's Nous demo GIF (public-owned in docs/images, like the other README images).
   ["docs/images/nous-orchestration-hero.gif", "94c13de48bd6366cd766b8b02d2a9f6944eeab70137e78aec711656aa6d74b06"],
   // Synthetic setup QRs for the vault OTP decoder tests (the public example key JBSWY3DPEHPK3PXP).
