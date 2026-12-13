@@ -186,6 +186,14 @@ const publicScripts = new Set([
   "scripts/design-templates/wide-banner.html",
   "scripts/design-templates/fonts/Inter-LICENSE.txt",
   "scripts/design-templates/fonts/InterVariable.woff2",
+  "scripts/design-templates/fonts/Commissioner-LICENSE.txt",
+  "scripts/design-templates/fonts/CommissionerVariable.woff2",
+  "scripts/design-templates/fonts/JetBrainsMono-LICENSE.txt",
+  "scripts/design-templates/fonts/JetBrainsMonoVariable.ttf",
+  "scripts/design-templates/fonts/Literata-LICENSE.txt",
+  "scripts/design-templates/fonts/LiterataVariable.woff2",
+  "scripts/space-design-motion.mjs",
+  "scripts/lib/space-design-checks.mjs",
   "scripts/lib/space-chrome-render.mjs",
   "scripts/space-media-capture.mjs",
   "scripts/space-dots-home-check.mjs",
@@ -207,6 +215,8 @@ const publicScripts = new Set([
   "scripts/space-security-inventory.mjs",
   "scripts/space-security-probe.sh",
   "scripts/space-security-scanner-setup.mjs",
+  // Runs only on the maintainer's cloud host and holds no key; shipped because space-security-inventory.mjs loads it.
+  "scripts/space-security-e2b.mjs",
   "scripts/lib/mcp-result.mjs",
   // Public-owned: signs install.sh's launcher manifest; install-sh.test.mjs imports it.
   "scripts/launcher-manifest.mjs"
@@ -257,6 +267,10 @@ const publicBinaryFiles = new Map([
   ["apps/api/tests/fixtures/vault-otp-qr-rgba.png", "4cec9c8f02d8788c805f4f0e226be9e740b4e0d475be9becf6d61d9378bf6ec8"],
   // Inter (SIL OFL 1.1, its licence ships beside it): the Design pane's template font.
   ["scripts/design-templates/fonts/InterVariable.woff2", "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3"],
+  // Commissioner, JetBrains Mono, Literata (SIL OFL 1.1, licences ship beside them): the Design pane's other template fonts.
+  ["scripts/design-templates/fonts/CommissionerVariable.woff2", "80483f4eb38064f3ce868f07ec32126290a8f19a047086c672ec0065a7c46bef"],
+  ["scripts/design-templates/fonts/JetBrainsMonoVariable.ttf", "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016"],
+  ["scripts/design-templates/fonts/LiterataVariable.woff2", "5e50643479bee69e0204164602f830502b0db42bbc29da83edc9980df17e34df"],
   ["apps/web/public/brand/spaceapp-bg-ascii-orbital-optimized.gif", "42e0be38c08a14c7affca0cdb77583a2d015156a0ca741bef093ddf79078ebcc"],
   ["apps/web/public/brand/spaceapp-bg-ascii-orbital.gif", "2fcddf4f10b823cb579fc9971551b322380269d097654b4a90fba8a51ba7a254"],
   ["apps/web/public/brand/spaceapp-bg-ascii-v1.jpg", "b2bbbdcc8c374358e05b0c463f25d614d4fe05effa77f905fce4ca97d1444bca"],
