@@ -76,6 +76,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "push-device-register": ["POST /api/notifications/push-devices"],
   "push-device-remove": ["DELETE /api/notifications/push-devices"],
   "notification-test": ["POST /api/notifications/test"],
+  "nous-focus-preview": ["POST /api/notifications/focus-preview"],
   control: ["POST /api/control/v1/mcp", "GET /api/rooms", "GET /api/panes/:pane"],
   "release-train": ["POST /api/release-trains", "GET /api/panes/:pane"],
   "pane-room": ["GET /api/panes/:pane"],

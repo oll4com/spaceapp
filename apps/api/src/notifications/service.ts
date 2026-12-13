@@ -481,6 +481,11 @@ export function createNotificationService(deps: NotificationServiceDeps) {
     /** The owner's night now: a producer with its own direct line (the Room Agent's Telegram notice) waits too. */
     quiet: async (owner: string) => (await ownerQuietNow(await deps.userSettings(owner).catch(() => null), owner, new Date(now()))).quiet,
     pushAvailable: () => Boolean(deps.push),
+    /** The visit bar's test message (operator 13/12): the owner's open tabs show it over their screen, nothing moves or is stored. Ids only on the shared stream. */
+    previewFocusBar(owner: string, notificationId: string | null): void {
+      deps.eventBus.publish(eventSchema.parse({ id: makeSpaceId("event"), roomId: null, paneId: null, turnId: null, workflowId: null, traceId: makeSpaceId("trace"),
+        type: "NOUS_FOCUS_PREVIEW", message: "Visit bar test message", payload: { ownerUserId: owner, notificationId }, createdAt: now() }));
+    },
     /** The mobile wake sender (mobile/wake.ts), set where the device repository lives (app-signin.ts) when SPACE_MOBILE_PUSH_URL is. */
     setWake(sender: MobileWake | null) { wake = sender; },
     setThreadOf(lookup: typeof threadOf) { threadOf = lookup; },

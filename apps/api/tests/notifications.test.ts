@@ -137,6 +137,22 @@ describe("Space notifications", () => {
     await app.close();
   });
 
+  it("operator 13/12: focus-preview sends the visit bar's test message as ids only, nothing stored; only the owner's card", async () => {
+    const { app, headers, eventBus, notificationsRepository } = await fixture();
+    const seen: Array<{ type: string; roomId: string | null; payload: unknown }> = [];
+    eventBus.subscribe((event) => { if (event.type === "NOUS_FOCUS_PREVIEW") seen.push(event); });
+    expect((await app.inject({ method: "POST", url: "/api/notifications/focus-preview", headers, payload: {} })).json()).toEqual({ sent: true });
+    const owner = (seen[0]!.payload as { ownerUserId: string }).ownerUserId;
+    expect(seen[0]).toMatchObject({ roomId: null, payload: { ownerUserId: owner, notificationId: null } });
+    expect((await app.inject({ method: "GET", url: "/api/notifications?status=ALL", headers })).json().notifications).toEqual([]);
+    expect((await app.inject({ method: "POST", url: "/api/notifications/focus-preview", headers, payload: { id: "notification:nobody01" } })).statusCode).toBe(404);
+    const card = (await notificationsRepository.raise({ ownerUserId: owner, roomId: null, paneId: null, source: "SYSTEM", kind: "TEST", severity: "ATTENTION", title: "Mine", body: "",
+      link: {}, dedupeKey: null, payload: {}, telegram: null })).notification;
+    await app.inject({ method: "POST", url: "/api/notifications/focus-preview", headers, payload: { id: card.id } });
+    expect(seen.map((event) => event.payload)).toEqual([{ ownerUserId: owner, notificationId: null }, { ownerUserId: owner, notificationId: card.id }]);
+    await app.close();
+  });
+
   it("answers an unchanged poll with 304 and no body", async () => {
     const { app, headers } = await fixture();
     await app.inject({ method: "POST", url: "/api/notifications/test", headers });

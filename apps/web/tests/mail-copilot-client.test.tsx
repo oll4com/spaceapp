@@ -87,7 +87,7 @@ describe("MailClient", () => {
     expect(articles).toHaveLength(2);
     expect(articles[0]!.className).not.toContain("expanded");
     expect(articles[1]!.className).toContain("expanded");
-    expect(within(articles[1]!).getByTitle("Message from Anna").getAttribute("sandbox")).toBe("");
+    expect(within(articles[1]!).getByTitle("Message from Anna").getAttribute("sandbox")).toBe("allow-scripts");
     expect(within(articles[1]!).getByRole("link", { name: /invoice\.pdf/ }).getAttribute("href")).toBe("/api/mail-copilot/messages/m1/attachments/a1?account=me@gmail.com");
     fireEvent.click(within(articles[1]!).getByRole("button", { name: "Load images" }));
     await waitFor(() => expect(apiMock.mailThread).toHaveBeenLastCalledWith("pane:mail00001", "me@gmail.com", "t1", true));

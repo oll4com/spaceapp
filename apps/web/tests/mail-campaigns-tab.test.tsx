@@ -74,8 +74,8 @@ describe("Campaigns tab", () => {
     // Operator 13/12: from its card the first mail opens in Full view, with Previous and Next there too.
     expect(await screen.findAllByText("Mail 1 of 2")).toHaveLength(2);
     closeFullView();
-    // Redesign 2/11: a mail opens as the whole rendered mail (sandboxed: no scripts, no same-origin cookie), plain text one tab away.
-    expect(screen.getByTitle("HTML of the mail to z@shop-z.gr").getAttribute("sandbox")).toBe("");
+    // Redesign 2/11: a mail opens as the whole rendered mail (sandboxed: only the link script, no same-origin cookie), plain text one tab away.
+    expect(screen.getByTitle("HTML of the mail to z@shop-z.gr").getAttribute("sandbox")).toBe("allow-scripts");
     expect(screen.getByLabelText("In the inbox").textContent).toContain("Τεχνική παρατήρηση για το shop-z.gr");
     expect(screen.getByText(/one every 6 min, at most 90 a day · stops after 3 hard bounces/)).toBeTruthy();
     expect(screen.getByText("Left out: 1 suppressed")).toBeTruthy();

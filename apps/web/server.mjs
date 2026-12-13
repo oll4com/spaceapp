@@ -436,8 +436,8 @@ const demoWorkspaceContentSecurityPolicy = [
 
 // The app shell has no inline script; the YouTube player loads its IFrame API from www.youtube.com. Enforced since 2026-10-22
 // (security addendum step 7: no report from the operator's pages on stable or dev since zod went jitless on 2026-10-19);
-// violations are still reported to /csp-report.
-const operatorAppContentSecurityPolicy = "frame-ancestors 'self'; script-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; report-uri /csp-report";
+// violations are still reported to /csp-report. The hash is the mail frames' link script (src/features/mail-copilot-pane/mail-links.ts, operator 13/12).
+const operatorAppContentSecurityPolicy = "frame-ancestors 'self'; script-src 'self' https://www.youtube.com 'sha256-MavElX9YtbsST1lkP5mUs3f7MG2iT6BobKDQcYPr4+U='; object-src 'none'; base-uri 'self'; report-uri /csp-report";
 
 let cspReportWindow = { startedAt: 0, count: 0 };
 /** Logs CSP violation reports (directive and blocked source only, capped), so a script the policy blocks shows up in the log. */

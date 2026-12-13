@@ -5,6 +5,7 @@ import { api } from "../../api.js";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Maximize2, Pause, Play, RefreshCw, Search, Square, X } from "../ui-theme/app-icons.js";
+import { MAIL_FRAME_HEAD } from "./mail-links.js";
 import { mailTime, SenderAvatar } from "./MailClient.js";
 
 // Mail Campaigns in the Mail Copilot pane (plan clipboard:IJ2ovfLg1Lbw step 9): campaigns with every mail they would send (the operator
@@ -362,10 +363,10 @@ function MailPreview({ subject, preheader, from, to, replyTo, attachments, html,
   const [fullOpen, setFullOpen] = useState(startFull);
   useEffect(() => { if (fullOpen) full.current?.showModal?.(); }, [fullOpen]);
   const sender = participant(from ?? "");
-  // sandbox="" (no allow-same-origin): the mail's own requests must never carry the operator's session cookie (SameSite=Lax).
-  const srcDoc = html ? `<!doctype html><meta charset="utf-8"><base target="_blank">${html}` : "";
+  // No allow-same-origin: the mail's own requests must never carry the operator's session cookie (SameSite=Lax); only the link script runs.
+  const srcDoc = html ? `${MAIL_FRAME_HEAD}<base target="_blank">${html}` : "";
   const paper = format === "html" && html
-    ? <iframe className="mc-camp-paper" title={frameTitle} sandbox="" referrerPolicy="no-referrer" srcDoc={srcDoc} />
+    ? <iframe className="mc-camp-paper" title={frameTitle} sandbox="allow-scripts" data-mail-frame referrerPolicy="no-referrer" srcDoc={srcDoc} />
     : <pre className="mc-camp-paper mc-camp-paper-text">{text}</pre>;
   const header = (
     <>
