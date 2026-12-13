@@ -25,6 +25,14 @@ function zenExceptionApplies(evidence,version,platform){
   return Boolean(decision)&&evidence?.launcherVersion===version&&Array.isArray(evidence?.knownExceptions)&&
     evidence.knownExceptions.some(entry=>entry?.platform===platform&&entry?.scenario==='first-agent'&&entry?.decision===decision);
 }
+// A whole platform may be untested only for these versions and only when release/acceptance.json names that decision for it:
+// - 1.2.7 macOS: no macOS lab runner since 2026-11-30; Nous answer to engevt:zOXuCZlEnrQ0 (2026-12-13), under the RELEASE approval.
+const platformExceptions=Object.freeze({'1.2.7':{platform:'macos',decision:'engevt:zOXuCZlEnrQ0'}});
+function platformExceptionApplies(evidence,version,platform){
+  const named=Object.hasOwn(platformExceptions,version)?platformExceptions[version]:null;
+  return Boolean(named)&&named.platform===platform&&evidence?.launcherVersion===version&&Array.isArray(evidence?.knownExceptions)&&
+    evidence.knownExceptions.some(entry=>entry?.platform===platform&&entry?.scenario==='all'&&entry?.decision===named.decision);
+}
 export function validateEvidence(evidence,{digest,version,runtime,now=Date.now()}={}) {
   const failures=[];
   if(evidence?.schemaVersion!==1)failures.push('Missing supported evidence schema');
@@ -33,6 +41,7 @@ export function validateEvidence(evidence,{digest,version,runtime,now=Date.now()
   const age=now-Date.parse(evidence?.createdAt);
   if(!Number.isFinite(age)||age<0||age>7*86400000)failures.push('Evidence must be at most seven days old');
   for(const platform of ['linux','windows','macos']) {
+    if(platformExceptionApplies(evidence,version,platform))continue;
     for(const scenario of ['fresh-install','upgrade','repair','docker-stopped','first-agent','profiles']) {
       if(scenario==='first-agent'&&zenExceptionApplies(evidence,version,platform))continue;
       const proof=evidence?.checks?.find(x=>x.platform===platform&&x.scenario===scenario);
