@@ -1,8 +1,9 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
 import { JOB_APPLY_INTERVIEW_LABEL, JOB_APPLY_MAIL_LABELS, JOB_APPLY_MAIL_LEGACY_OTHER_LABEL, JOB_APPLY_MAIL_ROOT_LABEL, JOB_APPLY_OLD_INTERVIEW_LABEL, type JobApplyMailCategory } from "@space/contracts";
 import { messageText } from "../dot-connectors.js";
 import { GmailMailboxError } from "./gmail-mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
+export { GMAIL_QUOTA_WINDOW_MS, gmailCallKind, jobGmailAccount, logGmailRateLimit, noteGmailCall, noteJobGmailCall } from "./gmail-quota-log.js";
 
 // Job Copilot files application emails under Gmail labels with the gmail.modify grant (MAIL_ORGANIZE): it
 // creates the "Job Applications" labels, files a whole thread under one and, for confirmations and rejections, takes
@@ -51,34 +52,6 @@ export function gmailErrorMessage(status: number, body: Record<string, unknown>)
   return `Gmail request failed (${status})${detail ? `: ${detail}` : ""}.`;
 }
 
-// 12/12: Gmail's refusal names only "Units per minute per user"; on a refusal the account's calls of that minute are logged by route and kind.
-/** Gmail's per-user quota window: each account's calls of this long ago are kept for the refusal log, older ones are dropped. */
-export const GMAIL_QUOTA_WINDOW_MS = 60_000;
-const recentCalls = new Map<string, Array<{ at: number; call: string }>>();
-const windowLoggedAt = new Map<string, number>();
-export const gmailCallKind = (method: string | undefined, path: string) => `${method ?? "GET"} ${path.split("?")[0]!.replace(/\/(threads|messages|labels|drafts|attachments)\/[^/]+/g, "/$1/:id")}`;
-
-/** Counts one Gmail call of `account` (lower case) for its refusal log; the Mail and Job Copilots share the account's quota. */
-export function noteGmailCall(account: string, call: string): void {
-  const calls = recentCalls.get(account) ?? recentCalls.set(account, []).get(account)!;
-  const at = Date.now();
-  while (calls.length && calls[0]!.at < at - GMAIL_QUOTA_WINDOW_MS) calls.shift();
-  calls.push({ at, call });
-}
-
-/** On a rate-limit refusal: logs `account`'s calls of the last minute by call, at most once a minute (mail_gmail.rate_limited). */
-export function logGmailRateLimit(account: string): void {
-  if (Date.now() - (windowLoggedAt.get(account) ?? 0) < GMAIL_QUOTA_WINDOW_MS) return;
-  windowLoggedAt.set(account, Date.now());
-  const calls = recentCalls.get(account) ?? [];
-  const byCall: Record<string, number> = {};
-  for (const entry of calls) byCall[entry.call] = (byCall[entry.call] ?? 0) + 1;
-  console.warn(JSON.stringify({ level: 40, time: Date.now(), event: "mail_gmail.rate_limited", account, calls: calls.length, windowMs: GMAIL_QUOTA_WINDOW_MS, byCall }));
-}
-
-/** The account a Job Copilot pass works on: its Gmail calls then count, as "job-copilot", in that account's refusal log. */
-export const jobGmailAccount = new AsyncLocalStorage<string>();
-
 // 13/12: space_mailbox_2's "Units per minute per user" refusals came 10-190 s after triage ticks; its back-to-back calls spent the quota the Mail Copilot shares.
 /** Least gap between two Job Copilot Gmail calls (any account): at most ~7 calls/s, well under Gmail's per-user units. */
 export const JOB_GMAIL_CALL_GAP_MS = 150;
@@ -93,8 +66,7 @@ export function jobGmailCall(accessToken: string, fetchImpl: typeof fetch = fetc
         nextJobCallAt = at + gapMs;
         if (at > Date.now()) await new Promise((resolve) => setTimeout(resolve, at - Date.now()));
       }
-      const account = jobGmailAccount.getStore()?.toLowerCase();
-      if (account) noteGmailCall(account, `job-copilot | ${gmailCallKind(init.method, path)}`);
+      const account = noteJobGmailCall(init.method, path);
       const response = await fetchImpl(`${gmailApi}${path}`, {
         method: init.method ?? "GET",
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },

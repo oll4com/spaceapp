@@ -14,7 +14,7 @@ const sketchSide = (px: number) => Math.min(4096, Math.max(64, Math.round(px)));
  * is kept in Space (plan clipboard:eomyn4R-tqpn stage 9) with this browser's copy as a backup, exports as PNG and goes to the
  * designer as a request's reference image. Lazy: Excalidraw loads only when the tab opens.
  */
-export default function WhiteboardTab({ paneId }: { paneId: string }) {
+export default function WhiteboardTab({ paneId, onSent }: { paneId: string; onSent(): void }) {
   const t = useUiText();
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const sync = useMemo(() => new DesignDocumentSync(paneId, "whiteboard", rerender), [paneId]);
@@ -29,7 +29,6 @@ export default function WhiteboardTab({ paneId }: { paneId: string }) {
   const timer = useRef<number | null>(null);
   const [kept, setKept] = useState(true);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
   useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); sync.dispose(); }, [sync]);
 
   function png(maxWidthOrHeight?: number) {
@@ -57,7 +56,7 @@ export default function WhiteboardTab({ paneId }: { paneId: string }) {
     const { asset } = await api.uploadDesignAsset(paneId, blob, { formatId, label: t("Whiteboard sketch") });
     await api.createDesignRequest(paneId, { brief, referenceArtifactIds: [asset.artifactId] });
     setSending(false);
-    setSent(t("Sent to the designer with the sketch. Follow it in Requests."));
+    onSent();
   }
 
   function reload() {
@@ -72,9 +71,9 @@ export default function WhiteboardTab({ paneId }: { paneId: string }) {
   return (
     <div className="dz-whiteboard" role="region" aria-label={t("Whiteboard")}>
       <div className="dz-whiteboard-bar">
-        <span className="jc-muted" role="status">{sent ?? documentStatusText(t, sync, "board", kept)}</span>
+        <span className="jc-muted" role="status">{documentStatusText(t, sync, "board", kept)}</span>
         <span>
-          <button type="button" className="jc-button" disabled={sending || sync.status === "opening"} onClick={() => { setSent(null); setSending(true); }}>{t("Send to designer")}</button>{" "}
+          <button type="button" className="jc-button" disabled={sending || sync.status === "opening"} onClick={() => setSending(true)}>{t("Send to designer")}</button>{" "}
           <button type="button" className="jc-button" onClick={() => void exportPng()}>{t("Export PNG")}</button>
         </span>
       </div>

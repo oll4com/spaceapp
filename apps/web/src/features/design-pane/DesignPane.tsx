@@ -102,6 +102,8 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
   }, [data.requests, layout]);
 
   const selectTab = useCallback((tab: DesignRailTab) => setRail((current) => ({ ...current, tab, collapsed: false })), []);
+  // A sketch or page sent to the designer shows its request at once, so the operator sees it taken and worked on.
+  const showSent = useCallback(() => { selectTab("requests"); void data.refresh(); }, [selectTab, data]);
   const toggleRail = useCallback(() => setRail((current) => ({ ...current, collapsed: !current.collapsed })), []);
   const onResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (rail.collapsed) return;
@@ -155,8 +157,8 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
           {railOpen && activeTab === "requests" ? <RequestsTab paneId={pane.id} requests={data.requests} onOpen={openInStudio} onChanged={() => void data.refresh()} /> : null}
           {railOpen && activeTab === "library" ? <LibraryTab paneId={pane.id} assets={data.assets} brandKits={data.brandKits} onOpen={openAsset} onChanged={() => void data.refresh()} onUploadFiles={uploadFiles} /> : null}
           {railOpen && activeTab === "brand-kits" ? <BrandKitsTab pane={pane} brandKits={data.brandKits} onChanged={() => void data.refresh()} /> : null}
-          {railOpen && activeTab === "whiteboard" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the whiteboard…")}</p>}><WhiteboardTab paneId={pane.id} /></Suspense> : null}
-          {railOpen && activeTab === "page-builder" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the page builder…")}</p>}><PageBuilderTab paneId={pane.id} /></Suspense> : null}
+          {railOpen && activeTab === "whiteboard" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the whiteboard…")}</p>}><WhiteboardTab paneId={pane.id} onSent={showSent} /></Suspense> : null}
+          {railOpen && activeTab === "page-builder" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the page builder…")}</p>}><PageBuilderTab paneId={pane.id} onSent={showSent} /></Suspense> : null}
           {railOpen && activeTab === "setup" && data.settings ? (
             <SetupTab pane={pane} settings={data.settings} brandKits={usableKits} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
               onSettingsChange={data.setSettings} onSwitchAgent={(runtimeId, accountProfileId) => void agent.switchAgent(runtimeId, accountProfileId)} onSetDefault={() => void agent.setAsDefault()} />

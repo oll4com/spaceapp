@@ -244,6 +244,16 @@ describe("scheduled tasks", () => {
     expect(answer).toHaveBeenCalledWith(cliPane, expect.objectContaining({ answer: expect.stringContaining("NERO auto-invoicing.") }), expect.anything());
   });
 
+  it("a dropped OpenCode run quotes its input box, not only the footer below it (13/12 audit: pane:2L62XFPd0wWw 12/12 09:47Z, 11:07Z)", async () => {
+    const notice = vi.fn(async () => undefined);
+    const text = "done.\n┃\n┃  fix the mail rule\n┃\n┃  Build   GPT-6.2 Astra (Azure credit    none\n╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n/opt/spaceapp:main                      69.7K (35%)";
+    const { runner, add } = fixture({ ...emptyPrompt, text }, { notice });
+    const task = add("Mail signals hourly.", every2h);
+    vi.setSystemTime(Date.parse(task.schedule!.nextRunAt!) + 2 * TASK_RETRY_MS);
+    for (let i = 0; i < 2; i++) { await runner.tick(); vi.advanceTimersByTime(TASK_RETRY_MS); }
+    expect(notice).toHaveBeenCalledWith(owner, `task-missed:${task.id}`, expect.stringMatching(/its screen ended: ".*┃ {2}fix the mail rule.*\(35%\)"/));
+  });
+
   it("waits while the pane's CLI shows its model unavailable, and Nous hears the outage once with the panes (R11-5)", async () => {
     // 29/10 01:56 UTC: Alex/Finn's OpenCode footer read "claude-sonnet-5-5 (unavailable)"; the 07:05 BKK task never typed and nobody knew.
     resetModelUnavailable();

@@ -1,5 +1,6 @@
 import { extractLinks, matches, sourceToText, type MailboxMessageSummary, type MailboxReader, type MailboxSearchFilter } from "./mailbox.js";
 import { maskPasswordResetJson } from "../password-reset-mask.js";
+import { logGmailRateLimit, noteJobGmailCall } from "./gmail-quota-log.js";
 
 // Job Copilot reads the Gmail of its Google account through the owner's Google connector: the API
 // holds the token, scans the newest messages and hands the agent codes, links and short snippets,
@@ -49,11 +50,13 @@ export function gmailScanQuery(since?: string | null): string {
 export function openGmailMailbox(input: { accessToken: string; fetchImpl?: typeof fetch }): MailboxReader {
   const fetchImpl = input.fetchImpl ?? fetch;
   async function get(path: string): Promise<Record<string, unknown>> {
+    const account = noteJobGmailCall(undefined, path);
     const response = await fetchImpl(`${gmailApi}${path}`, {
       headers: { authorization: `Bearer ${input.accessToken}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000)
     });
     const body = maskPasswordResetJson(await response.json().catch(() => ({})) as Record<string, unknown>);
     if (!response.ok) {
+      if (account && gmailRateLimited(response.status, body)) logGmailRateLimit(account);
       throw new GmailMailboxError(response.status, response.status === 401 ? "Google access to Gmail expired."
         : response.status === 403 ? "Gmail refused the request: the Gmail API may be off for this server's Google project, or read access was not allowed."
           : `Gmail request failed (${response.status}).`);
@@ -154,11 +157,13 @@ export async function searchGmail(input: { accessToken: string; query: string; m
   async function get(path: string): Promise<Record<string, unknown>> {
     for (let attempt = 0; ; attempt += 1) {
       await paced();
+      const account = noteJobGmailCall(undefined, path);
       const response = await fetchImpl(`${gmailApi}${path}`, {
         headers: { authorization: `Bearer ${input.accessToken}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000)
       });
       const body = maskPasswordResetJson(await response.json().catch(() => ({})) as Record<string, unknown>);
       if (response.ok) return body;
+      if (account && gmailRateLimited(response.status, body)) logGmailRateLimit(account);
       if (gmailRateLimited(response.status, body) && attempt < GMAIL_RETRIES) {
         const wait = retryAfterMs(response.headers.get("retry-after"), Date.now()) ?? 2000 * 2 ** attempt;
         const until = Date.now() + Math.min(wait, GMAIL_MAX_WAIT_MS);

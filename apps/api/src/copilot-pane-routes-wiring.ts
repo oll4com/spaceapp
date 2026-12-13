@@ -34,7 +34,7 @@ import { registerMarketingCopilot, type MarketingCopilotWiring } from "./marketi
 import { registerMemoryMaintenanceFailureWatch } from "./memory-maintenance-watch.js";
 import { registerMonitoringCopilot, type MonitoringCopilotWiring } from "./monitoring-copilot/wiring.js";
 import { registerEngineerCopilot } from "./engineer-copilot/wiring.js";
-import { startBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
+import { reportsEndTakenStep, startBrowserHandoffNotifications } from "./notifications/browser-handoff.js";
 import { ownerQuietNow } from "./owner-clock.js";
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationService } from "./notifications/service.js";
@@ -103,8 +103,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   app.addHook("onClose", () => notificationsRepository.dispose());
   app.addHook("onClose", () => { clearInterval(notificationPrune); stopMorningBatches(); stopNotificationProducers(); });
   app.addHook("onClose", startBrowserHandoffNotifications({ store, notifications: notificationService, eventBus, roomOwner, log: app.log,
-    reportedDone: async (owner, paneId, since) => Boolean((await nousRef.current?.paneReports.list(owner, paneId))
-      ?.some((report) => (report.status === "DONE" || report.status === "FAILED") && report.at > since)), wake: {
+    reportedDone: async (owner, paneId, since, returnedAt) => reportsEndTakenStep((await nousRef.current?.paneReports.list(owner, paneId)) ?? [], since, returnedAt), wake: {
     quiet: async (owner) => (await ownerQuietNow(await store.getUserSettings(owner), owner)).quiet,
     tell: async (cliSessionId, text) => {
       const paneId = (await store.getPaneCliSession(cliSessionId))?.paneId;

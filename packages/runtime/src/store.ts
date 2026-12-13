@@ -5,7 +5,7 @@ import { managedPlanProjection } from "./plan-execution-projection.js";
 import { foldTerminalModes } from "./terminal-modes.js";
 import { InMemoryPlanExecutionRepository, type PlanExecutionRepository } from "./plan-execution-repository.js";
 import type { GoogleAccount, VerifiedGoogleIdentity } from "./google-accounts.js";
-import { setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
+import { roomBrowserPaneRefusal, setupExecutionStateSchema, type SetupExecutionState } from "@space/contracts";
 import { createSetupCompletion, type CompleteSetupExecutionInput } from "./setup-execution.js";
 import { transitionAgentRunLedger, agentRunEvaluationSchema, pickNextAvailablePaneName } from "@space/contracts";
 import { splitCliHostTranscriptContent, isLightCodexPane } from "@space/contracts";
@@ -4936,6 +4936,16 @@ export class InMemorySpaceStore implements SpaceStore {
     return pane;
   }
 
+  /** The room's cap lowered by its owner's Settings → Workspace → Rooms (panes and Browser panes per room), as the Postgres store reads it. */
+  private assertRoomTakes(room: Room, open: Pane[], adding: Array<{ mode?: string }>): void {
+    const settings = room.ownerUserId ? this.getUserSettings(room.ownerUserId) : null;
+    const cap = Math.min(room.paneCap, settings?.panesPerRoom ?? room.paneCap);
+    if (open.length + adding.length > cap) throw new SpaceConflictError(`Room ${room.id} is capped at ${cap} active panes.`);
+    const browsers = (panes: Array<{ mode?: string }>) => panes.filter((pane) => pane.mode === "BROWSER").length;
+    const refusal = settings && roomBrowserPaneRefusal(room.id, browsers(open), browsers(adding), settings.browserPanesPerRoom);
+    if (refusal) throw new SpaceConflictError(refusal);
+  }
+
   private nextOpenPaneOrder(roomId: string): number {
     return this.listPanes(roomId, false).reduce((maxOrder, pane) => Math.max(maxOrder, pane.order), -1) + 1;
   }
@@ -4943,9 +4953,7 @@ export class InMemorySpaceStore implements SpaceStore {
   createPane(input: CreatePaneInput, traceId = makeSpaceId("trace")): Pane {
     const room = this.getRoom(input.roomId);
     const existing = this.listPanes(input.roomId, false);
-    if (existing.length >= room.paneCap) {
-      throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-    }
+    this.assertRoomTakes(room, existing, [input]);
 
     const timestamp = nowIso();
     const usedNames = new Set(existing.map((p) => p.paneName?.toLowerCase()).filter(Boolean));
@@ -5012,9 +5020,7 @@ export class InMemorySpaceStore implements SpaceStore {
     if (previous) return previous;
     const room = this.getRoom(roomId);
     const existing = this.listPanes(roomId, false);
-    if (existing.length + inputs.length > room.paneCap) {
-      throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-    }
+    this.assertRoomTakes(room, existing, inputs);
 
     const timestamp = nowIso();
     const firstOrder = this.nextOpenPaneOrder(roomId);
@@ -5578,9 +5584,7 @@ export class InMemorySpaceStore implements SpaceStore {
     if (input.isClosed === false && current.isClosed) {
       const active = this.listPanes(current.roomId, false);
       const room = this.getRoom(current.roomId);
-      if (active.length >= room.paneCap) {
-        throw new SpaceConflictError(`Room ${room.id} is capped at ${room.paneCap} active panes.`);
-      }
+      this.assertRoomTakes(room, active, [current]);
     }
 
     const timestamp = nowIso();
@@ -5752,9 +5756,7 @@ export class InMemorySpaceStore implements SpaceStore {
 
     const targetRoom = this.getRoom(parsed.targetRoomId);
     const targetOpenPanes = this.listPanes(parsed.targetRoomId, false);
-    if (targetOpenPanes.length >= targetRoom.paneCap) {
-      throw new SpaceConflictError(`Room ${targetRoom.id} is capped at ${targetRoom.paneCap} active panes.`);
-    }
+    this.assertRoomTakes(targetRoom, targetOpenPanes, [current]);
 
     const timestamp = nowIso();
     const sourcePane: Pane = { ...current };

@@ -405,7 +405,8 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     const google = options.google?.() ?? null;
     if (!google) throw new JobApplyMailboxError("Google access is unavailable on this server.");
     try {
-      return await read(openGmailMailbox({ accessToken: await google.googleAccessToken(owner, email, "MAIL_READ"), fetchImpl: options.gmailFetch }));
+      const reader = openGmailMailbox({ accessToken: await google.googleAccessToken(owner, email, "MAIL_READ"), fetchImpl: options.gmailFetch });
+      return await jobGmailAccount.run(email, () => read(reader));
     } catch (error) {
       throw googleAccessError(email, error);
     }
@@ -678,7 +679,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       // Each account has its own Gmail quota: the accounts are searched side by side, each search paced on its own.
       const searches = await Promise.allSettled(accounts.map(async (email) => {
         const accessToken = await google.googleAccessToken(owner, email, "MAIL_READ");
-        return searchGmail({ accessToken, query, max: 1000, fetchImpl: options.gmailFetch });
+        return jobGmailAccount.run(email, () => searchGmail({ accessToken, query, max: 1000, fetchImpl: options.gmailFetch }));
       }));
       const accountErrors: JobApplyMailCheckResult["accountErrors"] = [];
       const searched: string[] = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tabsForLayout } from "../src/features/design-pane/DesignPane.js";
-import { PAGE_BLOCKS, pageBuilderKey, pageDocument } from "../src/features/design-pane/page-builder-page.js";
+import { PAGE_BLOCKS, PANEL_ICONS, pageBuilderKey, pageDocument } from "../src/features/design-pane/page-builder-page.js";
 import { DesignDocumentSync, PAGE_REQUEST_NOTE, readLocalPage } from "../src/features/design-pane/whiteboard-store.js";
 import { fakeSpace } from "./fixtures/design-document-space.js";
 
@@ -26,6 +26,11 @@ describe("the Design pane page builder (GrapesJS, plan clipboard:uY7PO19Wt0Ke)",
     expect(new Set(PAGE_BLOCKS.map((block) => block.category))).toEqual(new Set(["daisyUI", "UnoCSS", "Phosphor", "Swiper"]));
     const features = PAGE_BLOCKS.find((block) => block.id === "features")!.content;
     expect(features.match(/<svg width="32"/g)).toHaveLength(3);
+  });
+  it("draws each of GrapesJS's eight default panel buttons with an inline icon (its own are a font Space never loads)", () => {
+    expect(Object.keys(PANEL_ICONS.options!)).toEqual(["sw-visibility", "preview", "fullscreen", "export-template"]);
+    expect(Object.keys(PANEL_ICONS.views!)).toEqual(["open-sm", "open-tm", "open-layers", "open-blocks"]);
+    for (const icons of Object.values(PANEL_ICONS)) for (const icon of Object.values(icons)) expect(icon).toMatch(/^<svg /);
   });
 });
 

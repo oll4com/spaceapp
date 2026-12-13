@@ -10,10 +10,9 @@ import { AgentFileMentions } from "../terminal-pane/AgentFileLinks.js";
 /**
  * The small window a new Needs you card arrives in (plan clipboard:ytwWl09xNH0Z, design §3.1, approved 3/11 ~19:53 BKK): bottom right where the
  * toasts are, one window for many (the newest, then "N more wait for you"), never focused by itself and never moving anything. It waits while
- * the operator types (operator 3/11 19:30 BKK), then stays PEEK_MS and folds into the counter (§8.2); not while the pointer or focus is on it
- * or its Details are open. The cards stay in Needs you.
+ * the operator types (operator 3/11 19:30 BKK), then stays until he closes it (Later, an answer, Go) or the card settles elsewhere
+ * (operator 13/12: «δεν πρέπει να κλείνει, μόνο εγώ το κλείνω»; it used to fold into the counter after 20 s). The cards stay in Needs you.
  */
-export const PEEK_MS = 20_000;
 /** How long an answered card stays in the window with its "Sent" line. */
 export const PEEK_SENT_MS = 3_000;
 const HOLD_CHECK_MS = 250;
@@ -53,11 +52,6 @@ export function NeedsYouPeek() {
   }, [empty, shown]);
   // A new card in the window starts closed and unheld: a window gone under his pointer (Go, resolved elsewhere) gets no pointer-leave.
   useEffect(() => { setOpen(false); setHeld(false); }, [firstId]);
-  useEffect(() => {
-    if (!shown || !firstId || pinned) return;
-    const timer = window.setTimeout(() => dropNeedsYouPeek(), PEEK_MS);
-    return () => window.clearTimeout(timer);
-  }, [shown, firstId, pinned]);
   useEffect(() => {
     if (!answeredId) return;
     const timer = window.setTimeout(() => { setAnsweredId(null); setHeld(false); dropNeedsYouPeek(answeredId); }, PEEK_SENT_MS);

@@ -478,7 +478,7 @@ describe("visible reasoning display", () => {
 
   it("provides distinct progressive colors across all reasoning levels", async () => {
     const { reasoningEffortColor } = await import("../src/features/codex-model-picker/reasoning-effort.js");
-    const levels = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+    const levels = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
     const colors = levels.map(level => reasoningEffortColor(level).border);
     const uniqueColors = new Set(colors);
     expect(uniqueColors.size).toBe(levels.length);

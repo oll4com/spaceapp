@@ -8,6 +8,7 @@ import { DockButton, DockIconButton, useDockConfirm } from "../dock-kit/DockKit.
 import { goToNeedsYouPane, refreshNotifications } from "../notifications/notification-store.js";
 import { labelIds } from "../nous/needs-you-ids.js";
 import { useNousUiIds } from "../nous/nous-ui-state.js";
+import { requestNousFocus } from "../nous-focus/nous-focus-events.js";
 import { AlertTriangle, ArrowUpRight, Zap, Check, ChevronDown, ChevronUp, CircleHelp, ClipboardCheck, Clock, KeyRound, Mail, MoreHorizontal, MousePointer2, Send, Smartphone, X } from "../ui-theme/app-icons.js";
 import { useAgentLanguage, useUiLanguage, uiServerText, uiSourceLabel, uiText } from "../ui-language/ui-language.js";
 import { NeedsYouChoices, RecommendedBadge, choiceCaption, type NeedsYouChoice, type NeedsYouStudio } from "./NeedsYouChoices.js";
@@ -471,7 +472,11 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   const numberedAnswers: Answer[] = hands
     ? [first, ...(teleport ? [teleport] : []), ...(movedOnPage ? [noLongerAnswer] : []),
       ...(live?.state === "PANE_CLOSED" ? [{ key: "close", label: say("Close without answering"), run: () => void close() }] : []), ...(completedAnswer ? [{ key: "done", label: say("I already did it"), icon: Check, run: pickCompleted }] : []), ...numbered.map(optionAnswer)]
-    : ask.code ? (codePage && teleport ? [{ ...goAnswer, tone: undefined, badge: false }, teleport] : []) : numbered.map(optionAnswer);
+    : ask.code ? (codePage && teleport ? [{ ...goAnswer, tone: undefined, badge: false }, teleport] : [])
+    // Operator 13/12 («χάνετε το approve όταν ανοίξω την καρτέλα»): a review approved only in its pane (a campaign) leads with going there.
+    : [...(decision && !answers.includes("Approve") && item.roomId && item.paneId ? [{ key: "review", label: say("Review and approve"), tone: "approve" as const, icon: ArrowUpRight,
+      // Operator 13/12: straight to the campaign in its pane; the float over Nous fullscreen showed only this card again.
+      run: () => requestNousFocus({ roomId: item.roomId!, paneId: item.paneId!, immediate: true, notification: item, leave: true }) }] : []), ...numbered.map(optionAnswer)];
   // Numbered by a CSS counter (.ny-opt::before), so an answer's name stays its words.
   const answerButton = (entry: Answer) => (
     <button key={entry.key} type="button" className={`ny-opt${entry.tone ? ` is-${entry.tone}` : ""}`} disabled={busy} onClick={entry.run}>
@@ -505,10 +510,11 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
   // His words on every card (operator 4/11 18:42 BKK: off Space too): the answer itself on a value ask, else a note with a pick or an answer of its own.
   const wordsForm = (
     <form className={`ny-field${decision || typed ? "" : ` ny-own${text.trim() ? " has-words" : ""}`}`}
-      onSubmit={(event) => { event.preventDefault(); if (text.trim() && !decision) void (problemWords ? pick(PROBLEM, text.trim()) : answer({ text: text.trim() })); }}>
+      onSubmit={(event) => { event.preventDefault(); if (text.trim()) void (decision ? answer({ text: text.trim(), back: "PROBLEM" }) : problemWords ? pick(PROBLEM, text.trim()) : answer({ text: text.trim() })); }}>
       <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2_000} aria-label={t(problemWords || hands ? "What went wrong?" : "Your answer")}
         placeholder={say(decision ? "Note (optional)" : typed ? "Type your answer" : hands ? "Problem? write it to the agent" : problemWords ? "Is there a problem? write it" : answers.length ? "Or answer in your words" : "Your answer")} />
-      {decision ? null : typed || text.trim() ? <DockButton type="submit" tone={typed ? "primary" : "default"} icon={Send} disabled={busy || !text.trim()}>{say("Send")}</DockButton> : null}
+      {/* Operator 13/12: a review's words alone (Enter or Send) go to the agent as a problem report; the card stays for Approve or Decline. */}
+      {typed || text.trim() ? <DockButton type="submit" tone={typed ? "primary" : "default"} icon={Send} disabled={busy || !text.trim()}>{say("Send")}</DockButton> : null}
       {/* Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): asking back never closes the card; the words typed, if any, go with it. */}
       <DockButton type="button" tone="ghost" disabled={busy} onClick={() => void answer({ text: text.trim() || NEEDS_YOU_MORE_INFO, back: "UNCLEAR" })}>{say(NEEDS_YOU_MORE_INFO)}</DockButton>
     </form>

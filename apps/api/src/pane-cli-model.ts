@@ -4,7 +4,7 @@ import type { CodexAppServerSocketControlService, CodexAppServerSocketModelOptio
 import { reasoningEffortSchema, type Pane, type PaneCliModelSettings, type PaneCliSession } from "@space/contracts";
 import { SpaceConflictError, SpaceFeatureDisabledError, type SpaceStore } from "@space/runtime";
 import {
-  createNativeCliModelCatalog, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
+  createNativeCliModelCatalog, findNativeCliModel, nativeCliConfirmedModel, nativeCliConfirmedReasoning, switchNativeCliModel, switchNativeCliReasoning, withOmpSessionModel
 } from "./cli-native-model-picker.js";
 import { codexDirectParityCodexHome, isCodexDirectParityRuntime, isDirectOperatorParityRuntime } from "./cli-parity.js";
 import { findCliRuntimeDescriptor } from "./cli-runtime-descriptors.js";
@@ -57,14 +57,14 @@ export function createPaneCliModel(options: {
       cliTerminalManager.observeRoomScreen(session.sessionId, true, false, signal).finally(() => mark?.("screen"))
     ]);
     // A pane is pinned to its model at launch, which need not be the catalog's first entry.
-    const modelId = nativeCliConfirmedModel(screen.text, models, session.runtimeId)
-      ?? (models.some(model => model.id === session.modelId) ? session.modelId : null)
-      ?? null;
+    // Stored ids may be full (`claude-opus-5-5`) while the catalog holds `claude:opus`; a scrolled-away banner left the chip blank (13/12).
+    const stored = session.modelId ? findNativeCliModel(models, session.modelId, session.runtimeId)?.id ?? null : null;
+    const modelId = nativeCliConfirmedModel(screen.text, models, session.runtimeId) ?? stored;
     const model = models.find(entry => entry.id === modelId);
     return {
       sessionId: session.sessionId, threadId: null, models, controlMode: "NATIVE",
       current: modelId ? { modelId, reasoningEffort: nativeCliConfirmedReasoning(screen.text, session.runtimeId, model)
-        ?? (session.modelId === modelId && model?.supportedReasoningEfforts.includes(session.reasoningEffort ?? '') ? session.reasoningEffort! : 'unknown') } : null,
+        ?? (stored === modelId && model?.supportedReasoningEfforts.includes(session.reasoningEffort ?? '') ? session.reasoningEffort! : 'unknown') } : null,
       isTurnActive: roomTerminalState(screen.text) === "RUNNING"
     };
   };
