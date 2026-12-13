@@ -27,7 +27,9 @@ export function dutySteps(name: string, args: Record<string, unknown>, ctx: Pick
     case "space_close_pane": return [["pane.closed", { ...base, room: args.room, panes: args.panes, force: args.force === true, moved: cut(args.moved),
       // Since Space last typed a prompt into it (space-prompts.ts): how long it sat before the close; null = never prompted since the API started.
       promptedMinAgo: Object.fromEntries((Array.isArray(args.panes) ? args.panes : []).filter((ref): ref is string => typeof ref === "string" && ref.startsWith("pane:"))
-        .map((id) => [id, lastSpacePromptAt(id) === -Infinity ? null : Math.round((now - lastSpacePromptAt(id)) / 60_000)])) }]];
+        .map((id) => [id, lastSpacePromptAt(id) === -Infinity ? null : Math.round((now - lastSpacePromptAt(id)) / 60_000)])),
+      // Step log 12/12: 11 refused closes said not why; like a send, a close not done carries its refusal.
+      ...(outcome.ok ? {} : { reason: result }) }]];
     case "space_set_pane_model": return [["pane.model", { ...base, room: args.room, pane: args.pane ?? args.panes, modelId: args.modelId, effort: args.reasoningEffort ?? null,
       when: args.when ?? null, pool: typeof args.modelId === "string" ? modelPool(args.modelId) : null }]];
     // A send to one pane names it in `pane` (step log 3/12: Dino/Paul read as never prompted, 9 of 538 sends without a pane).

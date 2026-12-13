@@ -3,7 +3,7 @@ import { CLI_PANE_TYPES, type ClipboardItem, type Pane, type TaskItem } from "@s
 import type { ControlRepository } from "@space/db";
 import { openOverlapNames } from "../room-agent-monitor.js";
 import { paneLabel } from "./digest.js";
-import { NOUS_SAVE_REQUEST, staleAutoQuestion } from "./save-request.js";
+import { NOUS_SAVE_REQUEST, staleAutoQuestion, workOpen } from "./save-request.js";
 import { openRequestsOf } from "./request-done.js";
 import { openPlanStep } from "./stalled-plans.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome } from "./tool-deps.js";
@@ -204,11 +204,13 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
   const [queued, plans, tasks, notes] = await Promise.all([read(() => deps.queuedPrompts?.(ctx.owner, roomId)), read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner)), read(() => deps.listNotes?.(ctx.owner))]);
   const requests = openRequestsOf(notes ?? []);
   const busy = (await Promise.all(cli.map(async (pane) => {
-    const [work, newest] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id))]);
-    const seen = observed.get(pane.id), current = staleAutoQuestion(newest, seen?.state) ? null : newest;
+    const [work, newest, since] = await Promise.all([read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id)), read(() => deps.paneLastReport?.(ctx.owner, pane.id)), read(() => deps.paneSince?.(pane.roomId, pane.id))]);
+    // engproj:1TJyjBe5pIXp: an open report the closeout tick reads settled (workOpen) no longer holds the pane; needs-you and question never settle.
+    const live = <R extends { status: string; at: string },>(report: R | null | undefined) => report && OPEN_REPORTS.has(report.status) && !workOpen(report, newest, since, Date.now()) ? null : report;
+    const seen = observed.get(pane.id), current = staleAutoQuestion(newest, seen?.state) ? null : live(newest);
     // 11/12 Emma: a turn end, done or failed after an ask closes it (her old needs-decision held her idle pane); mid-task reports stay open past a turn end (pane state matrix 4, 13).
     const closed = work && newest && ASKS.has(work.status) && ["TURN_END", ...FINISHED].includes(newest.status) && Date.parse(newest.at) > Date.parse(work.at);
-    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [closed ? null : work, current],
+    const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [closed ? null : live(work), current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
       tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey,
       // Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb).

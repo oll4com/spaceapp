@@ -1,5 +1,5 @@
 import { spawn } from "../safe-child-process.js";
-import type { DesignBrandKit, DesignSafeArea, DesignTemplateId } from "@space/contracts";
+import { designMeasuredTextSchema, designMinTextPx, evaluateDesignChecks, type DesignBrandKit, type DesignChecks, type DesignSafeArea, type DesignTemplateId } from "@space/contracts";
 import { SpaceConflictError } from "@space/runtime";
 
 // The Design template renderer (plan clipboard:URdc3U314lUH, P3); the same path from src/design/ and dist/design/.
@@ -11,9 +11,16 @@ export type DesignRenderFormat = "png" | "jpeg" | "webp";
 
 export interface DesignRenderInput {
   templateId: DesignTemplateId;
+  /** The format the checks are judged for (a phone's view, or a cover's desktop width). */
+  formatId: string;
   width: number;
   height: number;
-  format?: DesignRenderFormat;
+  /** `pdf` is one page of the design's size with its text as text (an export, never an asset). */
+  format?: DesignRenderFormat | "pdf";
+  /** 2 shoots twice the pixels of the same layout. */
+  scale?: 1 | 2;
+  /** A PNG whose page colour is see-through; only a template with no background picture. */
+  transparent?: boolean;
   /** JPEG/WebP quality, 1-100. */
   quality?: number;
   /** Checked by the renderer: headline, subline, cta, quote, author, badge, version, url (text), colors {background, surface, primary, accent, text}, focalX, focalY, overlay. */
@@ -26,23 +33,27 @@ export interface DesignRenderInput {
 
 export interface DesignRenderResult {
   bytes: Buffer;
-  mimeType: `image/${DesignRenderFormat}`;
-  format: DesignRenderFormat;
+  mimeType: `image/${DesignRenderFormat}` | "application/pdf";
+  format: DesignRenderFormat | "pdf";
   width: number;
   height: number;
   sha256: string;
+  /** The quality gate's measures and verdict (contrast, text size, overflow, safe area). */
+  checks: DesignChecks;
 }
 
 export interface DesignRendererOptions {
-  /** Test seam: runs the renderer with the JSON request on stdin and returns its stdout. */
-  run?(request: string, timeoutMs: number): Promise<string>;
+  /** Test seam: runs the renderer (`--stdin` renders, `--html` prints the preview document) with the JSON request on stdin and returns its stdout. */
+  run?(request: string, timeoutMs: number, mode?: RenderMode): Promise<string>;
   timeoutMs?: number;
 }
 
+type RenderMode = "--stdin" | "--html";
+
 /** Runs the renderer in its own process group so a timeout also ends the Chrome it started. */
-function runRender(request: string, timeoutMs: number): Promise<string> {
+function runRender(request: string, timeoutMs: number, mode: RenderMode = "--stdin"): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [runner, "--stdin"], { detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [runner, mode], { detached: true, stdio: ["pipe", "pipe", "pipe"] });
     const out: Buffer[] = [];
     let size = 0;
     let err = "";
@@ -70,25 +81,40 @@ function runRender(request: string, timeoutMs: number): Promise<string> {
  * Template renders for the Design pane: an HTML template at the exact format size, with no script or network in Chrome.
  * One render at a time per owner; the result is the image itself, which the caller stores as an artifact.
  */
+const renderRequest = (input: DesignRenderInput) => JSON.stringify({
+  templateId: input.templateId, width: input.width, height: input.height, format: input.format ?? "png", quality: input.quality,
+  params: input.params ?? undefined, imagePaths: input.imagePaths,
+  brandKit: input.brandKit ? { name: input.brandKit.name, colors: input.brandKit.colors, fonts: input.brandKit.fonts } : undefined,
+  safeArea: input.safeArea, minTextPx: designMinTextPx(input.formatId, input.width), scale: input.scale, transparent: input.transparent
+});
+
+/** The Studio's live preview: the document a render would shoot (no Chrome, no asset) and the CSP hash of its one script. */
+export interface DesignPreview { html: string; scriptHash: string | null }
+export type DesignPreviewer = (input: DesignRenderInput) => Promise<DesignPreview>;
+export function createDesignPreviewer(options: DesignRendererOptions = {}): DesignPreviewer {
+  return async (input) => {
+    const report = JSON.parse(await (options.run ?? runRender)(renderRequest(input), options.timeoutMs ?? 20_000, "--html")) as Partial<DesignPreview>;
+    if (typeof report.html !== "string" || !report.html.startsWith("<!doctype html>")) throw new SpaceConflictError("The design preview returned no document.");
+    return { html: report.html, scriptHash: typeof report.scriptHash === "string" && /^sha256-[A-Za-z0-9+/=]+$/.test(report.scriptHash) ? report.scriptHash : null };
+  };
+}
+
 export function createDesignRenderer(options: DesignRendererOptions = {}) {
   const busy = new Set<string>();
   return async (ownerId: string, input: DesignRenderInput): Promise<DesignRenderResult> => {
     if (busy.has(ownerId)) throw new SpaceConflictError("Another design is being rendered; try again in a moment.");
     busy.add(ownerId);
     try {
-      const stdout = await (options.run ?? runRender)(JSON.stringify({
-        templateId: input.templateId, width: input.width, height: input.height, format: input.format ?? "png", quality: input.quality,
-        params: input.params ?? undefined, imagePaths: input.imagePaths,
-        brandKit: input.brandKit ? { name: input.brandKit.name, colors: input.brandKit.colors, fonts: input.brandKit.fonts } : undefined,
-        safeArea: input.safeArea
-      }), options.timeoutMs ?? 60_000);
-      const report = JSON.parse(stdout) as { templateId?: string; width?: number; height?: number; format?: DesignRenderFormat; sha256?: string; base64?: string };
+      const stdout = await (options.run ?? runRender)(renderRequest(input), options.timeoutMs ?? 60_000);
+      const report = JSON.parse(stdout) as { templateId?: string; width?: number; height?: number; format?: DesignRenderFormat | "pdf"; sha256?: string; base64?: string; fit?: number; overflow?: boolean; texts?: unknown };
       const bytes = Buffer.from(report.base64 ?? "", "base64");
       if (report.templateId !== input.templateId || report.width !== input.width || report.height !== input.height || !bytes.length || !report.sha256) {
         throw new SpaceConflictError("The design render returned no image of the requested size.");
       }
       const format = report.format ?? "png";
-      return { bytes, mimeType: `image/${format}`, format, width: report.width, height: report.height, sha256: report.sha256 };
+      const checks = evaluateDesignChecks({ formatId: input.formatId, width: report.width, fit: report.fit ?? 1, overflow: report.overflow === true,
+        texts: designMeasuredTextSchema.array().parse(report.texts ?? []) });
+      return { bytes, mimeType: format === "pdf" ? "application/pdf" : `image/${format}`, format, width: report.width, height: report.height, sha256: report.sha256, checks };
     } finally {
       busy.delete(ownerId);
     }

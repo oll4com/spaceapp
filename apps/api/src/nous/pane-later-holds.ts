@@ -1,4 +1,5 @@
 import type { Pane, TaskItem } from "@space/contracts";
+import type { NousPaneCheck } from "@space/db";
 import type { NousToolDeps } from "./tool-deps.js";
 import { CLOSEOUT_NEXT, type CloseoutSkip } from "./save-request.js";
 import { boundTaskClaim, firstClaim, waitsLaterClaim, waitsOnOperatorClaim } from "./pane-watch.js";
@@ -12,6 +13,14 @@ const QUOTA_CLAIM = new RegExp(String.raw`(?<!\p{L})(?:quota\p{L}*|usage[- ]limi
 export const quotaClaim = (note: string) => firstClaim(note, QUOTA_CLAIM);
 // 4/12 nous_goal:27387eef (Ivan's opencode, Felix..Tara idle at "Confirm folder trust"): a load-benchmark pane has no work to save; KEEP_OPEN holds it.
 export const benchmarkClaim = (note: string) => firstClaim(note, /(?<!\p{L})(?:benchmark\p{L}*|load[- ]tests?|stress[- ]tests?)(?!\p{L})/gu);
+
+/**
+ * Step log 12/12 (RED idle panes 8-19 an hour 00-10h UTC): Nous's KEEP_OPEN or WAITING_DATE mark whose note keeps a work pane for its scheduled task
+ * (up to 23 h) holds nothing, as the scheduler reopens the closed pane when that task falls due (operator 24/10); a task due within the hour still holds it ("task").
+ */
+export const markKeepsForTaskOnly = (check: Pick<NousPaneCheck, "verdict" | "note">, pane: Pick<Pane, "id" | "mode">, tasks: readonly TaskItem[]): boolean =>
+  pane.mode === "TERMINAL" && (check.verdict === "KEEP_OPEN" || check.verdict === "WAITING_DATE") && boundTaskClaim(check.note ?? "") !== null
+  && tasks.some((task) => task.paneId === pane.id && task.status !== "DONE" && task.status !== "ARCHIVED" && Boolean(task.schedule?.nextRunAt));
 
 /** A closeout skip that holds the pane open whatever Nous does now (its save is refused too); fresh, board-check and keep-open still save and close. */
 export const closeoutKeepsOpen = (skip: CloseoutSkip | null) => skip !== null && skip !== "fresh" && skip !== "board-check" && skip !== "keep-open";

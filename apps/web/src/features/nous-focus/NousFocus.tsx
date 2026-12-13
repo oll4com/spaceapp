@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouTranslation,
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, heldForNous, needsYou, needsYouAsk, needsYouBrowserPage, needsYouHasPlace, needsYouBrief, needsYouTranslation,
   type NotificationAnswerInput, type Pane, type Room, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { browserPaneControlHeld, dispatchBrowserPaneActionEvent } from "../browser-pane/events.js";
@@ -101,7 +101,9 @@ async function revealNeed(paneId: string, target: string, live: () => boolean): 
 /** Teleport drives a running browser only: a reopened pane's (closing stopped it) or a stopped one starts again, at the card's page (operator 11/12). */
 async function floatBrowser(paneId: string, target: string | undefined): Promise<void> {
   const running = await api.browserSession(paneId).then(({ session }) => session?.status !== "CLOSED" && session?.status !== "ERROR", () => false);
-  if (!running) await api.startBrowserSession(paneId, { targetUrl: /^url:(https?:\/\/\S+)$/.exec(target ?? "")?.[1] ?? "about:blank" });
+  // No card page: start with no address so the API restores its last page and tabs (11/12: about:blank floated every browser white).
+  const targetUrl = /^url:(https?:\/\/\S+)$/.exec(target ?? "")?.[1];
+  if (!running) await api.startBrowserSession(paneId, targetUrl ? { targetUrl } : {});
 }
 /** The float's tab for a card's page: its tab, else a tab at its address, else a new one there (5/12: Iris's url: card floated the browser's GitHub tab). */
 async function floatTab(paneId: string, target: string | undefined): Promise<string | undefined> {
@@ -476,6 +478,8 @@ function CardAsk({ record, language, agents }: { record: SpaceNotification; lang
   const lines = body.split("\n").map((line) => ({ line, step: STEP_LINE.test(line) ? ++step : 0 }));
   const shownSteps = allSteps ? step : STEPS_SHOWN;
   const question = translated?.question ?? ask.question ?? "";
+  // Plan clipboard:wPbwNNNHg2q7 stage 3: what the card is about, above its question; text only.
+  const subject = translated?.subject || needsYouBrief(record).subject;
   // Going there was the "Go now"; the card's other answers stay.
   const answers: Array<{ key: string; label: string; input: NotificationAnswerInput; primary: boolean }> = (ask.options ?? [])
     .map((option, index) => ({ key: option, label: translated?.options[index] || uiText(agents, option), input: { option }, primary: option === ask.recommended }))
@@ -495,6 +499,7 @@ function CardAsk({ record, language, agents }: { record: SpaceNotification; lang
   const details = Boolean(body) && body !== question;
   return (
     <div className="nous-focus-card">
+      {subject && subject !== question ? <p className="nous-focus-subject">{subject}</p> : null}
       {question ? <p className="nous-focus-question">{question}</p> : null}
       <NeedsYouFiles item={record} />
       {sent ? <p role="status">{sent}</p> : (

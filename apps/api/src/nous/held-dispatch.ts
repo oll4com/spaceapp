@@ -25,7 +25,8 @@ export interface HeldDelivery { owner: string; roomId: string; paneId: string; p
 /** Safety: a pane that is never ready gets 3 tries, then the text goes back to Nous with a line (R18-6), never lost. */
 export const HELD_MAX_ATTEMPTS = 3;
 /** The CLI's own answer that its model menu does not list the model: final for that pane, never a try to repeat (R74). */
-export const MODEL_MENU_LACKS = /not available in (?:this Claude account's|the CLI's current) model menu|model menu does not show this model|is no Claude model|The CLI rejected the model selection/i;
+export const MODEL_MENU_LACKS = /not available in (?:this Claude account's|the CLI's current) model menu|model menu does not show this model|is no Claude model|The CLI rejected the model selection|model[^.]* (?:is|are) not advertised by/i;
+// RSI 11/12 (9/12 13:30 Cody: "The model is not advertised by this CLI." counted as a failure, not a final refusal): the catalogue's own answer is final too.
 // A model/configure that waits this long on a pane that never comes ready is named to Nous once; it keeps waiting.
 export const HELD_WAIT_NOTICE_MS = 15 * 60_000;
 

@@ -11,6 +11,7 @@ import type { ConnectorCrypto } from "../dot-connectors.js";
 import type { MailboxFactory } from "../job-apply/mailbox.js";
 import type { NotificationService } from "../notifications/service.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
+import { withStated } from "../notifications/needs-you-gate.js";
 import { registerFreelanceCopilotRoutes, type FreelanceCopilotRouteDependencies } from "./routes.js";
 import { createFreelanceCopilotScheduler } from "./scheduler.js";
 import { createFreelanceCopilotService, type FreelanceCopilotService, type FreelanceCopilotServiceOptions } from "./service.js";
@@ -79,7 +80,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     const owner = await deps.roomOwner(pane.roomId);
     if (!owner) return;
     const dedupeKey = `freelance-copilot:${plan.key}`;
-    if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey); return; }
+    if (plan.action === "resolve") { await notifications.resolve(owner, dedupeKey, `Freelance Copilot reported ${event.type.toLowerCase().replaceAll("_", " ")}`); return; }
     const settings = service.settingsOf(pane).notifications;
     const clientReady = plan.action === "clientReady";
     if (clientReady ? !settings.clientReady : !settings.needsYou) return;
@@ -90,13 +91,13 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
     const ask = event.type === "QUESTION" ? makeNeedsYouAsk(String(event.payload.question ?? event.message), { kind: "COPILOT_QUESTION", copilot: "FREELANCE", questionId: String(event.payload.questionId) },
       Array.isArray(event.payload.options) ? event.payload.options.map(String) : [])
       : event.type === "REVIEW_REQUESTED" ? decide("REVIEW", event.messageId) : event.type === "RULE_PROPOSED" ? decide("RULE", event.payload.ruleId) : null;
-    await notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT", kind: event.type, severity: "ATTENTION",
+    await notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT", kind: event.type, severity: "ATTENTION",
       title: clientReady ? `A client wants to go ahead (${pane.title})` : `Freelance Copilot needs you (${pane.title})`,
       body: event.message,
       link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, dedupeKey, payload: { eventId: event.id, ...(ask ? { ask } : {}),
         // R24-2: a review goes to Nous first, and its inbox line carries the message's text.
         ...(event.type === "REVIEW_REQUESTED" && event.messageId ? await repository.getMessage(owner, event.messageId).then((message) => message ? { review: { id: message.id, channel: message.channel, text: message.body } } : {}, () => ({})) : {}) },
-      telegram: settings.telegram ? true : null });
+      telegram: settings.telegram ? true : null }, event));
   }
 
   /**
@@ -105,7 +106,7 @@ export function registerFreelanceCopilot(app: FastifyInstance, deps: FreelanceCo
    */
   async function needsUser(event: FreelanceEvent, pane: Pane, owner: string, dedupeKey: string, telegram: boolean): Promise<void> {
     const ask = typeof event.payload.ask === "string" && event.payload.ask.trim() ? event.payload.ask.trim() : null;
-    await raiseNeedsUserSplit((input) => notifications.raise(input), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT",
+    await raiseNeedsUserSplit((input) => notifications.raise(withStated(input, event)), { ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "FREELANCE_COPILOT",
       link: { roomId: pane.roomId, paneId: pane.id, target: event.leadId ? `lead:${event.leadId}` : `event:${event.id}` }, paneTitle: pane.title, eventId: event.id, message: event.message, dedupeKey, telegram,
       ask: ask ? makeNeedsYouAsk(ask, { kind: "NOUS" }, Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) : null,
       checked: [typeof event.payload.channel === "string" ? `Account page: ${FREELANCE_CHANNEL_LABELS[event.payload.channel as FreelanceChannel] ?? event.payload.channel} (${String(event.payload.status ?? "checked")}), opened by ${pane.title}` : event.leadId ? `Lead: ${event.leadId}, read by ${pane.title}` : `Pipeline: ${pane.title}'s leads and runs`,

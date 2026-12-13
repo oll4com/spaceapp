@@ -1107,6 +1107,18 @@ describe('Claude Code per-pane model selection', () => {
     expect(sizes).toEqual(['100x30', '44x15']);
   });
 
+  // 13/12 Felix (2.1.346): the host replayed only a long pane's recent output, so cells Claude skipped as unchanged read blank.
+  it('repaints a menu whose session-only hint lost cells before refusing the pick', async () => {
+    const pane = shortPane({ highlighted: 1, top: 1, effort: 'xhigh', clipped: false });
+    let wide = false;
+    const sizes: string[] = [];
+    await switchNativeCliModel({ ...pane, model: models.find(entry => entry.id === 'claude:opus')!, effort: 'xhigh', runtimeId: 'cli:claude',
+      read: async () => { const screen = await pane.read(); return wide ? screen : { ...screen, text: screen.text.replace('session only', 'sessi n o ly') }; },
+      widen: async () => { wide = true; sizes.push('100x30'); return async () => { sizes.push('220x43'); }; } });
+    expect(pane.writes).toEqual(['/model', '\r', down, 's']);
+    expect(sizes).toEqual(['100x30', '220x43']);
+  });
+
   // 5/11 Bruno/Bob (52×12, Claude Code 2.1.317 PTY capture): PgDn scrolled the open menu past both its title and its key hints, the
   // pick parsed no row, waited out its 15 s ("has not confirmed") and the cleanup's Esc printed "Kept model as Sonnet 5.5".
   it('widens a pane whose open menu shows neither its title nor its key hints', async () => {

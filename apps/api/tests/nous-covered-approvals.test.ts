@@ -1,6 +1,6 @@
 // Operator 2/11 15:08 BKK «σου εχω πει να μην φτανει σε εμενα το aprove και να το κανεις παντα ΕΣΥ ΑΠΟ ΤΗΝ ΣΤΙΓΜΉ ΠΟΥ ΕΙΝΣΑΙ ενεργοποιημενο!!
 // αλλιως φυσικα να ζηταει απο εμενα aprove !!!» (Cleo/Kate showed "1 needs you" and Approve for mktpost:8GLHGsG9nGfa while it was held for Nous):
-// with Nous on and "May send to third parties" on, a copilot review or a Mail campaign is Nous's on every surface, with no time limit;
+// with Nous on and "May send to third parties" on, a copilot review or a paused Mail campaign is Nous's (a campaign review is the operator's, 12/12) on every surface, with no time limit;
 // with either off it reaches the operator as before.
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
@@ -49,9 +49,10 @@ function fixture(start = Date.parse("2026-11-02T08:00:00.000Z")) {
 }
 
 describe("approvals \"May send\" covers are Nous's, never the operator's (operator 2/11 15:08 BKK)", () => {
-  it("names the approvals it covers: Mail, Marketing, Freelance and Job reviews and Mail campaigns; never Security, Monitoring or questions", () => {
+  it("names the approvals it covers: Mail, Marketing, Freelance and Job reviews and a paused Mail campaign; never a campaign review, Security, Monitoring or questions", () => {
     for (const source of ["MAIL_COPILOT", "MARKETING_COPILOT", "FREELANCE_COPILOT", "JOB_COPILOT"] as const) expect(isNousApproval({ source, kind: "REVIEW_REQUESTED" })).toBe(true);
-    expect(isNousApproval({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW" })).toBe(true);
+    // Operator 12/12 («θελω εγω να εγκρινω τις καμπανιες»): he approves every campaign; resuming an approved one stays Nous's.
+    expect([isNousApproval({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW" }), isNousApproval({ source: "MAIL_COPILOT", kind: "CAMPAIGN_PAUSED" })]).toEqual([false, true]);
     expect(isNousApproval({ source: "SECURITY_COPILOT", kind: "REVIEW_REQUESTED" })).toBe(false);
     expect(isNousApproval({ source: "MONITORING_COPILOT", kind: "MONITORING_REVIEW" })).toBe(false);
     expect(isNousApproval({ source: "MARKETING_COPILOT", kind: "QUESTION" })).toBe(false);
@@ -123,12 +124,17 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(await f.needsYou()).toEqual([card.id]);
   });
 
-  it("holds a Mail campaign's review for Nous too, and never a Security review or an URGENT card", async () => {
+  it("never holds a Mail campaign's review (operator 12/12), releases one held before, and never holds a Security review or an URGENT card", async () => {
     const f = fixture();
     const campaign = await f.review({ source: "MAIL_COPILOT", kind: "CAMPAIGN_REVIEW", title: "Mail campaign \"oll4 support\" waits for approval", dedupeKey: "mail-campaign:review:mcamp:abcdefgh",
       link: {}, payload: { campaignId: "mcamp:abcdefgh" }, telegram: null });
-    expect(campaign.payload.heldForNous).toMatchObject({ allowance: "maySend" });
-    expect(heldForNousNote(campaign)).toContain("space_mail_campaign_approve");
+    expect(campaign.payload.heldForNous).toBeUndefined();
+    expect(await f.needsYou()).toEqual([campaign.id]);
+    // A review held under "May send" before the rule goes to the operator at the next minute sweep.
+    await f.service.addPayload(owner, campaign.id, { heldForNous: { until: new Date(f.now() + NOUS_APPROVAL_REWAKE_MS).toISOString(), allowance: "maySend" } });
+    expect(await f.needsYou()).toEqual([]);
+    expect((await f.sweep()).released).toBe(1);
+    expect(await f.needsYou()).toEqual([campaign.id]);
     const security = await f.review({ source: "SECURITY_COPILOT", kind: "SECURITY_REVIEW", dedupeKey: "security:review:x", payload: {}, telegram: null });
     expect(security.payload.heldForNous).toBeUndefined();
     const urgent = await f.review({ severity: "URGENT", dedupeKey: "marketing-copilot:review:urgent", payload: {}, telegram: null });
@@ -177,7 +183,7 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     const f = fixture();
     const card = await f.review();
     const notices = createNousPaneNotices({ notifications: f.service });
-    const answer = await notices.notify(owner, room, kate, { room: room.name, pane: "Kate", title: "Approve the Reddit post?", items: [{ text: "Approve Art 10?", ref: card.id }],
+    const answer = await notices.notify(owner, room, kate, { room: room.name, pane: "Kate", title: "Approve the Reddit post?", items: [{ text: "Approve Art 10?", ref: card.id, about: "The synthetic Reddit post Art 10", why: "Only the operator can do this synthetic step himself" }],
       checked: ["The post text: facts match the public SpaceApp page"] });
     expect(answer).toMatchObject({ ok: false, refused: true });
     expect(answer.result).toContain("decide it yourself");
@@ -206,7 +212,7 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     expect(off!.copilotItems).toHaveLength(1);
   });
 
-  it("lets Nous read every mail of a campaign and approve it only while May send is on", async () => {
+  it("lets Nous read every mail of a campaign but never approve it: the operator approves every campaign (operator 12/12)", async () => {
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const mail = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns, ownMailboxes: async () => [] } });
     const sender = await mail.createSender(owner, mailSenderCreateSchema.parse({ address: "space_owner@brand.example", displayName: "oll4", footerAddress: "brand.example",
@@ -224,14 +230,11 @@ describe("approvals \"May send\" covers are Nous's, never the operator's (operat
     const page = JSON.parse((await nous.execute("space_mail_campaigns", { campaign: id, offset: 0 }, ctx)).result.split("\n")[0]!);
     expect(page).toMatchObject({ status: "IN_REVIEW", total: 2, items: [{ index: 0, subject: "For shop-a.gr" }, { index: 1, subject: "For shop-b.gr" }] });
     expect(page.items[0].text).toContain("Real text.");
-    const refused = await nous.execute("space_mail_campaign_approve", { campaign: id, fingerprint: page.fingerprint }, ctx);
-    expect(refused.ok).toBe(false);
-    expect((await mail.results(owner, id)).campaign.status).toBe("IN_REVIEW");
     covered = true;
-    expect((await nous.execute("space_mail_campaign_approve", { campaign: id, fingerprint: "wrong-fingerprint" }, ctx)).ok).toBe(false);
-    expect((await nous.execute("space_mail_campaign_approve", { campaign: id, fingerprint: page.fingerprint }, ctx)).ok).toBe(true);
-    expect((await mail.results(owner, id)).campaign).toMatchObject({ status: "APPROVED", approval: { via: "NOUS" } });
-    expect(NOUS_SUBAGENT_EXCLUDED.has("space_mail_campaign_approve")).toBe(true);
+    expect((await nous.execute("space_mail_campaign_submit", { campaign: id }, ctx)).result).toContain("waits for the operator");
+    expect((await nous.execute("space_mail_campaign_approve", { campaign: id, fingerprint: page.fingerprint }, ctx)).ok).toBe(false);
+    expect((await mail.results(owner, id)).campaign.status).toBe("IN_REVIEW");
+    await mail.decide(owner, id, "approve", { who: owner, via: "RAIL", decisionId: null, fingerprint: page.fingerprint });
     // Operator 2/11 15:01 BKK: a paused campaign is Nous's to resume under the same allowance; with it off only the operator resumes.
     await mail.pause(owner, id, "t");
     covered = false;
@@ -315,7 +318,7 @@ describe("every producer's approval card is held at creation under May send", ()
       payload: { reviewId: `mailrev:review00000${n}` }, createdAt: "2026-11-02T08:00:00.000Z" }), { roomId: pane.roomId, pane, owner, notifications: f.service }));
   });
 
-  it("Mail campaign review (the campaigns service's submit)", async () => {
+  it("Mail campaign review (the campaigns service's submit) is never held: the operator's with May send on (operator 12/12)", async () => {
     const f = fixture();
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const mail = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns,
@@ -327,12 +330,13 @@ describe("every producer's approval card is held at creation under May send", ()
     const list = await mail.createList(owner, { name: "Shops", description: "", source: "CSV", consentBasis: "B2B" });
     await mail.importContacts(owner, list.id, { csv: "email,domain\na@shop-a.gr,shop-a.gr\n" }, "t");
     const nous = createNousTools({ rooms: async () => [room], listPanes: async () => [], mailCampaigns: mail, coversApproval: async () => false } as unknown as NousToolDeps);
-    await heldOnShownOff(f, async (n) => {
-      const id = /mcamp:[A-Za-z0-9_-]+/.exec((await nous.execute("space_mail_campaign_draft", { name: `oll4 support ${n}`, template: template.id, sender: sender.id, lists: [list.id],
-        pacing: { perMinute: 1, perDay: 90, intervalSeconds: 360, maxHardBounces: 3 } }, ctx)).result)![0];
-      await nous.execute("space_mail_campaign_lab", { campaign: id }, ctx);
-      await nous.execute("space_mail_campaign_submit", { campaign: id }, ctx);
-    });
+    const id = /mcamp:[A-Za-z0-9_-]+/.exec((await nous.execute("space_mail_campaign_draft", { name: "oll4 support", template: template.id, sender: sender.id, lists: [list.id],
+      pacing: { perMinute: 1, perDay: 90, intervalSeconds: 360, maxHardBounces: 3 } }, ctx)).result)![0];
+    await nous.execute("space_mail_campaign_lab", { campaign: id }, ctx);
+    await nous.execute("space_mail_campaign_submit", { campaign: id }, ctx);
+    const card = await vi.waitFor(async () => { const ids = await f.needsYou(); expect(ids).toHaveLength(1); return (await f.service.get(owner, ids[0]!))!; });
+    expect(card).toMatchObject({ kind: "CAMPAIGN_REVIEW" });
+    expect(card.payload.heldForNous).toBeUndefined();
   });
 
   it("backstop: the sweep still holds a covered approval while the copilot items cannot be read, and resolves nothing", async () => {

@@ -3,12 +3,13 @@
 // freezes the audience, the sender job paces, never mails twice, re-checks suppression and health, treats a lost answer as UNKNOWN,
 // retries transient errors, marks refused recipients INVALID, pauses on bounces, and an untouched approval goes stale.
 import { describe, expect, it } from "vitest";
-import { mailCampaignCreateSchema, mailCampaignFingerprintInput, mailSenderCreateSchema, mailSuppressionInputSchema, mailTemplateCreateSchema, nousDecisionKind, type NotificationRaiseInput } from "@space/contracts";
+import { mailCampaignCreateSchema, mailCampaignFingerprintInput, mailSenderCreateSchema, mailSuppressionInputSchema, mailTemplateCreateSchema, notificationRaiseInputSchema, nousDecisionKind, type NotificationRaiseInput } from "@space/contracts";
 import { InMemoryMailCampaignsRepository } from "@space/db";
 import { inSendWindow } from "../src/mail-campaigns/campaigns.js";
 import { buildCampaignMime, campaignOpenToken, readUnsubscribeToken, trackLinks, unsubscribeToken } from "../src/mail-campaigns/mime.js";
 import { unsubscribeBases } from "../src/mail-campaigns/wiring.js";
 import { createMailCampaignsService } from "../src/mail-campaigns/service.js";
+import { buildBrief } from "../src/notifications/needs-you-brief.js";
 import { SmtpError, smtpSubmit } from "../src/mail-campaigns/smtp.js";
 import type { MailTransports } from "../src/mail-campaigns/transports.js";
 import { fakeSmtp } from "./fixtures/fake-smtp.js";
@@ -125,6 +126,28 @@ async function fixture(options: { fail?: (to: string) => Error | null; csv?: str
 }
 
 describe("the campaign gate and the sender job", () => {
+  it("12/12 unclear campaign card: explains the offer, audience and approval effect before asking", async () => {
+    const { service, owner, campaign, list, cards, sent } = await fixture({ csv: "email,name\nsomeone@example.invalid,Someone\n" });
+    const text = `${"Details for each offer. ".repeat(110)}\nController €29.90; headset €39.90`;
+    await service.updateList(owner, list.id, { description: "Customers who bought a game and may want accessories" });
+    await service.updateTemplate(owner, campaign.templateId, { subject: "Accessories for your game", html: "<p>Controller €29.90; headset €39.90</p>", text }, { by: "OPERATOR" });
+    await service.updateCampaign(owner, campaign.id, { templateVersion: 2, goal: "Offer accessories to previous game buyers" });
+    await service.submit(owner, campaign.id);
+    const card = notificationRaiseInputSchema.parse(cards.at(-1));
+    const brief = await buildBrief(card, { lastReport: async () => ({ summary: "Unrelated pane work" }) });
+    expect(brief.subject).toContain("Accessories for your game");
+    expect(brief.subject).toContain("1 recipient");
+    expect(brief.why).toContain("Only you can approve");
+    expect(card.body).toContain("Customers who bought a game and may want accessories");
+    expect(card.body).toContain("Offer accessories to previous game buyers");
+    expect(card.body).toContain("More → Draft");
+    expect(card.payload).toMatchObject({ review: { text } });
+    expect(card.body).toContain("Nothing is sent until you approve");
+    expect(card.payload).toMatchObject({ ask: { options: ["Decline"] } });
+    expect(sent).toEqual([]);
+    expect((await service.campaign(owner, campaign.id)).status).toBe("IN_REVIEW");
+  });
+
   it("sends a marked test copy to port25's automatic checker, and to no other outside address", async () => {
     const { service, owner, campaign, sent } = await fixture();
     expect((await service.testCampaign(owner, campaign.id, ["check-auth@verifier.port25.com"])).sent).toHaveLength(1);
@@ -180,6 +203,21 @@ describe("the campaign gate and the sender job", () => {
     expect(check).toMatchObject({ kind: "SEED", status: "FAIL", details: { findings: ["operator+seed@gmail.com: SPAM (spf=pass dkim=pass dmarc=pass)"],
       placements: [{ seed: "operator+seed@gmail.com", kind: "SENT", where: "SPAM", auth: { by: "mx.google.com", spf: "pass", dkim: "pass", dmarc: "pass" } }] } });
     expect((check.details.placements as Array<{ headers: Array<{ name: string }> }>)[0]!.headers.map((entry) => entry.name)).toEqual(["Authentication-Results", "ARC-Authentication-Results", "X-Spam-Flag"]);
+  });
+  it("reads each seed copy once and never counts a trashed copy as clean (Nous 11/12, plan gOeW-GAtCN5T)", async () => {
+    let labels: string[] | null = null;
+    const { service, owner, campaign, tick } = await fixture({ seedMessage: async () => labels ? { labels, headers: [] } : null });
+    await service.testCampaign(owner, campaign.id);
+    // Not delivered yet: NOT_FOUND may be read again.
+    expect(await service.seedPlacement(owner, campaign.id)).toMatchObject({ status: "WARN", details: { findings: ["operator@gmail.com: NOT_FOUND"] } });
+    labels = ["TRASH", "CATEGORY_UPDATES"];
+    expect(await service.seedPlacement(owner, campaign.id)).toMatchObject({ status: "WARN", details: { findings: ["operator@gmail.com: UNKNOWN"] } });
+    // The same send has a verdict now: a third read would count one send twice.
+    await expect(service.seedPlacement(owner, campaign.id)).rejects.toThrow(/already read; send fresh test copies/);
+    labels = ["INBOX"];
+    await tick(1);
+    await service.testCampaign(owner, campaign.id);
+    expect(await service.seedPlacement(owner, campaign.id)).toMatchObject({ status: "PASS", details: { findings: ["operator@gmail.com: INBOX"] } });
   });
   it("tests only to own seeds, asks a person, goes back to review on any change and approves the exact fingerprint", async () => {
     const { service, owner, campaign, sent, cards, resolved } = await fixture();

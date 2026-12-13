@@ -1,23 +1,27 @@
 import {
-  heldForNous, INBOX_NOT_RELEVANT, inboxBadge, MARKETING_CHANNEL_LABELS, inboxThreadState, needsYou, needsYouAsk, needsYouBrowserPage, needsYouFiles, needsYouPlace, NOTIFICATION_SOURCE_LABELS, nousDecisionKind, nousDecisionRunsWhen,
+  heldForNous, INBOX_NOT_RELEVANT, inboxBadge, MARKETING_CHANNEL_LABELS, inboxThreadState, needsYou, needsYouAsk, needsYouBack, needsYouBackOwed, needsYouBackState, needsYouBrowserPage, needsYouFiles, needsYouPlace, needsYouHistory, NOTIFICATION_SOURCE_LABELS, nousDecisionKind, nousDecisionRunsWhen,
   OPERATOR_UPDATE_KIND, operatorUpdatePayloadSchema, type InboxAsk, type InboxEvent, type InboxOrigin, type InboxThread, type InboxThreadRefs, type NotificationListQuery,
   type MarketingChannel, type NousDecision, type NousDecisionStatus, type NousOperatorRequest, type SpaceNotification
 } from "@space/contracts";
 import type { InboxEventRow, InboxRepository, PaneReport } from "@space/db";
 import { withoutOwnAddresses } from "../nous/tool-guards.js";
+import { briefMissing, remakeNeedsYouCard } from "../notifications/needs-you-remake.js";
+import { closedWithoutAnswer, needsYouClosedBy } from "../notifications/needs-you-history.js";
 
 /**
  * Plan clipboard:LkwKdOOh2mXK step 8 (operator 16/11 12:05): «Marketing Copilot needs you (Marketing Copilot 13)» titled reviews Nous held. A question
  * or approval is named after what it is and who asks; whom it waits for is the ask's own. Hands and off-Space asks keep their title.
  */
 export function askTitle(record: SpaceNotification): string {
-  const asker = /\bneeds you(?:\s*\(([^()]+)\))?\s*$/i.exec(record.title);
+  // 12/12: a title raise stored as the card's subject keeps the producer's in payload.raisedTitle; who asks is read from that one.
+  const raised = typeof record.payload.raisedTitle === "string" ? record.payload.raisedTitle : record.title;
+  const asker = /\bneeds you(?:\s*\(([^()]+)\))?\s*$/i.exec(raised);
   const place = needsYou(record) ? needsYouPlace(record) : null;
   if (!asker || !place || place === "PANE" || place === "OFF_SPACE") return record.title;
   const channel = MARKETING_CHANNEL_LABELS[(record.payload.review as { channel?: MarketingChannel } | undefined)?.channel as MarketingChannel];
   const what = record.kind === "REVIEW_REQUESTED" ? (channel ? `${channel} review` : "Review") : record.kind === "RULE_PROPOSED" ? "Rule proposal"
     : record.kind === "CAMPAIGN_PROPOSED" ? "Campaign proposal" : "Question";
-  const who = asker[1]?.trim() || record.title.slice(0, asker.index).trim();
+  const who = asker[1]?.trim() || raised.slice(0, asker.index).trim();
   return who ? `${what} from ${who}` : what;
 }
 
@@ -30,6 +34,8 @@ export interface InboxServiceDeps {
   notifications: {
     list(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
     get(owner: string, id: string): Promise<SpaceNotification | null>;
+    /** A waiting card made again as today's producers write it, brief included (notifications/needs-you-remake.ts). */
+    remake?(record: SpaceNotification, make: typeof remakeNeedsYouCard): Promise<{ card: SpaceNotification; remade: boolean }>;
   };
   decisions: {
     list(owner: string, options: { statuses?: NousDecisionStatus[]; limit?: number; before?: string }): Promise<NousDecision[]>;
@@ -71,6 +77,8 @@ interface Mirror {
   opener: Draft;
   open: boolean;
   closer: Draft;
+  /** Appended with the closer when the record closes live (stage 4: a card closed while its asker owed the operator a reply). */
+  closeNews?: Draft;
   /** §2.2 grouping, first match wins: its request, its plan, its decision's card, its pane's active plan, else its own Thread. */
   group: { requestId?: string; planId?: string; planNamed?: boolean; notificationId?: string; paneId?: string; dedupeKey?: string };
   thread: { title: string; origin: InboxOrigin; originLabel: string; refs: InboxThreadRefs; progress?: number | null };
@@ -99,14 +107,25 @@ const canon = (value: unknown): unknown => Array.isArray(value) ? value.map(cano
   ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canon(entry)])) : value;
 const shape = (draft: Pick<Draft, "title" | "body" | "priority" | "ask">) => JSON.stringify(canon([draft.title, draft.body, draft.priority, draft.ask ?? null]));
 
+/** What changed on an open ask, as a NOTE (no opener, so it neither opens nor settles anything); null when its title and question stayed. */
+function changeNote(was: Pick<InboxEvent, "title" | "ask">, now: Draft, at: string): Draft | null {
+  const question = was.ask?.question !== undefined && now.ask?.question !== undefined && was.ask.question !== now.ask.question;
+  if (was.title === now.title && !question) return null;
+  const lines = [...(was.title !== now.title ? [`Title before: ${was.title}`, `Title now: ${now.title}`] : []), ...(question ? [`Question before: ${was.ask!.question}`, `Question now: ${now.ask!.question}`] : [])];
+  return { actor: "Space", type: "NOTE", priority: "INFO", ref: now.ref, at, title: question ? "The question changed while the card was open" : "The title changed while the card was open", body: lines.join("\n") };
+}
+
 /** `rebuild`: an open ask built differently by today's code (`needs-you-rebuild`) is asked again, at its own time. */
-export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, "opener" | "open" | "closer">, now: string, rebuild = false): Draft[] {
+export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, "opener" | "open" | "closer" | "closeNews">, now: string, rebuild = false): Draft[] {
   const lastOpen = rows.findLastIndex((row) => row.type === mirror.opener.type);
   const lastSettle = rows.findLastIndex((row) => row.type === "ANSWER" || row.type === "CLOSED");
   const isOpen = lastOpen >= 0 && lastSettle < lastOpen;
   if (mirror.open) {
     if (lastOpen < 0) return [mirror.opener];
     if (!isOpen) return [{ ...mirror.opener, at: now }];
+    // Stage 7 (operator 12/12): a title or question that changes on an open card (a topic fold, a rebuild) is written in the History with the words before.
+    const note = changeNote(rows[lastOpen]!, mirror.opener, now);
+    if (note) return [note, { ...mirror.opener, at: rebuild ? rows[lastOpen]!.at : now }];
     // Asked again when it turns to or from the operator (a hold ends, its pane closes): the newest ask of a ref is the one that counts.
     // Operator nous_msg:9e8947ef (4/12): files added to an open card reach the Nous app, which reads the newest ask.
     if (rebuild && shape(rows[lastOpen]!) !== shape(mirror.opener)) return [{ ...mirror.opener, at: rows[lastOpen]!.at }];
@@ -116,7 +135,7 @@ export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, 
   }
   if (lastOpen < 0) return [mirror.opener, mirror.closer];
   // 23/11 (operator: a stuck "Waiting for you" card): a card that lost its pane mirrors as an ALERT once settled, yet its ASK stays open; any opener counts.
-  return rows.findLastIndex((row) => OPENS.has(row.type)) > lastSettle ? [mirror.closer] : [];
+  return rows.findLastIndex((row) => OPENS.has(row.type)) > lastSettle ? [mirror.closer, ...(mirror.closeNews ? [mirror.closeNews] : [])] : [];
 }
 
 export function createInboxService(deps: InboxServiceDeps) {
@@ -152,6 +171,7 @@ export function createInboxService(deps: InboxServiceDeps) {
       const asked = needsYouAsk(record);
       const place = needsYouPlace(record);
       // 17/11 (card 7454e78e): a closed pane's carried card has no pane yet is the operator's, as the pending count and Needs you list say.
+      const owed = needsYouBackState(record, clock());
       const forOperator = waits(record) && !heldForNous(record, clock()) && (/^nous:(?:plan|closed-pane):/.test(record.dedupeKey ?? "")
         || (record.paneId ? await paneKept(record.paneId) : false));
       const ask: InboxAsk = defined({ open: waits(record), forOperator,
@@ -161,12 +181,24 @@ export function createInboxService(deps: InboxServiceDeps) {
         files: needsYouFiles(record).length ? needsYouFiles(record).map((file) => file.artifactId) : undefined,
         // Operator 20/11 (Nous app, AWS WAF card from CLI Work/Nik): the browser pane holding the card's page (rule of 2/11), never the asking CLI.
         goToPane: place !== "PANE" ? undefined : needsYouBrowserPage(record)
-          ?? (record.roomId && record.paneId ? defined({ roomId: record.roomId, paneId: record.paneId, target: record.link.target }) : undefined) });
+          ?? (record.roomId && record.paneId ? defined({ roomId: record.roomId, paneId: record.paneId, target: record.link.target }) : undefined),
+        // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): while the asker owes him a reply the Thread says whom it waits on and since when.
+        back: owed?.state === "WAITING" && owed.entry.to.kind !== "SPACE" ? { kind: owed.entry.kind, to: owed.entry.to.kind, who: owed.entry.to.name, since: owed.entry.at } : undefined,
+        question: asked.question });
+      // Stage 4: a card that closes while its asker still owes that reply never ends silently: the Thread gets the reason as an update of its
+      // own (no ref, so the card's CLOSED does not settle it). His own later answer (ACKED) is no such close.
+      const closeNews: Draft | undefined = record.status === "RESOLVED" && needsYouBackOwed(record) ? { actor: "Space", type: "UPDATE", priority: "ATTENTION", at: settledAt,
+        title: `Closed before your ${needsYouBack(record).at(-1)!.kind === "UNCLEAR" ? "question" : "problem report"} was answered: ${title}`,
+        body: `You wrote: "${needsYouBack(record).at(-1)!.text}"\n${needsYouBack(record).at(-1)!.to.name} had not replied. Why it closed: ${typeof record.payload.resolvedReason === "string" ? record.payload.resolvedReason : "no reason was recorded"}.` } : undefined;
       // Operator 29/11 (nous_msg:81dbd065): the answer row says what he answered, not the question again.
       const answer = (record.payload.answer as { text?: unknown } | undefined)?.text;
       const closer: Draft = record.status === "ACKED" ? { ...base, ...(typeof answer === "string" && answer ? { title: answer } : {}), type: "ANSWER", actor: "You", at: record.ackedAt ?? record.updatedAt }
-        : { ...base, type: "CLOSED", at: settledAt };
-      return { ref: record.id, opener: { ...base, type: "ASK", at: record.createdAt, ask }, open: waits(record), closer, group, thread };
+        // Stage 7: a card closed without his answer says who closed it and why (Done, History).
+        : { ...base, type: "CLOSED", at: settledAt, ...(record.status === "RESOLVED" ? { actor: needsYouClosedBy(record), title: closedWithoutAnswer(record) } : {}) };
+      // Stage 7: a card on a topic asked before joins the Thread of the newest earlier card, so its History holds them all.
+      const earlier = needsYouHistory(record).findLast((entry) => entry.how === "EARLIER")?.id;
+      return { ref: record.id, opener: { ...base, type: "ASK", at: record.createdAt, ask }, open: waits(record), closer, closeNews,
+        group: earlier ? { ...group, notificationId: earlier } : group, thread };
     }
     if (isDone(record)) {
       return { ref: record.id, opener: { ...base, type: "REPORT", at: record.createdAt }, open: waits(record),
@@ -485,6 +517,7 @@ export function createInboxService(deps: InboxServiceDeps) {
       await syncRequests(owner);
       await eachNotificationPage(owner, { status: "WAITING", onPane: true, aboveInfo: true }, (page) => syncNotifications(owner, page));
       await eachNotificationPage(owner, { status: "WAITING", payloadHas: "heldForNous" }, (page) => syncNotifications(owner, page));
+      await eachNotificationPage(owner, { status: "WAITING", payloadHas: "back" }, (page) => syncNotifications(owner, page)); // stage 4: a wait on the asker ends by the clock
       await syncDecisions(owner, await deps.decisions.list(owner, { statuses: ["OPEN"] }));
     },
     /** Every record, oldest Threads first; idempotent (each change has its key), so it runs on every start. Pages take the owner's turn one at a time. */
@@ -512,17 +545,40 @@ export function createInboxService(deps: InboxServiceDeps) {
      * Operator 7/12 («να μπορούμε μετά από αλλαγές να τρέξουμε την αναδημιουργία»): every open Needs you card rebuilt with today's code. An open
      * ask whose words, answers or priority changed is asked again at its own time; every open Thread's title line and priority are recomputed.
      */
-    async rebuild(owner: string): Promise<{ rebuilt: number; threads: number }> {
+    async rebuild(owner: string): Promise<{ rebuilt: number; threads: number; cards: number; remade: number; incomplete: number }> {
       let rebuilt = 0;
-      await eachNotificationPage(owner, { status: "NEEDS_YOU" }, async (page) => {
-        const mirrors = await notificationMirrors(page.filter(needsYou));
-        rebuilt += await serial(owner, () => apply(owner, mirrors, false, true));
-      });
+      const tally = { cards: 0, remade: 0, incomplete: 0 };
+      const seen = new Set<string>();
+      // Step 11 (12/12): a card held for Nous or waiting on a question back is out of Needs you but still waits: remade where it stays.
+      for (const query of [{ status: "NEEDS_YOU" }, { status: "WAITING", payloadHas: "heldForNous" }, { status: "WAITING", payloadHas: "back" }] as const) {
+        await eachNotificationPage(owner, query, async (page) => {
+          // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 2, step 11): the card first, so the Threads below mirror it as it now reads; a failed one keeps its card.
+          // One at a time: each may read a mail thread.
+          const cards: SpaceNotification[] = [];
+          for (const card of page.filter((record) => needsYou(record) && !seen.has(record.id))) {
+            seen.add(card.id);
+            const made = await deps.notifications.remake?.(card, remakeNeedsYouCard).catch(() => null);
+            cards.push(made?.card ?? card);
+            tally.cards += 1;
+            if (made?.remade) tally.remade += 1;
+            if (briefMissing(made?.card ?? card).length) tally.incomplete += 1;
+          }
+          const mirrors = await notificationMirrors(cards);
+          rebuilt += await serial(owner, () => apply(owner, mirrors, false, true));
+        });
+      }
       const decisions = await deps.decisions.list(owner, { statuses: ["OPEN"] });
       rebuilt += await serial(owner, () => apply(owner, decisions.map(decisionMirror), false, true));
       const threads = await repository.threads(owner, { open: true });
       await serial(owner, async () => { for (const thread of threads) await refresh(owner, thread.id, [], false); });
-      return { rebuilt, threads: threads.length };
+      return { rebuilt, threads: threads.length, ...tally };
+    },
+    /** Step 11: one waiting card's "Rebuild this card": remade, then its Thread mirrored again; `gaps` are what its brief still does not say. */
+    async rebuildCard(owner: string, card: SpaceNotification): Promise<{ card: SpaceNotification; remade: boolean; gaps: string[] }> {
+      const made = await deps.notifications.remake?.(card, remakeNeedsYouCard) ?? { card, remade: false };
+      const mirrors = await notificationMirrors([made.card]);
+      await serial(owner, () => apply(owner, mirrors, false, true));
+      return { ...made, gaps: briefMissing(made.card) };
     },
     /**
      * Shadow check (§12 step 1): the asks the Threads hold for the operator against today's Needs you and open decisions, and the Threads'

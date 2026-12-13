@@ -6,6 +6,7 @@ import {
   type FreelanceLeadDecision, type FreelanceLeadUpdate, type FreelanceMailboxInput, type FreelanceMemoryCreate, type FreelanceMemoryQuery, type FreelanceMessage, type FreelanceMessageCreate,
   type FreelanceMessageReviewDecision, type FreelanceMessageUpdate, type FreelancePendingItem, type FreelanceRule, type FreelanceRuleProposal, type FreelanceRun, type FreelanceRunView, type Pane
 } from "@space/contracts";
+import type { NeedsYouStated } from "@space/contracts";
 import type { FreelanceCopilotRepository } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, MEMORY_HITS_NOTE, questionMemoryHits, reviewEditMemoryText } from "@space/db";
@@ -67,8 +68,8 @@ interface EventInput { paneId?: string | null; runId?: string | null; leadId?: s
  * operator takes over.
  */
 /** A needs-you ask: the operator's one question or act, with its choices when it has them. */
-type FreelanceAsk = { ask?: string; options?: string[]; recommended?: string };
-const askPayload = ({ ask, options, recommended }: FreelanceAsk) => ({ ...(ask ? { ask } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
+type FreelanceAsk = { ask?: string; options?: string[]; recommended?: string; stated?: NeedsYouStated };
+const askPayload = ({ ask, options, recommended, stated }: FreelanceAsk) => ({ ...(ask ? { ask } : {}), ...(ask && stated ? { stated } : {}), ...(ask && options?.length ? { options } : {}), ...(ask && recommended ? { recommended } : {}) });
 
 export function createFreelanceCopilotService(options: FreelanceCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
@@ -556,7 +557,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
     updateMemory: (owner: string, id: string, patch: { text?: string; pinned?: boolean }) => repository.updateMemory(owner, id, patch),
     forgetMemory: (owner: string, id: string) => repository.deleteMemory(owner, id),
     // ---- questions ----------------------------------------------------------------------------
-    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; leadId?: string; afterMemory?: boolean }) {
+    async askQuestion(owner: string, pane: Pane, input: { question: string; options?: string[]; leadId?: string; afterMemory?: boolean; stated?: NeedsYouStated }) {
       await refuseForbidden(owner, input.question);
       // Plan clipboard:7L5KyWp3kQsP step 3: the operator's pinned Space Memory entries holding the question's words join the memories shown first.
       const pinned = !input.afterMemory && options.operatorMemory ? await options.operatorMemory(input.question).catch(() => []) : [];
@@ -566,7 +567,7 @@ export function createFreelanceCopilotService(options: FreelanceCopilotServiceOp
         ...pinned.map((entry) => ({ id: entry.id, key: `${entry.rule ? "Operator rule" : "Operator fact"} (Space Memory): ${entry.title}`, text: entry.body }))];
       if (memoryHits.length) return { questionId: null, memoryHits, note: MEMORY_HITS_NOTE };
       const questionId = `flq:${randomBytes(9).toString("base64url")}`;
-      await record(owner, { paneId: pane.id, leadId: input.leadId ?? null, type: "QUESTION", message: `Needs you: ${input.question}`, payload: { questionId, question: input.question, options: input.options ?? [] } });
+      await record(owner, { paneId: pane.id, leadId: input.leadId ?? null, type: "QUESTION", message: `Needs you: ${input.question}`, payload: { questionId, question: input.question, options: input.options ?? [], ...(input.stated ? { stated: input.stated } : {}) } });
       return { questionId };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */

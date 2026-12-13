@@ -183,14 +183,16 @@ describe("answering a needs-you record from its card", () => {
     expect(f.deps.ledger).toHaveBeenCalledTimes(1);
     expect(f.deps.ledger).toHaveBeenCalledWith(owner, expect.objectContaining({ source: "NEEDS_YOU:NOUS", predicted: "Go now", answer: "Go now", match: true, ref: id }));
     expect(f.deps.send).not.toHaveBeenCalled();
-    // A READ card (the operator said Not now first) takes the answer too; any other option still goes to Nous and closes the card.
+    // A READ card (the operator said Not now first) takes the answer too; any other option still goes to Nous. Operator 12/12 (plan
+    // clipboard:wPbwNNNHg2q7 stage 4): "Failed" reports a problem, so the card no longer closes on it; it waits for Nous's reply on the same card.
     const later = await f.raise({ question: "Sign in to Contra", options: ["Go now", "Failed", "Need links/steps"], recommended: "Go now", answer: { kind: "NOUS" } }, "NEEDS_HANDS", "NOUS");
     await f.notifications.setStatus(owner, later, "READ");
     await f.answer(later, { option: "Go now" });
     expect(await f.notifications.get(owner, later)).toMatchObject({ status: "READ", payload: { answer: { text: "Go now" } } });
     expect((await f.answer(later, { option: "Failed" })).json()).toMatchObject({ routed: "NOUS" });
     expect(f.deps.send).toHaveBeenCalledWith(owner, expect.stringContaining('My answer to "Sign in to Contra": Failed'), expect.anything());
-    expect(await f.notifications.get(owner, later)).toMatchObject({ status: "ACKED" });
+    expect(await f.notifications.get(owner, later)).toMatchObject({ status: "READ", payload: { answer: { text: "Go now" }, back: [{ kind: "PROBLEM", text: "Failed", to: { kind: "NOUS", name: "Nous" } }] } });
+    expect(f.deps.ledger).toHaveBeenLastCalledWith(owner, expect.objectContaining({ source: "NEEDS_YOU:NOUS", answer: "Failed", match: false, ref: later }));
   });
 
   it("operator 23/11 08:56 BKK: words typed into a card that closed meanwhile reach Nous; a pick or a code on it is still refused", async () => {

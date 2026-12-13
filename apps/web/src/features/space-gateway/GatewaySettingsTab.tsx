@@ -389,6 +389,7 @@ export function GatewayRoutingTab({ settings, client, onSaved, onAddClaudeApiKey
   const [sticky, setSticky] = useState(settings.stickyThreadsEnabled);
   const [earlierReset, setEarlierReset] = useState(settings.preferEarlierReset);
   const [apiKeyFallback, setApiKeyFallback] = useState(settings.claudeApiKeyFallback);
+  const [paceCap, setPaceCap] = useState(settings.paceCapEnabled);
   const [planPriority, setPlanPriority] = useState<string[]>(settings.planPriority);
   const [providerOrder, setProviderOrder] = useState<GatewayProviderOrder>(settings.providerOrder);
   const [floor, setFloor] = useState(String(settings.exhaustionFloorPercent));
@@ -401,7 +402,7 @@ export function GatewayRoutingTab({ settings, client, onSaved, onAddClaudeApiKey
     <form className="space-gateway-panel" onSubmit={(event) => {
       event.preventDefault();
       void save({
-        routingStrategy: strategy, subscriptionRouting: subscriptions, stickyThreadsEnabled: sticky, preferEarlierReset: earlierReset, claudeApiKeyFallback: apiKeyFallback, planPriority, providerOrder,
+        routingStrategy: strategy, subscriptionRouting: subscriptions, stickyThreadsEnabled: sticky, preferEarlierReset: earlierReset, claudeApiKeyFallback: apiKeyFallback, paceCapEnabled: paceCap, planPriority, providerOrder,
         exhaustionFloorPercent: Number(floor), claudeReservePercent: Number(reserve), stickyReallocationBudgetThresholdPercent: Number(threshold)
       });
     }}>
@@ -422,6 +423,9 @@ export function GatewayRoutingTab({ settings, client, onSaved, onAddClaudeApiKey
       </label>
       <SpaceToggle checked={sticky} label="Sticky threads" detail="Keep a conversation on the same account to reuse its prompt cache." onChange={setSticky} />
       <SpaceToggle checked={earlierReset} label="Prefer earlier reset" detail="Among eligible accounts, use the one whose quota resets soonest." onChange={setEarlierReset} />
+      <SpaceToggle checked={paceCap} label="Pace cap"
+        detail="Claude Max and Codex: new background work (agents, copilots, workers) stops once an account used today's share of its week (what was left when the day began, divided by the days to its reset) and waits for the next day. Your own turns, Nous's runs and sessions already running always pass. Also in the quick toggles."
+        onChange={setPaceCap} />
       <SpaceToggle checked={apiKeyFallback} label="Claude API key fallback"
         detail="When every Claude account is out of quota, send Claude requests from clients other than Claude Code through the Claude API key (paid per token); Claude Code never uses it. The accounts take over again at their next reset. The key must be in Accounts as a Claude API key account."
         onChange={setApiKeyFallback} />

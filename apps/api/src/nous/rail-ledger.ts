@@ -46,7 +46,9 @@ const RULES_END = "(end of Space's part)";
 /** What a row answered, for "the same answer again": a decision's or rail's word, a card's option without its note, a written answer whole. */
 const answerKey = (answer: string) => { const head = answer.split(": ")[0]!.trim(); return /^answered$/i.test(head) ? answer.trim() : head; };
 // Only the operator's answers teach a rule: never an allowance's, an "Always approve" or away grant's, or a copilot question's bare "answered".
-const operatorAnswer = (row: NousLedgerRow) => row.source !== "ALLOWANCE" && !/^APPROVED: Approved by /.test(row.answer) && answerKey(row.answer).toLowerCase() !== "answered";
+// Nor a question back on a card (12/12 stage 4, source ASKS_BACK:<source>): it answers nothing, so it is no rule and no hit or miss.
+const asksBack = (row: NousLedgerRow) => row.source.startsWith("ASKS_BACK:");
+const operatorAnswer = (row: NousLedgerRow) => row.source !== "ALLOWANCE" && !asksBack(row) && !/^APPROVED: Approved by /.test(row.answer) && answerKey(row.answer).toLowerCase() !== "answered";
 
 /** For each source and kind, the run of identical answers it ends with, oldest rows first; a run of 2 or more is a rule. */
 export function ledgerRules(rows: NousLedgerRow[]): Array<{ key: string; answer: string; run: number; at: string }> {
@@ -83,7 +85,7 @@ export async function mirrorLedger(owner: string, repo: Pick<NousRepository, "li
     const lines = fresh.map((row) => {
       const rule = operatorAnswer(row) ? ledgerRules(all.filter((other) => other.at <= row.at)).find((found) => found.key === `${row.source} ${row.kind}`) : undefined;
       return `| ${when.format(new Date(row.at))} | ${cell(`${row.source} ${row.kind}`)} | ${cell(`${row.title}${row.ref ? ` (${row.ref})` : ""}`)} | ${cell(row.predicted)} | ${cell(row.answer)} | `
-        + `${row.match === null ? "—" : row.match ? "HIT" : "MISS"} | ${rule ? cell(`rule: ${rule.answer} (${rule.run} in a row)`) : "—"} |`;
+        + `${asksBack(row) ? "ASKS_BACK" : row.match === null ? "—" : row.match ? "HIT" : "MISS"} | ${rule ? cell(`rule: ${rule.answer} (${rule.run} in a row)`) : "—"} |`;
     });
     // A table row right after prose is no table: a header starts the block when the file does not end in one.
     const ends = (await readFile(options.file, "utf8").catch(() => "")).trimEnd().split("\n").at(-1) ?? "";

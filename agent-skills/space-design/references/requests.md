@@ -13,6 +13,11 @@ engine, brand kit and reference artifacts, and an optional callback (a Marketing
 | `FAILED` | The designer could not make it; `message` says why |
 | `CANCELLED` | The requester or the operator cancelled it |
 
+`variants` (1 to 3, default 1) asks for that many different directions in the first format; `chooser` says who picks:
+the REQUESTER from the delivery (default for agents) or the OPERATOR on a Needs-you card (default for the operator's own
+requests), after which only the chosen one is made in every format. An answered question returns the request to its
+designer on the next `space_design_next`.
+
 Routing: an explicit `designPaneId`, else an open Design pane in the requester's room, else the owner's most recently
 active unpaused one. A request nobody takes for 30 minutes after it was taken goes back to the queue.
 

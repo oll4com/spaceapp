@@ -1,7 +1,7 @@
 import { GATEWAY_FREE_GRANTS, GATEWAY_FREE_TIERS, gatewayPoolModelFree, type GatewayFreeLedger, type GatewayFreeLedgerRow, type GatewayPoolModels,
   type GatewayProvider, type GatewaySharedCredit } from "@space/contracts";
 import type { GatewayProviderDailyUsage, GatewayRepository } from "@space/db";
-import { readAzureCredit, type AzureCreditReading } from "../azure-credit-reading.js";
+import { readAzureCredit, type AzureCreditReading } from "@space/gateway";
 
 /**
  * The free-token ledger (operator 7/11, nous_msg:d9b67550: "what we were given, what is spent, what is left"): one row per free or granted

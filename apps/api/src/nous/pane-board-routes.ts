@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, nousAnswerIntent, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
+  isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, NOTIFICATION_SOURCE_LABELS, nousAnswerIntent, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
   type NotificationAnswerResult, type NotificationStatus, type NousCopilot, type NousDecisionAction, type NousMessage, type NousPaneBoardAnswerResult, type Pane, type Room,
-  type NousClientContext, type SpaceNotification,
+  type NeedsYouBack, type NeedsYouBackKind, type NousClientContext, type SpaceNotification,
   MAIL_FLAG_YES_NO, mailFlagFixNote
 } from "@space/contracts";
 import type { NewNousLedgerRow } from "@space/db";
@@ -14,6 +14,7 @@ import { PLAN_DO_IT_YOURSELF } from "./plan-needs-you.js";
 import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
 import { cardTextMatched, cardWordsConfirm, MFA_ASK } from "./predictions.js";
+import { NEEDS_YOU_BACK_NOBODY, needsYouBackKind, needsYouBackNousLine, needsYouBackNousNote, needsYouBackPaneNote } from "../notifications/needs-you-back.js";
 import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { NousToolOutcome } from "./tools.js";
 
@@ -41,6 +42,8 @@ export interface PaneBoardRouteDeps {
   };
   /** R13-6: one line in Nous's inbox (deduplicated by key). */
   inbox?(owner: string, key: string, line: string): Promise<void>;
+  /** Whether Nous is on for this owner: a question back nobody else can reply to is then Nous's (stage 4). Absent: on. */
+  nousOn?(owner: string): Promise<boolean>;
   /** Clears a plan's wait on the operator (Approve on its Needs you card); false when it did not wait on them. */
   unblockPlan?(owner: string, planId: string): Promise<boolean>;
   /** What the plan a card asks for waits on the operator for (`PlanNeedsYou.waitOf`): kept with the answer, so that wait is not asked again. */
@@ -156,7 +159,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
    * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS) or their standing
    * hands-timing rule (`by` TIMING, R16-3); Space's answers are never a message as the person.
    */
-  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY", client?: NousClientContext,
+  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY", client?: NousClientContext,
     mobile?: { device: string; scopes: string[] }): Promise<NotificationAnswerResult> {
     const ask = needsYouAsk(record);
     // Operator 23/11 08:56 BKK: words typed into a card that closed meanwhile still reach Nous, never lost; a code or a pick does not.
@@ -168,11 +171,12 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     const answer = [input.option, input.text].filter(Boolean).join(": ");
     const found = record.paneId ? await deps.pane(owner, record.paneId) : null;
     const refs = found ? { roomId: found.room.id, paneId: found.pane.id } : undefined;
+    let staysOpen = ""; // set below for a question back or a problem report (stage 4)
     const toNous = async (why = "") => {
       // A plan's card with no pane (plan-needs-you.ts) names its plan, like the web's plan reply.
       const where = found ? `[${found.room.name} · ${paneLabel(found.pane)}] ` : typeof record.payload.planId === "string" ? `[Plan ${record.title} · ${record.payload.planId}] ` : "";
       await deps.send(owner, `${where}${by === "TIMING" ? "Space answered by the operator's standing rule (hands now, one by one)" : by === "NEVER_BUY" ? `Space answered by the operator's "Never buy" rule`
-        : by ? `Space answered by the operator's "Always answer like this"` : "My answer"} to "${ask.question}": ${answer}${why}`,
+        : by ? `Space answered by the operator's "Always answer like this"` : "My answer"} to "${ask.question}": ${answer}${why}${staysOpen}`,
         { person: !by, ...(refs ? { refs } : {}), ...(client && !by ? { client } : {}), ...(mobile ? { mobile } : {}) });
       return `Sent to Nous${found ? ` about ${paneLabel(found.pane)}` : ""}.`;
     };
@@ -194,6 +198,8 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     if (closed) return { routed: "NOUS", display: await toNous(" (the card had already closed)"), notification: record };
     // R27-3: a one-time code goes into the pane's prompt and nowhere else: not the record, the ledger, Nous's conversation or an inbox line.
     if (ask.code || typedCode) {
+      // 12/12 stage 4: words that are no code are never typed into the pane's prompt as one.
+      if (input.back) throw new SpaceConflictError("This card takes only the code itself; write to the agent in its pane.");
       const code = input.text?.trim();
       if (!code || (input.option && !typedCode)) throw new SpaceConflictError("Type the code itself: it goes into the pane's prompt.");
       if (mobile) throw new SpaceConflictError("Type the code at a computer: from a phone Space types into no pane, and a code goes nowhere else.");
@@ -230,6 +236,10 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       if (!again) await ledger(NEEDS_YOU_GO_NOW, predicted ? predicted === NEEDS_YOU_GO_NOW : null);
       return { routed: ask.answer.kind, display: `Going to ${found ? paneLabel(found.pane) : "the pane"}: the card stays until its work is done.`, notification };
     }
+    // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a question back or a problem report is no answer. His words go where they always
+    // went; the card stays open with them (`payload.back`) for the reply. A code, Go now and Space's own answers (`by`) are never one.
+    const back = by ? null : needsYouBackKind(record, input);
+    if (back) staysOpen = needsYouBackNousNote(back, record.id);
     const planCard = !found && record.payload.derived === true && Boolean(record.dedupeKey?.startsWith("nous:plan:"));
     // Operator 14/11 00:41 BKK (nous_msg:f8a4d2df): every answer closes the card; the wait it answered is kept so Space does not ask it again.
     const wait = await deps.planWait?.(owner, record).catch(() => null) ?? null;
@@ -241,11 +251,12 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       // From a phone Space types into no pane and answers no copilot (security review P1-1): Nous takes the operator's answer.
       routed = "NOUS";
       display = await attempt(() => toNous("\n(From the operator's phone: Space typed nothing into the pane.)"));
-    } else if (target.kind === "PANE") {
+    } else if (target.kind === "PANE" && (found || !back)) { // a question back to a closed pane goes to Nous below, never refused
       if (!found) throw new SpaceConflictError("That pane is closed: there is nobody to answer there.");
       const outcome = await attempt(async () => {
         const sent = await deps.sendToPane(owner, found.room, found.pane, by === "TIMING"
-          ? `Operator's standing answer to your needs-you (${ask.question}): now, one by one; request the handoff.` : `Operator's answer to your needs-you (${ask.question}): ${answer}`);
+          ? `Operator's standing answer to your needs-you (${ask.question}): now, one by one; request the handoff.`
+          : `Operator's answer to your needs-you (${ask.question}): ${answer}${back ? needsYouBackPaneNote(record, back) : ""}`);
         if (!sent.ok && !sent.refused) throw new Error(sent.result || sent.display);
         return sent;
       });
@@ -255,7 +266,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       if (!target.copilot || !target.questionId) throw new SpaceConflictError("This question does not say which copilot asked it.");
       const copilot = nousCopilotSchema.parse(target.copilot);
       display = await attempt(() => deps.answerCopilot(owner, { copilot, questionId: target.questionId!, paneId: record.paneId ?? "", answer }));
-    } else if (target.kind === "COPILOT_DECISION") {
+    } else if (target.kind === "COPILOT_DECISION" && !back) { // a question back decides nothing: Nous gets it below
       if (!target.copilot || !target.item || !target.itemId) throw new SpaceConflictError("This request does not say what to decide.");
       if (input.option !== "Approve" && input.option !== "Decline") throw new SpaceConflictError("Pick Approve or Decline (a note may go with it).");
       const copilot = nousCopilotSchema.parse(target.copilot);
@@ -294,7 +305,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         + ` (his "I handled it" answers were about earlier mails). Act on it yourself (tell the Mail Copilot pane what to do with the thread, a pane, a reply,`
         + ` a program update); bring it to the operator only if it needs his hands, money or taste.`);
       display = "Sent to Nous: it acts on this mail.";
-    } else if (target.kind === "MAIL_FIX" || target.kind === "ACK") {
+    } else if ((target.kind === "MAIL_FIX" || target.kind === "ACK") && !back) { // a problem on a card nobody reads goes to Nous below
       routed = "ACK";
       display = `Noted: ${answer}.`;
     } else if (planCard && input.option === PLAN_DO_IT_YOURSELF) {
@@ -313,7 +324,25 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         return cleared ? `${said}: the plan no longer waits on you, and Nous carries on.` : `${said}: sent to Nous.`;
       });
     } else {
+      if (back) routed = "NOUS";
       display = await attempt(() => toNous());
+    }
+    if (back) {
+      const at = new Date().toISOString();
+      // Who owes the reply: the asker that got the words; else Nous; with Nous off nobody, and Space says so on the card itself.
+      const asker = routed === "PANE" || routed === "COPILOT_QUESTION" || routed === "MAIL_FIX";
+      const nous = deps.nousOn ? await deps.nousOn(owner).catch(() => false) : true;
+      const to = asker ? { kind: "AGENT" as const, name: found ? paneLabel(found.pane) : NOTIFICATION_SOURCE_LABELS[record.source] } : { kind: nous ? "NOUS" as const : "SPACE" as const, name: nous ? "Nous" : "Space" };
+      const entry: NeedsYouBack = { kind: back, text: answer, at, ...(client?.form ? { form: client.form } : {}), to, ...(to.kind === "SPACE" ? { repliedAt: at, added: NEEDS_YOU_BACK_NOBODY } : {}) };
+      const kept = { back: [...needsYouBack(record), entry] };
+      // Like Go now: a READ record keeps its status (the store moves only forward), so the question back joins its payload.
+      const notification = record.status === "OPEN" ? await deps.notifications.setStatus(owner, record.id, "READ", kept) : await deps.notifications.addPayload?.(owner, record.id, kept) ?? record;
+      await deps.inbox?.(owner, `card-back:${record.id}`, needsYouBackNousLine(record, entry, found ? `${found.room.name} · ${paneLabel(found.pane)}` : "", ask.question)).catch(() => undefined);
+      // A question back is no answer to score (ASKS_BACK, counted per source); a problem report is scored as the answer it always was.
+      if (back === "UNCLEAR") await deps.ledger?.(owner, { source: `ASKS_BACK:${record.source}`, kind: `${record.source}:${record.kind}`, title: ask.question, predicted, answer, match: null, ref: record.id }).catch(() => undefined);
+      else await ledger(answer, predicted ? cardTextMatched(ask, answer) : null);
+      return { routed, notification, display: to.kind === "SPACE" ? `Kept on the card, which stays in Needs you: ${NEEDS_YOU_BACK_NOBODY}`
+        : `${display} The card stays open: ${to.name}'s reply comes back on it.` };
     }
     // R21-pred-1: words confirming the affirmative recommended option are that option, kept with the words.
     const confirmed = !input.option && cardWordsConfirm(ask.recommended, input.text, nousAnswerIntent(input.text ?? ""), Array.isArray(ask.options) ? ask.options : []);

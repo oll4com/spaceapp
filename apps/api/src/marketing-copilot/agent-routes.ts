@@ -1,10 +1,11 @@
 import { siteSigninFor, siteSigninsFor } from "../site-signins.js";
 import { operatorHands } from "../owner-clock.js";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  effectiveMarketingAutonomy, MARKETING_CHANNELS, marketingBookmarkCreateSchema, marketingBookmarkIdSchema, marketingCampaignCreateSchema, marketingCampaignIdSchema, marketingChannelSchema, marketingEventIdSchema, marketingMemoryCreateSchema,
+  needsYouAboutWhy, effectiveMarketingAutonomy, MARKETING_CHANNELS, marketingBookmarkCreateSchema, marketingBookmarkIdSchema, marketingCampaignCreateSchema, marketingCampaignIdSchema, marketingChannelSchema, marketingEventIdSchema, marketingMemoryCreateSchema,
   marketingMemoryIdSchema, marketingMemoryQuerySchema, marketingPostCreateSchema, marketingPostIdSchema, marketingPostStatusSchema, marketingPostUpdateSchema, marketingPublishBeginSchema,
   marketingPostMetricsRecordSchema, marketingPublishDoneSchema, marketingPublishFailedSchema, marketingPublishDeferSchema, marketingQuestionAskSchema, marketingQuestionIdSchema, marketingRuleProposalSchema, type Pane
 } from "@space/contracts";
@@ -101,11 +102,13 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
   });
   handle("post", "next", async ({ owner, pane }, request) => service.nextItem(owner, pane, parseBody(z.object({ waitMs }).strict(), request.body ?? {})));
   // Operator 30/11 (nous_msg:0e4208da): a needs-user question card asks `ask` alone (with its one-tap options); without it the text is an INFO report only.
-  const askFields = { ask: z.string().trim().min(1).max(300).optional(), options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional() };
+  const askFields = { ask: z.string().trim().min(1).max(300).optional(), options: z.array(z.string().trim().min(1).max(80)).min(2).max(6).optional(), recommended: z.string().trim().min(1).max(80).optional(), ...needsYouAboutWhy };
   handle("post", "report", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({
+    const given = parseBody(z.object({
       eventId: marketingEventIdSchema, outcome: z.enum(["drafted", "needs_user", "skipped", "done"]), summary: z.string().trim().min(1).max(1000), memoryIds: z.array(marketingMemoryIdSchema).max(20).default([]), ...askFields
     }).strict(), request.body ?? {});
+    // Operator 12/12 (stage 6): the ask that becomes a card says what it is about and why it needs the operator.
+    const input = statedAsk("MARKETING_COPILOT", given, given.outcome === "needs_user" ? given.ask : undefined, given.summary);
     const reported = await service.reportBrief(owner, pane, input);
     // A needs-you report learns the operator's local time and, at night, until when it is held (plan clipboard:9XSwTPyxXP1W).
     return input.outcome === "needs_user" ? { ...reported, operator: await operatorHands(deps.store, owner) } : reported;
@@ -142,7 +145,10 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
   handle("post", "publish/defer", async ({ owner, pane }, request) => service.deferPublish(owner, pane, parseBody(marketingPublishDeferSchema, request.body ?? {})));
 
   handle("post", "metrics", async ({ owner, pane }, request) => ({ post: await service.recordPostMetrics(owner, pane, parseBody(marketingPostMetricsRecordSchema, request.body ?? {})) }));
-  handle("post", "question", async ({ owner, pane }, request) => service.askQuestion(owner, pane, parseBody(marketingQuestionAskSchema, request.body ?? {})));
+  handle("post", "question", async ({ owner, pane }, request) => {
+    const input = parseBody(marketingQuestionAskSchema, request.body ?? {});
+    return service.askQuestion(owner, pane, { ...statedAsk("MARKETING_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) });
+  });
   handle("post", "question/wait", async ({ owner }, request) => service.waitForAnswer(owner, parseBody(z.object({ questionId: marketingQuestionIdSchema, waitMs }).strict(), request.body ?? {})));
   handle("post", "memory/recall", async ({ owner }, request) => ({ memories: await service.recallMemory(owner, parseBody(marketingMemoryQuerySchema, request.body ?? {})) }));
   handle("post", "memory", async ({ owner }, request) => ({ memory: await service.rememberMemory(owner, parseBody(marketingMemoryCreateSchema, request.body ?? {}), "AGENT") }));
@@ -151,7 +157,8 @@ export function registerMarketingCopilotAgentRoutes(app: FastifyInstance, servic
   handle("get", "rules", async ({ owner }) => ({ rules: await service.listRules(owner) }));
   handle("post", "rules", async ({ owner, pane }, request) => ({ rule: await service.proposeRule(owner, pane, parseBody(marketingRuleProposalSchema, request.body ?? {}), "AGENT") }));
   handle("post", "note", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ message: z.string().trim().min(1).max(1000), postId: marketingPostIdSchema.optional(), needsUser: z.boolean().default(false), ...askFields }).strict(), request.body ?? {});
+    const given = parseBody(z.object({ message: z.string().trim().min(1).max(1000), postId: marketingPostIdSchema.optional(), needsUser: z.boolean().default(false), ...askFields }).strict(), request.body ?? {});
+    const input = statedAsk("MARKETING_COPILOT", given, given.needsUser ? given.ask : undefined, given.message);
     return { event: await service.note(owner, pane, input), ...(input.needsUser ? { operator: await operatorHands(deps.store, owner) } : {}) };
   });
 }

@@ -150,6 +150,35 @@ describe("room agent monitor", () => {
     expect(roomMonitorTransition({ activity: "IDLE", reason: null }, { activity: "WORKING", reason: null })).toBeNull();
   });
 
+  it("files a turn end the reads never saw working (12/12 audit: slept pane woken by a task, short turn between reads)", () => {
+    const done = (since: string | null) => ({ activity: "DONE" as const, reason: null, since });
+    const finished = { kind: "FINISHED", severity: "INFO" };
+    expect(roomMonitorTransition({ activity: "IDLE", reason: "Sleeping", since: "2026-12-11T23:06:40Z" }, done("2026-12-12T00:58:40Z"))).toEqual(finished);
+    expect(roomMonitorTransition(done("2026-12-11T14:00:00Z"), done("2026-12-11T14:55:10Z"))).toEqual(finished);
+    // The same turn read again, an older one, or no times to compare: nothing new.
+    expect(roomMonitorTransition(done("2026-12-11T14:55:10Z"), done("2026-12-11T14:55:10Z"))).toBeNull();
+    expect(roomMonitorTransition({ activity: "IDLE", reason: "Sleeping", since: "2026-12-12T01:00:00Z" }, done("2026-12-12T00:58:40Z"))).toBeNull();
+    expect(roomMonitorTransition({ activity: "IDLE", reason: null }, done("2026-12-12T00:58:40Z"))).toBeNull();
+    expect(roomMonitorTransition(done("2026-12-11T14:00:00Z"), { activity: "IDLE", reason: "Sleeping", since: "2026-12-11T15:00:00Z" })).toBeNull();
+  });
+
+  it("files one FINISHED per unseen done turn and keeps its completion time (12/12 audit)", async () => {
+    const c = setup();
+    const t1 = "2026-12-11T14:00:00.000Z", t2 = "2026-12-11T14:55:10.000Z";
+    c.set({ "pane:bob-term": { status: "done", since: t1, source: "native" }, "pane:dana-term": { status: "idle", source: "native" } });
+    await c.monitor.tick();
+    c.advance(ROOM_MONITOR_QUIET_MS);
+    await c.monitor.tick();
+    expect(await c.repository.listEvents("room:monitor1")).toEqual([]);
+    c.advance(ROOM_MONITOR_QUIET_MS);
+    c.set({ "pane:bob-term": { status: "done", since: t2, source: "native" }, "pane:dana-term": { status: "idle", source: "native" } });
+    await c.monitor.tick();
+    c.advance(ROOM_MONITOR_QUIET_MS);
+    await c.monitor.tick();
+    expect((await c.repository.listEvents("room:monitor1")).map((event) => [event.paneName, event.kind])).toEqual([["Bob", "FINISHED"]]);
+    expect((await c.repository.paneActivity("room:monitor1")).find((record) => record.paneId === "pane:bob-term")?.since).toBe(t2);
+  });
+
   it("records finished and waiting panes once, resolves a question answered in the pane and persists activity", async () => {
     const c = setup();
     c.set({ "pane:bob-term": { status: "working", source: "native" }, "pane:dana-term": { status: "idle", source: "native" } });
@@ -218,6 +247,26 @@ describe("room agent monitor", () => {
     c.advance(ROOM_MONITOR_LIMIT_REPEAT_MS);
     await flap();
     expect(await limits()).toHaveLength(2);
+  });
+
+  it("goal 53bf54b0: a pane flapping on a CLI error is announced once per 30 min, and a usage limit in between still is (Hugo 10/12: 17)", async () => {
+    const c = setup();
+    const flap = async (reason: string) => {
+      c.set({ "pane:dana-term": { status: "working", source: "native" } });
+      await c.monitor.tick();
+      c.advance(ROOM_MONITOR_ACTIVE_MS);
+      c.set({ "pane:dana-term": { status: "waiting", reason, source: "screen" } });
+      await c.monitor.tick();
+      c.advance(ROOM_MONITOR_ACTIVE_MS);
+    };
+    const count = async (kind: string) => (await c.repository.listEvents("room:monitor1")).filter((event) => event.kind === kind).length;
+    for (let i = 0; i < 5; i += 1) await flap("CLI error");
+    expect(await count("ERROR")).toBe(1);
+    await flap("Usage limit");
+    expect(await count("USAGE_LIMIT")).toBe(1);
+    c.advance(ROOM_MONITOR_LIMIT_REPEAT_MS);
+    await flap("CLI error");
+    expect(await count("ERROR")).toBe(2);
   });
 
   it("27/11 REVIEW: a young generic wait that turns into a named stop resolves as that stop; an older escalated one keeps the operator", async () => {

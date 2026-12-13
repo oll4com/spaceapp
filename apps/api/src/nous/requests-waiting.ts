@@ -138,6 +138,9 @@ export function requestMovedLine(request: WaitingRequest, waits: RequestWaits, t
  * ONE urgent inbox line (soonMs, not the inbox batch) says where it went, or why it could not move and asks Nous to open the pane.
  * shortcut: remembered in memory, so an API restart may bring one more line for a request still waiting; persist it if that shows.
  */
+/** The pane a move opened: the last "Opened 1 pane: … (pane:…)" (a full room first names the panes it closed; notes such as the effort note follow it: 11/12, 4 moves failed). */
+export const openedPaneId = (result: string): string | null => [...result.matchAll(/Opened 1 pane: [^\n]*?\((pane:[^)]+)\)/g)].at(-1)?.[1] ?? null;
+
 export function createRequestWaitAlerts(deps: {
   waits(owner: string): Promise<(RequestWaits & { requests: WaitingRequest[]; now: number }) | null>;
   notice(owner: string, key: string, line: string, items: NousTurnItem[]): Promise<void>;

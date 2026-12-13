@@ -1358,7 +1358,7 @@ describe("CLI browser CDP proxy", () => {
       const other = await attach(app, jobPane.id, otherToken);
       await waitFor(() => (requester.socket.readyState === requester.socket.OPEN && other.socket.readyState === other.socket.OPEN) || undefined, "both attached");
 
-      expect((await command(token, "REQUEST_HANDOFF", { kind: "CAPTCHA", reason: "Human check before Sign up" })).statusCode).toBe(200);
+      expect((await command(token, "REQUEST_HANDOFF", { kind: "CAPTCHA", reason: "Human check before Sign up", purpose: "create the synthetic account" })).statusCode).toBe(200);
       expect(await other.closed).toBe(cliBrowserCdpCloseCodes.BROWSER_HANDOFF_PENDING);
       expect(requester.socket.readyState).toBe(requester.socket.OPEN);
       expect(await (await attach(app, jobPane.id, otherToken)).closed).toBe(cliBrowserCdpCloseCodes.BROWSER_HANDOFF_PENDING);
@@ -1392,7 +1392,7 @@ describe("CLI browser CDP proxy", () => {
       store.updatePaneBrowserSession(session.sessionId, { currentUrl: ask.currentUrl ?? `https://${page.host}/verify`, activePageId: "p1", pages: [{ pageId: "p1", kind: "PAGE", url: `https://${page.host}/verify`,
         title: "UpCloud", isActive: true, openerPageId: null, canGoBack: false, canGoForward: false }] });
       const reply = await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers: { [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" },
-        payload: { targetPaneId: jobPane.id, command: { type: "REQUEST_HANDOFF", kind: ask.kind, reason: ask.reason, ...(ask.triedStored ? { triedStored: true } : {}) } } });
+        payload: { targetPaneId: jobPane.id, command: { type: "REQUEST_HANDOFF", kind: ask.kind, reason: ask.reason, purpose: "create the synthetic account", ...(ask.triedStored ? { triedStored: true } : {}) } } });
       return { reply: reply.json(), handoffs: await store.listBrowserHandoffRequests(room.id),
         raised: (await store.listEvents(room.id)).filter((event) => event.type === "BROWSER_HANDOFF_REQUESTED") };
     } finally {

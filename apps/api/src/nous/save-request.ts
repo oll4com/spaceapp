@@ -43,7 +43,7 @@ export const CLOSEOUT_NEXT: Record<CloseoutSkip, string> = {
   busy: "it is not done or idle; wait for the turn to end, or read what it shows and act on that (space_read_pane)",
   unknown: "Space could not read its browser or when it finished; try again later",
   "operator-pane": "the operator opened or prompted it; wait for the operator: only their own close order closes it",
-  "awaits-operator": "the operator prompted it last, or its last answer asks a question or its report waits; a question you know the answer to: answer it (space_answer_pane); else raise it (space_notify_operator) and wait for the operator's answer",
+  "awaits-operator": "the operator prompted it last, or its last answer asks a question or its report waits; a question you know the answer to: answer it (space_answer_pane); a question moot because its work moved to another pane: close it with space_close_pane and moved 'pane:<id>' of the pane now carrying it; else raise it (space_notify_operator) and wait for the operator's answer",
   prompted: "a prompt was typed since it finished, or one is queued for it; wait for the turn that prompt starts to end",
   "operator-test": "the operator's own test pane, with \"Close your own panes too\" off; wait for the operator to close it",
   "waiting-operator": "a card, a decision or a copilot item on it is open for the operator; wait for the operator's answer: it closes once that is resolved",

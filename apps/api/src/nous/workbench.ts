@@ -103,8 +103,8 @@ export function queueReadText(owner: string, turnId: string, queues: Array<{ nam
       + `${report!.recent.map((ticket) => `${ticket.id} ${ticket.status}`).join(", ")}. space_queue_status {"ticket"} reads one in full.`;
   }).join("\n\n");
 }
-/** A later turn's identical read this soon after the last one gets the short Recent line (queue.md 8/12 REVIEW). */
-const REREAD_MS = 2 * 60_000;
+/** A later turn's identical read this soon after the last one gets the short Recent line (queue.md 8/12 REVIEW; 12/12 REVIEW: 2 min missed reads 2-10 min apart, 8,000 chars each). */
+const REREAD_MS = 10 * 60_000;
 const lastRead = new Map<string, { text: string; since: number; turnId: string; at: number }>();
 /** A later turn's read the same as the last says since when nothing moved and what would move it (queue.md 3/12 REVIEW: pane reports too). */
 export function sinceLastRead(key: string, turnId: string, text: string, when: string, now = Date.now()): string {

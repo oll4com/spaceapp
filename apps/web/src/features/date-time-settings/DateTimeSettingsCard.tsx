@@ -39,20 +39,20 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
   return (
     <section
       className="agent-settings-card settings-flat-card date-time-settings-card"
-      aria-label="Date and time format settings"
+      aria-label={t("Date and time format settings")}
     >
       <div className="agent-settings-section-title settings-flat-heading">
         <Clock3 aria-hidden="true" />
         <span>
-          <strong>Date &amp; time</strong>
-          <small>Reset returns to UTC, 24-hour time and day/month/year.</small>
+          <strong>{t("Date & time")}</strong>
+          <small>{t("Reset returns to UTC, 24-hour time and day/month/year.")}</small>
         </span>
         <div className="settings-flat-heading-actions">
           <button
             type="button"
             className="date-time-reset-btn"
-            title="Reset to defaults (UTC, 24-hour & DD/MM/YYYY)"
-            aria-label="Reset date and time settings to defaults"
+            title={t("Reset to defaults (UTC, 24-hour & DD/MM/YYYY)")}
+            aria-label={t("Reset date and time settings to defaults")}
             onClick={() => updateSettings(defaultDateTimeSettings)}
           >
             <RotateCcw aria-hidden="true" />
@@ -67,14 +67,14 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
         <button
           type="button"
           className="date-time-detect-btn"
-          title={`Use this browser's time zone (${detected})`}
+          title={t("Use this browser's time zone ({zone})", { zone: detected })}
           onClick={() => updateSettings({ timeZone: detected })}
           disabled={settings.timeZone === detected}
         >
-          Detect
+          {t("Detect")}
         </button>
         <select
-          aria-label="Working time zone"
+          aria-label={t("Working time zone")}
           name="space-date-time-timezone"
           value={settings.timeZone}
           onChange={(event) => updateSettings({ timeZone: event.target.value })}
@@ -89,7 +89,7 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
             </optgroup>
           ))}
           {others.length ? (
-            <optgroup label="All time zones">
+            <optgroup label={t("All time zones")}>
               {others.map((zone) => <option key={zone} value={zone}>{zone.replace(/_/g, " ")}</option>)}
             </optgroup>
           ) : null}
@@ -99,20 +99,20 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
       <label className="settings-flat-row">
         <SettingsLabel label="Time format" help="Choose a 24-hour clock (17:30) or a 12-hour clock (5:30 PM) for every time in Space." />
         <select
-          aria-label="Time format"
+          aria-label={t("Time format")}
           name="space-date-time-format"
           value={settings.timeFormat}
           onChange={(event) => updateSettings({ timeFormat: event.target.value as TimeFormat })}
         >
-          <option value="24h">24-hour (e.g. 17:30:00)</option>
-          <option value="12h">12-hour (e.g. 5:30:00 PM)</option>
+          <option value="24h">{t("24-hour (e.g. 17:30:00)")}</option>
+          <option value="12h">{t("12-hour (e.g. 5:30:00 PM)")}</option>
         </select>
       </label>
 
       <label className="settings-flat-row">
         <SettingsLabel label="Date format" help="Choose the order of day, month and year in every date in Space." />
         <select
-          aria-label="Date format"
+          aria-label={t("Date format")}
           name="space-date-time-date-format"
           value={settings.dateFormat}
           onChange={(event) => updateSettings({ dateFormat: event.target.value as DateFormat })}
@@ -127,7 +127,7 @@ export function DateTimeSettingsCard({ userId }: { userId?: string }) {
 
       <div className="settings-flat-row date-time-preview-row">
         <SettingsLabel label="Preview" help="The current time with your choices, so you can check them before you leave." />
-        <code className="date-time-preview-value" aria-label="Clock preview">
+        <code className="date-time-preview-value" aria-label={t("Clock preview")}>
           {preview}
         </code>
       </div>

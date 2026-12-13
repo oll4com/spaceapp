@@ -45,7 +45,7 @@ describe("CLI progress bridge", () => {
       expect(created.statusCode).toBe(201);
       expect(created.json()).toMatchObject({ status: "NEEDS_DECISION", summary: "Deploy with Authorization: Bearer [REDACTED]?" });
       // needs-you (operator request 2026-10-24): the status every CLI calls the operator with.
-      const asked = await post(andy.headers, { status: "needs-you", summary: "Check the invoice before I send it", needs: "Approve or change", checked: ["mail: Acme never disputed an invoice"] });
+      const asked = await post(andy.headers, { status: "needs-you", summary: "Check the invoice before I send it", needs: "Approve or change", about: "The synthetic Acme invoice 114 for hosting", why: "Only the operator can do this synthetic step himself", checked: ["mail: Acme never disputed an invoice"] });
       expect(asked.statusCode).toBe(201);
       expect(asked.json()).toMatchObject({ status: "NEEDS_YOU" });
       // The pane comes from the token: a body cannot name another pane, and caps and formats are enforced.

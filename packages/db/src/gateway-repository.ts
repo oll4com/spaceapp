@@ -502,7 +502,8 @@ export const defaultGatewaySettings: Omit<GatewaySettings, "updatedAt"> = {
   disabledLiveProviders: [],
   nousCloudNewKeyLimits: [{ limitType: "COST_USD", limitWindow: "DAILY", maxValue: 5_000_000, modelFilter: null }],
   nousCloudPolicy: {},
-  bedrockDailyCapUsd: 150
+  bedrockDailyCapUsd: 150,
+  paceCapEnabled: true
 };
 
 const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> = {
@@ -543,7 +544,8 @@ const settingsColumns: Record<keyof Omit<GatewaySettings, "updatedAt">, string> 
   disabledLiveProviders: "disabled_live_providers",
   nousCloudNewKeyLimits: "nous_cloud_new_key_limits",
   nousCloudPolicy: "nous_cloud_policy",
-  bedrockDailyCapUsd: "bedrock_daily_cap_usd"
+  bedrockDailyCapUsd: "bedrock_daily_cap_usd",
+  paceCapEnabled: "pace_cap_enabled"
 };
 
 const iso = (value: unknown): string | null => value === null || value === undefined ? null : new Date(value as string).toISOString();
@@ -620,6 +622,8 @@ function settingsRecord(row: Record<string, unknown>): GatewaySettings {
     // A database without migration 0432 yet, or an unreadable value, keeps every box on its built-in order.
     nousCloudPolicy: nousCloudPolicySchema.catch({}).parse(row.nous_cloud_policy ?? {}),
     bedrockDailyCapUsd: row.bedrock_daily_cap_usd == null ? defaultGatewaySettings.bedrockDailyCapUsd : Number(row.bedrock_daily_cap_usd),
+    // A database without migration 0457 yet reads as on (the operator's 11/12 order).
+    paceCapEnabled: row.pace_cap_enabled == null ? defaultGatewaySettings.paceCapEnabled : Boolean(row.pace_cap_enabled),
     updatedAt: iso(row.updated_at)!
   };
 }

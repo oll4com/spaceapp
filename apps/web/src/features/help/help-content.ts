@@ -91,6 +91,7 @@ import {
   Shield,
   ShieldCheck,
   Shrink,
+  Gauge,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -245,6 +246,7 @@ export const helpSections: HelpSection[] = [
       entry("token-usage", "Token usage", Database, "Room toolbar", "Displays token consumption metrics and costs across AI providers and models.", ["ADMIN"]),
       entry("resource-indicators", "Resource indicators", Cpu, "Room toolbar", "Toggles the live CPU, memory, and session resource badges in the top-right header.", ["ADMIN"]),
       entry("debug-mode", "Debug (App diagnostics)", Bug, "Room toolbar", "Toggles global debug diagnostics and technical event capture across Space."),
+      entry("gateway-pace-cap", "Pace cap", Gauge, "Quick toggles", "Turns the Space Gateway pace cap on or off: when on, background work (agents, copilots) stops at today's share of each account's week until the next day starts; your own turns, Nous's runs and running sessions always pass. Same switch as Space Gateway › Routing.", ["ADMIN"]),
       entry("gateway-compression", "Context compression", Shrink, "Quick toggles", "Turns Space Gateway compression of tool output on or off for every CLI, chat and agent, after a confirmation that explains what changes.", ["ADMIN"]),
       entry("more-room-actions", "More room actions", MoreHorizontal, "Fixed room controls", "Opens the action manager for hidden, reordered, and overflowed room toolbar controls."),
       entry("room-toolbar-maximize", "Maximize or restore room", Maximize2, "Fixed room controls", "Toggles the room between the normal shell and the distraction-reduced focused layout.")

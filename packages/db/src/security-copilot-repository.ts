@@ -19,6 +19,8 @@ const PRIORITY_RANK: Record<SecurityPriority, number> = { P0: 0, P1: 1, P2: 2, P
 export interface SecurityHostRecord {
   ownerUserId: string; alias: string; label: string; reach: SecurityHost["reach"]; osFamily: SecurityHost["osFamily"]; osVersion: string; kernel: string;
   status: SecurityHost["status"]; note: string | null;
+  /** Absent or null keeps the server the host had. */
+  server?: string | null;
 }
 export type SecurityFindingRecord = Pick<SecurityFinding, "ownerUserId" | "hostId" | "advisoryId" | "advisory" | "package" | "installedVersion" | "fixedVersion" | "priority">;
 export interface SecurityFindingFilter { hostId?: string; status?: SecurityFindingStatus[]; limit?: number }
@@ -37,6 +39,10 @@ export interface SecurityCopilotRepository {
   listHosts(owner: string): Promise<SecurityHost[]>;
   /** Every owner with a host, so the watch keeps matching while no Security pane is open. */
   listOwners(): Promise<string[]>;
+  /** The hosts the owner turned off (Watched off); kept on the host, so a deleted Security pane does not lose them. */
+  listExcludedHostIds(owner: string): Promise<string[]>;
+  /** `ids` becomes the owner's whole excluded list. */
+  setExcludedHosts(owner: string, ids: string[]): Promise<void>;
   /**
    * Inserts the finding or refreshes it (last seen, advisory, fixed version, the higher priority). A FIXED finding seen again
    * reopens as NEW; MITIGATED, NOT_AFFECTED and ACCEPTED stay as the agent or operator decided.
@@ -58,6 +64,8 @@ export interface SecurityCopilotRepository {
   upsertMemory(input: SecurityMemoryCreateRecord): Promise<SecurityMemory>;
   updateMemory(owner: string, id: string, patch: SecurityMemoryPatch): Promise<SecurityMemory | null>;
   deleteMemory(owner: string, id: string): Promise<boolean>;
+  /** A host that no longer exists, with its findings (the action log keeps its rows). */
+  deleteHost(owner: string, id: string): Promise<boolean>;
   touchMemories(owner: string, ids: string[]): Promise<void>;
   createEvent(input: SecurityEventCreateRecord): Promise<SecurityEvent>;
   getEvent(owner: string, id: string): Promise<SecurityEvent | null>;
@@ -89,14 +97,19 @@ export class InMemorySecurityCopilotRepository implements SecurityCopilotReposit
     const at = this.now();
     const existing = [...this.hosts.values()].find((row) => row.ownerUserId === input.ownerUserId && row.alias === input.alias);
     const row: SecurityHost = existing
-      ? { ...existing, ...input, inventory: inventory ? copy(inventory) : existing.inventory, inventoryAt: inventory ? at : existing.inventoryAt, updatedAt: at }
-      : { ...input, id: newId("sechost"), inventory: inventory ? copy(inventory) : null, inventoryAt: inventory ? at : null, createdAt: at, updatedAt: at };
+      ? { ...existing, ...input, server: input.server ?? existing.server, inventory: inventory ? copy(inventory) : existing.inventory, inventoryAt: inventory ? at : existing.inventoryAt, updatedAt: at }
+      : { ...input, server: input.server ?? null, id: newId("sechost"), inventory: inventory ? copy(inventory) : null, inventoryAt: inventory ? at : null, createdAt: at, updatedAt: at };
     this.hosts.set(row.id, row);
     return copy(row);
   }
   async getHost(owner: string, id: string) { const row = this.hosts.get(id); return row && row.ownerUserId === owner ? copy(row) : null; }
   async listHosts(owner: string) { return [...this.hosts.values()].filter((row) => row.ownerUserId === owner).sort((a, b) => a.alias.localeCompare(b.alias)).map(copy); }
   async listOwners() { return [...new Set([...this.hosts.values()].map((row) => row.ownerUserId))]; }
+  private excluded = new Set<string>();
+  async listExcludedHostIds(owner: string) { return [...this.excluded].filter((id) => this.hosts.get(id)?.ownerUserId === owner); }
+  async setExcludedHosts(owner: string, ids: string[]) {
+    for (const row of this.hosts.values()) if (row.ownerUserId === owner) { if (ids.includes(row.id)) this.excluded.add(row.id); else this.excluded.delete(row.id); }
+  }
 
   async upsertFinding(input: SecurityFindingRecord) {
     const at = this.now();
@@ -191,6 +204,11 @@ export class InMemorySecurityCopilotRepository implements SecurityCopilotReposit
     return copy(next);
   }
   async deleteMemory(owner: string, id: string) { return this.memories.get(id)?.ownerUserId === owner ? this.memories.delete(id) : false; }
+  async deleteHost(owner: string, id: string) {
+    if (this.hosts.get(id)?.ownerUserId !== owner) return false;
+    for (const finding of [...this.findings.values()]) if (finding.hostId === id) this.findings.delete(finding.id);
+    return this.hosts.delete(id);
+  }
   async touchMemories(owner: string, ids: string[]) {
     for (const id of ids) { const row = this.memories.get(id); if (row?.ownerUserId === owner) this.memories.set(id, { ...row, uses: row.uses + 1, lastUsedAt: this.now() }); }
   }
@@ -230,7 +248,7 @@ function searchText(query: string | null | undefined): string | null {
   return text.length > 0 ? text.slice(0, 500) : null;
 }
 
-const HOST_COLUMNS = `id, owner_user_id AS "ownerUserId", alias, label, reach, os_family AS "osFamily", os_version AS "osVersion", kernel, status, inventory,
+const HOST_COLUMNS = `id, owner_user_id AS "ownerUserId", alias, label, reach, os_family AS "osFamily", os_version AS "osVersion", kernel, status, server, inventory,
   inventory_at AS "inventoryAt", note, created_at AS "createdAt", updated_at AS "updatedAt"`;
 const FINDING_COLUMNS = `id, owner_user_id AS "ownerUserId", host_id AS "hostId", advisory_id AS "advisoryId", advisory, package, installed_version AS "installedVersion",
   fixed_version AS "fixedVersion", priority, status, confirmed_by AS "confirmedBy", note, first_seen_at AS "firstSeenAt", last_seen_at AS "lastSeenAt", closed_at AS "closedAt"`;
@@ -263,17 +281,21 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   }
 
   async upsertHost(input: SecurityHostRecord, inventory?: SecurityInventory) {
-    return (await this.one(`INSERT INTO security_copilot_hosts(id, owner_user_id, alias, label, reach, os_family, os_version, kernel, status, note, inventory, inventory_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb, CASE WHEN $11::jsonb IS NULL THEN NULL ELSE now() END)
+    return (await this.one(`INSERT INTO security_copilot_hosts(id, owner_user_id, alias, label, reach, os_family, os_version, kernel, status, note, inventory, inventory_at, server)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb, CASE WHEN $11::jsonb IS NULL THEN NULL ELSE now() END, $12)
       ON CONFLICT (owner_user_id, alias) DO UPDATE SET label=EXCLUDED.label, reach=EXCLUDED.reach, os_family=EXCLUDED.os_family, os_version=EXCLUDED.os_version,
-        kernel=EXCLUDED.kernel, status=EXCLUDED.status, note=EXCLUDED.note, inventory=coalesce(EXCLUDED.inventory, security_copilot_hosts.inventory),
+        kernel=EXCLUDED.kernel, status=EXCLUDED.status, note=EXCLUDED.note, server=coalesce(EXCLUDED.server, security_copilot_hosts.server), inventory=coalesce(EXCLUDED.inventory, security_copilot_hosts.inventory),
         inventory_at=coalesce(EXCLUDED.inventory_at, security_copilot_hosts.inventory_at), updated_at=now()
       RETURNING ${HOST_COLUMNS}`, [newId("sechost"), input.ownerUserId, input.alias, input.label, input.reach, input.osFamily, input.osVersion, input.kernel, input.status,
-      input.note, inventory ? JSON.stringify(inventory) : null], hostRow))!;
+      input.note, inventory ? JSON.stringify(inventory) : null, input.server ?? null], hostRow))!;
   }
   getHost(owner: string, id: string) { return this.one(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 AND id=$2`, [owner, id], hostRow); }
   listHosts(owner: string) { return this.many(`SELECT ${HOST_COLUMNS} FROM security_copilot_hosts WHERE owner_user_id=$1 ORDER BY alias`, [owner], hostRow); }
   listOwners() { return this.many("SELECT DISTINCT owner_user_id FROM security_copilot_hosts", [], (raw) => String(raw.owner_user_id)); }
+  listExcludedHostIds(owner: string) { return this.many("SELECT id FROM security_copilot_hosts WHERE owner_user_id=$1 AND excluded", [owner], (raw) => String(raw.id)); }
+  async setExcludedHosts(owner: string, ids: string[]) {
+    await this.pool.query("UPDATE security_copilot_hosts SET excluded = (id = ANY($2::text[])) WHERE owner_user_id=$1 AND excluded <> (id = ANY($2::text[]))", [owner, ids]);
+  }
 
   async upsertFinding(input: SecurityFindingRecord) {
     // xmax = 0 marks a fresh insert; the CTE reads the status the row had before the update.
@@ -350,6 +372,10 @@ export class PostgresSecurityCopilotRepository implements SecurityCopilotReposit
   updateMemory(owner: string, id: string, patch: SecurityMemoryPatch) {
     return this.one(`UPDATE security_copilot_memory SET text=coalesce($3, text), tags=coalesce($4::text[], tags), pinned=coalesce($5, pinned), updated_at=now()
       WHERE owner_user_id=$1 AND id=$2 RETURNING ${MEMORY_COLUMNS}`, [owner, id, patch.text ?? null, patch.tags ?? null, patch.pinned ?? null], memoryRow);
+  }
+  async deleteHost(owner: string, id: string) {
+    return ((await this.pool.query(`WITH gone AS (DELETE FROM security_copilot_findings WHERE owner_user_id=$1 AND host_id=$2)
+      DELETE FROM security_copilot_hosts WHERE owner_user_id=$1 AND id=$2`, [owner, id])) as { rowCount?: number | null }).rowCount! > 0;
   }
   async deleteMemory(owner: string, id: string) {
     return ((await this.pool.query("DELETE FROM security_copilot_memory WHERE owner_user_id=$1 AND id=$2", [owner, id])) as { rowCount?: number | null }).rowCount! > 0;

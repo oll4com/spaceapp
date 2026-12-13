@@ -37,12 +37,12 @@ export interface PaneBoardSnapshot {
   copilotWork?: Record<string, number>;
   /** Operator 31/10: per brief-taking pane idle at its prompt with briefs waiting, "N briefs waiting since HH:MM UTC" (copilot-brief-watch.ts). */
   briefsWaiting?: Record<string, string>;
-  /** Nous on with "May send to third parties" (coversApproval): copilot reviews and Mail campaigns wait on Nous, never on the operator. */
+  /** Nous on with "May send to third parties" (coversApproval): copilot reviews and paused Mail campaigns wait on Nous, never on the operator. */
   nousApprovals?: boolean;
 }
 /** A copilot item "May send to third parties" puts in Nous's hands: the same kinds `isNousApproval` holds as cards (operator 2/11 15:08 BKK). */
 export const nousApprovalItem = (item: Pick<NousCopilotItem, "copilot" | "kind">) =>
-  (item.kind === "REVIEW" && ["MAIL", "MARKETING", "FREELANCE", "JOB"].includes(item.copilot)) || (item.copilot === "MAIL" && (item.kind === "CAMPAIGN" || item.kind === "CAMPAIGN_PAUSED"));
+  (item.kind === "REVIEW" && ["MAIL", "MARKETING", "FREELANCE", "JOB"].includes(item.copilot)) || (item.copilot === "MAIL" && item.kind === "CAMPAIGN_PAUSED");
 
 /** traceId: one per run, on the worker's worker.socket_request line and on this run's failure log (OBS-006). */
 export type PaneSummaryRunner = (input: { model: string; prompt: string; traceId?: string }, signal: AbortSignal) => Promise<string>;

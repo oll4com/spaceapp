@@ -128,9 +128,11 @@ describe("the lab on a campaign", () => {
     const seeds = ["a@gmail.com", "b@gmail.com", "c@gmail.com"];
     let spam = new Set(["c@gmail.com"]);
     let labDns: LabDns = passingDns;
+    // Each seed check reads a fresh send (Nous 11/12): a moving clock keeps the newest test copies first.
+    let clock = Date.parse("2026-12-11T21:00:00Z");
     const transports = { for: () => ({ check: async () => "ok", send: async () => ({ providerId: "p" }) }) } as unknown as MailTransports;
     const switching: LabDns = { txt: (n) => labDns.txt(n), mx: (n) => labDns.mx(n), a: (n) => labDns.a(n), ptr: (ip) => labDns.ptr(ip), publicA: (n) => (labDns.publicA ?? labDns.a)(n) };
-    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, campaigns: { unsubscribeKey: Buffer.alloc(32, 3), unsubscribeBase: null, dns: switching,
+    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(() => new Date(clock += 1000).toISOString()), transports, campaigns: { unsubscribeKey: Buffer.alloc(32, 3), unsubscribeBase: null, dns: switching,
       ownMailboxes: async () => seeds, seedMessage: async (_owner, mailbox) => ({ labels: spam.has(mailbox) ? ["SPAM"] : ["INBOX"], headers: [] }) } });
     const owner = "user:o";
     const sender = await service.createSender(owner, mailSenderCreateSchema.parse({ address: "offers@brand.example", displayName: "oll4", footerAddress: "oll4.com, Athens",
@@ -151,11 +153,13 @@ describe("the lab on a campaign", () => {
     await expect(service.submit(owner, campaign.id)).rejects.toThrow(/SEED/);
     // Half the copies in Spam is no minority: allowed or not, it stays out.
     spam = new Set(["b@gmail.com", "c@gmail.com"]);
+    await service.testCampaign(owner, campaign.id);
     await service.seedPlacement(owner, campaign.id);
     await service.allowSeed(owner, campaign.id, "Nous", "Gmail recovery send to past clickers");
     await expect(service.submit(owner, campaign.id)).rejects.toThrow(/SEED/);
     // Another failed check still blocks even with the allowance.
     spam = new Set(["c@gmail.com"]);
+    await service.testCampaign(owner, campaign.id);
     await service.seedPlacement(owner, campaign.id);
     labDns = dns({});
     await service.runLab(owner, campaign.id);

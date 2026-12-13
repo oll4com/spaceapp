@@ -8,6 +8,8 @@ const SOURCE_LABEL: Record<string, string> = { GITHUB: "GitHub", NPM: "npm", INS
 const KEY_LABEL: Record<string, string> = {
   stars: "Stars", forks: "Forks", watchers: "Watchers", open_issues: "Open issues", open_prs: "Open pull requests", release_downloads: "Release downloads",
   downloads_day: "Downloads (last day)", downloads_week: "Downloads (last week)", active_7d: "Active installs (7 days)",
+  latest_week: "Latest version (last week)", latest_week_real: "Latest version, mirrors left out (last week)", consented: "Consenting installs", completed: "Completed installs",
+  completion_pct: "Install completion %", first_answer_pct: "Reached a first answer %",
   views_14d: "Views (14 days)", visitors_14d: "Unique visitors (14 days)", clones_14d: "Clones (14 days)", cloners_14d: "Unique cloners (14 days)"
 };
 const DAY_MS = 86_400_000;

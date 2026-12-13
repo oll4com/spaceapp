@@ -713,6 +713,8 @@ export interface NousServiceDeps {
   requestsNamed?<T extends { summary: string; id?: string }>(owner: string, requests: T[], replyTo: readonly string[]): Promise<T[]>;
   runner: NousRunner;
   tools: NousTools;
+  /** The turn's cost from Space Gateway's request log (`turnCallsCost`), for a run whose provider reported none (engproj:rEt5CMpLkx8B: 598 unpriced turns). */
+  gatewayCost?(turnId: string, since: string, until: string): Promise<number | null>;
   /** A Nous Cloud box (managedBox): the operator's turns get the quick prompt and go ahead of inbox and standing turns (operator 28/11, phone latency). */
   cloudBox?: boolean;
   /** The box runs a browser host (config.browserSessionsEnabled, profile light/standard); the quick persona says whether it has one. */
@@ -1811,10 +1813,13 @@ export function createNousService(deps: NousServiceDeps) {
       recordNousTurn(reason, status);
       // What the turn had to move and what it left: its lines' items (hold A), and every held question or review it showed.
       const must = [...carriedItems.filter((item) => item.kind !== "QUESTION" && item.kind !== "REVIEW"), ...live.questions];
-      step(owner, "turn.end", { turnId, reason, status, ms: now() - Date.parse(startedAt), error: failure, model: run?.model ?? live.execution?.model, effort: run?.effort ?? live.execution?.effort, costUsd: run?.costUsd,
+      const endedAt = new Date(now()).toISOString();
+      // shortcut: a Gateway call still running at the turn's end (~0.6% of calls, 7 days to 12/12) is not counted; read the log later if that grows.
+      const costUsd = run?.costUsd ?? await deps.gatewayCost?.(turnId, startedAt, endedAt).catch(() => null) ?? null;
+      step(owner, "turn.end", { turnId, reason, status, ms: now() - Date.parse(startedAt), error: failure, model: run?.model ?? live.execution?.model, effort: run?.effort ?? live.execution?.effort, costUsd,
         tokens: run?.tokens, tools: facts.tools, outcomes: facts.outcomes, answers: replyIds, must: must.length, left: itemsOf(unhandledItems(must, live.acts)), unfinished: [...live.openTools.values()], answer: run?.text });
-      await deps.repository.addTurnFacts({ turnId, ownerUserId: owner, reason, status, ...facts, startedAt, endedAt: new Date(now()).toISOString(),
-        model: run?.model ?? live.execution?.model ?? null, effort: run?.effort ?? live.execution?.effort ?? null, costUsd: run?.costUsd ?? null, tokens: run?.tokens ?? null, goalId: extra.goal?.id ?? null, error: failure })
+      await deps.repository.addTurnFacts({ turnId, ownerUserId: owner, reason, status, ...facts, startedAt, endedAt,
+        model: run?.model ?? live.execution?.model ?? null, effort: run?.effort ?? live.execution?.effort ?? null, costUsd, tokens: run?.tokens ?? null, goalId: extra.goal?.id ?? null, error: failure })
         .catch((error) => warn({ err: error, owner }, "Nous turn facts failed."));
       // What background turns handed this operator turn and it never read still reaches the chat (never lost).
       // Unlisted first: a background turn ending while these post would hand its answer to a list already drained (lost).

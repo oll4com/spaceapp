@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pane, Room } from "@space/contracts";
 import type { NousToolDeps } from "../src/nous/tool-deps.js";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
@@ -195,6 +195,9 @@ describe("busy-pane guard: an idle pane's old work report", () => {
   const ctx = { owner: "user:op", turnId: "nous_turn:emma", callId: "c1", traceId: "t1" } as never;
   const guard = (newest: object, text: string, state = "IDLE") => busyPaneGuard({ inspectPane: async () => ({ state }), plans: { list: async () => [] }, tasks: { list: async () => [] },
     paneLastWorkReport: async () => decision, paneLastReport: async () => newest } as unknown as NousToolDeps, [emma], text, ctx, emma.roomId);
+  // Her needs-decision is 21 min old here, short of the 30 min settle (workOpen).
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-11T10:00:00.000Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
 
   it("does not hold the pane on a work report older than its newest turn end, done or failed report", async () => {
     for (const status of ["TURN_END", "DONE", "FAILED"]) expect(await guard({ status, at: "2026-12-11T10:31:00.000Z", summary: "idle" }, own), status).toBeNull();
@@ -216,6 +219,34 @@ describe("busy-pane guard: an idle pane's old work report", () => {
     expect(busyPaneReason({ ...open, running: true }, own)).toContain("its turn is running");
     expect(busyPaneReason({ ...open, queued: 1 }, own)).toContain("1 prompt already queued");
     expect((await guard(decision, own, "RUNNING"))?.held).toEqual([emma]);
+  });
+});
+
+// engproj:1TJyjBe5pIXp: the board read idle panes done (closeout tick, workOpen) while the guard still refused sends to them.
+describe("busy-pane guard: an open report the closeout tick reads settled", () => {
+  const pane = { id: "pane:kate0001", roomId: "room:alex0001", paneName: "Kate", mode: "TERMINAL" } as Pane;
+  const ctx = { owner: "user:op", turnId: "nous_turn:kate", callId: "c1", traceId: "t1" } as never;
+  const turnEnd = { status: "TURN_END", source: "AUTO", at: "2026-12-11T10:04:00.000Z", summary: "idle" };
+  const guard = (work: object, newest: object, nowIso: string, state = "IDLE") => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(nowIso) });
+    return busyPaneGuard({ inspectPane: async () => ({ state }), plans: { list: async () => [] }, tasks: { list: async () => [] },
+      paneLastWorkReport: async () => work, paneLastReport: async () => newest } as unknown as NousToolDeps, [pane], NEW, ctx, pane.roomId);
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("drops a blocked or started report settled 30 min after its turn end, holds a fresh one and a running pane", async () => {
+    const blocked = { status: "BLOCKED", at: "2026-12-11T10:00:00.000Z", summary: "Waiting on the build." };
+    expect(await guard(blocked, turnEnd, "2026-12-11T10:35:00.000Z")).toBeNull();
+    expect((await guard(blocked, turnEnd, "2026-12-11T10:09:00.000Z"))?.held).toEqual([pane]);
+    expect(await guard({ ...blocked, status: "STARTED" }, turnEnd, "2026-12-11T10:35:00.000Z")).toBeNull();
+    expect((await guard(blocked, turnEnd, "2026-12-11T10:35:00.000Z", "RUNNING"))?.text).toContain("its turn is running");
+  });
+
+  it("keeps holding on needs-you and question reports however old", async () => {
+    for (const status of ["NEEDS_YOU", "QUESTION"]) {
+      const ask = { status, source: "AGENT", at: "2026-12-11T06:00:00.000Z", summary: "Which volume?" };
+      expect((await guard(ask, ask, "2026-12-11T10:35:00.000Z"))?.held, status).toEqual([pane]);
+    }
   });
 });
 

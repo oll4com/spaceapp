@@ -354,7 +354,7 @@ export async function completeAppointment(deps: AppointmentDoneDeps, owner: stri
         continue;
       }
     } else if (card.payload.appointmentId !== item.id && !(threadId && (card.payload.threadId === threadId || card.link.target === `thread:${account}:${threadId}`))) continue;
-    if (await deps.notifications.setStatus(owner, card.id, "RESOLVED", undefined, "appointment completed")) closed += 1;
+    if (await deps.notifications.setStatus(owner, card.id, "RESOLVED", { resolvedReason: "its appointment was completed" }, "appointment completed")) closed += 1;
   }
   return { taskId: task?.id ?? null, applicationId, closed };
 }

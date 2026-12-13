@@ -736,6 +736,22 @@ describe("Needs you brings the operator to a pane", () => {
     await advance(0);
   });
 
+  it("11/12: a closed browser whose card has no page starts as it was (no about:blank), so Teleport is not white", async () => {
+    nousFullscreen = true;
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/browser/session") && init?.method !== "POST"
+      ? Response.json({ error: "none" }, { status: 404 }) : base(input, init));
+    render(<Harness />);
+    const record = needsYou("discord", { link: { roomId: "room:work000001", paneId: CODY } });
+    records = [record];
+    await act(async () => requestNousFocus({ roomId: "room:work000001", paneId: CODY, immediate: true, notification: record }));
+    await advance(0);
+    const start = vi.mocked(fetch).mock.calls.find(([url, init]) => init?.method === "POST" && String(url).endsWith("/browser/session"));
+    expect(JSON.parse(String(start?.[1]?.body))).toEqual({});
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Cody" })).getByRole("button", { name: "Close" }));
+    await advance(0);
+  });
+
   it("nous_msg:6345d547: Captcha mode puts more frame polls out and sends every move of a drag with its own time, uncoalesced", async () => {
     nousFullscreen = true;
     const base = vi.mocked(fetch).getMockImplementation()!;

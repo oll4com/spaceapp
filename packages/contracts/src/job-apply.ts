@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { needsYouAboutWhy } from "./notifications.js";
 import { connectorCapabilitySchema } from "./dot-connectors.js";
 import { copilotAccountProfileIdSchema } from "./copilot.js";
 import { orderedRange } from "./range-rules.js";
@@ -763,7 +764,8 @@ export const jobApplyQuestionAskSchema = z.object({
   /** Which form control the answer is for, so the Fields tab can show it. */
   label: z.string().trim().min(1).max(300).optional(),
   /** Queue item 34: the agent read the memory hits the first ask returned and none answers it; the question is recorded now. */
-  afterMemory: z.boolean().optional()
+  afterMemory: z.boolean().optional(),
+  ...needsYouAboutWhy
 }).strict();
 export const jobApplyQuestionWaitSchema = z.object({
   questionId: questionIdSchema,

@@ -1,7 +1,8 @@
 import type {} from "../request-context.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { APP_STUDIO_DEVICES, APP_STUDIO_TEXT_MAX, appStudioDevice, appStudioEventIdSchema, type Pane } from "@space/contracts";
+import { APP_STUDIO_DEVICES, APP_STUDIO_TEXT_MAX, appStudioDevice, appStudioEventIdSchema, needsYouAboutWhy, type Pane } from "@space/contracts";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { readStagedUpload, withStagedUploads } from "../multipart-upload.js";
 import { APP_STUDIO_MAX_APK_BYTES, APP_STUDIO_MAX_PREVIEW_BYTES, type AppStudioService } from "./service.js";
@@ -75,11 +76,12 @@ export function registerAppStudioAgentRoutes(app: FastifyInstance, service: AppS
   });
   handle("post", "ask", async ({ owner, pane }, request) => {
     // R23-2 (31/10: 5 App Studio questions with options and no recommended one, unscorable): with options, name the one you recommend (as R20-13).
-    const input = parseBody(z.object({ question: text, options: z.array(z.string().trim().min(1).max(200)).max(6).optional(), recommended: z.string().trim().min(1).max(200).optional() }).strict()
+    const input = parseBody(z.object({ question: text, options: z.array(z.string().trim().min(1).max(200)).max(6).optional(), recommended: z.string().trim().min(1).max(200).optional(), ...needsYouAboutWhy }).strict()
       .refine((value) => !value.recommended || (value.options ?? []).includes(value.recommended), { message: "recommended must be one of the options", path: ["recommended"] })
       .refine((value) => !value.options?.length || Boolean(value.recommended), { message: "with options, name the one you recommend (recommended): every question carries a prediction", path: ["recommended"] }),
     request.body ?? {});
-    return { question: await service.ask(owner, pane, input) };
+    // Operator 12/12 (Needs you stage 6, NEEDSYOU-004): a question says what it is about and why it needs the operator, or it is refused (422).
+    return { question: await service.ask(owner, pane, { ...statedAsk("APP_STUDIO", input, input.question, input.question), question: withoutBriefLines(input.question) }) };
   });
   handle("post", "questions/:id/wait", async ({ owner, pane }, request) => {
     const { id } = parseQuery(idParamsSchema, request.params);

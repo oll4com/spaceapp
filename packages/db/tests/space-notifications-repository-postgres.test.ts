@@ -2,7 +2,7 @@
 // its pane's current room, and nothing for a closed pane. Skips with a reason when Docker or the image is missing.
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { NotificationRaiseInput } from "@space/contracts";
+import { NEEDS_YOU_BACK_REPLY_MS, type NotificationRaiseInput } from "@space/contracts";
 import { applyPendingMigrations } from "../src/migration-runner.js";
 import { loadMigrations } from "../src/migrations.js";
 import { InMemorySpaceNotificationsRepository, PostgresSpaceNotificationsRepository } from "../src/space-notifications-repository.js";
@@ -41,6 +41,66 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
   afterAll(async () => {
     await pool?.end();
     await server?.stop();
+  });
+
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): what the operator asked back stays on the card across a refresh, and the card waits out of Needs you until the reply or the limit, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const key = `agent:needs-you:back-${name}`;
+      const card = { ...raise("pane:open", "room:a"), source: "AGENT" as const, kind: "NEEDS_YOU", dedupeKey: key };
+      const { notification } = await store.raise(card);
+      const entry = (at: number, extra: Record<string, string> = {}) => ({ kind: "UNCLEAR", text: "Which one?", at: new Date(at).toISOString(), to: { kind: "AGENT", name: "Andy" }, ...extra });
+      const needs = async () => (await store.list(owner, { status: "NEEDS_YOU", dedupeKey: key, limit: 10 })).map((record) => record.id);
+      expect(await needs()).toEqual([notification.id]);
+      await store.setStatus(owner, notification.id, "READ", { back: [entry(Date.now())] });
+      expect(await needs()).toEqual([]);
+      // A producer's refresh keeps his words; a raise carrying its own `back` (the reply, the limit's stamp) replaces them.
+      expect((await store.raise({ ...card, body: "more" })).notification).toMatchObject({ id: notification.id, body: "more", payload: { back: [{ text: "Which one?" }] } });
+      expect(await needs()).toEqual([]);
+      await store.raise({ ...card, payload: { back: [entry(Date.now(), { repliedAt: new Date().toISOString() })] } });
+      expect(await needs()).toEqual([notification.id]);
+      await store.raise({ ...card, payload: { back: [entry(Date.now() - NEEDS_YOU_BACK_REPLY_MS + 60_000)] } });
+      expect(await needs()).toEqual([]);
+      await store.raise({ ...card, payload: { back: [entry(Date.now() - NEEDS_YOU_BACK_REPLY_MS - 60_000)] } });
+      expect(await needs()).toEqual([notification.id]);
+      await store.raise({ ...card, payload: { back: [entry(Date.now() - 60_000, { noReplyAt: new Date().toISOString() })] } });
+      expect(await needs()).toEqual([notification.id]);
+      await store.setStatus(owner, notification.id, "RESOLVED"); // the later counts in this file stay their own
+    }
+  });
+
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 7): a refresh keeps the translation, recall and history (a mail translation only on its link), and earlierCard finds a subject's closed card, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const key = `mail-copilot:s7-${name}`;
+      const card = { ...raise("pane:open", "room:a"), source: "MAIL_COPILOT" as const, kind: "NEEDS_USER", dedupeKey: key, link: { target: `thread:${name}` } };
+      const { notification } = await store.raise(card);
+      const kept = { translated: { language: "el" }, recall: ["a line"], history: [{ how: "EARLIER", id: "notification:x", at: "2026-12-12T00:00:00.000Z", question: "Q?" }], mailTranslated: { language: "el" } };
+      await store.addPayload(owner, notification.id, kept);
+      expect((await store.raise({ ...card, body: "more" })).notification.payload).toEqual(kept);
+      expect((await store.raise({ ...card, link: { target: `thread:${name}-other` } })).notification.payload).toEqual({ translated: kept.translated, recall: kept.recall, history: kept.history });
+      expect((await store.raise({ ...card, payload: { recall: ["new"] } })).notification.payload.recall).toEqual(["new"]);
+      expect(await store.earlierCard(owner, { dedupeKey: key, source: card.source, kind: card.kind, target: null })).toBeNull();
+      await store.addPayload(owner, notification.id, { mergedKeys: [`${key}-folded`] });
+      await store.setStatus(owner, notification.id, "RESOLVED");
+      for (const subject of [{ dedupeKey: key, target: null }, { dedupeKey: `${key}-folded`, target: null }, { dedupeKey: "other", target: `thread:${name}` }]) {
+        expect((await store.earlierCard(owner, { ...subject, source: card.source, kind: card.kind }))?.id).toBe(notification.id);
+      }
+      expect(await store.earlierCard(owner, { dedupeKey: "other", source: "JOB_COPILOT", kind: card.kind, target: `thread:${name}` })).toBeNull();
+    }
+  });
+
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 step 11): rewrite writes a waiting card's words and merges its payload, status, times and order unchanged, owner and waiting only, in both stores", async () => {
+    for (const [name, store] of [["pg", repository], ["memory", new InMemorySpaceNotificationsRepository()]] as const) {
+      const card = { ...raise("pane:open", "room:a"), dedupeKey: `rewrite-${name}`, payload: { ask: { question: "Old?" }, answer: { text: "kept" } } };
+      const { notification } = await store.raise(card);
+      await store.setStatus(owner, notification.id, "READ");
+      const made = await store.rewrite(owner, notification.id, { title: "New title", body: "New body", payload: { ask: { question: "New?" }, remade: { title: "Needs you" } } });
+      expect(made).toMatchObject({ id: notification.id, status: "READ", title: "New title", body: "New body", createdAt: notification.createdAt,
+        payload: { ask: { question: "New?" }, answer: { text: "kept" }, remade: { title: "Needs you" } } });
+      expect(await store.rewrite("user:other", notification.id, { title: "x", body: "x", payload: {} })).toBeNull();
+      await store.setStatus(owner, notification.id, "RESOLVED");
+      expect(await store.rewrite(owner, notification.id, { title: "x", body: "x", payload: {} })).toBeNull();
+      expect(await store.get(owner, notification.id)).toMatchObject({ title: "New title", status: "RESOLVED" });
+    }
   });
 
   it("filters Done by kind and key, and keeps its history for 30 days after acknowledgement", async () => {
@@ -241,6 +301,12 @@ describe.skipIf(unavailable !== null)(`notifications repository on PostgreSQL${u
       // A re-paired chat (a new generation) never gets an edit meant for the old one.
       await pool.query("UPDATE telegram_integrations SET generation = 2 WHERE id = 'global'");
       expect(await repository.telegramMessageIds(owner, [plain.id, "nous_decision:d1"])).toEqual([]);
+      // Stage 9 (plan clipboard:wPbwNNNHg2q7, migration 0468): a subject over 120 characters and a From over 160 reach the outbox whole.
+      const { notification: long } = await repository.raise({ ...raise(null, "room:c"), title: `${"subject ".repeat(31)}end` });
+      const from = `Mail Copilot · ${"room ".repeat(100)}· Mail 1`;
+      expect(await repository.enqueueTelegram(long, { source: from })).toBe(true);
+      expect((await pool.query("SELECT task_title, agent_label FROM telegram_notification_outbox WHERE source_key = $1", [`space-notification:${long.id}`])).rows)
+        .toEqual([{ task_title: long.title, agent_label: from }]);
     } finally {
       await pool.query("UPDATE telegram_integrations SET connection_status = 'DISCONNECTED', is_enabled = false, chat_id = NULL WHERE id = 'global'");
     }

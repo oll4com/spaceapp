@@ -5,8 +5,10 @@ import { cliModelReasoningEffortSchema } from "./codex-model-settings.js";
 import { codexDirectParityCodexHome } from "./cli-parity.js";
 
 /** Codex holds its startup catalog in memory; only the operator's Azure model settings use the refreshed snapshot. */
-export function createCodexAzureCatalog(file = join(codexDirectParityCodexHome,
-  process.env.SPACE_INSTANCE === "dev" ? "azure-models.dev.json" : "azure-models.json")) {
+export const codexAzureCatalogFile = join(codexDirectParityCodexHome,
+  process.env.SPACE_INSTANCE === "dev" ? "azure-models.dev.json" : "azure-models.json");
+
+export function createCodexAzureCatalog(file = codexAzureCatalogFile) {
   let loaded: { inode: number; modified: number; models: CodexAppServerSocketModelOption[] } | undefined;
   return async (native: CodexAppServerSocketModelOption[]) => {
     try {

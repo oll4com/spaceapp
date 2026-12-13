@@ -113,6 +113,8 @@ export interface RoomToolbarActionsContext {
     toggleDebugMode: () => Promise<void>;
     /** Space Gateway context compression (ADMIN): null hides the toggle until the mode is known. */
     gatewayCompression: { mode: "ON" | "OFF" | null; pending: boolean; request: () => void };
+    /** Space Gateway pace cap (ADMIN): null hides the toggle until the setting is known. */
+    gatewayPaceCap: { on: boolean | null; pending: boolean; toggle: () => void };
     isDemoModeActive: boolean;
     setIsDemoModeActive: (active: boolean) => void;
     setAdminModeRequested: (requested: boolean) => void;
@@ -144,7 +146,7 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     isMemoryWorkspaceOpen, setIsMemoryWorkspaceOpen, isSpaceGatewayOpen, setIsSpaceGatewayOpen, setSystemAnalyticsTab, agentsDashboardSummary,
     setIsAgentsDashboardOpen, resourceIndicatorsVisible, toggleResourceIndicators, isDebugModeActive, debugModePending, toggleDebugMode, isDemoModeActive,
     setIsDemoModeActive, setAdminModeRequested, openHelp, openBenchmark, signOut, isServerActionsMenuOpen, setIsServerActionsMenuOpen,
-    gatewayCompression
+    gatewayCompression, gatewayPaceCap
   } = context.workspace;
   const actions: IconToolbarAction[] = [
   ...(Object.entries(sideSurfaceMeta) as Array<[SideSurface, (typeof sideSurfaceMeta)[SideSurface]]>)
@@ -442,6 +444,18 @@ export function buildRoomToolbarActions(context: RoomToolbarActionsContext): Ico
     onClick: gatewayCompression.request,
     ariaPressed: gatewayCompression.mode === "ON",
     disabled: gatewayCompression.pending,
+    hideable: true
+  } satisfies IconToolbarAction] : []),
+  // Space Gateway pace cap: on, background work stops at each account's daily share of its week; the operator's turns always run.
+  ...(role === "ADMIN" && gatewayPaceCap.on !== null ? [{
+    id: "gateway-pace-cap",
+    label: gatewayPaceCap.on ? "Turn off pace cap" : "Turn on pace cap",
+    title: gatewayPaceCap.on ? "Turn off pace cap: background work may use more than today's share of each account's week" : "Turn on pace cap: background work stops at today's share of each account's week",
+    ariaLabel: gatewayPaceCap.on ? "Turn off pace cap" : "Turn on pace cap",
+    icon: Gauge,
+    onClick: gatewayPaceCap.toggle,
+    ariaPressed: gatewayPaceCap.on,
+    disabled: gatewayPaceCap.pending,
     hideable: true
   } satisfies IconToolbarAction] : []),
   {

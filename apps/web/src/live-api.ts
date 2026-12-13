@@ -2172,6 +2172,8 @@ export const api = {
     request<{ notifications: import("@space/contracts").SpaceNotification[] }>(`/api/notifications?${new URLSearchParams({ ...(query.status ? { status: query.status } : {}),
       ...(query.source ? { source: query.source } : {}), ...(query.kind ? { kind: query.kind } : {}), ...(query.limit ? { limit: String(query.limit) } : {}), ...(query.before ? { before: query.before } : {}) })}`, { cache: "no-cache" }),
   notification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification }>(`/api/notifications/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  // Show everything on a needs-you card (plan clipboard:wPbwNNNHg2q7 stage 3); `cursor` reads the history's next page.
+  needsYouDossier: (id: string, cursor?: string) => request<{ dossier: import("@space/contracts").NeedsYouDossier }>(`/api/notifications/${encodeURIComponent(id)}/dossier${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" }),
   markNotificationRead: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification }>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }),
   ackNotification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification }>(`/api/notifications/${encodeURIComponent(id)}/ack`, { method: "POST" }),
   /** A needs-you card closed without an answer: acknowledged and marked dismissed (the unified inbox's DISMISS). */
@@ -2190,6 +2192,9 @@ export const api = {
   actInbox: (id: string, input: import("@space/contracts").InboxActInput) =>
     request<import("@space/contracts").InboxActResult>(`/api/inbox/threads/${encodeURIComponent(id)}/act`, { method: "POST", body: JSON.stringify(input) }),
   inboxDoneAll: (ids: string[]) => request<import("@space/contracts").InboxBadge & { done: string[]; skipped: string[] }>("/api/inbox/done-all", { method: "POST", body: JSON.stringify({ ids }) }),
+  /** Needs you plan step 11 (12/12): every waiting card written again as today's producers write it, quietly; or one card. */
+  inboxRebuild: () => request<{ rebuilt: number; threads: number; cards: number; remade: number; incomplete: number }>("/api/inbox/rebuild", { method: "POST" }),
+  rebuildNotification: (id: string) => request<{ notification: import("@space/contracts").SpaceNotification; remade: boolean; gaps: string[] }>(`/api/notifications/${encodeURIComponent(id)}/rebuild`, { method: "POST" }),
   readAllNotifications: (id?: string) => request<{ read: number }>("/api/notifications/read-all", { method: "POST", ...(id ? { body: JSON.stringify({ id }) } : {}) }),
   testNotification: () => request<{ notification: import("@space/contracts").SpaceNotification }>("/api/notifications/test", { method: "POST" }),
   // The Android app's FCM token while "Push notifications on this device" is on; `available` says whether the server can push.
@@ -4392,11 +4397,15 @@ export const api = {
   updateDesignView: (paneId: string, view: Partial<Omit<DesignView, "updatedAt">>) =>
     request<{ view: DesignView }>(`/api/panes/${encodeURIComponent(paneId)}/design/view`, { method: "PUT", body: JSON.stringify(view) }),
   designFormats: () => request<{ formats: Array<DesignFormat & { networkLabel: string }> }>("/api/design/formats", { cache: "no-store" }),
-  designRender: (paneId: string, input: { templateId: DesignTemplateId; formatId: string; params?: Record<string, unknown>; backgroundAssetId?: string | null; brandKitId?: string | null; requestId?: string | null; label?: string | null }) =>
-    request<{ asset: DesignAsset }>(`/api/panes/${encodeURIComponent(paneId)}/design/render`, { method: "POST", body: JSON.stringify(input) }),
+  designRender: (paneId: string, input: { templateId: DesignTemplateId; slides?: Record<string, unknown>[]; formatId: string; params?: Record<string, unknown>; backgroundAssetId?: string | null; brandKitId?: string | null; requestId?: string | null; label?: string | null }) =>
+    request<{ asset: DesignAsset; assets?: DesignAsset[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/render`, { method: "POST", body: JSON.stringify(input) }),
+  /** The Studio's live preview: the PUT keeps the pane's latest document, the URL is its sandboxed page for the frame. */
+  designPreview: (paneId: string, input: { templateId: DesignTemplateId; formatId: string; params?: Record<string, unknown>; brandKitId?: string | null }) =>
+    request<{ ok: true }>(`/api/panes/${encodeURIComponent(paneId)}/design/preview`, { method: "PUT", body: JSON.stringify(input) }),
+  designPreviewUrl: (paneId: string) => `/api/panes/${encodeURIComponent(paneId)}/design/preview`,
   designGenerate: (paneId: string, input: { engine: "NANO_BANANA" | "NANO_BANANA_PRO" | "GPT_IMAGE"; prompt: string; formatId: string; requestId?: string | null; label?: string | null }) =>
     request<{ asset: DesignAsset; text: string | null }>(`/api/panes/${encodeURIComponent(paneId)}/design/generate`, { method: "POST", body: JSON.stringify(input) }),
-  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; limit?: number } = {}) =>
+  designAssets: (paneId: string, query: { network?: DesignNetwork; formatId?: string; brandKitId?: string; requestId?: string; q?: string; favorite?: boolean; limit?: number } = {}) =>
     request<{ assets: DesignAsset[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, { cache: "no-store" }),
   uploadDesignAsset: (paneId: string, file: Blob, fields: { formatId: string; label?: string; parentAssetId?: string; requestId?: string }) => {
     const form = new FormData();
@@ -4404,8 +4413,15 @@ export const api = {
     form.append("file", file, "design.png");
     return request<{ asset: DesignAsset }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets`, { method: "POST", body: form });
   },
+  /** One image generation: `prompt` changes the design, `imageSize` makes the same picture bigger; a new version comes back. */
+  designEdit: (paneId: string, assetId: string, input: { prompt?: string; imageSize?: "2K" | "4K"; removeBackground?: boolean }) =>
+    request<{ asset: DesignAsset; text: string | null }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}/edit`, { method: "POST", body: JSON.stringify(input) }),
+  designExportUrl: (paneId: string, assetId: string, format: "pdf" | "png2x" | "transparent") =>
+    `/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}/export?format=${format}`,
   designVariants: (paneId: string, assetId: string, input: { formatIds?: string[]; params?: Record<string, unknown>; requestId?: string | null }) =>
     request<{ assets: DesignAsset[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}/variants`, { method: "POST", body: JSON.stringify(input) }),
+  setDesignAssetFavorite: (paneId: string, assetId: string, favorite: boolean) =>
+    request<{ asset: DesignAsset }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "PATCH", body: JSON.stringify({ favorite }) }),
   deleteDesignAsset: (paneId: string, assetId: string) =>
     request<{ deleted: true }>(`/api/panes/${encodeURIComponent(paneId)}/design/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" }),
   designRequests: (paneId: string) =>
@@ -4424,6 +4440,13 @@ export const api = {
   designEvents: (paneId: string, limit = 100) =>
     request<{ events: DesignEvent[] }>(`/api/panes/${encodeURIComponent(paneId)}/design/events?limit=${limit}`, { cache: "no-store" }),
   designBrandKits: () => request<{ brandKits: DesignBrandKit[] }>("/api/design/brand-kits", { cache: "no-store" }),
+  /** The pane's Whiteboard or Page builder document kept in Space (null before its first save). */
+  designDocument: (paneId: string, kind: "whiteboard" | "page") =>
+    request<{ document: { data: Record<string, unknown>; updatedAt: string } | null }>(`/api/panes/${encodeURIComponent(paneId)}/design/documents/${kind}`, { cache: "no-store" }),
+  /** Saves only over `baseUpdatedAt` (the version this window read); otherwise `conflict` with the stored document. */
+  saveDesignDocument: (paneId: string, kind: "whiteboard" | "page", data: Record<string, unknown>, baseUpdatedAt: string | null) =>
+    request<{ document: { data: Record<string, unknown>; updatedAt: string }; conflict: boolean }>(`/api/panes/${encodeURIComponent(paneId)}/design/documents/${kind}`,
+      { method: "PUT", body: JSON.stringify({ data, baseUpdatedAt }) }),
   // Video pane: settings and view, the Studio's sources, the library, music, jobs, requests and activity.
   videoFormats: () => request<{ formats: DesignFormat[] }>("/api/video/formats", { cache: "no-store" }),
   videoTools: () => request<{ tools: VideoToolsStatus }>("/api/video/tools", { cache: "no-store" }),

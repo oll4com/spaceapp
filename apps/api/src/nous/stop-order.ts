@@ -17,7 +17,7 @@ const RARE = 20;
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const isStopOrder = (text: string) => STOP.test(fold(text));
 /** Strip Space's appended text and card-answer prefix so only the operator's own words remain (same pattern as work-claims.ts ownWords). */
-const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone)[\s\S]*$/, "");
+const ownWords = (content: string) => content.replace(/^\[[^\]]*\]\s*My answer to\b[^"]*"[\s\S]*?":\s*/, "").replace(/\n\((?:Space did not type it|From the operator's phone|Card stays open)[\s\S]*$/, "");
 /** A message the operator typed (pane relays carry meta.person false), with the Nous message it replied to (meta.quote). */
 /** The operator's own words minus what they pasted: <pasted_content> blocks, "> " quotes, and a pasted lesson/report block (a "## " header or
  * "- [id]" bullet line up to the next blank line), so a stop quoted inside pasted text is not their stop (9/12 refusals on nous_msg:89c7cf6b). */

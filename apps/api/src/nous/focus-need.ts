@@ -1,4 +1,4 @@
-import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { NEEDS_YOU_CHECKED_HEADER, NEEDS_YOU_GO_NOW, needsYouBackOwed, sameNeedsYouTopic, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
 import { OPERATOR_ORDER_ID } from "../signin-readback.js";
 import type { ChallengeAttempt } from "../browser-challenge-attempt.js";
 import { neededSolvers } from "../browser-solver-first.js";
@@ -98,7 +98,9 @@ export async function focusNeedHold(deps: FocusNeedDeps, input: NotificationRais
   // (d) An agent's card about what the operator answered on this pane in the last 2 hours (Nous's cards have heldAnswer and R16-2).
   if (input.source === "AGENT" && input.paneId && !checked.some((line) => ANSWER_CHANGED.test(line))) {
     const answered = (await deps.agentCards(input.ownerUserId, input.paneId)).filter((item) => item.source === "AGENT" && item.kind === "NEEDS_YOU");
-    for (const item of answered) {
+    // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): the reply to what the operator asked back on this pane's open card is no second ask.
+    const owed = answered.some((item) => (item.status === "OPEN" || item.status === "READ") && needsYouBackOwed(item));
+    for (const item of owed ? [] : answered) {
       const answer = item.payload.answer as { text?: unknown; at?: unknown } | undefined;
       if (typeof answer?.text !== "string" || answer.text === NEEDS_YOU_GO_NOW || typeof answer.at !== "string" || Date.parse(answer.at) < now - ANSWER_HOLDS_MS) continue;
       if (sameNeedsYouTopic({ ...input, link: input.link ?? {} }, item)) {

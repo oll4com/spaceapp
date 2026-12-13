@@ -92,6 +92,16 @@ describe("Space agent bootstrap", () => {
     }
   });
 
+  it("points the designer persona and the space-design skill at the designer's standard (plan clipboard:eomyn4R-tqpn stage 5)", () => {
+    const skill = (file: string) => readFileSync(new URL(`../../../agent-skills/space-design/${file}`, import.meta.url), "utf8");
+    expect(buildDesignPersonaMarkdown()).toContain("references/standard.md");
+    expect(buildDesignPersonaMarkdown()).toContain("Lighthouse accessibility 95");
+    const standard = skill("references/standard.md");
+    for (const part of ["## Graphics", "## Motion", "## UI", "three flashes per second", "44×44 px", "WCAG 2.2 AA", "Lighthouse accessibility 95"]) expect(standard).toContain(part);
+    expect(skill("SKILL.md").match(/references\/standard\.md/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(skill("references/ui-stack.md")).toContain("accessibility\nscore 95 or higher");
+  });
+
   it("tells a terminal pane its done or failed report closes its own CLI browser; copilots keep their own pane browser (plan clipboard:nLYbDf3TqBPm step 3)", () => {
     expect(CLI_BROWSER_DONE_RULE).toContain("report space-progress done (or failed)");
     expect(CLI_BROWSER_DONE_RULE).toContain("space_browser_tab_close");

@@ -24,6 +24,10 @@ const range = { type: "object", properties: { minutes: { type: "integer", minimu
 const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
   alertId: id("monalert"), kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
   areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["alertId", "title", "brief"], additionalProperties: false };
+// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
+const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
+const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
+  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_monitoring_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -54,7 +58,7 @@ export const toolDefinitions = [
   tool("brief_done", "Close a brief with a few lines on what you found or did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
     briefId: id("monevt"), summary: text(2000), failed: { type: "boolean" }, engineer: engineerFlag
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them.", { question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
+  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("monevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
   tool("note", "Add a line to the pane's activity (a finding the operator should see).", { message: text(2000) }, ["message"]),
   tool("memory_recall", "Recall the copilot's own memory (what runs where, the operator's rules, known false alarms, lessons, playbooks): do this before you explain an alert.", {

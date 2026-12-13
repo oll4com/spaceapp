@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  createPaneInputSchema, defaultDesignPaneMetadata, DESIGN_ASSET_DESCRIPTION_MAX, designAssetMadeBySchema, designAssetSchema, DESIGN_COLOR_PRESETS, DESIGN_FORMATS, DESIGN_SPACEAPP_BRAND_KIT_ID, designBrandKitSchema, designColorPresetSchema, designFormatRefSchema, designPaneMetadataSchema,
-  designRequestCreateSchema, MARKETING_CHANNEL_DEFAULT_FORMAT, MARKETING_CHANNELS, nearestDesignAspectRatio, NOTIFICATION_SOURCES, paneSchema, resolveDesignFormat,
+  createPaneInputSchema, defaultDesignPaneMetadata, DESIGN_ASSET_DESCRIPTION_MAX, designMinTextPx, evaluateDesignChecks, designAssetMadeBySchema, designAssetSchema, DESIGN_COLOR_PRESETS, DESIGN_FORMATS, DESIGN_FONTS, DESIGN_SPACEAPP_BRAND_KIT_ID, designBrandKitInputSchema, designBrandKitSchema, designColorPresetSchema, designFormatRefSchema, designPaneMetadataSchema,
+  designCarouselSlidesSchema, designRequestCreateSchema, DESIGN_MAX_VARIANTS, DESIGN_MOTION_PRESETS, DESIGN_VARIANT_LABELS, DESIGN_TEMPLATE_IDS, DESIGN_TEMPLATE_LABELS, MARKETING_CHANNEL_DEFAULT_FORMAT, orderDesignAssetGroups, MARKETING_CHANNELS, nearestDesignAspectRatio, NOTIFICATION_SOURCES, paneSchema, resolveDesignFormat,
   resolveDesignPaneMetadata, roomPaneBatchItemSchema, SPACEAPP_BRAND_KIT, updateUserSettingsInputSchema, userSettingsSchema
 } from "../src/index.js";
 
@@ -88,19 +88,59 @@ describe("Design pane contracts", () => {
     expect(designBrandKitSchema.parse(SPACEAPP_BRAND_KIT)).toMatchObject({ builtIn: true, colors: { background: "#0A0E24", primary: "#67D9F5" }, fonts: { heading: "Inter" } });
     expect(designBrandKitSchema.safeParse({ ...SPACEAPP_BRAND_KIT, colors: { ...SPACEAPP_BRAND_KIT.colors, text: "red" } }).success).toBe(false);
     expect(designBrandKitSchema.safeParse({ ...SPACEAPP_BRAND_KIT, logos: ["brand:../../etc/passwd.svg"] }).success).toBe(false);
-    expect(designBrandKitSchema.safeParse({ ...SPACEAPP_BRAND_KIT, fonts: { heading: "Inter;}body{x", body: "Inter" } }).success).toBe(false);
+    // A stored kit naming a font outside DESIGN_FONTS reads that field as Inter and keeps the rest; a new or edited kit must pick from the list.
+    expect(designBrandKitSchema.parse({ ...SPACEAPP_BRAND_KIT, fonts: { heading: "Space Grotesk", body: "Literata" } })).toMatchObject({ name: "SpaceApp", colors: SPACEAPP_BRAND_KIT.colors, fonts: { heading: "Inter", body: "Literata" } });
+    expect(designBrandKitSchema.parse({ ...SPACEAPP_BRAND_KIT, fonts: { heading: "Inter;}body{x", body: "JetBrains Mono" } }).fonts).toEqual({ heading: "Inter", body: "JetBrains Mono" });
+    const input = { name: "Mine", colors: SPACEAPP_BRAND_KIT.colors, logos: [], voice: null };
+    expect(designBrandKitInputSchema.parse({ ...input, fonts: { heading: "Commissioner", body: "Literata" } }).fonts).toEqual({ heading: "Commissioner", body: "Literata" });
+    for (const heading of ["Space Grotesk", "Inter;}body{x"]) expect(designBrandKitInputSchema.safeParse({ ...input, fonts: { heading, body: "Inter" } }).success).toBe(false);
+    expect(new Set(DESIGN_FONTS.map((font) => font.file)).size).toBe(DESIGN_FONTS.length);
+    expect(DESIGN_FONTS.map((font) => font.kind)).toEqual(expect.arrayContaining(["SANS", "SERIF", "MONO"]));
+  });
+
+  it("names the ready motion presets and the one template each special preset fits (Design plan stage 12)", () => {
+    expect(DESIGN_MOTION_PRESETS.map((preset) => [preset.id, preset.templateId])).toEqual([["reveal", null], ["kinetic-headline", null], ["logo-sting", "logo"], ["count-up", "stat-card"], ["carousel-reel", "carousel-slide"]]);
+    for (const preset of DESIGN_MOTION_PRESETS) expect(preset.templateId === null || DESIGN_TEMPLATE_IDS.includes(preset.templateId), preset.id).toBe(true);
+  });
+
+  it("asks for up to three variants and says who chooses (Design plan stage 7)", () => {
+    expect(designRequestCreateSchema.parse({ brief: "Post", variants: DESIGN_MAX_VARIANTS, chooser: "OPERATOR" })).toMatchObject({ variants: 3, chooser: "OPERATOR" });
+    expect(designRequestCreateSchema.parse({ brief: "Post" }).variants).toBeUndefined();
+    for (const variants of [0, DESIGN_MAX_VARIANTS + 1, 1.5]) expect(designRequestCreateSchema.safeParse({ brief: "Post", variants }).success).toBe(false);
+    expect(designRequestCreateSchema.safeParse({ brief: "Post", chooser: "DESIGNER" }).success).toBe(false);
+    expect(DESIGN_VARIANT_LABELS).toHaveLength(DESIGN_MAX_VARIANTS);
   });
 
   it("gives every asset what it shows and who made it (2026-10-19), null only on older rows", () => {
     const at = "2026-10-19T00:00:00.000Z";
     const asset = { id: "dasset:abc123", ownerUserId: "user:operator", paneId: null, requestId: null, artifactId: "artifact:abc123", formatId: "x", width: 1600, height: 900,
       mimeType: "image/png", engine: "UPLOAD", model: null, label: null, prompt: null, templateId: null, params: null, brandKitId: null, parentAssetId: null,
-      description: "6 AI models played chess. Zero checkmates.", madeBy: { by: "AGENT", runtimeId: "cli:claude", model: "claude-opus-5-5" }, pinned: true, createdAt: at, updatedAt: at };
+      description: "6 AI models played chess. Zero checkmates.", madeBy: { by: "AGENT", runtimeId: "cli:claude", model: "claude-opus-5-5" }, checks: null, pinned: true, createdAt: at, updatedAt: at };
     expect(designAssetSchema.safeParse(asset).success).toBe(true);
     expect(designAssetSchema.safeParse({ ...asset, description: null, madeBy: null }).success).toBe(true);
     const { description: _description, ...withoutDescription } = asset;
     expect(designAssetSchema.safeParse(withoutDescription).success).toBe(false);
     expect(designAssetMadeBySchema.safeParse({ by: "NOUS", runtimeId: null, model: null }).success).toBe(false);
     expect(designAssetSchema.safeParse({ ...asset, description: "x".repeat(DESIGN_ASSET_DESCRIPTION_MAX + 1) }).success).toBe(false);
+  });
+  it("labels every template and keeps a carousel together in page order (Design plan stage 4)", () => {
+    for (const id of ["stat-card", "feature-list", "comparison", "testimonial", "event", "carousel-slide"] as const) {
+      expect(DESIGN_TEMPLATE_IDS).toContain(id);
+      expect(DESIGN_TEMPLATE_LABELS[id]).toBeTruthy();
+    }
+    expect(designCarouselSlidesSchema.safeParse([]).success).toBe(false);
+    const rows = [{ id: "a", groupId: "dgroup:one", groupIndex: 1 }, { id: "b" }, { id: "c", groupId: "dgroup:one", groupIndex: 0 }, { id: "d", groupId: null, groupIndex: null }];
+    expect(orderDesignAssetGroups(rows).map((row) => row.id)).toEqual(["c", "a", "b", "d"]);
+    expect(designAssetSchema.shape.groupId.safeParse("dgroup:abcdef").success).toBe(true);
+  });
+
+  it("gives each format the font size seen at the smallest text limit: at it the gate passes, just under it fails (stage 1b)", () => {
+    const badge = (px: number) => [{ role: "badge" as const, px, bold: false, contrast: 9, insideSafeArea: true, letterPixels: 900 }];
+    for (const [formatId, width] of [["og", 1200], ["square", 1080], ["linkedin-banner", 1584], ["app-icon", 512]] as const) {
+      const px = designMinTextPx(formatId, width);
+      expect(evaluateDesignChecks({ formatId, width, fit: 1, overflow: false, texts: badge(px) }).reasons, formatId).toEqual([]);
+      expect(evaluateDesignChecks({ formatId, width, fit: 1, overflow: false, texts: badge(px - 0.5) }).pass, formatId).toBe(false);
+    }
+    expect(designMinTextPx("linkedin-banner", 1584)).toBe(17.9);  // 9 px as seen × 1584 / 800
   });
 });

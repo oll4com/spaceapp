@@ -7,6 +7,7 @@ import {
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
 import { gmailCallScope } from "./gmail-client.js";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import { agentThread, type MailCopilotService } from "./service.js";
 import { operatorLineOrders } from "./operator-line-order.js";
 
@@ -187,7 +188,9 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
   app.post(route("report"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);
     if (!bridge) return reply;
-    return { event: await service.reportItem(bridge.owner, bridge.pane, parseBody(mailCopilotReportRequestSchema, request.body ?? {})) };
+    const input = parseBody(mailCopilotReportRequestSchema, request.body ?? {});
+    // Operator 12/12 (stage 6): the ask that becomes a card says what it is about and why it needs the operator.
+    return { event: await service.reportItem(bridge.owner, bridge.pane, statedAsk("MAIL_COPILOT", input, input.outcome === "needs_user" ? input.ask : undefined, input.summary)) };
   });
   app.post(route("events"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);
@@ -213,7 +216,8 @@ export function registerMailCopilotAgentRoutes(app: FastifyInstance, service: Ma
   app.post(route("question"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);
     if (!bridge) return reply;
-    return service.askQuestion(bridge.owner, bridge.pane, parseBody(mailCopilotQuestionAskSchema, request.body ?? {}));
+    const input = parseBody(mailCopilotQuestionAskSchema, request.body ?? {});
+    return service.askQuestion(bridge.owner, bridge.pane, { ...statedAsk("MAIL_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) });
   });
   app.post(route("question/wait"), routeOptions, async (request, reply) => {
     const bridge = await context(request, reply);

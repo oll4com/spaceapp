@@ -78,6 +78,8 @@ export function FileInfoDialog({ artifactId, filename, asset, onClose }: FileInf
     ...(engine ? [["Engine", `${engine}${model ? ` · ${model}` : ""}`] as [string, string]] : []),
     ...(label ? [["Label", label] as [string, string]] : []),
     ...(text(designAsset?.prompt) ? [["Prompt", designAsset!.prompt!] as [string, string]] : []),
+    ...(designAsset?.checks ? [["Quality checks", `${designAsset.checks.pass ? "Passed" : `Failed: ${designAsset.checks.reasons.join(" ")}`} · lowest contrast ${designAsset.checks.minContrast ?? "–"}:1`
+      + ` · smallest text ${designAsset.checks.minViewedPx ?? "–"} px as seen · ${designAsset.checks.overflow ? "text cut" : "nothing cut"} · ${designAsset.checks.insideSafeArea ? "inside" : "outside"} the safe area`] as [string, string]] : []),
     ...(asset?.parentAssetId ?? text(design?.parentAssetId) ? [["Version of", (asset?.parentAssetId ?? text(design?.parentAssetId))!] as [string, string]] : []),
     ...(data ? [
       ["File", `${data.artifact.filename} · ${data.artifact.mimeType} · ${bytesText(data.artifact.byteSize)}`] as [string, string],

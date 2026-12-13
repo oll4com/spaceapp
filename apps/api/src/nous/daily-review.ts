@@ -1,5 +1,6 @@
-import { isCopilotQuestion, needsYou, type NousDecision, type NousTurnFacts, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
+import { isCopilotQuestion, NEEDS_YOU_BACK_REPLY_MS, needsYou, needsYouBack, needsYouBriefGaps, type NousDecision, type NousTurnFacts, type RoomAgentEvent, type SpaceNotification } from "@space/contracts";
 import type { NousLedgerRow, RailDecisionCount } from "@space/db";
+import { closedWithoutAnswer } from "../notifications/needs-you-history.js";
 import { NOUS_GENERAL_NOTICE_KEY, NOUS_PANE_NOTICE_PREFIX, sameCardSubject } from "./pane-notices.js";
 import { cardAnswerMatched, predictionAccuracy, predictionText, textPrediction } from "./predictions.js";
 import { heldToolFailures, historicalToolHold } from "./tool-holds.js";
@@ -203,11 +204,15 @@ export function coordinationLine(events: RoomAgentEvent[], since: string, now = 
 /** Goal 7365014c-e: the ledger's answers, how many went as predicted, and the misses to learn from (at most 10). */
 export function ledgerLines(all: NousLedgerRow[]): string[] {
   // The allowances' own approvals (source ALLOWANCE) are no operator answers.
-  const rows = all.filter((row) => row.source !== "ALLOWANCE");
+  // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a question back on a card (source ASKS_BACK:<card source>) is no answer and no miss; counted per source.
+  const asked = new Map<string, number>();
+  for (const row of all) if (row.source.startsWith("ASKS_BACK:")) asked.set(row.source.slice(10), (asked.get(row.source.slice(10)) ?? 0) + 1);
+  const rows = all.filter((row) => row.source !== "ALLOWANCE" && !row.source.startsWith("ASKS_BACK:"));
   const scored = rows.filter((row) => row.match !== null);
   const misses = scored.filter((row) => row.match === false);
   return [`- ${rows.length} answers, ${scored.length - misses.length} of ${scored.length} with a prediction went as predicted`,
-    ...misses.map((row) => `- Miss [${row.source}] "${row.title}": predicted ${row.predicted}, answered "${row.answer}"`)];
+    ...misses.map((row) => `- Miss [${row.source}] "${row.title}": predicted ${row.predicted}, answered "${row.answer}"`),
+    ...(asked.size ? [`- Asked back on a card that was not clear (ASKS_BACK, each a correction for its author): ${[...asked].map(([source, count]) => `${source} ${count}`).join(", ")}`] : [])];
 }
 
 const RAIL_KINDS: Record<string, string> = { REVIEW_DECIDED: "reviews", RULE_DECIDED: "rules", CAMPAIGN_DECIDED: "campaigns", LEAD_DECIDED: "leads", ANSWERED: "questions" };
@@ -247,7 +252,28 @@ export function needsYouLines(records: SpaceNotification[], since: string): stri
   return [`- Needs you cards raised: ${raised.length}; reached the operator: ${reached.length}; closed without him: ${closed.length}`
     + `${nousOnly.length ? ` (${nousOnly.length} never reached him: ${[...bySource].map(([source, count]) => `${source} ${count}`).join(", ")})` : ""}`
     + `${mailToNous ? `; Mail flags his "I handled it" base rate gave you to act on: ${mailToNous}` : ""}`
-    + `; still waiting on him: ${reached.filter((item) => item.status === "OPEN" || item.status === "READ").length}. Every card that reached him and an agent could have done is a miss: name why.`];
+    + `; still waiting on him: ${reached.filter((item) => item.status === "OPEN" || item.status === "READ").length}. Every card that reached him and an agent could have done is a miss: name why.`,
+    ...stage10Lines(raised, since)];
+}
+
+const tally = (keys: string[]) => { const counts = new Map<string, number>(); for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1); return counts; };
+/** 12/12 (plan clipboard:wPbwNNNHg2q7 stage 10): incomplete briefs that reached the operator, questions back and their replies, closes without him and why. */
+function stage10Lines(raised: SpaceNotification[], since: string): string[] {
+  // The audit's `reached` (scripts/lib/space-needs-you-audit.mjs) read on the stored card: never held for Nous, or released to him.
+  const gaps = raised.filter((item) => !item.payload.heldForNous || item.payload.releasedFromNous).map(needsYouBriefGaps).filter((list) => list.length);
+  const byGap = tally(gaps.flat());
+  const backs = raised.flatMap((item) => needsYouBack(item)).filter((entry) => entry.at >= since);
+  // A SPACE entry is Space saying at once that nobody could reply, so it is no reply.
+  const inTime = backs.filter((entry) => entry.to.kind !== "SPACE" && entry.repliedAt && Date.parse(entry.repliedAt) - Date.parse(entry.at) <= NEEDS_YOU_BACK_REPLY_MS).length;
+  const bySpace = backs.filter((entry) => entry.to.kind === "SPACE").length;
+  const alone = raised.filter((item) => item.status === "RESOLVED" && !item.payload.answer);
+  const closes = tally(alone.map((item) => closedWithoutAnswer(item).replace(/^Closed without your answer · /, "")));
+  return [`- Needs you cards that reached the operator with an incomplete brief (target 0): ${gaps.length}`
+      + `${gaps.length ? ` (by gap: ${[...byGap].map(([gap, count]) => `${gap} ${count}`).join(", ")}). Each one's producer wrote a card without what, why or where: fix it there.` : ""}`,
+    `- Questions back on Needs you cards ("I need more information" or a problem): ${backs.length}; answered by the pane or Nous they went to within ${NEEDS_YOU_BACK_REPLY_MS / 60_000} minutes: ${inTime}`
+      + `${bySpace ? ` (${bySpace} Space answered itself: no pane or Nous could)` : ""}${backs.length > inTime ? ". Each one not answered in time left the operator waiting: name why." : ""}`,
+    `- Closed without the operator's answer, by who and why: ${alone.length}`
+      + `${closes.size ? ` (${[...closes].map(([why, count]) => `"${why}" ${count}`).join("; ")}). A close with no reason is its closer's miss.` : ""}`];
 }
 
 /** A decision Space answered or withdrew without the operator (a standing answer, an away grant, an allowance). */

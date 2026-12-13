@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { needsYouAboutWhy } from "./notifications.js";
 import { marketingWordingIssues } from "./marketing-copilot.js";
 import { webUrlWithoutCredentials } from "./link-rules.js";
 import { revisionHasNote } from "./copilot-rules.js";
@@ -478,7 +479,8 @@ export const freelanceQuestionAskSchema = z.object({
   options: z.array(z.string().trim().min(1).max(200)).max(12).optional(),
   leadId: freelanceLeadIdSchema.optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
-  afterMemory: z.boolean().optional()
+  afterMemory: z.boolean().optional(),
+  ...needsYouAboutWhy
 }).strict();
 export const freelanceQuestionAnswerSchema = z.object({ questionId: freelanceQuestionIdSchema, answer: z.string().trim().min(1).max(4000) }).strict();
 

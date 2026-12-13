@@ -30,7 +30,7 @@
 ## reCAPTCHA
 - Ashby appends a hidden `g-recaptcha-response` input and a reCAPTCHA v2 iframe. If
   `document.getElementsByName('g-recaptcha-response')[0].value` is empty the check is not
-  done: `space_browser_request_handoff {kind: "CAPTCHA"}` and `space_job_handoff_wait`; the operator ticks
+  done: `space_browser_request_handoff {kind: "CAPTCHA", purpose}` (`purpose`: the application that waits) and `space_job_handoff_wait`; the operator ticks
   "I'm not a robot" in the live view, then you click Submit Application.
 
 ## Per-candidate application limits (not a bug)

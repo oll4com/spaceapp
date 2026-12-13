@@ -29,6 +29,7 @@ import { SpaceConflictError, SpaceNotFoundError, type SpaceStore } from "@space/
 import type { JobApplyService } from "./service.js";
 import { salaryResearchRequestSchema } from "./salary.js";
 import { settleEndedOperatorLease } from "../browser-control-activity.js";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 
 // Agent-facing routes of the Job Applications pane. They are reached with the
 // pane-scoped CLI browser bridge token; the owner is the room owner. The agent
@@ -304,7 +305,9 @@ export function registerJobApplyAgentRoutes(app: FastifyInstance, service: JobAp
     const bridge = await deps.requireBridge(request, reply);
     if (!bridge) return undefined;
     const params = parseQuery(applicationParamsSchema, request.params);
-    const input = parseBody(jobApplyQuestionAskSchema, request.body ?? {});
+    const given = parseBody(jobApplyQuestionAskSchema, request.body ?? {});
+    // Operator 12/12 (stage 6): a question says what it is about and why it needs the operator.
+    const input = { ...statedAsk("JOB_COPILOT", given, given.question, given.question), question: withoutBriefLines(given.question) };
     const result = await service.askQuestion(await owner(bridge.claims), params.id, input, { paneId: bridge.claims.paneId });
     await deps.audit(request, "job_apply.agent.question", params.id, { answered: result.answered });
     return result;

@@ -12,7 +12,8 @@ const panes: Record<string, { id: string; roomId: string; mode: string; terminal
   "pane:browser": { id: "pane:browser", roomId: "room:one", mode: "BROWSER" },
   "pane:shell": { id: "pane:shell", roomId: "room:one", mode: "TERMINAL" },
   "pane:away": { id: "pane:away", roomId: "room:two", mode: "BROWSER" },
-  "pane:closed": { id: "pane:closed", roomId: "room:one", mode: "BROWSER", title: "CLI Browser", isClosed: true }
+  "pane:closed": { id: "pane:closed", roomId: "room:one", mode: "BROWSER", title: "CLI Browser", isClosed: true },
+  "pane:security": { id: "pane:security", roomId: "room:one", mode: "SECURITY_COPILOT" }
 };
 
 function fixture(fenced = false, root = "/nonexistent") {
@@ -69,6 +70,17 @@ describe("Space Control integration", () => {
       actions: [{ kind: "resource", operation: "files.preview", path: "/api/artifacts/artifact:room1/preview" }]
     }));
     expect(sanitized.actions[0]).toMatchObject({ kind: "resource", operation: "files.preview", id: "artifact:room1" });
+  });
+
+  it("sets a Security Copilot pane's settings through its settings route, keeping the ones not sent (engproj:SeR99gXJhrkM)", async () => {
+    const { run, controlInvoke } = fixture();
+    controlInvoke.mockResolvedValueOnce({ metadata: { version: 1, settings: { paused: true, autonomy: "ASSIST", excludedHosts: [] } } } as never);
+    await run({ operation: "panes.update", id: "pane:security", input: { securityCopilotMetadata: { settings: { excludedHosts: ["sechost:a", "sechost:b"] } } } });
+    expect(controlInvoke).toHaveBeenNthCalledWith(1, "user:operator", "GET", "/api/panes/pane%3Asecurity/security-copilot/settings");
+    expect(controlInvoke).toHaveBeenLastCalledWith("user:operator", "PUT", "/api/panes/pane%3Asecurity/security-copilot/settings",
+      { version: 1, settings: { paused: true, autonomy: "ASSIST", excludedHosts: ["sechost:a", "sechost:b"] } });
+    expect(controlInvoke).toHaveBeenCalledTimes(2);
+    await expect(run({ operation: "panes.update", id: "pane:browser", input: { securityCopilotMetadata: { settings: {} } } })).rejects.toThrow("belongs to a Security Copilot pane");
   });
 
   it("moves and splits a plain shell pane (no runtime, like Dana): layout ops never drive the CLI (22/11, Dana stayed in Cleo)", async () => {

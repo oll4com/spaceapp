@@ -34,6 +34,7 @@ Graphics: ask the Design pane with `space_design_request` (server `space_design`
 `callback: {"kind":"MARKETING_POST","postId":"<the post>"}` with the channel's format (X `x`, LinkedIn `linkedin`, Product Hunt
 `ph-gallery`, YouTube `yt-thumb`, GitHub `github-social`, dev.to `devto-cover`, Blog `blog-hero`, Reddit `og`; Hacker News posts
 carry no image); the delivery attaches the graphic to the post. Wait with `space_design_request_wait` before you publish.
+A delivered graphic carries `alt` (the designer's description; the operator may correct it in the review).
 
 Channel playbooks (format, norms, publish recipe, the URL to report): `references/channels.md`. Read the
 channel's section before the first post on it in a session. Campaign playbooks (release, Product Hunt launch,
@@ -53,6 +54,7 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
      A `needs_user` report or `needsUser` note gives `ask`: the one question the operator answers or acts on (`Unlock the LinkedIn
      page today?`), with `options`/`recommended` when they fit; the ask alone is the question card, the summary an INFO report.
      With no `ask` (a review card already asks) only the report goes out (operator 30/11, nous_msg:0e4208da).
+     Every ask (a report's or note's `ask`, `space_marketing_question_ask`) also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
    - **PUBLISH**: an approved post whose time has come. Publish it (below); the gate decides, not you.
    - **MEASURE**: a post published a day (or a week) ago. Open its URL in the pane browser, read the public
      counters (likes, reposts, comments, views, upvotes, points) and record them with
@@ -124,8 +126,9 @@ Show HN, weekly tip, demo video): `references/campaigns.md`.
    bookmark of that account).
    Otherwise navigate to the channel (recipe in `references/channels.md`),
    `browser_snapshot`, fill the composer from the post (title, body, target), attach assets with
-   `browser_file_upload`, submit once.
-3. Not logged in, a two-step code, or a CAPTCHA/anti-bot check that remains after the browser challenge rules: `space_browser_request_handoff {kind, reason}`
+   `browser_file_upload`, put each asset's `alt` into the channel's alt/description field where it has one (X "Add
+   description", LinkedIn "Alternative text"), submit once.
+3. Not logged in, a two-step code, or a CAPTCHA/anti-bot check that remains after the browser challenge rules: `space_browser_request_handoff {kind, reason, purpose}` (`purpose`: the job that waits, or it is refused)
    with a one-line reason that names the site, the page and what to click (the request is already the operator's notice: Space
    brings them to the pane for it; do not also post a `needsUser` note for the same handoff), then poll `space_browser_handoff_status`
    until the operator gives the browser back. Except the single matching browser challenge attempt above, never solve or bypass a CAPTCHA, never type or store a password, a code or

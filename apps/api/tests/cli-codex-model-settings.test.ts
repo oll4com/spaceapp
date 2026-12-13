@@ -132,7 +132,7 @@ async function enabledCliConfig(commandDir: string, extra: NodeJS.ProcessEnv = {
 
 
 describe("Codex model settings", () => {
-  it.each(["stable", "dev"])("on %s, preserves the session on failed preflight, switches providers, and resumes each original Codex thread", async (instance) => {
+  it.each(["stable", "dev"])("on %s, preserves the session on failed preflight and switches providers within the same task, forking its Codex thread", async (instance) => {
     const commandDir = await makeOwnedDirectory(join(tmpdir(), "space-codex-providers-"));
     const wrapper = join(commandDir, "codex-vscode-parity");
     const oldLauncher = '#!/bin/sh\n[ "$1" != azure-profile-ready ] || exit 1\necho READY\n';
@@ -154,13 +154,18 @@ describe("Codex model settings", () => {
         listModels: async () => [], readConfiguredModel: async () => ({ model: "gateway-only", reasoningEffort: "high" })
       } }),
       findCodexThreadId: async () => null,
+      readCodexProviderCatalog: async (profile) => profile === "space-gateway-azure"
+        ? [{ slug: "gpt-5-mini", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+          { slug: "gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" }]
+        : [{ slug: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" },
+          { slug: "gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" }],
       codexParity: { getHistoryThread: async (id: string) => ({ id }) } as never,
       codexHistoryAccessCoordinator: { withHistoryAttachment: async (work) => work(), withExclusivePurge: async (work) => work() }
     });
     const post = (route: string, payload: Record<string, unknown>) => app.inject({ method: "POST",
       url: `/api/panes/${encodeURIComponent(pane.id)}/cli/${route}`, headers: { cookie, [csrfHeaderName]: csrfToken }, payload });
-    const switchTo = (expectedSessionId: string, accountProfileId: string | null) => post("session", {
-      runtimeId: "cli:codex", expectedSessionId, accountProfileId, forceRestart: true, reasoningEffort: "xhigh"
+    const switchTo = (expectedSessionId: string, accountProfileId: string | null, model: Record<string, string> = {}) => post("session", {
+      runtimeId: "cli:codex", expectedSessionId, accountProfileId, forceRestart: true, reasoningEffort: "xhigh", ...model
     });
     const azureProfile = "space-gateway-azure";
     for (const launcher of [oldLauncher, '#!/bin/sh\necho READY\n']) {
@@ -175,26 +180,36 @@ describe("Codex model settings", () => {
     const toAzure = await switchTo(gateway.sessionId, azureProfile);
     expect(toAzure.statusCode, toAzure.body).toBe(200);
     const azure = toAzure.json().session;
-    expect(azure).toMatchObject({ modelId: "gpt-5-mini", reasoningEffort: "medium", accountProfileId: azureProfile });
+    expect(azure).toMatchObject({ modelId: "gpt-5-mini", reasoningEffort: "medium", accountProfileId: azureProfile,
+      cliTaskId: gateway.cliTaskId, codexThreadId: gatewayThread });
+    expect(store.getPaneCliCodexThreadOwnership(gatewayThread)).toMatchObject({ cliSessionId: azure.sessionId, source: "HISTORY_TRANSFER" });
+    // The fork's own thread, as the terminal manager binds it once Codex starts.
     store.claimPaneCliCodexThread(azure.sessionId, azureThread, "AUTO");
     store.updatePaneCliSession(azure.sessionId, { modelId: "azure-only" });
     store.updatePane(pane.id, { modelId: "azure-only" });
     expect((await switchTo(gateway.sessionId, null)).statusCode).toBe(409);
     const toGateway = await switchTo(azure.sessionId, null);
     expect(toGateway.statusCode, toGateway.body).toBe(200);
+    const { session, runtime } = toGateway.json();
+    expect(session).toMatchObject({ cliTaskId: gateway.cliTaskId, codexThreadId: azureThread, launchMode: "FRESH" });
     if (instance === "dev") {
-      const { session, runtime } = toGateway.json();
       expect(session).toMatchObject({ modelId: null, accountProfileId: null });
       expect(store.getPane(pane.id).modelId).toBeNull();
-      expect(buildCliSpawnArgs(runtime, session, { codexChoosesDefaults: true })).toEqual(["--no-alt-screen"]);
+      expect(buildCliSpawnArgs(runtime, { ...session, codexThreadId: null, codexForkThreadId: azureThread }, { codexChoosesDefaults: true }))
+        .toEqual(["fork", "--no-alt-screen", azureThread]);
     } else {
-      expect(toGateway.json().session).toMatchObject({ modelId: "gateway-only", reasoningEffort: "high", accountProfileId: null });
+      expect(session).toMatchObject({ modelId: "gateway-only", reasoningEffort: "high", accountProfileId: null });
     }
-    for (const [taskId, threadId, profile] of [[azure.cliTaskId, azureThread, azureProfile], [gateway.cliTaskId, gatewayThread, null]]) {
-      const resumed = await post("resume", { taskId });
-      expect(resumed.statusCode, resumed.body).toBe(200);
-      expect(resumed.json()).toMatchObject({ mode: "NATIVE_RESUME", session: { cliTaskId: taskId, codexThreadId: threadId, accountProfileId: profile } });
-    }
+    // The picker's memory of the provider's last model and effort wins over the provider's default.
+    const remembered = await switchTo(session.sessionId, azureProfile, { modelId: "gpt-6.2-astra", reasoningEffort: "high" });
+    expect(remembered.statusCode, remembered.body).toBe(200);
+    expect(remembered.json().session).toMatchObject({ modelId: "gpt-6.2-astra", reasoningEffort: "high", cliTaskId: gateway.cliTaskId });
+    // The conversation's own model outranks that memory: the same model, else the newest older one of its family.
+    const sameModel = await switchTo(remembered.json().session.sessionId, null, { modelId: "gpt-6.3-astra", reasoningEffort: "low" });
+    expect(sameModel.json().session).toMatchObject({ modelId: "gpt-6.2-astra", reasoningEffort: "high", accountProfileId: null });
+    store.updatePaneCliSession(sameModel.json().session.sessionId, { modelId: "gpt-6.3-astra", reasoningEffort: "xhigh" });
+    const family = await switchTo(sameModel.json().session.sessionId, azureProfile, { modelId: "gpt-5-mini", reasoningEffort: "medium" });
+    expect(family.json().session).toMatchObject({ modelId: "gpt-6.2-astra", reasoningEffort: "xhigh", accountProfileId: azureProfile });
   });
 
   it("returns persisted model settings for a new Codex pane before its first thread exists", async () => {

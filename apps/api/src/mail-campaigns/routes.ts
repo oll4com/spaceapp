@@ -294,7 +294,7 @@ export function registerMailCampaignsRoutes(app: FastifyInstance, service: MailC
     const owner = await deps.authenticatedOwner(request);
     return { owner, madeBy: () => ({ by: "OPERATOR" }), paneId: null, person: true, by: "operator" };
   });
-  // A campaign reaches customers only on a person's approval of what the card showed (Nous's under "May send": space_mail_campaign_approve).
+  // A campaign reaches customers only on a person's approval of what the card showed (operator 12/12: always his, never Nous's).
   app.post("/api/mail-campaigns/campaigns/:id/decide", deps.routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);
     assertMailCampaignPerson(request);

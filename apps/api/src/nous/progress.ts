@@ -1,5 +1,6 @@
 import { NOUS_TURN_FAILED_NO_ERROR, nousDecisionRunsWhen, nousFailureCause, type NousDecision, type NousTurnFacts, type RoomAgentEvent } from "@space/contracts";
 import { redactMemoryText } from "@space/runtime";
+import { NEEDS_YOU_ASKED_BACK_NOTE } from "../notifications/needs-you-back.js";
 import { predictionText } from "./predictions.js";
 import { classifySpaceFailure } from "./space-provider.js";
 import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-holds.js";
@@ -7,6 +8,8 @@ export { toolErrorSamples };
 
 /** An operator message sent from a Needs you card or pane board: their answer to Nous's own question. */
 export const NOUS_CARD_ANSWER = /^\[[^\]]*\]\s*My answer to\b/;
+/** A card answer answers Nous's own question, so it is never a correction; one that asks back (12/12 stage 4) says the card was unclear, and may be. */
+export const cardAnswerOnly = (content: string) => NOUS_CARD_ANSWER.test(content) && !content.includes(NEEDS_YOU_ASKED_BACK_NOTE);
 
 /**
  * Nous's scorecard v1 (plan clipboard:L7RgHsveHbcR, frozen 2026-10-17): six dimensions over the last 7 days against the

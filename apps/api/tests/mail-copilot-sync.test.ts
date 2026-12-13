@@ -496,12 +496,12 @@ describe("mail copilot new-mail sync", () => {
 
 describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:15 BKK)", () => {
   const owner = "user:owner";
-  function setup(kickoff: Partial<import("../src/mail-copilot/kickoff.js").MailCopilotKickoff> = {}) {
+  function setup(kickoff: Partial<import("../src/mail-copilot/kickoff.js").MailCopilotKickoff> = {}, campaignSenders: string[] = []) {
     let clock = "2026-10-31T07:06:51.000Z";
     const repository = new InMemoryMailCopilotRepository(() => clock);
     const gmail = fakeGmail("token-me");
     const lines: Array<{ key: string; line: string; urgent: boolean }> = [];
-    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock,
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, now: () => clock, campaignSenders: async () => campaignSenders,
       notice: (_owner, key, line, urgent) => { lines.push({ key, line, urgent: urgent === true }); },
       kickoff: { ready: async () => true, send: async () => undefined, ...kickoff } });
     const store = new InMemorySpaceStore();
@@ -633,6 +633,24 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect((await repository.listActions(owner, { threadId: "t-s-real", actions: ["NOT_SPAM"] })).map((action) => action.actor)).toEqual(["AGENT"]);
   });
 
+  it("Nous 11/12 (plan gOeW-GAtCN5T): our own campaign mail is never triaged, in Spam or the inbox, so seed copies stay where Gmail put them", async () => {
+    const { repository, gmail, service, pane } = setup({}, ["Info@Brand.example"]);
+    gmail.seed({ ...mail("s-seed", "Brand <info@brand.example>", "[ΔΟΚΙΜΗ] Offers", "Three keys"), labelIds: ["SPAM"] });
+    gmail.seed({ ...mail("s-other", "Anna <anna@client.example>", "Invoice 42", "Here it is"), labelIds: ["SPAM"] });
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    gmail.receive(mail("i-seed", "Brand <info@brand.example>", "Offers", "Three keys"));
+    gmail.receive(mail("i-anna", "Anna <anna@client.example>", "Re: Invoice", "Paid"));
+    gmail.receive(mail("i-alert", "Brand <info@brand.example>", "401 - Έλεγχος παραγγελιών: προβλήματα προς έλεγχο", "#157826 refund document missing"));
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    const triage = await repository.listEvents(owner, { types: ["TRIAGE"] });
+    expect(triage.map((item) => item.threadId)).toEqual(["t-s-other"]);
+    const received = await repository.listEvents(owner, { types: ["MAIL_RECEIVED"] });
+    expect(received.find((event) => event.threadId === "t-i-seed")).toMatchObject({ status: null, payload: { campaignMail: true } });
+    expect(received.find((event) => event.threadId === "t-i-anna")).toMatchObject({ status: "PENDING" });
+    // engproj:LEvZRsHzqTf6: the shop's internal alert from the campaign sender is no campaign mail; it surfaces.
+    expect(received.find((event) => event.threadId === "t-i-alert")).toMatchObject({ status: "PENDING", payload: { mustSurface: "an internal shop order alert" } });
+    expect(received.find((event) => event.threadId === "t-i-alert")!.payload.campaignMail).toBeUndefined();
+  });
   it("operator 2/12: folders on every sync path, a failed scan shown once, the copilot's own drafts not offered back, Spam looked at again", async () => {
     const { repository, gmail, service, pane, tick } = setup();
     const notes = async () => (await repository.listEvents(owner, { types: ["NOTE"] })).filter((event) => event.payload.folderScanError);
@@ -675,9 +693,17 @@ describe("always-on Mail Copilot health and important mail (operator P0 1/11 03:
     expect(again[0]!.message).toContain("New mail in a Spam conversation offered before");
     expect((await service.syncAccount(owner, pane, "me@gmail.com")).created).toBe(0);
     expect((await notes()).length).toBe(1);
+    // 11/12 operator («110 spam»): a junk thread the copilot left in Spam comes again an hour on, never while its item still waits.
+    const junk = async () => (await repository.listEvents(owner, { threadId: "t-s-junk", types: ["TRIAGE"] })).length;
+    expect(await junk()).toBe(1);
     // 48 hours on, a copilot draft never sent and never asked about is a forgotten one after all.
     tick("2026-11-02T08:00:00.000Z");
     await service.syncAccount(owner, pane, "me@gmail.com");
+    expect(await junk()).toBe(1);
+    const [left] = await repository.listEvents(owner, { threadId: "t-s-junk", types: ["TRIAGE"] });
+    await repository.setItemStatus(owner, left!.id, "DONE");
+    await service.syncAccount(owner, pane, "me@gmail.com");
+    expect(await junk()).toBe(2);
     expect((await items()).some((item) => item.threadId === "t-own")).toBe(true);
     expect((await items()).some((item) => item.threadId === "t-asked")).toBe(false);
   });

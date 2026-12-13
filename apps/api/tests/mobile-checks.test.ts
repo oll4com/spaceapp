@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, mobileIntegrityRequestHash, LINK_APP, type NousAutonomy, signNousLinkAnswer, vaultBase64url, type NousLinkAnswerStatement, type Artifact, type InboxEvent, type MobileRouteRule, type SpaceNotification } from "@space/contracts";
+import { inboxActInputSchema, mobileAdminOpSigningInput, mobileAnswerSigningInput, mobileAskContentHash, mobileDecisionContentHash, mobileGoalContentHash, mobileIntegrityRequestHash, LINK_APP, type NousAutonomy, signNousLinkAnswer, vaultBase64url, type NousLinkAnswerStatement, type Artifact, type InboxEvent, type MobileRouteRule, type SpaceNotification } from "@space/contracts";
 import { InMemoryAppDeviceSessionRepository } from "@space/db";
 import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
@@ -128,6 +128,32 @@ describe("a phone's per-request checks", () => {
     expect(await check(request("thread:1", scopes, card), actRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
     expect(await check(request("thread:1", scopes, card, signed("ask", "notification:1", cardHash, card)), actRule)).toBeNull();
     expect(await check(request("thread:1", scopes, dismiss), actRule)).toBeNull();
+  });
+
+  it("stage 9 (plan clipboard:wPbwNNNHg2q7): a question back (UNCLEAR, PROBLEM) on a card signs as its answer does, on the act and the answer route; an older app's answer still passes", async () => {
+    const actRule = rule({ scope: "decide", person: true, inboxActSignature: true }), scopes = ["read", "act", "decide"];
+    const card = { ...notification(), id: "notification:1" };
+    const cardHash = mobileAskContentHash({ id: "notification:1", question: "Send it?", options: ["Approve", "Decline"], recommended: "Approve", body: "To the bank." });
+    const check = await checks({ notification: card, asks: ["notification:1"] });
+    const older = { verb: "ANSWER", askId: "notification:1", text: "What bank is it?" };
+    for (const back of ["UNCLEAR", "PROBLEM"] as const) {
+      const asked = { ...older, back };
+      expect(await check(request("thread:1", ["read", "act"], asked), actRule)).toMatchObject({ code: "MOBILE_DECIDE_REQUIRED" });
+      expect(await check(request("thread:1", scopes, asked), actRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+      expect(await check(request("thread:1", scopes, asked, signed("ask", "notification:1", cardHash, asked)), actRule)).toBeNull();
+      // The signature binds the back: the plain answer's signature does not carry a question back.
+      expect(await check(request("thread:1", scopes, asked, signed("ask", "notification:1", cardHash, older)), actRule)).toMatchObject({ code: "DECIDE_SIGNATURE" });
+      // POST /api/notifications/:id/answer (the card's own route) takes it under the same rule.
+      const answered = { text: "What bank is it?", back };
+      expect(await check(request("notification:1", scopes, answered), rule({ askRisk: true }))).toMatchObject({ code: "DECIDE_SIGNATURE" });
+      expect(await check(request("notification:1", scopes, answered, signed("ask", "notification:1", cardHash, answered)), rule({ askRisk: true }))).toBeNull();
+      // A card whose risk is NONE takes it unsigned, like its answer.
+      expect(await (await checks({ notification: { ...notification({ answer: { kind: "NOUS" } }), id: "notification:1" }, asks: ["notification:1"] }))(request("thread:1", scopes, asked), actRule)).toBeNull();
+    }
+    // Additive: the body an app without the button sends is unchanged and still signs and passes.
+    expect(inboxActInputSchema.safeParse(older).success).toBe(true);
+    expect(await check(request("thread:1", scopes, older, signed("ask", "notification:1", cardHash, older)), actRule)).toBeNull();
+    expect(inboxActInputSchema.safeParse({ ...older, back: "LATER" }).success).toBe(false);
   });
 
   // C9 (internal MASVS review 1/11): a goal's delete is class A, so it takes the decide signature over the goal's own text.

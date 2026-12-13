@@ -1,4 +1,4 @@
-import { cliAccountProfileRuntimeIds } from "@space/contracts";
+import { cliAccountProfileRuntimeIds, type Pane } from "@space/contracts";
 import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 
 /** CLIs with account profiles: their panes pick an account ("main", a named profile or the Space Gateway pool). */
@@ -39,4 +39,26 @@ export function takeNewPaneAccount(paneId: string, runtimeId: string): string | 
   const entry = newPaneAccounts.get(paneId);
   newPaneAccounts.delete(paneId);
   return entry?.runtimeId === runtimeId ? entry.profileId : null;
+}
+
+type CodexModelChoice = { modelId: string; reasoningEffort?: Pane["reasoningEffort"] };
+
+/** The model and effort this device last ran on a Codex provider; a new pane and a switch to that provider start on it. */
+export function readLastCodexModel(provider: string): CodexModelChoice | null {
+  try {
+    const saved = JSON.parse(getSpaceRuntime().platform.localStorage.getItem(`space.cli.codex.model.${provider}`) ?? "null") as Partial<CodexModelChoice> | null;
+    return typeof saved?.modelId === "string" && saved.modelId
+      ? { modelId: saved.modelId, ...(typeof saved.reasoningEffort === "string" ? { reasoningEffort: saved.reasoningEffort } : {}) }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastCodexModel(provider: string, { modelId, reasoningEffort }: { modelId: string; reasoningEffort?: string | null }): void {
+  try {
+    getSpaceRuntime().platform.localStorage.setItem(`space.cli.codex.model.${provider}`, JSON.stringify({ modelId, reasoningEffort }));
+  } catch {
+    // Preference storage is optional.
+  }
 }

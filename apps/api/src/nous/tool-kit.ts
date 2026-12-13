@@ -6,7 +6,8 @@ import type { NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } fro
 import { clipText, schemas, wordClip, type NousToolName } from "./tool-definitions.js";
 import { longQuotaWait } from "../agents-dashboard.js";
 import { DEVICE_APPROVAL } from "../signin-readback.js";
-import { COPILOT_QUESTION_SOURCES, heldForNous, isTestRoom, NEEDS_YOU_GO_NOW, needsOperatorHandsText } from "@space/contracts";
+import { COPILOT_QUESTION_SOURCES, heldForNous, isTestRoom, NEEDS_YOU_GO_NOW, needsOperatorHandsText, needsYouBackOwed } from "@space/contracts";
+import { heldBriefRefusal } from "../notifications/needs-you-gate.js";
 import { sendOrderIssue } from "./send-order.js";
 import { stopOrderRefusal } from "./stop-order.js";
 import { cosine, NOUS_LESSON_SAME_CAUSE, renderLessons, type LessonMatch } from "./lessons.js";
@@ -27,11 +28,11 @@ import { TICKET_IN_WORDS } from "./followups.js";
 import { workingGuard } from "./busy-pane-guard.js";
 import { claimLock, quotedOperatorKeys } from "./work-claims.js";
 import { CLOSEOUT_NEXT, noRoomCloses, NOUS_SAVE_YOURSELF, workOpen } from "./save-request.js";
-import { answersSameQuestion, cardStems, foldText, sameCardSubject, holdsFact, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST, cannotWorkRules, principleConflicts, ruleRecommendation } from "./pane-notices.js";
+import { answersSameQuestion, cardStems, foldText, sameCardSubject, holdsFact, holdsFactInLine, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST, cannotWorkRules, principleConflicts, ruleRecommendation } from "./pane-notices.js";
 import { closeoutKeepsOpen } from "./pane-later-holds.js";
-import { NOUS_CARD_ANSWER } from "./progress.js";
+import { cardAnswerOnly, NOUS_CARD_ANSWER } from "./progress.js";
 import { ruleAccountNames } from "./account-rule.js";
-import { OPERATOR_TURN_GRACE_MS, operatorPromptReason, operatorWorkHold } from "../queue-operator-grants.js";
+import { operatorPromptReason } from "../queue-operator-grants.js";
 import { operatorCloseReason } from "./operator-pane-close.js";
 import type { MailThread } from "@space/contracts";
 import { asksPhoneNumber } from "./phone-number-question.js";
@@ -64,12 +65,14 @@ export function createToolKit(deps: NousToolDeps) {
   const linkDown = new Map<string, { at: string; error: string }>();
   /** R65: an operator rule or earlier answer holding an item's question decides it, and a fact held in Space or copilot memory is read, not asked; `ruleDiffers` lets it through and shows on the card. */
   async function heldAnswer(owner: string, paneId: string | null, items: Array<{ text: string; question?: string; options?: string[]; recommended?: string; code?: true; ruleDiffers?: string; triedStored?: string;
-    ref?: string; target?: string; steps?: string[]; files?: string[] }>, plan?: string):
+    ref?: string; target?: string; steps?: string[]; files?: string[]; about?: string; why?: string }>, plan?: string):
     Promise<NousToolOutcome | null> {
     const memory = deps.cardMemory ? await deps.cardMemory().catch(() => []) : [];
     const rules = memory.filter((entry) => entry.rule);
     // 13/11 Cartesia card (Jack's needs-you open since 04:06, Nous's card on his pane at 04:09 from a parallel turn): one pane, one ask, whatever its words.
-    const paneAsk = paneId && deps.paneNotices?.open ? (await deps.paneNotices.open(owner).catch(() => [])).find((card) => card.paneId === paneId && card.source === "AGENT") : undefined;
+    const paneAsk = paneId && deps.paneNotices?.open ? (await deps.paneNotices.open(owner).catch(() => [])).find((card) => card.paneId === paneId && card.source === "AGENT")
+      // Operator 12/12 (card 773a76a6, Andy's CAMPAIGN_REVIEW): a copilot's card the operator asked back on takes Nous's reply the same way, onto that card.
+      ?? (await deps.notifications?.list(owner).catch(() => []) ?? []).find((card) => card.paneId === paneId && needsYouBackOwed(card)) : undefined;
     // Nous's note meets the card rules, so no card is released unchecked.
     const said = paneAsk?.payload.heldForNous ? cardAsk({ title: "", body: "", payload: { items } }) : null;
     const refused = said && (stepsOrTimingRefusal(said)
@@ -83,9 +86,13 @@ export function createToolKit(deps: NousToolDeps) {
       releasing ? `Card ${paneAsk!.id} ("${clipText(paneAsk!.title, 80)}") from the pane's agent stays held: ${gap}` : gap);
     const answerable = releasing && !heldNeedsHands(paneAsk!) ? notHandsRefusal(items) : null; // 2/12 nous_msg:48a2da9a: released only for the operator's hands.
     if (answerable) return hold("The pane's held card stays held", `Card ${paneAsk!.id} ("${clipText(paneAsk!.title, 80)}") from the pane's agent stays held: ${answerable.replace(/^Not raised: /, "")}`);
+    // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a card held for its brief is shown only completed; at the hour's end it goes with its gaps written.
+    const lacks = paneAsk ? heldBriefRefusal(paneAsk, items) : null;
+    if (lacks) return hold("The pane's held card stays held", `Card ${paneAsk!.id} ("${clipText(paneAsk!.title, 80)}") from the pane's agent stays held: ${lacks} Nothing was shown.`);
     const released = paneAsk && deps.paneNotices?.release ? await deps.paneNotices.release(owner, paneAsk, items).catch(() => null) : null;
     if (released) return { ok: true, display: "Showed the pane's held card to the operator", result: `Card ${released.id} ("${clipText(released.title, 80)}") from the pane's agent `
-      + "was held for you; it shows in Needs you now with your note first. Their answer goes to that pane and reaches you; nothing else was raised." };
+      // 12/12 stage 4: the same path puts Nous's reply to the operator's question back onto the agent's own card.
+      + `${paneAsk!.payload.heldForNous ? "was held for you" : "waited for a reply to the operator's question back"}; it shows in Needs you now with your note first. Their answer goes to that pane and reaches you; nothing else was raised.` };
     if (paneAsk) return hold("The pane's own card is open", `Card ${paneAsk.id} ("${clipText(paneAsk.title, 80)}") from the pane's agent already asks the operator; their answer `
       + "goes to that pane. Tell the pane what to add, or wait for the answer (it reaches you); nothing was raised.");
     let others: Array<{ id: string; title: string; items: Array<{ text: string; keys: string[] }> }> | null = null;
@@ -143,7 +150,7 @@ export function createToolKit(deps: NousToolDeps) {
       const phones = asksPhoneNumber(said) && !/\bsms\b/i.test(said) ? await phoneFacts(owner, memory) : [];
       if (phones.length) return hold("Space already holds this", `${phones.join("; ")} hold the phone "${clipText(asked, 120)}" asks for: use it (space_memory_recall reads them); `
         + "nothing was raised. Only if none of them is the number this needs, raise the item again with ruleDiffers saying why.");
-      const fact = memory.find((entry) => !entry.rule && holdsFact(stems, entry.stems));
+      const fact = memory.find((entry) => !entry.rule && holdsFact(stems, entry.stems) && holdsFactInLine(stems, entry));
       const copilot = fact || !deps.copilotMemory ? null : (await deps.copilotMemory(owner, asked).catch(() => []))
         .find((hit) => !/pass(?:word|phrase|code)|secret|token|api.?key|private.?key|credential/i.test(hit.key ?? "") && holdsFact(stems, cardStems(`${hit.key ?? ""} ${hit.text}`)));
       const found = fact ? `Space Memory [${fact.id}] "${clipText(fact.title, 160)}"` : copilot ? `${copilot.source} memory ${copilot.id} "${clipText(`${copilot.key ? `${copilot.key}: ` : ""}${copilot.text}`, 160)}"` : null;
@@ -221,13 +228,13 @@ export function createToolKit(deps: NousToolDeps) {
     return pairs.find((pair) => !apart(pair.text) && (sameCardSubject(asked, pair.text)
       || Boolean(mine && vectors!.get(pair.text) && cosine(mine, vectors!.get(pair.text)!) >= NOUS_LESSON_SAME_CAUSE))) ?? null;
   }
-  /** An answer the operator gave from a card answers Nous's own question, so it never counts as a correction. */
+  /** An answer the operator gave from a card answers Nous's own question, so it never counts as a correction; a question back does (12/12, `cardAnswerOnly`). */
   async function withoutCardAnswerCorrections<T extends { correction?: boolean; messageIds?: string[] }>(requests: T[], ctx: NousToolContext): Promise<T[]> {
     if (!requests.some((request) => request.correction && request.messageIds?.length)) return requests;
     const current = ctx.turn?.operatorMessage;
     const rows = deps.listConversation ? await deps.listConversation(ctx.owner) : [];
     const content = (id: string) => current?.id === id ? current.content : rows.find((row) => row.id === id)?.content;
-    const cardAnswer = (id: string) => NOUS_CARD_ANSWER.test(content(id) ?? "");
+    const cardAnswer = (id: string) => cardAnswerOnly(content(id) ?? "");
     return requests.map((request) => {
       if (!request.correction || !request.messageIds?.length || !request.messageIds.every(cardAnswer)) return request;
       return without(request, "correction") as T;
@@ -917,7 +924,7 @@ export function createToolKit(deps: NousToolDeps) {
     // A one-time code ask whose page is gone has no cause left; when that cannot be told, it stays.
     const text = `${item.title}\n${item.body ?? ""}`;
     // A copilot's NEEDS_USER still held for Nous was never shown, so nothing waits and Nous may close it; code asks, agents' needs-you, identity checks and the operator's own interviews or tests stay guarded.
-    if (item.kind === "NEEDS_USER" && COPILOT_QUESTION_SOURCES.includes(item.source) && heldForNous(item)
+    if (item.kind === "NEEDS_USER" && COPILOT_QUESTION_SOURCES.includes(item.source) && item.payload.heldForNous && heldForNous(item)
       && !(item.payload.ask as { code?: unknown } | undefined)?.code && !codeAsk([text])
       && !needsOperatorHandsText(`${text}\n${(item.payload.ask as { question?: unknown } | undefined)?.question ?? ""}`)) return null;
     if (paneId && item.roomId && deps.codePageOpen && ((item.payload.ask as { code?: unknown } | undefined)?.code || codeAsk([text]))
@@ -1039,14 +1046,13 @@ export function createToolKit(deps: NousToolDeps) {
   }
 
   const paneSince = async (pane: Pane) => await deps.paneSince?.(pane.roomId, pane.id).catch(() => null) ?? null;
-  /** The operator's panes that take no work from Nous now, as refusal text (operatorWorkHold); a turn of the operator's own message, or an answer to the pane's open question, still sends there. */
+  /** An idle gap in the operator's thread is no permission for unrelated work (nous_msg:3a665da35aa3487ebba95a9d). */
   async function operatorWorkGuard(panes: Pane[], ctx: NousToolContext): Promise<{ held: Pane[]; text: string } | null> {
     if (ctx.answering || (ctx.turn?.reason === "OPERATOR" && ctx.turn.operatorMessage?.person)) return null;
-    // Only a pane the operator prompted is read: every other send keeps its one read of the pane.
-    const theirs = (await Promise.all(panes.filter((pane) => operatorPromptReason(pane.id)).map(async (pane) => ({ pane, why: operatorWorkHold(pane.id, (await deps.inspectPane(pane).catch(() => null))?.state === "RUNNING", await paneSince(pane)) }))))
+    const theirs = panes.map((pane) => ({ pane, why: operatorPromptReason(pane.id) }))
       .filter(({ why }) => why);
     return theirs.length ? { held: theirs.map(({ pane }) => pane), text: `Not sent to ${theirs.map(({ pane, why }) => `${paneLabel(pane)} (${why})`).join("; ")}: the operator works there, `
-      + `so it takes no work from you while its turn runs or in the ${OPERATOR_TURN_GRACE_MS / 60_000} min after it; only a turn of their own message sends there. `
+      + "so it takes no unrelated work from you even while idle; only a turn of their own message or an answer to its question sends there. "
       + "Send this work to another idle pane of the same room, or open a new pane for it with space_open_panes." } : null;
   }
   /** 2026-11-15 REVIEW (operator corrections: panes closed with work left): a pane whose newest own report is not done or failed has open work. */

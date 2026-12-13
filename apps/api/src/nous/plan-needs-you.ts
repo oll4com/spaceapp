@@ -1,4 +1,4 @@
-import { heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_KINDS, NEEDS_YOU_START_NOW, needsYou, planIsParked, type ClipboardItem, type NeedsYouBrowserPage, type NeedsYouField, type NotificationListQuery, type NotificationRaiseInput, type NousDecision, type PlanResumeCondition, type SpaceNotification } from "@space/contracts";
+import { cutAtBoundary, heldForNous, NEEDS_YOU_GO_NOW, NEEDS_YOU_QUESTION_MAX, NEEDS_YOU_TITLE_MAX, NEEDS_YOU_KINDS, NEEDS_YOU_START_NOW, needsYou, needsYouBrief, planIsParked, type ClipboardItem, type NeedsYouBrowserPage, type NeedsYouField, type NotificationListQuery, type NotificationRaiseInput, type NousDecision, type PlanResumeCondition, type SpaceNotification } from "@space/contracts";
 import type { NousRepository } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import { agentNeedsYouKey } from "../pane-reports.js";
@@ -16,6 +16,8 @@ import { allNotifications, CLOSED_PANE_NOTICE_PREFIX, NOUS_PANE_NOTICE_PREFIX, N
  */
 export const PLAN_NOTICE_PREFIX = NOUS_PLAN_NOTICE_PREFIX;
 export const planNoticeKey = (planId: string) => `${PLAN_NOTICE_PREFIX}${planId}`;
+// Stage 7 (12/12: one plan card raised again every 30 s for 134 minutes): Postgres jsonb stores a field as {type, label}, so compare values, not key order.
+const fieldsKey = (fields: unknown) => JSON.stringify(Array.isArray(fields) ? fields.map((field: { label?: unknown; type?: unknown }) => [field.label, field.type]) : null);
 /** A closed pane's asks with no plan to carry them: one room item per pane (Needs you lists it without an open pane, contracts `needsYou`). */
 export const closedPaneNoticeKey = (paneId: string) => `${CLOSED_PANE_NOTICE_PREFIX}${paneId}`;
 
@@ -128,7 +130,7 @@ export function planWaitPage(what: string, about: string | null): string | null 
   const host = [...what.matchAll(/(?<![\w@./-])(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![\w@/-])/gi)].map((match) => match[0]).find((entry) => !FILE_NAME.test(entry));
   return host ? `https://${host.toLowerCase()}/` : null;
 }
-export const titleOf = (plan: ClipboardItem) => (plan.title ?? plan.text.split("\n")[0] ?? plan.id).slice(0, 200);
+export const titleOf = (plan: ClipboardItem) => cutAtBoundary(plan.title ?? plan.text.split("\n")[0] ?? plan.id, NEEDS_YOU_TITLE_MAX);
 /** The plans a card names: its `planId`, and the plan ids its items came from. */
 const plansOf = (card: SpaceNotification) => [card.payload.planId, ...(Array.isArray(card.payload.items) ? card.payload.items.map((item: { ref?: unknown }) => item?.ref) : [])]
   .filter((id): id is string => typeof id === "string" && id.startsWith("clipboard:"));
@@ -208,7 +210,7 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         // Nous's or a carried card stays; Space's own is raised again only for a new wait, when its answers' shape changed (buttons ↔ typed) or it
         // predates its why (30/11).
         if (current && (!current.payload.derived || (current.payload.what === what && currentAsk?.question === question && typeof current.payload.why === "string"
-          && JSON.stringify(currentAsk?.options ?? null) === JSON.stringify(options) && JSON.stringify(currentAsk?.fields ?? null) === JSON.stringify(fields ?? null) && (typed ? currentAsk?.answerKind === "text" : true)))) continue;
+          && JSON.stringify(currentAsk?.options ?? null) === JSON.stringify(options) && fieldsKey(currentAsk?.fields) === fieldsKey(fields) && (typed ? currentAsk?.answerKind === "text" : true)))) continue;
         // shortcut: only the plan's own key and its pane's keys are read, so an answer on a card tied by planId from another pane is not seen; read
         // the tied cards too if such an item comes back. A reopened wait (`reopened`, from the plan's update) is asked again.
         if (!reopened.includes(plan.id) && await answered(owner, plan, what)) continue;
@@ -233,7 +235,7 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
             body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: plan.roomId ? { roomId: plan.roomId, ...(plan.paneId ? { paneId: plan.paneId } : {}) } : {}, dedupeKey: key, telegram: null,
             // No recommendation (raise adds none to a derived card): only the operator says the wait is done or approved.
             payload: { planId: plan.id, derived: true, what, why: about, ...(page ? { browserPage: page } : {}), ...(code ? { codePane: plan.paneId } : {}),
-              ask: { question: question.length > 300 ? `${question.slice(0, 299)}…` : question, ...(code ? { code: true } : {}), ...(options ? { options } : {}),
+              ask: { question: cutAtBoundary(question, NEEDS_YOU_QUESTION_MAX), ...(code ? { code: true } : {}), ...(options ? { options } : {}),
                 ...(typed ? { answerKind: "text" } : {}), ...(fields ? { fields } : {}), answer: { kind: "NOUS" } } }
           }, { realert: Boolean(current) });
           raised += 1;
@@ -305,7 +307,8 @@ export function createPlanNeedsYou(deps: PlanNeedsYouDeps) {
         const roomId = first!.roomId ?? plan?.roomId ?? null;
         await notifications.raise({
           ownerUserId: owner, roomId, paneId: null, source: "NOUS", kind: "NEEDS_HANDS", severity: first!.severity === "INFO" ? "ATTENTION" : first!.severity,
-          title: first!.title, body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId } : {}, dedupeKey, telegram: null,
+          // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): titled by what it is about; its copied brief names the pane that asked (origin, "Asked by").
+          title: cutAtBoundary(needsYouBrief(first!).subject || first!.title, NEEDS_YOU_TITLE_MAX), body: body.length > 2000 ? `${body.slice(0, 1999)}…` : body, link: roomId ? { roomId } : {}, dedupeKey, telegram: null,
           // Carried, never `derived`: it stays until the plan closes or it is answered, whatever the plan's waitsOn says.
           payload: { ...first!.payload, ...(plan ? { planId: plan.id } : {}), ...(staleGoNow ? { recommendedDefault: true } : {}), derived: false,
             carried: [first!, ...more].map((card) => ({ paneId, dedupeKey: card.dedupeKey, id: card.id })),

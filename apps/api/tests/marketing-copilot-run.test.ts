@@ -16,6 +16,7 @@ import { createMarketingCopilotService } from "../src/marketing-copilot/service.
 import type { RoomPaneObservation } from "../src/room-pane-control.js";
 import { roomTerminalState } from "../src/room-terminal-screen.js";
 import { pngOf } from "./fixtures/design-png.js";
+import { statedByDefault } from "./support/stated-asks.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const temporaryRoots: string[] = [];
@@ -39,10 +40,10 @@ async function fixture() {
   const roomEvents: Event[] = [];
   eventBus.subscribe((event) => { if (event.type === "MARKETING_COPILOT_UPDATED") roomEvents.push(event); });
   const kickoffs: Array<{ paneId: string; runId: string }> = [];
-  const app = await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false,
+  const app = statedByDefault(await createApp({ store, config, eventBus, jobApplyMailTriage: false, marketingCopilotScheduler: false,
     marketingCopilotKickoff: async (pane: Pane, run: MarketingRun) => { kickoffs.push({ paneId: pane.id, runId: run.id }); },
     designKickoff: async () => undefined, designRender: async (_owner, input) => ({ bytes: pngOf(input.width, input.height), mimeType: "image/png", width: input.width, height: input.height }),
-    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } });
+    auth: { sessionSecret: "test-secret-with-enough-length", devLogin: true, secureCookies: false } }));
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "space@space.local", password: "space-dev" } });
   const cookie = `space_session=${login.cookies.find((entry) => entry.name === "space_session")?.value}`;
   const csrf = await app.inject({ method: "GET", url: "/api/auth/csrf", headers: { cookie } });
@@ -74,21 +75,22 @@ describe("marketing copilot run loop", () => {
     }
   });
 
-  it("a needs-user note asks its ask alone with its options; its details are an INFO report, and with no ask the report is all (operator 30/11 nous_msg:0e4208da)", async () => {
+  it("a needs-user note asks its ask with its options and carries its details; with no ask the INFO report is all (operator 30/11 nous_msg:0e4208da, 12/12 stage 5)", async () => {
     const { app, headers, agent } = await fixture();
     const cards = async () => (await app.inject({ method: "GET", url: "/api/notifications?status=ALL&source=MARKETING_COPILOT", headers })).json().notifications as Array<{ kind: string; severity: string; title: string; body: string; payload: Record<string, unknown> }>;
     try {
       expect((await app.inject({ method: "POST", url: `${cli}/note`, headers: agent, payload: { message: "LinkedIn locked the page after 3 posts today.", needsUser: true,
         ask: "Unlock the LinkedIn page today?", options: ["Done", "Later"], recommended: "Done" } })).statusCode).toBe(200);
-      await vi.waitFor(async () => expect(await cards()).toHaveLength(2));
+      await vi.waitFor(async () => expect(await cards()).toHaveLength(1));
       const question = (await cards()).find((card) => card.kind === "NEEDS_USER")!;
       expect(question).toMatchObject({ severity: "ATTENTION", title: "Unlock the LinkedIn page today?" });
       expect(question.payload.ask).toMatchObject({ question: "Unlock the LinkedIn page today?", options: ["Done", "Later"], recommended: "Done", answer: { kind: "NOUS" } });
-      expect(question.body).not.toContain("3 posts");
-      expect((await cards()).find((card) => card.kind === "REPORT")).toMatchObject({ severity: "INFO",
-        body: "LinkedIn locked the page after 3 posts today.\n\nWhat you need to do: Unlock the LinkedIn page today? (asked in its own card)" });
+      // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the details are the card's body; no INFO report says them twice.
+      expect(question.body).toContain("LinkedIn locked the page after 3 posts today.");
+      expect((await cards()).find((card) => card.kind === "REPORT")).toBeUndefined();
       await app.inject({ method: "POST", url: `${cli}/note`, headers: agent, payload: { message: "Weekly: 4 posts, 120 views.", needsUser: true } });
-      await vi.waitFor(async () => expect(await cards()).toHaveLength(3));
+      await vi.waitFor(async () => expect(await cards()).toHaveLength(2));
+      expect((await cards()).find((card) => card.kind === "REPORT")).toMatchObject({ severity: "INFO", body: "Weekly: 4 posts, 120 views.\n\nWhat you need to do: nothing" });
       expect((await cards()).filter((card) => card.kind === "NEEDS_USER")).toHaveLength(1);
     } finally {
       await app.close();
@@ -358,7 +360,14 @@ describe("marketing copilot run loop", () => {
       const delivered = await app.inject({ method: "POST", url: `${designUrl}/requests/${encodeURIComponent(requestId)}/deliver`, headers, payload: { assetIds: [asset.id] } });
       expect(delivered.json().request).toMatchObject({ status: "DELIVERED", message: null });
       const post = (await app.inject({ method: "GET", url: `${cli}/posts/${encodeURIComponent(created.id)}`, headers: agent })).json().post;
-      expect(post.assets).toEqual([expect.objectContaining({ artifactId: asset.artifactId, label: "X post", kind: "IMAGE" })]);
+      // The designer's description arrives as the graphic's alt; the operator corrects it in the review.
+      expect(asset.description).toBeTruthy();
+      expect(post.assets).toEqual([expect.objectContaining({ artifactId: asset.artifactId, label: "X post", kind: "IMAGE", alt: asset.description })]);
+      const review = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: `/api/panes/${encodeURIComponent(pane.id)}/marketing-copilot/posts/${encodeURIComponent(created.id)}/review`, headers, payload });
+      expect((await review({ decision: "edit", body: post.body, assetAlts: ["x".repeat(1001)] })).statusCode).toBe(422);
+      const edited = await review({ decision: "edit", body: post.body, assetAlts: ["A purple card that reads Rooms"] });
+      expect(edited.statusCode).toBe(200);
+      expect(edited.json().post.assets).toEqual([expect.objectContaining({ artifactId: asset.artifactId, alt: "A purple card that reads Rooms" })]);
     } finally {
       await app.close();
     }

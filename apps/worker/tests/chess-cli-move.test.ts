@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   chessCliMoveEnvironment,
+  cliFailureSummary,
   startChessMoveServer,
   validateChessCliMoveInput,
   type ChessCliMoveInput,
@@ -43,6 +44,12 @@ function post(socketPath: string, body: unknown, options: { abortAfterMs?: numbe
 }
 
 describe("chess CLI moves in the worker", () => {
+  it("names a Claude JSON error record by its result text", () => {
+    expect(cliFailureSummary(`{"duration_api_ms":0,"is_error":true,"session_id":"x","usage":{"input_tokens":0},"result":"Prompt is too long"}\n`, "fallback")).toBe("Prompt is too long");
+    expect(cliFailureSummary("plain failure line\nmore", "fallback")).toBe("plain failure line");
+    expect(cliFailureSummary("{not json", "fallback")).toBe("{not json");
+  });
+
   it("accepts only bounded, well-formed moves", () => {
     expect(validateChessCliMoveInput(base).timeoutMs).toBe(30_000);
     expect(validateChessCliMoveInput({ ...base, timeoutMs: 10_000_000 }).timeoutMs).toBe(180_000);

@@ -38,7 +38,7 @@ export function registerSecurityCopilotRoutes(app: FastifyInstance, service: Sec
   }
   const param = (request: FastifyRequest, name: string, schema: z.ZodType<string>): string => (parseQuery(z.object({ id: paneIdSchema, [name]: schema }).strict(), request.params) as Record<string, string>)[name]!;
 
-  app.get(`${base}/settings`, routeOptions, async (request) => ({ metadata: service.metadata((await paneOf(request)).pane) }));
+  app.get(`${base}/settings`, routeOptions, async (request) => { const { owner, pane } = await paneOf(request); return { metadata: await service.metadata(owner, pane) }; });
   app.put(`${base}/settings`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);
     const metadata = await service.updateSettings(owner, pane, parseBody(securityCopilotPaneMetadataSchema, request.body ?? {}));
@@ -50,7 +50,7 @@ export function registerSecurityCopilotRoutes(app: FastifyInstance, service: Sec
     const { owner, pane } = await paneOf(request);
     const [run, summary, hosts, findings, actions, events] = await Promise.all([service.runView(owner, pane), service.summary(owner), service.hostList(owner),
       service.findings(owner, { limit: 300 }), service.actions(owner, { limit: 50 }), service.events(owner, pane, 100)]);
-    return { metadata: service.metadata(pane), run, summary, hosts, findings, actions, events };
+    return { metadata: await service.metadata(owner, pane), run, summary, hosts, findings, actions, events };
   });
   app.post(`${base}/briefs`, routeOptions, async (request) => {
     const { owner, pane } = await paneOf(request);

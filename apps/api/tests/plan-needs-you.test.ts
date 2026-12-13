@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventSchema, needsYouAnswerKind, type ClipboardItem, type NousDecision } from "@space/contracts";
+import { eventSchema, needsYouAnswerKind, needsYouBrief, type ClipboardItem, type NousDecision } from "@space/contracts";
 import { InMemoryNousRepository, InMemorySpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
@@ -77,6 +77,10 @@ describe("Plan Needs you", () => {
     await f.needs.sync(owner);
     const [card] = await f.waiting();
     expect((card!.payload.ask as { fields?: unknown }).fields).toEqual([{ label: "Weight", type: "text" }, { label: "Height", type: "text" }, { label: "Age", type: "text" }]);
+    expect((await f.needs.sync(owner)).raised).toBe(0);
+    // Stage 7 (12/12: one plan card raised again every 30 s for 134 minutes): Postgres jsonb hands the fields back as {type, label}; that is no change.
+    const ask = card!.payload.ask as { fields: Array<{ label: string; type: string }> };
+    await f.service.addPayload(owner, card!.id, { ask: { ...ask, fields: ask.fields.map(({ label, type }) => ({ type, label })) } });
     expect((await f.needs.sync(owner)).raised).toBe(0);
   });
 
@@ -350,6 +354,18 @@ describe("Plan Needs you", () => {
     const carried = (await f.waiting()).find((card) => card.dedupeKey === planNoticeKey("clipboard:openPlan1"));
     expect(carried?.payload).toMatchObject({ recommendedDefault: true, ask: { question: "Start now?", answer: { kind: "NOUS" } } });
     expect((carried?.payload.ask as Record<string, unknown>).recommended).toBeUndefined();
+  });
+
+  it("12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): a carried card is titled by its subject and its brief names the pane that asked", async () => {
+    const f = fixture([plan("clipboard:openPlan2", { paneId: "pane:pAsk", waitsOn: null })]);
+    const brief = { subject: "The lab's power switches", origin: { source: "AGENT", room: "Lab", pane: "Power work", agent: "Kate", triggers: [] }, why: "", gaps: [] };
+    await f.service.raise({ ownerUserId: owner, roomId: "room:r1", paneId: "pane:pAsk", source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Turn on switches 3 and 4",
+      body: "Turn on switches 3 and 4, then say done", link: { roomId: "room:r1", paneId: "pane:pAsk" }, dedupeKey: agentNeedsYouKey("pane:pAsk"), telegram: null,
+      payload: { planId: "clipboard:openPlan2", brief, ask: { question: "Turn on switches 3 and 4?", options: ["Done", "Later"], answer: { kind: "PANE" } } } });
+    expect(await f.needs.carry(owner, "pane:pAsk")).toBe(1);
+    const carried = (await f.waiting()).find((card) => card.dedupeKey === planNoticeKey("clipboard:openPlan2"))!;
+    expect(carried.title).toBe("The lab's power switches");
+    expect(needsYouBrief(carried).origin).toMatchObject({ source: "NOUS", room: "Lab", pane: "Power work", agent: "Kate" });
   });
 
   it("operator 30/11 10:10 BKK (b1e8cc16, «δεν καταλαβαινω τι θελεις να κανω»): no twin of a closed card, the waiting step as Why, answers that fit the ask", async () => {

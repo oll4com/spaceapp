@@ -198,7 +198,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     if (stickyOk && !fillFirst) return { account: accounts.find((candidate) => candidate.id === stickyState.accountId), result: null, pooled, fallback: false };
     // Pace cap ON again (operator 11/12, nous_msg:1dea3f4f): new background work stops at today's share of each account's week (paceCapApplies).
     const result = selectAccount(states, { now: now() / 1000, routingStrategy: settings.routingStrategy, preferEarlierReset: settings.preferEarlierReset, weeklyPace: true,
-      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap, weekRunway: true,
+      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap: paceCap && settings.paceCapEnabled !== false, weekRunway: true,
       fillFirst: fillFirst ? { reserve: pooled < 2 ? null : priority ? "PRIORITY" : "NORMAL", reservePercent: settings.claudeReservePercent, sticky: stickyOk ? stickyState.accountId : null } : null,
       accountNames: Object.fromEntries(accounts.map((candidate) => [candidate.id, candidate.alias ?? candidate.label])) });
     for (const state of states) options.pool.absorb(state);

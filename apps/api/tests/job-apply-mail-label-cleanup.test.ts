@@ -76,3 +76,14 @@ describe("job mail label cleanup", () => {
     expect(cleanupNote(result!)).toBe("Cleaned the Job Applications labels of a@example.com: 3 threads under Other, 1 under two or more labels; filed 1 → Rejections; 1 left where they were without a label; 1 kept their newest label; 1 in the trash or spam lost Other. Deleted the empty label Job Applications/Other (no mail deleted).");
   });
 });
+
+describe("jobGmailCall pacing", () => {
+  it("spaces Job Copilot Gmail calls by the gap, so a triage pass cannot burst the per-user quota", async () => {
+    const { jobGmailCall } = await import("../src/job-apply/gmail-organize.js");
+    const at: number[] = [];
+    const fetchImpl = (async () => { at.push(Date.now()); return new Response("{}", { status: 200 }); }) as typeof fetch;
+    const call = jobGmailCall("token", fetchImpl, 0, 40);
+    await Promise.all([call("/labels"), call("/labels"), call("/labels")]);
+    expect(at[2]! - at[0]!).toBeGreaterThanOrEqual(75);
+  });
+});

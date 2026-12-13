@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { apiProviderAccountListSchema, gatewayFreeLedgerLine } from "@space/contracts";
 import { describe, expect, it } from "vitest";
 import { gatewayPoolProviderAccounts } from "../src/api-provider-balance-services.js";
-import { readAzureCredit } from "../src/azure-credit-reading.js";
+import { readAzureCredit } from "@space/gateway";
 import { buildFreeLedger, loadFreeLedger } from "../src/gateway/free-ledger.js";
 import { nousProviderRooms, renderNousProviderAdvice } from "../src/nous/tokens.js";
 
@@ -39,8 +39,8 @@ describe("free-token ledger", () => {
     expect(row("GROQ")).toMatchObject({ kind: "FREE_TIER", granted: null, spent: { requests: 5 }, left: null });
     expect(ledger.rows.some((entry) => entry.provider === "OVH" || entry.provider === "CLAUDE")).toBe(false);
     // Azure reports no cost: its gpt-5-mini list price makes "left" an estimate, and the line says so.
-    expect(row("AZURE_OPENAI")).toMatchObject({ spent: { costUsd: 0.493866, estimated: true }, left: 199.51 });
-    expect(gatewayFreeLedgerLine(row("AZURE_OPENAI"))).toContain("$200.00 Space Gateway stop on the shared $5000 credit · 1.65M tokens (about $0.49) used · about $199.51 left (100%) (estimate)");
+    expect(row("AZURE_OPENAI")).toMatchObject({ spent: { costUsd: 0.493866, estimated: true }, left: 2999.51 });
+    expect(gatewayFreeLedgerLine(row("AZURE_OPENAI"))).toContain("$3000 Space Gateway stop without a billing reading, on the shared $5000 credit · 1.65M tokens (about $0.49) used · about $3000 left (100%) (estimate)");
   });
 
   it("puts the same line on the Quotas pool rows and in Nous's provider advice", () => {
@@ -60,16 +60,16 @@ describe("free-token ledger", () => {
     const reading = { day: "2026-11-07", readAt: "2026-11-07T02:21:21+00:00", leftUsd: 3548.9, expires: "2027-08-04" };
     const fresh = buildFreeLedger({ accounts: [...accounts, { provider: "AZURE_OPENAI", status: "ACTIVE" }], usage, poolModels, now, azureCredit: reading });
     const azure = fresh.rows.find((entry) => entry.provider === "AZURE_OPENAI")!;
-    expect(azure).toMatchObject({ left: 199.51, sharedCredit: { left: 3548.9, granted: 5000, currency: "USD", readAt: reading.readAt, stale: false } });
+    expect(azure).toMatchObject({ left: 2999.51, sharedCredit: { left: 3548.9, granted: 5000, currency: "USD", readAt: reading.readAt, stale: false } });
     expect(azure.sharedCredit!.scope).toContain("not Azure OpenAI alone");
     // Operator 10/12: the real balance leads the line; the Gateway's own record follows, named an estimate.
-    expect(gatewayFreeLedgerLine(azure)).toMatch(/^Shared sponsorship credit: \$3,548\.90 USD left of \$5,000\.00 \(71%\), read 2026-11-07 02:21 UTC \(Azure sponsorship credit shared.* · Space Gateway API use \(estimate\): \$200\.00 Space Gateway stop on the shared \$5000 credit · .*about \$199\.51 left/);
+    expect(gatewayFreeLedgerLine(azure)).toMatch(/^Shared sponsorship credit: \$3,548\.90 USD left of \$5,000\.00 \(71%\), read 2026-11-07 02:21 UTC \(Azure sponsorship credit shared.* · Space Gateway API use \(estimate\): \$3000 Space Gateway stop without a billing reading, on the shared \$5000 credit · .*about \$3000 left/);
     expect(fresh.rows.filter((entry) => entry.sharedCredit).map((entry) => entry.provider)).toEqual(["AZURE_OPENAI"]);
     // The provider balance API (nous_msg:e5dcac0f): the real reading of the whole $5,000 credit is the card; the pool's own $200 stop stays in the detail.
     const apiRow = gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE" }], "2026-11-07T12:00:00.000Z", fresh)[0]!;
     expect(apiRow).toMatchObject({ balance: "$3,548.90", usage: "$1,451.10", currency: "USD", limit: "$5,000.00", remainingPercent: 71,
       sharedBalance: { left: 3548.9, granted: 5000, currency: "USD", stale: false } });
-    expect(apiRow.detail).toContain("Space Gateway API use (estimate): $200.00 Space Gateway stop on the shared $5000 credit");
+    expect(apiRow.detail).toContain("Space Gateway API use (estimate): $3000 Space Gateway stop without a billing reading, on the shared $5000 credit");
     expect(apiProviderAccountListSchema.parse({ data: [apiRow], pagination: { page: 1, pageSize: 1, totalItems: 1, totalPages: 1 }, source: "test", isStale: false, error: null,
       checkedAt: "2026-11-07T12:00:00.000Z" }).data[0]!.sharedBalance).toEqual(apiRow.sharedBalance);
 
@@ -81,13 +81,26 @@ describe("free-token ledger", () => {
     expect(missing.sharedCredit).toBeUndefined();
     expect(gatewayFreeLedgerLine(missing)).not.toContain("Shared sponsorship");
     // Without a reading the card falls back to the pool's estimate, labelled as one.
-    expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE" }], "2026-11-07T12:00:00.000Z", { rows: [missing], at: "" })[0]!.balance).toBe("$199.51 (estimate)");
+    expect(gatewayPoolProviderAccounts([{ provider: "AZURE_OPENAI", status: "ACTIVE" }], "2026-11-07T12:00:00.000Z", { rows: [missing], at: "" })[0]!.balance).toBe("$2999.51 (estimate)");
     // No daily check written, or an unreadable one: the ledger still loads, without the shared line.
     const repository = { listAccounts: async () => [], providerDailyUsage: async () => [] };
     const pools = async () => poolModels;
     expect(await readAzureCredit(join(tmpdir(), "azure-credit-none"))).toBeNull();
     const broken = await loadFreeLedger(repository as never, pools, now, async () => { throw new Error("Azure daily check has no credit left in USD."); });
     expect(broken.rows.find((entry) => entry.provider === "AZURE_OPENAI")!.sharedCredit).toBeUndefined();
+  });
+
+  // 11/12 (Bruno: 5 OpenCode panes idle): Z.AI at $270.58 of $300 is past the Gateway's 90% stop, so the advice says avoid, never "use now Z.ai GLM".
+  it("marks a dollar grant at the Gateway's 90% stop exhausted, so the advice says avoid it", () => {
+    const zai = (costUsd: number) => buildFreeLedger({ accounts: [{ provider: "ZAI", status: "ACTIVE" }], now: Date.parse("2026-12-11T12:00:00.000Z"), poolModels: null,
+      usage: [{ provider: "ZAI", day: "2026-12-10", requests: 900, inputTokens: 9_000_000, outputTokens: 900_000, reasoningTokens: 0, costUsd }] });
+    const [stopped] = gatewayPoolProviderAccounts([{ provider: "ZAI", status: "ACTIVE" }], "2026-12-11T12:00:00.000Z", zai(270.58));
+    expect(stopped).toMatchObject({ id: "gateway-zai", status: "EXHAUSTED" });
+    expect(stopped!.detail).toContain("at Space Gateway's 90% stop");
+    const advice = renderNousProviderAdvice(nousProviderRooms([], [stopped!], now), (value) => value, "UTC");
+    expect(advice).not.toContain("use now Z.ai GLM");
+    expect(advice).toMatch(/avoid .*\(no balance left\)/);
+    expect(gatewayPoolProviderAccounts([{ provider: "ZAI", status: "ACTIVE" }], "2026-12-11T12:00:00.000Z", zai(200))[0]).toMatchObject({ status: "CONNECTED" });
   });
 
   // nous_msg:e5dcac0f: AMD Token Lab's 403 access_expired (6/12) is the access period, not a key to replace.

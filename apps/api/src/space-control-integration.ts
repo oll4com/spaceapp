@@ -197,6 +197,17 @@ export function createSpaceControlIntegration(deps: SpaceControlIntegrationDeps)
         delete invokeBody.confirm;
         delete invokeBody.confirmed;
       }
+      // 12/12 (engproj:SeR99gXJhrkM): PATCH /api/panes/:id dropped securityCopilotMetadata; the settings route validates, audits and runs updateSettings.
+      if (action.operation === "panes.update" && invokeBody && "securityCopilotMetadata" in invokeBody) {
+        if ((await store.getPane(effectiveId!)).mode !== "SECURITY_COPILOT") throw new SpaceConflictError("securityCopilotMetadata belongs to a Security Copilot pane.");
+        const patch = invokeBody.securityCopilotMetadata as { settings?: Record<string, unknown> } | null;
+        delete invokeBody.securityCopilotMetadata;
+        const settingsUrl = `${targetUrl}/security-copilot/settings`;
+        // Settings not sent keep their value (paused, autonomy); a sent excludedHosts is the whole new list.
+        const { metadata } = await controlInvoke(actor.id, "GET", settingsUrl) as { metadata: { settings: Record<string, unknown> } };
+        const result = await controlInvoke(actor.id, "PUT", settingsUrl, { version: 1, settings: { ...metadata.settings, ...patch?.settings } });
+        return Object.keys(invokeBody).length ? controlInvoke(actor.id, route.method, targetUrl, invokeBody) : result;
+      }
       return controlInvoke(actor.id,route.method,targetUrl,invokeBody);
     }
     if(action.kind==="cli"){

@@ -5,7 +5,7 @@ import { makeSpaceId, SpaceNotFoundError, type TaskScheduleClaim } from "@space/
 import { isCliPane } from "./pane-guards.js";
 import { atEmptyPrompt } from "./room-agent-autopilot.js";
 import { spaceTypedDraft } from "./cli-prompt-submit.js";
-import { roomComposerHolds } from "./room-terminal-screen.js";
+import { roomComposerEmpty, roomComposerHolds } from "./room-terminal-screen.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 import { handoverTarget, hasRoom, noRoomPools, quotaPool } from "./nous/quota-handover.js";
 import { CODE_WORK } from "./nous/tool-guards.js";
@@ -267,7 +267,12 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
       // A pane opened on a granted route starts on OpenCode's free default model: the run waits until Space has set the route's model.
       if (to && !primary && target?.modelId && to.terminalRuntimeId === target.runtimeId && !fits(to)) {
         const fresh = await Promise.resolve(deps.store.getPane(to.id)).catch(() => null);
-        if (fresh?.modelId !== target.modelId) return waitOrSkip(`${own}; Space opened ${target.name} pane ${to.id} for this run and its model is not set yet`);
+        if (fresh?.modelId !== target.modelId) {
+          // 12/12 Mail Operations/Bob (task:_Q4daX-78-rt): the model set at open failed ("Native state is unknown") while the CLI booted, and nothing set it again.
+          const seenTo = fresh && deps.setModel ? await deps.inspect(fresh).catch(() => null) : null;
+          const why = seenTo && seenTo.state !== "RUNNING" ? await Promise.resolve(deps.setModel!(fresh!, task.ownerUserId, target.modelId)).then(() => "", (error) => ` (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"})`) : "";
+          return waitOrSkip(`${own}; Space opened ${target.name} pane ${to.id} for this run and its model is not set yet${why}`);
+        }
         to = fresh;
       }
       if (!to) {
@@ -413,6 +418,8 @@ export function createTaskScheduleRunner(deps: TaskScheduleRunnerDeps) {
         if (pressed) { if (draftsSubmitted.size > 1_000) draftsSubmitted.clear(); draftsSubmitted.set(held, now()); }
         return notTyped(`its composer held a text Space had typed (${held === prompt ? "this task" : "another prompt"}); Space ${pressed ? "pressed Enter on it" : "could not press Enter on it"}`);
       }
+      // Goal 53bf54b0 (12/12): a limited pane at an empty prompt read as a draft and its run was dropped 20 min after due (11/12 NERO 12:29Z, Nous typed it by hand); it waits for the reset instead.
+      if (observed?.usageLimited && roomComposerEmpty(observed.screenText ?? observed.text ?? "")) return notTyped("its CLI is at a usage limit; the run types once it resets");
       return notTyped(observed?.state === "IDLE" ? "its prompt reads as holding a draft Space did not type (the operator's, or typed before an API restart)"
         : "the CLI was busy or had a draft at its prompt", "SKIPPED", true);
     }

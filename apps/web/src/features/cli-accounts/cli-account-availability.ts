@@ -454,7 +454,16 @@ export function cliAccountAvailability(input: {
   if (identity?.authStatus === "NOT_CONNECTED" && (!claudeAccount || claudeAccount.status === "CONNECTED")) return identityAvailability(identity);
   // Claude, Antigravity and Codex report quota; until the first sample arrives the account is still being checked.
   if (runtimeId === "cli:codex" && profileId === CODEX_AZURE_PROFILE_ID) {
-    return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Azure credits", description: "Azure OpenAI deployments", windows: [] };
+    // The credit Resources shows (operator 12/12): Space Gateway's Azure OpenAI row, paid per token from the shared sponsorship credit.
+    const azure = quota?.api?.data.find((candidate) => candidate.providerId === "azure_openai");
+    if (!azure) return { tone: "neutral", percent: null, color: CLI_ACCOUNT_NEUTRAL_COLOR, label: "Azure credits", description: "Azure OpenAI deployments", windows: [] };
+    const credit = apiProviderAvailability(azure);
+    const left = [azure.remainingPercent == null ? null : `${percentText(azure.remainingPercent)} left`, azure.limit ? `of ${azure.limit}` : null].filter(Boolean).join(" ");
+    // EXHAUSTED with credit left is Space Gateway's own Azure stop (12/12: $193.68 of its $200, so it sends nothing): keep the balance, name the stop.
+    const stopped = azure.status === "EXHAUSTED" && azure.balance ? { label: `${azure.balance} left`, percent: azure.remainingPercent ?? null,
+      description: `Space Gateway's Azure spending stop is reached: it sends nothing to Azure · ${credit.description}` } : {};
+    return { ...credit, ...stopped, ...(azure.status === "CONNECTED" ? { tone: "ready" as const } : {}),
+      detail: azure.status === "EXHAUSTED" && azure.balance ? `Gateway stop reached · ${left}` : left ? `Azure credits · ${left}` : "Azure credits" };
   }
   if (!quota && (runtimeId === "cli:claude" || runtimeId === "cli:gemini" || runtimeId === "cli:codex")) return identityAvailability(null);
   if (runtimeId === "cli:codex") return codexGatewayAvailability(quota?.codex ?? null, clock);

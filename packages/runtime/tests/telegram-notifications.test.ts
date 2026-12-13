@@ -110,6 +110,15 @@ describe("Telegram notification formatting and delivery", () => {
     expect(formatTelegramCompletionParts(delivery())[0]).toContain("Space — Task completed");
   });
 
+  it("opens a notification on its subject, then where it comes from, then its text (needs you stage 9)", () => {
+    const card = { sourceKey: "space-notification:notification:1", sourceType: "NOTIFICATION" as const, roomName: "Shop",
+      taskTitle: "Renewing the test shop's domain", finalResponse: "Renew it for one year?" };
+    const [sent] = formatTelegramCompletionParts(delivery({ ...card, agentLabel: "Mail Copilot · Shop · Mail 1" }));
+    expect(sent!.split("\n").slice(0, 5)).toEqual(["Renewing the test shop's domain", "From: Mail Copilot · Shop · Mail 1", `At: ${delivery().completedAt}`, "", "Renew it for one year?"]);
+    // A notification whose From does not name its room keeps the Room line.
+    expect(formatTelegramCompletionParts(delivery({ ...card, agentLabel: "Merge queue" }))[0]!.split("\n").slice(0, 3)).toEqual(["Renewing the test shop's domain", "From: Merge queue", "Room: Shop"]);
+  });
+
   it("preserves full Greek and Unicode responses across bounded labelled parts", () => {
     const finalResponse = "αβγ🙂\n".repeat(1_400);
     const parts = formatTelegramCompletionParts(delivery({ finalResponse }));

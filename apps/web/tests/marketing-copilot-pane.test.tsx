@@ -257,6 +257,24 @@ describe("post media", () => {
   });
 });
 
+describe("graphic alt text", () => {
+  it("shows each graphic's alt in a review and sends the operator's correction with the approval", async () => {
+    const post = { id: "mktpost:alt0001", ownerUserId: "user:operator", paneId: pane.id, campaignId: null, channel: "X", kind: "POST", target: null, title: null,
+      body: "Rooms of CLIs.", status: "IN_REVIEW", scheduledAt: null, reviewNote: null, ruleId: null, publishedUrl: null, publishedAt: null,
+      assets: [{ artifactId: "artifact:card1", path: "/opt/spaceapp/var/artifacts/design/card.png", label: "X post", kind: "IMAGE", alt: "A card that reads Rooms" }],
+      evidence: {}, metrics: {}, createdAt: "2026-12-12T08:00:00.000Z", updatedAt: "2026-12-12T08:00:00.000Z" } as MarketingPost;
+    apiMock.marketingPosts.mockResolvedValue({ posts: [post] });
+    render(<MarketingCopilotPane pane={pane} isVisible terminal={<div />} browser={<div />} />);
+    const alt = await screen.findByLabelText("Alt text for X post") as HTMLTextAreaElement;
+    expect(alt.value).toBe("A card that reads Rooms");
+    expect(screen.getByRole("img", { name: "A card that reads Rooms" })).toBeTruthy();
+    fireEvent.change(alt, { target: { value: "A purple card that reads Rooms" } });
+    fireEvent.click(screen.getByRole("button", { name: /Approve my version/ }));
+    await waitFor(() => expect(apiMock.decideMarketingPost).toHaveBeenLastCalledWith(pane.id, post.id,
+      { decision: "edit", title: null, body: "Rooms of CLIs.", scheduledAt: null, assetAlts: ["A purple card that reads Rooms"] }));
+  });
+});
+
 describe("Make video", () => {
   it("asks the Video pane for the channel's video format with the post as the callback, only on channels that take video", async () => {
     const base = { ownerUserId: "user:operator", paneId: pane.id, campaignId: null, kind: "POST", target: null, title: null, assets: [], scheduledAt: null, reviewNote: null, ruleId: null,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InMemoryControlRepository } from "@space/db";
-import { calmPromptActionSchema, createHeldDispatch, heldModelRunning, holdCalmPrompts, holdUnlessAllowed, mayDeliver, type HeldDelivery, type NousLoadLevel } from "../src/nous/held-dispatch.js";
+import { calmPromptActionSchema, createHeldDispatch, heldModelRunning, MODEL_MENU_LACKS, holdCalmPrompts, holdUnlessAllowed, mayDeliver, type HeldDelivery, type NousLoadLevel } from "../src/nous/held-dispatch.js";
 
 const owner = "user:operator";
 const andy = { roomId: "room:dino0001", roomName: "Dino", paneId: "pane:andy0001", paneName: "Andy" };
@@ -117,6 +117,13 @@ describe("Nous's held dispatch", () => {
     expect(await f.held.summary(owner)).toBeNull();
     expect(f.notices).toEqual([{ key: expect.stringMatching(/^held-failed:/), line: expect.stringMatching(/\(its CLI: .*do not set it again here.*"Hygiene sweep of apps\/api\/src\/gateway"/) }]);
     expect(f.notices[0]!.line).not.toContain("Set it again or drop it");
+  });
+
+  it("reads the catalogue's \"not advertised\" answers as a menu that lacks the model (RSI 11/12: 9/12 Cody counted as a failure)", () => {
+    for (const text of ["The model is not advertised by this CLI.", "The model/reasoning combination is not advertised by this CLI.",
+      "The selected model is not advertised by this OpenCode runtime.", "The selected model and reasoning effort are not advertised by this Codex runtime."]) expect(MODEL_MENU_LACKS.test(text)).toBe(true);
+    expect(MODEL_MENU_LACKS.test("The requested mode is not advertised by this CLI.")).toBe(false);
+    expect(MODEL_MENU_LACKS.test("Pane has no active session")).toBe(false);
   });
 
   it("names a model change still waiting on an unknown pane once after 15 minutes and keeps it (30/11 Dino/Finn: 83 silent tries)", async () => {

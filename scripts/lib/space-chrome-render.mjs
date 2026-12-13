@@ -65,19 +65,39 @@ export async function startChrome(profileDir, { scale } = {}) {
 }
 
 /**
+ * Shrinks text to fit (Design pane): while anything inside `selector`'s box sticks out of it, the document's `--fit` factor shrinks
+ * by 12% (at most 8 steps). One expression, so the render (from DevTools) and the Studio's live preview (as the page's own script)
+ * lay out the same; it evaluates to {fit, overflow}.
+ */
+export function fitExpression(selector) {
+  return `(() => { const root = document.documentElement; const overflows = () => { const box = document.querySelector(${JSON.stringify(selector)}); if (!box) return false;
+    const outer = box.getBoundingClientRect();
+    return [...box.querySelectorAll("*")].some((element) => { const rect = element.getBoundingClientRect();
+      return rect.width > 0 && (rect.top < outer.top - 1 || rect.bottom > outer.bottom + 1 || rect.left < outer.left - 1 || rect.right > outer.right + 1
+        || element.scrollWidth > element.clientWidth + 1); }); };
+  let fit = 1; let overflow = false;
+  for (let step = 0; ; step += 1) { overflow = overflows(); if (!overflow || step === 8) break; fit = Math.round(fit * 0.88 * 1000) / 1000; root.style.setProperty("--fit", String(fit)); }
+  return { fit, overflow }; })()`;
+}
+
+/**
  * Renders an HTML document at exactly width x height CSS pixels (device scale 1) and returns the image bytes.
  * `isolated`: no script runs and every network request fails (data: URLs never reach the network), so the document
  * shows only what it carries inline. `fitWithin` (a selector): while anything inside that box sticks out of it, the
  * document's `--fit` factor shrinks by 12% (at most 8 steps); the measuring runs from DevTools, never as page script.
+ * `measure(sid)`: runs on the tab after the shot (Design's quality checks) and its answer comes back as `measured`.
+ * `scale` 2 shoots twice the pixels of the same layout; `transparent` leaves what the document does not paint see-through (PNG);
+ * format `pdf` prints one page of exactly that size instead of a shot, with its text as text.
  * Returns the requests it blocked, the fit factor used and whether something still overflows.
  */
-export async function renderHtml(chrome, { html, width, height, format = "png", quality, isolated = false, settleMs = 800, fitWithin = null }) {
+export async function renderHtml(chrome, { html, width, height, format = "png", quality, isolated = false, settleMs = 800, fitWithin = null, measure = null, scale = 1, transparent = false }) {
   const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank" });
   const blocked = [];
   try {
     const { sessionId: sid } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
     await chrome.send("Page.enable", {}, sid);
-    await chrome.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sid);
+    await chrome.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false }, sid);
+    if (transparent) await chrome.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }, sid);
     if (isolated) {
       await chrome.send("Emulation.setScriptExecutionDisabled", { value: true }, sid);
       chrome.on("Fetch.requestPaused", (params, eventSid) => {
@@ -95,23 +115,16 @@ export async function renderHtml(chrome, { html, width, height, format = "png", 
     let fit = 1;
     let overflow = false;
     if (fitWithin) {
-      const overflows = `(() => { const box = document.querySelector(${JSON.stringify(fitWithin)}); if (!box) return false;
-        const outer = box.getBoundingClientRect();
-        return [...box.querySelectorAll("*")].some((element) => { const rect = element.getBoundingClientRect();
-          return rect.width > 0 && (rect.top < outer.top - 1 || rect.bottom > outer.bottom + 1 || rect.left < outer.left - 1 || rect.right > outer.right + 1
-            || element.scrollWidth > element.clientWidth + 1); }); })()`;
-      for (let step = 0; ; step += 1) {
-        const { result } = await chrome.send("Runtime.evaluate", { expression: overflows, returnByValue: true }, sid);
-        overflow = result?.value === true;
-        if (!overflow || step === 8) break;
-        fit = Math.round(fit * 0.88 * 1000) / 1000;
-        await chrome.send("Runtime.evaluate", { expression: `document.documentElement.style.setProperty("--fit", "${fit}")` }, sid);
-        await sleep(100);
-      }
+      const { result } = await chrome.send("Runtime.evaluate", { expression: fitExpression(fitWithin), returnByValue: true }, sid);
+      ({ fit, overflow } = result?.value ?? { fit, overflow });
     }
-    const { data } = await chrome.send("Page.captureScreenshot", { format, ...(quality && format !== "png" ? { quality } : {}),
-      clip: { x: 0, y: 0, width, height, scale: 1 }, captureBeyondViewport: false }, sid);
-    return { image: Buffer.from(data, "base64"), blocked, fit, overflow };
+    const { data } = format === "pdf"
+      // 96 CSS pixels an inch: the page is the design's own size, so nothing is scaled or split.
+      ? await chrome.send("Page.printToPDF", { printBackground: true, paperWidth: width / 96, paperHeight: height / 96, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, pageRanges: "1" }, sid)
+      : await chrome.send("Page.captureScreenshot", { format, ...(quality && format !== "png" ? { quality } : {}),
+        clip: { x: 0, y: 0, width, height, scale: 1 }, captureBeyondViewport: false }, sid);
+    const measured = measure ? await measure(sid) : undefined;
+    return { image: Buffer.from(data, "base64"), blocked, fit, overflow, measured };
   } finally {
     await chrome.send("Target.closeTarget", { targetId }).catch(() => undefined);
   }
