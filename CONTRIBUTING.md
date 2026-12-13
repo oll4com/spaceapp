@@ -50,6 +50,48 @@ select a short temporary directory you own and set `TMPDIR` for the command.
 On Windows run this particular smoke check inside WSL or a Linux development
 container. It does not certify the Windows/macOS installer.
 
+## Run it locally
+
+This is a **development setup** for source work, not an installation (for an
+installed single-owner instance, see the [getting started guide](docs/getting-started.md)).
+By default, the API uses the non-durable **in-memory store**
+(`SPACE_RUNTIME_STORE=memory`) and enables development login (`SPACE_DEV_LOGIN=true`).
+
+First build the internal `@space/*` packages if you have not already run `npm run check` or `npm run build`:
+
+```sh
+npm run check
+```
+
+Then start the API and web UI in two separate terminals from the repository root:
+
+```sh
+# Terminal 1 — API server (http://127.0.0.1:4910)
+npm run dev:api
+```
+
+```sh
+# Terminal 2 — Vite dev server (http://0.0.0.0:4911, proxies /api, /plugins, /healthz to 127.0.0.1:4910)
+npm run dev:web
+```
+
+If you are working on Temporal background workflows, run the worker in a third terminal once Temporal is listening (defaults to `SPACE_TEMPORAL_ADDRESS=127.0.0.1:7233`):
+
+```sh
+# Terminal 3 (optional) — Temporal worker
+npm run dev:worker
+```
+
+To use PostgreSQL instead of the default in-memory store, set `SPACE_DATABASE_URL`
+(or `DATABASE_URL` for migrations), apply pending SQL migrations, and start the
+API with `SPACE_RUNTIME_STORE=postgres`:
+
+```sh
+export SPACE_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/space"
+npm run db:migrate
+SPACE_RUNTIME_STORE=postgres npm run dev:api
+```
+
 ## Make and verify a small change
 
 Work on a branch, not on `main`, so the change can become a pull request:
