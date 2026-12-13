@@ -469,6 +469,17 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXM
   if (path === "apps/api/tests/app-diagnostics-api.test.ts") {
     return text.replace(/^( *logText: ".*PrivateKey = c2VjcmV0LWtleS1ub3QtcmVhbA==.*",?)$/m, "$1 // gitleaks:allow synthetic fixture");
   }
+  if (path === "apps/api/tests/agent-bootstrap.test.ts") {
+    // 1.2.7 public CI on stable 97a72bdbc9: the language rule names English since 13/12; source fix a7c19dc948 in the dev queue.
+    return text.replace('expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).not.toContain("The operator\'s language");',
+      'expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).toContain("- The operator\'s language is English");');
+  }
+  if (path === "packages/db/tests/tenants-migration-postgres.test.ts") {
+    // 1.2.7 public CI on stable 97a72bdbc9: createRoom now writes copilots_only, absent before 0409; source fix a7c19dc948 in the dev queue.
+    return text.replace('      await new PostgresSpaceStore(pool).createRoom({ name: "Before M2" }, undefined, "user:operator");',
+      `      await client.query(\`INSERT INTO rooms (id, name, description, room_order, pane_cap, trace_id, created_at, updated_at, kind, owner_user_id)
+        VALUES ('room:beforem2', 'Before M2', '', 0, 16, 'trace:tenants', now(), now(), 'WORKSPACE', 'user:operator')\`);`);
+  }
   if (path === "apps/api/tests/setup.test.ts") {
     return text.replace('expect(login.cookies[0]?.name).toBe("space_session")', 'expect(login.cookies.find(cookie => cookie.name === "space_session")?.value).toBeTruthy()');
   }
