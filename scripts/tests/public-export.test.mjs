@@ -111,6 +111,21 @@ test("public export copies only allowlisted source and writes a clean manifest",
   assert.equal((await auditPublicTree(outputRoot)).findings.length, 0);
 });
 
+test("a code file named after a private host ships under the sanitized name its sanitized imports use", async () => {
+  const sourceRoot = await mkdtemp(join(tmpdir(), "spaceapp-public-source-"));
+  const outputRoot = join(await mkdtemp(join(tmpdir(), "spaceapp-public-output-")), "export");
+  const vm = ["VM", "110"].join("");
+  await mkdir(join(sourceRoot, "apps", "api", "src"), { recursive: true });
+  await writeFile(join(sourceRoot, "apps", "api", "src", `${vm}-signals.ts`), "export const signals = 1;\n");
+  await writeFile(join(sourceRoot, "apps", "api", "src", "uses.ts"), `export { signals } from "./${vm}-signals.js";\n`);
+  const result = await createPublicExport({ sourceRoot, outputRoot, trackedPaths: [`apps/api/src/${vm}-signals.ts`, "apps/api/src/uses.ts"],
+    sourceCommit: "0123456789abcdef0123456789abcdef01234567" });
+  assert.equal(await readFile(join(outputRoot, "apps", "api", "src", "uses.ts"), "utf8"), 'export { signals } from "./public-host-signals.js";\n');
+  assert.equal(await readFile(join(outputRoot, "apps", "api", "src", "public-host-signals.ts"), "utf8"), "export const signals = 1;\n");
+  assert.deepEqual(result.manifest.files.map((file) => file.path).sort(), ["apps/api/src/public-host-signals.ts", "apps/api/src/uses.ts"]);
+  assert.equal((await auditPublicTree(outputRoot)).findings.length, 0);
+});
+
 test("public audit rejects credential-shaped values", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-public-audit-"));
   await writeFile(
