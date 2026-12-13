@@ -120,7 +120,7 @@ describe("Space agent bootstrap", () => {
 
   it("a Claude pane outside a managed session folder gets the owner's language in its bootstrap (operator 13/12: Greek asked, English answered)", () => {
     expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "el" })).toContain("- The operator's language is Greek");
-    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).not.toContain("The operator's language");
+    expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI", language: "en" })).toContain("- The operator's language is English");
     expect(buildSpaceAgentBootstrapPrompt({ channel: "CLI" })).not.toContain("The operator's language");
   });
 

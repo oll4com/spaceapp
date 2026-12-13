@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "sourceCommit": "97a72bdbc9b67f5e53125d4f676672830754c684",
   "fileCount": 6895,
-  "transformations": 653,
+  "transformations": 654,
   "files": [
     {
       "path": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -15260,8 +15260,8 @@
     {
       "path": "apps/api/tests/agent-bootstrap.test.ts",
       "sourceObjectId": "fa8793791eb5d77c857723f35dafda63deeba85b",
-      "sha256": "e0e8e4b1290d7ce19088023d08a7455171d9ebd3d68dcb2f4be9a8a0c82cfd96",
-      "size": 23985
+      "sha256": "5a925ab5a94cb310beef05ef68a994f5b34c895dbc481fce77ad06b04bf0d705",
+      "size": 23994
     },
     {
       "path": "apps/api/tests/agent-file-streaming.test.ts",
@@ -37520,8 +37520,8 @@
     {
       "path": "packages/db/tests/tenants-migration-postgres.test.ts",
       "sourceObjectId": "1d1d3084338c3a63393ed448dbc07a1d389c44c5",
-      "sha256": "267e41aa2204d8edd1d14394f99848a7f67177de8452fa1aa6cbf71f6012a063",
-      "size": 11055
+      "sha256": "d71d5db34f9d72fb373172a006004ab962d334f6dbe7d4c8ea53d8dd6cf93af7",
+      "size": 11217
     },
     {
       "path": "packages/db/tests/tolerant-pane.test.ts",
