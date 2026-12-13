@@ -3,7 +3,6 @@ import type { BrowserRuntimeInput, UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { SpaceApiError } from "../../runtime/SpaceRuntime.js";
 import { modifierMaskFromEvent } from "../browser-pane/BrowserCanvas.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { uiText } from "../ui-language/ui-language.js";
 import { ArrowLeft, ExternalLink, Globe, Lock, Monitor, RotateCw, X } from "../ui-theme/app-icons.js";
 
@@ -18,14 +17,12 @@ type Input = BrowserRuntimeInput extends infer T ? T extends unknown ? Omit<T, "
 type Frame = { src: string; width: number; height: number };
 
 /**
- * Captcha mode (operator 14/11 nous_msg:6345d547): this many frame polls are out at once, so frames come at lanes / round trip (16.7 fps
- * measured at a 670 ms trip; the proxy speaks HTTP/2, so they hold no connection the inputs need), and touches go uncoalesced with their own times.
+ * Live mode, always (operator 13/12: Teleport opens live, no other mode; was Captcha mode, nous_msg:6345d547): this many frame polls are out at once,
+ * so frames come at lanes / round trip (16.7 fps measured at a 670 ms trip; the proxy speaks HTTP/2, so they hold no connection the inputs need),
+ * and touches go uncoalesced with their own times.
  */
-export const CAPTCHA_LANES = 12;
+export const LIVE_LANES = 12;
 const fit = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(value)));
-/** Only the last of each run of touch moves goes: a slow link sends fewer moves, never late ones. */
-export const coalesceMoves = (inputs: Input[]) => inputs.filter((input, index) => !(input.type === "TOUCH" && input.eventType === "touchMove"
-  && inputs[index + 1]?.type === "TOUCH" && (inputs[index + 1] as { eventType?: string }).eventType === "touchMove"));
 /**
  * A point on the shown frame (object-fit: contain inside `box`) in the page's CSS pixels; null outside the picture. The letterbox follows
  * the picture's own shape (`shown`, its natural size), which a first screenshot may not share with the size it is labelled with.
@@ -155,7 +152,7 @@ export function NousFloat({ target, language, onClose, onOpen, children }: {
   );
 }
 
-/** The live page, as the Nous app's Teleport: one long poll at a time (CAPTCHA_LANES in Captcha mode), touch and keys under the operator's lease, off and released on close. */
+/** The live page, as the Nous app's Teleport: one long poll at a time (LIVE_LANES at once), touch and keys under the operator's lease, off and released on close. */
 function TeleportView({ paneId, pageId, title, language }: { paneId: string; pageId?: string; title: string; language: UiLanguage }) {
   const t = (text: string) => uiText(language, text);
   const area = useRef<HTMLDivElement>(null);
@@ -165,9 +162,6 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
   frameRef.current = frame;
   const [fps, setFps] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [captcha, setCaptcha] = useState(false);
-  const captchaRef = useRef(captcha);
-  captchaRef.current = captcha;
   const lease = useRef<string | null>(null);
   const queue = useRef<Array<{ input: Input; at: number }>>([]);
   const polls = useRef({ shown: 0, waiting: [] as number[], frames: 0 });
@@ -215,7 +209,7 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     return 0;
   };
   // A frame another poll brought sends this one back a share of its trip later, so the polls stay out of step.
-  const pause = (trip: number) => trip / CAPTCHA_LANES;
+  const pause = (trip: number) => trip / LIVE_LANES;
 
   const opened = Boolean(size);
   useEffect(() => {
@@ -257,9 +251,9 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- opened once per pane; the tab is chosen on open.
   }, [paneId, opened]);
-  // Captcha mode's other polls; the first one above reopens an ended teleport.
+  // Live mode's other polls; the first one above reopens an ended teleport.
   useEffect(() => {
-    if (!captcha || !opened) return;
+    if (!opened) return;
     let live = true;
     const lane = async () => {
       while (live) {
@@ -267,10 +261,10 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
         if (wait && live) await new Promise((resolve) => window.setTimeout(resolve, wait));
       }
     };
-    for (let index = 1; index < CAPTCHA_LANES; index += 1) void lane();
+    for (let index = 1; index < LIVE_LANES; index += 1) void lane();
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pollFrame reads refs.
-  }, [paneId, opened, captcha]);
+  }, [paneId, opened]);
 
   const acquire = async () => {
     const result = await api.acquireBrowserControl(paneId, { holderType: "OPERATOR", holderId: "space-user", reason: "Teleport in Nous fullscreen", ttlSeconds: 60 });
@@ -284,10 +278,8 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
     try {
       while (queue.current.length) {
         const taken = queue.current.splice(0);
-        // Captcha mode: every move goes with its own time, and the server plays them with the finger's gaps.
-        const timed = captchaRef.current;
-        const batch = timed ? taken.map((entry) => entry.input) : coalesceMoves(taken.map((entry) => entry.input));
-        const post = (leaseId: string) => api.teleportInput(paneId, batch.map((input) => ({ ...input, leaseId }) as BrowserRuntimeInput), timed ? taken.map((entry) => entry.at) : undefined);
+        // Every move goes with its own time, and the server plays them with the finger's gaps.
+        const post = (leaseId: string) => api.teleportInput(paneId, taken.map((entry) => ({ ...entry.input, leaseId }) as BrowserRuntimeInput), taken.map((entry) => entry.at));
         try { await post(lease.current ?? await acquire()); } catch { lease.current = null; await post(await acquire()); }
       }
       setError(null);
@@ -348,7 +340,6 @@ function TeleportView({ paneId, pageId, title, language }: { paneId: string; pag
         <button type="button" aria-label={t("Back")} title={t("Back")} onClick={() => send({ type: "NAVIGATION", action: "BACK" })}><ArrowLeft aria-hidden="true" /></button>
         <button type="button" aria-label={t("Reload the page")} title={t("Reload the page")} onClick={() => send({ type: "NAVIGATION", action: "RELOAD" })}><RotateCw aria-hidden="true" /></button>
         <span className="nous-teleport-address"><Lock aria-hidden="true" /><span>{title}</span></span>
-        <SpaceToggle compact label={t("Captcha mode")} title={t("More frames, and every move of your finger played with its own timing")} checked={captcha} onChange={setCaptcha} />
         {/* A still page sends no frame (only changes travel): it is live, not stuck at 0 fps. */}
         <span className={`nous-teleport-fps${frame ? " is-live" : ""}`} aria-live="off">{frame ? fps ? `${fps} fps` : t("Live") : t("Opening the page…")}</span>
       </div>

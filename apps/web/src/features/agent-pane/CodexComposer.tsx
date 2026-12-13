@@ -843,6 +843,8 @@ export function CodexComposer({
               onPromptChange(newVal);
               resizeTextarea();
               textarea.focus();
+              // Insert sends at once, like the CLI pane; while a turn runs the tag just stays in the draft.
+              submit();
             }
           }}
         /> : null}

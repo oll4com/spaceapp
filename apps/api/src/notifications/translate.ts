@@ -106,9 +106,10 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
  * a renumbered answer shifted are made again. 4 (12/12, plan clipboard:wPbwNNNHg2q7 stage 3): the brief's subject and why too, so the face never
  * mixes languages; a version 3 one still shows until it is made again. 5 (12/12, stage 8): a Greek value with foreign letters or far shorter than its
  * source is refused, and the prompt says to translate Space's fixed phrases too. 6 (12/12, NEEDSYOU-001): earlier cards' close reasons too (`reasons`).
+ * 7 (13/12): marked Latin letters and brackets the source lacks are refused too, so the translations made before are checked again.
  * Raise it when the prompt or protocol changes.
  */
-export const CARD_TRANSLATOR_VERSION = 6;
+export const CARD_TRANSLATOR_VERSION = 7;
 
 const ENGLISH_WORDS = new Set("the and to of a an in is are be you your for on with this that it we our i my me as at by from have has will can not or please if do".split(" "));
 /**
@@ -144,12 +145,19 @@ export function readsEnglish(text: string): boolean {
 const TRANSLATION_MIN_SHARE = 0.3;
 const TRANSLATION_SHORT_SOURCE = 80;
 const strayLetters = (text: string) => text.match(/(?![\p{Script=Greek}\p{Script=Latin}])\p{L}/gu)?.length ?? 0;
+/** Latin letters beyond A-Z (đ, ủ, é): a translation adds none its source lacks (stable 13/12, campaign card faa5ddc7: «66 đủνιοι παραλήπτες»). */
+const markedLatin = (text: string) => new Set(text.normalize("NFC").match(/(?![A-Za-z])\p{Script=Latin}/gu) ?? []);
+/** Stable 13/12, the same card: «Διάβασε και([-έγκρινε])», the model's edit marks left in the value. */
+const brackets = (text: string) => text.match(/[[\]{}<>]/g)?.length ?? 0;
 /**
  * Why a Greek value cannot stand for its source, else null (stage 8; audit: 2 translations had letters of another alphabet inside a Greek word): letters that are
  * neither Greek nor Latin beyond the source's own, added Latin words that read as a third language (`foreignLanguage`), or most of the source gone.
  */
 export function translationFlaw(source: string, value: string): string | null {
   if (strayLetters(value) > strayLetters(source)) return "letters of a foreign alphabet";
+  const own = markedLatin(source);
+  if ([...markedLatin(value)].some((letter) => !own.has(letter))) return "letters of a foreign alphabet";
+  if (brackets(value) > brackets(source)) return "brackets its source does not have";
   // The names a translation keeps are its source's own words ("Συνδέσου στο Google Cloud Console"): only the Latin words it added can be a third language.
   const kept = new Set(source.toLowerCase().match(/\p{Script=Latin}+/gu) ?? []);
   if (foreignLanguage(value.replace(/\p{Script=Latin}+/gu, (word) => kept.has(word.toLowerCase()) ? " " : word))) return "a third language";

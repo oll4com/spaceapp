@@ -91,6 +91,7 @@ import type { JobApplyService } from "./job-apply/service.js";
 import { isT3AgentSessionId, t3AgentPrincipal, T3_AGENT_RUNTIME_ID } from "./t3code/agent-tokens.js";
 import { harnessAgentPrincipal, HARNESS_AGENT_RUNTIME_ID, isHarnessAgentSessionId } from "./harness-agent-tokens.js";
 import { refusalOf } from "./browser-reaper.js";
+import { assertBrowserTabRoom } from "./browser-tab-limit.js";
 
 /**
  * Browser status and the CLI bridge routes (Agent Files publishing, browser context, session, actions and commands
@@ -870,6 +871,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         if (!browserSessionManager.createPage) {
           throw new SpaceFeatureDisabledError("BROWSER_PAGES_UNAVAILABLE", "Browser page management is unavailable on this runtime.");
         }
+        await assertBrowserTabRoom({ store, listPages: browserSessionManager.listPages?.bind(browserSessionManager) }, pane);
         {
           // A new tab for a site whose sign-in lives in another Google account opens straight in that account's browser.
           const site = input.command.url ? await siteAccountFor(pane, input.command.url) : null;
