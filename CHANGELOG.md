@@ -19,6 +19,7 @@ Semantic Versioning.
 - The last lines of an install name Nous (answers on the free model, no key needed) and, when the page cannot open (headless server), give the `ssh -L` tunnel command.
 - `support-bundle` documents `--out <file>` and rejects a bare `--out` or unknown arguments (#416).
 - The launcher's `check` script covers every source module (#415).
+- The public tree and the core image ship the Design pane's motion script, its text checks and the Commissioner, JetBrains Mono and Literata fonts (SIL OFL 1.1), and the Security Copilot's E2B probe script the inventory loads.
 
 
 ## [1.2.0] - 2026-11-11
