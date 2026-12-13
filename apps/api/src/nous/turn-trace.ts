@@ -30,6 +30,12 @@ const callStep = (turnId: string, row: GatewayRequestLog): NousTraceStep => ({ a
   model: row.model, status: row.status, ...(row.latencyMs !== null ? { ms: row.latencyMs } : {}), provider: row.provider, inputTokens: row.inputTokens,
   cachedInputTokens: row.cachedInputTokens, cacheCreationTokens: row.cacheCreationTokens, outputTokens: row.outputTokens, costUsd: row.costUsd });
 
+/** A turn's Space Gateway calls priced in sum (the Gateway prices routes such as zai, ovh, nvidia that report no cost to the runner); null when none was priced. */
+export function turnCallsCost(rows: readonly Pick<GatewayRequestLog, "costUsd">[]): number | null {
+  const priced = rows.flatMap((row) => row.costUsd === null ? [] : [row.costUsd]);
+  return priced.length ? Math.round(priced.reduce((sum, cost) => sum + cost, 0) * 1_000_000) / 1_000_000 : null;
+}
+
 export function createNousTurnTrace(deps: { root: string; facts(owner: string, since: string): Promise<NousTurnFacts[]>; now?: () => number;
   /** Space Gateway's request log rows of one turn (GatewayRepository.turnRequestLogs); absent where the instance has no gateway. */
   calls?: (turnId: string, since: string, until: string) => Promise<GatewayRequestLog[]> }) {

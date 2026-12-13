@@ -96,13 +96,15 @@ export function formatTelegramCompletionParts(
   const boundedMax = Math.max(500, Math.min(Math.trunc(maxCharacters), 2_500));
   const notice = input.sourceKey?.startsWith(ROOM_AGENT_NOTICE_SOURCE_PREFIX) ?? false;
   const notification = input.sourceKey?.startsWith(NOTIFICATION_SOURCE_PREFIX) ?? false;
-  const header = [
-    notification ? `Space — ${input.agentLabel}` : notice ? "Space — Room Agent needs you" : "Space — Task completed",
-    ...(notification ? [] : [`Agent: ${input.agentLabel}`]),
+  // Needs you stage 9 (plan clipboard:wPbwNNNHg2q7): a notification opens on its subject, then where it comes from (a card's From names its room).
+  const header = (notification ? [input.taskTitle, `From: ${input.agentLabel}`, ...(input.agentLabel.split(" · ").includes(input.roomName) ? [] : [`Room: ${input.roomName}`]),
+    `At: ${input.completedAt}`] : [
+    notice ? "Space — Room Agent needs you" : "Space — Task completed",
+    `Agent: ${input.agentLabel}`,
     `Room: ${input.roomName}`,
-    `${notice || notification ? (notification ? "About" : "Question") : "Task"}: ${input.taskTitle}`,
-    `${notice || notification ? "At" : "Completed"}: ${input.completedAt}`
-  ].join("\n");
+    `${notice ? "Question" : "Task"}: ${input.taskTitle}`,
+    `${notice ? "At" : "Completed"}: ${input.completedAt}`
+  ]).join("\n");
   const single = `${header}\n\n${input.finalResponse}\n\n[END]`;
   if (codePoints(single).length <= boundedMax) return [single];
 

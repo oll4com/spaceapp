@@ -124,6 +124,8 @@ export function historicalToolHold(name: string, error: string): boolean {
     case "space_copilot_control": return /^Protected control failed \(HTTP 404\)\.$| works on requests, not runs: /.test(error);
     // Daily Nous errors 7/12: a site down for both readers is held in tools.ts since.
     case "space_web_read": return /, not a text page\.$|^Too many redirects\.$/.test(error) || WEB_READ_SITE_DOWN.test(error);
+    // Removed 12/12 (the operator approves every campaign); past days' error lines still name it.
+    case "space_mail_campaign_approve": return /^"[^"]*" is [A-Z_]+, not waiting for a decision\.$/.test(error);
     case "space_mail_campaign_resume": return /^"[^"]*" is [A-Z_]+(?: and not approved)?\.$/.test(error);
     case "space_mail_campaign_submit": return /^Fix the failed checks first:/.test(error);
     case "space_create_room": return /^The operator has no room yet\.$/.test(error);

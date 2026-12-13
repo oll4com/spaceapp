@@ -18,11 +18,14 @@ export let activeStepLog: NousStepLog = () => undefined;
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 /** A field named like a credential never reaches the file, whatever its text looks like. */
 const SECRET_FIELD = /pass(word|wd|phrase)?$|secret|token|api[-_]?key|authorization|cookie|credential|^(otp|cvv|cvc|pin)$/i;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const safeText = (key: string, value: unknown) => {
   if (typeof value !== "string") return value;
   if (SECRET_FIELD.test(key)) return "[REDACTED]";
   const safe = redactSecretText(value);
-  return safe.length > NOUS_STEP_LOG_TEXT_CHARS ? `${safe.slice(0, NOUS_STEP_LOG_TEXT_CHARS)}…[+${safe.length - NOUS_STEP_LOG_TEXT_CHARS} chars]` : safe;
+  const text = safe.length > NOUS_STEP_LOG_TEXT_CHARS ? `${safe.slice(0, NOUS_STEP_LOG_TEXT_CHARS)}…[+${safe.length - NOUS_STEP_LOG_TEXT_CHARS} chars]` : safe;
+  // A cut inside an emoji leaves half a surrogate pair, written as "\ud83c", and jq then refuses the whole day file (stable 12/12).
+  return text.replace(LONE_SURROGATE, "\uFFFD");
 };
 
 export function createNousStepLog(deps: { root: string; warn?(error: unknown): void; now?: () => number }): NousStepLog {

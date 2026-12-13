@@ -160,6 +160,7 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
   };
   // Operator 01/12: under Updates a request in progress leads with its new step, so it never reads as a finished request.
   const update = asUpdate && thread.requestNews && thread.now && !asks.length;
+  const back = thread.openAsks.findLast((event) => event.ask?.back)?.ask?.back;
   if (single) return (
     <article className={`inbox-thread is-card is-${group}`} data-thread-id={thread.id} aria-label={thread.title}>
       {asks.map(askNode)}
@@ -173,7 +174,10 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
         {update ? <><span className="inbox-thread-update">{thread.now}</span><span className="inbox-thread-now">{t("Request: {title}", { title: thread.title })}</span></> : <>
           <span className="inbox-thread-title">{thread.title}</span>
           {/* `now` names the latest ask for the operator, which the card shows below it (plan LkwKdOOh2mXK step 7). */}
-          {thread.now && !asks.length ? <span className="inbox-thread-now">{thread.now}</span> : null}
+          {/* Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a card he asked back on says whom it waits on and since when. */}
+          {back ? <span className="inbox-thread-now">{t(back.kind === "UNCLEAR" ? "You asked for more information · waiting on {who} since {time}" : "You reported a problem · waiting on {who} since {time}",
+            { who: back.who, time: formatUserTime(back.since) })}</span>
+            : thread.now && !asks.length ? <span className="inbox-thread-now">{thread.now}</span> : null}
         </>}
         <span className="inbox-thread-meta">
           {/* Operator 28/11: when it was sent, then its latest news when later. */}
@@ -312,6 +316,9 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   const [revision, setRevision] = useState(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [doneBusy, setDoneBusy] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [rebuilt, setRebuilt] = useState<string | null>(null);
+  const { confirm, confirmDialog } = useDockConfirm();
   const [chosen, setChosen] = useNousUiState<InboxTabChoice | null>(INBOX_TAB_KEY, null, isInboxTabChoice);
   const [sort, setSort] = useNousUiState<InboxSort>("inbox.sort", "NEWEST", isInboxSort);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -375,6 +382,22 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   const seenAllBar = (ids: string[]) => ids.length ? <div className="nous-inbox-summary">
     <DockButton className="nous-inbox-done-all" disabled={doneBusy} busy={doneBusy} onClick={() => void seenAll(ids)}>{t("Seen all")}</DockButton>
   </div> : null;
+  // Needs you plan step 11 (12/12): every waiting card written again as today's producers write it; nothing is closed and nothing alerts.
+  const rebuildCards = async () => {
+    if (!(await confirm({ title: t("Rebuild every Needs you card?"), message: t("Each waiting card is written again with its subject, question and details. Nothing is closed and nothing alerts again."),
+      confirmLabel: t("Rebuild cards"), tone: "primary" }))) return;
+    setRebuilding(true);
+    setRebuilt(null);
+    try {
+      const done = await api.inboxRebuild();
+      setRebuilt(t("Rebuilt {remade} of {cards} cards. {incomplete} still do not say what they are about or why they need you.", { remade: done.remade, cards: done.cards, incomplete: done.incomplete }));
+      reload(); void refreshNotifications();
+    } catch (failure) { setError(messageOf(failure, "That did not work. Try again.")); } finally { setRebuilding(false); }
+  };
+  const rebuildBar = <div className="nous-inbox-summary">
+    <DockButton className="nous-inbox-rebuild" disabled={rebuilding} busy={rebuilding} onClick={() => void rebuildCards()}>{t("Rebuild cards")}</DockButton>
+    {rebuilt ? <span role="status">{rebuilt}</span> : null}
+  </div>;
   const cardSources: InboxCardSources = { ...sources, panes, openCard: { id: openCard, set: setOpenCard } };
   // A search keeps its relevance order; every tab sorts by the chosen order (the Archive over the pages loaded so far).
   const cards = (list: InboxThreadView[], asUpdate = false) => (asked ? list : [...list].sort(byInboxSort[sort])).map((thread) => <InboxThreadCard key={thread.id} thread={thread} sources={cardSources} onChanged={reload} asUpdate={asUpdate} />);
@@ -389,6 +412,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
       {!asked ? <select className="dock-kit-select nous-inbox-sort" aria-label={t("Sort")} value={sort} onChange={(event) => setSort(event.currentTarget.value as InboxSort)}>
         {Object.entries(INBOX_SORTS).map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
       </select> : null}
+      {confirmDialog}
       {error ? <div><p role="alert">{t(error)}</p><DockButton onClick={reload}>{t("Retry")}</DockButton></div> : null}
       {!page && !error ? <DockState kind="loading" title={t("Loading the inbox")} /> : null}
       {/* shortcut: a tab's cards unmount when another tab shows, so an answer typed and not sent is lost on a tab switch; keep the tabs mounted if the operator asks. */}
@@ -409,7 +433,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
           <h3 className="nous-inbox-group-title">{t("All requests")}</h3>
           <NousRequests active={active} onOpenPlan={sources.onOpenPlan} />
         </>
-        : <>{tab === "DONE" ? seenAllBar(shown.map((thread) => thread.id)) : null}{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? <><InboxAnswered threads={answered} panes={panes} />{trailing}</> : null}</>}
+        : <>{tab === "DONE" ? seenAllBar(shown.map((thread) => thread.id)) : tab === "NEEDS" ? rebuildBar : null}{shown.length ? null : empty(TAB_EMPTY[tab])}{cards(shown)}{tab === "NEEDS" ? <><InboxAnswered threads={answered} panes={panes} />{trailing}</> : null}</>}
     </div>
     </AgentFileMentions>
   );

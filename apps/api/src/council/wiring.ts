@@ -86,7 +86,7 @@ const NEEDS_YOU: Partial<Record<CouncilRun["status"], string>> = {
 export async function notifyCouncilStatus(notifications: Pick<NotificationService, "raise" | "resolve">, owner: string, id: string, run: CouncilRun | null): Promise<void> {
   const dedupeKey = `council:${id}`;
   // Raising an open key only refreshes it, so the previous state is resolved first and the next one pops up again.
-  await notifications.resolve(owner, dedupeKey);
+  await notifications.resolve(owner, dedupeKey, run ? `the council run moved on to ${run.status.toLowerCase()}` : "the council run is gone");
   if (!run) return;
   const base = { ownerUserId: owner, roomId: null, paneId: null, source: "COUNCIL" as const, kind: run.status, link: { surface: "shared-chat" }, payload: { runId: id }, telegram: null };
   const title = NEEDS_YOU[run.status];

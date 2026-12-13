@@ -83,6 +83,7 @@ import {
   type NousJobReport,
   type TaskItem
 } from "@space/contracts";
+import type { NeedsYouStated } from "@space/contracts";
 import type { JobApplicationFieldRecord, JobApplicationRecord, JobApplyEventRecord, JobApplyMemoryRecord, JobApplyProfileRecord, JobApplyRepository, JobApplyRunRecord } from "@space/db";
 import type { RailAnswerBy } from "@space/db";
 import { forbiddenByMemoryText, forbiddingMemory, questionMemoryTerms, questionWordMatch } from "@space/db";
@@ -94,7 +95,7 @@ import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js
 import { createDiscovery, type Discovery } from "./discovery.js";
 import { createSalaryResearch, salaryResearchNote, type SalaryResearch, type SalaryResearchRequest, type SalaryResearchResult } from "./salary.js";
 import { CONFIRMATION_SEARCH_TERMS, companyKey, GmailMailboxError, matchConfirmationEmail, openGmailMailbox, searchGmail } from "./gmail-mailbox.js";
-import { ensureJobApplyLabels, fileGmailThreads, gmailLabelThreads, gmailMessageText, gmailThreadIds, gmailThreadNewestAt, unlabelGmailMessages, listGmailTriageMessages } from "./gmail-organize.js";
+import { ensureJobApplyLabels, fileGmailThreads, jobGmailAccount, gmailLabelThreads, gmailMessageText, gmailThreadIds, gmailThreadNewestAt, unlabelGmailMessages, listGmailTriageMessages } from "./gmail-organize.js";
 import { cleanupJobMailLabels, cleanupNote } from "./mail-label-cleanup.js";
 import { closeInterviewTask, findThreadTask, interviewStage, recordInterviewTask, remindInterviews, setInterviewDeadline, siblingDeadline, taskDeadline, threadAppointments, type InterviewNotifications, type InterviewRequest, type PassMail } from "./interview-tasks.js";
 import { classifyApplicationMail, digestQuery, displaySender, hasReceiptSubject, isApplicationMail, isJobAlert, isJobDigest, isJobReceipt, matchApplicationCompany, reportsCompletion, senderAddress, triageQueries } from "./mail-triage.js";
@@ -743,9 +744,11 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const archive = input.archive ?? (category === "CONFIRMATION" || category === "REJECTION");
       try {
         const accessToken = await google.googleAccessToken(owner, account, "MAIL_ORGANIZE");
-        const labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
-        const threadIds = await gmailThreadIds({ accessToken, fetchImpl: options.gmailFetch, messageIds: input.messageIds });
-        await fileGmailThreads({ accessToken, fetchImpl: options.gmailFetch, threadIds, labelId: category === "NONE" ? null : labels.ids[category], archive, jobLabelIds: labels.all });
+        await jobGmailAccount.run(account, async () => {
+          const labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
+          const threadIds = await gmailThreadIds({ accessToken, fetchImpl: options.gmailFetch, messageIds: input.messageIds });
+          await fileGmailThreads({ accessToken, fetchImpl: options.gmailFetch, threadIds, labelId: category === "NONE" ? null : labels.ids[category], archive, jobLabelIds: labels.all });
+        });
       } catch (error) {
         throw googleAccessError(account, error);
       }
@@ -778,7 +781,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const companies = [...new Map([...applications].reverse().map((row) => [companyKey(row.company), row])).values()].filter((row) => companyKey(row.company).length >= 4);
       const paneId = context.paneId ?? (await repository.listEvents(owner, { limit: 50 })).find((event) => event.paneId)?.paneId ?? null;
       const nowMs = Date.parse(now());
-      for (const email of accounts) {
+      for (const email of accounts) await jobGmailAccount.run(email, async () => {
         try {
           const accessToken = await google.googleAccessToken(owner, email, "MAIL_ORGANIZE");
           let labels = await ensureJobApplyLabels({ accessToken, fetchImpl: options.gmailFetch });
@@ -912,7 +915,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
           // One lapsed account does not stop the others; the next pass tries again.
           if (accounts.length === 1) throw googleAccessError(email, error);
         }
-      }
+      });
       return result;
     },
     /** The periodic pass: every owner whose Job Copilot works with a Google account. Errors stay per owner. */
@@ -1484,7 +1487,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
     },
 
     // ---- questions and reviews ----------------------------------------------
-    async askQuestion(owner: string, applicationId: string, input: { question: string; options?: string[]; label?: string; afterMemory?: boolean }, context: JobApplyEventContext = {}) {
+    async askQuestion(owner: string, applicationId: string, input: { question: string; options?: string[]; label?: string; afterMemory?: boolean; stated?: NeedsYouStated }, context: JobApplyEventContext = {}) {
       const application = await repository.getApplication(owner, applicationId);
       if (!application) throw new SpaceNotFoundError(`Application ${applicationId} was not found.`);
       const known = await this.answerFor(owner, input.question, { site: application.ats as JobApplySite, company: application.company });
@@ -1529,7 +1532,7 @@ export function createJobApplyService(options: JobApplyServiceOptions) {
       const parks = application.status === "FILLING" || application.status === "QUEUED";
       if (parks) await repository.updateApplication(owner, applicationId, { status: "NEEDS_USER", notes: input.question.slice(0, 4000), queuePosition: null });
       await record(owner, { ...context, paneId: context.paneId ?? application.paneId ?? null, applicationId, type: "QUESTION", message: `Needs you: ${input.question}`,
-        payload: { questionId, question: input.question, options: input.options ?? [], label: input.label ?? null, ...(parks ? { previousNotes: application.notes } : {}) } });
+        payload: { questionId, question: input.question, options: input.options ?? [], label: input.label ?? null, ...(input.stated ? { stated: input.stated } : {}), ...(parks ? { previousNotes: application.notes } : {}) } });
       return { questionId, answered: false as const };
     },
     /** by NOUS: Nous, the mind of SpaceApp, answered for the operator (its answer is the agent's memory, not the operator's voice). */

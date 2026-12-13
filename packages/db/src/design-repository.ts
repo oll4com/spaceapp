@@ -1,22 +1,27 @@
+import { orderDesignAssetGroups } from "@space/contracts";
 import { randomBytes } from "node:crypto";
 import type { DesignAsset, DesignBrandKit, DesignEvent, DesignRequest, DesignRequestStatus } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
-// Design pane storage (migration 0230): the operator's brand kits, requests from other agents and panes (a queue a Design
-// pane takes, works and delivers), the assets it made and its activity feed. Postgres live, in-memory for tests.
+// Design pane storage (migrations 0230, 0460 quality checks, 0461 documents, 0462 favourites, 0463 draft kits and request purpose, 0466 request variants): the operator's brand kits, requests from other agents and panes (a queue a Design
+// pane takes, works and delivers), the assets it made, its activity feed and its Whiteboard and Page builder documents. Postgres live, in-memory for tests.
 
 const newId = (prefix: string) => `${prefix}:${randomBytes(9).toString("base64url")}`;
 
 export type DesignBrandKitCreateRecord = Omit<DesignBrandKit, "id" | "builtIn" | "createdAt" | "updatedAt"> & { ownerUserId: string };
-export type DesignBrandKitPatch = Partial<Pick<DesignBrandKit, "name" | "colors" | "fonts" | "logos" | "voice">>;
+export type DesignBrandKitPatch = Partial<Pick<DesignBrandKit, "name" | "colors" | "fonts" | "logos" | "voice" | "draft">>;
 export type DesignRequestCreateRecord = Omit<DesignRequest, "id" | "status" | "resultAssetIds" | "question" | "answer" | "message" | "takenAt" | "deliveredAt" | "createdAt" | "updatedAt">;
 export type DesignRequestPatch = Partial<Pick<DesignRequest, "designPaneId" | "status" | "resultAssetIds" | "question" | "answer" | "message" | "takenAt" | "deliveredAt">>;
 export interface DesignRequestFilter { status?: DesignRequestStatus[]; designPaneId?: string; requesterPaneId?: string; /** No limit: every matching request. */ limit?: number }
 export type DesignAssetCreateRecord = Omit<DesignAsset, "id" | "createdAt" | "updatedAt">;
-export type DesignAssetPatch = Partial<Pick<DesignAsset, "label" | "pinned" | "requestId">>;
-export interface DesignAssetFilter { paneId?: string; requestId?: string; formatIds?: string[]; brandKitId?: string; ids?: string[]; parentIds?: string[]; /** No limit: every match. */ limit?: number }
+export type DesignAssetPatch = Partial<Pick<DesignAsset, "label" | "pinned" | "requestId" | "favorite">>;
+export interface DesignAssetFilter { paneId?: string; requestId?: string; formatIds?: string[]; brandKitId?: string; ids?: string[]; parentIds?: string[]; favorite?: boolean; /** No limit: every match. */ limit?: number }
 export type DesignEventCreateRecord = Omit<DesignEvent, "id" | "createdAt">;
 export interface DesignEventFilter { paneId?: string; requestId?: string; /** No limit: every match. */ limit?: number }
+export const DESIGN_DOCUMENT_KINDS = ["WHITEBOARD", "PAGE"] as const;
+export type DesignDocumentKind = (typeof DESIGN_DOCUMENT_KINDS)[number];
+/** A pane's Whiteboard (Excalidraw scene) or Page builder (GrapesJS project) document; durable, one per pane and kind. */
+export interface DesignDocument { id: string; ownerUserId: string; paneId: string; kind: DesignDocumentKind; data: Record<string, unknown>; createdAt: string; updatedAt: string }
 
 export interface DesignRepository {
   listBrandKits(owner: string): Promise<DesignBrandKit[]>;
@@ -32,7 +37,8 @@ export interface DesignRepository {
   updateRequest(owner: string, id: string, patch: DesignRequestPatch, fromStatus?: DesignRequestStatus[]): Promise<DesignRequest | null>;
   /**
    * Atomically takes the oldest QUEUED request routed to this pane or to no pane, or one TAKEN/IN_PROGRESS without an update
-   * for `staleMs` (its pane stopped working on it), and marks it TAKEN by this pane.
+   * for `staleMs` (its pane stopped working on it), or this pane's own request whose question the operator answered (it waited
+   * for that answer; without this the designer never got it back), and marks it TAKEN by this pane.
    */
   takeNextRequest(owner: string, paneId: string, staleMs: number): Promise<DesignRequest | null>;
   createAsset(input: DesignAssetCreateRecord): Promise<DesignAsset>;
@@ -45,6 +51,12 @@ export interface DesignRepository {
   createEvent(input: DesignEventCreateRecord): Promise<DesignEvent>;
   /** Newest first. */
   listEvents(owner: string, filter: DesignEventFilter): Promise<DesignEvent[]>;
+  getDocument(owner: string, paneId: string, kind: DesignDocumentKind): Promise<DesignDocument | null>;
+  /**
+   * Saves only over the version the writer read (`baseUpdatedAt`; null when it read none), so another window's save is never lost:
+   * otherwise answers the stored document with `conflict: true`. Every save moves `updatedAt` forward by at least 1 ms.
+   */
+  saveDocument(owner: string, paneId: string, kind: DesignDocumentKind, data: Record<string, unknown>, baseUpdatedAt: string | null): Promise<{ document: DesignDocument; conflict: boolean }>;
   dispose(): Promise<void>;
 }
 
@@ -57,6 +69,7 @@ export class InMemoryDesignRepository implements DesignRepository {
   private requests = new Map<string, DesignRequest>();
   private assets = new Map<string, DesignAsset>();
   private events: DesignEvent[] = [];
+  private documents = new Map<string, DesignDocument>();
   constructor(private now: () => string = () => new Date().toISOString()) {}
   private owned<T extends { ownerUserId: string | null }>(map: Map<string, T>, owner: string, id: string): T | null { const row = map.get(id); return row && row.ownerUserId === owner ? row : null; }
 
@@ -101,8 +114,10 @@ export class InMemoryDesignRepository implements DesignRepository {
     const stale = Date.parse(now) - staleMs;
     const next = [...this.requests.values()].filter((row) => row.ownerUserId === owner && (
       (row.status === "QUEUED" && (row.designPaneId === null || row.designPaneId === paneId))
-      || ((row.status === "TAKEN" || row.status === "IN_PROGRESS") && Date.parse(row.updatedAt) < stale)))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0];
+      || ((row.status === "TAKEN" || row.status === "IN_PROGRESS") && Date.parse(row.updatedAt) < stale)
+      || (row.status === "IN_PROGRESS" && row.designPaneId === paneId && row.question !== null && row.answer !== null)))
+      // Requests made in the same millisecond keep the order they were made in (a random id as tie-break took them out of order).
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (!next) return null;
     const taken: DesignRequest = { ...next, status: "TAKEN", designPaneId: paneId, takenAt: now, updatedAt: now };
     this.requests.set(taken.id, taken);
@@ -111,17 +126,17 @@ export class InMemoryDesignRepository implements DesignRepository {
 
   async createAsset(input: DesignAssetCreateRecord) {
     const at = this.now();
-    const row: DesignAsset = { ...copy(input), id: newId("dasset"), createdAt: at, updatedAt: at };
+    const row: DesignAsset = { groupId: null, groupIndex: null, favorite: false, ...copy(input), id: newId("dasset"), createdAt: at, updatedAt: at };
     this.assets.set(row.id, row);
     return copy(row);
   }
   async getAsset(owner: string, id: string) { const row = this.owned(this.assets, owner, id); return row ? copy(row) : null; }
   async listAssets(owner: string, filter: DesignAssetFilter) {
-    return [...this.assets.values()].filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId)
+    return orderDesignAssetGroups([...this.assets.values()].filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId)
       && (!filter.requestId || row.requestId === filter.requestId) && (!filter.formatIds?.length || filter.formatIds.includes(row.formatId))
       && (!filter.brandKitId || row.brandKitId === filter.brandKitId) && (!filter.ids || filter.ids.includes(row.id))
-      && (!filter.parentIds || (row.parentAssetId !== null && filter.parentIds.includes(row.parentAssetId))))
-      .sort(byNewest).slice(0, filter.limit ?? undefined).map(copy);
+      && (!filter.parentIds || (row.parentAssetId !== null && filter.parentIds.includes(row.parentAssetId))) && (filter.favorite === undefined || Boolean(row.favorite) === filter.favorite))
+      .sort(byNewest)).slice(0, filter.limit ?? undefined).map(copy);
   }
   async updateAsset(owner: string, id: string, patch: DesignAssetPatch) {
     const row = this.owned(this.assets, owner, id);
@@ -147,6 +162,18 @@ export class InMemoryDesignRepository implements DesignRepository {
     return this.events.filter((row) => row.ownerUserId === owner && (!filter.paneId || row.paneId === filter.paneId) && (!filter.requestId || row.requestId === filter.requestId))
       .sort(byNewest).slice(0, filter.limit ?? undefined).map(copy);
   }
+  async getDocument(owner: string, paneId: string, kind: DesignDocumentKind) {
+    const row = this.documents.get(`${paneId}#${kind}`);
+    return row && row.ownerUserId === owner ? copy(row) : null;
+  }
+  async saveDocument(owner: string, paneId: string, kind: DesignDocumentKind, data: Record<string, unknown>, baseUpdatedAt: string | null) {
+    const row = this.documents.get(`${paneId}#${kind}`);
+    if (row && (row.ownerUserId !== owner || row.updatedAt !== baseUpdatedAt)) return { document: copy(row), conflict: true };
+    const at = new Date(Math.max(Date.parse(this.now()), row ? Date.parse(row.updatedAt) + 1 : 0)).toISOString();
+    const next: DesignDocument = { id: row?.id ?? newId("ddoc"), ownerUserId: owner, paneId, kind, data: copy(data), createdAt: row?.createdAt ?? at, updatedAt: at };
+    this.documents.set(`${paneId}#${kind}`, next);
+    return { document: copy(next), conflict: false };
+  }
   async dispose() {}
 }
 
@@ -167,7 +194,7 @@ function setClause(table: Table<unknown>, patch: Record<string, unknown>, start:
 
 const kitTable: Table<DesignBrandKit> = {
   name: "design_brand_kits",
-  columns: { id: "id", ownerUserId: "owner_user_id", name: "name", colors: "colors", fonts: "fonts", logos: "logos", voice: "voice", createdAt: "created_at", updatedAt: "updated_at" },
+  columns: { id: "id", ownerUserId: "owner_user_id", name: "name", colors: "colors", fonts: "fonts", logos: "logos", voice: "voice", draft: "draft", createdAt: "created_at", updatedAt: "updated_at" },
   json: new Set(["colors", "fonts"]), arrays: new Set(["logos"]),
   row: (raw) => ({ ...(raw as unknown as DesignBrandKit), builtIn: false, colors: object(raw.colors) as DesignBrandKit["colors"], fonts: object(raw.fonts) as DesignBrandKit["fonts"],
     logos: (raw.logos as string[] | null) ?? [], createdAt: iso(raw.createdAt)!, updatedAt: iso(raw.updatedAt)! })
@@ -175,7 +202,7 @@ const kitTable: Table<DesignBrandKit> = {
 const requestTable: Table<DesignRequest> = {
   name: "design_requests",
   columns: { id: "id", ownerUserId: "owner_user_id", designPaneId: "design_pane_id", requester: "requester", brief: "brief", formatIds: "format_ids", engine: "engine", brandKitId: "brand_kit_id",
-    referenceArtifactIds: "reference_artifact_ids", callback: "callback", templateId: "template_id", params: "params", status: "status", resultAssetIds: "result_asset_ids", question: "question", answer: "answer", message: "message",
+    referenceArtifactIds: "reference_artifact_ids", callback: "callback", templateId: "template_id", params: "params", purpose: "purpose", variants: "variants", chooser: "chooser", status: "status", resultAssetIds: "result_asset_ids", question: "question", answer: "answer", message: "message",
     takenAt: "taken_at", deliveredAt: "delivered_at", createdAt: "created_at", updatedAt: "updated_at" },
   json: new Set(["requester", "callback", "params"]), arrays: new Set(["formatIds", "referenceArtifactIds", "resultAssetIds"]),
   row: (raw) => ({ ...(raw as unknown as DesignRequest), requester: object(raw.requester) as DesignRequest["requester"], callback: raw.callback ? object(raw.callback) as DesignRequest["callback"] : null,
@@ -187,16 +214,23 @@ const assetTable: Table<DesignAsset> = {
   name: "design_assets",
   columns: { id: "id", ownerUserId: "owner_user_id", paneId: "pane_id", requestId: "request_id", artifactId: "artifact_id", formatId: "format_id", width: "width", height: "height",
     mimeType: "mime_type", engine: "engine", model: "model", label: "label", prompt: "prompt", templateId: "template_id", params: "params", brandKitId: "brand_kit_id",
-    parentAssetId: "parent_asset_id", description: "description", madeBy: "made_by", pinned: "pinned", createdAt: "created_at", updatedAt: "updated_at" },
-  json: new Set(["params", "madeBy"]), arrays: new Set(),
+    groupId: "group_id", groupIndex: "group_index", parentAssetId: "parent_asset_id", description: "description", madeBy: "made_by", checks: "checks", pinned: "pinned", favorite: "favorite", createdAt: "created_at", updatedAt: "updated_at" },
+  json: new Set(["params", "madeBy", "checks"]), arrays: new Set(),
   row: (raw) => ({ ...(raw as unknown as DesignAsset), width: Number(raw.width), height: Number(raw.height), params: raw.params ? object(raw.params) : null,
-    madeBy: raw.madeBy ? object(raw.madeBy) as DesignAsset["madeBy"] : null, createdAt: iso(raw.createdAt)!, updatedAt: iso(raw.updatedAt)! })
+    madeBy: raw.madeBy ? object(raw.madeBy) as DesignAsset["madeBy"] : null, checks: raw.checks ? object(raw.checks) as DesignAsset["checks"] : null, createdAt: iso(raw.createdAt)!, updatedAt: iso(raw.updatedAt)! })
 };
 const eventTable: Table<DesignEvent> = {
   name: "design_events",
   columns: { id: "id", ownerUserId: "owner_user_id", paneId: "pane_id", requestId: "request_id", assetId: "asset_id", type: "type", message: "message", payload: "payload", createdAt: "created_at" },
   json: new Set(["payload"]), arrays: new Set(),
   row: (raw) => ({ ...(raw as unknown as DesignEvent), payload: object(raw.payload), createdAt: iso(raw.createdAt)! })
+};
+
+const documentTable: Table<DesignDocument> = {
+  name: "design_documents",
+  columns: { id: "id", ownerUserId: "owner_user_id", paneId: "pane_id", kind: "kind", data: "data", createdAt: "created_at", updatedAt: "updated_at" },
+  json: new Set(["data"]), arrays: new Set(),
+  row: (raw) => ({ ...(raw as unknown as DesignDocument), data: object(raw.data), createdAt: iso(raw.createdAt)!, updatedAt: iso(raw.updatedAt)! })
 };
 
 export class PostgresDesignRepository implements DesignRepository {
@@ -244,7 +278,8 @@ export class PostgresDesignRepository implements DesignRepository {
     const row = (await this.pool.query<Record<string, unknown>>(`UPDATE design_requests SET status='TAKEN', design_pane_id=$2, taken_at=now(), updated_at=now()
       WHERE id = (SELECT id FROM design_requests WHERE owner_user_id=$1
         AND ((status='QUEUED' AND (design_pane_id IS NULL OR design_pane_id=$2))
-          OR (status IN ('TAKEN','IN_PROGRESS') AND updated_at < now() - ($3::int * interval '1 millisecond')))
+          OR (status IN ('TAKEN','IN_PROGRESS') AND updated_at < now() - ($3::int * interval '1 millisecond'))
+          OR (status='IN_PROGRESS' AND design_pane_id=$2 AND question IS NOT NULL AND answer IS NOT NULL))
         ORDER BY created_at ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING ${select(requestTable as Table<unknown>)}`, [owner, paneId, staleMs])).rows[0];
     return row ? requestTable.row(row) : null;
   }
@@ -254,9 +289,9 @@ export class PostgresDesignRepository implements DesignRepository {
   async listAssets(owner: string, filter: DesignAssetFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(assetTable as Table<unknown>)} FROM design_assets WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
         AND ($3::text IS NULL OR request_id=$3) AND ($4::text[] IS NULL OR format_id = ANY($4::text[])) AND ($5::text IS NULL OR brand_kit_id=$5)
-        AND ($6::text[] IS NULL OR id = ANY($6::text[])) AND ($8::text[] IS NULL OR parent_asset_id = ANY($8::text[])) ORDER BY created_at DESC, id DESC LIMIT $7`,
+        AND ($6::text[] IS NULL OR id = ANY($6::text[])) AND ($8::text[] IS NULL OR parent_asset_id = ANY($8::text[])) AND ($9::boolean IS NULL OR favorite=$9) ORDER BY max(created_at) OVER (PARTITION BY coalesce(group_id,id)) DESC, coalesce(group_id,id) DESC, group_index ASC NULLS LAST, created_at DESC, id DESC LIMIT $7`,
       [owner, filter.paneId ?? null, filter.requestId ?? null, filter.formatIds?.length ? filter.formatIds : null, filter.brandKitId ?? null, filter.ids ?? null, filter.limit ?? null,
-        filter.parentIds ?? null])).rows.map(assetTable.row);
+        filter.parentIds ?? null, filter.favorite ?? null])).rows.map(assetTable.row);
   }
   updateAsset(owner: string, id: string, patch: DesignAssetPatch) { return this.update(assetTable, owner, id, patch); }
   async deleteAsset(owner: string, id: string) {
@@ -268,6 +303,23 @@ export class PostgresDesignRepository implements DesignRepository {
   async listEvents(owner: string, filter: DesignEventFilter) {
     return (await this.pool.query<Record<string, unknown>>(`SELECT ${select(eventTable as Table<unknown>)} FROM design_events WHERE owner_user_id=$1 AND ($2::text IS NULL OR pane_id=$2)
         AND ($3::text IS NULL OR request_id=$3) ORDER BY created_at DESC, id DESC LIMIT $4`, [owner, filter.paneId ?? null, filter.requestId ?? null, filter.limit ?? null])).rows.map(eventTable.row);
+  }
+
+  async getDocument(owner: string, paneId: string, kind: DesignDocumentKind) {
+    const row = (await this.pool.query<Record<string, unknown>>(`SELECT ${select(documentTable as Table<unknown>)} FROM design_documents WHERE owner_user_id=$1 AND pane_id=$2 AND kind=$3`, [owner, paneId, kind])).rows[0];
+    return row ? documentTable.row(row) : null;
+  }
+  async saveDocument(owner: string, paneId: string, kind: DesignDocumentKind, data: Record<string, unknown>, baseUpdatedAt: string | null) {
+    // Millisecond times, so the ISO string a client read compares equal; GREATEST keeps two saves in one millisecond apart.
+    const row = (await this.pool.query<Record<string, unknown>>(`INSERT INTO design_documents(id, owner_user_id, pane_id, kind, data, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5::jsonb, date_trunc('milliseconds', now()), date_trunc('milliseconds', now()))
+      ON CONFLICT (pane_id, kind) DO UPDATE SET data = EXCLUDED.data, updated_at = GREATEST(EXCLUDED.updated_at, design_documents.updated_at + interval '1 millisecond')
+        WHERE design_documents.owner_user_id = $2 AND design_documents.updated_at = $6::timestamptz
+      RETURNING ${select(documentTable as Table<unknown>)}`, [newId("ddoc"), owner, paneId, kind, JSON.stringify(data), baseUpdatedAt])).rows[0];
+    if (row) return { document: documentTable.row(row), conflict: false };
+    const current = await this.getDocument(owner, paneId, kind);
+    if (!current) throw new Error(`Design document ${paneId} ${kind} belongs to another owner.`);
+    return { document: current, conflict: true };
   }
   async dispose() { await (this.pool as PgPoolLike & { end?: () => Promise<void> }).end?.(); }
 }

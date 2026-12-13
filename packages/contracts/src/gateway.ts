@@ -426,6 +426,8 @@ export const gatewaySettingsSchema = z.object({
   nousCloudPolicy: nousCloudPolicySchema,
   /** Claude on Bedrock's daily dollar cap (operator YES 8/12, nous_msg:523e0988): the pool stops at 90% of it, as at 90% of the credit. */
   bedrockDailyCapUsd: z.number().positive().max(10_000),
+  /** Pace cap (operator 11/12): new background work stops at today's share of each account's week (docs/agents/gateway-pace-cap.md). */
+  paceCapEnabled: z.boolean(),
   updatedAt: isoSchema
 }).strict();
 
@@ -1075,8 +1077,9 @@ export const GATEWAY_FREE_GRANTS: Partial<Record<GatewayProvider, GatewayFreeGra
   ADAPTION: { amount: 1_500, unit: "usd", since: "2026-11-06", note: "1,500 credits (1 credit = $1), never expire" },
   AGENTROUTER: { amount: 149.78, unit: "usd", since: "2026-11-06", program: "agentrouter-free-credits", note: "third-party relay that sees prompts" },
   MIXEDBREAD: { amount: 5, unit: "usd", since: "2026-11-06", program: "mixedbread-starter-credits", note: "embeddings" },
-  // No separate $200 grant (10/12): the pool spends the $5,000 Microsoft for Startups credit of the whole billing profile; $200 is Space Gateway's own stop.
-  AZURE_OPENAI: { amount: 200, sharedUsd: 5_000, unit: "usd", since: "2026-11-07", validUntil: "2027-08-04", note: "Azure credit; a card is behind it, the pool stops on 4 Aug 2027 at 04:44 UTC",
+  // No separate $200 grant (10/12): the pool spends the $5,000 Microsoft for Startups credit of the whole billing profile and stops at 90% of it
+  // from Azure's billing reading (operator 12/12); $3,000 total since 7/11 (operator 12/12, was $200) is Space Gateway's own stop only while no reading is under 7 days old.
+  AZURE_OPENAI: { amount: 3_000, sharedUsd: 5_000, unit: "usd", since: "2026-11-07", validUntil: "2027-08-04", note: "Azure credit; a card is behind it, the pool stops on 4 Aug 2027 at 04:44 UTC",
     // Its one deployment, gpt-5-mini, at Azure's list price (Global Standard, 7/11).
     pricePerMillion: { input: 0.25, output: 2 } },
   // The access period ended on 6/12 (403 access_expired) with about 9.77 of 10 points unused; more points requested 7/12.
@@ -1137,7 +1140,7 @@ export function gatewayFreeLedgerLine(row: GatewayFreeLedgerRow): string {
   const last = row.lastUsedAt ? ` · last used ${row.lastUsedAt.slice(0, 10)}` : "";
   if (row.kind === "FREE_TIER") return `Free tier · ${used} used in 30 days${last} · ${row.note}`;
   const grant = row.granted?.amount == null ? "granted (amount not stated)" : row.granted.unit === "tokens" ? `${compactNumber(row.granted.amount)} tokens granted`
-    : row.granted.sharedUsd ? `${dollars(row.granted.amount)} Space Gateway stop on the shared ${dollars(row.granted.sharedUsd)} credit` : `${dollars(row.granted.amount)} granted`;
+    : row.granted.sharedUsd ? `${dollars(row.granted.amount)} Space Gateway stop without a billing reading, on the shared ${dollars(row.granted.sharedUsd)} credit` : `${dollars(row.granted.amount)} granted`;
   const left = row.left === null ? (row.granted?.unit === "usd" && row.granted.amount !== null ? " · left: the provider reports no cost" : "")
     : ` · ${row.granted?.unit === "tokens" ? `${compactNumber(row.left)} tokens` : `${row.spent.estimated ? "about " : ""}${dollars(row.left)}`} left${row.leftPercent !== null ? ` (${Math.round(row.leftPercent)}%)` : ""}${row.spent.estimated ? " (estimate)" : ""}`;
   const own = `${grant} · ${used} used${left}${row.validUntil ? ` · until ${row.validUntil}` : ""}${last}`;

@@ -6,6 +6,7 @@ import { createStandingOrders, type StandingOrdersDeps } from "../src/nous/stand
 import { itemActed, type NousTurnItem } from "../src/nous/turn-items.js";
 import { createUnansweredWaits, raisedWaitEnded, WAIT_RELIST_MS } from "../src/nous/unanswered-waits.js";
 import { handsKind } from "../src/nous/hands-only.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 const needsHands = (text: string) => Boolean(handsKind(text));
 
 const MIN = 60_000;
@@ -60,6 +61,17 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
     expect(raise).toHaveBeenCalledWith(expect.objectContaining({ source: "AGENT", kind: "NEEDS_YOU", paneId: emma.id, dedupeKey: `agent:needs-you:${emma.id}`,
       payload: expect.objectContaining({ releasedFromNous: true, ask: { question: handsAsk, answer: { kind: "PANE" } } }) }));
     expect(items[0]!.line).toContain("Space raised the operator's Needs you card");
+    // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the card says what the pane works on beside Space's sentence, and its question is no constant one.
+    const card = (raise.mock.calls[0] as unknown[])[0] as { body: string };
+    expect(card.body.split("\n\n")).toEqual(['About: Emma works on "Security Copilot"', expect.stringMatching(/^It asked at 19:07 UTC; Nous was told/)]);
+    expect(fixedQuestion(card)).toEqual(NOT_FIXED);
+    // A question longer than the card's heading keeps its whole text in the body.
+    const long = { ...decision, id: "report:5", summary: `${handsAsk}, ${"then confirm the order on the shop page ".repeat(9)}` } as unknown as PaneReport;
+    const longRaise = vi.fn(async () => ({}));
+    await createUnansweredWaits({ lastWorkReport: async () => long, promptedAt: () => -Infinity, nousCard: () => false, needsHands, raise: longRaise }).due(owner, [input({ report: long })], T0 + 200 * MIN);
+    const longCard = (longRaise.mock.calls[0] as unknown[])[0] as { body: string; payload: { ask: { question: string } } };
+    expect(longCard.payload.ask.question).toMatch(/the whole ask is under Details\)$/);
+    expect(longCard.body).toContain(long.summary.replace(/\s+/g, " ").trim());
     expect(await ask.due(owner, [input({ report: decision })], T0 + 35 * MIN + 3 * WAIT_RELIST_MS)).toHaveLength(1);
     expect(raise).toHaveBeenCalledOnce();
     // Stable restarts on every promote and forgets the listing: an ask 90+ min old is raised at the first tick, once.
@@ -103,7 +115,7 @@ describe("Daily Nous errors 30/11: a pane's blocked or needs-decision report nob
     expect(await waits().due(owner, [input({ check: { ...check(null), verdict: "KEEP_OPEN" } })], at)).toHaveLength(1);
     // Its look came due and nothing moved: listed again.
     expect(await waits().due(owner, [input({ check: check(at - MIN) })], at)).toHaveLength(1);
-    expect(await waits().due(owner, [input({ notifications: [{ id: "notification:1", source: "SECURITY_COPILOT" } as SpaceNotification] })], at)).toEqual([]);
+    expect(await waits().due(owner, [input({ notifications: [{ id: "notification:1", source: "SECURITY_COPILOT", payload: {} } as SpaceNotification] })], at)).toEqual([]);
   });
 
   it("counts a text or answer to the pane, a card, a recorded wait or a close as acting on it; reading it does not", () => {

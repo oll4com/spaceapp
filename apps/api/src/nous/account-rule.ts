@@ -18,7 +18,9 @@ export function ruleAccountNames(
     }
     const withoutAccounts = clause.replace(ACCOUNT_NAMED, "");
     const accountList = withoutAccounts.replace(/^\s*[-*]?\s*(?:(?:use|using|with|as|from)\s+)?/iu, "");
-    const scoped = ACCOUNT_CONTEXT.test(withoutAccounts) || (titleScoped && /^[\s,|/<>()[\]*-]*$/u.test(accountList));
+    // 12/12: a catalog line "space_owner@spaceapp.example = … Civo …" maps its account to the sites it lists (two Civo briefs naming it were held).
+    const scoped = ACCOUNT_CONTEXT.test(withoutAccounts) || (titleScoped && /^[\s,|/<>()[\]*-]*$/u.test(accountList))
+      || new RegExp(`^\\s*[-*]?\\s*${ACCOUNT_NAMED.source}\\s*[=:]`, "iu").test(clause);
     return [...clause.matchAll(ACCOUNT_NAMED)]
       .filter((match) => scoped || /\buse\s+$/iu.test(clause.slice(0, match.index)))
       .map((match) => match[0]);

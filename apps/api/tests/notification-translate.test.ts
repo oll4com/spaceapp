@@ -2,11 +2,12 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { eventSchema, needsYouCardTexts, needsYouMailTranslation, needsYouTranslation, type UiLanguage } from "@space/contracts";
+import { eventSchema, NEEDS_YOU_FIXED_WORDS, needsYouCardTexts, needsYouMailTranslation, needsYouTranslation, type UiLanguage } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { SpaceEventBus, makeSpaceId } from "@space/runtime";
+import { browserHandoffQuestion } from "../src/notifications/browser-handoff.js";
 import { createNotificationService } from "../src/notifications/service.js";
-import { createCardTranslator, foreignLanguage, translateCard, translateMail } from "../src/notifications/translate.js";
+import { CARD_TRANSLATOR_VERSION, createCardTranslator, foreignLanguage, translateCard, translateMail, translationFlaw } from "../src/notifications/translate.js";
 
 const GREEK: Record<string, string> = {
   "Approve data delete on qm:207?": "Έγκριση διαγραφής δεδομένων στο qm:207;", "Monitoring Copilot needs you": "Το Monitoring Copilot σε χρειάζεται",
@@ -20,6 +21,29 @@ describe("needs-you cards in the operator's language", () => {
     const record = { title: "Andy needs you", body: "Sign at https://a.test", payload: { ask: { question: "Start now?", options: ["Go now", "Later today"], answer: { kind: "PANE" } } } };
     const out = await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), record, "el");
     expect(out).toMatchObject({ question: "Ξεκινάς τώρα;", options: ["Πάμε τώρα", "Αργότερα σήμερα"], body: "EL:Sign at https://a.test" });
+  });
+
+  it("stage 3 (plan clipboard:wPbwNNNHg2q7): carries the brief's subject and why, the options keeping their place", async () => {
+    const record = { title: "Andy needs you", body: "Pick one", payload: { ask: { question: "Which region?", options: ["EU", "US"], answer: { kind: "PANE" } }, brief: { subject: "Shop region", origin: { source: "AGENT", triggers: [] }, why: "The deploy waits on it", gaps: [] } } };
+    const out = await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), record, "el");
+    expect(out).toMatchObject({ options: ["EL:EU", "EL:US"], subject: "EL:Shop region", why: "EL:The deploy waits on it", version: CARD_TRANSLATOR_VERSION });
+    expect(needsYouTranslation({ ...record, payload: { ...record.payload, translated: out } }, "el")?.subject).toBe("EL:Shop region");
+    // Stage 6: one effect per option is translated with it; the card without effects kept its texts, so no translator bump.
+    const stated = { ...record, payload: { ...record.payload, brief: { ...record.payload.brief, effects: ["I deploy to Frankfurt", "I deploy to Ohio"] } } };
+    const withEffects = await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), stated, "el");
+    expect(withEffects).toMatchObject({ options: ["EL:EU", "EL:US"], effects: ["EL:I deploy to Frankfurt", "EL:I deploy to Ohio"], subject: "EL:Shop region", why: "EL:The deploy waits on it", version: CARD_TRANSLATOR_VERSION });
+    expect(out).not.toHaveProperty("effects");
+  });
+
+  it("NEEDSYOU-001: an earlier card's close reason is translated with the card, keyed by its entry, the card's texts keeping their place", async () => {
+    const history = [{ how: "EARLIER", id: "n:1", at: "2026-12-12T10:00:00.000Z", question: "Q1", by: "Nous", reason: "the plan moved on" },
+      { how: "EARLIER", id: "n:2", at: "2026-12-12T11:00:00.000Z", question: "Q2", answer: "yes" }];
+    const record = { title: "Andy needs you", body: "Pick one", payload: { ask: { question: "Which region?", options: ["EU", "US"], answer: { kind: "PANE" } }, history } };
+    const out = await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), record, "el");
+    expect(out).toMatchObject({ question: "EL:Which region?", options: ["EL:EU", "EL:US"], reasons: { "n:1": "EL:the plan moved on" }, version: CARD_TRANSLATOR_VERSION });
+    expect(needsYouTranslation({ ...record, payload: { ...record.payload, translated: out } }, "el")?.reasons).toEqual({ "n:1": "EL:the plan moved on" });
+    // Only the reason in English still asks for a translation into Greek.
+    expect(await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), { title: "Ναι", body: "", payload: { ask: { question: "Ναι;" }, history } }, "el")).toMatchObject({ reasons: { "n:1": "EL:the plan moved on" } });
   });
 
   const card = (body = "The backup at /var/backups/vzdump-qemu-207.vma.zst is 40 GB.\n\nChecked first:\nDisk usage at 91 %") => ({
@@ -36,6 +60,10 @@ describe("needs-you cards in the operator's language", () => {
     return { repository, translate, service };
   };
 
+  // 12/12 (needs-you plan stage 2): a title that only names who asks is stored as the card's subject, here its first sentence; the translation is of the stored card.
+  const STORED_TITLE = "The backup at /var/backups/vzdump-qemu-207.vma.zst is 40 GB.";
+  // What a version 3 translator stored: the texts without the brief's subject and why (stage 3 adds those last).
+  const storedFrom = (base: ReturnType<typeof card>) => JSON.stringify(needsYouCardTexts({ ...base, title: STORED_TITLE } as never).texts.slice(0, -2));
   it("adds the Greek text beside the original, the checked header left for the dock's fold, and reuses it for the same card", async () => {
     const { service, translate } = setup("el");
     const raised = await service.raise(card());
@@ -43,8 +71,8 @@ describe("needs-you cards in the operator's language", () => {
     const record = (await service.get("user:1", raised.id))!;
     // OBS-006: the translator names the card, which Space Gateway's request log rows then carry.
     expect((translate.mock.calls[0] as unknown[])[2]).toBe(raised.id);
-    expect(record.title).toBe("Monitoring Copilot needs you");
-    expect(needsYouTranslation(record, "el")).toMatchObject({ title: "Το Monitoring Copilot σε χρειάζεται", question: "Έγκριση διαγραφής δεδομένων στο qm:207;",
+    expect([record.title, record.payload.raisedTitle]).toEqual([STORED_TITLE, "Monitoring Copilot needs you"]);
+    expect(needsYouTranslation(record, "el")).toMatchObject({ title: "Το αντίγραφο στο /var/backups/vzdump-qemu-207.vma.zst είναι 40 GB.", question: "Έγκριση διαγραφής δεδομένων στο qm:207;",
       options: ["Έγκριση", "Απόρριψη"], body: "Το αντίγραφο στο /var/backups/vzdump-qemu-207.vma.zst είναι 40 GB.\n\nChecked first:\nΧρήση δίσκου 91 %" });
     // The same card raised again (its payload replaced) takes the kept translation, no second model call.
     await service.raise(card());
@@ -75,13 +103,13 @@ describe("needs-you cards in the operator's language", () => {
   it("makes a translation an older translator kept again once on read, showing it meanwhile (stable 1/11: campaign card ab76acad)", async () => {
     const { service, translate } = setup("el");
     const base = card();
-    const old = { language: "el", from: needsYouCardTexts(base as never).from, title: "Monitoring Copilot σε χρειάζεται",
+    const old = { language: "el", from: storedFrom(base), title: "Monitoring Copilot σε χρειάζεται",
       body: "The backup is 40 GB.", question: "Approve data delete on qm:207;", options: ["Approve", "Decline"] };
     const raised = await service.raise({ ...base, payload: { ...base.payload, translated: old } });
     expect(needsYouTranslation(raised, "el")?.title).toBe("Monitoring Copilot σε χρειάζεται");
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
-    await vi.waitFor(async () => expect(needsYouTranslation((await service.get("user:1", raised.id))!, "el")).toMatchObject({ version: 3, title: "Το Monitoring Copilot σε χρειάζεται" }));
+    await vi.waitFor(async () => expect(needsYouTranslation((await service.get("user:1", raised.id))!, "el")).toMatchObject({ version: CARD_TRANSLATOR_VERSION, title: "Το αντίγραφο στο /var/backups/vzdump-qemu-207.vma.zst είναι 40 GB." }));
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
     expect(translate).toHaveBeenCalledTimes(1);
   });
@@ -89,7 +117,7 @@ describe("needs-you cards in the operator's language", () => {
   it("makes a current translation that still reads English again on read (stable 23/11: card 0cbcf2e5, «Kate needs you», body left English)", async () => {
     const { service, translate } = setup("el");
     const base = card();
-    const english = { language: "el", from: needsYouCardTexts(base as never).from, title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
+    const english = { language: "el", from: storedFrom(base), title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
       body: "Χειριστής: open the backup and check that it is on the disk before you delete it, then answer here.", question: "Έγκριση διαγραφής δεδομένων στο qm:207;", options: ["Έγκριση", "Απόρριψη"] };
     const raised = await service.raise({ ...base, payload: { ...base.payload, translated: english } });
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
@@ -106,7 +134,7 @@ describe("needs-you cards in the operator's language", () => {
       userSettings: async () => ({ notifications: null, uiLanguage: "el" }) as never,
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
     const base = card();
-    const old = { language: "el", from: needsYouCardTexts(base as never).from, title: "Monitoring Copilot σε χρειάζεται",
+    const old = { language: "el", from: storedFrom(base), title: "Monitoring Copilot σε χρειάζεται",
       body: "The backup is 40 GB.", question: "Approve data delete on qm:207;", options: ["Approve", "Decline"] };
     const raised = await service.raise({ ...base, payload: { ...base.payload, translated: old } });
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
@@ -130,7 +158,7 @@ describe("needs-you cards in the operator's language", () => {
       userSettings: async () => ({ notifications: null, uiLanguage: "el" }) as never,
       recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: new Date().toISOString() }) });
     const base = card();
-    const english = { language: "el", from: needsYouCardTexts(base as never).from, title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
+    const english = { language: "el", from: storedFrom(base), title: "Το Monitoring Copilot σε χρειάζεται", version: 3,
       body: "Χειριστής: open the backup and check that it is on the disk before you delete it, then answer here.", question: "Έγκριση διαγραφής δεδομένων στο qm:207;", options: ["Έγκριση", "Απόρριψη"] };
     const raised = await service.raise({ ...base, payload: { ...base.payload, translated: english } });
     await service.list("user:1", { status: "NEEDS_YOU", limit: 50 });
@@ -187,8 +215,8 @@ describe("needs-you cards in the operator's language", () => {
     await expect(translate(["Pause", "Resume"], "el")).rejects.toThrow("left out texts 1 of 2, twice");
     // Into Greek, a value still in English prose counts as left out and is never kept in memory (stable 23/11: card 0cbcf2e5 stored its body English).
     const prose = "Open the invite mail on your phone and pass the SMS code, then I finish the rest of it.";
-    fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: `Χειριστής: ${prose}` }))).mockImplementationOnce(reply(JSON.stringify({ 0: "Άνοιξε το mail στο κινητό." })));
-    expect(await translate([prose], "el")).toEqual(["Άνοιξε το mail στο κινητό."]);
+    fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: `Χειριστής: ${prose}` }))).mockImplementationOnce(reply(JSON.stringify({ 0: "Άνοιξε το mail με την πρόσκληση στο κινητό σου και δώσε τον κωδικό SMS, μετά τα υπόλοιπα τα κάνω εγώ." })));
+    expect(await translate([prose], "el")).toEqual(["Άνοιξε το mail με την πρόσκληση στο κινητό σου και δώσε τον κωδικό SMS, μετά τα υπόλοιπα τα κάνω εγώ."]);
     fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: prose }))).mockImplementationOnce(reply(JSON.stringify({ 0: prose })));
     await expect(translate(["Pass the code on the phone and tell me when it is done."], "el")).rejects.toThrow("left out texts 0 of 1, twice");
     fetchImpl.mockImplementationOnce(reply(JSON.stringify({ 0: "Πέρασε τον κωδικό στο τηλέφωνο και πες μου όταν γίνει." })));
@@ -217,6 +245,51 @@ describe("needs-you cards in the operator's language", () => {
     await translate(["Approve"], "en");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(await createCardTranslator({ baseUrl: null, keyFile, fetchImpl: fetchImpl as never })(["Approve"], "el")).toBeNull();
+  });
+
+  // Stage 8 (plan clipboard:wPbwNNNHg2q7; audit: 2 translations had letters of another alphabet inside a Greek word): such a value, a third language
+  // and a value far shorter than its source are refused, the next route of the order is asked, and when every route's answer is refused the card keeps its original.
+  it("stage 8: refuses a Greek value with foreign letters, in a third language or far shorter than its source, and asks the next route", async () => {
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const texts = JSON.parse(JSON.parse(String(init?.body)).messages[1].content) as Record<string, string>;
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, `EL ${text}`]))) } }] }));
+    });
+    const keyFile = join(await mkdtemp(join(tmpdir(), "space-card-translate-")), "gateway.key");
+    await writeFile(keyFile, "sk-test\n", "utf8");
+    const translate = createCardTranslator({ baseUrl: "http://127.0.0.1:4920/v1", keyFile, fetchImpl: fetchImpl as never });
+    const reply = (value: string) => async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ 0: value }) } }] }));
+    const source = "Open the invite mail on your phone and pass the SMS code to the pane, then tell me when it is done.";
+    const good = "Άνοιξε το mail με την πρόσκληση στο κινητό σου, δώσε τον κωδικό SMS στο pane και πες μου όταν τελειώσεις.";
+    // A Cyrillic "о" inside a Greek word: the next route's answer is the one kept.
+    fetchImpl.mockImplementationOnce(reply("Άνοιξε το mail με την πρόσκληση στο κινητό σου, δώσε τον κωδικ\u043es στο pane και πες μου όταν τελειώσεις.")).mockImplementationOnce(reply(good));
+    expect(await translate([source], "el")).toEqual([good]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    // Far shorter than a source of 80+ characters, then French: each asks the next route.
+    fetchImpl.mockClear();
+    fetchImpl.mockImplementationOnce(reply("Εντάξει.")).mockImplementationOnce(reply("Ouvrez le mail sur votre téléphone et donnez le code au pane, puis dites-moi quand c'est fini.")).mockImplementationOnce(reply(good));
+    expect(await translate([`${source} `], "el")).toEqual([good]);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    // Every route's answer refused: one pass, no second ask for the same text, the card keeps its original.
+    fetchImpl.mockClear();
+    for (let route = 0; route < 8; route += 1) fetchImpl.mockImplementationOnce(reply("Εντάξει."));
+    await expect(translate([`${source}  `], "el")).rejects.toThrow("refused: far shorter than its source");
+    expect(fetchImpl).toHaveBeenCalledTimes(8);
+    // The source's own foreign letters, a short source and a kept name are no flaw; English output is never judged this way.
+    expect(translationFlaw("Αγόρασε το 東京 παιχνίδι", "Αγόρασε το 東京 παιχνίδι σήμερα")).toBeNull();
+    expect(translationFlaw("Hold", "Κράτα")).toBeNull();
+    expect(translationFlaw("Open Cloudflare Tunnel", "Άνοιξε το Cloudflare Tunnel")).toBeNull();
+    // Review 12/12: three or more kept product names are the source's own words, not a third language (every sign-in card would have stayed English).
+    expect(translationFlaw("Sign in to Google Cloud Console", "Συνδέσου στο Google Cloud Console")).toBeNull();
+    expect(translationFlaw("Approve the Hetzner Robot Webservice order?", "Έγκριση της παραγγελίας Hetzner Robot Webservice;")).toBeNull();
+    expect(translationFlaw("Publish the post on LinkedIn?", "Pubblicare il post su LinkedIn adesso oppure domani mattina presto?")).toBe("a third language");
+    expect(translationFlaw(source, "Привет")).toBe("letters of a foreign alphabet");
+  });
+
+  it("stage 8: Space's own whole-text phrases read in Greek from the table, title included, whatever the model wrote", async () => {
+    const record = { title: "The browser needs you", body: "Sign at https://a.test", payload: { ask: { question: "Solve the check in the pane's browser", options: ["Go now"], answer: { kind: "PANE" } } } };
+    expect(await translateCard(async (texts) => texts.map((text) => text && `EL:${text}`), record, "el")).toMatchObject({ title: "Ο browser σε χρειάζεται", question: "Λύσε τον έλεγχο στον browser του pane" });
+    // Every phrase browserHandoffQuestion writes without a site is in the table.
+    for (const kind of ["LOGIN", "MFA", "CAPTCHA", "OTHER"]) expect(NEEDS_YOU_FIXED_WORDS.el).toHaveProperty([browserHandoffQuestion(`${kind}:`, null)]);
   });
 
   it("asks the granted pools, then the free pools (Cloudflare and Adaption after groq, 30/11 and 5/12; Inception out 7/12) and Codex last; a Codex 429 rests Codex 30 minutes for every caller (plan clipboard:nsWKwUFhUFWA slice 7)", async () => {

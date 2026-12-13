@@ -26,6 +26,10 @@ const previewTimeoutMs = 200_000;
 
 const briefId = { type: "string", pattern: "^asevt:" };
 // Space tools start with "space" (operator rule 2026-10-13): every tool here is space_appstudio_<name>.
+// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
+const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
+const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
+  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_appstudio_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -37,8 +41,8 @@ const toolDefinitions = [
     items: { type: "array", minItems: 1, maxItems: 30, items: { type: "object", additionalProperties: false, required: ["item", "previewArtifactIds"], properties: {
       item: { type: "string", minLength: 1, maxLength: 300 }, previewArtifactIds: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", pattern: "^artifact:" } } } } }
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide (a name, an account, a price, a store listing); it shows in the pane and notifies them. With options, name the one you recommend in recommended (one of the options): every question carries a prediction. Keep working on what you can; read the answer with space_appstudio_answer_wait.", {
-    question: { type: "string", minLength: 1, maxLength: 2000 }, options: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, maxItems: 6 },
+  tool("ask", "Ask the operator something only they can decide (a name, an account, a price, a store listing); it shows in the pane and notifies them. With options, name the one you recommend in recommended (one of the options): every question carries a prediction. Keep working on what you can; read the answer with space_appstudio_answer_wait." + STATED, {
+    ...stated, question: { type: "string", minLength: 1, maxLength: 2000 }, options: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, maxItems: 6 },
     recommended: { type: "string", minLength: 1, maxLength: 200, description: "Required with options: the option you recommend, written exactly as in options." }
   }, ["question"]),
   tool("answer_wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) for the answer to your question.", {

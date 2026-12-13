@@ -35,6 +35,7 @@
 .sc-question p, .sc-feed-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sc-brief textarea { resize: vertical; }
 .sc-feed, .sc-host-list, .sc-memory-list { display: grid; gap: 8px; }
+.sc-host-group h4 { margin: 12px 0 4px; }
 .sc-feed-item, .sc-host, .sc-memory-item { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid var(--jc-border); }
 .sc-feed-item .jc-row, .sc-host .jc-row, .sc-memory-item .jc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .sc-feed-item .jc-row-meta, .sc-memory-item .jc-row-meta { margin-left: auto; font-size: 11px; color: var(--jc-muted); }

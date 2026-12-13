@@ -9,8 +9,8 @@ describe("Nous's duty rounds", () => {
     const first = queueReadText("user:b3", "nous_turn:a", [report("DEPLOYED")], undefined, at);
     expect(first).toContain("q-20261130-170000-aaaa DEPLOYED");
     expect(queueReadText("user:b3", "nous_turn:a", [report("DEPLOYED")], undefined, at + 60_000)).toBe(first);
-    expect(queueReadText("user:b3", "nous_turn:b", [report("DEPLOYED")], undefined, at + 5 * 60_000)).toBe(`${first}\n(Unchanged since 17:00 UTC: read them again after a submit, a promote or a move of the ticket you follow.)`);
-    expect(queueReadText("user:b3", "nous_turn:b", [report("FAILED")], undefined, at + 6 * 60_000)).not.toContain("Unchanged");
+    expect(queueReadText("user:b3", "nous_turn:b", [report("DEPLOYED")], undefined, at + 12 * 60_000)).toBe(`${first}\n(Unchanged since 17:00 UTC: read them again after a submit, a promote or a move of the ticket you follow.)`);
+    expect(queueReadText("user:b3", "nous_turn:b", [report("FAILED")], undefined, at + 13 * 60_000)).not.toContain("Unchanged");
   });
 
   it("queue.md 3/12: a queue that stood while the other moved is unchanged on its own (one line in the same turn, marked in a later one)", () => {
@@ -21,23 +21,24 @@ describe("Nous's duty rounds", () => {
     expect(sameTurn.startsWith("stable queue: unchanged since 05:20 UTC, as you read it earlier in this turn.\n\ndev queue:")).toBe(true);
     expect(sameTurn).toContain("q-dev VERIFYING");
     expect(queueReadText("user:q", "nous_turn:a", [queue("stable", "DEPLOYED"), queue("dev", "VERIFYING")], undefined, at + 90_000)).toBe(first.replace("QUEUED", "VERIFYING"));
-    const later = queueReadText("user:q", "nous_turn:b", [queue("stable", "DEPLOYED"), queue("dev", "DEPLOYED")], undefined, at + 5 * 60_000);
+    const later = queueReadText("user:q", "nous_turn:b", [queue("stable", "DEPLOYED"), queue("dev", "DEPLOYED")], undefined, at + 12 * 60_000);
     expect(later.split("\n\n")[0]).toMatch(/q-stable DEPLOYED.*\n\(Unchanged since 05:20 UTC: /);
     expect(later.split("\n\n")[1]).not.toContain("Unchanged");
   });
 
-  it("queue.md 8/12 REVIEW: a later turn's identical read within 2 minutes folds Recent to id and status; later, changed or same-turn reads stay whole", () => {
+  it("queue.md 8/12 REVIEW: a later turn's identical read within 10 minutes folds Recent to id and status; later, changed or same-turn reads stay whole", () => {
     const queue = (status: string) => ({ name: "dev", report: { available: true, daemonRunning: true, paused: null, active: [{ id: "q-act", status: "VERIFYING", summary: "live", branch: "a" }],
       recent: [{ id: "q-old", status, summary: "a long summary", branch: "b" }] } }) as never;
     const at = Date.parse("2026-12-06T10:00:00.000Z");
     const first = queueReadText("user:rr", "t1", [queue("DEPLOYED")], undefined, at);
-    const brief = queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 90_000);
+    // Queue.md 12/12 REVIEW: 9 minutes later is still within the window.
+    const brief = queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 9 * 60_000);
     expect(brief).toContain("- q-act VERIFYING");
     expect(brief.endsWith('Recent: unchanged since 10:00 UTC (your last read 10:00 UTC): q-old DEPLOYED. space_queue_status {"ticket"} reads one in full.')).toBe(true);
     expect(brief).not.toContain("a long summary");
-    expect(queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 100_000)).toBe(first);
-    expect(queueReadText("user:rr", "t3", [queue("DEPLOYED")], undefined, at + 5 * 60_000)).toContain("a long summary");
-    expect(queueReadText("user:rr", "t4", [queue("FAILED")], undefined, at + 5 * 60_000 + 30_000)).toContain("a long summary");
+    expect(queueReadText("user:rr", "t2", [queue("DEPLOYED")], undefined, at + 9 * 60_000 + 10_000)).toBe(first);
+    expect(queueReadText("user:rr", "t3", [queue("DEPLOYED")], undefined, at + 20 * 60_000)).toContain("a long summary");
+    expect(queueReadText("user:rr", "t4", [queue("FAILED")], undefined, at + 20 * 60_000 + 30_000)).toContain("a long summary");
   });
 
   it("queue.md 3/12 REVIEW: a pane's reports read again in a later turn say since when none came, per pane; a new report clears it", () => {

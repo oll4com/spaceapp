@@ -1,8 +1,9 @@
 import type {} from "../request-context.js";
+import { statedAsk, withoutBriefLines } from "../notifications/needs-you-gate.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  securityActionBeginSchema, securityActionFinishSchema, securityActionIdSchema, securityEventIdSchema, securityFindingIdSchema, securityFindingUpdateSchema,
+  needsYouAboutWhy, securityActionBeginSchema, securityActionFinishSchema, securityActionIdSchema, securityEventIdSchema, securityFindingIdSchema, securityFindingUpdateSchema,
   securityHostAliasSchema, securityHostIdSchema, securityHostReachSchema, securityHostStatusSchema, securityImageScanSchema, securityInventorySchema, securityMemoryCreateSchema,
   securityMemoryIdSchema, securityMemoryKindSchema, securityMemoryUpdateSchema, securityOsFamilySchema, engineerFlagSchema, type Pane, type SecurityHost
 } from "@space/contracts";
@@ -56,10 +57,16 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
   handle("get", "hosts", async ({ owner }) => ({ hosts: await service.hostList(owner) }));
   handle("post", "hosts", async ({ owner, pane }, request) => {
     const input = parseBody(z.object({ hosts: z.array(z.object({ alias: securityHostAliasSchema, label: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$/),
-      reach: securityHostReachSchema, status: securityHostStatusSchema, osFamily: securityOsFamilySchema }).strict()).min(1) }).strict(), request.body ?? {});
+      reach: securityHostReachSchema, status: securityHostStatusSchema, osFamily: securityOsFamilySchema,
+      server: z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,62}$/).nullable().optional() }).strict()).min(1) }).strict(), request.body ?? {});
     const hosts = await service.registerHosts(owner, input.hosts);
     await deps.audit(request, "security_copilot.hosts.register", pane.id, { hosts: hosts.length });
-    return { hosts: hosts.map(withoutInventory) };
+    return { hosts: hosts.map(withoutInventory), notFound: (await service.notFound(owner)).map((host) => ({ alias: host.alias, label: host.label, server: host.server })) };
+  });
+  handle("post", "hosts/forget", async ({ owner, pane }, request) => {
+    const host = await service.forgetHost(owner, parseBody(z.object({ alias: securityHostAliasSchema }).strict(), request.body ?? {}).alias);
+    await deps.audit(request, "security_copilot.hosts.forget", pane.id, { alias: host.alias, label: host.label });
+    return { forgotten: host.alias };
   });
   handle("post", "inventory", async ({ owner, pane }, request) => {
     const result = await service.ingestInventory(owner, pane, parseBody(z.object({ inventory: securityInventorySchema }).strict(), request.body ?? {}).inventory);
@@ -72,6 +79,12 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
     await deps.audit(request, "security_copilot.images", result.host.id, { paneId: pane.id, scanned: result.scanned, newFindings: result.newFindings });
     return result;
   }, { bodyLimit: INVENTORY_BODY_LIMIT });
+  handle("post", "hosts/excluded", async ({ owner, pane }, request) => {
+    const input = parseBody(z.object({ add: z.array(securityHostIdSchema).default([]), remove: z.array(securityHostIdSchema).default([]) }).strict(), request.body ?? {});
+    const excludedHosts = await service.excludeHosts(owner, pane, input);
+    await deps.audit(request, "security_copilot.hosts.excluded", pane.id, { paneId: pane.id, ...input });
+    return { excludedHosts };
+  });
   handle("post", "hosts/unreachable", async ({ owner }, request) => {
     const input = parseBody(z.object({ alias: securityHostAliasSchema, note: text(1000) }).strict(), request.body ?? {});
     return { host: withoutInventory(await service.markUnreachable(owner, input.alias, input.note)) };
@@ -84,7 +97,7 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
   });
   handle("post", "findings/:id", async ({ owner, pane }, request) => {
     const findingId = id(request, securityFindingIdSchema);
-    const { engineer, ...input } = parseBody(securityFindingUpdateSchema.extend({ engineer: engineerFlagSchema.optional() }), request.body ?? {});
+    const { engineer, ...input } = parseBody(securityFindingUpdateSchema.extend({ engineer: engineerFlagSchema.optional(), questionId: securityEventIdSchema.optional() }), request.body ?? {});
     const finding = await service.updateFinding(owner, findingId, input, "AGENT");
     await deps.audit(request, "security_copilot.finding.update", findingId, { paneId: pane.id, status: input.status, engineer: Boolean(engineer) });
     return { finding, ...(engineer ? { engineer: await engineerFlagResult(deps.engineer, owner, flagIntake("SECURITY", findingId, `security:${findingId}`, engineer)) } : {}) };
@@ -134,8 +147,9 @@ export function registerSecurityCopilotAgentRoutes(app: FastifyInstance, service
     return { event: await service.finishBrief(owner, pane, briefId, input) };
   });
   handle("post", "ask", async ({ owner, pane }, request) => {
-    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional() }).strict(), request.body ?? {});
-    return { question: await service.ask(owner, pane, input) };
+    const input = parseBody(z.object({ question: text(2000), options: z.array(text(200)).max(6).optional(), ...needsYouAboutWhy }).strict(), request.body ?? {});
+    // Operator 12/12 (stage 6): a question says what it is about and why it needs the operator.
+    return { question: await service.ask(owner, pane, { ...statedAsk("SECURITY_COPILOT", input, input.question, input.question), question: withoutBriefLines(input.question) }) };
   });
   handle("post", "events/:id/wait", async ({ owner, pane }, request) => service.waitForAnswer(owner, pane, id(request, securityEventIdSchema),
     parseBody(z.object({ waitMs: z.number().int().min(0).max(50_000).default(30_000) }).strict(), request.body ?? {}).waitMs));

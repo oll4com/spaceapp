@@ -6104,15 +6104,25 @@ describe("Space API", () => {
     const recorded=await app.inject({method:"POST",url:"/api/cli/site-signins",headers,payload:{site:"example.com",method:"GOOGLE",googleAccountEmail:"sso@example.com",mailbox:"inbox@example.com",outcome:"SUCCESS"}});
     expect(recorded.statusCode).toBe(200);
     expect((await app.inject({url:"/api/cli/browser/context",headers})).json().browserSessions[0].signin).toMatchObject({method:"GOOGLE",successCount:1});
-    const ask = (triedStored?:boolean) => app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"REQUEST_HANDOFF",kind:"LOGIN",reason:"challenge",...(triedStored?{triedStored}:{})}}});
+    const ask = (triedStored?:boolean, extra:Record<string,string>={}) => app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"REQUEST_HANDOFF",kind:"LOGIN",reason:"challenge",...(triedStored?{triedStored}:{}),...extra}}});
     const first=await ask();
     expect(first.statusCode).toBe(200);
     expect(first.json()).toMatchObject({status:"TRY_STORED_SIGNIN",signin:{method:"GOOGLE",mailbox:"inbox@example.com"}});
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(0);
-    const second=await ask(true);
+    // Operator 12/12 (stage 6): a handoff says which job waits on it, in `purpose` or as a clause of its reason; without either nothing is raised.
+    const bare=await ask(true);
+    expect(bare.statusCode).toBe(200);
+    expect(bare.json()).toMatchObject({status:"PURPOSE_MISSING",message:expect.stringMatching(/`purpose`.*so that I can/)});
+    expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(0);
+    const second=await ask(true,{purpose:"submit the synthetic tax return"});
     expect(second.statusCode).toBe(200);
+    expect(second.json().handoff.reason).toContain("LOGIN: [site:example.com] challenge so the agent can submit the synthetic tax return.");
     expect(second.json().handoff.reason).toContain("Stored method GOOGLE");
     expect(store.listBrowserHandoffRequests(room.id)).toHaveLength(1);
+    // A session whose tool was loaded before the field says it in its reason.
+    await app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"CANCEL_HANDOFF"}}});
+    const clause=await ask(true,{reason:"challenge so that I can submit the synthetic tax return"});
+    expect(clause.json().handoff.reason).toContain("challenge so that I can submit the synthetic tax return\nSpace:");
   });
 
   it("refuses a LOGIN handoff for a login the Vault holds until it was filled and read back, triedStored or not (7/11 Oracle)", async () => {
@@ -6133,7 +6143,7 @@ describe("Space API", () => {
     const {app} = await authedApp({store,config,browserSessionManager:fakeBrowserSessionManager({enabled:true}),vault:{repository:repository as never}});
     const headers = {[cliBrowserBridgeTokenHeader]:token};
     expect((await app.inject({method:"POST",url:"/api/cli/site-signins",headers,payload:{site:"oracle.example",method:"VAULT_LOGIN",vaultHandle:"vault_item:synthetic01",outcome:"SUCCESS"}})).statusCode).toBe(200);
-    const ask = (kind:string, reason:string) => app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"REQUEST_HANDOFF",kind,reason,triedStored:true}}});
+    const ask = (kind:string, reason:string) => app.inject({method:"POST",url:"/api/cli/browser/commands",headers,payload:{targetPaneId:browser.id,command:{type:"REQUEST_HANDOFF",kind,reason,purpose:"finish the synthetic order",triedStored:true}}});
     const held = await ask("LOGIN","Invalid username or password");
     expect(held.statusCode, held.body).toBe(200);
     expect(held.json()).toMatchObject({status:"READ_BACK_FIRST",message:expect.stringContaining("space_vault_request_fill")});
@@ -6398,7 +6408,8 @@ describe("Space API", () => {
     const handoffCommand = await runBrowserCommand({
       type: "REQUEST_HANDOFF",
       kind: "CAPTCHA",
-      reason: "Complete the verification challenge"
+      reason: "Complete the verification challenge",
+      purpose: "finish the synthetic order"
     });
     expect(handoffCommand.statusCode).toBe(200);
     expect(handoffCommand.json()).toMatchObject({

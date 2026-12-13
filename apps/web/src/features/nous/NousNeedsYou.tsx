@@ -4,7 +4,7 @@ import { NEEDS_YOU_GROUPS, needsYouGroup, withoutAccountFacts, type ClipboardIte
 import { api } from "../../api.js";
 import { DockIconButton, DockState } from "../dock-kit/DockKit.js";
 import { useNotificationStore } from "../notifications/notification-store.js";
-import { NeedsYouCard, needsYouAskedAt, needsYouDueToday, soonestDue, type NeedsYouBoardPane } from "../needs-you/NeedsYouCard.js";
+import { NeedsYouBriefLines, NeedsYouCard, needsYouAskedAt, needsYouDueToday, soonestDue, type NeedsYouBoardPane } from "../needs-you/NeedsYouCard.js";
 import { Nous, Send } from "../ui-theme/app-icons.js";
 import { useNousUiIds } from "./nous-ui-state.js";
 import { scrollWithin } from "./nous-scroll.js";
@@ -120,11 +120,9 @@ export function NousNeedsYou({ requests, decisions = [], renderDecision, plans =
       const planIds = planOf(noticeAsk(item));
       const unblocks = plans.filter((plan) => planIds.includes(plan.id));
       const pane = item.paneId ? panes.get(item.paneId) : undefined;
-      const facts = needsYouFacts(item);
       return { id: item.id, at: needsYouAskedAt(item), due: soonestDue(unblocks)?.dueAt ?? null, group: needsYouGroup(item, pane?.mode),
         node: <div key={item.id} style={{ display: "contents" }}>
-          <p className="ny-summary ny-about" data-facts-for={item.id}><strong>{t("What it is")}:</strong> {facts.about ?? t("not stated")}<br />
-            <strong>{t("Data needed")}:</strong> {facts.data ? `${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}` : t("not stated")}</p>
+          <NeedsYouBriefLines item={item} />
           <NeedsYouCard variant="row" item={item} pane={pane} unblocks={unblocks} open={openId === item.id} onOpenChange={(open) => setOpenId(open ? item.id : null)} onOpenPlan={onOpenPlan} panes={panes} />
         </div> };
     }),

@@ -113,6 +113,8 @@ export interface DesignGenerateInput {
   width: number;
   height: number;
   references: Array<{ mimeType: "image/png" | "image/jpeg" | "image/webp"; bytes: Buffer }>;
+  /** A bigger picture than the format needs (the Studio's 2K and 4K); the Gemini engines only. */
+  imageSize?: "2K" | "4K";
   /** The Space request id, sent as x-request-id so the gateway's log row carries it (EXT-G-5). */
   traceId?: string | null;
 }
@@ -137,7 +139,7 @@ export function createGatewayImageGenerator(options: { gatewayUrl: string; keyFi
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...gatewayRequestIdHeader(input.traceId) },
         body: JSON.stringify({
           model, prompt: input.prompt, aspectRatio: nearestDesignAspectRatio(input.width, input.height),
-          ...(input.engine === "GPT_IMAGE" ? {} : { imageSize: longest > 1600 ? "2K" : "1K" }),
+          ...(input.engine === "GPT_IMAGE" ? {} : { imageSize: input.imageSize ?? (longest > 1600 ? "2K" : "1K") }),
           referenceImages: input.references.map((reference) => ({ mimeType: reference.mimeType, base64: reference.bytes.toString("base64") }))
         }),
         signal: AbortSignal.timeout(options.timeoutMs ?? 300_000)

@@ -28,4 +28,5 @@ builds; pick one component framework per app, never two.
 | Component tests the way users use them | Testing Library (`@testing-library/react`) | MIT |
 | Performance, accessibility and SEO audit | Lighthouse (`lighthouse`) | Apache-2.0 |
 
-Lazy-load the heavy ones (Excalidraw, GrapesJS, Tiptap, React Flow) and run a Lighthouse audit before handing an app over.
+Lazy-load the heavy ones (Excalidraw, GrapesJS, Tiptap, React Flow) and run a Lighthouse audit before handing an app over: accessibility
+score 95 or higher, else fix and audit again (the rest of the UI rules: `references/standard.md`).

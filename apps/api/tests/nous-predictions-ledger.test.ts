@@ -365,5 +365,15 @@ describe("plan clipboard:USQ6ktIIN_1D: a prediction on every rail answer, and th
     expect(await mirror("2026-11-03T11:10:00.000Z")).toBe(1);
     expect(notes.get(DECISION_RULES_NOTE)).toBe("Nous's own rule: company facts come from memory.\n\nNous added this later.");
     expect(readFileSync(file, "utf8").trimEnd().split("\n").at(-1)).toBe("| 2026-11-03 18:00 | NOUS_DECISION EXTERNAL | Send the offer (nous_decision:2026-11-03T11:00:00.000Z) | APPROVE | DECLINED: not this one | MISS | — |");
+    // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a question back on a card is ASKS_BACK per source, never a HIT or a MISS, and two alike teach no rule.
+    const asksBack = (minute: number, ref: string) => row(`2026-11-03T12:0${minute}:00.000Z`, { source: "ASKS_BACK:AGENT", kind: "AGENT:NEEDS_YOU", title: "Which colour?", predicted: "red", answer: "I need more information", match: null, ref });
+    rows.push(asksBack(0, "notification:c2"), asksBack(1, "notification:c3"), row("2026-11-03T12:02:00.000Z", { source: "ASKS_BACK:MAIL_COPILOT", kind: "MAIL_COPILOT:QUESTION", title: "Reply to the bank?", predicted: null, answer: "What do you mean", match: null, ref: "notification:c4" }));
+    expect(await mirror("2026-11-03T12:10:00.000Z")).toBe(3);
+    expect(readFileSync(file, "utf8")).toContain("| 2026-11-03 19:01 | ASKS_BACK:AGENT AGENT:NEEDS_YOU | Which colour? (notification:c3) | red | I need more information | ASKS_BACK | — |");
+    expect(notes.get(DECISION_RULES_NOTE)).not.toContain("ASKS_BACK");
+    const { ledgerLines } = await import("../src/nous/daily-review.js");
+    expect(ledgerLines(rows)).toEqual(["- 4 answers, 2 of 4 with a prediction went as predicted",
+      '- Miss [NEEDS_YOU:NOUS] "Ready now?": predicted Go now, answered "Later today"', '- Miss [NOUS_DECISION] "Send the offer": predicted APPROVE, answered "DECLINED: not this one"',
+      "- Asked back on a card that was not clear (ASKS_BACK, each a correction for its author): AGENT 2, MAIL_COPILOT 1"]);
   });
 });

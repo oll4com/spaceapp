@@ -3,6 +3,7 @@ import type { GatewayCompressionMode, GatewaySettings } from "@space/contracts";
 import { api } from "../../api.js";
 import { ConfirmationDialog } from "../toolbar-metrics/MetricLayers.js";
 import { announceGatewaySettings, GATEWAY_SETTINGS_EVENT } from "./gateway-settings-events.js";
+import { useGatewayPaceCapToggle } from "./useGatewayPaceCapToggle.js";
 
 export interface GatewayCompressionClient {
   settings(): Promise<GatewaySettings>;
@@ -53,8 +54,11 @@ export function useGatewayCompressionToggle(input: { enabled: boolean; client?: 
   pending: boolean;
   request: () => void;
   dialog: ReactNode;
+  /** The pace cap quick toggle rides along (App.tsx line budget): the same ADMIN gateway settings. */
+  paceCap: ReturnType<typeof useGatewayPaceCapToggle>;
 } {
   const client = input.client ?? defaultClient;
+  const paceCap = useGatewayPaceCapToggle(input.enabled);
   const [mode, setMode] = useState<GatewayCompressionMode | null>(null);
   const [confirming, setConfirming] = useState<GatewayCompressionMode | null>(null);
   const [pending, setPending] = useState(false);
@@ -115,5 +119,5 @@ export function useGatewayCompressionToggle(input: { enabled: boolean; client?: 
     </ConfirmationDialog>
   ) : null;
 
-  return { mode, pending, request, dialog };
+  return { mode, pending, request, dialog, paceCap };
 }

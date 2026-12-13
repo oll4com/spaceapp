@@ -57,6 +57,8 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const data = useDesignData(pane, isVisible);
+  // A draft kit (read off a website) is picked for designs only once the operator accepts it in Brand kits.
+  const usableKits = useMemo(() => data.brandKits.filter((kit) => !kit.draft), [data.brandKits]);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const layout = useCopilotLayout(paneRef);
   const [rail, setRail] = useState<RailPreference<DesignRailTab>>(() => readRailPreference(`space:design:rail:${pane.id}`, ["studio", ...RAIL_TABS], "requests"));
@@ -144,7 +146,7 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main dz-main" aria-label={t("Studio")} data-active={studioShown ? "true" : "false"} aria-hidden={studioShown ? undefined : "true"}>
-          {data.settings ? <StudioView pane={pane} settings={data.settings.settings} assets={data.assets} brandKits={data.brandKits} request={openRequest}
+          {data.settings ? <StudioView pane={pane} settings={data.settings.settings} assets={data.assets} brandKits={usableKits} request={openRequest}
             onChanged={() => void data.refresh()} onClearRequest={() => setOpenRequest(null)} onUploadFiles={uploadFiles} /> : <p className="jc-muted jc-panel-loading" role="status">{t("Loading the Studio…")}</p>}
         </section>
         <div className="jc-rail-handle" role="separator" aria-orientation="vertical" aria-label={t("Resize the design rail")} aria-hidden={rail.collapsed ? "true" : undefined}
@@ -156,7 +158,7 @@ export function DesignPane({ pane, isVisible, terminal }: DesignPaneProps) {
           {railOpen && activeTab === "whiteboard" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the whiteboard…")}</p>}><WhiteboardTab paneId={pane.id} /></Suspense> : null}
           {railOpen && activeTab === "page-builder" ? <Suspense fallback={<p className="jc-muted jc-panel-loading" role="status">{t("Loading the page builder…")}</p>}><PageBuilderTab paneId={pane.id} /></Suspense> : null}
           {railOpen && activeTab === "setup" && data.settings ? (
-            <SetupTab pane={pane} settings={data.settings} brandKits={data.brandKits} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
+            <SetupTab pane={pane} settings={data.settings} brandKits={usableKits} runtimeOptions={runtimeOptions} switching={agent.switching} accountRevision={agent.accountRevision}
               onSettingsChange={data.setSettings} onSwitchAgent={(runtimeId, accountProfileId) => void agent.switchAgent(runtimeId, accountProfileId)} onSetDefault={() => void agent.setAsDefault()} />
           ) : null}
           <div key={agent.terminalKey} className="jc-panel-terminal" role="tabpanel" id="jc-panel-terminal" aria-labelledby="jc-tab-terminal" data-active={railOpen && activeTab === "terminal" ? "true" : "false"}>

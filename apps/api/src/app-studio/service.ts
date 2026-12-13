@@ -13,7 +13,8 @@ import type { NotificationService } from "../notifications/service.js";
 import { withPersistedUpload, type StagedFile } from "../multipart-upload.js";
 import { buildGenericUserUploadStorage } from "../upload-media.js";
 import { imageDimensions, sniffDesignMime } from "../design/images.js";
-import { SPACE_INSTALL_ROOT } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, type NeedsYouStated } from "@space/contracts";
+import { withStated } from "../notifications/needs-you-gate.js";
 
 // The App Studio pane's backend (plan clipboard:v7hyZ76ThCyv): briefs the operator or Nous gives the pane's agent, the agent's
 // questions, the activity timeline, the run Nous starts, pauses and stops, and the latest preview per device and route (a room
@@ -110,12 +111,12 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     const earlier = folded?.payload.failedBriefs;
     const failedBriefs = kind === "failed" ? [...(Array.isArray(earlier) ? earlier.map(String) : []), event.id] : [];
     const many = failedBriefs.length > 1 ? failedBriefs.length : 0;
-    await options.notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "APP_STUDIO", kind: `APP_STUDIO_${kind.toUpperCase()}`,
+    await options.notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "APP_STUDIO", kind: `APP_STUDIO_${kind.toUpperCase()}`,
       severity: info ? "INFO" : "ATTENTION", title: trimmed(many ? `App Studio could not finish ${many} briefs` : title, 200),
       body: trimmed(many ? `${many} briefs failed since this card was raised; the newest: ${body}` : body),
       link: { roomId: pane.roomId, paneId: pane.id, target }, dedupeKey: kind === "failed" ? `app-studio:failed:${pane.id}` : `app-studio:${kind}:${event.id}`,
       payload: { eventId: event.id, ...(kind === "failed" ? { failedBriefs } : {}), ...(kind === "question" ? { ask: makeNeedsYouAsk(body, { kind: "COPILOT_QUESTION", copilot: "APP_STUDIO", questionId: event.id },
-        Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) } : {}) }, telegram: settings.telegram ? true : null }).catch(() => undefined);
+        Array.isArray(event.payload.options) ? event.payload.options.map(String) : [], typeof event.payload.recommended === "string" ? event.payload.recommended : null) } : {}) }, telegram: settings.telegram ? true : null }, event)).catch(() => undefined);
   }
 
   async function eventOf(owner: string, pane: Pane, id: string, type: "BRIEF" | "QUESTION"): Promise<AppStudioEvent> {
@@ -309,10 +310,10 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
     },
 
     // ---- questions (agent → operator)
-    async ask(owner: string, pane: Pane, input: { question: string; options?: string[]; recommended?: string }): Promise<AppStudioEvent> {
+    async ask(owner: string, pane: Pane, input: { question: string; options?: string[]; recommended?: string; stated?: NeedsYouStated }): Promise<AppStudioEvent> {
       assertPane(pane);
       const question = await record(owner, pane, { type: "QUESTION", status: "OPEN", message: input.question,
-        payload: { options: input.options ?? [], ...(input.recommended ? { recommended: input.recommended } : {}) } });
+        payload: { options: input.options ?? [], ...(input.recommended ? { recommended: input.recommended } : {}), ...(input.stated ? { stated: input.stated } : {}) } });
       await notice(owner, pane, "question", question, "App Studio has a question", input.question);
       return question;
     },
@@ -323,7 +324,7 @@ export function createAppStudioService(options: AppStudioServiceOptions) {
       if (!question) throw new SpaceConflictError(`App Studio question ${questionId} is already answered.`);
       options.onEvent?.(question);
       await record(owner, pane, { type: "ANSWERED", message: answer, payload: { questionId, answeredBy } });
-      await options.notifications?.resolve(owner, `app-studio:question:${questionId}`).catch(() => 0);
+      await options.notifications?.resolve(owner, `app-studio:question:${questionId}`, `the question was answered in App Studio (by ${answeredBy})`).catch(() => 0);
       return question;
     },
     /** Waits (at most `waitMs`, 50 s) until the question is answered. */

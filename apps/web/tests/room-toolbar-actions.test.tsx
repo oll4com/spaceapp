@@ -57,7 +57,8 @@ function context(overrides: Partial<RoomToolbarActionsContext> = {}): RoomToolba
       debugModePending: false, toggleDebugMode: vi.fn(async () => undefined), isDemoModeActive: false, setIsDemoModeActive: vi.fn(),
       setAdminModeRequested: vi.fn(), openHelp: vi.fn(), openBenchmark: vi.fn(), signOut: vi.fn(async () => undefined),
       isServerActionsMenuOpen: false, setIsServerActionsMenuOpen: vi.fn(),
-      gatewayCompression: { mode: null, pending: false, request: vi.fn() }
+      gatewayCompression: { mode: null, pending: false, request: vi.fn() },
+      gatewayPaceCap: { on: null, pending: false, toggle: vi.fn() }
     },
     ...overrides
   };
@@ -116,6 +117,19 @@ describe("buildRoomToolbarActions", () => {
     expect(withMode("ADMIN", "OFF").find((action) => action.id === "gateway-compression")).toMatchObject({ label: "Turn on context compression", ariaPressed: false });
     expect(withMode("ADMIN", null).some((action) => action.id === "gateway-compression")).toBe(false);
     expect(withMode("OPERATOR", "ON").some((action) => action.id === "gateway-compression")).toBe(false);
+  });
+
+  it("offers the pace cap as an ADMIN quick toggle once the gateway setting is known", () => {
+    const toggle = vi.fn();
+    const base = context();
+    const withPace = (role: string, on: boolean | null) => buildRoomToolbarActions({ ...base, role,
+      workspace: { ...base.workspace, gatewayPaceCap: { on, pending: false, toggle } } }).find((action) => action.id === "gateway-pace-cap");
+    expect(withPace("ADMIN", true)).toMatchObject({ label: "Turn off pace cap", ariaPressed: true });
+    withPace("ADMIN", true)!.onClick?.();
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(withPace("ADMIN", false)).toMatchObject({ label: "Turn on pace cap", ariaPressed: false });
+    expect(withPace("ADMIN", null)).toBeUndefined();
+    expect(withPace("OPERATOR", true)).toBeUndefined();
   });
 
   it("closes the rail popovers before opening a sticky note and toggles music alone", () => {

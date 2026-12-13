@@ -26,7 +26,8 @@ export const ROOM_MONITOR_SUPERSEDE_MS = 60_000;
  * overlap that comes back on the same files within the hour is not recorded again; a new file, or a merge conflict, is at once.
  */
 export const ROOM_MONITOR_OVERLAP_REPEAT_MS = 60 * 60_000;
-/** Goal 53bf54b0 (Bob 10/12: 54 "hit a usage limit" in 99 min, 31 escalated): a pane back on its limit within 30 min is the same limit. */
+/** Goal 53bf54b0 (Bob 10/12: 54 "hit a usage limit" in 99 min; Hugo 10/12: 17 "stopped with an error", each 2 s after the last resolved):
+ * a pane back on the same limit or error within 30 min is the same problem. */
 export const ROOM_MONITOR_LIMIT_REPEAT_MS = 30 * 60_000;
 const OVERLAP_STATUSES: RoomAgentEvent["status"][] = ["OPEN", "ESCALATED", "HANDLED", "ACKED"];
 
@@ -62,7 +63,13 @@ export function openOverlapNames(paneId: string): string[] {
     .filter((entry) => entry.paneIds.includes(paneId)).flatMap((entry) => entry.names);
 }
 
-export interface RoomMonitorObservation { activity: RoomAgentPaneActivity; reason: string | null }
+export interface RoomMonitorObservation { activity: RoomAgentPaneActivity; reason: string | null; since?: string | null }
+
+/** A done turn the reads never saw working: a slept pane woken by a typed task, or a short turn between two reads (since = its completion). */
+function unseenTurnEnded(previous: RoomMonitorObservation, next: RoomMonitorObservation): boolean {
+  return next.activity === "DONE" && (previous.activity === "DONE" || previous.activity === "IDLE")
+    && Boolean(previous.since && next.since && Date.parse(next.since) > Date.parse(previous.since));
+}
 
 export interface RoomMonitorTransition { kind: RoomAgentEventKind; severity: RoomAgentEvent["severity"] }
 
@@ -86,6 +93,8 @@ export function roomMonitorTransition(previous: RoomMonitorObservation | undefin
     if (next.reason?.startsWith(PACE_CAP_REASON_PREFIX)) return { kind: "USAGE_LIMIT", severity: "INFO" };
     return { kind: attentionKind(next.reason), severity: "ATTENTION" };
   }
+  // 12/12 automation audit: 173 of 286 NO_REPORT task runs in 7 days had no FINISHED event, so no turn-end report.
+  if (previous && unseenTurnEnded(previous, next)) return { kind: "FINISHED", severity: "INFO" };
   if (!previous || previous.activity === next.activity) return null;
   if (previous.activity === "WORKING" && next.activity === "IDLE" && next.reason === "Not running") return { kind: "ERROR", severity: "ATTENTION" };
   if ((previous.activity === "WORKING" || previous.activity === "WAITING") && next.activity === "DONE") return { kind: "FINISHED", severity: "INFO" };
@@ -257,7 +266,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       if (item.activity === "UNKNOWN") { waits.delete(pane.id); continue; }
       const before = previous.get(pane.id);
       const record: RoomPaneActivityRecord = { paneId: pane.id, roomId, activity: item.activity, reason: item.reason, since: item.since };
-      if (!before || before.activity !== record.activity || before.reason !== record.reason) {
+      if (!before || before.activity !== record.activity || before.reason !== record.reason || (record.activity === "DONE" && before.since !== record.since)) {
         changed.push(record);
         previous.set(pane.id, record);
         // A pane that moved on from a question or a stop leaves no open problem to announce again.
@@ -283,8 +292,8 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
         wait = undefined;
       }
       if (!transition) continue;
-      const repeatLimit = transition.kind === "USAGE_LIMIT" && transition.severity === "ATTENTION";
-      if (repeatLimit && now() - (limitAnnounced.get(pane.id) ?? -Infinity) < ROOM_MONITOR_LIMIT_REPEAT_MS) continue;
+      const repeatKey = (transition.kind === "USAGE_LIMIT" || transition.kind === "ERROR") && transition.severity === "ATTENTION" ? `${pane.id}:${transition.kind}` : null;
+      if (repeatKey && now() - (limitAnnounced.get(repeatKey) ?? -Infinity) < ROOM_MONITOR_LIMIT_REPEAT_MS) continue;
       if (transition.severity === "ATTENTION") {
         // One open attention event per pane and question.
         const open = await options.repository.listEvents(roomId, { paneId: pane.id, statuses: ["OPEN", "ESCALATED"], limit: 5 });
@@ -294,7 +303,7 @@ export function createRoomAgentMonitor(options: RoomAgentMonitorOptions) {
       const text = roomMonitorEventText(transition.kind, name, item.reason, { title: item.taskTitle, summary: item.taskSummary });
       const event = await options.repository.addEvent({ roomId, paneId: pane.id, paneName: item.paneName, kind: transition.kind,
         severity: transition.severity, title: text.title, detail: text.detail });
-      if (repeatLimit) limitAnnounced.set(pane.id, now());
+      if (repeatKey) limitAnnounced.set(repeatKey, now());
       if (wait) wait.announced = true;
       await options.onEvent?.(event);
       if (event.severity === "ATTENTION") options.onAttention?.(event);

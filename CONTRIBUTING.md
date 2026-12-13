@@ -50,6 +50,27 @@ select a short temporary directory you own and set `TMPDIR` for the command.
 On Windows run this particular smoke check inside WSL or a Linux development
 container. It does not certify the Windows/macOS installer.
 
+## Run it locally
+
+This is a development setup, not an install (use `run-spaceapp` for that).
+Start each part in its own terminal from the repository root:
+
+```sh
+npm run dev:api   # API on http://127.0.0.1:4910 (SPACE_API_PORT), dev login on
+npm run dev:web   # web app on http://localhost:4911 (SPACE_WEB_PORT), proxies /api to 4910
+npm run dev:worker  # optional: background worker, needs Temporal
+```
+
+The API keeps its data in an in-memory store by default
+(`SPACE_RUNTIME_STORE=memory`), so it is lost on restart. To use PostgreSQL,
+set `SPACE_RUNTIME_STORE=postgres` and `SPACE_DATABASE_URL` (the migration
+script also accepts `DATABASE_URL`), then apply the migrations once before
+starting the API:
+
+```sh
+SPACE_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/space npm run db:migrate
+```
+
 ## Make and verify a small change
 
 Work on a branch, not on `main`, so the change can become a pull request:
@@ -84,11 +105,15 @@ merged until the tests are added.
 After `npm ci`, these commands work in this order, also on a fresh clone:
 
 ```sh
+npm run lint
 npm run check
 npm test
 npm run build
 npm run hygiene:preflight
 ```
+
+Pull request CI runs `npm run lint`, `npm run test:public` (the public suite
+of `npm test`), `npm run check` and `npm run build`.
 
 `npm run check` runs the dependency boundary check, builds the internal
 `@space/*` packages in dependency order and then type-checks the apps, so it
@@ -98,6 +123,15 @@ the API, worker and web app. Run `npm run hygiene:preflight` before every
 commit: it fails on untracked files and on staged runtime, secret, dependency,
 generated or report paths. Commit from your branch; older releases of this
 check also refuse to run on `main`.
+
+### Test prerequisites
+
+- Node from `.nvmrc` (`nvm use`).
+- `ripgrep` (`rg`) and `ffmpeg` on `PATH`: the file search tests run the real
+  `rg` and the Nous attachment tests make media with `ffmpeg`.
+- Optional: Docker with the pinned `pgvector/pgvector` image from
+  `packages/run-spaceapp/templates/compose.yml` pulled locally. The
+  `*-postgres` tests start it with `--pull=never` and skip without it.
 
 Opt-in database and authenticated provider proofs require separate isolated
 fixtures; skipped proofs are not passing evidence.

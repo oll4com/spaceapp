@@ -3,13 +3,16 @@
 // a Mail flag the operator always handles himself is never raised, and the daily review counts what reached him.
 import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { eventSchema, isNousFirstCard, makeNeedsYouAsk, sameNeedsYouTopic, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
+import { eventSchema, isNousFirstCard, makeNeedsYouAsk, needsYouBlockingGaps, needsYouBrief, sameNeedsYouTopic, type NotificationRaiseInput, type Pane, type Room, type SpaceNotification } from "@space/contracts";
 import { InMemorySpaceNotificationsRepository } from "@space/db";
 import { makeSpaceId, SpaceEventBus } from "@space/runtime";
 import { createNotificationService } from "../src/notifications/service.js";
+import { remakeNeedsYouCard } from "../src/notifications/needs-you-remake.js";
 import { registerNousPaneBoardRoutes } from "../src/nous/pane-board-routes.js";
 import { baseRateRecommendation } from "../src/nous/pane-notices.js";
-import { heldForNousNote, heldQuestionItem } from "../src/nous/copilot-questions.js";
+import { heldCardLine, heldForNousNote, heldQuestionItem, sweepCopilotQuestions } from "../src/nous/copilot-questions.js";
+import { createNousPaneNotices } from "../src/nous/pane-notices.js";
+import { createNousTools, type NousToolDeps } from "../src/nous/tools.js";
 import { itemActed } from "../src/nous/turn-items.js";
 import { needsYouLines } from "../src/nous/daily-review.js";
 import { heldNeedsHands } from "../src/nous/hands-only.js";
@@ -150,11 +153,22 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
     // Nous hears the update of the card it holds; the operator gets no second card.
     expect(f.raised.map((item) => item.id)).toEqual([one.id, one.id]);
     // Another topic on the same pane stays its own card.
-    const other = await f.notifications.raise(f.card({ body: "Your example.invalid domain expires on 20/11: renew it", link: { target: "thread:a@b.gr:t3" } }));
+    // Since 12/12 (stage 5) a copilot NEEDS_USER card's topic is its question, so another topic asks its own.
+    const other = await f.notifications.raise(f.card({ body: "Your example.invalid domain expires on 20/11: renew it", link: { target: "thread:a@b.gr:t3" },
+      payload: { ask: makeNeedsYouAsk("Renew the example.invalid domain before 20/11?", { kind: "MAIL_FIX", account: "a@b.gr", threadId: "t3" }, ["I handled it", "Ignore it"]) } }));
     expect(other.id).not.toBe(one.id);
     expect(await f.notifications.resolve(owner, (two.payload.mergedKeys as string[])[0]!)).toBe(1);
     expect((await f.notifications.get(owner, one.id))?.status).toBe("RESOLVED");
     expect((await f.notifications.get(owner, other.id))?.status).toBe("OPEN");
+  });
+
+  it("a card marked ownTopic (a mail's re-asked Needs you) never folds into another by topic, nor another into it (12/12: 63 re-asks became one card)", async () => {
+    const f = fixture();
+    const body = "Google Cloud billing account 01A2B3-C4D5E6-F7G8H9: the payment failed, update the card";
+    const one = await f.notifications.raise(f.card({ body, link: { target: "thread:a@b.gr:t1" }, payload: { ...f.card({}).payload, ownTopic: true } }));
+    const two = await f.notifications.raise(f.card({ body, link: { target: "thread:a@b.gr:t2" }, payload: { ...f.card({}).payload, ownTopic: true } }));
+    const three = await f.notifications.raise(f.card({ body, link: { target: "thread:a@b.gr:t3" } }));
+    expect(new Set([one.id, two.id, three.id]).size).toBe(3);
   });
 
   it("rule 2: the topic test: same thread or page, a shared id or host, or most words; never across panes, sources or into questions", () => {
@@ -197,5 +211,158 @@ describe("Needs you keeps only what needs the operator (2/11)", () => {
       record({ createdAt: "2026-10-30T00:00:00.000Z" })
     ], "2026-11-01T03:00:00.000Z");
     expect(lines[0]).toContain("Needs you cards raised: 4; reached the operator: 1; closed without him: 3 (3 never reached him: MAIL_COPILOT 2, AGENT 1); Mail flags his \"I handled it\" base rate gave you to act on: 1; still waiting on him: 1.");
+  });
+
+  it("stage 10 (plan clipboard:wPbwNNNHg2q7): the daily review names incomplete briefs that reached the operator, questions back and their replies, and closes without him", () => {
+    const at = "2026-12-12T03:00:00.000Z";
+    const since = "2026-12-12T00:00:00.000Z";
+    const minutes = (n: number) => new Date(Date.parse(at) + n * 60_000).toISOString();
+    const record = (over: Partial<SpaceNotification>): SpaceNotification => ({ id: `notification:${makeSpaceId("n").slice(2)}`, ownerUserId: owner, roomId: room.id, paneId: pane.id,
+      source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: "Renew the example.test domain?", body: "", link: {}, dedupeKey: "k", status: "OPEN", payload: {}, createdAt: at, updatedAt: at,
+      readAt: null, ackedAt: null, resolvedAt: null, ...over }) as SpaceNotification;
+    const brief = (why: string) => ({ brief: { subject: "The example.test domain", origin: { source: "AGENT", room: "Alpha", triggers: [] }, why, gaps: [] } });
+    expect(needsYouLines([], since).slice(1)).toEqual([
+      "- Needs you cards that reached the operator with an incomplete brief (target 0): 0",
+      "- Questions back on Needs you cards (\"I need more information\" or a problem): 0; answered by the pane or Nous they went to within 30 minutes: 0",
+      "- Closed without the operator's answer, by who and why: 0"
+    ]);
+    const back = (to: "AGENT" | "NOUS" | "SPACE", asked: string, repliedAt?: string) => ({ kind: "UNCLEAR", text: "Which account?", at: asked, to: { kind: to, name: to }, ...(repliedAt ? { repliedAt } : {}) });
+    const lines = needsYouLines([
+      record({ payload: brief("Only the operator can pay for it") }),
+      record({}),
+      record({ payload: { ...brief(""), heldForNous: { until: at }, releasedFromNous: at } }),
+      record({ payload: { heldForNous: { until: at } }, status: "RESOLVED" }),
+      record({ payload: { ...brief("Only the operator can pay for it"), back: [back("AGENT", "2026-12-11T23:00:00.000Z"), back("AGENT", at, minutes(10)), back("NOUS", at, minutes(45)), back("SPACE", at, at)] } }),
+      record({ status: "RESOLVED", payload: { ...brief("Only the operator can pay for it"), resolvedBy: "nous", resolvedReason: "the pane finished it" } }),
+      record({ status: "RESOLVED", payload: { ...brief("Only the operator can pay for it"), resolvedBy: "nous", resolvedReason: "the pane finished it" } }),
+      record({ source: "MAIL_COPILOT", kind: "NEEDS_USER", status: "RESOLVED", payload: { ...brief("Only the operator can pay for it"), resolvedReason: "you handled its mail thread in Mail" } }),
+      record({ status: "RESOLVED", payload: { ...brief("Only the operator can pay for it"), answer: { text: "Renew it" } } })
+    ], since);
+    expect(lines.slice(1)).toEqual([
+      "- Needs you cards that reached the operator with an incomplete brief (target 0): 2 (by gap: SUBJECT 1, WHY 2, ORIGIN 1). Each one's producer wrote a card without what, why or where: fix it there.",
+      "- Questions back on Needs you cards (\"I need more information\" or a problem): 3; answered by the pane or Nous they went to within 30 minutes: 1 (1 Space answered itself: no pane or Nous could). Each one not answered in time left the operator waiting: name why.",
+      "- Closed without the operator's answer, by who and why: 4 (\"Agent · no reason was recorded\" 1; \"Nous · the pane finished it\" 2; \"Mail Copilot · you handled its mail thread in Mail\" 1). A close with no reason is its closer's miss."
+    ]);
+  });
+});
+
+describe("12/12 (plan clipboard:wPbwNNNHg2q7 stage 6): a card that arrives without its brief is held for Nous to complete, never refused and never lost", () => {
+  const HOUR = 3_600_000;
+  const START = Date.parse("2026-12-12T09:00:00.000Z");
+  const fullRoom = { ...room, kind: "WORKSPACE", ownerUserId: owner } as Room;
+  const fullPane = { ...pane, mode: "TERMINAL", isClosed: false } as unknown as Pane;
+  function gate(holds = true) {
+    let at = START;
+    const now = () => new Date(at).toISOString();
+    const service = createNotificationService({ repository: new InMemorySpaceNotificationsRepository(now, true), eventBus: new SpaceEventBus(), userSettings: async () => ({ notifications: null }) as never, now,
+      recordRoomEvent: async (input) => eventSchema.parse({ ...input, id: makeSpaceId("event"), workflowId: null, createdAt: now() }),
+      nous: { held: async () => false, raised: () => {}, holdsCopilotQuestions: async () => holds, needsHands: heldNeedsHands } });
+    const nous = createNousTools({ rooms: async () => [fullRoom], listPanes: async () => [fullPane], notifications: service, paneNotices: createNousPaneNotices({ notifications: service }) } as unknown as NousToolDeps);
+    // An agent's ask that reached raise with no subject and no why (a source whose error nobody reads: a Space timer, a signature request).
+    const ask = (over: Partial<NotificationRaiseInput> = {}, payload: Record<string, unknown> = {}): NotificationRaiseInput => ({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT",
+      kind: "NEEDS_YOU", severity: "ATTENTION", title: "Emma needs you", body: "", link: { roomId: room.id, paneId: pane.id }, dedupeKey: `agent:needs-you:${pane.id}`, telegram: null,
+      payload: { ask: { question: "Sign in to the Acme partner portal in Emma's browser", options: ["Done", "Failed"], answer: { kind: "PANE" } }, ...payload }, ...over });
+    const shown = async () => (await service.list(owner, { status: "NEEDS_YOU", limit: 50 })).map((item) => item.id);
+    // The sweep as Nous's wiring runs it each minute: Nous saw the card in two turns, and a card that needs no hands stays Nous's (5/12).
+    const sweep = () => sweepCopilotQuestions({ notifications: service, sources: ["AGENT"], openItemIds: async () => new Set(), paneKept: async () => true, holds: async () => holds, shown: () => 2,
+      rewake: async () => {}, needsHands: heldNeedsHands, missingSince: new Map(), now: () => at });
+    const focus = (extra: Record<string, unknown>) => nous.execute("space_focus_pane", { room: "Alpha", pane: "Emma", reason: "Sign in to the Acme partner portal as the company admin", checked: ["Vault: no Acme login"], ...extra },
+      { owner, turnId: "turn:1", callId: "call:1", traceId: "trace:1" });
+    return { service, ask, shown, sweep, focus, tick: (ms: number) => { at += ms; }, at: () => at };
+  }
+  const STATED = { about: "The Acme partner portal of the company account, where March's payout waits", why: "Only you hold the phone its sign-in texts" };
+
+  it("holds it on the same clock with what it lacks; Nous may not show it until its note says that, and then it shows complete", async () => {
+    const f = gate();
+    const card = await f.service.raise(f.ask());
+    expect(card.payload.heldForNous).toEqual({ until: new Date(START + HOUR).toISOString(), reason: "brief incomplete: SUBJECT, WHY" });
+    expect(await f.shown()).toEqual([]);
+    expect(heldCardLine(card)).toContain("Its brief is incomplete (SUBJECT, WHY)");
+    // A note without them: refused by field, with an example; the card stays held.
+    const refused = await f.focus({});
+    expect(refused).toMatchObject({ ok: false, refused: true, display: "The pane's held card stays held",
+      result: expect.stringMatching(/did not say what it is about, why it needs the operator.*`about` is missing.*e\.g\..*`why` is missing.*Nothing was shown\.$/s) });
+    expect(await f.focus({ about: STATED.about })).toMatchObject({ ok: false, result: expect.stringMatching(/^(?!.*`about` is missing).*`why` is missing/s) });
+    expect((await f.service.get(owner, card.id))!.payload.heldForNous).toBeTruthy();
+    expect(await f.shown()).toEqual([]);
+    // Completed: shown at once, the brief rebuilt from Nous's words, nothing left that holds a card.
+    expect(await f.focus(STATED)).toMatchObject({ ok: true, display: "Showed the pane's held card to the operator" });
+    const released = (await f.service.get(owner, card.id))!;
+    expect(released.payload.heldForNous).toBeUndefined();
+    expect(await f.shown()).toEqual([card.id]);
+    expect(needsYouBrief(released)).toMatchObject({ subject: STATED.about, why: STATED.why });
+    expect(needsYouBlockingGaps(released)).toEqual([]);
+  });
+
+  it("a card that says what it is about and why is held as before, with no reason; a held card's refresh keeps the reason its new words earn", async () => {
+    const f = gate();
+    const complete = await f.service.raise(f.ask({}, { why: STATED.why, ask: { question: "Sign in to the Acme partner portal in Emma's browser", about: STATED.about, answer: { kind: "PANE" } } }));
+    expect(complete.payload.heldForNous).toEqual({ until: new Date(START + HOUR).toISOString() });
+    // Its agent asks again without them while it is held: the same hold, now with the reason; and complete again: without it.
+    expect((await f.service.raise(f.ask())).payload.heldForNous).toEqual({ until: new Date(START + HOUR).toISOString(), reason: "brief incomplete: SUBJECT, WHY" });
+    expect((await f.service.raise(f.ask({}, { what: STATED.about, why: STATED.why }))).payload.heldForNous).toEqual({ until: new Date(START + HOUR).toISOString() });
+  });
+
+  it("the hold never outlives the hour: left alone, the card reaches the operator with its gaps written on it; a card that needs no hands stays Nous's as before (5/12)", async () => {
+    const f = gate();
+    const card = await f.service.raise(f.ask());
+    f.tick(HOUR - 60_000);
+    expect(await f.sweep()).toEqual({ resolved: 0, released: 0 });
+    f.tick(2 * 60_000);
+    expect(await f.sweep()).toEqual({ resolved: 0, released: 1 });
+    const out = (await f.service.get(owner, card.id))!;
+    expect(out.payload.heldForNous).toBeUndefined();
+    expect(await f.shown()).toEqual([card.id]);
+    expect(needsYouBrief(out).gaps).toEqual(expect.arrayContaining(["SUBJECT", "WHY"]));
+    // The gate adds nothing to the existing rule: a question Nous can answer is woken hourly, with or without a reason.
+    const g = gate();
+    const plain = await g.service.raise(g.ask({}, { ask: { question: "Which colour ships?", options: ["Red", "Blue"], answer: { kind: "PANE" } } }));
+    g.tick(HOUR + 60_000);
+    expect(await g.sweep()).toEqual({ resolved: 0, released: 0, rewoken: 1 });
+    expect((await g.service.get(owner, plain.id))!.payload.heldForNous).toMatchObject({ reason: "brief incomplete: SUBJECT, WHY", until: new Date(g.at() + HOUR).toISOString() });
+  });
+
+  it("with Nous off or paused nothing is held: the card reaches the operator at once with its gaps written on it", async () => {
+    const f = gate(false);
+    const card = await f.service.raise(f.ask());
+    expect(card.payload.heldForNous).toBeUndefined();
+    expect(await f.shown()).toEqual([card.id]);
+    expect(needsYouBrief(card).gaps).toEqual(expect.arrayContaining(["SUBJECT", "WHY"]));
+    // Nous paused while it holds one: the next sweep releases it, gaps and all.
+    let holds = true;
+    const g = gate();
+    const held = await g.service.raise(g.ask());
+    holds = false;
+    expect(await sweepCopilotQuestions({ notifications: g.service, sources: ["AGENT"], openItemIds: async () => new Set(), paneKept: async () => true, holds: async () => holds, missingSince: new Map(), now: g.at }))
+      .toEqual({ resolved: 0, released: 1 });
+    expect(await g.shown()).toEqual([held.id]);
+  });
+
+  it("only a new card is held: a refresh of a card the operator sees, and a brief rebuild, never move it back behind Nous", async () => {
+    const f = gate();
+    const card = await f.service.raise(f.ask());
+    f.tick(HOUR + 60_000);
+    await f.sweep();
+    expect(await f.shown()).toEqual([card.id]);
+    const again = await f.service.raise(f.ask({ body: "Still waiting on the sign-in." }));
+    expect(again.id).toBe(card.id);
+    expect(again.payload.heldForNous).toBeUndefined();
+    expect((await f.service.remake(again, remakeNeedsYouCard)).card.payload.heldForNous).toBeUndefined();
+    expect(await f.shown()).toEqual([card.id]);
+  });
+
+  it("task 6: a one-time code, an URGENT card, a deadline under 12 h and a browser handoff are never held for their brief", async () => {
+    const f = gate();
+    const reason = async (over: Partial<NotificationRaiseInput>, payload: Record<string, unknown>) => (await f.service.raise(f.ask({ dedupeKey: `agent:needs-you:${makeSpaceId("pane")}`, ...over }, payload))).payload.heldForNous as { reason?: string } | undefined;
+    // The existing Nous-first hour still applies to a code or a deadline card; the gate adds no reason, so nothing refuses its release.
+    expect(await reason({}, { ask: { question: "Type the code Acme texted you", code: true, answer: { kind: "PANE" } } })).toEqual({ until: new Date(START + HOUR).toISOString() });
+    const soon = (hours: number) => ({ ask: { question: "Which colour ships?", deadline: new Date(START + hours * HOUR).toISOString(), answer: { kind: "PANE" } } });
+    expect(await reason({}, soon(2))).toEqual({ until: new Date(START + HOUR).toISOString() });
+    expect((await reason({}, soon(13)))?.reason).toBe("brief incomplete: SUBJECT, WHY");
+    expect(await reason({ severity: "URGENT" }, {})).toBeUndefined();
+    // A sign-in or CAPTCHA handoff is no Nous-first card: it is in Needs you at once, whatever its brief lacks.
+    const handoff = await f.service.raise(f.ask({ source: "BROWSER_HANDOFF", kind: "BROWSER_HANDOFF_REQUESTED", dedupeKey: `browser-handoff:${pane.id}`, body: "CAPTCHA: the page shows a puzzle." }, {}));
+    expect(handoff.payload.heldForNous).toBeUndefined();
+    expect(await f.shown()).toContain(handoff.id);
   });
 });

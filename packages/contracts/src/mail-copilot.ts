@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { needsYouAboutWhy } from "./notifications.js";
 import { atLeastOneField } from "./update-rules.js";
 
 // Mail Copilot pane: a native Gmail client over the operator's Google connector accounts and a CLI
@@ -617,7 +618,9 @@ export const mailCopilotRunCountersSchema = z.object({
   labeled: z.number().int().min(0).default(0),
   skipped: z.number().int().min(0).default(0),
   needsUser: z.number().int().min(0).default(0),
-  fixed: z.number().int().min(0).default(0)
+  fixed: z.number().int().min(0).default(0),
+  /** Recognised marketplace orders handed to Nous for a read-only check, never the operator's. */
+  toNous: z.number().int().min(0).default(0)
 }).strict();
 export type MailCopilotRunCounters = z.infer<typeof mailCopilotRunCountersSchema>;
 
@@ -669,7 +672,8 @@ export const mailCopilotReportRequestSchema = z.object({
   summary: z.string().trim().min(1).max(1000),
   memoryIds: z.array(mailMemoryIdSchema).default([]),
   // Operator 30/11 (nous_msg:0e4208da): needs_user's question card asks this alone; without it the summary is an INFO report only.
-  ask: z.string().trim().min(1).max(300).optional()
+  ask: z.string().trim().min(1).max(300).optional(),
+  ...needsYouAboutWhy
 }).strict();
 
 export const mailCopilotQuestionAskSchema = z.object({
@@ -680,7 +684,8 @@ export const mailCopilotQuestionAskSchema = z.object({
   accountEmail: z.string().trim().toLowerCase().email().max(320).optional(),
   threadId: z.string().trim().min(1).max(200).optional(),
   /** R13-5: ask even though the copilot's memory showed hits (memoryHits came back first). */
-  afterMemory: z.boolean().optional()
+  afterMemory: z.boolean().optional(),
+  ...needsYouAboutWhy
 }).strict().refine((input) => !input.recommended || (input.options ?? []).includes(input.recommended), { message: "recommended must be one of the options", path: ["recommended"] });
 export const mailCopilotQuestionWaitSchema = z.object({ questionId: z.string().regex(/^mailq:[A-Za-z0-9_-]{6,80}$/), waitMs: z.number().int().min(0).max(120_000).default(60_000) }).strict();
 export const mailCopilotQuestionAnswerSchema = z.object({ questionId: z.string().regex(/^mailq:[A-Za-z0-9_-]{6,80}$/), answer: z.string().trim().min(1).max(4000) }).strict();

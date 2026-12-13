@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { nousDecisionSchema, nousSettingsSchema, type NousTurnFacts } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import { renderNousWorldSections } from "../src/nous/digest.js";
-import { applyMemoryReview, chosenProposals, createMemoryReview, MEMORY_REVIEW_EVERY_TURNS, parseReview, type MemoryReviewDeps } from "../src/nous/memory-review.js";
+import { applyMemoryReview, chosenProposals, createMemoryReview, MEMORY_REVIEW_EVERY_TURNS, MEMORY_REVIEW_NO_ROOM_WAIT_MS, parseReview, type MemoryReviewDeps } from "../src/nous/memory-review.js";
 import type { NousToolContext } from "../src/nous/tool-deps.js";
 import { userSkillHandlers } from "../src/nous/user-skills.js";
 
@@ -35,7 +35,7 @@ function harness(facts: NousTurnFacts[], text = answer) {
     stepLog: (_owner, _event, data) => { log.push(data); },
     now: () => now
   };
-  return { review: createMemoryReview(deps), written, decisions, shared, log, asks: () => asks, release };
+  return { review: createMemoryReview(deps), deps, written, decisions, shared, log, asks: () => asks, release };
 }
 const turns = (count: number) => Array.from({ length: count }, (_, index) => fact(index));
 
@@ -72,6 +72,31 @@ describe("Nous memory review", () => {
     expect(run.written[0]).toMatchObject({ reason: "MEMORY_REVIEW", status: "FAILED" });
     expect(run.log[0]).toMatchObject({ ok: false, error: "invalid JSON" });
     expect(parseReview('{"memories":[{"title":"x","body":"y","scope":"SECRET"}]}')).toBeNull();
+  });
+
+  it("waits out a gateway with no route with room instead of a FAILED row, then reviews the same turns", async () => {
+    let clock = now, room = false;
+    const run = harness(turns(MEMORY_REVIEW_EVERY_TURNS));
+    run.release();
+    const review = createMemoryReview({ ...run.deps, now: () => clock,
+      ask: async (input) => { if (!room) throw new Error("Space Gateway found no route with room: gpt-5.6-luna 429, gemini-3-flash-preview 503."); return run.deps.ask(input); } });
+    expect(await review.tick(owner)).toBe(true);
+    expect(run.written).toEqual([]);
+    expect(run.log[0]).toMatchObject({ ok: false, deferredMs: MEMORY_REVIEW_NO_ROOM_WAIT_MS });
+    room = true;
+    clock += MEMORY_REVIEW_NO_ROOM_WAIT_MS - 1;
+    expect(await review.tick(owner)).toBe(false);
+    clock += 1;
+    expect(await review.tick(owner)).toBe(true);
+    expect(run.written.map((row) => row.status)).toEqual(["DONE"]);
+  });
+
+  it("still writes a FAILED row on any other ask error, so a broken key is not asked every minute", async () => {
+    const run = harness(turns(MEMORY_REVIEW_EVERY_TURNS));
+    const review = createMemoryReview({ ...run.deps, ask: async () => { throw new Error("The Space Gateway key is unavailable."); } });
+    expect(await review.tick(owner)).toBe(true);
+    expect(run.written[0]).toMatchObject({ reason: "MEMORY_REVIEW", status: "FAILED" });
+    expect(await review.tick(owner)).toBe(false);
   });
 
   it("puts PERSONAL memories and skills in one decision and SHARED ones in the shared review; writes no note before the yes", async () => {

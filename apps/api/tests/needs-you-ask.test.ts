@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MailCopilotEvent, Pane } from "@space/contracts";
 import { mailCopilotQuestionAskSchema } from "@space/contracts";
-import { notifyMailCopilotEvent } from "../src/mail-copilot/notify.js";
+import { notifyMailCopilotEvent, reaskLostNeedsUser } from "../src/mail-copilot/notify.js";
 import { jobApplyNeedsYouAsk } from "../src/job-apply/service.js";
+import { fixedQuestion, NOT_FIXED } from "./support/needs-you-fixed.js";
 
 // Needs you as questions (plan clipboard:5AQvaoSR-IZa): every Mail Copilot needs-you record asks one question and names where the answer goes.
 describe("Mail Copilot's needs-you questions", () => {
@@ -43,16 +44,15 @@ describe("Mail Copilot's needs-you questions", () => {
       .toEqual({ question: "Sign the bank's form?", options: ["Yes", "No", "I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", account: "op@example.com", threadId: "t1" } });
   });
 
-  it("a NEEDS_USER asks its ask alone; its details are an INFO report, and with no ask the report is all (operator 30/11 nous_msg:0e4208da)", async () => {
+  it("a NEEDS_USER asks its ask with its details as the body and no INFO twin; with no ask the report is all (operator 30/11 nous_msg:0e4208da, 12/12 stage 5)", async () => {
     const raise = vi.fn(async (value: { kind: string; severity: string; title: string; body: string; payload: Record<string, unknown> }) => value as never);
     const notifications = { raise, resolve: vi.fn(async () => 0) };
     await notifyMailCopilotEvent(event("NEEDS_USER", { ask: "Sign the bank's form?" }, "The bank asks for a signed form by Friday."), { roomId: pane.roomId, pane, owner: "user:operator", notifications });
-    const [report, question] = raise.mock.calls.map(([value]) => value);
-    expect(report).toMatchObject({ kind: "REPORT", severity: "INFO", title: "Mail: The bank asks for a signed form by Friday.",
-      body: "The bank asks for a signed form by Friday.\n\nWhat you need to do: Sign the bank's form? (asked in its own card)" });
-    expect(report!.payload.ask).toBeUndefined();
-    expect(question).toMatchObject({ kind: "NEEDS_USER", severity: "ATTENTION", title: "Sign the bank's form?" });
-    expect(question!.body).not.toContain("by Friday");
+    expect(raise).toHaveBeenCalledOnce();
+    const question = raise.mock.calls[0]![0];
+    expect(question).toMatchObject({ kind: "NEEDS_USER", severity: "ATTENTION", title: "Sign the bank's form?", payload: { ask: { question: "Sign the bank's form?" } } });
+    expect(question.body).toMatch(/^The bank asks for a signed form by Friday\.\n\nChecked first:/);
+    expect(fixedQuestion(question)).toEqual(NOT_FIXED);
     raise.mockClear();
     await notifyMailCopilotEvent(event("NEEDS_USER", {}, "Left a newsletter question in the inbox."), { roomId: pane.roomId, pane, owner: "user:operator", notifications });
     expect(raise).toHaveBeenCalledOnce();
@@ -66,6 +66,31 @@ describe("Mail Copilot's needs-you questions", () => {
     await notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, "Temu order still waits."), id: "mailevt:b" }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
     await notifyMailCopilotEvent({ ...event("NEEDS_USER", {}, "Other mail."), id: "mailevt:c", threadId: "t2" }, { roomId: pane.roomId, pane, owner: "user:operator", notifications });
     expect(raise.mock.calls.map(([value]) => value.dedupeKey)).toEqual(["mail-copilot:report:op@example.com:t1", "mail-copilot:report:op@example.com:t1", "mail-copilot:report:op@example.com:t2"]);
+  });
+
+  it("an inbox thread kept by NEEDS_USER gets its card again unless one waits, the operator answered, or it was re-asked since its newest mail (operator 12/12)", async () => {
+    const card = (thread: string, extra: Record<string, unknown>) => ({ kind: "NEEDS_USER", status: "RESOLVED", createdAt: "2026-12-01T00:00:00.000Z", payload: {},
+      link: { target: `thread:someone@example.invalid:${thread}` }, ...extra });
+    const cards = [card("waits", { status: "READ" }), card("answered", { status: "ACKED", payload: { answer: { at: "2026-12-02T00:00:00.000Z" } } }),
+      card("reasked", { payload: { reasked: true }, createdAt: "2026-12-02T00:00:00.000Z" }), card("lost", { resolvedAt: "2026-12-01T00:00:00.000Z", payload: { resolvedReason: "the copilot archived the thread" } }),
+      card("answeredBefore", { status: "ACKED", payload: { answer: { at: "2026-11-01T00:00:00.000Z", text: "Later" } } })];
+    const raise = vi.fn(async (value: { kind: string; dedupeKey: string; title: string; body: string; payload: Record<string, unknown> }) => value as never);
+    const list = vi.fn(async (_owner: string, query: { kind?: string }) => (query.kind === "NEEDS_USER" ? cards : []) as never);
+    const kept = ["waits", "answered", "reasked", "lost", "answeredBefore", "never"].map((threadId) => ({ receivedAt: "2026-12-01T12:00:00.000Z", from: "Shop Example", subject: `Order ${threadId}`,
+      event: { ...event("NEEDS_USER", threadId === "never" ? { ask: "Pay the invoice today?" } : {}, `Mail ${threadId} waits.`), id: `mailevt:${threadId}`, accountEmail: "someone@example.invalid", threadId } as MailCopilotEvent }));
+    expect(await reaskLostNeedsUser(kept, { roomId: pane.roomId, pane, owner: "user:operator", notifications: { raise, list } })).toBe(3);
+    const asks = raise.mock.calls.map(([value]) => value).filter((value) => value.kind === "NEEDS_USER");
+    expect(raise).toHaveBeenCalledTimes(3);
+    expect(asks.map((value) => value.dedupeKey)).toEqual(["lost", "answeredBefore", "never"].map((thread) => `mail-copilot:reask:someone@example.invalid:${thread}`));
+    // Plan clipboard:wPbwNNNHg2q7 stage 5: an open question names the mail and offers no Yes/No; the body says since when it waits and how the last card ended.
+    expect(asks[0]).toMatchObject({ title: 'What should happen with the mail from Shop Example about "Order lost"?', payload: { reasked: true, ownTopic: true,
+      ask: { question: 'What should happen with the mail from Shop Example about "Order lost"?', options: ["I handled it", "Ignore it"], answer: { kind: "MAIL_FIX", threadId: "lost" } } } });
+    expect(asks[0]!.body).toContain("Asked again: this mail waits in the inbox since 2026-12-01 12:00 UTC. The previous card closed on 2026-12-01 00:00 UTC without your answer: the copilot archived the thread.");
+    expect(asks[1]!.body).toContain('The previous card was answered by you on 2026-11-01 00:00 UTC: "Later", before this mail\'s newest message.');
+    expect(asks[2]!.body).toContain("No earlier card on it was found.");
+    // The event's own yes/no ask keeps Yes/No.
+    expect(asks[2]!.payload.ask).toMatchObject({ question: "Pay the invoice today?", options: ["Yes", "No", "I handled it", "Ignore it"] });
+    for (const ask of asks) expect(fixedQuestion(ask)).toEqual(NOT_FIXED);
   });
 
   it("a no-ask report of a security alert or a failed payment gets its question card, one per thread; a copy and other reports stay reports (Nous 8/12, audit C21)", async () => {
@@ -102,4 +127,42 @@ describe("Mail Copilot's needs-you questions", () => {
       .toMatchObject({ options: ["Approve", "Decline"], answer: { kind: "COPILOT_DECISION", copilot: "JOB", item: "REVIEW", itemId: "jobr:1" } });
     expect(jobApplyNeedsYouAsk({ type: "HANDOFF_REQUESTED", message: "x", payload: {} })).toEqual({});
   });
+});
+
+// NEEDSYOU-004: the question routes of Design, Video, App Studio and Monitoring refuse an ask without about and why at entry (422), as the other copilots do.
+describe("copilot question routes gate the brief at entry", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { registerDesignAgentRoutes } = await import("../src/design/agent-routes.js");
+  const { registerVideoAgentRoutes } = await import("../src/video/agent-routes.js");
+  const { registerAppStudioAgentRoutes } = await import("../src/app-studio/agent-routes.js");
+  const { registerMonitoringCopilotAgentRoutes } = await import("../src/monitoring-copilot/agent-routes.js");
+  const routes = [
+    { mode: "DESIGN", register: registerDesignAgentRoutes, url: "/api/cli/design/ask", body: { requestId: "dreq:abcdef12" } },
+    { mode: "VIDEO", register: registerVideoAgentRoutes, url: "/api/cli/video/ask", body: { requestId: "vreq:abcdef12" } },
+    { mode: "APP_STUDIO", register: registerAppStudioAgentRoutes, url: "/api/cli/app-studio/ask", body: {} },
+    { mode: "MONITORING_COPILOT", register: registerMonitoringCopilotAgentRoutes, url: "/api/cli/monitoring-copilot/ask", body: {} }
+  ];
+  const about = "Grafana disk alert on the hz host for the dev instance";
+  const why = "only the operator may approve deleting old backups";
+  for (const route of routes) {
+    it(`${route.mode}: 422 without about and why, asks with them`, async () => {
+      const ask = vi.fn(async () => ({ id: "q1" }));
+      const app = Fastify();
+      app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => reply.status(error.statusCode ?? 500).send({ message: error.message }));
+      route.register(app, { ask } as never, {
+        store: { getRoom: async () => ({ ownerUserId: "user:operator" }), getPane: async () => ({ id: "pane:abc12345", roomId: "room:abc12345", title: route.mode, mode: route.mode }) },
+        routeOptions: {}, requireBridge: async () => ({ claims: { roomId: "room:abc12345", paneId: "pane:abc12345" } }),
+        parseBody: (schema: { parse(value: unknown): unknown }, body: unknown) => schema.parse(body), parseQuery: (schema: { parse(value: unknown): unknown }, value: unknown) => schema.parse(value),
+        audit: async () => undefined, uploadRoot: "/tmp"
+      } as never);
+      const post = (extra: Record<string, unknown>) => app.inject({ method: "POST", url: route.url, payload: { ...route.body, question: "Should I delete the backups older than 30 days?", ...extra } });
+      const refused = await post({});
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().message).toMatch(/`about` is missing/);
+      expect(ask).not.toHaveBeenCalled();
+      expect((await post({ about, why })).statusCode).toBeLessThan(300);
+      expect(JSON.stringify(ask.mock.calls[0])).toContain(why);
+      await app.close();
+    });
+  }
 });

@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
-import { DESIGN_FORMATS, DESIGN_NETWORK_LABELS, DESIGN_NETWORKS, resolveDesignFormat, type DesignAsset, type DesignBrandKit, type DesignNetwork } from "@space/contracts";
+import { useEffect, useMemo, useState } from "react";
+import { orderDesignAssetGroups, DESIGN_FORMATS, DESIGN_NETWORK_LABELS, DESIGN_NETWORKS, resolveDesignFormat, type DesignAsset, type DesignBrandKit, type DesignNetwork } from "@space/contracts";
 import { api } from "../../api.js";
 import { FileInfoDialog } from "../file-info/FileInfoDialog.js";
-import { Download, Info, Paperclip, Trash2 } from "../ui-theme/app-icons.js";
+import { Download, Info, Paperclip, Star, Trash2 } from "../ui-theme/app-icons.js";
 import { designAssetFileName, designFormatLabel } from "./StudioView.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 
-/** The library: every asset (a pinned Media artifact) with its versions, filtered by network, format or brand kit. */
+/** The library: every asset (a pinned Media artifact) with its versions, filtered by network, format or brand kit, searched by its words, starred as a favourite. */
 export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUploadFiles }: { paneId: string; assets: DesignAsset[]; brandKits: DesignBrandKit[]; onOpen(asset: DesignAsset): void; onChanged(): void; onUploadFiles(): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
@@ -15,17 +15,41 @@ export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUpl
   const [brandKitId, setBrandKitId] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [details, setDetails] = useState<DesignAsset | null>(null);
-  const shown = useMemo(() => assets.filter((asset) => (!formatId || asset.formatId === formatId)
-    && (!network || resolveDesignFormat(asset.formatId)?.network === network) && (!brandKitId || asset.brandKitId === brandKitId)), [assets, brandKitId, formatId, network]);
+  const [query, setQuery] = useState("");
+  const [favouritesOnly, setFavouritesOnly] = useState(false);
+  // The server's ranked matches (rankByWords over every asset, not only the loaded ones); null shows the loaded library.
+  const [found, setFound] = useState<DesignAsset[] | null>(null);
+  useEffect(() => {
+    const q = query.trim();
+    if (!q && !favouritesOnly) { setFound(null); return; }
+    let current = true;
+    const timer = setTimeout(() => {
+      api.designAssets(paneId, { ...(q ? { q } : {}), ...(favouritesOnly ? { favorite: true } : {}) })
+        .then((response) => { if (current) setFound(response.assets); })
+        .catch((error: unknown) => { if (current) setMessage(error instanceof Error ? error.message : uiText(language, "The search failed.")); });
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+    // `assets` changes after every library refresh, so a star or a removal shows in the results too.
+  }, [assets, favouritesOnly, language, paneId, query]);
+  const shown = useMemo(() => orderDesignAssetGroups(found ?? assets).filter((asset) => (!formatId || asset.formatId === formatId)
+    && (!network || resolveDesignFormat(asset.formatId)?.network === network) && (!brandKitId || asset.brandKitId === brandKitId)), [assets, brandKitId, formatId, found, network]);
   const versions = (asset: DesignAsset) => assets.filter((other) => other.parentAssetId === asset.id).length;
   async function remove(asset: DesignAsset) {
     setMessage(null);
     try { await api.deleteDesignAsset(paneId, asset.id); setMessage(t("Removed from the library; its Media file expires in 7 days.")); onChanged(); }
     catch (error) { setMessage(error instanceof Error ? error.message : t("The design could not be removed.")); }
   }
+  async function toggleFavourite(asset: DesignAsset) {
+    setMessage(null);
+    try { await api.setDesignAssetFavorite(paneId, asset.id, !asset.favorite); onChanged(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : t("The favourite could not be saved.")); }
+  }
   return (
     <div className="dz-library" role="tabpanel" id="jc-panel-library" aria-labelledby="jc-tab-library">
       <div className="dz-row dz-filters">
+        <label className="jc-field"><span>{t("Search")}</span>
+          <input type="search" value={query} aria-label={t("Search designs")} placeholder={t("Words in the text or description…")} onChange={(event) => setQuery(event.target.value)} /></label>
+        <button type="button" className="jc-button ghost" aria-pressed={favouritesOnly} onClick={() => setFavouritesOnly((on) => !on)}><Star aria-hidden="true" /> {t("Favourites")}</button>
         <label className="jc-field"><span>{t("Network")}</span>
           <select value={network} aria-label={t("Filter by network")} onChange={(event) => { setNetwork(event.target.value as DesignNetwork | ""); setFormatId(""); }}>
             <option value="">{t("All")}</option>
@@ -50,8 +74,10 @@ export function LibraryTab({ paneId, assets, brandKits, onOpen, onChanged, onUpl
               <button type="button" className="dz-thumb" onClick={() => onOpen(asset)} title={t("Open in the Studio")}>
                 {asset.mimeType === "video/mp4" ? <span className="dz-thumb-video">MP4</span> : <img src={api.artifactFileUrl(asset.artifactId)} alt={asset.label ?? ""} loading="lazy" />}
               </button>
-              <span className="jc-row-meta">{designFormatLabel(t, asset.formatId)} · {asset.width}×{asset.height}{versions(asset) ? ` · ${t(versions(asset) === 1 ? "{count} version" : "{count} versions", { count: versions(asset) })}` : ""}</span>
+              <span className="jc-row-meta">{asset.groupId ? <>{t("Carousel page {number}", { number: (asset.groupIndex ?? 0) + 1 })} · </> : null}{designFormatLabel(t, asset.formatId)} · {asset.width}×{asset.height}{versions(asset) ? ` · ${t(versions(asset) === 1 ? "{count} version" : "{count} versions", { count: versions(asset) })}` : ""}</span>
               <span className="dz-library-actions">
+                <button type="button" className="jc-icon-button dz-favourite" aria-pressed={Boolean(asset.favorite)} aria-label={t("Favourite")}
+                  title={t(asset.favorite ? "Remove from favourites" : "Add to favourites")} onClick={() => void toggleFavourite(asset)}><Star aria-hidden="true" /></button>
                 <button type="button" className="jc-icon-button" aria-label={t("Details")} title={t("Details: what it shows, who made it, its metadata")} onClick={() => setDetails(asset)}><Info aria-hidden="true" /></button>
                 <a className="jc-icon-button" href={api.artifactFileUrl(asset.artifactId)} download={designAssetFileName(asset)} aria-label={t("Download")} title={t("Download")}><Download aria-hidden="true" /></a>
                 <button type="button" className="jc-icon-button" aria-label={t("Remove from the library")} title={t("Remove from the library")} onClick={() => void remove(asset)}><Trash2 aria-hidden="true" /></button>

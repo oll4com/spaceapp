@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import {
-  inboxActInputSchema, inboxBadge, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxRecentAnswers, NEEDS_YOU_ANSWERED_SHOW_MS, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
+  inboxActInputSchema, inboxBadge, needsYou, inboxDeadlinePriority, inboxDoneAllInputSchema, inboxPlainLine, inboxRecentAnswers, NEEDS_YOU_ANSWERED_SHOW_MS, inboxQuerySchema, inboxRequestNews, inboxTabOf, inboxThreadCounts, inboxThreadState, type InboxActInput, type InboxActResult, type InboxAskLive, type InboxEvent, type InboxPage,
   type InboxThread, type InboxThreadView, type NotificationAnswerResult, type NotificationStatus, type NousDecision, type NousDecisionAnswerInput, type SpaceNotification
 } from "@space/contracts";
 import type { InboxRepository } from "@space/db";
@@ -20,12 +20,12 @@ export interface InboxRoutesDeps {
   parseBody<TSchema extends z.ZodTypeAny>(schema: TSchema, body: unknown): z.infer<TSchema>;
   parseQuery<TSchema extends z.ZodTypeAny>(schema: TSchema, query: unknown): z.infer<TSchema>;
   repository: InboxRepository;
-  inbox: Pick<InboxService, "syncRef" | "closeByOperator" | "seenProgress" | "badge" | "rebuild">;
+  inbox: Pick<InboxService, "syncRef" | "closeByOperator" | "seenProgress" | "badge" | "rebuild" | "rebuildCard">;
   notifications: {
     get(owner: string, id: string): Promise<SpaceNotification | null>;
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>, reason?: string): Promise<SpaceNotification | null>;
   };
-  answerNeedsYou(request: FastifyRequest, id: string, input: { option?: string; text?: string; always?: boolean }): Promise<NotificationAnswerResult>;
+  answerNeedsYou(request: FastifyRequest, id: string, input: { option?: string; text?: string; always?: boolean; back?: "UNCLEAR" | "PROBLEM" }): Promise<NotificationAnswerResult>;
   answerDecision(owner: string, id: string, input: NousDecisionAnswerInput): Promise<NousDecision>;
   dismissDecision(owner: string, id: string): Promise<NousDecision | null>;
   /** ask-live.ts: the live state of the open hands cards among these notification ids. */
@@ -82,7 +82,8 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
   function viewFrom(thread: InboxThread, events: InboxEvent[]) {
     const state = inboxThreadState(events, thread.title);
     // Plan LkwKdOOh2mXK step 1: what waits only on Nous or an agent is held (a folded line), never the operator's card or count.
-    const held = !thread.closedAt && state.waitingFor === "NOUS" && !state.unseen && !state.openRequest;
+    // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): one whose asker owes the operator a reply to his question back is shown, with whom it waits on.
+    const held = !thread.closedAt && state.waitingFor === "NOUS" && !state.unseen && !state.openRequest && !state.openAsks.some((event) => event.ask?.back);
     const openRequest = !thread.closedAt && state.openRequest;
     // Plan clipboard:JD8EbQgQdRls: the Thread's tab and the kind of its news, said once here for every client.
     const tabbed = { ...thread, openRequest, news: state.news };
@@ -183,7 +184,8 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
         const option = input.option ?? (input.verb === "ANSWER" ? undefined
           : ask.ask?.options.find((entry) => (input.verb === "APPROVE" ? /^(approve|yes|go)/i : /^(decline|reject|no)/i).test(entry)));
         if (!option && !input.text) throw new SpaceConflictError("Pick one of this question's answers or write one.");
-        const result = await deps.answerNeedsYou(request, ask.ref, { ...(option ? { option } : {}), ...(input.text ? { text: input.text } : {}), ...(input.always ? { always: true } : {}) });
+        const result = await deps.answerNeedsYou(request, ask.ref, { ...(option ? { option } : {}), ...(input.text ? { text: input.text } : {}), ...(input.always ? { always: true } : {}),
+          ...(input.back ? { back: input.back } : {}) });
         return { refs: [ask.ref], display: result.display, close: false };
       } catch (error) {
         // The source says it was answered already (a stale Thread still held the ask): catch the Thread up; any other refusal stands.
@@ -252,6 +254,17 @@ export function registerInboxRoutes(app: FastifyInstance, deps: InboxRoutesDeps)
   app.post("/api/inbox/rebuild", routeOptions, async (request) => {
     const owner = await deps.owner(request);
     return { ...await inbox.rebuild(owner), ...await inbox.badge(owner) };
+  });
+
+  /** Needs you plan step 11 (operator 12/12): one waiting card made again as today's producers write it, with its Thread; another user's card is 404. */
+  app.post("/api/notifications/:id/rebuild", routeOptions, async (request) => {
+    const owner = await deps.owner(request);
+    const id = String((request.params as { id?: unknown }).id ?? "");
+    const card = await deps.notifications.get(owner, id);
+    if (!card) throw new SpaceNotFoundError(`Notification ${id} was not found.`);
+    if (!needsYou(card) || (card.status !== "OPEN" && card.status !== "READ")) throw new SpaceConflictError("Only a Needs you card that still waits can be rebuilt.");
+    const { card: notification, remade, gaps } = await inbox.rebuildCard(owner, card);
+    return { notification, remade, gaps };
   });
 
   /** «Όλα Done» on a selection: what still waits for an answer is skipped, not closed. */

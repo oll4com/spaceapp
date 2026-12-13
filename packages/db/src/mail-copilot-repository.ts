@@ -57,7 +57,7 @@ export interface MailCopilotRepository {
   dispose(): Promise<void>;
 }
 
-const emptyCounters = { taken: 0, replied: 0, drafted: 0, archived: 0, labeled: 0, skipped: 0, needsUser: 0, fixed: 0 };
+const emptyCounters = { taken: 0, replied: 0, drafted: 0, archived: 0, labeled: 0, skipped: 0, needsUser: 0, fixed: 0, toNous: 0 };
 function tokens(text: string): string[] { return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 1); }
 function scope(memory: Pick<MailCopilotMemory, "contactEmail" | "domain" | "accountEmail">): string { return `${memory.contactEmail ?? ""}|${memory.domain ?? ""}|${memory.accountEmail ?? ""}`; }
 

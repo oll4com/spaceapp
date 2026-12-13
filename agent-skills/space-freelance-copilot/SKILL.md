@@ -52,7 +52,7 @@ proposal and follow-up playbook, demo-first proposals), `references/scams.md` (w
    "upwork.com"}` or `space_freelance_mail_find_link {urlContains: "upwork.com"}`. Identity checks (ID photo,
    selfie, video call), phone numbers, payout and tax forms, CAPTCHAs remaining after the browser challenge rules and interviews are the operator's: set the
    account `NEEDS_OPERATOR` with what is needed in `notes` and hand the browser over
-   (`space_browser_request_handoff`; the request is already the operator's notice, which brings them to the pane: no
+   (`space_browser_request_handoff` with `purpose`, the job that waits, or it is refused; the request is already the operator's notice, which brings them to the pane: no
    `needsUser` note for the same handoff). Never invent identity data, never create a second account on a platform.
    After the single matching browser challenge attempt above fails, or immediately for other challenge pages (an embedded Turnstile or hCaptcha box, a Vercel or other security check) hand off: no reload, no retry, no second try. The reason starts with the site, the page and what to click (`Upwork: Cloudflare check on the login page, tick the box`); it becomes the operator's notification title.
 
@@ -75,6 +75,7 @@ A `needsUser` note always carries `ask`: the one question the operator answers o
 (`Fiverr: verify your identity by 5 Dec?`), with `options` (2–6 one-tap answers) and `recommended` when they fit. The ask alone
 is the question card; `message` (stats, details) goes out as a separate INFO report that ends "What you need to do: …".
 A report with nothing for the operator to do is a plain `note` without `needsUser` (operator 30/11, nous_msg:0e4208da).
+Every ask (a report's or note's `ask`, `space_freelance_question_ask`) also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
 
 ## The loop
 

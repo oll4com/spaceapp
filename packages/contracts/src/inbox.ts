@@ -56,6 +56,10 @@ export interface InboxAsk {
   category?: "RELEASE" | "DESTRUCTIVE" | "EXTERNAL" | "DIRECTION";
   /** An open hands ask of the operator's, on the Threads read only. */
   live?: InboxAskLive;
+  /** Stage 4 (12/12): the operator asked back on this card and `who` owes the reply since `since` (needs-you `payload.back`); the Thread waits on them, not on the operator. */
+  back?: { kind: "UNCLEAR" | "PROBLEM"; to: "AGENT" | "NOUS"; who: string; since: string };
+  /** Stage 7 (12/12): a needs-you card's question as asked, so a question that changes on an open card writes a NOTE in the Thread. */
+  question?: string;
 }
 
 export interface InboxThreadRefs {
@@ -175,7 +179,7 @@ export function inboxThreadState(events: readonly InboxEvent[], threadTitle?: st
   // A progress line is news only while its request is open: a finished request is not kept open by the steps that led to it.
   const unseenItems = events.filter((event, index) => (SEEN.has(event.type) || (event.type === "PROGRESS" && openRequest)) && live(event, index) && threadClosed < index);
   const forOperator = openAsks.filter((event) => event.ask?.forOperator);
-  const waitingFor: InboxWaitingFor = forOperator.length ? "OPERATOR" : openAsks.length || openRequest ? "NOUS" : "NOBODY";
+  const waitingFor: InboxWaitingFor = forOperator.length ? "OPERATOR" : openAsks.some((event) => event.ask?.back?.to === "AGENT") ? "AGENT" : openAsks.length || openRequest ? "NOUS" : "NOBODY";
   const unseen = unseenItems.length > 0;
   const last = events.at(-1);
   let closedAt: string | null = null;
@@ -237,6 +241,8 @@ export const inboxActInputSchema = z.object({
   option: z.string().trim().min(1).max(500).optional(),
   text: z.string().trim().min(1).max(2_000).optional(),
   always: z.boolean().optional(),
+  /** Stage 4 (12/12): as the card's own answer route takes it (notificationAnswerInputSchema `back`). */
+  back: z.enum(["UNCLEAR", "PROBLEM"]).optional(),
   // As unbounded as a Nous chat message (nousSendInputSchema); the request body limit bounds it.
   prompt: z.string().trim().min(1).optional(),
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional()

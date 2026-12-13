@@ -11,7 +11,7 @@ import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { ApprovalSettlement } from "./approvals.js";
 import { predictionAccuracy } from "./predictions.js";
 import { titleWords } from "./pane-notices.js";
-import { NOUS_CARD_ANSWER, NOUS_WEIGHTS, type NousDimension, type NousDimensionScore, type NousScorecard } from "./progress.js";
+import { cardAnswerOnly, NOUS_WEIGHTS, type NousDimension, type NousDimensionScore, type NousScorecard } from "./progress.js";
 import { classifySpaceFailure } from "./space-provider.js";
 import { SETTLED_DECISION_OUTCOME } from "./workbench.js";
 import { CLOSE_PARKED, scorePushItems, type PanelessPlan, type UnworkedScoreVariable } from "./score-push.js";
@@ -184,7 +184,7 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
   const chargedByText = new Map<string, number[]>();
   // 14/11 slice 7 (3 of 55 in 7 days, saved before or as b5d8566290 reached stable): the persona's rule tools.ts applies at outcome time,
   // for corrections already stored: an answer from a card ("[Room · Pane] My answer to …") answers Nous's own question, never a correction.
-  const cardAnswers = new Set((input.messages ?? []).filter((message) => NOUS_CARD_ANSWER.test(message.text ?? "")).map((message) => message.id));
+  const cardAnswers = new Set((input.messages ?? []).filter((message) => cardAnswerOnly(message.text ?? "")).map((message) => message.id));
   // Slice 15 (13/11 14:22 «δεν δουλεύει ούτε απο εκεί!!!…» and 10/11 04:37 sent twice seconds apart, each given its own outcome): a message
   // with the same text as a charged one sent within DOUBLE_SEND_MS is the same send, so the same correction. Technical bound: a double send
   // lands in seconds; the same words minutes later are a new complaint (repeats covers those).
@@ -295,8 +295,11 @@ export function nousScoreErrors(input: { now: number; timeZone: string; facts: N
   // A lesson saved in a turn whose cause is already charged costs nothing (13/11, 8+~20 of 39): the daily REVIEW re-records failures, misses and
   // corrections already counted, and a correction's own lesson would charge it twice (operator decision b6effe98 α). Self-found lessons count.
   // shortcut: matched by time, so a lesson of a turn running beside such a turn is excused too; record the turn id on the note if that matters.
-  const charged = input.facts.filter((fact) => fact.reason === "REVIEW" || fact.outcomes.some((outcome) => outcome.correction))
+  const chargedTurns = input.facts.filter((fact) => fact.reason === "REVIEW" || fact.outcomes.some((outcome) => outcome.correction))
     .map((fact) => [Date.parse(fact.startedAt), Date.parse(fact.endedAt)] as const);
+  // 12/12 15:24 (lessons-busy-pane-reuse, nous_msg:3a665da3): a STANDING turn started during the correction turn re-recorded its lesson 7 s after it ended.
+  const charged = input.facts.map((fact) => [Date.parse(fact.startedAt), Date.parse(fact.endedAt)] as const)
+    .filter(([start, end]) => chargedTurns.some(([from, to]) => start <= to && end >= from));
   // 13/11 slice 5: a correction's lesson saved in a later turn escaped the time match (4 of 11 cite the corrected message): one citing an operator
   // message a correction charged in the window costs nothing.
   // 23/11 (lessons-1123-card-for-missing-button cites 931c907c; the charged correction b25510ce repeats it): the first complaint a correction repeats is that mistake too.

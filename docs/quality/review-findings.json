@@ -6145,6 +6145,108 @@
       "reproduction": "journalctl -u space-api: responseTime of /api/admin/api-provider-accounts against the 'Started' lines",
       "evidence": "apps/api/tests/api-provider-accounts-warm.test.ts: the provider is asked once at app.ready(), before any request",
       "disposition": "Fixed 2026-12-07 (goal e803a663): onReady fills the API provider cache without waiting (only when no in-memory test store is set, or a test injects the provider), so the first toolbar read after a deploy answers from the cache. Ticket q-20261207-074031-871d (dev ea54aa6f2e)."
+    },
+    {
+      "id": "NEEDSYOU-001",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "fixed",
+      "observation": "A card's close reason shows in English on a Greek UI: the frame (\"Closed by …\") is translated, the reason is the closer's English sentence",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/web/src/features/needs-you/NeedsYouCard.tsx (Asked before: entry.reason)",
+        "apps/api/src/notifications/needs-you-history.ts (closedWithoutAnswer, the Thread's CLOSED title)"
+      ],
+      "reproduction": "Set the UI language to Greek and open a card whose earlier card was closed by Nous or a copilot (Show everything, Asked before, Inbox Thread)",
+      "evidence": "commit 0b6e6d241a (translate.ts translateCard reasons, CARD_TRANSLATOR_VERSION 6; NeedsYouCard.tsx; test in apps/api/tests/notification-translate.test.ts); docs/agents/needs-you.md",
+      "disposition": "Fixed 12/12: earlier cards' close reasons are translated with the card (translated.reasons by history entry id) and the card face shows them in the operator's language. The Thread's CLOSED title (closedWithoutAnswer) stays English as a whole, frame and reason alike, so it does not mix languages."
+    },
+    {
+      "id": "NEEDSYOU-002",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "accepted-tradeoff",
+      "observation": "\"Asked before\" reads only the newest closed card of a subject, so the same question behind a different one is not found; for the same link target only an earlier card of the same source and kind counts",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/api/src/notifications/needs-you-history.ts (askedBefore, shortcut comment)",
+        "packages/db/src/space-notifications-repository.ts (earlierCard)"
+      ],
+      "reproduction": "Close two cards of one subject with different questions, raise the first question again: no Asked before",
+      "evidence": "docs/agents/needs-you.md (stages 6-9)",
+      "disposition": "Kept (shortcut in needs-you-history.ts): page the subject's closed cards when the log shows such cards."
+    },
+    {
+      "id": "NEEDSYOU-003",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "open",
+      "observation": "A title or question that flips on a folded open card writes a NOTE and a new ASK to its Thread on every flip, so a card that alternates between two folded asks fills its History",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/api/src/inbox/service.ts (changeNote, mirrorChanges)"
+      ],
+      "reproduction": "Fold two asks with different titles into one open card and refresh them in turn: each refresh adds NOTE + ASK",
+      "evidence": "docs/agents/needs-you.md (stages 6-9). Re-checked 2026-12-12 (engproj:lh79iwHfYBLs): stable space_inbox_events holds 0 NOTE events ('changed while the card was open'), so no card has flipped between two asks; stage 7 (cb021f9180) reached stable only with promote 5b20545826 the same day. Dev could not be read (space_db_query: dev DB user lacks space_nous_reader; scripts/space-dev-setup.sh db-role grants it).",
+      "disposition": "Open. Stage 7 writes the words before on every change by design; hold a flip back to the previous words when the log shows one. No flip in the log as of 2026-12-12: re-check stable space_inbox_events for a ref with two or more change NOTEs whose words alternate."
+    },
+    {
+      "id": "NEEDSYOU-004",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "fixed",
+      "observation": "The question routes of Design, Video, App Studio, Monitoring and Engineer are not gated at entry by the stage 6 completeness gate: an ask without about or why is accepted there and only marked at raise",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/api/src/notifications/needs-you-gate.ts",
+        "the question routes' service.ts of design, video, app-studio, monitoring-copilot, engineer-copilot"
+      ],
+      "reproduction": "Ask an operator question on one of these routes without about and why: it is accepted (the other entry points answer 422)",
+      "evidence": "docs/agents/needs-you.md (stages 6-9); fix commit 0538db2808 with apps/api/tests/needs-you-ask.test.ts",
+      "disposition": "Fixed 2026-12-12 (commit 0538db2808, engproj:9otOHLsvso3T): the ask routes of Design, Video, App Studio and Monitoring take about and why and run statedAsk (needsYouEntryGaps), answering 422 without them; their cards carry the stated brief (withStated); their MCP ask tools gained the two fields. Engineer Copilot's ask is worker to lead and raises no operator card, so it stays ungated. Test: apps/api/tests/needs-you-ask.test.ts (copilot question routes gate the brief at entry)."
+    },
+    {
+      "id": "NEEDSYOU-005",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "accepted-tradeoff",
+      "observation": "The first Telegram message and push of a needs-you card go out in the language the card was written in, because its translation is stored a moment after the raise",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/api/src/notifications/service.ts (needsYouAlert before translateLater)",
+        "apps/api/src/notifications/needs-you-alert.ts"
+      ],
+      "reproduction": "Raise an English card for a Greek operator: the Telegram message and push are English; the card in the app is Greek once translated",
+      "evidence": "docs/agents/needs-you.md (stages 6-9)",
+      "disposition": "Kept (stage 9): no second translation path and no delayed alert; a later alert of the same card uses the stored translation."
+    },
+    {
+      "id": "NEEDSYOU-006",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "fixed",
+      "observation": "The Room Agent's own Telegram notice keeps its old text (no subject, From or question as the stage 9 needs-you alerts have)",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "apps/api/src/room-agent-event-routing.ts (enqueueTelegramNotice)"
+      ],
+      "reproduction": "Let a Room Agent raise a question: its own Telegram notice has the old layout",
+      "evidence": "docs/agents/needs-you.md (stages 6-9)",
+      "disposition": "Fixed in commit 0f2a64eabf: a notice for a needs-you card is sent after the card is raised and built by needsYouAlert (subject as title, question and body as text, From as its agent label); test apps/api/tests/room-agent-event-routing.test.ts (NEEDSYOU-006)."
+    },
+    {
+      "id": "NEEDSYOU-007",
+      "status": "confirmed",
+      "severity": "P3",
+      "resolution": "partial",
+      "observation": "The phone apps (Nous app, SpaceApp Android) show the new card face (Subject / From / Why you, I need more information, Show everything) only on unreleased local branches feat/needs-you-stage9",
+      "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
+      "affected": [
+        "Nous app and spaceapp-android, branch feat/needs-you-stage9 (not pushed)"
+      ],
+      "reproduction": "git branch -r --contains feat/needs-you-stage9 in either app: empty",
+      "evidence": "docs/agents/needs-you.md (stages 6-9)",
+      "disposition": "The API side is live on dev; the apps' release needs the contracts synced from a SpaceApp that has stages 2-8, then a build and store release."
     }
   ]
 }

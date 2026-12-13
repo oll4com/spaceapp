@@ -31,6 +31,9 @@ function publicApis(stars: number, npm: "ok" | "fail" | "stale" = "ok") {
     if (url === "https://api.github.com/repos/oll4com/spaceapp") return Response.json({ stargazers_count: stars, forks_count: 12, subscribers_count: 5, open_issues_count: 3 });
     if (url === "https://api.github.com/repos/oll4com/spaceapp/releases?per_page=100&page=1") return Response.json([{ assets: [{ download_count: 10 }, { download_count: 5 }] }, { assets: [{ download_count: 1 }] }]);
     if (url.startsWith("https://api.github.com/search/issues?")) return Response.json({ total_count: decodeURIComponent(url).includes("type:pr") ? 265 : 8 });
+    if (url === "https://registry.npmjs.org/-/package/run-spaceapp/dist-tags") return npm === "ok" ? Response.json({ latest: "1.2.5", personal: "0.1.15-hostroot.2" }) : new Response("busy", { status: 503 });
+    // 12/12: mirrors fetch every old version about 4 times a week; the latest got 35.
+    if (url === "https://api.npmjs.org/versions/run-spaceapp/last-week") return Response.json({ package: "run-spaceapp", downloads: { "0.1.0": 8, "0.1.1": 4, "1.2.3": 4, "1.2.4": 10, "1.2.5": 35 } });
     if (url.startsWith("https://api.npmjs.org/downloads/range/")) {
       if (npm === "fail") return new Response("busy", { status: 503 });
       // What last-day answered from 26/10/2026: an old window, whatever was asked.
@@ -48,13 +51,15 @@ describe("marketing copilot analytics", () => {
       { day: "2026-10-14", source: "NPM", key: "downloads_day", value: 60 }, { day: "2026-10-14", source: "NPM", key: "downloads_week", value: 210 },
       // The typical week: the median posted day (25) × 7, so a release-day spike (60 here) does not count.
       { day: "2026-10-14", source: "NPM", key: "downloads_week_typical", value: 175 },
+      // Decision A (12/12): the latest version's 35 minus the median old version's 4.
+      { day: "2026-10-14", source: "NPM", key: "latest_week", value: 35 }, { day: "2026-10-14", source: "NPM", key: "latest_week_real", value: 31 },
       // Queue item 41: issues and pull requests on their own; the repository's open_issues_count (3 here) counts both and is not recorded.
       { day: "2026-10-14", source: "GITHUB", key: "open_issues", value: 8 }, { day: "2026-10-14", source: "GITHUB", key: "open_prs", value: 265 }
     ]) });
     expect((await fetchPublicMetrics("2026-10-14", publicApis(120))).metrics.filter((metric) => metric.key === "open_issues")).toHaveLength(1);
     for (const npm of ["fail", "stale"] as const) {
       const partial = await fetchPublicMetrics("2026-10-14", publicApis(120, npm));
-      expect(partial.errors).toHaveLength(1);
+      expect(partial.errors).toHaveLength(2);
       expect(partial.metrics.some((metric) => metric.source === "NPM")).toBe(false);
       expect(partial.metrics.some((metric) => metric.key === "stars")).toBe(true);
     }
@@ -79,7 +84,8 @@ describe("marketing copilot analytics", () => {
     await job().tick();
     const npmRows = (await service.analytics(owner)).metrics.filter((metric) => metric.source === "NPM");
     expect(npmRows).toEqual([{ day: "2026-10-25", source: "NPM", key: "downloads_day", value: 60 }, { day: "2026-10-25", source: "NPM", key: "downloads_week", value: 210 },
-      { day: "2026-10-25", source: "NPM", key: "downloads_week_typical", value: 175 }]);
+      { day: "2026-10-25", source: "NPM", key: "downloads_week_typical", value: 175 }, { day: "2026-10-25", source: "NPM", key: "latest_week", value: 35 },
+      { day: "2026-10-25", source: "NPM", key: "latest_week_real", value: 31 }]);
   });
 
   it("records the repository's traffic with the token, for the operator's pane only", async () => {
@@ -141,14 +147,14 @@ describe("marketing copilot analytics", () => {
     const job = () => createMarketingCopilotMetrics({ service, store: { listRooms: () => [room, { id: "room:other001", ownerUserId: "user:other" } as Room], listPanes: (roomId) => roomId === room.id ? [pane] : [otherPane] },
       fetchImpl: publicApis(stars), log: { warn: vi.fn() }, now: () => today, installPingsPath });
     await pings(["2026-10-06T10:00:00Z", "installA1"]);
-    expect(await job().tick()).toEqual({ owners: 2, metrics: 9 });
+    expect(await job().tick()).toEqual({ owners: 2, metrics: 11 });
     today = new Date("2026-10-14T09:00:00.000Z");
     stars = 107;
     // installA1 went quiet; two new installations were active this week; the project's own lab VM never counts.
     await pings(["2026-10-06T10:00:00Z", "installA1"], ["2026-10-13T10:00:00Z", "installB1"], ["2026-10-13T11:00:00Z", "installC1"], ["2026-10-13T12:00:00Z", "installLab", true]);
     await job().tick();
     const digests = (await repository.listEvents(owner, { types: ["METRICS"], limit: 10 })).map((event) => event.message);
-    expect(digests).toEqual(["This week: GitHub stars 107 (+7 this week), forks 12 (+0 this week), npm downloads last week 210, active self-hosted installs 2 (+1 this week)", "This week: GitHub stars 100, forks 12, npm downloads last week 210, active self-hosted installs 1"]);
+    expect(digests).toEqual(["This week: GitHub stars 107 (+7 this week), forks 12 (+0 this week), npm downloads of the latest version last week, mirrors left out 31, active self-hosted installs 2 (+1 this week), install completion % 100, first answer % 0", "This week: GitHub stars 100, forks 12, npm downloads of the latest version last week, mirrors left out 31, active self-hosted installs 1, install completion % 100, first answer % 0"]);
     // Install pings are ADMIN data: another owner's pane records only the public numbers.
     expect((await service.analytics("user:other")).metrics.some((metric) => metric.source === "INSTALLS")).toBe(false);
     await job().tick();
@@ -168,7 +174,7 @@ describe("marketing copilot analytics", () => {
       : roomId === room.id ? [earlier, latest] : [closed("pane:mkt000012", archivedRoom.id, "2026-10-19T00:00:00.000Z")]);
     const job = createMarketingCopilotMetrics({ service, store: { listRooms: () => [room, archivedRoom], listPanes }, fetchImpl: publicApis(14), log: { warn: vi.fn() },
       now: () => today, installPingsPath: join(await mkdtemp(join(tmpdir(), "mk-no-pings-")), "none.log") });
-    expect(await job.tick()).toEqual({ owners: 1, metrics: 9 });
+    expect(await job.tick()).toEqual({ owners: 1, metrics: 11 });
     expect(listPanes.mock.calls.every(([, includeClosed]) => includeClosed === true)).toBe(true);
     expect((await service.analytics(owner)).metrics.find((metric) => metric.key === "stars")?.value).toBe(14);
     expect((await repository.listEvents(owner, { types: ["METRICS"], limit: 5 })).map((event) => event.paneId)).toEqual([latest.id]);

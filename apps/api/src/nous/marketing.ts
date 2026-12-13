@@ -77,8 +77,8 @@ export function marketingOutcomesScore(metrics: MarketingMetric[], day: string):
   const before = latest(metrics, "GITHUB", "stars", dayOf(Date.parse(`${day}T00:00:00Z`) - MARKETING_WINDOW_DAYS * DAY_MS))
     ?? metrics.filter((metric) => metric.source === "GITHUB" && metric.key === "stars" && metric.day <= day).sort((a, b) => a.day.localeCompare(b.day))[0];
   if (stars && before && before.day < stars.day) parts.push(ratio(stars.value - before.value, MARKETING_SCORE_TARGETS.starsGained30d));
-  // The typical week (median day × 7) where recorded: a release day's ~200 mirror and scanner downloads are not marketing.
-  const npm = latest(metrics, "NPM", "downloads_week_typical", day) ?? latest(metrics, "NPM", "downloads_week", day);
+  // The latest version's week minus the mirror baseline where recorded (decision A, 12/12), else the typical week (median day × 7).
+  const npm = latest(metrics, "NPM", "latest_week_real", day) ?? latest(metrics, "NPM", "downloads_week_typical", day) ?? latest(metrics, "NPM", "downloads_week", day);
   if (npm) parts.push(ratio(npm.value, MARKETING_SCORE_TARGETS.npmWeek));
   const installs = latest(metrics, "INSTALLS", "active_7d", day);
   if (installs) parts.push(ratio(installs.value, MARKETING_SCORE_TARGETS.activeInstalls));

@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { MarketingMetric, Pane, Room } from "@space/contracts";
 import { GITHUB_DEFAULT_REPO } from "../app-version.js";
-import { INSTALL_PINGS_PATH, summarizeInstallPings } from "../install-telemetry-routes.js";
+import { INSTALL_PINGS_PATH, installKpi } from "../install-telemetry-routes.js";
 import type { MarketingCopilotService } from "./service.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
@@ -59,6 +59,17 @@ const numberAt = (value: unknown, key: string): number | null => {
 };
 
 /**
+ * The latest version's downloads of npm's last week minus the mirror baseline (decision A of engproj:5I3PzLegJzHT): mirrors and
+ * scanners fetch every version (12/12: ~4 each of ~50 old versions), so the median old version is what no person downloaded.
+ */
+export function npmLatestRealWeek(perVersion: Record<string, unknown>, latest: string): number | null {
+  const own = perVersion[latest];
+  const others = Object.entries(perVersion).flatMap(([version, count]) => version !== latest && typeof count === "number" && Number.isFinite(count) ? [count] : []).sort((a, b) => a - b);
+  if (typeof own !== "number" || !Number.isFinite(own)) return null;
+  return Math.max(0, own - (others[Math.floor((others.length - 1) / 2)] ?? 0));
+}
+
+/**
  * Today's public numbers: the GitHub repository (stars, forks, watchers, open issues, release downloads) and the npm
  * installer's downloads. Public APIs; `token` (the traffic token) only lifts GitHub's 60/h anonymous limit, which the shared
  * address hit (7/12: repo and releases 403). A source that fails is skipped, the others still count.
@@ -103,7 +114,14 @@ export async function fetchPublicMetrics(day: string, fetchImpl: typeof fetch = 
         add("NPM", "downloads_week_typical", 7 * week.sort((a, b) => a - b)[3]!);
       }
       else errors.push(`npm: only ${days.length} days posted since ${from}, last week unknown`);
-    })().catch((error: unknown) => { errors.push(`npm: ${error instanceof Error ? error.message : String(error)}`); })
+    })().catch((error: unknown) => { errors.push(`npm: ${error instanceof Error ? error.message : String(error)}`); }),
+    Promise.all([json(fetchImpl, `https://registry.npmjs.org/-/package/${SPACEAPP_NPM_PACKAGE}/dist-tags`), json(fetchImpl, `https://api.npmjs.org/versions/${SPACEAPP_NPM_PACKAGE}/last-week`)]).then(([tags, week]) => {
+      const latest = (tags as { latest?: unknown } | null)?.latest;
+      const downloads = (week as { downloads?: unknown } | null)?.downloads;
+      if (typeof latest !== "string" || !downloads || typeof downloads !== "object") throw new Error("no latest version or per-version downloads");
+      add("NPM", "latest_week", numberAt(downloads, latest));
+      add("NPM", "latest_week_real", npmLatestRealWeek(downloads as Record<string, unknown>, latest));
+    }).catch((error: unknown) => { errors.push(`npm versions: ${error instanceof Error ? error.message : String(error)}`); })
   ]);
   return { metrics, errors };
 }
@@ -334,9 +352,9 @@ export function createMarketingCopilotMetrics(deps: MarketingCopilotMetricsDeps)
       // Repository traffic is maintainer data, like the install pings: only the operator's pane records it.
       const traffic = deps.githubTrafficToken && owners.has(OPERATOR) ? await fetchRepoTraffic(day, deps.githubTrafficToken, deps.fetchImpl) : { metrics: [], errors: [] };
       if (errors.length || traffic.errors.length) deps.log.warn({ errors: [...errors, ...traffic.errors] }, "Marketing Copilot metrics: some sources failed");
-      // Opt-in telemetry's daily active event: installations active in the last 7 days, the project's own excluded.
+      // Opt-in telemetry's install KPI (installKpi): active in 7 days, consenting, completed and their shares, the project's own excluded.
       const active = await readFile(deps.installPingsPath ?? INSTALL_PINGS_PATH, "utf8")
-        .then((log): MarketingMetric[] => [{ day, source: "INSTALLS", key: "active_7d", value: summarizeInstallPings(log, at.getTime()).summary.active7d }], () => []);
+        .then((log): MarketingMetric[] => Object.entries(installKpi(log, at.getTime())).map(([key, value]) => ({ day, source: "INSTALLS", key, value })), () => []);
       for (const [owner, pane] of owners) {
         await deps.service.recordMetrics(owner, owner === OPERATOR ? [...metrics, ...active, ...traffic.metrics] : metrics);
         await deps.service.metricsDigest(owner, pane);

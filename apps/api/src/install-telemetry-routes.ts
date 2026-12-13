@@ -105,6 +105,20 @@ export function summarizeInstallPings(log: string, now = Date.now()): Omit<Syste
 }
 
 /**
+ * The install KPI (decision A of engproj:5I3PzLegJzHT): consenting installations, active in 7 days, completed, and the share
+ * that completed and that reached a first answer, the project's own left out. A share with nothing under it is not recorded.
+ */
+export function installKpi(log: string, now = Date.now()): Record<string, number> {
+  const { summary, installs } = summarizeInstallPings(log, now);
+  // Linked rows only: an unlinked first_answer has no installation to divide by.
+  const reached = installs.filter((row) => !row.internal && row.firstAnswerAt).length;
+  const kpi: Record<string, number> = { active_7d: summary.active7d, consented: summary.installs, completed: summary.completed };
+  if (summary.installs) kpi.completion_pct = Math.round((100 * summary.completed) / summary.installs);
+  if (summary.completed) kpi.first_answer_pct = Math.round((100 * reached) / summary.completed);
+  return kpi;
+}
+
+/**
  * The daily active event of public installations (authenticated users; the parent installs authentication and
  * CSRF) and the ADMIN view of the install pings that a host job copies from spaceapp.dev.
  */

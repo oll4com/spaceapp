@@ -3,8 +3,9 @@ import {
   monitoringCopilotPaneMetadataSchema, monitoringGuardianKey, monitoringGuardianLevel, monitoringGuardianRecovers, monitoringSeverityOf, resolveMonitoringCopilotPaneMetadata,
   monitoringCollectorUrlAllowed, type AlertmanagerAlert, type MonitoringAlert, type MonitoringCollectorConfig, type MonitoringCollectorStatus, type MonitoringCopilotPaneMetadata, type MonitoringCopilotPaneSettings,
   type MonitoringChartWindow, type MonitoringEvent, type MonitoringEventStatus, type MonitoringEventType, type MonitoringLogQuery, type MonitoringMemory, type MonitoringPromQuery, type MonitoringRunStatus,
-  type NeedsYouAsk, type Pane, type Room, type SpaceNotification
+  type NeedsYouAsk, type Pane, type Room, type SpaceNotification, type NeedsYouStated
 } from "@space/contracts";
+import { withStated } from "../notifications/needs-you-gate.js";
 import type { SentryIssue } from "../sentry-api.js";
 import type { MemoryProblem } from "./memory-health.js";
 import type { MonitoringCopilotRepository } from "@space/db";
@@ -187,13 +188,13 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
     options.onEvent?.(event);
     return event;
   }
-  async function notice(owner: string, pane: Pane, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; ask?: NeedsYouAsk; payload?: Record<string, unknown> }) {
+  async function notice(owner: string, pane: Pane, input: { kind: string; severity: "INFO" | "ATTENTION" | "URGENT"; title: string; body: string; dedupeKey: string; target: string; ask?: NeedsYouAsk; payload?: Record<string, unknown>; stated?: NeedsYouStated | undefined }) {
     if (!options.notifications) return;
-    await options.notifications.raise({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MONITORING_COPILOT", kind: input.kind, severity: input.severity,
+    await options.notifications.raise(withStated({ ownerUserId: owner, roomId: pane.roomId, paneId: pane.id, source: "MONITORING_COPILOT", kind: input.kind, severity: input.severity,
       title: trimmed(input.title, 200), body: trimmed(input.body), link: { roomId: pane.roomId, paneId: pane.id, target: input.target }, dedupeKey: input.dedupeKey,
-      payload: { ...input.payload, ...(input.ask ? { ask: input.ask } : {}) }, telegram: settingsOf(pane).notifications.telegram ? true : null }).catch(() => undefined);
+      payload: { ...input.payload, ...(input.ask ? { ask: input.ask } : {}) }, telegram: settingsOf(pane).notifications.telegram ? true : null }, { payload: { stated: input.stated } })).catch(() => undefined);
   }
-  const resolveNotice = (owner: string, dedupeKey: string) => options.notifications?.resolve(owner, dedupeKey).catch(() => 0);
+  const resolveNotice = (owner: string, dedupeKey: string) => options.notifications?.resolve(owner, dedupeKey, "Monitoring Copilot no longer reports it").catch(() => 0);
   /**
    * Operator 4/12 (nous_msg:5deb3d77: 6× DiskSpaceHigh, 6× AI Guardian, 4× Healed in a day, each acked then raised anew): a key's open card
    * is refreshed in place; a closed one last seen within MONITORING_REFIRE_MS only counts the repeat (count, lastSeenAt) and no card is
@@ -665,12 +666,12 @@ export function createMonitoringCopilotService(options: MonitoringCopilotService
       options.onEvent?.(brief);
       return record(owner, pane, { type: input.failed ? "BRIEF_FAILED" : "BRIEF_DONE", message: input.summary, payload: { briefId } });
     },
-    async ask(owner: string, pane: Pane, input: { question: string; options?: string[] }) {
+    async ask(owner: string, pane: Pane, input: { question: string; options?: string[]; stated?: NeedsYouStated }) {
       assertPane(pane);
-      const question = await record(owner, pane, { type: "QUESTION", status: "OPEN", message: input.question, payload: { options: input.options ?? [] } });
+      const question = await record(owner, pane, { type: "QUESTION", status: "OPEN", message: input.question, payload: { options: input.options ?? [], ...(input.stated ? { stated: input.stated } : {}) } });
       await notice(owner, pane, { kind: "MONITORING_QUESTION", severity: "ATTENTION", title: "Monitoring Copilot has a question", body: input.question,
         dedupeKey: `monitoring:question:${question.id}`, target: `question:${question.id}`,
-        ask: makeNeedsYouAsk(input.question, { kind: "COPILOT_QUESTION", copilot: "MONITORING", questionId: question.id }, input.options) });
+        ask: makeNeedsYouAsk(input.question, { kind: "COPILOT_QUESTION", copilot: "MONITORING", questionId: question.id }, input.options), stated: input.stated });
       return question;
     },
     async answer(owner: string, pane: Pane, questionId: string, answer: string, answeredBy: MonitoringRequester) {

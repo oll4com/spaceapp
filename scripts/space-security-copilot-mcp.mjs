@@ -23,6 +23,10 @@ const memoryKind = { type: "string", enum: ["HOST", "RULE", "FACT", "LESSON", "E
 const engineerFlag = { type: "object", description: "Only when the card needs a SpaceApp code change: hands it to the Engineer Copilot as a project (answer engineer.projectId; projectId null = no lead pane, so say the change in your report for Nous). Title and brief are yours: what is wrong and where.", properties: {
   kind: { type: "string", enum: ["UPGRADE", "AUTOMATION", "IMPROVEMENT", "FIX", "CHECK"] }, title: text(200), brief: text(20000),
   areas: { type: "array", items: { type: "string", minLength: 1, maxLength: 300 }, description: "Repo-relative paths or globs it touches, if known (apps/api/src/x/**)." } }, required: ["title", "brief"], additionalProperties: false };
+// Operator 12/12 (Needs you stage 6): an ask that becomes a card says what it is about and why it needs the operator, or it is refused.
+const STATED = " The ask also says what it is about (about) and why it needs the operator and not you or Nous (why), or it is refused.";
+const stated = { about: { type: "string", minLength: 10, maxLength: 200, description: "Required with an ask: what this is and which account, client or project, for an operator who has never heard of it." },
+  why: { type: "string", minLength: 10, maxLength: 300, description: "Required with an ask: why this needs the operator and not you or Nous." } };
 function tool(name, description, properties = {}, required = []) {
   return { name: `space_security_${name}`, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
@@ -30,10 +34,13 @@ export const toolDefinitions = [
   ...siteSigninTools,
   tool("next", "Take the next piece of work, most urgent first: a decided review of yours, a brief, host discovery, hosts whose inventory is stale, new findings (P0 first). done=true when nothing waits or the pane is paused. Call it again after each piece."),
   tool("summary", "Open findings per priority, the top findings, hosts (active, inventoried, reboot pending), recent actions and the feeds' state."),
-  tool("discover", "Find every Proxmox host and how to reach it (SSH aliases, qm guest exec, pct exec, the pve shell) and register them with the pane."),
+  tool("discover", "Find every Proxmox host and how to reach it (SSH aliases, qm guest exec, pct exec, the pve shell, the Nous Cloud E2B boxes) and register them with the pane. notFound lists registered hosts this discovery did not find although their server answered: gone machines to forget."),
+  tool("forget_host", "Delete a host that no longer exists, with its findings (the action log keeps its rows). Only a host the last discover listed in notFound; a host the operator named in a brief stays.", {
+    alias: { type: "string", pattern: "^(local|pve|(qm|pct):[0-9]{2,6}(@[A-Za-z][A-Za-z0-9_.-]{0,62})?|e2b:(template|[a-z0-9]{8,58})|[A-Za-z][A-Za-z0-9_.-]{0,62})$" }
+  }, ["alias"]),
   tool("hosts", "The registered hosts: alias, label, reach, OS, status, last inventory, packages, pending security updates, reboot flag, open findings."),
   tool("inventory", "Inventory one host with the fixed read-only probe and send it to the pane (the server matches it against the feeds at once). refresh=true also refreshes the host's package lists first. family=WINDOWS (SSH alias or qm:<vmid> through the guest agent) or MACOS (SSH) runs the read-only Windows or macOS probe instead. A host that cannot be reached is marked unreachable.", {
-    alias: { type: "string", pattern: "^(local|pve|qm:[0-9]{2,6}|pct:[0-9]{2,6}|[A-Za-z][A-Za-z0-9_.-]{0,62})$" }, label: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$" }, refresh: { type: "boolean" },
+    alias: { type: "string", pattern: "^(local|pve|(qm|pct):[0-9]{2,6}(@[A-Za-z][A-Za-z0-9_.-]{0,62})?|e2b:(template|[a-z0-9]{8,58})|[A-Za-z][A-Za-z0-9_.-]{0,62})$" }, label: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$" }, refresh: { type: "boolean" },
     family: { type: "string", enum: ["WINDOWS", "MACOS"] }
   }, ["alias"]),
   tool("scan_images", "Scan the images of one host's running containers (LOCAL or SSH hosts) with the pinned Trivy: docker save, read only on the host, one image a call (one to four minutes: give the call up to 10 minutes). The server keeps only fixable vulnerabilities in strict fields and matches them as one IMAGE finding per image (fixed by CONTAINER_UPDATE). Call again while remaining > 0; an image listed in failed is tried again a day later.", {
@@ -42,9 +49,12 @@ export const toolDefinitions = [
   tool("findings", "Findings with structured fields only (advisory id, CVE aliases, sources, severity, CVSS, KEV, installed and fixed version, references). Open ones by default.", {
     hostId: id("sechost"), all: { type: "boolean" }, limit: { type: "integer", minimum: 1 }
   }),
-  tool("finding_update", "Record your triage: TRIAGING, FIXING, MITIGATED (a stopgap holds), NOT_AFFECTED (with the evidence), ACCEPTED (P2/P3 only; P0/P1 is the operator's call) or FIXED.", {
-    findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000), engineer: engineerFlag
+  tool("finding_update", "Record your triage: TRIAGING, FIXING, MITIGATED (a stopgap holds), NOT_AFFECTED (with the evidence), ACCEPTED (P2/P3; a P0/P1 only with questionId: your space_security_ask naming the finding id that the operator answered yes) or FIXED.", {
+    findingId: id("secfind"), status: { type: "string", enum: ["TRIAGING", "FIXING", "MITIGATED", "NOT_AFFECTED", "ACCEPTED", "FIXED"] }, note: text(2000), engineer: engineerFlag, questionId: id("secevt")
   }, ["findingId", "status", "note"]),
+  tool("exclude_hosts", "Add or remove hosts (sechost ids) in Settings → excludedHosts, only on the operator's order: an excluded host gets no inventory and no action. Returns the excluded list.", {
+    add: { type: "array", items: id("sechost"), maxItems: 100 }, remove: { type: "array", items: id("sechost"), maxItems: 100 }
+  }),
   tool("confirm", "Confirm a news lead: the server reads the vendor's advisory page (the same exact pages as space_security_read_advisory) and needs the advisory id on it. Until then a lead's fix waits for the operator.", {
     findingId: id("secfind"), url: { type: "string", minLength: 8, maxLength: 500 }
   }, ["findingId", "url"]),
@@ -67,7 +77,7 @@ export const toolDefinitions = [
   tool("brief_done", "Close a brief with a few lines on what you did (the operator and Nous read it); failed=true with the reason when it cannot be done.", {
     briefId: id("secevt"), summary: text(2000), failed: { type: "boolean" }
   }, ["briefId", "summary"]),
-  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them.", { question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
+  tool("ask", "Ask the operator something only they can decide; it shows in the pane and notifies them." + STATED, { ...stated, question: text(2000), options: { type: "array", items: text(200), maxItems: 6 } }, ["question"]),
   tool("wait", "Wait (up to waitMs, at most 50 s; call again to keep waiting) until a question is answered or a review decided.", { eventId: id("secevt"), waitMs: { type: "integer", minimum: 0, maximum: 50000 } }, ["eventId"]),
   tool("note", "Add a line to the pane's activity (a milestone the operator should see).", { message: text(2000) }, ["message"]),
   tool("memory_recall", "Recall the copilot's own memory (host facts, the operator's rules, accepted exceptions, lessons, playbooks): do this for a host before you change anything on it.", {
@@ -142,11 +152,13 @@ export async function callTool(name, args) {
     case "space_security_next": return post("/next", {});
     case "space_security_summary": return get("/summary");
     case "space_security_discover": return post("/hosts", { hosts: await runCollector(["discover"]) });
+    case "space_security_forget_host": return post("/hosts/forget", { alias: args.alias });
     case "space_security_hosts": return get("/hosts");
     case "space_security_inventory": return inventory(args);
     case "space_security_scan_images": return scanImages(args);
     case "space_security_findings": return get(`/findings${query(args, ["hostId", "all", "limit"])}`);
-    case "space_security_finding_update": return post(`/findings/${encodeURIComponent(args.findingId)}`, { status: args.status, note: args.note, ...(args.engineer ? { engineer: args.engineer } : {}) });
+    case "space_security_finding_update": return post(`/findings/${encodeURIComponent(args.findingId)}`, { status: args.status, note: args.note, ...(args.engineer ? { engineer: args.engineer } : {}), ...(args.questionId ? { questionId: args.questionId } : {}) });
+    case "space_security_exclude_hosts": return post("/hosts/excluded", { add: args.add ?? [], remove: args.remove ?? [] });
     case "space_security_confirm": return post(`/findings/${encodeURIComponent(args.findingId)}/confirm`, { url: args.url });
     case "space_security_read_advisory": return post("/advisory", { url: args.url, offset: args.offset ?? 0 });
     case "space_security_action_begin": return post("/actions/begin", { ...args, findingIds: args.findingIds ?? [] });

@@ -212,7 +212,7 @@ same steps, and still record fields and memory.
   `NEEDS_USER` with note `address` and continue with the next posting.
 - Years-of-experience and eligibility questions (residency, citizenship, sponsorship,
   security clearance, right to work in a specific country) must match the profile exactly.
-  If nothing answers it, `space_job_question_ask {applicationId, question, options?, label}`. A known
+  If nothing answers it, `space_job_question_ask {applicationId, question, options?, label}`. Every question also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12). A known
   answer comes back immediately (`answered: true`). Memories holding the question's words (on call, Terraform,
   Go...) come back first as `memoryHits` with nothing asked: answer from one of them, or ask again with
   `afterMemory: true` when none answers it. Search memory with the question's words, not only the CV. Otherwise the application is parked as
@@ -265,7 +265,7 @@ or choose the password (skill `space-vault`).
 - Unsolved hCaptcha or Turnstile stays pending with its tool reason and no manual CAPTCHA handoff. For reCAPTCHA, INVISIBLE_IDLE means use execute with the last checkpoint only when application submission is authorized, or submit first and inspect any opened challenge; only EXPIRED/BLOCKED uses NEEDS_USER and browser handoff. Other reCAPTCHA failures stay pending with their exact reason. When a login page, an MFA prompt or any decision only the operator can make
   appears: first make sure the live view shows that page (work only in a tab `space_browser_tabs` lists and
   `space_browser_tab_activate` it; tabs Playwright opens itself are not shown to the operator), then
-  `space_browser_request_handoff {kind, reason}` with a one-line reason that names the
+  `space_browser_request_handoff {kind, reason, purpose}` (`purpose`: the job that waits, or it is refused) with a one-line reason that names the
   site, the page and what to click, then `space_job_handoff_wait {timeoutMs: 600000}`. The pane shows the operator an
   overlay with "Take control"; while the operator holds control, `space_playwright_pane` refuses
   connections.

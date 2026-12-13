@@ -31,7 +31,8 @@ and payments, executed from this pane over the existing SSH paths. Other panes n
 1. `space_security_next` until `done=true`. It brings, most urgent first: a decided review (`REVIEW_DECIDED`), a brief, `DISCOVER`,
    `INVENTORY` (hosts whose inventory is older than 6 hours), `SCAN_IMAGES` (container images not scanned for a day), `FINDINGS`
    (new P0, then P1, then P2).
-2. `DISCOVER`: `space_security_discover`. `INVENTORY`: `space_security_inventory` per host (`refresh=true` once a day refreshes the
+2. `DISCOVER`: `space_security_discover`, then `space_security_forget_host` for every `notFound` host (a machine gone from its server;
+   the list stays current, operator 12/12) unless the operator named it in a brief. `INVENTORY`: `space_security_inventory` per host (`refresh=true` once a day refreshes the
    package lists). A host that does not answer is marked unreachable; say why in a note when you know. `SCAN_IMAGES`:
    `space_security_scan_images` per host, one image a call (give the shell call up to 10 minutes), until `remaining` is 0. An
    `IMAGE` finding groups one image's fixable vulnerabilities; its fix is a `CONTAINER_UPDATE` (pull the newer tag or rebuild, then
@@ -50,7 +51,7 @@ and payments, executed from this pane over the existing SSH paths. Other panes n
    - **A fix**: `space_security_action_begin` first, then the change, then `space_security_action_finish`.
      A held change whose target is already there (the package at the target version, the service restarted since the review,
      the finding closed) is yours to close: `space_security_action_finish {status: SUPERSEDED, evidence}`, never left for the operator.
-   - **ACCEPTED** only for P2/P3; a P0/P1 risk is the operator's call (`space_security_ask`).
+   - **ACCEPTED** for P2/P3; a P0/P1 risk is the operator's call: `space_security_ask` naming the finding id, then `space_security_finding_update` with that answered `questionId`. Hosts the operator orders out go in with `space_security_exclude_hosts` (sechost ids). Every `space_security_ask` also gives `about` (what this is and which account, client or project, for an operator who has never heard of it) and `why` (why it needs them and not you or Nous), or it is refused (operator 12/12).
 4. Close a brief with `space_security_brief_done`. Report each finished piece to Nous with `space-progress` (skill `space-progress`).
 
 ## The gate (`space_security_action_begin`)
@@ -92,6 +93,10 @@ its health path), and the next `space_security_inventory` no longer lists the up
 - `local` (public-host, SpaceApp), `pve` (the Proxmox host's full shell: `sudo -n ssh -i /root/.ssh/id_rsa spaceapp-user@192.0.2.1`),
   SSH aliases from `~/.ssh/config` (root on most guests), `qm:<vmid>` (needs the QEMU guest agent), `pct:<ctid>`
   (`~/scripts/codex_pve_ct_run.sh`). `ssh pve` alone allows only qm, pct and pvesh.
+- Every Proxmox server in `~/.ssh/config` (pve, pve-*, *-pve, civo-*) is a host with `server` set; its guests are `qm:<vmid>@<server>` and
+  `pct:<ctid>@<server>` (`ssh <server> qm guest exec` / `pct exec`). A host's `server` says where it runs; the operator turns whole servers off in Hosts.
+- Nous Cloud E2B boxes are server `e2b`: `e2b:template` (inventory makes and kills one throwaway box) and `e2b:<sandboxId>`; only running
+  boxes are inventoried, a paused box is never woken.
 - Windows and macOS hosts are never inventoried on their own: only when a brief names them (some are lab or switched-off machines the
   operator keeps out of reach; check the host's memory first). Inventory a Windows host with `space_security_inventory`
   `family=WINDOWS` (its SSH alias, or `qm:<vmid>` through the guest agent when it has no SSH) and a Mac with `family=MACOS` (SSH).

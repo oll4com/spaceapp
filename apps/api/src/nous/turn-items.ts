@@ -95,7 +95,7 @@ const QUESTION_ACTS = new Set(["space_copilot_answer", "space_ask_operator", "sp
 const settles = (act: NousTurnAct) => act.ok && (QUESTION_ACTS.has(act.name) || (act.name === "space_nous_followup" && act.args.op === "add"));
 const WAIT_ACTS = new Set(["space_answer_pane", "space_ask_operator", "space_notify_operator", "space_close_pane", "space_restart_pane"]);
 /** R37-1: a held review moves only by Nous's decision on it (approve, edit, revise, reject), a card that asks it, or its card resolved. */
-const REVIEW_ACTS = new Set(["space_ask_operator", "space_notify_operator", "space_focus_pane", "space_resolve_notification", "space_mail_campaign_approve",
+const REVIEW_ACTS = new Set(["space_ask_operator", "space_notify_operator", "space_focus_pane", "space_resolve_notification",
   "space_mail_campaign_resume"]);
 const decides = (act: NousTurnAct, item: NousTurnItem) => act.ok && REVIEW_ACTS.has(act.name)
   && [item.review, item.notification].some((ref) => ref && JSON.stringify(act.args).includes(ref));

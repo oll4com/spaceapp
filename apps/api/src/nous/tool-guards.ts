@@ -52,7 +52,7 @@ export function controlBatchProblem(actions: ReadonlyArray<Record<string, unknow
 /** The public-address gate of web reads and network checks (a security refusal, never a failed check). */
 export const PUBLIC_ADDRESS_GATE = /private or local address|Private and local addresses|This address is not fetched|URLs with credentials|PTR takes a public IP address/;
 // Designed refusals, not mistakes: private or mode-700 files, the workspace boundary, and guards whose answer names the next call (nearest real paths, branches, the repo holding it) (R84).
-export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
+export const NAMES_NEXT_CALL = /^Repositories: stable, dev\b|^Invalid git (?:log )?grep \(|^Appointment refused, |\nNearest paths at \S+: |: call again with repo "|\nNo path at \S+ shares its words; |\nNearest branches and tags to |\nNo branch, tag or commit .+ in this repository: | names several objects: call again with a longer id|^Only copilot panes \(| No decision was raised: |would fail on the operator's yes\. Nothing asked\.$|^Not moved out of the inbox: the operator brought mail from /;
 export const SECRET_OR_PRIVATE_GATE = /looks like a secret \(keys, tokens|is private to the agent that wrote it|a folder the agent that made it keeps private|^Only files under .* can be read\.|leads outside the agent workspace/;
 // Guards that keep an answer off a changed question or a running turn, and input off a CLI not ready or stopped, are no mistakes; the answer names the pane's state.
 export const PANE_READY_GATE = /question changed since it was inspected|has not opened its input yet|is not waiting for an answer \(state (?:IDLE|RUNNING|EXITED)\)/;
@@ -214,9 +214,10 @@ const TEXT_ARGS = new Set(["text", "answer", "message", "prompt", "input", "repl
 const NAME_ENDINGS = new Set(["", "s", "id", "ids", "label", "ref", "token"]);
 const argStem = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
 // A name the model keeps giving for an argument no ending rule reaches (7 days to 29/11: space_nous_followup {minutes} ×12, each refused and retried;
-// 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}; 6/12 21:17Z space_lessons {q}). Keys are argStem forms.
+// 3/12: waitsOn {type, reason}, space_nous_outcome items {messageId, request|note, status|how|result}; 6/12 21:17Z space_lessons {q};
+// 4-11/12: space_net_check {kind, target} ×3, space_nous_followup {when: ISO} ×4). Keys are argStem forms.
 const ARG_ALIASES: Record<string, string> = { minutes: "inMinutes", type: "kind", reason: "what", status: "outcome", how: "outcome", result: "outcome",
-  request: "summary", note: "summary", messageid: "id", q: "query" };
+  request: "summary", note: "summary", messageid: "id", q: "query", kind: "check", target: "host", when: "at" };
 
 // REV1129-001: a bare prefix filled reason→reasoningEffort, siteAccountEmail→site, answerKind→answer; only these endings name the same argument.
 function namesArg(stray: string, key: string): boolean {
@@ -237,7 +238,8 @@ export const ANSWER_ONLY_SUMMARY = "Answered their question.";
 
 /**
  * Box ih1th2 1-4/12: an id given without its prefix (space_goal_update goal "e370d545…" ×6, space_look artifactId) gets the prefix its pattern
- * names when that makes it valid; an answerOnly outcome without its summary gets ANSWER_ONLY_SUMMARY. Null when neither applies.
+ * names when that makes it valid; an answerOnly outcome without its summary gets ANSWER_ONLY_SUMMARY; a missing threadId takes the messageId
+ * beside it. Null when none applies.
  */
 export function filledArgs(raw: Record<string, unknown>, issues: readonly ZodIssue[]): Record<string, unknown> | null {
   const copy = structuredClone(raw);
@@ -252,6 +254,15 @@ export function filledArgs(raw: Record<string, unknown>, issues: readonly ZodIss
       const prefixed = `${pattern[2]}:${(obj[key] as string).trim()}`;
       if (new RegExp(pattern[1]!, pattern[3]).test(prefixed)) { obj[key] = prefixed; changed = true; }
     } else if (key === "summary" && obj.summary === undefined && obj.answerOnly === true) { obj.summary = ANSWER_ONLY_SUMMARY; changed = true; }
+    // 12/12 step log (space_mail_read {account?, messageId} ×3 in 7 days): Gmail's thread read opens a message id as its thread (R25-2b).
+    else if (key === "threadId" && obj.threadId === undefined && typeof obj.messageId === "string" && obj.messageId.trim()) { obj.threadId = obj.messageId; changed = true; }
+    // 12/12 step log (space_git {query: "excludedHosts" | "q-20261210-…"} ×2): a search with no op is a literal commit-message search on dev.
+    else if (key === "op" && obj.op === undefined && issue.code === "invalid_value" && issue.values.includes("log") && typeof obj.query === "string" && obj.query.trim()) {
+      const { query, ...rest } = obj;
+      Object.assign(obj, { op: "log", grep: query, grepMode: "fixed", repo: rest.repo ?? "dev" });
+      delete obj.query;
+      changed = true;
+    }
   }
   return changed ? copy : null;
 }
@@ -280,7 +291,8 @@ function jsonText(value: unknown): unknown {
 function fitArg(field: z.ZodType, value: unknown): unknown {
   if (field.safeParse(value).success) return value;
   const given = jsonText(value);
-  const tries = Array.isArray(given) ? [given, ...given.length === 1 ? [given[0]] : []] : [given, [given]];
+  // 4-11/12: a renamed {minutes: "25"} is a number written as text (literal-args.ts reads only arguments the schema names).
+  const tries = Array.isArray(given) ? [given, ...given.length === 1 ? [given[0]] : []] : [given, [given], ...typeof given === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(given) ? [Number(given)] : []];
   return tries.find((one) => field.safeParse(one).success) ?? given;
 }
 

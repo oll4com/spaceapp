@@ -177,6 +177,8 @@ button.ny-choice-media:focus-visible { outline: 2px solid var(--modern-accent, #
   font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ny-opt strong { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ny-opt > svg { width: 16px; height: 16px; color: var(--modern-muted, #aaaaaa); }
+/* What an answer does (payload.brief.effects, plan clipboard:wPbwNNNHg2q7 stage 3), under its words. */
+.ny-opt .ny-effect { grid-column: 2 / -1; font-size: 12px; font-weight: 400; line-height: 1.35; opacity: 0.8; overflow-wrap: anywhere; }
 .ny-opt.is-recommended { border-color: transparent; background: var(--modern-accent, #82aaff); color: var(--modern-on-accent, #0b0b0b); }
 .ny-opt.is-recommended:hover:not(:disabled) { border-color: transparent; background: var(--modern-accent, #82aaff); filter: brightness(1.06); }
 .ny-opt.is-recommended::before { background: color-mix(in srgb, var(--modern-on-accent, #0b0b0b) 16%, transparent); }

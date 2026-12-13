@@ -241,7 +241,7 @@ export class MockCopilots {
 
   private mailRun(): MailCopilotRunView {
     return { run: { id: "mailrun:demo-run-1", ownerUserId: owner, paneId: MAIL_PANE_ID, status: "RUNNING",
-      counters: { taken: 3, replied: 0, drafted: 1, archived: 1, labeled: 0, skipped: 0, needsUser: 0, fixed: 0 }, currentEventId: null,
+      counters: { taken: 3, replied: 0, drafted: 1, archived: 1, labeled: 0, skipped: 0, needsUser: 0, fixed: 0, toNous: 0 }, currentEventId: null,
       kickoffSentAt: at, startedAt: at, pausedAt: null, stoppedAt: null, lastActivityAt: at, createdAt: at, updatedAt: at },
       status: "RUNNING", pending: this.pending, backlog: 1 };
   }

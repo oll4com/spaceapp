@@ -107,6 +107,7 @@ import type { WorkerReadinessChecker } from "./worker-readiness.js";
 import type { WorkflowTaskFault } from "./trace-workflow-faults.js";
 import type { DecisionsService } from "./decisions-service.js";
 import type { FirstSetupAppOptions } from "./setup-wiring.js";
+import type { readCodexProviderCatalog } from "./codex-provider-model.js";
 import type { AccountLifecycle } from "./computer/accounts.js";
 import type { TenantAiKeys } from "./computer/ai-key.js";
 
@@ -206,6 +207,7 @@ export interface CreateAppOptions extends FirstSetupAppOptions, CliAccountProfil
   findCurrentCodexCliTurnActivity?: CodexCliCurrentTurnActivityFinder;
   findCodexThreadId?: CodexThreadFinder;
   findCodexModelControlThreads?: typeof findCodexWriterThreads;
+  readCodexProviderCatalog?: typeof readCodexProviderCatalog;
   findCodexThreadResumeSettings?: CodexThreadResumeSettingsFinder;
   codexSessionSocketProbe?: (socketPath: string) => Promise<boolean>;
   codexSocketControlFactory?: (socketPath: string) => CodexAppServerSocketControlService;

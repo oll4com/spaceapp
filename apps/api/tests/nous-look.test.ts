@@ -144,6 +144,26 @@ describe("space_look", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  // Daily Nous errors 12/12 (artifact:AHu7gyhNyR8v): a Job Copilot proof screenshot has no room; a look reads it only when the owner's job event names it.
+  it("looks at a roomless Job Copilot proof screenshot that the owner's job event names, never at another one", async () => {
+    mkdirSync(join(base, "browser-evidence", "job1"), { recursive: true });
+    writeFileSync(join(base, "browser-evidence", "job1", "masked-screenshot.png"), png);
+    const shot = (id: string): Artifact => ({ id, roomId: null, paneId: null, kind: "SCREENSHOT", mimeType: "image/png", byteSize: png.length,
+      storageUri: "space-artifact://browser-evidence/job1/masked-screenshot.png", metadata: { source: "BROWSER_CAPTURE_JOB", filename: "masked-screenshot.png" },
+      deletedAt: null, createdAt: "2026-12-12T10:14:54.801Z" } as unknown as Artifact);
+    const artifacts = new Map(["artifact:jobproof1", "artifact:jobother1"].map((id) => [id, shot(id)]));
+    const jobEvidence = vi.fn(async (who: string, artifact: Artifact) => who === owner && artifact.id === "artifact:jobproof1");
+    const files = createNousFiles({ artifactRoot: base, rooms: async () => [room], listArtifacts: async () => [], jobEvidence,
+      getArtifact: async (id) => { const found = artifacts.get(id); if (!found) throw new Error("not found"); return found; } });
+    const { nous } = tools({ files, browser: undefined });
+    const looked = await nous.execute("space_look", { artifactId: "artifact:jobproof1" }, ctx);
+    expect(looked).toMatchObject({ ok: true });
+    expect(looked.images).toEqual([{ data: png.toString("base64"), mimeType: "image/png" }]);
+    expect((await nous.execute("space_look", { artifactId: "artifact:jobother1" }, ctx)).ok).toBe(false);
+    // A text read never opens it: only a look does.
+    await expect(files.read(owner, { artifactId: "artifact:jobproof1" })).rejects.toThrow("No Agent Files or Media artifact");
+  });
+
   // 2026-11-24 REVIEW (Work/Iris 23/11 19:46Z): space_answer_pane to a browser pane routes to its card, else to a look, instead of failing.
   it("routes an answer to a browser pane without a CLI to its open card, else to a look at its page", async () => {
     const card = { id: "notif:card00001", paneId: webPane.id, title: "Awin form filled: press Send" };

@@ -22,6 +22,7 @@ import { buildCodexUpstreamHeaders } from "./headers.js";
 import type { CodexModelPlans } from "./model-plans.js";
 import { readCodexRateLimitHeaders, readResponseUsage, ResponseStreamInspector } from "./stream.js";
 import { CODEX_UPSTREAM_BASE_URL } from "./usage.js";
+import { isForeignReasoningError, withoutEncryptedReasoning } from "../foreign-reasoning.js";
 import { registerCodexWebSocketRoutes, type CodexWebSocketRegistry } from "./codex-websocket.js";
 import { handshakeHeaders, openUpstreamWebSocket, responseCreateFrame, UpstreamHandshakeError, upstreamWebSocketHeaders, upstreamWebSocketUrl,
   UpstreamWebSocketHealth, webSocketResponse } from "./upstream-websocket.js";
@@ -265,7 +266,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     }
     const result = selectAccount(states, {
       now: now() / 1000, routingStrategy: settings.routingStrategy, planPriority: settings.planPriority, preferEarlierReset: settings.preferEarlierReset, weeklyPace: true,
-      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap,
+      exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap: paceCap && settings.paceCapEnabled !== false,
       accountNames: Object.fromEntries(accounts.map((candidate) => [candidate.id, candidate.alias ?? candidate.label])),
       // Fill first, no reserve (Nous runs on Claude); a held conversation keeps its account (a prolite plan reports no 5-hour window).
       fillFirst: settings.subscriptionRouting === "FILL_FIRST" ? { reserve: null } : null
@@ -320,8 +321,17 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     const stickyRaw = stickySource === "prompt_cache_key" ? String(policy.body.prompt_cache_key) : stickySource ? header(request, stickySource) : null;
     const stickyHash = stickyRaw ? hashKey(`codex:${stickyScope(request)}${stickyRaw}`) : null;
     const compressed = await compressRequest(policy.body, request, key, settings, startedAt, stickyHash);
-    const { outgoing, saved: compressionSaved, measured: compressionMeasured, detail } = compressed;
-    const upstreamBody = JSON.stringify({ ...outgoing, stream: true });
+    const { saved: compressionSaved, measured: compressionMeasured, detail } = compressed;
+    let { outgoing } = compressed;
+    let upstreamBody = JSON.stringify({ ...outgoing, stream: true });
+    // Once per request: the same account again without the other provider's reasoning items (foreign-reasoning.ts).
+    const dropForeignReasoning = (code: unknown, message: unknown) => {
+      const stripped = isForeignReasoningError(code, message) ? withoutEncryptedReasoning(outgoing) : null;
+      if (!stripped) return false;
+      outgoing = stripped;
+      upstreamBody = JSON.stringify({ ...outgoing, stream: true });
+      return true;
+    };
     let upstreamTransport: "http" | "websocket" = "http";
     const previousResponseId = typeof policy.body.previous_response_id === "string" ? policy.body.previous_response_id : null;
     const ownerAccountId = previousResponseId ? await responseOwners.get(hashKey(`codex-response:${previousResponseId}`)) ?? null : null;
@@ -411,6 +421,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       if (!upstream.ok) {
         const failure = parseUpstreamError(await readBounded(upstream), upstream.status);
         lastFailure = failure;
+        if (dropForeignReasoning(failure.code, failure.message)) { retryWith = account as GatewayAccountRecord; attempt -= 1; continue; }
         if (failure.kind === "surface") break;
         retryWith = await recordFailure(account, failure);
         // The same account once more, with its refreshed token: it does not count as another attempt.
@@ -454,6 +465,13 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
           held.push(value);
           heldBytes += value.byteLength;
           const failedEarly = inspector.outcome.status === "failed" && !inspector.outputStarted;
+          if (failedEarly && dropForeignReasoning(inspector.outcome.errorCode, inspector.outcome.errorMessage)) {
+            await reader.cancel().catch(() => undefined);
+            retryWith = account as GatewayAccountRecord;
+            attempt -= 1;
+            movedOn = true;
+            break;
+          }
           if (failedEarly && !ownerAccountId) {
             const failure = parseUpstreamError(JSON.stringify({ error: { code: inspector.outcome.errorCode, message: inspector.outcome.errorMessage } }), 200);
             if (failure.kind !== "surface" && attempt + 1 < maxAttempts) {
@@ -543,7 +561,7 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
     const settings = await options.settings();
     const body = { ...policy.body };
     delete body.stream;
-    const upstreamBody = JSON.stringify(body);
+    let upstreamBody = JSON.stringify(body);
     const stickyRaw = typeof body.prompt_cache_key === "string" ? body.prompt_cache_key : header(request, "session_id") ?? header(request, "x-codex-session-id");
     const stickyHash = stickyRaw ? hashKey(`codex:${stickyScope(request)}${stickyRaw}`) : null;
     const scope = key.accountScopeEnabled ? new Set(key.accountIds) : null;
@@ -588,6 +606,8 @@ export function registerCodexProxyRoutes(app: FastifyInstance, helpers: GatewayR
       if (!upstream.ok) {
         const failure = parseUpstreamError(await readBounded(upstream), upstream.status);
         lastFailure = failure;
+        const stripped = isForeignReasoningError(failure.code, failure.message) ? withoutEncryptedReasoning(JSON.parse(upstreamBody) as Record<string, unknown>) : null;
+        if (stripped) { upstreamBody = JSON.stringify(stripped); retryWith = account as GatewayAccountRecord; attempt -= 1; continue; }
         if (failure.kind === "surface") break;
         retryWith = await recordFailure(account, failure);
         if (retryWith) attempt -= 1;

@@ -1,5 +1,5 @@
-import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts";
-import { agentNeedsYouKey } from "../pane-reports.js";
+import { cutAtBoundary, NEEDS_YOU_BACK_REPLY_MS, NEEDS_YOU_TITLE_MAX, needsYouBackState, type NotificationRaiseInput, type SpaceNotification } from "@space/contracts";
+import { agentNeedsYouKey, askQuestion } from "../pane-reports.js";
 import { paneLabel } from "./digest.js";
 import type { BoardPaneInput } from "./pane-board.js";
 import { awaitsOperator, STALE_WAIT_MS } from "./save-request.js";
@@ -39,6 +39,12 @@ export interface UnansweredWaitsDeps {
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16);
+/** A Space-raised wait's body: what the pane works on, the whole question when the card had to shorten it, its report, and why Space raised it. */
+export function spaceWaitBody(pane: { paneName?: string | null | undefined; title: string }, whole: string, summary: string, at: string): string {
+  return [`About: ${pane.paneName ? `${pane.paneName} works on` : "The pane"} "${pane.title}"`, askQuestion(whole) === whole ? null : whole, summary === whole ? null : summary,
+    `It asked at ${hhmm(at)} UTC; Nous was told and did not answer it or record a wait, so Space brings it to you. Your answer goes to the pane as its next prompt.`]
+    .filter(Boolean).join("\n\n").slice(0, 2000);
+}
 
 export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
   const listed = new Map<string, { at: string; listedAt: number; raised?: boolean }>();
@@ -49,6 +55,18 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
       const items: NousTurnItem[] = [];
       for (const input of panes) {
         const { pane, room, check } = input;
+        // Operator 12/12 (plan clipboard:wPbwNNNHg2q7 stage 4): a card whose asker never replied to the operator's question back is back in his
+        // Needs you ("No reply from …") and is listed here until somebody replies on it.
+        for (const card of input.notifications) {
+          const owed = needsYouBackState(card, now);
+          const key = `wait-back:${card.id}:${owed?.entry.at}`;
+          if (owed?.state !== "NO_REPLY" || now - (listed.get(key)?.listedAt ?? 0) < WAIT_RELIST_MS) continue;
+          pending.set(key, { key, at: owed.entry.at });
+          items.push({ key, kind: "WAIT", pane: pane.id, paneName: `${room.name}/${paneLabel(pane)}`, line: `${room.name}/${paneLabel(pane)} (${pane.id}) · the operator `
+            + `${owed.entry.kind === "UNCLEAR" ? "asked back" : "reported a problem"} on Needs-you card ${card.id} at ${hhmm(owed.entry.at)} UTC ("${owed.entry.text.replace(/\s+/g, " ")}") and ${owed.entry.to.name} did not `
+            + `reply in ${NEEDS_YOU_BACK_REPLY_MS / 60_000} minutes; the card is back in their Needs you as "No reply from ${owed.entry.to.name}" → reply on that same card now `
+            + "(have the pane report needs-you again for the same matter, or space_notify_operator for this pane), never a new card" });
+        }
         // A working pane is moving; a decision or card the operator holds on it is theirs.
         if (pane.isClosed || input.state === "working" || input.decisions.length || input.notifications.some((item) => !deps.nousCard(item))) continue;
         // Cheap first: the board's newest report is the ask itself or the turn end that follows it, and at least STALE_WAIT_MS old.
@@ -75,9 +93,11 @@ export function createUnansweredWaits(deps: UnansweredWaitsDeps) {
         if (last && last.at === report.at && now - last.listedAt < WAIT_RELIST_MS && !escalate) continue;
         const label = `${room.name}/${paneLabel(pane)}`;
         if (escalate && deps.raise) {
-          const ask = (/\("([\s\S]*)"\)$/.exec(question ?? "")?.[1] ?? report.summary).replace(/\s+/g, " ").slice(0, 300);
-          const raised = await deps.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: `${label} needs you`.slice(0, 200),
-            body: `${report.summary}\n\nIt asked at ${report.at.slice(11, 16)} UTC; Nous was told and did not answer it or record a wait, so Space brings it to you. Your answer goes to the pane as its next prompt.`.slice(0, 2000),
+          const whole = (/\("([\s\S]*)"\)$/.exec(question ?? "")?.[1] ?? report.summary).replace(/\s+/g, " ").trim();
+          const ask = askQuestion(whole);
+          // 12/12 (plan clipboard:wPbwNNNHg2q7 stage 5): the card says what the pane works on and keeps the whole question, not only Space's sentence.
+          const raised = await deps.raise({ ownerUserId: owner, roomId: room.id, paneId: pane.id, source: "AGENT", kind: "NEEDS_YOU", severity: "ATTENTION", title: cutAtBoundary(`${label} needs you`, NEEDS_YOU_TITLE_MAX),
+            body: spaceWaitBody(pane, whole, report.summary, report.at),
             link: { roomId: room.id, paneId: pane.id }, dedupeKey: agentNeedsYouKey(pane.id), telegram: null, payload: { releasedFromNous: true, spaceRaisedWait: report.at, ask: { question: ask, answer: { kind: "PANE" } } } }).then((made) => made === false ? "before" : "now", () => null);
           if (raised) listed.set(key, { at: report.at, listedAt: last?.listedAt ?? now, raised: true });
           if (raised === "now") {

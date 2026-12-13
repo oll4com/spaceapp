@@ -33,6 +33,10 @@ describe("Nous's duty steps", () => {
     noteSpacePrompt("pane:p1", 1_000);
     expect(dutySteps("space_close_pane", { room: "Alex", panes: ["pane:p1", "pane:never", "Bob"] }, turn, done(), 1_000 + 25 * 60_000)[0]![1])
       .toMatchObject({ promptedMinAgo: { "pane:p1": 25, "pane:never": null }, force: false });
+    // 12/12: a refused close carries why; a done one carries no reason.
+    expect(dutySteps("space_close_pane", { room: "Alex", panes: ["Bob"] }, turn, { ok: false, refused: true, display: "", result: "Bob last reported progress." })[0]![1])
+      .toMatchObject({ status: "REFUSED", reason: "Bob last reported progress." });
+    expect(dutySteps("space_close_pane", { room: "Alex", panes: ["Bob"] }, turn, done())[0]![1]).not.toHaveProperty("reason");
     expect(dutySteps("space_set_pane_model", { room: "Alex", pane: "pane:p1", modelId: "claude-opus-5-5" }, turn, { ok: false, refused: true, display: "", result: "held" })[0])
       .toEqual(["pane.model", expect.objectContaining({ status: "REFUSED", pool: "claude", modelId: "claude-opus-5-5", effort: null })]);
     // 1/12: these two read as codex, so A2 called a Claude Opus switch "on a pool with no room: codex".
