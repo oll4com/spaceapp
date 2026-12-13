@@ -917,11 +917,38 @@ describe("Needs you brings the operator to a pane", () => {
     const onBoard = (event: Event) => seen.push((event as CustomEvent).detail);
     window.addEventListener(NOUS_PANE_BOARD_EVENT, onBoard);
     const stop = forwardNousPaneBoardEvents(source as unknown as EventSource);
-    expect([...listeners.keys()].sort()).toEqual(["NOUS_PANE_BOARD_UPDATED", "replay-complete"]);
+    expect([...listeners.keys()].sort()).toEqual(["NOUS_FOCUS_PREVIEW", "NOUS_PANE_BOARD_UPDATED", "replay-complete"]);
     listeners.get("NOUS_PANE_BOARD_UPDATED")!(new MessageEvent("NOUS_PANE_BOARD_UPDATED", { data: JSON.stringify({ type: "NOUS_PANE_BOARD_UPDATED", paneId: EMMA }) }));
     stop();
     window.removeEventListener(NOUS_PANE_BOARD_EVENT, onBoard);
     expect(seen).toEqual([{ paneId: EMMA }]);
     expect(listeners.size).toBe(0);
+  });
+
+  it("operator 13/12: nous-focus-preview shows the visit bar's test message over the screen; nothing moves, answers nothing, another user's is ignored", async () => {
+    render(<Harness />);
+    const listeners = new Map<string, EventListener>();
+    const stop = forwardNousPaneBoardEvents({ addEventListener: (type: string, listener: EventListener) => listeners.set(type, listener), removeEventListener: (type: string) => listeners.delete(type) } as unknown as EventSource);
+    const send = (payload: Record<string, unknown>) => act(async () => {
+      listeners.get("NOUS_FOCUS_PREVIEW")!(new MessageEvent("NOUS_FOCUS_PREVIEW", { data: JSON.stringify({ type: "NOUS_FOCUS_PREVIEW", payload }) }));
+    });
+    await send({ ownerUserId: "user:someone-else", notificationId: null });
+    expect(screen.queryByRole("button", { name: "Back to Nous" })).toBeNull();
+    await send({ ownerUserId: "user:operator", notificationId: null });
+    expect(screen.getByRole("button", { name: "Back to Nous" })).toBeTruthy();
+    expect(screen.getByText(/^Test message: approve the email campaign/)).toBeTruthy();
+    fireEvent.click(document.querySelector<HTMLElement>("[data-nous-focus='card']")!);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(screen.getByText("Test message: nothing was sent.")).toBeTruthy();
+    expect(fetched("/answer")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Stay here" }));
+    expect(screen.queryByRole("button", { name: "Back to Nous" })).toBeNull();
+    // A real card as it would show there.
+    records = [there("real01", { title: "A real card as it shows there" })];
+    await send({ ownerUserId: "user:operator", notificationId: "notification:real01" });
+    await advance(0);
+    expect(screen.getByText("A real card as it shows there")).toBeTruthy();
+    expect(calls).toEqual([]);
+    stop();
   });
 });

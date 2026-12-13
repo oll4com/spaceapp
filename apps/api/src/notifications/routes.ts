@@ -45,6 +45,15 @@ export function registerNotificationRoutes(app: FastifyInstance, service: Notifi
     return { notification };
   });
 
+  // The visit bar's test message (operator 13/12, `nous-focus-preview`): a sample card, or `id` (one of the owner's cards) as it would show there.
+  app.post("/api/notifications/focus-preview", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const { id } = parseBody(readAllBody, request.body ?? {});
+    if (id && !await service.get(owner, id)) throw new SpaceNotFoundError(`Notification ${id} was not found.`);
+    service.previewFocusBar(owner, id ?? null);
+    return { sent: true };
+  });
+
   // The Android app's FCM token: registered while "Push notifications on this device" is on; `available` says whether this server can push.
   app.post("/api/notifications/push-devices", routeOptions, async (request) => {
     const owner = await deps.authenticatedOwner(request);

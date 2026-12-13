@@ -7,6 +7,7 @@ import { useCopilotLayout } from "../copilot-kit/copilot-layout.js";
 import type { MailboxState } from "./useMailbox.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
 import { formatUserTime } from "../date-time-settings/date-time-settings.js";
+import { MAIL_FRAME_HEAD } from "./mail-links.js";
 
 const SYSTEM_LABEL_ICONS: Partial<Record<string, typeof Mail>> = { INBOX: Mail, STARRED: Star, SENT: Send, DRAFT: Pencil, TRASH: Trash2, ALL: Archive };
 const ACCOUNT_COLORS = ["#6db7aa", "#8fb8f0", "#f0c36b", "#d49cf0", "#f08a8a", "#9adf9a"];
@@ -205,8 +206,8 @@ export function MessageCard({ message, expanded, onToggle, onReply, onForward, p
       {expanded ? (
         <>
           {message.html ? (
-            <iframe className="mc-message-html" title={`Message from ${participantLabel(message.from)}`} sandbox="" referrerPolicy="no-referrer"
-              srcDoc={`<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{margin:12px;font:14px/1.5 system-ui,sans-serif;color:#1c1c1c;background:#fff;word-break:break-word}img{max-width:100%;height:auto}img[data-blocked-src]{display:none}blockquote{border-left:3px solid #ccc;margin:8px 0;padding-left:10px;color:#555}pre{white-space:pre-wrap}</style></head><body>${message.html}</body></html>`} />
+            <iframe className="mc-message-html" title={`Message from ${participantLabel(message.from)}`} sandbox="allow-scripts" data-mail-frame referrerPolicy="no-referrer"
+              srcDoc={`${MAIL_FRAME_HEAD}<html><head><base target="_blank"><style>body{margin:12px;font:14px/1.5 system-ui,sans-serif;color:#1c1c1c;background:#fff;word-break:break-word}img{max-width:100%;height:auto}img[data-blocked-src]{display:none}blockquote{border-left:3px solid #ccc;margin:8px 0;padding-left:10px;color:#555}pre{white-space:pre-wrap}</style></head><body>${message.html}</body></html>`} />
           ) : <pre className="mc-message-text">{message.text}</pre>}
           {message.blockedImages ? <p className="mc-message-note jc-muted">Remote images are not loaded. <button type="button" className="jc-button ghost" onClick={onLoadImages}>{t("Load images")}</button></p> : null}
           {message.attachments.filter((attachment) => !attachment.contentId || attachment.filename).length ? (
