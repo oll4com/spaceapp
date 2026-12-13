@@ -650,7 +650,10 @@ export function runtimeScripts(root) {
     .map((file) => join(dir, file));
   for (const file of [...sources("apps/api/src"), ...sources("apps/worker/src")]) {
     for (const [, ref] of readFileSync(join(root, file), "utf8").matchAll(/new URL\(\s*["']((?:\.\.\/)+(?:scripts|deploy)\/[^"']+)["']/g)) {
-      named.add(relative(root, resolve(root, file, "..", ref)));
+      const path = relative(root, resolve(root, file, "..", ref));
+      // A folder inside a runtime data folder (design-templates/fonts/) is checked file by file through runtimeScriptData.
+      if (ref.endsWith("/") && [...runtimeScriptData.keys()].some((dir) => path.startsWith(`${dir}/`))) continue;
+      named.add(path);
     }
   }
   const seen = new Set();
