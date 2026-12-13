@@ -62,3 +62,15 @@ test('the 1.2.0 Zen exception (decision nous-20261106-report-25457) covers only 
  // A lab stamp is not 1.2.0: the exception names the release version only.
  for(const version of ['1.2.0-nous.c14','1.2.1']){const e=without(version);e.knownExceptions=named(['linux','windows','macos']);assert.equal(validateEvidence(e,{...v120,version,runtime:version}).length,3,version);}
 });
+test('the 1.2.7 macOS exception (engevt:zOXuCZlEnrQ0) covers only a named, untested macOS of 1.2.7',()=>{
+ const v127={digest:'source',version:'1.2.7',runtime:'1.2.7',now};
+ const noMac=(version)=>{const e=complete();e.launcherVersion=version;e.runtimeVersion=version;e.checks=e.checks.filter(x=>x.platform!=='macos');return e;};
+ const named=(platform='macos',decision='engevt:zOXuCZlEnrQ0')=>[{platform,scenario:'all',decision,reason:'not tested: no macOS runner'}];
+ const passes=noMac('1.2.7');passes.knownExceptions=named();
+ assert.deepEqual(validateEvidence(passes,v127),[]);
+ const unnamed=noMac('1.2.7');assert.equal(validateEvidence(unnamed,v127).length,6);
+ const wrongDecision=noMac('1.2.7');wrongDecision.knownExceptions=named('macos','54b65a84');assert.equal(validateEvidence(wrongDecision,v127).length,6);
+ const windows=complete();windows.launcherVersion=windows.runtimeVersion='1.2.7';windows.checks=windows.checks.filter(x=>x.platform!=='windows');windows.knownExceptions=named('windows');
+ assert.ok(validateEvidence(windows,v127).length>=6);
+ for(const version of ['1.2.6','1.2.8']){const e=noMac(version);e.knownExceptions=named();assert.equal(validateEvidence(e,{...v127,version,runtime:version}).length,6,version);}
+});
