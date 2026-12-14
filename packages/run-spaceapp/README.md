@@ -51,6 +51,12 @@ automatically using CPU, RAM and free disk. Docker's CPU and RAM allocation is c
 | large | 8 | 15 GiB | 11 GiB | medium + managed Chromium, larger limits |
 | light | 4 | 1.7 GiB | 8 GiB | medium + one managed Chromium; limits from Docker's memory |
 
+**Reach SpaceApp from anywhere.** The installer connects your SpaceApp out to the SpaceApp relay and gives it its own address,
+`https://<id>.on.spaceapp.dev`; no port is opened on your machine or router. The relay passes only encrypted bytes: your SpaceApp
+holds its own certificate and key. Turn it off with `--no-web-relay`; SpaceApp then answers on your network only. Settings ›
+Accounts & connections › Web relay shows the state and the address. An installation updated from an earlier release stays on
+your network only.
+
 Use `install --profile small|medium|large|light` to choose explicitly. Existing
 `standard` profiles remain compatible. Upgrades preserve the installed
 profile unless you explicitly choose another one. Companions and additional AI
