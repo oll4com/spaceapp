@@ -14,6 +14,8 @@ MCowBQYDK2VwAyEAWPfIO3NC6B6W7nblfsAZP4PbviPNSgZlwXErazVaNL4=
 -----END PUBLIC KEY-----'
 # Rollback guard: a replayed older signed manifest cannot install a launcher below this; raise it to each release's version.
 MIN_LAUNCHER_VERSION=1.2.7
+# The first launcher with the web relay and its --no-web-relay option; an older one is LAN-only already.
+WEB_RELAY_LAUNCHER=1.3.0
 # The smallest profile the launcher accepts (2 GB class, light): it re-checks the exact profile itself.
 MIN_MEMORY_KB=1782580
 MIN_CPUS=4
@@ -122,6 +124,10 @@ run_launcher() {
   mkdir -p "$WORK/launcher"
   tar -xzf "$WORK/launcher.tgz" -C "$WORK/launcher" --strip-components=1
   say "run-spaceapp $version verified against the signed manifest."
+  if [ -n "${RELAY_FLAG:-}" ] && version_below "$version" "$WEB_RELAY_LAUNCHER"; then
+    say "run-spaceapp $version has no web relay, so this install is LAN-only already; --no-web-relay is not needed."
+    RELAY_FLAG=
+  fi
   "$NODE" "$WORK/launcher/bin/spaceapp.mjs" install --non-interactive --answers "$ANSWERS" ${RELAY_FLAG:+"$RELAY_FLAG"} </dev/null
 }
 
