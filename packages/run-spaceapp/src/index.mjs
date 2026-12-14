@@ -136,6 +136,7 @@ const CONFIG_KEYS = new Set([
   "companionsEnabled",
   "optionalModules",
   "installId",
+  "webRelay",
   "users"
 ]);
 
@@ -374,6 +375,9 @@ export function validateConfig(config) {
   }
   if (typeof config.companionsEnabled !== "boolean") {
     throw new Error("companionsEnabled must be boolean.");
+  }
+  if (config.webRelay !== undefined && typeof config.webRelay !== "boolean") {
+    throw new Error("webRelay must be boolean.");
   }
   if (config.optionalModules !== undefined && !OPTIONAL_MODULES_PATTERN.test(config.optionalModules)) {
     throw new Error("optionalModules must be all, none or a comma-separated list of module names.");
@@ -647,6 +651,9 @@ export async function writeSetupToken(root, token) {
 // fewer live browsers (browserSessionCap) and a closed browser's tabs come back on its next start. CLI: half, so an agent
 // tool's runaway is killed in its own container instead of a whole-machine OOM taking the core (2 GB lab, light browser step 6).
 // Core: half too (step 6b, Nous 13/11), so a light profile's 2g never claims a whole 2 GB machine.
+// The outbound web relay (https://<id>.on.spaceapp.dev, no open port); off unless the install turned it on.
+export const WEB_RELAY_URL = "wss://web-relay.oll4.com";
+
 export const BROWSER_MEMORY_SHARE = 0.25;
 export const CLI_MEMORY_SHARE = 0.5;
 export const CORE_MEMORY_SHARE = 0.5;
@@ -690,6 +697,7 @@ export function renderRuntimeEnv(config, imageLock = PACKAGE_IMAGE_LOCK, recorde
     `SPACEAPP_TEMPORAL_CPU_LIMIT=${settings.temporalCpuLimit}`,
     `SPACEAPP_COMPANIONS_ENABLED=${config.companionsEnabled ? "true" : "false"}`,
     `SPACEAPP_OPTIONAL_MODULES=${config.optionalModules ?? "all"}`,
+    `SPACEAPP_WEB_RELAY_URL=${config.webRelay === true ? WEB_RELAY_URL : ""}`,
     ""
   ].join("\n");
 }
