@@ -52,7 +52,7 @@ function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = tru
     writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n");
     chmodSync(join(bin, "docker"), 0o755);
   }
-  const run = () => spawnSync(join(bin, "setsid"), ["-w", join(bin, "sh"), join(root, "install.sh")], {
+  const run = (...args) => spawnSync(join(bin, "setsid"), ["-w", join(bin, "sh"), join(root, "install.sh"), ...args], {
     encoding: "utf8",
     env: {
       PATH: bin,
@@ -82,6 +82,17 @@ test("install.sh prints the web relay's /setup address once the relay is online 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`Open: +https://${host.replaceAll(".", "\\.")}/setup`));
   assert.doesNotMatch(result.stdout, /ssh -N -L/);
+});
+
+test("install.sh passes --no-web-relay to the launcher and refuses any other option before it downloads", linuxOnly, () => {
+  const box = sandbox();
+  assert.equal(box.run("--no-web-relay").status, 0);
+  assert.equal(JSON.parse(readFileSync(join(box.home, "spaceapp", "launcher-args.json"), "utf8")).at(-1), "--no-web-relay");
+  const other = sandbox();
+  const result = other.run("--relay");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /the only option is --no-web-relay/);
+  assert.equal(other.launched(), false);
 });
 
 test("install.sh refuses a launcher whose checksum differs from the manifest", linuxOnly, () => {

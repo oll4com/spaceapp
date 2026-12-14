@@ -74,6 +74,12 @@ test("Windows restart probe is a valid non-admin PowerShell statement", () => {
   assert.doesNotMatch(restartScript, /\)\s+if \(\$pending\)/);
 });
 
+test("Windows resume keeps --no-web-relay, so a LAN-only choice survives the restart", () => {
+  const options = { executable: "C:\\node.exe", entrypoint: "C:\\spaceapp.mjs" };
+  assert.match(windowsResumeScript({ ...options, noWebRelay: true }), / install --profile auto --no-web-relay/);
+  assert.doesNotMatch(windowsResumeScript(options), /--no-web-relay/);
+});
+
 test("Windows resume uses the same pinned launcher entrypoint and validated install options", () => {
   const script = windowsResumeScript({
     executable: "C:\\Program Files\\nodejs\\node.exe",

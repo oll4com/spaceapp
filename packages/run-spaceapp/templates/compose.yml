@@ -15,6 +15,8 @@ services:
       SPACE_TELEMETRY_ENABLED: "${SPACEAPP_TELEMETRY}"
       SPACE_OPTIONAL_MODULES: "${SPACEAPP_OPTIONAL_MODULES:-none}"
       SPACE_INSTALL_ID: "${SPACEAPP_INSTALL_ID:-}"
+      SPACE_WEB_RELAY_URL: "${SPACEAPP_WEB_RELAY_URL:-}"
+      SPACE_WEB_RELAY_STATE_DIR: /var/lib/spaceapp/web-relay
       SPACE_RUNTIME_STORE: postgres
       SPACE_DATABASE_URL_SOURCE_FILE: /run/secrets/database-url
       SPACE_DATABASE_URL_FILE: /run/spaceapp/database-url

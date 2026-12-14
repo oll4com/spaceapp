@@ -981,7 +981,8 @@ function linuxReentryCommand({
   logFile = null,
   json = false,
   presetAnswers = null,
-  installId = null
+  installId = null,
+  noWebRelay = false
 } = {}) {
   if (!["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile)) {
     throw new Error("Invalid SpaceApp profile for Docker group re-entry.");
@@ -1000,6 +1001,7 @@ function linuxReentryCommand({
     requestedProfile,
     ...installAccessArgs(requestedAccessMode, "Docker group re-entry"),
     ...(noOpen ? ["--no-open"] : []),
+    ...(noWebRelay ? ["--no-web-relay"] : []),
     // The run's other flags too, else re-entry pulls images a --local-images install has loaded (hz lab 1.2.1, 13/11).
     ...(companionsEnabled ? ["--with-companions"] : []),
     ...(ref ? ["--ref", ref] : []),
@@ -1017,7 +1019,8 @@ export function windowsResumeScript({
   entrypoint = fileURLToPath(new URL("../bin/spaceapp.mjs", import.meta.url)),
   requestedProfile = "auto",
   requestedAccessMode,
-  noOpen = false
+  noOpen = false,
+  noWebRelay = false
 } = {}) {
   if (!["auto", "small", "medium", "large", "light", "standard"].includes(requestedProfile)) {
     throw new Error("Invalid SpaceApp profile for Windows resume.");
@@ -1041,7 +1044,8 @@ export function windowsResumeScript({
     "--profile",
     requestedProfile,
     ...installAccessArgs(requestedAccessMode, "Windows resume"),
-    ...(noOpen ? ["--no-open"] : [])
+    ...(noOpen ? ["--no-open"] : []),
+    ...(noWebRelay === true ? ["--no-web-relay"] : [])
   ].join(" ");
   return [
     "@echo off",
@@ -1060,6 +1064,7 @@ async function scheduleWindowsInstallResume({
   requestedProfile = "auto",
   requestedAccessMode,
   noOpen = false,
+  noWebRelay = false,
   execute,
   stdin,
   stdout,
@@ -1077,7 +1082,7 @@ async function scheduleWindowsInstallResume({
   await mkdir(root, { recursive: true, mode: 0o700 });
   await writeFile(
     resumePath,
-    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen }),
+    windowsResumeScript({ requestedProfile, requestedAccessMode, noOpen, noWebRelay }),
     { encoding: "utf8", mode: 0o600 }
   );
   const code = await execute(
