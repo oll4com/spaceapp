@@ -869,11 +869,14 @@ async function installAptDockerEngine({
         command: "sudo",
         args: ["install", "-m", "0644", repositoryFile, "/etc/apt/sources.list.d/docker.list"]
       },
-      { command: "sudo", args: ["apt-get", "update"] },
+      // A fresh cloud VM's own apt run holds the dpkg lock for minutes after boot (install.sh e2e 14/12): wait for it.
+      { command: "sudo", args: ["apt-get", "-o", "DPkg::Lock::Timeout=600", "update"] },
       {
         command: "sudo",
         args: [
           "apt-get",
+          "-o",
+          "DPkg::Lock::Timeout=600",
           "install",
           "-y",
           "docker-ce",
