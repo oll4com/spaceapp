@@ -18,7 +18,7 @@ const TOOLS = ["sh", "setsid", "tar", "gzip", "awk", "sha256sum", "openssl", "ba
 const which = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
 
 // A sandbox whose curl serves local files by URL basename and whose launcher only records how it was started.
-function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true, minLauncher = null, relayStatus = { state: "off", host: null, certificateExpires: null } } = {}) {
+function sandbox({ launcherVersion = "9.9.9", tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true, minLauncher = null, relayStatus = { state: "off", host: null, certificateExpires: null } } = {}) {
   const root = mkdtempSync(join(tmpdir(), "spaceapp-install-sh-"));
   const served = join(root, "served");
   const bin = join(root, "bin");
@@ -31,10 +31,10 @@ function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = tru
     'writeFileSync(home + "/secrets/setup-token", "T".repeat(43));',
     'writeFileSync(home + "/launcher-args.json", JSON.stringify(process.argv.slice(2)));'
   ].join("\n"));
-  const tgz = join(served, "run-spaceapp-9.9.9.tgz");
+  const tgz = join(served, `run-spaceapp-${launcherVersion}.tgz`);
   assert.equal(spawnSync("tar", ["-czf", tgz, "-C", join(root, "pkg"), "package"]).status, 0);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  let manifest = buildManifest([{ kind: "launcher", name: "run-spaceapp", version: "9.9.9", file: tgz }]);
+  let manifest = buildManifest([{ kind: "launcher", name: "run-spaceapp", version: launcherVersion, file: tgz }]);
   const signature = signManifest(manifest, privateKey.export({ type: "pkcs8", format: "pem" }));
   if (tamperManifest) manifest = manifest.replace("9.9.9", "9.9.8");
   if (tamperLauncher) writeFileSync(tgz, "not the signed launcher");
@@ -94,6 +94,14 @@ test("install.sh passes --no-web-relay to the launcher and refuses any other opt
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /the only option is --no-web-relay/);
   assert.equal(other.launched(), false);
+});
+
+test("install.sh drops --no-web-relay for a launcher before the web relay (1.2.7 would stop with Usage), which is LAN-only already", linuxOnly, () => {
+  const box = sandbox({ launcherVersion: "1.2.7", minLauncher: "1.2.7" });
+  const result = box.run("--no-web-relay");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /run-spaceapp 1\.2\.7 has no web relay, so this install is LAN-only already/);
+  assert.equal(JSON.parse(readFileSync(join(box.home, "spaceapp", "launcher-args.json"), "utf8")).includes("--no-web-relay"), false);
 });
 
 test("install.sh refuses a launcher whose checksum differs from the manifest", linuxOnly, () => {
