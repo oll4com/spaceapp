@@ -12,6 +12,8 @@ ANSWERS='{"confirm":true,"profile":"auto","access":"isolated","companions":false
 PUBKEY='-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAWPfIO3NC6B6W7nblfsAZP4PbviPNSgZlwXErazVaNL4=
 -----END PUBLIC KEY-----'
+# Rollback guard: a replayed older signed manifest cannot install a launcher below this; raise it to each release's version.
+MIN_LAUNCHER_VERSION=1.2.7
 # The smallest profile the launcher accepts (2 GB class, light): it re-checks the exact profile itself.
 MIN_MEMORY_KB=1782580
 MIN_CPUS=4
@@ -23,6 +25,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || fail "download failed: $1"; }
 # curl | sh gives the script's stdin to the pipe, so questions go to the terminal.
+# True when dotted version $1 is below $2 (numeric per part, so 1.10.0 is above 1.9.9).
+version_below() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0); exit 1 }'; }
 ask() {
   [ -r /dev/tty ] || return 1
   printf '%s [y/N] ' "$1" 2>/dev/null >/dev/tty || return 1
@@ -111,6 +115,8 @@ ensure_node() {
 
 run_launcher() {
   version="$(manifest_field launcher run-spaceapp 3)"
+  ! version_below "$version" "$MIN_LAUNCHER_VERSION" \
+    || fail "the launcher manifest names run-spaceapp $version, older than $MIN_LAUNCHER_VERSION; nothing was installed"
   fetch "https://registry.npmjs.org/run-spaceapp/-/run-spaceapp-$version.tgz" "$WORK/launcher.tgz"
   verify_sha256 "$WORK/launcher.tgz" "$(manifest_field launcher run-spaceapp 4)"
   mkdir -p "$WORK/launcher"

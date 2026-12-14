@@ -18,7 +18,7 @@ const TOOLS = ["sh", "setsid", "tar", "gzip", "awk", "sha256sum", "openssl", "ba
 const which = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
 
 // A sandbox whose curl serves local files by URL basename and whose launcher only records how it was started.
-function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true, relayStatus = { state: "off", host: null, certificateExpires: null } } = {}) {
+function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true, minLauncher = null, relayStatus = { state: "off", host: null, certificateExpires: null } } = {}) {
   const root = mkdtempSync(join(tmpdir(), "spaceapp-install-sh-"));
   const served = join(root, "served");
   const bin = join(root, "bin");
@@ -42,7 +42,8 @@ function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = tru
   writeFileSync(join(served, "launcher-manifest.txt.sig"), `${signature}\n`);
   writeFileSync(join(served, "status"), JSON.stringify(relayStatus));
   const pem = publicKey.export({ type: "spki", format: "pem" }).trim();
-  const script = withKey ? shipped.replace(/PUBKEY='[^']*'/, `PUBKEY='${pem}'`) : shipped;
+  let script = withKey ? shipped.replace(/PUBKEY='[^']*'/, `PUBKEY='${pem}'`) : shipped;
+  if (minLauncher) script = script.replace(/MIN_LAUNCHER_VERSION=\S+/, `MIN_LAUNCHER_VERSION=${minLauncher}`);
   writeFileSync(join(root, "install.sh"), script);
   writeFileSync(join(bin, "curl"), `#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; http://*|https://*) url="$1"; shift;; *) shift;; esac; done\nif [ -n "$out" ]; then cp "${served}/$(basename "$url")" "$out"; else cat "${served}/$(basename "$url")"; fi\n`);
   chmodSync(join(bin, "curl"), 0o755);
@@ -98,6 +99,26 @@ test("install.sh refuses a manifest whose signature does not verify", linuxOnly,
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /signature does not verify/);
   assert.equal(box.launched(), false);
+});
+
+test("install.sh refuses a signed manifest naming a launcher below MIN_LAUNCHER_VERSION (rollback)", linuxOnly, () => {
+  // 9.10.0 also proves the compare is numeric: as text "9.9.9" sorts above "9.10.0".
+  for (const minLauncher of ["10.0.0", "9.10.0"]) {
+    const box = sandbox({ minLauncher });
+    const result = box.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(`run-spaceapp 9\\.9\\.9, older than ${minLauncher.replaceAll(".", "\\.")}`));
+    assert.equal(box.launched(), false);
+  }
+  assert.equal(sandbox({ minLauncher: "9.9.9" }).run().status, 0);
+});
+
+test("the shipped MIN_LAUNCHER_VERSION is not above the launcher this repo releases", () => {
+  const min = shipped.match(/^MIN_LAUNCHER_VERSION=(\d+\.\d+\.\d+)$/m)?.[1];
+  assert.ok(min, "install.sh sets MIN_LAUNCHER_VERSION");
+  const released = JSON.parse(readFileSync(join(repoRoot, "packages", "run-spaceapp", "package.json"), "utf8")).version;
+  const [a, b] = [min, released].map((v) => v.split(".").map(Number));
+  assert.ok(a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] <= b[2]))), `${min} > ${released}`);
 });
 
 test("the shipped install.sh refuses a manifest not signed by the release key", linuxOnly, () => {
