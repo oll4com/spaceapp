@@ -116,7 +116,7 @@ run_launcher() {
   mkdir -p "$WORK/launcher"
   tar -xzf "$WORK/launcher.tgz" -C "$WORK/launcher" --strip-components=1
   say "run-spaceapp $version verified against the signed manifest."
-  "$NODE" "$WORK/launcher/bin/spaceapp.mjs" install --non-interactive --answers "$ANSWERS" </dev/null
+  "$NODE" "$WORK/launcher/bin/spaceapp.mjs" install --non-interactive --answers "$ANSWERS" ${RELAY_FLAG:+"$RELAY_FLAG"} </dev/null
 }
 
 # The instance's web relay client reports https://<id>.on.spaceapp.dev once it holds its certificate (about a minute).
@@ -152,6 +152,11 @@ print_claim() {
 }
 
 main() {
+  case "${1:-}" in
+    --no-web-relay) RELAY_FLAG=--no-web-relay ;;
+    "") ;;
+    *) fail "unknown option $1 (the only option is --no-web-relay)" ;;
+  esac
   check_os
   check_resources
   check_docker

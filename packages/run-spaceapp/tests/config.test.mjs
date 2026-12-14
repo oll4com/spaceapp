@@ -385,3 +385,10 @@ async function assertContainerSecretFile(path) {
     assert.equal(metadata.mode & 0o777, 0o644);
   }
 }
+
+test("the web relay URL reaches the runtime env only when the install turned it on", () => {
+  const config = { ...createDefaultConfig({ version: "1.2.7", profile: "small" }), workspaces: [] };
+  assert.match(renderRuntimeEnv(config), /^SPACEAPP_WEB_RELAY_URL=$/m);
+  assert.match(renderRuntimeEnv({ ...config, webRelay: true }), /^SPACEAPP_WEB_RELAY_URL=wss:\/\/web-relay\.oll4\.com$/m);
+  assert.throws(() => renderRuntimeEnv({ ...config, webRelay: "yes" }), /webRelay must be boolean/);
+});

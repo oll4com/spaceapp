@@ -1313,6 +1313,35 @@ test("a failed clean host-root install stops the partially started runtime", asy
   await assert.rejects(() => readFile(join(root, "config.json"), "utf8"));
 });
 
+test("a fresh install turns the web relay on and --no-web-relay keeps it LAN-only", async () => {
+  const relayEnv = async (...flags) => {
+    const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-web-relay-"));
+    let runtimeEnvText = "";
+    await run(["install", "--no-open", ...flags], {
+      env: { SPACEAPP_HOME: root },
+      platform: "linux",
+      stdout: capture().stream,
+      stderr: capture().stream,
+      stdin: ttyStdin(...FRESH_APPROVALS),
+      inspectResources: async () => eightGigabyteClassLinuxGuest,
+      ensureDocker: async () => ({ code: 0, reexecuted: false }),
+      prepareDockerPath: async () => null,
+      request: async () => jsonResponse({ ok: false }, 503),
+      sleep: async () => {},
+      execute: async (spec, io) => {
+        if (spec.args?.includes("pg_dump")) { io.stdout.write("-- PostgreSQL database dump\nSELECT 1;\n"); return 0; }
+        if (spec.args?.includes("--remove-orphans")) {
+          runtimeEnvText = await readFile(join(dirname(spec.args[spec.args.indexOf("--env-file") + 1]), "runtime.env"), "utf8");
+        }
+        return 0;
+      }
+    });
+    return /^SPACEAPP_WEB_RELAY_URL=(.*)$/m.exec(runtimeEnvText)?.[1];
+  };
+  assert.equal(await relayEnv(), "wss://web-relay.oll4.com");
+  assert.equal(await relayEnv("--no-web-relay"), "");
+});
+
 test("install --with-companions activates the companions compose profile and runtime toggle", async () => {
   const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-with-companions-"));
   const composeArgs = [];
