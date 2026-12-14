@@ -89,7 +89,8 @@ images are pulled, so it alone proves no install; every platform needs both. Do 
 release workflow's `publish-npm` job signs it for the published tarball with the `LAUNCHER_MANIFEST_KEY` secret of the
 `npm` environment (public half: `PUBKEY` in `install.sh`; private half also in the operator's Vault) and uploads the
 `launcher-manifest-<version>` artifact. After `latest` moves, attach its `launcher-manifest.txt` and `.sig` to the GitHub
-Latest Release; until then install.sh keeps installing the previous launcher. By hand:
+Latest Release; until then install.sh keeps installing the previous launcher. Once it is attached, raise `MIN_LAUNCHER_VERSION` in
+`install.sh` (and the site copy) to the new version, so a replayed older signed manifest cannot install a vulnerable launcher. By hand:
 `node scripts/launcher-manifest.mjs --key <release-key.pem> --out <dir> launcher run-spaceapp <version> <npm tarball>
 node linux-x64 <node version> <node-v...-linux-x64.tar.gz> node linux-arm64 <node version> <node-v...-linux-arm64.tar.gz>`
 (the Node.js tarballs checked against nodejs.org's signed SHASUMS256). install.sh fails closed on a missing or bad
