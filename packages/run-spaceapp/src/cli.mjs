@@ -734,8 +734,9 @@ async function installSteps(args, {
   persistSetupToken,
   globalFlags = {}
 }, funnel) {
+  const noWebRelay = args.includes("--no-web-relay");
   const wizard = await planInteractiveSetup({
-    args,
+    args: args.filter((arg) => arg !== "--no-web-relay"),
     root,
     runtimeVersion,
     platform,
@@ -787,6 +788,8 @@ async function installSteps(args, {
   });
   // The stored choice also drives the app's first_answer event after later updates, so an explicit
   // SPACEAPP_TELEMETRY at install time is stored like the answer it overrides (as for the install ping).
+  // A fresh install gets the relay unless --no-web-relay; an update keeps its choice (older installs stay LAN-only).
+  if (!existingConfig || noWebRelay) result.config = { ...result.config, webRelay: !noWebRelay };
   if (!existingConfig && isInstallPingAllowed({ consent: telemetryEnabled, env })) {
     result.config = { ...result.config, telemetry: true, installId: installId ?? reentryInstallId(env) ?? randomUUID() };
   }
@@ -854,7 +857,7 @@ async function installSteps(args, {
     stderr,
     execute,
     installArgs: {
-      root, requestedProfile, requestedAccessMode, noOpen, autoConfirm: true, companionsEnabled, ref,
+      root, requestedProfile, requestedAccessMode, noOpen, autoConfirm: true, companionsEnabled, ref, noWebRelay,
       localImages: globalFlags.localImages, logFile: globalFlags.logFile, json: globalFlags.json,
       installId: reportFunnel ? result.config.installId : null,
       presetAnswers: existingConfig ? null : {
@@ -1856,7 +1859,7 @@ function parseInstallArgs(args) {
       continue;
     }
     throw new Error(
-      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]`
+      `Usage: ${UNIVERSAL_COMMAND} install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]`
     );
   }
   const PROFILES = ["auto", "small", "medium", "large", "light", "standard"];
@@ -2896,7 +2899,7 @@ Usage: ${UNIVERSAL_COMMAND} <command>
        spaceapp <command>             Optional global launcher
 
   init                              Create a local SpaceApp installation
-  install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--ref <channel>]
+  install [--profile auto|small|medium|large|light|standard] [--access isolated|host-root] [--with-companions] [--no-open] [--no-web-relay] [--ref <channel>]
                                     Install prerequisites, initialize, and start
   reinstall
                                     Clean reinstallation preserving data and credentials
