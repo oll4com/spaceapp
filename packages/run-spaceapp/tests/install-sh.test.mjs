@@ -14,11 +14,11 @@ const linuxOnly = { skip: process.platform !== "linux" && "install.sh sandbox ne
 const shipped = readFileSync(join(repoRoot, "install.sh"), "utf8");
 // The only commands the sandbox PATH offers, so a host docker or qrencode never leaks into the test.
 const TOOLS = ["sh", "setsid", "tar", "gzip", "awk", "sha256sum", "openssl", "base64", "cp", "basename", "mktemp", "rm", "mkdir",
-  "cat", "head", "cut", "grep", "df", "uname", "id", "nproc"];
+  "cat", "head", "cut", "grep", "df", "uname", "id", "nproc", "sleep"];
 const which = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
 
 // A sandbox whose curl serves local files by URL basename and whose launcher only records how it was started.
-function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true } = {}) {
+function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = true, withDocker = true, relayStatus = { state: "off", host: null, certificateExpires: null } } = {}) {
   const root = mkdtempSync(join(tmpdir(), "spaceapp-install-sh-"));
   const served = join(root, "served");
   const bin = join(root, "bin");
@@ -40,10 +40,11 @@ function sandbox({ tamperLauncher = false, tamperManifest = false, withKey = tru
   if (tamperLauncher) writeFileSync(tgz, "not the signed launcher");
   writeFileSync(join(served, "launcher-manifest.txt"), manifest);
   writeFileSync(join(served, "launcher-manifest.txt.sig"), `${signature}\n`);
+  writeFileSync(join(served, "status"), JSON.stringify(relayStatus));
   const pem = publicKey.export({ type: "spki", format: "pem" }).trim();
   const script = withKey ? shipped.replace(/PUBKEY='[^']*'/, `PUBKEY='${pem}'`) : shipped;
   writeFileSync(join(root, "install.sh"), script);
-  writeFileSync(join(bin, "curl"), `#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; https://*) url="$1"; shift;; *) shift;; esac; done\ncp "${served}/$(basename "$url")" "$out"\n`);
+  writeFileSync(join(bin, "curl"), `#!/bin/sh\nout=\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; http://*|https://*) url="$1"; shift;; *) shift;; esac; done\nif [ -n "$out" ]; then cp "${served}/$(basename "$url")" "$out"; else cat "${served}/$(basename "$url")"; fi\n`);
   chmodSync(join(bin, "curl"), 0o755);
   for (const tool of TOOLS) symlinkSync(which(tool), join(bin, tool));
   symlinkSync(process.execPath, join(bin, "node"));
@@ -72,6 +73,15 @@ test("install.sh runs the verified launcher unattended and prints the claim code
   assert.match(result.stdout, /run-spaceapp 9\.9\.9 verified against the signed manifest/);
   assert.match(result.stdout, new RegExp(`Claim code:  ${"T".repeat(43)}`));
   assert.match(result.stdout, /ssh -N -L 4911:127\.0\.0\.1:4911/);
+});
+
+test("install.sh prints the web relay's /setup address once the relay is online with a certificate", linuxOnly, () => {
+  const host = `${"a".repeat(26)}.on.spaceapp.dev`;
+  const box = sandbox({ relayStatus: { state: "online", host, certificateExpires: "2027-03-14T00:00:00.000Z" } });
+  const result = box.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`Open: +https://${host.replaceAll(".", "\\.")}/setup`));
+  assert.doesNotMatch(result.stdout, /ssh -N -L/);
 });
 
 test("install.sh refuses a launcher whose checksum differs from the manifest", linuxOnly, () => {

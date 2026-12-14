@@ -710,7 +710,7 @@ test("Ubuntu installs Docker Engine from Docker's official repository and re-ent
   assert.deepEqual(result, { code: 0, reexecuted: true });
   assert.ok(calls.some((spec) =>
     spec.command === "sudo" &&
-    spec.args.join(" ") === "apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+    spec.args.join(" ") === "apt-get -o DPkg::Lock::Timeout=600 install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
   ));
   assert.ok(calls.some((spec) =>
     spec.command === "sudo" &&
@@ -1092,7 +1092,7 @@ test("Linux as root installs Docker without sudo; a failed step names its comman
   });
 
   assert.deepEqual(await run(0), { code: 0, reexecuted: false });
-  assert.ok(calls.some((spec) => spec.command === "sudo" && spec.args[0] === "apt-get" && spec.args[1] === "install"));
+  assert.ok(calls.some((spec) => spec.command === "sudo" && spec.args[0] === "apt-get" && spec.args.includes("install") && spec.args.includes("DPkg::Lock::Timeout=600")));
 
   serviceStarted = false;
   assert.equal((await run(127)).code, 127);

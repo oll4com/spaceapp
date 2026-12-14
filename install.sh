@@ -101,7 +101,9 @@ ensure_node() {
   NODE="$dir/bin/node"
   # Official Node.js builds need libatomic.so.1, which minimal cloud images (Debian 12 genericcloud) lack.
   if ! "$NODE" --version >/dev/null 2>&1 && have apt-get; then
-    as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1 >/dev/null
+    # A fresh cloud VM's own apt run (cloud-init, apt-daily) holds the dpkg lock for minutes after boot: wait for it.
+    as_root apt-get -o DPkg::Lock::Timeout=600 update -qq \
+      && as_root env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq libatomic1 >/dev/null
   fi
   "$NODE" --version >/dev/null 2>&1 || fail "the downloaded Node.js does not run here (install libatomic1 and run install.sh again)"
   say "Node.js $version installed in $dir (add $dir/bin to your PATH for the spaceapp commands)."
@@ -115,6 +117,21 @@ run_launcher() {
   tar -xzf "$WORK/launcher.tgz" -C "$WORK/launcher" --strip-components=1
   say "run-spaceapp $version verified against the signed manifest."
   "$NODE" "$WORK/launcher/bin/spaceapp.mjs" install --non-interactive --answers "$ANSWERS" </dev/null
+}
+
+# The instance's web relay client reports https://<id>.on.spaceapp.dev once it holds its certificate (about a minute).
+# RELAY_WAIT_TRIES x 3 s is how long install.sh waits; later the address is in Settings › Accounts & connections › Web relay.
+RELAY_WAIT_TRIES=60
+discover_relay() {
+  [ -z "${SPACEAPP_RELAY_URL:-}" ] || return 0
+  tries=0
+  while [ "$tries" -lt "$RELAY_WAIT_TRIES" ]; do
+    status="$(curl -fsS --max-time 3 http://127.0.0.1:4911/web-relay/status 2>/dev/null || true)"
+    host="$("$NODE" -e 'try { const j = JSON.parse(process.argv[1]); if (j.state === "off") console.log("off"); else if (j.state === "online" && j.certificateExpires && /^[a-z2-7]{26}\.[a-z0-9.-]+$/.test(j.host)) console.log(j.host); } catch {}' "$status")"
+    case "$host" in off) return 0;; ?*) CLAIM_URL="https://$host/setup"; return 0;; esac
+    tries=$((tries + 1)); sleep 3
+  done
+  say "The web relay has no address yet; this machine's own address follows."
 }
 
 print_claim() {
@@ -143,6 +160,7 @@ main() {
   verify_manifest
   ensure_node
   run_launcher
+  discover_relay
   print_claim
 }
 
