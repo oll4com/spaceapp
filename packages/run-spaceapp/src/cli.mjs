@@ -79,6 +79,7 @@ import {
   isInstallPingAllowed
 } from "./telemetry.mjs";
 import { PACKAGE_IMAGE_LOCK } from "./image-lock.mjs";
+import { activeImages, downloadSize, downloadSummary } from "./image-sizes.mjs";
 import { IMAGE_VERIFY_OFF_WARNING, imageVerificationOff } from "./image-attestations.mjs";
 // scripts/portable-restore.mjs (in the core image) exits with this code when a restore changed nothing or put everything back.
 export const RESTORE_UNCHANGED_EXIT = 3;
@@ -956,6 +957,16 @@ async function installSteps(args, {
         companionsEnabled,
         ...options
       });
+    if (!globalFlags.localImages && typeof request === "function") {
+      const settings = profileRuntimeSettings(profile);
+      const refs = activeImages(
+        await readFile(join(stagedStateRoot, "compose.yml"), "utf8").catch(() => ""),
+        await readFile(join(stagedStateRoot, "runtime.env"), "utf8").catch(() => ""),
+        [...(settings.browserEnabled ? ["standard"] : []), ...(settings.temporalEnabled ? ["workflows"] : []), ...(companionsEnabled ? ["companions"] : [])]
+      );
+      const size = refs.length ? await downloadSize(refs, request, arch) : null;
+      if (size) stdout.write(downloadSummary(size));
+    }
     const pullCode = await withHeadlessDockerConfig(
       platform,
       stagedComposeCommand("pull"),
@@ -1127,7 +1138,8 @@ async function installSteps(args, {
       `Optional providers: "${UNIVERSAL_COMMAND} credentials set <provider>".\n`
     );
     if (noOpen) return 0;
-    const openCode = await openBrowser(url, platform, execute, { stdin, stdout, stderr });
+    // The token rides in the URL fragment: the browser never sends it to a server, and the setup page fills the field.
+    const openCode = await openBrowser(setupToken ? `${url}/#setup-token=${setupToken}` : url, platform, execute, { stdin, stdout, stderr });
     if (openCode !== 0) {
       stderr.write(openManuallyText(url));
     }

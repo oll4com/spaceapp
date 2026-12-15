@@ -1424,6 +1424,29 @@ test("diagnostic command errors never prevent failed-install rollback", async ()
   assert.match(stderr.value(), /could not collect logs diagnostics.*transport closed/i);
 });
 
+test("install states the download size of only the images its profile pulls, before the pull", async () => {
+  const root = await mkdtemp(join(tmpdir(), "spaceapp-cli-install-size-"));
+  const out = capture();
+  const manifests = [];
+  let pulled = false;
+  const request = async (url, options) => {
+    if (url.includes("/v2/")) {
+      manifests.push(url);
+      assert.equal(pulled, false);
+      return { status: 200, ok: true, headers: new Headers(), json: async () => ({ config: { digest: `c${manifests.length}`, size: 1e8 }, layers: [] }) };
+    }
+    return readyUnclaimedRequest(url, options);
+  };
+  assert.equal(await run(["install", "--profile", "small"], {
+    env: { SPACEAPP_HOME: root }, platform: "darwin", stdout: out.stream, stderr: capture().stream,
+    stdin: ttyStdin(...FRESH_APPROVALS_MAC), inspectResources: async () => eightGigabyteClassLinuxGuest,
+    request, sleep: async () => {},
+    execute: async (spec) => { if (spec.args?.at(-1) === "pull") pulled = true; return 0; }
+  }), 0);
+  assert.match(out.value(), /Downloading 3 images, about 0\.3 GB/);
+  assert.ok(!manifests.some((url) => url.includes("spaceapp-browser") || url.includes("temporal")));
+});
+
 test("install honors an explicit standard profile and uses the native browser opener", async () => {
   for (const [platform, opener] of [
     ["linux", ["xdg-open", "http://127.0.0.1:4911"]],
@@ -1455,7 +1478,9 @@ test("install honors an explicit standard profile and uses the native browser op
     const pullCall = calls.find((call) => call.includes("pull"));
     const profileIndex = pullCall.indexOf("--profile");
     assert.equal(pullCall[profileIndex + 1], "standard");
-    assert.deepEqual(calls.at(-1), opener);
+    // The browser opens the setup page with the token in the fragment, so nothing is copied from the terminal.
+    const token = (await readFile(join(root, "secrets", "setup-token"), "utf8")).trim();
+    assert.deepEqual(calls.at(-1), [...opener.slice(0, -1), `${opener.at(-1)}/#setup-token=${token}`]);
   }
 });
 

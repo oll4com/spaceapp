@@ -50,6 +50,7 @@ const rootFiles = new Set([
   "SUPPORT.md",
   // The one-command installer (public-owned); packages/run-spaceapp/tests/install-sh.test.mjs runs it.
   "install.sh",
+  "install.ps1",
   "THIRD_PARTY_NOTICES.md",
   // Configuration for the root `npm run lint` script.
   "eslint.config.mjs",
