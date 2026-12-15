@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { Pane, SecurityCopilotPaneMetadata } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
+import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
 import { SECURITY_COPILOT_KIND } from "../copilot-kit/copilot-kind.js";
 import { useCopilotLayout } from "../copilot-kit/copilot-layout.js";
 import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
-import { Activity, Brain, PanelRight, Pause, Play, Server, Settings, ShieldHalf, Square, Terminal } from "../ui-theme/app-icons.js";
+import { Activity, Brain, Server, Settings, ShieldHalf, Terminal } from "../ui-theme/app-icons.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { FindingsView } from "./FindingsView.js";
 import { HostsTab } from "./HostsTab.js";
@@ -129,39 +129,15 @@ export function SecurityCopilotPane({ pane, isVisible, terminal }: SecurityCopil
   return (
     <div ref={paneRef} className="jc-pane sc-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <header className="jc-bar" aria-label={t("Security Copilot command bar")} data-layout={layout}>
-        <div className="jc-bar-row primary">
-          <AgentChip kind={SECURITY_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
-          <div className={`jc-run-pill state-${paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : counts && counts.P0 + counts.P1 ? "running" : "idle"}`} role="status" aria-live="polite">
-            <span className="jc-run-label">{runLabel}</span>
-            {needsYou ? <span className="jc-run-needs" title={t("Held changes and questions waiting for you")}>{t(needsYou === 1 ? "{count} needs you" : "{count} need you", { count: needsYou })}</span> : null}
-          </div>
-          {settings ? <span className="jc-pill sc-autonomy" title={t("Setup → Autonomy")}>{settings.autonomy === "FULL" ? t("Fully autonomous") : t("Assist")}</span> : null}
-        </div>
-        <div className="jc-bar-row secondary">
-          <div className="jc-run-controls" role="group" aria-label={t("Run controls")}>
-            {run?.status === "RUNNING" ? (
-              <button type="button" className="jc-button" disabled={runBusy} onClick={() => void runAction("pause")} title={t("Pause: no new work until it starts again")}><Pause aria-hidden="true" /> {t("Pause")}</button>
-            ) : (
-              <button type="button" className="jc-button primary" disabled={runBusy || !state || paused} onClick={() => void runAction("start")}
-                title={paused ? t("Turn Paused off to start") : run?.status === "PAUSED" ? t("Resume the run") : t("Start: the agent works through open findings, briefs and hosts due")}>
-                <Play aria-hidden="true" /> {run?.status === "PAUSED" ? t("Resume") : t("Start")}
-              </button>
-            )}
-            {run?.status === "RUNNING" || run?.status === "PAUSED" ? (
-              <button type="button" className="jc-button ghost danger" disabled={runBusy} onClick={() => void runAction("stop")} title={t("Stop the run")}><Square aria-hidden="true" /> {t("Stop")}</button>
-            ) : null}
-          </div>
-          <div className="jc-bar-toggles">
-            <SpaceToggle compact className="jc-toggle" label={t("Paused")} checked={paused} disabled={!state} onChange={(checked) => void togglePaused(checked)} />
-            {layout === "split" ? (
-              <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the Security Copilot rail") : t("Expand the Security Copilot rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
-                <PanelRight aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </header>
+      <CopilotCommandBar ariaLabel={t("Security Copilot command bar")} layout={layout}
+        agent={<AgentChip kind={SECURITY_COPILOT_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
+        status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : counts && counts.P0 + counts.P1 ? "running" : "idle", label: runLabel,
+        details: settings ? <span className="jc-run-queue sc-autonomy" title={t("Setup → Autonomy")}>{settings.autonomy === "FULL" ? t("Fully autonomous") : t("Assist")}</span> : null,
+          needsYou, needsTitle: t("Held changes and questions waiting for you") }}
+        run={{ state: run?.status ?? "IDLE", busy: runBusy || !state, startDisabled: paused, onRun: (action) => void runAction(action),
+          titles: { start: paused ? t("Turn Paused off to start") : t("Start: the agent works through open findings, briefs and hosts due"), resume: paused ? t("Turn Paused off to start") : t("Resume the run"), pause: t("Pause: no new work until it starts again") } }}
+        paused={{ checked: paused, disabled: !state, onChange: (checked) => void togglePaused(checked) }}
+        rail={{ open: railOpen, collapseLabel: t("Collapse the Security Copilot rail"), expandLabel: t("Expand the Security Copilot rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.state)} />
       <div className="jc-body">
         <section className="jc-main sc-main" aria-label={t("Findings")} data-active={findingsShown ? "true" : "false"} aria-hidden={findingsShown ? undefined : "true"}>

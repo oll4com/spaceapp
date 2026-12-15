@@ -73,9 +73,9 @@ describe("job copilot command bar", () => {
     expect(stacked.container.querySelector(".jc-bar")?.getAttribute("data-layout")).toBe("stacked");
     expect(screen.queryByRole("button", { name: /copilot rail/ })).toBeNull();
     expect(stacked.container.querySelectorAll('input[role="switch"]')).toHaveLength(1);
-    // Stacked toggles are icon-only switches that keep their accessible names.
+    // Every copilot keeps the "Paused" label on its switch in both layouts (operator 15/12: one template).
     expect(screen.getByRole("switch", { name: "Paused" })).toBeTruthy();
-    expect(stacked.container.querySelector(".jc-bar-toggles")?.textContent?.trim()).toBe("");
+    expect(stacked.container.querySelector(".jc-bar-toggles")?.textContent?.trim()).toBe("Paused");
     expect((screen.getByRole("button", { name: /Start/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(stacked.container.querySelector(".jc-bar")?.textContent).not.toMatch(/Enabled|Disabled/);
   });

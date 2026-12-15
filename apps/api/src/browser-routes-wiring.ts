@@ -22,6 +22,7 @@ import { registerPaneCliSessionRoutes } from "./pane-cli-session-routes.js";
 import { getLatestRoomEvent, isBrowserPane } from "./pane-guards.js";
 import { registerPaneBrowserFrameRoutes } from "./pane-stream-routes.js";
 import { recordAudit } from "./request-audit.js";
+import { auditPaneClose } from "./pane-end-log.js";
 import { CHALLENGE_ATTEMPT_ACTION, CHALLENGE_FENCED, pageAddress } from "./browser-challenge-attempt.js";
 import { defaultReleasesOptions } from "./instance-releases.js";
 import { registerServerOpsRoutes } from "./server-ops-routes.js";
@@ -148,6 +149,7 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     // Dev runs no browser host: its panes' browsers all read as stopped, so it closes none.
     ...(config.browserSessionsEnabled ? { closePane: async (paneId: string, traceId: string) => {
       const pane = await store.updatePane(paneId, { isClosed: true, status: "CLOSED" }, traceId);
+      await auditPaneClose(store, pane, "BROWSER_REAPER", traceId);
       const closed = await getLatestRoomEvent(store, pane.roomId);
       if (closed) eventBus.publish(closed);
     } } : {}),

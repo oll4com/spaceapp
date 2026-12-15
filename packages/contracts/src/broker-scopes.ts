@@ -82,6 +82,7 @@ export const adminActionRoutes: Readonly<Record<string, readonly string[]>> = {
   "pane-room": ["GET /api/panes/:pane"],
   "room-agent-events": ["GET /api/rooms/:room/room-agent/events", "GET /api/panes/:pane"],
   "nous-pane-board": ["GET /api/nous/pane-board"],
+  "pane-watch": ["GET /api/nous/pane-watch", "GET /api/nous/pane-watch/:pane"],
   "nous-turn-costs": ["GET /api/nous/turn-costs"],
   "vault-broker-reinstall": ["POST /api/nous/decisions/vault-broker-reinstall"],
   "proof-room-create": ["POST /api/proof-rooms"],

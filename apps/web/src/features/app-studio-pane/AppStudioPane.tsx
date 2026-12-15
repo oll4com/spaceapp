@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { Pane } from "@space/contracts";
 import { api } from "../../api.js";
 import { AgentChip } from "../copilot-kit/AgentChip.js";
+import { CopilotCommandBar } from "../copilot-kit/CopilotCommandBar.js";
 import { CopilotRail, type CopilotRailTabDefinition } from "../copilot-kit/CopilotRail.js";
 import { APP_STUDIO_KIND } from "../copilot-kit/copilot-kind.js";
 import { useCopilotLayout } from "../copilot-kit/copilot-layout.js";
 import { copilotRuntimeOptions } from "../copilot-kit/copilot-runtimes.js";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, readRailPreference, writeRailPreference, type RailPreference } from "../copilot-kit/rail-preference.js";
 import { useCopilotAgent } from "../copilot-kit/useCopilotAgent.js";
-import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-import { Activity, PanelRight, Settings, TabletSmartphone, Terminal } from "../ui-theme/app-icons.js";
+import { Activity, Settings, TabletSmartphone, Terminal } from "../ui-theme/app-icons.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { PreviewView } from "./PreviewView.js";
 import { SetupTab } from "./SetupTab.js";
@@ -102,25 +102,11 @@ export function AppStudioPane({ pane, isVisible, terminal }: AppStudioPaneProps)
   return (
     <div ref={paneRef} className="jc-pane as-pane" data-pane-id={pane.id} data-layout={layout} data-rail={railOpen ? "open" : "collapsed"}
       style={{ "--jc-rail-width": `${rail.width}px` } as React.CSSProperties}>
-      <header className="jc-bar" aria-label={t("App Studio command bar")} data-layout={layout}>
-        <div className="jc-bar-row primary">
-          <AgentChip kind={APP_STUDIO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />
-          <div className={`jc-run-pill state-${paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : run?.pendingBriefs ? "running" : "idle"}`} role="status" aria-live="polite">
-            <span className="jc-run-label">{runLabel}</span>
-            {run?.openQuestions ? <span className="jc-run-needs" title={t("Questions waiting for you")}>{t(run.openQuestions === 1 ? "{count} needs you" : "{count} need you", { count: run.openQuestions })}</span> : null}
-          </div>
-        </div>
-        <div className="jc-bar-row secondary">
-          <div className="jc-bar-toggles">
-            <SpaceToggle compact className="jc-toggle" label={t("Paused")} checked={paused} onChange={(checked) => void togglePaused(checked)} />
-            {layout === "split" ? (
-              <button type="button" className={`jc-icon-button${railOpen ? " selected" : ""}`} aria-pressed={railOpen} aria-label={railOpen ? t("Collapse the App Studio rail") : t("Expand the App Studio rail")} title={railOpen ? t("Collapse rail") : t("Expand rail")} onClick={toggleRail}>
-                <PanelRight aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </header>
+      <CopilotCommandBar ariaLabel={t("App Studio command bar")} layout={layout}
+        agent={<AgentChip kind={APP_STUDIO_KIND} pane={pane} runtimeOptions={runtimeOptions} switching={agent.switching} onSwitchRuntime={(runtimeId) => void agent.switchAgent(runtimeId)} onSetDefault={() => void agent.setAsDefault()} />}
+        status={{ tone: paused || run?.status === "PAUSED" || run?.status === "STOPPED" ? "paused" : run?.pendingBriefs ? "running" : "idle", label: runLabel, needsYou: run?.openQuestions ?? 0, needsTitle: t("Questions waiting for you") }}
+        run={{ state: paused ? "PAUSED" : "RUNNING", noStop: true, onRun: (action) => void togglePaused(action === "pause"), titles: { start: t("Start: the builder takes new briefs again"), pause: t("Pause: the builder takes no new brief") } }}
+        rail={{ open: railOpen, collapseLabel: t("Collapse the App Studio rail"), expandLabel: t("Expand the App Studio rail"), onToggle: toggleRail }} />
       <CopilotNotice text={notice || data.error} loaded={Boolean(data.settings)} />
       <div className="jc-body">
         <section className="jc-main as-main" aria-label={t("Preview")} data-active={previewShown ? "true" : "false"} aria-hidden={previewShown ? undefined : "true"}>

@@ -27,9 +27,9 @@ import { dirname, join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { sendBytes } from "../artifact-read-routes.js";
-import { browserIdleMinutes, eventSchema, inboxThreadState, needsYouBack, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type Artifact, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, chosenAgentLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouApprovalRate, NOUS_LEARNED_APPROVE_PERCENT, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
+import { browserIdleMinutes, eventSchema, inboxThreadState, needsYouBack, type InboxEvent, reasoningEffortSchema, notificationIdSchema, freelanceLeadDecisionSchema, listMemoryQuerySchema, freelanceMessageReviewDecisionSchema, jobApplyReviewDecideSchema, mailCopilotReviewDecideSchema, COPILOT_QUESTION_SOURCES, NOUS_FIRST_SOURCES, mergeNousSettings, copilotQuestionItemId, heldForNous, heldUnderAllowance, isCopilotQuestion, isNousApproval, isNousFirstCard, mailRuleDecisionSchema, marketingPostReviewDecisionSchema, needsYou, waitsOnOperator, nousDecisionRunsWhen, nousProvider, nousModelMatchesProvider, nousSettingsWithProvider, nousSettingsSchema, ownerWorkingTimeZone, withNousPublicDefaults, NOUS_SPACE_ROUTES, type Artifact, type AuditEvent, type AuthUser, type ClipboardItem, type ManagedPlanExecution, type NousGlobalHold, type NousDecision, type NousOverview, type NousSettings, historySince, planIsParked, nousTestTargetSchema, agentLanguageOf, agentWritingLanguageOf, chosenAgentLanguageOf, type GatewayAccount, type DeployQueueTicket, type FreelanceEgressRoute, type NousTurnReason, type Pane, type TokenUsagePeriod, type RoomAgentEvent, type SpaceNotification, type NeedsYouApprovalRate, NOUS_LEARNED_APPROVE_PERCENT, type NeedsYouBrowserPage, type NotificationRaiseInput, appointmentHoursRule, ownerAppointmentHours, type Room } from "@space/contracts";
 import type { NousNote, RailAnswerBy } from "@space/db";
-import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type PaneReport, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
+import { InMemoryNousGoalsRepository, PostgresNousGoalsRepository, InMemoryNousProgramsRepository, PostgresNousProgramsRepository, InMemoryNousPaneSummariesRepository, PostgresNousPaneSummariesRepository, InMemoryNousAwayRepository, InMemoryPaneReportsRepository, PostgresNousAwayRepository, PostgresPaneReportsRepository, InMemoryNousFollowupsRepository, InMemoryNousPaneChecksRepository, InMemoryNousPaneWatchRepository, PostgresNousPaneWatchRepository, InMemoryNousPaneCloseoutsRepository, InMemoryNousPlanMarksRepository, InMemoryNousRepository, PostgresNousFollowupsRepository, PostgresNousPaneChecksRepository, PostgresNousPaneCloseoutsRepository, PostgresNousPlanMarksRepository, PostgresNousRepository, PostgresSpaceStore, InMemoryNousChangesRepository, PostgresNousChangesRepository, InMemoryNousEvalCasesRepository, PostgresNousEvalCasesRepository, InMemoryNousLessonStatsRepository, PostgresNousLessonStatsRepository, type PaneReport, InMemoryNousSharedMemoryRepository, PostgresNousSharedMemoryRepository, InMemoryInboxRepository, PostgresInboxRepository } from "@space/db";
 import { createNousFollowups, readTicket, ticketMergedOnMain } from "./followups.js";
 import { localDayHour, operatorAsksByDay, type NousDeferral } from "./daily-review.js";
 import { createNousGoals, goalScorePoints } from "./goals.js";
@@ -49,7 +49,7 @@ import { createNousTokenMonitor, type NousHeldMode, type NousProviderRoom, nousI
 import { hiddenRoomPlans, nousPlanActivity, renderNousPlanActivity } from "./stalled-plans.js";
 import { buildPlanMap, createPlanHoldsMonitor, HARD_HOLDS, planMapParts, renderParkedPlans, renderPlanMap, planHoldText, stalledHold, type PlanMap } from "./plan-map.js";
 import { createParkedPlans, parkedSince } from "./parked-plans.js";
-import { createStandingOrders, createSweepGit, NOUS_SWEEP_PANE_TITLE, panePendingWorktreePaths, panePendingWorktrees, type CleanSweepMark, type CloseoutBrowser, type NousStandingOrders } from "./standing-orders.js"; import { copilotRoundFileStore } from "./copilot-round.js";
+import { createStandingOrders, createSweepGit, panePendingWorktreePaths, panePendingWorktrees, type CleanSweepMark, type CloseoutBrowser, type NousStandingOrders } from "./standing-orders.js"; import { copilotRoundFileStore } from "./copilot-round.js";
 import { vaultFencedTargets } from "../vault/fence-hooks.js";
 import { createCanonicalSpaceMemoryBridge, makeSpaceId, SpaceNotFoundError, type SpaceEventBus } from "@space/runtime";
 import { cookieName, verifySession } from "../auth.js";
@@ -61,9 +61,9 @@ import { CLAUDE_GATEWAY_PROFILE } from "../claude-limit-move.js";
 import { createWorkerCliMoveRunner } from "../chess/chess-cli.js";
 import { registerNousMcpRoute } from "./mcp.js";
 import { nextPlanStep, paneLabel, renderNousWorldSections } from "./digest.js";
-import { nextPaneRoom, placementLine, type RoomFill } from "./pane-placement.js";
+import { placementLine } from "./pane-placement.js";
 import { promptSection, type PromptPart } from "./retrieval.js";
-import { createRequestWaitAlerts, openedPaneId, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
+import { createRequestWaitAlerts, operatorWaitOf, operatorWaitsFrom, promptsComing, queuedTexts, renderRequestsWaiting, waitingRequestsOf, type QueuedText, type RequestWaits, type WaitingPane, type WaitingRequest } from "./requests-waiting.js";
 import { createStuckPanes } from "./stuck-panes.js";
 import { createHostSwap, createServerLoad, paneRootsFrom, renderServerLoad, type NousLoadState } from "./server-load.js";
 import { createHeldDispatch, heldModelRunning, type HeldModel } from "./held-dispatch.js";
@@ -88,6 +88,7 @@ import { registerNousAttachments, type NousAttachments } from "./attachment-rout
 import { noteOperatorActive, ownerClockLine, ownerQuietNow, ownerTimeHeader, setOperatorActivityReader } from "../owner-clock.js";
 import { operatorLanguageRule } from "../agent-bootstrap.js";
 import { createNousPaneWatch, paneCheckedText, paneRoundLine, paneWatchEntries, paneVerdictHint, paneWatchOverview, renderPanesNotChecked } from "./pane-watch.js";
+import { createPaneChangeLog } from "./pane-change-log.js"; import { PANE_WATCH_REVIEW_ACTIONS, paneTimeline, paneTimelineLines, paneWatchChanges, paneWatchReviewLines, parkedByNous, parkedPastDate, parkedPastDateLine } from "./pane-timeline.js";
 import { nousScorecard, NOUS_SCORECARD_WINDOW_DAYS } from "./progress.js";
 import { createPaneLastAnswer, createPaneSaves, createPaneSaveTurn } from "./last-answer.js";
 import { alwaysApproveCounts, createNousService, type NousService } from "./service.js"; import { wireMemoryReview } from "./memory-review.js";
@@ -101,7 +102,7 @@ import { registerNousRsiRoutes } from "./rsi/routes.js";
 import { NOUS_PROMPT_MODULES } from "./rsi/prompt-modules.js";
 import { livePredictionMisses } from "./rsi/replay.js";
 import { countLessonsShown, countStepLog, renderRsiReview, stepLogReview } from "./rsi/review.js";
-import { createNousLoad, goalPieces, readSweepSignals, pushIntake, withoutEngineerTickets, tickSnapshot, registerNousLoadRoute, registryOpen, renderNousUtilization, quotaLimit, WORK_PANE_MODEL, renderUtilizationLow, upgradeQueueOpen, upgradeQueueOpenLines, utilizationPushOn } from "./utilization.js";
+import { createNousLoad, goalPieces, readSweepSignals, pushIntake, withoutEngineerTickets, tickSnapshot, registerNousLoadRoute, registryOpen, renderNousUtilization, quotaLimit, renderUtilizationLow, upgradeQueueOpen, upgradeQueueOpenLines, utilizationPushOn } from "./utilization.js";
 import { cachedTokenUsage, registerTokenUsageRoute, tokenUsageBreakdown, tokenUsageWorldLines } from "./token-usage.js";
 import { createNousScore, nousScoreErrors, goalProgressDays, nousScoreLine, NOUS_SCORE_RESET_NOTE, NOUS_SCORE_PERIOD_DAYS, parseScoreReset, registerNousScoreRoutes } from "./score.js";
 import { scoreRequests } from "./score-requests.js";
@@ -290,6 +291,14 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   // Pane watch (plan clipboard:MAongwnxq9Ro): when Nous last checked each pane, so it never forgets one.
   const paneChecks = databaseUrl ? PostgresNousPaneChecksRepository.fromConnectionString(databaseUrl) : new InMemoryNousPaneChecksRepository();
   const paneWatch = createNousPaneWatch({ repository: paneChecks });
+  const paneWatchRows = databaseUrl ? PostgresNousPaneWatchRepository.fromConnectionString(databaseUrl) : new InMemoryNousPaneWatchRepository();
+  const parkedLines = new Map<string, string | null>(); const parkedCloses = new Map<string, Map<string, AuditEvent | null>>();
+  const paneChanges = createPaneChangeLog({ repository: paneWatchRows, log: { warn: (details, message) => app.log.warn(details, message) },
+    audit: async (owner, row, input) => {
+      app.log.info({ paneId: row.paneId, version: row.version, changed: row.changed }, "Pane Watch: pane changed.");
+      await Promise.resolve(store.recordAuditEvent({ actorUserId: null, traceId: makeSpaceId("trace"), action: "pane.watch.change", targetType: "pane", targetId: row.paneId,
+        metadata: { ownerUserId: owner, roomId: row.roomId, version: row.version, changed: row.changed, state: input.state, report: input.report?.status ?? null } }));
+    } });
   // Goals (operator request 2026-10-27, plan clipboard:DR51jZJEB0j1): the operator's standing objectives and Nous's work on them.
   const goalsRepository = databaseUrl ? PostgresNousGoalsRepository.fromConnectionString(databaseUrl) : new InMemoryNousGoalsRepository();
   const goals = createNousGoals({ repository: goalsRepository,
@@ -678,33 +687,9 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const queued = panes.size ? await queuedOf(owner) : new Map<string, QueuedText>();
     return { requests, now, words: (id) => words.get(id) ?? null, pane: (id) => panes.get(id) ?? null, queued: (id) => queued.get(id) ?? null };
   }
-  const nextRoom = async (owner: string, rooms: Array<RoomFill<Room>>) => nextPaneRoom((await settings(owner)).panePlacement, rooms, async (name) => (await tools.execute("space_create_room", { name }, { owner, turnId: "pane-placement-room", callId: makeSpaceId("call"), traceId: makeSpaceId("trace") })).ok ? (await liveRooms(owner)).find((room) => room.name === name) ?? null : null);
-  // One urgent line per request whose text waits behind a busy pane; Space never waits but moves the text to a new pane itself, through Nous's own tools (their pool, cap and send rules).
+  // One urgent line per request whose text waits behind a busy pane; Nous judges where it goes (operator 15/12: Space moves no work itself).
   const requestWaitAlerts = createRequestWaitAlerts({ notice: (owner, key, line, items) => service.notice(owner, key, line, undefined, { soonMs: 5_000, items }),
-    waits: async (owner) => { const notes = await repository.listNotes(owner); return openRequestsOf(notes).length ? requestWaits(owner, notes) : null; },
-    async move(owner, request, schedule) {
-      const busy = await Promise.resolve(store.getPane(request.pane!)).catch(() => null);
-      const type = CLI_PANE_TYPES.find((entry) => entry.id === busy?.terminalRuntimeId)?.typeId;
-      if (!busy || busy.mode !== "TERMINAL" || !type) return { why: "its pane is no CLI pane" };
-      const run = (tool: string, args: Record<string, unknown>) => tools.execute(tool, args, { owner, turnId: "request-wait-move", callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
-      const openIn = (roomId: string) => run("space_open_panes", { room: roomId, panes: [{ type, count: 1 }] });
-      let roomId = busy.roomId;
-      let opened = await openIn(roomId);
-      const cap = Number(/is capped at (\d+) active panes|maximum capacity is (\d+) panes/.exec(opened.result)?.slice(1).find(Boolean) ?? NaN);
-      if (!opened.ok && cap) {
-        // The room is full: the next room by the operator's pane placement.
-        const best = await nextRoom(owner, await Promise.all((await liveRooms(owner)).filter((room) => room.id !== busy.roomId).map(async (room) => ({ room, open: (await Promise.resolve(store.listPanes(room.id))).filter((pane) => !pane.isClosed).length }))));
-        if (best) { roomId = best.id; opened = await openIn(roomId); }
-      }
-      const paneId = opened.ok ? openedPaneId(opened.result) : null;
-      if (!paneId) return { why: opened.ok ? `the new pane's id was not in "${opened.result}"` : opened.result.split("\n")[0]! };
-      const model = busy.modelId ? await run("space_set_pane_model", { room: roomId, pane: paneId, modelId: busy.modelId, reasoningEffort: busy.reasoningEffort }) : null;
-      const sent = await run("space_send_to_pane", { room: roomId, panes: [paneId], text: schedule.prompt, alsoTo: true });
-      if (!sent.ok) return { why: `${paneId} opened, but the send failed: ${sent.result.split("\n")[0]}` };
-      const cancelled = await run("space_execute", { room: busy.roomId, actions: [{ kind: "watch", operation: "cancel", id: schedule.id }] });
-      return { to: `${paneId}${roomId === busy.roomId ? "" : ` in room ${roomId} (${busy.roomId} is full)`}${model && !model.ok ? ` (its model stays the default: ${model.result.split("\n")[0]})` : ""}`
-        + `${cancelled.ok ? "" : `; the copy queued for the busy pane (${schedule.id}) could not be cancelled: ${cancelled.result.split("\n")[0]}, cancel it`}` };
-    } });
+    waits: async (owner) => { const notes = await repository.listNotes(owner); return openRequestsOf(notes).length ? requestWaits(owner, notes) : null; } });
 
   async function world(owner: string, reason?: NousTurnReason | "HELPER", modelChoice?: NousSelectedModel, lean = false, query = ""): Promise<{ text: string; overview: NousOverview; sections: PromptPart[] }> {
     // Every turn keeps the lesson index current in the background (a new or changed lesson gets its vector; nothing to do is cheap).
@@ -795,6 +780,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     const working = new Map(samples.flatMap(({ sample }) => (sample?.data ?? []).filter((pane) => pane.mode === "TERMINAL" && sample!.activity[pane.id] === "working")
       .map((pane) => [pane.id, { since: sample!.details[pane.id]?.since ?? null }] as const)));
     const watch = paneWatchEntries(samples, watchRows, Date.now());
+    const changedAt = new Map((await paneWatchRows.list(owner).catch(() => [])).map((row) => [row.paneId, row.changedAt]));
     const watchByPane = new Map(watch.map((entry) => [entry.pane.id, entry]));
     const accounts = new Map<string, string>();
     for (const pair of accountPairs) if (pair) accounts.set(pair[0], pair[1]);
@@ -843,7 +829,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       live: nousLiveCounts(samples),
       panes: paneWatchOverview(watch).map((card) => {
         const report = reportByPane.get(card.paneId);
-        return { ...card, report: report ? { at: report.at, status: report.status, source: report.source, summary: report.summary } : null };
+        return { ...card, changedAt: changedAt.get(card.paneId) ?? null, report: report ? { at: report.at, status: report.status, source: report.source, summary: report.summary } : null };
       })
     };
     // Token policy leads; the operator's working time and zone still precede the rest of the world.
@@ -1491,10 +1477,14 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       return moves.find((move) => move.metadata.sourceRoomId === roomId && String(move.metadata.sourcePaneName ?? "").trim().toLowerCase() === key)?.targetId ?? null;
     },
     closeOperatorPanes: async (owner) => (await settings(owner)).standingOrders.closeOperatorPanes, paneIdleMs: (owner) => ownerIdleMs(store, owner),
-    closeouts: { saveRequested: (owner, roomId, paneIds) => late.standing!.saveRequested(owner, roomId, paneIds), closed: (owner, paneIds) => late.standing!.closed(owner, paneIds),
+    closeouts: { saveRequested: (owner, roomId, paneIds) => late.standing!.saveRequested(owner, roomId, paneIds), closed: (owner, paneIds) => late.standing!.closed(owner, paneIds), gave: (owner, key, paneId) => late.standing!.gave(owner, key, paneId),
       roomCloseouts: (owner, roomId) => late.standing!.roomCloseouts(owner, roomId), saveRepeats: (owner, paneIds) => late.standing!.saveRepeats(owner, paneIds),
       savedUnprompted: (owner, paneIds) => late.standing!.savedUnprompted(owner, paneIds) },
-    paneReports: async (owner, pane, limit) => paneReportsText(paneLabel(pane), await paneReports.list(owner, pane.id, limit), await ownerClock(owner)),
+    paneReports: async (owner, pane, limit) => {
+      const clock = await ownerClock(owner), timeline = (await (async () => paneTimeline(store, pane.id, historySince(await store.getUserSettings(owner))))().catch(() => [])).slice(0, limit);
+      // Pane Watch step 4: the pane's own history beside its reports; `limit` bounds both, a higher limit reads more.
+      return paneReportsText(paneLabel(pane), await paneReports.list(owner, pane.id, limit), clock) + (timeline.length ? `\n\nIts Pane Watch timeline, newest first (${timeline.length} shown; a higher limit reads more):\n${paneTimelineLines(timeline, clock).join("\n")}` : "");
+    },
     quotaWaits: async (roomId) => { const sample = await options.readActivity(roomId);
       return Promise.all(sample.data.filter((pane) => waitsForQuota(sample.details[pane.id])).map(async (pane) => { const detail = sample.details[pane.id]!;
         const handed = await handoverRecords?.get(pane.id).catch(() => null);
@@ -1808,6 +1798,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     settings: async (owner) => (await settings(owner)).paneBoard,
     active: (owner) => service.active(owner),
     collect: boardSnapshot,
+    closeouts: (owner) => late.standing?.roomCloseouts(owner) ?? Promise.resolve([]),
     ...(paneBoardRunner ? { run: paneBoardRunner } : {}),
     publish: (_owner, roomId, paneId) => publishBoard(roomId, paneId),
     log: { warn: (details, message) => app.log.warn(details, message) }
@@ -1840,7 +1831,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     return used;
   }
   const standing = late.standing = createStandingOrders({
-    closeouts, marks: planMarks, settings, needsHands: (text) => Boolean(handsKind(text)), raiseCard: async (card) => (await options.notifications.list(card.ownerUserId, notificationListQuerySchema.parse({ dedupeKey: card.dedupeKey, limit: 1 })))[0]?.payload.spaceRaisedWait === card.payload.spaceRaisedWait ? false : options.notifications.raise(card, { realert: true }),
+    closeouts, watch: paneChanges, marks: planMarks, settings, needsHands: (text) => Boolean(handsKind(text)), raiseCard: async (card) => (await options.notifications.list(card.ownerUserId, notificationListQuerySchema.parse({ dedupeKey: card.dedupeKey, limit: 1 })))[0]?.payload.spaceRaisedWait === card.payload.spaceRaisedWait ? false : options.notifications.raise(card, { realert: true }),
     datedHolds: (owner) => followups.held(owner),
     lowToken: async (owner) => (await tokens(owner)).mode !== "NORMAL",
     // B (plan clipboard:ZWJJdBgHm64Z): LOW keeps nudging stalled plans on the pools the Provider advice does not avoid.
@@ -1900,19 +1891,15 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     // Plan clipboard:u78xLyqRp6kD: space-memory-save stamps SPACE_PANE_ID into the provenance line of the canonical entry's body.
     ...(memory ? { paneSaves: createPaneSaves({ store, entries: async () => await memory.list(listMemoryQuerySchema.parse({})) }) } : {}),
     ...(options.activeSessionPids ? { saveTurn: createPaneSaveTurn({ store, activeSessionPids: options.activeSessionPids }) } : {}),
-    // Plan clipboard:qH5emwVaV6yO step 10: the close space_close_pane makes, behind its needs-you guard.
     lastWorkReport,
     paneWorking: async (pane) => (await options.inspectPane(pane)).state === "RUNNING",
-    closePane: async (owner, roomId, paneId) => {
-      if ((await allNotifications(options.notifications.list, owner, { status: "NEEDS_YOU", paneId })).length) return false;
-      const requestId = `nous:standing-close:${Date.now()}:${paneId}`;
-      return (await options.roomTools.execute("close_pane", { panes: [paneId] }, { roomId, agentPaneId: "", actorId: owner, requestId, traceId: requestId, confirmed: true })).ok;
-    },
-    ...(memory ? { saveMemory: async (_owner: string, title: string, body: string) =>
-      (await memory.save({ scope: "SYSTEM", roomId: null, title, body, provenance: "nous:observation", tags: ["pane-closeout", "quota"] }, `nous:standing-save:${Date.now()}`)).id } : {}),
+    // Operator 15/12 («πρεπει να κρινονται οι εργασιες απο το nous»): no closePane, saveMemory, dispatch or openSweepPane here; Space lists, Nous judges and acts.
     standing: (...args) => service.standing(...args),
     // The daily self-review's sources (2026-10-24): the owner's turn facts, their decisions and their working time zone.
     review: { facts: (owner, since) => repository.listTurnFacts(owner, since), decisions: (owner) => repository.listDecisions(owner, {}),
+      paneWatch: async (owner, since) => paneWatchReviewLines({ events: await Promise.resolve(store.listAuditEventsSince?.({ actions: PANE_WATCH_REVIEW_ACTIONS, since }) ?? []),
+        roomIds: new Set((await store.listRooms(owner)).map((room) => room.id)), parked: parkedLines.get(owner) ?? null,
+        checks: (await repository.listTurnTools(owner, (await repository.listTurnFacts(owner, since)).map((turn) => turn.turnId), ["space_pane_checked"], since)).length }),
       rsi: async (owner) => renderRsiReview({ changes: await changesRepository.list(owner), notes: await repository.listNotes(owner), stats: await lessonStatsRepository.list(owner),
         cases: { PREDICT: await rsiCaseCounts(owner) }, now: Date.now() }).concat(await stepLogReview(join(dirname(artifactRoot), "nous-step-log"), owner, Date.now())),
       load: (owner) => load.reviewLine(owner),
@@ -1962,7 +1949,12 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       },
       mailFailures: async (owner, since) => (await repository.listMessages(owner, 3_000, 3_000)).filter((message) => message.kind === "TOOL" && message.status === "FAILED"
         && message.meta.name === "space_mail_read" && message.createdAt >= since && typeof message.meta.mailCode === "string").map((message) => String(message.meta.mailCode)) },
-    paneRound: async (owner, rooms) => paneRoundLine(paneWatchEntries(rooms, await paneWatch.list(owner).catch(() => []), Date.now())),
+    paneRound: async (owner, rooms) => {
+      const checks = await paneWatch.list(owner).catch(() => []);
+      const parked = parkedPastDateLine(await parkedByNous(store, parkedPastDate(rooms, checks, Date.now()), parkedCloses.get(owner) ?? parkedCloses.set(owner, new Map()).get(owner)!), (id) => rooms.find(({ room }) => room.id === id)?.room.name ?? id);
+      parkedLines.set(owner, parked); // Pane Watch step 9: the daily review repeats the last one.
+      return [paneRoundLine(paneWatchEntries(rooms, checks, Date.now())), parked].filter(Boolean).join(" ") || null;
+    },
     notice: (owner, key, line, items, soon) => service.notice(owner, key, line, undefined, { ...(items ? { items } : {}), ...(soon ? { soonMs: 5_000 } : {}) }),
     // R13-9: what waits for the operator at their pendings times (open decisions, needs-you cards, held copilot questions past their hour).
     pendings: {
@@ -2014,24 +2006,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
       // RSI weekly search (plan steps 6, 8, 12): the operator's cases, so the operator's panes; paused outside NORMAL spend.
       .concat(owner === "user:operator" ? await rsiPieces({ enabled: Boolean(paneBoardRunner) && (await settings(owner)).standingOrders.rsi && (await tokens(owner)).mode === "NORMAL",
         modules: NOUS_PROMPT_MODULES, cases: await rsiCaseCounts(owner), now: Date.now() }) : []),
-    dispatch: async (owner, roomId, paneId, text, piece) => { const sent = await tools.execute("space_send_to_pane", { room: roomId, panes: [paneId], text, when: "after_turn" },
-      { owner, turnId: "standing-dispatch", callId: makeSpaceId("call"), traceId: makeSpaceId("trace"), ...(piece ? { piece } : {}) }); return sent.ok || (sent.refused ? null : false); }, sweep: async (owner) => withoutEngineerTickets(await readSweepSignals(), await options.copilots.engineer?.projects(owner).catch(() => []) ?? []), engineer: async (owner) => options.copilots.engineer ? pushIntake(options.copilots.engineer, store, owner) : null,
-    // A sweep never goes to a pane with its own task; Space opens a dedicated pane in the next room by the operator's pane placement, on GPT-6 Astra (never Flash or Antigravity for code, operator 30/11).
-    openSweepPane: async (owner, type, work) => {
-      const run = (tool: string, args: Record<string, unknown>) => tools.execute(tool, args, { owner, turnId: "standing-sweep-pane", callId: makeSpaceId("call"), traceId: makeSpaceId("trace") });
-      const rooms = await Promise.all((await liveRooms(owner)).filter((room) => room.kind !== "AGENT_PROOF")
-        .map(async (room) => ({ room, open: (await Promise.resolve(store.listPanes(room.id))).filter((pane) => !pane.isClosed).length })));
-      const room = await nextRoom(owner, rooms);
-      if (!room) return null;
-      // space_open_panes keeps its pool guard and cap; 12/12 (Cody opened, never prompted): the id is no longer on the last line (effort note), so read it as request-wait-move does.
-      const opened = await run("space_open_panes", { room: room.id, panes: [{ type, count: 1 }] });
-      const paneId = opened.ok ? openedPaneId(opened.result) : null;
-      if (!paneId) { app.log.warn({ owner, roomId: room.id, work, result: opened.result.split("\n")[0] }, "Nous sweep or work pane did not open."); return null; }
-      if (!work) await store.updatePane(paneId, { title: NOUS_SWEEP_PANE_TITLE, titleSource: "manual" }, makeSpaceId("trace"));
-      const model = await run("space_set_pane_model", { room: room.id, pane: paneId, modelId: WORK_PANE_MODEL[type], when: "after_turn" });
-      if (!model.ok) app.log.warn({ owner, paneId, result: model.result.split("\n")[0] }, "Nous sweep or work pane kept its default model.");
-      return { roomId: room.id, paneId };
-    },
+    sweep: async (owner) => withoutEngineerTickets(await readSweepSignals(), await options.copilots.engineer?.projects(owner).catch(() => []) ?? []), engineer: async (owner) => options.copilots.engineer ? pushIntake(options.copilots.engineer, store, owner) : null,
     stuck: async (owner) => stuckPanes.list(owner), idleScored: (owner) => score.cached(owner)?.tiles.find((tile) => tile.key === "idlePanes")?.items.flatMap((item) => item.id ? [{ id: item.id, label: item.label, detail: item.detail }] : []) ?? null,
     log: { warn: (details, message) => app.log.warn(details, message), info: (details, message) => app.log.info(details, message) }
   });
@@ -2415,6 +2390,7 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
     await evalCasesRepository.dispose();
     await lessonStatsRepository.dispose();
     await paneChecks.dispose();
+    await paneWatchRows.dispose();
     await awayRepository.dispose();
     await paneReportsRepository.dispose();
     await inboxRepository.dispose();
@@ -2643,6 +2619,21 @@ export function registerNous(app: FastifyInstance, options: NousWiringOptions): 
   });
   registerNousRsiRoutes(app, { cases: evalCasesRepository, changes: changesRepository, run: paneBoardRunner, routeOptions: options.routeOptions,
     owner: (request) => nousOwner(options, request), parseBody: options.parseBody, parseQuery: options.parseQuery });
+  // Pane Watch step 4 (plan clipboard:JDehxybeEgwv), read only: every pane's last change beside Nous's last check, and one pane's timeline.
+  app.get("/api/nous/pane-watch", options.routeOptions, async (request) => {
+    const owner = await nousOwner(options, request);
+    return { panes: await paneWatchChanges(paneWatchRows, await paneWatch.list(owner), owner, Date.now()) };
+  });
+  app.get("/api/nous/pane-watch/:paneId", options.routeOptions, async (request) => {
+    const owner = await nousOwner(options, request);
+    const { paneId } = options.parseQuery(z.object({ paneId: z.string().trim().regex(/^pane:[A-Za-z0-9_-]{4,80}$/) }).strict(), request.params);
+    const pane = await Promise.resolve(store.getPane(paneId)).catch(() => null);
+    const room = pane ? await Promise.resolve(store.getRoom(pane.roomId)).catch(() => null) : null;
+    if (!pane || room?.ownerUserId !== owner) throw Object.assign(new Error(`Pane ${paneId} was not found.`), { statusCode: 404 });
+    const watch = (await paneWatchRows.list(owner)).find((row) => row.paneId === paneId) ?? null;
+    return { paneId, roomId: pane.roomId, watch, check: (await paneWatch.list(owner)).find((check) => check.paneId === paneId) ?? null,
+      entries: await paneTimeline(store, paneId, historySince(await store.getUserSettings(owner))) };
+  });
   // Space Link files (plan step 5): a linked SpaceApp's manage scope reads the agent workspace through the same guards as Nous's reads.
   const filePath = z.object({ path: z.string().trim().min(1).max(2000) }).strict();
   app.get("/api/nous/files/stat", options.routeOptions, async (request) => {
@@ -2746,7 +2737,7 @@ import { createRequestFollowUp, type RequestFollowUp } from "./request-follow-up
 import { loadPreviewRequests, previewHold } from "./preview-first.js";
 import { registerInboxRoutes } from "../inbox/routes.js";
 import { createAskLive } from "../inbox/ask-live.js";
-import { CLI_PANE_TYPES, SPACE_INSTALL_ROOT, nousAutonomyRank, notificationListQuerySchema, planStepSchema } from "@space/contracts";
+import { SPACE_INSTALL_ROOT, nousAutonomyRank, notificationListQuerySchema, planStepSchema } from "@space/contracts";
 import { readSiteVisits } from "../site-visits.js";
 import { INSTALL_PINGS_PATH, summarizeInstallPings } from "../install-telemetry-routes.js";
 import { handoffActive } from "../notifications/browser-handoff.js";

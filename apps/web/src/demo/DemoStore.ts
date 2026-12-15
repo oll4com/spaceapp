@@ -1951,6 +1951,7 @@ export class DemoStore {
       case "updateCliModelSettings": return Promise.resolve({ current: { modelId: String((args[1] as { modelId?: string })?.modelId ?? "gpt-5.6-sol"), reasoningEffort: String((args[1] as { reasoningEffort?: string })?.reasoningEffort ?? "high") }, message: DEMO_LOCAL_REPLY });
       case "cliTurnActivity": return Promise.resolve({ marker: String(args[1]), status: "COMPLETED", turnId: null });
       case "paneWorkingTime": return Promise.resolve({ paneId: String(args[0]), cumulativeWorkingMs: 0, isWorking: false, state: "IDLE" });
+      case "paneTimeline": return Promise.resolve({ paneId: String(args[0]), tasks: [] });
       case "cliTerminalWebSocketUrl": {
         const ticket = args[0] as { paneId: string; sessionId: string };
         const runtimeId = this.cliSession(ticket.paneId).session.runtimeId;

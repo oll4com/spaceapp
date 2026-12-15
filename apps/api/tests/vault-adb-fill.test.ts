@@ -1,34 +1,19 @@
-import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { newVaultHandle, sealToVaultPublicKey, vaultBase64url, vaultRandomBytes, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, type VaultUseClaims } from "@space/contracts";
-import { adbTypeScript, runAdbFill } from "../src/vault/adb-fill.js";
+import { sealToVaultPublicKey, vaultBase64url, vaultRandomBytes, newVaultHandle, VAULT_ADB_HANDLES, VAULT_ADB_ORIGIN, type VaultUseClaims } from "@space/contracts";
+import { keyboardPayload, runAdbFill } from "../src/vault/adb-fill.js";
 import type { SealedFillBroker } from "../src/vault/sealed-fill.js";
 
-// Synthetic values only. The device script runs in a local sh with fake dumpsys/input, so the quoting is checked by a real shell.
-const VALUE = "SYNTHETIC p'w\"%s$(x)`y`\\;&|%%s%";
+// Synthetic values only. The device is a fake that answers like the Space Vault keyboard (deploy/space-vault-android-ime).
+const VALUE = "SYNTHETIC p'w\"%s$(x)`y`\\;&|ü";
 
-function onFakeDevice(script: string, focus = "com.google.android.gms/.auth.uiflows.minutemaid.MinuteMaidActivity") {
-  const fakes = `dumpsys() { echo "  mCurrentFocus=Window{6e0944 u0 ${focus}}"; }\ninput() { [ "$1" = text ] && printf '%s\\036' "$2"; [ "$1" = keyevent ] && printf 'KEY%s\\036' "$2"; return 0; }\n`;
-  try { return { code: 0, typed: execFileSync("sh", ["-s"], { input: fakes + script }).toString().split("\x1e").slice(0, -1) }; }
-  catch (error) { return { code: (error as { status: number }).status, typed: [] }; }
-}
-
-describe("adbTypeScript", () => {
-  it("types the exact value through the device's sh, with no piece input text would turn into a space", () => {
-    const run = onFakeDevice(adbTypeScript(VALUE, false)!);
-    expect(run.code).toBe(0);
-    expect(run.typed.join("")).toBe(VALUE);
-    expect(run.typed.every((piece) => !piece.includes("%s"))).toBe(true);
+describe("keyboardPayload", () => {
+  it("carries the value verbatim on its own line, special characters too", () => {
+    expect(keyboardPayload("PASSWORD", VALUE, false)).toBe(`PASSWORD\n${VALUE}\n0\n`);
+    expect(keyboardPayload("USERNAME", "a", true)).toBe("USERNAME\na\n1\n");
   });
-  it("presses Enter only when submitting", () => {
-    expect(onFakeDevice(adbTypeScript("abc", true)!).typed).toEqual(["abc", "KEY66"]);
-  });
-  it("types nothing unless Google Play services has focus", () => {
-    expect(onFakeDevice(adbTypeScript("abc", false)!, "com.oll4.spaceapp.nous/com.oll4.spaceapp.nous.MainActivity")).toEqual({ code: 3, typed: [] });
-  });
-  it("refuses what input text cannot type", () => {
-    expect(adbTypeScript("pässword", false)).toBeNull();
-    expect(adbTypeScript("a\nb", false)).toBeNull();
+  it("refuses a value one line cannot carry", () => {
+    expect(keyboardPayload("PASSWORD", "a\nb", false)).toBeNull();
+    expect(keyboardPayload("PASSWORD", "a\rb", false)).toBeNull();
   });
 });
 
@@ -47,7 +32,7 @@ describe("runAdbFill", () => {
     };
     const envelope = { v: 1, alg: "A256GCM", purpose: "FILL_FIELD", keyVersion: 1, nonce: "A".repeat(16), ct: "B".repeat(40) } as const;
     const request = { mode: "ADB", totp: false, capability: { claims, sig: "s".repeat(86), keyVersion: 1 }, keyEnvelope: { ...envelope, purpose: "FILL_KEY" }, fieldEnvelopes: { PASSWORD: envelope } };
-    const device = vi.fn(async (_serial: string, script: string) => onFakeDevice(script).code);
+    const device = vi.fn(async (...call: [serial: string, payload: string]): Promise<string | null> => call.length ? "OK" : null);
     return { broker, request, device };
   }
   const now = new Date("2026-12-15T00:30:00.000Z");
@@ -72,9 +57,13 @@ describe("runAdbFill", () => {
     expect(open).not.toHaveBeenCalled();
     expect(device).not.toHaveBeenCalled();
   });
-  it("answers the focus refusal and a device failure by code", async () => {
-    const { broker, request } = harness();
-    expect(await runAdbFill(broker, request, now, async () => 3)).toMatchObject({ status: "ORIGIN_MISMATCH", reason: "FOCUS_NOT_GOOGLE_SIGNIN" });
-    expect(await runAdbFill(broker, harness().request, now, async () => null)).toMatchObject({ status: "BLOCKED", reason: "DEVICE_UNAVAILABLE" });
+  it("sends the value only to the device and maps the keyboard's refusals", async () => {
+    const { broker, request, device } = harness();
+    await runAdbFill(broker, request, now, device);
+    expect(device.mock.calls[0]![1]).toBe(`PASSWORD\n${VALUE}\n0\n`);
+    for (const [word, status, reason] of [["WRONG_APP", "ORIGIN_MISMATCH", "FOCUS_NOT_GOOGLE_SIGNIN"], ["WRONG_FIELD", "BLOCKED", "FIELD_TYPE_MISMATCH"],
+      ["NO_FIELD", "BLOCKED", "NO_FOCUSED_FIELD"], ["NO_KEYBOARD", "BLOCKED", "DEVICE_KEYBOARD_MISSING"], [null, "BLOCKED", "DEVICE_UNAVAILABLE"]] as const) {
+      expect(await runAdbFill(broker, harness().request, now, async () => word)).toMatchObject({ status, reason });
+    }
   });
 });

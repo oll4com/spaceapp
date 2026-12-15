@@ -1,5 +1,5 @@
 import { releaseYes as releaseApproval } from "./release-channel.js";
-import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskHoldsPane, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
+import { ACCESS_WORDS, ACCOUNT_ASK, ACCOUNT_LABEL, ACCOUNT_NAMED, ADDRESS, AGENT_CANNOT, APP_VERSION_ASK, APP_WORD, ASK_PANE_KEY, CARD_ENTRY_STEPS, CARD_ENTRY_STEPS_REFUSAL, CARD_HANDS, CARD_KEEP, cardAsk, CHECKOUT_CARD_FORM_READY, CHECKOUT_INTERMEDIATE_STEP, CHECKOUT_PAYMENT_ASK, CHECKOUT_VERIFIED_AMOUNT_TIER, codeAsk, CODE_WORK, CREATE_ACCOUNT, DRAFT_DISPATCH, DRAFT_HANDS, DRAFT_WORD, PREVIEW_ONLY, ENROLL_ACCOUNT_ACTION, failedFirst, FILE_SUFFIXES, HANDOFF_ASK, HANDS_SITE_WORK, HOST_NAMED, isClosedPane, KEY_TAIL, MAIL_READ, namedSites, namesSite, nightSlotNote, NO_SUCH_LINK, noQuestionRefusal, norm, NOUS_DUPLICATE_SEND_MS, NOUS_MAIL_CODE_RULE, nousMailFailure, OPERATOR_ONLY, operatorAsk, PAGE_READY, paneIdIn, parseResults, PHONE_VALUE, QUOTA_POOLS, reportSaysDone, ROOM_CAP, ROOM_WAIT, ROOT_WORK, RULED_OUT_POOL, RUN_ASK, runNowProblem, scopeHoldText, signUpIdentityHold, sameWorkKey, sendWorkKeys, SIGN_IN_ASK, SIGN_IN_ITEM, stepsOrTimingRefusal, subjectKeys, taskKeepsPaneOpen, VAULT_UNLOCK_ASK, vaultFillGapRefusal, without, withoutOwnAddresses } from "./tool-guards.js";
 import { closestId } from "./closest-id.js";
 import { copilotCardHold } from "./operator-answered-ask.js";
 import type { NousToolContext, NousToolDeps, NousToolOutcome, RoomCloseout } from "./tool-deps.js";
@@ -28,7 +28,7 @@ import { TICKET_IN_WORDS } from "./followups.js";
 import { ownWorkPanes, workingGuard } from "./busy-pane-guard.js";
 import { claimLock, quotedOperatorKeys, requestDoneElsewhere } from "./work-claims.js";
 import { openRequestsOf } from "./request-done.js";
-import { CLOSEOUT_NEXT, noRoomCloses, NOUS_SAVE_YOURSELF, workOpen } from "./save-request.js";
+import { CLOSEOUT_NEXT, noRoomCloses, NOUS_SAVE_YOURSELF, parkedForOperator, workOpen } from "./save-request.js";
 import { answersSameQuestion, cardStems, foldText, sameCardSubject, holdsFact, holdsFactInLine, NOUS_PLAN_NOTICE_PREFIX, OPERATOR_DEVICE_TEST, cannotWorkRules, principleConflicts, ruleRecommendation } from "./pane-notices.js";
 import { closeoutKeepsOpen } from "./pane-later-holds.js";
 import { cardAnswerOnly, NOUS_CARD_ANSWER } from "./progress.js";
@@ -976,18 +976,18 @@ export function createToolKit(deps: NousToolDeps) {
   }
 
   async function needsYouGuard(owner: string, paneIds: string[]): Promise<NousToolOutcome | null> {
-    const waiting = deps.paneNeeds && paneIds.length ? (await deps.paneNeeds(owner).catch(() => [])).filter((item) => item.paneId && paneIds.includes(item.paneId)) : [];
+    const waiting = deps.paneNeeds && paneIds.length ? (await deps.paneNeeds(owner).catch(() => [])).filter((item) => item.paneId && paneIds.includes(item.paneId) && !parkedForOperator([item], Date.now())) : [];
     if (!waiting.length) return null;
     return hold(`Left ${waiting.length === 1 ? "a pane" : "panes"} the operator still has to answer open`, `Unanswered needs-you requests wait on ${new Set(waiting.map((item) => item.paneId!)).size} of these panes: `
-      + `${waiting.map((item) => `"${item.title}" [${item.id}]`).join("; ")}. A pane that waits on the operator stays open until they answer; force does not pass it (operator 15/11 nous_msg:9f70dbbe). If an item waits on no one now, close it first with space_resolve_notification and a \`reason\` (operator 22/11 nous_msg:6573b24724ca40b6b9a127f0), then close the pane.`);
+      + `${waiting.map((item) => `"${item.title}" [${item.id}]`).join("; ")}. A pane that waits on the operator stays open until they answer; force does not pass it (operator 15/11 nous_msg:9f70dbbe); after 4 h unanswered it may close, its cards kept in Needs you (operator 15/12, E). If an item waits on no one now, close it first with space_resolve_notification and a \`reason\` (operator 22/11 nous_msg:6573b24724ca40b6b9a127f0), then close the pane.`);
   }
 
-  /** A pane whose scheduled task is due within TASK_SOON_MS or overdue stays open, since a close undoes the scheduler's reopen; force does not pass it (pause or rebind the task). Null: no such task. */
+  /** A pane whose scheduled task is due within TASK_SOON_MS (recurring: RECURRING_KEEP_MS) or overdue stays open, since a close undoes the scheduler's reopen; force does not pass it (pause or rebind the task). Null: no such task. */
   async function dueTasks(owner: string, paneIds: string[]): Promise<TaskItem[]> {
     if (!paneIds.length) return [];
     let tasks: TaskItem[] = [];
     try { tasks = await deps.tasks.list(owner); } catch { /* unread tasks keep no pane open, as an unread needs-you list */ }
-    return tasks.filter((task) => task.paneId && paneIds.includes(task.paneId) && taskHoldsPane(task, Date.now()));
+    return tasks.filter((task) => task.paneId && paneIds.includes(task.paneId) && taskKeepsPaneOpen(task, Date.now()));
   }
   async function taskGuard(owner: string, paneIds: string[]): Promise<NousToolOutcome | null> {
     const due = await dueTasks(owner, paneIds);
@@ -1094,7 +1094,9 @@ export function createToolKit(deps: NousToolDeps) {
     if (!deps.paneLastWorkReport || !panes.length) return null;
     const moved = new Set((await deps.quotaWaits?.(roomId).catch(() => []) ?? []).filter((wait) => wait.handedOver).map((wait) => wait.paneId)); // its task Space handed to a pane with quota (quota-handover.ts): no work left here
     // A settled report (save-request.ts `workOpen`) is no open work; plans, tasks, cards, decisions and questions still hold the pane via needsYouGuard and Standing orders' closeouts (nous_msg:d2faedf0).
-    const asks = new Map((await deps.closeouts?.roomCloseouts?.(owner, roomId).catch(() => null) ?? []).map((entry) => [entry.pane.id, entry.savedAsk] as const)); // a verified save's own turn reopens no work
+    const entries = await deps.closeouts?.roomCloseouts?.(owner, roomId).catch(() => null) ?? [];
+    const asks = new Map(entries.map((entry) => [entry.pane.id, entry.savedAsk] as const)); // a verified save's own turn reopens no work
+    for (const entry of entries) if (entry.skip === "operator-park") moved.add(entry.pane.id); // E (operator 15/12): its asks wait in Needs you, the answer reopens it
     const open = (await Promise.all(panes.filter((pane) => !moved.has(pane.id)).map(async (pane) => {
       const last = await deps.paneLastWorkReport!(owner, pane.id).catch(() => null);
       return { pane, last: last && workOpen(last, await deps.paneLastReport?.(owner, pane.id).catch(() => null), await paneSince(pane), Date.now(), asks.get(pane.id)) ? last : null };

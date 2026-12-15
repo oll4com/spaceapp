@@ -23,6 +23,10 @@ one-time code or seed: Space types them into the page and tells you only the res
 - `space_vault_request_totp_fill {handle, submit?, targetPaneId?}`: fill the one-time code field from the item's authenticator key.
   When `space_vault_list` shows `OTP` among an item's fields, a 2FA/authenticator code is yours: fill it, never ask the operator for it;
   only if the fill fails raise a needs-you, with its reason in `checked`.
+- Android lab emulator (public-host, phone tests): add `target: {kind: "android-lab", serial: "emulator-5554"}` to either fill, one field
+  per call, only for the lab Google account's items (else `NOT_LAB_ITEM`). Open Google sign-in on the device and tap the field first
+  (adb); Space types into it only when it is Google's field of that type (`FIELD_TYPE_MISMATCH`, `FOCUS_NOT_GOOGLE_SIGNIN`,
+  `NO_FOCUSED_FIELD` otherwise). Never unmask or read the password field.
 - `space_vault_save_totp_from_qr {handle, targetPaneId?}`: a site's 2FA setup page shows a QR in your browser: Space reads it and sets
   it as the item's authenticator key; you never see the key. Never snapshot, screenshot or read the setup page (the key is printed there);
   after this call the page is fenced blind. Then confirm the enrolment with `space_vault_request_totp_fill`. `OTP_QR_NEEDS_HOST_RESTART`:

@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import type { Pane } from "@space/contracts";
 import { cliRuntimePresentation } from "../../cli-runtime-presentation.js";
 import { useUiLanguage, uiText } from "../ui-language/ui-language.js";
-import { BookmarkPlus, Check, ChevronDown, Terminal } from "../ui-theme/app-icons.js";
+import { BookmarkPlus, Check, ChevronDown, RefreshCw, Terminal } from "../ui-theme/app-icons.js";
 import type { CopilotKind } from "./copilot-kind.js";
 import { paneModelLabel, type CopilotRuntimeOption } from "./copilot-runtimes.js";
 
 /** The agent chip of a copilot command bar: the pane's CLI with a menu to switch it or save it as the kind's default. */
-export function AgentChip({ kind, pane, runtimeOptions, switching, onSwitchRuntime, onSetDefault }: {
+export function AgentChip({ kind, pane, runtimeOptions, switching, onSwitchRuntime, onNewSession, onSetDefault }: {
   kind: CopilotKind;
   pane: Pick<Pane, "terminalRuntimeId" | "modelId">;
   runtimeOptions: CopilotRuntimeOption[];
   switching: boolean;
   onSwitchRuntime(runtimeId: string): void;
+  /** A fresh conversation on the same agent; the current one stays in the task history. */
+  onNewSession?(): void;
   /** New panes of this copilot open with this pane's agent and account. */
   onSetDefault(): void;
 }) {
@@ -62,6 +64,16 @@ export function AgentChip({ kind, pane, runtimeOptions, switching, onSwitchRunti
               </button>
             );
           })}
+          {onNewSession ? (
+            <button type="button" role="menuitem" className="jc-menu-item" disabled={!runtimeId || switching}
+              onClick={() => { setMenuOpen(false); onNewSession(); }}>
+              <RefreshCw aria-hidden="true" />
+              <span className="jc-menu-item-copy">
+                <strong>{t("Start a new session")}</strong>
+                <small>{t("The copilot starts a fresh conversation; this one stays in the task history.")}</small>
+              </span>
+            </button>
+          ) : null}
           <button type="button" role="menuitem" className="jc-menu-item jc-menu-default" disabled={!runtimeId}
             onClick={() => { setMenuOpen(false); onSetDefault(); }}>
             <BookmarkPlus aria-hidden="true" />

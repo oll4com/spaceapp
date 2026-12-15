@@ -13551,9 +13551,11 @@ export class PostgresSpaceStore implements SpaceStore {
     return { items: rows.rows.map(mapAuditEvent), total };
   }
 
-  async listAuditEventsSince(input: { actions: string[]; since: string; limit?: number }): Promise<AuditEvent[]> {
-    const result = await this.pool.query<AuditEventRow>(`${auditEventSelect} WHERE action = ANY($1::text[]) AND created_at > $2 ORDER BY created_at DESC, id DESC LIMIT $3`,
-      [input.actions, input.since, input.limit ?? null]);
+  /** `actions` empty with a `targetId`: every action on that target (Pane Watch's pane timeline, index idx_audit_target). */
+  async listAuditEventsSince(input: { actions: string[]; since: string; limit?: number; targetId?: string }): Promise<AuditEvent[]> {
+    const result = await this.pool.query<AuditEventRow>(`${auditEventSelect} WHERE (cardinality($1::text[]) = 0 OR action = ANY($1::text[])) AND created_at > $2 AND ($4::text IS NULL OR target_id = $4)
+      AND (cardinality($1::text[]) > 0 OR $4::text IS NOT NULL) ORDER BY created_at DESC, id DESC LIMIT $3`,
+      [input.actions, input.since, input.limit ?? null, input.targetId ?? null]);
     return result.rows.map(mapAuditEvent);
   }
 

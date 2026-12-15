@@ -150,3 +150,9 @@ export function paneDiagnosticsCapture(service: {
       droppedBeforeBatch: 0, events: [{ sequence: seq, occurredAt: at, category: "PANE", ...event }], snapshots: [] });
   };
 }
+
+/** F (operator 15/12): a close outside DELETE /api/panes/:id leaves the same `pane.close` audit row, naming who closed it. */
+export async function auditPaneClose(store: Pick<SpaceStore, "recordAuditEvent">, pane: { id: string; roomId: string }, closedBy: PaneEndActor | "BROWSER_REAPER" | "RUNTIME_DISABLED" | "DOT" | "ROOM_AGENT", traceId: string): Promise<void> {
+  // The close already happened: a failed audit row never fails it.
+  try { await store.recordAuditEvent?.({ actorUserId: null, traceId, action: "pane.close", targetType: "pane", targetId: pane.id, metadata: { roomId: pane.roomId, closedBy } }); } catch { /* the close stands */ }
+}

@@ -308,6 +308,9 @@ export const VAULT_ADB_SERIALS = ["emulator-5554"] as const;
  * shows, so only the lab Google account's logins go there, never another delegated Google login. Checked by the API and the Browser Host.
  */
 export const VAULT_ADB_HANDLES: readonly string[] = ["vault_item:Jn-90OXSHmAX-hrUV5orRw", "vault_item:wgibgv116tKmkK77ex-2jQ"];
+/** A device fill's capability names this pane and frame (no browser pane carries them); the broker then signs only VAULT_ADB_HANDLES. */
+export const VAULT_ADB_PANE = "android-lab";
+export const VAULT_ADB_FRAME = "adb";
 /** The only site a device fill serves: the lab Google account's sign-in. */
 export const VAULT_ADB_ORIGIN = "https://accounts.google.com";
 /** A device's focused field instead of a browser page: one field per fill, the one the agent focused. */
