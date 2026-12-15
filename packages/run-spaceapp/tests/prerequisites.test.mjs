@@ -1152,7 +1152,7 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /WSL2 is missing/);
   await writeFile(join(host, "com.docker.backend.exe.log"),
     "[2026-12-15T03:51:25Z][wsl] hypervisor diagnosis evidence: map[hypervisorLaunchType:off hypervisorPresent:false virtualMachineHost:true virtualizationFirmwareEnabled:true wslError:HCS_E_HYPERV_NOT_INSTALLED]\n" +
-    "WSL2 is unable to start since virtualization is not enabled on this machine.\n[W] no virtualization found: starting engine\n");
+    "WSL2 is unable to start since virtualization is not enabled on this machine.\n[W] no virtualization found: starting engine\nwsl: Failed to detect nested virtualization support, error: ERROR_INVALID_HANDLE\n");
   assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /hypervisor is turned off/);
   await writeFile(join(host, "com.docker.backend.exe.log"), "evidence: map[hypervisorLaunchType:off hypervisorPresent:false virtualizationFirmwareEnabled:false]\n");
   assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /hardware virtualization is not available/);
