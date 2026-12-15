@@ -1146,7 +1146,7 @@ test("a Docker Desktop engine that never starts names Docker's most recent cause
   assert.match(help, /nested virtualization/);
   assert.match(help, /https:\/\/spaceapp\.dev\/docs\/docker-cannot-start\//);
 
-  // Lines copied from Docker Desktop 4.101 host logs (VM251: Windows 11, no nested virtualization).
+  // Lines copied from Docker Desktop 4.101 host logs (a Windows 11 lab VM without nested virtualization).
   await writeFile(join(host, "com.docker.backend.exe.log"),
     "[2026-12-01T07:17:32.580Z][wslexec][E] wsl.exe --version failed (stderr: \"The Windows Subsystem for Linux is not installed.\")\n");
   assert.match(await dockerDesktopFailureHelp({ platform: "win32", env: { LOCALAPPDATA: local } }), /WSL2 is missing/);
