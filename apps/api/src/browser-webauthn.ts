@@ -49,6 +49,10 @@ export const webAuthnAgentNote = (pending: WebAuthnPending) =>
   `Space: the page ${pending.origin} has waited since ${pending.since} for a passkey (navigator.credentials.${pending.kind}); Space cannot answer it from this browser. `
   + "Stop waiting: press the page's Cancel button in the passkey notice (the page then offers another way), or pick another sign-in method (password, code).";
 
+/** The note joins a result's text, except where the text is JSON a reader parses (select_state, masked_screenshot); a 500 on 14/12. */
+export const withWebAuthnNote = (type: string, text: string | null, pending: WebAuthnPending | undefined) =>
+  !pending || type === "select_state" || type === "masked_screenshot" ? text : text ? `${webAuthnAgentNote(pending)}\n\n${text}` : webAuthnAgentNote(pending);
+
 /** The binding's payload, untrusted (any script of the page can call the binding). */
 export function parseWebAuthnReport(payload: unknown): WebAuthnReport | null {
   if (typeof payload !== "string" || payload.length > 200) return null;

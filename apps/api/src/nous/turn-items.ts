@@ -9,7 +9,7 @@ import { NOUS_SAVE_REQUEST } from "./save-request.js";
 export interface NousTurnItem {
   /** Stable across turns: the same item held again keeps its key. */
   key: string;
-  kind: "REQUEST" | "PLAN" | "UTILIZATION" | "STUCK" | "QUESTION" | "REVIEW" | "WAIT";
+  kind: "REQUEST" | "PLAN" | "UTILIZATION" | "STUCK" | "QUESTION" | "REVIEW" | "WAIT" | "TASKS" | "IDLE";
   /** The item's own line: what it is and what to do (the hold repeats it). */
   line: string;
   messageId?: string;
@@ -32,6 +32,8 @@ export interface NousTurnItem {
   need?: number;
   /** Goal 5acd171d: what a left item's re-push is compared on when its line carries more than the item (the push's pane lists, a request's ages). */
   shape?: string;
+  /** IDLE: the operator's own pane, which Nous only flags (a space_pane_checked moves it). */
+  operator?: boolean;
 }
 /** A tool call of the turn (helpers' calls count for their parent turn); `subjects` are toolSubjects' pane and plan keys. */
 export interface NousTurnAct { name: string; args: Record<string, unknown>; ok: boolean; subjects: string[] }
@@ -118,6 +120,12 @@ export const itemActed = (item: NousTurnItem, acts: readonly NousTurnAct[]): boo
     : item.kind === "STUCK" ? acts.some((act) => unsticks(act) && names(act, item))
     // unanswered-waits.ts: a pane asking for help moves by a text or answer to it, a card for the operator, its wait recorded, or its close.
     : item.kind === "WAIT" ? acts.some((act) => (counts(act) || (act.ok && WAIT_ACTS.has(act.name))) && names(act, item))
+    // idle-pane-round.ts: a pane idle past 60 min moves by an act on it, never a verdict alone; a WAITING_OPERATOR verdict naming its open card, or any verdict on the operator's own pane.
+    : item.kind === "IDLE" ? acts.some((act) => act.ok && names(act, item) && (dispatches(act) || WAIT_ACTS.has(act.name) || unsticks(act)
+      || (act.name === "space_pane_checked" && (item.operator || (act.args.verdict === "WAITING_OPERATOR" && /\b(?:notification|nous_decision):[A-Za-z0-9_-]{6,}/.test(String(act.args.note ?? "")))))))
+    // Task review (14/12 stable: a text to a pane about one listed task passed it unreviewed): a task changed, or "keep them all" recorded by its key.
+    : item.kind === "TASKS" ? acts.some((act) => act.ok && ((act.name === "space_task_update" && names(act, item))
+      || (act.name === "space_nous_followup" && act.args.op === "add" && JSON.stringify(act.args).includes(item.key))))
     // A Done record needs no pane and no tokens, so no wait (low mode included) holds a finished request: its Done, a dispatch or a PENDING outcome naming what brings it back moves it.
     : acts.some((act) => counts(act) && !(item.finished && (act.name === "space_nous_followup" || ownerlessPending(act, item))) && names(act, item));
 export const unhandledItems = (items: readonly NousTurnItem[], acts: readonly NousTurnAct[]): NousTurnItem[] => items.filter((item) => !itemActed(item, acts));
@@ -139,6 +147,7 @@ export function renderItemsHold(reason: string, items: readonly NousTurnItem[], 
     + "a request or plan that waits gets its next step sent to a pane (space_send_to_pane, space_copilot_brief, space_open_panes, space_execute prompt) "
     + "naming its id or plan, or its wait recorded (space_plan_update waitsOn, space_pane_checked WAITING_*, a space_nous_followup naming it); idle capacity gets parallel work started "
     + "(a pane, space_subagents) or what blocks it recorded (space_nous_followup add naming utilization); "
+    + "a pane idle past 60 min gets an act on it (its next step, \"continue\", an answer or a card, \"save to memory\" and close), never a verdict alone; "
     + "a stuck pane is restarted, stopped or closed (space_restart_pane, space_stop_pane, space_close_pane, space_execute); "
     + `${REVIEW_ACT_LINE}. `
     + `If something blocks an item, write it in words instead of NOTHING_NEW.${question}`;

@@ -82,7 +82,7 @@ async function setup() {
 }
 
 describe("Telegram integration API", () => {
-  it("rejects every mutation before side effects for non-admins and disabled Codex", async () => {
+  it("rejects every mutation before side effects for non-admins, and the Codex switch never gates Telegram", async () => {
     const { app, store, persistence, clientFactory } = await setup();
     const mutations = [
       { method: "POST" as const, url: "/api/integrations/telegram/pairings", payload: { botToken: token } },
@@ -103,11 +103,9 @@ describe("Telegram integration API", () => {
       }
       await store.updateCliRuntimeSetting("cli:codex", { enabled: false, confirmationToken: "e".repeat(32) }, "user:admin");
       const admin = authHeaders("ADMIN");
-      for (const mutation of mutations) {
-        const response = await app.inject({ ...mutation, headers: { cookie: admin.cookie, "x-space-csrf-token": admin.csrf } });
-        expect(response.statusCode, mutation.url).toBe(409);
-        expect(response.json().error.code).toBe("CODEX_MASTER_DISABLED");
-      }
+      // A Nous Cloud box pairs its own bot with Codex off (plan wRch_ZXi5o9t Γ1): the PATCH reaches the manager (no bot yet: 409 of its own).
+      const patch = await app.inject({ method: "PATCH", url: "/api/integrations/telegram", payload: { isEnabled: true }, headers: { cookie: admin.cookie, "x-space-csrf-token": admin.csrf } });
+      expect(patch.json().error.code).toBe("TELEGRAM_NOT_CONNECTED");
       const status = await app.inject({ method: "GET", url: "/api/integrations/telegram", headers: { cookie: admin.cookie } });
       expect(status.statusCode).toBe(200);
       expect(await persistence.getIntegration()).toEqual(before);

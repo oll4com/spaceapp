@@ -102,7 +102,7 @@ const workspace: SetupFeature[] = [
   feature("dock:tasks", "Tasks", "Follow your assistants' tasks and progress.", "View running and completed agent work from your Space account.", "AUTHORIZED_SERVICE", { required: true }),
   feature("dock:agent-files", "Agent Files", "Find documents and images created by assistants.", "Preview, organize and download permitted files through Space storage.", "AUTHORIZED_SERVICE", { required: true }),
   feature("dock:settings", "Settings", "Adjust your Space later.", "Manage your appearance, connections, privacy and workspace tools. This dock cannot be hidden.", "AUTHORIZED_SERVICE", { required: true }),
-  feature("pane:browser", "Browser", "Browse beside your work.", "Open supported websites in a managed browser; individual sites may ask for their own login.", "BROWSER_RUNTIME", { rule: "browser-host" }),
+  feature("pane:browser", "Browser", "Browse beside your work.", "Open supported websites in a managed browser; individual sites may ask for their own login. Needs the large install profile (8 CPUs, 15 GiB memory); a smaller install leaves it off.", "BROWSER_RUNTIME", { rule: "browser-host" }),
   feature("dock:clipboard", "Clipboard", "Keep useful text and plans.", "Save and reuse notes through your Space account; browser clipboard access follows browser permissions.", "AUTHORIZED_SERVICE"),
   feature("dock:links", "Links", "Keep websites and references together.", "Save and reopen links related to your work without a separate account.", "AUTHORIZED_SERVICE"),
   feature("dock:agent-sessions", "Sessions", "Return to supported assistant sessions.", "Review or resume sessions only when their agent adapter supports it.", "AUTHORIZED_SERVICE"),
@@ -111,7 +111,7 @@ const workspace: SetupFeature[] = [
   feature("dock:media", "Media", "Preview images and recordings.", "Use the existing Media dock for supported audio, video and image files.", "AUTHORIZED_SERVICE", { rule: "media-service" }),
   feature("pane:youtube", "YouTube", "Watch reference videos beside your work.", "Basic supported playback needs internet but no YouTube API key.", "VIDEO_PLAYER", { rule: "youtube-pane", dataUse: "Playback follows the publisher and video platform's own data policy." }),
   feature("utility:snip", "Screen capture", "Capture and annotate a screen area.", "The existing Snip Tool captures only after an explicit action and any needed OS/browser permission.", "CAPTURE_PERMISSION", { rule: "snip-tool", dataUse: "Only the screen area you choose is captured." }),
-  feature("pane:files", "File Manager", "Browse permitted project files.", "Inspect, upload and organize files within authorized roots. Off by default for Everyday Minimal/Balanced.", "FILE_SERVICE", { rule: "filebrowser-service", dataUse: "Reads files you open within permitted roots." }),
+  feature("pane:files", "File Manager", "Browse permitted project files.", "Inspect, upload and organize files within authorized roots, starting in the room's folder where assistants write. On from Balanced.", "FILE_SERVICE", { rule: "filebrowser-service", dataUse: "Reads files you open within permitted roots." }),
   feature("pane:demos", "Demo Projects", "Try supported development examples.", "Run the built-in sample projects on a compatible local project runtime.", "DEMO_RUNTIME", { rule: "demo-runtime", cost: "LOCAL_RESOURCES" }),
   feature("dock:source-control", "Git & source control", "Review project changes.", "Inspect local Git and worktrees; private remote repositories need separately scoped authorization.", "LOCAL_GIT", { rule: "git-plugin", dataUse: "Reads the selected repository's Git metadata." }),
   feature("dock:cli", "CLI tools", "Manage your chosen coding agents.", "This dock shows available CLI tools; enabling it does not install or select every agent.", "AUTHORIZED_SERVICE"),
@@ -199,9 +199,12 @@ export function removeSetupFeature(requestedIds: readonly SetupFeatureId[], feat
 }
 
 const essentials: SetupFeatureId[] = ["agent:opencode", "pane:chat", "dock:rooms", "dock:tasks", "dock:agent-files", "dock:settings"];
-const balanced: SetupFeatureId[] = ["pane:browser", "dock:clipboard", "dock:links", "dock:agent-sessions", "widget:clock", "widget:countdown-timer"];
+const balanced: SetupFeatureId[] = ["pane:browser", "pane:files", "dock:clipboard", "dock:links", "dock:agent-sessions", "widget:clock", "widget:countdown-timer"];
 const creator: SetupFeatureId[] = ["dock:media", "pane:youtube", "utility:snip"];
-const developer: SetupFeatureId[] = ["pane:files", "pane:demos", "dock:source-control", "dock:cli", "utility:worktrees"];
+const developer: SetupFeatureId[] = ["pane:demos", "dock:source-control", "dock:cli", "utility:worktrees"];
+
+/** A new owner's starting level: Balanced, so Browser (where the install runs it), File Manager and Clipboard are on. */
+export const DEFAULT_SETUP_LEVEL: SetupLevel = "balanced";
 
 export function buildSetupSelection(
   persona: SetupPersona,

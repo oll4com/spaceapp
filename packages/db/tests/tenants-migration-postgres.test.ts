@@ -25,6 +25,7 @@ describe.skipIf(unavailable !== null)(`Tenants M0-M6 0359-0409${unavailable ? ` 
       await applyPendingMigrations(client, until("0359_tenants.sql"));
       await client.query("INSERT INTO users (id, email, role) VALUES ('user:operator', 'operator@example.com', 'ADMIN')");
       await applyPendingMigrations(client, until("0372_tenant_id_m2_part01.sql"));
+      // A row as that schema holds it: today's createRoom also writes later columns (copilots_only), absent before 0409.
       await client.query(`INSERT INTO rooms (id, name, description, room_order, pane_cap, trace_id, created_at, updated_at, kind, owner_user_id)
         VALUES ('room:beforem2', 'Before M2', '', 0, 16, 'trace:tenants', now(), now(), 'WORKSPACE', 'user:operator')`);
       await applyPendingMigrations(client, until("0409_channel_provider_tenant.sql"));

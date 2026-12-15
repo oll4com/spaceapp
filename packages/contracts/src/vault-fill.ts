@@ -30,6 +30,12 @@ export const vaultHostFillRequestSchema = z.object({
 }).strict();
 export type VaultHostFillRequest = z.infer<typeof vaultHostFillRequestSchema>;
 
+/** A fill into an allowlisted Android lab device over adb (capability bound to paneId "android-lab", targetId = serial). */
+export const vaultHostAdbFillRequestSchema = z.object({
+  mode: z.literal("ADB"), totp: z.boolean(), capability: vaultUseCapabilitySchema, keyEnvelope: vaultSymmetricEnvelopeSchema,
+  fieldEnvelopes: z.partialRecord(z.enum(VAULT_FIELD_ROLES), vaultSymmetricEnvelopeSchema)
+}).strict();
+
 /**
  * NEW_ACCOUNT under the operator's sign-up grant (option B): no item or delegation exists yet, so the host is bound to this
  * pane, target, frame and exact origin by the request and re-checks them on the live page; the broker generates the password

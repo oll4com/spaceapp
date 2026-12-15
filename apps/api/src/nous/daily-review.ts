@@ -107,6 +107,8 @@ const DEFERRAL_HOLDS: Array<[string, RegExp]> = [
  * (a pane or service resuming, coming back, finishing) is not a time; tools.ts refuses it on a follow-up unless a hold above names its time.
  */
 export const OPEN_ENDED_WAIT = /\b(?:once|when(?:ever)?|until|after|as soon as)\b[^.\n]{0,60}?\b(?:resum|is back|comes? back|returns?\b|recover|restart|reopen|unblock|is (?:free|idle|ready|up|online)\b|finish|complet|ends?\b|is done\b)/i;
+/** What tools.ts appends to a follow-up the run-now check found no hold for (set anyway, operator 10/12 7e946cdd); it names no hold itself. */
+export const NO_HOLD_MARK = "[no hold named: could run now, do it when this fires]";
 /** The reason tools.ts appends to a wait the run-now gate let through on it: "(wait reason: …)" on a follow-up, "(reason: …)" on a plan or goal. */
 const WAIT_REASON = /\((?:wait )?reason: [^]+\)\s*$/;
 /** The hold a deferral's words name (R22-5's heuristic), undefined when none: then it could run the same day. */

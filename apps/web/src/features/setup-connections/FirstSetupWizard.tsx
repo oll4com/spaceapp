@@ -3,7 +3,7 @@ import { SetupAssistantHelp, type SetupAssistantResponse } from "./SetupAssistan
 import { verifySelectedSetupClientRuntimes, type SetupClientRuntimeClient } from "./setup-client-runtime-check.js";
 import { SetupCaptureCheck, type SetupCaptureClient } from "./SetupCaptureCheck.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { buildSetupSelection, getSetupDependencyClosure, removeSetupFeature, getAllLiveAudioProviders, SETUP_CATALOG, type SetupFeatureId, type SetupLevel, type SetupPersona } from "@space/contracts";
+import { buildSetupSelection, DEFAULT_SETUP_LEVEL, getSetupDependencyClosure, removeSetupFeature, getAllLiveAudioProviders, SETUP_CATALOG, type SetupFeatureId, type SetupLevel, type SetupPersona } from "@space/contracts";
 import { SpaceToggle } from "../ui-controls/SpaceToggle.js";
 import { SetupVoiceConnection, type SetupVoiceChoice, type SetupVoiceClient } from "./SetupVoiceConnection.js";
 import { runSetupVoiceAudioCheck, type SetupVoiceAudioClient } from "./setup-voice-audio.js";
@@ -137,7 +137,7 @@ export function FirstSetupWizard({ client, onOpenChange, onOpenAgentLogin, onFin
   const [modelChoice, setModelChoice] = useState("auto");
   const [draft, setDraft] = useState<DraftView | null>(null);
   const [persona, setPersona] = useState<SetupPersona>("everyday");
-  const [level, setLevel] = useState<SetupLevel>("minimal");
+  const [level, setLevel] = useState<SetupLevel>(DEFAULT_SETUP_LEVEL);
   const [requested, setRequested] = useState<SetupFeatureId[]>([]);
   const [undoPreset, setUndoPreset] = useState<{ persona: SetupPersona; level: SetupLevel; requested: SetupFeatureId[] } | null>(null);
   const [exploring, setExploring] = useState(false);

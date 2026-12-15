@@ -97,7 +97,7 @@ Call `space_freelance_next` (waitMs up to 120000) until `done=true`:
   cannot open the post (Browser Host unavailable, sign-in or a challenge blocked), leave the lead as it is and name the
   blocker in your answer; a follow-up you wrote nothing for comes back after 30 minutes (12/11: 7 Upwork leads closed
   LOST unopened while the Browser Host was down).
-- `waiting=true`: the run is paused; call `space_freelance_next` again.
+- `waiting=true`: the run is paused, or (`reason: EMPTY`) an item you took is not reported yet: report it, then call `space_freelance_next` again.
 
 When the queue is empty the run ends. The scheduler starts the next run on new mail, and when nothing has waited for
 20 minutes it adds a hunt brief (`payload.hunt`, "Volume until the first 5 reviews" below) and starts a run for it.

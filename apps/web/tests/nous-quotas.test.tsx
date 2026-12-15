@@ -98,6 +98,9 @@ describe("Nous Quotas view (operator 2026-10-29, plan clipboard:4pyungpPsrfD)", 
     render(<NousQuotas active isAdmin />);
     const view = await screen.findByRole("region", { name: "Quotas" });
     expect(await within(view).findByText("alpha@example.test")).toBeTruthy();
+    // Operator 15/12 (nous_msg:f6b97aa9): the ADMIN view too leads with every provider's week left, per provider only.
+    await waitFor(() => expect([...view.querySelectorAll(":scope > .aiq > .aiq-provider strong")].map((node) => node.textContent)).toEqual(["Codex", "Antigravity", "Claude"]));
+    expect(view.querySelector(':scope > .aiq > [data-provider="codex"] .aiq-avg[title*="weekly"] b')?.textContent).toBe("65%");
     // A reset more than a day away names its date and time.
     expect([...view.querySelectorAll(".account-quota-cell small")].some((node) => /^resets \w{3} \d{1,2} \w{3} \d{2}:\d{2}$/.test(node.textContent ?? ""))).toBe(true);
     fireEvent.click(await within(view).findByRole("button", { name: "Resets 2" }));

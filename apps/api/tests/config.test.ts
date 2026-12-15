@@ -170,6 +170,14 @@ describe("Space API config", () => {
     expect(configured.spaceMemoryLockPath).toBe("/tmp/canonical-memory.lock");
   });
 
+  it("turns memory browsing on for a public install, on its data volume, unless set to false", () => {
+    const publicInstall = getApiConfig({ SPACE_PUBLIC_DISTRIBUTION: "true" });
+    expect(publicInstall.memoryGraphEnabled).toBe(true);
+    expect(publicInstall.memoryMutationsEnabled).toBe(false);
+    expect(publicInstall.memoryGraphRoot).toBe("/var/lib/spaceapp/memory-graph");
+    expect(getApiConfig({ SPACE_PUBLIC_DISTRIBUTION: "true", SPACE_MEMORY_GRAPH_ENABLED: "false" }).memoryGraphEnabled).toBe(false);
+  });
+
   it("keeps voice transcription disabled by default and parses explicit OpenAI settings", () => {
     const defaults = getApiConfig({});
     expect(defaults.voiceTranscriptionEnabled).toBe(false);

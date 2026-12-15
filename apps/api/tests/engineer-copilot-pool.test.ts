@@ -102,6 +102,27 @@ describe("Engineer Copilot pool", () => {
     expect(f.workers()).toHaveLength(0);
   });
 
+  it("warns once per pane and reason while a finished project's worker refuses its close, and closes it once allowed", async () => {
+    const f = pool();
+    await f.submit(1);
+    const warn = vi.fn();
+    let refusal: string | null = "This pane stays open: it waits for the operator.";
+    const make = () => createEngineerPool({ ...f.deps, service: f.service, store: f.store, log: { warn },
+      closePane: async (owner, pane) => { if (refusal) throw new Error(refusal); return f.deps.closePane(owner, pane); } });
+    const engineer = make();
+    await engineer.tick();
+    const [project] = await f.service.projects(OWNER);
+    await f.service.setStatus(OWNER, project!.id, "CANCELLED", { role: "LEAD", paneId: null }, "Not needed.");
+    for (let i = 0; i < 3; i += 1) await engineer.tick();
+    expect(warn).toHaveBeenCalledTimes(1);
+    refusal = "Another reason.";
+    await engineer.tick();
+    expect(warn).toHaveBeenCalledTimes(2);
+    refusal = null;
+    expect((await engineer.tick())[0]!.closed).toHaveLength(1);
+    expect(f.workers()).toHaveLength(0);
+  });
+
   it("tells an idle lead about QUEUED projects once per change of that set, never while it is busy", async () => {
     const f = pool();
     let idle = false;

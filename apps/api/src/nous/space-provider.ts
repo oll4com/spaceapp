@@ -145,6 +145,12 @@ const CREDIT_REFUSAL = /\bcredit_(?:spent|expired|not_recorded)\b/;
 const CREDIT_REST_MS = 6 * 3_600_000;
 // A pool with no usable account (Gateway 503 no_accounts, 9 OVH and 2 Groq turns failed 8-10/12) rests like a quota refusal, not the 1-minute outage rest.
 const NO_ACCOUNTS = /\bno_accounts\b/;
+// 13-14/12: Argon's 404 rested 1 min each time and failed 14 turns over to Bedrock; a dead model (HTTP 404) 3 times in a row rests 30 min, doubling to 6 h, until it answers.
+// Only the 404: a throttle, quota or transient outage keeps its own rest, so no live route is held longer.
+const DEAD_MODEL = /returned HTTP 404\b/;
+const FAIL_STREAK = 3;
+const STREAK_REST_MS = 30 * 60_000;
+const STREAK_MAX_MS = 6 * 3_600_000;
 
 /** A route that refused: what, why, and when it is expected back. */
 // 6/12 13:16Z (nous_msg:b09cb0bd): Antigravity's HTTP 403 with every other route out of quota posted "The turn failed" and retried every few seconds.
@@ -188,12 +194,17 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
     if (entry && entry.until <= now()) cooling.delete(route);
     return cooling.get(route) ?? null;
   };
+  const streak = new Map<NousRoute, number>();
+  const answered = (route: NousRoute) => { cooling.delete(route); streak.delete(route); };
   function failed(attempt: SpaceAttempt, text: string, route?: SpaceRoute): SpaceRouteFailure {
     const kind = classifySpaceFailure(text);
     const reset = refusalResetAt(text, now());
+    const run = kind === "unavailable" && DEAD_MODEL.test(text) ? (streak.get(attempt.route) ?? 0) + 1 : 0;
+    if (run) streak.set(attempt.route, run);
     if (kind === "quota" || kind === "throttle" || kind === "unavailable") {
       const until = kind === "quota" ? (CREDIT_REFUSAL.test(text) ? reset ?? now() + CREDIT_REST_MS : Math.min(reset ?? Infinity, now() + QUOTA_PROBE_MS))
-        : reset ?? now() + (SILENT.test(text) ? SILENT_MS : NO_ACCOUNTS.test(text) ? QUOTA_PROBE_MS : TRANSIENT_MS);
+        : reset ?? now() + Math.max(SILENT.test(text) ? SILENT_MS : NO_ACCOUNTS.test(text) ? QUOTA_PROBE_MS : TRANSIENT_MS,
+          run >= FAIL_STREAK ? Math.min(STREAK_REST_MS * 2 ** (run - FAIL_STREAK), STREAK_MAX_MS) : 0);
       cooling.set(attempt.route, { until, kind, reason: text, quotaKey: route?.quota?.key });
     }
     return { route: attempt.route, name: attempt.name, model: attempt.model, kind, reason: text, resetAt: reset === null ? null : new Date(reset).toISOString() };
@@ -259,7 +270,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
           result = { text: error instanceof Error ? error.message : String(error), isError: true } as T;
         }
         if (!result.isError) {
-          cooling.delete(attempt.route);
+          answered(attempt.route);
           return { ...result, attempt, failures };
         }
         let text = result.text || "The provider stopped.";
@@ -287,7 +298,7 @@ export function createSpaceRouter(deps: { routes(): Promise<SpaceRoute[]>; now?:
           result = { text: error instanceof Error ? error.message : String(error), isError: true } as T;
         }
         if (!result.isError) {
-          cooling.delete(attempt.route);
+          answered(attempt.route);
           return { ...result, attempt, failures };
         }
         last = failed(attempt, result.text || "The provider stopped.", routes.find((route) => route.route === attempt.route));

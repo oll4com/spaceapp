@@ -749,8 +749,11 @@ export function nousScore(input: NousScoreInput): Pick<NousScore, "score" | "til
   // shortcut: a pane counts as on a variable when a working plan's title or a working pane's report names every word of it; link plans to variables if this misses.
   const covered = (label: string) => (input.working ?? []).some((text) => names(text, label));
   const withMove = shared.filter((entry) => variableMoves[entry.key]);
-  // Response time's 5 % counts only today's part: past days are no move's to cut (14/11, one fixed 160 s answer pushed every 15 min).
-  const unworkedVariable = (entry: (typeof shared)[number]) => score < 0 && (entry.key === "response" ? (todayResponse!.points / lost) * 100 : entry.share) > 5 && !covered(entry.label);
+  // Response time's and Daily Nous errors' 5 % count only today's part: past days are no move's to cut (14/11, one fixed 160 s answer pushed every 15 min;
+  // 14/12, 9 projects for 3 fixed errors kept in the 7-day window).
+  const todayErrors = dailyErrors.find((item) => item.label.startsWith("Today"))!;
+  const unworkedVariable = (entry: (typeof shared)[number]) => score < 0 && (entry.key === "response" ? (todayResponse!.points / lost) * 100
+    : entry.key === "dailyErrors" ? (todayErrors.points / lost) * 100 : entry.share) > 5 && !covered(entry.label);
   const variableLever = (entry: (typeof shared)[number], prefix = ""): NousScoreLever => ({ id: null,
     label: `${entry.label} (${entry.share}% of the negative)`, points: entry.points,
     perDay: entry.key === "dailyErrors" ? round(entry.points / windowDays) : entry.key === "response" ? todayResponse!.points : 0, action: `${prefix}${variableMoves[entry.key]!}` });

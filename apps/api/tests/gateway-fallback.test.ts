@@ -32,4 +32,14 @@ describe("createGatewayFallback", () => {
     expect(await asked()).toEqual(["c"]);
     expect(await asked()).toEqual(["a", "b", "c"]);
   });
+
+  it("gives a route its own timeout over the caller's (the card translator's Codex route answers in 30-64 s, its free pools get 30 s)", async () => {
+    const fetchImpl = vi.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(answer.clone()), 50);
+      init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal!.reason); });
+    }));
+    const ask = createGatewayFallback(fetchImpl as never);
+    await expect(ask({ root: "http://gw", headers: {}, pools: [{ path: "/v1", model: "slow" }], body: {}, timeoutMs: 10 })).rejects.toThrow("slow unreachable");
+    expect((await ask({ root: "http://gw", headers: {}, pools: [{ path: "/v1", model: "slow", timeoutMs: 1000 }], body: {}, timeoutMs: 10 })).content).toBe("ok");
+  });
 });

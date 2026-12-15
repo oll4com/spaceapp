@@ -39,6 +39,8 @@ export interface EngineerCopilotRepository {
   move(owner: string, id: string, to: EngineerProjectStatus, patch: EngineerMovePatch, leaseMs: number): Promise<EngineerProject | null>;
   /** The worker's heartbeat: renews an active project's lease while `paneId` is its pane; null otherwise. */
   renewLease(owner: string, id: string, paneId: string, leaseMs: number): Promise<EngineerProject | null>;
+  /** A quota handover: an open project held by `fromPaneId` moves to `toPaneId` in one write (an active one's lease renewed); null if another pane holds it. */
+  transferPane(owner: string, id: string, fromPaneId: string, toPaneId: string, leaseMs: number): Promise<EngineerProject | null>;
   /** Adds areas to an active project, or names the project that holds one of them. */
   widenAreas(owner: string, id: string, areas: string[]): Promise<{ project: EngineerProject } | { conflict: { projectId: string; area: string } } | null>;
   /** Active projects past their lease go back to READY (attempts + 1), or BLOCKED once attempts reach ENGINEER_MAX_ATTEMPTS. */
@@ -118,6 +120,14 @@ export class InMemoryEngineerCopilotRepository implements EngineerCopilotReposit
     if (row?.ownerUserId !== owner || !isActive(row.status) || row.paneId !== paneId) return null;
     const at = this.now();
     const next = { ...row, leaseUntil: plusMs(at, leaseMs), updatedAt: at };
+    this.projects.set(id, next);
+    return copy(next);
+  }
+  async transferPane(owner: string, id: string, fromPaneId: string, toPaneId: string, leaseMs: number) {
+    const row = this.projects.get(id);
+    if (row?.ownerUserId !== owner || ENGINEER_CLOSED_STATUSES.includes(row.status) || row.paneId !== fromPaneId) return null;
+    const at = this.now();
+    const next = { ...row, paneId: toPaneId, leaseUntil: isActive(row.status) ? plusMs(at, leaseMs) : row.leaseUntil, updatedAt: at };
     this.projects.set(id, next);
     return copy(next);
   }
@@ -292,6 +302,12 @@ export class PostgresEngineerCopilotRepository implements EngineerCopilotReposit
     const at = this.now();
     return this.one(`UPDATE engineer_copilot_projects SET lease_until=$4::timestamptz, updated_at=$5::timestamptz
       WHERE owner_user_id=$1 AND id=$2 AND pane_id=$3 AND ${ACTIVE_SQL} RETURNING ${PROJECT_COLUMNS}`, [owner, id, paneId, plusMs(at, leaseMs), at], projectRow);
+  }
+  transferPane(owner: string, id: string, fromPaneId: string, toPaneId: string, leaseMs: number) {
+    const at = this.now();
+    return this.one(`UPDATE engineer_copilot_projects SET pane_id=$4, lease_until=CASE WHEN ${ACTIVE_SQL} THEN $5::timestamptz ELSE lease_until END, updated_at=$6::timestamptz
+      WHERE owner_user_id=$1 AND id=$2 AND pane_id=$3 AND status <> ALL($7::text[]) RETURNING ${PROJECT_COLUMNS}`,
+    [owner, id, fromPaneId, toPaneId, plusMs(at, leaseMs), at, [...ENGINEER_CLOSED_STATUSES]], projectRow);
   }
   widenAreas(owner: string, id: string, areas: string[]) {
     return this.ownerLocked(owner, async (client) => {

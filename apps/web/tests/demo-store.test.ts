@@ -197,6 +197,9 @@ describe("Space deterministic demo store", () => {
 
     const session = await store.api.sendAgentMessage(chat.id, "Run production deploy");
     expect(session.messages.at(-1)?.content).toBe(DEMO_LOCAL_REPLY);
+    // The feed sorts by createdAt then id: the new messages must sort after every older one.
+    const sorted = [...session.messages].sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.id.localeCompare(b.id));
+    expect(sorted.map((m) => m.id)).toEqual(session.messages.map((m) => m.id));
   });
 
   it("returns contract-valid deterministic toolbar metrics", async () => {

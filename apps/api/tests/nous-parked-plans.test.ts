@@ -1,6 +1,6 @@
 import { clipboardItemSchema, planIsParked, planParkedSchema, type ClipboardItem, type UpdatePlanProgressRequest } from "@space/contracts";
 import { describe, expect, it } from "vitest";
-import { createParkedPlans, derivedPark, parkedNudge, parkedSince, PARKED_MOVE_MS } from "../src/nous/parked-plans.js";
+import { createParkedPlans, derivedPark, parkedNudge, parkedSince, PARKED_MOVE_MS, STALE_ASK_MS } from "../src/nous/parked-plans.js";
 
 const NOW = Date.parse("2026-11-13T10:00:00.000Z");
 const step = (order: number, status: "PENDING" | "COMPLETED") => ({ id: `step-${order}`, order, title: `Step ${order}`, status });
@@ -114,5 +114,20 @@ describe("parkedNudge day-2 order (W50: Parked plans -2 x days²)", () => {
     // NOUS and THIRD_PARTY keep their own orders.
     expect(parkedNudge(parked("NOUS"), since + PARKED_MOVE_MS, 3_600_000, 0)?.line).toContain("do it now");
     expect(parkedNudge(parked("THIRD_PARTY"), since + PARKED_MOVE_MS, 3_600_000, 0)?.line).toContain("check for their answer now");
+  });
+  it("holds a plan on its own open ask until it is stale, then orders it once: close with what was done or ask once more (W51 ProxdWUf5jYV)", () => {
+    const asked = since + 2 * PARKED_MOVE_MS;
+    const ask = { id: "nous_decision:abc", title: "Close the last step?", createdAt: new Date(asked).toISOString(), refs: { prediction: { answer: "Close it", confidence: 55 } } };
+    // Its ask is waiting on the operator: the day-2 order does not ask again.
+    expect(parkedNudge(parked("OPERATOR"), asked + STALE_ASK_MS - 1, 3_600_000, 0, ask)).toBeNull();
+    const due = parkedNudge(parked("OPERATOR"), asked + STALE_ASK_MS, 3_600_000, since + PARKED_MOVE_MS, ask);
+    expect(due?.line).toContain('your ask nous_decision:abc "Close the last step?" is unanswered 2 d');
+    expect(due?.line).toContain("progressPercentage 100");
+    expect(due?.line).toContain('as you predicted ("Close it")');
+    expect(due?.line).toContain("replaces nous_decision:abc");
+    // Once per stale ask.
+    expect(parkedNudge(parked("OPERATOR"), asked + 2 * STALE_ASK_MS, 3_600_000, asked + STALE_ASK_MS, ask)).toBeNull();
+    // A NOUS condition keeps its own order.
+    expect(parkedNudge(parked("NOUS"), asked + STALE_ASK_MS, 3_600_000, 0, ask)?.line).toContain("do it now");
   });
 });

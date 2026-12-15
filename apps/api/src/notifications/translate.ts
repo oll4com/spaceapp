@@ -61,9 +61,10 @@ export function createCardTranslator(options: { baseUrl: string | null; keyFile:
         + "and a mail's subject or a list's name in quotes exactly as they are. Translate labels such as \"Template:\" or \"Sender:\". "
         + "Translate every part of a value, the fixed phrase around a name or a quoted subject too (\"Sign in to …\", \"What should happen with the mail from …\"). "
         + "Keep line breaks, bullets and numbering. Answer with only a JSON object with the same keys.";
+      // Codex last gets 90 s (stable 7 days to 14/12: 85 of 782 luna answers took 30-64 s, so 30 s cut the last route and a free pool's non-JSON answer threw the card away).
       // Stage 8: a flawed answer asks the next route like an unusable one; when every route's is, the card shows its original (the first one comes back, so it is checked again).
       const flawOf = (answer: Record<string, unknown> | null) => answer && Object.entries(asked).map(([key, text]) => language === "el" && typeof answer[key] === "string" ? translationFlaw(text, answer[key]) : null).find(Boolean);
-      const { content } = await askGateway({ root, headers, pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna" }], timeoutMs: 30_000,
+      const { content } = await askGateway({ root, headers, pools: [...GRANTED_POOLS, ...TRANSLATOR_POOLS, ...MORE_FREE_POOLS, { path: "/v1", model: options.model ?? "gpt-5.6-luna", timeoutMs: 90_000 }], timeoutMs: 30_000,
         body: { messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(asked) }] }, accept: (answer) => { const parsed = objectIn(answer); return parsed !== null && !flawOf(parsed); } });
       const parsed = objectIn(content);
       if (!parsed) throw new Error(`The card translator's answer was not a JSON object (${typeof content === "string" ? content.length : 0} characters).`);

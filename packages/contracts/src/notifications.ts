@@ -584,6 +584,27 @@ export function needsYouAnswerKind(record: Pick<SpaceNotification, "source" | "k
     label: `answer "${ask.recommended}" when ${record.source.toLowerCase().replace(/_/g, " ")} asks "${ask.question.slice(0, 160)}"` };
 }
 
+/** Operator 14/12 («ο Nous να μαθαίνει από το approve μου»): the operator's acceptance rate of a review kind, kept on each waiting card of it (`payload.approvalRate`). */
+export interface NeedsYouApprovalRate { approved: number; answers: number; percent: number; threshold: number }
+/** The kind a copilot review's acceptance rate is learned over: its copilot and, for one a rule made the operator's (`operatorReads`), that rule and its mailbox. */
+export function needsYouReviewKind(record: Pick<SpaceNotification, "source" | "title" | "body" | "payload">): string | null {
+  const ask = needsYouAsk(record);
+  if (ask.answer.kind !== "COPILOT_DECISION" || ask.answer.item !== "REVIEW" || !ask.options?.includes("Approve")) return null;
+  const reads = record.payload.operatorReads;
+  const from = (record.payload.review as { from?: unknown } | undefined)?.from;
+  return `${record.source}:REVIEW${typeof reads === "string" ? `:${reads}:${typeof from === "string" ? from.toLowerCase() : ""}` : ""}`;
+}
+/** An answer that took the review as it is: Approve with at most three words (a longer note asks for a redraft, R20-9). */
+export function needsYouApproved(answer: string): boolean {
+  const [option, ...note] = answer.split(": ");
+  return option === "Approve" && note.join(": ").split(/\s+/).filter(Boolean).length <= 3;
+}
+/** The rate kept on a card, or null. */
+export function needsYouApprovalRate(record: Pick<SpaceNotification, "payload">): NeedsYouApprovalRate | null {
+  const rate = record.payload.approvalRate as Partial<NeedsYouApprovalRate> | undefined;
+  return rate && [rate.approved, rate.answers, rate.percent, rate.threshold].every((value) => typeof value === "number") ? rate as NeedsYouApprovalRate : null;
+}
+
 /** R27-2: the answer a Nous hands card recommends: the operator goes to the pane now, to the page it names (the card stays for the visit). */
 export const NEEDS_YOU_GO_NOW = "Go now";
 /** Goal 7365014c (Nous 13/11): an agent's hands card for a page, with no options of its own, asks whether to start now, never "when". */

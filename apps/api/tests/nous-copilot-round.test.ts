@@ -30,7 +30,13 @@ it("1/12 stable (MAIL re-listed at each API restart): a new round lists only a 4
 it("1/12 stable (FREELANCE's account item, the operator's, listed to Nous 7 times a day): items only the operator moves are never listed", async () => {
   const round = createCopilotRound(), own = (copilot: string, kind: string) => ({ ...item(copilot, kind, 382), kind });
   expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "CAMPAIGN"), own("DESIGN", "APPROVAL")], at + 2 * hour)).toEqual([]);
-  expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "CAMPAIGN_PAUSED")], at + 2 * hour + 8 * hour)).toEqual([["copilot-round:MAIL", expect.stringContaining("1 open item")]]);
+  expect(await round("o", [own("FREELANCE", "ACCOUNT"), own("MAIL", "REVIEW")], at + 2 * hour + 8 * hour)).toEqual([["copilot-round:MAIL", expect.stringContaining("1 open item")]]);
+});
+
+it("11-14/12 stable (mcamp:S03YMG0vEEjH listed every 4 h for 68 h after Nous resolved its pause card): a paused Mail campaign moves by its own card, never the round", async () => {
+  const round = createCopilotRound(), paused = { ...item("MAIL", "mcamp:S03YMG0vEEjH", 68.2), kind: "CAMPAIGN_PAUSED" };
+  expect(await round("o", [paused], at)).toEqual([]);
+  expect((await round("o", [paused, { ...item("MAIL", "mailrev:r1", 68.2), kind: "REVIEW" }], at + 4 * hour)).map(([, line]) => line)).toEqual([expect.stringMatching(/^Copilot round: MAIL has 1 open item.*REVIEW mailrev:r1/)]);
 });
 
 it("3-4/12 stable (MAIL re-listed within the restart hour by deploys minutes apart): with a store a restarted round lists each 4 h crossing once", async () => {

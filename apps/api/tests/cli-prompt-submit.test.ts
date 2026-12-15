@@ -206,6 +206,12 @@ describe("a fresh Claude session before new copilot work", () => {
     expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:codex" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
     expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r"]);
   });
+  it("clears an idle Antigravity prompt, the second Enter picking /clear from its menu", async () => {
+    const agy = "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)";
+    const cli = terminal(agy, agy, "> /clear", agy, agy);
+    expect(await clearIdleClaudeSession(cli, { ...claude, runtimeId: "cli:gemini" }, "trace:f", "k:f", { delayMs: 0 })).toBe(true);
+    expect(cli.typed).toEqual(["\u001b[200~/clear\u001b[201~", "\r", "\r"]);
+  });
   it("leaves a draft, a working CLI and other CLIs alone", async () => {
     for (const [session, screen] of [[claude, draft("operator words")], [claude, ["✻ Working… (esc to interrupt)", empty].join("\n")],
       [{ ...claude, runtimeId: "cli:opencode" }, empty]] as const) {

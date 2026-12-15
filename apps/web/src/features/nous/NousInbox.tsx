@@ -19,6 +19,7 @@ import { useNousUiState } from "./nous-ui-state.js";
 import { scrollWithin } from "./nous-scroll.js";
 import "./nous-done.css";
 
+const dropSettled = (current: ReadonlyMap<string, boolean>) => [...current.values()].some(Boolean) ? new Map([...current].filter(([, settled]) => !settled)) : current;
 const followUpClientId = () => globalThis.crypto?.randomUUID?.() ?? `fu-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 type Group = "operator" | "new" | "working" | "closed";
@@ -63,7 +64,8 @@ export interface InboxCardSources {
   needs: SpaceNotification[] | null;
   panes?: Map<string, NeedsYouBoardPane>;
   plans?: NousOverview["plans"];
-  renderDecision(decision: NousDecision): ReactNode;
+  /** `onSend` gets the answer's request when the card leaves the list with it (operator 14/12). */
+  renderDecision(decision: NousDecision, onSend?: (work: Promise<unknown>) => void): ReactNode;
   onOpenPlan(id: string): void;
   /** The list keeps one needs-you card open (the one a toast or pop-up was clicked for, first); without it each card keeps its own. */
   openCard?: { id: string | null; set(id: string | null): void };
@@ -73,7 +75,9 @@ export interface InboxCardSources {
  * One Thread (spec v2 §6): a strip by who it waits on, who and what, its line now, meta and progress; the current step's answer only; a click
  * opens its timeline (Nous's notes folded). The same card in Conversation (E5).
  */
-export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thread: InboxThreadView; sources: InboxCardSources; onChanged(): void; asUpdate?: boolean }) {
+export function InboxThreadCard({ thread, sources, onChanged, asUpdate, leave }: { thread: InboxThreadView; sources: InboxCardSources; onChanged(): void; asUpdate?: boolean;
+  /** The list hides the card at once and brings it back with the error if `work` fails (operator 14/12). */
+  leave?(work: Promise<unknown>): void }) {
   const language = useUiLanguage();
   const t = (text: string, vars?: Record<string, string | number>) => uiText(language, text, vars);
   const { confirm, confirmDialog } = useDockConfirm();
@@ -85,11 +89,15 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
   // An answered ask leaves the card at once (operator 13/11: every action reacts at once); a failure brings it back with the error.
   const [answered, setAnswered] = useState<string | null>(null);
   const asks = thread.openAsks.filter((event) => event.ask?.forOperator && event.ref !== answered);
+  // Operator 14/12: what takes the card away (Done, Not relevant, its last ask's answer) leaves at once and runs in the background.
+  const leaves = leave && asks.length <= 1 ? leave : undefined;
   const act = async (input: Parameters<typeof api.actInbox>[1]) => {
-    setBusy(true);
     setError(null);
     if (input.askId) setAnswered(input.askId);
-    try { await api.actInbox(thread.id, input); setText(""); onChanged(); void refreshNotifications(); return true; }
+    const work = api.actInbox(thread.id, input);
+    if (leaves && (!input.askId || asks.length <= 1)) { leaves(work); return true; }
+    setBusy(true);
+    try { await work; setText(""); onChanged(); void refreshNotifications(); return true; }
     catch (failure) { setAnswered(null); setError(messageOf(failure, "That did not work. Try again.")); return false; }
     finally { setBusy(false); }
   };
@@ -127,11 +135,11 @@ export function InboxThreadCard({ thread, sources, onChanged, asUpdate }: { thre
   const single = asks.length === 1 ? cardOf(asks[0]!) : undefined;
   const askNode = (event: InboxEvent) => {
     const decision = event.ref ? sources.decisions.find((item) => item.id === event.ref) : undefined;
-    if (decision) return <div key={event.id} style={{ display: "contents" }}>{sources.renderDecision(decision)}</div>;
+    if (decision) return <div key={event.id} style={{ display: "contents" }}>{sources.renderDecision(decision, leaves)}</div>;
     const card = cardOf(event);
     if (card) return <NeedsYouCard key={event.id} variant="row" facts item={card} pane={card.paneId ? sources.panes?.get(card.paneId) : undefined} unblocks={planUnblocks(card, sources.plans ?? [])}
       {...(sources.openCard ? { open: sources.openCard.id === card.id, onOpenChange: (open: boolean) => sources.openCard!.set(open ? card.id : null) } : {})}
-      onOpenPlan={sources.onOpenPlan} onAnswered={onChanged} panes={sources.panes} live={event.ask?.live}
+      onOpenPlan={sources.onOpenPlan} onAnswered={onChanged} onSend={leaves} panes={sources.panes} live={event.ask?.live}
       {...(single ? { onDismiss: () => act({ verb: "DISMISS" }), history: <InboxThreadHistory thread={thread} own={card.id} /> } : {})} />;
     // shortcut: a record the dock has not loaded answers through the Thread's verbs (no Go to pane); its source card covers that once loaded.
     // Its files show here though (operator nous_msg:acb1aa48, 23/11: an approval of two .md files reached the Nous app with no way to read them).
@@ -315,7 +323,9 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [doneBusy, setDoneBusy] = useState(false);
+  // Operator 14/12: Threads an action took away, hidden at once; true once the server did it (dropped with the next page), removed on failure.
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [failed, setFailed] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [rebuilt, setRebuilt] = useState<string | null>(null);
   const { confirm, confirmDialog } = useDockConfirm();
@@ -329,7 +339,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
     if (!active) return;
     let cancelled = false;
     // What is open comes whole; the closed page is the Archive, every tab's (a search reads every Thread).
-    api.inbox(asked ? { q: asked } : {}).then((next) => { if (!cancelled) { setPage(next); setError(null); } },
+    api.inbox(asked ? { q: asked } : {}).then((next) => { if (!cancelled) { setPage(next); setError(null); setLeaving(dropSettled); } },
       (failure: unknown) => { if (!cancelled) setError(messageOf(failure, "The inbox could not be loaded. Try again.")); });
     return () => { cancelled = true; };
   }, [active, asked, store.inbox, revision]);
@@ -344,16 +354,29 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   };
   // shortcut: the Archive pages with a button, not on scroll; add an IntersectionObserver if the operator asks.
   const loadEarlier = cursor ? <DockButton className="nous-load-earlier" busy={loadingOlder} disabled={loadingOlder} onClick={() => void loadOlder()}>{t("Load earlier")}</DockButton> : null;
-  const threads = useMemo(() => {
+  const loaded = useMemo(() => {
     const first = page?.threads ?? [];
     const ids = new Set(first.map((thread) => thread.id));
     return [...first, ...(older?.threads ?? []).filter((thread) => !ids.has(thread.id))];
   }, [page, older]);
+  const threads = useMemo(() => loaded.filter((thread) => !leaving.has(thread.id)), [loaded, leaving]);
+  const leave = (ids: string[], title: string, work: Promise<unknown>) => {
+    const mark = (settled: boolean | null) => setLeaving((current) => {
+      const next = new Map(current);
+      for (const id of ids) { if (settled === null) next.delete(id); else next.set(id, settled); }
+      return next;
+    });
+    mark(false);
+    setFailed(null);
+    work.then(() => mark(true), (failure: unknown) => { mark(null); setFailed(t("Not done: {title} ({reason}). It is back in the Inbox.", { title, reason: messageOf(failure, t("That did not work. Try again.")) })); })
+      .finally(() => { reload(); void refreshNotifications(); });
+  };
   // The answered cards still in their window: open Threads carry theirs, closed ones come apart (page.answered).
   const answered = useMemo(() => [...threads.filter((thread) => !thread.closedAt), ...page?.answered ?? []].filter((thread) => thread.answered?.length), [threads, page]);
   const panes = useNeedsYouPanes(active && (answered.length > 0 || threads.some((thread) => thread.openAsks.some((event) => event.ref?.startsWith("notification:")))));
   const counts = page?.summary.tabs;
-  const countOf = (id: InboxTabChoice) => id === "ARCHIVE" ? 0 : counts?.[id.toLowerCase() as Lowercase<InboxTab>] ?? 0;
+  const countOf = (id: InboxTabChoice) => id === "ARCHIVE" ? 0 : Math.max(0, (counts?.[id.toLowerCase() as Lowercase<InboxTab>] ?? 0)
+    - loaded.filter((thread) => leaving.has(thread.id) && !thread.closedAt && !thread.held && (thread.tab ?? inboxTabOf(thread)) === id).length);
   const tab = chosen ?? INBOX_TABS.find((id) => countOf(id) > 0) ?? "NEEDS";
   // A clicked needs-you card opens in its Thread, brought into view once the list holds it.
   const scrollTo = useRef<string | null>(focus?.id ?? null);
@@ -373,14 +396,12 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   const read = threads.filter((thread) => thread.closedAt);
   const held = open.filter((thread) => thread.held);
   // «Seen all» marks only the active tab's list (Done or Updates); a request's news is seen and it stays in progress.
-  const seenAll = async (ids: string[]) => {
-    setDoneBusy(true);
+  const seenAll = (ids: string[]) => leave(ids, t("Seen all"), (async () => {
     // Technical: the route takes 500 ids a call (inboxDoneAllInputSchema), so more go in turns.
-    try { for (let at = 0; at < ids.length; at += 500) await api.inboxDoneAll(ids.slice(at, at + 500)); reload(); void refreshNotifications(); }
-    catch (failure) { setError(messageOf(failure, "That did not work. Try again.")); } finally { setDoneBusy(false); }
-  };
+    for (let at = 0; at < ids.length; at += 500) await api.inboxDoneAll(ids.slice(at, at + 500));
+  })());
   const seenAllBar = (ids: string[]) => ids.length ? <div className="nous-inbox-summary">
-    <DockButton className="nous-inbox-done-all" disabled={doneBusy} busy={doneBusy} onClick={() => void seenAll(ids)}>{t("Seen all")}</DockButton>
+    <DockButton className="nous-inbox-done-all" onClick={() => seenAll(ids)}>{t("Seen all")}</DockButton>
   </div> : null;
   // Needs you plan step 11 (12/12): every waiting card written again as today's producers write it; nothing is closed and nothing alerts.
   const rebuildCards = async () => {
@@ -400,7 +421,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
   </div>;
   const cardSources: InboxCardSources = { ...sources, panes, openCard: { id: openCard, set: setOpenCard } };
   // A search keeps its relevance order; every tab sorts by the chosen order (the Archive over the pages loaded so far).
-  const cards = (list: InboxThreadView[], asUpdate = false) => (asked ? list : [...list].sort(byInboxSort[sort])).map((thread) => <InboxThreadCard key={thread.id} thread={thread} sources={cardSources} onChanged={reload} asUpdate={asUpdate} />);
+  const cards = (list: InboxThreadView[], asUpdate = false) => (asked ? list : [...list].sort(byInboxSort[sort])).map((thread) => <InboxThreadCard key={thread.id} thread={thread} sources={cardSources} onChanged={reload} asUpdate={asUpdate} leave={(work) => leave([thread.id], thread.title, work)} />);
   const empty = (title: string) => <DockState kind="empty" icon={Bell} title={t(title)} />;
   const shown = inTab(tab);
   return (
@@ -414,6 +435,7 @@ export function NousInbox({ active, sources, focus, trailing, queue }: {
       </select> : null}
       {confirmDialog}
       {error ? <div><p role="alert">{t(error)}</p><DockButton onClick={reload}>{t("Retry")}</DockButton></div> : null}
+      {failed ? <p role="alert" className="inbox-thread-error">{failed}</p> : null}
       {!page && !error ? <DockState kind="loading" title={t("Loading the inbox")} /> : null}
       {/* shortcut: a tab's cards unmount when another tab shows, so an answer typed and not sent is lost on a tab switch; keep the tabs mounted if the operator asks. */}
       {!page ? null : asked ? <>{threads.length ? null : empty("No thread matches")}{cards(threads)}</>

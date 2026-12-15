@@ -26,13 +26,18 @@ const MENU_KEY = /^\s*(?:\d{1,2}|[yn]|yes|no|skip|cancel)\s*$/i;
 export async function submitCliPrompt(terminal: PromptTerminal, sessionId: string, text: string, traceId: string, key: string,
   options: { waitForComposer?: boolean | "question"; gapMs?: number; delayMs?: number; assertCurrent?: () => Promise<unknown>; onlyWhenReady?: boolean;
     /** OBS-006: the request that typed this text (an HTTP caller's; else traceId, the server's own); a typed prompt starts no native turn to carry it. */
-    requestId?: string; paneId?: string; signal?: AbortSignal } = {}): Promise<void> {
+    beforeRecoveryInput?: () => Promise<void>; requestId?: string; paneId?: string; signal?: AbortSignal } = {}): Promise<void> {
   const screen = await terminal.observeRoomScreenUndimmed(sessionId);
   // onlyWhenReady: a working CLI or a held composer gets nothing typed; the caller holds the text for the next empty prompt.
   const notReady = options.onlyWhenReady ? roomComposerNotReady(screen) : null;
   if (notReady) {
     const submitted = notReady === COMPOSER_HOLDS_TEXT && await submitSpaceDraft(terminal, sessionId, screen, traceId, options);
     throw new SpaceConflictError(`The pane is not confirmed ready for input: ${notReady}${submitted ? " Space typed earlier, now submitted" : ""}; nothing was typed.`);
+  }
+  if (options.beforeRecoveryInput) {
+    if (text !== "continue" || !roomComposerEmpty(screen) || roomComposerNotReady(screen)) throw new SpaceConflictError("The held turn no longer has an empty composer.");
+    await options.beforeRecoveryInput();
+    await options.assertCurrent?.();
   }
   const confirm = text.length > 1 && roomComposerEmpty(screen);
   // As the native turn's space_request_id: an id outside printable ASCII 1-120 is dropped.
@@ -55,10 +60,11 @@ export async function submitCliPrompt(terminal: PromptTerminal, sessionId: strin
  * re-sent ~195k tokens on each of 600 requests in 4 h (5/11). Only an idle, empty Claude prompt is cleared (the copilot's state lives in its
  * store, memory and project folder); then waits for the empty prompt again. Returns whether it cleared.
  * Codex too (its /clear starts a new chat): 10/12 Job Copilot 30 on gpt-6.2-sol never cleared, 88k -> 226k a request in 3 h.
+ * Antigravity too (agy /clear resets the conversation): 14/12 Mail Copilot Andy on gemini-4-neon carried one chat a half day, 205k a request (200M tokens).
  */
 export async function clearIdleClaudeSession(terminal: PromptTerminal, session: { runtimeId: string; sessionId: string }, traceId: string, key: string,
   options: { delayMs?: number; tries?: number } = {}): Promise<boolean> {
-  if (!COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId)) return false;
+  if (!COMPOSER_CHECKED_RUNTIMES.has(session.runtimeId) && session.runtimeId !== "cli:gemini") return false;
   const screen = await terminal.observeRoomScreenUndimmed(session.sessionId);
   if (!roomComposerEmpty(screen) || roomComposerNotReady(screen)) return false;
   await submitCliPrompt(terminal, session.sessionId, "/clear", traceId, `${key}:clear`, options);

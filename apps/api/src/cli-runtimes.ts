@@ -1,3 +1,4 @@
+import { publicImageMissingReason } from "./cli-public-image.js";
 import { execFile } from "./safe-child-process.js";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -353,7 +354,7 @@ async function cliRuntime(
   const adapterEnabled = Boolean(config.cliEnabled && commandRoot && detectedCommandPath && commandIsDirectParity);
   const adapterStatus: AgentRuntime["adapterStatus"] = adapterEnabled
     ? "ENABLED"
-    : config.cliEnabled && commandRoot && commandNameIsSafe(commandName) && commandIsDirectParity && !detectedCommandPath
+    : config.cliEnabled && commandRoot && commandNameIsSafe(commandName) && commandIsDirectParity && !detectedCommandPath && !config.publicDistribution
       ? "ERROR"
       : "DISABLED";
   const credentialsNotManagedBySpace = definition.authMode === "NONE";
@@ -375,6 +376,8 @@ async function cliRuntime(
         ? "Configured command must be a command name inside SPACE_CLI_COMMAND_PATH, not a path."
         : !commandIsDirectParity
           ? `${definition.commandEnv} must be ${definition.commandName} for direct ${definition.key === "codex" ? "VS Code/Codex" : "operator"} parity.`
+        : !detectedCommandPath && config.publicDistribution
+          ? publicImageMissingReason(definition.key, definition.agentName)
         : !detectedCommandPath
           ? `Command ${commandName} was not executable inside SPACE_CLI_COMMAND_PATH for the space service user.`
           : definition.credentialVerifiedReason;

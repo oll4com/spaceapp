@@ -15,8 +15,17 @@ const STOP = new Set(("the and for with that this from not are was were his him 
   + "εδω εκει ποτε παντα θελω εγινε").split(/\s+/));
 const RELATIVE_FLOOR = 0.3;
 
+// Correction nous_msg:fc7a3f15 (14/12): a Greek surname never found the same name joined in a Latin mail address, so Nous answered about another person. A joined token
+// also gives its parts (camelCase, letters beside digits; the whole stays for ids), and ranking matches Greek letters as Latin (latinWords).
+const LATIN: Record<string, string> = { α: "a", β: "v", γ: "g", δ: "d", ε: "e", ζ: "z", η: "i", θ: "th", ι: "i", κ: "k", λ: "l", μ: "m", ν: "n",
+  ξ: "x", ο: "o", π: "p", ρ: "r", σ: "s", ς: "s", τ: "t", υ: "y", φ: "f", χ: "ch", ψ: "ps", ω: "o" };
+const PARTS = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u;
 export const foldWords = (text: string): string[] =>
-  (text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !STOP.has(word));
+  (text.normalize("NFD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+    .flatMap((token) => [token, ...token.split(PARTS).filter((part) => part.length >= 3 && part !== token)])
+    .map((word) => word.toLowerCase()).filter((word) => !STOP.has(word));
+// Ranking only: callers that test foldWords against Greek stems (predictions.ts) keep the Greek words.
+const latinWords = (text: string) => foldWords(text).map((word) => word.replace(/[α-ω]/g, (letter) => LATIN[letter] ?? letter));
 
 /** The docs whose words `query` shares, best first (ties: input order, so pass them newest first). No match, nothing. */
 export function rankByWords<T>(docs: readonly T[], textOf: (doc: T) => string, query: string): Array<{ doc: T; score: number }> {
@@ -45,7 +54,7 @@ function foldedOf(text: string): Folded {
   const older = olderFolded.get(text);
   // Moved, not copied, into the current generation: a text in use is never kept twice.
   if (older) olderFolded.delete(text);
-  const words = older ?? (() => { const list = foldWords(own); return { set: new Set(list), size: list.length }; })();
+  const words = older ?? (() => { const list = latinWords(own); return { set: new Set(list), size: list.length }; })();
   folded.set(own, words);
   foldedChars += own.length;
   if (foldedChars > FOLDED_CHARS) { olderFolded = folded; folded = new Map(); foldedChars = 0; }
@@ -68,7 +77,7 @@ export const warmFolds = (texts: Iterable<string>) => inSlices(texts, foldedOf);
 
 /** rankByWords over an index built once (`index` is called only when the query has words). */
 export function rankIndexed<T>(index: WordIndex<T> | (() => WordIndex<T>), query: string): Array<{ doc: T; score: number }> {
-  const terms = new Set(foldWords(query));
+  const terms = new Set(latinWords(query));
   if (!terms.size) return [];
   const indexed = typeof index === "function" ? index() : index;
   if (!indexed.length) return [];

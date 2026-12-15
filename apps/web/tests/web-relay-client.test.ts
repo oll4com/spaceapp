@@ -10,12 +10,14 @@ import path from "node:path";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
-import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
+import WebSocketClient, { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { isOtherSiteBrowserRequest } from "../../api/src/http-origin-guard.js";
 // @ts-expect-error plain ESM module without types
 import { buildCsr, issueCertificate } from "../web-relay/acme.mjs";
 // @ts-expect-error plain ESM module without types
-import { checkRelayUrl, relayClientAddress } from "../web-relay/client.mjs";
+import { checkRelayUrl, relayClientAddress, RELAY_MAX_FRAME, splitFrames } from "../web-relay/client.mjs";
+// @ts-expect-error plain ESM module without types
+import { RELAY_SIGN_IN_LIMIT } from "../web-relay/boundary.mjs";
 
 const serverPath = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const cleanup: Array<() => void> = [];
@@ -33,12 +35,34 @@ describe("web relay client", () => {
   it("never lets a relayed browser look like loopback and accepts only wss", () => {
     expect(relayClientAddress("203.0.113.9")).toBe("203.0.113.9");
     expect(relayClientAddress("::ffff:198.51.100.2")).toBe("198.51.100.2");
-    for (const bad of ["127.0.0.1", "::ffff:127.0.0.1", "::1", "::", "0.0.0.0", "", undefined, "x, 127.0.0.1"]) {
+    expect(relayClientAddress("2001:4860:4860::8888")).toBe("2001:4860:4860::8888");
+    for (const bad of ["127.0.0.1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::1", "::", "0.0.0.0", "", undefined, "x, 127.0.0.1",
+      "10.1.2.3", "172.20.0.1", "192.168.1.5", "100.64.1.1", "169.254.169.254", "224.0.0.1", "::ffff:10.0.0.1", "fd00::1", "fe80::1"]) {
       expect(relayClientAddress(bad)).toBe("0.0.0.0");
     }
     expect(checkRelayUrl("wss://web-relay.example/")).toBe("wss://web-relay.example");
     expect(checkRelayUrl("ws://127.0.0.1:9")).toBe("ws://127.0.0.1:9");
     expect(() => checkRelayUrl("ws://web-relay.example")).toThrow(/wss/);
+  });
+
+  it("splits a big TLS write into frames the relay accepts (a 1.5 MB script was cut at 16 KB, e2e 14/12)", async () => {
+    // The relay's own frame limit: a bigger frame closes the tunnel (1009).
+    const relay = new WebSocketServer({ port: 0, host: "127.0.0.1", maxPayload: RELAY_MAX_FRAME });
+    cleanup.push(() => relay.close());
+    const frames: number[] = [];
+    const closed = new Promise<number>((resolve) => relay.on("connection", (ws: WebSocket) => {
+      ws.on("message", (data: Buffer) => frames.push(data.length));
+      ws.on("close", (code: number) => resolve(code));
+    }));
+    await new Promise((resolve) => relay.on("listening", resolve));
+    const ws = new WebSocketClient(`ws://127.0.0.1:${(relay.address() as { port: number }).port}`);
+    const duplex = splitFrames(createWebSocketStream(ws));
+    const size = 3 * RELAY_MAX_FRAME + 1234;
+    await new Promise<void>((resolve, reject) => duplex.write(Buffer.alloc(size, 7), (error?: Error | null) => (error ? reject(error) : resolve())));
+    duplex.end();
+    expect(await closed).not.toBe(1009);
+    expect(frames.reduce((a, b) => a + b, 0)).toBe(size);
+    expect(Math.max(...frames)).toBeLessThanOrEqual(RELAY_MAX_FRAME);
   });
 
   it("builds a CSR openssl accepts, for exactly the one name", () => {
@@ -174,12 +198,12 @@ describe("web relay client", () => {
     const other = await browser("/api/echo", { origin: "https://xyz.on.example" });
     expect(JSON.parse(other.body).otherSite).toBe(true);
 
-    for (let i = 0; i < 30; i++) expect((await browser("/api/auth/login", {})).status).toBe(401);
+    for (let i = 0; i < RELAY_SIGN_IN_LIMIT.max; i++) expect((await browser("/api/auth/login", {})).status).toBe(401);
     const limited = await browser("/api/auth/login", {});
     expect(limited.status).toBe(429);
     const status = await browser("/web-relay/status", {}, "GET");
     expect(JSON.parse(status.body)).toMatchObject({ state: "online", host });
     expect(Date.parse(JSON.parse(status.body).certificateExpires)).toBeGreaterThan(Date.now());
-    expect(logins).toBe(30);
+    expect(logins).toBe(RELAY_SIGN_IN_LIMIT.max);
   }, 30_000);
 });

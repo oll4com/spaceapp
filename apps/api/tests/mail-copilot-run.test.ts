@@ -181,6 +181,22 @@ describe("mail copilot run loop", () => {
     }
   });
 
+  it("reads each INBOX thread once when an empty queue runs both the backlog and the whole-inbox scan (goal e803 13/12: 102 threads.get in a refused minute)", async () => {
+    const { app, gmail, paneUrl, headers, agent } = await fixture([{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hi", minutesAgo: 30, labelIds: ["INBOX"], plain: "Hello" }]);
+    try {
+      await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
+      const item = (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
+      await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: item.item.id, outcome: "labeled", summary: "Kept." } });
+      const fetchMock = vi.mocked(gmail.fetchImpl);
+      const before = fetchMock.mock.calls.length;
+      expect((await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json()).toMatchObject({ done: true, reason: "QUEUE_EMPTY" });
+      const reads = fetchMock.mock.calls.slice(before).map(([input]) => new URL(String(input)).pathname).filter((path) => path.endsWith("/threads/t1"));
+      expect(reads).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("does not finish a run while its agent still holds an unreported item, so the item's outcome reaches the run's counters (11/12 report audit, mailrun:iTlNbnAdikFL)", async () => {
     const { app, paneUrl, headers, agent } = await fixture([{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hi", minutesAgo: 30, labelIds: ["INBOX"], plain: "Hello" }]);
     try {
@@ -263,6 +279,26 @@ describe("mail copilot run loop", () => {
       const again = await next();
       expect(again).toMatchObject({ done: false, item: { threadId: "t1", payload: { previously: { type: "SKIPPED" } } } });
       await app.inject({ method: "POST", url: `${cli}/report`, headers: agent, payload: { eventId: again.item.id, outcome: "skipped", summary: "Still later." } });
+      expect(await next()).toMatchObject({ done: true, reason: "QUEUE_EMPTY" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("14/12 engproj:tNCLYpX2kzvV: an INBOX Skroutz order an earlier run handed on (TRIAGED, skroutzOrder) is kept for a reason: no hourly re-offer, no NOT HANDLED", async () => {
+    const { app, headers, agent, repository, pane, store, paneUrl } = await fixture([{ id: "m1", threadId: "t1", from: "Skroutz <noreply@skroutz.gr>", subject: "Νέα παραγγελία για το κατάστημά σας!", minutesAgo: 180, labelIds: ["INBOX"], plain: "Order" }]);
+    const next = async () => (await app.inject({ method: "POST", url: `${cli}/next`, headers: agent, payload: { waitMs: 0 } })).json();
+    try {
+      const owner = (await store.getRoom(pane.roomId)).ownerUserId!;
+      await repository.createEvent({ ownerUserId: owner, paneId: pane.id, runId: "mailrun:earlier", accountEmail: "me@gmail.com", threadId: "t1", messageId: "m1", type: "TRIAGED", status: null, message: "Stays for the runner.", payload: { outcome: "needs_user", skroutzOrder: true } });
+      for (const event of (repository as unknown as { events: Array<{ createdAt: string }> }).events) event.createdAt = new Date(Date.parse(event.createdAt) - 61 * 60_000).toISOString();
+      await repository.createRun({ ownerUserId: owner, paneId: pane.id, status: "RUNNING" });
+      const done = await next();
+      expect(done).toMatchObject({ done: true, reason: "QUEUE_EMPTY" });
+      expect(done.needsAction).toBeUndefined();
+      expect(done.report).toContain("1 Skroutz order for the API runner");
+      // An operator Start keeps it too; the daily pass still re-checks it (offerSkipped true).
+      await app.inject({ method: "POST", url: `${paneUrl}/run/start`, headers });
       expect(await next()).toMatchObject({ done: true, reason: "QUEUE_EMPTY" });
     } finally {
       await app.close();
@@ -1088,6 +1124,32 @@ describe("mail copilot run loop", () => {
     const scan = await service.scanBacklog("user:owner", pane, null, true, false);
     expect((await repository.listEvents("user:owner", { paneId: pane.id, types: ["TRIAGE"], limit: 50 })).map((item) => item.threadId).sort()).toEqual(["ct2", "ct3", "ct4"]);
     expect(scan.kept).toMatchObject({ campaignMail: 1 });
+  });
+
+  it("14/12 audit: a run end that repeats the last one's NOT HANDLED line tells Nous once; a changed line tells it again", async () => {
+    const repository = new InMemoryMailCopilotRepository();
+    const gmail = fakeGmail("token-me", [{ id: "m1", threadId: "t1", from: "Anna <anna@acme.com>", subject: "Hi", minutesAgo: 30, labelIds: ["INBOX"], plain: "Hello" }]);
+    const notices: string[] = [];
+    const service = createMailCopilotService({ google: () => google, gmailFetch: gmail.fetchImpl, repository, notice: async (_owner, _key, line) => { notices.push(line); } });
+    const store = new InMemorySpaceStore();
+    const pane = store.createPane({ roomId: store.createRoom({ name: "Mail", initialPaneCount: 0 }).id, title: "Mail Copilot", mode: "MAIL_COPILOT", terminalRuntimeId: "cli:claude" });
+    const run = async () => {
+      await service.startRun("user:owner", pane.id, true);
+      for (let step = 0; step < 5; step++) {
+        const next = await service.nextItem("user:owner", pane, { waitMs: 0 }) as { done: boolean; item: MailCopilotEvent | null; needsAction?: string[] };
+        if (next.done) return next.needsAction;
+        if (next.item) await service.reportItem("user:owner", pane, { eventId: next.item.id, outcome: "labeled", summary: "Kept.", memoryIds: [] });
+      }
+      throw new Error("the run did not finish");
+    };
+    expect(await run()).toEqual(["1 INBOX threads no open item, review or decision for you accounts for (1 labeled)"]);
+    expect(await run()).toEqual(["1 INBOX threads no open item, review or decision for you accounts for (1 labeled)"]);
+    expect(notices).toHaveLength(1);
+    const real = gmail.fetchImpl.getMockImplementation()!;
+    gmail.fetchImpl.mockImplementation(async (input, init) => String(input).includes("/labels/INBOX") ? Response.json({ id: "INBOX", threadsTotal: 5 }) : real(input, init));
+    await run();
+    expect(notices).toHaveLength(2);
+    expect(notices[1]).toContain("WITHOUT checking the whole inbox");
   });
 
   it("operator 7/12 nous_msg:3ba3b416: a Skroutz order the copilot hands on goes to Nous as decided, never a need-you card or count", async () => {

@@ -107,6 +107,25 @@ function scenarios(make: (now: () => string) => Promise<EngineerCopilotRepositor
     }
   });
 
+  it("moves a project to its quota successor only from the pane that holds it (13/12 engproj:WcKqrCAp-Kwo)", async () => {
+    const time = clock();
+    const repo = await make(time.now);
+    const { project } = await repo.submit(owner, submit("Handover"), "READY");
+    await repo.leaseNext(owner, LEASE);
+    await repo.move(owner, project.id, "RUNNING", { paneId: "pane:worker0001" }, LEASE);
+    time.advance(25 * 60_000);
+    expect(await repo.transferPane(owner, project.id, "pane:otherpane1", "pane:worker0002", LEASE)).toBeNull();
+    expect(await repo.transferPane(other, project.id, "pane:worker0001", "pane:worker0002", LEASE)).toBeNull();
+    expect(await repo.transferPane(owner, project.id, "pane:worker0001", "pane:worker0002", LEASE)).toMatchObject({ status: "RUNNING", paneId: "pane:worker0002" });
+    // The successor's lease starts again: the old pane's 25 minutes do not expire it.
+    time.advance(10 * 60_000);
+    expect((await repo.expireLeases()).requeued).toHaveLength(0);
+    expect(await repo.renewLease(owner, project.id, "pane:worker0001", LEASE)).toBeNull();
+    expect(await repo.renewLease(owner, project.id, "pane:worker0002", LEASE)).toMatchObject({ paneId: "pane:worker0002" });
+    await repo.move(owner, project.id, "DONE", {}, LEASE);
+    expect(await repo.transferPane(owner, project.id, "pane:worker0002", "pane:worker0003", LEASE)).toBeNull();
+  });
+
   it("widens areas unless another active project holds one", async () => {
     const time = clock();
     const repo = await make(time.now);

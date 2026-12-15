@@ -45,6 +45,7 @@ function isTypingTarget(target: EventTarget | null) {
   if (target.closest(".xterm, [contenteditable=''], [contenteditable='true']")) return true;
   return target.matches("input, textarea, select") || (target as HTMLElement).isContentEditable === true;
 }
+export const FULL_SCREEN_ACTION_IDS: readonly string[] = ["memory-workspace", "space-gateway"];
 export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, onAction, footer, renderCreateTools, renderWorkspaceAction, onWorkspaceDetailChange, workspaceDetailActionIds = [], createOnly = false, docksOnly = false, toolsOnly = false, workspaceOnly = false, hiddenRailIds, emptySlots, availablePanes }: {
   createOnly?: boolean; docksOnly?: boolean; toolsOnly?: boolean; workspaceOnly?: boolean;
   actions: IconToolbarAction[]; adminMode: boolean; canAdmin: boolean;
@@ -730,7 +731,8 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
           chooseCategory("docks"); setQuery(""); setDetailId(null); setDetailHistory([]);
           return;
         }
-        if (workspace && action.id === "osk-keyboard") {
+        // These open over the whole screen, so the menu must not stay open behind them (walkthrough 2026-12).
+        if (workspace && (action.id === "osk-keyboard" || FULL_SCREEN_ACTION_IDS.includes(action.id))) {
           close();
         }
         if (workspace && renderWorkspaceAction && workspaceDetailActionIds.includes(action.id)) {
@@ -742,7 +744,7 @@ export function DesktopNavigation({ actions, adminMode, canAdmin, onModeChange, 
         const anchor = open ? triggers.current[open] : null;
         const countToRun = (open === "create" || createOnly) ? paneCount : 1;
         const isWidgetToggle = action.id.startsWith("widget-");
-        if (workspace && action.id === "osk-keyboard") {
+        if (workspace && (action.id === "osk-keyboard" || FULL_SCREEN_ACTION_IDS.includes(action.id))) {
           // already closed above
         } else if (!isWidgetToggle && !workspace) {
           close();

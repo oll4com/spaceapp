@@ -310,6 +310,10 @@ export class DemoStore {
     this.streamingBotStatus = initialStreamingBotStatus();
   }
 
+  private demoTime(): string {
+    return new Date(Date.parse(DEMO_FIXED_AT) + this.sequence * 1000).toISOString();
+  }
+
   private nextId(prefix: string): string {
     this.sequence += 1;
     return `${prefix}:demo-${String(this.sequence).padStart(3, "0")}`;
@@ -1734,10 +1738,9 @@ export class DemoStore {
           throw new SpaceApiError("The selected Dot session changed.", { status: 409 });
         }
         const messages = current.messages;
-        messages.push(
-          { id: this.nextId("agent_message"), role: "user", content, status: "COMPLETED", createdAt: DEMO_FIXED_AT },
-          { id: this.nextId("agent_message"), role: "assistant", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: DEMO_FIXED_AT }
-        );
+        // The feed sorts by createdAt then id; a later time keeps new messages below the seeded ones.
+        const userMessage = { id: this.nextId("agent_message"), role: "user" as const, content, status: "COMPLETED" as const, createdAt: this.demoTime() };
+        messages.push(userMessage, { id: this.nextId("agent_message"), role: "assistant", content: DEMO_LOCAL_REPLY, status: "COMPLETED", createdAt: this.demoTime() });
         this.agentMessages.set(current.binding.sessionId!, messages);
         const response = this.agentSession(paneId);
         if (savedKey) this.demoSubmissions.set(savedKey, { fingerprint, session: structuredClone(response) });

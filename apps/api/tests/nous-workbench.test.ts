@@ -200,6 +200,11 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       if (request.url === "/packages") { response.writeHead(200, { "content-type": "application/octet-stream" }); response.end("Package: nginx\nVersion: 1.27\n"); return; }
       if (request.url === "/guarded") { response.writeHead(403, { "content-type": "text/html" }); response.end("<html><body>Just a moment...</body></html>"); return; }
       if (request.url === "/image") { response.writeHead(200, { "content-type": "image/png" }); response.end(Buffer.from([137, 80, 78, 71, 0, 0])); return; }
+      if (request.url === "/readyz") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"ok":true}'); return; }
+      if (request.url === "/version") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"instance":"stable","version":"0.2.5"}'); return; }
+      if (request.url === "/api/desktop/latest") { response.writeHead(200, { "content-type": "application/json" }); response.end('{"version":"0.2.0"}'); return; }
+      if (request.url === "/api/desktop/download/latest.yml") { response.writeHead(200, { "content-type": "application/zip" }); response.end("version: 0.2.0\n"); return; }
+      if (request.url === "/api/desktop/download/SpaceApp-Setup-0.2.0.exe") { response.writeHead(200, { "content-type": "application/vnd.microsoft.portable-executable", "content-length": "173682292", "content-disposition": 'attachment; filename="SpaceApp-Setup-0.2.0.exe"' }); response.end("MZ"); return; }
       response.writeHead(404, { "content-type": "text/plain" });
       response.end("missing");
     });
@@ -500,6 +505,53 @@ describe("Nous reads the web (space_web_read, space_web_search) and checks hosts
       await new Promise<void>((done) => tlsServer.close(() => done()));
     }
   });
+
+  it("checks Space's own unauthenticated endpoints over loopback (space_self_check) and guides split-DNS refusals without loosening SSRF (goal 401b115b)", async () => {
+    const devServer = createHttpServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"instance":"dev","version":"0.2.5"}');
+    });
+    await new Promise<void>((done) => devServer.listen(0, "127.0.0.1", done));
+    const devPort = (devServer.address() as { port: number }).port;
+    try {
+      const splitResolve = async (host: string) => host === "spaceapp.example" ? [{ address: "192.0.2.209", family: 4 }] : resolve(host);
+      const nous = tools({ web: web({ resolve: splitResolve, self: { selfPort: port, stablePort: port, devPort, instance: "stable" } }) });
+
+      expect(await nous.execute("space_self_check", { path: "/readyz" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('{"ok":true}') });
+      expect(await nous.execute("space_self_check", { path: "http://127.0.0.1:4911/api/desktop/latest" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('"version":"0.2.0"') });
+      expect(await nous.execute("space_self_check", { path: "/api/desktop/download/latest.yml" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("version: 0.2.0") });
+      const exe = await nous.execute("space_self_check", { path: "/api/desktop/download/SpaceApp-Setup-0.2.0.exe" }, ctx);
+      expect(exe).toMatchObject({ ok: true, result: expect.stringContaining("content-length: 173682292") });
+      expect(exe.result).not.toContain("MZ");
+      expect(await nous.execute("space_self_check", { path: "http://127.0.0.1:4940/version" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining('"instance":"dev"') });
+
+      expect(await nous.execute("space_self_check", { path: "/api/version" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('path "/version"') });
+      expect(await nous.execute("space_self_check", { path: "/api/artifacts/artifact:IKJ7sBn42pZC/download" }, ctx)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_files_read ({"artifactId":"artifact:IKJ7sBn42pZC"})') });
+      expect(await nous.execute("space_self_check", { path: "/api/rooms" }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(await nous.execute("space_self_check", { path: "/api/desktop/../rooms" }, ctx)).toMatchObject({ ok: false, refused: true });
+      expect(await nous.execute("space_self_check", { path: "https://example.com/readyz" }, ctx)).toMatchObject({ ok: false, refused: true });
+
+      const selfHosted = tools({ web: web({ self: { selfPort: port, publicDistribution: true } }) });
+      expect(await selfHosted.execute("space_self_check", { path: "/readyz", instance: "dev" }, ctx)).toMatchObject({ ok: false, refused: true });
+
+      // Split-DNS refusals on space_web_read / space_net_check still refuse private IPs (SSRF unchanged) and name the right tool.
+      // A public export rewrites Space's own https origins to http://127.0.0.1 (no split DNS there), so these run only here.
+      if ("http://127.0.0.1:4911".startsWith("https:")) {
+        expect(await nous.execute("space_web_read", { url: "http://127.0.0.1:4911/api/desktop/latest" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_self_check ({"path":"/api/desktop/latest"})') });
+        expect(await nous.execute("space_web_read", { url: "http://127.0.0.1:4911/api/artifacts/artifact:IKJ7sBn42pZC/download" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_files_read ({"artifactId":"artifact:IKJ7sBn42pZC"})') });
+        expect(await nous.execute("space_net_check", { check: "http", host: "http://127.0.0.1:4911/readyz" }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining('space_self_check ({"path":"/readyz"})') });
+        expect(await nous.execute("space_net_check", { check: "tcp", host: "spaceapp.example", port }, ctx))
+          .toMatchObject({ ok: false, refused: true, result: expect.stringContaining("split DNS") });
+        expect((await nous.execute("space_net_check", { check: "http", host: "http://private.example/" }, ctx)).result)
+          .not.toContain("space_self_check");
+      }
+    } finally {
+      await new Promise<void>((done) => devServer.close(() => done()));
+    }
+  });
 });
 
 describe("Nous reads git (space_git)", () => {
@@ -692,7 +744,7 @@ describe("Nous's Space reads and limits", () => {
     expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
     expect(add).toHaveBeenCalledTimes(30);
     const definitions = nousToolDefinitions({ copilots: false }).map((tool) => tool.name);
-    expect(definitions).toEqual(expect.arrayContaining(["space_files_write", "space_agent_files_add", "space_web_read", "space_web_search", "space_net_check", "space_git",
+    expect(definitions).toEqual(expect.arrayContaining(["space_files_write", "space_agent_files_add", "space_web_read", "space_web_search", "space_net_check", "space_self_check", "space_git",
       "space_queue_status", "space_nous_decisions", "space_nous_turn_costs"]));
   });
 });

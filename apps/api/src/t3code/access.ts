@@ -16,18 +16,22 @@ export interface T3PaneScope { userId: string; paneId: string; sessionId: string
 
 // The session part of every T3 check: the feature is on and the caller is the
 // Space owner account with the ADMIN role (or its ADMIN proof identity).
-export function authorizeT3Owner(request: FastifyRequest, options: { enabled: boolean; sessionSecret: string }): { owner: string; token: string } {
+// The install owner account: user:operator here, user:owner on a public install (claimOwnerSetup).
+const T3_OWNER_ACCOUNTS = new Set([T3_GATEWAY_OWNER, "user:owner"]);
+
+// `owner` is the T3 upstream identity (its bridge accepts only T3_GATEWAY_OWNER); `account` owns the rooms.
+export function authorizeT3Owner(request: FastifyRequest, options: { enabled: boolean; sessionSecret: string }): { owner: string; account: string; token: string } {
   if (!options.enabled) throw new T3GatewayError(404, "T3CODE_DISABLED");
   const token = request.cookies[cookieName], user = verifySession(token, options.sessionSecret);
   if (!user) throw new T3GatewayError(401, "UNAUTHENTICATED");
-  const owner = user.id === "user:operator-proof" && user.role === "ADMIN" ? T3_GATEWAY_OWNER : user.id;
+  const account = user.id === "user:operator-proof" && user.role === "ADMIN" ? T3_GATEWAY_OWNER : user.id;
   // ADMIN only: the bridge grants every T3 scope except access/relay (operator rule 2026-11-23).
-  if (owner !== T3_GATEWAY_OWNER || user.role !== "ADMIN" || user.automationScope === "APP_DIAGNOSTICS") throw new T3GatewayError(403, "T3_OWNER_REQUIRED");
-  return { owner, token: token! };
+  if (!T3_OWNER_ACCOUNTS.has(account) || user.role !== "ADMIN" || user.automationScope === "APP_DIAGNOSTICS") throw new T3GatewayError(403, "T3_OWNER_REQUIRED");
+  return { owner: T3_GATEWAY_OWNER, account, token: token! };
 }
 
 export async function authorizeT3Pane(request: FastifyRequest, options: T3PaneAccessOptions, paneId: string): Promise<T3PaneScope> {
-  const { owner, token } = authorizeT3Owner(request, options);
+  const { owner, account, token } = authorizeT3Owner(request, options);
   let pane: Pane, room: Room;
   try {
     pane = await options.store.getPane(paneId) as Pane;
@@ -35,7 +39,7 @@ export async function authorizeT3Pane(request: FastifyRequest, options: T3PaneAc
     room = await options.store.getRoom(pane.roomId) as Room;
     if (!room) throw new Error();
   } catch { throw new T3GatewayError(404, "T3_PANE_NOT_FOUND"); }
-  if (room.ownerUserId && room.ownerUserId !== owner) throw new T3GatewayError(403, "T3_ROOM_FORBIDDEN");
+  if (room.ownerUserId && room.ownerUserId !== account) throw new T3GatewayError(403, "T3_ROOM_FORBIDDEN");
   if (request.headers["sec-fetch-site"] === "cross-site") throw new T3GatewayError(403, "T3_ORIGIN_INVALID");
   if (request.ws || !["GET", "HEAD"].includes(request.method)) {
     const origin = request.headers.origin;

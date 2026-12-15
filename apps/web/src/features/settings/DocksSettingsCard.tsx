@@ -249,6 +249,9 @@ export function DocksSettingsCard({
       <p className="docks-summary-note">
         {t("{count} of {total} docks visible.", { count: visibleCount, total: displayedDocks.length })}
       </p>
+      <p className="docks-summary-note">
+        {t("Source control, worktrees and Demo Projects come with the Developer set: in Admin mode, open Accounts & connections → Setup wizard.")}
+      </p>
     </section>
   );
 }

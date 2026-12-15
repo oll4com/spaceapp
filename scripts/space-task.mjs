@@ -183,7 +183,7 @@ export async function main(argv, env = process.env) {
     const dir = triggersDir(env);
     // A second trigger call keeps the schedule the task had before its first.
     const previous = readTrigger(dir, id)?.previousSchedule
-      ?? (task.trigger === "SCHEDULE" && task.schedule?.recurrence.kind !== "ONCE" ? { recurrence: task.schedule.recurrence, timeZone: task.schedule.timeZone } : null);
+      ?? (task.trigger === "SCHEDULE" && task.schedule?.recurrence && task.schedule.recurrence.kind !== "ONCE" ? { recurrence: task.schedule.recurrence, timeZone: task.schedule.timeZone } : null);
     const { token, path } = await call(env, `/${encodeURIComponent(id)}/webhook-token`, { method: "POST" });
     const url = `${endpoint(env).url.replace(/\/api\/cli\/task-items$/, "")}${path}`;
     writeTrigger(dir, { taskId: id, title: task.title, command: options.check.trim(), everyMinutes, url, token, previousSchedule: previous });

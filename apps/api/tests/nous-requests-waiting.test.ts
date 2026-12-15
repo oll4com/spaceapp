@@ -87,7 +87,7 @@ describe("Operator requests waiting (operator 31/10 «Αργείς», «το π�
       "## Operator requests waiting (reported PENDING and still open, oldest first: move each one on now; never let one wait for a busy pane more than 3 minutes)",
       "- «Check the mail» · 2 h ago · no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)",
       "- «Closed pane» · 1 h ago · pane:gone0001 is closed or gone",
-      "- [nous_msg:emma0001] «Κάνε το brief πιο γρήγορο» · 30 min ago · Alex/Emma working since 03:10 UTC · waits 3+ min behind a busy pane: open a new pane for it now",
+      "- [nous_msg:emma0001] «Κάνε το brief πιο γρήγορο» · last reported: «Fix the brief hold» · 30 min ago · Alex/Emma working since 03:10 UTC · waits 3+ min behind a busy pane: open a new pane for it now",
       "- [nous_msg:max00001] «Rename the tab» · 10 min ago · Alex/Max working since 03:50 UTC"
     ]);
     expect(requestWaitLine(requests[2]!, waits)).toBe("Operator request [nous_msg:emma0001] «Κάνε το brief πιο γρήγορο» has waited 3+ min behind Alex/Emma (working since 03:10 UTC; "

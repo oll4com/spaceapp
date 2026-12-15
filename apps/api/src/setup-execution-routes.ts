@@ -4,7 +4,7 @@ import { setupSelectionFromSettings } from "./setup-settings.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  SETUP_CATALOG, SETUP_CATALOG_VERSION, PUBLIC_SETUP_NATIVE_AGENTS, buildSetupSelection, getSetupDependencyClosure,
+  SETUP_CATALOG, SETUP_CATALOG_VERSION, PUBLIC_SETUP_NATIVE_AGENTS, buildSetupSelection, DEFAULT_SETUP_LEVEL, getSetupDependencyClosure,
   setupConnectionChoiceSchema, setupFeatureIdSchema,
   type SetupAvailability, type SetupFeatureId, type SetupPlan, type SetupTask
 } from "@space/contracts";
@@ -264,8 +264,8 @@ export function registerSetupExecutionRoutes(app: FastifyInstance, options: {
     const availability = await serverAvailability(options.connections, options.checkAgentSessions, options.capabilityChecks, options.functionalChecks, Boolean(options.voiceFingerprint), options.selectedServices);
     return {
       id: null, ownerId, protocolVersion: 2, revision: null,
-      persona: "everyday", level: "minimal",
-      requestedFeatureIds: buildSetupSelection("everyday", "minimal", availability, []).requestedIds,
+      persona: "everyday", level: DEFAULT_SETUP_LEVEL,
+      requestedFeatureIds: buildSetupSelection("everyday", DEFAULT_SETUP_LEVEL, availability, []).requestedIds,
       connectionChoices: [], catalogVersion: SETUP_CATALOG_VERSION
     };
   });

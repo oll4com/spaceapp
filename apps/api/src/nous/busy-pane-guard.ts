@@ -3,6 +3,7 @@ import { CLI_PANE_TYPES, type ClipboardItem, type Pane, type TaskItem } from "@s
 import type { ControlRepository } from "@space/db";
 import { openOverlapNames } from "../room-agent-monitor.js";
 import { paneLabel } from "./digest.js";
+import { isCliPane } from "../pane-guards.js";
 import { NOUS_SAVE_REQUEST, staleAutoQuestion, workOpen } from "./save-request.js";
 import { openRequestsOf } from "./request-done.js";
 import { openPlanStep } from "./stalled-plans.js";
@@ -55,6 +56,8 @@ export interface BusyPaneFacts {
   tasks: Array<{ id: string }>;
   /** Its task's plan id and its open Nous requests' ids (request, operator message, plan): a text naming one is its own task (operator 5/12). */
   ownIds?: string[];
+  /** Its newest work report's summary, settled or not: a continuation naming one of its proper names is its own work (14/12). */
+  topic?: string | null;
   /** Current native CLI task identity, independent of scheduled tasks. */
   taskKey?: string | null;
   /** What open room-monitor OVERLAP notices naming the pane name (files, tickets): a text naming one coordinates it (30/11: refused, the notice repeated). */
@@ -84,6 +87,48 @@ const continuationIds = (facts: BusyPaneFacts): string[] => [
     ? Array.from(report.summary.matchAll(/\bgoal\s+(?:nous_goal:)?([A-Za-z0-9_-]{8,})\b/g), (match) => `nous_goal:${match[1]}`) : []),
 ];
 
+/**
+ * 14/12 DestockPlus (Zoe opened beside Hugo): «συνέχισε το DestockPlus όπως είχε οριστεί» named no id. A text that continues (Greek or English)
+ * and names a proper name of the pane's newest work report (CamelCase or with a digit: DestockPlus, aggelies247; a domain: example.invalid) is its own work.
+ */
+const CONTINUES = /(?<!\p{L})(?:συνεχισ|συνεχεια|continue|carry on|resume)/iu;
+const properNames = (text: string) => new Set(Array.from(text.matchAll(/(?<![\w.-])(?:[A-Za-z][a-z]+[A-Z0-9][A-Za-z0-9]*|[a-z0-9-]+\.(?:com|gr|net|org|io|eu|fr|de))(?![\w-])/g), (match) => match[0].toLowerCase()));
+const continuesTopic = (topic: string | null | undefined, folded: string) => Boolean(topic) && CONTINUES.test(folded) && !NOT_OWN.test(folded)
+  && [...properNames(topic!)].some((name) => folded.toLowerCase().split(/[^\p{L}\p{N}.-]+/u).map((word) => word.replace(/\.+$/, "")).includes(name));
+
+/** Its own task: the text names the plan or task id from its report, its plans or its tasks, or continues its topic; unsure is not its own. */
+const ownWork = (facts: Omit<BusyPaneFacts, "running" | "queued">, text: string) => [...facts.reports.map((report) => report?.planId), ...facts.plans.map((plan) => plan.id), ...facts.tasks.map((task) => task.id), ...facts.ownIds ?? []]
+  .filter((id): id is string => Boolean(id)).some((id) => namesWhole(text, bare(id)))
+  // 5/12 (Emma's own nous_msg:9fcf6cc9 went to a new pane, Iris): the operator request its open report names is its own task too, never handed to a new pane.
+  || facts.reports.some((report) => report && OPEN_REPORTS.has(report.status) && requestIdsIn(report.summary).some((id) => namesRequest(text, id)))
+  || namesReportRef(facts as BusyPaneFacts, text) || continuesTopic(facts.topic, text.normalize("NFD").replace(/\p{M}/gu, ""));
+
+/** Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb). 14/12 DestockPlus (Zoe, Max opened for Hugo's own plan): the plan of its newest work report is its own, even once that report settled. */
+// 14/12 07:13Z: Andy, the Engineer worker of engproj:zkg550pR0x-r, mid-test; «κλείσε το engproj:zkg550pR0x-r» opened Cody, who closed it beside him.
+const ownIdsOf = (pane: Pane, work: { planId?: string | null } | null | undefined, requests: ReturnType<typeof openRequestsOf>) => [pane.taskMetadata?.planId, work?.planId, pane.engineerCopilotMetadata?.projectId,
+  ...requests.filter((entry) => entry.pane === pane.id).flatMap((entry) => [entry.requestId, entry.plan, entry.messageId, entry.messageId?.slice(0, "nous_msg:".length + 8)])].filter((id): id is string => Boolean(id));
+
+/** 14/12 Kate, Zoe: the operator's pane takes no unrelated Nous work, yet the next step of its own plan went to new panes (two panes did one step); the panes whose own work this text is. */
+export async function ownWorkPanes(deps: NousToolDeps, panes: Pane[], text: string, ctx: NousToolContext): Promise<Set<string>> {
+  const [plans, tasks, notes] = await Promise.all([read(() => deps.plans.list(ctx.owner, false)), read(() => deps.tasks.list(ctx.owner)), read(() => deps.listNotes?.(ctx.owner))]);
+  const requests = openRequestsOf(notes ?? []);
+  const own = await Promise.all(panes.map(async (pane) => {
+    const work = await read(() => deps.paneLastWorkReport?.(ctx.owner, pane.id));
+    return ownWork({ reports: [work], plans: (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).map((plan) => ({ id: plan.id, step: "" })),
+      tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), topic: work?.summary, ownIds: ownIdsOf(pane, work, requests) }, text) ? [pane.id] : [];
+  }));
+  return new Set(own.flat());
+}
+
+/** 14/12 Telegram Cody→Finn: work of a plan held from the operator's pane goes to the one other CLI pane of the room that owns it, never to a new pane beside it; null: no single owner. */
+export async function toPlanOwner(deps: NousToolDeps, roomPanes: Pane[], theirs: { held: Pane[]; text: string }, text: string, ctx: NousToolContext, send: (paneIds: string[]) => Promise<NousToolOutcome>): Promise<NousToolOutcome | null> {
+  const others = roomPanes.filter((pane) => !pane.isClosed && isCliPane(pane) && !theirs.held.some((held) => held.id === pane.id));
+  const owners = others.length ? [...await ownWorkPanes(deps, others, text, ctx)] : [];
+  if (owners.length !== 1) return null;
+  const sent = await send(owners);
+  return { ...sent, result: `${theirs.text.split(": the operator works there")[0]}: the operator works there, so it went to ${paneLabel(others.find((pane) => pane.id === owners[0])!)}, which already owns this work.\n${sent.result}` };
+}
+
 /** Why the pane may not take this text, or null. Its own plan, task, request or continuation id passes even behind a queued prompt (queued after it, operator 5/12), a bare continuation only with none queued; answers and saves are the caller's to skip. */
 export function busyPaneReason(facts: BusyPaneFacts, text: string): string | null {
   const reasons = [
@@ -94,12 +139,7 @@ export function busyPaneReason(facts: BusyPaneFacts, text: string): string | nul
     ...facts.plans.map((plan) => `plan ${plan.id} has open step ${plan.step}`),
   ].filter((reason): reason is string => reason !== null);
   if (!reasons.length) return null;
-  // Its own task: the text names the plan or task id from its report, its plans or its tasks; unsure is a refusal.
-  const own = [...facts.reports.map((report) => report?.planId), ...facts.plans.map((plan) => plan.id), ...facts.tasks.map((task) => task.id), ...facts.ownIds ?? []]
-    .filter((id): id is string => Boolean(id)).some((id) => namesWhole(text, bare(id)))
-    // 5/12 (Emma's own nous_msg:9fcf6cc9 went to a new pane, Iris): the operator request its open report names is its own task too, never handed to a new pane.
-    || facts.reports.some((report) => report && OPEN_REPORTS.has(report.status) && requestIdsIn(report.summary).some((id) => namesRequest(text, id)))
-    || namesReportRef(facts, text);
+  const own = ownWork(facts, text);
   const identities = [...new Set(continuationIds(facts))], folded = text.normalize("NFD").replace(/\p{M}/gu, "");
   // 11/12 Emma: a text addressed to the pane's own task never waits while the pane is idle; refused, no pane could take it (ADDRESSED_NEXT opens none).
   if (!facts.running && !facts.queued && ADDRESSED_TO_PANE.test(folded) && !NOT_OWN.test(folded)) return null;
@@ -136,7 +176,14 @@ export const BUSY_PANE_NEXT = "a pane with an unfinished task takes no other tas
   + "to wait for it instead, set space_nous_followup {op: \"add\", room, pane} and it wakes you when the pane finishes.";
 
 /** Operator 5/12 (Nous never waits): other work for busy panes goes to new panes of the same CLIs in the same room; the opened panes and a note on any that did not open. */
-export async function freshPanes(held: Pane[], open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>): Promise<{ opened: Pane[]; note: string }> {
+// 14/12 07:27Z: two sends' hand-offs in one turn ran at once and each took the other's new pane (Kate's text also went to Max, opened for Bob); one opening at a time.
+let opening: Promise<unknown> = Promise.resolve();
+export function freshPanes(held: Pane[], open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>): Promise<{ opened: Pane[]; note: string }> {
+  const run = opening.then(() => openFresh(held, open, list));
+  opening = run.catch(() => undefined);
+  return run;
+}
+async function openFresh(held: Pane[], open: (type: string, count: number) => Promise<NousToolOutcome>, list: () => Promise<Pane[]>): Promise<{ opened: Pane[]; note: string }> {
   const counts = new Map<string, number>();
   for (const pane of held) { const type = CLI_PANE_TYPES.find((entry) => entry.id === pane.terminalRuntimeId)?.typeId; if (type) counts.set(type, (counts.get(type) ?? 0) + 1); }
   const before = new Set((await list().catch(() => [] as Pane[])).map((pane) => pane.id)), failed: string[] = [];
@@ -212,10 +259,7 @@ export async function busyPaneGuard(deps: NousToolDeps, panes: Pane[], text: str
     const closed = work && newest && ASKS.has(work.status) && ["TURN_END", ...FINISHED].includes(newest.status) && Date.parse(newest.at) > Date.parse(work.at);
     const why = busyPaneReason({ overlap: openOverlapNames(pane.id), running: seen?.state === "RUNNING", queued: queued?.get(pane.id) ?? 0, reports: relayed.has(pane.id) ? [] : [closed ? null : live(work), current],
       plans: relayed.has(pane.id) ? [] : (plans ?? [] as ClipboardItem[]).filter((plan) => plan.paneId === pane.id).flatMap((plan) => { const step = openPlanStep(plan); return step ? [{ id: plan.id, step }] : []; }),
-      tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey,
-      // Texts cite an operator message by its first 8 hex characters (nous_msg:b83e0fcb).
-      ownIds: [pane.taskMetadata?.planId, ...requests.filter((entry) => entry.pane === pane.id).flatMap((entry) => [entry.requestId, entry.plan, entry.messageId, entry.messageId?.slice(0, "nous_msg:".length + 8)])]
-        .filter((id): id is string => Boolean(id)) }, text);
+      tasks: (tasks ?? [] as TaskItem[]).filter((task) => task.paneId === pane.id && task.status === "OPEN"), taskKey: pane.taskMetadata?.taskKey, topic: work?.summary, ownIds: ownIdsOf(pane, work, requests) }, text);
     return why ? { pane, why } : null;
   }))).filter((entry): entry is { pane: Pane; why: string } => entry !== null);
   if (!busy.length) return null;

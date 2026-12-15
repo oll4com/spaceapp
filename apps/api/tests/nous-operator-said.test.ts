@@ -14,6 +14,9 @@ describe("30/11 REVIEW: an ask on a subject the operator just wrote about", () =
     expect(operatorSaidHold([said], title, "Raise the API budget.", now)?.[1]).toContain("nous_msg:7561fe8b");
     expect(operatorSaidHold([said], title, "Raise the API budget.", now, "APPROVE")?.[1]).toContain("Your pick: «APPROVE»");
     expect(operatorSaidHold([said], title, "Follows nous_msg:7561fe8b: Claude via the Gateway with your Max accounts.", now)).toBeNull();
+    // engproj:_lnP2HmS1zIr: the turn answering those very words is not held by them.
+    expect(operatorSaidHold([said], title, "Raise the API budget.", now, "", ["nous_msg:7561fe8b"])).toBeNull();
+    expect(operatorSaidHold([said], title, "Raise the API budget.", now, "", ["nous_msg:other"])?.[1]).toContain("nous_msg:7561fe8b");
   });
 
   it("ignores old words, other subjects, card answers and Nous's own rows", () => {

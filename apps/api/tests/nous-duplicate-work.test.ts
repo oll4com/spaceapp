@@ -112,4 +112,16 @@ describe("duplicate work (operator 5/12)", () => {
     // A real duplicate is still held.
     expect(await f.send(turn("GOAL"), "Bob", `Do ${iris.id}.`)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("got the same work") });
   });
+
+  it("14/12 DestockPlus: a request whose own pane reported done is not sent to another pane again, unless alsoTo", async () => {
+    const request = { messageId: "nous_msg:eea57484ed454c6e9d0781f5", summary: "Both listings submitted, URLs on 15/12", pane: "pane:max00001", turnId: "t",
+      openedAt: "2026-12-14T06:12:00.000Z", reportedAt: "2026-12-14T06:30:00.000Z", sentAt: "2026-12-14T06:18:00.000Z" };
+    const done = vi.fn(async (_owner: string, paneId: string, since: string) => paneId === "pane:max00001" && since === request.sentAt ? "pane:max00001 reported done 06:27 UTC: both listings submitted" : null);
+    const f = tools({ listNotes: async () => [{ key: "request-done:open:a", text: JSON.stringify(request), updatedAt: "x" }], paneDoneReport: done });
+    const brief = "nous_msg:eea57484ed454c6e9d0781f5: publish the 2 listings and send the URLs.";
+    expect(await f.send(turn("INBOX"), "Leo", brief)).toMatchObject({ ok: false, refused: true, result: expect.stringContaining("reported done 06:27 UTC: both listings submitted") });
+    expect((await f.send(turn("INBOX"), "Leo", brief, { alsoTo: true })).ok).toBe(true);
+    // Other work, and nothing done on the request's pane, pass.
+    expect((await f.send(turn("INBOX"), "Bob", "nous_msg:aaaabbbbcccc: check the mail.")).ok).toBe(true);
+  });
 });

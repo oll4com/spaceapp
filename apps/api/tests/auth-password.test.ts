@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { InMemorySpaceStore } from "@space/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
-import { cookieName, createCsrfToken, hashPassword, signSession } from "../src/auth.js";
+import { cookieName, createCsrfToken, getAuthConfig, hashPassword, signSession } from "../src/auth.js";
 import { getApiConfig } from "../src/config.js";
 
 // Settings → Login password (operator 12/11, nous_msg:ab7d29cfda7e438b8bbb1e9a): POST /api/auth/password changes the signed-in person's own password.
@@ -18,12 +18,12 @@ writeFileSync(keyFile, "c".repeat(48));
 const as = (token: string) => ({ cookie: `${cookieName}=${token}`, "x-space-csrf-token": createCsrfToken(token, secret)! });
 const cookieOf = (response: { cookies: Array<{ name: string; value: string }> }) => response.cookies.find((entry) => entry.name === cookieName)?.value;
 
-async function ownerApp(env: Record<string, string> = {}) {
+async function ownerApp(env: Record<string, string> = {}, secureCookies: boolean | "auto" = false) {
   const store = new InMemorySpaceStore();
   store.initializeOwnerSetup({ tokenHash: "a".repeat(64), expiresAt: "2099-01-01T00:00:00.000Z" });
   const owner = store.claimOwnerSetup({ tokenHash: "a".repeat(64), email: "owner@example.test", passwordHash: await hashPassword(oldPassword), now: new Date().toISOString() }).user;
   const app = await createApp({ store, config: getApiConfig({ SPACE_LOG_LEVEL: "silent", SPACE_CONNECTOR_KEY_FILE: keyFile, ...env }),
-    auth: { sessionSecret: secret, devLogin: false, secureCookies: false } });
+    auth: { sessionSecret: secret, devLogin: false, secureCookies } });
   return { store, owner, app };
 }
 
@@ -239,6 +239,25 @@ describe("password reset through a fresh Google sign-in", () => {
       expect((await app.inject({ method: "POST", url: "/api/auth/password", headers: as(cookieOf(signedIn)!), payload: { newPassword } })).json()).toEqual({ ok: true });
       expect((await login(oldPassword)).statusCode).toBe(401);
       expect((await login(newPassword)).json().user.id).toBe(operatorId);
+    } finally { await app.close(); }
+  });
+});
+
+// Plan RSGA3 step 3: a production install opened at http://localhost lost its Secure session cookie in Safari.
+describe("session cookie Secure flag", () => {
+  it("is Secure only when the request came over https, also in production", async () => {
+    const { owner, app } = await ownerApp({}, getAuthConfig({ NODE_ENV: "production" }).secureCookies);
+    try {
+      const login = (headers: Record<string, string>) => app.inject({ method: "POST", url: "/api/auth/login", headers, payload: { email: owner.email, password: oldPassword } });
+      const flag = (response: Awaited<ReturnType<typeof login>>) => response.cookies.find((entry) => entry.name === cookieName)?.secure;
+      for (const host of ["localhost:4911", "127.0.0.1:4911"]) {
+        const plain = await login({ host });
+        expect(plain.statusCode).toBe(200);
+        expect(flag(plain)).toBeFalsy();
+      }
+      const https = await login({ host: "space.example.test", "x-forwarded-proto": "https" });
+      expect(https.statusCode).toBe(200);
+      expect(flag(https)).toBe(true);
     } finally { await app.close(); }
   });
 });

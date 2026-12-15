@@ -435,3 +435,33 @@ describe("Nous Requests", () => {
     expect(third.requests[0]).not.toBe(first.requests[0]);
   });
 });
+
+describe("Nous Requests truth (W51 step 3)", () => {
+  const turn = (turnId: string, endedAt: string, outcomes: unknown[]) => ({ turnId, endedAt, outcomes }) as never;
+  it("binds a plan that names one of its turn's messages to that message only (Datadog's plan closed the Apify message)", () => {
+    const [apify, datadog] = [message(1, "Apify actors"), message(2, "Datadog plan")];
+    const plan = "clipboard:planDatadog1";
+    const value = links({
+      answers: [answer("turn:x", [apify.id, datadog.id], "2026-10-31T03:00:00.000Z")],
+      done: [done(`nous:done:${plan}`, { planId: plan, summary: "Datadog plan done." })],
+      notes: [{ key: `request-done:plan:${plan}`, text: JSON.stringify({ planId: plan, title: "d", operatorTurn: "turn:x", messages: [datadog.id] }), updatedAt: "2026-10-31T03:00:00.000Z" }]
+    });
+    const result = status([apify, datadog], value, new Map([[plan, { progressPercentage: 100, isCompleted: true, executionStatus: "COMPLETED" }]]));
+    expect(result[datadog.id]).toMatchObject({ status: "DONE", doneSummary: "Datadog plan done." });
+    expect(result[apify.id]!.status).not.toBe("DONE");
+  });
+
+  it("reads a card answer, labelled or not, and a carried-out stop as answered, not Not done", () => {
+    const [card, labelled, stop] = [message(1, 'My answer to "MFA code": Done, all good'), message(2, '[Ops · Leo] My answer to "Restart?": Yes'), message(3, "όχι, είναι λάθος, μην το συνεχίσεις")];
+    const value = links({
+      answers: [answer("turn:a", [card.id, labelled.id], "2026-10-31T03:10:00.000Z"), answer("turn:s", [stop.id], "2026-10-31T03:20:00.000Z")],
+      turns: [turn("turn:a", "2026-10-31T03:10:00.000Z", [{ summary: "Signed in", outcome: "SELF", messageIds: [card.id, labelled.id] }]),
+        turn("turn:s", "2026-10-31T03:20:00.000Z", [{ summary: "Stopped it", outcome: "SELF", answerOnly: true, correction: true, messageIds: [stop.id] },
+          { summary: "Held: another card waits", outcome: "PENDING", messageIds: [stop.id] }])]
+    });
+    const result = status([card, labelled, stop], value);
+    expect(result[card.id]!.status).toBe("ANSWERED");
+    expect(result[labelled.id]!.status).toBe("ANSWERED");
+    expect(result[stop.id]!.status).toBe("ANSWERED");
+  });
+});

@@ -6,12 +6,12 @@ import { z } from "zod";
 import type { MailCampaignsRepository, MailHitDetails } from "@space/db";
 import { mailCampaignIdSchema, type SpaceInstance } from "@space/contracts";
 import { textToHtml } from "../mail-copilot/gmail-mime.js";
-import { openPixel } from "./mime.js";
+import { openPixel, trackLinks } from "./mime.js";
 import type { MailCampaignsRouteDependencies } from "./routes.js";
 
 // Mail open tracking (operator orders 22/11, nous_msg:81e970f5 and nous_msg:7763c6c7: who opened it, from which IP, every time). A tracked
 // mail goes to one recipient under its own random token with a 1x1 pixel: each fetch is one open, every one stored, none merged. Links
-// are not wrapped (operator 22/11: no tracked link). Limits: Gmail fetches the pixel through Google Image Proxy (a Google
+// are wrapped too (operator 14/12 for single sends, replacing 22/11's "no tracked link"). Limits: Gmail fetches the pixel through Google Image Proxy (a Google
 // IP, not the reader's), Apple Mail Privacy Protection fetches on delivery (an open nobody made), blocked images give no open.
 // template-html.ts drops 1x1 pixels from campaign templates on purpose; this pixel is added at send time only: to one Mail Copilot mail, or to
 // each recipient's mail of a campaign with `track` on (campaigns.ts sendOne, after the approval's render hash check).
@@ -55,15 +55,18 @@ export function trackingRelays(config: { instance: SpaceInstance; publicDistribu
 }
 
 /**
- * Records one recipient's tracked mail (token, address, display name, subject) and answers its HTML part: the text as the untracked mail
- * shows it and the pixel at the end. Pixel only (operator 22/11 22:16: no tracked link, an open is recorded when the mail is opened);
- * the click route still answers the two test mails sent with wrapped links that morning. Sends nothing.
+ * Records one recipient's tracked mail (token, address, display name, subject, links) and answers its HTML part: the text as the untracked
+ * mail shows it, each https link through the relay (operator 14/12: one click gives IP and city even with images off; `own` is a site's
+ * own relay) and the pixel at the end. Sends nothing.
  */
 export async function trackedMailHtml(repository: Pick<MailCampaignsRepository, "trackMessage">, relay: string,
-  input: { ownerUserId: string; recipient: string; recipientName: string; subject: string; text: string }) {
+  input: { ownerUserId: string; recipient: string; recipientName: string; subject: string; text: string }, own = false) {
   const token = randomBytes(24).toString("base64url");
-  await repository.trackMessage({ token, ownerUserId: input.ownerUserId, recipient: input.recipient, recipientName: input.recipientName, subject: input.subject, links: [] });
-  return { token, html: textToHtml(input.text) + openPixel(relay, token) };
+  // the text's https links become anchors (a trailing full stop or bracket stays text), then trackLinks wraps them
+  const linked = textToHtml(input.text).replace(/https:\/\/(?:(?!&(?:quot|lt|gt);)[^\s<>"'])+?(?=[.,;:!?)\]]*(?:[\s<]|$))/g, (url) => `<a href="${url}">${url}</a>`);
+  const { html, links } = trackLinks(linked, relay, token, own);
+  await repository.trackMessage({ token, ownerUserId: input.ownerUserId, recipient: input.recipient, recipientName: input.recipientName, subject: input.subject, links });
+  return { token, html: html + openPixel(relay, token) };
 }
 
 /** The mail client or browser and the device a user agent names. */

@@ -23,7 +23,7 @@ const HOST_KEYS = ["warmRoomEnabled", "warmRoomConnectedPaneLimit", "roomLimit",
   "projectPresets", "promptVariables"] as const;
 /** Nous's operator allowances and this host's own loops: the link never decides them, B's person does. */
 const HOST_NOUS_KEYS = ["enabled", "maxTurnsPerHour", "mayPromote", "mayApproveWarm", "maySecurityHotfix", "askOwnHostChanges", "autoResetCredits", "maySend",
-  "mayDeleteOwn", "mayPublish", "mayRestartHosts", "neverBuy", "mayCleanSystem", "neverRefuse", "shell", "alwaysApprove", "telegramInbound", "standingOrders", "goals",
+  "mayDeleteOwn", "mayPublish", "mayRestartHosts", "neverBuy", "learnedApprovePercent", "mayCleanSystem", "neverRefuse", "shell", "alwaysApprove", "telegramInbound", "standingOrders", "goals",
   "copilotQuestionsNousFirst"] as const;
 /** Technical: how often A looks for a change (one stat per month file and one small read per link). */
 const KEEP_MS = 30_000;

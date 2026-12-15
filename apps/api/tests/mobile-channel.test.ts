@@ -784,7 +784,7 @@ describe("pairing a phone over the channel", () => {
     const jwk = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }) as { d: string; x: string };
     let steppedUp = false;
     const a = Fastify();
-    a.addHook("onRequest", async (request) => { request.user = boss as never; });
+    a.addHook("onRequest", async (request) => { request.user = boss as never; if (request.headers["x-test-app"]) request.appSession = "spaceapp"; });
     registerInstanceLinks(a, { store: aStore, crypto: createConnectorCrypto({ key: randomBytes(32).toString("base64"), legacySecrets: [] }), databaseUrl: null,
       routeOptions: {}, assertPerson: () => undefined, version: "1.0.0", stepUp: { fresh: () => steppedUp },
       nous: { identity: async () => ({ privateKey: b64.decode(jwk.d), publicKey: b64.decode(jwk.x) }), chain: async () => [] } });
@@ -802,6 +802,10 @@ describe("pairing a phone over the channel", () => {
     await vi.waitFor(async () => expect(await linked()).toContainEqual({ linkId: id, label: expect.any(String), decision: expect.objectContaining({ id: asked.id, category: "RELEASE", title: asked.title }) }),
       { timeout: 15_000, interval: 1_000 });
     expect((await a.inject({ method: "GET", url: "/api/instance-links" })).json().links[0].scopes).toEqual(expect.arrayContaining(["manage", "nous"]));
+    // A phone's web session lists none (its dock asked every mount and got 403) and still may not answer.
+    const phoneWeb = { "x-test-app": "1" };
+    expect((await a.inject({ method: "GET", url: "/api/instance-links/decisions", headers: phoneWeb })).json()).toEqual({ decisions: [] });
+    expect((await a.inject({ method: "POST", url: `/api/instance-links/${id}/decisions/${asked.id}/answer`, headers: phoneWeb, payload: { answer: "DECLINE" } })).statusCode).toBe(403);
     // A's Nous never sends the signed answer: space_remote refuses the route.
     await expect(instanceLinksFor(aStore)!.request(boss.id, id, "POST", `/api/nous/link/decisions/${asked.id}/answer`, {})).rejects.toThrow("only they answer it there");
     // A's person declines (Approve would run the reinstall); B records it as its superior's person's answer, and the first answer wins.

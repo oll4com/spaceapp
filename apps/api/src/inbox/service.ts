@@ -125,7 +125,10 @@ export function mirrorChanges(rows: readonly InboxEvent[], mirror: Pick<Mirror, 
     if (!isOpen) return [{ ...mirror.opener, at: now }];
     // Stage 7 (operator 12/12): a title or question that changes on an open card (a topic fold, a rebuild) is written in the History with the words before.
     const note = changeNote(rows[lastOpen]!, mirror.opener, now);
-    if (note) return [note, { ...mirror.opener, at: rebuild ? rows[lastOpen]!.at : now }];
+    // NEEDSYOU-003: two folded asks that alternate are held at the words shown, so a flip back to words this open card already asked adds nothing.
+    const flipBack = note && rows.slice(lastSettle + 1, lastOpen).some((row) => row.type === mirror.opener.type && !changeNote(row, mirror.opener, now));
+    if (note && !flipBack) return [note, { ...mirror.opener, at: rebuild ? rows[lastOpen]!.at : now }];
+    if (flipBack) return [];
     // Asked again when it turns to or from the operator (a hold ends, its pane closes): the newest ask of a ref is the one that counts.
     // Operator nous_msg:9e8947ef (4/12): files added to an open card reach the Nous app, which reads the newest ask.
     if (rebuild && shape(rows[lastOpen]!) !== shape(mirror.opener)) return [{ ...mirror.opener, at: rows[lastOpen]!.at }];

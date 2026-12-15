@@ -1,3 +1,4 @@
+import { useFullscreenPaneNavigation } from "./features/pane-grid/use-fullscreen-pane-navigation.js";
 import { bridgePlanExecutionEvent } from "./features/terminal-pane/plan-execution-events.js";
 import { DOT_CALL_EVENT, OPEN_DOT_SETTINGS_EVENT, readLivePaneDot, writeLivePaneDot, type DotSettingsSection } from "./features/agent-pane/dot-home-events.js";
 import { OPEN_SETTINGS_SECTION_EVENT } from "./features/settings/settings-section-request.js";
@@ -200,7 +201,7 @@ import { sideSurfaceMeta } from "./features/docks/side-surface-meta.js";
 import { useSideSurfaceEffects, useSideSurfaces } from "./features/docks/useSideSurfaces.js";
 import { CompactSideSurfaceDrawer, DockLoading, InlineSideSurface } from "./features/docks/SideSurfaceFrame.js";
 import { UiText } from "./features/ui-language/UiText.js";
-import { closeOrConfirm } from "./features/marketing-copilot-pane/close-or-confirm.js";
+import { closeOrConfirm, confirmCloseRunningCli } from "./features/marketing-copilot-pane/close-or-confirm.js";
 import { preloadDockModules } from "./features/docks/dock-preloader.js";
 import { usePanesVisibility } from "./features/pane-visibility/use-panes-visibility.js";
 // Evaluated at its old position so the stylesheet order is unchanged; the room toolbar and rail render it.
@@ -830,7 +831,7 @@ export function App() {
   const isHarnessEnabled = cliRuntimeSettings?.harness?.enabled ?? true;
   const [restoredDock] = useState(() => readDockSession([runtime.platform.sessionStorage, runtime.platform.localStorage], Object.keys(sideSurfaceMeta)));
   const { hiddenDockIds, isDockHidden } = useDocksVisibility();
-  const { hiddenPaneIds, isPaneHidden } = usePanesVisibility();
+  const { isPaneHidden } = usePanesVisibility();
   const { hiddenWidgetIds, isWidgetHidden } = useWidgetsVisibility();
 
   useEffect(() => {
@@ -4782,7 +4783,7 @@ export function App() {
       gatewayCompression.pending,
       gatewayCompression.request, gatewayCompression.paceCap,
       hiddenDockIds,
-      hiddenPaneIds,
+      isPaneHidden,
       hiddenWidgetIds,
       roomAgentAttention.total,
       notificationStore.pending.total
@@ -5331,7 +5332,7 @@ export function App() {
   });
   // Room Agent links and a plan's "Open pane" (Clipboard dock, Open plans) open like an Agents Dashboard entry.
   const roomAgentOnOpenPane = usePaneOpener(() => panesRef.current, paneCardOnOpenExisting, setError);
-  const paneCardOnClose = useStableCallback(closePane);
+  const paneCardOnClose = useStableCallback(async (paneId: string) => { if (await confirmCloseRunningCli(panesRef.current.find((pane) => pane.id === paneId), paneCloseConfirm.confirm)) await closePane(paneId); });
   const paneCardOnMaximize = useStableCallback(toggleMaximize);
   const paneCardOnRestoreLayout = useStableCallback(() => {
     void applyPaneLayoutPreset(null);
@@ -5350,24 +5351,12 @@ export function App() {
   const paneCardOnDragLeave = useStableCallback(handlePaneDragLeave);
   const paneCardOnDrop = useStableCallback(handlePaneDrop);
 
-  const navigateFullscreenPane = useCallback(
-    (direction: "previous" | "next", fromPaneId?: string) => {
-      const visible = sortPanesForGrid(visiblePanes);
-      if (visible.length < 2) return;
-      const currentTargetId = fromPaneId ?? selectedPaneId;
-      const currentIndex = Math.max(0, visible.findIndex((pane) => pane.id === currentTargetId));
-      const step = direction === "next" ? 1 : -1;
-      const nextPane = visible[(currentIndex + step + visible.length) % visible.length];
-      if (nextPane) {
-        setSelectedPaneId(nextPane.id);
-        commitPaneCompletionLifecycle(
-          acknowledgePaneCompletion(paneCompletionLifecycleRef.current, nextPane.id)
-        );
-      }
-    },
-    [visiblePanes, selectedPaneId]
-  );
-  const paneCardOnFullscreenNavigate = useStableCallback(navigateFullscreenPane);
+  const { navigate: paneCardOnFullscreenNavigate, stagingPaneId } = useFullscreenPaneNavigation(
+    shellMode !== "mobile" && activeRoom?.paneLayoutColumns === 0 && activeRoom.id === displayedRoomId && !preparingRoomId ? activeRoom.id : null,
+    activePane?.id ?? null, visiblePanes, (id) => {
+      setSelectedPaneId(id);
+      commitPaneCompletionLifecycle(acknowledgePaneCompletion(paneCompletionLifecycleRef.current, id));
+    });
   const selectMobilePane = useStableCallback((paneId: string) => { setSelectedPaneId(paneId); commitPaneCompletionLifecycle(acknowledgePaneCompletion(paneCompletionLifecycleRef.current, paneId)); });
 
   async function captureRoomScreen() {
@@ -6352,6 +6341,7 @@ export function App() {
                 }}
               >
                 {layerRenderPanes.map((pane) => {
+                  const staging = isInteractive && isActive && stagingPaneId === pane.id;
                   const latestCompletion = layerLatestCompletionByPane.get(pane.id) ?? null;
                   const placement = layerPlacements.get(pane.id);
                   return (
@@ -6371,12 +6361,13 @@ export function App() {
                       isMoveDialogOpen={isInteractive && paneMoveDialog?.pane.id === pane.id}
                       isVisibleInShell={isPresented && (layerShellVisiblePaneIds.has(pane.id) || floatingYouTubePaneIds.has(pane.id))}
                       isPresentationInteractive={isInteractive}
+                      fullscreenStaging={staging}
                       isFloatingYouTube={pane.mode === "YOUTUBE" && floatingYouTubePaneIds.has(pane.id)}
                       onToggleYouTubeFloating={pane.mode === "YOUTUBE" ? () => toggleYouTubeFloating(pane.id) : undefined}
                       maskSensitiveData={maskSensitiveData}
                       isTerminalOutputVisible={
                         acceptsTerminalOutput &&
-                        layerShellVisiblePaneIds.has(pane.id)
+                        (layerShellVisiblePaneIds.has(pane.id) || staging)
                       }
                       oskOpen={isOskKeyboardOpen}
                       browserObserverOnly={auth?.user?.automationScope === "APP_DIAGNOSTICS"}

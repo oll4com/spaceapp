@@ -7,7 +7,7 @@ import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js
 import { createNousService } from "../src/nous/service.js";
 import { InMemoryNousRepository } from "@space/db";
 import { createSharedMemory, renderSharedMemory } from "../src/nous/shared-memory.js";
-import { relevantParts } from "../src/nous/retrieval.js";
+import { NOUS_RETRIEVED_NAMES_CHARS, NOUS_RETRIEVED_SECTION_CHARS, relevantParts } from "../src/nous/retrieval.js";
 import { createNousTools, nousToolDefinitions } from "../src/nous/tools.js";
 import { NOUS_SUBAGENT_EXCLUDED } from "../src/nous/subagents.js";
 import { sharedMemorySeed } from "@space/contracts";
@@ -60,22 +60,24 @@ it("shares within an installation team, proposes without approval, deduplicates 
   expect(nousToolDefinitions({ copilots: false }).some((tool) => tool.name === "space_shared_memory_propose")).toBe(true);
   expect(NOUS_SUBAGENT_EXCLUDED.has("space_shared_memory_propose")).toBe(true);
 });
-// 4/11 Bruno/Kate: a 6,000-character cap walked entries in id order and hid 17 of 33 active ones, five SEED rules among them.
-it("renders every active entry: identity, SEED, then the turn's relevant ones, with no cap of its own", () => {
+// 4/11 Bruno/Kate: a 6,000-character cap in id order hid five SEED rules; 14/12 (operator yes): whole, ~129k at rank 3 it left every cut turn.
+it("renders identity, then the turn's relevant entries (SEED too), then SEED, whole within the section budget, naming the rest", () => {
   const entry = (id: string, title: string, body: string, seedKey: string | null = null) => ({ id, status: "ACTIVE", title, body, tags: [], seedKey, deleted: false });
   const filler = Array.from({ length: 20 }, (_, index) => entry(`nous_shared:${index.toString(16).padStart(2, "0")}`, "Evidence", "Verify the result. ".repeat(100)));
   const entries = [...filler, entry("nous_shared:ff-seed", "Goals", "Keep every goal moving.", "goals"),
+    entry("nous_shared:fd-seed", "job board mail", "a mail from a job board is triaged first.", "mail"),
     entry("nous_shared:fe-mail", "mail triage", "classify a mail by the sentence that asks for something."),
     entry("nous_shared:zz-identity", "Identity", "I am Nous.", "identity")] as never;
   const text = renderSharedMemory(entries, "Triage this mail from the job board");
-  expect(text.length).toBeGreaterThan(6_000);
   expect(text).toContain("reference knowledge");
   const at = (id: string) => text.indexOf(`[${id}]`);
   expect(at("nous_shared:zz-identity")).toBeGreaterThan(0);
-  expect(at("nous_shared:zz-identity")).toBeLessThan(at("nous_shared:ff-seed"));
-  expect(at("nous_shared:ff-seed")).toBeLessThan(at("nous_shared:fe-mail"));
-  expect(at("nous_shared:fe-mail")).toBeLessThan(at("nous_shared:00"));
-  for (const row of filler) expect(text).toContain(`[${row.id}]`);
+  expect(at("nous_shared:zz-identity")).toBeLessThan(at("nous_shared:fd-seed"));
+  expect(at("nous_shared:fd-seed")).toBeLessThan(at("nous_shared:ff-seed"));
+  expect(at("nous_shared:fe-mail")).toBeLessThan(at("nous_shared:ff-seed"));
+  expect(at("nous_shared:ff-seed")).toBeLessThan(at("nous_shared:00"));
+  expect(text.length).toBeLessThan(NOUS_RETRIEVED_SECTION_CHARS + NOUS_RETRIEVED_NAMES_CHARS + 500);
+  expect(text).toMatch(/- \d+ more matches \(space_shared_memory_read \{offset\} pages every entry\): .*\[nous_shared:13\] Evidence/);
 });
 
 it("a background turn keeps the shared entries about its words, not all or nothing (7/12: 55.7k section left out of 373/381 cut turns)", () => {
@@ -86,7 +88,7 @@ it("a background turn keeps the shared entries about its words, not all or nothi
   expect(part!.text).toContain("# Shared Nous memory");
   expect(part!.text).toContain("[nous_shared:fe-mail] mail triage");
   expect(part!.text).not.toContain("[nous_shared:00]");
-  expect(part!.text).toContain("20 other entries not about this turn: space_shared_memory_read");
+  expect(part!.text).toMatch(/\d+ other entries not about this turn: space_shared_memory_read/);
   expect(part!.text.length).toBeLessThan(1_000);
 });
 

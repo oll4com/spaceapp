@@ -28,6 +28,7 @@ export interface RoomPaneObservation {
   usageLimited?: boolean;
   /** The pane's newest Space Gateway answer in this session was a pool refusal (usage limit, no accounts), at this time; any later answer clears it. */
   gatewayStopAt?: string | null;
+  poolHold?: import("./claude-native-turns.js").ClaudeNativeTurns["poolHold"];
   /** Claude's latest turn was refused by Space Gateway's pace hold (429 PACE_CAP) and waits for `resumesAt` (claude-native-turns.ts). */
   paceHold?: { taskId: string; at: string | null; resumesAt: string } | null;
   configuredModelId?: string | null;

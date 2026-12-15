@@ -13,6 +13,7 @@ import {
 } from "../ui-theme/app-icons.js";
 import { api, type MemoryCalendarResponse } from "../../api.js";
 import "./memory-calendar.css";
+import { memoryErrorText } from "./memory-errors.js";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH_NAMES = [
@@ -89,7 +90,7 @@ export function MemoryCalendarView({
         setData(res.data);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load memory calendar.");
+        setError(memoryErrorText(err, "Failed to load memory calendar."));
       })
       .finally(() => {
         setLoading(false);

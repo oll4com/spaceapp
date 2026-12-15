@@ -134,6 +134,21 @@ describe("Engineer Copilot service", () => {
     expect((await service.remember(OWNER, { kind: "LESSON", key: null, text: "Queue verify needs hz", area: "scripts/**", tags: [], pinned: false }, "AGENT", project.id)).projectId).toBe(project.id);
   });
 
+  it("hands a worker's project to its quota successor, whose next then runs it (13/12 engproj:WcKqrCAp-Kwo)", async () => {
+    const { service, worker, store } = fixture();
+    const { project } = await service.submit(OWNER, brief("Nous app WireGuard", ["apps/api/src/nous/**"]));
+    await service.lease(OWNER, OPUS);
+    const bob = worker(project.id);
+    await service.next(OWNER, bob);
+    const finn = store.createPane({ roomId: bob.roomId, title: "Finn", mode: "TERMINAL", terminalRuntimeId: "cli:codex" });
+    await expect(service.handOver(OWNER, project.id, finn.id, bob.id)).rejects.toThrow(/not held by/);
+    expect((await service.handOver(OWNER, project.id, bob.id, finn.id)).project).toMatchObject({ status: "RUNNING", paneId: finn.id });
+    const successor = store.getPane(finn.id);
+    expect(successor.engineerCopilotMetadata).toMatchObject({ role: "WORKER", projectId: project.id });
+    expect((await service.next(OWNER, successor)).project).toMatchObject({ status: "RUNNING", paneId: finn.id });
+    await expect(service.heartbeat(OWNER, bob, null)).rejects.toThrow(/no longer holds/);
+  });
+
   it("resumes a NEEDS_DECISION project once its question is answered, and lets its worker report DONE from there", async () => {
     const { service, repository, worker, lead, tick } = fixture();
     const { project } = await service.submit(OWNER, brief("Azure tools", ["apps/api/src/azure/**"]));

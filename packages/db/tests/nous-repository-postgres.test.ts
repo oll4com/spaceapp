@@ -475,6 +475,11 @@ describe.skipIf(unavailable !== null)(`Nous repository on PostgreSQL${unavailabl
         ["NEEDS_YOU:AGENT", 300, "Blue", "Blue", true], ["NOUS_DECISION", 14, "APPROVE", "DECLINED: not today", false]]);
       expect(rows[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(await store.listLedger("user:someone", "2000-01-01T00:00:00.000Z")).toEqual([]);
+      // Operator 14/12: the acceptance rate reads the answers of the kinds since the window start; the 200-day row stays out.
+      const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      expect(await store.ledgerAnswers(owner, "NOUS_DECISION", ["k", "EXTERNAL"], month)).toEqual(["DECLINED: not today"]);
+      expect(await store.ledgerAnswers(owner, "NEEDS_YOU:AGENT", ["needs-you:k", "needs-you:other"], month)).toEqual(["Blue"]);
+      expect(await store.ledgerAnswers(owner, "NEEDS_YOU:AGENT", ["needs-you:other"], month)).toEqual([]);
     }
   });
 });

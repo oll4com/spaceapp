@@ -14,6 +14,8 @@ export const PLAN_MAP_ANSWER = /^Plan \S+ is not an open plan\.$|^A plan cannot 
 
 /** web.ts's answer when a page timed out twice and the second reader got nothing. */
 export const WEB_READ_SITE_DOWN = / did not answer within [\d.]+ s, twice 5 s apart; try later or another page\.$/;
+// Daily Nous errors 13/12 18:36Z (demo.spaceapp.dev, app.spaceapp.dev): a guessed host that is not in DNS is the answer, not a failed read.
+export const WEB_READ_NO_HOST = /^getaddrinfo (?:ENOTFOUND|ENODATA) (\S+)$/;
 
 export function historicalToolHold(name: string, error: string): boolean {
   if (/^Invalid arguments:|^No (?:open pane|room) named "/.test(error)) return true;
@@ -130,7 +132,7 @@ export function historicalToolHold(name: string, error: string): boolean {
     // 18/11: a Design pane's run_start (Design and Video have no run routes); copilot-control.ts refuses it before the call since.
     case "space_copilot_control": return /^Protected control failed \(HTTP 404\)\.$| works on requests, not runs: /.test(error);
     // Daily Nous errors 7/12: a site down for both readers is held in tools.ts since.
-    case "space_web_read": return /, not a text page\.$|^Too many redirects\.$/.test(error) || WEB_READ_SITE_DOWN.test(error);
+    case "space_web_read": return /, not a text page\.$|^Too many redirects\.$/.test(error) || WEB_READ_SITE_DOWN.test(error) || WEB_READ_NO_HOST.test(error);
     // Removed 12/12 (the operator approves every campaign); past days' error lines still name it.
     case "space_mail_campaign_approve": return /^"[^"]*" is [A-Z_]+, not waiting for a decision\.$/.test(error);
     case "space_mail_campaign_resume": return /^"[^"]*" is [A-Z_]+(?: and not approved)?\.$/.test(error);

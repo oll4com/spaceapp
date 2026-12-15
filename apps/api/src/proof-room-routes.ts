@@ -380,8 +380,9 @@ export function registerProofRoomRoutes(app: FastifyInstance, deps: {
   });
   app.post("/api/proof-rooms/:id/cli-render/start", defaultRouteRateLimitOptions, async(request,reply)=>{
     if(request.user?.role!=="ADMIN"||request.user.proofScope==="READ_ONLY")return sendApiError(reply,403,"ADMIN_REQUIRED","Render proof requires the full authenticated proof capability.");
-    const input=parseBody(z.object({mode:z.literal("COMPOSER").optional()}).strict(),request.body??{});
+    const input=parseBody(z.object({mode:z.enum(["COMPOSER", "FULLSCREEN_SWITCH"]).optional()}).strict(),request.body??{});
     const params=parseQuery(idParamSchema,request.params);
+    if (input.mode === "FULLSCREEN_SWITCH" && config.instance !== "dev") return sendApiError(reply,403,"DEV_ONLY","Fullscreen switch proof requires dev.");
     return startCliRenderProofFixture(store,params.id,config.cliHostSocketPath,options.cliHostClient,input.mode);
   });
   app.get("/api/proof-rooms/:id", defaultRouteRateLimitOptions, async (request) => {

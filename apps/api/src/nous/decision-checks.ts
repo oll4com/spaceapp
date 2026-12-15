@@ -61,13 +61,14 @@ const SAID_WITHIN_MS = 6 * 3_600_000;
 // the e2d template and servers/cloud. Function words and Space's own names say no subject; the footer is Space's text, not the operator's.
 export const NO_SUBJECT = new Set(["space", "nous", "οπως", "επιση", "αλλα", "μονο", "θελω"]);
 
-export function operatorSaidHold(messages: readonly NousMessage[], title: string, body: string, now = Date.now(), pick = ""): [string, string] | null {
+// engproj:_lnP2HmS1zIr (decision 98a2aa42, 14/12): the STACKIT mail the operator ordered in nous_msg:050c4d50 was held twice in the turn answering it; that turn's words are its brief.
+export function operatorSaidHold(messages: readonly NousMessage[], title: string, body: string, now = Date.now(), pick = "", answering: readonly string[] = []): [string, string] | null {
   const asked = new Set([...cardStems(title)].filter((stem) => !NO_SUBJECT.has(stem)));
   const shared = (row: NousMessage) => [...cardStems(row.content.split("[[Attachments")[0]!)].filter((stem) => asked.has(stem)).length;
   const said = messages.filter((row) => row.kind === "OPERATOR" && now - Date.parse(row.createdAt) <= SAID_WITHIN_MS && !NOT_THEIR_WORDS.test(row.content))
     .map((row) => ({ row, shared: shared(row) })).filter((hit) => hit.shared >= 2 && hit.shared >= asked.size / 4)
     .sort((left, right) => right.shared - left.shared || right.row.createdAt.localeCompare(left.row.createdAt))[0]?.row;
-  if (!said || body.includes(said.id)) return null;
+  if (!said || body.includes(said.id) || answering.includes(said.id)) return null;
   return ["The operator wrote about this", `The operator wrote about this at ${said.createdAt.slice(11, 16)} UTC (${said.id}): "${said.content.slice(0, 300)}". ${pick ? `Your pick: «${pick.slice(0, 200)}». ` : ""}`
     + "An ask whose options go against their newest word on it is answered no (29/11: the Gateway budget and IMAP asks). Build the options from what they said; "
     + `if it still needs asking, name ${said.id} in the body and say how the ask follows it. Nothing asked.`];
