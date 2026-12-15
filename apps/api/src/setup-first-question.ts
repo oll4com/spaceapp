@@ -1,12 +1,14 @@
 import type { Pane } from "@space/contracts";
 import { isFanoutPromptPane, promptWhenReady, type FanoutPromptDeps } from "./pane-fanout-prompt.js";
 
-/** Plan coWUp step 8: the Getting Started agent opens with one question with options, on any CLI (OpenCode first stays). */
+/** Plan coWUp step 8: the Getting Started agent opens with one question with options, on any CLI (OpenCode first stays).
+ * Plain text, no picker: OpenCode's picker pre-selects option 1, so a stray Enter ran a script (plan RSGA3 step 6). */
 export const SETUP_FIRST_QUESTION_PROMPT = [
   "Hello! I have just set up Space and this is my first agent session.",
   "Ask me one question before anything else: \"What should we do first?\" with these options:",
   "A) Build a small script and run it, B) Research a topic for me, C) Connect my mail, D) Something else.",
-  "Use your structured question tool if you have one, otherwise a numbered list, and wait for my answer.",
+  "Ask it as plain text only: do not use a structured question or option picker tool, because a stray key press would pick an option.",
+  "Wait for my typed answer. If my reply is empty or does not clearly name one option, ask again and do nothing else.",
   "Then do a small first job for my choice and keep it short: for A write a short script in this folder and run it,",
   "for B ask the topic and give five points with sources, for C tell me where in Space I connect mail, for D ask what I need."
 ].join(" ");

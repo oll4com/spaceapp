@@ -339,3 +339,10 @@ describe("RoomsDockPanel", () => {
     expect(reportError).toHaveBeenCalledWith("The project directory could not be cleared: offline");
   });
 });
+
+describe("public install folder hint", () => {
+  it("names the exact launcher command", async () => {
+    const { publicFolderCommand } = await import("../src/features/rooms-dock/PublicFolderHint.js");
+    expect(publicFolderCommand("npx --yes run-spaceapp@latest update")).toBe("npx --yes run-spaceapp@latest workspace add <absolute-path-of-your-folder>");
+  });
+});

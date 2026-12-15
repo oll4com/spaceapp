@@ -15,6 +15,7 @@ import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import { paneModeLabel } from "../pane-float/pane-mode-labels.js";
 import type { AdminUsers } from "./useAdminUsers.js";
 import { ensureProjectFolder } from "./room-catalog.js";
+import { PublicFolderHint } from "./PublicFolderHint.js";
 import { RoomSharing } from "./RoomSharing.js";
 import { isViewOnlyRoom } from "./room-share-view.js";
 import type { AdminRoomFilterMode, RoomsDock } from "./useRoomsDock.js";
@@ -432,6 +433,7 @@ export function RoomsDockPanel({ dock, adminUsers, entries, isRoomListFiltered, 
                 <Save aria-hidden="true" />
               </button>
             </div>
+            <PublicFolderHint />
             {roomProjectSources[room.id] && room.projectPath ? (
               <p className="room-dock-project-source" title={room.projectPath}>Source: {roomProjectSources[room.id]}</p>
             ) : null}

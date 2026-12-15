@@ -42,6 +42,7 @@ export interface ClaudeNativeTurns {
   apiError: boolean;
   /** The latest answer is the account's usage limit (429 rate_limit) and when it resets; absent from readers older than 2026-10-20. */
   rateLimit?: { at: string | null; resetsAt: string | null; paceHold?: boolean } | null;
+  poolHold?: { taskId: string; startedAt: string; stoppedAt: string; resetsAt: string | null } | null;
   /** The latest turn ended on Space Gateway's pace hold (429 PACE_CAP): it did not run, and waits for the pace day's opening (plan clipboard:DotwYXVD2N3n). */
   paceHold?: { taskId: string; at: string | null; resumesAt: string } | null;
   /** Claude's last answer text from the transcript (its newest characters), null before the first one. */
@@ -104,6 +105,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   let apiError = false;
   let rateLimit: ClaudeNativeTurns["rateLimit"] = null;
   // The open turn's latest answer is the gateway's pace hold; a turn it ends did not run, so it is not COMPLETED (operator 6/11, Cleo/Finn).
+  let poolHold: ClaudeNativeTurns["poolHold"] = null;
   let openPaceHold: string | null = null;
   let paceHold: ClaudeNativeTurns["paceHold"] = null;
   let lastAnswer: string | null = null;
@@ -159,6 +161,8 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
       const wait = rateLimit && !rateLimit.resetsAt && at ? /\bback in (?:(\d+)h)? ?(?:(\d+)m)?/.exec(said) : null;
       if (rateLimit && wait && (wait[1] || wait[2])) rateLimit.resetsAt = new Date(Date.parse(at!) + (Number(wait[1] ?? 0) * 60 + Number(wait[2] ?? 0)) * 60_000).toISOString();
       // Its pace hold names the pace day's opening: "Space Gateway is holding background work … background work resumes at 2026-11-06 21:00 UTC."
+      poolHold = rateLimit && at && open?.timing.startedAt && /\b(?:All \d+ Claude accounts in Space Gateway reached their|The Claude account in Space Gateway reached its) usage limit\./.test(said)
+        ? { taskId: open.taskId, startedAt: open.timing.startedAt, stoppedAt: at, resetsAt: rateLimit.resetsAt } : null;
       const pace = rateLimit ? CLAUDE_PACE_HOLD.exec(said) : null;
       if (rateLimit && pace) Object.assign(rateLimit, { resetsAt: `${pace[1]}T${pace[2]}:00.000Z`, paceHold: true });
       if (open) openPaceHold = pace ? `${pace[1]}T${pace[2]}:00.000Z` : said.trim() || entry.isApiErrorMessage === true ? null : openPaceHold;
@@ -204,10 +208,12 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
     }
     const trimmed = prompt.trimStart();
     if (trimmed.startsWith("[Request interrupted by user")) {
+      poolHold = null;
       close("INTERRUPTED", at ?? lastActivityAt);
       continue;
     }
     if (/^<(?:command-|local-command-|bash-)/.test(trimmed)) {
+      poolHold = null;
       // "Set model to `Haiku 5.5` for this session only with `low` effort"; picking the current model and effort again names no effort.
       if (trimmed.startsWith("<local-command-stdout>Set model to ")) {
         const family = (value: string | null | undefined) => value?.toLowerCase().match(/\b(opus|sonnet|haiku|fable)\b/)?.[1] ?? null;
@@ -223,6 +229,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
     close("INTERRUPTED", lastActivityAt ?? at);
     apiError = false;
     rateLimit = null;
+    poolHold = null;
     paceHold = null;
     open = {
       taskId: text(entry.promptId) ?? text(entry.uuid) ?? `claude-turn-${tasks.length + 1}`,
@@ -238,7 +245,7 @@ export function claudeTaskTimeline(lines: Iterable<string>, busy: boolean, obser
   if (open && !busy) close("INTERRUPTED", lastActivityAt, undefined, false);
   for (const task of tasks) task.timing.observedAt = observedAt;
   const turnResults = results.slice(-CLAUDE_TURN_RESULTS).map(turn => { const result: ClaudeTurnResult & { answerId?: string | null } = { ...turn }; delete result.answerId; return result; });
-  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, paceHold, lastAnswer, turnResults, modelPick, contextTokens };
+  return { tasks: tasks.slice(-256), modelId, reasoningEffort, title: customTitle ?? aiTitle, titleManual: customTitle !== null, apiError, rateLimit, poolHold, paceHold, lastAnswer, turnResults, modelPick, contextTokens };
 }
 
 /**

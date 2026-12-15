@@ -1,3 +1,4 @@
+import { registerFullscreenPaint } from "./fullscreen-buffered-paint.js";
 import { useManagedPlanExecution } from "./use-managed-plan-execution.js";
 import { LocalCliComposer } from "./LocalCliComposer.js";
 import { routePaneModelSwitch, routePanePlanSelection, usesManagedPlanExecution, startsManagedPlan, isFinishedExecution, type ManagedStageScope } from "./managed-plan-client.js";
@@ -4338,6 +4339,8 @@ export const TerminalPane = memo(function TerminalPane({
       }
     });
     terminalOutputCoordinatorRef.current = outputCoordinator;
+    const unregisterFullscreenPaint = registerFullscreenPaint(pane.id,
+      () => fullscreenLayoutRef.current && initialReplayBuffered ? terminal : null, outputCoordinator.afterBufferedTail);
     const geometryCoordinator = createTerminalGeometryCoordinator({
       onTrace: resizeTrace.trace,
       ownerDocument: terminalHost.ownerDocument,
@@ -5787,6 +5790,7 @@ export const TerminalPane = memo(function TerminalPane({
 
     return () => {
       disposed = true;
+      unregisterFullscreenPaint();
       terminalTextareaRef.current = null;
       finishFallbackRun();
       if (inputTokenizerFlushTimer !== null) {

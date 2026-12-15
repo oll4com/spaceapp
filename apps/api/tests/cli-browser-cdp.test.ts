@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { BrowserControlLease, PaneBrowserSession } from "@space/contracts";
-import { InMemorySpaceStore, SpaceFeatureDisabledError } from "@space/runtime";
+import { InMemorySpaceStore, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { browserAccountTabsFile, googleBrowserProfilePathFor, type BrowserSessionManager } from "../src/browser-sessions.js";
 import { cliBrowserBridgeTokenHeader, issueCliBrowserBridgeToken } from "../src/cli-browser-bridge.js";
@@ -259,6 +259,108 @@ describe("CLI browser CDP proxy", () => {
       const other = await app.inject({ method: "GET", url: cliBrowserCdpStatusPath, headers: { [cliBrowserBridgeTokenHeader]: otherToken } });
       expect(other.json()).toMatchObject({ ready: true, paneId: browserPane.id });
       driving.socket.close(1000, "done");
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("runs each subagent's actions in its own tab and opens a new Browser pane on newPane (operator 14/12: 36 tabs from 36 subagents)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, token, jobPane } = await fixture(chrome.port);
+    try {
+      const pages = ["tab-0", "tab-1", "tab-2", "tab-3", "tab-4", "tab-5"];
+      let active = "tab-0";
+      const ranIn: Array<[string, string]> = [];
+      const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5));
+      Object.assign(manager, {
+        listPages: async () => { await tick(); return { sessionId: "s", activePageId: active, pages: pages.map((pageId) => ({ pageId, isActive: pageId === active })) }; },
+        activatePage: async (_pane: unknown, pageId: string) => { await tick(); active = pageId; return { sessionId: "s", activePageId: pageId, pages: [] }; }
+      });
+      const action = manager.action;
+      manager.action = async (pane, input, traceId, context) => { const seen = active; await tick(); ranIn.push([seen, (input as { url?: string }).url ?? ""]); return action(pane, input, traceId, context); };
+      const headers = { [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" };
+      const replies = await Promise.all(pages.flatMap((pageId) => [1, 2, 3].map((round) => app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+        payload: { pageId, actions: [{ toolId: "browser:navigate", targetPaneId: jobPane.id, action: { type: "navigate", url: `https://example.com/${pageId}/${round}` } }] } }))));
+      expect(replies.map((reply) => reply.json().results[0].status)).toEqual(Array(18).fill("EXECUTED"));
+      expect(ranIn).toHaveLength(18);
+      expect(ranIn.filter(([tab, url]) => !url.includes(`/${tab}/`))).toEqual([]);
+      const missing = await app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+        payload: { pageId: "tab-gone", actions: [{ toolId: "browser:click", targetPaneId: jobPane.id, action: { type: "click", x: 1, y: 1 } }] } });
+      expect(missing.statusCode).toBe(404);
+
+      const opened = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { newPane: true } })));
+      expect(opened.map((reply) => reply.statusCode)).toEqual([200, 200]);
+      const browsers = store.listPanes(jobPane.roomId, false).filter((pane) => pane.mode === "BROWSER");
+      expect(browsers).toHaveLength(2);
+    } finally {
+      await app.close();
+      await chrome.close();
+    }
+  });
+
+  it("places each subagent's slot in a shared Subagent Browser or a new one, logs why, and keeps tab-less calls off it (operator 14/12)", async () => {
+    const chrome = await fakeChrome();
+    const { app, store, manager, config, token, jobPane } = await fixture(chrome.port);
+    try {
+      const tabs = new Map<string, string[]>();
+      // Random host latency, so slots asked together would race without the room's one-slot-at-a-time turn.
+      const tick = () => new Promise((resolve) => setTimeout(resolve, Math.random() * 5));
+      const list = async (pane: { id: string }) => {
+        await tick();
+        const pages = tabs.get(pane.id);
+        if (!pages) return Promise.reject(new Error("not running"));
+        return Promise.resolve({ sessionId: "s", activePageId: pages[0]!, pages: pages.map((pageId) => ({ pageId, isActive: pageId === pages[0] })) });
+      };
+      const start = manager.startOrRestore.bind(manager);
+      Object.assign(manager, {
+        startOrRestore: async (input: Parameters<typeof manager.startOrRestore>[0], context?: Parameters<typeof manager.startOrRestore>[1]) => {
+          await tick();
+          if (!tabs.has(input.pane.id)) tabs.set(input.pane.id, [`${input.pane.id}#0`]);
+          return start(input, context);
+        },
+        listPages: list,
+        createPage: async (pane: { id: string }) => { await tick(); const pages = tabs.get(pane.id)!; pages.push(`${pane.id}#${pages.length}`); return list(pane); },
+        activatePage: async (pane: { id: string }) => list(pane)
+      });
+      const headers = { [cliBrowserBridgeTokenHeader]: token, "content-type": "application/json" };
+      const slots = (await Promise.all(Array.from({ length: 6 }, () => app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { slot: true } }))))
+        .map((reply) => { expect(reply.statusCode).toBe(200); return reply.json().slot as { paneId: string; pageId: string; placement: string }; });
+      expect(slots.filter((slot) => slot.placement === "browser")).toHaveLength(2);
+      expect(new Set(slots.map((slot) => slot.pageId)).size).toBe(6);
+      const browsers = store.listPanes(jobPane.roomId, false).filter((pane) => pane.mode === "BROWSER");
+      expect(browsers.map((pane) => [pane.title, tabs.get(pane.id)?.length])).toEqual([["Subagent Browser", 3], ["Subagent Browser", 3]]);
+      const placed = (await store.listAuditEvents()).filter((event) => event.action === "pane.cli.browser_slot");
+      expect(placed).toHaveLength(6);
+      expect(placed[0]?.metadata).toMatchObject({ placement: expect.any(String), reason: expect.any(String), tabsPerBrowser: expect.any(Number) });
+      // The room's total pane cap refuses the next browser: the slot falls back to a tab in the least-used Subagent Browser.
+      const createPane = store.createPane.bind(store);
+      store.createPane = () => { throw new SpaceConflictError(`Room ${jobPane.roomId} is capped at 3 active panes.`); };
+      const fallback = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { slot: true } });
+      store.createPane = createPane;
+      expect(fallback.json().slot).toMatchObject({ placement: "tab", reason: expect.stringContaining("refused") });
+      expect(browsers.map((pane) => tabs.get(pane.id)?.length).sort()).toEqual([3, 4]);
+
+      const act = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/cli/browser/actions", headers, payload });
+      const click = { toolId: "browser:click", targetPaneId: slots[0]!.paneId, action: { type: "click", x: 1, y: 1 } };
+      expect((await act({ actions: [click] })).json().results[0]).toMatchObject({ status: "FAILED", statusReason: expect.stringContaining("Subagent Browser") });
+      expect((await act({ pageId: slots[0]!.pageId, actions: [click] })).json().results[0].status).toBe("EXECUTED");
+      const used = (await store.listAuditEvents()).find((event) => event.action === "pane.cli.browser_action.executed");
+      expect(used?.metadata).toMatchObject({ pageId: slots[0]!.pageId, turnWaitMs: expect.any(Number) });
+
+      // A plain start never takes a Subagent Browser.
+      const plain = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: {} });
+      expect(browsers.map((pane) => pane.id)).not.toContain(plain.json().session.paneId);
+      const refused = await app.inject({ method: "POST", url: "/api/cli/browser/session", headers, payload: { targetPaneId: "pane:gone" } });
+      expect(refused.statusCode).toBe(404);
+      const failures = async () => (await store.listAuditEvents()).filter((event) => event.action === "pane.cli.browser_request.failed");
+      expect((await failures()).map((event) => event.metadata)).toEqual([expect.objectContaining({ route: "session", cliPaneId: expect.stringMatching(/^pane:/), targetPaneId: "pane:gone", reason: expect.stringContaining("pane:gone") })]);
+      // A refusal sent without a throw (here the token's ended CLI session; the Vault fence hooks alike) leaves the same row.
+      const ended = issueCliBrowserBridgeToken(config, { roomId: jobPane.roomId, paneId: jobPane.id, cliSessionId: "cli_session:ended0001" })!;
+      expect((await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers: { ...headers, [cliBrowserBridgeTokenHeader]: ended },
+        payload: { targetPaneId: slots[0]!.paneId, pageId: slots[0]!.pageId, command: { type: "PAGE_READOUT" } } })).statusCode).toBe(404);
+      expect((await failures()).map((event) => event.metadata).find((row) => row?.route === "commands")).toMatchObject({ route: "commands", cliSessionId: "cli_session:ended0001", code: "CLI_SESSION_NOT_FOUND",
+        statusCode: 404, request: { commandType: "PAGE_READOUT" }, pageId: slots[0]!.pageId });
     } finally {
       await app.close();
       await chrome.close();

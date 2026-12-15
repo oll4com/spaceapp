@@ -748,6 +748,16 @@ describe("Space control",()=>{
   expect(entry(prompted!.id)).toMatchObject({ hasUserInput: true, isUnused: false });
   expect(entry(fresh!.id)).toMatchObject({ hasUserInput: false, isUnused: true });
  });
+ it("STATE shows an OpenCode pane's nativeTaskRef from its task revision (run-spaceapp 1.2.7 left it null)", async () => {
+  const c = fixture();
+  const pane = c.store.createPane({ roomId: c.room.id, title: "OpenCode CLI", mode: "TERMINAL", terminalRuntimeId: "cli:opencode" });
+  const session = c.store.createPaneCliSession({ paneId: pane.id, roomId: c.room.id, runtimeId: "cli:opencode", providerId: "opencode",
+   agentId: "opencode", status: "RUNNING", modelId: "big-pickle", reasoningEffort: "medium" });
+  const ref = () => c.service.inspect(actor, { roomId: c.room.id, section: "STATE" })
+   .then((state) => (state as { panes: Row[] }).panes.find((p) => p.id === pane.id)?.nativeTaskRef);
+  c.store.updateCliTaskRevision(session.cliTaskRevisionId!, { nativeTaskRef: "ses_abc123" });
+  expect(await ref()).toBe("ses_abc123");
+ });
  it("pane start starts a rail-tab CLI pane's CLI through startRailCli; restart restarts it; non-CLI panes stay as they were (Felix/Jack gap 4)", async () => {
   const c = fixture();
   const startRailCli = vi.fn(async () => ({ sessionId: "cli_session:rail" }));

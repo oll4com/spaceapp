@@ -57,7 +57,7 @@ async function fixture(extra: Record<string, unknown> = {}) {
   const origin = await app.listen({ host: "127.0.0.1", port: 0 }); cleanup.push(() => app.close());
   const session = token();
   const headers = { cookie: `space_session=${session}`, host: new URL(origin).host, origin, "x-space-csrf-token": createCsrfToken(session, secret)! };
-  return { app, origin, headers, requests, session, streamClosed: () => streamClosed, releaseStream: () => releaseStream(), deletePane: () => { paneExists = false; }, foreignRoom: () => { owner = "user:foreign"; } };
+  return { app, origin, headers, requests, session, streamClosed: () => streamClosed, releaseStream: () => releaseStream(), deletePane: () => { paneExists = false; }, foreignRoom: () => { owner = "user:foreign"; }, ownRoom: (id: string) => { owner = id; } };
 }
 
 it("closes the upstream stream when its client disconnects", async () => {
@@ -87,6 +87,15 @@ it("requires real sessions, fixed operator, existing pane and owned room before 
   f.foreignRoom(); expect((await f.app.inject({ url: base, headers: f.headers })).statusCode).toBe(403);
   f.deletePane(); expect((await f.app.inject({ url: base, headers: f.headers })).statusCode).toBe(404);
   expect(f.requests).toHaveLength(0);
+});
+it("lets a public install's owner account (user:owner) in, under the bridge's fixed identity", async () => {
+  const f = await fixture(); f.ownRoom("user:owner");
+  const session = token("user:owner");
+  expect((await f.app.inject({ url: base, headers: { cookie: `space_session=${session}` } })).statusCode).toBe(200);
+  expect((f.requests[0]!.headers as Record<string, string>)["x-space-user-id"]).toBe("user:operator");
+  expect((await f.app.inject({ url: base, headers: { cookie: `space_session=${token("user:owner", "USER")}` } })).statusCode).toBe(403);
+  f.ownRoom("user:operator"); // the owner account still opens only its own rooms
+  expect((await f.app.inject({ url: base, headers: { cookie: `space_session=${session}` } })).statusCode).toBe(403);
 });
 it("streams the first bytes before upstream completes", async () => {
   const f = await fixture();

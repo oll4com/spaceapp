@@ -849,6 +849,11 @@ describe("nousScore", () => {
     expect(waiting.unworked).toEqual([]);
     expect(waiting.levers[0]!.action).toMatch(/^no pane works on it: /);
     expect(nousScore(input({ dailyErrors: errors, plans, waits: ["Big projects: wait for the mails"] })).unworked).toHaveLength(1);
+    // 14/12 (9 projects for 3 errors already fixed): past days' errors keep their points and lever but push no pane; only today's part counts.
+    const past = nousScore(input({ dailyErrors: [{ ...errors[0]!, day: "2026-11-02" }], plans }));
+    expect(past.tiles.find((tile) => tile.key === "dailyErrors")!.points).toBe(-40);
+    expect(past.unworked).toEqual([]);
+    expect(past.levers[0]!.action).toMatch(/^open or brief a code-fix pane/);
   });
 
   it("14/11: a pane's finished report on Response time after today's newest slow case ends the brief; its points stay, a newer slow case briefs again", () => {

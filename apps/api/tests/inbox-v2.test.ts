@@ -362,6 +362,16 @@ describe("inbox service", () => {
     expect(notes[0]!.body).toContain("Approve the new plan");
   });
 
+  it("NEEDSYOU-003: a card whose folded asks alternate writes each change once, so a flip back adds nothing to its History", async () => {
+    const { service, put, repository, threads } = setup();
+    for (const [minute, title] of [[1, "Approve plan A"], [4, "Approve plan B"], [6, "Approve plan A"], [8, "Approve plan B"]] as const) {
+      put(notification("asked", { title, updatedAt: at(minute) }));
+      await service.syncNotification(OWNER, "notification:asked");
+    }
+    const events = await repository.events(OWNER, (await threads())[0]!.id);
+    expect(events.map((item) => item.type)).toEqual(["ASK", "NOTE", "ASK"]);
+  });
+
   it("R73: a Nous update's Thread carries its body, full report and links", async () => {
     const { service, put, repository, threads } = setup();
     put(notification("up", { source: "NOUS", kind: "OPERATOR_UPDATE", roomId: null, paneId: null, body: "Approved, nothing to do.",

@@ -9,8 +9,8 @@ import { ToolbarMetrics } from "../toolbar-metrics/ToolbarMetrics.js";
 import { Gauge, RotateCw } from "../ui-theme/app-icons.js";
 import { NousTokenUsage } from "./NousTokenUsage.js";
 
-/** Resources → Accounts & quotas on one page (operator 2026-10-29, plan clipboard:4pyungpPsrfD). An ADMIN gets Resources' own panel, every
- * account card, reset time and "Resets N" button (operator 14/11, nous_msg:b25f1b9e); anyone else one card per provider (operator 6/11). */
+/** Resources → Accounts & quotas on one page (operator 2026-10-29, plan clipboard:4pyungpPsrfD). Everyone gets one card per provider with its
+ * week left (operator 6/11, 15/12 nous_msg:f6b97aa9); an ADMIN also Resources' own panel, every account card and "Resets N" (14/11, nous_msg:b25f1b9e). */
 export function NousQuotas({ active, isAdmin = false }: { active: boolean; isAdmin?: boolean }) {
   const [sample, setSample] = useState(() => peekSharedQuotaMetrics());
   const [clock, setClock] = useState(() => Date.now());
@@ -22,15 +22,17 @@ export function NousQuotas({ active, isAdmin = false }: { active: boolean; isAdm
   }, []);
   useEffect(() => subscribeSharedQuota(setSample), []);
   useEffect(() => {
-    if (!active || isAdmin) return;
+    if (!active) return;
     refresh(false);
     // The shared sample lives a minute (shared-quota-cache.ts); read it again as it expires while the dock is shown.
     const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(false); }, 60_000);
     return () => clearInterval(timer);
-  }, [active, isAdmin, refresh]);
+  }, [active, refresh]);
 
   if (isAdmin) return (
     <section className="nous-overview" aria-label="Quotas">
+      {sample ? <div className="aiq">{buildQuotaOverview(sample, clock).providers.map((provider) =>
+        <ProviderSummary key={provider.provider} overview={provider} clock={clock} settings={settings} perProvider />)}</div> : null}
       {active ? <ToolbarMetrics presentation="embedded" initialPanel="accounts" environment={null} /> : null}
       <NousTokenUsage active={active} />
     </section>

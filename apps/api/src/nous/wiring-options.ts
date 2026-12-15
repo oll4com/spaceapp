@@ -38,9 +38,10 @@ import { type PaneSummaryRunner } from "./pane-board.js";
 import { type NousLiveVoiceRuntime } from "./live/relay.js";
 
 export interface NousWiringOptions {
+  poolRecovery?: import("./provider-recovery.js").RecoveryCheck;
   /** Space Memory's embeddings (bge-m3 through Space Gateway): Nous's lessons are recalled with them (31/10); absent, by keywords alone. */
   memoryEmbedding?: ((texts: string[], purpose: "document" | "query") => Promise<number[][]>) | undefined;
-  config: { databaseUrl?: string | null; installRoot?: string; instance: string; spaceMemoryIndexPath?: string; spaceMemoryMonthlyPath?: string; spaceMemoryLockPath?: string; browserEvidenceArtifactRoot?: string; browserEvidenceEnabled?: boolean; browserEvidenceChromePath?: string; browserSessionsEnabled?: boolean;
+  config: { databaseUrl?: string | null; installRoot?: string; instance: string; port?: number; spaceMemoryIndexPath?: string; spaceMemoryMonthlyPath?: string; spaceMemoryLockPath?: string; browserEvidenceArtifactRoot?: string; browserEvidenceEnabled?: boolean; browserEvidenceChromePath?: string; browserSessionsEnabled?: boolean;
     /** A public install (plan clipboard:1NF6u6gcCwtj): turns run in its CLI container, whose MCP calls come back to cliApiBaseUrl. */
     publicDistribution?: boolean; multiUserEnabled?: boolean; cliEnabled?: boolean; cliHostSocketPath?: string; cliApiBaseUrl?: string | null; cliWorkspaceRoot?: string; instanceJobs?: Partial<Record<string, boolean>>;
     /** A Nous Cloud box's Space Gateway entry and its per-account key file (plan clipboard:yw_pvUb_616N): set, Nous runs on Auto with no provider text. */

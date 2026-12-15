@@ -124,7 +124,10 @@ describe("first setup v2 owner API", () => {
         .toMatchObject({ availability: "UNAVAILABLE" });
       const draft = await app.inject({ method: "GET", url: "/api/setup/draft", headers });
       expect(draft.statusCode).toBe(200);
-      expect(draft.json()).toMatchObject({ persona: "everyday", level: "minimal" });
+      expect(draft.json()).toMatchObject({ persona: "everyday", level: "balanced" });
+      // Browser is unavailable here (no browser sessions, the small profile), so the default leaves it off.
+      expect(draft.json().requestedFeatureIds).toEqual(expect.arrayContaining(["pane:files", "dock:clipboard"]));
+      expect(draft.json().requestedFeatureIds).not.toContain("pane:browser");
     } finally { await app.close(); }
   }, 30_000);
 

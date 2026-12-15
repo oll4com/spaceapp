@@ -299,14 +299,27 @@ export const VAULT_GENERATE_ROLES = ["NEW_PASSWORD", "CONFIRM_PASSWORD"] as cons
 export const vaultAgentEmptyRequestSchema = z.object({}).strict();
 /** The browser pane in the caller's room to fill; default: the caller's own browser, else the room's first browser pane. */
 const targetPaneId = z.string().regex(/^pane:[A-Za-z0-9_-]{6,80}$/).optional();
+/** The tab to fill (space_browser_tabs), made active first in the pane's turn: a subagent's own tab in a shared browser (operator 14/12). */
+const pageId = z.string().min(1).max(200).optional();
+/** Devices the Vault types into over adb instead of a browser page (operator 15/12: phone tests run on the public-host emulator). */
+export const VAULT_ADB_SERIALS = ["emulator-5554"] as const;
+/**
+ * The only Vault items a device fill types (merge-queue security review 15/12): agents drive the emulator and can read what it
+ * shows, so only the lab Google account's logins go there, never another delegated Google login. Checked by the API and the Browser Host.
+ */
+export const VAULT_ADB_HANDLES: readonly string[] = ["vault_item:Jn-90OXSHmAX-hrUV5orRw", "vault_item:wgibgv116tKmkK77ex-2jQ"];
+/** The only site a device fill serves: the lab Google account's sign-in. */
+export const VAULT_ADB_ORIGIN = "https://accounts.google.com";
+/** A device's focused field instead of a browser page: one field per fill, the one the agent focused. */
+const target = z.object({ kind: z.literal("android-lab"), serial: z.enum(VAULT_ADB_SERIALS) }).strict().optional();
 export const vaultAgentFillRequestSchema = z.object({
-  handle: vaultItemIdSchema, fields: z.array(z.enum(["USERNAME", "PASSWORD"])).min(1).max(2), submit: z.boolean().default(false), targetPaneId
+  handle: vaultItemIdSchema, fields: z.array(z.enum(["USERNAME", "PASSWORD"])).min(1).max(2), submit: z.boolean().default(false), targetPaneId, pageId, target
 }).strict();
 /** A card at a checkout: the broker fills number, expiry, CVC and name in the page and its payment frames, never presses Pay. */
-export const vaultAgentCardFillRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId }).strict();
-export const vaultAgentTotpRequestSchema = z.object({ handle: vaultItemIdSchema, submit: z.boolean().default(false), targetPaneId }).strict();
+export const vaultAgentCardFillRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId, pageId }).strict();
+export const vaultAgentTotpRequestSchema = z.object({ handle: vaultItemIdSchema, submit: z.boolean().default(false), targetPaneId, pageId, target }).strict();
 /** The authenticator key of an existing item, read by the Browser Host from the setup QR in the pane's page; the agent never sees it. */
-export const vaultAgentOtpSaveRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId }).strict();
+export const vaultAgentOtpSaveRequestSchema = z.object({ handle: vaultItemIdSchema, targetPaneId, pageId }).strict();
 /** Generate a password inside the fill path and fill it; the agent learns only the handle of the (PENDING) item. */
 export const vaultAgentGenerateRequestSchema = z.object({
   purpose: z.enum(["NEW_ACCOUNT", "CHANGE_PASSWORD"]),
@@ -322,7 +335,8 @@ export const vaultAgentGenerateRequestSchema = z.object({
   policy: vaultGeneratePolicySchema.optional(),
   /** The operator's explicit order for a reset at a site whose stored sign-in works (nous_msg:fe72e061): its Nous message id, audited. */
   operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional(),
-  targetPaneId
+  targetPaneId,
+  pageId
 }).strict().superRefine((request, context) => {
   if (request.purpose === "CHANGE_PASSWORD" && !request.handle) context.addIssue({ code: "custom", message: "CHANGE_PASSWORD needs the item handle.", path: ["handle"] });
   if (request.purpose === "NEW_ACCOUNT" && (request.handle || !request.label)) context.addIssue({ code: "custom", message: "NEW_ACCOUNT needs a label and no handle.", path: ["label"] });

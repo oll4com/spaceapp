@@ -20,6 +20,19 @@ describe("memory graph service", () => {
     await expect(readFile(join(graphRoot, "snapshot.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("creates a fresh install's missing memory files on first use instead of failing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "space-memory-api-fresh-"));
+    const indexPath = join(root, "memory", "space_memory.md");
+    const monthlyPath = join(root, "memory", "space_memory_monthly.md");
+    const service = createMemoryGraphService({ rootDir: join(root, "graph"), indexPath, monthlyPath });
+
+    expect((await service.getSnapshot()).snapshot.records).toHaveLength(0);
+    expect([await readFile(indexPath, "utf8"), await readFile(monthlyPath, "utf8")]).toEqual(["", ""]);
+    await writeFile(indexPath, "# Kept\n", "utf8");
+    expect(await service.listAvailableMonths()).toEqual(expect.any(Array));
+    expect(await readFile(indexPath, "utf8")).toBe("# Kept\n");
+  });
+
   it("builds and persists one snapshot, then reports canonical source changes as stale", async () => {
     const root = await mkdtemp(join(tmpdir(), "space-memory-api-"));
     const indexPath = join(root, "gemini_history.md");

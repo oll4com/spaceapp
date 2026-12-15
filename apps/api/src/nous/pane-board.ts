@@ -1,7 +1,7 @@
 import { modelUnavailable } from "../model-unavailable.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  heldForNous, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
+  heldForNous, needsYouBrowserPage, NOUS_PANE_BOARD_DETAIL_MAX, NOUS_QUOTA_EXHAUSTED, NOUS_PANE_BOARD_LINE_MAX, nousPaneSummaryModelAnswerSchema, nousPaneSummaryModelItemSchema,
   type ClipboardItem, type NousDecision, type NousPaneBoard, type NousPaneBoardPane, type NousPaneBoardSettings, type NousPaneSummary, type NousPaneWaitsOn,
   type Pane, type Room, type SpaceNotification, type TaskItem
 } from "@space/contracts";
@@ -118,7 +118,8 @@ export function boardPanes(snapshot: PaneBoardSnapshot, options: { showClosed: b
     check: checks.get(pane.id) ?? null,
     // Only what waits for the operator: INFO notices (new mail, a learned rule) stay off the board (operator request 2026-10-21).
     // A card held for Nous waits on Nous, not on the operator (operator 2/11 15:08 BKK).
-    notifications: snapshot.notifications.filter((item) => item.paneId === pane.id && live(item) && item.severity !== "INFO" && !heldForNous(item)),
+    // engproj:F9T9IimUw5Y5: a card whose page this browser holds waits on it too, as space_close_pane's operatorWaitCloseGuard counts it.
+    notifications: snapshot.notifications.filter((item) => (item.paneId === pane.id || needsYouBrowserPage(item)?.paneId === pane.id) && live(item) && item.severity !== "INFO" && !heldForNous(item)),
     decisions: snapshot.decisions.filter((decision) => decision.status === "OPEN" && decision.refs.paneId === pane.id),
     copilotItems: snapshot.copilotItems.filter((item) => copilotPane(item) === pane.id && !(snapshot.nousApprovals && nousApprovalItem(item))),
     waitingWork: snapshot.copilotWork?.[pane.id] ?? 0,

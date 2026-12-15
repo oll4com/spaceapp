@@ -72,6 +72,22 @@ const limitedUntil = new Map<string, number>();
 /** How long background calls of an account wait after their retries ran out on a rate limit, when Gmail named no time. */
 export const GMAIL_RATE_LIMIT_HOLD_MS = 30_000;
 
+// 14/12 (goal e803a663): 3 stable refusals in 20 h, 150-275 threads.get a minute, mostly re-reading threads a list had just shown unchanged.
+// A metadata read of a thread listed within GMAIL_LISTED_FRESH_MS with the historyId of the copy kept here answers that copy, without a call.
+const listedHistory = new Map<string, { historyId: string; at: number }>();
+const metadataThreads = new Map<string, GmailJson>();
+// An account's own write (labels, trash, send) changes threads after their listing: listings older than its last write do not count.
+const lastWrite = new Map<string, number>();
+/** A listed thread's historyId counts this long: any change to a thread changes its historyId, so an older listing may be stale. */
+export const GMAIL_LISTED_FRESH_MS = 60_000;
+/** Technical bound on kept metadata copies (and listed historyIds): the oldest go first, and a dropped one is read from Gmail again. */
+export const GMAIL_THREAD_CACHE_ENTRIES = 5_000;
+const keep = <T>(map: Map<string, T>, key: string, value: T) => {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > GMAIL_THREAD_CACHE_ENTRIES) map.delete(map.keys().next().value!);
+};
+
 
 /** `account` + `foreground`: the operator's read, which every other client of the account waits for; without `account` nothing waits. */
 export function createGmailClient(input: { accessToken: string; fetchImpl?: typeof fetch; retryDelayMs?: number; account?: string; foreground?: boolean; caller?: string }): GmailClient {
@@ -84,6 +100,7 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
     const started = Date.now();
     const tries = { attempts: 0, status: 0 };
     try { return await held(path, init, tries); } finally {
+      if (key && (init.method ?? "GET") !== "GET") lastWrite.set(key, Date.now());
       const ms = Date.now() - started;
       if (ms > (scope ? GMAIL_SLOW_CALL_MS : GMAIL_SLOW_BACKGROUND_CALL_MS)) console.warn(JSON.stringify({ level: 40, time: Date.now(), event: "mail_gmail.slow_call", route: scope?.route ?? null, accounts: scope?.accounts.size ?? null,
         kind: callKind(init.method, path), ms, attempts: tries.attempts, status: tries.status, foreground: Boolean(input.foreground) }));
@@ -170,7 +187,10 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       const body = await call(`/threads?${params}`);
       const threads = (body.threads as Array<{ id?: unknown; historyId?: unknown }> | undefined) ?? [];
       const historyIds = new Map<string, string>();
-      for (const thread of threads) if (typeof thread.id === "string" && typeof thread.historyId === "string") historyIds.set(thread.id, thread.historyId);
+      for (const thread of threads) if (typeof thread.id === "string" && typeof thread.historyId === "string") {
+        historyIds.set(thread.id, thread.historyId);
+        if (key) keep(listedHistory, `${key}\n${thread.id}`, { historyId: thread.historyId, at: Date.now() });
+      }
       return { ids: threads.map((thread) => thread.id).filter((id): id is string => typeof id === "string"), historyIds,
         nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
     },
@@ -179,7 +199,17 @@ export function createGmailClient(input: { accessToken: string; fetchImpl?: type
       return { ids: ((body.messages as Array<{ id?: unknown }> | undefined) ?? []).flatMap((message) => typeof message.id === "string" ? [message.id] : []),
         nextPageToken: typeof body.nextPageToken === "string" ? body.nextPageToken : null };
     },
-    thread: (id, format, headers = ["From", "To", "Subject", "Date"]) => call(`/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? headers.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("") : ""}`),
+    async thread(id, format, headers = ["From", "To", "Subject", "Date"]) {
+      const path = `/threads/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? headers.map((name) => `&metadataHeaders=${encodeURIComponent(name)}`).join("") : ""}`;
+      if (format !== "metadata" || !key) return call(path);
+      const listed = listedHistory.get(`${key}\n${id}`);
+      const kept = metadataThreads.get(`${key}\n${path}`);
+      if (listed && kept && kept.historyId === listed.historyId && Date.now() - listed.at <= GMAIL_LISTED_FRESH_MS
+        && listed.at > (lastWrite.get(key) ?? 0)) return structuredClone(kept);
+      const body = await call(path);
+      if (typeof body.historyId === "string") keep(metadataThreads, `${key}\n${path}`, structuredClone(body));
+      return body;
+    },
     // A reply needs Cc for its sender and the threading headers: metadata answers only the headers named.
     message: (id, format) => call(`/messages/${encodeURIComponent(id)}?format=${format}${format === "metadata" ? ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "List-Unsubscribe"].map((name) => `&metadataHeaders=${name}`).join("") : ""}`),
     async sendAs() {

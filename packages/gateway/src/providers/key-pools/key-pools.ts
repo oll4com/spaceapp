@@ -95,6 +95,8 @@ const rows = (value: unknown): Record<string, unknown>[] | null =>
   Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object") : null;
 const field = (value: unknown, key: string): unknown => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined);
 const stringsOf = (list: Record<string, unknown>[] | null, key: string) => list?.flatMap((row) => (typeof row[key] === "string" ? [row[key] as string] : [])) ?? null;
+// Space names its Azure EU Data Zone deployments with a -eu suffix.
+const azureDeploymentAllowed = (id: string) => !/-eu$/i.test(id);
 
 /**
  * The free tiers (operator 5/11 14:34 BKK: only 100% free, no card), as their docs stated on 5/11, which the cooldowns rely on:
@@ -186,7 +188,8 @@ export const keyPoolProviders: Record<"openai" | "openrouter" | "deepseek" | "gr
     // Operator 9/12: coding agents in CLI panes may use it too (was backgroundOnly); spendsGrant keeps Claude Code out and stops at 90% of the credit.
     creditUntil: "2027-08-04T04:44:00Z", cooldownSeconds: 60, spendsGrant: true,
     checkUrl: "https://{account}.openai.azure.com/openai/v1/models",
-    models: { url: "https://{account}.openai.azure.com/openai/deployments?api-version=2022-12-01", ids: (payload) => stringsOf(rows(field(payload, "data")), "id") },
+    models: { url: "https://{account}.openai.azure.com/openai/deployments?api-version=2022-12-01",
+      ids: (payload) => stringsOf(rows(field(payload, "data")), "id")?.filter(azureDeploymentAllowed) ?? null },
     keyFrom: azureKeyFrom },
   // shortcut: Z.AI's key shape (`<id>.<secret>`) is not pinned, so the check decides; pin it once a key is seen.
   zai: { provider: "ZAI", label: "Z.AI", baseUrl: "https://api.z.ai/api/paas/v4", keyPattern: /^[A-Za-z0-9_.-]{20,300}$/,
@@ -278,11 +281,6 @@ const outOfCredit = (error: { code?: unknown; type?: unknown } | undefined) =>
 /** A 403 saying the account's access period ended (AMD Token Lab: code access_expired, "Token Lab access period has ended"), not a bad key. */
 export const accessExpired = (error: { code?: unknown; type?: unknown }, text: string) =>
   error.code === "access_expired" || error.type === "access_expired" || /access_expired|access period has ended/i.test(text);
-/** Azure deployments that take a model's overflow at its TPM limit (10/12): Global's 250K is the whole subscription's, the EU Data Zone's 100K apart.
- *  Sol stays on Global Standard only (operator 10/12: the EU Data Zone deployment gpt-6.2-sol-eu has its own lower TPM and hit 429 under load). */
-export const AZURE_OVERFLOW: Record<string, string> = {
-  "gpt-6.2-astra": "gpt-6.2-astra-eu", "gpt-6.1-terra": "gpt-6.1-terra-eu", "gpt-6-luna": "gpt-6-luna-eu"
-};
 // OpenCode keeps Sol on Global Standard, using the next Sol generation's independent capacity on a 429.
 const AZURE_GLOBAL_SOL = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"];
 
@@ -561,6 +559,9 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
     if (!model) return reply.code(400).send(gatewayError("invalid_request", "Missing required field: model.", "invalid_request_error"));
     const isAzure = entry.provider === "AZURE_OPENAI";
+    if (isAzure && !azureDeploymentAllowed(model)) {
+      return reply.code(403).send(gatewayError("model_not_allowed", "Space uses Azure Global deployments only; select the model without the -eu suffix.", "invalid_request_error"));
+    }
     // Azure chat (10/12, engproj:pCopJmoEgYBh, probed live): gpt-6.2-astra and -sol refuse effort 'none' and refuse function tools on
     // chat/completions at any other effort, so 'none' is dropped (the model's default) and a chat with tools goes to /responses and back.
     const viaResponses = isAzure && path === "chat/completions" && Array.isArray(body.tools) && body.tools.length > 0;
@@ -624,8 +625,6 @@ export function registerKeyPoolRoutes(app: FastifyInstance, helpers: GatewayRout
           if (!(error instanceof PolicyRejection)) throw error;
         }
       }
-    } else if (isAzure && !globalSol && Object.hasOwn(AZURE_OVERFLOW, model)) {
-      azureDeployments.push(AZURE_OVERFLOW[model]!);
     }
     // The model the upstream is sent, logged and priced (Bedrock sends a held 5.5 model's fallback, which costs more).
     let sent = model;

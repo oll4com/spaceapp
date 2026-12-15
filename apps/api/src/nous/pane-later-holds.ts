@@ -51,7 +51,6 @@ export async function taskRunPanes(tasks: readonly TaskItem[], runs: (page: { li
 export const closeoutKeepsOpen = (skip: CloseoutSkip | null) => skip !== null && skip !== "fresh" && skip !== "board-check" && skip !== "keep-open";
 const closeoutSkip = async (pane: Pane, read: { deps?: Pick<NousToolDeps, "closeouts">; owner?: string }) =>
   (await read.deps?.closeouts?.roomCloseouts?.(read.owner ?? "", pane.roomId).catch(() => null))?.find((entry) => entry.pane.id === pane.id)?.skip ?? null;
-const keptOpenBySpace = async (pane: Pane, read: { deps?: Pick<NousToolDeps, "closeouts">; owner?: string }) => closeoutKeepsOpen(await closeoutSkip(pane, read));
 
 /**
  * Why space_close_pane keeps this pane open, null when it may close: its due task (dueTasks, close_pane's own task rule), a closeout skip that
@@ -79,6 +78,9 @@ export async function paneLaterHold(args: { verdict: string; note?: string | nul
     const last = await read.deps?.paneLastReport?.(read.owner ?? "", pane.id).catch(() => undefined);
     if (last === null || (last && last.status !== "DONE" && last.status !== "FAILED")) return null;
   }
+  // Operator 15/12 nous_msg:7e13ef86: a pane with an open plan step gets its next step, never a save or close hint.
+  const skip = await closeoutSkip(pane, read);
+  if (skip === "plan-open") return args.verdict === "BLOCKED" ? null : { display: "has unfinished work", result: `${CLOSEOUT_NEXT["plan-open"]}.` };
   const verified = async () => (await read.deps?.closeouts?.savedUnprompted?.(read.owner ?? "", [pane.id]).catch(() => null))?.has(pane.id) ?? false;
   const closeStep = async (): Promise<string> => await verified() ? "Its memory save is verified: close it now (space_close_pane)" : `${await saveStep()} and close it once the save shows (space_close_pane)`;
   // Audit r2 brief 8 (8 refusals 6/12 on Bruno/Leo, Bruno/Cody): an unsaved pane whose save its own guard refuses cannot save and close either, so its later wait is recorded.
@@ -94,7 +96,7 @@ export async function paneLaterHold(args: { verdict: string; note?: string | nul
   // A work pane kept only for a promote or a third party's reply holds a slot for nothing; it saves and closes, and the work reopens one.
   const outside = waitsLaterClaim(args);
   // 5/12 REVIEW (~12 refusals in an hour on Kate, Bob, Emma, Oscar): a pane Space itself keeps open cannot save and close, so its later wait is recorded.
-  if (outside && (await keptOpenBySpace(pane, read) || await saveHeld())) return null;
+  if (outside && (closeoutKeepsOpen(skip) || await saveHeld())) return null;
   // Findings 9/12 (Bruno/Leo, Bruno/Paul): space_close_pane keeps a pane with a due task open, so its later wait goes to the task check below.
   const due = outside && !pane.isClosed ? await dueTasks() : [];
   if (outside && !due.length) return { display: "need not stay open", result: `Your note ("${clipText(outside, 120)}") waits on a promote, a third party or a later time, which the pane `

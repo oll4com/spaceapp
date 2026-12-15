@@ -324,6 +324,8 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
     // Copilot, Design, App Studio and Video panes run their CLI in a rail tab: the same session row as a terminal pane.
     const cli=isCliPane(pane)?await lastCli(pane):null;
     const chat=pane.mode==="CHAT"?await store.getActiveSpaceAgentSession(pane.id):null;
+    // OpenCode and Claude keep their native session on the task revision, not in codexThreadId (run-spaceapp 1.2.7 showed null).
+    const revisionRef=!cli?.codexThreadId&&cli?.cliTaskRevisionId?(await Promise.resolve().then(()=>store.getCliTaskRevision(cli.cliTaskRevisionId!)).catch(()=>null))?.nativeTaskRef??null:null;
     const extraState = options.inspectPaneState
       ? await Promise.race([
           options.inspectPaneState(pane),
@@ -364,7 +366,7 @@ export function createSpaceControl(options:{store:SpaceStore;repository:ControlR
      ...(mediaVideoId ? { mediaVideoId } : {}),
      nativeControlSupported:supportsRuntime(pane),isClosed:pane.isClosed,isMinimized:pane.isMinimized,isMaximized:pane.isMaximized,createdAt:pane.createdAt,updatedAt:pane.updatedAt,
      sessionId:cli?.sessionId??chat?.sessionId??null,sessionStartedAt:cli?.startedAt??chat?.createdAt??null,
-     nativeTaskRef:cli?.codexThreadId??chat?.threadId??null,
+     nativeTaskRef:cli?.codexThreadId??revisionRef??chat?.threadId??null,
      modelId:effectiveModelId ?? configuredModelId,
      configuredModelId,
      effectiveModelId,

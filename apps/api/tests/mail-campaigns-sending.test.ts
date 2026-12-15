@@ -263,7 +263,7 @@ describe("the campaign gate and the sender job", () => {
     await service.updateCampaign(owner, campaign.id, { track: true }); // back to review with the new fingerprint
     const tracked = (await service.campaign(owner, campaign.id)).fingerprint!;
     expect(tracked).not.toBe(plain);
-    expect(cards.at(-1)!.body).toContain("Open tracking: on");
+    expect(cards.at(-1)!.body).toContain("Tracking: on");
     // The mail the operator reads carries no pixel; the approval covers exactly it.
     const preview = await service.preview(owner, campaign.id, { offset: 0, limit: 1 });
     expect((await service.previewMail(owner, campaign.id, preview.items[0]!.contactId)).html).not.toContain("/m/?i=dev");
@@ -285,6 +285,23 @@ describe("the campaign gate and the sender job", () => {
     const messages = await repository.trackedMessages(owner, { campaignId: campaign.id });
     expect(messages.filter((message) => message.recipient === "alice@shop.gr")).toMatchObject([{ token, campaignId: campaign.id }]);
     expect(await repository.trackedMessages(owner, { campaignId: "mcamp:otherxxx" })).toEqual([]);
+  });
+  it("a single-recipient campaign is tracked with personal links even with track off (operator 14/12)", async () => {
+    const { service, repository, owner, campaign, sent, cards, tick } = await fixture({ trackingRelay: "https://oll4.com/m/?i=dev", csv: "email,name\nsomeone@example.invalid,Someone\n",
+      templateHtml: `<p>Γεια {{firstName}} <a href="https://shop.example/p/1/?utm_source=m">p</a></p>` });
+    expect(campaign.track).toBe(false);
+    await service.submit(owner, campaign.id);
+    expect(cards.at(-1)!.body).toContain("Tracking: on");
+    await service.decide(owner, campaign.id, "approve", { who: "user:o", via: "RAIL", decisionId: null, fingerprint: (await service.campaign(owner, campaign.id)).fingerprint! });
+    await tick(0);
+    const contact = (await service.contact(owner, "someone@example.invalid")).contact;
+    const token = campaignOpenToken(key, campaign.id, contact.id);
+    expect(part(Buffer.from(sent[0]!.raw), "text/html")).toContain(`<a href="https://oll4.com/m/?i=dev&amp;c=${token}&amp;n=0" target="_blank">p</a>`);
+    expect((await repository.trackedMessages(owner, { campaignId: campaign.id }))[0]).toMatchObject({ token, links: ["https://shop.example/p/1/?utm_source=m"] });
+    // more than one recipient with track off stays untracked
+    const many = await fixture({ trackingRelay: "https://oll4.com/m/?i=dev" });
+    await many.service.submit(many.owner, many.campaign.id);
+    expect(many.cards.at(-1)!.body).not.toContain("Tracking: on");
   });
   it("tracks a sender domain through its own relay, so its mail names no other site (plan 16ji8NSSApw0 step 2, unboxexpert.example/m/)", async () => {
     // No default relay at all: the domain's own relay is enough to submit and send a tracked campaign.
@@ -336,6 +353,8 @@ describe("the campaign gate and the sender job", () => {
     // A site's own relay: path links, `?i=dev` only off stable; the skipped link (web version) stays as it is.
     const own = trackLinks(`<a href="https://shop.example/p/1/">x</a><a href="https://brand.example/m/v/W">w</a>`, "https://brand.example/m/?i=stable", "T", true, "https://brand.example/m/v/W");
     expect(own).toEqual({ html: `<a href="https://brand.example/m/c/T/0">x</a><a href="https://brand.example/m/v/W">w</a>`, links: ["https://shop.example/p/1/"] });
+    // Never wrapped twice: a link already on the relay stays as it is.
+    expect(trackLinks(own.html, "https://brand.example/m/?i=stable", "U", true)).toEqual({ html: own.html, links: [] });
   });
   it("a test copy links the sender's own unsubscribe page in its test mode, never a mailto (operator 29/11); other domains keep mailto", async () => {
     const own = await fixture({ unsubscribeBases: { "brand.example": "https://brand.example/u/?t=" } });

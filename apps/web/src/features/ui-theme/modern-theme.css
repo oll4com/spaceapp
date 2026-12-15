@@ -1526,6 +1526,7 @@ body[data-ui-theme="modern"] .vibe-music-error {
 }
 
 .login-shell[data-ui-theme="modern"] {
+  color: inherit;
   display: grid;
   place-items: center;
   padding: 1rem;

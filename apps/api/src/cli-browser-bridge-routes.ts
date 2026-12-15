@@ -1,4 +1,7 @@
 import { withCdpConflict } from "./browser-cdp-conflict.js";
+import { browserTabTurns, tabTurnRelease } from "./browser-tab-turn.js";
+import { isSlotBrowser, startBrowserSlot } from "./browser-slot.js";
+import { browserFailureMetadata, siteOf } from "./browser-usage-log.js";
 import { registerSiteSigninAgentRoutes, siteSigninFor, signinHandoffRecipe } from "./site-signins.js";
 import { canMoveTab, checkSiteAccount, moveTabToWantedAccount, runsIn, signinTarget, siteAccountLine, tabGoogleAccounts } from "./site-signin-account.js";
 import { handoffTtlSeconds, ownerHandsAnswer, ownerQuietNow } from "./owner-clock.js";
@@ -85,7 +88,7 @@ import { registerPaneReportRoutes } from "./pane-report-routes.js";
 import { operatorLinesSince, registerQueueOperatorGrantRoute } from "./queue-operator-grants.js";
 import type { PaneReports } from "./pane-reports.js";
 import { registerVaultAgentBridge, type VaultModule } from "./vault/wiring.js";
-import { vaultFlowStep } from "./vault/protection.js";
+import { checkNamedVaultTab, vaultFlowStep } from "./vault/protection.js";
 import type { FreelanceCopilotService } from "./freelance-copilot/service.js";
 import type { JobApplyService } from "./job-apply/service.js";
 import { isT3AgentSessionId, t3AgentPrincipal, T3_AGENT_RUNTIME_ID } from "./t3code/agent-tokens.js";
@@ -161,9 +164,41 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
 }) {
   const { options, config, store, eventBus, browserSessionManager, cliRuntimeVisibility, controlActivity,
     routeOptions: defaultRouteRateLimitOptions, paneBrowserAccounts } = deps;
+  const takeTab = browserTabTurns(browserSessionManager);
+  const tabTurn = tabTurnRelease();
+  // Operator 14/12: every failed or refused browser request leaves a row (browser-usage-log.ts), then fails as before.
+  const logFailure = (route: string) => <R>(handler: (request: FastifyRequest, reply: FastifyReply) => Promise<R>) => async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      return await handler(request, reply);
+    } catch (error) {
+      failureLogged.add(request);
+      const claims = verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]));
+      await recordAudit(store, request, { action: "pane.cli.browser_request.failed", targetType: "pane", targetId: claims?.paneId ?? null,
+        metadata: browserFailureMetadata(route, claims, request.body, error) }).catch(() => undefined);
+      throw error;
+    }
+  };
+  // Refusals sent without a throw (the Vault fence hooks before and after the handler, sendApiError) leave the same row (live test 14/12: none did).
+  const failureLogged = new WeakSet<FastifyRequest>();
+  const loggedRoutes: Record<string, string> = { "/api/cli/browser/session": "session", "/api/cli/browser/actions": "actions", "/api/cli/browser/commands": "commands" };
+  app.addHook("onSend", async (request, reply, payload) => {
+    const route = loggedRoutes[request.routeOptions.url ?? ""];
+    if (!route || reply.statusCode < 400 || failureLogged.has(request)) return payload;
+    const claims = verifyCliBrowserBridgeToken(config, headerString(request.headers[cliBrowserBridgeTokenHeader]));
+    if (!claims) return payload;
+    let error: { message?: unknown; code?: unknown } | undefined;
+    try { error = (JSON.parse(String(payload)) as { error?: typeof error }).error; } catch { error = undefined; }
+    await recordAudit(store, request, { action: "pane.cli.browser_request.failed", targetType: "pane", targetId: claims.paneId,
+      metadata: browserFailureMetadata(route, claims, request.body, { message: typeof error?.message === "string" ? error.message : `HTTP ${reply.statusCode}`,
+        code: error?.code, statusCode: reply.statusCode }) }).catch(() => undefined);
+    return payload;
+  });
+  const slotRefusal = (paneId: string) => `Browser pane ${paneId} is a Subagent Browser shared by several agents' tabs: pass your pageId (space_browser_start slot) so you act in your own tab. Nothing was done.`;
   const textCaptcha = createTextCaptchaService();
   const sliderCaptcha = createSliderCaptchaService();
   const audioCaptcha = createAudioCaptchaService();
+  // Tab bookkeeping that acts on no page: allowed on a Subagent Browser without a pageId.
+  const TAB_LIST_COMMANDS = new Set(["LIST_PAGES", "CREATE_PAGE"]);
   // While another agent's handoff waits, the operator's tab stays as they were sent to it: an agent may only read (handoffHeldFrom).
   const handoffReadCommands = new Set(["DEVTOOLS", "LIST_PAGES", "LIST_ACCOUNTS", "CAPTURE_STATUS", "LIST_ARTIFACTS", "PIN_ARTIFACT", "UNPIN_ARTIFACT", "HANDOFF_STATUS", "CANCEL_HANDOFF"]);
   async function assertNoForeignHandoff(paneId: string, cliSessionId: string) {
@@ -172,8 +207,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     if (held) throw new SpaceConflictError(held);
   }
   // A Vault/MFA flow holds its browser (vaultFlowStep): another agent's step waits, the holder's goes to the flow's own tab.
-  const flowStep = (pane: Pane, cliSessionId: string, traceId: string) =>
-    deps.vault ? vaultFlowStep(deps.vault.protection, browserSessionManager, pane, `cli:${cliSessionId}`, traceId) : Promise.resolve();
+  const flowStep = (pane: Pane, cliSessionId: string, traceId: string, pageId?: string) =>
+    deps.vault ? vaultFlowStep(deps.vault.protection, browserSessionManager, pane, `cli:${cliSessionId}`, traceId, pageId) : Promise.resolve();
   // The Google account a site wants (its sign-in recipe, or the account a Google sign-in page names) against the tab's account
   // (operator nous_msg:05e5af9f81ec45caa1f50f1b): never the pane's default account by accident. Like the account tools, only in a
   // room an ADMIN owns, since it reads the owner's saved Google sign-ins.
@@ -571,13 +606,29 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       }))
     });
   });
-  app.post("/api/cli/browser/session", defaultRouteRateLimitOptions, async (request, reply) => {
+  app.post("/api/cli/browser/session", defaultRouteRateLimitOptions, logFailure("session")(async (request, reply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserSessionStartRequestSchema, request.body ?? {});
-    const panes = await store.listPanes(bridge.claims.roomId, false);
+    if (input.slot && !input.targetPaneId) {
+      const actor = { holderType: "AGENT" as const, holderId: `cli:${bridge.claims.cliSessionId}` };
+      const slot = await startBrowserSlot({ store, manager: browserSessionManager, driverOf: (paneId) => controlActivity?.agentFor(paneId)?.paneId ?? null,
+        flowHolder: (paneId) => deps.vault?.protection.flowHold(paneId)?.holder ?? null },
+      { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, actor, isolate: input.isolate === true, targetUrl: input.targetUrl ?? null,
+        viewport: input.viewport, streamMode: input.streamMode, traceId: request.requestIdForSpace });
+      controlActivity?.noteAgent(slot.paneId, bridge.claims.paneId);
+      // Operator 14/12: each placement and why, so TABS_BEFORE_NEW_BROWSER can be tuned from real use (space-browser-usage-report).
+      await recordAudit(store, request, { action: "pane.cli.browser_slot", targetType: "pane", targetId: slot.paneId,
+        metadata: { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, pageId: slot.pageId,
+          placement: slot.placement, reason: slot.reason, tabsBefore: slot.tabsBefore, roomBrowsers: slot.roomBrowsers, ...slot.limits,
+          isolate: input.isolate === true, site: siteOf(input.targetUrl), ms: slot.ms } });
+      return spaceCliBrowserSessionStartResponseSchema.parse({ session: summarizeCliBrowserSession(slot.session),
+        slot: { paneId: slot.paneId, pageId: slot.pageId, placement: slot.placement, reason: slot.reason } });
+    }
+    // Subagent Browsers are for slots: a plain start never takes one (their active tab is whichever subagent acted last).
+    const panes = (await store.listPanes(bridge.claims.roomId, false)).filter((pane) => pane.id === input.targetPaneId || !isSlotBrowser(pane));
     // No target: this pane's own browser, else one another terminal agent of the room is done with, else a new one; never a browser another agent drives.
-    let browserPane = input.targetPaneId ? panes.find((pane) => pane.id === input.targetPaneId) : ownBrowserPane(panes, bridge.claims.paneId, controlActivity);
+    let browserPane = input.targetPaneId ? panes.find((pane) => pane.id === input.targetPaneId) : input.newPane ? undefined : ownBrowserPane(panes, bridge.claims.paneId, controlActivity);
     if (input.targetPaneId && !browserPane) {
       throw new SpaceNotFoundError(`Browser pane ${input.targetPaneId} was not found in room ${bridge.claims.roomId}; ${OPEN_FRESH_BROWSER}`);
     }
@@ -586,7 +637,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
       await assertNotOtherAgentsBrowser(store, browserPane, bridge.claims.paneId);
       await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace);
     } else {
-      const idle = await deps.idleBrowser?.(bridge.claims.roomId).catch(() => null);
+      // newPane: never an idle browser, which subagents starting together would all be handed.
+      const idle = input.newPane ? null : await deps.idleBrowser?.(bridge.claims.roomId).catch(() => null);
       browserPane = panes.find((pane) => pane.id === idle) ?? await store.createPane(
         {
           roomId: bridge.claims.roomId,
@@ -625,11 +677,27 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     return spaceCliBrowserSessionStartResponseSchema.parse({
       session: summarizeCliBrowserSession(response.session)
     });
-  });
-  app.post("/api/cli/browser/actions", defaultRouteRateLimitOptions, async (request, reply) => {
+  }));
+  app.post("/api/cli/browser/actions", defaultRouteRateLimitOptions, logFailure("actions")(tabTurn.releasing(async (request, reply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserActionBridgeRequestSchema, request.body ?? {});
+    // How long this request waited for its tab's turn on a shared browser (logged with each action).
+    let turnWaitMs: number | null = null;
+    const tabUse = () => (input.pageId ? { pageId: input.pageId, turnWaitMs } : {});
+    if (input.pageId) {
+      if (new Set(input.actions.map((action) => action.targetPaneId)).size > 1) throw new SpaceConflictError("pageId names one tab: send the actions of one Browser pane. Nothing was done.");
+      const tabPane = await getPaneById(store, input.actions[0]!.targetPaneId);
+      if (tabPane.roomId !== bridge.claims.roomId) throw new SpaceNotFoundError(`Browser pane ${tabPane.id} was not found in room ${bridge.claims.roomId}.`);
+      await assertNotOtherAgentsBrowser(store, tabPane, bridge.claims.paneId);
+      await assertNoForeignHandoff(tabPane.id, bridge.claims.cliSessionId);
+      // Another agent's Vault flow refuses before any tab moves under it.
+      await flowStep(tabPane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
+      const waitFrom = Date.now();
+      tabTurn.hold(request, await takeTab(tabPane, input.pageId, { holderType: "AGENT", holderId: `cli:${bridge.claims.cliSessionId}` }, request.requestIdForSpace));
+      turnWaitMs = Date.now() - waitFrom;
+      await checkNamedVaultTab(request);
+    }
     const results = [];
     for (const actionRequest of input.actions) {
       try {
@@ -642,10 +710,11 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         if (browserPane.roomId !== bridge.claims.roomId) {
           throw new SpaceNotFoundError(`Browser pane ${browserPane.id} was not found in room ${bridge.claims.roomId}.`);
         }
+        if (!input.pageId && isSlotBrowser(browserPane)) throw new SpaceConflictError(slotRefusal(browserPane.id));
         await assertNotOtherAgentsBrowser(store, browserPane, bridge.claims.paneId);
         await assertBrowserHostPressKey(browserSessionManager, actionRequest.action);
         await assertNoForeignHandoff(browserPane.id, bridge.claims.cliSessionId);
-        await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace);
+        await flowStep(browserPane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
         // Process audit 6/12: a copilot whose own browser session ended failed every action until it called space_browser_start; restore it first.
         if (browserPane.id === bridge.claims.paneId && !(await store.getActivePaneBrowserSession(browserPane.id))) {
           await browserSessionManager.startOrRestore({ pane: browserPane, ownerAgentId: `cli:${bridge.claims.cliSessionId}`, traceId: request.requestIdForSpace },
@@ -684,7 +753,7 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
               });
               await recordAudit(store, request, { action: "pane.cli.browser_action.executed", targetType: "pane", targetId: browserPane.id,
                 metadata: { roomId: bridge.claims.roomId, cliPaneId: bridge.claims.paneId, cliSessionId: bridge.claims.cliSessionId, sessionId: moved.sessionId,
-                  actionType: actionRequest.action.type, siteAccount: site.check.wanted.email, site: site.check.site } });
+                  actionType: actionRequest.action.type, siteAccount: site.check.wanted.email, site: site.check.site, ...tabUse() } });
               continue;
             }
           } else if (site) accountNote = siteAccountLine(site.check, false);
@@ -727,7 +796,8 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
             cliPaneId: bridge.claims.paneId,
             cliSessionId: bridge.claims.cliSessionId,
             sessionId: actionResult.session.sessionId,
-            actionType: actionRequest.action.type
+            actionType: actionRequest.action.type,
+            ...tabUse()
           }
         });
       } catch (error) {
@@ -752,14 +822,15 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
             // Process audit 5/12: 155 failures in 7 d, none said why; the caller's own redacted reason makes them countable.
             reason: statusReason,
             // Process audit 7/12: "The Browser Host is unavailable." (19 of 39 failures) hides a timeout vs a host that is down.
-            hostCode: (error as { details?: { hostCode?: unknown } } | null)?.details?.hostCode ?? null
+            hostCode: (error as { details?: { hostCode?: unknown } } | null)?.details?.hostCode ?? null,
+            ...tabUse()
           }
         });
       }
     }
     return spaceCliBrowserActionBridgeResponseSchema.parse({ results });
-  });
-  app.post("/api/cli/browser/commands", defaultRouteRateLimitOptions, withCdpConflict(async (request: FastifyRequest, reply: FastifyReply) => {
+  })));
+  app.post("/api/cli/browser/commands", defaultRouteRateLimitOptions, withCdpConflict(logFailure("commands")(tabTurn.releasing(async (request: FastifyRequest, reply: FastifyReply) => {
     const bridge = await requireCliBrowserBridgeContext(request, reply);
     if (!bridge) return undefined;
     const input = parseBody(spaceCliBrowserCommandRequestSchema, request.body ?? {});
@@ -771,7 +842,15 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
     await assertNotOtherAgentsBrowser(store, pane, bridge.claims.paneId);
     if (!handoffReadCommands.has(input.command.type)) {
       await assertNoForeignHandoff(pane.id, bridge.claims.cliSessionId);
-      await flowStep(pane, bridge.claims.cliSessionId, request.requestIdForSpace);
+      await flowStep(pane, bridge.claims.cliSessionId, request.requestIdForSpace, input.pageId);
+    }
+    if (!input.pageId && isSlotBrowser(pane) && !TAB_LIST_COMMANDS.has(input.command.type)) throw new SpaceConflictError(slotRefusal(pane.id));
+    let turnWaitMs: number | null = null;
+    if (input.pageId) {
+      const waitFrom = Date.now();
+      tabTurn.hold(request, await takeTab(pane, input.pageId, { holderType: "AGENT", holderId: `cli:${bridge.claims.cliSessionId}` }, request.requestIdForSpace));
+      turnWaitMs = Date.now() - waitFrom;
+      await checkNamedVaultTab(request);
     }
     if (input.command.type === "LIST_ACCOUNTS" || input.command.type === "SELECT_ACCOUNT") {
       // Saved Google sign-ins belong to the room's owner and, as in the pane's account menu, need the ADMIN role.
@@ -1235,9 +1314,10 @@ export function registerCliBrowserBridgeRoutes(app: FastifyInstance, deps: {
         cliPaneId: bridge.claims.paneId,
         cliSessionId: bridge.claims.cliSessionId,
         sessionId: session.sessionId,
-        commandType: input.command.type
+        commandType: input.command.type,
+        ...(input.pageId ? { pageId: input.pageId, turnWaitMs } : {})
       }
     });
     return safeBrowserPagesForResponse(result);
-  }));
+  }))));
 }

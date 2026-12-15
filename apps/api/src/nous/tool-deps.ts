@@ -99,6 +99,8 @@ export interface NousCopilotDeps {
   mailFix?(owner: string, paneId: string, fix: { account: string; threadId: string; note: string }): Promise<void>;
   /** Release a NEEDS_DECISION Engineer project to READY (Nous with warm allowance). */
   releaseProject?(owner: string, projectId: string, reason: string): Promise<string>;
+  /** Every Engineer project, so an id that is no plan can say it is one. */
+  engineerProjects?(owner: string): Promise<Array<Pick<EngineerProject, "id" | "title" | "status" | "planId">>>;
 }
 
 export interface NousToolDeps {
@@ -290,9 +292,11 @@ export interface NousToolDeps {
     /** Panes whose save is verified with no prompt since (standing-orders.ts `savedUnprompted`). */
     savedUnprompted?(owner: string, paneIds: readonly string[]): Promise<Set<string>> };
   /** A pane's progress reports as text, newest first, with the full newest final report (plan clipboard:ot6-jLKOWDNC). */
-  paneReports?(owner: string, pane: Pane, limit: number): Promise<string>;
+  paneReports?(owner: string, pane: Pick<Pane, "id" | "paneName" | "title">, limit: number): Promise<string>;
   /** CORE-016: whether a pane reported done or failed after a time (ms), so work sent to it may go to another pane. */
   paneDoneSince?(owner: string, paneId: string, since: number): Promise<boolean>;
+  /** 14/12: the pane's first DONE report at or after `since` (ISO) as "pane:x reported done HH:MM UTC: summary", or null (work-claims.ts requestDoneElsewhere). */
+  paneDoneReport?(owner: string, paneId: string, since: string): Promise<string | null>;
   /** WAITING_QUOTA (operator 14/11): a room's panes whose last turn stopped on their provider's usage limit, and its reset if the CLI named one. */
   quotaWaits?(roomId: string): Promise<Array<{ paneId: string; label: string; since: string | null; resetsAt: string | null; handedOver?: boolean }>>;
   /** The pane board's lines as text (plan clipboard:Y9cgKVHFaHrr). */

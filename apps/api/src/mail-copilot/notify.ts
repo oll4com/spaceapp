@@ -2,7 +2,7 @@ import { MAIL_FLAG_YES_NO, makeNeedsYouAsk, mailFlagAsksYesNo, resolveMailCopilo
 import type { NotificationService } from "../notifications/service.js";
 import { allNotifications } from "../nous/pane-notices.js";
 import { raiseNeedsUserSplit } from "../notifications/needs-user-split.js";
-import { withStated } from "../notifications/needs-you-gate.js";
+import { statedPayload, withStated } from "../notifications/needs-you-gate.js";
 
 const NEEDS_YOU = new Set(["QUESTION", "REVIEW_REQUESTED", "NEEDS_USER", "RULE_PROPOSED"]);
 const RESOLVES = new Set(["ANSWERED", "REVIEW_DECIDED", "RULE_DECIDED"]);
@@ -105,8 +105,18 @@ export async function notifyMailCopilotEvent(event: MailCopilotEvent, input: { r
   await notifications.raise(withStated({ ownerUserId: owner, roomId, paneId: pane.id, source: "MAIL_COPILOT", kind: event.type, severity: "ATTENTION",
     title: `Mail Copilot needs you (${pane.title})`, body: event.message, link,
     dedupeKey: mailCopilotNoticeKey(key), payload: { eventId: event.id, ask: mailAsk(event), ...(event.payload.operatorReads ? { operatorReads: event.payload.operatorReads } : {}),
+      ...(MAIL_DECISION_BRIEF[event.type] ? statedPayload("MAIL_COPILOT", MAIL_DECISION_BRIEF[event.type]!) : {}),
       ...(event.type === "REVIEW_REQUESTED" ? mailReview(event) : {}) }, telegram }, event));
 }
+
+/**
+ * 15/12 review (34 send reviews and 6 rule proposals reached the operator without why or effects): these are never held for Nous, so the brief
+ * gate never sees them; their why and their Approve | Decline effects are the same on every card, so the producer states them.
+ */
+const MAIL_DECISION_BRIEF: Partial<Record<string, { why: string; effects: string[] }>> = {
+  REVIEW_REQUESTED: { why: "Mail Copilot sends a mail from your account only after you approve it.", effects: ["The mail is sent as written", "The mail is not sent"] },
+  RULE_PROPOSED: { why: "Mail Copilot starts a new rule on your mail only after you approve it.", effects: ["The rule starts acting on your mail", "The rule is dropped"] }
+};
 
 export const ASK_KINDS = ["NEEDS_USER", "QUESTION", "REVIEW_REQUESTED"] as const;
 const day = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;

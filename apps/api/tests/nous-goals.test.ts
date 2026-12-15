@@ -7,6 +7,7 @@ import { InMemoryNousGoalsRepository, InMemoryNousRepository } from "@space/db";
 import { InMemorySpaceStore } from "@space/runtime";
 import { createApp } from "../src/app.js";
 import { createCsrfToken, signSession, signSessionWithTtl } from "../src/auth.js";
+import { NO_HOLD_MARK } from "../src/nous/daily-review.js";
 import { renderNousWorld } from "../src/nous/digest.js";
 import { createNousGoals, goalFingerprint, nextGoalTurnAt, renderGoals, renderGoalTurn } from "../src/nous/goals.js";
 import { createNousService, toolSubjects, NOUS_PERSONA, type NousRunner } from "../src/nous/service.js";
@@ -496,7 +497,7 @@ describe("Nous goals: tools, world and persona", () => {
     }
     expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", inMinutes: 30 }, ctx)).toMatchObject({ ok: true });
     expect(await tools.execute("space_nous_followup", { op: "add", note: "check Kate's X session", at: in6h, reason: "X locks the account for 6 hours after a failed sign-up" }, ctx)).toMatchObject({ ok: true });
-    expect(set.map((args) => args.note)).toEqual(["check Kate's X session", "public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)",
+    expect(set.map((args) => args.note)).toEqual([`check Kate's X session ${NO_HOLD_MARK}`, "public-host reboot window 04:30-05:00", "API allowance reset 00:00 UTC", "Επόμενη λίστα εκκρεμοτήτων 21:05 Μπανγκόκ (κανόνας: το πολύ μία λίστα ανά 3 ώρες)",
       "next pendings list, every 3 hours", "check Kate's X session",
       "check Kate's X session (wait reason: X locks the account for 6 hours after a failed sign-up)"]);
     // The same rule on a plan's and a goal's DATE wait; the reason stays in the wait.

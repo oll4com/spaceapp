@@ -1,5 +1,6 @@
 import type { SpaceEventBus, SpaceStore } from "@space/runtime";
 import type { FastifyInstance } from "fastify";
+import { managedBox } from "./app-version.js";
 import { registerAdminCleanupRoutes, registerPanePruneRoute } from "./admin-cleanup-routes.js";
 import { registerAdminToolbarRoutes, registerProviderSwitchRoutes } from "./admin-toolbar-routes.js";
 import { registerArtifactReadRoutes } from "./artifact-read-routes.js";
@@ -93,9 +94,9 @@ export function registerAdminPlatformRoutes(app: FastifyInstance, deps: AdminPla
     sharedCliTaskPurgePreviews
   });
   registerProviderSwitchRoutes(app, { cliRuntimeVisibility });
-  if (config.optionalModules.has("telegram")) registerTelegramRoutes(app, {
+  // A Nous Cloud box runs no optional modules, yet pairs its own bot from the app (plan wRch_ZXi5o9t Γ1).
+  if (config.optionalModules.has("telegram") || managedBox(config)) registerTelegramRoutes(app, {
     manager: telegramIntegrationManager,
-    visibility: cliRuntimeVisibility,
     recordAudit: (request, input) => recordAudit(store, request, input)
   });
   registerCliMaintenanceRoutes(app, {

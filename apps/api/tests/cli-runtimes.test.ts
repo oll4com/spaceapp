@@ -4026,6 +4026,16 @@ describe("Space API CLI runtimes", () => {
     expect(publicRegistry.data.find((runtime) => runtime.id === "cli:qoder")).toMatchObject({ authState: "READY", status: "ENABLED" });
   });
 
+  it("shows a CLI whose wrapper the public image lacks as Not installed with its real cause, not ERROR", async () => {
+    const commandDir = await mkdtemp(join(tmpdir(), "space-public-missing-"));
+    const config = await enabledCliConfig(commandDir);
+    const publicRuntime = async (id: string) => (await discoverAgentRuntimes({ ...config, publicDistribution: true })).data.find((runtime) => runtime.id === id);
+    expect(await publicRuntime("cli:omp")).toMatchObject({ adapterStatus: "DISABLED", status: "DISABLED", statusReason: expect.stringContaining("Not installed. Oh My Pi needs the Bun runtime") });
+    expect(await publicRuntime("cli:qoder")).toMatchObject({ adapterStatus: "DISABLED", statusReason: expect.stringMatching(/^Not installed\./) });
+    // A private install keeps the hard error for a broken command directory.
+    expect((await discoverAgentRuntimes(config)).data.find((runtime) => runtime.id === "cli:omp")).toMatchObject({ adapterStatus: "ERROR" });
+  });
+
   it("reports Qwen as setup-required and opens its fixed provider setup without credentials", async () => {
     const commandDir = await mkdtemp(join(tmpdir(), "space-qwen-registry-"));
     const commandPath = join(commandDir, "qwen-vscode-parity");

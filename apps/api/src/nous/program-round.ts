@@ -1,4 +1,5 @@
 import type { NousProgram } from "@space/contracts";
+import type { NousRepository } from "@space/db";
 import { replyOverdue } from "./programs.js";
 import type { NousTurnItem } from "./turn-items.js";
 
@@ -23,16 +24,33 @@ export function programDueLine(programs: readonly Due[], now: number): { ids: st
   return { ids: [...overdue, ...reapply].map((program) => program.id), line: parts.join(" ") };
 }
 
+/** Internal (the world leaves it out, wiring.ts): the ids pushed today, so an API restart does not push them again (stable 14/12: 22 restarts, 22 identical lines). */
+export const PROGRAM_DUE_NOTE = "program-round:pushed";
+type Notes = Pick<NousRepository, "listNotes" | "setNote" | "getNote">;
+const readPushed = async (notes: Notes | undefined, owner: string): Promise<Record<string, string>> => {
+  if (!notes) return {};
+  try {
+    const note = notes.getNote ? await notes.getNote(owner, PROGRAM_DUE_NOTE) : (await notes.listNotes(owner)).find((entry) => entry.key === PROGRAM_DUE_NOTE);
+    const stored: unknown = JSON.parse(note?.text ?? "{}");
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? Object.fromEntries(Object.entries(stored).filter(([, day]) => typeof day === "string")) : {};
+  } catch { return {}; }
+};
+
 /** Plan clipboard:ctLH0WLP19Wf B8: each import tick, a program step that fell due is pushed once that day (not every tick); a new due id pushes the whole line again. */
-export function createProgramRound(deps: { notice: (owner: string, key: string, line: string, items: NousTurnItem[]) => Promise<void>; now?: () => number }) {
-  const pushed = new Map<string, string>();
+export function createProgramRound(deps: { notice: (owner: string, key: string, line: string, items: NousTurnItem[]) => Promise<void>; notes?: Notes; now?: () => number }) {
+  const pushed = new Map<string, Promise<Record<string, string>>>();
   return async (owner: string, programs: readonly Due[]) => {
     const now = deps.now?.() ?? Date.now(), today = new Date(now).toISOString().slice(0, 10);
     const due = programDueLine(programs, now);
-    if (!due || due.ids.every((id) => pushed.get(`${owner}/${id}`) === today)) return;
-    for (const id of due.ids) pushed.set(`${owner}/${id}`, today);
+    if (!due) return;
+    if (!pushed.has(owner)) pushed.set(owner, readPushed(deps.notes, owner));
+    const told = await pushed.get(owner)!;
+    if (due.ids.every((id) => told[id] === today)) return;
+    for (const id of Object.keys(told)) if (told[id] !== today) delete told[id];
+    for (const id of due.ids) told[id] = today;
     // Stable 30/11 23:39-23:50Z: two turns moved none of 14 items and the one that answered was not held; `always`: words alone pass none.
     await deps.notice(owner, `program-due:${today}`, due.line, due.ids.map((id) => ({ key: `program:${id}`, kind: "PLAN", refs: [id], always: true,
       line: `Program ${id} is due: move it (space_programs upsert or add_mail naming it, or its step sent to a pane naming it).` })));
+    await deps.notes?.setNote(owner, PROGRAM_DUE_NOTE, JSON.stringify(told));
   };
 }

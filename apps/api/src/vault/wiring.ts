@@ -38,6 +38,7 @@ export function registerVault(app: FastifyInstance, deps: {
   /** The Google account a pane's browser opens with (its id), or null. */
   paneAccount?(owner: string, pane: Pane): Promise<string | null>;
   controlActivity?: Pick<BrowserControlActivity, "agentFor">;
+  solverFenced?(request: FastifyRequest, solver: string, cliPaneId: string, browserPaneId: string): Promise<void>;
   /** Whether an agent session scripted this document in the page's own world (the CDP proxy's marks); absent: every fill reloads. */
   documentDirty?(paneId: string, targetId: string, document: string | null): boolean | Promise<boolean>;
   documentDirtiedBy?(paneId: string, targetId: string, document: string | null): string | null | Promise<string | null>;
@@ -92,7 +93,7 @@ export function registerVault(app: FastifyInstance, deps: {
     browser?.vaultTarget ? async (paneId) => browser.vaultTarget!(await deps.store.getPane(paneId)) : undefined,
     browser?.listPages ? async (paneId) => (await browser.listPages!(await deps.store.getPane(paneId))).pages : undefined);
   registerVaultFences(app, { protection, config: { internalApiToken: config.internalApiToken ?? null, agentTokenSecret: config.agentTokenSecret ?? null },
-    controlActivity: deps.controlActivity });
+    controlActivity: deps.controlActivity, ...(deps.solverFenced ? { solverFenced: deps.solverFenced } : {}) });
   const paneOwner = async (paneId: string) => {
     try {
       const pane = await deps.store.getPane(paneId);

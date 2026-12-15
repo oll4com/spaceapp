@@ -6180,7 +6180,7 @@
       "id": "NEEDSYOU-003",
       "status": "confirmed",
       "severity": "P3",
-      "resolution": "open",
+      "resolution": "fixed",
       "observation": "A title or question that flips on a folded open card writes a NOTE and a new ASK to its Thread on every flip, so a card that alternates between two folded asks fills its History",
       "observationSource": "Needs you plan clipboard:wPbwNNNHg2q7 stage 10 task 5 (2026-12-12), checked against dev d4e5ca892e and docs/agents/needs-you.md",
       "affected": [
@@ -6188,7 +6188,7 @@
       ],
       "reproduction": "Fold two asks with different titles into one open card and refresh them in turn: each refresh adds NOTE + ASK",
       "evidence": "docs/agents/needs-you.md (stages 6-9). Re-checked 2026-12-12 (engproj:lh79iwHfYBLs): stable space_inbox_events holds 0 NOTE events ('changed while the card was open'), so no card has flipped between two asks; stage 7 (cb021f9180) reached stable only with promote 5b20545826 the same day. Dev could not be read (space_db_query: dev DB user lacks space_nous_reader; scripts/space-dev-setup.sh db-role grants it).",
-      "disposition": "Open. Stage 7 writes the words before on every change by design; hold a flip back to the previous words when the log shows one. No flip in the log as of 2026-12-12: re-check stable space_inbox_events for a ref with two or more change NOTEs whose words alternate."
+      "disposition": "Fixed in 156629cf64: mirrorChanges holds a flip back to words an ASK of the same open span already showed (no NOTE, no ASK), so alternating folded asks write each change once. Guard: inbox-v2.test.ts \"NEEDSYOU-003: ... a flip back adds nothing\"."
     },
     {
       "id": "NEEDSYOU-004",
@@ -6246,7 +6246,7 @@
       ],
       "reproduction": "git branch -r --contains feat/needs-you-stage9 in either app: empty",
       "evidence": "docs/agents/needs-you.md (stages 6-9)",
-      "disposition": "The API side is live on dev; the apps' release needs the contracts synced from a SpaceApp that has stages 2-8, then a build and store release."
+      "disposition": "The API side is live on dev; the apps' release needs the contracts synced from a SpaceApp that has stages 2-8, then a build and store release. 2026-12-14 (engproj:wD-f5C4kAc7o): still unreleased. Nous app stage 9 da01256 is in no remote branch and not in the 0.7.0 release candidate rel/nous-0.7.0 (4e9ea16); it is carried onto that candidate as local branch feat/needs-you-stage9-on-0.7.0 bd99400 (~/agent-workspace/needs-you-plan/stage9/nous-app; conflicts in package.json check and the Thai strings kept both sides). spaceapp-android stage 9 4579966 already sits on the newest remote branch origin/fix/inbox-approve, unpushed. With contracts synced from dev 9111607331 both apps' Needs you code typechecks and every logic check passes; the only tsc errors are older contract drift outside Needs you (task-runs AWAITING_APPROVAL in Nous; design, dots, marketing, nous-types, rails, task-runs in spaceapp-android). Open: the 0.7.0 train owner takes bd99400 into rel/nous-0.7.0 (or a later train) before lab gate 14 (clipboard:lIJvTm_bz0ck), spaceapp-android needs its push, build and release; stays partial until a published app shows the card face. 2026-12-14 recheck (engproj:MjUX_vi7nyyt): still only release missing, no code gap. Nous app newest tag v0.7.1 (4a88857, 2026-12-13) and origin/rel/nous-0.7.0 lack bd99400 (git cherry: not applied; no remote ref has the card-face strings); bd99400 is in no remote branch or tag. spaceapp-android has no tags or GitHub releases; origin/fix/inbox-approve (0.2.22, be859d5) is 1 commit behind 4579966, which stays unpushed. Missing evidence: a Nous app tag after 0.7.1 containing bd99400 (through the 0.7.x train owner and lab gate 14) and a pushed, built and released spaceapp-android containing 4579966."
     }
   ]
 }

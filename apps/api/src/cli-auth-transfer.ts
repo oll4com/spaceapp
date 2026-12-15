@@ -15,7 +15,7 @@ const maxFileBytes = 64 * 1024;
 
 // inspect-env lists a wrapper's operations; select-free-model applies an owner's free OpenCode model pick (1.1.8).
 type CredentialAction = "credential-status" | "credential-install" | "credential-smoke" | "credential-observation" | "opencode-text" | "opencode-models" |
-  "inspect-env" | "select-free-model" | "check-free-model" | "agent-tools" | "agent-chat" | "opencode-nous";
+  "inspect-env" | "select-free-model" | "check-free-model" | "agent-tools" | "agent-chat" | "opencode-nous" | "opencode-session";
 interface CredentialActionResult { exitCode: number; stdout: string }
 // argument: the one checked value of select-free-model (the agent refuses it on every other action).
 interface CredentialRequestOptions { timeoutMs?: number; signal?: AbortSignal; argument?: string }
@@ -57,6 +57,8 @@ export interface CredentialHost {
   openCodeText(modelId: string, prompt: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
   /** OpenCode 2's `/api/model` answer for one provider, read in the CLI container. */
   openCodeModels(provider: string): Promise<string>;
+  /** The OpenCode session a pane's TUI runs (the wrapper's `opencode-session`), or null: its nativeTaskRef. */
+  openCodeSession(spaceSessionId: string): Promise<string | null>;
   /** One Nous turn: headless Claude Code with Nous's tools only, its draft streamed to `onEvent` (the wrapper's `agent-tools`). */
   claudeAgentTools(request: NousAgentRequest, signal: AbortSignal, onEvent?: (event: NousTurnEvent) => void): Promise<NousTurnResult>;
   /** The same turn on the Getting Started pane's free OpenCode model, while no Claude Code is signed in (OpenCode's `opencode-nous`). */
@@ -198,6 +200,11 @@ export function createPublicCredentialHost(config: Pick<SpaceApiConfig, "publicD
       const answer = await run(openCodeWrapper, "opencode-models", JSON.stringify({ provider }));
       if (answer.exitCode !== 0) throw new Error("The CLI container could not list OpenCode models.");
       return answer.stdout;
+    },
+    openCodeSession: async (spaceSessionId) => {
+      const answer = await run(openCodeWrapper, "opencode-session", spaceSessionId, { timeoutMs: 15_000 }).catch(() => null);
+      const id = answer?.exitCode === 0 ? answer.stdout.trim() : "";
+      return /^ses_[A-Za-z0-9]+$/.test(id) ? id : null;
     },
     claudeAgentTools: async (request, signal, onEvent) => {
       const { fallbackModel, ...rest } = request;

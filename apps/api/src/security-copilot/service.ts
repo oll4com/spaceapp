@@ -104,6 +104,9 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
   // What the last discovery listed and which servers answered it (shortcut: in memory; after an API restart, discover again before forgetting).
   const discovered = new Map<string, { aliases: Set<string>; answered: Set<string> }>();
   const findingServed = new Map<string, number>();
+  // A failed inventory waits INVENTORY_MAX_AGE_MS before it is offered again; discovery sets the host ACTIVE again (14/12: public-host looped).
+  // shortcut: in memory, an API restart retries once at once.
+  const inventoryFailed = new Map<string, number>();
   const lastDigest = new Map<string, string>();
   // In-memory intelligence (shortcut: lost on restart; the first pass after a start reads the last 30 days of NVD again).
   const intel = { kev: new Map<string, KevEntry>(), kevOk: false, nvd: new Map<string, NvdCve>(), nvdUntil: 0, news: [] as NewsItem[], newsOk: false,
@@ -186,7 +189,8 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     const [hosts, saved] = await Promise.all([repository.listHosts(owner), repository.listExcludedHostIds(owner)]);
     const excluded = excludedIds(pane, hosts, saved);
     return hosts.filter((host) => host.status === "ACTIVE" && host.reach !== "NONE" && !excluded.has(host.id)
-      && host.osFamily !== "WINDOWS" && host.osFamily !== "MACOS" && (!host.inventoryAt || now() - Date.parse(host.inventoryAt) > INVENTORY_MAX_AGE_MS));
+      && host.osFamily !== "WINDOWS" && host.osFamily !== "MACOS" && (!host.inventoryAt || now() - Date.parse(host.inventoryAt) > INVENTORY_MAX_AGE_MS)
+      && !(now() - (inventoryFailed.get(host.id) ?? -Infinity) <= INVENTORY_MAX_AGE_MS));
   }
   /**
    * Images on a host that need a (re)scan: never scanned, or scanned a day ago. Only LOCAL and SSH hosts: the collector exports an
@@ -611,6 +615,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
       if (inventory.images) inventory.images = inventory.images.map((image) => ({ ...previous.find((before) => before.id === image.id && before.scannedAt), ...image }));
       const host = await repository.upsertHost({ ownerUserId: owner, alias: inventory.alias, label: inventory.label, reach: inventory.reach, status: "ACTIVE",
         osFamily: inventory.os.family, osVersion: inventory.os.version, kernel: inventory.os.kernel, note: null }, inventory);
+      inventoryFailed.delete(host.id);
       // 12/12: hz-pve, inventoried while its exclusion was lost, got 10 NEW findings; an excluded host is stored but never matched.
       const fresh = (await excludedFor(owner, await repository.listHosts(owner))).has(host.id) ? [] : await matchHost(owner, host, settingsOf(pane).publicAddresses);
       await announce(owner, fresh);
@@ -644,6 +649,7 @@ export function createSecurityCopilotService(options: SecurityCopilotServiceOpti
     async markUnreachable(owner: string, alias: string, note: string) {
       const host = (await repository.listHosts(owner)).find((entry) => entry.alias === alias);
       if (!host) throw new SpaceNotFoundError(`Host ${alias} was not found.`);
+      inventoryFailed.set(host.id, now());
       return repository.upsertHost({ ...host, ownerUserId: owner, status: "UNREACHABLE", note: trimmed(note, 1000) });
     },
     /** Hosts the last discovery did not list although their server answered it (or that have no server): gone, so the copilot may forget them. */

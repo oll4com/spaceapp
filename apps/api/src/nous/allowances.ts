@@ -72,9 +72,13 @@ const INVESTOR_KIND = /^investors?(?:-[a-z]+)*$/;
 const INVESTOR_PLAN = /\binvestors?\b|επενδυτ/iu;
 const INVESTOR_WORDS = /\b(?:fund(?:ing|s|rais\w*)?|investors?|investments?|venture\s+capital|vc|pre-?seed|seed\s+round)\b|χρηματοδ[όο]τ\p{L}*|επενδυτ\p{L}*/giu;
 const REVIEW_BACK = /^(?:reject|decline|revise|cancel|complete)$/i;
+// 2026-12-15 REVIEW: a "linkedin-reply" to third parties from the operator's personal account ran under maySend unread; any LinkedIn kind is read first.
+const LINKEDIN_KIND = /linkedin/i;
 /** `reviewSenders`: the mailbox and From the review's record names (never Nous's wording); undefined when it is no Mail review. */
 export function operatorReadsFirst(decision: Decision & { title?: string; body?: string }, planTitle?: string | null, reviewSenders?: string[]): boolean {
   if (decision.refs.operatorReadsFirst === true) return true;
+  const back = decision.action?.type === "COPILOT" && REVIEW_BACK.test(decision.action.decision);
+  if (LINKEDIN_KIND.test(decision.refs.sendKind ?? "") && !back) return true;
   const mailReview = decision.action?.type === "COPILOT" && decision.action.copilot === "MAIL";
   if (decision.category !== "EXTERNAL" && !mailReview) return false;
   if (decision.action?.type === "COPILOT" && (decision.action.item === "REVIEW" || decision.action.item === "CAMPAIGN") && REVIEW_BACK.test(decision.action.decision)) return false;
@@ -322,13 +326,16 @@ export function mayRestartHostsCovers(input: { decision: Pick<NousDecision, "cat
  * shortcut: words, not intent, for an ask with no sale kind (a customer buying from the operator could match); give the producer a kind then.
  */
 export const NEVER_BUY_ANSWER = 'No purchase (your "Never buy" rule): take the free route.';
-const BUY = /\b(?:buy|buying|purchas\w*|top[- ]?up|subscrib\w*|renew\w*|pay(?:ment)?|card details)\b|αγορ(?!αστ(?:ης|η|ες|ων|ου)(?!\p{L}))|ανανεω|πληρω|στοιχεια της καρτας/u;
+const BUY = /\b(?:buy|buying|purchas\w*|top[- ]?up|subscrib\w*|renew\w*|pay(?:ment)?|card details)\b|(?<!\p{L})(?:αγορ(?!αστ(?:ης|η|ες|ων|ου)(?!\p{L}))|ανανεω|πληρω)|στοιχεια της καρτας/u;
 const PAID_THING = /\b(?:connects?|credits?|licen[cs]e\w*|subscriptions?|membership|seats?|(?:paid|pro|premium|business) (?:plan|tier))\b|συνδρομ|αδει/u;
 const PAID = new RegExp(`${PAID_THING.source}|[€$£]\\s?\\d|\\d\\s?(?:€|eur\\b|usd\\b)|πακετ`, "u");
 // shortcut: words, not intent; a passive «πληρώνονται» in a sale still reads as a buy, move to a producer flag if it holds a real offer.
 // DEV3D-050: "renews", "subscribes", "pays" describe the customer's side of a sale ("the licence renews yearly"); "renew it" still buys.
-const SALE_BUY = new RegExp(BUY.source.replace("pay(?:ment)?", "pay(?!s\\b)").replace("renew\\w*", "renew(?!s\\b)\\w*").replace("subscrib\\w*", "subscrib(?!es\\b)\\w*").replace("|πληρω", "|πληρω(?!μ)"), "u");
-const SALE_KIND = /\b(?:lots?|sales?|sell\w*|buyers?|offers?|quotes?|invoices?)\b/;
+const SALE_BUY = new RegExp(BUY.source.replace("pay(?:ment)?", "pay(?!s\\b)").replace("renew\\w*", "renew(?!s\\b)\\w*").replace("subscrib\\w*", "subscrib(?!es\\b)\\w*").replace("|πληρω)", "|πληρω(?!μ))"), "u");
+const SALE_KIND = /\b(?:lots?|sales?|sell\w*|buyers?|offers?|quotes?|invoices?|listings?|annonces?|destock\w*)\b|αγγελι|πωλησ/u;
+// 14/12 (engproj:Lv09uDlGePNE): an ask with no send kind that names the operator's sale spares the customer's pay words, not "we buy/pay".
+const SALE_TEXT = /\b(?:sales?|sell\w*|listings?|stock ?lots?)\b|(?<!\p{L})(?:αγγελι|πωλησ|πουλ|στοκ)/u;
+const CUSTOMER_PAYS = /(?<!\p{L})πληρω(?:νει|σει|νουν|σουν)(?!\p{L})/gu;
 // 22/11 (d43fff0e + d4924b41, free OpenAI Codex OSS credits: «δεν πληρώνουν»): a negated buy/pay verb is not a purchase ask.
 // A conditional («αν δεν ανανεώσουμε», "if we don't pay") is still an ask, so it is never stripped.
 const NEGATED_BUY = /(?<!\p{L})(?:δεν|μην|οχι|χωρις)\s+(?:θα\s+|να\s+)?(?:αγορ\p{L}*|πληρω\p{L}*|ανανεω\p{L}*)|\b(?:not|no|never|without|don'?t|do not|does not)\s+(?:to\s+)?(?:buy(?:ing)?|purchas\w*|pay(?:ing|ment)?|subscrib\w*|renew\w*|top[- ]?up)\b/gu;
@@ -341,13 +348,18 @@ const MONEY_STEP = new RegExp(`${BUY.source}|\\b(?:cards?|invoic\\w*|bill(?:ed|i
 const NEGATED_SPAN = /(?<!\p{L})(?:no|not|never|without|nothing|don'?t|doesn'?t|do not|does not|instead of|rather than|free of|δεν|μην|μη|οχι|χωρις|καμια|κανενα|αντι|μηδεν)(?!\p{L})(?:[ -]+[\p{L}']+){1,3}/gu;
 // shortcut: a free ask strips negated money words even under "if" ("free credits; if we don't pay $49 it closes" reads free); add a producer flag if that misfires.
 const freeAskBuys = (folded: string) => MONEY_STEP.test(folded.replace(NEGATED_SPAN, (span) => (MONEY_STEP.test(span) ? " " : span))) && PAID.test(folded);
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+// 14/12 (DestockPlus CAPTCHA card read as a buy): a card for the operator's hands (CAPTCHA, a code, a sign-in) is no purchase ask unless it asks him to pay.
+const HANDS_ASK = /\b(?:captcha|recaptcha|hcaptcha|turnstile|otp|verification code|one-time code|2fa|sign[- ]?in|log[- ]?in)\b|κωδικ|συνδεσ|συνδεθ/u;
+export const handsOnlyAsk = (text: string) => { const folded = fold(text); return HANDS_ASK.test(folded) && !BUY.test(folded); };
 export function purchaseAsk(text: string, sendKind?: string | null): boolean {
-  const kind = sendKind?.toLowerCase() ?? "";
-  const folded = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const kind = fold(sendKind ?? "");
+  const folded = fold(text);
   // DEV3D-054: a conditional or a question keeps every negated buy ("if the team does not pay $49", "why not buy").
   const active = HEDGED_BUY.test(folded) ? folded : folded.replace(NEGATED_BUY, " ");
   // DEV3D-024: a sale kind spares a sale's price and package words, not a buy of a paid thing (an upwork-offer that needs Connects bought).
   // DEV3D-042: nor the word payment (πληρωμή): in a sale the customer pays ("5 seats, payment due in 30 days" is the operator's offer).
+  if (!kind && SALE_TEXT.test(folded)) return SALE_BUY.test(active.replace(CUSTOMER_PAYS, " ")) && PAID.test(folded);
   if (SALE_KIND.test(kind) && !BUY.test(kind)) return SALE_BUY.test(active) && PAID_THING.test(folded);
   if (FREE_ASK.test(folded)) return freeAskBuys(folded);
   return BUY.test(active) && PAID.test(folded);

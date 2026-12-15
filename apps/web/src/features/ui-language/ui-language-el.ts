@@ -49,6 +49,7 @@ export const EL: Record<string, string> = {
   "Your answer": "Η απάντησή σου", "Type your answer": "Γράψε την απάντησή σου", "Type the code": "Γράψε τον κωδικό", "One-time code": "Κωδικός μίας χρήσης", "Send answer": "Στείλε την απάντηση", "Go to pane": "Πήγαινε στο pane",
   "It no longer needs you: remove it": "Δεν σε χρειάζεται πια: αφαίρεσέ το", Dismiss: "Αφαίρεση",
   // The Needs you card, list and small window (plan clipboard:ytwWl09xNH0Z, design §5, approved 3/11 ~19:53 BKK).
+  Acceptance: "Αποδοχή", "{percent}% ({approved} of {answers} approved) · Nous approves on its own from {threshold}%": "{percent}% ({approved} από {answers} εγκρίθηκαν) · ο Nous εγκρίνει μόνος του από {threshold}%",
   "Data needed": "Στοιχεία", "not stated": "δεν αναφέρεται", "Personal (yours)": "Προσωπικά (δικά σου)", "Personal and company": "Προσωπικά και εταιρικά",
   "None (a click or a code)": "Κανένα (ένα κλικ ή ένας κωδικός)",
   "Off Space": "Εκτός Space", Approval: "Έγκριση", "In a pane": "Στο pane", Questions: "Ερωτήσεις", Approvals: "Εγκρίσεις",
@@ -193,6 +194,7 @@ export const EL: Record<string, string> = {
   "Seen it": "Το είδα", "New step on a request in progress": "Νέο βήμα σε αίτημα σε εξέλιξη", "Request: {title}": "Αίτημα: {title}", "Seen all": "Τα είδα όλα", "All requests": "Όλα τα αιτήματα", "Inbox tabs": "Καρτέλες εισερχομένων",
   "No request in progress": "Κανένα αίτημα σε εξέλιξη", "Alerts from copilots and the system ({count})": "Ειδοποιήσεις από copilots και σύστημα ({count})",
   "No thread matches": "Κανένα νήμα δεν ταιριάζει", "The thread could not be loaded.": "Το νήμα δεν φόρτωσε.", "That did not work. Try again.": "Δεν έγινε. Δοκίμασε ξανά.",
+  "Not done: {title} ({reason}). It is back in the Inbox.": "Δεν έγινε: {title} ({reason}). Είναι ξανά στα Εισερχόμενα.",
   "Answer…": "Απάντηση…", "Loading the thread": "Φόρτωση νήματος", "Not relevant": "Δεν με αφορά",
   "Not relevant to you?": "Δεν σε αφορά;", "Nous notes ({count})": "Σημειώσεις του Nous ({count})", "Search every thread": "Αναζήτηση σε όλα τα νήματα",
   "Search the inbox": "Αναζήτηση στα εισερχόμενα", "Nous handles these ({count})": "Τα χειρίζεται ο Nous ({count})",
@@ -4692,6 +4694,8 @@ export const EL: Record<string, string> = {
   "Default hidden: Neither GitHub nor Gitea plugin is active. Cannot be enabled until at least one of these plugins is activated.": "Κρυμμένο από προεπιλογή: κανένα από τα plugins GitHub και Gitea δεν είναι ενεργό. Δεν μπορεί να ενεργοποιηθεί μέχρι να ενεργοποιηθεί τουλάχιστον ένα από αυτά.",
   "Configure Plugins": "Ρύθμιση plugins",
   "{count} of {total} docks visible.": "{count} από {total} docks ορατά.",
+  "Source control, worktrees and Demo Projects come with the Developer set: in Admin mode, open Accounts & connections → Setup wizard.":
+    "Το source control, τα worktrees και τα Demo Projects έρχονται με το σετ Developer: σε Admin mode, άνοιξε Λογαριασμοί & συνδέσεις → Οδηγός ρύθμισης.",
   "Workspace environment preset": "Προεπιλογή περιβάλλοντος χώρου εργασίας",
   "Workspace environment": "Περιβάλλον χώρου εργασίας",
   "MAX": "MAX",
@@ -5162,6 +5166,7 @@ export const EL: Record<string, string> = {
   "Completed applies to the whole period and all its repetitions ({rule}). Yes completes it for every day.":
     "Το «Ολοκληρώθηκε» ισχύει για όλη την περίοδο και όλες τις επαναλήψεις ({rule}). Με το «Ναι» ολοκληρώνεται για όλες τις μέρες.",
   "Open {host}": "Άνοιγμα στο {host}",
+  "Send {title} to Nous": "Στείλε το {title} στον Nous", "About appointment": "Για το ραντεβού",
   "Join {host}": "Σύνδεση στο {host}",
   "Open a room first.": "Άνοιξε πρώτα ένα δωμάτιο.",
   "The Appointments pane did not open.": "Το pane Ραντεβού δεν άνοιξε.",
@@ -5285,6 +5290,8 @@ export const EL: Record<string, string> = {
   "Agent Files Nous added itself (a copy kept in its own folder first) and test VMs, containers and snapshots an agent recorded creating go when Nous asks to delete them. Your files, VMs and every other record stay yours.": "Τα Agent Files που πρόσθεσε ο ίδιος ο Nous (με αντίγραφο πρώτα στον δικό του φάκελο) και τα test VMs, containers και snapshots που κατέγραψε ότι δημιούργησε ένας agent διαγράφονται όταν το ζητήσει ο Nous. Τα αρχεία σου, τα VMs σου και κάθε άλλη εγγραφή μένουν σε σένα.",
   "A release candidate is approved without asking you when its captain recorded a green lab proof for exactly that commit. Hotfixes and promotes stay yours.": "Ένα release candidate εγκρίνεται χωρίς να σε ρωτήσει όταν ο captain του έχει καταγράψει πράσινο lab proof για ακριβώς αυτό το commit. Τα hotfix και τα promote μένουν σε σένα.",
   "A guarded Browser Host or pane host restart runs without asking you once both merge queues are idle, no browser holds a handoff, a lease or a Vault fence and, for the pane host, no CLI pane is in a turn.": "Μια προστατευμένη επανεκκίνηση του Browser Host ή του pane host τρέχει χωρίς να σε ρωτήσει μόλις και οι δύο merge queues είναι αδρανείς, κανένας browser δεν κρατά handoff, lease ή Vault fence και, για τον pane host, κανένα CLI pane δεν είναι σε turn.",
+  "Approve reviews I accept this often (%)": "Έγκρινε τις κριτικές που αποδέχομαι τόσο συχνά (%)",
+  "Each copilot review card shows how often you approved its kind (approved ÷ (answers + 1), last 30 days). From this rate, with Nous on, such reviews are approved for you, the waiting ones too. 100: never.": "Κάθε κάρτα κριτικής copilot δείχνει πόσο συχνά ενέκρινες το είδος της (εγκρίσεις ÷ (απαντήσεις + 1), τελευταίες 30 ημέρες). Από αυτό το ποσοστό, με τον Nous ενεργό, τέτοιες κριτικές εγκρίνονται για σένα, και όσες περιμένουν. 100: ποτέ.",
   "A question whether to buy, top up, subscribe to or renew something paid (Connects, credits, a licence, a subscription) never reaches you: Space answers no purchase at once and the task takes the free route.": "Μια ερώτηση αν θα αγοραστεί, θα γίνει top-up, συνδρομή ή ανανέωση σε κάτι επί πληρωμή (Connects, credits, άδεια, συνδρομή) δεν φτάνει ποτέ σε σένα: το Space απαντά αμέσως ότι δεν γίνεται αγορά και η εργασία ακολουθεί τη δωρεάν διαδρομή.",
   "A disk cleanup that removes only Space's temporary folders (/tmp/space-*, /tmp/tmp.*), unused docker images or the docker build cache runs at once. Worktrees, snapshots, VMs, volumes, named images and anything else still come to you.": "Ένας καθαρισμός δίσκου που αφαιρεί μόνο τους προσωρινούς φακέλους του Space (/tmp/space-*, /tmp/tmp.*), αχρησιμοποίητα docker images ή το docker build cache τρέχει αμέσως. Τα worktrees, τα snapshots, τα VMs, τα volumes, τα images με όνομα και οτιδήποτε άλλο έρχονται ακόμα σε σένα.",
   "Nous carries out every task you ask without refusing, narrowing or questioning it. Security is the exception (secrets, the Vault, sign-ins, your hosts, Space's own gates), and releases, deletes and third parties still come to you as decisions.": "Ο Nous εκτελεί κάθε εργασία που ζητάς χωρίς να την αρνηθεί, να τη στενέψει ή να την αμφισβητήσει. Εξαίρεση είναι η ασφάλεια (μυστικά, το Vault, συνδέσεις, οι hosts σου, οι δικές πύλες του Space), και τα releases, οι διαγραφές και οι τρίτοι έρχονται ακόμα σε σένα ως αποφάσεις.",

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { generateVaultTransportKey, sealVaultEnvelope, vaultRandomBytes, type Pane, type VaultItemRecord } from "@space/contracts";
+import { generateVaultTransportKey, sealVaultEnvelope, vaultAgentResultSchema, vaultRandomBytes, type Pane, type VaultItemRecord } from "@space/contracts";
 import { createVaultAgent } from "../src/vault/agent.js";
 import { readBackMissing, vaultSigninHold } from "../src/signin-readback.js";
 import { fakeRepository, enrollment, itemRecord } from "./support/vault-fakes.js";
@@ -12,7 +12,7 @@ const HOME = "google_account:home-1";
 const KEY = "A".repeat(22);
 const BROWSER = { id: "pane:browser0001", roomId: "room:vaultroom1", mode: "BROWSER", isClosed: false } as Pane;
 
-async function harness(paneAccount: string | null, undelegated: Array<"home" | "work" | "plain"> = [], site: { stored: string; target: string; delegated: string[]; label?: string } = { stored: LOGIN, target: LOGIN, delegated: [LOGIN] }) {
+async function harness(paneAccount: string | null, undelegated: Array<"home" | "work" | "plain"> = [], site: { stored: string; target: string; delegated: string[]; label?: string } = { stored: LOGIN, target: LOGIN, delegated: [LOGIN] }, browserExtra: Record<string, unknown> = {}, pane: Pane = BROWSER) {
   const repository = fakeRepository();
   const { body } = await enrollment((await generateVaultTransportKey()).publicKey, "user:alice");
   const { sealedServerShare: _sealed, ...rest } = body;
@@ -30,14 +30,39 @@ async function harness(paneAccount: string | null, undelegated: Array<"home" | "
   const issueUse = vi.fn<(input: { handle: string }) => Promise<{ capability: { claims: string } }>>(async () => ({ capability: { claims: "signed by the broker" } }));
   const vaultFill = vi.fn(async () => ({ status: "FILLED" as const, reason: null, sealedGenerated: null }));
   const protection = { ownerOf: async () => null, protect: async () => true, unprotect: async () => true, flowHold: () => null, holdFlow: () => undefined, endFlow: () => undefined };
-  const agent = createVaultAgent({ repository, broker: { issueUse } as never, protection: protection as never, listPanes: async () => [BROWSER], paneOwner: async () => "user:alice",
-    browser: { vaultTarget: async () => ({ eligible: true, reason: null, targetId: "t", frameId: "f", origin: site.target, document: "d" }), vaultFill },
+  const agent = createVaultAgent({ repository, broker: { issueUse } as never, protection: protection as never, listPanes: async () => [pane], paneOwner: async () => "user:alice",
+    browser: { vaultTarget: async () => ({ eligible: true, reason: null, targetId: "t", frameId: "f", origin: site.target, document: "d" }), vaultFill, ...browserExtra },
     googleAccounts: async () => [{ id: WORK, email: "work@example.com" }, { id: HOME, email: "home@example.com" }], paneAccount: async () => paneAccount });
-  const call = (path: "list" | "fill" | "totp-fill", body: Record<string, unknown>) =>
+  const call = (path: "list" | "fill" | "totp-fill" | "card-fill", body: Record<string, unknown>) =>
     agent.call({ owner: "user:alice", paneId: "pane:cliterminal1", roomId: BROWSER.roomId, path, body, traceId: "trace" });
   const audits = async () => (await repository.listAudit("user:alice", { limit: 1 })).map((entry) => entry.event);
-  return { items, call, issueUse, audits };
+  return { items, call, issueUse, audits, vaultFill };
 }
+
+describe("Vault fills in a subagent's own tab (operator 14/12)", () => {
+  it("activates the tab the fill names first, so it never lands in another agent's active tab; an unknown tab fills nothing", async () => {
+    let active = "tab-a";
+    const activated: string[] = [];
+    const h = await harness(null, [], undefined, {
+      listPages: async () => ({ activePageId: active, pages: [{ pageId: "tab-a" }, { pageId: "tab-b" }] }),
+      activatePage: async (_pane: Pane, pageId: string) => { activated.push(pageId); active = pageId; return {}; },
+      vaultTarget: async () => ({ eligible: true, reason: null, targetId: active, frameId: "f", origin: LOGIN, document: "d" })
+    });
+    expect(await h.call("fill", { handle: h.items.plain, fields: ["PASSWORD"], pageId: "tab-b" })).toMatchObject({ status: "FILLED" });
+    expect(activated).toEqual(["tab-b"]);
+    expect(h.issueUse).toHaveBeenLastCalledWith(expect.objectContaining({ targetId: "tab-b", pageId: "tab-b" }));
+    h.vaultFill.mockClear();
+    expect(await h.call("fill", { handle: h.items.plain, fields: ["PASSWORD"], pageId: "tab-gone" })).toMatchObject({ reason: "FLOW_TAB_UNAVAILABLE" });
+    expect(h.vaultFill).not.toHaveBeenCalled();
+  });
+
+  it("refuses a fill naming no tab on a Subagent Browser with a reason code the agent answer schema carries (live test 14/12: VALIDATION_ERROR)", async () => {
+    const h = await harness(null, [], undefined, {}, { ...BROWSER, title: "Subagent Browser" } as Pane);
+    const answer = await h.call("fill", { handle: h.items.plain, fields: ["USERNAME", "PASSWORD"], submit: true, targetPaneId: BROWSER.id });
+    expect(vaultAgentResultSchema.parse(answer)).toMatchObject({ status: "BLOCKED", reason: "SLOT_TAB_REQUIRED" });
+    expect(h.vaultFill).not.toHaveBeenCalled();
+  });
+});
 
 describe("Vault logins mapped to a Google account", () => {
   it("fills GSIS on any https origin of gsis.gr, never across domains, http or a port (operator 2026-10-30)", async () => {

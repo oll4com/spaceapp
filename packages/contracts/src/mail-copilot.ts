@@ -233,9 +233,22 @@ export const mailAccountSummarySchema = z.object({
   inPane: z.boolean(),
   /** INBOX unread count when the account answered; null when it did not. */
   unread: z.number().int().min(0).nullable(),
-  error: z.string().max(300).nullable()
+  error: z.string().max(300).nullable(),
+  /** A read-only IMAP mailbox (no Gmail labels, archive, drafts or sending). */
+  imap: z.literal(true).optional()
 }).strict();
 export type MailAccountSummary = z.infer<typeof mailAccountSummarySchema>;
+
+/** Connect a read-only IMAP mailbox (plan clipboard:c9d6Ld3lwEvJ); the password is sealed and never returned. */
+export const mailImapAccountInputSchema = z.object({
+  email: emailSchema,
+  host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/),
+  port: z.number().int().min(1).max(65535).default(993),
+  secure: z.boolean().default(true),
+  user: z.string().trim().min(1).max(200),
+  password: z.string().min(1).max(500)
+}).strict();
+export type MailImapAccountInput = z.infer<typeof mailImapAccountInputSchema>;
 
 export const mailLabelSchema = z.object({
   id: z.string().min(1).max(200),

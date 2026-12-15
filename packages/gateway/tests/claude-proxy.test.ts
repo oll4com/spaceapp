@@ -39,6 +39,7 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
   compression?: { run: (text: string) => Promise<ReturnType<typeof compressBlock>>; record: (rows: never[]) => Promise<void> },
   refresher: CredentialRefresher = { needsRefresh: () => false, refresh: vi.fn() }, overflow?: ClaudeProxyOptions["overflow"]) {
   const repository = new InMemoryGatewayRepository();
+  const clock = { at: nowMs };
   for (const [accountId, name, used] of [[accountA, "claude-a", 10], [accountB, "claude-b", 50]] as const) {
     const credentials: StoredCredentials = { accessToken: `token-${name}`, refreshToken: "rt", idToken: null, upstreamAccountId: name, accessExpiresAtMs: null };
     await repository.upsertAccount({ accountId, provider: "CLAUDE", label: name, email: `${name}@example.test`, externalAccountId: name, planType: "max5x",
@@ -66,9 +67,9 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
   const server = createGatewayServer({ repository, version: "test", credentialKeyPresent: () => true, now: () => new Date(nowMs),
     requestLog: (record) => apiLog.push(record),
     routes: (app, helpers) => {
-      const claude = registerClaudeProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl, now: () => nowMs,
+      const claude = registerClaudeProxyRoutes(app, helpers, { pool, logs, settings: () => repository.getSettings(), fetchImpl, now: () => clock.at,
         upstreamBaseUrl: "https://claude.test", settleKeyUsage: (keyId, usage) => repository.settleApiKeyUsage(keyId, usage), compression: compression as never,
-        priorityPanes, overflow });
+        priorityPanes, overflow, internalToken: "recovery-test", recovery: { repository, pollMs: 300_000 } });
       registerCodexModelRoutes(app, helpers, { pool, fetchImpl, anthropicModels: claude.models });
     } });
   const post = (payload: Record<string, unknown>, headers: Record<string, string> = {}, url = "/v1/messages?beta=true") => server.app.inject({
@@ -76,7 +77,7 @@ async function setup(upstream: (token: string, body: Record<string, unknown>, ur
     headers: { "x-api-key": plainKey, "anthropic-version": "2023-06-01", "anthropic-beta": "claude-code-20250219", "user-agent": "claude-cli/2.1.206 (external, cli)", ...headers }
   });
   const get = (url: string, headers: Record<string, string> = {}) => server.app.inject({ method: "GET", url, headers: { "x-api-key": plainKey, ...headers } });
-  return { repository, pool, logs, calls, post, get, apiLog, server, priorityPanes };
+  return { repository, pool, logs, calls, post, get, apiLog, server, priorityPanes, clock };
 }
 
 it("correlates Claude CLI's validated id across Gateway API logs, rows, upstream and response (OBS-006)", async () => {
@@ -184,6 +185,28 @@ describe("Claude proxy", () => {
     const first = (await repository.listAccounts()).find((account) => account.id === accountA)!;
     expect(first.status).toBe("RATE_LIMITED");
     expect(first.blockedUntil).toBe(new Date(nowMs + 3_600_000).toISOString());
+  });
+
+  it("checks this pane's routed Claude subscription and fresh quota without a model request", async () => {
+    const f = await setup(() => { throw new Error("Unexpected model call"); });
+    const pane = "pane:recoverTest", resetAt = new Date(nowMs + 3_600_000).toISOString();
+    const check = (project = pane, token = "recovery-test") => f.server.app.inject({ method: "POST", url: "/__space-gateway/admin/claude/quota-recovery",
+      payload: { paneId: project, startedAt: new Date(nowMs - 1000).toISOString(), stoppedAt: new Date(nowMs).toISOString() }, headers: { "x-space-internal-token": token } });
+    try {
+      for (const id of [accountA, accountB]) {
+        await f.repository.saveUsageWindows(id, [{ window: "PRIMARY", usedPercent: 100, resetAt, windowMinutes: 300 }]);
+        await f.repository.recordAccountState(id, { status: "RATE_LIMITED", statusReason: null, blockedUntil: resetAt });
+      }
+      expect((await f.post({ model: "claude-sonnet-4-5", messages: [] }, { "x-space-project": pane })).statusCode).toBe(429); await f.logs.flush();
+      f.clock.at += 5_000;
+      expect((await check(pane, "wrong")).statusCode).toBe(403); expect((await check()).json()).toEqual({ ready: false });
+      await f.repository.saveUsageWindows(accountA, [{ window: "PRIMARY", usedPercent: 10, resetAt, windowMinutes: 300 }]);
+      await f.repository.recordAccountState(accountA, { status: "ACTIVE", statusReason: null, blockedUntil: null }); f.pool.invalidate();
+      expect((await check()).json()).toEqual({ ready: false });
+      for (const window of ["PRIMARY", "SECONDARY"] as const) f.repository.history.push({ accountId: accountA, window, recordedAt: new Date(f.clock.at).toISOString(), usedPercent: 10, quotaKey: "", resetAt });
+      expect((await check()).json()).toEqual({ ready: true }); expect((await check("pane:another")).json()).toEqual({ ready: false });
+      expect(f.calls).toHaveLength(0);
+    } finally { await f.server.app.close(); }
   });
 
   it("says when the first account is back once every pooled account is at its limit", async () => {

@@ -5,6 +5,7 @@ import { api, type MemoryChangeSetListResponse } from "../../api.js";
 import { DEMO_LOCAL_REPLY, getSpaceRuntimeKind } from "../../runtime/SpaceRuntime.js";
 import { useAutoDismiss } from "../../use-auto-dismiss.js";
 import { MemoryChangeSetDetail } from "./MemoryChangeSetDetail.js";
+import { memoryErrorText } from "./memory-errors.js";
 
 function summaryOf(changeSet: MemoryChangeSet): MemoryChangeSetSummary {
   const { beforeSnapshot: _before, afterSnapshot: _after, ...summary } = changeSet;
@@ -12,7 +13,7 @@ function summaryOf(changeSet: MemoryChangeSet): MemoryChangeSetSummary {
 }
 
 function failureMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "The memory change-set action failed closed.";
+  return memoryErrorText(error, "The memory change-set action failed closed.");
 }
 
 function commandKey(action: string, changeSetId: string): string {

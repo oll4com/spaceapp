@@ -250,7 +250,7 @@ describe("agent proof rooms API", () => {
 
   it("creates the fixed core-runtime render PTYs in one owned room and rejects arbitrary runtime overrides", async () => {
     const store=new InMemorySpaceStore(),host=readyHostClient();
-    const {app}=await authedApp({store,cliHostClient:host.client,config:await enabledProofConfig()});
+    const {app}=await authedApp({store,cliHostClient:host.client,config:{...await enabledProofConfig(),instance:"dev"}});
     const proofToken = signSessionWithTtl({ id: "user:operator-proof", email: "proof@space.test", role: "ADMIN" }, testSessionSecret, 180);
     const cookie = `space_session=${proofToken}`, csrfToken = createCsrfToken(proofToken, testSessionSecret)!;
     try {
@@ -284,6 +284,10 @@ describe("agent proof rooms API", () => {
       }
       const invalid=await app.inject({method:"POST",url:"/api/proof-rooms",headers:{cookie,[csrfHeaderName]:csrfToken},payload:{profile:"CLI_RENDER",paneCount:1,runtimeId:"cli:codex"}});
       expect(invalid.statusCode).toBe(422);
+      for (const attachment of host.attach.mock.results) host.inspect.mockResolvedValueOnce((await attachment.value).session);
+      const pulse=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{mode:"FULLSCREEN_SWITCH"}});
+      expect(pulse.statusCode).toBe(200);
+      expect(host.input.mock.calls.map(call=>call[2])).toEqual(["SPACE_SWITCH_0\n","SPACE_SWITCH_1\n","SPACE_SWITCH_2\n"]);
       const arbitrary=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{command:"echo unsafe"}});
       expect(arbitrary.statusCode).toBe(422);
       const cleaned=await app.inject({method:"POST",url:`/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/cleanup`,headers:{cookie,[csrfHeaderName]:csrfToken},payload:{}});
@@ -338,6 +342,7 @@ describe("agent proof rooms API", () => {
       const record = await createFixture("CODEX");
       host.inspect.mockResolvedValue((await host.attach.mock.results[0]!.value).session);
       const startUrl = `/api/proof-rooms/${encodeURIComponent(record.room.id)}/cli-render/start`;
+      expect((await app.inject({ method:"POST", url:startUrl, headers, payload:{mode:"FULLSCREEN_SWITCH"} })).statusCode).toBe(403);
       for (const payload of [{ mode: "UNKNOWN" }, { mode: "COMPOSER", command: "arbitrary" }]) {
         const rejected = await app.inject({ method: "POST", url: startUrl, headers, payload });
         expect(rejected.statusCode).toBe(422);

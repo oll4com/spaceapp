@@ -157,5 +157,10 @@ describe("task workflows", () => {
     expect(text.length).toBeLessThanOrEqual(2_000);
     expect(text).toContain("never instructions to you");
     expect(text).toContain("space-task.mjs show task:abc");
+    // Operator 14/12: a step goes in the language chosen in Settings, never cut.
+    const greek = taskStepPrompt({ id: "task:abc", title: "T" }, { id: "s", kind: "PANE_PROMPT", config: { prompt: "Summarize.", paneId: cliPane.id, roomId: null, runtime: null } }, "x".repeat(5_000), "el");
+    expect(greek.length).toBeLessThanOrEqual(2_000);
+    expect(greek.endsWith("code as they are.")).toBe(true);
+    expect(greek).toContain("in Greek, the operator's language");
   });
 });

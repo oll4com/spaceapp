@@ -3,7 +3,7 @@ import type { Pane, Room } from "@space/contracts";
 import type { NousToolDeps } from "../src/nous/tool-deps.js";
 import { InMemoryControlRepository, InMemoryRoomAgentMonitorRepository } from "@space/db";
 import { createRoomAgentMonitor, openOverlapNames } from "../src/room-agent-monitor.js";
-import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
+import { ADDRESSED_TO_PANE, busyPaneGuard, busyPaneReason, freshPanes, glmCodeGuard, queuedAfterTurn, queuedPromptsReader, type BusyPaneFacts } from "../src/nous/busy-pane-guard.js";
 
 // Operator 28/11 22:16 BKK (nous_msg:347b005c): Finn mid-way through a SEN analysis, Jack and Kate after a quota handover got unrelated briefs queued.
 const idle: BusyPaneFacts = { running: false, queued: 0, reports: [], plans: [], tasks: [] };
@@ -242,6 +242,17 @@ describe("busy-pane guard: an open report the closeout tick reads settled", () =
     expect((await guard(blocked, turnEnd, "2026-12-11T10:35:00.000Z", "RUNNING"))?.text).toContain("its turn is running");
   });
 
+  it("14/12 DestockPlus: a running pane takes a text naming the plan of its settled work report as its own, never a new pane", async () => {
+    const waiting = { status: "WAITING", at: "2026-12-11T10:00:00.000Z", summary: "Form filled, only the image code is left.", planId: "clipboard:-VCYK0c2heK9" };
+    const send = (work: object) => { vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-11T10:35:00.000Z") });
+      return busyPaneGuard({ inspectPane: async () => ({ state: "RUNNING" }), plans: { list: async () => [] }, tasks: { list: async () => [] },
+        paneLastWorkReport: async () => work, paneLastReport: async () => turnEnd } as unknown as NousToolDeps, [pane],
+        "Plan clipboard:-VCYK0c2heK9, DestockPlus: run the text solver on the form and open the account.", ctx, pane.roomId); };
+    expect(await send(waiting)).toBeNull();
+    // Another plan's settled report does not make this work its own.
+    expect((await send({ ...waiting, planId: "clipboard:other0000" }))?.held).toEqual([pane]);
+  });
+
   it("keeps holding on needs-you and question reports however old", async () => {
     for (const status of ["NEEDS_YOU", "QUESTION"]) {
       const ask = { status, source: "AGENT", at: "2026-12-11T06:00:00.000Z", summary: "Which volume?" };
@@ -270,4 +281,35 @@ describe("glmCodeGuard (CODE_MODEL_RULE)", () => {
   it.each(["Non-code task: git push the branch", "Non-code task: create a worktree", "Non-code task: npm run build", "Non-code task: make the code change"])("holds marked code work: %s", (text) => {
     expect(held(text)).toBe(true);
   });
+});
+
+describe("busy-pane guard: a continuation naming the busy pane's topic (14/12 DestockPlus)", () => {
+  const hugo = { ...idle, running: true, reports: [{ status: "NEEDS_DECISION", summary: "DestockPlus: δεν ανοίγει browser, το δωμάτιο έχει 16/16 panes" }],
+    topic: "DestockPlus: δεν ανοίγει browser, το δωμάτιο έχει 16/16 panes" };
+  it("is its own work, so it queues behind the pane instead of opening a new one", () => {
+    expect(busyPaneReason(hugo, "Άδειασε μία θέση στο Felix. Άνοιξε τώρα τον browser και συνέχισε το DestockPlus όπως είχε οριστεί.")).toBeNull();
+    expect(busyPaneReason(hugo, "Continue the destockplus sign-up and stop at the CAPTCHA.")).toBeNull();
+  });
+  it("needs both the continuation and the name; new work on the same site is not its own", () => {
+    expect(busyPaneReason(hugo, "Ανέβασε 2 αγγελίες στο DestockPlus.")).toContain("its turn is running");
+    expect(busyPaneReason(hugo, "Συνέχισε τον έλεγχο του aggelies247.")).toContain("its turn is running");
+    expect(busyPaneReason(hugo, "Νέο task: συνέχισε το DestockPlus από την αρχή.")).toContain("its turn is running");
+  });
+});
+
+it("14/12 07:27Z: two hand-offs at once each take only the pane they opened (Kate's text also reached Max, opened for Bob)", async () => {
+  const panes: Pane[] = [];
+  const open = async () => { await new Promise((resolve) => setTimeout(resolve, 5)); panes.push({ id: `pane:new${panes.length + 1}`, isClosed: false } as Pane); return { ok: true, display: "", result: "" }; };
+  const held = [{ id: "pane:kate", terminalRuntimeId: "cli:claude" } as Pane];
+  const [a, b] = await Promise.all([freshPanes(held, open, async () => [...panes]), freshPanes(held, open, async () => [...panes])]);
+  expect([a.opened.map((pane) => pane.id), b.opened.map((pane) => pane.id)]).toEqual([["pane:new1"], ["pane:new2"]]);
+});
+
+it("14/12 07:13Z: the Engineer worker's own project id is its own work, not a new pane's", async () => {
+  const andy = { id: "pane:andy0014", roomId: "room:eng", paneName: "Andy", mode: "TERMINAL", terminalRuntimeId: "cli:claude", isClosed: false, engineerCopilotMetadata: { role: "WORKER", version: 1, projectId: "engproj:zkg550pR0x-r" } } as unknown as Pane;
+  const deps = { inspectPane: async () => ({ state: "RUNNING" }), plans: { list: async () => [] }, tasks: { list: async () => [] },
+    paneLastWorkReport: async () => ({ status: "NEEDS_YOU", at: new Date().toISOString(), summary: "Πάτησε «Check for updates»" }) } as unknown as NousToolDeps;
+  const ctx = { owner: "user:o", turnId: "t" } as never;
+  expect(await busyPaneGuard(deps, [andy], "Για το engproj:zkg550pR0x-r: το update έγινε· κλείσε το project ως ολοκληρωμένο.", ctx, "room:eng")).toBeNull();
+  expect(await busyPaneGuard(deps, [andy], NEW, ctx, "room:eng")).not.toBeNull();
 });

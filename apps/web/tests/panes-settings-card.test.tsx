@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PanesSettingsCard } from "../src/features/settings/PanesSettingsCard.js";
+import { noteServerModules } from "../src/features/pane-visibility/server-modules.js";
 import {
   PANES_HIDDEN_STORAGE_KEY,
   PANES_VISIBILITY_EVENT,
@@ -114,5 +115,17 @@ describe("PanesSettingsCard", () => {
     expect(harnessToggle.disabled).toBe(false);
     expect(harnessToggle.checked).toBe(true);
     expect(screen.queryByText("Harness disabled")).toBeNull();
+  });
+
+  it("offers only the copilots whose module this server runs, as Create does", () => {
+    try {
+      noteServerModules({ optionalModules: ["job-copilot"] });
+      render(<PanesSettingsCard isHarnessEnabled={true} />);
+      expect(screen.getByText("Job Copilot")).toBeTruthy();
+      expect(screen.queryByText("Mail Copilot")).toBeNull();
+      expect(screen.getByText("Browser")).toBeTruthy();
+    } finally {
+      noteServerModules({ optionalModules: ["job-copilot", "mail-copilot", "marketing-copilot", "freelance-copilot", "design", "app-studio", "video", "security-copilot", "monitoring-copilot", "engineer-copilot"] });
+    }
   });
 });

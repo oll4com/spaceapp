@@ -165,6 +165,22 @@ describe("Nous RSI change ledger", () => {
     expect(reopened).toEqual([]);
   });
 
+  it("a NO_EFFECT whose week before was too small to ever read KEPT is no failed fix and sends nothing back (14/12 019e)", async () => {
+    const repository = new InMemoryNousChangesRepository();
+    // 14/12: four earlier fixes had not lowered space_ask_operator; 019e had 1 mistake before and 4 from other causes after.
+    for (const [index, ref] of ["q-20261101-120000-0001", "q-20261102-120000-0002"].entries()) await repository.add({ ownerUserId: owner, kind: "CODE", ref, cause: "old",
+      metric: "tool:space_db_query", deployedAt: new Date(deployed - (30 - index) * DAY).toISOString(), before: { count: 30, turns: 3000 }, after: { count: 30, turns: 3000 },
+      verdict: "NO_EFFECT", measuredAt: new Date(deployed - 20 * DAY).toISOString() });
+    const facts = [turn(deployed - 3 * DAY, failed(1)), ...Array.from({ length: 4 }, (_, index) => turn(deployed + (index + 1) * DAY, failed(1))),
+      ...Array.from({ length: 14 }, (_, index) => turn(deployed + (index - 7) * DAY + 3600_000))];
+    const reopened: string[] = [];
+    const changes = createNousChanges({ repository, queueText: async () => "- DONE x q-20261110-120000-aaaa REVIEW: columns guessed; metric:tool:space_db_query; evidence: 9; fix: something",
+      onStable: async () => true, turnFacts: async () => facts, now: () => deployed + 20 * DAY, reopen: async (text) => { reopened.push(text); } });
+    await changes.tick(owner);
+    expect((await repository.list(owner)).find((row) => row.ref === "q-20261110-120000-aaaa")).toMatchObject({ before: { count: 1 }, after: { count: 4 }, verdict: "NO_EFFECT" });
+    expect(reopened).toEqual([]);
+  });
+
   it("fixes measured with no turns on a side are UNMEASURED, never 'did not lower it', and send nothing back", async () => {
     const repository = new InMemoryNousChangesRepository();
     const line = (ticket: string) => `- DONE x ${ticket} REVIEW: preview input; metric:tool:space_execute; evidence: 9; fix: something`;

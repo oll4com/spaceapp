@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { NotificationRaiseInput, SpaceNotification } from "@space/contracts";
-import { focusNeedHold, type ChallengeAttempt } from "../src/nous/focus-need.js";
+import type { BrowserHandoffRequest, NotificationRaiseInput, SpaceNotification } from "@space/contracts";
+import { focusNeedHold, openCaptchaHandoff, type ChallengeAttempt } from "../src/nous/focus-need.js";
 
 // Operator rule 13/11 11:21 BKK (nous_msg:83c0acb8): focus only for a CAPTCHA the internal solver cannot pass or data the agent cannot know.
 const now = Date.parse("2026-11-13T05:00:00Z");
@@ -25,6 +25,23 @@ describe("focusNeedHold", () => {
     expect(await hold(captcha, attempt("BLOCKED"))).toBeNull();
     // nous_msg:2b5890bf (5/12 SaaSHub): a Cloudflare run on that page says nothing about its hCaptcha.
     expect(await hold(captcha, { ...attempt("CLEARED"), solver: "Cloudflare" })).toMatch(/run space_browser_hcaptcha on this page first/);
+  });
+
+  it("(a) passes a CAPTCHA card on a Vault/handoff-fenced tab, where the fence refuses every solver before it runs (14/12 DestockPlus)", async () => {
+    const captcha = agentCard("All fields filled. The hCaptcha is left.\nSolve the captcha", { link: { roomId: "room:a", paneId: "pane:cli", target: "tab:page-1" } });
+    // The fence's refusal is recorded FENCED; any solver's refusal stands for the check's own one, on this tab only.
+    expect(await hold(captcha, { ...attempt("FENCED"), solver: "Text CAPTCHA" })).toBeNull();
+    expect(await hold(captcha, { ...attempt("FENCED"), solver: "Text CAPTCHA", pageId: "page-2" })).toMatch(/no internal solver ran/);
+    expect(await hold(captcha, { ...attempt("FENCED"), at: "2026-11-13T04:00:00Z" })).toMatch(/no internal solver ran/);
+    // No run recorded: the agent's open CAPTCHA handoff on this pane is the proof.
+    const handoff = (open: boolean) => focusNeedHold({ latestAttempt: async () => null, agentCards: async () => [], captchaHandoff: async (paneId) => open && paneId === "pane:cli", now: () => now }, captcha);
+    expect(await handoff(true)).toBeNull();
+    expect(await handoff(false)).toMatch(/no internal solver ran/);
+    const row = { paneId: "pane:browser", status: "REQUESTED", reason: "CAPTCHA: DestockPlus form", expiresAt: "2026-11-13T05:10:00Z" } as BrowserHandoffRequest;
+    expect(openCaptchaHandoff([row], "pane:browser", now)).toBe(true);
+    for (const other of [{ status: "ACCEPTED" }, { reason: "LOGIN: sign in" }, { expiresAt: "2026-11-13T04:59:00Z" }, { paneId: "pane:other" }] as Array<Partial<BrowserHandoffRequest>>) {
+      expect(openCaptchaHandoff([{ ...row, ...other }], "pane:browser", now), JSON.stringify(other)).toBe(false);
+    }
   });
 
   it("(b) passes a data card only for data the agent cannot get, and a card number only at the card field", async () => {

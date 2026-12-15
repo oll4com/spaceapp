@@ -7,7 +7,8 @@ import { heldToolFailures, historicalToolHold, toolErrorSamples } from "./tool-h
 export { toolErrorSamples };
 
 /** An operator message sent from a Needs you card or pane board: their answer to Nous's own question. */
-export const NOUS_CARD_ANSWER = /^\[[^\]]*\]\s*My answer to\b/;
+/** A card with no pane and no plan sends it with no "[Room · Pane]" label (pane-board-routes.ts toNous). */
+export const NOUS_CARD_ANSWER = /^(?:\[[^\]]*\]\s*)?My answer to\b/;
 /** A card answer answers Nous's own question, so it is never a correction; one that asks back (12/12 stage 4) says the card was unclear, and may be. */
 export const cardAnswerOnly = (content: string) => NOUS_CARD_ANSWER.test(content) && !content.includes(NEEDS_YOU_ASKED_BACK_NOTE);
 
@@ -181,7 +182,7 @@ export interface NousScorecard {
   /** R10-6: OVERLAP notices of the sample, coordination rather than waits (their own line, out of the waits list and the adjusted score). */
   coordination?: NousCoordination;
   /** What the weekly review reads (nous-failures). */
-  failures: { tools: Array<{ name: string; failed: number; /** The 5 most failing tools' 3 most frequent errors (8/11), the first text of each kind. */ errors?: Array<{ text: string; count: number; /** The newest turn start of the kind (14/11). */ last: string }> }>; missing: string[]; corrections: string[]; staleDecisions: string[]; couldHaveDecided: string[];
+  failures: { tools: Array<{ name: string; failed: number; /** The 5 most failing tools' 3 most frequent errors (8/11), the newest text of each kind. */ errors?: Array<{ text: string; count: number; /** The newest turn start of the kind (14/11). */ last: string }> }>; missing: string[]; corrections: string[]; staleDecisions: string[]; couldHaveDecided: string[];
     /** R11-1: failed and timed-out turns by cause (the v1 reliability figure counts every one). */
     byCause?: NousFailureCauses;
     /** R30-2: calls a gate held back (REFUSED: a lesson hold, a duplicate ask); never a reliability mistake. */
@@ -365,7 +366,8 @@ export function nousScorecard(input: NousScorecardInput): NousScorecard {
       const kinds = toolErrors.get(name) ?? new Map<string, { text: string; count: number; last: string }>();
       const kind = kinds.get(toolErrorKey(text)) ?? { text, count: 0, last: turn.startedAt };
       kind.count += 1;
-      if (turn.startedAt > kind.last) kind.last = turn.startedAt;
+      // 14/12 (nous-failures showed 10/12's "No plan clipboard:ProxdWUf5jV" as last 14/12, a different id fixed since): the text is the newest sample's.
+      if (turn.startedAt >= kind.last) { kind.last = turn.startedAt; kind.text = text; }
       kinds.set(toolErrorKey(text), kind);
       toolErrors.set(name, kinds);
     }

@@ -231,6 +231,14 @@ describe("Nous pane board pieces", () => {
     expect(boardPanes(snapshot, { showClosed: false }).find((entry) => entry.pane.id === andy.id)!.state).toBe("waiting");
   });
 
+  it("counts another pane's card whose page this browser holds, as the close guard does (engproj:F9T9IimUw5Y5)", () => {
+    const { snapshot, andy } = world();
+    const card = { id: "notification:webauthn", paneId: "pane:bob", source: "AGENT", severity: "ATTENTION", title: "npm WebAuthn", status: "OPEN",
+      payload: { browserPage: { paneId: andy.id, roomId: andy.roomId, target: "tab:A" } } } as unknown as SpaceNotification;
+    snapshot.notifications = [card];
+    expect(boardPanes(snapshot, { showClosed: false }).find((entry) => entry.pane.id === andy.id)!.notifications.map((item) => item.id)).toEqual(["notification:webauthn"]);
+  });
+
   it("keeps INFO notices (new mail, a learned rule) off the board: only what waits for the operator (operator request 2026-10-21)", () => {
     const { snapshot, andy } = world();
     const notice = (id: string, severity: string) => ({ id, paneId: andy.id, source: "MAIL_COPILOT", severity, title: id, status: "OPEN", payload: {} }) as unknown as SpaceNotification;

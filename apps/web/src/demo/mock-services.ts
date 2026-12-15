@@ -2,6 +2,7 @@ import { SpaceApiError } from "../runtime/SpaceRuntime.js";
 import type { DemoFixture } from "./demo-fixture.js";
 import { mockProjectCatalog } from "./mock-project-catalog.js";
 import { MockCopilots } from "./mock-copilots.js";
+import { MockNous } from "./mock-nous.js";
 import { SPACE_INSTALL_ROOT } from "@space/contracts";
 
 const now = () => new Date().toISOString();
@@ -44,6 +45,7 @@ export class MockServices {
   private roomMessages = new Map<string, Record<string, unknown>[]>();
   private playback = new Map<string, unknown>();
   private copilots = new MockCopilots();
+  private nous = new MockNous();
 
   constructor(private readonly fixture: () => DemoFixture) {
     if (fixture().rooms.some(room => room.id === "room:showcase-remote")) {
@@ -99,6 +101,8 @@ export class MockServices {
   }
   private pagePayload(paneId: string) { const { session } = this.browser(paneId); return { sessionId: session.sessionId, pages: session.pages, activePageId: session.activePageId }; }
   invoke(method: string, args: unknown[]): { handled: boolean; value?: unknown } {
+    const nous = this.nous.invoke(method, args);
+    if (nous.handled) return nous;
     const copilot = this.copilots.invoke(method, args);
     if (copilot.handled) return copilot;
     const input = (args[0] ?? {}) as Record<string, unknown>;

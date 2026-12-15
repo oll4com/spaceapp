@@ -1,8 +1,9 @@
-import type { NousDecision, Pane } from "@space/contracts";
+import type { AgentLanguage, NousDecision, Pane } from "@space/contracts";
 import type { NewNousDecision } from "@space/db";
 import type { SpaceStore } from "@space/runtime";
 import type { RoomPaneObservation } from "./room-pane-control.js";
 import type { NousProviderRoom } from "./nous/tokens.js";
+import type { NousTurnItem } from "./nous/turn-items.js";
 
 // What the scheduler and its workflow runner need (own file so task-schedules.ts and task-workflow-runner.ts do not import each other).
 /**
@@ -13,7 +14,7 @@ import type { NousProviderRoom } from "./nous/tokens.js";
  * An occurrence is typed, then advanced with a compare-and-set on its due time (one API process runs the job).
  */
 export interface TaskScheduleRunnerDeps {
-  store: Pick<SpaceStore, "dueTaskSchedules" | "claimTaskSchedule" | "getPane" | "getRoom"> & Partial<Pick<SpaceStore, "settleTaskRuns" | "pruneTaskRuns" | "bindTaskItem" | "listTaskRuns" | "listPanes" | "listRooms" | "awaitingApprovalTaskRuns" | "updateAwaitingTaskRun"
+  store: Pick<SpaceStore, "dueTaskSchedules" | "claimTaskSchedule" | "getPane" | "getRoom"> & Partial<Pick<SpaceStore, "settleTaskRuns" | "pruneTaskRuns" | "bindTaskItem" | "listTaskRuns" | "listTaskItems" | "updateTaskItem" | "listPanes" | "listRooms" | "awaitingApprovalTaskRuns" | "updateAwaitingTaskRun"
     | "getTaskItem" | "activeTaskWorkflowRuns" | "insertTaskStepRun" | "updateTaskRun">>;
   inspect(pane: Pane): Promise<RoomPaneObservation>;
   /** requestId (OBS-006): the id the typing is traced and logged under; a task's own is kept on its run. */
@@ -28,12 +29,14 @@ export interface TaskScheduleRunnerDeps {
   brief?(pane: Pane, ownerUserId: string, text: string): Promise<unknown>;
   /** A Mail Copilot has no brief: its task goes as a Space Control prompt after its current turn (never into a running one). */
   prompt?(pane: Pane, ownerUserId: string, text: string): Promise<unknown>;
+  /** The language the owner chose in Settings → Language (null: none chosen); a typed task asks the pane to work in it. */
+  language?(ownerUserId: string): Promise<AgentLanguage | null>;
   /** The owner's provider pools and their room now (Nous's provider advice): a pane whose pool has none hands its run over. */
   providerRooms?(ownerUserId: string): Promise<NousProviderRoom[]>;
   /** C22: why an idle pane still has an unfinished task (its newest work report open), else null: such a pane takes no rerouted run. */
   paneUnfinished?(ownerUserId: string, pane: Pane): Promise<string | null>;
   /** One line to Nous's inbox when an occurrence stays untyped on an idle pane (TASK_RETRY_MS), with the cause. */
-  notice?(ownerUserId: string, key: string, line: string, onDone?: () => Promise<void>): Promise<void>;
+  notice?(ownerUserId: string, key: string, line: string, onDone?: () => Promise<void>, items?: NousTurnItem[], alone?: boolean): Promise<void>;
   /** A Nous Cloud box (plan clipboard:lIJvTm_bz0ck step Ε9): a due task with no pane is a routine Nous runs in a turn (notice), not a reminder or a new CLI pane. */
   routines?: boolean;
   /** Ε10: the turn that ran a routine ended; the phone is woken to read its answer (a summary is not read when it is not pushed). */

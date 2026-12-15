@@ -329,9 +329,9 @@ describe("Brief tool-error-samples (8/11): error texts per tool in the turn fact
     expect(byName.space_db_query).toEqual({ name: "space_db_query", failed: 5, errors: [
       { text: 'column "is_active" does not exist', count: 2, last: turn(1).startedAt }, { text: 'relation "tasks" does not exist', count: 1, last: turn(1).startedAt },
       { text: 'column "key" does not exist', count: 1, last: turn(2).startedAt }, { text: 'column "x" does not exist', count: 1, last: turn(2).startedAt }] });
-    expect(byName.space_files_read!.errors).toEqual([{ text: "active/a/1.md is private", count: 2, last: turn(1).startedAt }]);
-    // The newest of the kind's turns, whichever came first in the list.
-    expect(byName.space_execute!.errors).toEqual([{ text: "configure: Pane has no active session pane:abc123", count: 2, last: turn(3).startedAt }]);
+    expect(byName.space_files_read!.errors).toEqual([{ text: "active/a/22.md is private", count: 2, last: turn(1).startedAt }]);
+    // The newest of the kind's turns and its text, whichever came first in the list.
+    expect(byName.space_execute!.errors).toEqual([{ text: "configure: Pane has no active session pane:def456", count: 2, last: turn(3).startedAt }]);
     expect(card.failures.tools.filter((tool) => tool.errors)).toHaveLength(7);
     expect(byName.space_programs).toEqual({ name: "space_programs", failed: 1, errors: [{ text: "boom", count: 1, last: turn(4).startedAt }] });
     expect(card.failures.gates).toContainEqual({ name: "space_programs", held: 1 });

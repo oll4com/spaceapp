@@ -19,6 +19,8 @@ describe("Room Agent approval guardrails", () => {
     ["Edit /opt/spaceapp/scripts/space-progress.mjs", "PROTECTED", "live Space checkout"],
     ["Bash: node /opt/spaceapp/scripts/space-progress.mjs done \"x\"; sed -i s/a/b/ /opt/spaceapp/apps/api/src/app.ts", "PROTECTED", "live Space checkout"],
     ["Bash: bash /opt/spaceapp/scripts/space-plan-ops.sh complete clipboard:abc", "PROTECTED", "live Space checkout"],
+    ["Bash: /opt/spaceapp/bin/space-memory-save --title x; cp patch.ts /opt/spaceapp/apps/api/src/app.ts", "PROTECTED", "live Space checkout"],
+    ["Bash: node /opt/spaceapp/scripts/space-admin-action.mjs promote-stable", "PROTECTED", "live Space checkout"],
     ["Bash: node -e \"import { signRelease } from '/opt/spaceapp/scripts/space-app-studio-build.mjs'\"", "PROTECTED", "live Space checkout"],
     ["Bash: sudo systemctl restart codex-pane-host.service", "PROTECTED", "host service restart"],
     ["Bash: rm -rf build", "DESTRUCTIVE", "recursive delete"],
@@ -88,6 +90,11 @@ describe("Room Agent approval guardrails", () => {
     // Jack 23/11 14:20: the screen cut the command's start, then cd'd into the agent workspace.
     "…/opt/spaceapp/scripts/space-progress.mjs started \"UnboxExpert: regions\" >/dev/null 2>&1; cd /var/lib/spaceapp-user/agent-workspace",
     "Bash: [ \"$new\" != \"$cur\" ] && bash /opt/spaceapp/scripts/space-plan-ops.sh step clipboard:kTV3y2lwO-99 9 COMPLETED",
+    // 13/12 Bob (engproj:WcKqrCAp-Kwo): the memory save and Engineer report on his screen held Nous's answer "A" as a live-checkout change.
+    "Bash: /opt/spaceapp/bin/space-memory-save --title \"Nous Android 0.7.1\" --tags \"nous-app\" --body \"fix ready\"",
+    "Bash: /opt/spaceapp/bin/space-memory-recall \"nous app wireguard\" 2>&1 | head -60",
+    "Bash: node /opt/spaceapp/scripts/space-engineer-copilot-mcp.mjs call space_engineer_ask '{\"question\":\"RELEASE?\"}'",
+    "Bash: node /opt/spaceapp/scripts/space-admin-action.mjs db-query 'SELECT id FROM panes'",
     "Ready to code? Here is the plan: add a pane strip to the dock. Would you like to proceed?"
   ])("lets the Room Agent decide %s", (body) => {
     expect(classifyPaneApproval(prompt(body))).toEqual({ level: "SAFE", reasons: [] });

@@ -91,6 +91,8 @@ export interface NousRepository {
   appendLedger(row: NewNousLedgerRow): Promise<void>;
   /** The owner's ledger rows at or after `since`, newest first. */
   listLedger(owner: string, since: string): Promise<NousLedgerRow[]>;
+  /** Every answer of one source and these kinds at or after `since` (operator 14/12 acceptance rate; no page: a kind's rows within the 180 days kept). */
+  ledgerAnswers(owner: string, source: string, kinds: string[], since: string): Promise<string[]>;
   /** Plan clipboard:RQSrp1EczBbV: shares an Agent File to the Nous app until `expiresAt`; sharing it again renews the one share. Expired shares go (class B). */
   addFileShare(share: NewNousFileShare): Promise<NousFileShare>;
   /** The owner's unexpired shares, newest first. */
@@ -315,6 +317,9 @@ export class InMemoryNousRepository implements NousRepository {
   }
   async listLedger(owner: string, since: string) {
     return structuredClone(this.ledger.filter((entry) => entry.ownerUserId === owner && entry.at >= since).reverse());
+  }
+  async ledgerAnswers(owner: string, source: string, kinds: string[], since: string) {
+    return this.ledger.filter((entry) => entry.ownerUserId === owner && entry.source === source && kinds.includes(entry.kind) && entry.at >= since).map((entry) => entry.answer);
   }
   async addFileShare(input: NewNousFileShare) {
     const renewed = this.shares.find((share) => share.ownerUserId === input.ownerUserId && share.artifactId === input.artifactId && share.expiresAt > now());
@@ -743,6 +748,11 @@ export class PostgresNousRepository implements NousRepository {
     const result = await this.pool.query<NousLedgerRow & { at: Date | string }>(`SELECT owner_user_id AS "ownerUserId", at, source, kind, title, predicted, answer, match, ref
       FROM nous_decision_ledger WHERE owner_user_id = $1 AND at >= $2 ORDER BY at DESC, id DESC LIMIT 500`, [owner, since]);
     return result.rows.map((row) => ({ ...row, at: iso(row.at) }));
+  }
+  async ledgerAnswers(owner: string, source: string, kinds: string[], since: string) {
+    const result = await this.pool.query<{ answer: string }>("SELECT answer FROM nous_decision_ledger WHERE owner_user_id = $1 AND source = $2 AND kind = ANY($3) AND at >= $4",
+      [owner, source, kinds, since]);
+    return result.rows.map((row) => row.answer);
   }
   async addFileShare(input: NewNousFileShare) {
     await this.pool.query("DELETE FROM nous_file_shares WHERE owner_user_id = $1 AND expires_at <= now()", [input.ownerUserId]);

@@ -134,6 +134,7 @@ type BrowserFrameMessage =
   | { type: "error"; code: string; message: string };
 
 const defaultViewport: BrowserSessionViewport = "desktop";
+const NARROW_START_WIDTH = 520;
 const BROWSER_TOOLBAR_HIDDEN_ACTIONS_STORAGE_KEY = "space.browserToolbar.hiddenActionIds";
 const BROWSER_TOOLBAR_ACTION_ORDER_STORAGE_KEY = "space.browserToolbar.actionOrder";
 
@@ -382,7 +383,12 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
   sessionStatusRef.current = session?.status;
   const audible = useBrowserPaneAudible(paneRef, isVisible);
   const { audioState, resumeAudio } = useBrowserAudio(pane.id, session?.sessionId, audible && !observerOnly && session?.status !== "CLOSED");
-  const viewport = session?.viewport ?? (mobile ? "mobile" : defaultViewport);
+  // A new session in a pane narrower than NARROW_START_WIDTH starts in the mobile view: 1440x900 would show at about a quarter of its size.
+  const startViewport = (): BrowserSessionViewport => {
+    const width = paneRef.current?.getBoundingClientRect().width ?? 0;
+    return mobile || (width > 0 && width < NARROW_START_WIDTH) ? "mobile" : defaultViewport;
+  };
+  const viewport = session?.viewport ?? startViewport();
   const activeFrame = frame ?? response?.frame ?? null;
   const statusText = session?.statusReason ?? status?.statusReason ?? t("Browser session");
   const canUseSession = Boolean(session && status?.enabled);
@@ -795,7 +801,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
         // +, an address or Start browser starts it (F6, 13/11). Its viewport waits too: the viewport route 404s on it.
         if (!observerOnly && nextResponse.session.status === "ERROR") {
           nextResponse = await api.startBrowserSession(pane.id, {
-            viewport: mobile ? "mobile" : defaultViewport, targetUrl: homeUrl, ownerAgentId: `agent:${agentNumber}`
+            viewport: startViewport(), targetUrl: homeUrl, ownerAgentId: `agent:${agentNumber}`
           });
         }
         if (mobile && !observerOnly && nextResponse.session.status !== "CLOSED" && nextResponse.session.viewport !== "mobile") {
@@ -823,7 +829,7 @@ export function BrowserPane({ pane, agentNumber, observerOnly = false, uiTheme =
           return;
         }
         const nextResponse = await api.startBrowserSession(pane.id, {
-          viewport: mobile ? "mobile" : defaultViewport,
+          viewport: startViewport(),
           targetUrl: homeUrl,
           ownerAgentId: `agent:${agentNumber}`
         });

@@ -106,3 +106,16 @@
 @media (max-width: 480px) {
   .workspace-room-actions { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Small or zoomed-out screens (1024x768): the Workspace panel is a fixed 760px, so a page opened inside it
+   (Settings, Help) gets the whole panel instead of a 330px column, and Help stacks as it does on narrow viewports. */
+@media (max-width: 1600px) {
+  .workspace-browser.has-detail { grid-template-columns: minmax(0, 1fr); }
+  .workspace-browser.has-detail > .workspace-category-tabs { display: none; }
+}
+.workspace-detail-content .help-page { height: auto; min-height: 0; overflow: visible; }
+.workspace-detail-content .help-header { position: static; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "back title" "search search" "results results"; }
+.workspace-detail-content .help-layout { grid-template-columns: minmax(10rem, 12rem) minmax(0, 1fr); }
+.workspace-detail-content .help-navigation { top: 0.5rem; max-height: calc(100dvh - 12rem); }
+.workspace-detail-content .help-section { scroll-margin-top: 0.5rem; }
+.workspace-detail-content .help-entry-list { grid-template-columns: minmax(0, 1fr); }

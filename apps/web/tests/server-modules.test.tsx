@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { noteServerModules, serverModuleOn } from "../src/features/pane-visibility/server-modules.js";
+import { noteChatPaneReady, noteServerModules, serverModuleOn } from "../src/features/pane-visibility/server-modules.js";
 import { usePanesVisibility } from "../src/features/pane-visibility/use-panes-visibility.js";
 import { canPlayAsteroids } from "../src/features/asteroids/eligibility.js";
 
@@ -20,5 +20,15 @@ describe("server optional modules", () => {
     // A payload without the list (older server) changes nothing.
     act(() => { noteServerModules({ isAuthenticated: true }); });
     expect(result.current.isPaneHidden("add-mail")).toBe(false);
+  });
+
+  // Plan RSGA3 step 5: pane agents off on a public install, so Create hides the chat pane instead of a raw env flag.
+  it("hides the chat pane while the server reports pane agents off", () => {
+    const { result } = renderHook(() => usePanesVisibility(window.sessionStorage));
+    act(() => { noteChatPaneReady({ isChatPaneReady: false }); });
+    expect(result.current.isPaneHidden("add-chat")).toBe(true);
+    expect(result.current.isPaneHidden("chat")).toBe(true);
+    act(() => { noteChatPaneReady({ isChatPaneReady: true }); });
+    expect(result.current.isPaneHidden("add-chat")).toBe(false);
   });
 });

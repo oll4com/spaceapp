@@ -104,6 +104,7 @@ export interface ClaudeLimitMoveDeps {
   waitsOnOperator?(pane: Pane): Promise<boolean>;
   /** Turns Space Gateway's pace cap refused, typed again once (PaceHoldDeps). */
   paceHolds?: PaceHoldDeps;
+  poolRecovery?: import("./nous/provider-recovery.js").RecoveryCheck;
   now?(): number;
   log?(event: string, detail: Record<string, unknown>): void;
 }
@@ -145,6 +146,7 @@ export function createClaudeLimitMove(deps: ClaudeLimitMoveDeps) {
   async function resumePaceHold(pane: Pane, session: PaneCliSession, holds: PaceHoldDeps) {
     const observed = await deps.inspect(pane, false);
     const hold = observed.paceHold;
+    if (!hold && observed.sessionId === session.sessionId && deps.poolRecovery) { await deps.poolRecovery(pane, "space", observed); return; }
     if (!hold || observed.sessionId !== session.sessionId) return;
     let stored = await holds.get(pane);
     if (!stored || stored.value.heldTaskId !== hold.taskId || stored.value.sessionId !== session.sessionId) {
@@ -288,7 +290,7 @@ export function createClaudeDirectPins(path: string | null) {
 }
 
 /** The app's side of the mover, kept out of the composition root: which panes, when the gateway is ready, and how a move is recorded. */
-export function claudeLimitMoveDeps(app: Pick<ClaudeLimitMoveDeps, "inspect" | "pinnedDirect" | "answer" | "log" | "paceHolds"> & {
+export function claudeLimitMoveDeps(app: Pick<ClaudeLimitMoveDeps, "inspect" | "pinnedDirect" | "answer" | "log" | "paceHolds" | "poolRecovery"> & {
   /** switchClaudePaneAccount on this pane; true when the CLI was restarted. */
   switchAccount(pane: Pane, session: PaneCliSession, profile: string | null, options?: { relaunch?: boolean }): Promise<boolean>;
   /** The room owner's cards; with relaunch, a pane with an open card for the operator is never relaunched. */

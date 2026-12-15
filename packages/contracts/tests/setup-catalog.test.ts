@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SETUP_CATALOG,
   buildSetupSelection,
+  DEFAULT_SETUP_LEVEL,
   resolveSetupSelection,
   type SetupAvailability,
   type SetupFeatureId
@@ -50,18 +51,16 @@ describe("first setup catalog", () => {
     }
   }
 
-  it("Everyday Minimal and Balanced leave File Manager and Databases off", () => {
-    for (const level of ["minimal", "balanced"] as const) {
-      const selected = ids("everyday", level);
-      expect(selected).not.toContain("pane:files");
-      expect(selected).not.toContain("pane:databases");
-    }
+  it("Everyday Minimal leaves File Manager off, Balanced turns it on, both leave Databases off", () => {
+    expect(ids("everyday", "minimal")).not.toContain("pane:files");
+    expect(ids("everyday", "balanced")).toContain("pane:files");
+    for (const level of ["minimal", "balanced"] as const) expect(ids("everyday", level)).not.toContain("pane:databases");
     expect(ids("everyday", "full")).toContain("pane:files");
     expect(ids("everyday", "full")).toContain("pane:databases");
   });
 
   it("Balanced adds common tools and only persona-specific additions", () => {
-    const common = ["pane:browser", "dock:clipboard", "dock:links", "dock:agent-sessions", "widget:clock", "widget:countdown-timer"];
+    const common = ["pane:browser", "pane:files", "dock:clipboard", "dock:links", "dock:agent-sessions", "widget:clock", "widget:countdown-timer"];
     for (const persona of ["everyday", "creator", "developer"] as const) {
       for (const feature of common) expect(ids(persona, "balanced")).toContain(feature);
     }
@@ -69,11 +68,20 @@ describe("first setup catalog", () => {
       expect(ids("creator", "balanced")).toContain(feature);
       expect(ids("developer", "balanced")).not.toContain(feature);
     }
-    for (const feature of ["pane:files", "pane:demos", "dock:source-control", "dock:cli", "utility:worktrees"]) {
+    for (const feature of ["pane:demos", "dock:source-control", "dock:cli", "utility:worktrees"]) {
       expect(ids("developer", "balanced")).toContain(feature);
       expect(ids("creator", "balanced")).not.toContain(feature);
     }
     expect(ids("developer", "balanced")).not.toContain("pane:databases");
+  });
+
+  it("a new owner starts on Balanced; Browser joins only where the install runs it", () => {
+    expect(DEFAULT_SETUP_LEVEL).toBe("balanced");
+    const smallProfile = { ...available, "pane:browser": "UNAVAILABLE" as const };
+    const selected = buildSetupSelection("everyday", DEFAULT_SETUP_LEVEL, smallProfile, []);
+    expect(selected.requestedIds).toEqual(expect.arrayContaining(["pane:files", "dock:clipboard"]));
+    expect(selected.requestedIds).not.toContain("pane:browser");
+    expect(selected.issues).toEqual([]);
   });
 
   it("Full includes eligible workspace tools but never mass-selects agents", () => {

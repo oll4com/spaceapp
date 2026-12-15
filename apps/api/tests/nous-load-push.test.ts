@@ -193,14 +193,15 @@ describe("Load push (13/11)", () => {
     expect((f.notice.mock.calls.at(-1)![3] as NousTurnItem[]).map((item) => item.key)).toEqual(["utilization", "plan:clipboard:a", "plan:clipboard:b"]);
   });
 
-  it("asks a finished pane whose plan has only BLOCKED steps left to save, and keeps one with a step to run or an operator wait", async () => {
+  // Operator 15/12 nous_msg:7e13ef86: a plan with any step not done keeps its pane, BLOCKED steps too; no save until the plan is done.
+  it("never asks a finished pane whose plan has open steps to save, BLOCKED ones included", async () => {
     const f = fixture([{ pane: andy, state: "done", since: iso(T0 - 45 * MIN) }, { pane: bob, state: "done", since: iso(T0 - 45 * MIN) }, { pane: cody, state: "done", since: iso(T0 - 45 * MIN) }],
       [plan("clipboard:a", andy.id, ["COMPLETED", "BLOCKED"]), plan("clipboard:b", bob.id, ["BLOCKED", "PENDING"]),
         plan("clipboard:c", cody.id, ["COMPLETED", "BLOCKED"], { waitsOn: { kind: "OPERATOR", what: "his sign-in", until: null } })]);
     await f.orders.tickOwner(owner);
     // Item 7 A (round 14/11): finished panes come as inbox lines.
     const text = f.notice.mock.calls.filter(([, key]) => key.startsWith("finished:")).map(([, , line]) => line).join("\n");
-    expect(text).toContain("Finished pane Main/Andy · done 45 min · plan step waits for what its BLOCKED steps name: its task or you reopen the pane when the work continues · save not asked yet");
+    expect(text).not.toContain("Main/Andy ·");
     expect(text).not.toContain("Main/Bob ·");
     expect(text).not.toContain("Main/Cody ·");
   });

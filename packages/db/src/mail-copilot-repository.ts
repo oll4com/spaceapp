@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { MailActionRecord, MailCopilotEvent, MailCopilotMemory, MailCopilotMemoryQuery, MailCopilotRun, MailCopilotSyncState, MailRule } from "@space/contracts";
+import type { FreelanceMailboxConfig, MailActionRecord, MailCopilotEvent, MailCopilotMemory, MailCopilotMemoryQuery, MailCopilotRun, MailCopilotSyncState, MailRule } from "@space/contracts";
 import { createSpacePgPool, type PgPoolLike } from "./space-store.js";
 
 // Mail Copilot's own storage: memory with full-text recall, the activity feed that doubles as the agent's
@@ -12,6 +12,8 @@ export const newMailRunId = () => `mailrun:${randomBytes(9).toString("base64url"
 export type MailMemoryCreate = Omit<MailCopilotMemory, "id" | "uses" | "lastUsedAt" | "createdAt" | "updatedAt">;
 export type MailMemoryPatch = Partial<Pick<MailCopilotMemory, "kind" | "key" | "text" | "tags" | "confidence" | "pinned">>;
 export type MailEventCreate = Omit<MailCopilotEvent, "id" | "createdAt">;
+/** A read-only IMAP mailbox of the copilot (plan clipboard:c9d6Ld3lwEvJ); the password stays sealed. */
+export interface MailImapAccountRecord { accountEmail: string; config: FreelanceMailboxConfig; passwordSealed: string }
 export interface MailEventFilter { paneId?: string | null; threadId?: string | null; accountEmail?: string | null; types?: string[]; status?: string[]; since?: string | null; /** No limit: every matching event. */ limit?: number }
 export type MailRunPatch = Partial<Pick<MailCopilotRun, "status" | "counters" | "currentEventId" | "kickoffSentAt" | "pausedAt" | "stoppedAt" | "lastActivityAt">>;
 export type MailRuleCreate = Omit<MailRule, "id" | "createdAt" | "updatedAt" | "appliedCount" | "lastAppliedAt" | "decidedAt">;
@@ -48,6 +50,9 @@ export interface MailCopilotRepository {
   updateRule(owner: string, id: string, patch: MailRulePatch): Promise<MailRule | null>;
   getSyncState(owner: string, accountEmail: string): Promise<MailCopilotSyncState | null>;
   setSyncState(owner: string, accountEmail: string, patch: MailSyncPatch): Promise<MailCopilotSyncState>;
+  listImapAccounts(owner: string): Promise<MailImapAccountRecord[]>;
+  setImapAccount(owner: string, record: MailImapAccountRecord): Promise<void>;
+  deleteImapAccount(owner: string, accountEmail: string): Promise<boolean>;
   /** The per-account log of what was done to mail (operator, copilot, Space). */
   recordAction(input: MailActionCreate): Promise<MailActionRecord>;
   listActions(owner: string, filter: MailActionFilter): Promise<MailActionRecord[]>;
@@ -186,6 +191,10 @@ export class InMemoryMailCopilotRepository implements MailCopilotRepository {
     this.sync.set(`${owner}|${accountEmail}`, next);
     return { ...next };
   }
+  private imap = new Map<string, MailImapAccountRecord>();
+  async listImapAccounts(owner: string) { return [...this.imap.entries()].filter(([key]) => key.startsWith(`${owner}|`)).map(([, record]) => ({ ...record })); }
+  async setImapAccount(owner: string, record: MailImapAccountRecord) { this.imap.set(`${owner}|${record.accountEmail}`, { ...record }); }
+  async deleteImapAccount(owner: string, accountEmail: string) { return this.imap.delete(`${owner}|${accountEmail}`); }
   private actions: MailActionRecord[] = [];
   async recordAction(input: MailActionCreate) {
     const action: MailActionRecord = { ...input, id: newMailActionId(), occurredAt: input.occurredAt ?? this.now() };
@@ -366,6 +375,19 @@ export class PostgresMailCopilotRepository implements MailCopilotRepository {
       [owner, accountEmail, has("historyId"), patch.historyId ?? null, has("lastSyncedAt"), patch.lastSyncedAt ?? null, has("lastError"), patch.lastError ?? null, has("consecutiveFailures"), patch.consecutiveFailures ?? null,
         has("backfillPageToken"), patch.backfillPageToken ?? null, has("backfillDoneAt"), patch.backfillDoneAt ?? null])).rows[0]!;
     return syncRow(row);
+  }
+  async listImapAccounts(owner: string) {
+    return (await this.pool.query<{ account_email: string; config: FreelanceMailboxConfig; password_sealed: string }>(
+      "SELECT account_email, config, password_sealed FROM mail_copilot_imap_accounts WHERE owner_user_id=$1 ORDER BY account_email", [owner])).rows
+      .map((row) => ({ accountEmail: row.account_email, config: row.config, passwordSealed: row.password_sealed }));
+  }
+  async setImapAccount(owner: string, record: MailImapAccountRecord) {
+    await this.pool.query(`INSERT INTO mail_copilot_imap_accounts(owner_user_id, account_email, config, password_sealed) VALUES ($1,$2,$3::jsonb,$4)
+      ON CONFLICT (owner_user_id, account_email) DO UPDATE SET config=EXCLUDED.config, password_sealed=EXCLUDED.password_sealed, updated_at=now()`,
+      [owner, record.accountEmail, JSON.stringify(record.config), record.passwordSealed]);
+  }
+  async deleteImapAccount(owner: string, accountEmail: string) {
+    return ((await this.pool.query("DELETE FROM mail_copilot_imap_accounts WHERE owner_user_id=$1 AND account_email=$2", [owner, accountEmail])) as { rowCount?: number | null }).rowCount! > 0;
   }
   async recordAction(input: MailActionCreate) {
     const row = (await this.pool.query<Record<string, unknown>>(`INSERT INTO mail_copilot_actions(id, owner_user_id, account_email, thread_id, message_id, action, label_ids, from_address, from_domain, subject, subject_key, actor, source, rule_id, occurred_at)

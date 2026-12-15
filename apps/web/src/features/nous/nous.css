@@ -827,6 +827,8 @@
 .nous-appointments-actions button { padding: 0.2rem 0.6rem; border: 1px solid var(--dock-border); border-radius: 6px; background: none; color: var(--dock-text); font: inherit; cursor: pointer; }
 .nous-appointments-actions button:first-child { border-color: color-mix(in srgb, var(--dock-success) 55%, var(--dock-border)); color: var(--dock-success); }
 .nous-appointments-actions button:hover { background: var(--dock-soft); }
+.nous-appointments-actions button.nous-appointments-ask { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: auto; border-color: var(--dock-border); color: var(--dock-text); }
+.nous-appointments-ask svg { width: 0.9rem; height: 0.9rem; }
 /* Week and month: a period bar, a seven-column grid in the operator's zone, the chosen day's appointments under it. */
 .nous-appointments-period { display: flex; align-items: center; gap: 0.25rem; }
 .nous-appointments-period h4 { margin-left: 0.3rem; font-size: 0.76rem; color: var(--dock-text); }

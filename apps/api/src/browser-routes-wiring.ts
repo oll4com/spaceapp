@@ -22,6 +22,7 @@ import { registerPaneCliSessionRoutes } from "./pane-cli-session-routes.js";
 import { getLatestRoomEvent, isBrowserPane } from "./pane-guards.js";
 import { registerPaneBrowserFrameRoutes } from "./pane-stream-routes.js";
 import { recordAudit } from "./request-audit.js";
+import { CHALLENGE_ATTEMPT_ACTION, CHALLENGE_FENCED, pageAddress } from "./browser-challenge-attempt.js";
 import { defaultReleasesOptions } from "./instance-releases.js";
 import { registerServerOpsRoutes } from "./server-ops-routes.js";
 import type { registerCliRoutes } from "./cli-routes-wiring.js";
@@ -70,7 +71,15 @@ export function registerBrowserRoutes(app: FastifyInstance, deps: BrowserRoutesD
     // The CDP proxy is made below; it is asked only per fill, long after start.
     documentDirty: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirty(paneId, targetId, document), documentDirtiedBy: (paneId, targetId, document) => cliBrowserCdpProxy.documentDirtiedBy(paneId, targetId, document),
     paneLatchedBy: (paneId) => cliBrowserCdpProxy.paneLatchedBy(paneId),
-    openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs) });
+    openerDirtiedBy: (pane, targetId, closeTabs) => cliBrowserCdpProxy.openerDirtiedBy(pane, targetId, closeTabs),
+    // focus-need.ts: a solver the fence refused counts as a run that could not pass, so Nous can raise the CAPTCHA card.
+    solverFenced: async (request, solver, cliPaneId, browserPaneId) => {
+      const session = await store.getActivePaneBrowserSession(browserPaneId);
+      for (const paneId of new Set([cliPaneId, browserPaneId])) {
+        await recordAudit(store, request, { action: CHALLENGE_ATTEMPT_ACTION, targetType: "pane", targetId: paneId,
+          metadata: { solver, status: CHALLENGE_FENCED, pageId: session?.activePageId ?? null, url: pageAddress(session?.currentUrl) } });
+      }
+    } });
   // Operator 5/11 14:47 BKK: unused browsers close by themselves, and an agent browser never refuses the operator's (browser-reaper.ts).
   // The CDP proxy is made below; these read it only per sweep or request, long after start.
   const census = () => browserCensus({ store, capacity: () => browserSessionManager.status().capacity ?? null, agentOf: (paneId) => browserAgentOf(store, browserControlActivity, paneId, cliBrowserCdpProxy.connectionCount(paneId) > 0) });

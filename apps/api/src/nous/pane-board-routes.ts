@@ -4,7 +4,7 @@ import {
   isNousApproval, NEEDS_YOU_GO_NOW, needsYouAnswerKind, needsYouAsk, needsYouBack, NOTIFICATION_SOURCE_LABELS, nousAnswerIntent, needsYouTimingNow, notificationAnswerInputSchema, notificationIdSchema, nousCopilotSchema, nousPaneBoardAnswerInputSchema, nousPaneBoardRefreshInputSchema,
   type NotificationAnswerResult, type NotificationStatus, type NousCopilot, type NousDecisionAction, type NousMessage, type NousPaneBoardAnswerResult, type Pane, type Room,
   type NeedsYouBack, type NeedsYouBackKind, type NousClientContext, type SpaceNotification,
-  MAIL_FLAG_YES_NO, mailFlagFixNote
+  MAIL_FLAG_YES_NO, mailFlagFixNote, needsYouApprovalRate, needsYouApproved, needsYouReviewKind, type NeedsYouApprovalRate, type NotificationListQuery
 } from "@space/contracts";
 import type { NewNousLedgerRow } from "@space/db";
 import { redactMemoryText, SpaceConflictError, SpaceNotFoundError } from "@space/runtime";
@@ -15,7 +15,7 @@ import { paneLabel } from "./digest.js";
 import type { PaneBoardService } from "./pane-board.js";
 import { cardTextMatched, cardWordsConfirm, MFA_ASK } from "./predictions.js";
 import { NEEDS_YOU_BACK_NOBODY, needsYouBackKind, needsYouBackNousLine, needsYouBackNousNote, needsYouBackPaneNote } from "../notifications/needs-you-back.js";
-import { NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
+import { handsOnlyAsk, NEVER_BUY_ANSWER, purchaseAsk } from "./allowances.js";
 import type { NousToolOutcome } from "./tools.js";
 
 export interface PaneBoardRouteDeps {
@@ -39,6 +39,7 @@ export interface PaneBoardRouteDeps {
     setStatus(owner: string, id: string, status: Exclude<NotificationStatus, "OPEN">, payload?: Record<string, unknown>): Promise<SpaceNotification | null>;
     /** R13-6: an answer that failed is kept on the waiting record. */
     addPayload?(owner: string, id: string, payload: Record<string, unknown>): Promise<SpaceNotification | null>;
+    list?(owner: string, query: NotificationListQuery): Promise<SpaceNotification[]>;
   };
   /** R13-6: one line in Nous's inbox (deduplicated by key). */
   inbox?(owner: string, key: string, line: string): Promise<void>;
@@ -63,6 +64,9 @@ export interface PaneBoardRouteDeps {
   quiet?(owner: string): Promise<boolean>;
   /** Goal 7365014c-e: one decision-ledger row per operator answer. */
   ledger?(owner: string, row: Omit<NewNousLedgerRow, "ownerUserId">): Promise<void>;
+  /** Operator 14/12: the ledger's answers of one source and kinds since a time, and the Settings rate at which Space approves a review kind. */
+  ledgerAnswers?(owner: string, source: string, kinds: string[], since: string): Promise<string[]>;
+  learnedApprovePercent?(owner: string): Promise<number>;
   /** Mail Copilot's Send to AI for one thread; null when Mail Copilot is not here. */
   requestMailFix?(owner: string, pane: Pane, input: { account: string; threadId: string; note: string }): Promise<void>;
   /** R20-9: a brief to a Marketing or Freelance Copilot pane (a redraft of its review with the operator's note). */
@@ -70,6 +74,8 @@ export interface PaneBoardRouteDeps {
 }
 
 const notificationParams = z.object({ id: notificationIdSchema }).strict();
+/** The acceptance rate's window, the base rate's (R16-9). */
+const LEARN_WINDOW_MS = 30 * 86_400_000;
 
 const paneParams = z.object({ paneId: z.string().min(1).max(200) }).strict();
 /** The Mail Copilot flag's "the operator did it" option (mail-copilot/notify.ts). */
@@ -152,14 +158,47 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     const result = await answerNeedsYou(owner, record, input, undefined, requestNousClient(request),
       request.mobileDevice ? { device: request.mobileDevice.id, scopes: request.mobileDevice.scopes } : undefined);
     if (kind) await deps.rememberAlways(owner, kind);
+    // Operator 14/12: the answer moves its review kind's rate on every card of it still waiting, and at the threshold approves them; the click does not wait.
+    if (!input.back) relearn(owner, record).catch((error: unknown) => app.log.warn({ err: error, notificationId: record.id }, "Needs-you acceptance rate refresh failed."));
     return result;
+  }
+
+  /** Operator 14/12: the operator's own answers to this review kind (30 days): approved / (answers + 1), so one yes is 50 % and each further yes lifts it. */
+  async function approvalRate(owner: string, record: Pick<SpaceNotification, "source" | "kind" | "title" | "body" | "payload">): Promise<NeedsYouApprovalRate | null> {
+    const kind = needsYouReviewKind(record);
+    if (!kind || !deps.ledgerAnswers || !deps.learnedApprovePercent) return null;
+    // Answers from before 14/12 were kept under the card's plain kind or its "Always answer" kind; a rule-held kind starts afresh.
+    const legacy = record.payload.operatorReads ? [] : [`${record.source}:${record.kind}`, `needs-you:${record.source}:REVIEW:Approve`, `needs-you:${record.source}:REVIEW:Decline`];
+    const answers = await deps.ledgerAnswers(owner, `NEEDS_YOU:${record.source}`, [kind, ...legacy], new Date(Date.now() - LEARN_WINDOW_MS).toISOString());
+    const approved = answers.filter(needsYouApproved).length;
+    return { approved, answers: answers.length, percent: Math.floor((100 * approved) / (answers.length + 1)), threshold: await deps.learnedApprovePercent(owner) };
+  }
+  const learned = async (owner: string, rate: NeedsYouApprovalRate | null) => Boolean(rate && rate.percent >= rate.threshold) && (await deps.nousOn?.(owner).catch(() => false) ?? true);
+
+  /** The new rate on every waiting card of the answered card's review kind; at the threshold Space approves them ("LEARNED"). */
+  async function relearn(owner: string, answered: SpaceNotification): Promise<void> {
+    const kind = needsYouReviewKind(answered);
+    const rate = kind && deps.notifications.list ? await approvalRate(owner, answered) : null;
+    if (!rate) return;
+    const approve = await learned(owner, rate);
+    for (let before: string | undefined; ;) {
+      // Technical: the list's page is 200; every page is read.
+      const page = await deps.notifications.list!(owner, { status: "WAITING", source: answered.source, kind: answered.kind, limit: 200, ...(before ? { before } : {}) });
+      for (const card of page.filter((item) => item.id !== answered.id && needsYouReviewKind(item) === kind)) {
+        // A failed approval keeps its card waiting with the reason (attempt), and the next card is still tried.
+        if (approve) await answerNeedsYou(owner, card, { option: "Approve" }, "LEARNED").catch(() => null);
+        else await deps.notifications.addPayload?.(owner, card.id, { approvalRate: rate });
+      }
+      if (page.length < 200) return;
+      before = page.at(-1)!.createdAt;
+    }
   }
 
   /**
    * The answer's route: an operator's answer (person), or Space's on their "Always answer like this" (`by` ALWAYS) or their standing
    * hands-timing rule (`by` TIMING, R16-3); Space's answers are never a message as the person.
    */
-  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY", client?: NousClientContext,
+  async function answerNeedsYou(owner: string, record: SpaceNotification, input: { option?: string; text?: string; back?: NeedsYouBackKind }, by?: "ALWAYS" | "TIMING" | "HANDLED" | "NEVER_BUY" | "LEARNED", client?: NousClientContext,
     mobile?: { device: string; scopes: string[] }): Promise<NotificationAnswerResult> {
     const ask = needsYouAsk(record);
     // Operator 23/11 08:56 BKK: words typed into a card that closed meanwhile still reach Nous, never lost; a code or a pick does not.
@@ -176,7 +215,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       // A plan's card with no pane (plan-needs-you.ts) names its plan, like the web's plan reply.
       const where = found ? `[${found.room.name} · ${paneLabel(found.pane)}] ` : typeof record.payload.planId === "string" ? `[Plan ${record.title} · ${record.payload.planId}] ` : "";
       await deps.send(owner, `${where}${by === "TIMING" ? "Space answered by the operator's standing rule (hands now, one by one)" : by === "NEVER_BUY" ? `Space answered by the operator's "Never buy" rule`
-        : by ? `Space answered by the operator's "Always answer like this"` : "My answer"} to "${ask.question}": ${answer}${why}${staysOpen}`,
+        : by === "LEARNED" ? "Space approved it by the operator's acceptance rate" : by ? `Space answered by the operator's "Always answer like this"` : "My answer"} to "${ask.question}": ${answer}${why}${staysOpen}`,
         { person: !by, ...(refs ? { refs } : {}), ...(client && !by ? { client } : {}), ...(mobile ? { mobile } : {}) });
       return `Sent to Nous${found ? ` about ${paneLabel(found.pane)}` : ""}.`;
     };
@@ -223,7 +262,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
     // Goal 7365014c: raise()'s fallback recommendedDefault is no producer or base-rate prediction, so the ledger never scores it as a hit or miss.
     const predicted = record.payload.recommendedDefault === true ? null : ask.recommended ?? null;
     const ledger = (stored: string, match: boolean | null) => deps.ledger?.(owner, { source: `NEEDS_YOU:${record.source}`,
-      kind: (record.payload.baseRate || record.payload.recommendedDefault ? null : needsYouAnswerKind(record)?.key) ?? `${record.source}:${record.kind}`, title: ask.question,
+      kind: needsYouReviewKind(record) ?? (record.payload.baseRate || record.payload.recommendedDefault ? null : needsYouAnswerKind(record)?.key) ?? `${record.source}:${record.kind}`, title: ask.question,
       predicted, answer: stored, match, ref: record.id }).catch(() => undefined);
     // R27-2: "Go now" on a Nous hands card takes the operator to the pane: the card stays (READ) for the visit, scored once, no turn for Nous.
     // R37-2: an agent's card too (answer PANE): nothing is typed into the pane, which waits for the operator there.
@@ -359,6 +398,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
 
   return {
     operatorAnswer,
+    approvalRate: (record: Pick<SpaceNotification, "ownerUserId" | "source" | "kind" | "title" | "body" | "payload">) => approvalRate(record.ownerUserId, record),
     /** A new needs-you card of a kind the operator chose "Always answer like this" for: answered with its recommended option, or null. */
     async autoAnswer(record: SpaceNotification): Promise<NotificationAnswerResult | null> {
       // R16-3: by day an ask about WHEN to hand over is answered «now»; in quiet hours the morning batch holds it.
@@ -368,7 +408,7 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
       }
       // Audit §4 item 4 "Never buy": a question whether to buy something paid is answered "no purchase" (never a review, approval or code).
       const ask = needsYouAsk(record);
-      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && purchaseAsk(ask.question)
+      if (!ask.code && ask.answer.kind !== "COPILOT_DECISION" && !isNousApproval(record) && purchaseAsk(ask.question) && !handsOnlyAsk(ask.question)
         && await deps.neverBuy?.(record.ownerUserId).catch(() => false)) {
         return answerNeedsYou(record.ownerUserId, record, { text: NEVER_BUY_ANSWER }, "NEVER_BUY");
       }
@@ -378,6 +418,8 @@ export function registerNousPaneBoardRoutes(app: FastifyInstance, deps: PaneBoar
         && needsYouAsk(record).recommended === MAIL_HANDLED) {
         return answerNeedsYou(record.ownerUserId, record, { option: MAIL_HANDLED }, "HANDLED");
       }
+      // Operator 14/12: a review kind the operator approves at the Settings rate or more (stamped at raise) is approved for them.
+      if (await learned(record.ownerUserId, needsYouApprovalRate(record))) return answerNeedsYou(record.ownerUserId, record, { option: "Approve" }, "LEARNED");
       const kind = needsYouAnswerKind(record);
       if (!kind || !(await deps.alwaysKinds(record.ownerUserId)).includes(kind.key)) return null;
       return answerNeedsYou(record.ownerUserId, record, { option: needsYouAsk(record).recommended! }, "ALWAYS");

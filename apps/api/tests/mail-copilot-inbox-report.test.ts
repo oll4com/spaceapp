@@ -30,7 +30,7 @@ describe("Mail Copilot run report accuracy (6/12 report-vs-reality audit)", () =
     expect(report.needsAction).toEqual(["21 INBOX threads no open item, review or decision for you accounts for (18 skipped, 1 fixed, 1 labeled, 1 archived)"]);
     expect(report.text).toContain("; NOT HANDLED: 21 INBOX threads");
     expect(claimedLeft(report.text)).toBe(53);
-    expect(inboxReport(counts, { failed: [], listed: { "info@example.invalid": 18, "space_mailbox_1@gmail.com": 5, "operator@example.invalid": 4, "space_mailbox_2@gmail.com": 26 }, kept: { NEEDS_USER: 26, waiting: 2, DRAFTED: 1, ownCopy: 4 } }).needsAction).toEqual([]);
+    expect(inboxReport(counts, { failed: [], listed: { "info@example.invalid": 18, "space_mailbox_1@gmail.com": 5, "operator@example.invalid": 4, "space_mailbox_2@gmail.com": 26 }, kept: { NEEDS_USER: 26, waiting: 2, DRAFTED: 1, ownCopy: 4, skroutzOrder: 3 } }).needsAction).toEqual([]);
   });
 
   it("summarize lists labeled so the outcomes add up to taken", () => {

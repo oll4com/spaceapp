@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { answeredMail, artifactIdsIn, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
+import { answeredMail, artifactIdsIn, needsYouApprovalRate, needsYouFacts, mailQuoteSplit, needsYouBackState, NEEDS_YOU_MORE_INFO, NEEDS_YOU_CHECK_AGAIN, NEEDS_YOU_DONE_ANSWERS, NEEDS_YOU_GO_NOW, NEEDS_YOU_LATER_TODAY, NEEDS_YOU_QUESTION_MORE, needsYouAnswerKind, needsYouAsk, needsYouBrief, needsYouBriefGaps, needsYouHistory, needsYouBrowserPage, needsYouCompletedAnswer, needsYouFieldsAnswer, needsYouGroup, needsYouHasPlace, needsYouLayout, needsYouMail, needsYouMailTranslation, needsYouPlace, needsYouTranslation, needsYouFiles, FREELANCE_CHANNEL_LABELS, MARKETING_CHANNEL_LABELS,
   type InboxAskLive, type MailComposeInput, type MailCopilotEvent, type MailParticipant, type MailThread, type NotificationAnswerInput, type NousOverview, type NousPaneBoardPane, type SpaceNotification, type UiLanguage } from "@space/contracts";
 import { api } from "../../api.js";
 import { ChatMarkdown } from "../agent-pane/ChatMarkdown.js";
@@ -224,6 +224,8 @@ export interface NeedsYouCardProps {
   live?: InboxAskLive;
   /** Close without answering in the Inbox closes its Thread (DISMISS); false: it did not work. Without it the card is dismissed on its own. */
   onDismiss?(): Promise<boolean>;
+  /** Gets the answer's request at once, so the Inbox can hide the card while it runs (operator 14/12). */
+  onSend?(work: Promise<unknown>): void;
   /** The Thread's history, under More (a Thread whose one ask is this card). */
   history?: ReactNode;
   /** The pane board's panes by id: a pane id in the card's text reads as the pane's name. */
@@ -240,7 +242,7 @@ const LIVE_TONE: Record<InboxAskLive["state"], string> = { READY: "", EXPIRED: "
 interface Answer { key: string; label: string; tone?: "recommended" | "approve" | "decline"; badge?: boolean; icon?: typeof Check; effect?: string; run(): void }
 interface MenuItem { key: string; label: string; title?: string; disabled?: boolean; run(): void }
 
-export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, history, panes, facts: showFacts = variant === "peek" }: NeedsYouCardProps) {
+export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openProp, onOpenChange, onLater, onAnswered, onOpenPlan, live, onDismiss, onSend, history, panes, facts: showFacts = variant === "peek" }: NeedsYouCardProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = (next: boolean) => { if (onOpenChange) onOpenChange(next); else setOwnOpen(next); };
@@ -306,7 +308,9 @@ export function NeedsYouCard({ item, variant, pane, unblocks = [], open: openPro
     setBusy(true);
     setError(null);
     try {
-      setSent((await api.answerNotification(item.id, input)).display);
+      const work = api.answerNotification(item.id, input);
+      onSend?.(work);
+      setSent((await work).display);
       setText("");
       setValues([]);
       onAnswered?.();
@@ -671,10 +675,14 @@ export function NeedsYouBriefLines({ item, original = false }: { item: SpaceNoti
   const { origin } = brief;
   const from = [uiSourceLabel(language, origin.source), origin.room, origin.pane, origin.agent !== origin.pane ? origin.agent : null, ...origin.triggers.map((trigger) => t(trigger.label))].filter(Boolean).join(" · ");
   const facts = needsYouFacts(item);
+  const rate = needsYouApprovalRate(item);
   return (
     <p className="ny-summary ny-about"><strong>{t("Subject")}:</strong> {subject || t("Nobody stated what this is about")}<br />
       <strong>{t("From")}:</strong> {from}<br />
       <strong>{t("Why you")}:</strong> {why || t("Nobody stated why this needs you")}
+      {/* Operator 14/12: the operator's acceptance rate of this review kind; at the Settings threshold Nous approves such reviews itself. */}
+      {rate ? <><br /><strong>{t("Acceptance")}:</strong> {uiText(language, "{percent}% ({approved} of {answers} approved) · Nous approves on its own from {threshold}%",
+        { percent: String(rate.percent), approved: String(rate.approved), answers: String(rate.answers), threshold: String(rate.threshold) })}</> : null}
       {facts.data ? <><br /><strong>{t("Data needed")}:</strong> {`${t(facts.data)}${facts.company ? ` (${facts.company})` : ""}`}</> : null}
       {/* Stage 7 (plan clipboard:wPbwNNNHg2q7): the newest earlier card of this subject and how it ended, and each question replaced on this card; Show everything has the older ones. */}
       {needsYouHistory(item).filter((entry, index, all) => entry.how === "FOLDED" || index === all.findLastIndex((other) => other.how === "EARLIER")).map((entry) => <span key={`${entry.how}:${entry.id}`} className="ny-earlier" data-needs-you-history={entry.how}><br />

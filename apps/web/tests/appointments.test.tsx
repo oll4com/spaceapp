@@ -8,6 +8,7 @@ import { NotificationSettingsCard, parseLeadTimes } from "../src/features/notifi
 import { NousAppointments, searchAppointments } from "../src/features/nous/NousAppointments.js";
 import { applyServerDateTimeSettings, DATE_TIME_SETTINGS_STORAGE_KEY } from "../src/features/date-time-settings/date-time-settings.js";
 import { NOUS_FOCUS_EVENT } from "../src/features/nous-focus/nous-focus-events.js";
+import { NOUS_COMPOSE_EVENT } from "../src/features/nous/nous-done-events.js";
 import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
@@ -242,6 +243,14 @@ it("expands a row of Nous's card in place and marks it Completed there without o
   expect(detail.textContent).toContain("Call · Mon, 09/11/2026 21:30–22:00 (Asia/Bangkok)");
   expect(detail.textContent).toContain("Allow a few minutes to check the meeting link and microphone.");
   expect(within(detail).getByRole("link", { name: "https://teams.microsoft.com/meet/346?p=abc" }).getAttribute("href")).toBe("https://teams.microsoft.com/meet/346?p=abc");
+  // Operator 14/12: Send to Nous writes the appointment's id into Nous's field and sends nothing.
+  const composed: string[] = [];
+  const compose = (event: Event) => composed.push((event as CustomEvent<string>).detail);
+  window.addEventListener(NOUS_COMPOSE_EVENT, compose);
+  fireEvent.click(within(detail).getByRole("button", { name: "Send IP Fabric Teams call to Nous" }));
+  window.removeEventListener(NOUS_COMPOSE_EVENT, compose);
+  expect(composed).toEqual(["About appointment appointment:2026-11-09T14:30:00.000Z «IP Fabric Teams call»: "]);
+  expect(calls.some((call) => call.method !== "GET")).toBe(false);
   fireEvent.click(within(detail).getByRole("button", { name: "Mark IP Fabric Teams call completed" }));
   await waitFor(() => expect(calls.find((call) => call.method === "PATCH")).toMatchObject({ url: "/api/appointments/appointment%3A2026-11-09T14%3A30%3A00.000Z", body: { status: "DONE" } }));
   expect(focus).not.toHaveBeenCalled();

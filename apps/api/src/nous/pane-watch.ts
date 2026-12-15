@@ -15,6 +15,8 @@ export const KEEP_OPEN_DEFAULT_MINUTES = 30;
 export const WAITING_DATE_DEFAULT_MINUTES = 60;
 export const PANE_DUE_IDLE_MS = 30 * MINUTE;
 export const PANE_DUE_WORKING_MS = 60 * MINUTE;
+/** Operator 15/12 (engproj:-WkTg_6jDMi6): no verdict keeps a pane that is not working out of the round past 60 minutes without a new check. */
+export const PANE_HOLD_MAX_MS = 60 * MINUTE;
 const WORKING_REPORTS = new Set<PaneReportStatus>(["STARTED", "PROGRESS", "TODO", "HEARTBEAT"]);
 
 /**
@@ -88,6 +90,8 @@ export type PaneCheckedArgs = z.infer<typeof paneCheckedArgsSchema>;
 export interface PaneWatchEntry {
   room: Room; pane: Pane; state: string | null; check: NousPaneCheck | null;
   dueAt: string; overdue: boolean;
+  /** Its verdict's nextCheckAt was cut to PANE_HOLD_MAX_MS: the pane is back as NEEDS_ACTION. */
+  holdExpired?: boolean;
 }
 
 /** Open panes of the owner's readable rooms (AGENT_PROOF rooms left out) with their last check and when they are due. */
@@ -100,10 +104,12 @@ export function paneWatchEntries(rooms: Array<{ room: Room; sample: DashboardAge
       if (pane.isClosed) continue;
       const state = sample.activity[pane.id] ?? null;
       const check = byPane.get(pane.id) ?? null;
+      const checkedAt = check ? Date.parse(check.checkedAt) : now;
       const due = !check ? now
-        : check.nextCheckAt ? Date.parse(check.nextCheckAt)
-        : Date.parse(check.checkedAt) + (state === "working" ? PANE_DUE_WORKING_MS : PANE_DUE_IDLE_MS);
-      entries.push({ room, pane, state, check, dueAt: new Date(due).toISOString(), overdue: due <= now });
+        : check.nextCheckAt ? (state === "working" ? Date.parse(check.nextCheckAt) : Math.min(Date.parse(check.nextCheckAt), checkedAt + PANE_HOLD_MAX_MS))
+        : checkedAt + (state === "working" ? PANE_DUE_WORKING_MS : PANE_DUE_IDLE_MS);
+      const expired = Boolean(check?.nextCheckAt) && due < Date.parse(check!.nextCheckAt!) && due <= now;
+      entries.push({ room, pane, state, check, dueAt: new Date(due).toISOString(), overdue: due <= now, ...(expired ? { holdExpired: true } : {}) });
     }
   }
   return entries;
@@ -136,7 +142,7 @@ export function renderPanesNotChecked(entries: PaneWatchEntry[], clock: (iso: st
   return ["## Panes not checked (never checked or due: read each, then record it with space_pane_checked)",
     ...due.map((entry) => `- ${where(entry)}${entry.state ? ` · ${entry.state}` : ""} · ${entry.check
       ? `checked ${clock(entry.check.checkedAt)}${entry.check.verdict ? ` (${verdictText(entry.check.verdict)})` : ""}, due ${clock(entry.dueAt)}`
-      : "never checked"}${entry.check?.verdict === "OPERATOR_TEST" ? " · the operator's test pane: close it after its save once its task is done" : ""}`)].join("\n");
+      : "never checked"}${entry.holdExpired ? ` · NEEDS_ACTION: not working for 60+ min since your ${verdictText(entry.check!.verdict) ?? "check"}; act on it (next step, "continue", a card, or save and close), a new verdict only with a new reason` : ""}${entry.check?.verdict === "OPERATOR_TEST" ? " · the operator's test pane: close it after its save once its task is done" : ""}`)].join("\n");
 }
 
 /** The heartbeat's inbox line, null when no pane is due. */

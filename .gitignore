@@ -17,6 +17,7 @@ apps/desktop/release/*.zip
 apps/desktop/release/*.exe
 apps/desktop/release/*.AppImage
 apps/desktop/release/*.deb
+apps/desktop/release/*.rpm
 apps/desktop/release/*.tar.*
 apps/desktop/release/*.tgz
 apps/desktop/release/@space/

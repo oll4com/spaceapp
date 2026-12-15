@@ -13,7 +13,7 @@ import { issueCliBrowserBridgeToken, cliBrowserBridgeTokenHeader } from "../src/
 import { getApiConfig } from "../src/config.js";
 import { createVaultAgent, VAULT_PANE_LATCHED_NEXT } from "../src/vault/agent.js";
 import { VaultBrokerRefusedError } from "../src/vault/broker-client.js";
-import { assertVaultBrowserActionAllowed, createVaultProtection, registerVaultFences, vaultFillPageGone, VAULT_BLIND_FENCE, type VaultOpenPage, type VaultProtectionStore } from "../src/vault/protection.js";
+import { assertVaultBrowserActionAllowed, checkNamedVaultTab, createVaultProtection, registerVaultFences, vaultFillPageGone, VAULT_BLIND_FENCE, type VaultOpenPage, type VaultProtectionStore } from "../src/vault/protection.js";
 import { fenceCompletedHandoff, vaultFencedTargets } from "../src/vault/fence-hooks.js";
 import { registerVault, registerVaultAgentBridge, type VaultModule } from "../src/vault/wiring.js";
 import { SENTINEL, enrollment, fakeRepository, itemRecord } from "./support/vault-fakes.js";
@@ -48,7 +48,8 @@ async function fencedApp(user: { id: string; automationScope?: string } | null, 
   const app = Fastify();
   const { protection, rows } = memoryProtection(() => live.current, pages ? () => pages.current : undefined);
   app.addHook("onRequest", async (request) => { (request as { user?: unknown }).user = user ?? undefined; });
-  registerVaultFences(app, { protection, config });
+  const fencedRuns: string[][] = [];
+  registerVaultFences(app, { protection, config, solverFenced: async (_request, solver, cliPaneId, browserPaneId) => { fencedRuns.push([solver, cliPaneId, browserPaneId]); } });
   for (const path of ["/api/panes/:id/browser/session", "/api/panes/:id/browser/diagnostics", "/api/panes/:id/browser/captures"]) app.get(path, async () => ({ ok: true }));
   app.post("/api/cli/browser/actions", async () => ({ ok: true }));
   // Like LIST_PAGES and CLOSE_PAGE: the pane's tabs with their addresses and titles.
@@ -57,7 +58,7 @@ async function fencedApp(user: { id: string; automationScope?: string } | null, 
       { pageId: "target-1", kind: "page", url: "https://login.example/account?step=password", title: "Sign in", isActive: false, account: null }] }));
   app.get("/api/cli/browser/cdp/status", async () => ({ ok: true }));
   await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" });
-  return { app, protection, rows, live };
+  return { app, protection, rows, live, fencedRuns };
 }
 const agentToken = (paneId: string) => issueCliBrowserBridgeToken(config, { roomId: "room:vaultroom1", paneId, cliSessionId: "cli_session:vault01" })!;
 
@@ -156,7 +157,7 @@ describe("Vault protected browser", () => {
   });
 
   it("gives the agent that asked for a handoff masked screenshots of the page the operator left, nothing else (2026-10-25)", async () => {
-    const { app, protection } = await fencedApp(null);
+    const { app, protection, fencedRuns } = await fencedApp(null);
     // A completed handoff fences the page with its requester (fence-hooks.ts); other agents keep no view of it.
     await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" }, "cli:cli_session:asker01");
     const headers = (cliSessionId: string) => ({ [cliBrowserBridgeTokenHeader]: issueCliBrowserBridgeToken(config, { roomId: "room:vaultroom1", paneId: OTHER, cliSessionId })!,
@@ -170,6 +171,8 @@ describe("Vault protected browser", () => {
       payload: { targetPaneId: PROTECTED, command: { type: "TEXT_CAPTCHA", action: "inspect" } } });
     expect((await captcha("cli_session:asker01")).statusCode).toBe(200);
     expect((await captcha("cli_session:other002")).json().error.code).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
+    // 14/12 DestockPlus: only the refused run is recorded (FENCED), so Nous can raise the CAPTCHA card the fence leaves to the operator.
+    expect(fencedRuns).toEqual([["Text CAPTCHA", OTHER, PROTECTED]]);
     for (const type of ["screenshot", "extract_text", "record"]) expect((await action("cli_session:asker01", type)).json().error.code, type).toBe("VAULT_PROTECTED_SESSION_REQUIRED");
     await app.close();
   });
@@ -265,6 +268,59 @@ describe("Vault protected browser", () => {
     // Unfenced panes keep the full answer.
     expect((await app.inject({ method: "POST", url: "/api/cli/browser/commands", headers, payload: { targetPaneId: PROTECTED, command: { type: "CLOSE_PAGE", pageId: "target-2" } } })).json().pages[0].url)
       .toBe("https://app.example/inbox?token=synthetic");
+    await app.close();
+  });
+
+  it("reads a subagent's own tab named by pageId in a shared browser after fills, and checks a fenced one once the tab turn shows it (operator 14/12)", async () => {
+    // Two subagents filled target-1 and target-2 of one Subagent Browser; target-3 holds no fill. Each tab keeps its own page.
+    const docs: Record<string, { origin: string; document: string }> = { "target-1": { origin: LOGIN, document: "doc-1" },
+      "target-2": { origin: LOGIN, document: "doc-2" }, "target-3": { origin: "https://app.example", document: "doc-3" } };
+    let active = "target-1";
+    const { protection, rows } = memoryProtection(() => page({ targetId: active, ...docs[active] }),
+      () => tabs(active, ...Object.keys(docs).filter((id) => id !== active)));
+    await protection.protect("user:alice", PROTECTED, { targetId: "target-2", origin: LOGIN, document: "doc-2" });
+    await protection.protect("user:alice", PROTECTED, { targetId: "target-1", origin: LOGIN, document: "doc-1" });
+    const app = Fastify();
+    registerVaultFences(app, { protection, config });
+    let runCheck = true;
+    let showDuringRead: string | null = null;
+    // Like the bridge routes: the tab turn activates the named tab, then the fence checks it before the read.
+    app.post("/api/cli/browser/actions", async (request, reply) => {
+      const pageId = (request.body as { pageId?: string }).pageId;
+      if (pageId) active = pageId;
+      try { if (runCheck) await checkNamedVaultTab(request); } catch (error) { return reply.code(409).send({ error: { message: (error as Error).message } }); }
+      const text = `page of ${active}`;
+      if (showDuringRead) active = showDuringRead;
+      return { text };
+    });
+    const headers = { [cliBrowserBridgeTokenHeader]: agentToken(OTHER), "content-type": "application/json" };
+    const read = (pageId?: string) => app.inject({ method: "POST", url: "/api/cli/browser/actions", headers,
+      payload: { ...(pageId ? { pageId } : {}), actions: [{ targetPaneId: PROTECTED, action: { type: "extract_text" } }] } });
+    // The unfenced tab reads while a fenced one is in front (16/12 live test: every shared-browser read was refused).
+    expect((await read("target-3")).json()).toEqual({ text: "page of target-3" });
+    // Without a pageId only the shown tab counts; a fenced tab named while it still holds its fill stays locked.
+    active = "target-1";
+    expect((await read()).statusCode).toBe(409);
+    expect((await read("target-2")).json().error.message).toMatch(/locked for agents after a Vault fill/);
+    // target-2 signed in (a new document): named by its subagent, it leaves the fence; target-1 stays fenced.
+    docs["target-2"] = { origin: LOGIN, document: "doc-2b" };
+    active = "target-1";
+    expect((await read("target-2")).json()).toEqual({ text: "page of target-2" });
+    expect(await protection.fencedTargets(PROTECTED)).toEqual(["target-1"]);
+    expect((await read("target-1")).statusCode).toBe(409);
+    // A route that skipped the check never sends the answer of a named tab.
+    runCheck = false;
+    expect((await read("target-3")).statusCode).toBe(409);
+    runCheck = true;
+    // The operator showing the fenced tab during the read withholds the answer.
+    showDuringRead = "target-1";
+    expect((await read("target-3")).json().error.message).toMatch(/became active during this read/);
+    showDuringRead = null;
+    // The last fenced tab moved on: its read lifts the whole fence and is answered (live test 14/12: withheld as "became active").
+    docs["target-1"] = { origin: LOGIN, document: "doc-1b" };
+    active = "target-3";
+    expect((await read("target-1")).json()).toEqual({ text: "page of target-1" });
+    expect(rows.has(PROTECTED)).toBe(false);
     await app.close();
   });
 

@@ -78,6 +78,12 @@ describe("appointments routes", () => {
       const rewritten = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { notes: NOTES } });
       expect(appointmentPrepFile(rewritten.json().notes)).toMatch(/^artifact:/);
       expect(appointmentPrepFile(rewritten.json().notes)).not.toBe(prep);
+      // A file left with no room by its room's deletion is gone for the owner: the next write adds a new one below it.
+      const kept = appointmentPrepFile(rewritten.json().notes)!;
+      Object.assign(await store.getArtifact(kept), { roomId: null });
+      const moved = await app.inject({ method: "PATCH", url: `/api/appointments/${created.json().id}`, headers, payload: { title: "Turing tests (4)" } });
+      expect(moved.json().notes).toContain(`(${kept})\nPREP FILE: `);
+      expect(appointmentPrepFile(moved.json().notes)).not.toBe(kept);
     } finally {
       await app.close();
     }

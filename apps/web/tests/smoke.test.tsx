@@ -300,6 +300,31 @@ describe("Space web shell", () => {
     expect(rejection.textContent).toContain("owner reset-password");
   });
 
+  it("names a refused session cookie instead of reloading the login form", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const authenticated = url === "/api/auth/login";
+        return {
+          ok: true,
+          status: 200,
+          json: async () => authenticated
+            ? { user: { id: "user:operator", email: "space@space.local", role: "ADMIN" }, isAuthenticated: true, isSetupRequired: false }
+            : { user: null, isAuthenticated: false, isSetupRequired: false }
+        };
+      })
+    );
+
+    render(<App />);
+
+    fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "example-login-value" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Enter" }));
+
+    expect(await screen.findByText(/did not keep the session cookie/)).toBeTruthy();
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+
   it("loads authenticated Space data immediately after login", async () => {
     const requests: string[] = [];
     let loggedIn = false;

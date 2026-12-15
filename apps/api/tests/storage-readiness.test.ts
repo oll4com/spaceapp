@@ -5,7 +5,7 @@ vi.mock("node:fs/promises", () => ({
   stat: async (path: string) => ({ dev: devices.get(path) }),
   statfs: async () => ({ blocks: 100 * 1024 ** 2, bsize: 1024, bavail: 60 * 1024 ** 2 })
 }));
-const { collectStorageReadiness } = await import("../src/storage-readiness.js");
+const { PUBLIC_APP_DATA_PATH, collectStorageReadiness } = await import("../src/storage-readiness.js");
 
 describe("collectStorageReadiness", () => {
   beforeEach(() => devices.clear());
@@ -21,5 +21,17 @@ describe("collectStorageReadiness", () => {
     const result = await collectStorageReadiness();
     expect(result.status).toBe("BLOCKED");
     expect(result.statusReason).toContain("Dedicated /opt/spaceapp/var volume is not detected");
+  });
+
+  it("a public install on one disk passes unless free space is short", async () => {
+    devices.set("/", 1).set("/opt/spaceapp/var", 1);
+    expect(await collectStorageReadiness({ requireDedicatedVolume: false })).toMatchObject({ status: "VERIFIED", dedicatedAppVolume: false });
+  });
+
+  // Plan RSGA3 step 5 (Docker Desktop for Mac): the public data volume is /var/lib/spaceapp, not the container's /opt/spaceapp/var.
+  it("a public install measures its spaceapp-data volume", async () => {
+    devices.set("/", 1).set("/opt/spaceapp/var", 1).set(PUBLIC_APP_DATA_PATH, 2);
+    const result = await collectStorageReadiness({ requireDedicatedVolume: false, appDataPath: PUBLIC_APP_DATA_PATH });
+    expect(result).toMatchObject({ status: "VERIFIED", dedicatedAppVolume: true, app: { path: PUBLIC_APP_DATA_PATH } });
   });
 });

@@ -111,7 +111,10 @@ export function requestWaitLine(request: WaitingRequest, waits: RequestWaits, no
 export function renderRequestsWaiting(requests: WaitingRequest[], waits: RequestWaits, now: number, notDone = 0): string {
   if (!requests.length && !notDone) return "";
   const line = (request: WaitingRequest) => {
-    const head = `- ${request.messageId ? `[${request.messageId}] ` : ""}«${wordsOf(request, waits)}» · ${durationText(now - Date.parse(request.openedAt))} ago`;
+    // 14/12 (DestockPlus): the operator's first words alone hid "both listings submitted", and a turn sent the request to a new pane again.
+    const said = request.messageId ? waits.words(request.messageId) : null;
+    const head = `- ${request.messageId ? `[${request.messageId}] ` : ""}«${wordsOf(request, waits)}»${said && said !== request.summary ? ` · last reported: «${quote(request.summary)}»` : ""}`
+      + ` · ${durationText(now - Date.parse(request.openedAt))} ago`;
     // Goal e803a663: with no pane, the line names its other owner or the next act, never only "no pane".
     if (!request.pane) return `${head} · ${request.plan ? `plan ${request.plan}` : request.tickets?.length ? `waits on ${request.tickets.join(", ")}` : request.release ? `waits on ${request.release}`
       : "no owner: send it to a pane now (space_send_to_pane) and report it PENDING with that pane, or close it with its real outcome (space_open_requests close)"}`;

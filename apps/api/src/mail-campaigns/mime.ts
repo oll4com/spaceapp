@@ -132,9 +132,12 @@ export function readUnsubscribeToken(key: Buffer, token: string): { campaignId: 
  */
 export function trackLinks(html: string, relay: string, token: string, own = false, skip: string | null = null): { html: string; links: string[] } {
   const links: string[] = [];
+  const base = new URL(relay);
+  const relayBase = `${base.origin}${base.pathname}`;
   const wrapped = html.replace(/(<a\b[^>]*?\shref\s*=\s*)(["'])(https:\/\/[^"']+)\2/gi, (whole: string, start: string, quote: string, url: string) => {
     const original = url.replace(/&amp;/g, "&");
-    if (original === skip) return whole;
+    // a link already on the relay is never wrapped twice
+    if (original === skip || original.startsWith(relayBase)) return whole;
     const n = links.push(original) - 1;
     return `${start}${quote}${own ? sitePath(relay, "c", token, n) : `${relay}&amp;c=${token}&amp;n=${n}`}${quote}`;
   });

@@ -210,6 +210,8 @@ export interface GatewayWarmupRecord {
 }
 
 export interface GatewayRequestLogQuery {
+  /** Exact pane project; unlike the UI text search this never matches another tenant's label or prefix. */
+  project?: string;
   limit: number;
   beforeId?: number | null;
   /** Kept for older callers: the same as `filter.accountIds` / `filter.apiKeyIds` with one entry. */
@@ -1244,6 +1246,7 @@ export class PostgresGatewayRepository implements GatewayRepository {
   async listRequestLogs(query: GatewayRequestLogQuery) {
     const values: unknown[] = [];
     const conditions = logFilterConditions(withLegacyIds(query), values);
+    if (query.project !== undefined) { values.push(query.project); conditions.push(`l.project = $${values.length}`); }
     if (query.beforeId) { values.push(query.beforeId); conditions.push(`l.id < $${values.length}`); }
     values.push(Math.max(1, Math.min(query.limit, 500)));
     const rows = (await this.pool.query<Record<string, unknown>>(`SELECT l.* FROM space_gateway_request_logs l
@@ -1881,6 +1884,7 @@ export class InMemoryGatewayRepository implements GatewayRepository {
     const filter = withLegacyIds(query);
     const names = this.searchNames();
     return this.logs
+      .filter((log) => query.project === undefined || log.project === query.project)
       .filter((log) => !query.beforeId || Number(log.id) < query.beforeId)
       .filter((log) => matchesLogFilter(log, filter, names))
       .slice(0, Math.max(1, Math.min(query.limit, 500)));

@@ -29,8 +29,10 @@ const protectedRules: Array<[string, RegExp]> = [
   ["git push", /\bgit\s+push\b/i],
   ["secrets and credentials", /(?:^|[\s"'/])\.env\b|\bsecrets?\/|\bpassword\b|\bcredentials?\b|\bapi[_-]?key\b|space_session|SPACE_SESSION_SECRET|\.secret\b|id_(?:rsa|ed25519)/i],
   // The path is written plainly so the public export's path rewrite reaches it (a \/ escape hides it).
-  // Running the two reporting tools every pane must run (a verb after the path) is not a checkout change (Jack 23/11 14:20, Dana 13/11).
-  ["live Space checkout", new RegExp(`${SPACE_INSTALL_ROOT}/(?!var/worktrees/|var/artifacts/|scripts/space-progress\\.mjs\\s+(?:started|progress|blocked|needs-decision|needs-you|waiting|done|failed)\\b|scripts/space-plan-ops\\.sh\\s+(?:list|get|start|progress|step)\\b)(?:apps|packages|scripts|deploy|docs|bin)/`, "i")],
+  // Running the reporting and read tools every pane must run (a verb after the path) is not a checkout change (Jack 23/11 14:20, Dana 13/11;
+  // 13/12 Bob: a space-memory-save on screen held Nous's coordination answer as a live-checkout change).
+  ["live Space checkout", new RegExp(`${SPACE_INSTALL_ROOT}/(?!var/worktrees/|var/artifacts/|scripts/space-progress\\.mjs\\s+(?:started|progress|blocked|needs-decision|needs-you|waiting|done|failed)\\b|scripts/space-plan-ops\\.sh\\s+(?:list|get|start|progress|step)\\b`
+    + `|bin/space-memory-(?:recall|save)\\s|scripts/space-engineer-copilot-mcp\\.mjs\\s+call\\s|scripts/space-admin-action\\.mjs\\s+db-query\\s)(?:apps|packages|scripts|deploy|docs|bin)/`, "i")],
   ["operator-only Space files", /\/etc\/(?:AGENTS\.md|docs\/)/i]
 ];
 

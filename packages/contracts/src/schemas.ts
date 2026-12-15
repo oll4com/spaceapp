@@ -3978,17 +3978,26 @@ export const spaceCliBrowserContextResponseSchema = z.object({
 
 export const spaceCliBrowserSessionStartRequestSchema = z.object({
   targetPaneId: idSchema.optional(),
+  /** Operator 14/12: always a new Browser pane (within Browser panes per room), so each subagent of one CLI pane gets its own. */
+  newPane: z.boolean().optional(),
+  /** Operator 14/12: a subagent's own tab, placed by Space in a Subagent Browser or a new one (browser-slot.ts); the answer's slot names it. */
+  slot: z.boolean().optional(),
+  /** With slot: an own browser (own cookies and sign-ins), e.g. a different account on the same site. */
+  isolate: z.boolean().optional(),
   viewport: browserSessionViewportSchema.default("desktop"),
   streamMode: browserStreamModeSchema.default("AUTO"),
   targetUrl: z.string().trim().url().optional()
 });
 
 export const spaceCliBrowserSessionStartResponseSchema = z.object({
-  session: spaceCliBrowserSessionSummarySchema
+  session: spaceCliBrowserSessionSummarySchema,
+  slot: z.object({ paneId: idSchema, pageId: z.string().min(1).max(200), placement: z.enum(["tab", "browser"]), reason: z.string().max(400) }).optional()
 });
 
 export const spaceCliBrowserActionBridgeRequestSchema = z.object({
   actions: z.array(spaceAgentBrowserActionRequestSchema).min(1).max(3),
+  /** The tab these actions run in (space_browser_tabs): it is made active first, alone on its pane (operator 14/12, subagents' own tabs). */
+  pageId: z.string().min(1).max(200).optional(),
   /** The operator's explicit order (its Nous message id) to open a reset page at a site whose stored sign-in works (nous_msg:fe72e061). */
   operatorOrder: z.string().regex(/^nous_msg:[A-Za-z0-9_-]{6,80}$/).optional()
 });
@@ -4093,6 +4102,8 @@ export const spaceCliBrowserCommandSchema = z.discriminatedUnion("type", [
 
 export const spaceCliBrowserCommandRequestSchema = z.object({
   targetPaneId: idSchema,
+  /** As in the action bridge: the tab the command runs in, made active first. */
+  pageId: z.string().min(1).max(200).optional(),
   command: spaceCliBrowserCommandSchema
 }).strict();
 
@@ -4869,6 +4880,8 @@ export const codexEnvironmentSchema = z.object({
   codexHome: z.string().min(1).max(1000),
   stateDbPath: z.string().min(1).max(1000),
   isCodexEnabled: z.boolean().optional(),
+  /** False while the native pane agent runtime is off (e.g. SPACE_AGENT_PANE_ENABLED unset on a public install): Create hides the chat pane. */
+  isChatPaneReady: z.boolean().optional(),
   config: z.object({
     modelProvider: z.string().min(1).max(120).nullable(),
     model: z.string().min(1).max(160).nullable(),

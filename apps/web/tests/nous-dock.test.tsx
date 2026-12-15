@@ -13,7 +13,7 @@ import { NousSettingsCard } from "../src/features/nous/NousSettingsCard.js";
 import { announceNousFocusPhase, NOUS_FOCUS_EVENT, type NousFocusDetail } from "../src/features/nous-focus/nous-focus-events.js";
 import { liveRuntime } from "../src/live/live-runtime.js";
 import { installSpaceRuntime } from "../src/runtime/SpaceRuntime.js";
-import { requestDoneView } from "../src/features/nous/nous-done-events.js";
+import { requestDoneView, requestNousCompose } from "../src/features/nous/nous-done-events.js";
 import { resetNotificationStore } from "../src/features/notifications/notification-store.js";
 import { defaultVoiceComposerSettings } from "../src/voice-settings.js";
 import { announceAgentLanguage, announceUiLanguage } from "../src/features/ui-language/ui-language.js";
@@ -468,6 +468,18 @@ describe("Nous dock", () => {
       && (call.body as { content: string }).content === "Γεια.\nΤι κάνουν τα panes;")).toBe(true));
   });
 
+  it("puts an appointment's reference after the typed text in the field, focused and unsent (operator 14/12)", async () => {
+    const calls = serve();
+    render(<NousDock canRun />);
+    const field = await screen.findByLabelText("Message Nous") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Γεια." } });
+    act(() => requestNousCompose("About appointment appointment:abc «Call»: "));
+    expect(field.value).toBe("Γεια.\nAbout appointment appointment:abc «Call»: ");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(calls.some((call) => call.url === "/api/nous/messages" && call.method === "POST")).toBe(false);
+  });
+
   it("quotes an operator message once across a turn's interim replies and final answer; two identical messages are each quoted", async () => {
     // Operator 29/10 22:13 BKK «γιατι αναπαραγετε 3 φορες το μηνυμα μου?»: one message, two interim ANSWERs and the final one of turn 76c77877, all replyTo it.
     const minute = (n: number) => `2026-10-29T15:${String(n).padStart(2, "0")}:00.000Z`;
@@ -854,7 +866,8 @@ describe("Nous dock", () => {
       expect((within(card).getByRole("menuitem", { name: "Always answer like this" }) as HTMLButtonElement).disabled).toBe(true);
       fireEvent.click(within(card).getByRole("button", { name: "Blue Recommended" }));
       await waitFor(() => expect(calls.find((call) => call.url === "/api/notifications/notification%3Aneeds000001/answer")?.body).toEqual({ option: "Blue", text: "the darker one" }));
-      expect(await within(card).findByText("Sent to Emma: it gets your answer as its next prompt.")).toBeTruthy();
+      // Operator 14/12: the answered card leaves the Inbox at once; the answer runs in the background.
+      expect(card.isConnected).toBe(false);
       waiting = [];
       fireEvent.click(within(other).getByRole("button", { name: "Details" }));
       // An ask-less card offers no "Always answer like this"; Close without answering confirms, then closes its Thread (the card is the Thread).
@@ -1654,6 +1667,14 @@ describe("Nous dock", () => {
   });
 
   // Opt in under space-load-gate: JSDOM cannot measure clipping, media queries or scrolling.
+  it("shows a count on the Inbox tab only, never on Shared, Panes or Goals (operator 15/12, nous_msg:f6b97aa9)", async () => {
+    serve({ state: state({ goals: { active: 8, nextAt: null, held: null } }), panes: [{ paneId: "pane:bob00001", roomId: "room:bruno0001", room: "Bruno", pane: "Bob", state: "idle", checkedAt: null, verdict: null, note: null, nextCheckAt: null, dueAt: at, overdue: true }] });
+    render(<NousDock canRun />);
+    const views = await screen.findByRole("group", { name: "Nous views" });
+    await waitFor(() => expect(within(views).getByRole("button", { name: /^Inbox/ }).querySelector(".dock-kit-chip-count")).toBeTruthy());
+    for (const name of ["Shared", "Panes", "Goals"]) expect(within(views).getByRole("button", { name }).querySelector(".dock-kit-chip-count")).toBeNull();
+  });
+
   // Operator 31/10: the tabs wrap to a second row instead of scrolling (a 410 px dock cut the last ones off); a wide dock keeps one row.
   it.skipIf(process.env.SPACE_NOUS_TABS_BROWSER_PROOF !== "1").each([
     // 24/11: 15 tabs since 31/10's twelve; a phone and a 300 px dock now take three rows.
@@ -1662,7 +1683,7 @@ describe("Nous dock", () => {
     serve({ state: state({ goals: { active: 8, nextAt: null, held: null } }) });
     render(<NousDock canRun />);
     const views = await screen.findByRole("group", { name: "Nous views" });
-    await within(views).findByRole("button", { name: /^Goals\s*8$/ });
+    await within(views).findByRole("button", { name: "Goals" });
     // Include the operator's Inbox / Panes badges, plus a multi-digit count.
     const fixture = views.cloneNode(true) as HTMLElement;
     fixture.querySelector('[aria-pressed="true"]')!.setAttribute("aria-pressed", "false");

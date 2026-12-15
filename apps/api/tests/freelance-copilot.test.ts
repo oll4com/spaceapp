@@ -192,7 +192,12 @@ describe("Freelance Copilot send gate", () => {
     await service.createBrief(owner, mine, { text: "For Freelance Copilot 1" });
     await service.createBrief(owner, null, { text: "For any pane" });
     expect((await service.runView(owner, other)).backlog).toBe(1);
-    expect(await service.nextItem(owner, other, { waitMs: 0 })).toMatchObject({ kind: "BRIEF", item: { message: "For any pane" } });
+    const taken = await service.nextItem(owner, other, { waitMs: 0 });
+    expect(taken).toMatchObject({ kind: "BRIEF", item: { message: "For any pane" } });
+    // 13/12 report audit: the run never finishes while its pane still holds an item, so the item's outcome lands in the run.
+    expect(await service.nextItem(owner, other, { waitMs: 0 })).toEqual({ done: false, waiting: true, reason: "EMPTY" });
+    expect((await service.runView(owner, other)).run).toMatchObject({ status: "RUNNING" });
+    await service.reportItem(owner, other, { eventId: (taken as { item: { id: string } }).item.id, outcome: "skipped", summary: "Nothing new" });
     expect(await service.nextItem(owner, other, { waitMs: 0 })).toEqual({ done: true, reason: "QUEUE_EMPTY" });
     expect(await service.nextItem(owner, mine, { waitMs: 0 })).toMatchObject({ kind: "BRIEF", item: { message: "For Freelance Copilot 1", payload: { takenByPaneId: mine.id } } });
   });

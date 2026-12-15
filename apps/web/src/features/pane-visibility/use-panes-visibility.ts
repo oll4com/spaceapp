@@ -3,7 +3,7 @@ import { getSpaceRuntime } from "../../runtime/SpaceRuntime.js";
 import { modeIcons } from "../pane-card/pane-mode-icons.js";
 import type { NonCliPaneType, PaneItemConfig } from "./pane-visibility-types.js";
 import { saveUserSettingDebounced } from "../user-settings/user-settings-save-queue.js";
-import { SERVER_MODULES_EVENT, serverModuleOn } from "./server-modules.js";
+import { SERVER_MODULES_EVENT, chatPaneOn, serverModuleOn } from "./server-modules.js";
 
 // Panes that belong to an optional server module: hidden while the server has the module off.
 const PANE_SERVER_MODULE: Partial<Record<NonCliPaneType, string>> = {
@@ -18,6 +18,12 @@ const PANE_SERVER_MODULE: Partial<Record<NonCliPaneType, string>> = {
   monitoring: "monitoring-copilot",
   engineer: "engineer-copilot"
 };
+
+/** True while the server runs without this pane's optional module (a public install starts with none of them). */
+export function paneModuleOffOnServer(id: NonCliPaneType): boolean {
+  const serverModule = PANE_SERVER_MODULE[id];
+  return serverModule !== undefined && !serverModuleOn(serverModule);
+}
 
 export const PANES_HIDDEN_STORAGE_KEY = "space:panes-hidden:v1";
 export const PANES_VISIBILITY_EVENT = "space:panes-visibility-changed";
@@ -315,8 +321,7 @@ export function usePanesVisibility(customStorage?: Storage) {
     (idOrAction: string) => {
       const resolved = resolvePaneId(idOrAction);
       if (!resolved) return false;
-      const serverModule = PANE_SERVER_MODULE[resolved];
-      return hiddenSet.has(resolved) || (serverModule !== undefined && !serverModuleOn(serverModule));
+      return hiddenSet.has(resolved) || paneModuleOffOnServer(resolved) || (resolved === "chat" && !chatPaneOn());
     },
     // serverModulesVersion re-creates the callback when the server's module list arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps

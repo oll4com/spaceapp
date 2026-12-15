@@ -43,3 +43,8 @@ export function consumeInboxView(): boolean {
   inboxPending = false;
   return requested;
 }
+/** Writes text into Nous's message field without sending it: an appointment's Send to Nous (operator 14/12) leaves the rest for the operator. */
+export const NOUS_COMPOSE_EVENT = "space:nous-compose";
+export function requestNousCompose(text: string): void {
+  window.dispatchEvent(new CustomEvent<string>(NOUS_COMPOSE_EVENT, { detail: text }));
+}

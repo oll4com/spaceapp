@@ -174,3 +174,34 @@ describe("Gmail rate-limit window log", () => {
     expect(Object.fromEntries(new URL(urls[0]!).searchParams)).toEqual({ q: "from:mailer-daemon newer_than:7d", maxResults: "100", pageToken: "p1" });
   });
 });
+
+// 14/12 (goal e803a663): 150-275 threads.get a minute re-read threads a list had just shown unchanged.
+describe("Gmail listed thread copies", () => {
+  it("answers a metadata read of a just-listed unchanged thread from its copy, and reads again after a change or a write", async () => {
+    const paths: string[] = [];
+    let history = "h1";
+    const client = createGmailClient({ accessToken: "a", account: "cache@example.com", fetchImpl: (async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^.*\/users\/me/, "");
+      paths.push(`${init?.method ?? "GET"} ${path.split("?")[0]}`);
+      if (path.startsWith("/threads?")) return ok({ threads: [{ id: "t1", historyId: history }] });
+      return ok({ id: "t1", historyId: history, messages: [{ id: "m1", labelIds: ["INBOX"] }] });
+    }) as typeof fetch });
+    const reads = () => paths.filter((entry) => entry === "GET /threads/t1").length;
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    const first = await client.thread("t1", "metadata");
+    (first.messages as Array<{ labelIds: string[] }>)[0]!.labelIds.push("MUTATED");
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    expect(await client.thread("t1", "metadata")).toEqual({ id: "t1", historyId: "h1", messages: [{ id: "m1", labelIds: ["INBOX"] }] });
+    expect(reads()).toBe(1);
+    await client.thread("t1", "full");
+    await client.thread("t1", "metadata", ["From"]);
+    expect(reads()).toBe(3);
+    history = "h2";
+    await client.listThreads({ labelIds: ["INBOX"], maxResults: 50 });
+    expect((await client.thread("t1", "metadata")).historyId).toBe("h2");
+    expect(reads()).toBe(4);
+    await client.modifyThread("t1", { addLabelIds: [], removeLabelIds: ["INBOX"] });
+    await client.thread("t1", "metadata");
+    expect(reads()).toBe(5);
+  });
+});

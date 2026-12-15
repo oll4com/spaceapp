@@ -187,7 +187,7 @@ async function main() {
       // Bedrock's pool registers below; the Claude route reaches it at request time (operator YES 8/12: Bedrock is the reserve).
       let claudeOverflow: ((request: FastifyRequest, reply: FastifyReply) => Promise<boolean>) | null = null;
       const claude = registerClaudeProxyRoutes(app, helpers, { pool: claudePool, logs, settings, settleKeyUsage, compression, sticky: sticky.claudeSessions,
-        apiBudget: createApiBudgetPacer({ repository, settings }), internalToken: config.internalToken, priorityPanes,
+        recovery: { repository, pollMs: config.usagePollIntervalMs }, apiBudget: createApiBudgetPacer({ repository, settings }), internalToken: config.internalToken, priorityPanes,
         overflow: (request, reply) => claudeOverflow?.(request, reply) ?? Promise.resolve(false) });
       clientVersion = registerCodexModelRoutes(app, helpers, { pool: codexPool, anthropicModels: claude.models }).clientVersion;
       registerWeeklyRemainingRoute(app, helpers, { pool: codexPool });

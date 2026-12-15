@@ -256,7 +256,9 @@ describe("the health job's mailbox pass", () => {
       return { messages: [Buffer.from(dsn("5.1.1").replace(ours, "<other@x.example>").replace("bob@shop.gr", "old@shop.gr"))], tokens: new Map([["brand.example", ["bad.token.0123456789abcdef"]]]) }; },
     ack: async () => { calls.push("ack"); } };
     const transports = { for: () => ({}), gmailFor: async () => null } as unknown as MailTransports;
-    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, vm_lab_f, now: () => new Date(clock).toISOString(),
+    const lines: Array<[unknown, string]> = [];
+    const log = { info: (details: unknown, message: string) => { lines.push([details, message]); }, warn: (details: unknown, message: string) => { lines.push([details, message]); } };
+    const service = createMailCampaignsService({ repository: new InMemoryMailCampaignsRepository(), transports, vm_lab_f, log, now: () => new Date(clock).toISOString(),
       campaigns: { unsubscribeKey: Buffer.alloc(32), unsubscribeBase: null, dns: passingDns } });
     await service.createSender(owner, mailSenderCreateSchema.parse({ address: "noreply@brand.example", displayName: "oll4", footerAddress: "brand.example",
       config: { route: "SMTP", host: "smtp.brand.example", port: 465, username: "info@brand.example", vaultKeyId: "vault_key:abcdef12" }, caps: { perMinute: 5, perDay: 500 } }), "t");
@@ -268,7 +270,14 @@ describe("the health job's mailbox pass", () => {
     await service.healthTick();
     expect(reads).toEqual([{ days: 7, maildirs: ["/home/oll4com/mail/oll4.com/work", "/home/*/mail/brand.example/info"] }, { days: 1, maildirs: expect.any(Array) }]);
     expect(calls).toEqual(["read", "ack", "read", "ack"]);
+    expect(lines).toEqual([[{ at: "2026-12-13T14:00:00.000Z", days: 7, messages: 1, tokens: 1 }, "public-host read done."],
+      [{ at: "2026-12-13T15:00:00.000Z", days: 1, messages: 1, tokens: 1 }, "public-host read done."]]);
     expect(await service.contact(owner, "old@shop.gr")).toMatchObject({ suppressed: true, contact: { health: "BOUNCED" } });
+    vm_lab_f.read = async () => { throw new Error("ssh: connect to host 192.0.2.110 port 22: Connection timed out"); };
+    clock += 60 * 60_000;
+    await expect(service.healthTick()).rejects.toThrow("Connection timed out");
+    expect(lines.at(-1)).toEqual([{ at: "2026-12-13T16:00:00.000Z", days: 1, err: expect.any(Error) }, "public-host read failed."]);
+    expect(calls.at(-1)).toBe("ack");
   });
   it("parses the public-host script's lines and maps only SMTP senders to Hestia mailboxes", () => {
     const read = parseVm110(`M ${Buffer.from("raw mail").toString("base64")}\nU oll4.com abc.def.0123456789abcdef\nU oll4.com bad token; rm -rf /\ngarbage\n`);

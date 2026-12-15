@@ -355,6 +355,8 @@ export function registerInstanceLinks(app: FastifyInstance, options: {
   // The Nous app answers them too, over its paired channel only (the gate checked decide and the signature first); a SpaceApp link never does.
   const decider = (request: FastifyRequest) => request.mobileDevice && request.appSession !== LINK_APP ? request.user!.id : person(request);
   app.get("/api/instance-links/decisions", options.routeOptions, async (request) => {
+    // A phone's web session (SpaceApp Android) cannot answer from above, yet its Nous dock asks: none, not a 403 (stable 14/12: 170 in 6 h).
+    if (request.appSession && !request.mobileDevice) { options.assertPerson(request); return { decisions: [] }; }
     const links = await repository.list(decider(request));
     return { decisions: links.flatMap((link) => (nousDecisions.get(link.id) ?? []).map((decision) => ({ linkId: link.id, label: link.label, decision }))) };
   });

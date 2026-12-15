@@ -97,8 +97,8 @@ export function VaultDock() {
   if (!state) return <DockState kind="loading" title="Loading the Vault" />;
   if (!state.enrolled && !state.brokerAvailable) {
     return <section className="dock-panel vault-dock" aria-label="Vault">
-      <DockState kind="empty" icon={Vault} title="The Vault is not ready on this server"
-        detail="The Vault needs its key broker, which the operator installs on the server. Nothing is stored until it runs." />
+      <DockState kind="empty" icon={Vault} title="The Vault is not set up on this SpaceApp"
+        detail="The Vault keeps its key in a separate key service that this SpaceApp does not run yet, so nothing can be saved here. Everything else works without it." />
     </section>;
   }
 
@@ -184,7 +184,7 @@ function UnlockForm({ busy, brokerAvailable, hasRecovery, onSubmit, onRecover }:
       <div className="vault-card">
         <h3>Recover the Vault</h3>
         <p>Enter the recovery key you saved when you created the Vault, then choose a new master password. A wrong key is refused in this browser before anything is sent.</p>
-        {!brokerAvailable ? <DockNotice tone="warning">The server's Vault key broker is not running, so the Vault cannot open right now.</DockNotice> : null}
+        {!brokerAvailable ? <DockNotice tone="warning">The Vault's key service is not running, so the Vault cannot open right now.</DockNotice> : null}
         <label className="vault-form">Recovery key<input type="password" autoComplete="off" spellCheck={false} value={recoveryKey} onChange={(event) => setRecoveryKey(event.target.value)} /></label>
         <PasswordPair busy={busy} submitLabel="Recover and set the new password" onSubmit={(next) => { if (recoveryKey.trim() && brokerAvailable) onRecover(recoveryKey, next); }} />
         <DockButton onClick={() => setRecovering(false)} disabled={busy}>Back to unlock</DockButton>
@@ -194,7 +194,7 @@ function UnlockForm({ busy, brokerAvailable, hasRecovery, onSubmit, onRecover }:
   return (
     <form className="vault-card vault-form" onSubmit={(event) => { event.preventDefault(); if (password) onSubmit(password); }}>
       <h3>Unlock the Vault</h3>
-      {!brokerAvailable ? <DockNotice tone="warning">The server's Vault key broker is not running, so the Vault cannot open right now.</DockNotice> : null}
+      {!brokerAvailable ? <DockNotice tone="warning">The Vault's key service is not running, so the Vault cannot open right now.</DockNotice> : null}
       <label>Master password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
       <DockButton type="submit" icon={Unlock} tone="primary" busy={busy} disabled={busy || !password || !brokerAvailable}>Unlock</DockButton>
       {hasRecovery ? <DockButton onClick={() => setRecovering(true)} disabled={busy}>Forgot it? Use the recovery key</DockButton> : null}

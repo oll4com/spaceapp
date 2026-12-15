@@ -105,7 +105,7 @@ export function isMailReport(summary: { from: string; subject: string }, source:
 }
 
 /** Gmail's IMAP host resolves to IPv6 first on this host and then times out; connect by A record with SNI. */
-async function resolveImapHost(host: string): Promise<string> {
+export async function resolveImapHost(host: string): Promise<string> {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return host;
   try {
     const [address] = await dns.resolve4(host);

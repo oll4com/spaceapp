@@ -12,6 +12,20 @@ const RENEW_BEFORE_MS = 30 * 86_400_000;
 const RENEW_CHECK_MS = 12 * 3_600_000;
 const b64u = (data) => Buffer.from(data).toString("base64url");
 
+/** The relay closes a tunnel on a frame over 65,535 bytes (oll4-cloud WEB_RELAY_LIMITS.maxFrame). */
+export const RELAY_MAX_FRAME = 65_535;
+
+/** TLS hands the stream writes far larger than one frame (a big script got cut at 16 KB, e2e 14/12): send them in pieces. */
+export function splitFrames(duplex) {
+  const sendWhole = duplex._write.bind(duplex);
+  duplex._write = function writeSplit(chunk, encoding, callback) {
+    if (chunk.length <= RELAY_MAX_FRAME) return sendWhole(chunk, encoding, callback);
+    sendWhole(chunk.subarray(0, RELAY_MAX_FRAME), encoding,
+      (error) => (error ? callback(error) : writeSplit(chunk.subarray(RELAY_MAX_FRAME), encoding, callback)));
+  };
+  return duplex;
+}
+
 /** Only wss, except ws to a loopback relay (tests, a local relay). */
 export function checkRelayUrl(text) {
   const url = new URL(text);
@@ -21,11 +35,21 @@ export function checkRelayUrl(text) {
   return url.origin;
 }
 
-/** The address the API sees for a relayed browser: never loopback, so isLoopbackRequest is never true over the relay. */
+// A browser reaches the relay over the internet (DNAT without SNAT), so only a public address is real; anything else is a lying
+// relay that must not look like the LAN, a trusted proxy or an IP allow list entry (security review B2, 14/12).
+const NOT_PUBLIC = new net.BlockList();
+for (const [prefix, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) NOT_PUBLIC.addSubnet(prefix, bits, "ipv4");
+const GLOBAL_V6 = new net.BlockList();
+GLOBAL_V6.addSubnet("2000::", 3, "ipv6");
+
+/** The address the API sees for a relayed browser: public only, never loopback, so isLoopbackRequest is never true over the relay. */
 export function relayClientAddress(addr) {
-  const ip = typeof addr === "string" ? addr.replace(/^::ffff:/, "") : "";
-  if (!net.isIP(ip) || /^(127\.|0\.)/.test(ip) || ip === "::1" || ip === "::") return "0.0.0.0";
-  return ip;
+  const ip = typeof addr === "string" ? addr.replace(/^::ffff:(?=\d+\.)/i, "") : "";
+  const family = net.isIP(ip);
+  if (family === 4 && !NOT_PUBLIC.check(ip, "ipv4")) return ip;
+  if (family === 6 && GLOBAL_V6.check(ip, "ipv6")) return ip;
+  return "0.0.0.0";
 }
 
 function writePrivate(file, data) {
@@ -103,7 +127,7 @@ export function startWebRelay({ url, stateDir, server, acmeDirectory = LETS_ENCR
     if (!secureContext) return; // no certificate yet: the relay drops the browser after 10 s
     const ws = new WebSocketImpl(`${origin}/v1/accept-web/${sid}?sig=${identity.sign("spaceapp-web-relay-accept-v1", Buffer.from(sid))}`);
     // The ClientHello can come with the upgrade answer, so the stream is attached before `open`.
-    const duplex = createWebSocketStream(ws);
+    const duplex = splitFrames(createWebSocketStream(ws));
     duplex.on("error", () => duplex.destroy());
     const socket = new tls.TLSSocket(duplex, { isServer: true, secureContext });
     socket.on("error", () => socket.destroy());

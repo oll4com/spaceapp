@@ -565,7 +565,7 @@ type SignatureChoice = { png?: string; remember?: boolean; label?: string; signa
 import { SpaceApiError } from "./runtime/SpaceRuntime.js";
 import { reportCoreApiFailure, reportCoreApiSuccess } from "./core-api-state.js";
 import { consumeAuthBootstrap, noteSignedInUser } from "./auth-bootstrap-cache.js";
-import { noteServerModules } from "./features/pane-visibility/server-modules.js";
+import { noteChatPaneReady, noteServerModules } from "./features/pane-visibility/server-modules.js";
 import {
   CLI_RUNTIME_VISIBILITY_EVENT,
   readCliRuntimeVisibilityChange
@@ -1073,6 +1073,15 @@ export interface CustomAgentView {
 export interface PublicSiteView { id: string; slug: string; url: string; title: string; status: "PENDING" | "LIVE" | "EXPIRED" | "DELETED"; fileCount: number; byteSize: number;
   expiresAt: string; createdAt: string; publishedAt: string | null }
 
+export const SESSION_COOKIE_REFUSED_MESSAGE = "Signed in, but this browser did not keep the session cookie, so the next page would ask you to sign in again. Allow cookies for this site (Safari: Settings > Privacy), open Space at the exact address the installer printed, or use another browser.";
+
+/** A sign-in the browser did not store (cookie refused) would silently reload the login form; say why instead. */
+async function confirmSessionKept<T>(result: T): Promise<T> {
+  const me = await request<AuthMe>("/api/auth/me");
+  if (!me.isAuthenticated) throw new Error(SESSION_COOKIE_REFUSED_MESSAGE);
+  return result;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     ...((init?.headers as Record<string, string> | undefined) ?? {})
@@ -1462,7 +1471,7 @@ function createKeyedDeduplicatedFlight<T>(fetcher: (key: string) => Promise<T>, 
   };
 }
 
-const fetchCodexEnvironment = createDeduplicatedFlight(() => request<CodexEnvironment>("/api/codex/environment"), 15_000);
+const fetchCodexEnvironment = createDeduplicatedFlight(() => request<CodexEnvironment>("/api/codex/environment").then(noteChatPaneReady), 15_000);
 const fetchToolbarUsageAccounts = createDeduplicatedFlight(() => request<CodexUsageAccountList>("/api/admin/codex-usage-accounts"), 15_000);
 const fetchToolbarAntigravityUsageAccounts = createDeduplicatedFlight(() => request<AntigravityUsageAccountList>("/api/admin/antigravity-usage-accounts"), 15_000);
 const fetchToolbarClaudeUsageAccounts = createDeduplicatedFlight(() => request<ClaudeUsageAccountList>("/api/admin/claude-usage-accounts"), 15_000);
@@ -1523,7 +1532,7 @@ export const api = {
     request<SetupClaimResponse>("/api/setup/claim", {
       method: "POST",
       body: JSON.stringify(input)
-    }).then(noteServerModules).then(noteSignedInUser),
+    }).then(confirmSessionKept).then(noteServerModules).then(noteSignedInUser),
   setupOverview: () => request<SetupOverview>("/api/setup/overview"),
   askSetupAssistant: (question: string, signal?: AbortSignal) => request<{ available: boolean; modelId: string | null; message: string }>("/api/setup/assistant", { method: "POST", body: JSON.stringify({ question }), signal }),
   beginSetupCaptureCheck: (draftRevision: number) => request<{ checkId: string; colors: string[] }>("/api/setup/capture/checks", { method: "POST", body: JSON.stringify({ draftRevision }) }),
@@ -1561,9 +1570,12 @@ export const api = {
     request<{ run: SetupRun; plan: SetupPlan; tasks: SetupTask[]; receipts: SetupReadinessReceipt[] }>(
       `/api/setup/runs/${encodeURIComponent(runId)}/reconcile`, { method: "POST", body: JSON.stringify({ taskId }) }),
   finishSetupRun: (run: Pick<SetupRun, "id">, plan: Pick<SetupPlan, "draftRevision" | "planDigest">) =>
-    request<SetupOverview>("/api/setup/finish", { method: "POST", body: JSON.stringify({ runId: run.id, draftRevision: plan.draftRevision, planDigest: plan.planDigest }) }),
+    // The CLI list cached during setup still shows OpenCode not ready, so the first pane never attached (plan RSGA3 step 6).
+    request<SetupOverview>("/api/setup/finish", { method: "POST", body: JSON.stringify({ runId: run.id, draftRevision: plan.draftRevision, planDigest: plan.planDigest }) })
+      .then((overview) => { invalidateCliRuntimes(); return overview; }),
   setupStarterRoom: () =>
-    request<SetupStarterRoomResponse>("/api/setup/starter-room", { method: "POST" }),
+    request<SetupStarterRoomResponse>("/api/setup/starter-room", { method: "POST" })
+      .then((room) => { invalidateCliRuntimes(); return room; }),
   startSetupConnectionChecks: () =>
     request<SetupConnectionCheckRun>("/api/setup/connection-check-runs", { method: "POST" }),
   startSetupConnectionCheck: (connectionId: string) =>
@@ -1595,7 +1607,7 @@ export const api = {
     return request<AuthMe>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password })
-    }).then(noteServerModules).then(noteSignedInUser);
+    }).then(confirmSessionKept).then(noteServerModules).then(noteSignedInUser);
   },
   /** inApp: the desktop app's sign-in, where the mailed link is pasted back (its links open in another browser). */
   requestPasswordReset: (email: string, inApp = false) =>

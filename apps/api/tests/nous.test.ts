@@ -2075,6 +2075,22 @@ describe("Nous's tool rows", () => {
     await late;
     expect((await row()).status).toBe("DONE");
   });
+
+  it("state.running.working names the tool still running, for the phone's \"Working on…\" (plan clipboard:wRch_ZXi5o9t step A3)", async () => {
+    let finish!: (outcome: { ok: boolean; display: string; result: string }) => void;
+    const hung = new Promise<{ ok: boolean; display: string; result: string }>((done) => { finish = done; });
+    let call!: Promise<unknown>;
+    const f = serviceFixture([async (input, service) => {
+      call = service.callTool(owner, input.turnId, "space_read_pane", { room: "Cleo", pane: "Emma" }, "toolu_working");
+      await call;
+      return { text: "Done.", isError: false };
+    }], { tools: { execute: vi.fn(async () => hung) } });
+    await f.service.send(owner, "Τι κάνει η Emma;");
+    await vi.waitFor(async () => expect((await f.service.state(owner)).running?.working).toMatch(/Emma/));
+    finish({ ok: true, display: "Read Emma's screen", result: "Emma (state IDLE)." });
+    await f.service.idle(owner);
+    expect((await f.service.state(owner)).running).toBeNull();
+  });
 });
 
 describe("Nous's worker call", () => {
@@ -2438,6 +2454,35 @@ describe("Nous's turns", () => {
     expect(shown).toEqual(["Ψάχνω τώρα.", "Το φθηνότερο: Προστατευτικό Honor 6, €0,34."]);
   });
 
+  it("an inbox line's onDone gets the answer its turn stored, and nothing after NOTHING_NEW (a watched page's card, operator 14/12)", async () => {
+    const f = serviceFixture([async () => ({ text: "Η τιμή άλλαξε: 12,50 €.", isError: false }), async () => ({ text: "NOTHING_NEW", isError: false })], { limits: { inboxDebounceMs: 10 } });
+    const answers: string[] = [];
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: prices 10.00EUR -> 12.50EUR", async (answer) => { answers.push(answer); });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: stock words none -> in stock", async (answer) => { answers.push(answer); });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(answers).toEqual(["Η τιμή άλλαξε: 12,50 €.", ""]);
+  });
+
+  it("on a Nous Cloud box in Simple the answer to a routine or a watched page the person set shows; a room check's stays hidden (gate 14/12)", async () => {
+    // The watched page's first turn fails (every model busy, lab 04:45Z): its line waits for the next turn instead of being lost.
+    const f = serviceFixture([async () => ({ text: "Βραδινή σύνοψη: τίποτα νέο.", isError: false }), async () => ({ text: "Room check: all fine.", isError: false }),
+      async () => { throw new Error(NOUS_CLOUD_NO_MODEL.en); }, async () => ({ text: "Η τιμή άλλαξε: 12,50 €.", isError: false })],
+    { cloudBox: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
+    await f.service.notice(owner, "routine:task:a:2026-12-14T04:10:00.000Z", "Routine due: Evening summary");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "room-watchdog:main", "Room watchdog, room Main: 2 panes idle");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(2));
+    await f.service.idle(owner);
+    await f.service.notice(owner, "page-trigger:page-watch-charger", "Watched page changed: prices 10.00EUR -> 12.50EUR");
+    await vi.waitFor(() => expect(f.requests).toHaveLength(4));
+    expect(f.requests[3]!.prompt).toContain("Watched page changed");
+    await f.service.idle(owner);
+    const shown = (await f.service.messagePage(owner, 50, { sinceClear: true })).messages.filter((message) => message.kind === "ANSWER").map((message) => message.content);
+    expect(shown).toEqual(["Βραδινή σύνοψη: τίποτα νέο.", "Η τιμή άλλαξε: 12,50 €."]);
+  });
+
   it("on a Nous Cloud box with a browser a background turn keeps the show-me rule, so it shows the pane's screenshot (fast.19 lab 3/12)", async () => {
     const f = serviceFixture([async () => ({ text: "Ψάχνω τώρα.", isError: false }), async () => ({ text: "Honor 6, €0,34.", isError: false })],
       { cloudBox: true, cloudBrowser: true, limits: { inboxDebounceMs: 10 }, settings: async () => nousSettingsSchema.parse({ enabled: true, cloudMode: "simple" }) });
@@ -2739,6 +2784,27 @@ describe("Nous's turns", () => {
       expect(done).toHaveBeenCalledTimes(1);
       expect(acted).toHaveBeenCalledWith(owner, ["request-done:open:abc"]);
       expect(f.requests).toHaveLength(2);
+      expect(await answers(f)).toEqual([]);
+    }, 30_000);
+
+    it("operator 15/12: an alone line (the task review) runs as its own turn, and an unmoved item gets one re-run, then is given up", async () => {
+      const f = serviceFixture([nothing, nothing, nothing, nothing]);
+      const review: NousTurnItem = { key: "task-review:2026-12-15", kind: "TASKS", line: "Daily task review", refs: ["task:a"] };
+      await f.service.notice(owner, "pane-report:x", "Pane x reported progress on its plan.");
+      await f.service.notice(owner, review.key, "Daily task review: decide on each agent task.", undefined, { items: [review], alone: true });
+      await vi.waitFor(() => expect(f.requests).toHaveLength(3), { timeout: 15_000 });
+      await f.service.idle(owner);
+      expect(f.requests.map((request) => request.reason)).toEqual(["INBOX", "INBOX", "INBOX"]);
+      expect(f.requests[0]!.prompt).toContain("Daily task review: decide on each agent task.");
+      expect(f.requests[0]!.prompt).not.toContain("Pane x reported progress");
+      // The one re-run is alone too and carries its own hold line.
+      expect(f.requests[1]!.prompt).toContain("Held: your INBOX turn answered NOTHING_NEW while an item below had no act");
+      expect(f.requests[1]!.prompt).not.toContain("Pane x reported progress");
+      expect(f.requests[2]!.prompt).toContain("Pane x reported progress");
+      expect(f.requests[2]!.prompt).not.toContain("Held: your INBOX turn");
+      // Given up after its one re-run: no fourth turn.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(f.requests).toHaveLength(3);
       expect(await answers(f)).toEqual([]);
     }, 30_000);
 
@@ -3770,6 +3836,10 @@ describe("Nous's turns", () => {
     await f.service.idle(owner);
     expect(carried).toContain("# The operator wrote while this turn runs");
     expect(carried).toContain(": second");
+    // 14/12 nous_msg:89f9c312: the heading carries the turn's own mark, which only its prompt names, so the turn knows it is Space's and not injected.
+    const mark = /Space mark (\w+) \(yours/.exec(carried)?.[1];
+    expect(mark).toMatch(/^[0-9a-f]{8}$/);
+    expect(f.requests[0]!.prompt).toContain(`Space mark ${mark}". With that exact mark`);
     expect(f.requests).toHaveLength(1);
     const messages = await f.repository.listMessages(owner, 20);
     expect(messages.find((message) => message.kind === "ANSWER")!.meta.replyTo).toHaveLength(2);
@@ -4098,7 +4168,7 @@ describe("Nous's turns", () => {
     const sent = new Promise<void>((resolve) => { arrived = resolve; });
     const results: string[] = [];
     const f = serviceFixture([async (input, service) => {
-      results.push((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Το κοιτάζω." }, "call-1")).result);
+      results.push((await service.callTool(owner, input.turnId, "space_reply_now", { text: "Checking." }, "call-1")).result);
       await sent;
       clock += 20 * 60_000 - 120_000;
       results.push((await service.callTool(owner, input.turnId, "space_world", {}, "call-2")).result);

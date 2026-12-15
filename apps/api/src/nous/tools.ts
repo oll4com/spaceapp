@@ -46,7 +46,7 @@ import { z } from "zod";
 import { operatorWordsBrief } from "./operator-words-brief.js"; import { engineerWorkerAnswer } from "./engineer-worker-answer.js";
 import { nousMemoryHasMetadata, operatorCitations, nousMemoryNeedsSource, nousObservation, nousProtectedNote, operatorDeletesNote, operatorMemoryNoteKey, sourcedNoteOutcome } from "./memory-authority.js";
 import { cliToggleRuntimeIds, planIsParked, planParkedSchema, planStepSchema, type PlanParked, type PlanStep, type ClipboardItem, type NousDecision, type Pane, type Room, type SpaceNotification, type NotificationSource, type TaskItem, type UpdatePlanProgressRequest, isNousApproval } from "@space/contracts";
-import { deferralHold, ledgerLines, OPEN_ENDED_WAIT, railDecisionLines } from "./daily-review.js";
+import { deferralHold, ledgerLines, NO_HOLD_MARK, OPEN_ENDED_WAIT, railDecisionLines } from "./daily-review.js";
 import { POOL_LOCK_RULE, type NousProviderRoom } from "./tokens.js";
 import { geminiQuotaHold, unsupportedPaneApiRoute } from "./pane-quota-guard.js";
 import { openPaneTypes } from "./open-pane-types.js";
@@ -65,7 +65,7 @@ import { spaceTypedTexts } from "../cli-prompt-submit.js";
 import { classifyNousOutgoing, classifyNousPrompt } from "./guardrails.js";
 import { findApprovedResend, hotfixAskProblem } from "./release-redeliver.js";
 import { copilotsOnlyRefusal } from "./pane-placement.js";
-import { busyHandOff, busyPaneGuard, CLAUDE_PANE_EFFORT_NOTE, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
+import { busyHandOff, busyPaneGuard, CLAUDE_PANE_EFFORT_NOTE, toPlanOwner, freeZenOpenRefusal, TOOL_COPILOT_MODES, GLM_HELPER_MODEL, glmOpening, openCodeLimitStranded, withGlmModel, workingGuard } from "./busy-pane-guard.js";
 import { oneHold } from "./one-hold.js"; import { closeAsksSave } from "./close-asks-save.js";
 export { queuedPromptsReader } from "./busy-pane-guard.js";
 import { answerWithoutCliHold, approvalAnsweredSince, noAiCliPane } from "./approved-pane-delivery.js";
@@ -78,7 +78,8 @@ import { labTestHold, namesShortId, unpanedCardHint, waitsOnOperatorClaim } from
 import { paneLaterHold, spaceKeepsPane } from "./pane-later-holds.js";
 import { nousOpsGatewayText, nousOpsNousCloudText, nousOpsServicesText, nousOpsUsageText } from "./ops-views.js";
 import { nousProgressText } from "./progress.js";
-import { historicalToolHold, PLAN_MAP_ANSWER, WEB_READ_SITE_DOWN } from "./tool-holds.js";
+import { historicalToolHold, PLAN_MAP_ANSWER } from "./tool-holds.js";
+import { webReadHold } from "./web.js";
 import { NOUS_PLAN_DECISIONS_RULE, waitAsksUnlinkedDecisions, waitDecisionIds } from "./plan-needs-you.js";
 import { holdCalmPrompts, holdUnlessAllowed, MODEL_MENU_LACKS } from "./held-dispatch.js";
 import { NOUS_AWAY_GRANTS } from "./away.js";
@@ -103,7 +104,7 @@ import { forcedRestartRefusal, restartAdvice } from "./pane-restart.js";
 import { namedHeldNote, notHandsRefusal, raisedAgainWithFiles, releaseNamedHeld } from "./hands-only.js";
 export { asksOperator, handsKind, heldNeedsHands } from "./hands-only.js";
 import { decisionWithFiles } from "./approval-files.js";
-import { showLook } from "./look-show.js"; import { coercedScalarArgs, flatPlanStep } from "./arg-coercion.js";
+import { showLook } from "./look-show.js"; import { coercedScalarArgs, flatPlanStep } from "./arg-coercion.js"; import { youngByNameGuard } from "./young-pane-by-name.js";
 import { redactMemoryText, SpaceConflictError, SpaceFeatureDisabledError } from "@space/runtime";
 
 /** Nous's tools: room actions reuse the Room Agent's tools as the owner, in the owner's rooms only; critical work has no tool, so Nous asks the operator and the server acts on their yes. */
@@ -116,12 +117,12 @@ export function createNousTools(deps: NousToolDeps) {
     mailCodeHold, checkoutHold, paneSends, workTargets, noteWorkSends, claimWork, queueKey, queueInFlight, noteQueueSend,
     forgetQueueSend, mailReads, mailRetryAt, attachmentNames, failedAttachments, mailElsewhere, mailAccountFor, mailLimited, mailFailed, capNote,
     findRoom, matchPane, openPanes, closedPane, fullDecisionId, closedNamed, paneTextTarget, noBrowserWhy, reopensWithTask,
-    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, paneRoom,
+    routeSharers, deferralProblem, jobWake, paneWaits, planPaneNow, findPane, pickElsewhere, chatPrivate, findPaneToRead, goneReports, paneRoom,
     operatorAskStays, needsYouGuard, dueTasks, taskGuard, operatorOrderedClose, operatorOrderedCloseBy, operatorPanesGuard,
     closeAfterTask, quotaGuard, maxRefusals, noRoomGuard, livePools, paneSince, operatorWorkGuard, openWorkGuard, saveToMemoryGuard,
     closeReadyGuard, saveBeforeClose, actionPaneRefs, findLink, boundClosed, roomCtx, fromRoom, cliUp, readStarting, readAfterReopen,
     reopenPanes, CLI_STARTING, NOT_READY, notReadyPanes, withSessionPanes, sendFailureText, briefGuard, askHint, planMapText, planList,
-    readPane
+    readPane, reusedName
   } = createToolKit(deps);
 
   const handlers: { [K in NousToolName]: (args: z.infer<typeof schemas[K]>, ctx: NousToolContext) => Promise<NousToolOutcome> } = {
@@ -275,11 +276,11 @@ export function createNousTools(deps: NousToolDeps) {
         if (notReady.length) return handlers.space_send_to_pane({ ...args, room: room.id, panes: rest.map((pane) => pane.id) }, ctx).then((sent) => ({ ...sent, result: `Not sent to ${notReady.map((item) => paneLabel(item.pane)).join(", ")}, the rest got it: do not send ${notReady.length === 1 ? "it" : "them"} "save to memory" again until that clears.\n${reasons}\n${sent.result}` }));
       }
       const handOff = (occupied: { held: Pane[]; text: string }, free: Pane[], label = "busy pane") => busyHandOff({ ...occupied, sent: args.text }, free, room, (type, count) => execute("space_open_panes", { room: room.id, panes: [{ type, count }] }, ctx), () => deps.listPanes(room.id), (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx), (opened) => noteWorkSends(ctx.owner, opened.map((pane) => ({ pane, text: args.text }))), (_display, result) => hold(`Not sent: ${label}`, result), async (ids) => fromRoom(await deps.roomTool("close_pane", { panes: ids }, roomCtx(ctx, room.id, true))));
-      const theirs = saving ? null : await operatorWorkGuard(panes, ctx);
+      const theirs = saving ? null : await operatorWorkGuard(panes, ctx, args.text);
       if (theirs) {
         const rest = panes.filter((pane) => !theirs.held.includes(pane));
         // upgrade:2026-12-13 REVIEW (4 refused sends to Jack in an hour, resent each time): the work goes to a new pane of the same CLI, as for a busy pane.
-        if (!rest.length) return handOff(theirs, [], "the operator's pane");
+        if (!rest.length) return await toPlanOwner(deps, await deps.listPanes(room.id), theirs, args.text, ctx, (ids) => handlers.space_send_to_pane({ ...args, room: room.id, panes: ids }, ctx)) ?? handOff(theirs, [], "the operator's pane");
         const sent = await handlers.space_send_to_pane({ ...args, room: room.id, panes: rest.map((pane) => pane.id) }, ctx);
         return { ...sent, result: `${theirs.text}\n${sent.result}` };
       }
@@ -867,7 +868,7 @@ export function createNousTools(deps: NousToolDeps) {
         panes.push(found.pane);
       }
       const ids = panes.map((pane) => pane.id);
-      const operators = await operatorPanesGuard(panes, ctx, room, args.force === true ? args.operatorMessageId : undefined);
+      const operators = await operatorPanesGuard(panes, ctx, room, args.force === true ? args.operatorMessageId : undefined) ?? (args.force === true ? null : youngByNameGuard(args.panes, panes, reusedName));
       if (operators) return operators;
       if (deps.closeOperatorPanes && !(await deps.closeOperatorPanes(ctx.owner))) {
         const own = new Set((await deps.paneWatch?.list(ctx.owner).catch(() => []) ?? []).filter((check) => check.verdict === "OPERATOR_TEST").map((check) => check.paneId));
@@ -1999,9 +2000,9 @@ export function createNousTools(deps: NousToolDeps) {
     async space_copilot_items(_args, ctx) {
       if (!deps.copilots) return fail("Copilots are unavailable");
       const items = await deps.copilots.items(ctx.owner);
-      return { ok: true, display: "Read the copilots", result: clip(items.length ? items.map((item) =>
+      return { ok: true, display: "Read the copilots", result: sinceLastRead(`copilots\u0000${ctx.owner}`, ctx.turnId, clip(items.length ? items.map((item) =>
         `${item.copilot} ${item.kind} [${item.id}]${item.paneId ? ` pane ${item.paneId}` : ""}: ${item.title}${item.detail ? ` — ${item.detail}` : ""}`).join("\n")
-        : "No copilot waits on anything.") };
+        : "No copilot waits on anything."), "read them again after a copilot's new report or an answer you gave it") };
     },
     async space_copilot_state(args, ctx) {
       if (!deps.copilots) return fail("Copilots are unavailable");
@@ -2462,7 +2463,7 @@ export function createNousTools(deps: NousToolDeps) {
       const checkKey = `${ctx.turnId}|decision-check|${args.title}`;
       const sayHold = lessonsShown.has(checkKey) || ctx.turn?.reason === "HELPER" ? null : manualForAutomaticHold({ pick, context: [args.title, args.body].join("\n") })
         ?? await releaseLeavesOutHold({ title: args.title, text: [args.body, args.recommendation, typeof target?.text === "string" ? target.text : ""].join("\n") }, () => deps.plans.list(ctx.owner, false))
-        ?? operatorSaidHold(await deps.listConversation?.(ctx.owner).catch(() => []) ?? [], args.title, args.body, Date.now(), pick);
+        ?? operatorSaidHold(await deps.listConversation?.(ctx.owner).catch(() => []) ?? [], args.title, args.body, Date.now(), pick, [ctx.turn?.operatorMessage?.id ?? "", ...ctx.turn?.replyTo ?? []]);
       if (sayHold) lessonsShown.set(checkKey, Date.now());
       const soft = oneHold(lesson, against, sayHold ? hold(...sayHold) : null);
       if (soft) return soft;
@@ -2729,7 +2730,7 @@ export function createNousTools(deps: NousToolDeps) {
       const [closed, ...older] = found.pane && found.room.id === named.room.id ? [] : await closedNamed(named.room, args.pane);
       if (closed) found = { room: named.room, pane: closed, problem: null, note: `(${reopensWithTask(closed)}${older.length
         ? `; the room's older closed "${args.pane}": ${older.map((pane) => pane.id).join(", ")}` : ""}. Its reports as they were:) ` };
-      if (!found.pane) return fail(`Could not find ${args.pane}`, found.problem!);
+      if (!found.pane) { const gone = await goneReports(ctx.owner, args.pane, found.problem, args.limit ?? 10); return gone ? { ok: true, display: `Read ${args.pane}'s reports`, result: gone } : fail(`Could not find ${args.pane}`, found.problem!); }
       await deps.paneWatch?.read(ctx.owner, found.room.id, found.pane.id).catch(() => undefined);
       return { ok: true, display: `Read ${paneLabel(found.pane)}'s reports`, result: sinceLastRead(`reports\u0000${ctx.owner}\u0000${found.pane.id}\u0000${args.limit ?? 10}`, ctx.turnId, `${found.note}${await deps.paneReports(ctx.owner, found.pane, args.limit ?? 10)}`, "read them again after the pane's new report or notification; space_read_pane shows its screen now") };
     },
@@ -2819,14 +2820,8 @@ export function createNousTools(deps: NousToolDeps) {
     },
     async space_web_read(args) {
       if (!deps.web) return fail("Web reading is unavailable");
-      try {
-        return { ok: true, display: nousToolLabel("space_web_read", args).replace(/^Reading/, "Read"), result: await deps.web.read(args) };
-      } catch (error) {
-        // 18/11: a binary page is what the page is; 7/12 (findbusiness.gr ×4): a site down for both readers is the site's state. Neither is a failed read.
-        const message = error instanceof Error ? error.message : String(error);
-        if (/, not a text page\.$/.test(message) || WEB_READ_SITE_DOWN.test(message)) return hold("Not read", WEB_READ_SITE_DOWN.test(message) ? message : `${message} Read another page, or a text version of it.`);
-        throw error;
-      }
+      try { return { ok: true, display: nousToolLabel("space_web_read", args).replace(/^Reading/, "Read"), result: await deps.web.read(args) }; }
+      catch (error) { const held = webReadHold(error); if (held) return hold("Not read", held); throw error; }
     },
     async space_web_search(args, ctx) {
       if (!deps.web) return fail("Web search is unavailable");
@@ -2844,6 +2839,10 @@ export function createNousTools(deps: NousToolDeps) {
     async space_net_check(args) {
       if (!deps.web) return fail("Network checks are unavailable");
       return { ok: true, display: nousToolLabel("space_net_check", args).replace(/^Checking/, "Checked"), result: await deps.web.check(args) };
+    },
+    async space_self_check(args) {
+      if (!deps.web?.selfCheck) return fail("Self-check is unavailable");
+      return { ok: true, display: nousToolLabel("space_self_check", args).replace(/^Self-checking/, "Self-checked"), result: await deps.web.selfCheck(args) };
     },
     async space_git(args) {
       if (!deps.git) return fail("Reading git is unavailable");
@@ -3455,7 +3454,7 @@ export function createNousTools(deps: NousToolDeps) {
         if (OPEN_ENDED_WAIT.test(words) && !deferralHold(words)) memoryNote(ctx, `From your memory: "${clipText(followup.note ?? "", 160)}" waits on something with no known time, `
           + "so a clock follow-up only guesses. Check it now; to be woken when a pane's turn ends give room and pane, for a ticket give ticket; or name the time it really happens (a date, a reset, an ETA).");
         const runNow = await deferralProblem(ctx.owner, followup.note ?? "", followup.at ?? (followup.inMinutes ? new Date(Date.now() + followup.inMinutes * 60_000).toISOString() : null), reason);
-        if (runNow) memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`);
+        if (runNow) { memoryNote(ctx, `From your memory: ${runNow.replace(/ Nothing was set\.$/, "")}`); if (followup.note) followup.note = `${followup.note} ${NO_HOLD_MARK}`; }
         // A notification that waits on no one (closed already, or no operator ask still open) is resolved now, not reminded of.
         if (!reason && deps.notifications?.get) for (const id of new Set(followup.note?.match(/\bnotification:[A-Za-z0-9_-]{6,80}/g) ?? [])) {
           const item = await deps.notifications.get!(ctx.owner, id).catch(() => null);
@@ -3805,7 +3804,7 @@ export function createNousTools(deps: NousToolDeps) {
     } catch (error) {
       orderLessonNotes.delete(`${ctx.owner}:${ctx.callId}`); claim.release();
       // Plan ro5ukMcJnIk4 step 2: the public-address gate (private, local or credentialed hosts) is a refusal, not a failed check.
-      if (error instanceof PublicUrlRefusedError && PUBLIC_ADDRESS_GATE.test(error.message)) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
+      if (error instanceof PublicUrlRefusedError && (tool === "space_self_check" || PUBLIC_ADDRESS_GATE.test(error.message))) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
       // 9/11 tool errors (59 failed in 7 days): the secret-path and private-file guards (files.ts, git.ts) refused correctly; GATE, not a mistake.
       if (error instanceof Error && (SECRET_OR_PRIVATE_GATE.test(error.message) || NAMES_NEXT_CALL.test(error.message))) return hold(`${nousToolLabel(tool, raw)}: refused`, error.message);
       // A guessed path or artifact id is answered with the nearest paths, a folder's files or the newest artifact: a refusal; the live answer matches the score (tool-holds.ts), so binary or over-size reads too.
@@ -3836,7 +3835,7 @@ export function createNousTools(deps: NousToolDeps) {
     if (exact) return exact;
     return planByRef(id, () => deps.plans.list(owner, false));
   }
-  const idKind = async (owner: string, id: string) => idKindNote(id, await deps.notifications.list(owner).catch(() => []), await deps.tasks.list(owner).catch(() => []));
+  const idKind = async (owner: string, id: string) => idKindNote(id, await deps.notifications.list(owner).catch(() => []), await deps.tasks.list(owner).catch(() => []), await deps.copilots?.engineerProjects?.(owner).catch(() => []) ?? []);
 
   /** R19-2, R28-1: a guessed clipboard id names the open plans sharing its words. */
   async function unknownItemNote(owner: string, id: string) {

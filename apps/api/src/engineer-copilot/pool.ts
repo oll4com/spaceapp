@@ -58,6 +58,8 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
   // Live 11/12: Opus workers were held by the gateway's pace cap while providerRooms (week quota) still showed room; the model that stalled a worker is skipped until then.
   const heldModels = new Map<string, number>();
   const held = (modelId: string) => (heldModels.get(modelId) ?? 0) > Date.now();
+  // Live 14/12: a worker held open for the operator refused its close every minute (69 warns/day); each refusal reason is told once per pane.
+  const closeRefused = new Map<string, string>();
 
   async function pickModel(owner: string): Promise<{ modelId: string; runtimeId: string; claudeShut: boolean } | string> {
     const rooms = (await deps.providerRooms?.(owner).catch(() => [])) ?? [];
@@ -86,7 +88,12 @@ export function createEngineerPool(deps: EngineerPoolDeps) {
       const held = project && !ENGINEER_CLOSED_STATUSES.includes(project.status) && project.status !== "READY" && project.status !== "QUEUED"
         && (!project.paneId || project.paneId === worker.id) && !live.some((other) => workerOf(other) === project.id);
       if (held) { live.push(worker); continue; }
-      await deps.closePane(owner, worker).then(() => result.closed.push(worker.id), (error: unknown) => deps.log.warn({ err: error, paneId: worker.id }, "Engineer pool could not close a worker"));
+      await deps.closePane(owner, worker).then(() => { result.closed.push(worker.id); closeRefused.delete(worker.id); }, (error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (closeRefused.get(worker.id) === reason) return;
+        closeRefused.set(worker.id, reason);
+        deps.log.warn({ err: error, paneId: worker.id }, "Engineer pool could not close a worker");
+      });
       kicked.delete(worker.id);
     }
     for (const worker of live) {

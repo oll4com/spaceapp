@@ -5,12 +5,13 @@ import { api } from "../../api.js";
 import { MemoryChangeSetPanel } from "./MemoryChangeSetPanel.js";
 import { MemoryIssueList } from "./MemoryIssueList.js";
 import { MemoryJobsPanel } from "./MemoryJobsPanel.js";
+import { memoryErrorText } from "./memory-errors.js";
 
 /** ADR-006's review surfaces: open maintenance issues, change sets and maintenance jobs (desktop and tablet). */
 export function MemoryReviewView({ onOpenRecord }: { onOpenRecord: (recordId: string) => void }) {
   const [issues, setIssues] = useState<MemoryGraphIssue[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const onError = useCallback((caught: unknown) => setError(caught instanceof Error ? caught.message : "The memory review action failed."), []);
+  const onError = useCallback((caught: unknown) => setError(memoryErrorText(caught, "The memory review action failed.")), []);
 
   useEffect(() => {
     let active = true;

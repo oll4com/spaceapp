@@ -249,6 +249,25 @@ describe("Nous › «Εισερχόμενα» v2 in four tabs (plans clipboard:a
     expect(screen.queryByRole("textbox", { name: "Follow-up for Nous" })).toBeTruthy();
   });
 
+  it("operator 14/12: Done and Seen all leave at once and run in the background; a refusal brings the card back with the reason", async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    apiMock.actInbox.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }) as never);
+    render(<Harness />);
+    await screen.findByRole("article", { name: "Pick a colour" });
+    openTab(/^Done/);
+    fireEvent.click(within(screen.getByRole("article", { name: "Rename the tab" })).getByRole("button", { name: "Seen it" }));
+    expect(screen.queryByRole("article", { name: "Rename the tab" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Inbox tabs" })).getByRole("button", { name: /^Done/ }).textContent).toBe("Done");
+    refuse(new Error("Server busy"));
+    expect(await screen.findByRole("article", { name: "Rename the tab" })).toBeTruthy();
+    expect(screen.getByText("Not done: Rename the tab (Server busy). It is back in the Inbox.")).toBeTruthy();
+
+    apiMock.inboxDoneAll.mockImplementationOnce(() => new Promise(() => undefined) as never);
+    openTab(/^Updates/);
+    fireEvent.click(screen.getByRole("button", { name: "Seen all" }));
+    expect(titles()).toEqual([]);
+  });
+
   it("opens when the bell asks for the inbox", async () => {
     render(<Harness />);
     requestInboxView();

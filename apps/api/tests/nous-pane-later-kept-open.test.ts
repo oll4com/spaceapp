@@ -42,3 +42,15 @@ describe("space_pane_checked on a pane close_pane keeps for its due task", () =>
     expect((await check([], "Space refused the close."))?.display).toBe("need not stay open");
   });
 });
+
+// Operator 15/12 nous_msg:7e13ef86: Felix/Bob and Hugo, their plans' steps still open, were told to save and close after a WAITING_DATE note.
+describe("space_pane_checked on a pane whose plan has an open step", () => {
+  it("names its next step, never a save or close", async () => {
+    const hint = await paneLaterHold({ verdict: "WAITING_DATE", note: "Step 2 waits on ticket ef46 and the promote." }, pane, async () => [], async () => "Send it exactly \"save to memory\"", Date.now(),
+      { owner: "user:o", deps: { closeouts: { roomCloseouts: async () => [{ pane, skip: "plan-open" } as unknown as RoomCloseout], savedUnprompted: async () => new Set([pane.id]) } } });
+    expect(hint?.display).toBe("has unfinished work");
+    expect(hint?.result).toContain("next runnable step");
+    expect(hint?.result).not.toMatch(/close it now|and close it once|Send it exactly/);
+    expect(await run("plan-open")).toMatchObject({ display: "has unfinished work" });
+  });
+});

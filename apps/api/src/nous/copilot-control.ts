@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { Pane, PaneCliSession } from "@space/contracts";
 import type { SpaceStore } from "@space/runtime";
 import { paneLabel } from "./digest.js";
+import { handoverTarget } from "./quota-handover.js";
+import type { NousProviderRoom } from "./tokens.js";
 
 /**
  * space_copilot_control (plan clipboard:8s0ZNiO3q5ZT step 1): Nous starts and stops a copilot pane's CLI agent, pauses or
@@ -82,7 +84,15 @@ export async function startPaneCli(deps: PaneCliStartDeps, owner: string, pane: 
 // 14/11: controlInvoke now names the 500's op and cause (`NOT CONFIRMED <op>: <cause>. It may have run in part…`, app.ts); the cause is kept.
 const INTERNAL_ERROR = /^(?:The request could not be completed\.|Protected control failed \(HTTP 5\d\d\)\.|NOT CONFIRMED (\S+ \S+: [\s\S]*?)\. It may have run in part[\s\S]*)$/;
 
-export function createCopilotControl(deps: { invoke: CopilotInvoke; store: Pick<SpaceStore, "getActivePaneCliSession" | "listPaneCliSessions">; start?: PaneCliStartDeps["start"]; hostRunning?: PaneCliStartDeps["hostRunning"]; gatewayAccount?: PaneCliStartDeps["gatewayAccount"] }) {
+/** 14/12 Emma: an Engineer lead left on another CLI (Gemini) moves to Opus, or Astra while Claude has no room (operator 5/12), before it starts. */
+async function engineerLeadOnCodeCli(deps: { invoke: CopilotInvoke; providerRooms?(owner: string): Promise<NousProviderRoom[]> }, owner: string, pane: Pane): Promise<Pane | null> {
+  if (pane.mode !== "ENGINEER_COPILOT" || pane.terminalRuntimeId === "cli:claude" || pane.terminalRuntimeId === "cli:codex") return null;
+  const target = handoverTarget((await deps.providerRooms?.(owner).catch(() => [])) ?? [], true) ?? { runtimeId: "cli:claude", modelId: "claude-opus-5-5" };
+  await deps.invoke(owner, "PATCH", `/api/panes/${encodeURIComponent(pane.id)}`, { terminalRuntimeId: target.runtimeId, modelId: target.modelId });
+  return { ...pane, terminalRuntimeId: target.runtimeId, modelId: target.modelId };
+}
+
+export function createCopilotControl(deps: { invoke: CopilotInvoke; store: Pick<SpaceStore, "getActivePaneCliSession" | "listPaneCliSessions">; start?: PaneCliStartDeps["start"]; hostRunning?: PaneCliStartDeps["hostRunning"]; gatewayAccount?: PaneCliStartDeps["gatewayAccount"]; providerRooms?(owner: string): Promise<NousProviderRoom[]> }) {
   const control = async (owner: string, pane: Pane, action: CopilotControlAction): Promise<string> => {
     const prefix = routePrefix[pane.mode];
     const name = paneLabel(pane);
@@ -94,6 +104,13 @@ export function createCopilotControl(deps: { invoke: CopilotInvoke; store: Pick<
         if (!running(active)) return `${name}'s agent is not running.`;
         await deps.invoke(owner, "POST", `${at}/cli/interrupt`, { reason: "Stopped by Nous." });
         return `Stopped ${name}'s agent.`;
+      }
+      const moved = await engineerLeadOnCodeCli(deps, owner, pane);
+      if (moved) {
+        // The old CLI's session is replaced, as the pane's own Restart does.
+        await openPaneCliSession(deps, owner, moved, running(active));
+        await deps.start?.(moved);
+        return `Moved ${name}'s agent from ${pane.terminalRuntimeId} to ${moved.terminalRuntimeId} (${moved.modelId}; the Engineer Copilot runs only on Opus or Astra) and started it.`;
       }
       // With the headless start wired in, a record without a process is started too, never left waiting for a terminal.
       if (deps.start && deps.hostRunning) {

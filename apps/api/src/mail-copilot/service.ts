@@ -14,6 +14,8 @@ import { GmailMailboxError } from "../job-apply/gmail-mailbox.js";
 import { asksAboutAssessment, asksForAction, asksForTestOrInterview, asksToSchedule, sentences } from "../job-apply/mail-triage.js";
 import { operatorOrder, operatorOrderOverride, type OperatorMessageRefs } from "../copilot-operator-order.js";
 import { exclusiveJobLabels, jobLabelIdsOf } from "../job-apply/gmail-organize.js";
+import { createImapMailClient, type ImapOpen } from "./imap-client.js";
+import { connectorSealContext, type ConnectorCrypto } from "../dot-connectors.js";
 import { createGmailClient, mapLimited, type GmailClient, type GmailJson, type GmailMetadataReader } from "./gmail-client.js";
 import { classifyThreadChange, jobLabelChange, netThreadChanges, type GmailHistoryEntry } from "./history.js";
 import type { MailCopilotKickoff } from "./kickoff.js";
@@ -30,7 +32,7 @@ import { courtesyReply, needsPaymentCheck, OLLA_MAILBOX, PAID_CLAIM_NOT_FOUND, p
 import { OPERATOR_READS_ACCOUNT_REASON, operatorReadsAccount } from "./operator-reads.js";
 import { replyRuleUnmet } from "./reply-word-rule.js";
 import { RESET_ASK, resetRefusal } from "../signin-readback.js";
-import type { NousProgram, SiteSignin } from "@space/contracts";
+import type { MailImapAccountInput, NousProgram, SiteSignin } from "@space/contracts";
 
 /** The owner's Google connector: every account allowed for Space and an access token per capability. */
 export interface MailCopilotGoogleAccess {
@@ -54,6 +56,9 @@ export interface MailCopilotServiceOptions {
   /** The owner's Mail Campaigns sender addresses: their mail in an own mailbox is seed evidence the copilot never triages (Nous 11/12, plan gOeW-GAtCN5T). */
   campaignSenders?(owner: string): Promise<string[]>;
   gmailFetch?: typeof fetch;
+  /** Seals the read-only IMAP mailboxes' passwords (plan clipboard:c9d6Ld3lwEvJ); without it no IMAP mailbox is offered. `imapOpen`: tests. */
+  crypto?: ConnectorCrypto;
+  imapOpen?: ImapOpen;
   /** Open tracking (mail-campaigns/open-tracking.ts): one recipient's tracked HTML part; null when tracking is off on this instance. */
   track?(owner: string, input: { recipient: string; recipientName: string; subject: string; text: string; from?: string }): Promise<string> | null;
   /** The copilot's memory, activity feed / work queue and runs. */
@@ -397,6 +402,8 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const { repository } = options;
   const starting = new Map<string, Promise<boolean>>();
+  // 14/12 audit: a run end that repeats the last one's unhandled/unchecked line word for word told Nous nothing new (27 of 76 notices in 7 d).
+  const lastNeedsAction = new Map<string, string>();
   /**
    * Per owner|account (5/12: three Mail panes of one owner each read the same inboxes every hour): the hour (`YYYY-MM-DDTHH`, owner's zone)
    * of its last whole organize pass, the day of its last daily one (SKIPPED offered again), and, after Gmail refused a page (rate limit),
@@ -467,14 +474,23 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
   const paneSettings = (pane: Pane | null): MailCopilotPaneMetadata["settings"] => resolveMailCopilotPaneMetadata(pane?.mailCopilotMetadata).settings;
 
-  async function allowedAccounts(owner: string, pane: Pane | null): Promise<Array<{ email: string; capabilities: ConnectorCapability[]; inPane: boolean }>> {
+  async function allowedAccounts(owner: string, pane: Pane | null): Promise<Array<{ email: string; capabilities: ConnectorCapability[]; inPane: boolean; imap?: true }>> {
     const google = options.google();
-    if (!google?.googleConfigured) return [];
-    const accounts = await google.googleAccounts(owner).catch(() => []);
+    const accounts: Array<{ email: string; capabilities: ConnectorCapability[]; imap?: true }> = google?.googleConfigured ? await google.googleAccounts(owner).catch(() => []) : [];
+    // An IMAP mailbox is read only: MAIL_READ, so the pane reads and syncs it and every organize or send call is refused by its client.
+    for (const record of await imapRecords(owner)) if (!accounts.some((account) => account.email === record.accountEmail)) accounts.push({ email: record.accountEmail, capabilities: ["MAIL_READ"], imap: true });
     const inPane = new Set(paneAccountEmails(pane, accounts));
     return accounts.map((account) => ({ ...account, inPane: inPane.has(account.email) }));
   }
+  const imapRecords = (owner: string) => options.crypto ? repository.listImapAccounts(owner).catch(() => []) : Promise.resolve([]);
+  async function imapClient(owner: string, email: string): Promise<GmailClient | null> {
+    const record = (await imapRecords(owner)).find((entry) => entry.accountEmail === email);
+    if (!record) return null;
+    return createImapMailClient({ account: email, config: record.config, password: options.crypto!.open(record.passwordSealed, connectorSealContext("mail-copilot-imap", owner, email)), open: options.imapOpen });
+  }
   async function clientFor(owner: string, email: string, capability: ConnectorCapability = "MAIL_READ", foreground = false): Promise<GmailClient> {
+    const imap = await imapClient(owner, email);
+    if (imap) return imap;
     const google = options.google();
     if (!google?.googleConfigured) throw new SpaceConflictError("Google access is unavailable on this server.");
     const token = await google.googleAccessToken(owner, email, capability).catch((error: unknown) => {
@@ -1129,16 +1145,31 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
   }
 
   return {
+    /** The read-only IMAP mailboxes (no password). */
+    imapAccounts: async (owner: string) => (await imapRecords(owner)).map((record) => ({ email: record.accountEmail, host: record.config.host, port: record.config.port, user: record.config.user })),
+    /** Connects an IMAP mailbox after a login and an INBOX read succeed; the password is stored sealed only. */
+    async connectImap(owner: string, input: MailImapAccountInput): Promise<{ email: string; host: string }> {
+      if (!options.crypto) throw new SpaceConflictError("IMAP mailboxes need the connector key on this server.");
+      const email = input.email.toLowerCase();
+      const config = { host: input.host, port: input.port, secure: input.secure, user: input.user };
+      await createImapMailClient({ account: email, config, password: input.password, open: options.imapOpen }).profile().catch((error: unknown) => {
+        throw new SpaceConflictError(`${email}: the IMAP login or INBOX read failed (${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}).`);
+      });
+      await repository.setImapAccount(owner, { accountEmail: email, config, passwordSealed: options.crypto.seal(input.password, connectorSealContext("mail-copilot-imap", owner, email)) });
+      return { email, host: config.host };
+    },
+    disconnectImap: (owner: string, email: string) => repository.deleteImapAccount(owner, email.toLowerCase()),
     /** Every Google account allowed for Space, what it grants, whether this pane uses it and its inbox unread count. */
     async accounts(owner: string, pane: Pane | null): Promise<MailAccountSummary[]> {
       const accounts = await allowedAccounts(owner, pane);
       return mapLimited(accounts, 4, async (account): Promise<MailAccountSummary> => {
         const access = accessOf(account.capabilities);
-        if (access === "none" || !account.inPane) return { email: account.email, access, inPane: account.inPane, unread: null, error: null };
+        const imap = account.imap ? { imap: true as const } : {};
+        if (access === "none" || !account.inPane) return { email: account.email, access, inPane: account.inPane, unread: null, error: null, ...imap };
         try {
-          return { email: account.email, access, inPane: true, unread: await (await clientFor(owner, account.email)).labelUnread("INBOX"), error: null };
+          return { email: account.email, access, inPane: true, unread: await (await clientFor(owner, account.email)).labelUnread("INBOX"), error: null, ...imap };
         } catch (error) {
-          return { email: account.email, access, inPane: true, unread: null, error: gmailError(account.email, error).message.slice(0, 300) };
+          return { email: account.email, access, inPane: true, unread: null, error: gmailError(account.email, error).message.slice(0, 300), ...imap };
         }
       });
     },
@@ -1498,6 +1529,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     async nextItem(owner: string, pane: Pane, input: { waitMs: number }) {
       const deadline = Date.now() + Math.min(input.waitMs, NEXT_MAX_WAIT_MS);
       let scanned = false;
+      const pages = new Map<string, MailThreadsPage>();
       let scan: Awaited<ReturnType<typeof this.scanBacklog>> | null = null;
       for (;;) {
         const run = await repository.getActiveRun(pane.id);
@@ -1507,14 +1539,14 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           let item = await repository.takeNextItem(owner, pane.id, TAKEN_STALE_MS);
           if (!item && !scanned) {
             scanned = true;
-            await this.scanBacklog(owner, pane, run.id).catch((error: unknown) => record(owner, { paneId: pane.id, runId: run.id, type: "NOTE", message: `Backlog scan failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) }));
+            await this.scanBacklog(owner, pane, run.id, false, true, undefined, pages).catch((error: unknown) => record(owner, { paneId: pane.id, runId: run.id, type: "NOTE", message: `Backlog scan failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) }));
             item = await repository.takeNextItem(owner, pane.id, TAKEN_STALE_MS);
             // 5/12 nous_msg:ef603fae: before a run says done, the whole inbox is checked, not only the backlog window. Unhandled threads earlier runs
             // left come again (11/12): all of them in a run the operator started, in a run new mail started only those decided over an hour ago.
             if (!item) {
               const [start] = await repository.listEvents(owner, { paneId: pane.id, types: ["RUN_STARTED", "RUN_RESUMED"], limit: 1 });
               const byOperator = start?.runId === run.id && start.payload.byOperator === true;
-              scan = await this.scanBacklog(owner, pane, run.id, true, { keepAfter: byOperator ? Infinity : Date.parse(now()) - RECHECK_UNHANDLED_MS }).catch((error: unknown) => ({ created: 0, failed: [{ account: "all", message: error instanceof Error ? error.message : String(error) }], listed: {}, kept: {} }));
+              scan = await this.scanBacklog(owner, pane, run.id, true, { keepAfter: byOperator ? Infinity : Date.parse(now()) - RECHECK_UNHANDLED_MS }, undefined, pages).catch((error: unknown) => ({ created: 0, failed: [{ account: "all", message: error instanceof Error ? error.message : String(error) }], listed: {}, kept: {} }));
               item = await repository.takeNextItem(owner, pane.id, TAKEN_STALE_MS);
             }
           }
@@ -1535,8 +1567,11 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
             await record(owner, { paneId: pane.id, runId: run.id, type: "RUN_FINISHED", message: `Run finished: ${summarize(run.counters)}. ${inbox.text}`.slice(0, 2000),
               payload: { inbox: inbox.accounts, kept: scan.kept, ...(inbox.needsAction.length ? { needsAction: true } : {}) } });
             // A run is never "done" over an inbox it could not see or left unhandled: Nous hears it and the agent's answer says so.
-            if (inbox.needsAction.length) await Promise.resolve(options.notice?.(owner, `mail-copilot-inbox:${pane.id}`, `Mail Copilot ${pane.paneName ?? pane.title} (${pane.id}) finished a run `
-              + `${inbox.unchecked.length ? "WITHOUT checking the whole inbox" : "with INBOX threads nobody handles"}: ${inbox.needsAction.join("; ")}. ${inbox.text}`)).catch(() => undefined);
+            const needsAction = inbox.needsAction.join("; ");
+            const repeat = lastNeedsAction.get(pane.id) === needsAction;
+            lastNeedsAction.set(pane.id, needsAction);
+            if (needsAction && !repeat) await Promise.resolve(options.notice?.(owner, `mail-copilot-inbox:${pane.id}`, `Mail Copilot ${pane.paneName ?? pane.title} (${pane.id}) finished a run `
+              + `${inbox.unchecked.length ? "WITHOUT checking the whole inbox" : "with INBOX threads nobody handles"}: ${needsAction}. ${inbox.text}`)).catch(() => undefined);
             return { done: true as const, reason: "QUEUE_EMPTY" as const, item: null, run: finished, inbox: inbox.accounts, report: inbox.text, ...(inbox.needsAction.length ? { needsAction: inbox.needsAction } : {}) };
           }
         }
@@ -1563,7 +1598,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
      * The daily run's scan (`wholeInbox`) takes every inbox conversation, automated senders included, that no item decided
      * yet and none waits for; the hourly pass (`offerSkipped` false) leaves out the ones the copilot already skipped.
      */
-    async scanBacklog(owner: string, pane: Pane, runId: string | null, wholeInbox = false, offerSkipped: boolean | { keepAfter: number } = true, only?: string[]): Promise<{ created: number; failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }> {
+    async scanBacklog(owner: string, pane: Pane, runId: string | null, wholeInbox = false, offerSkipped: boolean | { keepAfter: number } = true, only?: string[], pages?: Map<string, MailThreadsPage>): Promise<{ created: number; failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }> {
       const settings = paneSettings(pane);
       const since = Date.parse(now()) - settings.backlogHours * 3_600_000;
       const threads: MailThreadSummary[] = [];
@@ -1571,10 +1606,15 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
       // Per account, page by page (the unified view keeps only `max` threads of a page while every account's cursor moves on): the
       // backlog scan every inbox conversation of the backlog window (until 31/10 the newest 25 of all accounts), the daily scan every one
       // (until 31/10 the first 1,000 an account).
-      for (const account of only ?? await mailAccounts(owner, pane, "all")) {
+      // 14/12: an IMAP mailbox is read only, so its inbox never empties; its mail reaches the copilot as new mail (sync) only, never by these scans.
+      const imap = new Set((await imapRecords(owner)).map((record) => record.accountEmail));
+      for (const account of (only ?? await mailAccounts(owner, pane, "all")).filter((email) => !imap.has(email))) {
         let pageToken: string | undefined;
         do {
-          const page = await this.threads(owner, pane, { account, labelId: "INBOX", max: 50, ...(pageToken ? { pageToken } : {}) });
+          // 13/12 goal e803: `pages` lets next()'s backlog and whole-inbox passes share one read (stable 14:03Z: 102 threads.get in the refused minute).
+          const key = `${account}\n${pageToken ?? ""}`;
+          const page = pages?.get(key) ?? await this.threads(owner, pane, { account, labelId: "INBOX", max: 50, ...(pageToken ? { pageToken } : {}) });
+          if (!page.errors?.length) pages?.set(key, page);
           // 5/12: a page Gmail refused (info@example.invalid's rate limit) came back empty with no cursor and the pass counted the account as read.
           if (page.errors?.length) { failed.push(...page.errors); break; }
           threads.push(...page.threads);
@@ -1605,13 +1645,13 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
             .filter((event) => (offerSkipped !== true && decided.includes(event) && !(newestInbound && Date.parse(event.createdAt) < Date.parse(thread.receivedAt ?? ""))
               // 11/12 operator («γιατί παραβλέπει τα email»): an operator-started run's closing check re-offers threads whose LATEST decision (an older NEEDS_USER no longer hides a later skip) came from an earlier run, unless it waits on the operator.
               && (offerSkipped === false || event.runId === runId
-                || (event === decided[0] && (KEPT_FOR_A_REASON.has(event.type) || Date.parse(event.createdAt) > offerSkipped.keepAfter))))
+                || (event === decided[0] && (KEPT_FOR_A_REASON.has(keptAs(event)) || Date.parse(event.createdAt) > offerSkipped.keepAfter))))
               || event.status === "PENDING" || event.status === "TAKEN"
               // A review the operator has not decided yet already waits on them: checking again would only make a second card.
               || (event.type === "REVIEW_REQUESTED" && !reviewsDecided.has(event.payload.reviewId)))
           : await repository.listEvents(owner, { accountEmail: thread.account, threadId: thread.threadId, types: ["TRIAGE", "MAIL_RECEIVED", "TRIAGED", "REPLIED", "DRAFTED", "ARCHIVED", "TRASHED", "LABELED", "SKIPPED", "NEEDS_USER"], limit: 1 });
         if (seen.length) {
-          const why = seen.some((event) => event.status === "PENDING" || event.status === "TAKEN" || event.type === "REVIEW_REQUESTED") ? "waiting" : seen[0]!.type;
+          const why = seen.some((event) => event.status === "PENDING" || event.status === "TAKEN" || event.type === "REVIEW_REQUESTED") ? "waiting" : keptAs(seen[0]!);
           kept[why] = (kept[why] ?? 0) + 1;
           if (why === "NEEDS_USER") needsUser.push({ event: seen[0]!, receivedAt: thread.receivedAt ?? null, from: thread.from.name || thread.from.address, subject: thread.subject });
           continue;
@@ -1640,7 +1680,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     },
     /** Every pane account's INBOX thread count as Gmail itself counts it (one call each, no paging), or why Gmail did not answer. */
     async inboxCounts(owner: string, pane: Pane | null): Promise<Array<{ account: string; threads: number | null; error: string | null }>> {
-      return mapLimited(await mailAccounts(owner, pane, "all"), 4, async (account) => {
+      // A read-only IMAP inbox holds what the copilot cannot archive; "left for you" counts Gmail inboxes only.
+      const imap = new Set((await imapRecords(owner)).map((record) => record.accountEmail));
+      return mapLimited((await mailAccounts(owner, pane, "all")).filter((email) => !imap.has(email)), 4, async (account) => {
         try {
           return { account, threads: await (await clientFor(owner, account)).labelThreads("INBOX"), error: null };
         } catch (error) {
@@ -1982,9 +2024,13 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
     async syncAccount(owner: string, pane: Pane, email: string): Promise<{ created: number; reset: boolean; learned: number }> {
       const state = await repository.getSyncState(owner, email);
       const client = await clientFor(owner, email);
+      // An IMAP mailbox has no Drafts/Spam labels, operator label history or 30-day habit backfill: only its new INBOX mail is read.
+      const imap = (await imapRecords(owner)).some((record) => record.accountEmail === email);
       const restart = async () => repository.setSyncState(owner, email, { historyId: (await client.profile()).historyId || null, lastSyncedAt: now(), lastError: null, consecutiveFailures: 0 });
       // The first look at the mailbox runs alongside the sync until it read the last 30 days; a failed step is retried next tick.
-      const backfill = async () => state?.backfillDoneAt ? 0 : backfillStep(owner, email, client, state?.backfillPageToken ?? null).catch(() => 0);
+      const backfill = async () => imap || state?.backfillDoneAt ? 0 : backfillStep(owner, email, client, state?.backfillPageToken ?? null).catch(() => 0);
+      // 14/12: inbox scans offered an IMAP mailbox's whole backlog (549 old mails) before they skipped it; such waiting items close.
+      if (imap) for (const item of await repository.listEvents(owner, { accountEmail: email, types: ["TRIAGE"], status: ["PENDING"] })) await repository.setItemStatus(owner, item.id, "DONE");
       /** Every new inbox message once: its MAIL_RECEIVED event (an item unless automated), FIX rule and important-mail notice. */
       const ingest = async (added: Map<string, { id: string; threadId: string }>): Promise<number> => {
         let created = 0;
@@ -2050,7 +2096,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
         return created;
       };
       /** Drafts and Spam on every path (2/12: skipped after a restart or a reset); a failure is shown as a NOTE once per error, never swallowed. */
-      const folders = () => scanFolders(owner, pane, email, client).then((created) => { folderErrors.delete(`${owner}:${email}`); return created; }, async (error: unknown) => {
+      const folders = async () => imap ? 0 : scanFolders(owner, pane, email, client).then((created) => { folderErrors.delete(`${owner}:${email}`); return created; }, async (error: unknown) => {
         const why = (error instanceof Error ? error.message : String(error)).slice(0, 500);
         if (folderErrors.get(`${owner}:${email}`) === why) return 0;
         folderErrors.set(`${owner}:${email}`, why);
@@ -2083,7 +2129,7 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
           }
         } while (pageToken);
         const created = await ingest(added) + await folders();
-        const learned = await learnFromHistory(owner, email, client, entries, pane.id) + await backfill();
+        const learned = imap ? 0 : await learnFromHistory(owner, email, client, entries, pane.id) + await backfill();
         await repository.setSyncState(owner, email, { historyId: latest, lastSyncedAt: now(), lastError: null, consecutiveFailures: 0 });
         return { created, reset: false, learned };
       } catch (error) {
@@ -2406,7 +2452,9 @@ export function createMailCopilotService(options: MailCopilotServiceOptions) {
 }
 /** The run's closing line on the real inbox: Gmail's count per account, what the scan listed, why listed threads made no item, and the accounts not fully checked. */
 // Kept reasons that leave a thread in the inbox on purpose: an open item or review, a thread handed to the operator, an unsent draft, our own copy (C15).
-const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy"]);
+const KEPT_FOR_A_REASON = new Set(["waiting", "NEEDS_USER", "DRAFTED", "ownCopy", "skroutzOrder"]);
+// 14/12 engproj:tNCLYpX2kzvV: a Skroutz hand-off is recorded TRIAGED (12/12) yet stays in the inbox by operator rule; 51/51 runs a day failed on it and re-triaged it hourly.
+const keptAs = (event: MailCopilotEvent) => event.type === "TRIAGED" && event.payload.skroutzOrder === true ? "skroutzOrder" : event.type;
 export function inboxReport(counts: Array<{ account: string; threads: number | null; error: string | null }>, scan: { failed: MailThreadsPage["errors"]; listed: Record<string, number>; kept: Record<string, number> }) {
   const unchecked: string[] = [];
   const accounts = counts.map(({ account, threads, error }) => {
@@ -2425,7 +2473,7 @@ export function inboxReport(counts: Array<{ account: string; threads: number | n
   const keptSum = Object.values(scan.kept).reduce((sum, count) => sum + count, 0);
   // Kept is the scan's snapshot, the count is read after it; another pane can move mail in between (audit: kept 42 vs 41 in all).
   const delta = counted.length === accounts.length && keptSum > total ? `; the inbox changed after the scan (it kept ${keptSum}, Gmail counts ${total} now)` : "";
-  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type.toLowerCase().replace("_", " ");
+  const label = (type: string) => type === "waiting" ? "waiting on an open item or review" : type === "skroutzOrder" ? "Skroutz order for the API runner" : type.toLowerCase().replace("_", " ");
   const why = Object.entries(scan.kept).sort((a, b) => b[1] - a[1]).map(([type, count]) => `${count} ${label(type)}`);
   // 7/12 engproj:Zpf7yDain9Ld: 53 INBOX threads kept by old decisions (18 skipped, archived, labeled...) passed as done; only these keep a thread for a reason.
   const loose = Object.entries(scan.kept).filter(([type]) => !KEPT_FOR_A_REASON.has(type)).sort((a, b) => b[1] - a[1]);

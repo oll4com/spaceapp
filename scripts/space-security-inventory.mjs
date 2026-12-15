@@ -327,6 +327,12 @@ export const WINDOWS_COMMANDS = {
   reboot: ["reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired"],
   updates: ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(WINDOWS_UPDATE_SEARCH, "utf16le").toString("base64")]
 };
+// Windows 11 24H2 dropped wmic (14/12: public-host): the same key=value lines from CIM; PowerShell 2 hosts keep wmic.
+const powershell = (script) => ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
+export const WINDOWS_CIM_FALLBACK = {
+  os: powershell("$o=Get-CimInstance Win32_OperatingSystem;\"Version=$($o.Version)\";\"BuildNumber=$($o.BuildNumber)\";\"ProductType=$($o.ProductType)\""),
+  hotfix: powershell("Get-CimInstance Win32_QuickFixEngineering|ForEach-Object{\"HotFixID=$($_.HotFixID)\"}")
+};
 const MAC_PROBE = `echo "## os"; sw_vers; echo "## updates"; softwareupdate --list 2>&1; echo "## listening"; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}'; echo "## end"`;
 
 /** Runs the Windows commands one by one (over the guest agent or Windows OpenSSH) into one sectioned text; a failed command leaves its section empty. */
@@ -339,8 +345,10 @@ async function windowsProbe(alias) {
   for (const [section, argv] of Object.entries(WINDOWS_COMMANDS)) {
     // The Windows Update search can take minutes; Windows Server 2008 R2's PowerShell 2 does not start under the guest agent at all.
     const seconds = section === "updates" ? 600 : 120;
-    const result = await (qm ? guestExec(qm[2], argv, seconds, qm[3]) : runCode("ssh", [...SSH_OPTIONS, alias, ...argv.map(quote)], seconds * 1000)).catch(() => null);
-    if (section === "os" && result?.code !== 0) throw new Error("wmic os answered no data");
+    const exec = (args) => (qm ? guestExec(qm[2], args, seconds, qm[3]) : runCode("ssh", [...SSH_OPTIONS, alias, ...args.map(quote)], seconds * 1000)).catch(() => null);
+    let result = await exec(argv);
+    if (result?.code !== 0 && WINDOWS_CIM_FALLBACK[section]) result = await exec(WINDOWS_CIM_FALLBACK[section]);
+    if (section === "os" && result?.code !== 0) throw new Error("Neither wmic nor Get-CimInstance answered the OS version");
     text += `## ${section}\n${result?.code === 0 ? (section === "reboot" ? "yes" : result.out.replace(/\r/g, "")) : ""}\n`;
   }
   return `${text}## end\n`;
@@ -515,8 +523,9 @@ export function discoverHosts(sshConfig, servers, localName = hostname(), boxes 
     { alias: PUBLIC_INSTALLER, label: "Public installer oll4com-spaceapp", reach: "LOCAL", status: "ACTIVE", osFamily: "UNKNOWN", server: null }];
   for (const { server, qm } of servers) if (server !== "pve")
     hosts.push({ alias: server, label: `Proxmox host (${server})`, reach: "SSH", status: qm === null ? "UNREACHABLE" : "ACTIVE", osFamily: "PROXMOX", server });
-  const guests = servers.flatMap(({ server, qm, pct }) => [
-    ...(qm ?? "").split("\n").map((line) => /^\s*(\d+)\s+(\S+)\s+(running|stopped|paused)\b/.exec(line)).filter(Boolean).map((m) => ({ id: m[1], name: m[2], state: m[3], kind: "qm", server })),
+  const guests = servers.flatMap(({ server, qm, pct, ostypes }) => [
+    ...(qm ?? "").split("\n").map((line) => /^\s*(\d+)\s+(\S+)\s+(running|stopped|paused)\b/.exec(line)).filter(Boolean).map((m) => ({ id: m[1], name: m[2], state: m[3], kind: "qm", server,
+      windows: new RegExp(`/${m[1]}\\.conf:ostype:\\s*w`, "m").test(ostypes ?? "") })),
     ...(pct ?? "").split("\n").map((line) => /^(\d+)\s+(running|stopped)\s+(?:\S+\s+)?(\S+)\s*$/.exec(line.trim())).filter(Boolean).map((m) => ({ id: m[1], name: m[3], state: m[2], kind: "pct", server }))
   ]);
   // One id on two servers (a stopped rollback copy and the live guest, 12/12): the SSH alias and `local` go to the running copy.
@@ -529,7 +538,8 @@ export function discoverHosts(sshConfig, servers, localName = hostname(), boxes 
     const key = `${guest.kind}:${guest.id}`;
     const main = primary.get(key) === guest;
     const alias = main ? guestAlias.get(key) : undefined;
-    const windows = alias && /^(Administrator|spaceadmin)$/.test(alias.user ?? "");
+    // Proxmox's ostype (win7, win11, w2k8...) names a Windows guest with no SSH alias (14/12: public-host sat as UNKNOWN, offered for INVENTORY forever).
+    const windows = guest.windows || (alias && /^(Administrator|spaceadmin)$/.test(alias.user ?? ""));
     const label = `${guest.kind === "qm" ? "VM" : "CT"}${guest.id} ${guest.name}`.replace(/[^A-Za-z0-9 ._()-]/g, "-").slice(0, 80);
     // The guest this runs in: its hostname is the guest's name (codex-dev on public-host) or vm<id>/ct<id> (vm_lab_j on public-host).
     const local = main && [guest.name, `${guest.kind === "qm" ? "vm" : "ct"}${guest.id}`].includes(localName);
@@ -555,8 +565,9 @@ async function main(argv) {
   if (command === "discover") {
     const sshConfig = await readFile(join(homedir(), ".ssh", "config"), "utf8").catch(() => "");
     const servers = await Promise.all(proxmoxServers(sshConfig).map(async (server) => {
-      const [qm, pct] = await Promise.all(["qm", "pct"].map((tool) => run("ssh", [...SSH_OPTIONS, server, tool, "list"]).catch(() => null)));
-      return { server, qm, pct };
+      const [qm, pct, ostypes] = await Promise.all([...["qm", "pct"].map((tool) => run("ssh", [...SSH_OPTIONS, server, tool, "list"]).catch(() => null)),
+        run("ssh", [...SSH_OPTIONS, server, "grep", "-sH", "^ostype:", "/etc/pve/qemu-server/*.conf"]).catch(() => null)]);
+      return { server, qm, pct, ostypes };
     }));
     const boxes = await e2b(["list"]).then((out) => JSON.parse(out), () => null);
     return discoverHosts(sshConfig, servers, hostname(), boxes);

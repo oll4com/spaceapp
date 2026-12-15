@@ -155,7 +155,7 @@ export function registerCopilotPaneRoutes(app: FastifyInstance, deps: CopilotPan
   const operatorMessages = async (owner: string) => (await nousRef.current?.service.operatorMessageRefs(owner)) ?? [];
   // Open tracking: Mail Campaigns (registered below) owns the repository; a tracked Mail Copilot mail reaches it through this ref.
   const mailTracker: { current?: MailTracker; relay: string | null; relays: Record<string, string> } = { relay: trackingRelay(config), relays: trackingRelays(config) };
-  const mailCopilotService = createMailCopilotService({
+  const mailCopilotService = createMailCopilotService({ crypto: connectorCrypto,
     track: (owner, input) => mailTracker.current?.(owner, input) ?? null,
     campaignSenders: async (owner) => (await mailCampaignsService?.senders(owner) ?? []).map((sender) => sender.address),
     kickoff: mailCopilotKickoff, operatorMessages, siteSignin: (owner, domain) => siteSigninFor(store, owner, `https://${domain}/`), programs: async (owner) => (await nousRef.current?.programs.list(owner)) ?? [], notice: (owner, key, line, urgent) => nousRef.current?.service.notice(owner, key, line, undefined, urgent ? { soonMs: 5_000 } : {}),

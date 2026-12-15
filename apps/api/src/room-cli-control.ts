@@ -41,11 +41,13 @@ export function createRoomCliControl(options: {
   loadNativeCliModels: ReturnType<typeof createNativeCliModelCatalog>;
   antigravityUsageProvider: () => Promise<AntigravityUsageAccountList>;
   recordClaudeNativeRef: ReturnType<typeof createClaudeNativeRefRecorder>;
+  /** A public install's OpenCode pane session, read in the CLI container (its server is out of this container's reach). */
+  readOpenCodeSessionRef?: (session: PaneCliSession) => Promise<string | null>;
   /** The pane's newest Space Gateway answer when it is a pool 429 (agents-dashboard.ts `gatewayQuotaStop`). */
   gatewayQuotaStop?: (paneId: string) => Promise<{ at: string; resetsAt: string | null } | null>;
 }) {
   const { store, reportWatchdog, cliTerminalManager, cliRuntimeRegistryCache, assertPaneCliRuntimeEnabled, readPaneCliModelSettings, readPaneOpenCodeModelSettings,
-    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef, gatewayQuotaStop } = options;
+    resolveOpenCodeServerControl, readPaneNativeModelSettings, loadNativeCliModels, antigravityUsageProvider, recordClaudeNativeRef, readOpenCodeSessionRef, gatewayQuotaStop } = options;
   async function roomCliSession(pane: Pane, expectedSessionId?: string) {
     await assertPaneCliRuntimeEnabled(pane);
     if (!isCliPane(pane) || pane.terminalRuntimeId === "cli:root") throw new SpaceConflictError("Room CLI controls require an AI terminal.");
@@ -58,6 +60,7 @@ export function createRoomCliControl(options: {
     return session;
   }
   const roomCliObservationCache = new Map<string, { expires: number; data: RoomPaneObservation }>();
+  const openCodeSessionRefs = new Map<string, string>();
   async function inspectRoomCli(pane: Pane, freshness?: { fresh?: boolean; styled?: boolean }): Promise<RoomPaneObservation> {
     const cached = roomCliObservationCache.get(pane.id);
     if (!freshness?.fresh && cached && cached.expires > Date.now()) {
@@ -89,6 +92,20 @@ export function createRoomCliControl(options: {
       base.modes = ["default", "plan"];
     } else if (isOpenCodeDirectParityRuntime(session.runtimeId)) {
       const control = await resolveOpenCodeServerControl(session).catch(() => null);
+      // A pane's wrapper attaches once per Space session, so one CLI-container read per session serves every observation.
+      const knownRef = openCodeSessionRefs.get(session.sessionId);
+      const publicRef = control ? null : knownRef ?? await readOpenCodeSessionRef?.(session).catch(() => null) ?? null;
+      if (publicRef) base.nativeTaskRef = publicRef;
+      if (publicRef && !knownRef) {
+        try {
+          const revision = session.cliTaskRevisionId ? await store.getCliTaskRevision(session.cliTaskRevisionId) : null;
+          if (revision && revision.nativeTaskRef !== publicRef) {
+            await store.updateCliTaskRevision(revision.revisionId, { nativeTaskRef: publicRef }, "trace:opencode-native-ref");
+          }
+          if (openCodeSessionRefs.size >= 4_096) openCodeSessionRefs.clear();
+          openCodeSessionRefs.set(session.sessionId, publicRef);
+        } catch { /* the observation still shows it; the next one records it again */ }
+      }
       if (control) {
         base.nativeTaskRef = control.nativeSessionId;
         const inspection = await roomOpenCodeInspection(control).catch(() => null);
@@ -239,16 +256,17 @@ export function createRoomCliControl(options: {
     const gatewayStop = gatewayQuotaStop && (!claudeNative || session.accountProfileId === CLAUDE_GATEWAY_PROFILE) ? await gatewayQuotaStop(pane.id).catch(() => null) : null;
     base.usageLimited = cliUsageLimited(screen.text, claudeNative, session.startedAt) || (!claudeNative && cliUsageLimited("", { rateLimit: gatewayStop }, session.startedAt));
     base.gatewayStopAt = gatewayStop && !(session.startedAt && Date.parse(gatewayStop.at) < Date.parse(session.startedAt)) ? gatewayStop.at : null;
-    if (claudeNative) base.paceHold = claudeNative.paceHold ?? null;
+    if (claudeNative) { base.paceHold = claudeNative.paceHold ?? null;
+      if (session.accountProfileId === CLAUDE_GATEWAY_PROFILE) base.poolHold = claudeNative.status === "waiting" || claudeNative.waitingFor ? null : claudeNative.poolHold ?? null; }
     roomCliObservationCache.set(pane.id, { expires: Date.now() + 15_000, data: base });
     return freshness?.styled ? { ...base, ...styledRunsFor(base.text ?? "", screen.runs) } : base;
   }
-  async function commandRoomCli(pane: Pane, action: RoomCommandAction, traceId: string): Promise<Record<string, unknown>> {
+  async function commandRoomCli(pane: Pane, action: RoomCommandAction, traceId: string, beforeRecoveryInput?: () => Promise<void>): Promise<Record<string, unknown>> {
     roomCliObservationCache.delete(pane.id);
     const session = await roomCliSession(pane, action.expectedSessionId);
     const startMs = Date.now();
     // One key per command: Nous's trace is per turn, so a second answer or key to the same pane in a turn was dropped (review 2026-10-24).
-    const inputKey = `${traceId}:${randomUUID()}`;
+    const inputKey = beforeRecoveryInput ? traceId : `${traceId}:${randomUUID()}`;
     const COMMAND_WATCHDOG_TIMEOUT_MS = 8000;
     const COMMAND_QUEUE_TIMEOUT_MS = 30_000;
     // 2/11 (load 45 on 24 cores): the 8 s ran from the queue, so a command waiting behind another one on the pane timed out, and the timeout
@@ -286,7 +304,7 @@ export function createRoomCliControl(options: {
         // Text with Enter is a prompt; a single key ("1", "y") or text without Enter goes as keys, for menus.
         if (action.submit !== false && action.answer.length > 1) {
           await submitCliPrompt(cliTerminalManager, session.sessionId, action.answer, traceId, `${inputKey}:answer`,
-            { assertCurrent: current, paneId: pane.id, signal: abort.signal, waitForComposer: "question" });
+            { assertCurrent: current, paneId: pane.id, signal: abort.signal, waitForComposer: "question", beforeRecoveryInput });
         } else {
           if (action.answer) await cliTerminalManager.sendInput(session.sessionId, action.answer, traceId, null, `${inputKey}:answer`, "question");
           // 5/12 Felix/Finn: Claude Code picks a numbered row on its digit alone; the Enter after it answered the form's next, unapproved question.

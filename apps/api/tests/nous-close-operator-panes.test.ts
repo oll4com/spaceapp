@@ -151,6 +151,33 @@ describe("operator's panes close guard", () => {
     expect(JSON.stringify(f.roomTool.mock.calls)).not.toContain(eve.id);
   });
 
+  it("14/12 Kate, Zoe: the next step of the plan the operator's pane runs goes to that pane, never to a new one; other work still does", async () => {
+    const zoe = pane("pane:zoe0014a", "Zoe", 5 * 60 * MIN);
+    noteOperatorPaneInput(zoe.id, "ναι, προχώρα\r", Date.now() - 2 * MIN);
+    const plan = { id: "clipboard:KK_oGmmJpBN3", paneId: zoe.id, kind: "PLAN" };
+    const f = tools([zoe], {}, { plans: { list: async () => [plan], get: async () => null, update: vi.fn() as never } as never });
+    for (const text of ["Plan KK_oGmmJpBN3 step 3: άνοιξε το browser pane και συνέχισε", "Πλάνο clipboard:KK_oGmmJpBN3, βήμα 3: εικονίδια και εκπτώσεις"]) {
+      expect(await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Zoe"], text }, ctx)).toMatchObject({ ok: true });
+    }
+    expect(f.roomTool.mock.calls.map(([name, args]) => [name, (args as { panes?: unknown }).panes])).toEqual([["send_to_pane", [zoe.id]], ["send_to_pane", [zoe.id]]]);
+    expect(await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Zoe"], text: "Run the next step of the plan now" }, ctx)).toMatchObject({ ok: false, refused: true });
+  });
+
+  it("14/12 Telegram Cody→Finn: a reply on the plan goes to its one owner, and keeping one pane is an assignment, not a close", async () => {
+    const cody = pane("pane:cody014a", "Cody", 5 * 60 * MIN), finn = pane("pane:finn014a", "Finn", 5 * 60 * MIN);
+    noteOperatorPaneInput(cody.id, "φτιαξε τα bots\r", Date.now() - 2 * MIN);
+    noteOperatorPaneInput(finn.id, "πρεπει να μεινει το ενα απο τα 2\r", Date.now() - 2 * MIN);
+    const plan = { id: "clipboard:DRPk21upxlq0", paneId: finn.id, kind: "PLAN" };
+    const f = tools([cody, finn], {}, { plans: { list: async () => [plan], get: async () => null, update: vi.fn() as never } as never });
+    expect(await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Finn"], text: "Πλάνο clipboard:DRPk21upxlq0: συνέχισε το Telegram bot" }, ctx)).toMatchObject({ ok: true });
+    // Aimed at Cody, it goes to Finn, the plan's owner: no new pane opens beside them.
+    expect(await f.tools.execute("space_send_to_pane", { room: "Dino", panes: ["Cody"], text: "Πλάνο clipboard:DRPk21upxlq0: συνέχισε το Telegram bot" }, ctx)).toMatchObject({ ok: true, result: expect.stringContaining("went to Finn") });
+    expect(f.roomTool.mock.calls.map(([name, args]) => [name, (args as { panes?: unknown }).panes])).toEqual([["send_to_pane", [finn.id]], ["send_to_pane", [finn.id]]]);
+    const keepOne = await f.tools.execute("space_close_pane", { room: "Dino", panes: ["Cody"] }, ctx);
+    expect(keepOne).toMatchObject({ ...refused, result: expect.stringContaining("assigns the work, it closes nothing") });
+    expect(f.roomTool.mock.calls).toHaveLength(2);
+  });
+
   it("12/12 Jack correction: Nous's work stays out of an operator pane even after its turn's grace", async () => {
     const eve = pane("pane:eve0000a", "Eve", 5 * 60 * MIN), ian = pane("pane:ian0000a", "Ian", 5 * 60 * MIN), ned = pane("pane:ned0000a", "Ned", MIN);
     noteOperatorPaneInput(eve.id, "fix it\r", Date.now() - 40 * MIN);

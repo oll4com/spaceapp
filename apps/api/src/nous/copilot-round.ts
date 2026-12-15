@@ -13,7 +13,9 @@ export const COPILOT_QUIET_MS = 4 * 60 * 60_000;
 const RESTART_WINDOW_MS = 60 * 60_000;
 /** Items only the operator moves (an account that needs them, a mail campaign or a delivery waiting for their approval): 1/12 the round listed FREELANCE's account item to Nous 7 times a day and A4 called it Nous's miss. */
 const OPERATOR_ONLY = new Set(["FREELANCE ACCOUNT", "MAIL CAMPAIGN", "DESIGN APPROVAL", "VIDEO APPROVAL"]);
-export const nousMovesItem = (copilot: string, kind: string) => !OPERATOR_ONLY.has(`${copilot} ${kind}`);
+/** A paused Mail campaign moves by its own CAMPAIGN_PAUSED card (hourly while open; resolved = left paused): 11-14/12 mcamp:S03YMG0vEEjH, card resolved 11/12 12:08Z, re-listed every 4 h for 68 h (queue.md RSI copilot-round:MAIL). */
+const OWN_CARD = new Set(["MAIL CAMPAIGN_PAUSED"]);
+export const nousMovesItem = (copilot: string, kind: string) => !OPERATOR_ONLY.has(`${copilot} ${kind}`) && !OWN_CARD.has(`${copilot} ${kind}`);
 /** Where the round's slots (owner/copilot → the 4 h slot last seen) outlive an API restart (wiring: nous/upgrades/copilot-round.json). */
 export interface CopilotRoundStore { read(): Promise<Record<string, number>>; write(slots: Record<string, number>): Promise<void> }
 export const copilotRoundFileStore = (dir: string): CopilotRoundStore => ({

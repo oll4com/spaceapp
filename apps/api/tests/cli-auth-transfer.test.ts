@@ -97,7 +97,8 @@ describe("CLI login transfer", () => {
           "credential-smoke": "SPACE_CODEX_OK\n",
           "credential-observation": `OBSERVATION:${"a".repeat(64)}\n`,
           "opencode-text": `${JSON.stringify({ type: "step_start" })}\n${JSON.stringify({ type: "text", part: { text: "Agent answer" } })}\n`,
-          "opencode-models": JSON.stringify({ data: [{ id: "big-pickle", providerID: "opencode" }] })
+          "opencode-models": JSON.stringify({ data: [{ id: "big-pickle", providerID: "opencode" }] }),
+          "opencode-session": request.input === "cli_session:one" ? "ses_abc123\n" : "../etc\n"
         };
         socket.end(JSON.stringify({ exitCode: 0, stdout: stdout[request.action!] ?? "IMPORTED\n" }));
       });
@@ -131,6 +132,10 @@ describe("CLI login transfer", () => {
         { command: "opencode-vscode-parity", action: "opencode-text", input: JSON.stringify({ modelId: "opencode/big-pickle", prompt: "Hello", timeoutMs: 5_000 }) },
         { command: "opencode-vscode-parity", action: "opencode-models", input: JSON.stringify({ provider: "opencode" }) }
       ]);
+      // A pane's OpenCode session (run-spaceapp 1.2.7 left its nativeTaskRef null): only a session id comes back.
+      expect(await host.openCodeSession("cli_session:one")).toBe("ses_abc123");
+      expect(await host.openCodeSession("cli_session:two")).toBeNull();
+      expect(requests.slice(-1)).toEqual([{ command: "opencode-vscode-parity", action: "opencode-session", input: "cli_session:two" }]);
       const aborted = new AbortController();
       aborted.abort();
       expect(await host.openCodeText("opencode/big-pickle", "Hello", 5_000, aborted.signal)).toBeNull();

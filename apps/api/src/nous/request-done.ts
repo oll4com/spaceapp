@@ -18,7 +18,8 @@ export const requestDoneArgsSchema = requestDonePayloadSchema.omit({ planId: tru
   id: z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9:_-]+$/).optional().describe("Without a plan: the id of the operator message it answers (the [nous_msg:…] before it in \"Operator messages to answer\"). Keep it on retries in later turns; separate requests get separate ids.")
 });
 type Args = z.infer<typeof requestDoneArgsSchema>;
-type PlanMark = { planId: string; title: string; operatorTurn: string; reminded?: boolean };
+/** `messages`: the operator messages the plan names (nous_msg:…); only those of its turn are its requests (W51: Datadog's plan closed the Apify message of the same turn). */
+type PlanMark = { planId: string; title: string; operatorTurn: string; messages?: string[]; reminded?: boolean };
 /** How far back a Done record counts for the outcome check and the duplicate refusal (operator 31/10 00:07 BKK). */
 const DONE_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** The share of `words` (at least two) found in `other`. */
@@ -702,7 +703,8 @@ export function createNousRequestDone(deps: {
       await serial(owner, async () => {
         const key = `${REQUEST_DONE_NOTE_PREFIX}plan:${plan.id}`;
         if ((await marks(owner)).has(key)) return;
-        await deps.notes.setNote(owner, key, JSON.stringify({ planId: plan.id, title: plan.title ?? "Your request", operatorTurn: turnId } satisfies PlanMark));
+        const messages = [...new Set(`${plan.title ?? ""}\n${plan.text}`.match(/nous_msg:[0-9a-f]{8,}/g) ?? [])];
+        await deps.notes.setNote(owner, key, JSON.stringify({ planId: plan.id, title: plan.title ?? "Your request", operatorTurn: turnId, ...(messages.length ? { messages } : {}) } satisfies PlanMark));
       });
     },
 

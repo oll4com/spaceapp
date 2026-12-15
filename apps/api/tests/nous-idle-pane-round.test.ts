@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import type { Pane, Room } from "@space/contracts";
+import { idlePaneItems } from "../src/nous/idle-pane-round.js";
+import { paneWatchEntries, renderPanesNotChecked } from "../src/nous/pane-watch.js";
+import { itemActed, type NousTurnAct } from "../src/nous/turn-items.js";
+import type { BoardPaneInput } from "../src/nous/pane-board.js";
+
+// Operator 15/12 (engproj:-WkTg_6jDMi6): the periodic check of every pane ends in an act, not a verdict.
+const now = Date.parse("2026-12-15T03:00:00.000Z");
+const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const room = { id: "room:felix0001", name: "Felix", kind: "WORKSPACE" } as unknown as Room;
+const pane = (id: string, name: string) => ({ id, roomId: room.id, paneName: name, title: name, mode: "TERMINAL", isClosed: false }) as unknown as Pane;
+const jack = pane("pane:jack0001", "Jack"), andy = pane("pane:andy0001", "Andy"), bob = pane("pane:bob00001", "Bob");
+const input = (p: Pane, state: string, extra: Partial<BoardPaneInput> = {}) => ({ room, pane: p, state, report: null, check: null, ...extra }) as unknown as BoardPaneInput;
+const act = (name: string, args: Record<string, unknown>, ok = true): NousTurnAct => ({ name, args, ok, subjects: [] });
+
+describe("1: every open pane comes back, whatever its verdict", () => {
+  it("a WAITING_OPERATOR / KEEP_OPEN verdict holds a pane that is not working at most 60 minutes, then it is back as NEEDS_ACTION", () => {
+    const sample = { data: [jack, andy, bob], activity: { [jack.id]: "idle", [andy.id]: "working", [bob.id]: "idle" }, details: {}, sampledAt: ago(0) } as never;
+    const entries = paneWatchEntries([{ room, sample }], [
+      { paneId: jack.id, roomId: room.id, checkedAt: ago(61), verdict: "WAITING_OPERATOR", note: "asks", nextCheckAt: ago(-600) },
+      { paneId: andy.id, roomId: room.id, checkedAt: ago(61), verdict: "WAITING_DATE", note: null, nextCheckAt: ago(-600) },
+      { paneId: bob.id, roomId: room.id, checkedAt: ago(20), verdict: "KEEP_OPEN", note: "build", nextCheckAt: ago(-600) }
+    ], now);
+    expect(entries.map((entry) => [entry.pane.paneName, entry.overdue, entry.holdExpired ?? false])).toEqual([["Jack", true, true], ["Andy", false, false], ["Bob", false, false]]);
+    expect(renderPanesNotChecked(entries, (iso) => iso.slice(11, 16))).toContain("Felix/Jack · idle · checked 01:59 (waiting operator), due 02:59 · NEEDS_ACTION");
+  });
+});
+
+describe("2-3: idle past 60 min is an item the turn must act on", () => {
+  const scored = [{ id: jack.id, label: "Jack", detail: "idle or finished 3 h · -2 an hour past 60 min" }, { id: andy.id, label: "Andy", detail: "idle or finished 2 h" },
+    { id: bob.id, label: "Bob", detail: "idle or finished 11 h" }, { id: "pane:gone0001", label: "Gone", detail: "idle or finished 5 h" }];
+  const panes = [input(jack, "idle", { check: { verdict: "WAITING_OPERATOR", note: "asks" } as never }), input(andy, "working"), input(bob, "done")];
+  const run = (extra: Partial<Parameters<typeof idlePaneItems>[0]> = {}) => idlePaneItems({ scored, panes, now, promptedAt: () => -Infinity, listedAt: () => -Infinity, operatorHold: () => null, ...extra });
+
+  it("lists the Score's idle panes still open and not working, with the Score's own count, once an hour, not after a prompt from Nous", () => {
+    const { items, section } = run();
+    expect(items.map((item) => item.paneName)).toEqual(["Felix/Jack", "Felix/Bob"]);
+    expect(section).toContain("no act from you: 2 (Score levers \"Idle open panes\": 4)");
+    expect(items[0]!.line).toContain("your verdict WAITING_OPERATOR \"asks\"");
+    expect(run({ promptedAt: (id) => id === jack.id ? now - 10 * 60_000 : -Infinity }).items.map((item) => item.paneName)).toEqual(["Felix/Bob"]);
+    expect(run({ listedAt: () => now - 30 * 60_000 }).items).toEqual([]);
+  });
+
+  it("moves only by an act on the pane: next step, an answer, a card, a close; a verdict alone does not", () => {
+    const [item] = run().items;
+    expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "WAITING_OPERATOR", note: "still asks" })])).toBe(false);
+    expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "KEEP_OPEN" })])).toBe(false);
+    expect(itemActed(item!, [act("space_send_to_pane", { pane: jack.id, text: "continue" })])).toBe(true);
+    expect(itemActed(item!, [act("space_send_to_pane", { pane: jack.id, text: "continue" }, false)])).toBe(false);
+    expect(itemActed(item!, [act("space_send_to_pane", { pane: bob.id, text: "next" })])).toBe(false);
+    expect(itemActed(item!, [act("space_notify_operator", { pane: jack.id, text: "Jack asks" })])).toBe(true);
+    expect(itemActed(item!, [act("space_close_pane", { pane: jack.id })])).toBe(true);
+    expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "WAITING_OPERATOR", note: "on card notification:abc12345" })])).toBe(true);
+  });
+
+  it("the operator's own pane is only flagged", () => {
+    const [item] = run({ operatorHold: (entry) => entry.pane.id === jack.id ? "their prompt 20 min ago" : null }).items;
+    expect(item!.line).toContain("flag only");
+    expect(itemActed(item!, [act("space_pane_checked", { room: "Felix", pane: "Jack", verdict: "OPERATOR_TEST" })])).toBe(true);
+  });
+});

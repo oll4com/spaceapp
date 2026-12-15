@@ -11,6 +11,13 @@ import type { ConnectorCrypto } from "./dot-connectors.js";
  */
 export const DISCORD_API = "https://discord.com/api/v10";
 export const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
+
+/** CodeQL 1402: the resume host arrives in a Gateway payload, so only Discord's own wss hosts are dialled; anything else reconnects fresh. */
+export function discordResumeUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "wss:" && /(^|\.)discord\.gg$/.test(url.hostname) ? `wss://${url.hostname}` : null;
+}
 /** GUILD_MESSAGES | DIRECT_MESSAGES only: without the privileged MESSAGE_CONTENT intent Discord sends text only for DMs and mentions of the bot. */
 export const DISCORD_INTENTS = (1 << 9) | (1 << 12);
 export const DISCORD_CHANNEL_REFRESH_MS = 10_000;
@@ -129,7 +136,9 @@ export function createDiscordChannel(deps: DiscordChannelDeps) {
         try { payload = JSON.parse(String(event.data)); } catch { return; }
         if (typeof payload.s === "number") seq = payload.s;
         if (payload.op === 10) {
-          const interval = Number((payload.d as { heartbeat_interval?: number })?.heartbeat_interval) || 41_250;
+          const asked = Number((payload.d as { heartbeat_interval?: number })?.heartbeat_interval);
+          // CodeQL 1401: Discord sends ~41 s; a value outside 1 s-5 min is not trusted as a timer length.
+          const interval = asked >= 1_000 && asked <= 300_000 ? asked : 41_250;
           if (beat) clearInterval(beat);
           // No ack since the last beat means a zombie connection: close it and resume.
           beat = setInterval(() => { if (!acked) { ws.close(4000); return; } acked = false; send(ws, { op: 1, d: seq }); }, interval);
@@ -143,7 +152,7 @@ export function createDiscordChannel(deps: DiscordChannelDeps) {
         else if (payload.op === 9) { if (!payload.d) { sessionId = null; seq = null; } ws.close(4000); }
         else if (payload.op === 0 && payload.t === "READY") {
           const ready = payload.d as { session_id?: string; resume_gateway_url?: string };
-          sessionId = ready.session_id ?? null; resumeUrl = ready.resume_gateway_url ?? null; backoff = 0;
+          sessionId = ready.session_id ?? null; resumeUrl = discordResumeUrl(ready.resume_gateway_url); backoff = 0;
           void setError(botId, null);
         } else if (payload.op === 0 && payload.t === "RESUMED") backoff = 0;
         else if (payload.op === 0 && payload.t === "MESSAGE_CREATE") {

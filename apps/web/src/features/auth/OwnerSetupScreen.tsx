@@ -37,8 +37,15 @@ function validateSetup(input: SetupClaimInput, confirmation: string): SetupField
   return errors;
 }
 
+// The launcher opens /#setup-token=<token>: fill the field and drop the fragment so the token leaves the address bar.
+export function readSetupTokenFragment(): string {
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("setup-token") ?? "";
+  if (token) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return token;
+}
+
 export function OwnerSetupScreen({ expiresAt, onClaim }: OwnerSetupScreenProps) {
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(readSetupTokenFragment);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");

@@ -201,6 +201,15 @@ export function useRailPopover(panel: RefObject<HTMLElement | null>, trigger?: R
 const wheelMenuStack: HTMLElement[] = [];
 
 /** Wheel selects visibly; Enter/click performs the action. */
+// A list inside the menu that can still scroll in the wheel's direction scrolls natively; the wheel steps the selection only at its ends or when nothing scrolls.
+function canScrollNatively(target: EventTarget | null, root: HTMLElement, deltaY: number): boolean {
+  for (let el = target instanceof Element ? target : null; el && root.contains(el); el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+    return deltaY > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
+  }
+  return false;
+}
+
 export function useMenuWheel(panel: RefObject<HTMLElement | null>, selector: string, active = true, trigger?: RefObject<HTMLElement | null>, anywhere = false) {
   useEffect(() => {
     const node = panel.current;
@@ -222,6 +231,7 @@ export function useMenuWheel(panel: RefObject<HTMLElement | null>, selector: str
     const wheel = (event: WheelEvent) => {
       if (anywhere && wheelMenuStack.filter(menu => menu.isConnected).at(-1) !== node) return;
       if (event.ctrlKey || event.altKey || !event.deltaY || event.target instanceof Element && event.target.closest('select, input[type="range"], [role="slider"], [role="spinbutton"], .cli-launcher-count-stepper')) return;
+      if (canScrollNatively(event.target, node, event.deltaY)) return;
       const options = items();
       if (!options.length) return;
       event.preventDefault();

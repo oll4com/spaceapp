@@ -43,10 +43,10 @@ function serve() {
 beforeEach(() => installSpaceRuntime(liveRuntime));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("lists the shared files with their count, opens one in the Agent Files preview and removes only the share", async () => {
+it("lists the shared files (no count on the tab, operator 15/12), opens one in the Agent Files preview and removes only the share", async () => {
   const calls = serve();
   render(<NousDock canRun />);
-  const tab = await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: /^Shared\s*1$/ });
+  const tab = await within(screen.getByRole("group", { name: "Nous views" })).findByRole("button", { name: "Shared" });
   fireEvent.click(tab);
   const entry = await screen.findByRole("article", { name: "icon-options.md" });
   expect(within(entry).getByText("Pick one of the three icons")).toBeTruthy();

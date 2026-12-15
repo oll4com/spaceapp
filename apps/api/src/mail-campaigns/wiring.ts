@@ -49,7 +49,7 @@ export interface MailCampaignsWiring extends MailCampaignsRouteDependencies {
   healthJob?: boolean;
   /** public-host's mailboxes for the health job (`vm_lab_f-signals.ts`); absent: no key for public-host on this instance. */
   vm_lab_f?: Vm110Signals;
-  log: { warn(details: unknown, message: string): void };
+  log: { info(details: unknown, message: string): void; warn(details: unknown, message: string): void };
 }
 
 const SENDER_TICK_MS = 15_000;
@@ -127,7 +127,7 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
     }
     return [...people.values()];
   };
-  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
+  const service = createMailCampaignsService({ repository, transports, vm_lab_f: deps.vm_lab_f, log: deps.log, threadParticipants: deps.threadParticipants, mailboxCorrespondents, campaigns: {
     notify: deps.notifications, mailPane, coversApproval: deps.coversApproval,
     ownMailboxes: async (owner) => (await deps.google()?.googleAccounts(owner).catch(() => []) ?? []).map((account) => account.email),
     seedMessage: async (owner, account, messageId) => {
@@ -147,8 +147,10 @@ export function registerMailCampaigns(app: FastifyInstance, deps: MailCampaignsW
   registerMailSiteOptin(app, service, repository, deps.unsubscribeSecret);
   const tracking = deps.mailTracker;
   // A From domain with its own relay gets its pixel there, as campaigns do (operator 23/11: unboxexpert.example mail never names oll4.com).
-  if (tracking?.relay) tracking.current = async (owner, { from, ...input }) =>
-    (await trackedMailHtml(repository, tracking.relays?.[from?.split("@")[1]?.toLowerCase() ?? ""] ?? tracking.relay!, { ownerUserId: owner, ...input })).html;
+  if (tracking?.relay) tracking.current = async (owner, { from, ...input }) => {
+    const own = tracking.relays?.[from?.split("@")[1]?.toLowerCase() ?? ""];
+    return (await trackedMailHtml(repository, own ?? tracking.relay!, { ownerUserId: owner, ...input }, Boolean(own))).html;
+  };
   if (deps.senderJob) {
     let running = false;
     const timer = setInterval(() => {

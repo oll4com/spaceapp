@@ -21,6 +21,8 @@ import type {
 } from "@space/contracts";
 import { PostgresSpaceStore } from "@space/db";
 import { createBrowserSessionManager } from "./browser-sessions.js";
+import { runAdbFill } from "./vault/adb-fill.js";
+import { VAULT_BROKER_HOST_SOCKET_PATH, createSocketVaultBroker, sealedFillBroker } from "./vault/broker-client.js";
 import { getApiConfig } from "./config.js";
 
 const config = getApiConfig(process.env);
@@ -36,6 +38,8 @@ const store = PostgresSpaceStore.fromConnectionString(config.databaseUrl, {
   tolerantPaneRows: true
 });
 const manager = createBrowserSessionManager({ store, config });
+// H2 Option A: the device fill talks to the broker over the Browser Host's own socket, like the sealed browser fill.
+const adbBroker = sealedFillBroker(createSocketVaultBroker(VAULT_BROKER_HOST_SOCKET_PATH));
 const startedAt = new Date().toISOString();
 // Read once at start: a deploy moves HEAD under a running host, and /readyz must show the commit it actually runs.
 const buildCommit = readBrowserHostBuildCommit();
@@ -142,6 +146,8 @@ const handler: BrowserHostRequestHandler = {
       case "passkey":
         return manager.passkey?.(params.pane as Pane, params.input as never) ?? unavailable(method);
       case "vaultFill":
+        // A fill into the Android lab device (operator 15/12) needs no pane browser.
+        if ((params.request as { mode?: unknown } | null)?.mode === "ADB") return runAdbFill(adbBroker, params.request);
         return manager.vaultFill?.(params.pane as Pane, params.request, String(params.traceId ?? "")) ?? unavailable(method);
       case "adoptPaneGoogleProfile": {
         const source = params.source as { ownerUserId?: unknown; roomId?: unknown; paneId?: unknown; profileKey?: unknown; accountId?: unknown } | undefined;

@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText } from "../src/browser-webauthn.js";
+import { bridgedErrorName, parseBridgedCredential, parseBridgedOptions, parseWebAuthnReport, webAuthnAgentNote, webAuthnNames, webAuthnPageScript, webAuthnShowExpression, webAuthnText, withWebAuthnNote } from "../src/browser-webauthn.js";
 
 function page() {
   const dom = new JSDOM("<body></body>", { runScripts: "outside-only" });
@@ -93,5 +93,14 @@ describe("pane browser passkey requests", () => {
     expect(parseWebAuthnReport('{"id":1,"kind":"get","state":"start","challenge":"x"}')).toEqual({ id: 1, kind: "get", state: "start" });
     expect(parseWebAuthnReport('{"id":"1","kind":"get","state":"start"}')).toBeNull();
     expect(parseWebAuthnReport("not json")).toBeNull();
+  });
+
+  it("leaves a JSON result parseable and puts the note before any other text", () => {
+    const pending = { origin: "https://example.test", kind: "get" as const, since: "2026-12-14T00:00:00.000Z" };
+    expect(withWebAuthnNote("select_state", "null", pending)).toBe("null");
+    expect(withWebAuthnNote("masked_screenshot", '{"path":"/x"}', pending)).toBe('{"path":"/x"}');
+    expect(withWebAuthnNote("extract_text", "Hello", pending)).toBe(`${webAuthnAgentNote(pending)}\n\nHello`);
+    expect(withWebAuthnNote("click", null, pending)).toBe(webAuthnAgentNote(pending));
+    expect(withWebAuthnNote("extract_text", "Hello", undefined)).toBe("Hello");
   });
 });

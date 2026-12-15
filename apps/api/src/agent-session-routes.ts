@@ -126,10 +126,11 @@ export function registerAgentSessionThreadRoutes(app: FastifyInstance, options: 
   visibleCliRuntimeIds: () => Promise<string[]>;
   readCodexEnvironmentSpaceStats: () => Promise<NonNullable<CodexEnvironment["spaceStats"]>>;
   readCodexEnvironmentHostStats: () => Promise<CodexEnvironment["hostStats"] | undefined>;
+  isChatPaneReady?: boolean;
   routeOptions: Pick<RouteShorthandOptions, "config">;
 }) {
   const { store, codexParity, unifiedCliTaskRegistry, cliRuntimeVisibility, visibleCliRuntimeIds,
-    readCodexEnvironmentSpaceStats, readCodexEnvironmentHostStats, routeOptions: defaultRouteRateLimitOptions } = options;
+    readCodexEnvironmentSpaceStats, readCodexEnvironmentHostStats, isChatPaneReady = true, routeOptions: defaultRouteRateLimitOptions } = options;
   app.post(
     "/api/agent/sessions/codex/:id/rename",
     { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
@@ -176,6 +177,7 @@ export function registerAgentSessionThreadRoutes(app: FastifyInstance, options: 
     return codexEnvironmentSchema.parse({
       ...environment,
       isCodexEnabled,
+      isChatPaneReady,
       spaceStats,
       ...(hostStats ? { hostStats } : {})
     });

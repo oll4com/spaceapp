@@ -534,6 +534,19 @@ describe("Security Copilot service", () => {
     expect(await service.next(owner, pane)).not.toMatchObject({ type: "INVENTORY" });
   });
 
+  it("offers a host whose inventory failed again only 6 hours later, though discovery sets it ACTIVE (14/12: public-host looped in INVENTORY)", async () => {
+    const { service, pane, owner, tick } = serviceFixture();
+    const guest = { alias: "qm:251@civo-host2", label: "public-host lab", reach: "QM_GUEST_EXEC" as const, status: "ACTIVE" as const, osFamily: "UNKNOWN" as const, server: "civo-host2" };
+    await service.registerHosts(owner, [guest]);
+    expect(await service.next(owner, pane)).toMatchObject({ type: "INVENTORY", hosts: [{ alias: guest.alias }] });
+    await service.markUnreachable(owner, guest.alias, "probe failed");
+    await service.registerHosts(owner, [guest]);
+    expect(await service.next(owner, pane)).not.toMatchObject({ type: "INVENTORY" });
+    tick(6 * 3_600_000 + 1);
+    await service.registerHosts(owner, [guest]);
+    expect(await service.next(owner, pane)).toMatchObject({ type: "INVENTORY", hosts: [{ alias: guest.alias }] });
+  });
+
   it("turns a Start with nothing queued into one brief to triage the open findings, those an earlier pass left TRIAGING too (operator 2026-10-28)", async () => {
     const { service, pane, owner, kickoffs } = serviceFixture();
     await service.registerHosts(owner, [{ alias: "vm_lab_b", label: "public-host", reach: "SSH", status: "ACTIVE", osFamily: "UNKNOWN" }]);

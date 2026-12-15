@@ -18,6 +18,10 @@ describe("askSetupFirstQuestion", () => {
     const seconds = await askSetupFirstQuestion(d, "room:start", "trace:1", Date.now() - 42_000);
     expect(d.send).toHaveBeenCalledWith(expect.objectContaining({ id: "pane:a" }), SETUP_FIRST_QUESTION_PROMPT, "trace:1");
     expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/A\).*B\).*C\).*D\)/);
+    // a picker pre-selects option 1, so a stray key would act: only a typed answer counts
+    expect(SETUP_FIRST_QUESTION_PROMPT).not.toMatch(/use your structured question tool/i);
+    expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/do not use a structured question/i);
+    expect(SETUP_FIRST_QUESTION_PROMPT).toMatch(/typed answer.*ask again and do nothing else/i);
     expect(seconds).toBeGreaterThanOrEqual(42);
   });
 

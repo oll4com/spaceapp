@@ -31,7 +31,7 @@ import { NousShared, useSharedFiles } from "./NousShared.js";
 import { decisionMarkdown, needsYouMarkdown, PlanNeedsYou, useNeedsYouRequests } from "./NousNeedsYou.js";
 import { NeedsYouFiles } from "../needs-you/NeedsYouFiles.js";
 import { useNeedsYouView } from "../needs-you/needs-you-view.js";
-import { consumePlanView, NOUS_DONE_OPEN_EVENT } from "./nous-done-events.js";
+import { consumePlanView, NOUS_COMPOSE_EVENT, NOUS_DONE_OPEN_EVENT } from "./nous-done-events.js";
 import { scrollWithin } from "./nous-scroll.js";
 import { nextReadMark, readRows } from "./nous-read-mark.js";
 import { goToNeedsYouPane, inboxBadge, peekNotificationStore, refreshNotifications, useNotificationStore } from "../notifications/notification-store.js";
@@ -192,6 +192,19 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     window.addEventListener("space:nous-attach-files", attach);
     return () => window.removeEventListener("space:nous-attach-files", attach);
   }, [addPending]);
+  // An appointment's Send to Nous: its reference goes after any text already typed, the field is focused and nothing is sent.
+  useEffect(() => {
+    const compose = (event: Event) => {
+      const typed = draftRef.current.trimEnd();
+      const text = `${typed ? `${typed}\n` : ""}${(event as CustomEvent<string>).detail ?? ""}`;
+      setPlanView(null);
+      setTab("conversation");
+      setDraft(text);
+      window.setTimeout(() => { const field = fieldRef.current; if (!field) return; field.focus(); field.setSelectionRange(text.length, text.length); });
+    };
+    window.addEventListener(NOUS_COMPOSE_EVENT, compose);
+    return () => window.removeEventListener(NOUS_COMPOSE_EVENT, compose);
+  });
   // A task's run history opens the Turn trace (ADMIN only, as the tab).
   useEffect(() => {
     if (!isAdmin) return;
@@ -573,11 +586,11 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
     try { await work(); await refresh(); } catch (err) { setError(messageOf(err, fallback)); }
   };
 
-  const answerDecision = (decision: NousDecision) => (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }) =>
-    act(() => api.answerNousDecision(decision.id, input), "Your answer could not be saved.");
+  const answerDecision = (decision: NousDecision, onSend?: (work: Promise<unknown>) => void) => (input: { answer: "APPROVE" | "DECLINE" | "ANSWER"; text?: string; always?: boolean }) =>
+    act(() => { const work = api.answerNousDecision(decision.id, input); onSend?.(work); return work; }, "Your answer could not be saved.");
   const inboxSources = { decisions, needs, plans: overview?.plans ?? [], onOpenPlan: openPlan,
     // The same card as in the conversation (E5): short, and a plan decision carries its plan card.
-    renderDecision: (decision: NousDecision) => <NousDecisionCard inline decision={decision} onAnswer={answerDecision(decision)} plan={decision.refs.planId ? planCard(decision.refs.planId, "plan") : null} /> };
+    renderDecision: (decision: NousDecision, onSend?: (work: Promise<unknown>) => void) => <NousDecisionCard inline decision={decision} onAnswer={answerDecision(decision, onSend)} plan={decision.refs.planId ? planCard(decision.refs.planId, "plan") : null} /> };
 
   if (!canRun) {
     return (
@@ -643,17 +656,17 @@ function NousDockContent({ canRun = false, isAdmin = false }: { canRun?: boolean
   const lastError = state?.unavailable ? <p className="nous-muted nous-last-error">{state.unavailable}</p>
     // Operator 8/12 (nous_msg:4ef125f0): the per-provider dump stays behind a click.
     : state?.lastError ? <details className="nous-muted nous-last-error"><summary>{t("Last problem")}</summary><p>{state.lastError}</p></details> : null;
-  const activeGoals = state?.goals?.active ?? 0;
+  // Operator 15/12 (nous_msg:f6b97aa9): only the Inbox tab shows a count; Shared, Panes and Goals none.
   // Icon tabs (operator request 2026-10-27), wrapping to a second row in a narrow dock (31/10); the chosen view shows its name, a wide dock every name (nous.css).
   // The one «Εισερχόμενα» (plan clipboard:aE7U1J_gU9OV): Needs you, Done, Updates, Requests and the bell's alerts; its count is the server's badge.
   const badge = inboxBadge(notificationStore);
   const tabs: DockChipOption<Tab>[] = [
     { id: "conversation", label: "Conversation", icon: MessageSquare },
     { id: "inbox", label: "Inbox", icon: Bell, ...(notificationStore.inbox?.attention ? { tone: "attention" as const } : {}), ...(badge ? { count: badge } : {}) },
-    { id: "shared", label: "Shared", icon: FileSymlink, ...(shared.count ? { count: shared.count } : {}) },
+    { id: "shared", label: "Shared", icon: FileSymlink },
     { id: "overview", label: "Overview", icon: Activity },
-    { id: "panes", label: "Panes", icon: LayoutGrid, ...(overview?.panes?.some((pane) => pane.overdue) ? { count: overview.panes.filter((pane) => pane.overdue).length } : {}) },
-    { id: "plans", label: "Plans", icon: ClipboardList }, { id: "goals", label: "Goals", icon: Target, ...(activeGoals ? { count: activeGoals } : {}) },
+    { id: "panes", label: "Panes", icon: LayoutGrid },
+    { id: "plans", label: "Plans", icon: ClipboardList }, { id: "goals", label: "Goals", icon: Target },
     // Operator 3/11 20:09 BKK (plan clipboard:17yLAnH5ZpyF): every startup program, the oll4.com projects' ones included (7/11).
     { id: "startup", label: "Startup programs", icon: Rocket },
     // Operator 1/12: VC funds, accelerators, angels and pre-seed funds, linked to the startup programs their backing unlocks (Vercel for Startups).

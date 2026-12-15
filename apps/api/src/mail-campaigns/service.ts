@@ -29,6 +29,8 @@ export interface MailCampaignsServiceOptions {
   threadParticipants?(owner: string, account: string, threadId: string): Promise<Array<{ name: string; address: string }>>;
   /** public-host's (Hestia) mailboxes and one-click queues, read by the health job hourly; absent where the API has no key for public-host (dev, tests). */
   vm_lab_f?: Vm110Signals;
+  /** The API log: one line per public-host read. */
+  log?: { info(details: unknown, message: string): void; warn(details: unknown, message: string): void };
   /** The room stream learns that the owner's campaign data changed (ids only). */
   changed?(owner: string, event: MailCampaignEvent): void;
   /** Campaigns: review cards, the Mail Copilot pane they show in, the owner's own seed mailboxes, unsubscribe tokens. */
@@ -335,15 +337,24 @@ export function createMailCampaignsService(options: MailCampaignsServiceOptions)
       if (options.vm_lab_f && Date.parse(now()) - vm110ReadAt >= VM110_EVERY_MS) {
         const days = vm110ReadAt ? 1 : 7;
         const tokens = new Map<string, Set<string>>();
-        for (const owner of await repository.contactOwners()) {
-          const maildirs = vm110Maildirs(await repository.listSenders(owner));
-          const read = await options.vm_lab_f.read(days, maildirs);
-          if (read.messages.length) await signals(owner, read.messages, `public-host ${maildirs.map((maildir) => maildir.split("/").slice(4, 6).reverse().join("@")).join(", ")}`);
-          for (const [domain, list] of read.tokens) tokens.set(domain, new Set([...(tokens.get(domain) ?? []), ...list]));
+        let messages = 0;
+        // One line per read, success or failure (operator 13/12): the proof that replaced the old pane task.
+        try {
+          for (const owner of await repository.contactOwners()) {
+            const maildirs = vm110Maildirs(await repository.listSenders(owner));
+            const read = await options.vm_lab_f.read(days, maildirs);
+            messages += read.messages.length;
+            if (read.messages.length) await signals(owner, read.messages, `public-host ${maildirs.map((maildir) => maildir.split("/").slice(4, 6).reverse().join("@")).join(", ")}`);
+            for (const [domain, list] of read.tokens) tokens.set(domain, new Set([...(tokens.get(domain) ?? []), ...list]));
+          }
+          for (const [domain, list] of tokens) await this.unsubscribe([...list], `${domain} one-click`);
+          await options.vm_lab_f.ack();
+          vm110ReadAt = Date.parse(now());
+          options.log?.info({ at: now(), days, messages, tokens: [...tokens.values()].reduce((sum, list) => sum + list.size, 0) }, "public-host read done.");
+        } catch (error) {
+          options.log?.warn({ at: now(), days, err: error }, "public-host read failed.");
+          throw error;
         }
-        for (const [domain, list] of tokens) await this.unsubscribe([...list], `${domain} one-click`);
-        await options.vm_lab_f.ack();
-        vm110ReadAt = Date.parse(now());
       }
     },
     /**

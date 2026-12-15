@@ -7,6 +7,7 @@ import { phoneTestWaitClaim, waitsOnOperatorClaim } from "./pane-watch.js";
 import { followUpOf } from "./request-follow-up.js";
 import { closedRequestsOf, OPEN_REQUEST_PREFIX, openRequestsOf, reopenedAtOf, REQUEST_DONE_NOTE_PREFIX, requestDoneReceiptKey } from "./request-done.js";
 import { byShortId } from "./short-id.js";
+import { cardAnswerOnly } from "./progress.js";
 
 /**
  * The Requests tab (operator 31/10 09:55 BKK, plan clipboard:2NOOFNJDUIMO): every message the operator sent Nous, newest first, with how
@@ -95,8 +96,12 @@ function buildIndex(links: NousRequestLinks) {
   for (const note of links.notes) {
     if (!note.key.startsWith(`${REQUEST_DONE_NOTE_PREFIX}plan:`)) continue;
     try {
-      const mark = JSON.parse(note.text) as { planId?: unknown; operatorTurn?: unknown };
-      if (typeof mark.planId === "string" && typeof mark.operatorTurn === "string") for (const id of turnMessages.get(mark.operatorTurn) ?? []) push(plans, id, mark.planId);
+      const mark = JSON.parse(note.text) as { planId?: unknown; operatorTurn?: unknown; messages?: unknown };
+      if (typeof mark.planId !== "string" || typeof mark.operatorTurn !== "string") continue;
+      const ids = turnMessages.get(mark.operatorTurn) ?? [];
+      // A plan that names some of its turn's messages is theirs alone (a short id names its full one); one naming none keeps every message of the turn.
+      const named = Array.isArray(mark.messages) ? ids.filter((id) => (mark.messages as unknown[]).some((ref) => typeof ref === "string" && id.startsWith(ref))) : [];
+      for (const id of named.length ? named : ids) push(plans, id, mark.planId);
     } catch { /* a mark that does not parse links nothing */ }
   }
   return { turnMessages, outcomes, plans, openMessages, closedAt, dropped };
@@ -224,7 +229,10 @@ export function deriveNousRequests(messages: NousMessage[], links: NousRequestLi
     // A message with a plan reads Answered: the Plans tab follows it, Requests only what still waits here in the chat (operator 11/11 09:10 BKK
     // nous_msg:bd13f6b2, after 144 In progress, ~131 held by open plans).
     // A box's greeting got its one reply and no outcome (operator 30/11 nous_msg:b8a59809: «καλημέρα» stayed «Σε εξέλιξη» in the Inbox).
-    const answered = Boolean(last?.items.every((item) => item.answerOnly)) || dropped.has(id) || Boolean(plan) || (quickAnswers && !last && Boolean(covered));
+    // W51: a card answer answers Nous's own question (nous_msg:5f496e48), and a stop or correction Nous carried out is answered even when the turn
+    // also bound another request's PENDING to it (nous_msg:62aac9ab); an open request of the message still reads In progress first.
+    const answered = Boolean(last?.items.every((item) => item.answerOnly)) || Boolean(last?.items.some((item) => item.correction && item.answerOnly && item.outcome === "SELF"))
+      || cardAnswerOnly(message.content) || dropped.has(id) || Boolean(plan) || (quickAnswers && !last && Boolean(covered));
     const status: NousRequestStatus = done || receipted ? "DONE"
       : asked || waits ? "WAITS_FOR_YOU"
       : pending || openMessages.has(id) ? "IN_PROGRESS"

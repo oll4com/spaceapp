@@ -6,13 +6,12 @@ import { InMemoryMailCampaignsRepository } from "@space/db";
 import { createApp } from "../src/app.js";
 import { getApiConfig } from "../src/config.js";
 import { describeClient, mailProxy, trackedMailHtml, trackingRelay, trackingRelays } from "../src/mail-campaigns/open-tracking.js";
-import { textToHtml } from "../src/mail-copilot/gmail-mime.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const relayAddress = { remoteAddress: "192.0.2.110" };
 
 describe("mail open tracking", () => {
-  it("builds a per-recipient pixel on the relay, leaves the text's links unwrapped, and records the relay's hits for the operator", async () => {
+  it("builds a per-recipient pixel and personal links on the relay, and records the relay's hits for the operator", async () => {
     expect(trackingRelay({ instance: "dev" }, {})).toBe("https://oll4.com/m/?i=dev");
     expect(trackingRelay({ instance: "stable", publicDistribution: true }, {})).toBeNull();
     expect(trackingRelays({ instance: "dev" }, {})).toEqual({ "unboxexpert.example": "https://unboxexpert.example/m/?i=dev" });
@@ -33,10 +32,12 @@ describe("mail open tracking", () => {
       const owner = (me.user ?? me).id as string;
 
       const relay = "https://oll4.com/m/?i=dev";
-      const alice = await trackedMailHtml(repository, relay, { ownerUserId: owner, recipient: "alice@shop.gr", recipientName: "Alice", subject: "Hello", text: "Hi, see https://shop.gr/offer." });
-      // Pixel only (operator 22/11 22:16): the text's link stays as written, nothing points at the relay but the pixel.
-      expect(alice.html.startsWith(textToHtml("Hi, see https://shop.gr/offer."))).toBe(true);
-      expect([alice.html.includes("&c="), alice.html.split("oll4.com").length - 1]).toEqual([false, 1]);
+      const alice = await trackedMailHtml(repository, relay, { ownerUserId: owner, recipient: "alice@shop.gr", recipientName: "Alice", subject: "Hello", text: "Hi, see https://shop.gr/offer?utm_source=m&x=1. Or (https://oll4.com/m/?i=dev&c=T&n=0)" });
+      // Personal links (operator 14/12): the text's https link goes through the relay under this mail's token, the full stop stays text, a relay link is not wrapped twice.
+      expect(alice.html).toContain(`<a href="https://oll4.com/m/?i=dev&amp;c=${alice.token}&amp;n=0">https://shop.gr/offer?utm_source=m&amp;x=1</a>. Or (<a href="https://oll4.com/m/?i=dev&amp;c=T&amp;n=0">`);
+      expect((await repository.trackedMessages(owner))[0]!.links).toEqual(["https://shop.gr/offer?utm_source=m&x=1"]);
+      const own = await trackedMailHtml(repository, "https://brand.example/m/?i=stable", { ownerUserId: owner, recipient: "dan@example.invalid", recipientName: "", subject: "Own", text: "https://shop.gr/a" }, true);
+      expect(own.html).toContain(`<a href="https://brand.example/m/c/${own.token}/0">https://shop.gr/a</a>`);
       expect(alice.html).toMatch(new RegExp(`<img src="https://oll4\\.com/m/\\?i=dev&o=${alice.token}" width="1"`));
       const bob = await trackedMailHtml(repository, relay, { ownerUserId: owner, recipient: "bob@shop.gr", recipientName: "", subject: "Hello", text: "No link." });
       expect(bob.token === alice.token).toBe(false);
@@ -52,8 +53,10 @@ describe("mail open tracking", () => {
       expect((await hit({ token: alice.token, kind: "open", ip: "66.249.1.1", userAgent: "Mozilla/5.0 (Windows NT 5.1; rv:11.0) Gecko Firefox/11.0 (via ggpht.com GoogleImageProxy)", country: "US" })).json()).toEqual({ url: null });
       const click = await hit({ token: earlier, kind: "click", n: 0, ip: "94.65.1.2", userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", country: "GR" });
       expect(click.json()).toEqual({ url: "https://shop.gr/offer" });
-      // A pixel-only mail, a link the mail did not carry and an unknown token redirect nowhere.
-      expect((await hit({ token: alice.token, kind: "click", n: 0, ip: "94.65.1.2" })).json()).toEqual({ url: null });
+      // A mail without links, a link the mail did not carry and an unknown token redirect nowhere (never an open redirect); the mail's own link redirects to its stored original.
+      expect((await hit({ token: bob.token, kind: "click", n: 0, ip: "94.65.1.2" })).json()).toEqual({ url: null });
+      expect((await hit({ token: alice.token, kind: "click", n: 1, ip: "94.65.1.2" })).json()).toEqual({ url: null });
+      expect((await hit({ token: alice.token, kind: "click", n: 0, ip: "94.65.1.5" })).json()).toEqual({ url: "https://shop.gr/offer?utm_source=m&x=1" });
       expect((await hit({ token: earlier, kind: "click", n: 1, ip: "94.65.1.2" })).json()).toEqual({ url: null });
       expect((await hit({ token: "x".repeat(32), kind: "open", ip: "94.65.1.2" })).json()).toEqual({ url: null });
       await vi.waitFor(async () => expect((await repository.trackedMessages(owner)).find((message) => message.recipient === "carol@shop.gr")?.clicks[0]?.isp).toBe("AS1241 Forthnet"));
@@ -64,9 +67,9 @@ describe("mail open tracking", () => {
 
       expect((await app.inject({ method: "GET", url: "/api/mail-campaigns/opens" })).statusCode).toBe(401);
       const listed = (await app.inject({ method: "GET", url: "/api/mail-campaigns/opens", headers: { cookie } })).json().messages;
-      expect(listed).toHaveLength(3);
+      expect(listed).toHaveLength(4);
       const opened = listed.find((message: { recipient: string }) => message.recipient === "alice@shop.gr");
-      expect(opened).toMatchObject({ recipientName: "Alice", links: [], count: 1, clicks: [], firstOpenedAt: opened.opens[0].at });
+      expect(opened).toMatchObject({ recipientName: "Alice", links: ["https://shop.gr/offer?utm_source=m&x=1"], count: 1, firstOpenedAt: opened.opens[0].at });
       expect(opened.opens[0]).toMatchObject({ kind: "OPEN", ip: "66.249.1.1", client: "Gmail", proxy: "Google Image Proxy", isp: "AS15169 Google LLC", geo: "US", url: null });
       expect(listed.find((message: { recipient: string }) => message.recipient === "carol@shop.gr").clicks[0]).toMatchObject({ kind: "CLICK", ip: "94.65.1.2", client: "Safari", device: "iPhone", proxy: null, geo: "Athens, Attica, GR", url: "https://shop.gr/offer" });
       expect(listed.find((message: { recipient: string }) => message.recipient === "bob@shop.gr")).toMatchObject({ count: 0, opens: [], clicks: [] });
@@ -76,7 +79,7 @@ describe("mail open tracking", () => {
         listIds: ["mlist:abcdefgh"], schedule: { startAt: null, timeZone: "Europe/Athens", days: [1], fromHour: 9, toHour: 18 }, pacing: { perMinute: 1, perDay: 300 }, testSeeds: [], track: true, createdBy: "test" });
       await repository.trackMessage({ token: "d".repeat(32), ownerUserId: owner, recipient: "dave@shop.gr", recipientName: "Dave", subject: "Kits", links: [], campaignId: campaign.id, contactId: "mcontact:dave1234" });
       const all = (await app.inject({ method: "GET", url: "/api/mail-campaigns/opens", headers: { cookie } })).json();
-      expect([all.messages.length, all.messages.filter((message: { campaignId: string | null }) => message.campaignId === null).length]).toEqual([4, 3]);
+      expect([all.messages.length, all.messages.filter((message: { campaignId: string | null }) => message.campaignId === null).length]).toEqual([5, 4]);
       expect(all.campaigns).toMatchObject([{ id: campaign.id, name: "Kits offer", status: "DRAFT", stats: { unsubscribed: 0 } }]);
       const one = (await app.inject({ method: "GET", url: `/api/mail-campaigns/opens?campaignId=${campaign.id}`, headers: { cookie } })).json();
       expect(one.messages.map((message: { recipient: string }) => message.recipient)).toEqual(["dave@shop.gr"]);

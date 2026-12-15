@@ -21,6 +21,7 @@ import type { GatewayRouteHelpers } from "../../server.js";
 import { apiBudgetMessage, DAILY_ALLOWANCE_REACHED, MONTHLY_BUDGET_REACHED, type createApiBudgetPacer } from "./api-budget.js";
 import { claudeAccessReturnsAt, claudeCreditsExhausted, isClaudeApiKeyAccount, isClaudeCodeRequest } from "./api-key.js";
 import { buildClaudeUpstreamHeaders, CLAUDE_API_BASE_URL, type ClaudeUpstreamAuth } from "./headers.js";
+import { registerClaudeRecoveryProbe, type RecoveryRepository } from "./recovery-probe.js";
 import { createProjectCooldown } from "./project-cooldown.js";
 import { ClaudeStreamInspector, claudeResponseUsage, readClaudeRateLimitHeaders, type ClaudeUsageTokens } from "./stream.js";
 
@@ -35,6 +36,7 @@ const WEEK_MINUTES = 7 * 24 * 60;
 
 export interface ClaudeProxyOptions {
   pool: AccountPool;
+  recovery?: { repository: RecoveryRepository; pollMs: number };
   /** Panes on an open operator request: never held by the pace cap (admin/priority-panes.ts). */
   priorityPanes?: { has(project: string | null): boolean; list(): string[] };
   logs: RequestLogWriter;
@@ -181,7 +183,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
    * Claude Code never reaches the key (`keyAllowed` false): it gets the subscription pool's own limit answer.
    */
   async function pickAccount(settings: GatewaySettings, scope: Set<string> | null, tried: Set<string>, stickyHash: string | null, keyAllowed: boolean, priority = false,
-    keyOnly = false, paceCap = !priority) {
+    keyOnly = false, paceCap = !priority, observeOnly = false) {
     const candidates = (await options.pool.accounts()).filter((account) => (!scope || scope.has(account.id)) && !tried.has(account.id));
     // keyOnly: the Space provider's "Claude API key" route, the operator's own choice in the Gateway order, so no subscription and no fallback switch.
     const accounts = keyOnly ? [] : candidates.filter((account) => !isClaudeApiKeyAccount(account));
@@ -201,7 +203,7 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
       exhaustionFloorPercent: settings.exhaustionFloorPercent, paceCap: paceCap && settings.paceCapEnabled !== false, weekRunway: true,
       fillFirst: fillFirst ? { reserve: pooled < 2 ? null : priority ? "PRIORITY" : "NORMAL", reservePercent: settings.claudeReservePercent, sticky: stickyOk ? stickyState.accountId : null } : null,
       accountNames: Object.fromEntries(accounts.map((candidate) => [candidate.id, candidate.alias ?? candidate.label])) });
-    for (const state of states) options.pool.absorb(state);
+    if (!observeOnly) for (const state of states) options.pool.absorb(state);
     const account = result.account ? accounts.find((candidate) => candidate.id === result.account!.accountId) : undefined;
     // A pace or reserve hold is no shortage (operator 27/10, 17/11): the pay-per-token key never takes the work the subscriptions hold back.
     if (account || (!keyOnly && !settings.claudeApiKeyFallback) || !keyAllowed || result.errorCode === PACE_CAP || result.reserved) return { account, result, pooled, fallback: false };
@@ -609,6 +611,9 @@ export function registerClaudeProxyRoutes(app: FastifyInstance, helpers: Gateway
     return reply.code(503).send(anthropicError(gatewayError("no_accounts", gatewayErrors.noAccounts().error.message, "api_error")));
   }
 
+  if (options.recovery) registerClaudeRecoveryProbe(app, { ...options.recovery, internalToken: options.internalToken ?? null, now,
+    pick: async (key, paneId) => cooldown.heldUntil(`${key.id}\n${paneId}`) !== null ? undefined : (await pickAccount(await options.settings(),
+      key.accountScopeEnabled ? new Set(key.accountIds) : null, new Set(), null, false, false, false, paceCapApplies(paneId, options.priorityPanes), true)).account });
   app.post("/v1/messages", messages);
   app.post("/v1/messages/count_tokens", countTokens);
   return { models };

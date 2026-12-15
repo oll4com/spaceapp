@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   mailActionListQuerySchema, mailComposeInputSchema, mailCopilotEventListQuerySchema, mailCopilotFixRequestSchema, mailCopilotMemoryCreateSchema, mailCopilotMemoryQuerySchema, mailCopilotMemoryUpdateSchema, mailCopilotPaneMetadataSchema,
-  mailCopilotQuestionAnswerSchema, mailCopilotReviewDecideSchema, mailCopilotViewInputSchema, mailRuleDecisionSchema, mailRuleProposalSchema, mailRuleStatusSchema, mailThreadActionSchema, mailThreadsQuerySchema, resolveMailCopilotPaneMetadata,
+  mailCopilotQuestionAnswerSchema, mailCopilotReviewDecideSchema, mailCopilotViewInputSchema, mailImapAccountInputSchema, mailRuleDecisionSchema, mailRuleProposalSchema, mailRuleStatusSchema, mailThreadActionSchema, mailThreadsQuerySchema, resolveMailCopilotPaneMetadata,
   type MailCopilotRun, type Pane
 } from "@space/contracts";
 import { SpaceConflictError, type SpaceStore } from "@space/runtime";
@@ -219,6 +219,23 @@ export function registerMailCopilotRoutes(app: FastifyInstance, service: MailCop
     const query = parseQuery(paneQuery.strict(), request.query ?? {});
     const { owner, pane } = await ownerAndPane(request, query.paneId);
     return { accounts: await service.accounts(owner, pane) };
+  });
+
+  // Read-only IMAP mailboxes (plan clipboard:c9d6Ld3lwEvJ): the password goes in once, sealed, and never comes back.
+  app.get("/api/mail-copilot/imap-accounts", routeOptions, async (request) => ({ accounts: await service.imapAccounts(await deps.authenticatedOwner(request)) }));
+  app.put("/api/mail-copilot/imap-accounts", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const input = parseBody(mailImapAccountInputSchema, request.body ?? {});
+    const account = await service.connectImap(owner, input);
+    await deps.audit(request, "mail_copilot.imap.connect", owner, { email: account.email, host: account.host });
+    return { account };
+  });
+  app.delete("/api/mail-copilot/imap-accounts/:email", routeOptions, async (request) => {
+    const owner = await deps.authenticatedOwner(request);
+    const { email } = parseQuery(z.object({ email: z.string().email().max(320) }).strict(), request.params ?? {});
+    const removed = await service.disconnectImap(owner, email);
+    await deps.audit(request, "mail_copilot.imap.disconnect", owner, { email });
+    return { removed };
   });
 
   app.get("/api/mail-copilot/labels", routeOptions, async (request) => {

@@ -522,10 +522,13 @@ export function getApiConfig(env: NodeJS.ProcessEnv): SpaceApiConfig {
       : env.SPACE_PUBLIC_DISTRIBUTION === "true" ? "/var/lib/spaceapp/connector/space-connector.key" : `${SPACE_INSTALL_ROOT}/secrets/space-connector.key`),
     memoryEmbeddingKeyName: env.SPACE_MEMORY_EMBEDDING_KEY_NAME || null,
     memoryEmbeddingTimeoutMs: Math.min(parsePositiveInt(env.SPACE_MEMORY_EMBEDDING_TIMEOUT_MS, 10000), 30000),
-    memoryGraphEnabled: env.SPACE_MEMORY_GRAPH_ENABLED === "true",
+    // Memory browsing is core, not an optional module: a public install has it on unless SPACE_MEMORY_GRAPH_ENABLED=false (plan RSGA3 step 5).
+    memoryGraphEnabled: env.SPACE_MEMORY_GRAPH_ENABLED === "true" ||
+      (env.SPACE_PUBLIC_DISTRIBUTION === "true" && env.SPACE_MEMORY_GRAPH_ENABLED !== "false"),
     memoryMaintenanceEnabled: env.SPACE_MEMORY_MAINTENANCE_ENABLED === "true",
     memoryMutationsEnabled: env.SPACE_MEMORY_MUTATIONS_ENABLED === "true",
-    memoryGraphRoot: env.SPACE_MEMORY_GRAPH_ROOT || `${SPACE_INSTALL_ROOT}/var/memory-graph`,
+    memoryGraphRoot: env.SPACE_MEMORY_GRAPH_ROOT ||
+      (env.SPACE_PUBLIC_DISTRIBUTION === "true" ? "/var/lib/spaceapp/memory-graph" : `${SPACE_INSTALL_ROOT}/var/memory-graph`),
     voiceTranscriptionEnabled: env.SPACE_VOICE_TRANSCRIPTION_ENABLED === "true",
     voiceTranscriptionBaseUrl: env.SPACE_VOICE_TRANSCRIPTION_BASE_URL || "https://api.openai.com/v1",
     voiceTranscriptionKeyFile: env.SPACE_VOICE_TRANSCRIPTION_KEY_FILE || null,

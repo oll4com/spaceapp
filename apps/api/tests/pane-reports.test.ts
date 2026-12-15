@@ -562,6 +562,20 @@ describe("pane reports", () => {
     expect(paneReportsText("Bob", [], clock)).toBe("Bob has no reports yet (a CLI pane gets one at the end of every turn).");
   });
 
+  it("review 14/12: a deleted pane's reports stay readable by its id, only for its owner", async () => {
+    const repository = new InMemoryPaneReportsRepository();
+    await repository.add(owner, { roomId: "room:cleo0001", paneId: "pane:gone0001", at: "2026-10-17T17:40:00.000Z", source: "AUTO", status: "TURN_END", summary: "Meta has not answered", body: "Meta has not answered" });
+    const tools = createNousTools({ rooms: async (who: string) => who === owner ? [bruno] : [], listPanes: async () => [andy],
+      paneReports: async (who: string, target: Pane, limit: number) => paneReportsText(target.paneName ?? target.title, await repository.list(who, target.id, limit), clock) } as unknown as NousToolDeps);
+    const ctx = { owner, turnId: "nous_turn:r2", callId: "toolu_g", traceId: "trace:g" };
+    const read = await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:gone0001" }, ctx);
+    expect(read.ok).toBe(true);
+    expect(read.result).toContain("pane:gone0001 is deleted");
+    expect(read.result).toContain("Full text of the turn end report of 17:40:\nMeta has not answered");
+    expect((await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:none0001" }, ctx)).result).toContain("No room of yours holds a pane pane:none0001");
+    expect((await tools.execute("space_pane_reports", { room: "Bruno", pane: "pane:gone0001" }, { ...ctx, owner: "user:someone" })).ok).toBe(false);
+  });
+
   it("goal 5acd171d: a turn end right after the pane's own done or failed report repeats it; a newer start, an old done or no own report does not", () => {
     const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
     const report = (status: string, minutes: number, source = "AGENT") => ({ status, source, at: at(minutes) }) as never;

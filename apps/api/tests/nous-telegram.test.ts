@@ -17,7 +17,7 @@ const button = (updateId: number, data: string, chatId = "123"): TelegramUpdate 
 const decision = (id: string, status: NousDecision["status"] = "APPROVED", outcome: string | null = "Sent to Andy.") =>
   ({ id, ownerUserId: owner, status, outcome, title: "Send the proposal?" } as unknown as NousDecision);
 
-function fixture(options: { updates?: TelegramUpdate[][]; record?: Partial<TelegramIntegrationRecord>; pending?: boolean; owners?: Array<string | null>; failPoll?: Error } = {}) {
+function fixture(options: { updates?: TelegramUpdate[][]; record?: Partial<TelegramIntegrationRecord>; pending?: boolean; owners?: Array<string | null>; failPoll?: Error; appOnly?: boolean } = {}) {
   const batches = [...(options.updates ?? [])];
   const sent: Array<{ chatId: string; text: string; markup?: unknown }> = [];
   const acknowledged: Array<{ id: string; text?: string }> = [];
@@ -46,6 +46,7 @@ function fixture(options: { updates?: TelegramUpdate[][]; record?: Partial<Teleg
     service: { send, answer } as never,
     decision: async (_owner, id) => id.endsWith("gone") ? null : ({ ...decision(id, "OPEN", null), options: ["Start now", "Start after the release"], action: null }) as NousDecision,
     clientFactory: () => client,
+    appOnly: options.appOnly,
     now: () => Date.parse("2026-10-24T10:00:00.000Z")
   });
   return { telegram, client, sent, acknowledged, edited, offsets, send, answer, record: () => record, setRecord: (patch: Partial<TelegramIntegrationRecord>) => { record = { ...record, ...patch }; } };
@@ -132,6 +133,18 @@ describe("Nous on Telegram", () => {
     expect(f.answer).not.toHaveBeenCalled();
     expect(f.send.mock.calls.map((call) => call[1])).toEqual([`Answer to decision nous_decision:abc123def456 (longer than a decision answer holds, so here whole):\n${words}`]);
     expect(f.sent.map((item) => item.text)).toEqual(["Too long for the card's answer, so it went to Nous whole: Nous reads your words now."]);
+  });
+
+  it("plan wRch_ZXi5o9t Γ1: a Nous Cloud box never answers a decision from the chat; its card has no buttons and points to the app", async () => {
+    const card = "Nous: Send the proposal?\n\nDecision nous_decision:abc123def456";
+    const f = fixture({ appOnly: true, updates: [[button(50, "nd:abc123def456:a"), message(51, "ναι", "123", card), message(52, "status?")]] });
+    expect(await f.telegram.decisionCard(owner, decision("nous_decision:abc123def456", "OPEN", null), "Nous: Send the proposal?")).toBe("1");
+    expect(f.sent[0]).toEqual({ chatId: "123", text: "Nous: Send the proposal?\n\nAnswer it in the Nous app, where you sign it.\n\nDecision nous_decision:abc123def456", markup: undefined });
+    await f.telegram.poll();
+    expect(f.answer).not.toHaveBeenCalled();
+    expect(f.acknowledged).toEqual([{ id: "q50", text: "Answer it in the Nous app, where you sign it." }]);
+    expect(f.sent.at(-1)!.text).toBe("Answer it in the Nous app, where you sign it.");
+    expect(f.send.mock.calls.map((call) => call[1])).toEqual(["status?"]);
   });
 
   it("polls nothing without an owner, while a pairing is pending or when the integration is off, and backs off after an error", async () => {

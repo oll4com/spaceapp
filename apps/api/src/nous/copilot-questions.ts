@@ -4,7 +4,7 @@ import { briefHoldNote } from "../notifications/needs-you-gate.js";
 import { questionMemoryTerms, type CopilotMemoryHit } from "@space/db";
 import { QUESTION_ACT_LINE, REVIEW_ACT_LINE, type NousTurnItem } from "./turn-items.js";
 import { recallEntries } from "./operator-facts.js";
-import { fitWhole } from "./retrieval.js";
+import { fitWhole, NOUS_RETRIEVED_SECTION_CHARS } from "./retrieval.js";
 /** 4/12: a Mail Copilot card is answered by its notification id (mail-card-answer.ts). */
 export { MAIL_CARD_HINT, mailCardAnswer, mailFixOnPane } from "./mail-card-answer.js";
 
@@ -165,11 +165,15 @@ export function renderHeldQuestions(held: readonly HeldCopilotQuestion[], at: nu
   const hhmm = (iso: string) => iso.slice(11, 16);
   // Token audit 4/12 (goal 5acd171d): cards on one topic recall the same entries (63 % of recall chars repeated); each entry goes whole once.
   const shown = new Set<string>();
+  // Live 14/12: 22 held Mail cards carried ~22k recall each (section 278k): it crowded Shared Nous memory, Goals and the operator's rules out of every turn.
+  let memoryChars = 0;
   const once = (line: string) => {
     const id = line.split(" ", 1)[0]!;
     if (!line.includes(" → ")) return line;
     if (shown.has(id)) return `${id} (whole above)`;
+    if (memoryChars + line.length > NOUS_RETRIEVED_SECTION_CHARS && memoryChars > 0) return `${id} (space_memory_recall reads it)`;
     shown.add(id);
+    memoryChars += line.length;
     return line;
   };
   const lines = held.map(({ card, memory }) => {

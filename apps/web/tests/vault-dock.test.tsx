@@ -64,14 +64,16 @@ describe("VaultDock", () => {
   it("says the Vault is not ready while the server has no broker", async () => {
     mocks.vaultState.mockResolvedValue(state({ enrolled: false, brokerAvailable: false, vault: null }));
     render(<VaultDock />);
-    expect(await screen.findByText("The Vault is not ready on this server")).toBeTruthy();
+    expect(await screen.findByText("The Vault is not set up on this SpaceApp")).toBeTruthy();
+    // Plan RSGA3 step 5: user words on a fresh install, no "broker" or "operator".
+    expect(document.body.textContent).not.toMatch(/broker|operator/i);
   });
 
   it("shows no service keys: the Anthropic admin key lives in Space Gateway only (operator request 2026-10-18)", async () => {
     mocks.vaultState.mockResolvedValue(state({ enrolled: false, brokerAvailable: false, vault: null }));
     mocks.gatewayAnthropicAdmin.mockResolvedValue({ configured: true, keyHint: "…aaaa", savedAt: null, lastSyncAt: null, lastError: null, upstream: [] });
     render(<VaultDock />);
-    expect(await screen.findByText("The Vault is not ready on this server")).toBeTruthy();
+    expect(await screen.findByText("The Vault is not set up on this SpaceApp")).toBeTruthy();
     expect(screen.queryByRole("form", { name: "Keys for Space services" })).toBeNull();
     expect(mocks.gatewayAnthropicAdmin).not.toHaveBeenCalled();
   });

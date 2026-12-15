@@ -9,6 +9,10 @@ export const NOUS_CLOUD_SIMPLE_NOTE = [
   "No specialist terms, code, commands or technical errors: when something cannot be done, say so simply and what they can do. Questions, answers, updates and finished tasks only."
 ].join("\n");
 
+/** Inbox lines the person asked for themselves (a routine they set, a page or mail they watch): their answer is a result for them (gate 14/12: a
+ * ROUTINE_DONE card said «Nous's answer is in the chat» while Simple hid it). */
+export const OWN_REQUEST_LINE = /^(?:routine|page-trigger|mail-trigger):/;
+
 /** What a box's chat shows in Simple (operator 29/11 18:36 BKK: «ένα μήνυμα ελέγχου των δωματίων … ειδικά σε απλό mode»): the person's own
  * rows, Nous's answers to them, decisions and errors; never inbox lines or answers of background turns (standing orders, reviews, the Away round),
  * except one that reports on their own request (meta.about: the result a pane brought, fast.16 lab 3/12 «no result came back»). */

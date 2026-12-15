@@ -23,6 +23,30 @@ describe("space_copilot_control", () => {
       { runtimeId: "cli:claude", includeTranscript: false, accountProfileId: "work" });
   });
 
+  // 14/12 Emma: the Engineer lead came up on cli:gemini; start_agent moves it to Opus, or Astra while Claude has no room (operator 5/12).
+  it("moves an Engineer lead on another CLI to Opus, or Astra while Claude has no room, then restarts it there", async () => {
+    const lead = pane("ENGINEER_COPILOT", { terminalRuntimeId: "cli:gemini", modelId: "gemini-4-hydrogen" });
+    const make = (rooms: unknown[]) => {
+      const invoke = vi.fn<CopilotInvoke>(async () => ({}));
+      const start = vi.fn(async () => ({}));
+      const active = session({ runtimeId: "cli:gemini" });
+      const control = createCopilotControl({ invoke, store: { getActivePaneCliSession: async () => active, listPaneCliSessions: async () => [active] } as never,
+        start, hostRunning: async () => true, providerRooms: async () => rooms as never });
+      return { invoke, start, control };
+    };
+    const opus = make([]);
+    expect(await opus.control("user:operator", lead, "start_agent")).toContain("from cli:gemini to cli:claude (claude-opus-5-5");
+    expect(opus.invoke.mock.calls.map((call) => [call[1], call[2], call[3]])).toEqual([
+      ["PATCH", "/api/panes/pane%3Abob00001", { terminalRuntimeId: "cli:claude", modelId: "claude-opus-5-5" }],
+      ["POST", "/api/panes/pane%3Abob00001/cli/session", { runtimeId: "cli:claude", includeTranscript: false, forceRestart: true }]]);
+    expect(opus.start).toHaveBeenCalledWith(expect.objectContaining({ terminalRuntimeId: "cli:claude" }));
+    const room = (key: string, nowLeft: number) => ({ key, name: key, provider: null, accounts: 2, nowLeft, atReset: null, pace: null, points: null });
+    const astra = make([room("claude", 0), room("gemini", 80), room("codex", 50)]);
+    expect(await astra.control("user:operator", lead, "start_agent")).toContain("to cli:codex (gpt-6-astra");
+    const onClaude = make([]);
+    expect(await onClaude.control("user:operator", pane("ENGINEER_COPILOT"), "start_agent")).toBe("Bob's agent is already running.");
+  });
+
   it("starts the always-on Mail Copilot on Space Gateway whatever its last session used, unless the gateway or a pin says otherwise (Nous 03:20 BKK 1/11)", async () => {
     const withGateway = (gateway: string | null) => {
       const invoke = vi.fn<CopilotInvoke>(async () => ({}));
