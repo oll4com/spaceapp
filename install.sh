@@ -1,7 +1,7 @@
 #!/bin/sh
-# SpaceApp one-command install for Linux:  curl -fsSL https://spaceapp.dev/install.sh | sh
-# Checks the OS, Docker and resources, downloads the run-spaceapp launcher (and Node.js if missing), verifies both
-# against the Ed25519-signed launcher manifest (fail closed), runs the unattended install and prints the claim code.
+# SpaceApp one-command install for Linux and macOS:  curl -fsSL https://spaceapp.dev/install.sh | sh
+# Checks the OS, Docker and resources, downloads the run-spaceapp launcher (and Node.js if missing), verifies the launcher
+# against the Ed25519-signed launcher manifest (fail closed; on macOS Node.js against nodejs.org's SHASUMS256.txt), runs the unattended install and prints the claim code.
 set -eu
 
 MANIFEST_URL="${SPACEAPP_MANIFEST_URL:-https://github.com/oll4com/spaceapp/releases/latest/download/launcher-manifest.txt}"
@@ -45,17 +45,23 @@ manifest_field() {
 verify_sha256() {
   expected="$2"
   printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail "the launcher manifest has a malformed hash for $1"
-  actual="$(sha256sum "$1" | cut -d' ' -f1)"
+  if have sha256sum; then actual="$(sha256sum "$1" | cut -d' ' -f1)"; else actual="$(shasum -a 256 "$1" | cut -d' ' -f1)"; fi
   [ "$actual" = "$expected" ] || fail "checksum mismatch for $(basename "$1"): expected $expected, got $actual"
 }
 
 check_os() {
-  [ "$(uname -s)" = Linux ] || fail "install.sh is for Linux; on macOS or Windows run: npx --yes run-spaceapp@latest install"
+  OS="$(uname -s)"
+  case "$OS" in Linux|Darwin) ;; *) fail "install.sh is for Linux and macOS; on Windows run install.ps1";; esac
   case "$(uname -m)" in
     x86_64|amd64) ARCH=x64;;
     aarch64|arm64) ARCH=arm64;;
     *) fail "unsupported CPU architecture $(uname -m) (x86_64 or arm64 required)";;
   esac
+  if [ "$OS" = Darwin ]; then
+    say "SpaceApp install on macOS ($ARCH)"
+    for tool in curl shasum tar awk sysctl; do have "$tool" || fail "$tool is required"; done
+    return 0
+  fi
   [ -r /etc/os-release ] || fail "/etc/os-release is missing; cannot identify the Linux distribution"
   # shellcheck disable=SC1091
   . /etc/os-release
@@ -64,28 +70,40 @@ check_os() {
 }
 
 check_resources() {
-  cpus="$(nproc)"
+  if [ "$OS" = Darwin ]; then cpus="$(sysctl -n hw.ncpu)"; else cpus="$(nproc)"; fi
   [ "$cpus" -ge "$MIN_CPUS" ] || fail "at least $MIN_CPUS CPUs are required (found $cpus)"
-  mem_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"
+  if [ "$OS" = Darwin ]; then mem_kb=$(($(sysctl -n hw.memsize) / 1024)); else mem_kb="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"; fi
   [ "${mem_kb:-0}" -ge "$MIN_MEMORY_KB" ] || fail "at least 2 GB RAM is required (found $((mem_kb / 1024)) MiB)"
   disk_kb="$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')"
   [ "${disk_kb:-0}" -ge "$MIN_DISK_KB" ] || fail "at least 6.5 GiB free disk is required (found $((disk_kb / 1024)) MiB)"
 }
 
 check_docker() {
+  # On macOS the launcher installs and starts signed Docker Desktop itself.
+  [ "$OS" = Linux ] || return 0
   have docker && return 0
   # The launcher installs Docker Engine from download.docker.com with its signed repository; it only needs the yes.
   ask "Docker Engine is not installed. Install it now from download.docker.com (needs sudo)?" \
     || fail "Docker is required. Install it, or run install.sh again in a terminal and answer y."
 }
 
-verify_manifest() {
+fetch_manifest() {
   fetch "$MANIFEST_URL" "$WORK/manifest"
   fetch "$MANIFEST_URL.sig" "$WORK/manifest.sig.b64"
+}
+
+verify_manifest() {
   printf '%s\n' "$PUBKEY" >"$WORK/release.pub"
-  base64 -d "$WORK/manifest.sig.b64" >"$WORK/manifest.sig" 2>/dev/null || fail "the launcher manifest signature is not valid base64"
-  openssl pkeyutl -verify -pubin -inkey "$WORK/release.pub" -rawin -in "$WORK/manifest" -sigfile "$WORK/manifest.sig" >/dev/null 2>&1 \
-    || fail "the launcher manifest signature does not verify; nothing was installed"
+  if [ "$OS" = Darwin ]; then
+    # macOS ships LibreSSL, which cannot verify raw Ed25519; the Node.js installed just before can.
+    "$NODE" -e 'const c = require("crypto"), f = require("fs"); const [m, k, s] = process.argv.slice(1); process.exit(c.verify(null, f.readFileSync(m), f.readFileSync(k), Buffer.from(f.readFileSync(s, "utf8").trim(), "base64")) ? 0 : 1)' \
+      "$WORK/manifest" "$WORK/release.pub" "$WORK/manifest.sig.b64" >/dev/null 2>&1 \
+      || fail "the launcher manifest signature does not verify; nothing was installed"
+  else
+    base64 -d "$WORK/manifest.sig.b64" >"$WORK/manifest.sig" 2>/dev/null || fail "the launcher manifest signature is not valid base64"
+    openssl pkeyutl -verify -pubin -inkey "$WORK/release.pub" -rawin -in "$WORK/manifest" -sigfile "$WORK/manifest.sig" >/dev/null 2>&1 \
+      || fail "the launcher manifest signature does not verify; nothing was installed"
+  fi
   [ "$(head -n 1 "$WORK/manifest")" = "spaceapp-launcher-manifest 1" ] || fail "unknown launcher manifest format"
 }
 
@@ -98,13 +116,23 @@ ensure_node() {
     return 0
   fi
   version="$(manifest_field node "linux-$ARCH" 3)"
-  ask "Node.js 20.11 or newer is required. Download Node.js $version into ~/.local/share/spaceapp/node (and its libatomic1 package if missing, needs sudo)?" \
-    || fail "Node.js 20.11 or newer is required."
-  fetch "https://nodejs.org/dist/v$version/node-v$version-linux-$ARCH.tar.gz" "$WORK/node.tgz"
-  verify_sha256 "$WORK/node.tgz" "$(manifest_field node "linux-$ARCH" 4)"
+  if [ "$OS" = Darwin ]; then
+    # No sudo needed, so no question. The hash comes from SHASUMS256.txt of the same nodejs.org release; the manifest is not
+    # verified yet (it needs this Node.js), so only its version is used here.
+    say "Node.js 20.11 or newer is missing; downloading Node.js $version into ~/.local/share/spaceapp/node."
+    fetch "https://nodejs.org/dist/v$version/node-v$version-darwin-$ARCH.tar.gz" "$WORK/node.tgz"
+    fetch "https://nodejs.org/dist/v$version/SHASUMS256.txt" "$WORK/SHASUMS256.txt"
+    verify_sha256 "$WORK/node.tgz" "$(awk -v f="node-v$version-darwin-$ARCH.tar.gz" '$2 == f { print $1 }' "$WORK/SHASUMS256.txt")"
+  else
+    ask "Node.js 20.11 or newer is required. Download Node.js $version into ~/.local/share/spaceapp/node (and its libatomic1 package if missing, needs sudo)?" \
+      || fail "Node.js 20.11 or newer is required."
+    fetch "https://nodejs.org/dist/v$version/node-v$version-linux-$ARCH.tar.gz" "$WORK/node.tgz"
+    verify_sha256 "$WORK/node.tgz" "$(manifest_field node "linux-$ARCH" 4)"
+  fi
   rm -rf "$dir" && mkdir -p "$dir"
   tar -xzf "$WORK/node.tgz" -C "$dir" --strip-components=1
   NODE="$dir/bin/node"
+  PATH="$dir/bin:$PATH"; export PATH
   # Official Node.js builds need libatomic.so.1, which minimal cloud images (Debian 12 genericcloud) lack.
   if ! "$NODE" --version >/dev/null 2>&1 && have apt-get; then
     # A fresh cloud VM's own apt run (cloud-init, apt-daily) holds the dpkg lock for minutes after boot: wait for it.
@@ -174,8 +202,8 @@ main() {
   check_docker
   WORK="$(mktemp -d)"
   trap 'rm -rf "$WORK"' EXIT INT TERM
-  verify_manifest
-  ensure_node
+  fetch_manifest
+  if [ "$OS" = Darwin ]; then ensure_node; verify_manifest; else verify_manifest; ensure_node; fi
   run_launcher
   discover_relay
   print_claim
