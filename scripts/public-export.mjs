@@ -1006,6 +1006,8 @@ function formatAuditFailure(findings) {
 function git(args, sourceRoot = repoRoot) {
   return execFileSync("git", ["-C", sourceRoot, ...args], {
     encoding: "utf8",
+    // The source tree listing outgrew the 1 MiB default (ENOBUFS on dev dd84df8dcf).
+    maxBuffer: 512 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   }).trim();
 }
@@ -1013,6 +1015,8 @@ function git(args, sourceRoot = repoRoot) {
 function trackedTree(sourceCommit, sourceRoot = repoRoot) {
   const value = execFileSync("git", ["-C", sourceRoot, "ls-tree", "-r", "-z", sourceCommit], {
     encoding: "utf8",
+    // The source tree listing outgrew the 1 MiB default (ENOBUFS on dev dd84df8dcf).
+    maxBuffer: 512 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
   });
   const entries = value.split("\0").filter(Boolean).map((entry) => {
